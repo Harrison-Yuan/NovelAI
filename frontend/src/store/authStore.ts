@@ -1,0 +1,191 @@
+import { atom } from 'jotai';
+import { atomWithStorage } from 'jotai/utils';
+import type { UserInfo } from '@/types/api';
+import { 
+  login as loginApi, 
+  register as registerApi, 
+  getCurrentUser, 
+  logout as logoutApi,
+  sendVerificationCode,
+  verifyCode,
+  resetPassword
+} from '@/api/auth';
+
+// 存储用户信息的atom
+export const userAtom = atomWithStorage<UserInfo | null>('user', null);
+
+// 加载状态
+export const loadingAtom = atom(false);
+
+// 错误信息
+export const errorAtom = atom<string | null>(null);
+
+// 认证状态
+export const isAuthenticatedAtom = atom(
+  (get) => !!get(userAtom)
+);
+
+// 初始化认证
+export const initAuth = atom(
+  null,
+  async (get, set) => {
+    if (localStorage.getItem('token')) {
+      try {
+        set(loadingAtom, true);
+        const response = await getCurrentUser();
+        if (response && response.success && response.data) {
+          set(userAtom, response.data);
+        }
+      } catch (err) {
+        console.error('Failed to get current user:', err);
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
+        set(userAtom, null);
+      } finally {
+        set(loadingAtom, false);
+      }
+    }
+  }
+);
+
+// 登录
+export const login = atom(
+  null,
+  async (get, set, { email, password, recaptchaToken }: { email: string; password: string; recaptchaToken: string }) => {
+    try {
+      set(errorAtom, null);
+      set(loadingAtom, true);
+      
+      const response = await loginApi(email, password);
+      
+      if (response.success) {
+        const userResponse = await getCurrentUser();
+        set(userAtom, userResponse.data);
+      } else {
+        throw new Error(response.message || '登录失败');
+      }
+    } catch (err: any) {
+      const errorMessage = err.message || '登录失败';
+      set(errorAtom, errorMessage);
+      throw new Error(errorMessage);
+    } finally {
+      set(loadingAtom, false);
+    }
+  }
+);
+
+// 注册
+export const register = atom(
+  null,
+  async (get, set, { 
+    username, 
+    email, 
+    password, 
+    code 
+  }: { 
+    username: string; 
+    email: string; 
+    password: string;
+    code: string;
+  }) => {
+    try {
+      set(errorAtom, null);
+      set(loadingAtom, true);
+      
+      const response = await registerApi(email, password, code, username);
+      
+      if (response.success) {
+        const userResponse = await getCurrentUser();
+        set(userAtom, userResponse.data);
+        return true;
+      } else {
+        throw new Error(response.message || '注册失败');
+      }
+    } catch (err: any) {
+      const errorMessage = err.message || '注册失败';
+      set(errorAtom, errorMessage);
+      throw new Error(errorMessage);
+    } finally {
+      set(loadingAtom, false);
+    }
+  }
+);
+
+// 登出
+export const logout = atom(
+  null,
+  async (get, set) => {
+    try {
+      set(errorAtom, null);
+      set(loadingAtom, true);
+      
+      await logoutApi();
+      set(userAtom, null);
+    } catch (err: any) {
+      const errorMessage = err.message || '登出失败';
+      set(errorAtom, errorMessage);
+      throw new Error(errorMessage);
+    } finally {
+      set(loadingAtom, false);
+    }
+  }
+);
+
+// 发送验证码
+export const sendCode = atom(
+  null,
+  async (get, set, { 
+    email, 
+    type 
+  }: { 
+    email: string; 
+    type: 'register' | 'login' | 'resetPassword'
+  }) => {
+    try {
+      const response = await sendVerificationCode(email, type);
+      return response;
+    } catch (err: any) {
+      throw new Error(err.message || '发送验证码失败');
+    }
+  }
+);
+
+// 验证验证码
+export const verify = atom(
+  null,
+  async (get, set, { 
+    email, 
+    code 
+  }: { 
+    email: string; 
+    code: string;
+  }) => {
+    try {
+      const response = await verifyCode(email, code);
+      return response;
+    } catch (err: any) {
+      throw new Error(err.message || '验证码验证失败');
+    }
+  }
+);
+
+// 重置密码
+export const resetPass = atom(
+  null,
+  async (get, set, { 
+    email, 
+    code, 
+    password 
+  }: { 
+    email: string; 
+    code: string;
+    password: string;
+  }) => {
+    try {
+      const response = await resetPassword(email, code, password);
+      return response;
+    } catch (err: any) {
+      throw new Error(err.message || '重置密码失败');
+    }
+  }
+); 

@@ -1,0 +1,157 @@
+import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import type { ApiResponse, ErrorResponse, TokenResponse } from '@/types/api';
+
+// 创建 axios 实例
+const request = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api', // 从环境变量获取 API 地址
+  timeout: 15000, // 请求超时时间
+  withCredentials: true, // 允许跨域请求携带凭证
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// 请求拦截器
+request.interceptors.request.use(
+  (config: InternalAxiosRequestConfig) => {
+    // 从 localStorage 获取 token
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error: AxiosError) => {
+    return Promise.reject(error);
+  }
+);
+
+// 声明axios自定义泛型类型，使其返回我们的API响应格式
+declare module 'axios' {
+  export interface AxiosInstance {
+    get<T = any>(url: string, config?: any): Promise<ApiResponse<T>>;
+    post<T = any>(url: string, data?: any, config?: any): Promise<ApiResponse<T>>;
+    put<T = any>(url: string, data?: any, config?: any): Promise<ApiResponse<T>>;
+    delete<T = any>(url: string, config?: any): Promise<ApiResponse<T>>;
+    patch<T = any>(url: string, data?: any, config?: any): Promise<ApiResponse<T>>;
+  }
+}
+
+// 响应拦截器
+request.interceptors.response.use(
+  (response: AxiosResponse) => {
+    // 原始响应格式: { data: { success: boolean, message: string, data: any } }
+    // 转换后格式: { success: boolean, message: string, data: any }
+    const apiResponse = response.data as ApiResponse<any>;
+    
+    // 如果请求不成功，抛出错误
+    if (!apiResponse.success) {
+      return Promise.reject({
+        success: false,
+        message: apiResponse.message || '请求失败',
+        code: apiResponse.code || 400,
+      } as ErrorResponse);
+    }
+    
+    // 返回响应数据 - 这里直接返回后端的标准响应格式
+    return Promise.resolve(apiResponse) as unknown as Promise<AxiosResponse<any>>;
+  },
+  async (error: AxiosError<ApiResponse<any>>) => {
+    const { response } = error;
+    
+    if (response) {
+      const { status } = response;
+      const apiResponse = response.data;
+      
+      // 优先使用接口返回的错误信息
+      if (apiResponse && apiResponse.message) {
+        return Promise.reject({
+          success: false,
+          message: apiResponse.message,
+          code: apiResponse.code || status,
+        } as ErrorResponse);
+      }
+
+      // 处理特定的错误状态码
+      switch (status) {
+        case 401:
+          // Token 过期，尝试刷新
+          if (!window.location.pathname.includes('/auth/')) {
+            try {
+              const refresh_token = localStorage.getItem('refresh_token');
+              if (refresh_token) {
+                const originalRequest = error.config!;
+                // 防止循环刷新
+                if (!originalRequest._retry) {
+                  originalRequest._retry = true;
+                  const result = await axios.post<ApiResponse<TokenResponse>>('/auth/refresh', {
+                    refresh_token,
+                  });
+                  
+                  if (result.data && result.data.success && result.data.data) {
+                    const tokenData = result.data.data;
+                    localStorage.setItem('token', tokenData.access_token);
+                    if (tokenData.refresh_token) {
+                      localStorage.setItem('refresh_token', tokenData.refresh_token);
+                    }
+                    originalRequest.headers.Authorization = `Bearer ${tokenData.access_token}`;
+                    return request(originalRequest);
+                  }
+                }
+              }
+            } catch (refreshError) {
+              // 刷新失败，清除token并跳转到登录页
+              localStorage.removeItem('token');
+              localStorage.removeItem('refresh_token');
+              window.location.href = '/auth/login';
+              return Promise.reject(refreshError);
+            }
+          }
+          return Promise.reject({
+            success: false,
+            message: '登录已过期，请重新登录',
+            code: status,
+          } as ErrorResponse);
+        case 403:
+          return Promise.reject({
+            success: false,
+            message: '没有权限访问该资源',
+            code: status,
+          } as ErrorResponse);
+        case 404:
+          return Promise.reject({
+            success: false,
+            message: '请求的资源不存在',
+            code: status,
+          } as ErrorResponse);
+        case 500:
+          return Promise.reject({
+            success: false,
+            message: '服务器错误，请稍后再试',
+            code: status,
+          } as ErrorResponse);
+        default:
+          return Promise.reject({
+            success: false,
+            message: apiResponse?.message || '请求失败',
+            code: status,
+          } as ErrorResponse);
+      }
+    }
+
+    return Promise.reject({
+      success: false,
+      message: '网络错误，请检查您的网络连接',
+      code: -1,
+    } as ErrorResponse);
+  }
+);
+
+// 为请求配置添加重试标记
+declare module 'axios' {
+  export interface InternalAxiosRequestConfig {
+    _retry?: boolean;
+  }
+}
+
+export default request; 
