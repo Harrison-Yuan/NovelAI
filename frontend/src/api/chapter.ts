@@ -1,5 +1,5 @@
 import request from '@/utils/request';
-import type { PaginatedData, PaginationParams } from '@/types/api';
+import type { PaginationResponse as PaginatedData, PaginationQuery as PaginationParams } from '@/types/api';
 
 /**
  * 章节相关接口

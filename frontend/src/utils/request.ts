@@ -1,11 +1,14 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import type { ApiResponse, ErrorResponse, TokenResponse } from '@/types/api';
 
+// 判断当前环境
+const isProd = import.meta.env.MODE === 'production';
+
 // 创建 axios 实例
 const request = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api', // 从环境变量获取 API 地址
   timeout: 15000, // 请求超时时间
-  withCredentials: true, // 允许跨域请求携带凭证
+  withCredentials: !isProd, // 开发环境启用，生产环境禁用（除非确实需要）
   headers: {
     'Content-Type': 'application/json',
   },
@@ -84,7 +87,7 @@ request.interceptors.response.use(
                 // 防止循环刷新
                 if (!originalRequest._retry) {
                   originalRequest._retry = true;
-                  const result = await axios.post<ApiResponse<TokenResponse>>('/auth/refresh', {
+                  const result = await axios.post<ApiResponse<TokenResponse>>('/api/auth/refresh', {
                     refresh_token,
                   });
                   

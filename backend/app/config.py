@@ -1,77 +1,38 @@
-from pydantic_settings import BaseSettings
-from typing import List, Optional
-from functools import lru_cache
+# 已废弃: 此文件将被移除，请使用 app/core/settings.py
+# 为了兼容性保留此文件，但不再使用其中的配置
 
-class Settings(BaseSettings):
-    # 项目基本信息
-    PROJECT_NAME: str = "Novel Creation Assistant"
-    VERSION: str = "1.0.0"
-    DESCRIPTION: str = "An AI-powered novel creation platform"
-    API_V1_STR: str = "/api"
-    DEBUG: bool = False
+import os
+import logging
 
-    # 数据库配置
-    DATABASE_URL: str = "postgresql://bq_yuan:bq_yuan@localhost:5432/novel_db"
-    DATABASE_POOL_SIZE: int = 5
-    DATABASE_MAX_OVERFLOW: int = 10
-    DATABASE_POOL_TIMEOUT: int = 30
+# 配置日志
+logger = logging.getLogger(__name__)
+logger.warning("加载应用配置")
+logger.warning("警告: config.py 已废弃，请使用 app.core.settings")
 
-    # Redis配置（可选）
-    REDIS_URL: Optional[str] = None
-    REDIS_MAX_CONNECTIONS: int = 10
+# 从新模块导入设置
+try:
+    from app.core.settings import (
+        PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR,
+        SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
+        DATABASE_URL, CORS_ORIGINS, CORS_ALLOW_CREDENTIALS,
+        CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS
+    )
+except ImportError:
+    logger.error("无法导入 app.core.settings")
     
-    # JWT配置
-    SECRET_KEY: str = "dev-secret-key-123"
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # 兼容性默认值
+    PROJECT_NAME = "Novel Creation Assistant"
+    DESCRIPTION = "An AI-powered novel creation platform"
+    VERSION = "1.0.0"
+    API_V1_STR = "/api"
     
-    # Resend邮件配置
-    RESEND_API_KEY: str
-    MAIL_FROM: str = "Novel AI <verification@cosvast.cn>"
+    SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key-123")
+    ALGORITHM = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES = 30
     
-    # AI服务配置
-    OPENAI_API_KEY: Optional[str] = None
-    OPENAI_MODEL: str = "gpt-4"
-    OPENAI_TEMPERATURE: float = 0.7
-    OPENAI_MAX_TOKENS: int = 2000
+    DATABASE_URL = "sqlite:///./sqlite_db.db"
     
-    # 文件上传配置
-    UPLOAD_DIR: str = "uploads"
-    MAX_UPLOAD_SIZE: int = 5 * 1024 * 1024  # 5MB
-    ALLOWED_EXTENSIONS: List[str] = ["jpg", "jpeg", "png", "gif"]
-    
-    # CORS配置
-    CORS_ORIGINS: List[str] = ["http://localhost:5173"]
-    CORS_ALLOW_CREDENTIALS: bool = True
-    CORS_ALLOW_METHODS: List[str] = ["*"]
-    CORS_ALLOW_HEADERS: List[str] = ["*"]
-    
-    # 缓存配置
-    CACHE_TYPE: str = "memory"  # 默认使用内存缓存
-    CACHE_DEFAULT_TIMEOUT: int = 300
-    CACHE_KEY_PREFIX: str = "novel_cache:"
-    
-    # 安全配置
-    SECURITY_PASSWORD_SALT: str = "dev-password-salt"
-    SECURITY_PASSWORD_HASH: str = "bcrypt"
-    SECURITY_TOKEN_AUTHENTICATION_HEADER: str = "Authorization"
-    SECURITY_TOKEN_AUTHENTICATION_KEY: str = "Bearer"
-    
-    # 日志配置
-    LOG_LEVEL: str = "DEBUG"
-    LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    LOG_FILE: str = "logs/app.log"
-    LOG_MAX_BYTES: int = 10 * 1024 * 1024  # 10MB
-    LOG_BACKUP_COUNT: int = 5
-
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
-        extra = "ignore"
-
-@lru_cache()
-def get_settings() -> Settings:
-    return Settings()
-
-settings = get_settings() 
+    CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    CORS_ALLOW_CREDENTIALS = True
+    CORS_ALLOW_METHODS = ["*"]
+    CORS_ALLOW_HEADERS = ["*"]

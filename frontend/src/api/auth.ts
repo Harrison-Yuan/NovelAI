@@ -11,7 +11,7 @@ import type { TokenResponse, UserInfo, ApiResponse } from '@/types/api';
  * @param type - 验证码类型，目前后端API忽略此参数
  */
 export const sendVerificationCode = async (email: string, type: 'register' | 'login' | 'resetPassword') => {
-  return request.post<ApiResponse>('/api/v1/users/verify-email', { email });
+  return request.post<ApiResponse>('/api/users/verify-email', { email });
 };
 
 /**
@@ -20,7 +20,7 @@ export const sendVerificationCode = async (email: string, type: 'register' | 'lo
  * @param code - 验证码
  */
 export const verifyCode = async (email: string, code: string) => {
-  return request.post<ApiResponse>('/api/v1/users/verify-code', { email, code });
+  return request.post<ApiResponse>('/api/users/verify-code', { email, code });
 };
 
 /**
@@ -61,20 +61,42 @@ export const register = async (
  * @param password - 密码
  */
 export const login = async (email: string, password: string) => {
-  const response = await request.post<TokenResponse>('/api/v1/users/login', { 
-    email, 
-    password 
-  });
+  // 判断环境
+  const isProd = import.meta.env.MODE === 'production';
   
-  // 登录成功，保存token
-  if (response.success && response.data) {
-    localStorage.setItem('token', response.data.access_token);
-    if (response.data.refresh_token) {
-      localStorage.setItem('refresh_token', response.data.refresh_token);
+  try {
+    // 使用axios并根据环境设置withCredentials
+    const response = await request.post<TokenResponse>('/api/users/login', { 
+      email, 
+      password 
+    }, {
+      withCredentials: !isProd,  // 开发环境启用，生产环境禁用
+    });
+    
+    // 登录成功，保存token
+    if (response.success && response.data) {
+      localStorage.setItem('token', response.data.access_token);
+      if (response.data.refresh_token) {
+        localStorage.setItem('refresh_token', response.data.refresh_token);
+      }
     }
+    
+    return response;
+  } catch (error: any) {
+    // 检查是否为用户不存在的错误
+    if (error.code === 404) {
+      // 用户不存在，提示去注册
+      throw {
+        success: false,
+        message: error.message || "该邮箱尚未注册，请先注册账号",
+        code: 404,
+        needRegister: true // 添加一个标记表示需要注册
+      };
+    }
+    
+    // 其他错误正常抛出
+    throw error;
   }
-  
-  return response;
 };
 
 /**
@@ -83,7 +105,7 @@ export const login = async (email: string, password: string) => {
  */
 export const getCurrentUser = async (): Promise<ApiResponse<UserInfo>> => {
   try {
-    return request.get<UserInfo>('/api/auth/me');
+    return request.get<UserInfo>('/api/users/me');
   } catch (error) {
     throw error;
   }
@@ -117,13 +139,16 @@ export const refreshToken = async () => {
  * 退出登录
  */
 export const logout = async () => {
-  const refreshToken = localStorage.getItem('refresh_token');
-  if (refreshToken) {
-    await request.post('/api/auth/logout', { refresh_token: refreshToken });
+  try {
+    // 调用登出接口，无需传递任何数据
+    await request.post('/api/users/logout');
+  } catch (error) {
+    console.error('Logout error:', error);
+  } finally {
+    // 无论接口调用成功与否，都清除本地存储的令牌
+    localStorage.removeItem('token');
+    localStorage.removeItem('refresh_token');
   }
-  
-  localStorage.removeItem('token');
-  localStorage.removeItem('refresh_token');
 };
 
 /**
@@ -145,7 +170,7 @@ export const resetPassword = async (email: string, code: string, password: strin
   }
   
   // 调用重置密码API
-  const response = await request.post<ApiResponse>('/api/v1/users/reset-password', {
+  const response = await request.post<ApiResponse>('/api/users/reset-password', {
     email,
     code,
     password

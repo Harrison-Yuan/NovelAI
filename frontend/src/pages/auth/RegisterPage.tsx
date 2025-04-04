@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate, useLocation } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -19,20 +19,15 @@ import {
   Alert,
 } from "@mui/material";
 import { Visibility, VisibilityOff } from "@mui/icons-material";
-import { useRegister, useSendCode } from "@/store";
+import { useRegister, useSendCode, useVerifyCode } from "@/store";
 import { authStyles, combineStyles } from "@/styles/auth";
 import Logo from "@/components/common/Logo";
 const registerSchema = z
   .object({
     email: z.string().email("请输入有效的邮箱地址"),
     password: z.string().min(6, "密码至少需要6个字符"),
-    confirmPassword: z.string(),
     code: z.string().length(6, "验证码必须是6位数字"),
     username: z.string().min(2, "用户名至少需要2个字符").optional(),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: "两次输入的密码不一致",
-    path: ["confirmPassword"],
   });
 
 type RegisterForm = z.infer<typeof registerSchema>;
@@ -41,30 +36,42 @@ export default function RegisterPage() {
   const navigate = useNavigate();
   const register = useRegister();
   const sendCode = useSendCode();
+  const verifyCode = useVerifyCode();
+  const location = useLocation();
+  
+  // 从URL参数获取预填的邮箱地址
+  const searchParams = new URLSearchParams(location.search);
+  const prefilledEmail = searchParams.get('email') || '';
+  
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState("");
-  const [snackbarSeverity, setSnackbarSeverity] = useState<"success" | "error">(
-    "success"
-  );
+  const [snackbarSeverity, setSnackbarSeverity] = useState<"success" | "error">("success");
 
   const {
     register: registerField,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isValid },
     watch,
     setValue,
   } = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
     defaultValues: {
+      email: prefilledEmail, // 使用URL参数预填邮箱
       username: "",
     },
+    mode: "onChange", // 实时验证
   });
 
   const email = watch("email");
+  const code = watch("code");
+  
+  // 检查注册按钮是否可用
+  const isRegisterButtonEnabled = codeSent && !!code && code.length === 6 && isValid && !isLoading;
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -96,6 +103,7 @@ export default function RegisterPage() {
         setSnackbarSeverity("success");
         setSnackbarOpen(true);
         setCountdown(60);
+        setCodeSent(true);
       } else {
         setSnackbarMessage("验证码发送失败，请稍后重试");
         setSnackbarSeverity("error");
@@ -112,6 +120,11 @@ export default function RegisterPage() {
   };
 
   const handleRegisterSubmit = async (data: RegisterForm) => {
+    if (!codeSent || !data.code) {
+      setError("请先获取并输入验证码");
+      return;
+    }
+    
     try {
       setIsLoading(true);
       setError("");
@@ -197,6 +210,7 @@ export default function RegisterPage() {
                   </FormHelperText>
                 )}
               </FormControl>
+              
               <FormControl error={!!errors.username}>
                 <OutlinedInput
                   fullWidth
@@ -245,25 +259,6 @@ export default function RegisterPage() {
                 )}
               </FormControl>
 
-              <FormControl error={!!errors.confirmPassword}>
-                <OutlinedInput
-                  type={showPassword ? "text" : "password"}
-                  fullWidth
-                  placeholder="确认密码"
-                  {...registerField("confirmPassword")}
-                  sx={combineStyles(
-                    authStyles.input,
-                    !!errors.confirmPassword,
-                    authStyles.inputError
-                  )}
-                />
-                {errors.confirmPassword && (
-                  <FormHelperText sx={authStyles.helperText}>
-                    {errors.confirmPassword.message}
-                  </FormHelperText>
-                )}
-              </FormControl>
-
               <FormControl error={!!errors.code}>
                 <Stack direction="row" spacing={1}>
                   <OutlinedInput
@@ -295,7 +290,7 @@ export default function RegisterPage() {
             <Button
               type="submit"
               fullWidth
-              disabled={isLoading}
+              disabled={!isRegisterButtonEnabled}
               sx={authStyles.button}
             >
               {isLoading ? "处理中..." : "注册"}

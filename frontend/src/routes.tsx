@@ -11,6 +11,8 @@ import RegisterPage from "./pages/auth/RegisterPage";
 import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
 import AuthLayout from "./layouts/AuthLayout";
+import PaymentPage from "./pages/PaymentPage";
+import PaymentCallbackPage from "./pages/PaymentCallbackPage";
 
 // 懒加载工作台页面
 const WorksPage = lazy(() => import("./pages/workspace-new/WorksPage"));
@@ -48,6 +50,15 @@ export default function AppRoutes() {
         <Route index element={<HomePage />} />
         <Route path="pricing" element={<PricingPage />} />
         <Route path="features" element={<FeaturesPage />} />
+      </Route>
+
+      {/* 支付相关路由 */}
+      <Route path="/payment" element={<MainLayout />}>
+        <Route path="" element={<PaymentPage />} />
+        <Route path="callback" element={<PaymentCallbackPage />} />
+        <Route path="success" element={<PaymentCallbackPage />} />
+        <Route path="failed" element={<PaymentCallbackPage />} />
+        <Route path="processing" element={<PaymentCallbackPage />} />
       </Route>
 
       {/* 工作台布局 - 使用新设计的工作台 */}

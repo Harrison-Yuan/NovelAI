@@ -278,7 +278,7 @@ export default function PricingPage() {
                         ? "/auth/register"
                         : plan.buttonText === "联系我们"
                         ? "/contact"
-                        : "/auth/register"
+                        : `/payment?plan=${plan.title === "专业版" ? "pro" : "enterprise"}&cycle=${yearly ? "yearly" : "monthly"}`
                     }
                     fullWidth
                     variant={plan.buttonVariant}

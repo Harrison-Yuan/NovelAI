@@ -1,0 +1,395 @@
+# AINovel项目 - Cursor规则文件
+
+## 项目角色与职责
+
+### 项目定位
+AINovel是一个面向网文创作者的智能辅助创作平台，帮助作者进行小说构思、大纲管理、角色塑造、世界观建设和内容创作。尽可能让用户少输入，多让用户一键创建，一键配置
+
+### 目标用户
+- 网络小说创作者
+- 有创作意愿但缺乏系统工具的业余作者
+- 内容编辑和出版社工作人员
+
+### 技术特点
+- 前后端分离架构
+- 前端使用React+TypeScript，结合TailwindCSS和HeadlessUI
+- 后端使用Python+FastAPI，提供RESTful API
+- 数据库使用PostgreSQL存储用户数据与创作内容
+
+## 项目初始化
+
+### 前端初始化
+```bash
+# 创建前端项目
+mkdir -p frontend
+cd frontend
+pnpm create vite . --template react-ts
+pnpm install
+
+# 安装必要依赖
+pnpm add axios react-router-dom @headlessui/react tailwindcss postcss autoprefixer
+pnpm add -D clsx tailwind-merge typescript @types/react @types/react-dom @types/node
+pnpm add vitest @testing-library/react @testing-library/jest-dom --dev
+
+# 配置Tailwind
+npx tailwindcss init -p
+```
+
+### 后端初始化
+```bash
+# 创建后端项目
+mkdir -p backend
+cd backend
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
+
+# 安装依赖
+pip install fastapi uvicorn[standard] sqlalchemy psycopg2-binary alembic pydantic python-jose[cryptography] passlib[bcrypt] python-multipart
+pip freeze > requirements.txt
+
+# 初始化数据库迁移
+alembic init alembic
+```
+
+### 环境变量配置
+前端(.env):
+```
+VITE_API_BASE_URL=http://localhost:8000
+VITE_RECAPTCHA_SITE_KEY=your_site_key_here
+```
+
+后端(.env):
+```
+DATABASE_URL=postgresql://user:password@localhost/ainovel
+SECRET_KEY=your_secret_key_here
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+RECAPTCHA_SECRET_KEY=your_secret_key_here
+SMTP_USER=your_email@example.com
+SMTP_PASSWORD=your_email_password
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+```
+
+## 项目结构
+
+### 前端结构
+```
+frontend/
+├── public/                  # 静态资源
+├── src/
+│   ├── api/                 # API调用封装
+│   ├── assets/              # 图片、SVG等资源文件
+│   ├── components/          # 共享组件
+│   │   ├── common/          # 通用组件(Logo等)
+│   │   ├── auth/            # 认证相关组件
+│   │   └── workspace-new/   # 工作空间新版组件
+│   │       ├── layouts/     # 布局组件
+│   │       └── pages/       # 页面组件
+│   ├── hooks/               # 自定义React Hooks
+│   ├── pages/               # 旧版页面组件
+│   ├── routes/              # 路由配置
+│   ├── store/               # 全局状态管理
+│   ├── styles/              # 全局样式
+│   ├── types/               # TypeScript类型定义
+│   ├── utils/               # 工具函数
+│   ├── App.tsx              # 应用入口组件
+│   ├── main.tsx             # 应用入口文件
+│   └── vite-env.d.ts        # Vite环境类型定义
+├── index.html               # HTML模板
+├── package.json             # 依赖管理
+├── tsconfig.json            # TypeScript配置
+└── vite.config.ts           # Vite配置
+```
+
+### 后端结构
+```
+backend/
+├── alembic/                 # 数据库迁移
+├── app/                     # 应用代码
+│   ├── api/                 # API路由
+│   │   ├── v1/              # API版本1
+│   │   │   ├── endpoints/   # API端点
+│   │   │   └── router.py    # 路由注册
+│   │   └── auth/            # 认证相关路由
+│   ├── core/                # 核心配置
+│   │   ├── config.py        # 应用配置
+│   │   └── security.py      # 安全相关
+│   ├── db/                  # 数据库
+│   │   ├── base.py          # 基础模型
+│   │   └── session.py       # 会话管理
+│   ├── models/              # 数据模型
+│   ├── schemas/             # Pydantic模式
+│   ├── services/            # 业务逻辑服务
+│   └── utils/               # 工具函数
+│       └── auth.py          # 认证工具
+├── .env                     # 环境变量
+├── alembic.ini              # Alembic配置
+├── requirements.txt         # 依赖列表
+└── run.py                   # 应用入口
+```
+
+## 设计规范
+
+### 颜色方案
+使用TailwindCSS内置的色彩系统，主要颜色：
+- 主色：indigo-600 (#6366F1)
+- 辅助色：purple-500 (#A855F7)
+- 背景色：
+  - 主背景：gray-900 (#111827)
+  - 卡片背景：gray-800 (#1F2937)
+  - 次要背景：gray-700 (#374151)
+- 文字颜色：
+  - 主文字：white (#FFFFFF)
+  - 次要文字：gray-300 (#D1D5DB)
+  - 淡色文字：gray-400 (#9CA3AF)
+
+### 组件设计
+- 所有组件使用函数式组件和React Hooks
+- 使用Tailwind的组合实用工具优先开发
+- 复杂UI组件使用HeadlessUI库
+- 使用clsx和tailwind-merge工具合并类名
+
+### Logo设计
+Logo包含书本和魔法元素，支持以下变体：
+- 色彩模式：light、dark、color
+- 尺寸：sm、md、lg、xl
+
+## 功能模块
+
+### 认证系统
+- 基于JWT的登录/注册
+- 邮箱验证码流程
+- reCAPTCHA集成
+- 密码重置
+- 记住登录状态
+
+### 作品管理
+- 作品列表展示
+- 创建新作品
+- 编辑作品信息
+- 导出作品内容
+- 删除作品
+
+### 素材库
+- 多类型素材管理：参考资料、图片、文字、音频
+- 标签系统
+- 搜索和筛选
+- 导入外部资源
+
+### 大纲管理
+- 分层级大纲结构
+- 章节管理
+- 多种大纲模板
+- 关联到特定作品
+
+### 角色系统
+- 角色档案管理
+- 角色关系图
+- 角色设定模板
+- 角色标签和分类
+
+### 世界观构建
+- 世界元素分类管理
+- 多种世界观元素类型
+- 与作品关联
+- 标签系统
+
+## 开发注意事项
+
+### 编码风格
+- 使用TypeScript严格模式
+- 函数和变量使用camelCase命名
+- 组件使用PascalCase命名
+- 文件名与导出的主组件名保持一致
+- 使用ESLint和Prettier保持代码风格一致
+
+### React最佳实践
+- 组件拆分合理，保持单一职责
+- 使用React.memo优化渲染性能
+- 使用React.lazy和Suspense进行代码分割
+- 自定义Hook抽取通用逻辑
+- 使用Jotai管理全局状态
+- 使用Zod进行表单验证
+- 开发原则是有高的扩展性和可维护性，组件要足够通用，不要过度封装，不要过度设计
+- 使用TailwindCSS进行样式管理
+- 兼容移动端
+- 多水流动效，多动画效果，不要过度设计
+
+### API调用
+- 使用axios创建API客户端实例
+- 封装请求和响应拦截器
+- 统一错误处理
+- 使用TypeScript类型确保类型安全
+
+### 路由管理
+- 使用React Router v6管理路由
+- 实现路由懒加载
+- 实现路由守卫（认证检查）
+- 嵌套路由组织页面结构
+
+### 状态管理
+- 本地状态使用useState
+- 复杂状态使用useReducer
+- 全局状态使用Jotai
+- 持久化状态存储在localStorage
+
+### 性能优化
+- 使用React.memo避免不必要的重渲染
+- 使用useCallback和useMemo缓存函数和计算结果
+- 使用react-query缓存API请求结果
+- 虚拟化长列表减少DOM节点
+
+## 测试策略
+
+### 单元测试
+- 使用Vitest进行单元测试
+- 测试关键业务逻辑和工具函数
+- 使用测试覆盖率报告确保覆盖率
+
+### 组件测试
+- 使用@testing-library/react测试UI组件
+- 测试组件渲染和交互行为
+- 模拟API调用和状态变化
+
+### E2E测试
+- 使用Cypress进行端到端测试
+- 测试关键用户流程
+- 测试跨页面交互
+
+## 部署流程
+
+### 前端部署
+- 使用Vite构建生产版本
+- 配置环境变量注入不同环境
+- 部署到静态托管服务
+
+### 后端部署
+- 容器化部署（Docker + docker-compose）
+- 使用Gunicorn作为WSGI服务器
+- Nginx作为反向代理
+- 数据库使用托管PostgreSQL服务
+
+## 问题排查指南
+
+### 前端问题
+- 检查控制台错误日志
+- 检查网络请求状态
+- 验证环境变量配置
+- 检查依赖版本兼容性
+
+### 后端问题
+- 检查服务器日志
+- 验证数据库连接
+- 测试API端点响应
+- 检查权限和配置
+
+## 扩展计划
+
+### 短期计划
+- 完善现有UI组件库
+- 实现AI辅助写作功能
+- 添加数据可视化统计分析
+- 改进响应式布局支持更多设备
+
+### 中期计划
+- 添加多语言支持
+- 实现团队协作功能
+- 集成第三方发布渠道
+- 开发移动应用版本
+
+### 长期计划
+- 构建创作者社区
+- 开发内容变现渠道
+- 引入更多AI能力模型
+- 扩展到更多内容创作领域
+
+## 项目命名规范
+
+### 组件命名
+- 页面组件：[Name]Page.tsx
+- 布局组件：[Name]Layout.tsx
+- 通用组件：[Name].tsx
+- 表单组件：[Name]Form.tsx
+- 弹窗组件：[Name]Modal.tsx
+
+### 文件夹命名
+- 使用小写字母和连字符
+- 功能模块使用名词单数
+- 组件集合使用名词复数
+
+### API端点命名
+- RESTful风格
+- 资源使用复数形式
+- 使用kebab-case命名
+
+## 技术债务管理
+
+- 使用TODO和FIXME注释标记待改进地方
+- 定期重构复杂组件和逻辑
+- 定期更新依赖和安全补丁
+- 删除未使用的代码和资源
+
+## Logo与品牌指南
+
+Logo定义于frontend/src/components/common/Logo.tsx，包含以下特点：
+- 书本形状代表创作平台
+- 魔法元素代表AI辅助能力
+- 渐变色彩现代感和科技感
+- 响应式设计适应不同场景
+
+更多品牌资源位于frontend/src/assets/目录，包括:
+- logo.svg：向量格式Logo
+- 网站favicon使用同一个Logo
+
+## 路由结构
+
+```
+/auth/
+  /login        - 登录页
+  /register     - 注册页
+  /reset        - 密码重置
+  /verify       - 邮箱验证
+
+/workspace/     - 工作空间 (旧版)
+  /works        - 作品管理
+  /materials    - 素材库
+  /outlines     - 大纲管理
+  /characters   - 角色系统
+  /worldbuilding - 世界观构建
+  /analytics    - 统计分析
+  /profile      - 个人资料
+  /settings     - 账号设置
+  /api-keys     - API密钥管理
+
+/workspace-new/ - 工作空间 (新版，使用TailwindCSS和HeadlessUI)
+  /works        - 作品管理
+  /materials    - 素材库
+  /outlines     - 大纲管理
+  /characters   - 角色系统
+  /worldbuilding - 世界观构建
+```
+
+## 状态管理
+
+### 认证状态
+- 用户信息
+- 登录状态
+- Token管理
+- 权限控制
+
+### 工作空间状态
+- 当前项目
+- 当前作品
+- 编辑状态
+- 界面设置 
+
+### AI生成代码原则
+- 路由中不包含的页面及时删除掉，保持项目清洁
+- 根据项目需求，尽可能的添加注释，方便后续维护
+- 代码最小化改动原则，非必要不改动其他代码
+- 新页面注意多使用已有组件，不要重复造轮子
+- 注意检查引入的组件是否需要安装，已引入组件是否存在
+- 创建新页面前先判断是否存在旧页面，如果存在旧页面则使用旧页面，否则会出现多页面重复不方便维护
+- 除非项目结构和样式出现极大变动，就创建新页面，删除旧页面  

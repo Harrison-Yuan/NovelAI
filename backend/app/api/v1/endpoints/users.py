@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
-from typing import Any, Dict
+from typing import Any, Dict, Optional, List
 import logging
 from app.services.verification_service import get_verification_service
 from app.services.email_service import get_email_service
@@ -9,6 +9,7 @@ from app.database import get_db
 from sqlalchemy.orm import Session
 from app.models import User
 from app.utils.auth import get_password_hash, verify_password
+from app.api.deps import get_current_user, get_optional_current_user
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -19,6 +20,16 @@ class ApiResponse(BaseModel):
     success: bool
     message: str
     data: Dict = {}
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "success": True,
+                "message": "操作成功",
+                "data": {}
+            }
+        }
+    }
 
 class ErrorResponse(BaseModel):
     """标准错误响应格式"""
@@ -26,18 +37,56 @@ class ErrorResponse(BaseModel):
     message: str
     errors: Dict = {}
     code: int = 400
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "success": False,
+                "message": "操作失败",
+                "errors": {},
+                "code": 400
+            }
+        }
+    }
 
 class EmailVerificationRequest(BaseModel):
     email: EmailStr
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com"
+            }
+        }
+    }
 
 class EmailVerificationCode(BaseModel):
     email: EmailStr
     code: str
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com",
+                "code": "123456"
+            }
+        }
+    }
 
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str
     password: str
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com",
+                "code": "123456",
+                "password": "newpassword"
+            }
+        }
+    }
 
 @router.post("/verify-email", response_model=ApiResponse, status_code=status.HTTP_200_OK)
 async def request_email_verification(request: EmailVerificationRequest) -> Any:
@@ -188,7 +237,7 @@ async def register_user(registration: EmailVerificationCode, password: str, name
         from datetime import timedelta
         from app.core.config import settings
         
-        access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        access_token_expires = timedelta(minutes=int(settings.ACCESS_TOKEN_EXPIRE_MINUTES))
         access_token = create_access_token(
             data={"sub": new_user.email}, expires_delta=access_token_expires
         )
@@ -226,8 +275,8 @@ async def login_user(credentials: Dict[str, str], db: Session = Depends(get_db))
         if not email or not password:
             logger.warning("登录失败: 缺少必要的登录凭证")
             return ErrorResponse(
-                message="缺少邮箱或密码",
-                code=400
+                success=False,
+                message="缺少邮箱或密码"
             )
         
         # 查找用户
@@ -235,26 +284,36 @@ async def login_user(credentials: Dict[str, str], db: Session = Depends(get_db))
         if not user:
             logger.warning(f"登录失败: 用户不存在 {email}")
             return ErrorResponse(
-                message="邮箱或密码错误",
-                code=401
+                success=False,
+                message="邮箱或密码错误"
             )
         
         # 验证密码
         if not verify_password(password, user.password):
             logger.warning(f"登录失败: 密码错误 {email}")
             return ErrorResponse(
-                message="邮箱或密码错误",
-                code=401
+                success=False,
+                message="邮箱或密码错误"
             )
         
         # 生成访问令牌
         from app.core.security import create_access_token
         from datetime import timedelta
-        from app.core.config import settings
+        from app.core.settings import ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
         
-        access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        # 使用类型安全的配置值
+        access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        refresh_token_expires = timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+        
+        # 创建访问令牌
         access_token = create_access_token(
-            data={"sub": user.email}, expires_delta=access_token_expires
+            data={"sub": str(user.id)}, expires_delta=access_token_expires
+        )
+        
+        # 创建刷新令牌
+        refresh_token = create_access_token(
+            data={"sub": str(user.id), "refresh": True}, 
+            expires_delta=refresh_token_expires
         )
         
         logger.info(f"用户登录成功: {email}")
@@ -262,9 +321,10 @@ async def login_user(credentials: Dict[str, str], db: Session = Depends(get_db))
             success=True,
             message="登录成功",
             data={
-                "email": email,
                 "access_token": access_token,
                 "token_type": "bearer",
+                "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,  # 转换为秒
+                "refresh_token": refresh_token,
                 "user": {
                     "id": user.id,
                     "email": user.email,
@@ -275,8 +335,8 @@ async def login_user(credentials: Dict[str, str], db: Session = Depends(get_db))
     except Exception as e:
         logger.error(f"用户登录过程中出错: {str(e)}")
         return ErrorResponse(
-            message=f"登录失败: {str(e)}",
-            code=500
+            success=False,
+            message=f"登录失败: {str(e)}"
         )
 
 @router.get("/test", response_model=ApiResponse)
@@ -289,4 +349,44 @@ async def test_endpoint() -> Any:
         success=True,
         message="API测试成功",
         data={"timestamp": str(datetime.now())}
+    )
+
+@router.get("/me", response_model=ApiResponse)
+def get_current_user_info(
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """
+    获取当前登录用户信息
+    """
+    logger.info(f"获取用户信息: {current_user.email}")
+    
+    # 处理可能缺失的字段
+    user_data = {
+        "id": current_user.id,
+        "email": current_user.email,
+        "name": current_user.name,
+        "is_active": getattr(current_user, "is_active", True),  # 提供默认值，避免字段不存在的情况
+        "created_at": current_user.created_at,
+        "updated_at": current_user.updated_at,
+    }
+    
+    return ApiResponse(
+        success=True,
+        message="获取用户信息成功",
+        data=user_data
+    )
+
+@router.post("/logout", response_model=ApiResponse)
+def logout_user() -> dict:
+    """
+    用户登出
+    
+    客户端应当删除本地存储的令牌
+    服务端无需处理，只返回成功响应
+    """
+    logger.info("用户登出")
+    return ApiResponse(
+        success=True,
+        message="登出成功",
+        data={}
     ) 

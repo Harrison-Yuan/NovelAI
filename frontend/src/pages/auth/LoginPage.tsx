@@ -172,8 +172,13 @@ export default function LoginPage() {
         recaptchaToken: recaptchaToken || `fallback_${Date.now()}`,
       });
       navigate("/workspace");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "登录失败");
+    } catch (err: any) {
+      // 检查是否是需要注册的错误
+      if (err.needRegister) {
+        setError(`${err.message} 👉 <a href="/auth/register?email=${encodeURIComponent(data.email)}" class="text-indigo-400 hover:text-indigo-300">立即注册</a>`);
+      } else {
+        setError(err instanceof Error ? err.message : "登录失败");
+      }
     }
   };
 
@@ -295,9 +300,8 @@ export default function LoginPage() {
                         color="error"
                         align="center"
                         sx={authStyles.errorText}
-                      >
-                        {error}
-                      </Typography>
+                        dangerouslySetInnerHTML={{ __html: error }}
+                      />
                     )}
 
                     <Button type="submit" fullWidth sx={authStyles.button}>

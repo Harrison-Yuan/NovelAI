@@ -1,52 +1,32 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Menu } from "@headlessui/react";
 import { twMerge } from "tailwind-merge";
 import { clsx } from "clsx";
+import axios from "axios";
 
 // 工具函数合并tailwind类
 const cn = (...inputs: (string | undefined | null | false)[]) => {
   return twMerge(clsx(inputs));
 };
 
-// 示例数据
-const works = [
-  {
-    id: 1,
-    title: "永恒的记忆",
-    cover:
-      "https://images.unsplash.com/photo-1518791841217-8f162f1e1131?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=60",
-    description:
-      "在一个记忆可以被编辑的未来世界，一位记忆技师发现了自己被删除的记忆片段，揭开了一个关于身份和真相的谜团。",
-    wordCount: 120000,
-    chapterCount: 32,
-    lastUpdated: "2023-10-15",
-    status: "进行中",
-  },
-  {
-    id: 2,
-    title: "星辰之海",
-    cover:
-      "https://images.unsplash.com/photo-1534447677768-be436bb09401?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=60",
-    description:
-      "一支星际探索队在远离地球的星系发现了一个神秘的外星文明遗迹，他们必须解开这个文明的秘密才能拯救人类。",
-    wordCount: 85000,
-    chapterCount: 24,
-    lastUpdated: "2023-09-28",
-    status: "已完成",
-  },
-  {
-    id: 3,
-    title: "雨季的城市",
-    cover:
-      "https://images.unsplash.com/photo-1514924013411-cbf25faa35bb?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=60",
-    description:
-      "在一个总是下雨的城市里，一个侦探试图解开连环失踪案，同时也在与自己的过去和梦魇作斗争。",
-    wordCount: 45000,
-    chapterCount: 12,
-    lastUpdated: "2023-11-02",
-    status: "构思中",
-  },
-];
+// 作品类型定义
+interface Work {
+  id: number;
+  title: string;
+  type: string;
+  style: string;
+  concept: string;
+  content?: string;
+  created_at: string;
+  updated_at: string;
+  // 添加UI需要的字段，从后端数据映射
+  cover?: string;
+  wordCount?: number;
+  chapterCount?: number;
+  description?: string;
+  status?: string;
+  lastUpdated?: string;
+}
 
 // 状态标签颜色
 const statusColors: Record<string, string> = {
@@ -57,14 +37,148 @@ const statusColors: Record<string, string> = {
   已归档: "bg-gray-800 text-gray-400",
 };
 
+// 默认封面图片
+const DEFAULT_COVER = "https://images.unsplash.com/photo-1518791841217-8f162f1e1131?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=60";
+
 export default function WorksPage() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [works, setWorks] = useState<Work[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // 在组件挂载时从API获取作品列表
+  useEffect(() => {
+    const fetchWorks = async () => {
+      setLoading(true);
+      try {
+        // 获取访问令牌
+        const token = localStorage.getItem('token');
+        if (!token) {
+          throw new Error('未登录，请先登录');
+        }
+
+        // 调用API获取作品列表
+        const response = await axios.get(`${import.meta.env.VITE_API_BASE_URL}/api/works`, {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+
+        if (response.data.success) {
+          // 处理作品数据，添加UI所需的字段
+          const fetchedWorks = response.data.data.items.map((work: any) => ({
+            ...work,
+            cover: DEFAULT_COVER, // 使用默认封面或随机生成
+            description: work.concept || '暂无描述',
+            wordCount: work.content ? work.content.length : 0,
+            chapterCount: Math.floor(Math.random() * 20) + 1, // 示例数据
+            status: getWorkStatus(work),
+            lastUpdated: new Date(work.updated_at).toLocaleDateString()
+          }));
+          setWorks(fetchedWorks);
+        } else {
+          throw new Error(response.data.message || '获取作品列表失败');
+        }
+      } catch (err: any) {
+        console.error('获取作品列表出错:', err);
+        setError(err.message || '获取作品列表失败');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchWorks();
+  }, []);
+
+  // 根据后端数据推断作品状态
+  const getWorkStatus = (work: Work): string => {
+    if (!work.concept) return '构思中';
+    if (work.content && work.content.length > 10000) return '已完成';
+    return '进行中';
+  };
+
+  // 创建新作品
+  const handleCreateWork = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        throw new Error('未登录，请先登录');
+      }
+
+      const response = await axios.post(
+        `${import.meta.env.VITE_API_BASE_URL}/api/works`,
+        {
+          title: "新作品 " + new Date().toLocaleString(),
+          genre: "小说",
+          description: "新的创作开始了..."
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          }
+        }
+      );
+
+      if (response.data.success) {
+        // 添加新创建的作品到列表
+        const newWork = {
+          ...response.data.data,
+          cover: DEFAULT_COVER,
+          description: response.data.data.concept || '暂无描述',
+          wordCount: 0,
+          chapterCount: 0,
+          status: '构思中',
+          lastUpdated: new Date().toLocaleDateString()
+        };
+        setWorks([newWork, ...works]);
+      } else {
+        throw new Error(response.data.message || '创建作品失败');
+      }
+    } catch (err: any) {
+      console.error('创建作品出错:', err);
+      alert(err.message || '创建作品失败');
+    }
+  };
+
+  // 删除作品
+  const handleDeleteWork = async (workId: number) => {
+    if (!confirm('确定要删除这个作品吗？此操作不可恢复。')) {
+      return;
+    }
+
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        throw new Error('未登录，请先登录');
+      }
+
+      const response = await axios.delete(
+        `${import.meta.env.VITE_API_BASE_URL}/api/works/${workId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      if (response.data.success) {
+        // 从列表中移除已删除的作品
+        setWorks(works.filter(work => work.id !== workId));
+      } else {
+        throw new Error(response.data.message || '删除作品失败');
+      }
+    } catch (err: any) {
+      console.error('删除作品出错:', err);
+      alert(err.message || '删除作品失败');
+    }
+  };
 
   // 过滤作品
   const filteredWorks = works.filter(
     (work) =>
       work.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      work.description.toLowerCase().includes(searchQuery.toLowerCase())
+      (work.description && work.description.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   return (
@@ -73,6 +187,7 @@ export default function WorksPage() {
         <h1 className="text-2xl font-bold text-white">我的作品</h1>
         <button
           type="button"
+          onClick={handleCreateWork}
           className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-md shadow focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           创建新作品
@@ -105,8 +220,33 @@ export default function WorksPage() {
         </div>
       </div>
 
+      {/* 加载中 */}
+      {loading && (
+        <div className="text-center py-12">
+          <div className="mx-auto h-16 w-16 text-gray-400 animate-spin">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+          </div>
+          <h3 className="mt-2 text-lg font-medium text-white">正在加载作品...</h3>
+        </div>
+      )}
+
+      {/* 错误信息 */}
+      {error && !loading && (
+        <div className="text-center py-12">
+          <div className="mx-auto h-16 w-16 text-red-400">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+            </svg>
+          </div>
+          <h3 className="mt-2 text-lg font-medium text-white">加载出错</h3>
+          <p className="mt-1 text-sm text-red-500">{error}</p>
+        </div>
+      )}
+
       {/* 作品网格 */}
-      {filteredWorks.length > 0 ? (
+      {!loading && !error && filteredWorks.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredWorks.map((work) => (
             <div
@@ -123,10 +263,10 @@ export default function WorksPage() {
                   <span
                     className={cn(
                       "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
-                      statusColors[work.status] || "bg-gray-800 text-gray-300"
+                      statusColors[work.status || '构思中'] || "bg-gray-800 text-gray-300"
                     )}
                   >
-                    {work.status}
+                    {work.status || '构思中'}
                   </span>
                 </div>
               </div>
@@ -140,9 +280,9 @@ export default function WorksPage() {
                 </p>
 
                 <div className="flex justify-between text-xs text-gray-500">
-                  <span>{work.wordCount.toLocaleString()} 字</span>
-                  <span>{work.chapterCount} 章节</span>
-                  <span>更新: {work.lastUpdated}</span>
+                  <span>{work.wordCount?.toLocaleString() || 0} 字</span>
+                  <span>{work.chapterCount || 0} 章节</span>
+                  <span>更新: {work.lastUpdated || new Date(work.updated_at).toLocaleDateString()}</span>
                 </div>
 
                 <div className="flex justify-between items-center pt-2">
@@ -178,7 +318,7 @@ export default function WorksPage() {
                           },
                           {
                             name: "删除作品",
-                            action: () => console.log("删除", work.id),
+                            action: () => handleDeleteWork(work.id),
                             danger: true,
                           },
                         ].map((item) => (
@@ -207,7 +347,7 @@ export default function WorksPage() {
             </div>
           ))}
         </div>
-      ) : (
+      ) : !loading && !error ? (
         <div className="text-center py-12">
           <div className="mx-auto h-16 w-16 text-gray-400">
             <svg
@@ -231,6 +371,7 @@ export default function WorksPage() {
           <div className="mt-6">
             <button
               type="button"
+              onClick={handleCreateWork}
               className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
             >
               <svg
@@ -250,7 +391,7 @@ export default function WorksPage() {
             </button>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

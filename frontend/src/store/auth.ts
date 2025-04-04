@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { StateCreator } from "zustand";
 
 interface LoginCredentials {
   email: string;
@@ -15,16 +14,18 @@ interface AuthState {
   setError: (error: string | null) => void;
 }
 
-export const useAuth = create<AuthState>((set: StateCreator<AuthState>) => ({
+export const useAuth = create<AuthState>((set) => ({
   token: localStorage.getItem("token"),
   error: null,
   login: async (credentials: LoginCredentials) => {
     try {
-      const response = await fetch("/api/auth/login", {
+      const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
+      const response = await fetch(`${apiBaseUrl}/api/auth/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
+        credentials: "include",
         body: JSON.stringify(credentials),
       });
 

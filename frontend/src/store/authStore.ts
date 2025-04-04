@@ -65,8 +65,19 @@ export const login = atom(
         throw new Error(response.message || '登录失败');
       }
     } catch (err: any) {
+      // 设置错误信息
       const errorMessage = err.message || '登录失败';
       set(errorAtom, errorMessage);
+      
+      // 检查是否是用户不存在的错误，需要注册
+      if (err.needRegister || err.code === 404) {
+        throw {
+          ...err,
+          message: errorMessage,
+          needRegister: true
+        };
+      }
+      
       throw new Error(errorMessage);
     } finally {
       set(loadingAtom, false);

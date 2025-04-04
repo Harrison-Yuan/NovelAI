@@ -1,0 +1,6 @@
+2025-04-04 01:26:31,260 - __main__ - INFO - 环境变量加载成功
+2025-04-04 01:26:31,338 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-04 01:26:31,347 - __main__ - INFO - 数据库初始化成功
+2025-04-04 01:26:31,347 - __main__ - INFO - 以开发模式启动服务器在端口 8001...
+INFO:     Will watch for changes in these directories: ['/Users/harrison/myDocument/novelai/backend/app']
+ERROR:    [Errno 48] Address already in use

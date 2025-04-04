@@ -1,10 +1,21 @@
 import openai
-from app.config import settings
+import os
+import logging
 
-openai.api_key = settings.OPENAI_API_KEY
+# 配置日志
+logger = logging.getLogger(__name__)
+
+# 尝试从环境变量获取API密钥
+openai.api_key = os.getenv("OPENAI_API_KEY", "")
+
+if not openai.api_key:
+    logger.warning("未设置OpenAI API密钥，AI功能将不可用")
 
 def generate_outline(concept: str, novel_type: str, style: str) -> str:
     """生成小说大纲"""
+    if not openai.api_key:
+        return "未配置OpenAI API密钥，无法生成大纲"
+        
     prompt = f"""
     请根据以下信息生成一个详细的小说大纲：
     
@@ -32,11 +43,14 @@ def generate_outline(concept: str, novel_type: str, style: str) -> str:
         )
         return response.choices[0].message.content
     except Exception as e:
-        print(f"OpenAI API Error: {str(e)}")
+        logger.error(f"OpenAI API Error: {str(e)}")
         return "大纲生成失败，请稍后重试"
 
 def generate_content(outline: str, novel_type: str, style: str) -> str:
     """根据大纲生成小说内容"""
+    if not openai.api_key:
+        return "未配置OpenAI API密钥，无法生成内容"
+        
     prompt = f"""
     请根据以下大纲生成小说开篇章节：
     
@@ -65,5 +79,5 @@ def generate_content(outline: str, novel_type: str, style: str) -> str:
         )
         return response.choices[0].message.content
     except Exception as e:
-        print(f"OpenAI API Error: {str(e)}")
-        return "内容生成失败，请稍后重试" 
+        logger.error(f"OpenAI API Error: {str(e)}")
+        return "内容生成失败，请稍后重试"

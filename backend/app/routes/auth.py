@@ -1,37 +1,69 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Cookie
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from datetime import timedelta
-from app.database import get_db
+from app.db.session import get_db
 from app.models import User
 from app.utils.auth import (
     verify_password,
     get_password_hash,
     create_access_token,
-    authenticate_user
+    authenticate_user,
+    validate_email,
+    validate_password
 )
-from app.config import settings
+from app.core.settings import ACCESS_TOKEN_EXPIRE_MINUTES, SECRET_KEY, ALGORITHM
 from app.utils.api import success_response, error_response, unauthorized
 from pydantic import BaseModel, EmailStr
 import jwt
 from jose import JWTError
-from typing import Optional
+from typing import Optional, Any, List, Dict
 
 class UserRegister(BaseModel):
     email: str
     password: str
     name: str
     code: str
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com",
+                "password": "strongpassword",
+                "name": "John Doe",
+                "code": "123456"
+            }
+        }
+    }
 
 class UserLogin(BaseModel):
     email: str
     password: str
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com",
+                "password": "strongpassword"
+            }
+        }
+    }
 
 class PasswordReset(BaseModel):
     email: EmailStr
     code: str
     password: str
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com",
+                "code": "123456",
+                "password": "newstrongpassword"
+            }
+        }
+    }
 
 router = APIRouter()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login/oauth")
@@ -41,7 +73,7 @@ async def get_current_user(
     db: Session = Depends(get_db)
 ) -> User:
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email: str = payload.get("sub")
         if email is None:
             raise HTTPException(status_code=401, detail="认证令牌无效")
@@ -106,7 +138,7 @@ async def register(
     db.refresh(user)
     
     # 生成访问令牌
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token_expires = timedelta(minutes=int(ACCESS_TOKEN_EXPIRE_MINUTES))
     access_token = create_access_token(
         data={"sub": user.email}, expires_delta=access_token_expires
     )
@@ -139,7 +171,7 @@ async def login_oauth(
             content=unauthorized("邮箱或密码不正确")
         )
     
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token_expires = timedelta(minutes=int(ACCESS_TOKEN_EXPIRE_MINUTES))
     access_token = create_access_token(
         data={"sub": user.email}, expires_delta=access_token_expires
     )
@@ -177,7 +209,7 @@ async def login(
             }
         )
     
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token_expires = timedelta(minutes=int(ACCESS_TOKEN_EXPIRE_MINUTES))
     access_token = create_access_token(
         data={"sub": user.email}, expires_delta=access_token_expires
     )

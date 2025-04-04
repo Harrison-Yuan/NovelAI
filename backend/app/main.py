@@ -1,51 +1,126 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from app.routes import auth, works, example_error_codes
-from app.api.v1.endpoints import users
-from app.database import engine
-from app.models import Base
-from app.middlewares.response_formatter import setup_middlewares
-from app.config import settings
 import logging
+from typing import List
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.api.v1.api import api_router
+# 从新的设置模块导入配置
+from app.core.settings import (
+    PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
+    CORS_ORIGINS, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, 
+    CORS_ALLOW_CREDENTIALS, CORS_EXPOSE_HEADERS,
+    DEBUG, ENV
+)
+
+# 导入数据库模型以确保在启动时加载
+from app.db.session import engine
+from app.models import Base, User, Work  # 从models.py导入Base和模型
+
+# 导入传统路由
+# from app.routes import auth as auth_routes
+# from app.routes import works as works_routes
 
 # 配置日志
-logging.basicConfig(level=logging.DEBUG)
+logging.basicConfig(
+    level=logging.INFO if DEBUG else logging.WARNING,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
 logger = logging.getLogger(__name__)
-logger.info("初始化FastAPI应用")
 
-# 创建数据库表
-Base.metadata.create_all(bind=engine)
+# 确保数据库表存在
+def setup_db():
+    """设置数据库，确保所有表存在"""
+    if ENV == "development":
+        logger.info("创建数据库表...")
+        Base.metadata.create_all(bind=engine)
+        logger.info("数据库表创建完成")
 
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    description=settings.DESCRIPTION,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-)
+# 自定义中间件处理CORS
+class CORSHeaderMiddleware(BaseHTTPMiddleware):
+    """自定义CORS头中间件，确保CORS头设置正确"""
+    
+    async def dispatch(self, request: Request, call_next) -> Response:
+        """处理请求并设置CORS头"""
+        # 调用下一个中间件或路由处理程序
+        response = await call_next(request)
+        
+        # 从请求中获取Origin头
+        origin = request.headers.get("origin")
+        
+        # 如果Origin头存在且在允许的源列表中，则设置具体的Origin
+        if origin and origin in CORS_ORIGINS:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true" if CORS_ALLOW_CREDENTIALS else "false"
+            
+            # 如果是预检请求，设置额外的头
+            if request.method == "OPTIONS":
+                response.headers["Access-Control-Allow-Methods"] = ", ".join(CORS_ALLOW_METHODS) if isinstance(CORS_ALLOW_METHODS, list) else CORS_ALLOW_METHODS
+                response.headers["Access-Control-Allow-Headers"] = ", ".join(CORS_ALLOW_HEADERS) if isinstance(CORS_ALLOW_HEADERS, list) else CORS_ALLOW_HEADERS
+                response.headers["Access-Control-Max-Age"] = "86400"  # 24小时缓存预检结果
+                
+        return response
 
-# 配置 CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],  # 允许的前端域名
-    allow_credentials=True,  # 允许携带凭证
-    allow_methods=["*"],    # 允许的 HTTP 方法
-    allow_headers=["*"],    # 允许的 HTTP 头
-)
+def create_app() -> FastAPI:
+    """创建FastAPI应用实例"""
+    
+    # 初始化FastAPI应用
+    app = FastAPI(
+        title=PROJECT_NAME,
+        description=DESCRIPTION,
+        version=VERSION,
+        docs_url="/docs" if ENV == "development" else None,  # 仅在开发环境启用文档
+        redoc_url="/redoc" if ENV == "development" else None,  # 仅在开发环境启用ReDoc
+    )
+    
+    # 添加自定义CORS中间件
+    app.add_middleware(CORSHeaderMiddleware)
+    
+    # 添加FastAPI的CORS中间件作为备份
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,  # 使用明确的源列表，不用通配符*
+        allow_credentials=CORS_ALLOW_CREDENTIALS,
+        allow_methods=CORS_ALLOW_METHODS,
+        allow_headers=CORS_ALLOW_HEADERS,
+        expose_headers=CORS_EXPOSE_HEADERS,
+        max_age=86400,  # 24小时缓存预检结果
+    )
+    
+    # 注册API路由
+    app.include_router(api_router, prefix=API_V1_STR)
+    
+    # 注册传统路由
+    # app.include_router(auth_routes.router, prefix=f"{API_V1_STR}/auth", tags=["auth"])
+    # app.include_router(works_routes.router, prefix=f"{API_V1_STR}/works-legacy", tags=["works-legacy"])
+    
+    @app.get("/")
+    async def root():
+        """应用根路径响应"""
+        return {
+            "name": PROJECT_NAME,
+            "version": VERSION,
+            "message": "Welcome to Novel Creation Assistant API",
+        }
+    
+    @app.get("/health")
+    async def health_check():
+        """健康检查端点"""
+        return {"status": "ok", "version": VERSION}
+    
+    # 添加应用启动事件
+    @app.on_event("startup")
+    async def startup_event():
+        """应用启动时执行的操作"""
+        logger.info(f"应用启动中，环境：{ENV}")
+        setup_db()
+        logger.info("应用启动完成")
+    
+    return app
 
-# 设置响应格式化中间件
-setup_middlewares(app)
+# 创建应用实例
+app = create_app()
 
-# 注册路由
-app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
-app.include_router(works.router, prefix="/api/works", tags=["works"])
-app.include_router(example_error_codes.router, prefix="/api/examples", tags=["examples"])
-app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
-
-@app.get("/")
-async def root():
-    return {"message": "Welcome to Novel Creation Assistant API"}
-
-# 健康检查
-@app.get("/health")
-async def health_check():
-    return {"status": "ok"} 
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True) 
