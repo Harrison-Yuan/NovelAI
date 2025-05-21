@@ -14,7 +14,7 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 # 导入模型
 from app.models import Base
-from app.database import SQLALCHEMY_DATABASE_URL
+from app.db.session import SQLALCHEMY_DATABASE_URL
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

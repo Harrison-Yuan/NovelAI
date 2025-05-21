@@ -8,6 +8,7 @@ from datetime import datetime
 from sqlalchemy.sql import func
 import enum
 from sqlalchemy.ext.declarative import declarative_base
+from app.utils.id_generator import generate_unique_hash_id
 
 # 定义枚举类型
 class ActionType(str, Enum):
@@ -57,7 +58,7 @@ class User(Base):
 class Work(Base):
     __tablename__ = "works"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     title = Column(String(255), nullable=False)
     type = Column(String(50), nullable=False)
     style = Column(String(50), nullable=False)
@@ -69,6 +70,17 @@ class Work(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     user = relationship("User", back_populates="works")
+    
+    def __init__(self, **kwargs):
+        """
+        初始化作品模型，自动生成哈希ID
+        
+        Args:
+            **kwargs: 模型属性
+        """
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
 
 class PaymentStatus(enum.Enum):
     PENDING = "pending"

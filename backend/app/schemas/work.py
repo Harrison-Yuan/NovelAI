@@ -28,7 +28,7 @@ class WorkUpdate(BaseModel):
 
 class WorkDBModel(BaseModel):
     """Work模型序列化Schema"""
-    id: int
+    id: str  # 修改为字符串类型，6位字母数字组合的哈希ID
     title: str
     type: str
     style: str
@@ -44,7 +44,7 @@ class WorkDBModel(BaseModel):
 
 class WorkInDB(WorkBase):
     """数据库中的作品模式"""
-    id: int
+    id: str  # 修改为字符串类型
     user_id: int
     tags: List[str] = Field(default_factory=list)
     cover_image: Optional[str] = None

@@ -8,7 +8,7 @@ from app.models import User
 
 router = APIRouter()
 
-@router.post("/", response_model=ApiResponse)
+@router.post("/create", response_model=ApiResponse)
 def create_outline(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -24,7 +24,7 @@ def create_outline(
         data={"id": 1}
     )
 
-@router.get("/", response_model=ApiResponse)
+@router.get("/list", response_model=ApiResponse)
 def get_outlines(
     work_id: Optional[int] = None,
     skip: int = Query(0, ge=0),

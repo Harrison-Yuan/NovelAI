@@ -190,7 +190,7 @@ export interface SubscriptionResponse {
  */
 export const createPayment = async (data: CreatePaymentRequest): Promise<PaymentResponse> => {
   try {
-    const response = await apiClient.post<PaymentResponse>('/api/payment/create', data);
+    const response = await apiClient.post<PaymentResponse>('/payment/create', data);
     return response as unknown as PaymentResponse;
   } catch (error: any) {
     console.error('创建支付订单失败:', error);
@@ -199,7 +199,7 @@ export const createPayment = async (data: CreatePaymentRequest): Promise<Payment
     if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
       console.log('尝试使用新token重新请求...');
       try {
-        const retryResponse = await apiClient.post<PaymentResponse>('/api/payment/create', data);
+        const retryResponse = await apiClient.post<PaymentResponse>('/payment/create', data);
         return retryResponse as unknown as PaymentResponse;
       } catch (retryError) {
         console.error('重试创建支付订单失败:', retryError);
@@ -218,7 +218,7 @@ export const createPayment = async (data: CreatePaymentRequest): Promise<Payment
  */
 export const getPaymentStatus = async (orderId: string): Promise<PaymentStatusResponse> => {
   try {
-    const response = await apiClient.get<PaymentStatusResponse>(`/api/payment/status/${orderId}`);
+    const response = await apiClient.get<PaymentStatusResponse>(`/payment/status/${orderId}`);
     return response as unknown as PaymentStatusResponse;
   } catch (error: any) {
     console.error('查询支付状态失败:', error);
@@ -227,7 +227,7 @@ export const getPaymentStatus = async (orderId: string): Promise<PaymentStatusRe
     if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
       console.log('尝试使用新token重新请求...');
       try {
-        const retryResponse = await apiClient.get<PaymentStatusResponse>(`/api/payment/status/${orderId}`);
+        const retryResponse = await apiClient.get<PaymentStatusResponse>(`/payment/status/${orderId}`);
         return retryResponse as unknown as PaymentStatusResponse;
       } catch (retryError) {
         console.error('重试查询支付状态失败:', retryError);
@@ -245,7 +245,7 @@ export const getPaymentStatus = async (orderId: string): Promise<PaymentStatusRe
  */
 export const getActiveSubscription = async (): Promise<SubscriptionResponse> => {
   try {
-    const response = await apiClient.get<SubscriptionResponse>('/api/payment/subscription/active');
+    const response = await apiClient.get<SubscriptionResponse>('/payment/subscription/active');
     return response as unknown as SubscriptionResponse;
   } catch (error: any) {
     console.error('获取订阅信息失败:', error);
@@ -254,7 +254,7 @@ export const getActiveSubscription = async (): Promise<SubscriptionResponse> => 
     if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
       console.log('尝试使用新token重新请求...');
       try {
-        const retryResponse = await apiClient.get<SubscriptionResponse>('/api/payment/subscription/active');
+        const retryResponse = await apiClient.get<SubscriptionResponse>('/payment/subscription/active');
         return retryResponse as unknown as SubscriptionResponse;
       } catch (retryError) {
         console.error('重试获取订阅信息失败:', retryError);

@@ -1,18 +1,22 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
+import logging
 
 from app.api.deps import get_db, get_current_user
 from app.schemas.work import WorkCreate, WorkUpdate, WorkResponse, WorkDBModel
 from app.models import User, Work  # 导入Work模型
 from app.middlewares import validate_resource_ownership
 
+# 设置日志记录
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 # 创建资源所有权验证器
 validate_work_ownership = validate_resource_ownership(Work)
 
-@router.post("/", response_model=WorkResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/create", response_model=WorkResponse, status_code=status.HTTP_201_CREATED)
 def create_work(
     work_data: WorkCreate,
     db: Session = Depends(get_db),
@@ -42,8 +46,8 @@ def create_work(
         data=work_data
     )
 
-@router.get("/", response_model=WorkResponse)
-def get_works(
+@router.get("/list", response_model=WorkResponse)
+def list_works(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     title: Optional[str] = None,
@@ -126,17 +130,46 @@ def update_work(
 
 @router.delete("/{work_id}", response_model=WorkResponse)
 def delete_work(
-    work: Work = Depends(validate_work_ownership),
-    db: Session = Depends(get_db)
+    work_id: str,  # 修改为字符串类型
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     """
     删除作品
     """
-    db.delete(work)
-    db.commit()
+    logger.info(f"尝试删除作品，ID: {work_id}，用户ID: {current_user.id}")
     
-    return WorkResponse(
-        success=True,
-        message="删除作品成功",
-        data=None
-    )
+    try:
+        # 首先检查作品是否存在且属于当前用户
+        work = db.query(Work).filter(Work.id == work_id, Work.user_id == current_user.id).first()
+        
+        if not work:
+            logger.warning(f"删除失败: 作品不存在或不属于当前用户，作品ID: {work_id}，用户ID: {current_user.id}")
+            return WorkResponse(
+                success=False,
+                message="作品不存在或您无权删除",
+                data=None
+            )
+        
+        # 记录要删除的作品信息，有助于调试
+        logger.info(f"找到要删除的作品: ID={work.id}, 标题='{work.title}', 用户ID={work.user_id}")
+        
+        # 执行删除操作
+        db.delete(work)
+        db.commit()
+        
+        logger.info(f"成功删除作品，ID: {work_id}")
+        
+        return WorkResponse(
+            success=True,
+            message="删除作品成功",
+            data=None
+        )
+    except Exception as e:
+        logger.error(f"删除作品时发生错误，作品ID: {work_id}，错误: {str(e)}")
+        db.rollback()
+        return WorkResponse(
+            success=False,
+            message=f"删除作品失败: {str(e)}",
+            data=None
+        )

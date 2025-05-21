@@ -18,7 +18,7 @@ export async function uploadFile(file: File, folder: string = 'general', isPubli
   formData.append('is_public', isPublic.toString());
   
   return request({
-    url: '/api/storage/upload',
+    url: '/storage/upload',
     method: 'POST',
     data: formData,
     headers: {
@@ -36,7 +36,7 @@ export async function uploadFile(file: File, folder: string = 'general', isPubli
  */
 export async function getFileList(folder: string = 'general', isPublic: boolean = true, recursive: boolean = true) {
   return request({
-    url: '/api/storage/files',
+    url: '/storage/files',
     method: 'GET',
     params: {
       folder,
@@ -54,7 +54,7 @@ export async function getFileList(folder: string = 'general', isPublic: boolean 
  */
 export async function deleteFile(filePath: string, isPublic: boolean = true) {
   return request({
-    url: `/api/storage/files/${encodeURIComponent(filePath)}`,
+    url: `/storage/files/${encodeURIComponent(filePath)}`,
     method: 'DELETE',
     params: {
       is_public: isPublic,
@@ -71,7 +71,7 @@ export async function deleteFile(filePath: string, isPublic: boolean = true) {
  */
 export async function getFileUrl(filePath: string, isPublic: boolean = false, expires: number = 3600) {
   return request({
-    url: `/api/storage/files/${encodeURIComponent(filePath)}/url`,
+    url: `/storage/files/${encodeURIComponent(filePath)}/url`,
     method: 'GET',
     params: {
       is_public: isPublic,

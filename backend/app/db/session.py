@@ -22,6 +22,9 @@ logger.info(f"数据库URL: {DATABASE_URL}")
 
 # 使用SQLite数据库
 sqlite_url = "sqlite:///./sqlite_db.db"
+# 导出用于 Alembic 迁移
+SQLALCHEMY_DATABASE_URL = sqlite_url
+
 logger.info(f"使用SQLite数据库: {sqlite_url}")
 engine = create_engine(
     sqlite_url,

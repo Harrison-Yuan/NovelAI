@@ -6,7 +6,9 @@ const isProd = import.meta.env.MODE === 'production';
 
 // 创建 axios 实例
 const request = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api', // 从环境变量获取 API 地址
+  // 修复API请求路径问题：环境变量VITE_API_BASE_URL已包含基础URL(http://localhost:8000)
+  // 后端API路由在main.py中配置在/api路径下，所以这里需要添加/api
+  baseURL: (import.meta.env.VITE_API_BASE_URL || '') + '/api', 
   timeout: 15000, // 请求超时时间
   withCredentials: false, // 默认关闭，需要时再单独开启
   headers: {
@@ -117,9 +119,10 @@ request.interceptors.response.use(
                 // 防止循环刷新
                 if (!originalRequest._retry) {
                   originalRequest._retry = true;
-                  const result = await axios.post<ApiResponse<TokenResponse>>('/api/auth/refresh', {
-                    refresh_token,
-                  });
+                                  // 使用request对象而不是直接使用axios，确保使用相同的baseURL
+                const result = await request.post<ApiResponse<TokenResponse>>('/users/refresh', {
+                  refresh_token,
+                });
                   
                   if (result.data && result.data.success && result.data.data) {
                     const tokenData = result.data.data;

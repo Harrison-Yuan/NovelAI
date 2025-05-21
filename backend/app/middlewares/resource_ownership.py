@@ -37,7 +37,7 @@ class ResourceOwnershipValidator:
         
     def __call__(
         self, 
-        resource_id: int, 
+        resource_id: str,  # 修改为字符串类型
         db: Session = Depends(get_db),
         current_user: User = Depends(get_current_user)
     ) -> Base:

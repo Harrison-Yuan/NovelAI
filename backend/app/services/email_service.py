@@ -81,6 +81,11 @@ class EmailService:
             # 验证邮件格式是否符合标准
             if not ('@' in EMAIL_FROM) and not ('<' in EMAIL_FROM and '>' in EMAIL_FROM):
                 logger.error(f"邮件地址格式错误: {EMAIL_FROM}，应为 'email@example.com' 或 'Name <email@example.com>' 格式")
+                # 尝试修正格式，假设是"Novel AI <email.cosvast.cn>"格式的错误
+                corrected_email = EMAIL_FROM
+                if "email.cosvast.cn" in EMAIL_FROM:
+                    corrected_email = EMAIL_FROM.replace("email.cosvast.cn", "email@cosvast.cn")
+                    logger.warning(f"已尝试修正邮件地址: {EMAIL_FROM} -> {corrected_email}")
                 return False
             
             # 使用格式化方法减少字符串拼接开销
@@ -89,6 +94,12 @@ class EmailService:
             
             # 处理EMAIL_FROM和EMAIL_FROM_NAME，去除可能的引号
             from_email = EMAIL_FROM.strip('"\'')
+            
+            # 检查并修正常见的邮件地址格式错误
+            if "email.cosvast.cn" in from_email:
+                from_email = from_email.replace("email.cosvast.cn", "email@cosvast.cn")
+                logger.warning(f"已自动修正邮件地址格式: {EMAIL_FROM} -> {from_email}")
+            
             from_name = EMAIL_FROM_NAME.strip('"\'')
             
             # 构建请求数据

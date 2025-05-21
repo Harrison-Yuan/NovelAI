@@ -13,7 +13,7 @@ import type { TokenResponse, UserInfo, ApiResponse } from '@/types/api';
 export const sendVerificationCode = async (email: string, type: 'register' | 'login' | 'resetPassword') => {
   try {
     // 不使用withCredentials，避免CORS错误
-    const response = await request.post<ApiResponse>('/api/users/verify-email', { email }, {
+    const response = await request.post<ApiResponse>('/users/verify-email', { email }, {
       withCredentials: false // 确保关闭withCredentials避免CORS错误
     });
     console.log('验证码发送响应:', response);
@@ -39,7 +39,7 @@ export const register = async (
 ) => {
   try {
     // 使用统一的请求格式，确保与后端API一致
-    const response = await request.post<TokenResponse>('/api/users/register', { 
+    const response = await request.post<TokenResponse>('/users/register', { 
       email, 
       password, 
       code,
@@ -71,7 +71,7 @@ export const register = async (
 export const login = async (email: string, password: string) => {
   try {
     // 使用axios但不设置withCredentials，避免CORS错误
-    const response = await request.post<TokenResponse>('/api/users/login', { 
+    const response = await request.post<TokenResponse>('/users/login', { 
       email, 
       password 
     }, {
@@ -110,7 +110,7 @@ export const login = async (email: string, password: string) => {
  */
 export const getCurrentUser = async (): Promise<ApiResponse<UserInfo>> => {
   try {
-    return request.get<UserInfo>('/api/users/me');
+    return request.get<UserInfo>('/users/me');
   } catch (error) {
     throw error;
   }
@@ -125,7 +125,7 @@ export const refreshToken = async () => {
     throw new Error('No refresh token found');
   }
   
-  const response = await request.post<TokenResponse>('/api/auth/refresh', { 
+  const response = await request.post<TokenResponse>('/auth/refresh', { 
     refresh_token: refreshToken 
   });
   
@@ -146,7 +146,7 @@ export const refreshToken = async () => {
 export const logout = async () => {
   try {
     // 调用登出接口，无需传递任何数据
-    await request.post('/api/users/logout');
+    await request.post('/users/logout');
   } catch (error) {
     console.error('Logout error:', error);
   } finally {
@@ -164,7 +164,7 @@ export const logout = async () => {
  * @returns 重置结果
  */
 export const resetPassword = async (email: string, code: string, password: string) => {
-  return request.post<ApiResponse>('/api/users/reset-password', {
+  return request.post<ApiResponse>('/users/reset-password', {
     email,
     code,
     password

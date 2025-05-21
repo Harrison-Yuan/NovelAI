@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { fetchWorks, deleteWork } from '@/api/works';
 
 interface Work {
-  id: number;
+  id: string;
   title: string;
   description: string;
   genre?: string;
@@ -88,7 +88,7 @@ export default function WorksPage() {
     }
   }, [navigate]);
 
-  const handleDeleteWork = async (id: number, e: React.MouseEvent) => {
+  const handleDeleteWork = async (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     
@@ -97,24 +97,41 @@ export default function WorksPage() {
     }
 
     try {
+      console.log(`尝试删除作品，ID: ${id}`);
       const response = await deleteWork(id);
+      
       if (response.success) {
+        console.log(`成功删除作品，ID: ${id}`);
         setWorks(works.filter(work => work.id !== id));
       } else {
+        console.error(`删除作品失败:`, response);
         alert(response.message || '删除作品失败');
       }
     } catch (err: any) {
+      console.error('删除作品时发生错误:', err);
+      
+      // 详细记录错误信息
+      if (err.code) console.error('错误代码:', err.code);
+      if (err.message) console.error('错误消息:', err.message);
+      if (err.originalResponse) console.error('原始响应:', err.originalResponse);
+      
       if (err.code === 401) {
         alert('登录已过期，请重新登录');
         navigate('/auth/login');
+      } else if (err.code === 422) {
+        // 处理验证错误
+        alert(`删除作品请求无效: ${err.message || '参数错误'}`);
+        console.error('422错误详情:', err);
+        
+        // 尝试刷新页面重新加载数据
+        window.location.reload();
       } else {
         alert(`删除作品失败: ${err.message || '未知错误'}`);
-        console.error('删除作品错误:', err);
       }
     }
   };
 
-  const handleEditWork = (id: number, e: React.MouseEvent) => {
+  const handleEditWork = (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     navigate(`/editor/${id}`);
