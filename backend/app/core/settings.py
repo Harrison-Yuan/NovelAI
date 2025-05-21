@@ -15,7 +15,7 @@ class AppSettings:
     """应用配置类，提供类型安全的配置访问方式"""
     
     def __init__(self):
-        """初始化配置，优先从环境变量加载"""
+        """初始化配置，直接从环境变量加载，保持原始变量名"""
         self._settings: Dict[str, Any] = {}
         self._cache: Dict[str, Any] = {}
         
@@ -23,12 +23,13 @@ class AppSettings:
         self._load_from_env()
         
     def _load_from_env(self) -> None:
-        """从环境变量加载配置，使用AINOVEL_前缀"""
+        """直接从环境变量加载配置，保持原始变量名，处理字符串值中的引号"""
         for key, value in os.environ.items():
-            if key.startswith("AINOVEL_"):
-                setting_key = key[8:]  # 移除前缀
-                self._settings[setting_key] = value
-                self._cache[setting_key] = value
+            # 如果是字符串且包含引号，去除引号
+            if isinstance(value, str):
+                value = value.strip('"\'')
+            self._settings[key] = value
+            self._cache[key] = value
     
     def _parse_value(self, value: Any, type_hint: type) -> Any:
         """将值按指定类型解析"""
@@ -123,32 +124,33 @@ def get_settings():
 
 settings = get_settings()
 
+# 直接使用原始环境变量名
 # 环境相关常量
 ENV = settings.get("ENV", "development", str)
-DEBUG = settings.get("DEBUG", ENV == "development", bool)
+DEBUG = settings.get("AINOVEL_DEBUG", ENV == "development", bool)
 
 # 项目基本信息
-PROJECT_NAME = settings.get("PROJECT_NAME", "Novel Creation Assistant", str)
-VERSION = settings.get("VERSION", "1.0.0", str)
-DESCRIPTION = settings.get("DESCRIPTION", "An AI-powered novel creation platform", str)
-API_V1_STR = settings.get("API_V1_STR", "/api", str)
+PROJECT_NAME = settings.get("AINOVEL_PROJECT_NAME", "Novel Creation Assistant", str)
+VERSION = settings.get("AINOVEL_VERSION", "1.0.0", str)
+DESCRIPTION = settings.get("AINOVEL_DESCRIPTION", "An AI-powered novel creation platform", str)
+API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 
 # 安全配置
-SECRET_KEY = settings.get("SECRET_KEY", "dev-secret-key-123", str)
-ALGORITHM = settings.get("ALGORITHM", "HS256", str)
-ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("ACCESS_TOKEN_EXPIRE_MINUTES", 30, int)
-REFRESH_TOKEN_EXPIRE_DAYS = settings.get("REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
+SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
+ALGORITHM = settings.get("AINOVEL_ALGORITHM", "HS256", str)
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 30, int)
+REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
 
 # 数据库配置
-DATABASE_URL = settings.get("DATABASE_URL", f"sqlite:///./sqlite_db.db", str)
+DATABASE_URL = settings.get("AINOVEL_DATABASE_URL", f"sqlite:///./sqlite_db.db", str)
 
-# CORS配置 - 开发环境
-DEV_CORS_ORIGINS = settings.get("DEV_CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"], list)
-DEV_CORS_ALLOW_CREDENTIALS = settings.get("DEV_CORS_ALLOW_CREDENTIALS", True, bool)
-DEV_CORS_ALLOW_METHODS = settings.get("DEV_CORS_ALLOW_METHODS", ["*"], list)
-DEV_CORS_ALLOW_HEADERS = settings.get("DEV_CORS_ALLOW_HEADERS", ["*"], list)
-DEV_CORS_EXPOSE_HEADERS = settings.get("DEV_CORS_EXPOSE_HEADERS", ["X-Request-ID"], list)
+# CORS配置
+CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"], list)
+CORS_ALLOW_CREDENTIALS = settings.get("AINOVEL_CORS_ALLOW_CREDENTIALS", True, bool)
+CORS_ALLOW_METHODS = settings.get("AINOVEL_CORS_ALLOW_METHODS", ["*"], list)
+CORS_ALLOW_HEADERS = settings.get("AINOVEL_CORS_ALLOW_HEADERS", ["*"], list)
+CORS_EXPOSE_HEADERS = settings.get("AINOVEL_CORS_EXPOSE_HEADERS", ["X-Request-ID"], list)
 
 # CORS配置 - 生产环境
 PROD_CORS_ORIGINS = settings.get("PROD_CORS_ORIGINS", ["https://yourdomain.com"], list)
@@ -158,24 +160,54 @@ PROD_CORS_ALLOW_HEADERS = settings.get("PROD_CORS_ALLOW_HEADERS", ["Authorizatio
 PROD_CORS_EXPOSE_HEADERS = settings.get("PROD_CORS_EXPOSE_HEADERS", ["X-Request-ID"], list)
 
 # 当前环境的CORS配置
-CORS_ORIGINS = DEV_CORS_ORIGINS if ENV == "development" else PROD_CORS_ORIGINS
-CORS_ALLOW_CREDENTIALS = DEV_CORS_ALLOW_CREDENTIALS if ENV == "development" else PROD_CORS_ALLOW_CREDENTIALS
-CORS_ALLOW_METHODS = DEV_CORS_ALLOW_METHODS if ENV == "development" else PROD_CORS_ALLOW_METHODS
-CORS_ALLOW_HEADERS = DEV_CORS_ALLOW_HEADERS if ENV == "development" else PROD_CORS_ALLOW_HEADERS
-CORS_EXPOSE_HEADERS = DEV_CORS_EXPOSE_HEADERS if ENV == "development" else PROD_CORS_EXPOSE_HEADERS
+CORS_ORIGINS = CORS_ORIGINS if ENV == "development" else PROD_CORS_ORIGINS
+CORS_ALLOW_CREDENTIALS = CORS_ALLOW_CREDENTIALS if ENV == "development" else PROD_CORS_ALLOW_CREDENTIALS
+CORS_ALLOW_METHODS = CORS_ALLOW_METHODS if ENV == "development" else PROD_CORS_ALLOW_METHODS
+CORS_ALLOW_HEADERS = CORS_ALLOW_HEADERS if ENV == "development" else PROD_CORS_ALLOW_HEADERS
+CORS_EXPOSE_HEADERS = CORS_EXPOSE_HEADERS if ENV == "development" else PROD_CORS_EXPOSE_HEADERS
 
 # 邮件配置
-SMTP_SERVER = settings.get("SMTP_SERVER", "smtp.example.com", str)
-SMTP_PORT = settings.get("SMTP_PORT", 587, int)
-SMTP_USERNAME = settings.get("SMTP_USERNAME", "user@example.com", str)
-SMTP_PASSWORD = settings.get("SMTP_PASSWORD", "password", str)
-EMAIL_FROM = settings.get("EMAIL_FROM", "noreply@ainovel.com", str)
-EMAIL_FROM_NAME = settings.get("EMAIL_FROM_NAME", "AINovel", str)
+SMTP_SERVER = settings.get("AINOVEL_SMTP_SERVER", "smtp.gmail.com", str)
+SMTP_PORT = settings.get("AINOVEL_SMTP_PORT", 587, int)
+SMTP_USERNAME = settings.get("AINOVEL_SMTP_USERNAME", "user@example.com", str)
+SMTP_PASSWORD = settings.get("AINOVEL_SMTP_PASSWORD", "password", str)
+EMAIL_FROM = settings.get("AINOVEL_MAIL_FROM", "noreply@cosvast.cn", str)
+EMAIL_FROM_NAME = settings.get("AINOVEL_EMAIL_FROM_NAME", "AINovel", str)
+MOCK_EMAIL = settings.get("AINOVEL_MOCK_EMAIL", False, bool)
 
 # 日志配置
-LOG_LEVEL = settings.get("LOG_LEVEL", "WARNING", str)  # 默认使用WARNING级别
-LOG_FORMAT = settings.get("LOG_FORMAT", "%(asctime)s - %(name)s - %(levelname)s - %(message)s", str)
-LOG_FILE = settings.get("LOG_FILE", "logs/app.log", str)
+LOG_LEVEL = settings.get("AINOVEL_LOG_LEVEL", "WARNING", str)
+LOG_FORMAT = settings.get("AINOVEL_LOG_FORMAT", "%(asctime)s - %(name)s - %(levelname)s - %(message)s", str)
+LOG_FILE = settings.get("AINOVEL_LOG_FILE", "logs/app.log", str)
 
 # 缓存配置
-CACHE_TTL = settings.get("CACHE_TTL", 300, int)  # 缓存有效期5分钟 
+CACHE_TTL = settings.get("CACHE_TTL", 300, int)  # 缓存有效期5分钟
+
+# 前端URL配置
+FRONTEND_URL = settings.get("AINOVEL_FRONTEND_URL", "http://localhost:5173", str)
+
+# 支付宝配置
+ALIPAY_APP_ID = settings.get("AINOVEL_ALIPAY_APP_ID", "", str)
+ALIPAY_APP_PRIVATE_KEY = settings.get("AINOVEL_ALIPAY_APP_PRIVATE_KEY", "", str)
+ALIPAY_ALIPAY_PUBLIC_KEY = settings.get("AINOVEL_ALIPAY_ALIPAY_PUBLIC_KEY", "", str)
+ALIPAY_NOTIFY_URL = settings.get("AINOVEL_ALIPAY_NOTIFY_URL", "", str)
+ALIPAY_RETURN_URL = settings.get("AINOVEL_ALIPAY_RETURN_URL", "", str)
+ALIPAY_SANDBOX = settings.get("AINOVEL_ALIPAY_SANDBOX", True, bool)
+
+# 微信支付配置
+WECHAT_APP_ID = settings.get("AINOVEL_WECHAT_APP_ID", "", str)
+WECHAT_MCH_ID = settings.get("AINOVEL_WECHAT_MCH_ID", "", str)
+WECHAT_MCH_PRIVATE_KEY = settings.get("AINOVEL_WECHAT_MCH_PRIVATE_KEY", "", str)
+WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER = settings.get("AINOVEL_WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER", "", str)
+WECHAT_API_V3_KEY = settings.get("AINOVEL_WECHAT_API_V3_KEY", "", str)
+WECHAT_NOTIFY_URL = settings.get("AINOVEL_WECHAT_NOTIFY_URL", "", str)
+WECHAT_RETURN_URL = settings.get("AINOVEL_WECHAT_RETURN_URL", "", str)
+WECHAT_SANDBOX = settings.get("AINOVEL_WECHAT_SANDBOX", True, bool)
+WECHAT_DEBUG = settings.get("AINOVEL_WECHAT_DEBUG", True, bool)
+
+# 订阅计划价格配置
+PLAN_PRICES = settings.get("AINOVEL_PLAN_PRICES", {
+    "free": {"monthly": 0, "yearly": 0},
+    "pro": {"monthly": 39.99, "yearly": 399.99},
+    "enterprise": {"monthly": 99.99, "yearly": 999.99}
+}, dict)

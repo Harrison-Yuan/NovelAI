@@ -18,6 +18,8 @@ export interface ErrorResponse {
   errors?: {
     [key: string]: string | string[];
   } | string[];
+  originalError?: any;
+  originalResponse?: any;
 }
 
 /**

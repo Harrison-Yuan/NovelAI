@@ -1,12 +1,11 @@
 import { Outlet } from "react-router-dom";
 import { Box, Container, Typography, Link } from "@mui/material";
-import Navbar from "../components/layout/Navbar";
 
 export default function MainLayout() {
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "black", color: "white" }}>
-      <Navbar />
-      <Box component="main">
+      {/* 主内容区域，为HeaderBar留出空间 */}
+      <Box component="main" sx={{ pt: "64px" }}>
         <Outlet />
       </Box>
 
@@ -22,13 +21,22 @@ export default function MainLayout() {
       >
         <Container maxWidth="lg">
           <Typography variant="body2" color="grey.400" align="center">
-            © {new Date().getFullYear()} AI Novel. All rights reserved.{" "}
+            © 2024-2028 星图无疆{" "}
             <Link href="/privacy" color="inherit">
               隐私政策
             </Link>
             {" · "}
             <Link href="/terms" color="inherit">
               服务条款
+            </Link>
+            {" · "}
+            <Link 
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noopener noreferrer"
+              color="inherit"
+            >
+              蜀ICP备2024080778号-1
             </Link>
           </Typography>
         </Container>

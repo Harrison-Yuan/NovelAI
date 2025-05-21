@@ -102,4 +102,12 @@ def get_optional_current_user(
     if user is None:
         return None
         
-    return user 
+    return user
+
+def get_current_user_id(
+    current_user: User = Depends(get_current_user),
+) -> int:
+    """
+    获取当前登录用户的ID
+    """
+    return current_user.id 

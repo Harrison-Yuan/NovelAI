@@ -3,8 +3,9 @@ from typing import List
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+import json
 
-from app.api.v1.api import api_router
+from app.api.router import api_router
 # 从新的设置模块导入配置
 from app.core.settings import (
     PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
@@ -16,10 +17,7 @@ from app.core.settings import (
 # 导入数据库模型以确保在启动时加载
 from app.db.session import engine
 from app.models import Base, User, Work  # 从models.py导入Base和模型
-
-# 导入传统路由
-# from app.routes import auth as auth_routes
-# from app.routes import works as works_routes
+from app.middlewares.audit_middleware import AuditMiddleware
 
 # 配置日志
 logging.basicConfig(
@@ -61,6 +59,32 @@ class CORSHeaderMiddleware(BaseHTTPMiddleware):
                 
         return response
 
+# 请求体解析中间件
+class RequestBodyMiddleware(BaseHTTPMiddleware):
+    """解析请求体并将其添加到request.state.body中"""
+    
+    async def dispatch(self, request: Request, call_next) -> Response:
+        """处理请求并解析请求体"""
+        # 只处理POST请求
+        if request.method == "POST":
+            try:
+                # 读取请求体
+                body_bytes = await request.body()
+                if body_bytes:
+                    # 尝试解析为JSON
+                    body_str = body_bytes.decode()
+                    body = json.loads(body_str)
+                    # 将解析后的请求体存储在request.state中
+                    request.state.json_body = body
+                    logger.debug(f"已解析请求体: {body}")
+            except Exception as e:
+                logger.error(f"解析请求体失败: {str(e)}")
+                # 继续处理请求，即使解析失败
+        
+        # 调用下一个中间件或路由处理程序
+        response = await call_next(request)
+        return response
+
 def create_app() -> FastAPI:
     """创建FastAPI应用实例"""
     
@@ -73,8 +97,18 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if ENV == "development" else None,  # 仅在开发环境启用ReDoc
     )
     
+    # 添加请求体解析中间件
+    app.add_middleware(RequestBodyMiddleware)
+    
     # 添加自定义CORS中间件
     app.add_middleware(CORSHeaderMiddleware)
+    
+    # 添加审计日志中间件
+    app.add_middleware(
+        AuditMiddleware,
+        exclude_paths=["/docs", "/redoc", "/openapi.json", "/health"],
+        include_response=False
+    )
     
     # 添加FastAPI的CORS中间件作为备份
     app.add_middleware(
@@ -89,10 +123,6 @@ def create_app() -> FastAPI:
     
     # 注册API路由
     app.include_router(api_router, prefix=API_V1_STR)
-    
-    # 注册传统路由
-    # app.include_router(auth_routes.router, prefix=f"{API_V1_STR}/auth", tags=["auth"])
-    # app.include_router(works_routes.router, prefix=f"{API_V1_STR}/works-legacy", tags=["works-legacy"])
     
     @app.get("/")
     async def root():

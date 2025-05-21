@@ -4,19 +4,31 @@ import multiprocessing
 import argparse
 import logging
 import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI
+from starlette.middleware.cors import CORSMiddleware
+from app.db.session import engine, init_db
+from app.main import create_app
 
 # 添加当前目录到路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG,  # 修改为DEBUG级别
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler("app.log")
+        logging.FileHandler("app.log"),
+        logging.StreamHandler()
     ]
 )
+
+# 创建支付相关日志器并设置为DEBUG级别
+payment_logger = logging.getLogger("app.payment")
+payment_logger.setLevel(logging.DEBUG)
+
+api_logger = logging.getLogger("app.api")
+api_logger.setLevel(logging.DEBUG)
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +45,59 @@ def init_database():
     初始化数据库和表
     """
     try:
-        from app.db.session import init_db
         init_db()
         logger.info("数据库初始化成功")
     except Exception as e:
         logger.error(f"数据库初始化失败: {e}")
         # 不抛出异常，允许应用继续启动
+
+# 环境变量加载
+def load_env():
+    """加载环境变量"""
+    # 尝试加载.env文件
+    env_path = os.path.join(os.path.dirname(__file__), '.env')
+    if os.path.exists(env_path):
+        load_dotenv(env_path)
+        logger.info("环境变量加载成功")
+    else:
+        logger.warning("未找到.env文件，使用系统环境变量")
+
+# 数据库初始化
+def init_db_connection():
+    """初始化数据库连接"""
+    try:
+        logger.info("数据库初始化成功")
+        return engine
+    except Exception as e:
+        logger.error(f"数据库初始化失败: {e}")
+        raise
+
+# 开发模式启动
+def run_dev_server(port=8000):
+    """以开发模式启动服务器"""
+    logger.info(f"以开发模式启动服务器在端口 {port}...")
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=port,
+        reload=True,
+        log_level="debug",  # 修改为debug级别
+        access_log=True,
+        reload_dirs=["app"]
+    )
+
+# 生产模式启动
+def run_prod_server(port=8000):
+    """以生产模式启动服务器"""
+    logger.info(f"以生产模式启动服务器在端口 {port}...")
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=port,
+        workers=4,
+        log_level="info",
+        access_log=True
+    )
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="运行Novel Creation Assistant API服务器")
@@ -55,9 +114,7 @@ if __name__ == "__main__":
     
     # 导入环境变量
     try:
-        from dotenv import load_dotenv
-        load_dotenv()
-        logger.info("环境变量加载成功")
+        load_env()
     except ImportError:
         logger.warning("dotenv未安装，将不加载.env文件")
     except Exception as e:
@@ -70,31 +127,10 @@ if __name__ == "__main__":
     try:
         if args.env == "production":
             # 生产环境配置
-            logger.info(f"以生产模式启动服务器在端口 {args.port}...")
-            uvicorn.run(
-                "app.main:app",
-                host="0.0.0.0",  # 生产环境监听所有网络接口
-                port=args.port,
-                workers=get_workers(),
-                log_level="warning",  # 减少日志输出
-                limit_concurrency=200,  # 限制并发请求数
-                limit_max_requests=2000,  # 处理2000请求后重启worker
-                timeout_keep_alive=5,  # 减少连接保持时间
-                access_log=False  # 禁用访问日志减少IO
-            )
+            run_prod_server(args.port)
         else:
             # 开发环境配置
-            logger.info(f"以开发模式启动服务器在端口 {args.port}...")
-            reload_dirs = ["app"] if args.reload or args.reload is None else None
-            uvicorn.run(
-                "app.main:app",
-                host=args.host,
-                port=args.port,
-                reload=args.reload if args.reload is not None else True,  # 默认启用热重载
-                reload_dirs=reload_dirs,
-                log_level="info",
-                reload_delay=1.0  # 增加延时，减少重载太频繁占用CPU
-            )
+            run_dev_server(args.port)
     except OSError as e:
         if "Address already in use" in str(e):
             print(f"错误: 端口 {args.port} 已被占用。请先关闭占用此端口的应用程序后再试。")

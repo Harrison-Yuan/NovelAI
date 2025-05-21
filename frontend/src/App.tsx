@@ -1,25 +1,19 @@
-import { BrowserRouter } from "react-router-dom";
-import { ThemeProvider } from "@mui/material/styles";
-import CssBaseline from "@mui/material/CssBaseline";
-import theme from "./theme";
-import AppRoutes from "./routes";
-import { Suspense } from "react";
+import { RouterProvider } from "react-router-dom";
+import { router } from "./router";
+import { useEffect } from "react";
+import { useInitAuth } from "./store";
+import "./index.css";
 
 export default function App() {
-  return (
-    <BrowserRouter>
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        <Suspense
-          fallback={
-            <div className="flex items-center justify-center h-screen">
-              加载中...
-            </div>
-          }
-        >
-          <AppRoutes />
-        </Suspense>
-      </ThemeProvider>
-    </BrowserRouter>
-  );
+  // 初始化认证状态
+  const initAuth = useInitAuth();
+  
+  useEffect(() => {
+    console.log("App初始化: 正在检查认证状态...");
+    initAuth()
+      .then(() => console.log("认证状态已初始化"))
+      .catch(err => console.error("初始化认证状态失败:", err));
+  }, [initAuth]);
+
+  return <RouterProvider router={router} />;
 }

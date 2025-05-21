@@ -4,7 +4,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import Session
 import sys
 import os
-from typing import Generator
+from typing import Generator, Optional
 
 # 添加父目录到路径，确保能够导入app模块
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -38,6 +38,22 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 def get_db() -> Generator[Session, None, None]:
     """获取数据库会话"""
     db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+# 获取用户作用域的数据库会话
+def get_user_db(user_id: Optional[int] = None) -> Generator[Session, None, None]:
+    """
+    获取带用户作用域的数据库会话
+    
+    Args:
+        user_id: 用户ID，如果提供则自动过滤查询结果
+    """
+    from app.db.query_filters import get_user_scoped_session
+    
+    db = get_user_scoped_session(SessionLocal, user_id) if user_id else SessionLocal()
     try:
         yield db
     finally:

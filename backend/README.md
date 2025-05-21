@@ -87,4 +87,28 @@ python run.py
 
 - API 文档：http://localhost:8080/docs
 - 健康检查：http://localhost:8080/ping
-- 数据库测试：http://localhost:8080/db-test 
+- 数据库测试：http://localhost:8080/db-test
+
+## MinIO存储服务
+
+本项目集成了MinIO对象存储服务，用于存储和管理与小说创作相关的文件，如参考图片、素材资料等。
+
+### 配置方法
+
+1. 复制`.env.example`为`.env`并配置MinIO参数：
+   ```
+   AINOVEL_MINIO_ENDPOINT=img.cosvast.cn
+   AINOVEL_MINIO_PORT=9000
+   AINOVEL_MINIO_ACCESS_KEY=harrison
+   AINOVEL_MINIO_SECRET_KEY=您的密码
+   AINOVEL_MINIO_SECURE=True
+   AINOVEL_MINIO_PUBLIC_BUCKET=ainovel-public
+   AINOVEL_MINIO_PRIVATE_BUCKET=ainovel-private
+   ```
+
+2. 确保安装了依赖：
+   ```bash
+   pip install minio==7.2.15 python-dotenv==1.1.0
+   ```
+
+详细说明请参考 [README.MinIO.md](README.MinIO.md) 

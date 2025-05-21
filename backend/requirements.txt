@@ -5,7 +5,7 @@ pydantic>=2.5.3
 sqlalchemy>=2.0.27
 alembic>=1.13.1
 python-multipart>=0.0.6
-python-dotenv>=1.0.0  # 环境变量加载
+python-dotenv>=1.1.0  # 环境变量加载
 email-validator>=2.1.0
 
 # 数据库驱动
@@ -29,3 +29,10 @@ ujson>=5.7.0
 jinja2>=3.1.2
 aiofiles>=23.2.1
 Pillow>=10.2.0
+
+# 支付相关依赖
+alipay-sdk-python>=3.7.0
+wechatpay-py>=0.0.1
+
+# 新增依赖
+minio==7.2.15

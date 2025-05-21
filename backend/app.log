@@ -431,3 +431,949 @@
 2025-04-04 02:21:18,455 - watchfiles.main - INFO - 2 changes detected
 2025-04-04 02:21:19,567 - watchfiles.main - INFO - 2 changes detected
 2025-04-04 02:21:32,734 - watchfiles.main - INFO - 2 changes detected
+2025-04-05 17:19:45,384 - __main__ - INFO - 环境变量加载成功
+2025-04-05 17:19:45,496 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-05 17:19:45,516 - __main__ - INFO - 数据库初始化成功
+2025-04-05 17:19:45,516 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-05 17:19:45,803 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-05 17:19:45,867 - app.database - WARNING - 使用SQLite数据库
+2025-04-05 17:19:45,867 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-05 17:19:45,969 - app.main - INFO - 应用启动中，环境：development
+2025-04-05 17:19:45,969 - app.main - INFO - 创建数据库表...
+2025-04-05 17:19:45,970 - app.main - INFO - 数据库表创建完成
+2025-04-05 17:19:45,970 - app.main - INFO - 应用启动完成
+2025-04-05 17:37:11,461 - __main__ - INFO - 环境变量加载成功
+2025-04-05 17:37:11,604 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-05 17:37:11,625 - __main__ - INFO - 数据库初始化成功
+2025-04-05 17:37:11,625 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-05 17:37:11,935 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-05 17:37:12,000 - app.database - WARNING - 使用SQLite数据库
+2025-04-05 17:37:12,000 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-05 17:37:12,108 - app.main - INFO - 应用启动中，环境：development
+2025-04-05 17:37:12,108 - app.main - INFO - 创建数据库表...
+2025-04-05 17:37:12,109 - app.main - INFO - 数据库表创建完成
+2025-04-05 17:37:12,109 - app.main - INFO - 应用启动完成
+2025-04-05 17:37:27,202 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-05 17:38:34,955 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 17:38:35,132 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 17:38:35,319 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 17:38:35,500 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 17:38:42,492 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 17:38:42,499 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:03:45,634 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:03:45,636 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:04:30,694 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:07:14,692 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:07:28,695 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:12:22,956 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 18:12:22,962 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:12:33,954 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-05 18:12:43,253 - app.api.v1.endpoints.users - INFO - 用户登录成功: ybqin7777@gmail.com
+2025-04-05 18:12:43,257 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-05 18:40:54,856 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-05 18:40:54,859 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-05 18:42:25,931 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-05 18:42:25,935 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-05 18:43:10,333 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-05 18:43:10,340 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:16,833 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:16,836 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:36,985 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:36,987 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:40,986 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:40,989 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:49,954 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:45:49,955 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:47:31,608 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:47:31,615 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:47:33,603 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 18:47:33,605 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 19:03:35,809 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-05 19:03:35,813 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-06 01:44:01,391 - app.api.v1.endpoints.users - WARNING - 登录失败: 密码错误 769062159@qq.com
+2025-04-06 01:44:05,772 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-06 01:44:05,779 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-06 01:55:26,078 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-06 01:55:26,081 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 17:00:50,037 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-07 17:00:50,048 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 17:00:53,917 - watchfiles.main - INFO - 2 changes detected
+2025-04-07 17:00:55,568 - watchfiles.main - INFO - 2 changes detected
+2025-04-07 17:00:58,534 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 17:00:58,537 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 17:54:34,322 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-07 17:54:34,326 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:15,780 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-07 18:30:15,785 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:26,610 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:26,612 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:42,833 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:42,836 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:53,842 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:30:53,845 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:33:13,563 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:33:13,566 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:37:47,006 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:37:47,013 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:42:48,952 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:42:48,970 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:43:11,894 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:43:11,896 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:43:25,978 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:43:49,808 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:43:49,810 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:48:46,936 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:48:46,939 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:51:25,021 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:51:25,023 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:56:23,873 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-07 18:56:39,307 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-07 18:56:39,313 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:56:41,748 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 18:56:41,751 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 19:02:13,661 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-07 19:08:07,647 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:08:07,648 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:08:07,648 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:08:07,648 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:08:07,648 - app.services.email_service - INFO - 从配置获取邮件服务设置
+2025-04-07 19:08:07,648 - app.services.email_service - WARNING - 未提供Resend API密钥，邮件服务将使用模拟模式
+2025-04-07 19:08:07,649 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: True
+2025-04-07 19:08:07,649 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:08:07,649 - app.services.email_service - INFO - 模拟模式: 发送邮件到 769062159@qq.com
+2025-04-07 19:08:07,649 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:14:16,210 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:14:38,023 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:14:38,024 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:14:38,024 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:14:38,024 - app.services.email_service - INFO - 模拟模式: 发送邮件到 769062159@qq.com
+2025-04-07 19:14:38,024 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:17:43,798 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:17:44,353 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:17:44,439 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:17:44,439 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:17:44,529 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:17:44,529 - app.main - INFO - 创建数据库表...
+2025-04-07 19:17:44,531 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:17:44,531 - app.main - INFO - 应用启动完成
+2025-04-07 19:17:45,106 - watchfiles.main - INFO - 5 changes detected
+2025-04-07 19:17:57,008 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:17:57,440 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:17:57,523 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:17:57,523 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:17:57,594 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:17:57,594 - app.main - INFO - 创建数据库表...
+2025-04-07 19:17:57,594 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:17:57,595 - app.main - INFO - 应用启动完成
+2025-04-07 19:17:58,272 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:18:06,313 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:18:06,771 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:18:06,852 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:18:06,853 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:18:06,920 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:18:06,920 - app.main - INFO - 创建数据库表...
+2025-04-07 19:18:06,921 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:18:06,921 - app.main - INFO - 应用启动完成
+2025-04-07 19:18:07,598 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:18:23,722 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:18:24,166 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:18:24,248 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:18:24,248 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:18:24,314 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:18:24,314 - app.main - INFO - 创建数据库表...
+2025-04-07 19:18:24,315 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:18:24,315 - app.main - INFO - 应用启动完成
+2025-04-07 19:18:24,990 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:18:32,100 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:18:32,201 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:18:32,210 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:18:32,210 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:18:32,438 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:18:32,502 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:18:32,502 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:18:32,569 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:18:32,569 - app.main - INFO - 创建数据库表...
+2025-04-07 19:18:32,570 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:18:32,570 - app.main - INFO - 应用启动完成
+2025-04-07 19:19:43,942 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:19:43,942 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:19:43,942 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:19:43,942 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:19:43,942 - app.services.email_service - INFO - 邮件服务配置: MOCK_EMAIL=false
+2025-04-07 19:19:43,943 - app.services.email_service - INFO - 从配置获取邮件服务设置
+2025-04-07 19:19:43,943 - app.services.email_service - WARNING - 未提供Resend API密钥，邮件服务将使用模拟模式
+2025-04-07 19:19:43,943 - app.services.email_service - INFO - 从settings获取MOCK_EMAIL配置: False
+2025-04-07 19:19:43,943 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: True
+2025-04-07 19:19:43,943 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:19:43,943 - app.services.email_service - INFO - 模拟模式: 发送邮件到 769062159@qq.com
+2025-04-07 19:19:43,943 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:23:03,638 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:23:03,753 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:23:03,767 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:23:03,767 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:23:04,032 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:23:04,104 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:23:04,104 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:23:04,191 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:23:04,191 - app.main - INFO - 创建数据库表...
+2025-04-07 19:23:04,192 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:23:04,192 - app.main - INFO - 应用启动完成
+2025-04-07 19:23:38,580 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:23:38,977 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:23:39,064 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:23:39,064 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:23:39,134 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:23:39,134 - app.main - INFO - 创建数据库表...
+2025-04-07 19:23:39,135 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:23:39,135 - app.main - INFO - 应用启动完成
+2025-04-07 19:23:39,804 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:23:51,017 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:23:51,017 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:23:51,017 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:23:51,017 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:23:51,017 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:23:51,017 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:23:51,018 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:23:52,975 - app.services.email_service - INFO - Resend API 状态码: 403
+2025-04-07 19:23:52,975 - app.services.email_service - ERROR - 发送邮件失败: 状态码=403, 响应={"statusCode":403,"message":"The cosvast.cn domain is not verified. Please, add and verify your domain on https://resend.com/domains","name":"validation_error"}
+2025-04-07 19:23:52,978 - app.api.v1.endpoints.users - ERROR - 邮件发送失败: 769062159@qq.com
+2025-04-07 19:29:20,863 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:29:45,032 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:29:45,033 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:29:45,033 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:29:46,186 - app.services.email_service - INFO - Resend API 状态码: 403
+2025-04-07 19:29:46,186 - app.services.email_service - ERROR - 发送邮件失败: 状态码=403, 响应={"statusCode":403,"message":"The cosvast.cn domain is not verified. Please, add and verify your domain on https://resend.com/domains","name":"validation_error"}
+2025-04-07 19:29:46,188 - app.api.v1.endpoints.users - ERROR - 邮件发送失败: 769062159@qq.com
+2025-04-07 19:29:58,844 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:30:14,563 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:30:14,657 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:30:14,666 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:30:14,666 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:30:14,886 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:30:14,949 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:30:14,949 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:30:15,015 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:30:15,015 - app.main - INFO - 创建数据库表...
+2025-04-07 19:30:15,015 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:30:15,015 - app.main - INFO - 应用启动完成
+2025-04-07 19:30:17,223 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:30:17,223 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:30:17,223 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:30:17,223 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:30:17,224 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:30:17,224 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:30:17,224 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com
+2025-04-07 19:30:18,817 - app.services.email_service - INFO - Resend API 状态码: 200
+2025-04-07 19:30:18,817 - app.services.email_service - INFO - 邮件发送成功
+2025-04-07 19:30:18,820 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:34:59,956 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:35:00,422 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:35:00,509 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:35:00,509 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:35:00,582 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:35:00,582 - app.main - INFO - 创建数据库表...
+2025-04-07 19:35:00,582 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:35:00,582 - app.main - INFO - 应用启动完成
+2025-04-07 19:35:01,214 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:35:21,362 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:35:21,673 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:35:21,737 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:35:21,737 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:35:21,792 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:35:21,792 - app.main - INFO - 创建数据库表...
+2025-04-07 19:35:21,793 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:35:21,793 - app.main - INFO - 应用启动完成
+2025-04-07 19:35:22,597 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:35:35,062 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:35:35,155 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:35:35,165 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:35:35,165 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:35:35,395 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:35:35,461 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:35:35,461 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:35:35,528 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:35:35,528 - app.main - INFO - 创建数据库表...
+2025-04-07 19:35:35,529 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:35:35,529 - app.main - INFO - 应用启动完成
+2025-04-07 19:35:56,818 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:35:56,819 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:35:56,819 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:35:56,819 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:35:56,819 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:35:56,819 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 004426
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:35:56,819 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:35:58,288 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"c5b79f2a-8820-4008-9a2c-af10ed03bb7d"}
+2025-04-07 19:35:58,288 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:35:58,290 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:35:58,290 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:35:58,292 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:35:58,292 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:35:58,292 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:35:58,292 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:35:58,292 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 824473
+2025-04-07 19:35:58,292 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:35:58,292 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:35:58,293 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:35:59,705 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"f4ec8b6f-c62b-4531-8c31-3f0b2a94d829"}
+2025-04-07 19:35:59,705 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:35:59,707 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:35:59,708 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:36:14,667 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:36:14,758 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:36:14,768 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:36:14,768 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:36:14,985 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:36:15,050 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:36:15,050 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:36:15,117 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:36:15,117 - app.main - INFO - 创建数据库表...
+2025-04-07 19:36:15,118 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:36:15,118 - app.main - INFO - 应用启动完成
+2025-04-07 19:36:32,388 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:36:32,389 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:36:32,389 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:36:32,389 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:36:32,389 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:36:32,389 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 102786
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:36:32,389 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:36:34,214 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"53fe5ede-4d9d-4b58-a9c8-775d2837f545"}
+2025-04-07 19:36:34,214 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:36:34,216 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:36:34,216 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:38:39,529 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:38:39,626 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:38:39,635 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:38:39,635 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:38:39,865 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:38:39,930 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:38:39,930 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:38:39,997 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:38:39,997 - app.main - INFO - 创建数据库表...
+2025-04-07 19:38:39,998 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:38:39,998 - app.main - INFO - 应用启动完成
+2025-04-07 19:38:54,134 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:38:54,134 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:38:54,134 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:38:54,134 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:38:54,134 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:38:54,134 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:38:54,134 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:38:54,134 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:38:54,134 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 886621
+2025-04-07 19:38:54,134 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:38:54,134 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:38:54,135 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:38:55,733 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"a9e4370e-5e79-4b50-9dde-acb78591d603"}
+2025-04-07 19:38:55,733 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:38:55,735 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:38:55,736 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:39:23,352 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:39:23,352 - app.services.verification_service - INFO - 邮箱 769062159@qq.com 验证码验证成功
+2025-04-07 19:39:23,352 - app.api.v1.endpoints.users - INFO - 验证码验证成功: 769062159@qq.com
+2025-04-07 19:40:16,670 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:40:16,764 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:40:16,774 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:40:16,774 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:40:16,995 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:40:17,058 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:40:17,058 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:40:17,124 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:40:17,124 - app.main - INFO - 创建数据库表...
+2025-04-07 19:40:17,125 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:40:17,125 - app.main - INFO - 应用启动完成
+2025-04-07 19:40:19,710 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:40:19,710 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:40:19,710 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:40:19,710 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:40:19,710 - app.api.v1.endpoints.users - WARNING - 验证码验证失败: 769062159@qq.com
+2025-04-07 19:40:21,156 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:40:21,157 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:40:21,157 - app.api.v1.endpoints.users - WARNING - 验证码验证失败: 769062159@qq.com
+2025-04-07 19:40:23,866 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:40:23,866 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:40:23,866 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:40:23,866 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:40:23,867 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:40:23,867 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:40:23,867 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 486496
+2025-04-07 19:40:23,867 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:40:23,867 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:40:23,867 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:40:25,447 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"230fcb55-bc94-46cb-b145-0c2f7e51f769"}
+2025-04-07 19:40:25,447 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:40:25,449 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:40:25,449 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:40:53,541 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:40:53,542 - app.services.verification_service - INFO - 邮箱 769062159@qq.com 验证码验证成功
+2025-04-07 19:40:53,543 - app.api.v1.endpoints.users - INFO - 验证码验证成功: 769062159@qq.com
+2025-04-07 19:43:05,240 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:43:05,698 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:43:05,781 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:43:05,781 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:43:05,848 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:43:05,848 - app.main - INFO - 创建数据库表...
+2025-04-07 19:43:05,849 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:43:05,849 - app.main - INFO - 应用启动完成
+2025-04-07 19:43:06,522 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:44:07,862 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:44:07,963 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:44:07,972 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:44:07,972 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:44:08,060 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:44:23,656 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:44:24,074 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:44:24,158 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:44:24,158 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:44:24,226 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:44:24,226 - app.main - INFO - 创建数据库表...
+2025-04-07 19:44:24,227 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:44:24,227 - app.main - INFO - 应用启动完成
+2025-04-07 19:44:24,903 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:44:57,725 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:44:58,126 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:44:58,211 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:44:58,211 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:44:58,278 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:44:58,278 - app.main - INFO - 创建数据库表...
+2025-04-07 19:44:58,279 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:44:58,279 - app.main - INFO - 应用启动完成
+2025-04-07 19:44:58,950 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:45:26,022 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:45:26,427 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:45:26,509 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:45:26,509 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:45:26,576 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:45:26,576 - app.main - INFO - 创建数据库表...
+2025-04-07 19:45:26,577 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:45:26,577 - app.main - INFO - 应用启动完成
+2025-04-07 19:45:27,255 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:45:39,427 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:45:39,519 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:45:39,528 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:45:39,529 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:45:39,749 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:45:39,813 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:45:39,813 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:45:39,881 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:45:39,881 - app.main - INFO - 创建数据库表...
+2025-04-07 19:45:39,882 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:45:39,882 - app.main - INFO - 应用启动完成
+2025-04-07 19:46:40,000 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:46:40,199 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:46:40,211 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:46:40,211 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:46:40,952 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:48:05,021 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:48:05,112 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:48:05,122 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:48:05,122 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:48:05,346 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:48:05,411 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:48:05,411 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:48:05,478 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:48:05,478 - app.main - INFO - 创建数据库表...
+2025-04-07 19:48:05,478 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:48:05,478 - app.main - INFO - 应用启动完成
+2025-04-07 19:48:08,526 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:48:08,526 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:48:08,526 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:48:08,527 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:48:08,527 - app.api.v1.endpoints.users - WARNING - 验证码验证失败: 769062159@qq.com
+2025-04-07 19:48:22,046 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:48:22,046 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:48:22,046 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:48:22,047 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 559758
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:48:22,047 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:48:23,643 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"99d79e0a-c7ab-4fba-98e9-bfdf0dc0bcdb"}
+2025-04-07 19:48:23,643 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:48:23,645 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:48:23,646 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:48:45,037 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:48:45,037 - app.services.verification_service - INFO - 邮箱 769062159@qq.com 验证码验证成功
+2025-04-07 19:48:45,038 - app.api.v1.endpoints.users - INFO - 验证码验证成功: 769062159@qq.com
+2025-04-07 19:48:45,044 - app.api.v1.endpoints.users - INFO - 收到注册请求，参数: email=True, code=True, password=True, name=True
+2025-04-07 19:48:45,044 - app.api.v1.endpoints.users - INFO - 收到注册请求: 769062159@qq.com
+2025-04-07 19:48:45,044 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:48:45,044 - app.api.v1.endpoints.users - WARNING - 注册失败，验证码无效: 769062159@qq.com
+2025-04-07 19:49:15,626 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:49:15,627 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:49:15,627 - app.api.v1.endpoints.users - WARNING - 验证码验证失败: 769062159@qq.com
+2025-04-07 19:49:29,422 - app.api.v1.endpoints.users - INFO - 收到验证码验证请求: 769062159@qq.com
+2025-04-07 19:49:29,423 - app.services.verification_service - WARNING - 邮箱 769062159@qq.com 没有关联的验证码
+2025-04-07 19:49:29,423 - app.api.v1.endpoints.users - WARNING - 验证码验证失败: 769062159@qq.com
+2025-04-07 19:55:54,388 - watchfiles.main - INFO - 1 change detected
+2025-04-07 19:55:54,817 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:55:54,900 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:55:54,900 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:55:54,967 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:55:54,967 - app.main - INFO - 创建数据库表...
+2025-04-07 19:55:54,967 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:55:54,967 - app.main - INFO - 应用启动完成
+2025-04-07 19:55:55,621 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 19:56:01,959 - __main__ - INFO - 环境变量加载成功
+2025-04-07 19:56:02,057 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:56:02,070 - __main__ - INFO - 数据库初始化成功
+2025-04-07 19:56:02,070 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 19:56:02,303 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 19:56:02,367 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 19:56:02,367 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 19:56:02,432 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 19:56:02,432 - app.main - INFO - 创建数据库表...
+2025-04-07 19:56:02,433 - app.main - INFO - 数据库表创建完成
+2025-04-07 19:56:02,433 - app.main - INFO - 应用启动完成
+2025-04-07 19:57:29,830 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 769062159@qq.com
+2025-04-07 19:57:29,831 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-07 19:57:29,831 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-07 19:57:29,831 - app.services.verification_service - INFO - 为邮箱 769062159@qq.com 生成验证码
+2025-04-07 19:57:29,831 - app.api.v1.endpoints.users - INFO - 已生成验证码: 769062159@qq.com, 验证码长度: 6
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-07 19:57:29,831 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 正在发送验证邮件到: 769062159@qq.com, 验证码: 052946
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 769062159@qq.com
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=769062159@qq.com
+2025-04-07 19:57:29,831 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-07 19:57:31,413 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"903ceb3e-c3d5-403f-9f7c-0a37ab3734fe"}
+2025-04-07 19:57:31,413 - app.services.email_service - INFO - 邮件发送成功到: 769062159@qq.com
+2025-04-07 19:57:31,415 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 769062159@qq.com
+2025-04-07 19:57:31,415 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '769062159@qq.com'}
+2025-04-07 19:57:44,506 - app.api.v1.endpoints.users - INFO - 收到注册请求，参数: email=True, code=True, password=True, name=True
+2025-04-07 19:57:44,506 - app.api.v1.endpoints.users - INFO - 收到注册请求: 769062159@qq.com
+2025-04-07 19:57:44,506 - app.services.verification_service - INFO - 邮箱 769062159@qq.com 验证码验证成功
+2025-04-07 19:57:44,520 - app.api.v1.endpoints.users - WARNING - 注册失败，邮箱已存在: 769062159@qq.com
+2025-04-07 21:41:57,044 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-07 21:41:57,282 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-07 21:41:57,290 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-07 22:21:20,936 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:01:14,539 - app.api.v1.endpoints.users - INFO - API测试端点被访问
+2025-04-07 23:03:19,980 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:03:20,508 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:03:20,592 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:03:20,592 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:03:20,677 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 23:03:20,677 - app.main - INFO - 创建数据库表...
+2025-04-07 23:03:20,678 - app.main - INFO - 数据库表创建完成
+2025-04-07 23:03:20,678 - app.main - INFO - 应用启动完成
+2025-04-07 23:03:21,310 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:03:31,206 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:03:31,585 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:03:31,650 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:03:31,650 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:03:32,500 - watchfiles.main - INFO - 10 changes detected
+2025-04-07 23:03:42,073 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:03:56,123 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:03:56,376 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:03:56,457 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:03:56,457 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:03:57,233 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 23:04:10,473 - __main__ - INFO - 环境变量加载成功
+2025-04-07 23:04:10,562 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:04:10,571 - __main__ - INFO - 数据库初始化成功
+2025-04-07 23:04:10,571 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 23:04:10,829 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:04:10,893 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:04:10,893 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:05:03,342 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:05:03,615 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:05:03,697 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:05:03,697 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:05:04,456 - watchfiles.main - INFO - 3 changes detected
+2025-04-07 23:05:09,120 - app.config - WARNING - 加载应用配置
+2025-04-07 23:05:09,120 - app.config - WARNING - 警告: config.py 已废弃，请使用 app.core.settings
+2025-04-07 23:05:09,284 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:05:13,489 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:05:13,696 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:05:13,778 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:05:13,778 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:05:13,950 - app.config - WARNING - 加载应用配置
+2025-04-07 23:05:13,950 - app.config - WARNING - 警告: config.py 已废弃，请使用 app.core.settings
+2025-04-07 23:05:14,603 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 23:05:31,155 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:05:31,356 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:05:31,421 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:05:31,421 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:05:31,597 - app.config - WARNING - 加载应用配置
+2025-04-07 23:05:31,597 - app.config - WARNING - 警告: config.py 已废弃，请使用 app.core.settings
+2025-04-07 23:05:32,267 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 23:05:44,284 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:05:44,485 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:05:44,552 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:05:44,552 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:05:44,715 - app.config - WARNING - 加载应用配置
+2025-04-07 23:05:44,715 - app.config - WARNING - 警告: config.py 已废弃，请使用 app.core.settings
+2025-04-07 23:05:45,400 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 23:06:08,926 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:06:09,133 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:06:09,197 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:06:09,197 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:06:09,322 - app.config - WARNING - 加载应用配置
+2025-04-07 23:06:09,322 - app.config - WARNING - 警告: config.py 已废弃，请使用 app.core.settings
+2025-04-07 23:06:10,041 - watchfiles.main - INFO - 4 changes detected
+2025-04-07 23:06:15,773 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:06:15,971 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:06:16,034 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:06:16,034 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:06:16,179 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 23:06:16,179 - app.main - INFO - 创建数据库表...
+2025-04-07 23:06:16,179 - app.main - INFO - 数据库表创建完成
+2025-04-07 23:06:16,179 - app.main - INFO - 应用启动完成
+2025-04-07 23:06:16,886 - watchfiles.main - INFO - 6 changes detected
+2025-04-07 23:06:38,157 - __main__ - INFO - 环境变量加载成功
+2025-04-07 23:06:38,225 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:06:38,233 - __main__ - INFO - 数据库初始化成功
+2025-04-07 23:06:38,233 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 23:06:38,480 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:06:38,545 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:06:38,545 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:06:38,766 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 23:06:38,766 - app.main - INFO - 创建数据库表...
+2025-04-07 23:06:38,767 - app.main - INFO - 数据库表创建完成
+2025-04-07 23:06:38,767 - app.main - INFO - 应用启动完成
+2025-04-07 23:06:59,761 - watchfiles.main - INFO - 1 change detected
+2025-04-07 23:06:59,779 - __main__ - INFO - 环境变量加载成功
+2025-04-07 23:06:59,874 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:06:59,883 - __main__ - INFO - 数据库初始化成功
+2025-04-07 23:06:59,883 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 23:07:00,872 - watchfiles.main - INFO - 2 changes detected
+2025-04-07 23:07:16,127 - __main__ - INFO - 环境变量加载成功
+2025-04-07 23:07:16,196 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:07:16,203 - __main__ - INFO - 数据库初始化成功
+2025-04-07 23:07:16,204 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-07 23:07:16,440 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-07 23:07:16,507 - app.database - WARNING - 使用SQLite数据库
+2025-04-07 23:07:16,507 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-07 23:07:16,698 - app.main - INFO - 应用启动中，环境：development
+2025-04-07 23:07:16,698 - app.main - INFO - 创建数据库表...
+2025-04-07 23:07:16,699 - app.main - INFO - 数据库表创建完成
+2025-04-07 23:07:16,699 - app.main - INFO - 应用启动完成
+2025-04-08 20:55:51,918 - __main__ - INFO - 环境变量加载成功
+2025-04-08 20:55:52,050 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 20:55:52,070 - __main__ - INFO - 数据库初始化成功
+2025-04-08 20:55:52,070 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-08 20:55:52,378 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 20:55:52,443 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 20:55:52,443 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 20:55:52,808 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 20:55:52,808 - app.main - INFO - 创建数据库表...
+2025-04-08 20:55:52,808 - app.main - INFO - 数据库表创建完成
+2025-04-08 20:55:52,808 - app.main - INFO - 应用启动完成
+2025-04-08 20:55:54,919 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-08 20:55:55,170 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-08 20:55:55,174 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-08 21:00:15,197 - watchfiles.main - INFO - 1 change detected
+2025-04-08 21:00:15,660 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 21:00:15,743 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 21:00:15,743 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 21:00:15,931 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 21:00:15,931 - app.main - INFO - 创建数据库表...
+2025-04-08 21:00:15,931 - app.main - INFO - 数据库表创建完成
+2025-04-08 21:00:15,931 - app.main - INFO - 应用启动完成
+2025-04-08 21:00:16,481 - watchfiles.main - INFO - 1 change detected
+2025-04-08 21:10:57,105 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-08 21:10:57,107 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-08 21:19:10,217 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-08 21:19:10,222 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-08 22:54:13,581 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:14,313 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:54:14,402 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:54:14,402 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:54:14,637 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:54:14,637 - app.main - INFO - 创建数据库表...
+2025-04-08 22:54:14,639 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:54:14,639 - app.main - INFO - 应用启动完成
+2025-04-08 22:54:14,872 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:26,760 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:27,255 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:54:27,340 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:54:27,340 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:54:27,527 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:54:27,527 - app.main - INFO - 创建数据库表...
+2025-04-08 22:54:27,528 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:54:27,528 - app.main - INFO - 应用启动完成
+2025-04-08 22:54:28,070 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:31,672 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:36,770 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:54:37,221 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:54:37,305 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:54:37,305 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:54:37,492 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:54:37,492 - app.main - INFO - 创建数据库表...
+2025-04-08 22:54:37,493 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:54:37,493 - app.main - INFO - 应用启动完成
+2025-04-08 22:54:38,042 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:57:09,862 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:57:10,355 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:57:10,442 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:57:10,443 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:57:10,633 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:57:10,633 - app.main - INFO - 创建数据库表...
+2025-04-08 22:57:10,634 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:57:10,634 - app.main - INFO - 应用启动完成
+2025-04-08 22:57:11,129 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:58:54,737 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:58:55,169 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:58:55,251 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:58:55,251 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:58:55,436 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:58:55,436 - app.main - INFO - 创建数据库表...
+2025-04-08 22:58:55,437 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:58:55,437 - app.main - INFO - 应用启动完成
+2025-04-08 22:58:55,997 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:59:43,694 - watchfiles.main - INFO - 1 change detected
+2025-04-08 22:59:44,172 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 22:59:44,256 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 22:59:44,257 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 22:59:44,495 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 22:59:44,495 - app.main - INFO - 创建数据库表...
+2025-04-08 22:59:44,496 - app.main - INFO - 数据库表创建完成
+2025-04-08 22:59:44,496 - app.main - INFO - 应用启动完成
+2025-04-08 22:59:44,993 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:00:31,967 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:00:32,389 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:00:32,474 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:00:32,474 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:00:33,214 - watchfiles.main - INFO - 4 changes detected
+2025-04-08 23:00:55,303 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:42:53,869 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:42:54,294 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:42:54,383 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:42:54,383 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:42:54,844 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:42:54,845 - app.main - INFO - 创建数据库表...
+2025-04-08 23:42:54,845 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:42:54,845 - app.main - INFO - 应用启动完成
+2025-04-08 23:42:54,988 - watchfiles.main - INFO - 23 changes detected
+2025-04-08 23:43:16,116 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:43:16,544 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:43:16,626 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:43:16,626 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:43:16,821 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:43:16,821 - app.main - INFO - 创建数据库表...
+2025-04-08 23:43:16,822 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:43:16,822 - app.main - INFO - 应用启动完成
+2025-04-08 23:43:17,365 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:43:34,888 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:43:35,378 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:43:35,467 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:43:35,468 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:43:35,663 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:43:35,663 - app.main - INFO - 创建数据库表...
+2025-04-08 23:43:35,664 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:43:35,664 - app.main - INFO - 应用启动完成
+2025-04-08 23:43:36,201 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:43:44,007 - __main__ - INFO - 环境变量加载成功
+2025-04-08 23:43:44,104 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:43:44,113 - __main__ - INFO - 数据库初始化成功
+2025-04-08 23:43:44,113 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-08 23:43:44,186 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:44:13,405 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-08 23:44:13,627 - app.api.v1.endpoints.users - INFO - 用户登录成功: ybqin7777@gmail.com
+2025-04-08 23:44:13,632 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-08 23:45:43,416 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:45:43,900 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:45:43,982 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:45:43,982 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:45:44,176 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:45:44,176 - app.main - INFO - 创建数据库表...
+2025-04-08 23:45:44,176 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:45:44,176 - app.main - INFO - 应用启动完成
+2025-04-08 23:45:44,733 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:50:19,148 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:50:19,562 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:50:19,643 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:50:19,643 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:50:19,842 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:50:19,842 - app.main - INFO - 创建数据库表...
+2025-04-08 23:50:19,842 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:50:19,843 - app.main - INFO - 应用启动完成
+2025-04-08 23:50:20,391 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:51:31,480 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:51:31,895 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:51:31,976 - app.database - WARNING - 使用SQLite数据库
+2025-04-08 23:51:31,976 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-08 23:51:32,170 - app.main - INFO - 应用启动中，环境：development
+2025-04-08 23:51:32,170 - app.main - INFO - 创建数据库表...
+2025-04-08 23:51:32,171 - app.main - INFO - 数据库表创建完成
+2025-04-08 23:51:32,171 - app.main - INFO - 应用启动完成
+2025-04-08 23:51:32,723 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:51:44,721 - __main__ - INFO - 环境变量加载成功
+2025-04-08 23:51:44,825 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-08 23:51:44,835 - __main__ - INFO - 数据库初始化成功
+2025-04-08 23:51:44,835 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-08 23:51:45,858 - watchfiles.main - INFO - 1 change detected
+2025-04-08 23:52:41,832 - watchfiles.main - INFO - 2 changes detected
+2025-04-08 23:53:00,033 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-08 23:53:00,036 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-08 23:53:02,201 - watchfiles.main - INFO - 2 changes detected
+2025-04-09 15:09:04,206 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-09 15:09:04,435 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-09 15:09:04,443 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-09 15:10:31,686 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-09 15:11:12,150 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-09 15:11:12,353 - app.api.v1.endpoints.users - INFO - 用户登录成功: ybqin7777@gmail.com
+2025-04-09 15:11:12,356 - app.api.v1.endpoints.users - INFO - 获取用户信息: ybqin7777@gmail.com
+2025-04-09 15:35:50,155 - app.api.v1.endpoints.users - INFO - 用户登出
+2025-04-09 15:38:39,040 - app.api.v1.endpoints.users - INFO - 收到验证码请求: 514409222@qq.com
+2025-04-09 15:38:39,041 - app.services.verification_service - INFO - 创建新的验证服务实例
+2025-04-09 15:38:39,041 - app.services.verification_service - INFO - 初始化验证服务
+2025-04-09 15:38:39,041 - app.services.verification_service - INFO - 为邮箱 514409222@qq.com 生成验证码
+2025-04-09 15:38:39,041 - app.api.v1.endpoints.users - INFO - 已生成验证码: 514409222@qq.com, 验证码长度: 6
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 初始化邮件服务单例，模拟模式配置: False
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 初始化邮件服务，模拟模式: False
+2025-04-09 15:38:39,041 - app.api.v1.endpoints.users - INFO - 准备发送邮件，邮件服务模拟模式: False
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 正在发送验证邮件到: 514409222@qq.com, 验证码: 902990
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 已生成HTML内容，准备发送到 514409222@qq.com
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 请求数据准备完成: from=Novel AI <email@cosvast.cn>, to=514409222@qq.com
+2025-04-09 15:38:39,041 - app.services.email_service - INFO - 开始发送HTTP请求到Resend API
+2025-04-09 15:38:40,782 - app.services.email_service - INFO - Resend API 状态码: 200, 响应: {"id":"ce09334a-b153-4b39-9386-6bb3d4e7a5c4"}
+2025-04-09 15:38:40,783 - app.services.email_service - INFO - 邮件发送成功到: 514409222@qq.com
+2025-04-09 15:38:40,786 - app.api.v1.endpoints.users - INFO - 验证码发送成功: 514409222@qq.com
+2025-04-09 15:38:40,786 - app.api.v1.endpoints.users - INFO - 返回成功响应: success=True message='验证码已发送，请查收邮件' data={'email': '514409222@qq.com'}
+2025-04-09 15:39:01,967 - app.api.v1.endpoints.users - INFO - 收到注册请求，参数: email=True, code=True, password=True, name=True
+2025-04-09 15:39:01,968 - app.api.v1.endpoints.users - INFO - 收到注册请求: 514409222@qq.com
+2025-04-09 15:39:01,968 - app.services.verification_service - INFO - 邮箱 514409222@qq.com 验证码验证成功
+2025-04-09 15:39:02,180 - app.api.v1.endpoints.users - INFO - 用户注册成功: 514409222@qq.com
+2025-04-09 15:39:02,186 - app.api.v1.endpoints.users - INFO - 获取用户信息: 514409222@qq.com
+2025-04-09 15:39:02,575 - watchfiles.main - INFO - 2 changes detected
+2025-04-09 15:39:19,734 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-09 15:39:19,940 - app.api.v1.endpoints.users - INFO - 用户登录成功: 514409222@qq.com
+2025-04-09 15:39:19,945 - app.api.v1.endpoints.users - INFO - 获取用户信息: 514409222@qq.com
+2025-04-11 13:26:03,572 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-11 13:26:03,789 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-11 13:26:03,798 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 14:26:26,871 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-11 14:26:27,103 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-11 14:26:27,111 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:23:20,321 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-11 15:23:20,535 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-11 15:23:20,543 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:23:31,006 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:23:31,009 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:10,799 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:10,803 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:17,160 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:17,163 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:53,688 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:53,692 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:58,979 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:24:58,984 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:29:36,922 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:29:36,925 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:29:53,241 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:29:53,243 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:33:12,292 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-11 15:33:12,297 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-12 00:53:57,623 - __main__ - INFO - 环境变量加载成功
+2025-04-12 00:53:57,796 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 00:53:57,840 - __main__ - INFO - 数据库初始化成功
+2025-04-12 00:53:57,840 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-12 00:53:58,279 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 00:53:58,344 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 00:53:58,344 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 00:53:58,983 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 00:53:58,983 - app.main - INFO - 创建数据库表...
+2025-04-12 00:53:58,983 - app.main - INFO - 数据库表创建完成
+2025-04-12 00:53:58,983 - app.main - INFO - 应用启动完成
+2025-04-12 00:54:26,474 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-12 00:54:26,698 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-12 00:54:26,703 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-12 00:54:39,103 - watchfiles.main - INFO - 2 changes detected
+2025-04-12 00:54:53,540 - watchfiles.main - INFO - 2 changes detected
+2025-04-12 01:08:04,543 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:11:10,600 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:19:09,787 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:21:48,219 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:25:17,131 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:25:51,039 - app.api.v1.endpoints.users - INFO - 收到登录请求，参数: email=True, password=True
+2025-04-12 01:25:51,246 - app.api.v1.endpoints.users - INFO - 用户登录成功: 769062159@qq.com
+2025-04-12 01:25:51,250 - app.api.v1.endpoints.users - INFO - 获取用户信息: 769062159@qq.com
+2025-04-12 01:25:59,352 - watchfiles.main - INFO - 2 changes detected
+2025-04-12 01:26:24,137 - __main__ - INFO - 环境变量加载成功
+2025-04-12 01:26:24,264 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 01:26:24,274 - __main__ - INFO - 数据库初始化成功
+2025-04-12 01:26:24,274 - __main__ - INFO - 以开发模式启动服务器在端口 8000...
+2025-04-12 01:26:24,503 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 01:26:24,566 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 01:26:24,566 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 01:26:24,765 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 01:26:24,765 - app.main - INFO - 创建数据库表...
+2025-04-12 01:26:24,765 - app.main - INFO - 数据库表创建完成
+2025-04-12 01:26:24,765 - app.main - INFO - 应用启动完成
+2025-04-12 01:26:29,518 - watchfiles.main - INFO - 2 changes detected
+2025-04-12 01:26:38,026 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:56:49,619 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:57:39,686 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:57:40,102 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 01:57:40,185 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 01:57:40,185 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 01:57:40,383 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 01:57:40,383 - app.main - INFO - 创建数据库表...
+2025-04-12 01:57:40,383 - app.main - INFO - 数据库表创建完成
+2025-04-12 01:57:40,383 - app.main - INFO - 应用启动完成
+2025-04-12 01:57:40,923 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 01:58:44,226 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:59:21,483 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:59:21,953 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 01:59:22,033 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 01:59:22,033 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 01:59:22,222 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 01:59:22,222 - app.main - INFO - 创建数据库表...
+2025-04-12 01:59:22,222 - app.main - INFO - 数据库表创建完成
+2025-04-12 01:59:22,222 - app.main - INFO - 应用启动完成
+2025-04-12 01:59:22,792 - watchfiles.main - INFO - 4 changes detected
+2025-04-12 01:59:43,216 - watchfiles.main - INFO - 1 change detected
+2025-04-12 01:59:43,611 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 01:59:43,672 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 01:59:43,672 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 01:59:43,816 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 01:59:43,816 - app.main - INFO - 创建数据库表...
+2025-04-12 01:59:43,816 - app.main - INFO - 数据库表创建完成
+2025-04-12 01:59:43,816 - app.main - INFO - 应用启动完成
+2025-04-12 01:59:44,451 - watchfiles.main - INFO - 4 changes detected
+2025-04-12 02:00:20,200 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:00:20,644 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 02:00:20,717 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 02:00:20,717 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 02:00:20,862 - app.main - INFO - 应用启动中，环境：development
+2025-04-12 02:00:20,862 - app.main - INFO - 创建数据库表...
+2025-04-12 02:00:20,862 - app.main - INFO - 数据库表创建完成
+2025-04-12 02:00:20,862 - app.main - INFO - 应用启动完成
+2025-04-12 02:00:21,462 - watchfiles.main - INFO - 4 changes detected
+2025-04-12 02:11:21,443 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:11:21,867 - app.core.settings - WARNING - 创建应用配置单例
+2025-04-12 02:11:21,951 - app.database - WARNING - 使用SQLite数据库
+2025-04-12 02:11:21,951 - app.database - WARNING - 警告: database.py 已废弃，请使用 app.db.session
+2025-04-12 02:11:22,739 - watchfiles.main - INFO - 4 changes detected
+2025-04-12 02:11:43,115 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:12:51,397 - watchfiles.main - INFO - 2 changes detected
+2025-04-12 02:13:19,491 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:13:20,604 - watchfiles.main - INFO - 3 changes detected
+2025-04-12 02:17:59,016 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:18:00,137 - watchfiles.main - INFO - 3 changes detected
+2025-04-12 02:26:55,284 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:26:56,556 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 02:42:27,950 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:42:29,246 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 02:43:08,854 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:43:09,970 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 02:44:05,865 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:44:06,981 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 02:46:40,780 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:46:41,893 - watchfiles.main - INFO - 5 changes detected
+2025-04-12 02:50:09,637 - watchfiles.main - INFO - 1 change detected
+2025-04-12 02:50:10,910 - watchfiles.main - INFO - 5 changes detected

@@ -7,7 +7,6 @@ import {
   getCurrentUser, 
   logout as logoutApi,
   sendVerificationCode,
-  verifyCode,
   resetPassword
 } from '@/api/auth';
 
@@ -60,7 +59,9 @@ export const login = atom(
       
       if (response.success) {
         const userResponse = await getCurrentUser();
-        set(userAtom, userResponse.data);
+        if (userResponse.data) {
+          set(userAtom, userResponse.data);
+        }
       } else {
         throw new Error(response.message || '登录失败');
       }
@@ -107,7 +108,9 @@ export const register = atom(
       
       if (response.success) {
         const userResponse = await getCurrentUser();
-        set(userAtom, userResponse.data);
+        if (userResponse.data) {
+          set(userAtom, userResponse.data);
+        }
         return true;
       } else {
         throw new Error(response.message || '注册失败');
@@ -153,29 +156,16 @@ export const sendCode = atom(
     type: 'register' | 'login' | 'resetPassword'
   }) => {
     try {
+      set(loadingAtom, true);
+      console.log('准备发送验证码:', email, type);
       const response = await sendVerificationCode(email, type);
+      console.log('验证码发送结果:', response);
       return response;
     } catch (err: any) {
+      console.error('发送验证码出错:', err);
       throw new Error(err.message || '发送验证码失败');
-    }
-  }
-);
-
-// 验证验证码
-export const verify = atom(
-  null,
-  async (get, set, { 
-    email, 
-    code 
-  }: { 
-    email: string; 
-    code: string;
-  }) => {
-    try {
-      const response = await verifyCode(email, code);
-      return response;
-    } catch (err: any) {
-      throw new Error(err.message || '验证码验证失败');
+    } finally {
+      set(loadingAtom, false);
     }
   }
 );

@@ -1,7 +1,8 @@
 import uuid
 import json
 import datetime
-from typing import Dict, Any, Optional, Tuple
+import traceback
+from typing import Dict, Any, Optional, Tuple, cast
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
@@ -10,15 +11,19 @@ from alipay.aop.api.domain.AlipayTradePagePayModel import AlipayTradePagePayMode
 from alipay.aop.api.request.AlipayTradePagePayRequest import AlipayTradePagePayRequest
 from alipay.aop.api.request.AlipayTradeQueryRequest import AlipayTradeQueryRequest
 from alipay.aop.api.domain.AlipayTradeQueryModel import AlipayTradeQueryModel
+from alipay.aop.api.AlipayApiException import AlipayApiException
 
-from wechatpay.sign import WeChatSigner
-from wechatpay.crypto.rsa import RSASigner
-from wechatpay.api.payments import jsapi
-from wechatpay.api.payments.h5 import H5PayRequest, H5PayResponse
+# 使用wechatpaypy模块
+from wechatpaypy.client import Client as WeChatPayClient
+from wechatpaypy.exceptions import WechatPayException
 
 from app import models
-from app.config import get_settings
+from app.core.settings import get_settings
 from app.schemas import payment as payment_schemas
+from app.payment.errors import (
+    PaymentError, PaymentErrorType, AlipayConfigError, WechatPayConfigError,
+    parse_alipay_error, parse_wechat_error
+)
 
 
 class PaymentService:
@@ -28,26 +33,41 @@ class PaymentService:
         self._setup_clients()
 
     def _setup_clients(self):
+        """初始化支付宝和微信支付客户端，并捕获配置错误"""
         # Alipay client setup
         self.alipay_client = None
-        if self.settings.ALIPAY_APP_ID and self.settings.ALIPAY_APP_PRIVATE_KEY and self.settings.ALIPAY_ALIPAY_PUBLIC_KEY:
-            self.alipay_client = DefaultAlipayClient(
-                serverUrl="https://openapi.alipay.com/gateway.do" if not self.settings.ALIPAY_SANDBOX else "https://openapi.alipaydev.com/gateway.do",
-                appId=self.settings.ALIPAY_APP_ID,
-                alipayPublicKey=self.settings.ALIPAY_ALIPAY_PUBLIC_KEY,
-                privateKey=self.settings.ALIPAY_APP_PRIVATE_KEY,
-                signType="RSA2",
-                charset="utf-8"
-            )
+        try:
+            if self.settings.ALIPAY_APP_ID and self.settings.ALIPAY_APP_PRIVATE_KEY and self.settings.ALIPAY_ALIPAY_PUBLIC_KEY:
+                self.alipay_client = DefaultAlipayClient(
+                    serverUrl="https://openapi.alipay.com/gateway.do" if not self.settings.ALIPAY_SANDBOX else "https://openapi.alipaydev.com/gateway.do",
+                    appId=self.settings.ALIPAY_APP_ID,
+                    alipayPublicKey=self.settings.ALIPAY_ALIPAY_PUBLIC_KEY,
+                    privateKey=self.settings.ALIPAY_APP_PRIVATE_KEY,
+                    signType="RSA2",
+                    charset="utf-8"
+                )
+        except Exception as e:
+            # 记录配置错误，但不阻止服务启动
+            print(f"初始化支付宝客户端失败: {e}")
+            traceback.print_exc()
 
         # WeChat Pay client setup
-        self.wechat_signer = None
-        if (self.settings.WECHAT_APP_ID and self.settings.WECHAT_MCH_ID and
-                self.settings.WECHAT_MCH_PRIVATE_KEY and self.settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER):
-            self.wechat_signer = RSASigner(
-                self.settings.WECHAT_MCH_PRIVATE_KEY,
-                self.settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER
-            )
+        self.wechat_pay_client = None
+        try:
+            if (self.settings.WECHAT_APP_ID and self.settings.WECHAT_MCH_ID and
+                    self.settings.WECHAT_MCH_PRIVATE_KEY and self.settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER):
+                self.wechat_pay_client = WeChatPayClient(
+                    app_id=self.settings.WECHAT_APP_ID,
+                    mch_id=self.settings.WECHAT_MCH_ID,
+                    mch_private_key=self.settings.WECHAT_MCH_PRIVATE_KEY,
+                    mch_cert_serial_no=self.settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER,
+                    api_v3_key=self.settings.WECHAT_API_V3_KEY,
+                    timeout=30
+                )
+        except Exception as e:
+            # 记录配置错误，但不阻止服务启动
+            print(f"初始化微信支付客户端失败: {e}")
+            traceback.print_exc()
 
     def _generate_order_id(self) -> str:
         """Generate a unique order ID."""
@@ -124,61 +144,147 @@ class PaymentService:
         }
 
     def _create_alipay_payment(self, order_id: str, amount: float, return_url: str) -> str:
-        """Create Alipay payment and return payment URL."""
+        """创建支付宝支付并返回支付URL。包含详细的错误处理"""
         if not self.alipay_client:
-            raise ValueError("Alipay client not configured")
+            raise AlipayConfigError(
+                "支付宝客户端未配置", 
+                error_code="CLIENT_NOT_CONFIGURED",
+                details={
+                    "missing_configs": [
+                        k for k, v in {
+                            "ALIPAY_APP_ID": self.settings.ALIPAY_APP_ID,
+                            "ALIPAY_APP_PRIVATE_KEY": bool(self.settings.ALIPAY_APP_PRIVATE_KEY),
+                            "ALIPAY_ALIPAY_PUBLIC_KEY": bool(self.settings.ALIPAY_ALIPAY_PUBLIC_KEY)
+                        }.items() if not v
+                    ]
+                }
+            )
         
-        model = AlipayTradePagePayModel()
-        model.out_trade_no = order_id
-        model.total_amount = str(amount)
-        model.subject = f"AINovel Subscription"
-        model.product_code = "FAST_INSTANT_TRADE_PAY"
-        
-        request = AlipayTradePagePayRequest(notify_url=self.settings.ALIPAY_NOTIFY_URL)
-        request.set_return_url(return_url or self.settings.ALIPAY_RETURN_URL)
-        request.set_biz_model(model)
-        
-        response = self.alipay_client.page_execute(request, http_method="GET")
-        return response
+        try:
+            # 构建支付宝交易模型
+            model = AlipayTradePagePayModel()
+            model.out_trade_no = order_id
+            model.total_amount = str(amount)
+            model.subject = f"AINovel 会员订阅"
+            model.product_code = "FAST_INSTANT_TRADE_PAY"
+            
+            # 创建请求对象
+            request = AlipayTradePagePayRequest(notify_url=self.settings.ALIPAY_NOTIFY_URL)
+            request.set_return_url(return_url or self.settings.ALIPAY_RETURN_URL)
+            request.set_biz_model(model)
+            
+            # 执行请求
+            response = self.alipay_client.page_execute(request, http_method="GET")
+            return response
+            
+        except AlipayApiException as e:
+            # 解析支付宝API异常
+            error_data = {
+                "code": e.code,
+                "msg": e.msg,
+                "sub_code": e.sub_code,
+                "sub_msg": e.sub_msg
+            }
+            payment_error = parse_alipay_error(error_data)
+            print(f"支付宝创建支付错误: {payment_error.message}")
+            raise payment_error
+            
+        except Exception as e:
+            # 处理其他未知异常
+            print(f"支付宝支付创建未知错误: {str(e)}")
+            traceback.print_exc()
+            raise PaymentError(
+                error_type=PaymentErrorType.SYSTEM_ERROR,
+                message=f"创建支付宝支付时发生未知错误: {str(e)}",
+                provider="alipay"
+            )
 
     def _create_wechat_payment(self, order_id: str, amount: float, return_url: str) -> str:
-        """Create WeChat payment and return payment URL."""
-        if not self.wechat_signer:
-            raise ValueError("WeChat Pay client not configured")
+        """创建微信支付并返回支付URL。包含详细的错误处理"""
+        if not self.wechat_pay_client:
+            raise WechatPayConfigError(
+                "微信支付客户端未配置",
+                error_code="CLIENT_NOT_CONFIGURED",
+                details={
+                    "missing_configs": [
+                        k for k, v in {
+                            "WECHAT_APP_ID": self.settings.WECHAT_APP_ID,
+                            "WECHAT_MCH_ID": self.settings.WECHAT_MCH_ID,
+                            "WECHAT_MCH_PRIVATE_KEY": bool(self.settings.WECHAT_MCH_PRIVATE_KEY),
+                            "WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER": bool(self.settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER),
+                            "WECHAT_API_V3_KEY": bool(self.settings.WECHAT_API_V3_KEY)
+                        }.items() if not v
+                    ]
+                }
+            )
         
-        # The actual amount for WeChat Pay should be in cents (integer)
+        # 微信支付金额需要转换为分(整数)
         amount_in_cents = int(amount * 100)
         
-        # Create a H5 payment for WeChat
-        request = H5PayRequest()
-        request.mchid = self.settings.WECHAT_MCH_ID
-        request.out_trade_no = order_id
-        request.appid = self.settings.WECHAT_APP_ID
-        request.description = "AINovel Subscription"
-        request.notify_url = self.settings.WECHAT_NOTIFY_URL
-        request.amount = {"total": amount_in_cents, "currency": "CNY"}
-        request.scene_info = {
-            "payer_client_ip": "127.0.0.1",  # This should be the actual client IP
-            "h5_info": {
-                "type": "Wap"
-            }
-        }
-        
-        # Send the request
+        # 创建H5支付
         try:
-            resp = jsapi.create_order(
-                mchid=self.settings.WECHAT_MCH_ID,
-                out_trade_no=order_id,
-                appid=self.settings.WECHAT_APP_ID,
-                description="AINovel Subscription",
-                notify_url=self.settings.WECHAT_NOTIFY_URL,
-                amount={"total": amount_in_cents, "currency": "CNY"},
-                payer={"openid": "OPENID"}  # Replace with actual OpenID
-            )
-            return resp.get("h5_url", "")
+            # 构建H5支付参数
+            h5_pay_params = {
+                "out_trade_no": order_id,
+                "description": "AINovel 会员订阅",
+                "amount": {
+                    "total": amount_in_cents,
+                    "currency": "CNY"
+                },
+                "scene_info": {
+                    "payer_client_ip": "127.0.0.1",  # 应当是实际客户端IP
+                    "h5_info": {
+                        "type": "Wap",
+                        "app_name": "AINovel",
+                        "app_url": self.settings.FRONTEND_URL
+                    }
+                },
+                "notify_url": self.settings.WECHAT_NOTIFY_URL
+            }
+            
+            # 调用H5下单API
+            response = self.wechat_pay_client.create_h5_order(h5_pay_params)
+            
+            # 处理返回结果
+            if isinstance(response, dict) and "h5_url" in response:
+                return response["h5_url"]
+            elif isinstance(response, dict) and "code" in response:
+                # 返回了错误信息
+                payment_error = parse_wechat_error(response)
+                print(f"微信支付创建错误: {payment_error.message}")
+                raise payment_error
+            else:
+                # 返回数据格式异常
+                raise PaymentError(
+                    error_type=PaymentErrorType.WECHAT_TRADE_ERROR,
+                    message="微信支付返回数据格式异常",
+                    provider="wechat",
+                    details={"response": response}
+                )
+                
+        except WechatPayException as e:
+            # 处理微信支付SDK异常
+            error_data = {
+                "code": getattr(e, "code", "UNKNOWN"),
+                "message": str(e)
+            }
+            payment_error = parse_wechat_error(error_data)
+            print(f"微信支付SDK错误: {payment_error.message}")
+            raise payment_error
+            
+        except PaymentError:
+            # 直接抛出已转换的支付错误
+            raise
+            
         except Exception as e:
-            print(f"WeChat Pay error: {e}")
-            return ""
+            # 处理其他未知异常
+            print(f"微信支付创建未知错误: {str(e)}")
+            traceback.print_exc()
+            raise PaymentError(
+                error_type=PaymentErrorType.SYSTEM_ERROR,
+                message=f"创建微信支付时发生未知错误: {str(e)}",
+                provider="wechat"
+            )
 
     async def handle_alipay_callback(self, callback_data: Dict[str, Any]) -> bool:
         """Handle Alipay payment callback."""
@@ -243,7 +349,7 @@ class PaymentService:
             
         return False
 
-    def query_payment_status(self, order_id: str) -> Optional[payment_schemas.PaymentStatusResponse]:
+    async def query_payment_status(self, order_id: str) -> Optional[payment_schemas.PaymentStatusResponse]:
         """Query payment status from database and payment provider if needed."""
         payment = self.db.query(models.Payment).filter(models.Payment.order_id == order_id).first()
         if not payment:
@@ -274,44 +380,89 @@ class PaymentService:
         )
         
     def _query_alipay_status(self, order_id: str) -> Optional[models.PaymentStatus]:
-        """Query Alipay payment status."""
+        """查询支付宝支付状态，并处理可能的错误"""
         if not self.alipay_client:
+            print("支付宝客户端未配置，无法查询支付状态")
             return None
             
-        model = AlipayTradeQueryModel()
-        model.out_trade_no = order_id
-        
-        request = AlipayTradeQueryRequest()
-        request.set_biz_model(model)
-        
         try:
+            # 构建查询请求
+            model = AlipayTradeQueryModel()
+            model.out_trade_no = order_id
+            
+            request = AlipayTradeQueryRequest()
+            request.set_biz_model(model)
+            
+            # 发送请求
             response = self.alipay_client.execute(request)
             response_dict = json.loads(response)
-            trade_status = response_dict.get("alipay_trade_query_response", {}).get("trade_status")
             
-            if trade_status == "TRADE_SUCCESS":
-                return models.PaymentStatus.SUCCESS
-            elif trade_status == "TRADE_CLOSED":
-                return models.PaymentStatus.CANCELLED
-            elif trade_status == "WAIT_BUYER_PAY":
-                return models.PaymentStatus.PENDING
+            # 获取响应结果
+            response_key = "alipay_trade_query_response"
+            if response_key in response_dict:
+                result = response_dict[response_key]
+                if "code" in result and result["code"] != "10000":
+                    # 服务器返回错误
+                    error = parse_alipay_error(result)
+                    print(f"支付宝查询错误: {error.message}, 错误码: {error.error_code}")
+                    if error.error_code == "TRADE_NOT_EXIST":
+                        # 订单不存在可能是未支付
+                        return models.PaymentStatus.PENDING
+                    return None
+                
+                # 成功响应，获取交易状态
+                trade_status = result.get("trade_status")
+                
+                if trade_status == "TRADE_SUCCESS" or trade_status == "TRADE_FINISHED":
+                    return models.PaymentStatus.SUCCESS
+                elif trade_status == "TRADE_CLOSED":
+                    return models.PaymentStatus.CANCELLED
+                elif trade_status == "WAIT_BUYER_PAY":
+                    return models.PaymentStatus.PENDING
+                else:
+                    print(f"支付宝返回未知交易状态: {trade_status}")
+            else:
+                print(f"支付宝响应格式异常: {response_dict}")
+            
+        except AlipayApiException as e:
+            # 处理支付宝SDK异常
+            error_data = {
+                "code": e.code,
+                "msg": e.msg,
+                "sub_code": e.sub_code,
+                "sub_msg": e.sub_msg
+            }
+            payment_error = parse_alipay_error(error_data)
+            print(f"支付宝查询SDK错误: {payment_error.message}")
             
         except Exception as e:
-            print(f"Alipay query error: {e}")
+            # 处理其他未知异常
+            print(f"支付宝查询未知错误: {str(e)}")
+            traceback.print_exc()
             
         return None
         
     def _query_wechat_status(self, order_id: str) -> Optional[models.PaymentStatus]:
-        """Query WeChat payment status."""
-        if not self.wechat_signer:
+        """查询微信支付状态，并处理可能的错误"""
+        if not self.wechat_pay_client:
+            print("微信支付客户端未配置，无法查询支付状态")
             return None
             
         try:
-            resp = jsapi.query_order_by_out_trade_no(
-                out_trade_no=order_id,
-                mchid=self.settings.WECHAT_MCH_ID
-            )
+            # 使用商户订单号查询订单状态
+            resp = self.wechat_pay_client.query_order_by_out_trade_no(out_trade_no=order_id)
             
+            # 判断响应是否包含错误
+            if isinstance(resp, dict) and "code" in resp:
+                # 服务器返回错误
+                error = parse_wechat_error(resp)
+                print(f"微信支付查询错误: {error.message}, 错误码: {error.error_code}")
+                if error.error_code == "ORDERNOTEXIST" or error.error_code == "INVALID_REQUEST":
+                    # 订单不存在可能是未支付
+                    return models.PaymentStatus.PENDING
+                return None
+                
+            # 获取订单状态
             trade_state = resp.get("trade_state")
             
             if trade_state == "SUCCESS":
@@ -320,9 +471,27 @@ class PaymentService:
                 return models.PaymentStatus.CANCELLED
             elif trade_state in ["NOTPAY", "USERPAYING"]:
                 return models.PaymentStatus.PENDING
+            else:
+                print(f"微信支付返回未知交易状态: {trade_state}")
+            
+        except WechatPayException as e:
+            # 处理微信支付SDK异常
+            error_data = {
+                "code": getattr(e, "code", "UNKNOWN"),
+                "message": str(e)
+            }
+            payment_error = parse_wechat_error(error_data)
+            print(f"微信支付查询SDK错误: {payment_error.message}")
+            
+            # 判断是否是订单不存在
+            if payment_error.error_type == PaymentErrorType.WECHAT_ORDER_ERROR and \
+               "not exist" in payment_error.message.lower():
+                return models.PaymentStatus.PENDING
             
         except Exception as e:
-            print(f"WeChat Pay query error: {e}")
+            # 处理其他未知异常
+            print(f"微信支付查询未知错误: {str(e)}")
+            traceback.print_exc()
             
         return None
         

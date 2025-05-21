@@ -24,22 +24,21 @@ logger = logging.getLogger(__name__)
 
 class EmailService:
     def __init__(self, api_key: str = None):
-        # 如果未提供API密钥，尝试从环境变量获取
-        self.api_key = api_key or os.environ.get("RESEND_API_KEY")
+        # 从环境变量获取API密钥，移除可能的引号
+        raw_key = api_key or os.environ.get("AINOVEL_RESEND_API_KEY", "")
+        # 处理环境变量中可能包含的引号
+        self.api_key = raw_key.strip('"\'')
+        
         if not self.api_key:
-            logger.warning("未提供Resend API密钥，邮件服务将使用模拟模式")
+            logger.error("未提供Resend API密钥，邮件发送将失败")
         
         self.url = "https://api.resend.com/emails"
-        # 延迟创建headers，减少不必要的内存分配
         self._headers = None
         
-        # 检查模拟模式环境变量
-        self.mock_mode = (
-            os.environ.get("MOCK_EMAIL", "false").lower() == "true" or
-            not self.api_key  # 无API密钥时也使用模拟模式
-        )
+        # 确保始终使用真实邮件发送
+        self.mock_mode = False
         
-        # 预先创建邮件模板减少每次创建的开销
+        # 邮件模板
         self._verification_template = """
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
             <h2 style="color: #333;">验证您的邮箱地址</h2>
@@ -51,7 +50,7 @@ class EmailService:
         </div>
         """
         
-        logger.info(f"初始化邮件服务，模拟模式: {self.mock_mode}")
+        logger.info(f"初始化邮件服务，已禁用模拟模式，使用实际邮件发送")
 
     @property
     def headers(self):
@@ -66,32 +65,45 @@ class EmailService:
     async def send_verification_email(self, email: EmailStr, verification_code: str) -> bool:
         """发送验证邮件，优化以减少资源使用"""
         try:
-            logger.info(f"正在发送验证邮件到: {email}")
+            logger.info(f"正在发送验证邮件到: {email}, 验证码: {verification_code}")
             
-            # 模拟模式下，直接返回成功，并记录验证码
-            if self.mock_mode:
-                logger.info(f"模拟模式: 发送邮件到 {email}")
-                return True
-            
-            # 如果没有API密钥，直接返回成功
+            # 检查API密钥是否有效
             if not self.api_key:
-                logger.warning("未配置Resend API密钥，跳过实际邮件发送")
-                return True
+                logger.error(f"无法发送邮件：未配置有效的API密钥")
+                return False
+            
+            # 确认API密钥格式正确
+            logger.info(f"使用API密钥（前10位）: {self.api_key[:10]}..., 长度: {len(self.api_key)}")
+            
+            # 检查邮件发送者配置
+            logger.info(f"邮件发送配置 - FROM(原始): {EMAIL_FROM}, NAME(原始): {EMAIL_FROM_NAME}")
+            
+            # 验证邮件格式是否符合标准
+            if not ('@' in EMAIL_FROM) and not ('<' in EMAIL_FROM and '>' in EMAIL_FROM):
+                logger.error(f"邮件地址格式错误: {EMAIL_FROM}，应为 'email@example.com' 或 'Name <email@example.com>' 格式")
+                return False
             
             # 使用格式化方法减少字符串拼接开销
             html_content = self._verification_template.format(verification_code)
+            logger.info(f"已生成HTML内容，准备发送到 {email}")
+            
+            # 处理EMAIL_FROM和EMAIL_FROM_NAME，去除可能的引号
+            from_email = EMAIL_FROM.strip('"\'')
+            from_name = EMAIL_FROM_NAME.strip('"\'')
             
             # 构建请求数据
             data = {
-                "from": "Novel AI <email@cosvast.cn>",
-                "to": [str(email)],  # 确保转换为字符串
-                "subject": "Novel AI - 验证您的邮箱地址",
+                "from": from_email,
+                "to": [str(email)],
+                "subject": f"{from_name} - 验证您的邮箱地址",
                 "html": html_content
             }
+            logger.info(f"请求数据准备完成: from={from_email}, to={email}")
             
             # 发送HTTP请求
             try:
                 # 设置超时减少等待时间
+                logger.info("开始发送HTTP请求到Resend API")
                 response = requests.post(
                     self.url, 
                     headers=self.headers, 
@@ -100,20 +112,20 @@ class EmailService:
                 )
                 
                 # 仅记录必要信息
-                logger.info(f"Resend API 状态码: {response.status_code}")
+                logger.info(f"Resend API 状态码: {response.status_code}, 响应: {response.text}")
                 
                 if response.status_code == 200:
-                    logger.info("邮件发送成功")
+                    logger.info(f"邮件发送成功到: {email}")
                     return True
                 else:
-                    logger.error(f"发送邮件失败: 状态码={response.status_code}")
+                    logger.error(f"发送邮件失败: 状态码={response.status_code}, 响应={response.text}, API密钥前10位: {self.api_key[:10] if self.api_key and len(self.api_key) > 10 else '无效密钥'}")
                     return False
             except requests.RequestException as e:
-                logger.error(f"HTTP请求发送失败: {str(e)}")
+                logger.error(f"HTTP请求发送失败: {str(e)}", exc_info=True)
                 return False
 
         except Exception as e:
-            logger.error(f"发送邮件时发生异常: {str(e)}")
+            logger.error(f"发送邮件时发生异常: {str(e)}", exc_info=True)
             return False
 
 # 单例模式全局变量
@@ -127,14 +139,11 @@ def get_email_service() -> EmailService:
     if email_service is None:
         with _lock:
             if email_service is None:
-                try:
-                    # 从新的设置模块导入
-                    from app.core.settings import SMTP_SERVER, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD
-                    # 减少日志详细度避免不必要的处理
-                    logger.info("从配置获取邮件服务设置")
-                    email_service = EmailService()
-                except Exception as e:
-                    logger.error(f"加载配置失败，使用环境变量或模拟模式: {str(e)}")
-                    email_service = EmailService()  # 使用默认配置或环境变量
+                # 确保从环境变量获取正确的API密钥
+                api_key = os.environ.get("AINOVEL_RESEND_API_KEY", "")
+                api_key = api_key.strip('"\'') if api_key else ""
+                
+                logger.info(f"初始化邮件服务单例，API密钥长度: {len(api_key)}")
+                email_service = EmailService(api_key=api_key)
     
     return email_service 

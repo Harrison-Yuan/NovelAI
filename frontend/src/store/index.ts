@@ -9,9 +9,9 @@ import {
   register,
   logout,
   sendCode,
-  verify,
   resetPass
 } from './authStore';
+import { atom } from 'jotai';
 
 // Auth hooks
 export const useAuthState = () => ({
@@ -26,10 +26,11 @@ export const useLogin = () => useSetAtom(login);
 export const useRegister = () => useSetAtom(register);
 export const useLogout = () => useSetAtom(logout);
 export const useSendCode = () => useSetAtom(sendCode);
-export const useVerifyCode = () => useSetAtom(verify);
 export const useResetPassword = () => useSetAtom(resetPass);
 
 // 导出直接使用atoms的hooks
 export const useUser = () => useAtom(userAtom);
 export const useLoading = () => useAtom(loadingAtom);
-export const useError = () => useAtom(errorAtom); 
+export const useError = () => useAtom(errorAtom);
+
+export const languageAtom = atom<'zh' | 'en'>('zh'); 
