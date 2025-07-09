@@ -144,6 +144,27 @@ SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-sa
 
 # 数据库配置
 DATABASE_URL = settings.get("AINOVEL_DATABASE_URL", f"sqlite:///./sqlite_db.db", str)
+DATABASE_TYPE = settings.get("AINOVEL_DATABASE_TYPE", "sqlite", str)  # sqlite 或 postgresql
+
+# PostgreSQL配置（当DATABASE_TYPE为postgresql时使用）
+POSTGRES_SERVER = settings.get("AINOVEL_POSTGRES_SERVER", "localhost", str)
+POSTGRES_USER = settings.get("AINOVEL_POSTGRES_USER", "ainovel", str)
+POSTGRES_PASSWORD = settings.get("AINOVEL_POSTGRES_PASSWORD", "password", str)
+POSTGRES_DB = settings.get("AINOVEL_POSTGRES_DB", "ainovel", str)
+POSTGRES_PORT = settings.get("AINOVEL_POSTGRES_PORT", 5432, int)
+
+# SQLite配置（当DATABASE_TYPE为sqlite时使用）
+SQLITE_DB_PATH = settings.get("AINOVEL_SQLITE_DB_PATH", "./sqlite_db.db", str)
+
+# 自动构建数据库URL
+if DATABASE_TYPE.lower() == "postgresql":
+    # 如果没有明确设置DATABASE_URL，自动构建PostgreSQL URL
+    if DATABASE_URL == "sqlite:///./sqlite_db.db":  # 默认值，说明没有设置
+        DATABASE_URL = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
+elif DATABASE_TYPE.lower() == "sqlite":
+    # 如果没有明确设置DATABASE_URL，自动构建SQLite URL
+    if DATABASE_URL == "sqlite:///./sqlite_db.db" or not DATABASE_URL.startswith("sqlite"):
+        DATABASE_URL = f"sqlite:///{SQLITE_DB_PATH}"
 
 # CORS配置
 CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"], list)

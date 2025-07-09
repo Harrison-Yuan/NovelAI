@@ -22,27 +22,34 @@ WeChatPay = WeChatPayMock
 
 # 尝试导入真实的微信支付库
 try:
-    import wechatpay
-    logger.info(f"导入wechatpay库，版本: {getattr(wechatpay, '__version__', '未知')}")
-    
-    # 尝试不同的导入方式
+    # 首先尝试导入 wechatpay
     try:
-        # 新版本可能的导入方式
-        from wechatpay.v3 import WeChatPay
-        logger.info("使用 wechatpay.v3 导入WeChatPay")
+        from wechatpay import WeChatPay as WeChatPayV1
+        # 检查是否有v3版本
+        try:
+            from wechatpay.v3 import WeChatPay
+            logger.info("成功导入 wechatpay.v3.WeChatPay")
+        except ImportError:
+            # 使用v1版本
+            WeChatPay = WeChatPayV1
+            logger.info("成功导入 wechatpay.WeChatPay")
     except ImportError:
         try:
-            # 其他可能的导入方式
+            # 尝试wechatpay-py库
             from wechatpay_py import WeChatPay
-            logger.info("使用 wechatpay_py 导入WeChatPay")
+            logger.info("成功导入 wechatpay_py.WeChatPay")
         except ImportError:
-            # 使用已经定义的模拟类
-            logger.warning("Unable to find WeChatPay from any known package")
+            # 最后尝试其他可能的导入方式
+            import wechatpay
+            WeChatPay = getattr(wechatpay, 'WeChatPay', WeChatPayMock)
+            if WeChatPay == WeChatPayMock:
+                logger.warning("微信支付库已安装但无法找到WeChatPay类，使用模拟模式")
+            else:
+                logger.info("成功从wechatpay模块导入WeChatPay")
 except ImportError as e:
     logger.warning(f"导入wechatpay库失败: {e}")
-    logger.warning("请检查wechatpay库结构或重新安装: pip install wechatpay")
+    logger.info("微信支付功能将在模拟模式下运行")
     # 使用已经定义的模拟类
-    logger.warning("微信支付功能将不可用")
 
 from app.payment.base import PaymentProvider, PaymentResponse, CallbackResponse, PaymentStatus
 from app.core.settings import AppSettings

@@ -10,29 +10,45 @@ from typing import Generator, Optional
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from app.core.settings import (
-    DATABASE_URL, ENV
+    DATABASE_URL, DATABASE_TYPE, ENV
 )
 
 # 配置日志
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.WARNING)
 
-# 创建SQLAlchemy引擎
+# 导出用于 Alembic 迁移
+SQLALCHEMY_DATABASE_URL = DATABASE_URL
+
+logger.info(f"数据库类型: {DATABASE_TYPE}")
 logger.info(f"数据库URL: {DATABASE_URL}")
 
-# 使用SQLite数据库
-sqlite_url = "sqlite:///./sqlite_db.db"
-# 导出用于 Alembic 迁移
-SQLALCHEMY_DATABASE_URL = sqlite_url
+# 根据数据库类型配置引擎参数
+if DATABASE_TYPE.lower() == "sqlite":
+    # SQLite特定配置
+    engine_kwargs = {
+        "connect_args": {
+            "check_same_thread": False,  # 允许多线程访问
+        },
+        "echo": False  # 禁用SQL输出，减少日志量
+    }
+    logger.info("使用SQLite数据库")
+elif DATABASE_TYPE.lower() == "postgresql":
+    # PostgreSQL特定配置
+    engine_kwargs = {
+        "pool_size": 10,  # 连接池大小
+        "pool_recycle": 3600,  # 连接回收时间(秒)
+        "pool_pre_ping": True,  # 连接前ping测试
+        "echo": False  # 禁用SQL输出
+    }
+    logger.info("使用PostgreSQL数据库")
+else:
+    # 默认配置
+    engine_kwargs = {"echo": False}
+    logger.warning(f"未知数据库类型: {DATABASE_TYPE}，使用默认配置")
 
-logger.info(f"使用SQLite数据库: {sqlite_url}")
-engine = create_engine(
-    sqlite_url,
-    connect_args={
-        "check_same_thread": False,  # 允许多线程访问
-    },
-    echo=False  # 开发环境也禁用SQL输出，减少日志量
-)
+# 创建SQLAlchemy引擎
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 # 创建会话
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

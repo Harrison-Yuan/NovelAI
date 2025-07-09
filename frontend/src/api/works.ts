@@ -1,5 +1,20 @@
 import request from '@/utils/request';
 
+// 作品创建数据类型
+export interface WorkCreateData {
+  work_name: string;
+  novel_genre: string;
+  writing_style: string;
+  basic_info_extra?: { [key: string]: any };
+  worldbuilding?: {
+    environment_setting?: string;
+    social_structure?: string;
+    rule_system?: string;
+    historical_background?: string;
+    worldbuilding_extra?: { [key: string]: any };
+  };
+}
+
 // 获取作品列表
 export function fetchWorks(params?: { skip?: number; limit?: number; title?: string; genre?: string }) {
   // 修改API路径为'/works/list'，符合后端API设计
@@ -7,7 +22,7 @@ export function fetchWorks(params?: { skip?: number; limit?: number; title?: str
 }
 
 // 创建作品
-export function createWork(data: any) {
+export function createWork(data: WorkCreateData) {
   // 更新路径为'/works/create'，匹配后端API路由
   return request.post('/works/create', data);
 }

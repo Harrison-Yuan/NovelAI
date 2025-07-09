@@ -5,11 +5,10 @@ import logging
 from app.services.verification_service import get_verification_service
 from app.services.email_service import get_email_service
 from datetime import datetime
-from app.database import get_db
 from sqlalchemy.orm import Session
 from app.models import User
 from app.utils.auth import get_password_hash, verify_password
-from app.api.deps import get_current_user, get_optional_current_user
+from app.api.deps import get_db, get_current_user, get_optional_current_user
 
 # 配置日志
 logger = logging.getLogger(__name__)

@@ -9,10 +9,10 @@ python-dotenv>=1.1.0  # 环境变量加载
 email-validator>=2.1.0
 
 # 数据库驱动
-# 默认使用SQLite (内置在Python中)
-# PostgreSQL驱动 (可选，不再使用)
-# psycopg2-binary>=2.9.6; platform_system != "Windows"
-# psycopg2>=2.9.6; platform_system == "Windows"
+# SQLite (内置在Python中，用于开发环境)
+# PostgreSQL驱动 (用于生产环境)
+psycopg2-binary>=2.9.6; platform_system != "Windows"
+psycopg2>=2.9.6; platform_system == "Windows"
 
 # 身份验证和安全
 python-jose[cryptography]>=3.3.0
@@ -36,3 +36,4 @@ wechatpay-py>=0.0.1
 
 # 新增依赖
 minio==7.2.15
+httpx>=0.25.0  # DeepSeek API HTTP客户端

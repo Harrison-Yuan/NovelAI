@@ -17,10 +17,11 @@ import { lazy, Suspense } from "react";
 
 // 导入作品创作页面组件
 import { 
-  InspirationPage,
   GenrePage,
   WorldbuildingPage 
 } from "@/pages/workCreation";
+import OutlineConfigPage from "@/pages/workCreation/outline/OutlineConfigPage";
+import ConfigSummaryDemo from "@/pages/workCreation/ConfigSummaryDemo";
 
 // AI相关页面
 const DeepSeekDemoPage = lazy(() => import("@/pages/ai/DeepSeekDemo"));
@@ -28,11 +29,16 @@ const DeepSeekDemoPage = lazy(() => import("@/pages/ai/DeepSeekDemo"));
 // 懒加载组件 - 工作区页面
 const WorksPage = lazy(() => import("@/pages/workspace-new/WorksPage"));
 const CreateWorkPage = lazy(() => import("@/pages/workspace-new/WorksPage/CreateWorkPage"));
-// 使用WorldBuilderPage作为临时占位
-const MaterialsPage = lazy(() => import("@/pages/world-builder")); 
-const OutlinesPage = lazy(() => import("@/pages/world-builder")); 
-const CharactersPage = lazy(() => import("@/pages/world-builder")); 
-const WorldBuilderPage = lazy(() => import("@/pages/world-builder")); 
+const MaterialsPage = lazy(() => import("@/pages/workspace-new/MaterialsPage"));
+const WorldBuilderPage = lazy(() => import("@/pages/workCreation/worldbuilding/WorldbuildingPage"));
+
+// 临时占位组件，等待实际页面开发
+const PlaceholderPage = () => (
+  <div className="p-8 text-center">
+    <h1 className="text-2xl font-bold text-gray-900 mb-4">页面开发中</h1>
+    <p className="text-gray-600">该功能正在开发中，敬请期待。</p>
+  </div>
+); 
 
 // 三大支柱页面组件
 const NarrativeEnginePage = lazy(() => import("@/pages/workspace-new/narrative-engine/EmotionalValvePage")); 
@@ -140,16 +146,29 @@ export const router = createBrowserRouter([
           },
           // 作品创作分步骤路由
           {
-            path: "works/create/inspiration",
-            element: <InspirationPage />,
-          },
-          {
             path: "works/create/genre",
             element: <GenrePage />,
           },
           {
+            path: "works/create/characters",
+            element: <PlaceholderPage />,
+          },
+          {
+            path: "works/create/conflicts",
+            element: <PlaceholderPage />,
+          },
+          {
+            path: "works/create/outline",
+            element: <OutlineConfigPage />,
+          },
+          {
             path: "works/create/worldbuilding",
             element: <WorldbuildingPage />,
+          },
+          // 配置总览演示页面
+          {
+            path: "works/config-demo",
+            element: <ConfigSummaryDemo />,
           },
           {
             path: "materials",
@@ -161,19 +180,11 @@ export const router = createBrowserRouter([
           },
           {
             path: "outlines",
-            element: (
-              <SuspenseWrapper>
-                <OutlinesPage />
-              </SuspenseWrapper>
-            ),
+            element: <PlaceholderPage />,
           },
           {
             path: "characters",
-            element: (
-              <SuspenseWrapper>
-                <CharactersPage />
-              </SuspenseWrapper>
-            ),
+            element: <PlaceholderPage />,
           },
           {
             path: "worldbuilding",

@@ -13,9 +13,18 @@ from alipay.aop.api.request.AlipayTradeQueryRequest import AlipayTradeQueryReque
 from alipay.aop.api.domain.AlipayTradeQueryModel import AlipayTradeQueryModel
 from alipay.aop.api.AlipayApiException import AlipayApiException
 
-# 使用wechatpaypy模块
-from wechatpaypy.client import Client as WeChatPayClient
-from wechatpaypy.exceptions import WechatPayException
+# 尝试导入微信支付客户端
+try:
+    from wechatpaypy.client import Client as WeChatPayClient
+    from wechatpaypy.exceptions import WechatPayException
+except ImportError:
+    # 如果wechatpaypy不可用，使用模拟类
+    class WeChatPayClient:
+        def __init__(self, *args, **kwargs):
+            pass
+    
+    class WechatPayException(Exception):
+        pass
 
 from app import models
 from app.core.settings import get_settings

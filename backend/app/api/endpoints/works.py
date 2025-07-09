@@ -4,8 +4,12 @@ from sqlalchemy.orm import Session
 import logging
 
 from app.api.deps import get_db, get_current_user
-from app.schemas.work import WorkCreate, WorkUpdate, WorkResponse, WorkDBModel
-from app.models import User, Work  # 导入Work模型
+from app.schemas.work import (
+    WorkCreate, WorkUpdate, WorkResponse,
+    WorkListResponse, WorkDetailResponse, WorldBuildingApiResponse,
+    WorldBuildingUpdate, WorldBuildingResponse
+)
+from app.models import User, Work, WorkWorldBuilding  # 导入模型
 from app.middlewares import validate_resource_ownership
 
 # 设置日志记录
@@ -16,126 +20,254 @@ router = APIRouter()
 # 创建资源所有权验证器
 validate_work_ownership = validate_resource_ownership(Work)
 
-@router.post("/create", response_model=WorkResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/create", response_model=WorkDetailResponse, status_code=status.HTTP_201_CREATED)
 def create_work(
     work_data: WorkCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    创建新作品
+    创建新作品（包含基本信息和世界观构建）
     """
-    # 直接创建作品，不使用WorkService
-    work = Work(
-        title=work_data.title,
-        type=work_data.genre or "小说",  # 默认类型为小说
-        style=work_data.genre or "其他",  # 使用genre作为风格
-        concept=work_data.description or "",
-        user_id=current_user.id
-    )
-    db.add(work)
-    db.commit()
-    db.refresh(work)
-    
-    # 将SQLAlchemy模型转换为Pydantic模型
-    work_data = WorkDBModel.model_validate(work)
-    
-    return WorkResponse(
-        success=True,
-        message="作品创建成功",
-        data=work_data
-    )
+    try:
+        # 创建作品基本信息
+        work = Work(
+            work_name=work_data.work_name,
+            novel_genre=work_data.novel_genre,
+            writing_style=work_data.writing_style,
+            basic_info_extra=work_data.basic_info_extra or {},
+            user_id=current_user.id
+        )
+        db.add(work)
+        db.flush()  # 获取work的ID但不提交事务
+        
+        # 如果提供了世界观构建信息，创建世界观记录
+        worldbuilding = None
+        if work_data.worldbuilding:
+            worldbuilding = WorkWorldBuilding(
+                work_id=work.id,
+                environment_setting=work_data.worldbuilding.environment_setting,
+                social_structure=work_data.worldbuilding.social_structure,
+                rule_system=work_data.worldbuilding.rule_system,
+                historical_background=work_data.worldbuilding.historical_background,
+                worldbuilding_extra=work_data.worldbuilding.worldbuilding_extra or {},
+                user_id=current_user.id
+            )
+            db.add(worldbuilding)
+        
+        db.commit()
+        db.refresh(work)
+        
+        # 构建响应数据
+        worldbuilding_response = None
+        if worldbuilding:
+            db.refresh(worldbuilding)
+            worldbuilding_response = WorldBuildingResponse.model_validate(worldbuilding)
+        
+        work_response = WorkResponse.model_validate(work)
+        work_response.worldbuilding = worldbuilding_response
+        
+        return WorkDetailResponse(
+            success=True,
+            message="作品创建成功",
+            data=work_response
+        )
+        
+    except Exception as e:
+        db.rollback()
+        logger.error(f"创建作品失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"创建作品失败: {str(e)}"
+        )
 
-@router.get("/list", response_model=WorkResponse)
+@router.get("/list", response_model=WorkListResponse)
 def list_works(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
-    title: Optional[str] = None,
-    genre: Optional[str] = None,
+    work_name: Optional[str] = None,
+    novel_genre: Optional[str] = None,
+    writing_style: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
     获取当前用户的作品列表
     """
-    # 直接查询数据库，不使用WorkService
-    query = db.query(Work).filter(Work.user_id == current_user.id)
-    
-    # 添加筛选条件
-    if title:
-        query = query.filter(Work.title.ilike(f"%{title}%"))
-    if genre:
-        query = query.filter((Work.type == genre) | (Work.style == genre))
-    
-    # 计算总数
-    total = query.count()
-    
-    # 分页
-    works = query.offset(skip).limit(limit).all()
-    
-    # 将SQLAlchemy模型列表转换为Pydantic模型列表
-    works_data = [WorkDBModel.model_validate(work) for work in works]
-    
-    return WorkResponse(
-        success=True,
-        message="获取作品列表成功",
-        data={"items": works_data, "total": total}
-    )
+    try:
+        # 查询作品，包含世界观构建信息
+        query = db.query(Work).filter(Work.user_id == current_user.id)
+        
+        # 添加筛选条件
+        if work_name:
+            query = query.filter(Work.work_name.ilike(f"%{work_name}%"))
+        if novel_genre:
+            query = query.filter(Work.novel_genre == novel_genre)
+        if writing_style:
+            query = query.filter(Work.writing_style == writing_style)
+        
+        # 计算总数
+        total = query.count()
+        
+        # 分页查询
+        works = query.offset(skip).limit(limit).all()
+        
+        # 批量获取世界观构建信息
+        work_ids = [work.id for work in works]
+        worldbuildings = {}
+        if work_ids:
+            worldbuilding_list = db.query(WorkWorldBuilding).filter(
+                WorkWorldBuilding.work_id.in_(work_ids)
+            ).all()
+            for wb in worldbuilding_list:
+                worldbuildings[wb.work_id] = WorldBuildingResponse.model_validate(wb)
+        
+        # 构建响应数据
+        works_data = []
+        for work in works:
+            work_response = WorkResponse.model_validate(work)
+            work_response.worldbuilding = worldbuildings.get(work.id)
+            works_data.append(work_response)
+        
+        return WorkListResponse(
+            success=True,
+            message="获取作品列表成功",
+            data={"items": works_data, "total": total}
+        )
+        
+    except Exception as e:
+        logger.error(f"获取作品列表失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取作品列表失败: {str(e)}"
+        )
 
-@router.get("/{work_id}", response_model=WorkResponse)
+@router.get("/{work_id}", response_model=WorkDetailResponse)
 def get_work(
-    work: Work = Depends(validate_work_ownership)
+    work: Work = Depends(validate_work_ownership),
+    db: Session = Depends(get_db)
 ):
     """
-    获取指定作品详情
+    获取指定作品详情（包含世界观构建信息）
     """
-    # 将SQLAlchemy模型转换为Pydantic模型
-    work_data = WorkDBModel.model_validate(work)
-    
-    return WorkResponse(
-        success=True,
-        message="获取作品详情成功",
-        data=work_data
-    )
+    try:
+        # 获取世界观构建信息
+        worldbuilding = db.query(WorkWorldBuilding).filter(
+            WorkWorldBuilding.work_id == work.id
+        ).first()
+        
+        # 构建响应数据
+        worldbuilding_response = None
+        if worldbuilding:
+            worldbuilding_response = WorldBuildingResponse.model_validate(worldbuilding)
+        
+        work_response = WorkResponse.model_validate(work)
+        work_response.worldbuilding = worldbuilding_response
+        
+        return WorkDetailResponse(
+            success=True,
+            message="获取作品详情成功",
+            data=work_response
+        )
+        
+    except Exception as e:
+        logger.error(f"获取作品详情失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取作品详情失败: {str(e)}"
+        )
 
-@router.put("/{work_id}", response_model=WorkResponse)
+@router.put("/{work_id}", response_model=WorkDetailResponse)
 def update_work(
     work_data: WorkUpdate,
     work: Work = Depends(validate_work_ownership),
     db: Session = Depends(get_db)
 ):
     """
-    更新作品信息
+    更新作品信息（包含基本信息和世界观构建）
     """
-    # 更新字段
-    if work_data.title:
-        work.title = work_data.title
-    if work_data.genre:
-        work.type = work_data.genre
-        work.style = work_data.genre
-    if work_data.description:
-        work.concept = work_data.description
-    
-    db.commit()
-    db.refresh(work)
-    
-    # 将SQLAlchemy模型转换为Pydantic模型
-    work_data = WorkDBModel.model_validate(work)
-    
-    return WorkResponse(
-        success=True,
-        message="更新作品成功",
-        data=work_data
-    )
+    try:
+        # 更新作品基本信息
+        if work_data.work_name:
+            work.work_name = work_data.work_name
+        if work_data.novel_genre:
+            work.novel_genre = work_data.novel_genre
+        if work_data.writing_style:
+            work.writing_style = work_data.writing_style
+        if work_data.basic_info_extra is not None:
+            work.basic_info_extra = work_data.basic_info_extra
+        
+        # 更新世界观构建信息
+        if work_data.worldbuilding:
+            # 查找现有的世界观记录
+            worldbuilding = db.query(WorkWorldBuilding).filter(
+                WorkWorldBuilding.work_id == work.id
+            ).first()
+            
+            if worldbuilding:
+                # 更新现有记录
+                if work_data.worldbuilding.environment_setting is not None:
+                    worldbuilding.environment_setting = work_data.worldbuilding.environment_setting
+                if work_data.worldbuilding.social_structure is not None:
+                    worldbuilding.social_structure = work_data.worldbuilding.social_structure
+                if work_data.worldbuilding.rule_system is not None:
+                    worldbuilding.rule_system = work_data.worldbuilding.rule_system
+                if work_data.worldbuilding.historical_background is not None:
+                    worldbuilding.historical_background = work_data.worldbuilding.historical_background
+                if work_data.worldbuilding.worldbuilding_extra is not None:
+                    worldbuilding.worldbuilding_extra = work_data.worldbuilding.worldbuilding_extra
+            else:
+                # 创建新的世界观记录
+                worldbuilding = WorkWorldBuilding(
+                    work_id=work.id,
+                    environment_setting=work_data.worldbuilding.environment_setting,
+                    social_structure=work_data.worldbuilding.social_structure,
+                    rule_system=work_data.worldbuilding.rule_system,
+                    historical_background=work_data.worldbuilding.historical_background,
+                    worldbuilding_extra=work_data.worldbuilding.worldbuilding_extra or {},
+                    user_id=work.user_id
+                )
+                db.add(worldbuilding)
+        
+        db.commit()
+        db.refresh(work)
+        
+        # 获取最新的世界观构建信息
+        worldbuilding = db.query(WorkWorldBuilding).filter(
+            WorkWorldBuilding.work_id == work.id
+        ).first()
+        
+        # 构建响应数据
+        worldbuilding_response = None
+        if worldbuilding:
+            db.refresh(worldbuilding)
+            worldbuilding_response = WorldBuildingResponse.model_validate(worldbuilding)
+        
+        work_response = WorkResponse.model_validate(work)
+        work_response.worldbuilding = worldbuilding_response
+        
+        return WorkDetailResponse(
+            success=True,
+            message="更新作品成功",
+            data=work_response
+        )
+        
+    except Exception as e:
+        db.rollback()
+        logger.error(f"更新作品失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新作品失败: {str(e)}"
+        )
 
-@router.delete("/{work_id}", response_model=WorkResponse)
+@router.delete("/{work_id}", response_model=WorkDetailResponse)
 def delete_work(
-    work_id: str,  # 修改为字符串类型
+    work_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    删除作品
+    删除作品（级联删除世界观构建信息）
     """
     logger.info(f"尝试删除作品，ID: {work_id}，用户ID: {current_user.id}")
     
@@ -145,31 +277,31 @@ def delete_work(
         
         if not work:
             logger.warning(f"删除失败: 作品不存在或不属于当前用户，作品ID: {work_id}，用户ID: {current_user.id}")
-            return WorkResponse(
-                success=False,
-                message="作品不存在或您无权删除",
-                data=None
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="作品不存在或您无权删除"
             )
         
-        # 记录要删除的作品信息，有助于调试
-        logger.info(f"找到要删除的作品: ID={work.id}, 标题='{work.title}', 用户ID={work.user_id}")
+        # 记录要删除的作品信息
+        logger.info(f"找到要删除的作品: ID={work.id}, 名称='{work.work_name}', 用户ID={work.user_id}")
         
-        # 执行删除操作
+        # 由于设置了cascade="all, delete-orphan"，删除作品时会自动删除关联的世界观构建信息
         db.delete(work)
         db.commit()
         
         logger.info(f"成功删除作品，ID: {work_id}")
         
-        return WorkResponse(
+        return WorkDetailResponse(
             success=True,
             message="删除作品成功",
-            data=None
+            data={"id": work_id}
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"删除作品时发生错误，作品ID: {work_id}，错误: {str(e)}")
         db.rollback()
-        return WorkResponse(
-            success=False,
-            message=f"删除作品失败: {str(e)}",
-            data=None
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"删除作品失败: {str(e)}"
         )

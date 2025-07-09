@@ -11,7 +11,7 @@ const WorkStepNavigation: React.FC<WorkStepNavigationProps> = ({ currentStep }) 
   const location = useLocation();
   
   // 如果没有提供currentStep，则从当前URL中解析
-  const activeStep = currentStep || location.pathname.split('/').pop() || 'inspiration';
+  const activeStep = currentStep || location.pathname.split('/').pop() || 'genre';
   
   // 获取当前步骤索引
   const currentStepIndex = workCreationSteps.findIndex(step => step.id === activeStep);

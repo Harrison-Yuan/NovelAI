@@ -1,0 +1,62 @@
+import React from 'react';
+import { ArrowLeftIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
+
+interface BottomActionBarProps {
+  isFormValid?: boolean|string;
+  saving?: boolean;
+  onBack: () => void;
+  onSaveAndContinue: () => void;
+}
+
+const BottomActionBar: React.FC<BottomActionBarProps> = ({
+  isFormValid,
+  saving = false,
+  onBack,
+  onSaveAndContinue
+}) => {
+  return (
+    <div className="mt-8 bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors"
+        >
+          <ArrowLeftIcon className="w-4 h-4 mr-2" />
+          返回上一步
+        </button>
+        
+        <div className="flex items-center space-x-4">
+          <div className="text-sm text-gray-500">
+            {isFormValid ? '配置已完成，可以继续' : `还需要至少完成一项世界设定`}
+          </div>
+          
+          <button
+            type="button"
+            onClick={onSaveAndContinue}
+            disabled={!isFormValid || saving}
+            className={`inline-flex items-center px-6 py-2 text-sm font-medium rounded-md transition-colors ${
+              isFormValid && !saving
+                ? 'bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500'
+                : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+            }`}
+          >
+            {saving ? (
+              <>
+                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                保存中...
+              </>
+            ) : (
+              <>
+                完成创建
+                <ArrowRightIcon className="w-4 h-4 ml-2" />
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default BottomActionBar; 
