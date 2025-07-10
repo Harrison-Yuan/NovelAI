@@ -1,4 +1,5 @@
 export { default as ConfigCard } from './ConfigCard';
+export { default as HorizontalWorkFlowCreator, type WorkFlowStep } from './HorizontalWorkFlowCreator';
 export { default as ProgressBar } from './ProgressBar';
 export { default as StepActionBar } from './StepActionBar';
 export { default as StepInfoCard } from './StepInfoCard';

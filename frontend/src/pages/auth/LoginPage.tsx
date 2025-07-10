@@ -45,7 +45,6 @@ async function getRecaptchaToken(action = "login"): Promise<string> {
       }
     }).catch(() => {
       // 失败时返回开发用token
-      console.log("使用开发用token");
       return `fallback_${Date.now()}`;
     });
   }
@@ -144,7 +143,7 @@ export default function LoginPage() {
       try {
         const token = await getRecaptchaToken("login");
         if (isMounted) {
-          console.log("已获取reCAPTCHA token");
+          // reCAPTCHA token获取成功
           setRecaptchaToken(token);
           setRecaptchaStatus({
             success: true,

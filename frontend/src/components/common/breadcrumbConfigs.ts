@@ -16,6 +16,10 @@ export const breadcrumbItems = {
     label: '创建新作品',
     path: '/workspace/works/create',
   },
+  editWork: {
+    label: '编辑作品',
+    isActive: true,
+  },
   genre: {
     label: '类型设定',
     isActive: true,
@@ -37,6 +41,13 @@ export const breadcrumbConfigs = {
     breadcrumbItems.home,
     breadcrumbItems.works,
     { ...breadcrumbItems.createWork, isActive: true }
+  ],
+
+  // 编辑作品页面
+  editWork: (): BreadcrumbItem[] => [
+    breadcrumbItems.home,
+    breadcrumbItems.works,
+    breadcrumbItems.editWork
   ],
 
   // 类型设定页面

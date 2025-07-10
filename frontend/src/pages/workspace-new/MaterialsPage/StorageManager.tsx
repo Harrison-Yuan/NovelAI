@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { FileBrowser } from '@/components/common/FileBrowser';
+import FileBrowser from '@/components/common/FileBrowser';
 import { Folder, Image, FileText, Music, Video } from 'lucide-react';
 
 /**

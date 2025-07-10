@@ -144,7 +144,21 @@ def create_app() -> FastAPI:
         """应用启动时执行的操作"""
         logger.info(f"应用启动中，环境：{ENV}")
         setup_db()
+        # 预热HTTP客户端连接池
+        from app.core.http_client import get_http_manager
+        http_manager = get_http_manager()
+        logger.info("HTTP客户端管理器已初始化")
         logger.info("应用启动完成")
+    
+    # 添加应用关闭事件
+    @app.on_event("shutdown")
+    async def shutdown_event():
+        """应用关闭时执行的操作"""
+        logger.info("应用关闭中...")
+        # 清理HTTP客户端连接池
+        from app.core.http_client import cleanup_http_manager
+        await cleanup_http_manager()
+        logger.info("应用关闭完成")
     
     return app
 

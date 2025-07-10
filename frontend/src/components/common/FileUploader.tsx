@@ -30,7 +30,7 @@ export interface FileUploaderProps {
 /**
  * 文件上传组件
  */
-export function FileUploader({
+function FileUploader({
   multiple = false,
   accept = 'image/*',
   folder = 'general',
@@ -179,3 +179,5 @@ export function FileUploader({
     </div>
   );
 }
+
+export default FileUploader;

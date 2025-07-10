@@ -5,14 +5,15 @@ DeepSeek API路由端点
 import logging
 import json
 import asyncio
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Path
+from typing import List, Optional, Dict, Set
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user
 from app.models import User, CallType, DeepSeekCall, DeepSeekSession
 from app.services.deepseek_service import DeepSeekService, DeepSeekAPIError
+from app.core.settings import ENV  # 添加环境变量导入
 from sqlalchemy import and_
 from app.schemas.deepseek import (
     DeepSeekCallRequest, DeepSeekCallApiResponse,
@@ -24,6 +25,10 @@ from app.schemas.deepseek import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# 全局任务管理器，用于跟踪和取消正在进行的流式任务
+active_tasks: Dict[str, asyncio.Task] = {}
+cancelled_requests: Set[str] = set()
 
 
 # ===================== DeepSeek API调用 =====================
@@ -81,12 +86,13 @@ async def deepseek_call(
 
 @router.post("/call/stream")
 async def deepseek_call_stream(
-    request: DeepSeekCallRequest,
+    request_body: DeepSeekCallRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    流式处理DeepSeek API调用
+    流式处理DeepSeek API调用（优化版：支持请求ID和任务取消）
     
     - **call_type**: 调用类型，决定使用哪个提示词模板
     - **user_input**: 用户输入内容
@@ -94,41 +100,110 @@ async def deepseek_call_stream(
     - **session_name**: 可选，创建新会话时的名称
     - **context_data**: 可选，额外的上下文数据
     
+    Headers:
+        - **X-Request-ID**: 可选，请求唯一标识符，用于任务管理和取消
+    
     Returns:
         Server-Sent Events流式响应
     """
+    # 获取请求ID
+    request_id = http_request.headers.get("X-Request-ID")
+    if not request_id:
+        request_id = f"req_{current_user.id}_{int(asyncio.get_event_loop().time() * 1000)}"
+    
+    logger.info(f"开始处理流式请求: request_id={request_id}, user_id={current_user.id}, call_type={request_body.call_type}")
+    
     async def generate_stream():
         try:
-            logger.info(f"处理DeepSeek流式调用: user_id={current_user.id}, call_type={request.call_type}")
+            # 取消同一用户的同类型任务（可选：根据需求决定是否启用）
+            # cancel_user_tasks(current_user.id, request_body.call_type.value)
             
             # 创建DeepSeek服务实例
             deepseek_service = DeepSeekService(db)
             
-            async for chunk in deepseek_service.process_call_stream(current_user.id, request):
-                # 格式化为SSE格式
-                sse_data = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
-                yield sse_data
+            # 直接使用异步生成器，不包装为Task
+            async def stream_generator():
+                try:
+                    async for chunk in deepseek_service.process_call_stream_with_id(
+                        current_user.id, 
+                        request_body,
+                        request_id
+                    ):
+                        # 检查是否已被取消
+                        if request_id in cancelled_requests:
+                            logger.info(f"检测到取消信号，停止流式处理: request_id={request_id}")
+                            yield {
+                                "type": "cancelled",
+                                "message": "请求已被取消",
+                                "request_id": request_id
+                            }
+                            break
+                        
+                        yield chunk
+                        
+                        # 如果是错误或完成，结束流
+                        if chunk.get("type") in ["error", "complete"]:
+                            break
+                except asyncio.CancelledError:
+                    logger.info(f"流式任务被取消: request_id={request_id}")
+                    yield {
+                        "type": "cancelled",
+                        "message": "请求已被取消",
+                        "request_id": request_id
+                    }
+                finally:
+                    # 清理任务记录
+                    if request_id in active_tasks:
+                        del active_tasks[request_id]
+                    if request_id in cancelled_requests:
+                        cancelled_requests.remove(request_id)
+            
+            # 记录活跃的流式生成器（用于取消控制）
+            active_tasks[request_id] = True  # 简化为布尔值标记
+            
+            try:
+                async for chunk in stream_generator():
+                    # 格式化为SSE格式
+                    sse_data = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                    yield sse_data
+            except asyncio.CancelledError:
+                logger.info(f"流式响应生成被取消: request_id={request_id}")
                 
-                # 如果是错误或完成，结束流
-                if chunk.get("type") in ["error", "complete"]:
-                    break
-                    
         except DeepSeekAPIError as e:
-            logger.error(f"DeepSeek流式调用失败: user_id={current_user.id}, error={e.message}")
+            logger.error(f"DeepSeek流式调用失败: request_id={request_id}, user_id={current_user.id}, error={e.message}")
             error_data = {
                 "type": "error",
                 "message": f"DeepSeek API调用失败: {e.message}",
-                "success": False
+                "success": False,
+                "request_id": request_id
             }
             yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
         except Exception as e:
-            logger.error(f"处理DeepSeek流式调用时发生异常: user_id={current_user.id}, error={str(e)}")
+            logger.error(f"处理DeepSeek流式调用时发生异常: request_id={request_id}, user_id={current_user.id}, error={str(e)}")
+            
+            # 检查是否是数据库并发相关的错误
+            error_message = "处理调用时发生异常"
+            if "database" in str(e).lower() or "connection" in str(e).lower():
+                error_message = "数据库连接错误，请稍后重试"
+            elif "timeout" in str(e).lower():
+                error_message = "请求超时，请稍后重试"
+            elif "conflict" in str(e).lower() or "constraint" in str(e).lower():
+                error_message = "并发请求冲突，请稍后重试"
+            
             error_data = {
                 "type": "error", 
-                "message": "处理调用时发生异常",
-                "success": False
+                "message": error_message,
+                "success": False,
+                "request_id": request_id,
+                "details": str(e) if ENV == "development" else None  # 开发环境显示详细错误
             }
             yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
+        finally:
+            # 最终清理
+            if request_id in active_tasks:
+                del active_tasks[request_id]
+            if request_id in cancelled_requests:
+                cancelled_requests.remove(request_id)
     
     return StreamingResponse(
         generate_stream(),
@@ -138,8 +213,56 @@ async def deepseek_call_stream(
             "Connection": "keep-alive",
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Credentials": "true",
+            "X-Request-ID": request_id,
         }
     )
+
+
+def cancel_user_tasks(user_id: int, call_type: str = None):
+    """取消指定用户的活跃任务"""
+    cancelled_count = 0
+    for request_id in list(active_tasks.keys()):
+        # 简单的用户ID匹配（可以根据需要优化匹配逻辑）
+        if str(user_id) in request_id:
+            if call_type is None or call_type in request_id:
+                cancelled_requests.add(request_id)
+                cancelled_count += 1
+                logger.info(f"取消用户任务: user_id={user_id}, request_id={request_id}")
+    
+    if cancelled_count > 0:
+        logger.info(f"已取消用户 {user_id} 的 {cancelled_count} 个任务")
+
+
+@router.post("/call/cancel/{request_id}")
+async def cancel_request(
+    request_id: str = Path(..., description="要取消的请求ID"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    取消指定的流式请求
+    
+    - **request_id**: 要取消的请求ID
+    
+    Returns:
+        取消操作的结果
+    """
+    if request_id in active_tasks:
+        # 添加到取消列表
+        cancelled_requests.add(request_id)
+        
+        logger.info(f"用户取消请求: user_id={current_user.id}, request_id={request_id}")
+        
+        return {
+            "success": True,
+            "message": f"请求 {request_id} 已被取消",
+            "request_id": request_id
+        }
+    else:
+        return {
+            "success": False,
+            "message": f"请求 {request_id} 不存在或已完成",
+            "request_id": request_id
+        }
 
 
 # ===================== 会话管理 =====================

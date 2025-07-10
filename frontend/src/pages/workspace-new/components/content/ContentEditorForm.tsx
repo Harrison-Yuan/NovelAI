@@ -144,7 +144,7 @@ export default function ContentEditorForm({
     const promptText = `根据章节 "${chapterTitle}" 创建小说内容，涉及角色有${characterNames || "无特定角色"}，涉及世界元素有${elementNames || "无特定元素"}`;
     
     // 这里应该调用AI生成API
-    console.log("生成内容提示:", promptText);
+    // 生成内容逻辑
     
     // 模拟生成内容
     const generatedText = `在${selectedWorldElements[0]?.title || "城市"}的一个阴暗角落，${selectedCharacters[0]?.name || "主角"}注视着远处闪烁的灯光。${selectedCharacters[1]?.name || "同伴"}悄悄靠近，两人交换了一个会意的眼神。\n\n"我们不能再等了，"${selectedCharacters[0]?.name || "主角"}低声说道，"${selectedWorldElements[1]?.title || "制度"}已经开始影响到更多人，我们必须今晚行动。"\n\n夜幕低垂，行动即将开始...`;

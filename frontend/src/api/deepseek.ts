@@ -316,6 +316,129 @@ export const callBackendDeepSeekDetailOnly = async (
 /**
  * 流式调用后端DeepSeek服务
  */
+// 带请求ID和取消支持的流式调用函数
+export const callBackendDeepSeekStreamWithId = async (
+  userInput: string,
+  callType: CallType = CallType.WORLDBUILDING_INSPIRATION,
+  requestId: string,
+  abortSignal: AbortSignal,
+  promptTemplate?: string,
+  sessionId?: string,
+  sessionName?: string,
+  onChunk?: (content: string) => void,
+  onComplete?: (result: any) => void,
+  onError?: (error: string) => void
+): Promise<void> => {
+  try {
+    // 获取认证token
+    const token = localStorage.getItem('token');
+    if (!token) {
+      onError?.('用户未登录，请先登录');
+      return;
+    }
+
+    const requestData: DeepSeekCallRequest = {
+      call_type: callType,
+      user_input: userInput,
+      max_tokens: 2048,
+      temperature: 0.7,
+      ...(sessionId && { session_id: sessionId }),
+      ...(sessionName && { session_name: sessionName }),
+      ...(promptTemplate && { context_data: { prompt_template: promptTemplate } }),
+    };
+
+    console.log(`调用后端DeepSeek流式服务 [${requestId}]:`, requestData);
+
+    // 发起流式请求
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    const url = new URL('/api/deepseek/call/stream', baseUrl);
+    
+    // 由于EventSource不支持POST，我们需要使用fetch的stream模式
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'X-Request-ID': requestId, // 添加请求ID头
+      },
+      body: JSON.stringify(requestData),
+      signal: abortSignal, // 传递取消信号
+    });
+
+    console.log(`响应状态 [${requestId}]:`, response.status, response.statusText);
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error(`响应错误详情 [${requestId}]:`, errorText);
+      throw new Error(`HTTP ${response.status}: ${response.statusText} - ${errorText}`);
+    }
+
+    if (!response.body) {
+      throw new Error('响应体为空');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+      while (true) {
+        // 检查是否已被取消
+        if (abortSignal.aborted) {
+          console.log(`请求已被取消 [${requestId}]`);
+          reader.cancel();
+          break;
+        }
+
+        const { done, value } = await reader.read();
+        
+        if (done) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        
+        // 保留最后一行（可能不完整）
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (line.trim() === '') continue;
+          
+          if (line.startsWith('data: ')) {
+            try {
+              const jsonStr = line.slice(6); // 移除 'data: ' 前缀
+              const data = JSON.parse(jsonStr);
+              
+              if (data.type === 'chunk') {
+                onChunk?.(data.content);
+              } else if (data.type === 'complete') {
+                onComplete?.(data);
+                return;
+              } else if (data.type === 'error') {
+                onError?.(data.message);
+                return;
+              }
+            } catch (parseError) {
+              console.warn(`解析SSE数据失败 [${requestId}]:`, parseError, line);
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+  } catch (error: any) {
+    if (error.name === 'AbortError') {
+      console.log(`流式请求被取消 [${requestId}]`);
+      return;
+    }
+    console.error(`流式API请求失败 [${requestId}]:`, error);
+    onError?.(error.message || '流式请求失败');
+  }
+};
+
 export const callBackendDeepSeekStream = async (
   userInput: string,
   callType: CallType = CallType.WORLDBUILDING_INSPIRATION,

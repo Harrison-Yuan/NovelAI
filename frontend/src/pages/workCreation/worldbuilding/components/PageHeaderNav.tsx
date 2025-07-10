@@ -4,11 +4,15 @@ import { Breadcrumb, createBreadcrumb } from '@/components/common';
 interface PageHeaderNavProps {
   completionProgress: number;
   totalSteps: number;
+  isEditMode?: boolean;
+  workTitle?: string;
 }
 
 const PageHeaderNav: React.FC<PageHeaderNavProps> = ({
   completionProgress,
-  totalSteps
+  totalSteps,
+  isEditMode = false,
+  workTitle
 }) => {
   return (
     <div className="bg-white border-b border-gray-200">
@@ -19,6 +23,11 @@ const PageHeaderNav: React.FC<PageHeaderNavProps> = ({
           
           {/* 步骤指示器和进度 */}
           <div className="flex items-center space-x-4">
+            {isEditMode && workTitle && (
+              <div className="text-sm text-gray-600">
+                <span className="font-medium">编辑作品:</span> {workTitle}
+              </div>
+            )}
             <div className="flex items-center space-x-2">
               <span className="text-sm text-gray-500">完成度</span>
               <div className="w-16 bg-gray-200 rounded-full h-2">

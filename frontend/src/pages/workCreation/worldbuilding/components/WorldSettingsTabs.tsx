@@ -1,17 +1,29 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { SparklesIcon, InformationCircleIcon, CheckCircleIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import { WorldSetting, WorldTab } from '../types';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+
+import { SparklesIcon } from '@heroicons/react/24/outline';
+import { WorldSetting, WorldbuildingSettingsData, KeywordContent } from '../types';
 import { worldTabs } from '../constants';
 import { useAIGeneration } from '../hooks/useAIGeneration';
-import GenerationProcessCard from './GenerationProcessCard';
-import GenerationResultCard from './GenerationResultCard';
+import { useAuth } from '@/store/auth';
+import { WorldbuildingDataUtils } from '../utils';
+import { type KeywordItem } from './EnhancedKeywordInput';
+import WorldTabNavigation from './WorldTabNavigation';
+import WorldTabContent from './WorldTabContent';
+
 
 interface WorldSettingsTabsProps {
   worldSetting: WorldSetting;
   onWorldSettingChange: (setting: WorldSetting) => void;
   activeTab: string;
   onActiveTabChange: (tabId: string) => void;
+  // 可选的结构化数据处理回调
+  onStructuredDataChange?: (data: WorldbuildingSettingsData) => void;
+  // 用户输入关键词变化回调
+  onUserKeywordsChange?: (keywords: {[key: string]: string[]}) => void;
+  // 用户输入关键词项变化回调（用于简化API保存）
+  onUserKeywordItemsChange?: (keywordItems: {[key: string]: any[]}) => void;
+  // 从外部传入的初始关键词项数据（用于编辑模式）
+  initialUserKeywordItems?: {[key: string]: any[]};
 }
 
 // 默认关键词
@@ -22,65 +34,11 @@ const defaultKeywords = {
   history: ['重要事件', '传奇人物']
 };
 
-// 可扩展关键词输入组件
-const ExpandableKeywordInput: React.FC<{
-  keywords: string[];
-  onChange: (keywords: string[]) => void;
-  placeholder?: string;
-}> = ({ keywords, onChange, placeholder = "输入关键词..." }) => {
-  const addKeyword = () => {
-    onChange([...keywords, '']);
-  };
+// KeywordItem接口已移至EnhancedKeywordInput组件
 
-  const updateKeyword = (index: number, value: string) => {
-    const newKeywords = [...keywords];
-    newKeywords[index] = value;
-    onChange(newKeywords);
-  };
+// StreamingContentBox组件已提取到独立文件
 
-  const removeKeyword = (index: number) => {
-    if (keywords.length > 1) {
-      const newKeywords = keywords.filter((_, i) => i !== index);
-      onChange(newKeywords);
-    }
-  };
-
-  return (
-    <div className="space-y-3">
-      {keywords.map((keyword, index) => (
-        <div key={index} className="flex items-center space-x-2">
-          <div className="flex-1">
-            <input
-              type="text"
-              className="block w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-              placeholder={`${placeholder} ${index + 1}`}
-              value={keyword}
-              onChange={(e) => updateKeyword(index, e.target.value)}
-            />
-          </div>
-          {keywords.length > 1 && (
-            <button
-              type="button"
-              onClick={() => removeKeyword(index)}
-              className="flex items-center justify-center w-8 h-8 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors duration-200"
-            >
-              <XMarkIcon className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      ))}
-      
-      <button
-        type="button"
-        onClick={addKeyword}
-        className="flex items-center space-x-2 px-3 py-2 text-sm text-blue-600 hover:text-blue-700 hover:bg-blue-50 border border-dashed border-blue-300 hover:border-blue-400 rounded-lg transition-all duration-200 w-full justify-center"
-      >
-        <PlusIcon className="w-4 h-4" />
-        <span>添加关键词</span>
-      </button>
-    </div>
-  );
-};
+// EnhancedKeywordInput组件已提取到独立文件
 
 
 
@@ -88,87 +46,547 @@ const WorldSettingsTabs: React.FC<WorldSettingsTabsProps> = ({
   worldSetting,
   onWorldSettingChange,
   activeTab,
-  onActiveTabChange
+  onActiveTabChange,
+  onStructuredDataChange,
+  onUserKeywordsChange,
+  onUserKeywordItemsChange,
+  initialUserKeywordItems
 }) => {
-  const navigate = useNavigate();
-  
   const {
-    generatingStates,
-    generationResults,
-    authError,
-    generateWorldContent,
-    clearGenerationResult,
-    clearAllResults,
-    isAuthenticated,
-    setAuthError,
-    isStreamingContent
+    generateWorldContent
   } = useAIGeneration();
 
-  // 用于自动滚动到底部的 ref
-  const resultContainerRef = useRef<HTMLDivElement>(null);
+  // 获取用户token用于独立的API调用
+  const { token } = useAuth();
+
+
   
-  // 存储用户输入的关键词
-  const [userKeywords, setUserKeywords] = useState<{[key: string]: string[]}>({
-    environment: [...defaultKeywords.environment],
-    society: [...defaultKeywords.society],
-    rules: [...defaultKeywords.rules],
-    history: [...defaultKeywords.history]
+  // 存储用户输入的关键词和内容
+  const [userKeywordItems, setUserKeywordItems] = useState<{[key: string]: KeywordItem[]}>(() => {
+    // 优先使用传入的初始数据，否则使用默认关键词
+    if (initialUserKeywordItems) {
+      console.log('🔄 使用传入的初始关键词数据:', initialUserKeywordItems);
+      return {
+        environment: initialUserKeywordItems.environment || defaultKeywords.environment.map(keyword => ({ keyword, content: '' })),
+        society: initialUserKeywordItems.society || defaultKeywords.society.map(keyword => ({ keyword, content: '' })),
+        rules: initialUserKeywordItems.rules || defaultKeywords.rules.map(keyword => ({ keyword, content: '' })),
+        history: initialUserKeywordItems.history || defaultKeywords.history.map(keyword => ({ keyword, content: '' }))
+      };
+    }
+    
+    // 默认使用空关键词
+    return {
+      environment: defaultKeywords.environment.map(keyword => ({ keyword, content: '' })),
+      society: defaultKeywords.society.map(keyword => ({ keyword, content: '' })),
+      rules: defaultKeywords.rules.map(keyword => ({ keyword, content: '' })),
+      history: defaultKeywords.history.map(keyword => ({ keyword, content: '' }))
+    };
   });
+
+  // 存储单个关键词生成状态（使用关键词内容作为唯一标识符）
+  const [singleGeneratingStates, setSingleGeneratingStates] = useState<{[tabId: string]: {[keywordKey: string]: boolean | number}}>({});
+  
+  // 使用useRef管理AbortController，避免重新渲染影响
+  const abortControllersRef = useRef<{[key: string]: AbortController}>({});
+  
+  // 使用useRef管理并发生成结果，避免频繁重新渲染
+  const concurrentGenerationResultsRef = useRef<{[key: string]: string}>({});
+  
+  // 用于强制更新UI的状态，使用计数器确保每次都能触发重新渲染
+  const [updateTrigger, setUpdateTrigger] = useState(0);
+  
+  // 强制更新UI的函数，每次调用都会递增计数器触发重新渲染
+  const triggerUIUpdate = useCallback(() => {
+    setUpdateTrigger(prev => prev + 1);
+  }, []);
+
+  // 移除节流限制，让流式内容能够实时展示
+  // 原本的节流更新函数已移除，现在直接使用 triggerUIUpdate 实现实时更新
+  
+  // 基于 updateTrigger 状态创建当前生成结果的快照，确保每次更新都能传递到子组件
+  const currentGenerationResults = React.useMemo(() => {
+    // 依赖 updateTrigger 状态，确保每次 triggerUIUpdate 都会创建新的对象
+    return { ...concurrentGenerationResultsRef.current };
+  }, [updateTrigger]);
+
+  // 调试函数：打印当前状态
+  const debugCurrentState = useCallback(() => {
+    // 移除调试日志内容，保留函数结构用于开发环境
+    if (process.env.NODE_ENV === 'development') {
+      // 保留基本的调试信息用于故障排查
+      console.debug('WorldSettings调试信息', {
+        hasStreamingContent: Object.keys(concurrentGenerationResultsRef.current).length > 0,
+        hasGeneratingState: Object.values(singleGeneratingStates).some(tabState => 
+          Object.values(tabState || {}).some(state => state === true)
+        ),
+        updateTrigger,
+        activeTab
+      });
+    }
+  }, [singleGeneratingStates, activeTab, updateTrigger]);
+
+  // 向上兼容：从keywordItems提取关键词数组
+  const userKeywords = React.useMemo(() => {
+    const result: {[key: string]: string[]} = {};
+    Object.keys(userKeywordItems).forEach(tabId => {
+      result[tabId] = userKeywordItems[tabId].map(item => item.keyword);
+    });
+    return result;
+  }, [userKeywordItems]);
+
+  // 结构化数据状态
+  const [structuredData, setStructuredData] = useState<WorldbuildingSettingsData>(() => {
+    // 从现有worldSetting初始化结构化数据
+    return worldSetting.structured_data || WorldbuildingDataUtils.textToStructured(worldSetting);
+  });
+
+  // 提示词查看状态已移至WorldTabContent组件
+
+  // 组件卸载时清理所有未完成的任务和状态
+  useEffect(() => {
+    return () => {
+      // 清理所有未完成的任务（使用ref）
+      Object.values(abortControllersRef.current).forEach(controller => {
+        if (controller) {
+          controller.abort();
+        }
+      });
+      // 清理并发生成结果（使用ref）
+      concurrentGenerationResultsRef.current = {};
+    };
+  }, []); // 空依赖数组，只在组件卸载时执行
+
+  // 生成默认提示词模板
+  const generateDefaultPrompt = (tabId: string, keywords: string[]) => {
+    const tab = worldTabs.find(t => t.id === tabId);
+    if (!tab) return '';
+    
+    return `作为一名专业的小说世界观设计师，请为${tab.name}生成详细内容。
+
+关键词：${keywords.join('、')}
+
+要求：
+1. 为每个关键词生成150-300字的详细描述
+2. 内容要富有想象力和创意，有画面感
+3. 符合${tab.name}的设定特点
+4. 直接返回中文描述内容，无需特殊格式
+5. 内容要具体生动，便于读者理解和想象`;
+  };
 
   const currentTab = worldTabs.find(tab => tab.id === activeTab);
 
-  // 监听生成结果变化，自动滚动到底部
+  // 注释：移除自动更新提示词逻辑，改为只生成和展示默认提示词
+  // 默认提示词由系统生成，用户只能添加补充提示
+
+  // 监听用户输入关键词变化，向上传递
   useEffect(() => {
-    if (resultContainerRef.current && generationResults[activeTab as keyof typeof generationResults]) {
-      const container = resultContainerRef.current;
-      // 延迟滚动，确保内容已经渲染
-      setTimeout(() => {
-        container.scrollTop = container.scrollHeight;
-      }, 50);
+    if (onUserKeywordsChange) {
+      onUserKeywordsChange(userKeywords);
     }
-  }, [generationResults, activeTab]);
+  }, [userKeywords, onUserKeywordsChange]);
+
+  // 监听用户输入关键词项变化，向上传递（用于简化API保存）
+  useEffect(() => {
+    if (onUserKeywordItemsChange) {
+      onUserKeywordItemsChange(userKeywordItems);
+    }
+  }, [userKeywordItems, onUserKeywordItemsChange]);
+
+  // 使用ref来追踪是否已经初始化，避免循环更新
+  const isInitializedRef = useRef(false);
+  
+  // 深度比较函数，避免对象引用变化导致的无限循环
+  const isKeywordItemsEqual = (a: any, b: any): boolean => {
+    if (!a || !b) return a === b;
+    
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    
+    if (keysA.length !== keysB.length) return false;
+    
+    return keysA.every(key => {
+      const itemsA = a[key] || [];
+      const itemsB = b[key] || [];
+      
+      if (itemsA.length !== itemsB.length) return false;
+      
+      return itemsA.every((item: any, index: number) => {
+        const compareItem = itemsB[index];
+        return item?.keyword === compareItem?.keyword && item?.content === compareItem?.content;
+      });
+    });
+  };
+
+  // 监听外部传入的初始关键词项数据变化（用于编辑模式异步加载）
+  useEffect(() => {
+    // 检查传入的数据是否有效且有内容
+    const hasValidData = initialUserKeywordItems && 
+      Object.keys(initialUserKeywordItems).length > 0 &&
+      Object.values(initialUserKeywordItems).some(items => Array.isArray(items) && items.length > 0);
+    
+    if (hasValidData && !isInitializedRef.current) {
+      console.log('🔄 首次初始化关键词项数据，来自外部传入:', initialUserKeywordItems);
+      
+      const newUserKeywordItems = {
+        environment: initialUserKeywordItems.environment || defaultKeywords.environment.map(keyword => ({ keyword, content: '' })),
+        society: initialUserKeywordItems.society || defaultKeywords.society.map(keyword => ({ keyword, content: '' })),
+        rules: initialUserKeywordItems.rules || defaultKeywords.rules.map(keyword => ({ keyword, content: '' })),
+        history: initialUserKeywordItems.history || defaultKeywords.history.map(keyword => ({ keyword, content: '' }))
+      };
+      
+      // 只有在数据真正不同时才更新
+      if (!isKeywordItemsEqual(userKeywordItems, newUserKeywordItems)) {
+        setUserKeywordItems(newUserKeywordItems);
+      }
+      
+      isInitializedRef.current = true;
+    }
+  }, [initialUserKeywordItems]);
+
+  // 开发环境下暴露调试函数到全局
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'development') {
+      (window as any).debugWorldSettings = debugCurrentState;
+      (window as any).triggerUIUpdate = triggerUIUpdate;
+    }
+  }, [debugCurrentState, triggerUIUpdate]);
+
+  // 独立的单个关键词AI生成功能（支持并发生成）- 使用useCallback稳定引用
+  const handleSingleKeywordGenerate = useCallback(async (keyword: string, index: number): Promise<string | null> => {
+    if (!currentTab || !token) return null;
+    
+    // 检查是否有太多并发任务（防止系统过载）
+    const keywordKey = `${index}_${keyword}`;
+    const currentCount = (singleGeneratingStates[activeTab]?.[`${keywordKey}_count`] as number) || 0;
+    if (currentCount >= 3) {
+      console.warn(`⚠️ 关键词 "${keyword}" 已有${currentCount}个生成任务在进行中，跳过新任务`);
+      return null;
+    }
+    
+    const tabId = activeTab;
+    // 使用唯一ID确保每个任务都是独立的
+    // 生成更强的唯一ID，避免并发冲突
+    const timestamp = Date.now();
+    const randomPart = Math.random().toString(36).substr(2, 9);
+    const performanceNow = performance.now().toString().replace('.', '');
+    const uniqueTaskId = `single_${tabId}_${index}_${timestamp}_${randomPart}_${performanceNow}`;
+    
+    // 创建新的取消控制器（使用ref避免重新渲染影响）
+    const abortController = new AbortController();
+    abortControllersRef.current[uniqueTaskId] = abortController;
+    
+    // 设置单个生成状态（使用前面声明的keywordKey）
+    setSingleGeneratingStates(prev => ({
+      ...prev,
+      [tabId]: { 
+        ...prev[tabId], 
+        [keywordKey]: true,
+        [`${keywordKey}_count`]: ((prev[tabId]?.[`${keywordKey}_count`] as number) || 0) + 1 // 记录并发任务数量
+      }
+    }));
+
+    try {
+      // 生成单个关键词的提示词
+      const singlePrompt = `作为一名专业的小说世界观设计师，请为以下关键词生成详细的描述内容：
+
+关键词：${keyword}
+设定类型：${currentTab?.name}
+
+要求：
+1. 内容详细具体，富有画面感和想象力
+2. 字数控制在150-300字
+3. 符合该设定类型的特点和风格
+4. 直接返回中文描述内容，无需特殊格式
+5. 内容要具体生动，便于读者理解和想象`;
+
+      // 使用独立的流式生成逻辑，添加唯一请求ID
+      let accumulatedContent = '';
+      const requestId = uniqueTaskId; // 使用唯一任务ID作为请求ID
+      
+      const result = await new Promise<string>((resolve, reject) => {
+        // 检查是否已被取消
+        if (abortController.signal.aborted) {
+          reject(new Error('Generation cancelled'));
+          return;
+        }
+
+        import('../../../../api/deepseek').then(({ callBackendDeepSeekStreamWithId, CallType }) => {
+          callBackendDeepSeekStreamWithId(
+            singlePrompt,
+            CallType.WORLDBUILDING,
+            requestId, // 唯一请求ID
+            abortController.signal, // 传递取消信号
+            undefined, // promptTemplate
+            undefined, // sessionId
+            undefined, // sessionName
+            (chunk) => {
+              // 检查是否已被取消
+              if (abortController.signal.aborted) {
+                return;
+              }
+              
+              // 实时更新流式内容（使用ref避免频繁重新渲染）
+              accumulatedContent += chunk;
+              concurrentGenerationResultsRef.current[uniqueTaskId] = accumulatedContent;
+              
+              // 触发UI更新以显示流式内容
+              triggerUIUpdate();
+            },
+            (streamResult) => {
+              // 检查是否已被取消
+              if (abortController.signal.aborted) {
+                return;
+              }
+              
+              resolve(accumulatedContent);
+            },
+            (error) => {
+              console.error(`❌ 生成失败 [${uniqueTaskId}]:`, error);
+              reject(new Error(`生成失败: ${error}`));
+            }
+          );
+        });
+        
+        // 监听取消信号
+        abortController.signal.addEventListener('abort', () => {
+          reject(new Error('Generation cancelled'));
+        });
+      });
+      
+      if (result) {
+        // 清理生成的内容（移除可能的前缀）
+        let cleanedContent = result.trim();
+        
+        // 移除常见的前缀词
+        const prefixPatterns = [
+          /^描述内容：/,
+          /^内容：/,
+          /^详细描述：/,
+          /^生成内容：/
+        ];
+        
+        prefixPatterns.forEach(pattern => {
+          cleanedContent = cleanedContent.replace(pattern, '').trim();
+        });
+        
+        // 生成完成后不再自动填入，而是保持显示让用户选择是否采用
+        // 内容将保留在 concurrentGenerationResultsRef.current[uniqueTaskId] 中
+        // 用户可以通过"采用"按钮手动应用到描述框
+        
+        return cleanedContent;
+      }
+      
+      return null;
+    } catch (error: any) {
+      console.error(`单个关键词生成失败 [${uniqueTaskId}]:`, error);
+      
+      // 如果是取消操作，不显示错误
+      if (error.message === 'Generation cancelled') {
+        // 静默处理取消操作
+      } else {
+        // 显示错误信息（使用ref）
+        const errorMessage = error.message || '生成失败，请重试';
+        concurrentGenerationResultsRef.current[uniqueTaskId] = `❌ 错误: ${errorMessage}`;
+        triggerUIUpdate();
+        
+        console.error(`向用户显示错误: ${errorMessage}`);
+        
+        // 5秒后清除错误显示
+        setTimeout(() => {
+          if (concurrentGenerationResultsRef.current[uniqueTaskId]) {
+            delete concurrentGenerationResultsRef.current[uniqueTaskId];
+            triggerUIUpdate();
+          }
+        }, 5000);
+      }
+      
+      return null;
+    } finally {
+      // 减少并发任务计数并清理状态（使用关键词唯一标识符）
+      setSingleGeneratingStates(prev => {
+        const currentCount = (prev[tabId]?.[`${keywordKey}_count`] as number) || 1;
+        const newCount = Math.max(0, currentCount - 1);
+        return {
+          ...prev,
+          [tabId]: { 
+            ...prev[tabId], 
+            [keywordKey]: newCount > 0, // 只有当没有任务时才设为false
+            [`${keywordKey}_count`]: newCount
+          }
+        };
+      });
+      
+      // 清理控制器（使用ref）
+      delete abortControllersRef.current[uniqueTaskId];
+    }
+  }, [currentTab, token, activeTab, userKeywordItems, triggerUIUpdate]);
+
+  // 注释：移除了影响页面整体滚动的代码
+  // GenerationProcessCard组件内部已经有自动滚动功能
+  // 这里不再影响页面整体滚动，避免干扰用户的浏览体验
 
   // 切换tab时的处理函数
-  const handleTabChange = (tabId: string) => {
-    // 如果当前tab有生成结果且不在生成中，可以选择性清除
-    // 这里我们保持结果，让用户手动清除
+  const handleTabChange = useCallback((tabId: string) => {
+    // 取消当前tab的所有正在进行的生成任务（使用ref）
+    Object.keys(abortControllersRef.current).forEach(taskKey => {
+      if (taskKey.startsWith(`single_${activeTab}_`)) {
+        const controller = abortControllersRef.current[taskKey];
+        if (controller) {
+          controller.abort();
+        }
+      }
+    });
+    
+    // 清除当前tab的单个生成结果（使用ref）
+    Object.keys(concurrentGenerationResultsRef.current).forEach(key => {
+      if (key.startsWith(`single_${activeTab}_`)) {
+        delete concurrentGenerationResultsRef.current[key];
+      }
+    });
+    triggerUIUpdate();
+    
     onActiveTabChange(tabId);
-  };
+  }, [activeTab, onActiveTabChange, triggerUIUpdate]);
+
+  // 清除单个生成结果的函数（支持并发任务）
+  const clearSingleGenerationResult = useCallback((tabId: string, index: number) => {
+    // 清除该关键字的所有生成结果（使用ref）
+    Object.keys(concurrentGenerationResultsRef.current).forEach(key => {
+      if (key.includes(`single_${tabId}_${index}_`)) {
+        delete concurrentGenerationResultsRef.current[key];
+      }
+    });
+    triggerUIUpdate();
+  }, [triggerUIUpdate]);
+
+  // 取消单个生成任务的函数（支持并发任务）
+  const cancelSingleGeneration = useCallback((tabId: string, index: number) => {
+    // 取消该关键字的所有活跃生成任务（使用ref）
+    Object.keys(abortControllersRef.current).forEach(taskKey => {
+      if (taskKey.includes(`single_${tabId}_${index}_`)) {
+        const controller = abortControllersRef.current[taskKey];
+        if (controller) {
+          controller.abort();
+        }
+      }
+    });
+  }, []);
+
+  // 应用生成结果到描述框
+  const applyGenerationResult = useCallback((index: number, content: string) => {
+    const updatedItems = [...userKeywordItems[activeTab]];
+    if (updatedItems[index]) {
+      updatedItems[index] = {
+        ...updatedItems[index],
+        content: content
+      };
+      setUserKeywordItems(prev => ({
+        ...prev,
+        [activeTab]: updatedItems
+      }));
+    }
+  }, [activeTab, userKeywordItems]);
+
+  // 删除生成结果
+  const deleteGenerationResult = useCallback((resultKey: string) => {
+    delete concurrentGenerationResultsRef.current[resultKey];
+    triggerUIUpdate();
+  }, [triggerUIUpdate]);
 
   const handleGenerateContent = async () => {
     if (!currentTab) return;
     
-    // 使用用户自定义的关键词生成提示词
-    const keywords = userKeywords[activeTab]?.filter(k => k.trim()) || [];
+    // 从关键词项中提取关键词
+    const keywordItems = userKeywordItems[activeTab] || [];
+    const keywords = keywordItems.map(item => item.keyword).filter(k => k.trim());
+    
     if (keywords.length === 0) {
       alert('请至少输入一个关键词');
       return;
     }
 
-    const customPrompt = `作为一名专业的小说世界观设计师，请根据以下关键词为${currentTab.name}生成详细内容：
+    // 使用默认提示词
+    const finalPrompt = generateDefaultPrompt(activeTab, keywords);
 
-关键词：${keywords.join('、')}
-
-请严格按照JSON格式返回结果，结构如下：
-{
-  ${keywords.map(keyword => `"${keyword}": "关于${keyword}的详细描述，包含具体细节和特色"`).join(',\n  ')}
-}
-
-要求：
-1. 必须严格按照上述JSON格式返回
-2. 每个关键词对应的内容要详细具体，有画面感
-3. 内容要富有想象力和创意
-4. 字数控制在每个关键词100-200字
-5. 确保返回的是有效的JSON格式`;
-
-    const generatedContent = await generateWorldContent(activeTab as keyof typeof generatingStates, customPrompt);
+    const generatedContent = await generateWorldContent(activeTab, finalPrompt);
     
     if (generatedContent) {
-      // 生成完成后延迟1秒自动填入
+      // 直接处理AI生成的中文内容
+      const contentText = typeof generatedContent === 'string' ? generatedContent.trim() : String(generatedContent);
+      
+      // 为每个关键词生成对应的内容项
+      let keywordContents: KeywordContent[] = [];
+      
+      // 尝试按段落分割内容，匹配到各个关键词
+      const paragraphs = contentText.split(/\n\s*\n/).filter(p => p.trim());
+      
+      keywords.forEach((userKeyword, index) => {
+        // 寻找包含该关键词的段落
+        const matchedParagraph = paragraphs.find(p => 
+          p.includes(userKeyword) || 
+          p.includes(userKeyword.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, ''))
+        );
+        
+        if (matchedParagraph) {
+          keywordContents.push({
+            keyword: userKeyword.trim(),
+            content: matchedParagraph.trim(),
+            generatedAt: new Date().toISOString()
+          });
+        } else if (paragraphs[index]) {
+          // 如果没有明确匹配，按顺序分配段落
+          keywordContents.push({
+            keyword: userKeyword.trim(),
+            content: paragraphs[index].trim(),
+            generatedAt: new Date().toISOString()
+          });
+        } else {
+          // 如果段落不够，使用完整内容
+          keywordContents.push({
+            keyword: userKeyword.trim(),
+            content: contentText,
+            generatedAt: new Date().toISOString()
+          });
+        }
+      });
+
+      // 更新结构化数据，替换而不是合并（确保与用户关键词个数一致）
+      const updatedStructuredData = {
+        ...structuredData,
+        [activeTab]: keywordContents
+      };
+      
+      setStructuredData(updatedStructuredData);
+      
+      // 通知父组件结构化数据变更
+      if (onStructuredDataChange) {
+        onStructuredDataChange(updatedStructuredData);
+      }
+
+      // 同时更新用户关键词内容输入框
+      const updatedKeywordItems = keywordItems.map((item, _index) => {
+        const matchedKeywordContent = keywordContents.find(kc => kc.keyword === item.keyword);
+        return {
+          keyword: item.keyword,
+          content: matchedKeywordContent ? matchedKeywordContent.content : item.content
+        };
+      });
+      
+      setUserKeywordItems(prev => ({
+        ...prev,
+        [activeTab]: updatedKeywordItems
+      }));
+
+      // 生成完成后延迟1秒自动填入到文本字段（保持兼容性）
       setTimeout(() => {
+        const textContent = keywordContents
+          .map(item => `${item.keyword}：${item.content}`)
+          .join('\n\n');
+          
         onWorldSettingChange({
           ...worldSetting,
-          [activeTab]: generatedContent
+          [activeTab]: textContent,
+          structured_data: updatedStructuredData
         });
       }, 1000);
     }
@@ -189,162 +607,35 @@ const WorldSettingsTabs: React.FC<WorldSettingsTabsProps> = ({
       </div>
       
       {/* 标签导航 */}
-      <div className="border-b border-gray-100">
-        <nav className="flex overflow-x-auto">
-          {worldTabs.map((tab: WorldTab) => {
-            const IconComponent = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                className={`px-6 py-4 text-sm font-medium transition-colors whitespace-nowrap border-b-2 flex items-center space-x-2 ${
-                  activeTab === tab.id 
-                    ? 'text-blue-600 border-blue-500 bg-blue-50' 
-                    : 'text-gray-500 border-transparent hover:text-gray-700 hover:border-gray-300'
-                }`}
-                onClick={() => handleTabChange(tab.id)}
-              >
-                <IconComponent className="w-4 h-4" />
-                <span>{tab.name}</span>
-                {worldSetting[tab.id as keyof typeof worldSetting] && (
-                  <CheckCircleIcon className="w-4 h-4 text-green-500" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      <WorldTabNavigation 
+        worldTabs={worldTabs}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        worldSetting={worldSetting}
+      />
       
       {/* 当前标签内容 */}
-      <div className="p-6">
-        {currentTab && (
-          <div className="space-y-6">
-            <div>
-              <h3 className="text-lg font-medium text-gray-900 mb-2">{currentTab.name}</h3>
-              <p className="text-sm text-gray-600 mb-4">{currentTab.description}</p>
-            </div>
-            
-            <div className="space-y-6">
-              {/* 关键词输入区域 */}
-              <div className="space-y-3">
-                <label className="block text-sm font-medium text-gray-700">
-                  关键词设定 <span className="text-gray-500">(定义您希望AI生成的具体要素)</span>
-                </label>
-                <ExpandableKeywordInput
-                  keywords={userKeywords[activeTab] || []}
-                  onChange={(keywords) => setUserKeywords(prev => ({
-                    ...prev,
-                    [activeTab]: keywords
-                  }))}
-                  placeholder={`${currentTab.name}关键词`}
-                />
-              </div>
-              
-              {/* AI生成按钮和提示 */}
-              <div className="flex items-center justify-between">
-                <div className="text-xs text-gray-500 flex items-center space-x-1">
-                  <InformationCircleIcon className="w-4 h-4" />
-                  <span>AI将根据您的关键词生成对应的详细内容 (约需1-2分钟)</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  {!isAuthenticated && (
-                    <button
-                      type="button"
-                      onClick={() => navigate('/auth/login')}
-                      className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-blue-600 bg-blue-50 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors border border-blue-200"
-                    >
-                      <span className="mr-2">🔐</span>
-                      立即登录
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleGenerateContent}
-                    disabled={generatingStates[activeTab as keyof typeof generatingStates] || !isAuthenticated}
-                    className={`inline-flex items-center px-6 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-                      generatingStates[activeTab as keyof typeof generatingStates] || !isAuthenticated
-                        ? 'bg-gray-400 text-white cursor-not-allowed'
-                        : `bg-gradient-to-r from-${currentTab.color}-500 to-${currentTab.color}-600 text-white hover:from-${currentTab.color}-600 hover:to-${currentTab.color}-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-${currentTab.color}-500 shadow-md hover:shadow-lg transform hover:scale-105`
-                    }`}
-                  >
-                    {generatingStates[activeTab as keyof typeof generatingStates] ? (
-                      <>
-                        <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                        </svg>
-                        生成中 (约需1-2分钟)
-                      </>
-                    ) : (
-                      <>
-                        <SparklesIcon className="w-4 h-4 mr-2" />
-                        AI生成内容
-                      </>
-                    )}
-                  </button>
-                  {!isAuthenticated && (
-                    <div className="text-xs text-gray-500 mt-1">
-                      需要登录
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* 认证错误提示 */}
-              {authError && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                  <div className="flex items-center">
-                    <svg className="w-5 h-5 text-red-500 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                    </svg>
-                    <div>
-                      <h4 className="text-sm font-medium text-red-800">认证错误</h4>
-                      <p className="text-sm text-red-700 mt-1">{authError}</p>
-                      {!isAuthenticated && (
-                        <button
-                          type="button"
-                          onClick={() => navigate('/auth/login')}
-                          className="mt-2 inline-flex items-center text-sm text-red-600 hover:text-red-500 transition-colors"
-                        >
-                          前往登录页面 →
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 生成过程和结果展示区域 */}
-              {generationResults[activeTab as keyof typeof generationResults] && (
-                <div ref={resultContainerRef} className="space-y-4">
-                  {/* 生成过程组件 - 只在流式生成时显示 */}
-                  {isStreamingContent[activeTab] && (
-                    <GenerationProcessCard
-                      text={generationResults[activeTab as keyof typeof generationResults]}
-                      color={currentTab.color}
-                      isGenerating={generatingStates[activeTab as keyof typeof generatingStates]}
-                    />
-                  )}
-                  
-                  {/* 生成结果组件 - 只在非流式时显示 */}
-                  {!isStreamingContent[activeTab] && (
-                    <GenerationResultCard 
-                      data={generationResults[activeTab as keyof typeof generationResults]}
-                      color={currentTab.color}
-                      title={`${currentTab.name} - AI生成结果`}
-                      subtitle="基于关键词的结构化内容展示"
-                      onCopy={(content) => {
-                        navigator.clipboard.writeText(content);
-                        // 可以添加一个toast提示
-                      }}
-                      onClear={() => clearGenerationResult(activeTab as keyof typeof generationResults)}
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      {currentTab && (
+        <WorldTabContent
+          currentTab={currentTab}
+          activeTab={activeTab}
+          userKeywordItems={userKeywordItems}
+          setUserKeywordItems={setUserKeywordItems}
+          handleSingleKeywordGenerate={handleSingleKeywordGenerate}
+          singleGeneratingStates={singleGeneratingStates}
+          concurrentGenerationResults={currentGenerationResults}
+          clearSingleGenerationResult={clearSingleGenerationResult}
+          cancelSingleGeneration={cancelSingleGeneration}
+          applyGenerationResult={applyGenerationResult}
+          deleteGenerationResult={deleteGenerationResult}
+          generateDefaultPrompt={generateDefaultPrompt}
+          handleGenerateContent={handleGenerateContent}
+          generatingStates={{}}
+          batchGenerationResults={{}}
+          authError=""
+          isAuthenticated={true}
+        />
+      )}
     </div>
   );
 };

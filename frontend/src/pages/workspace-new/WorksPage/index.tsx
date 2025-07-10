@@ -1,14 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchWorks, deleteWork } from '@/api/works';
+import { getGenreDisplayName, getStyleDisplayName } from './utils';
+import { AnimatedTag } from '@/components/common';
 
 interface Work {
   id: string;
-  title: string;
-  description: string;
-  genre?: string;
-  updated_at: string;
+  work_name: string;
+  novel_genre: string;
+  writing_style: string;
+  basic_info_extra: { [key: string]: any };
+  user_id: number;
   created_at: string;
+  updated_at: string;
+  worldbuilding?: {
+    id: number;
+    work_id: string;
+    environment_setting?: string;
+    social_structure?: string;
+    rule_system?: string;
+    historical_background?: string;
+    worldbuilding_extra: { [key: string]: any };
+    created_at: string;
+    updated_at: string;
+  };
 }
 
 export default function WorksPage() {
@@ -22,15 +37,12 @@ export default function WorksPage() {
     const loadWorks = async () => {
       try {
         setLoading(true);
-        console.log('正在加载作品列表...');
-
+        
         // 检查token
         const token = localStorage.getItem('token');
-        console.log('当前token状态:', token ? '存在' : '不存在');
-
+        
         const response = await fetchWorks();
-        console.log('API响应:', response);
-
+        
         if (response.success) {
           // 处理items格式或直接数组格式
           let worksData = response.data;
@@ -41,7 +53,7 @@ export default function WorksPage() {
           setWorks(Array.isArray(worksData) ? worksData : []);
           setError(null);
           setAuthError(false);
-          console.log('成功获取作品列表, 数量:', Array.isArray(worksData) ? worksData.length : 0);
+          
         } else {
           console.error('API返回错误:', response.message);
           setError(response.message || '获取作品列表失败');
@@ -97,11 +109,11 @@ export default function WorksPage() {
     }
 
     try {
-      console.log(`尝试删除作品，ID: ${id}`);
+      // 删除作品
       const response = await deleteWork(id);
       
       if (response.success) {
-        console.log(`成功删除作品，ID: ${id}`);
+        // 删除成功，更新列表
         setWorks(works.filter(work => work.id !== id));
       } else {
         console.error(`删除作品失败:`, response);
@@ -134,7 +146,8 @@ export default function WorksPage() {
   const handleEditWork = (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    navigate(`/editor/${id}`);
+    // 跳转到创建流程页面并传递作品ID进行编辑
+    navigate(`/workspace/works/create?workId=${id}`);
   };
 
   const handleLogin = (e: React.MouseEvent) => {
@@ -193,29 +206,59 @@ export default function WorksPage() {
             <div 
               key={work.id} 
               className="bg-gray-800 rounded-lg overflow-hidden shadow-lg hover:shadow-xl transition-shadow duration-300 cursor-pointer"
-              onClick={() => navigate(`/editor/${work.id}`)}
+              onClick={() => navigate(`/workspace/works/create?workId=${work.id}`)}
             >
-              <div className="h-40 bg-gradient-to-r from-purple-500 to-indigo-600 flex items-center justify-center">
-                <span className="text-white text-xl font-bold">{work.title}</span>
+              <div className="h-40 bg-gradient-to-r from-purple-500 to-indigo-600 flex items-center justify-center relative">
+                <span className="text-white text-xl font-bold text-center px-4">{work.work_name}</span>
+                <div className="absolute top-2 right-2">
+                  <span className="bg-white/20 backdrop-blur-sm text-white text-xs px-2 py-1 rounded-full">
+                    {getGenreDisplayName(work.novel_genre)}
+                  </span>
+                </div>
               </div>
               <div className="p-4">
-                <h3 className="text-lg font-semibold mb-2">{work.title}</h3>
-                <p className="text-gray-400 text-sm mb-3">
-                  {work.description || '暂无描述'}
-                </p>
+                <h3 className="text-lg font-semibold mb-2 text-white">{work.work_name}</h3>
+                
+                {/* 标签区域 */}
+                <div className="flex flex-wrap gap-2 mb-3">
+                  <AnimatedTag variant="genre">
+                    📚 {getGenreDisplayName(work.novel_genre)}
+                  </AnimatedTag>
+                  <AnimatedTag variant="style">
+                    ✍️ {getStyleDisplayName(work.writing_style)}
+                  </AnimatedTag>
+                </div>
+
+                {/* 世界观信息 */}
+                {work.worldbuilding && (
+                  <div className="mb-3">
+                    <p className="text-gray-400 text-xs mb-1">世界观设定:</p>
+                    <div className="text-gray-300 text-sm">
+                      {work.worldbuilding.environment_setting && (
+                        <div className="truncate">🌍 {work.worldbuilding.environment_setting}</div>
+                      )}
+                      {work.worldbuilding.social_structure && (
+                        <div className="truncate">🏛️ {work.worldbuilding.social_structure}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* 底部信息和操作 */}
                 <div className="flex justify-between items-center">
-                  <span className="text-xs text-gray-500">
-                    上次编辑: {new Date(work.updated_at).toLocaleDateString()}
-                  </span>
+                  <div className="text-xs text-gray-500">
+                    <div>创建: {new Date(work.created_at).toLocaleDateString()}</div>
+                    <div>更新: {new Date(work.updated_at).toLocaleDateString()}</div>
+                  </div>
                   <div className="flex space-x-2">
                     <button 
-                      className="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-sm"
+                      className="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-sm transition-colors"
                       onClick={(e) => handleDeleteWork(work.id, e)}
                     >
                       删除
                     </button>
                     <button 
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1 rounded text-sm"
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1 rounded text-sm transition-colors"
                       onClick={(e) => handleEditWork(work.id, e)}
                     >
                       编辑

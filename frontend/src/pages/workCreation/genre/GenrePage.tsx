@@ -1,24 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtom } from 'jotai';
 import { 
   BookOpenIcon,
   PencilSquareIcon,
-  InformationCircleIcon,
   CheckCircleIcon,
   ArrowLeftIcon,
-  ArrowRightIcon
+  ArrowRightIcon,
+  RectangleStackIcon
 } from '@heroicons/react/24/outline';
 import { Breadcrumb, createBreadcrumb } from '@/components/common';
-import { WorkConfigSummary } from '@/components/works';
-import { workBasicInfoAtom, workConfigAtom, convertToApiFormat } from '@/store/workConfigStore';
-import { createWork, WorkCreateData } from '@/api/works';
+import { workBasicInfoAtom } from '@/store/workConfigStore';
+import { createWork, updateWork, getWorkBasicConfig, WorkCreateData, updateWorkBasic } from '@/api/works';
 
 // 导入数据和组件
 import GenreSelector from './components/GenreSelector';
 import WritingStyleSelector from './components/WritingStyleSelector';
-import { getStyleById, type WritingStyle } from './writingStyles';
-import { genres, getGenreById, type Genre } from './novelGenres';
+import { getStyleById } from './writingStyles';
+import { getGenreById } from './novelGenres';
 
 // 页面数据结构
 interface GenreData {
@@ -27,23 +26,62 @@ interface GenreData {
   selectedStyle: string;
 }
 
-
-
 const GenrePage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [genreData, setGenreData] = useState<GenreData>({
     workTitle: '',
     selectedGenre: '',
     selectedStyle: ''
   });
   const [basicInfo, setBasicInfo] = useAtom(workBasicInfoAtom);
-  const [workConfig] = useAtom(workConfigAtom);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const initializedRef = useRef(false);
+  
+  // 检测是否为编辑模式
+  const workId = searchParams.get('workId');
+  const isEditMode = !!workId;
 
-  // 初始化：从全局状态同步到本地状态
+  // 加载作品数据（编辑模式下）
   useEffect(() => {
-    if (!initializedRef.current) {
+    if (isEditMode && workId && !initializedRef.current) {
+      const loadWorkData = async () => {
+        setLoading(true);
+        setError(null);
+        
+        try {
+          console.log('正在获取作品数据，workId:', workId);
+          const response = await getWorkBasicConfig(workId);
+          
+          if (response.success && response.data) {
+            const stepTheme = response.data.stepTheme;
+            const newGenreData = {
+              workTitle: stepTheme.work_name || '',
+              selectedGenre: stepTheme.novel_genre || '',
+              selectedStyle: stepTheme.writing_style || ''
+            };
+            
+            setGenreData(newGenreData);
+            updateGlobalState(newGenreData);
+            
+            console.log('作品数据加载成功:', newGenreData);
+          } else {
+            setError(response.message || '获取作品数据失败');
+          }
+        } catch (err: any) {
+          console.error('获取作品数据失败:', err);
+          setError(err.message || '获取作品数据失败');
+        } finally {
+          setLoading(false);
+          initializedRef.current = true;
+        }
+      };
+      
+      loadWorkData();
+    } else if (!isEditMode && !initializedRef.current) {
+      // 创建模式：从全局状态同步到本地状态
       setGenreData({
         workTitle: basicInfo.workTitle,
         selectedGenre: basicInfo.selectedGenre,
@@ -51,7 +89,7 @@ const GenrePage: React.FC = () => {
       });
       initializedRef.current = true;
     }
-  }, [basicInfo]);
+  }, [workId, isEditMode, basicInfo]);
 
   // 手动更新全局状态的函数
   const updateGlobalState = (newData: GenreData) => {
@@ -62,9 +100,7 @@ const GenrePage: React.FC = () => {
     });
   };
 
-  // 获取当前选中类型的描述
-  const selectedGenreInfo = getGenreById(genreData.selectedGenre);
-  const selectedStyleInfo = getStyleById(genreData.selectedStyle);
+
 
   const handleSaveAndContinue = async () => {
     if (!genreData.workTitle.trim()) {
@@ -86,41 +122,52 @@ const GenrePage: React.FC = () => {
       // 保存数据到全局状态
       updateGlobalState(genreData);
       
-      // 构建API数据，仅包含基本信息（因为世界观可能还没填写）
-      const apiData: WorkCreateData = {
+      // 构建基础配置数据（不包含basic_info_extra）
+      const basicData = {
         work_name: genreData.workTitle,
         novel_genre: genreData.selectedGenre,
-        writing_style: genreData.selectedStyle,
-        basic_info_extra: {
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        }
+        writing_style: genreData.selectedStyle
       };
       
-      console.log('正在保存作品基本信息:', apiData);
+      console.log(`正在${isEditMode ? '更新' : '保存'}作品基本信息:`, basicData);
       
-      // 调用API保存作品
-      const response = await createWork(apiData);
+      let response;
+      if (isEditMode && workId) {
+        // 编辑模式：使用快速更新基础信息接口
+        response = await updateWorkBasic(workId, basicData);
+      } else {
+        // 创建模式：仍使用完整的创建接口
+        const apiData: WorkCreateData = {
+          work_name: genreData.workTitle,
+          novel_genre: genreData.selectedGenre,
+          writing_style: genreData.selectedStyle
+        };
+        response = await createWork(apiData);
+      }
       
       if (response.success) {
-        console.log('作品保存成功:', response.data);
+        console.log(`作品${isEditMode ? '更新' : '保存'}成功:`, response.data);
         
-        // 保存作品ID到localStorage供后续页面使用
-        if (response.data?.id) {
+        // 保存作品ID到localStorage供后续页面使用（创建模式下）
+        if (!isEditMode && response.data?.id) {
           localStorage.setItem('currentWorkId', response.data.id);
         }
         
-        alert('作品基本信息保存成功！');
+        alert(`作品基本信息${isEditMode ? '更新' : '保存'}成功！`);
         
-        // 导航到下一步
-        navigate('/workspace/works/create/worldbuilding');
+        // 导航到下一步，传递workId参数
+        const targetWorkId = workId || response.data?.id;
+        const nextUrl = targetWorkId 
+          ? `/workspace/works/create/worldbuilding?workId=${targetWorkId}`
+          : '/workspace/works/create/worldbuilding';
+        navigate(nextUrl);
       } else {
-        console.error('作品保存失败:', response.message);
-        alert(`保存失败: ${response.message}`);
+        console.error(`作品${isEditMode ? '更新' : '保存'}失败:`, response.message);
+        alert(`${isEditMode ? '更新' : '保存'}失败: ${response.message}`);
       }
     } catch (error: any) {
-      console.error('保存作品时发生错误:', error);
-      let errorMessage = '保存失败，请重试';
+      console.error(`${isEditMode ? '更新' : '保存'}作品时发生错误:`, error);
+      let errorMessage = `${isEditMode ? '更新' : '保存'}失败，请重试`;
       
       if (error.response?.data?.detail) {
         errorMessage = error.response.data.detail;
@@ -128,7 +175,7 @@ const GenrePage: React.FC = () => {
         errorMessage = error.message;
       }
       
-      alert(`保存失败: ${errorMessage}`);
+      alert(`${isEditMode ? '更新' : '保存'}失败: ${errorMessage}`);
     } finally {
       setSaving(false);
     }
@@ -162,6 +209,35 @@ const GenrePage: React.FC = () => {
     genreData.selectedStyle
   ].filter(Boolean).length;
 
+  // 如果在编辑模式下且正在加载，显示加载状态
+  if (isEditMode && loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-500 mx-auto mb-4"></div>
+          <p className="text-gray-600">正在加载作品数据...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 如果加载失败，显示错误信息
+  if (isEditMode && error) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-red-600 mb-4">加载作品数据失败: {error}</p>
+          <button 
+            onClick={() => window.history.back()}
+            className="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600"
+          >
+            返回
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900">
       {/* 飞书风格的顶部导航栏 */}
@@ -173,6 +249,11 @@ const GenrePage: React.FC = () => {
             
             {/* 步骤指示器和进度 */}
             <div className="flex items-center space-x-4">
+              {isEditMode && genreData.workTitle && (
+                <div className="text-sm text-gray-600">
+                  <span className="font-medium">编辑作品:</span> {genreData.workTitle}
+                </div>
+              )}
               <div className="flex items-center space-x-2">
                 <span className="text-sm text-gray-500">完成度</span>
                 <div className="w-16 bg-gray-200 rounded-full h-2">
@@ -196,10 +277,8 @@ const GenrePage: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-12 gap-8">
-          
-          {/* 左侧主要内容 */}
-          <div className="col-span-8 space-y-6">
+        {/* 主要内容区域 - 全宽布局 */}
+        <div className="space-y-6">
             
             {/* 作品基本信息 */}
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 text-gray-900">
@@ -209,8 +288,12 @@ const GenrePage: React.FC = () => {
                     <BookOpenIcon className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-semibold text-gray-900">作品基本信息</h2>
-                    <p className="text-sm text-gray-500">设置作品名称和基本属性</p>
+                    <h2 className="text-lg font-semibold text-gray-900">
+                      {isEditMode ? '编辑作品信息' : '作品基本信息'}
+                    </h2>
+                    <p className="text-sm text-gray-500">
+                      {isEditMode ? '修改作品名称和基本属性' : '设置作品名称和基本属性'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -241,79 +324,129 @@ const GenrePage: React.FC = () => {
               onGenreChange={handleGenreChange}
             />
             
-            {/* 写作风格选择 - 使用新组件 */}
-            <WritingStyleSelector
-              selectedStyle={genreData.selectedStyle}
-              onStyleChange={handleStyleChange}
-            />
-          </div>
+          {/* 写作风格选择 - 使用新组件 */}
+          <WritingStyleSelector
+            selectedStyle={genreData.selectedStyle}
+            onStyleChange={handleStyleChange}
+          />
+        </div>
 
-          {/* 右侧配置总结 */}
-          <div className="col-span-4">
-            <div className="sticky top-24 space-y-6">
-              
-              {/* 作品配置总览 */}
-              <WorkConfigSummary />
-
-              {/* 配置提示 */}
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                <div className="flex items-start space-x-3">
-                  <InformationCircleIcon className="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <h3 className="text-sm font-medium text-blue-800">选择建议</h3>
-                    <div className="mt-2 text-sm text-blue-700 space-y-1">
-                      <p>• 46种小说类型涵盖传统到创新的全光谱</p>
-                      <p>• 54种写作风格提供精细化的表达方式</p>
-                      <p>• 类型与风格可以自由组合产生独特效果</p>
-                      <p>• 通过分类筛选快速定位理想的创作方向</p>
-                      <p>• 参考代表作品和适用题材选择合适风格</p>
-                    </div>
+        {/* 底部操作栏 */}
+        <div className="mt-8 bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+          {/* 已完成内容展示区域 */}
+          {completionProgress > 0 && (
+            <div className="bg-gradient-to-r from-green-50 to-emerald-50 border-b border-green-100 p-6">
+              <div className="flex items-start space-x-4">
+                <div className="flex-shrink-0">
+                  <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+                    <CheckCircleIcon className="w-6 h-6 text-green-600" />
+                  </div>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-lg font-semibold text-green-900 mb-3">
+                    已完成配置 ({completionProgress}/3)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* 作品名称 */}
+                    {genreData.workTitle && (
+                      <div className="bg-white rounded-lg p-4 border border-green-200">
+                        <div className="flex items-center space-x-2 mb-2">
+                          <BookOpenIcon className="w-4 h-4 text-green-600" />
+                          <span className="text-sm font-medium text-green-800">作品名称</span>
+                        </div>
+                        <p className="text-sm text-gray-900 font-medium truncate" title={genreData.workTitle}>
+                          {genreData.workTitle}
+                        </p>
+                      </div>
+                    )}
+                    
+                    {/* 小说类型 */}
+                    {genreData.selectedGenre && (
+                      <div className="bg-white rounded-lg p-4 border border-green-200">
+                        <div className="flex items-center space-x-2 mb-2">
+                          <RectangleStackIcon className="w-4 h-4 text-green-600" />
+                          <span className="text-sm font-medium text-green-800">小说类型</span>
+                        </div>
+                        <p className="text-sm text-gray-900 font-medium">
+                          {getGenreById(genreData.selectedGenre)?.name || genreData.selectedGenre}
+                        </p>
+                      </div>
+                    )}
+                    
+                    {/* 写作风格 */}
+                    {genreData.selectedStyle && (
+                      <div className="bg-white rounded-lg p-4 border border-green-200">
+                        <div className="flex items-center space-x-2 mb-2">
+                          <PencilSquareIcon className="w-4 h-4 text-green-600" />
+                          <span className="text-sm font-medium text-green-800">写作风格</span>
+                        </div>
+                        <p className="text-sm text-gray-900 font-medium">
+                          {getStyleById(genreData.selectedStyle)?.name || genreData.selectedStyle}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* 底部操作栏 */}
-        <div className="mt-8 bg-white rounded-lg shadow-sm border border-gray-200 p-6 text-gray-900">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => navigate('/workspace-new/works/create')}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors [&]:text-gray-700"
-            >
-              <ArrowLeftIcon className="w-4 h-4 mr-2" />
-              返回上一步
-            </button>
-            
-            <div className="flex items-center space-x-4">
-              <div className="text-sm text-gray-500">
-                {isFormValid ? '配置已完成，可以继续' : `还需要完成 ${3 - completionProgress} 项配置`}
-              </div>
-              
+          )}
+          
+          {/* 操作按钮区域 */}
+          <div className="p-6">
+            <div className="flex items-center justify-between">
               <button
                 type="button"
-                onClick={handleSaveAndContinue}
-                disabled={!isFormValid || saving}
-                className={`inline-flex items-center px-6 py-2 text-sm font-medium rounded-md transition-colors ${
-                  isFormValid && !saving
-                    ? 'bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500'
-                    : 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                }`}
+                onClick={() => navigate('/workspace-new/works/create')}
+                className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors"
               >
-                {saving ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                    保存中...
-                  </>
-                ) : (
-                  <>
-                    保存并继续
-                    <ArrowRightIcon className="w-4 h-4 ml-2" />
-                  </>
-                )}
+                <ArrowLeftIcon className="w-4 h-4 mr-2" />
+                返回上一步
               </button>
+              
+              <div className="flex items-center space-x-4">
+                {/* 进度指示器 */}
+                <div className="hidden md:flex items-center space-x-3">
+                  <span className="text-sm text-gray-500">配置进度</span>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-24 bg-gray-200 rounded-full h-2">
+                      <div 
+                        className="bg-gradient-to-r from-blue-500 to-indigo-600 h-2 rounded-full transition-all duration-500"
+                        style={{ width: `${(completionProgress / 3) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-sm font-medium text-gray-700">{completionProgress}/3</span>
+                  </div>
+                </div>
+                
+                {/* 状态提示 */}
+                <div className="text-sm text-gray-500">
+                  {isFormValid ? '✓ 配置已完成，可以继续' : `还需要完成 ${3 - completionProgress} 项配置`}
+                </div>
+                
+                {/* 保存按钮 */}
+                <button
+                  type="button"
+                  onClick={handleSaveAndContinue}
+                  disabled={!isFormValid || saving}
+                  className={`inline-flex items-center px-6 py-2 text-sm font-medium rounded-md transition-colors ${
+                    isFormValid && !saving
+                      ? 'bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500'
+                      : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                  }`}
+                >
+                  {saving ? (
+                    <>
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                      保存中...
+                    </>
+                  ) : (
+                    <>
+                      保存并继续
+                      <ArrowRightIcon className="w-4 h-4 ml-2" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

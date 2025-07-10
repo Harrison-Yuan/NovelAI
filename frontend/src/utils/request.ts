@@ -8,7 +8,7 @@ const isProd = import.meta.env.MODE === 'production';
 const request = axios.create({
   // 修复API请求路径问题：环境变量VITE_API_BASE_URL已包含基础URL(http://localhost:8000)
   // 后端API路由在main.py中配置在/api路径下，所以这里需要添加/api
-  baseURL: (import.meta.env.VITE_API_BASE_URL || '') + '/api', 
+  baseURL: (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000') + '/api', 
   timeout: 15000, // 恢复正常的请求超时时间
   withCredentials: false, // 默认关闭，需要时再单独开启
   headers: {

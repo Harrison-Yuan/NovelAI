@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { getFileList, deleteFile } from '@/api/storage';
-import { FileUploader } from './FileUploader';
+import FileUploader from './FileUploader';
 import { Folder, Image, File, Trash2, ExternalLink, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -34,7 +34,7 @@ interface FileItem {
 /**
  * 文件浏览器组件
  */
-export function FileBrowser({
+function FileBrowser({
   folder = 'general',
   isPublic = true,
   accept = 'image/*',
@@ -229,3 +229,5 @@ export function FileBrowser({
     </div>
   );
 }
+
+export default FileBrowser;

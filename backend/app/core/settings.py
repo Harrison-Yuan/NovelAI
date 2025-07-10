@@ -3,6 +3,10 @@ import json
 import logging
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
+from dotenv import load_dotenv
+
+# 在开始之前加载.env文件
+load_dotenv()
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -192,8 +196,8 @@ SMTP_SERVER = settings.get("AINOVEL_SMTP_SERVER", "smtp.gmail.com", str)
 SMTP_PORT = settings.get("AINOVEL_SMTP_PORT", 587, int)
 SMTP_USERNAME = settings.get("AINOVEL_SMTP_USERNAME", "user@example.com", str)
 SMTP_PASSWORD = settings.get("AINOVEL_SMTP_PASSWORD", "password", str)
-EMAIL_FROM = settings.get("AINOVEL_MAIL_FROM", "noreply@cosvast.cn", str)
-EMAIL_FROM_NAME = settings.get("AINOVEL_EMAIL_FROM_NAME", "AINovel", str)
+EMAIL_FROM = settings.get("AINOVEL_MAIL_FROM", "noreply@email.cosvast.cn", str)
+EMAIL_FROM_NAME = settings.get("AINOVEL_EMAIL_FROM_NAME", "Novel AI", str)
 MOCK_EMAIL = settings.get("AINOVEL_MOCK_EMAIL", False, bool)
 
 # 日志配置

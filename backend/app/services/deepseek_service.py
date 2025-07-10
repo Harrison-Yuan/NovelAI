@@ -1,6 +1,7 @@
 """
 DeepSeek API服务层
 处理DeepSeek API调用、会话管理、提示词管理等功能
+优化版本：使用连接池和异步非阻塞机制
 """
 import json
 import logging
@@ -12,6 +13,7 @@ from sqlalchemy import func, and_, desc
 import httpx
 import os
 
+from app.core.http_client import get_http_manager
 from app.models import (
     PromptTemplate, DeepSeekSession, DeepSeekCall, 
     CallType, User
@@ -72,7 +74,7 @@ class DeepSeekService:
         temperature: float = 0.7
     ) -> Tuple[str, int, float]:
         """
-        调用DeepSeek API
+        调用DeepSeek API (优化版本：使用连接池)
         
         Args:
             user_input: 用户输入
@@ -106,34 +108,42 @@ class DeepSeekService:
         }
         
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                response = await client.post(
-                    f"{self.api_base_url}/v1/chat/completions",
-                    headers=headers,
-                    json=payload
-                )
+            # 使用全局HTTP客户端管理器，自动重试和连接池
+            http_manager = get_http_manager()
+            response = await http_manager.post_json(
+                f"{self.api_base_url}/v1/chat/completions",
+                json_data=payload,
+                headers=headers,
+                max_retries=3,  # 重试3次
+                retry_delay=1.0  # 重试间隔1秒
+            )
+            
+            if response.status_code != 200:
+                error_msg = f"DeepSeek API调用失败: {response.status_code} - {response.text}"
+                logger.error(error_msg)
+                raise DeepSeekAPIError(error_msg, str(response.status_code))
+            
+            result = response.json()
+            
+            # 解析响应
+            content = result["choices"][0]["message"]["content"]
+            usage = result.get("usage", {})
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
+            
+            # 计算成本
+            cost = self._calculate_cost(prompt_tokens, completion_tokens)
+            
+            logger.info(f"DeepSeek API调用成功: tokens={total_tokens}, cost=${cost:.6f}")
+            return content, total_tokens, cost
                 
-                if response.status_code != 200:
-                    error_msg = f"DeepSeek API调用失败: {response.status_code} - {response.text}"
-                    logger.error(error_msg)
-                    raise DeepSeekAPIError(error_msg, str(response.status_code))
-                
-                result = response.json()
-                
-                # 解析响应
-                content = result["choices"][0]["message"]["content"]
-                usage = result.get("usage", {})
-                prompt_tokens = usage.get("prompt_tokens", 0)
-                completion_tokens = usage.get("completion_tokens", 0)
-                total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
-                
-                # 计算成本
-                cost = self._calculate_cost(prompt_tokens, completion_tokens)
-                
-                return content, total_tokens, cost
-                
-        except httpx.RequestError as e:
-            error_msg = f"DeepSeek API请求错误: {str(e)}"
+        except httpx.HTTPStatusError as e:
+            error_msg = f"DeepSeek API HTTP错误: {e.response.status_code} - {e.response.text}"
+            logger.error(error_msg)
+            raise DeepSeekAPIError(error_msg, str(e.response.status_code))
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
+            error_msg = f"DeepSeek API网络错误: {str(e)}"
             logger.error(error_msg)
             raise DeepSeekAPIError(error_msg)
         except Exception as e:
@@ -149,7 +159,7 @@ class DeepSeekService:
         temperature: float = 0.7
     ):
         """
-        调用DeepSeek API流式返回
+        调用DeepSeek API流式返回 (修复版本：使用全局HTTP客户端管理器，避免资源泄漏)
         
         Args:
             user_input: 用户输入
@@ -183,64 +193,200 @@ class DeepSeekService:
         }
         
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                async with client.stream(
-                    "POST",
-                    f"{self.api_base_url}/v1/chat/completions",
-                    headers=headers,
-                    json=payload
-                ) as response:
-                    
-                    if response.status_code != 200:
-                        error_msg = f"DeepSeek API调用失败: {response.status_code} - {await response.aread()}"
-                        logger.error(error_msg)
-                        raise DeepSeekAPIError(error_msg, str(response.status_code))
-                    
-                    accumulated_content = ""
-                    total_tokens = 0
-                    
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: "):
-                            data = line[6:]
-                            if data == "[DONE]":
-                                break
-                            
-                            try:
-                                chunk = json.loads(data)
-                                if "choices" in chunk and len(chunk["choices"]) > 0:
-                                    delta = chunk["choices"][0].get("delta", {})
-                                    content = delta.get("content", "")
-                                    
-                                    if content:
-                                        accumulated_content += content
-                                        yield content
-                                        
-                                    # 检查是否有usage信息
-                                    if "usage" in chunk:
-                                        usage = chunk["usage"]
-                                        total_tokens = usage.get("total_tokens", 0)
-                                        
-                            except json.JSONDecodeError:
-                                continue
-                    
-                    # 返回最终的统计信息
-                    cost = self._calculate_cost(total_tokens // 2, total_tokens // 2)  # 简化估算
-                    yield {
-                        "type": "complete",
-                        "accumulated_content": accumulated_content,
-                        "total_tokens": total_tokens,
-                        "cost": cost
-                    }
+            # 使用全局HTTP客户端管理器，避免资源泄漏
+            http_manager = get_http_manager()
+            client = await http_manager.get_client()
+            
+            accumulated_content = ""
+            total_tokens = 0
+            
+            async with client.stream(
+                'POST',
+                f"{self.api_base_url}/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=httpx.Timeout(60.0)
+            ) as response:
+                
+                if response.status_code != 200:
+                    error_text = await response.aread()
+                    error_msg = f"DeepSeek API流式调用失败: {response.status_code} - {error_text}"
+                    logger.error(error_msg)
+                    raise DeepSeekAPIError(error_msg, str(response.status_code))
+                
+                async for line in response.aiter_lines():
+                    if line.startswith("data: "):
+                        data = line[6:]
+                        if data == "[DONE]":
+                            break
+                        
+                        try:
+                            chunk = json.loads(data)
+                            if "choices" in chunk and len(chunk["choices"]) > 0:
+                                delta = chunk["choices"][0].get("delta", {})
+                                content = delta.get("content", "")
                                 
-        except httpx.RequestError as e:
-            error_msg = f"DeepSeek API请求错误: {str(e)}"
+                                if content:
+                                    accumulated_content += content
+                                    yield content
+                                    
+                                # 检查是否有usage信息
+                                if "usage" in chunk:
+                                    usage = chunk["usage"]
+                                    total_tokens = usage.get("total_tokens", 0)
+                                    
+                        except json.JSONDecodeError:
+                            continue
+                
+                # 返回最终的统计信息
+                cost = self._calculate_cost(total_tokens // 2, total_tokens // 2)  # 简化估算
+                logger.info(f"DeepSeek 流式API调用成功: tokens={total_tokens}, cost=${cost:.6f}")
+                yield {
+                    "type": "complete",
+                    "accumulated_content": accumulated_content,
+                    "total_tokens": total_tokens,
+                    "cost": cost
+                }
+                            
+        except httpx.HTTPStatusError as e:
+            error_msg = f"DeepSeek API流式HTTP错误: {e.response.status_code} - {e.response.text}"
+            logger.error(error_msg)
+            raise DeepSeekAPIError(error_msg, str(e.response.status_code))
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
+            error_msg = f"DeepSeek API流式网络错误: {str(e)}"
             logger.error(error_msg)
             raise DeepSeekAPIError(error_msg)
         except Exception as e:
-            error_msg = f"DeepSeek API调用异常: {str(e)}"
+            error_msg = f"DeepSeek API流式调用异常: {str(e)}"
             logger.error(error_msg)
             raise DeepSeekAPIError(error_msg)
-    
+
+    async def call_deepseek_api_stream_with_id(
+        self, 
+        user_input: str, 
+        system_prompt: str,
+        request_id: str,
+        max_tokens: int = 2048,
+        temperature: float = 0.7
+    ):
+        """
+        调用DeepSeek API流式返回（带请求ID的版本，支持更好的取消控制）
+        修复版本：使用全局HTTP客户端管理器，避免资源泄漏
+        
+        Args:
+            user_input: 用户输入
+            system_prompt: 系统提示词
+            request_id: 请求唯一标识符
+            max_tokens: 最大token数
+            temperature: 温度参数
+            
+        Yields:
+            str or dict: 流式返回的内容片段或完成信息
+            
+        Raises:
+            DeepSeekAPIError: API调用失败
+        """
+        if not self.api_key:
+            raise DeepSeekAPIError("DeepSeek API密钥未配置")
+        
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "X-Request-ID": request_id,  # 传递请求ID到远程API
+        }
+        
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_input}
+            ],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True
+        }
+        
+        logger.info(f"开始DeepSeek API流式调用 [{request_id}]: model={self.model_name}")
+        
+        try:
+            # 使用全局HTTP客户端管理器，避免资源泄漏
+            http_manager = get_http_manager()
+            client = await http_manager.get_client()
+            
+            accumulated_content = ""
+            total_tokens = 0
+            
+            async with client.stream(
+                'POST',
+                f"{self.api_base_url}/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=httpx.Timeout(60.0)
+            ) as response:
+                
+                if response.status_code != 200:
+                    error_text = await response.aread()
+                    error_msg = f"DeepSeek API流式调用失败 [{request_id}]: {response.status_code} - {error_text}"
+                    logger.error(error_msg)
+                    raise DeepSeekAPIError(error_msg, str(response.status_code))
+                
+                async for line in response.aiter_lines():
+                    # 检查是否被取消（通过抛出异常来中断）
+                    task = asyncio.current_task()
+                    if task and task.cancelled():
+                        logger.info(f"检测到任务取消信号 [{request_id}]")
+                        raise asyncio.CancelledError()
+                    
+                    if line.startswith("data: "):
+                        data = line[6:]
+                        if data == "[DONE]":
+                            break
+                        
+                        try:
+                            chunk = json.loads(data)
+                            if "choices" in chunk and len(chunk["choices"]) > 0:
+                                delta = chunk["choices"][0].get("delta", {})
+                                content = delta.get("content", "")
+                                
+                                if content:
+                                    accumulated_content += content
+                                    yield content
+                                    
+                                # 检查是否有usage信息
+                                if "usage" in chunk:
+                                    usage = chunk["usage"]
+                                    total_tokens = usage.get("total_tokens", 0)
+                                    
+                        except json.JSONDecodeError:
+                            continue
+                
+                # 返回最终的统计信息
+                cost = self._calculate_cost(total_tokens // 2, total_tokens // 2)  # 简化估算
+                logger.info(f"DeepSeek 流式API调用成功 [{request_id}]: tokens={total_tokens}, cost=${cost:.6f}")
+                yield {
+                    "type": "complete",
+                    "accumulated_content": accumulated_content,
+                    "total_tokens": total_tokens,
+                    "cost": cost,
+                    "request_id": request_id
+                }
+                            
+        except asyncio.CancelledError:
+            logger.info(f"DeepSeek API流式调用被取消 [{request_id}]")
+            raise  # 重新抛出以确保取消信号传播
+        except httpx.HTTPStatusError as e:
+            error_msg = f"DeepSeek API流式HTTP错误 [{request_id}]: {e.response.status_code} - {e.response.text}"
+            logger.error(error_msg)
+            raise DeepSeekAPIError(error_msg, str(e.response.status_code))
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
+            error_msg = f"DeepSeek API流式网络错误 [{request_id}]: {str(e)}"
+            logger.error(error_msg)
+            raise DeepSeekAPIError(error_msg)
+        except Exception as e:
+            error_msg = f"DeepSeek API流式调用异常: {str(e)}"
+            logger.error(error_msg)
+            raise DeepSeekAPIError(error_msg)
+
     def _calculate_cost(self, prompt_tokens: int, completion_tokens: int) -> float:
         """计算API调用成本"""
         input_cost = (prompt_tokens / 1000) * self.input_price_per_1k
@@ -381,7 +527,7 @@ class DeepSeekService:
         session_name: Optional[str] = None
     ) -> DeepSeekSession:
         """
-        获取或创建会话
+        获取或创建会话（修复并发问题版本）
         
         Args:
             user_id: 用户ID
@@ -405,20 +551,42 @@ class DeepSeekService:
             if session:
                 # 更新会话的最后活跃时间
                 session.updated_at = datetime.now()
+                try:
+                    self.db.commit()  # 立即提交更新
+                except Exception as e:
+                    self.db.rollback()
+                    logger.warning(f"更新会话时间失败: {e}")
                 return session
         
-        # 创建新会话
-        session = DeepSeekSession(
-            user_id=user_id,
-            call_type=call_type,
-            session_name=session_name or f"{call_type.value}会话_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            context_data={}
-        )
-        self.db.add(session)
-        self.db.flush()  # 获取ID，但不提交事务
+        # 创建新会话 - 使用重试机制避免并发冲突
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                session = DeepSeekSession(
+                    user_id=user_id,
+                    call_type=call_type,
+                    session_name=session_name or f"{call_type.value}会话_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                    context_data={}
+                )
+                self.db.add(session)
+                self.db.commit()  # 立即提交新会话，避免并发冲突
+                
+                logger.info(f"创建新会话: session_id={session.id}, user_id={user_id}, call_type={call_type}")
+                return session
+                
+            except Exception as e:
+                self.db.rollback()
+                logger.warning(f"创建会话失败 (尝试 {attempt + 1}/{max_retries}): {e}")
+                if attempt < max_retries - 1:
+                    # 短暂等待后重试
+                    import time
+                    time.sleep(0.1 * (attempt + 1))  # 递增等待时间
+                else:
+                    # 最后一次尝试失败，重新抛出异常
+                    raise DeepSeekAPIError(f"创建会话失败: {e}")
         
-        logger.info(f"创建新会话: session_id={session.id}, user_id={user_id}, call_type={call_type}")
-        return session
+        # 这里不应该执行到，但为了类型检查
+        raise DeepSeekAPIError("创建会话失败：未知错误")
     
     def get_prompt_template(self, call_type: CallType) -> Optional[PromptTemplate]:
         """获取指定类型的提示词模板"""
@@ -590,17 +758,19 @@ class DeepSeekService:
             logger.error(f"DeepSeek调用失败: user_id={user_id}, error={e.message}")
             raise e
 
-    async def process_call_stream(
+    async def process_call_stream_with_id(
         self, 
         user_id: int, 
-        request: DeepSeekCallRequest
+        request: DeepSeekCallRequest,
+        request_id: str
     ):
         """
-        流式处理DeepSeek API调用请求
+        流式处理DeepSeek API调用请求（修复并发问题版本）
         
         Args:
             user_id: 用户ID
             request: 调用请求
+            request_id: 请求唯一标识符
             
         Yields:
             dict: 流式返回的数据片段
@@ -608,6 +778,8 @@ class DeepSeekService:
         Raises:
             DeepSeekAPIError: 调用失败
         """
+        logger.info(f"开始流式处理: request_id={request_id}, user_id={user_id}, call_type={request.call_type}")
+        
         # 检查是否有自定义提示词模板
         custom_prompt_template = None
         system_prompt = None
@@ -616,7 +788,7 @@ class DeepSeekService:
             # 使用前端传递的自定义提示词
             custom_prompt_template = request.context_data["prompt_template"]
             system_prompt = custom_prompt_template
-            logger.info(f"使用自定义提示词模板: {custom_prompt_template[:100]}...")
+            logger.info(f"使用自定义提示词模板 [{request_id}]: {custom_prompt_template[:100]}...")
         else:
             # 使用数据库中的默认模板
             template = self.get_prompt_template(request.call_type)
@@ -635,7 +807,7 @@ class DeepSeekService:
             # 为了保持一致性，我们将构建的提示词赋给user_input
             request.user_input = final_user_prompt
         
-        # 获取或创建会话
+        # 获取或创建会话（已经包含了并发处理）
         session = self.get_or_create_session(
             user_id, 
             request.call_type,
@@ -643,15 +815,17 @@ class DeepSeekService:
             request.session_name
         )
         
+        # 初始化变量，避免作用域问题
         accumulated_content = ""
         total_tokens = 0
         cost = 0.0
         
         try:
             # 流式调用DeepSeek API
-            async for chunk in self.call_deepseek_api_stream(
+            async for chunk in self.call_deepseek_api_stream_with_id(
                 request.user_input,
                 system_prompt,
+                request_id,
                 request.max_tokens,
                 request.temperature
             ):
@@ -661,70 +835,179 @@ class DeepSeekService:
                     total_tokens = chunk["total_tokens"]
                     cost = chunk["cost"]
                     
-                    # 保存调用记录
-                    call_record = DeepSeekCall(
-                        session_id=session.id,
-                        user_id=user_id,
-                        call_type=request.call_type,
-                        user_input=request.user_input,
-                        system_prompt=system_prompt,
-                        response=accumulated_content,
-                        tokens_used=total_tokens,
-                        cost=cost,
-                        is_success=True
-                    )
-                    self.db.add(call_record)
-                    
-                    # 更新会话的上下文数据
-                    if request.context_data:
-                        session.context_data.update(request.context_data)
-                        session.updated_at = datetime.now()
-                    
-                    # 提交事务
-                    self.db.commit()
-                    
-                    logger.info(f"DeepSeek流式调用成功: user_id={user_id}, tokens={total_tokens}, cost=${cost:.6f}")
-                    
-                    yield {
-                        "type": "complete",
-                        "session_id": session.id,
-                        "call_id": call_record.id,
-                        "content": accumulated_content,
-                        "tokens_used": total_tokens,
-                        "cost": cost,
-                        "success": True
-                    }
+                    # 保存调用记录 - 使用重试机制
+                    try:
+                        call_record = DeepSeekCall(
+                            session_id=session.id,
+                            user_id=user_id,
+                            call_type=request.call_type,
+                            user_input=request.user_input,
+                            system_prompt=system_prompt,
+                            response=accumulated_content,
+                            tokens_used=total_tokens,
+                            cost=cost,
+                            is_success=True
+                        )
+                        self.db.add(call_record)
+                        
+                        # 更新会话的上下文数据
+                        if request.context_data:
+                            session.context_data.update(request.context_data)
+                            session.updated_at = datetime.now()
+                        
+                        # 提交事务
+                        self.db.commit()
+                        
+                        logger.info(f"DeepSeek流式调用成功 [{request_id}]: user_id={user_id}, tokens={total_tokens}, cost=${cost:.6f}")
+                        
+                        yield {
+                            "type": "complete",
+                            "session_id": session.id,
+                            "call_id": call_record.id,
+                            "content": accumulated_content,
+                            "tokens_used": total_tokens,
+                            "cost": cost,
+                            "success": True,
+                            "request_id": request_id
+                        }
+                        
+                    except Exception as db_error:
+                        # 数据库操作失败，回滚并记录错误
+                        self.db.rollback()
+                        logger.error(f"保存调用记录失败 [{request_id}]: {db_error}")
+                        
+                        # 仍然返回成功的流式结果，但不包含call_id
+                        yield {
+                            "type": "complete",
+                            "session_id": session.id,
+                            "call_id": None,
+                            "content": accumulated_content,
+                            "tokens_used": total_tokens,
+                            "cost": cost,
+                            "success": True,
+                            "request_id": request_id,
+                            "warning": "调用成功但记录保存失败"
+                        }
                 else:
                     # 内容片段
                     yield {
                         "type": "chunk",
-                        "content": chunk
+                        "content": chunk,
+                        "request_id": request_id
                     }
             
         except DeepSeekAPIError as e:
-            # 保存失败记录
-            call_record = DeepSeekCall(
-                session_id=session.id,
-                user_id=user_id,
-                call_type=request.call_type,
-                user_input=request.user_input,
-                system_prompt=system_prompt,
-                response=accumulated_content,
-                tokens_used=total_tokens,
-                cost=cost,
-                is_success=False,
-                error_message=e.message
-            )
-            self.db.add(call_record)
-            self.db.commit()
+            logger.error(f"DeepSeek流式调用失败 [{request_id}]: user_id={user_id}, error={e.message}")
             
-            logger.error(f"DeepSeek流式调用失败: user_id={user_id}, error={e.message}")
+            # 保存失败记录 - 使用重试机制
+            try:
+                call_record = DeepSeekCall(
+                    session_id=session.id,
+                    user_id=user_id,
+                    call_type=request.call_type,
+                    user_input=request.user_input,
+                    system_prompt=system_prompt,
+                    response=accumulated_content,
+                    tokens_used=total_tokens,
+                    cost=cost,
+                    is_success=False,
+                    error_message=e.message
+                )
+                self.db.add(call_record)
+                self.db.commit()
+            except Exception as db_error:
+                self.db.rollback()
+                logger.error(f"保存失败记录失败 [{request_id}]: {db_error}")
             
             yield {
                 "type": "error",
                 "message": e.message,
-                "success": False
+                "success": False,
+                "request_id": request_id
             }
+        except asyncio.CancelledError:
+            logger.info(f"DeepSeek流式调用被取消 [{request_id}]: user_id={user_id}")
+            
+            # 保存取消记录
+            try:
+                call_record = DeepSeekCall(
+                    session_id=session.id,
+                    user_id=user_id,
+                    call_type=request.call_type,
+                    user_input=request.user_input,
+                    system_prompt=system_prompt,
+                    response=accumulated_content,
+                    tokens_used=total_tokens,
+                    cost=cost,
+                    is_success=False,
+                    error_message="请求被用户取消"
+                )
+                self.db.add(call_record)
+                self.db.commit()
+            except Exception as db_error:
+                self.db.rollback()
+                logger.error(f"保存取消记录失败 [{request_id}]: {db_error}")
+            
+            yield {
+                "type": "cancelled",
+                "message": "请求被用户取消",
+                "success": False,
+                "request_id": request_id
+            }
+            raise  # 重新抛出以确保任务真正被取消
+        except Exception as e:
+            logger.error(f"DeepSeek流式调用异常 [{request_id}]: user_id={user_id}, error={str(e)}")
+            
+            # 保存异常记录
+            try:
+                call_record = DeepSeekCall(
+                    session_id=session.id,
+                    user_id=user_id,
+                    call_type=request.call_type,
+                    user_input=request.user_input,
+                    system_prompt=system_prompt,
+                    response=accumulated_content,
+                    tokens_used=total_tokens,
+                    cost=cost,
+                    is_success=False,
+                    error_message=f"未知错误: {str(e)}"
+                )
+                self.db.add(call_record)
+                self.db.commit()
+            except Exception as db_error:
+                self.db.rollback()
+                logger.error(f"保存异常记录失败 [{request_id}]: {db_error}")
+            
+            yield {
+                "type": "error",
+                "message": f"处理调用时发生异常: {str(e)}",
+                "success": False,
+                "request_id": request_id
+            }
+
+    async def process_call_stream(
+        self, 
+        user_id: int, 
+        request: DeepSeekCallRequest
+    ):
+        """
+        流式处理DeepSeek API调用请求（兼容性方法）
+        
+        Args:
+            user_id: 用户ID
+            request: 调用请求
+            
+        Yields:
+            dict: 流式返回的数据片段
+            
+        Raises:
+            DeepSeekAPIError: 调用失败
+        """
+        # 生成默认请求ID
+        request_id = f"legacy_{user_id}_{int(asyncio.get_event_loop().time() * 1000)}"
+        
+        async for chunk in self.process_call_stream_with_id(user_id, request, request_id):
+            yield chunk
     
     def get_user_sessions(
         self, 

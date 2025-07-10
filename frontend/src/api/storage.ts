@@ -3,6 +3,7 @@
  * 用于文件上传、获取和管理
  */
 import request from '@/utils/request';
+import type { ApiResponse } from '@/types/api';
 
 /**
  * 上传文件
@@ -11,7 +12,7 @@ import request from '@/utils/request';
  * @param isPublic 是否公开访问，默认为true
  * @returns 上传结果
  */
-export async function uploadFile(file: File, folder: string = 'general', isPublic: boolean = true) {
+export async function uploadFile(file: File, folder: string = 'general', isPublic: boolean = true): Promise<ApiResponse<any>> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('folder', folder);
@@ -34,7 +35,7 @@ export async function uploadFile(file: File, folder: string = 'general', isPubli
  * @param recursive 是否递归查询子文件夹，默认为true
  * @returns 文件列表
  */
-export async function getFileList(folder: string = 'general', isPublic: boolean = true, recursive: boolean = true) {
+export async function getFileList(folder: string = 'general', isPublic: boolean = true, recursive: boolean = true): Promise<ApiResponse<any>> {
   return request({
     url: '/storage/files',
     method: 'GET',
@@ -52,7 +53,7 @@ export async function getFileList(folder: string = 'general', isPublic: boolean 
  * @param isPublic 是否是公开文件，默认为true
  * @returns 删除结果
  */
-export async function deleteFile(filePath: string, isPublic: boolean = true) {
+export async function deleteFile(filePath: string, isPublic: boolean = true): Promise<ApiResponse<any>> {
   return request({
     url: `/storage/files/${encodeURIComponent(filePath)}`,
     method: 'DELETE',
@@ -69,7 +70,7 @@ export async function deleteFile(filePath: string, isPublic: boolean = true) {
  * @param expires 预签名URL的过期时间(秒)，默认3600秒(1小时)
  * @returns 文件访问URL
  */
-export async function getFileUrl(filePath: string, isPublic: boolean = false, expires: number = 3600) {
+export async function getFileUrl(filePath: string, isPublic: boolean = false, expires: number = 3600): Promise<ApiResponse<any>> {
   return request({
     url: `/storage/files/${encodeURIComponent(filePath)}/url`,
     method: 'GET',

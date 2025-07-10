@@ -118,7 +118,7 @@ async def request_email_verification(request: EmailVerificationRequest) -> Any:
         
         # 发送验证码邮件
         email_service = get_email_service()
-        logger.info(f"准备发送邮件，邮件服务模拟模式: {email_service.mock_mode}")
+        logger.info(f"准备发送邮件到: {request.email}")
         success = await email_service.send_verification_email(request.email, verification_code)
         
         if not success:

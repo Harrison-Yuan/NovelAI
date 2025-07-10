@@ -73,7 +73,7 @@ const OutlineConfigPage: React.FC = () => {
     const newData = { ...outlineData, outlineGenerated: true };
     setOutlineData(newData);
     updateGlobalState(newData);
-    console.log('生成大纲:', outlineData);
+    // 大纲生成逻辑
     
     // 这里可以调用AI接口生成大纲
     alert('大纲生成功能开发中...');

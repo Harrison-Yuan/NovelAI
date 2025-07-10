@@ -6,8 +6,11 @@ DeepSeek 配置检查脚本
 import os
 import sys
 import logging
+from dotenv import load_dotenv
 
 def check_deepseek_config():
+    # 加载.env文件
+    load_dotenv()
     """检查DeepSeek相关的环境变量配置"""
     
     print("🔍 检查 DeepSeek API 配置...")

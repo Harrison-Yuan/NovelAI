@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import { SparklesIcon } from '@heroicons/react/24/outline';
 
 interface GenerationProcessCardProps {
@@ -14,6 +14,43 @@ const GenerationProcessCard: React.FC<GenerationProcessCardProps> = ({
   isGenerating,
   onCancel 
 }) => {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // 自动滚动到底部的函数
+  const scrollToBottom = () => {
+    if (scrollContainerRef.current) {
+      const container = scrollContainerRef.current;
+      // 使用requestAnimationFrame确保DOM已更新
+      requestAnimationFrame(() => {
+        container.scrollTop = container.scrollHeight;
+      });
+    }
+  };
+
+  // 监听text变化，每次内容更新都滚动到底部
+  useEffect(() => {
+    if (text) {
+      // 多重保障，确保滚动能够执行
+      setTimeout(() => {
+        scrollToBottom();
+      }, 50);
+      
+      // 额外的延迟滚动，确保内容完全渲染
+      setTimeout(() => {
+        scrollToBottom();
+      }, 150);
+    }
+  }, [text]);
+
+  // 在生成状态变化时也滚动到底部
+  useEffect(() => {
+    if (isGenerating) {
+      setTimeout(() => {
+        scrollToBottom();
+      }, 100);
+    }
+  }, [isGenerating]);
+
   return (
     <div className={`bg-gradient-to-br from-${color}-50 to-${color}-100/50 border border-${color}-200 rounded-xl p-6 shadow-lg relative overflow-hidden`}>
       {/* 背景动效 */}
@@ -42,7 +79,7 @@ const GenerationProcessCard: React.FC<GenerationProcessCardProps> = ({
           </h4>
           <p className={`text-sm text-${color}-700 font-medium`}>
             {isGenerating 
-              ? '内容正在实时流式生成，请耐心等待精彩内容的诞生 ✨' 
+              ? '内容正在实时流式生成，滚动条会自动跟随最新内容 ✨' 
               : '内容生成完毕，正在解析为精美卡片格式...'}
           </p>
         </div>
@@ -58,14 +95,27 @@ const GenerationProcessCard: React.FC<GenerationProcessCardProps> = ({
         )}
       </div>
       
-      {/* 内容展示区域 */}
-      <div className="relative bg-white/80 backdrop-blur-sm rounded-xl p-5 shadow-sm border border-white/50 max-h-80 overflow-y-auto">
+      {/* 内容展示区域 - 添加ref用于自动滚动 */}
+      <div 
+        ref={scrollContainerRef}
+        className="relative bg-white/80 backdrop-blur-sm rounded-xl p-5 shadow-sm border border-white/50 max-h-80 overflow-y-auto"
+        style={{ scrollBehavior: 'smooth' }}
+      >
         <div className={`text-sm text-gray-700 whitespace-pre-wrap leading-relaxed ${isGenerating ? 'animate-pulse' : ''}`}>
           {text || (isGenerating ? '🎯 开始生成内容...' : '✅ 生成完成，正在处理...')}
           {isGenerating && (
             <span className={`inline-block w-3 h-5 bg-${color}-500 animate-pulse ml-1 rounded-sm`}></span>
           )}
         </div>
+        
+        {/* 滚动指示器 - 帮助用户了解自动滚动状态 */}
+        {isGenerating && text && (
+          <div className="mt-2 flex justify-end">
+            <div className={`text-xs text-${color}-500 bg-white/80 px-2 py-1 rounded-full border border-${color}-200`}>
+              📜 自动滚动中...
+            </div>
+          </div>
+        )}
       </div>
       
       {/* 进度提示区域 */}
