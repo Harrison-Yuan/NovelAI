@@ -2,19 +2,26 @@
 
 ## 🚀 一键部署
 
-### 1. 配置密码
+### 1. 配置部署脚本
 
-在使用部署脚本之前，请先配置阿里云镜像仓库密码：
+在使用部署脚本之前，请先从模板创建部署脚本并配置密码：
 
 ```bash
+# 从模板创建部署脚本
+cp deploy.sh.template deploy.sh
+cp deploy-frontend.sh.template deploy-frontend.sh
+cp deploy-all.sh.template deploy-all.sh
+
+# 添加执行权限
+chmod +x deploy.sh deploy-frontend.sh deploy-all.sh
+
 # 编辑部署脚本，找到以下行并填入您的密码：
 REGISTRY_PASSWORD=""  # 请填入您的阿里云镜像仓库密码
 ```
 
-需要配置的文件：
-- `deploy.sh` (后端部署)
-- `deploy-frontend.sh` (前端部署)
-- `deploy-all.sh` (一键部署前后端)
+**重要提示：**
+- 模板文件（`.template`）可以安全地提交到版本控制
+- 实际的部署脚本（包含密码）已被 `.gitignore` 忽略，不会被提交
 
 ### 2. 部署选项
 
