@@ -233,6 +233,13 @@ secrets.toml
 .vercel
 .netlify
 
+# Deployment scripts with credentials
+deploy.sh
+deploy-frontend.sh
+deploy-all.sh
+*.deploy.sh
+*-deploy.sh
+
 # Local development
 .local
 
