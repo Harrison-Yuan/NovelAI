@@ -465,7 +465,7 @@ def get_prompt_templates(
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取所有提示词模板
+    获取用户的提示词模板（优先用户自定义，回退到系统默认）
     
     - **is_active**: 可选，筛选活跃或非活跃模板
     
@@ -475,7 +475,7 @@ def get_prompt_templates(
     try:
         # 创建DeepSeek服务实例
         deepseek_service = DeepSeekService(db)
-        templates = deepseek_service.get_all_prompt_templates(is_active)
+        templates = deepseek_service.get_user_prompt_templates(current_user.id, is_active)
         
         template_responses = [
             PromptTemplateResponse.model_validate(template)
@@ -503,9 +503,9 @@ def create_prompt_template(
     current_user: User = Depends(get_current_user)
 ):
     """
-    创建新的提示词模板
+    创建新的用户提示词模板
     
-    - **call_type**: 调用类型，必须唯一
+    - **call_type**: 调用类型
     - **name**: 模板名称
     - **description**: 模板描述
     - **system_prompt**: 系统提示词
@@ -518,16 +518,9 @@ def create_prompt_template(
         创建的提示词模板
     """
     try:
-        # 检查用户是否有权限创建模板（例如管理员权限）
-        if not current_user.is_admin:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="只有管理员可以创建提示词模板"
-            )
-        
         # 创建DeepSeek服务实例
         deepseek_service = DeepSeekService(db)
-        template = deepseek_service.create_prompt_template(template_data)
+        template = deepseek_service.create_user_prompt_template(current_user.id, template_data)
         
         template_response = PromptTemplateResponse.model_validate(template)
         
@@ -561,7 +554,7 @@ def update_prompt_template(
     current_user: User = Depends(get_current_user)
 ):
     """
-    更新指定类型的提示词模板
+    更新用户的指定类型提示词模板
     
     - **call_type**: 调用类型
     - 其他字段为可选更新字段
@@ -570,21 +563,14 @@ def update_prompt_template(
         更新后的提示词模板
     """
     try:
-        # 检查用户是否有权限更新模板
-        if not current_user.is_admin:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="只有管理员可以更新提示词模板"
-            )
-        
         # 创建DeepSeek服务实例
         deepseek_service = DeepSeekService(db)
-        template = deepseek_service.update_prompt_template(call_type, template_data)
+        template = deepseek_service.update_user_prompt_template(current_user.id, call_type, template_data)
         
         if not template:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"未找到类型为 {call_type} 的提示词模板"
+                detail=f"未找到类型为 {call_type} 的用户提示词模板"
             )
         
         template_response = PromptTemplateResponse.model_validate(template)
@@ -650,4 +636,4 @@ def delete_prompt_template(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="删除提示词模板失败"
-        ) 
+        )

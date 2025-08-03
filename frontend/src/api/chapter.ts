@@ -1,4 +1,4 @@
-import request from '@/utils/request';
+import fetchApi from '@/utils/fetchClient';
 import type { PaginationResponse as PaginatedData, PaginationQuery as PaginationParams } from '@/types/api';
 
 /**
@@ -35,7 +35,7 @@ export interface UpdateChapterRequest {
  * @param params - 分页参数
  */
 export const getChapters = async (novel_id: string, params?: PaginationParams) => {
-  return request.get<PaginatedData<ChapterInfo>>(`/api/novels/${novel_id}/chapters`, { params });
+  return fetchApi.get<PaginatedData<ChapterInfo>>(`/api/novels/${novel_id}/chapters`, { params });
 };
 
 /**
@@ -44,7 +44,7 @@ export const getChapters = async (novel_id: string, params?: PaginationParams) =
  * @param chapter_id - 章节ID
  */
 export const getChapterById = async (novel_id: string, chapter_id: string) => {
-  return request.get<ChapterInfo>(`/api/novels/${novel_id}/chapters/${chapter_id}`);
+  return fetchApi.get<ChapterInfo>(`/api/novels/${novel_id}/chapters/${chapter_id}`);
 };
 
 /**
@@ -52,7 +52,7 @@ export const getChapterById = async (novel_id: string, chapter_id: string) => {
  * @param data - 章节数据
  */
 export const createChapter = async (data: CreateChapterRequest) => {
-  return request.post<ChapterInfo>(`/api/novels/${data.novel_id}/chapters`, data);
+  return fetchApi.post<ChapterInfo>(`/api/novels/${data.novel_id}/chapters`, data);
 };
 
 /**
@@ -66,7 +66,7 @@ export const updateChapter = async (
   chapter_id: string, 
   data: UpdateChapterRequest
 ) => {
-  return request.put<ChapterInfo>(`/api/novels/${novel_id}/chapters/${chapter_id}`, data);
+  return fetchApi.put<ChapterInfo>(`/api/novels/${novel_id}/chapters/${chapter_id}`, data);
 };
 
 /**
@@ -75,7 +75,7 @@ export const updateChapter = async (
  * @param chapter_id - 章节ID
  */
 export const deleteChapter = async (novel_id: string, chapter_id: string) => {
-  return request.delete(`/api/novels/${novel_id}/chapters/${chapter_id}`);
+  return fetchApi.delete(`/api/novels/${novel_id}/chapters/${chapter_id}`);
 };
 
 /**
@@ -84,7 +84,7 @@ export const deleteChapter = async (novel_id: string, chapter_id: string) => {
  * @param chapter_id - 章节ID
  */
 export const getChapterContent = async (novel_id: string, chapter_id: string) => {
-  const response = await request.get<{ content: string }>(
+  const response = await fetchApi.get<{ content: string }>(
     `/api/novels/${novel_id}/chapters/${chapter_id}/content`
   );
   return response.data?.content;
@@ -99,7 +99,7 @@ export const reorderChapters = async (
   novel_id: string, 
   chapter_orders: { id: string, chapter_number: number }[]
 ) => {
-  return request.post(`/api/novels/${novel_id}/chapters/reorder`, { 
+  return fetchApi.post(`/api/novels/${novel_id}/chapters/reorder`, { 
     orders: chapter_orders 
   });
-}; 
+};

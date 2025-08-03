@@ -3,68 +3,68 @@ import {
   AutoStories,
   Psychology,
   Create,
-  Lightbulb,
   Timeline,
-  DataObject,
-  Diversity3,
   Analytics,
-  CloudSync,
+  Public as Globe,
+  Description as FileText,
+  MenuBook as BookOpen,
+  Bolt as Zap,
 } from "@mui/icons-material";
 
 const features = [
   {
     icon: <Create sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "智能写作助手",
+    title: "智能作品创建",
     description:
-      "基于GPT-4的AI写作助手，为您提供专业的写作建议，帮助您突破创作瓶颈，优化文字表达。支持角色对话生成、场景描写、情节展开等多种写作场景。",
+      "完整的作品创建流程，从类型选择、世界观构建到角色塑造，一站式完成小说创作前期准备。支持多种小说类型和写作风格，为您的创作提供专业指导。",
+  },
+  {
+    icon: <Globe sx={{ fontSize: 40, color: "#2196F3" }} />,
+    title: "世界观构建系统",
+    description:
+      "专业的世界观构建工具，帮助您创建完整的故事背景。包括环境设定、社会结构、规则体系、历史背景等要素，确保世界观的逻辑性和一致性。",
   },
   {
     icon: <Psychology sx={{ fontSize: 40, color: "#2196F3" }} />,
     title: "角色塑造系统",
     description:
-      "深度分析角色性格特征，生成合理的人物对话和行为模式。帮助您创建丰富立体的角色，包括性格特点、行为习惯、说话方式等多维度塑造。",
+      "七步角色塑造框架，从身份背景、痛苦与渴望、标签能力到行动冲突，全方位塑造立体角色。AI辅助生成角色特征，让每个角色都有独特的个性和成长轨迹。",
   },
   {
     icon: <Timeline sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "情节规划工具",
+    title: "智能大纲规划",
     description:
-      "智能分析故事结构，提供情节发展建议。可视化故事线索，帮助您构建完整的故事框架，确保情节的连贯性和吸引力。",
+      "支持多种叙事结构的大纲生成，包括三幕式、英雄之旅、起承转合等经典结构。可视化章节规划，智能分析情节发展，确保故事节奏和逻辑的合理性。",
   },
   {
-    icon: <Lightbulb sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "灵感激发",
+    icon: <FileText sx={{ fontSize: 40, color: "#2196F3" }} />,
+    title: "章节细纲生成",
     description:
-      "基于您的创作主题，智能推荐相关的创意点子、故事素材和写作灵感。帮助您开拓思路，激发创作灵感。",
+      "基于元大纲自动生成详细的章节细纲，包括场景设定、人物出场、情节发展、冲突点等要素。支持场景级别的精细化规划，让创作更有条理。",
   },
   {
-    icon: <DataObject sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "智能校对",
+    icon: <BookOpen sx={{ fontSize: 40, color: "#2196F3" }} />,
+    title: "AI内容生成",
     description:
-      "自动检查文字错误、语法问题和表达不当。提供专业的修改建议，确保作品质量。支持中文和英文的智能纠错和优化建议。",
+      "基于章节细纲智能生成正文内容，支持多种写作风格和语言风格。AI助手可以根据角色特征生成符合人设的对话和行为，提高创作效率。",
   },
   {
-    icon: <Diversity3 sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "协作创作",
+    icon: <Zap sx={{ fontSize: 40, color: "#2196F3" }} />,
+    title: "矛盾体系构建",
     description:
-      "支持多人协作创作，实时同步编辑内容。完善的权限管理系统，让团队创作更加高效。包含评论、批注等互动功能。",
-  },
-  {
-    icon: <Analytics sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "数据分析",
-    description:
-      "深入分析您的创作数据，包括写作时长、字数统计、修改频率等。通过数据洞察，帮助您了解自己的创作习惯，提高创作效率。",
+      "专业的冲突设计工具，帮助构建多层次的故事矛盾。包括主要冲突、次要矛盾、情感线索等，确保故事的戏剧张力和可读性。",
   },
   {
     icon: <AutoStories sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "作品管理",
+    title: "作品管理中心",
     description:
-      "专业的作品管理系统，支持多作品同时创作。包含章节管理、版本控制、备份恢复等功能，让您的创作过程更有条理。",
+      "完善的作品管理系统，支持多作品并行创作。实时保存创作进度，支持作品切换，让您可以同时管理多个创作项目，提高创作效率。",
   },
   {
-    icon: <CloudSync sx={{ fontSize: 40, color: "#2196F3" }} />,
-    title: "云端同步",
+    icon: <Analytics sx={{ fontSize: 40, color: "#2196F3" }} />,
+    title: "逻辑检查工具",
     description:
-      "自动云端备份，多设备同步。随时随地继续创作，无需担心数据丢失。支持离线编辑，网络恢复后自动同步。",
+      "智能检查故事逻辑的完整性和一致性，发现情节漏洞、角色行为不一致等问题。提供专业的修改建议，确保作品质量和可读性。",
   },
 ];
 

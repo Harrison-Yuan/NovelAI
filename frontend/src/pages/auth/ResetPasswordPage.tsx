@@ -106,7 +106,7 @@ export default function ResetPasswordPage() {
         <Container maxWidth="sm">
           <Box sx={authStyles.formWrapper}>
             <Box sx={authStyles.logoBox}>
-              <Typography sx={authStyles.logoText}>AINovelist</Typography>
+              <Typography sx={authStyles.logoText}>AINovel</Typography>
             </Box>
 
             <Typography variant="h1" sx={authStyles.title}>
@@ -141,7 +141,7 @@ export default function ResetPasswordPage() {
       <Container maxWidth="sm">
         <Box sx={authStyles.formWrapper}>
           <Box sx={authStyles.logoBox}>
-            <Typography sx={authStyles.logoText}>AINovelist</Typography>
+            <Typography sx={authStyles.logoText}>AINovel</Typography>
           </Box>
 
           <Typography variant="h1" sx={authStyles.title}>

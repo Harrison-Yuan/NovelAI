@@ -127,7 +127,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
           disabled={disabled}
           autoFocus={autoFocus && index === 0}
           className={cn(
-            "w-10 h-12 text-center text-lg font-medium rounded-md border border-gray-700 bg-gray-900/50 text-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all",
+            "w-12 h-12 text-center text-lg font-medium rounded-lg border-2 border-gray-300 bg-white text-gray-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all shadow-sm hover:border-gray-400",
             disabled && "opacity-50 cursor-not-allowed",
             inputClassName
           )}

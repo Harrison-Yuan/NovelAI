@@ -23,6 +23,7 @@ from app.schemas.deepseek import (
     PromptTemplateCreate, PromptTemplateUpdate, PromptTemplateResponse,
     DeepSeekStats, SessionCallHistory, DeepSeekCallHistory
 )
+from app.services.async_task_service import get_async_task_service
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +206,7 @@ class DeepSeekService:
                 f"{self.api_base_url}/v1/chat/completions",
                 json=payload,
                 headers=headers,
-                timeout=httpx.Timeout(60.0)
+                timeout=httpx.Timeout(120.0)
             ) as response:
                 
                 if response.status_code != 200:
@@ -321,7 +322,7 @@ class DeepSeekService:
                 f"{self.api_base_url}/v1/chat/completions",
                 json=payload,
                 headers=headers,
-                timeout=httpx.Timeout(60.0)
+                timeout=httpx.Timeout(120.0)
             ) as response:
                 
                 if response.status_code != 200:
@@ -650,19 +651,32 @@ class DeepSeekService:
         # 检查是否有自定义提示词模板
         custom_prompt_template = None
         system_prompt = None
+        max_tokens = request.max_tokens
+        temperature = request.temperature
         
         if request.context_data and "prompt_template" in request.context_data:
             # 使用前端传递的自定义提示词
             custom_prompt_template = request.context_data["prompt_template"]
-            system_prompt = custom_prompt_template
-            logger.info(f"使用自定义提示词模板: {custom_prompt_template[:100]}...")
+            
+            # 处理不同类型的提示词模板
+            if isinstance(custom_prompt_template, dict):
+                # 如果是字典格式，提取systemPrompt
+                system_prompt = custom_prompt_template.get("systemPrompt", "")
+                logger.info(f"使用自定义提示词模板: {str(custom_prompt_template)[:100]}...")
+            else:
+                # 如果是字符串格式
+                system_prompt = str(custom_prompt_template)
+                logger.info(f"使用自定义提示词模板: {system_prompt[:100]}...")
         else:
-            # 使用数据库中的默认模板
-            template = self.get_prompt_template(request.call_type)
+            # 使用数据库中的用户模板（优先）或默认模板
+            template = self.get_user_prompt_template(user_id, request.call_type)
             if not template:
                 raise DeepSeekAPIError(f"未找到{request.call_type.value}类型的提示词模板")
             
             system_prompt = template.system_prompt
+            # 使用模板中的参数，如果模板中没有设置则使用请求中的参数
+            max_tokens = template.max_tokens if template.max_tokens is not None else request.max_tokens
+            temperature = template.temperature if template.temperature is not None else request.temperature
             
             # 使用模板构建最终提示词
             final_user_prompt = self.build_final_prompt(
@@ -687,8 +701,8 @@ class DeepSeekService:
             content, tokens_used, cost = await self.call_deepseek_api(
                 request.user_input,
                 system_prompt,
-                request.max_tokens,
-                request.temperature
+                max_tokens,
+                temperature
             )
             
             # 尝试解析JSON内容
@@ -783,19 +797,32 @@ class DeepSeekService:
         # 检查是否有自定义提示词模板
         custom_prompt_template = None
         system_prompt = None
+        max_tokens = request.max_tokens
+        temperature = request.temperature
         
         if request.context_data and "prompt_template" in request.context_data:
             # 使用前端传递的自定义提示词
             custom_prompt_template = request.context_data["prompt_template"]
-            system_prompt = custom_prompt_template
-            logger.info(f"使用自定义提示词模板 [{request_id}]: {custom_prompt_template[:100]}...")
+            
+            # 处理不同类型的提示词模板
+            if isinstance(custom_prompt_template, dict):
+                # 如果是字典格式，提取systemPrompt
+                system_prompt = custom_prompt_template.get("systemPrompt", "")
+                logger.info(f"使用自定义提示词模板 [{request_id}]: {str(custom_prompt_template)[:100]}...")
+            else:
+                # 如果是字符串格式
+                system_prompt = str(custom_prompt_template)
+                logger.info(f"使用自定义提示词模板 [{request_id}]: {system_prompt[:100]}...")
         else:
-            # 使用数据库中的默认模板
-            template = self.get_prompt_template(request.call_type)
+            # 使用数据库中的用户模板（优先）或默认模板
+            template = self.get_user_prompt_template(user_id, request.call_type)
             if not template:
                 raise DeepSeekAPIError(f"未找到{request.call_type.value}类型的提示词模板")
             
             system_prompt = template.system_prompt
+            # 使用模板中的参数，如果模板中没有设置则使用请求中的参数
+            max_tokens = template.max_tokens if template.max_tokens is not None else request.max_tokens
+            temperature = template.temperature if template.temperature is not None else request.temperature
             
             # 使用模板构建最终提示词
             final_user_prompt = self.build_final_prompt(
@@ -826,8 +853,8 @@ class DeepSeekService:
                 request.user_input,
                 system_prompt,
                 request_id,
-                request.max_tokens,
-                request.temperature
+                max_tokens,
+                temperature
             ):
                 if isinstance(chunk, dict) and chunk.get("type") == "complete":
                     # 完成信息
@@ -835,59 +862,42 @@ class DeepSeekService:
                     total_tokens = chunk["total_tokens"]
                     cost = chunk["cost"]
                     
-                    # 保存调用记录 - 使用重试机制
-                    try:
-                        call_record = DeepSeekCall(
-                            session_id=session.id,
-                            user_id=user_id,
-                            call_type=request.call_type,
-                            user_input=request.user_input,
-                            system_prompt=system_prompt,
-                            response=accumulated_content,
-                            tokens_used=total_tokens,
-                            cost=cost,
-                            is_success=True
-                        )
-                        self.db.add(call_record)
-                        
-                        # 更新会话的上下文数据
-                        if request.context_data:
-                            session.context_data.update(request.context_data)
-                            session.updated_at = datetime.now()
-                        
-                        # 提交事务
-                        self.db.commit()
-                        
-                        logger.info(f"DeepSeek流式调用成功 [{request_id}]: user_id={user_id}, tokens={total_tokens}, cost=${cost:.6f}")
-                        
-                        yield {
-                            "type": "complete",
-                            "session_id": session.id,
-                            "call_id": call_record.id,
-                            "content": accumulated_content,
-                            "tokens_used": total_tokens,
-                            "cost": cost,
-                            "success": True,
-                            "request_id": request_id
-                        }
-                        
-                    except Exception as db_error:
-                        # 数据库操作失败，回滚并记录错误
-                        self.db.rollback()
-                        logger.error(f"保存调用记录失败 [{request_id}]: {db_error}")
-                        
-                        # 仍然返回成功的流式结果，但不包含call_id
-                        yield {
-                            "type": "complete",
-                            "session_id": session.id,
-                            "call_id": None,
-                            "content": accumulated_content,
-                            "tokens_used": total_tokens,
-                            "cost": cost,
-                            "success": True,
-                            "request_id": request_id,
-                            "warning": "调用成功但记录保存失败"
-                        }
+                    # 异步保存调用记录 - 不阻塞流式响应
+                    async_task_service = get_async_task_service()
+                    
+                    # 准备调用记录数据
+                    call_data = {
+                        "session_id": session.id,
+                        "user_id": user_id,
+                        "call_type": request.call_type,
+                        "user_input": request.user_input,
+                        "system_prompt": system_prompt,
+                        "response": accumulated_content,
+                        "tokens_used": total_tokens,
+                        "cost": cost,
+                        "is_success": True
+                    }
+                    
+                    # 异步保存调用记录
+                    async_task_service.add_deepseek_call_task(call_data)
+                    
+                    # 异步更新会话上下文
+                    if request.context_data:
+                        async_task_service.add_session_context_task(session.id, request.context_data)
+                    
+                    logger.info(f"DeepSeek流式调用成功 [{request_id}]: user_id={user_id}, tokens={total_tokens}, cost=${cost:.6f}")
+                    
+                    # 立即返回完成信息，不等待数据库操作
+                    yield {
+                        "type": "complete",
+                        "session_id": session.id,
+                        "call_id": None,  # 异步保存，暂时不返回call_id
+                        "content": accumulated_content,
+                        "tokens_used": total_tokens,
+                        "cost": cost,
+                        "success": True,
+                        "request_id": request_id
+                    }
                 else:
                     # 内容片段
                     yield {
@@ -899,25 +909,21 @@ class DeepSeekService:
         except DeepSeekAPIError as e:
             logger.error(f"DeepSeek流式调用失败 [{request_id}]: user_id={user_id}, error={e.message}")
             
-            # 保存失败记录 - 使用重试机制
-            try:
-                call_record = DeepSeekCall(
-                    session_id=session.id,
-                    user_id=user_id,
-                    call_type=request.call_type,
-                    user_input=request.user_input,
-                    system_prompt=system_prompt,
-                    response=accumulated_content,
-                    tokens_used=total_tokens,
-                    cost=cost,
-                    is_success=False,
-                    error_message=e.message
-                )
-                self.db.add(call_record)
-                self.db.commit()
-            except Exception as db_error:
-                self.db.rollback()
-                logger.error(f"保存失败记录失败 [{request_id}]: {db_error}")
+            # 异步保存失败记录
+            async_task_service = get_async_task_service()
+            call_data = {
+                "session_id": session.id,
+                "user_id": user_id,
+                "call_type": request.call_type,
+                "user_input": request.user_input,
+                "system_prompt": system_prompt,
+                "response": accumulated_content,
+                "tokens_used": total_tokens,
+                "cost": cost,
+                "is_success": False,
+                "error_message": e.message
+            }
+            async_task_service.add_deepseek_call_task(call_data)
             
             yield {
                 "type": "error",
@@ -928,25 +934,21 @@ class DeepSeekService:
         except asyncio.CancelledError:
             logger.info(f"DeepSeek流式调用被取消 [{request_id}]: user_id={user_id}")
             
-            # 保存取消记录
-            try:
-                call_record = DeepSeekCall(
-                    session_id=session.id,
-                    user_id=user_id,
-                    call_type=request.call_type,
-                    user_input=request.user_input,
-                    system_prompt=system_prompt,
-                    response=accumulated_content,
-                    tokens_used=total_tokens,
-                    cost=cost,
-                    is_success=False,
-                    error_message="请求被用户取消"
-                )
-                self.db.add(call_record)
-                self.db.commit()
-            except Exception as db_error:
-                self.db.rollback()
-                logger.error(f"保存取消记录失败 [{request_id}]: {db_error}")
+            # 异步保存取消记录
+            async_task_service = get_async_task_service()
+            call_data = {
+                "session_id": session.id,
+                "user_id": user_id,
+                "call_type": request.call_type,
+                "user_input": request.user_input,
+                "system_prompt": system_prompt,
+                "response": accumulated_content,
+                "tokens_used": total_tokens,
+                "cost": cost,
+                "is_success": False,
+                "error_message": "请求被用户取消"
+            }
+            async_task_service.add_deepseek_call_task(call_data)
             
             yield {
                 "type": "cancelled",
@@ -1213,8 +1215,147 @@ class DeepSeekService:
         
         logger.info(f"删除提示词模板: type={call_type}")
         return True
+    
+    # ===================== 用户级提示词模板管理 =====================
+    
+    def create_user_prompt_template(self, user_id: int, template_data: PromptTemplateCreate) -> PromptTemplate:
+        """创建用户提示词模板"""
+        # 检查用户是否已存在相同类型的模板
+        existing = self.db.query(PromptTemplate).filter(
+            and_(
+                PromptTemplate.call_type == template_data.call_type,
+                PromptTemplate.user_id == user_id
+            )
+        ).first()
+        
+        if existing:
+            raise ValueError(f"用户已存在类型为 {template_data.call_type} 的模板")
+        
+        # 创建用户模板
+        template_dict = template_data.model_dump()
+        template_dict['user_id'] = user_id
+        template = PromptTemplate(**template_dict)
+        
+        self.db.add(template)
+        self.db.commit()
+        self.db.refresh(template)
+        
+        logger.info(f"创建用户提示词模板: user_id={user_id}, type={template.call_type}, name={template.name}")
+        return template
+    
+    def update_user_prompt_template(
+        self, 
+        user_id: int,
+        call_type: CallType, 
+        template_data: PromptTemplateUpdate
+    ) -> Optional[PromptTemplate]:
+        """更新用户提示词模板"""
+        # 查找用户的模板
+        template = self.db.query(PromptTemplate).filter(
+            and_(
+                PromptTemplate.call_type == call_type,
+                PromptTemplate.user_id == user_id
+            )
+        ).first()
+        
+        if not template:
+            # 如果用户没有自定义模板，基于系统默认模板创建一个
+            system_template = self.db.query(PromptTemplate).filter(
+                and_(
+                    PromptTemplate.call_type == call_type,
+                    PromptTemplate.user_id.is_(None)
+                )
+            ).first()
+            
+            if not system_template:
+                return None
+            
+            # 基于系统模板创建用户模板
+            template_dict = {
+                'call_type': system_template.call_type,
+                'name': system_template.name,
+                'description': system_template.description,
+                'system_prompt': system_template.system_prompt,
+                'user_prompt_template': system_template.user_prompt_template,
+                'max_tokens': system_template.max_tokens,
+                'temperature': system_template.temperature,
+                'is_active': system_template.is_active,
+                'user_id': user_id
+            }
+            template = PromptTemplate(**template_dict)
+            self.db.add(template)
+        
+        # 更新字段
+        update_data = template_data.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(template, field, value)
+        
+        self.db.commit()
+        self.db.refresh(template)
+        
+        logger.info(f"更新用户提示词模板: user_id={user_id}, type={template.call_type}, name={template.name}")
+        return template
+    
+    def get_user_prompt_templates(self, user_id: int, is_active: Optional[bool] = None) -> List[PromptTemplate]:
+        """获取用户的提示词模板（优先用户自定义，回退到系统默认）"""
+        # 获取所有可用的call_type
+        all_call_types = [call_type for call_type in CallType]
+        
+        result_templates = []
+        
+        for call_type in all_call_types:
+            # 优先查找用户自定义模板
+            user_template = self.db.query(PromptTemplate).filter(
+                and_(
+                    PromptTemplate.call_type == call_type,
+                    PromptTemplate.user_id == user_id
+                )
+            ).first()
+            
+            if user_template:
+                # 如果有用户模板，检查是否符合活跃状态筛选
+                if is_active is None or user_template.is_active == is_active:
+                    result_templates.append(user_template)
+            else:
+                # 如果没有用户模板，查找系统默认模板
+                system_template = self.db.query(PromptTemplate).filter(
+                    and_(
+                        PromptTemplate.call_type == call_type,
+                        PromptTemplate.user_id.is_(None)
+                    )
+                ).first()
+                
+                if system_template and (is_active is None or system_template.is_active == is_active):
+                    result_templates.append(system_template)
+        
+        return sorted(result_templates, key=lambda x: x.call_type.value)
+    
+    def get_user_prompt_template(self, user_id: int, call_type: CallType) -> Optional[PromptTemplate]:
+        """获取用户的特定类型提示词模板（优先用户自定义，回退到系统默认）"""
+        # 优先查找用户自定义模板
+        user_template = self.db.query(PromptTemplate).filter(
+            and_(
+                PromptTemplate.call_type == call_type,
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.is_active == True
+            )
+        ).first()
+        
+        if user_template:
+            return user_template
+        
+        # 如果没有用户模板，查找系统默认模板
+        system_template = self.db.query(PromptTemplate).filter(
+            and_(
+                PromptTemplate.call_type == call_type,
+                PromptTemplate.user_id.is_(None),
+                PromptTemplate.is_active == True
+            )
+        ).first()
+        
+        return system_template
 
 
 def get_deepseek_service(db: Session) -> DeepSeekService:
     """获取DeepSeek服务实例"""
-    return DeepSeekService(db) 
+    return DeepSeekService(db)

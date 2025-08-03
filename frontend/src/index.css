@@ -1,3 +1,9 @@
+/* Apple Human Interface Guidelines Design System */
+@import './styles/apple-design-system.css';
+
+/* 配置页面布局变量 */
+@import './styles/layout-variables.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

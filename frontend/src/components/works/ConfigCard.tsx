@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CheckCircleIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
 import { CheckCircleIcon as CheckCircleIconSolid } from '@heroicons/react/24/solid';
 
@@ -29,6 +30,8 @@ const ConfigCard: React.FC<ConfigCardProps> = ({
   onSkip,
   configPath
 }) => {
+  const navigate = useNavigate();
+  
   const getColorClasses = (colorName: string, isCompleted: boolean) => {
     if (isCompleted) return 'bg-green-100 text-green-600 border-green-200';
     
@@ -50,7 +53,8 @@ const ConfigCard: React.FC<ConfigCardProps> = ({
 
   const handleConfigure = () => {
     if (configPath) {
-      window.location.href = configPath;
+      // 直接导航到配置路径，不传递URL参数
+      navigate(configPath);
     } else {
       onConfigure();
     }
@@ -159,4 +163,4 @@ const ConfigCard: React.FC<ConfigCardProps> = ({
   );
 };
 
-export default ConfigCard; 
+export default ConfigCard;

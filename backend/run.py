@@ -10,6 +10,13 @@ from starlette.middleware.cors import CORSMiddleware
 from app.db.session import engine, init_db
 from app.main import create_app
 
+# ⚠️ 重要提醒：请使用启动脚本而不是直接运行此文件
+print("\n" + "="*60)
+print("⚠️  警告：不推荐直接运行此文件")
+print("🚀 推荐使用启动脚本：./start_backend.sh")
+print("📖 详细说明请查看：BACKEND_STARTUP.md")
+print("="*60 + "\n")
+
 # 添加当前目录到路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -142,4 +149,4 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"服务器启动失败: {str(e)}")
         import traceback
-        traceback.print_exc() 
+        traceback.print_exc()

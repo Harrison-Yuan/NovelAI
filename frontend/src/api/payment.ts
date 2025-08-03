@@ -1,119 +1,57 @@
-import axios, { AxiosError } from 'axios';
+import fetchApi from '@/utils/fetchClient';
 
-// 基础的API客户端
-const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '',
-  headers: {
-    'Content-Type': 'application/json',
-  },
-  timeout: 15000, // 设置更合理的超时时间
-  withCredentials: true, // 允许跨域携带cookie
-});
+// 支付API的基础URL（不包含/api前缀，因为fetchApi会自动添加）
+const paymentBaseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
-// 请求拦截器 - 自动添加token
-apiClient.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
-
-// 响应拦截器 - 统一处理错误
-apiClient.interceptors.response.use(
-  (response) => {
-    // 检查响应是否有标准格式
-    const data = response.data;
-    if (data && typeof data === 'object') {
-      // 如果返回了标准格式数据，直接返回数据部分
-      if ('success' in data && 'data' in data) {
-        if (data.success === true) {
-          return data.data;
-        } else {
-          // 服务器返回错误
-          return Promise.reject({
-            message: data.message || '操作失败',
-            code: data.code || response.status,
-            response: response
-          });
-        }
-      }
-    }
-    // 没有标准格式，直接返回
-    return response.data;
-  },
-  async (error: AxiosError) => {
-    // 处理错误响应
-    if (error.response) {
-      // 如果是401错误，尝试刷新token
-      if (error.response.status === 401) {
-        // 获取refresh token
-        const refreshToken = localStorage.getItem('refresh_token');
-        
-        // 只有在有refresh token的情况下才尝试刷新
-        if (refreshToken) {
-          try {
-            // 尝试刷新token
-            const response = await axios.post(
-              `${import.meta.env.VITE_API_BASE_URL}/api/auth/refresh`, 
-              { refresh_token: refreshToken },
-              { withCredentials: true }
-            );
-            
-            if (response.data?.success && response.data?.data?.access_token) {
-              // 更新本地存储的token
-              const { access_token, refresh_token } = response.data.data;
-              localStorage.setItem('token', access_token);
-              if (refresh_token) {
-                localStorage.setItem('refresh_token', refresh_token);
-              }
-              
-              // 提示用户Token已刷新，请重试
-              console.log('Token已刷新，请重试操作');
-              
-              // 返回特殊错误，前端可以据此决定是否自动重试
-              return Promise.reject({
-                message: 'Token已刷新，请重试操作',
-                code: 'TOKEN_REFRESHED',
-                shouldRetry: true
-              });
-            }
-          } catch (refreshError) {
-            console.error('刷新token失败:', refreshError);
-            // 刷新失败，不做任何处理，继续抛出原始错误
-          }
-        } else {
-          // 没有refresh token，可能是未登录或已退出登录
-          // 只有未登录的情况才重定向到登录页
-          if (!localStorage.getItem('token')) {
-            // 保存当前页面，以便登录后返回
-            const returnUrl = encodeURIComponent(window.location.pathname);
-            window.location.href = `/auth/login?redirect=${returnUrl}`;
-          }
-        }
-      }
-      
-      // 尝试从响应中获取详细错误信息
-      const responseData = error.response.data as any;
-      return Promise.reject({
-        message: responseData?.message || '请求失败',
-        code: responseData?.code || error.response.status,
-        response: error.response
-      });
+// 支付专用的fetch客户端，处理特殊的响应格式
+async function paymentFetch<T = any>(url: string, options: any = {}): Promise<T> {
+  try {
+    // 使用fetchApi但处理支付API的特殊响应格式
+    const response = await fetchApi.post(url, options.body, {
+      timeout: options.timeout || 15000,
+      headers: options.headers,
+    });
+    
+    // 支付API可能返回特殊格式，需要适配
+    if (response.success && response.data) {
+      return response.data as T;
     }
     
-    // 网络错误等
-    return Promise.reject({
-      message: error.message || '网络错误，请检查您的网络连接',
-      code: error.code || 'NETWORK_ERROR'
-    });
+    // 如果是标准格式但不成功
+    if (!response.success) {
+      throw {
+        message: response.message || '操作失败',
+        code: response.code || 400,
+        response: response
+      };
+    }
+    
+    return response as T;
+  } catch (error: any) {
+    // 处理401错误
+    if (error.code === 401) {
+      // 清除所有认证信息
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('user');
+      
+      // 如果不在登录页面，直接跳转到登录页
+      if (!window.location.pathname.includes('/auth/login')) {
+        // 保存当前页面路径，登录后可以返回
+        const returnUrl = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.href = `/auth/login?redirect=${returnUrl}`;
+      }
+      
+      throw {
+        message: '登录已过期，请重新登录',
+        code: 401,
+        response: error.response
+      };
+    }
+    
+    throw error;
   }
-);
+}
 
 // 支付方式类型
 export enum PaymentMethod {
@@ -190,23 +128,10 @@ export interface SubscriptionResponse {
  */
 export const createPayment = async (data: CreatePaymentRequest): Promise<PaymentResponse> => {
   try {
-    const response = await apiClient.post<PaymentResponse>('/payment/create', data);
-    return response as unknown as PaymentResponse;
+    const response = await fetchApi.post<PaymentResponse>('/payment/create', data);
+    return response.data as PaymentResponse;
   } catch (error: any) {
     console.error('创建支付订单失败:', error);
-    
-    // 如果token已刷新，自动重试一次
-    if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
-      console.log('尝试使用新token重新请求...');
-      try {
-        const retryResponse = await apiClient.post<PaymentResponse>('/payment/create', data);
-        return retryResponse as unknown as PaymentResponse;
-      } catch (retryError) {
-        console.error('重试创建支付订单失败:', retryError);
-        throw retryError;
-      }
-    }
-    
     throw error;
   }
 };
@@ -218,23 +143,10 @@ export const createPayment = async (data: CreatePaymentRequest): Promise<Payment
  */
 export const getPaymentStatus = async (orderId: string): Promise<PaymentStatusResponse> => {
   try {
-    const response = await apiClient.get<PaymentStatusResponse>(`/payment/status/${orderId}`);
-    return response as unknown as PaymentStatusResponse;
+    const response = await fetchApi.get<PaymentStatusResponse>(`/payment/status/${orderId}`);
+    return response.data as PaymentStatusResponse;
   } catch (error: any) {
     console.error('查询支付状态失败:', error);
-    
-    // 如果token已刷新，自动重试一次
-    if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
-      console.log('尝试使用新token重新请求...');
-      try {
-        const retryResponse = await apiClient.get<PaymentStatusResponse>(`/payment/status/${orderId}`);
-        return retryResponse as unknown as PaymentStatusResponse;
-      } catch (retryError) {
-        console.error('重试查询支付状态失败:', retryError);
-        throw retryError;
-      }
-    }
-    
     throw error;
   }
 };
@@ -245,8 +157,8 @@ export const getPaymentStatus = async (orderId: string): Promise<PaymentStatusRe
  */
 export const getActiveSubscription = async (): Promise<SubscriptionResponse> => {
   try {
-    const response = await apiClient.get<SubscriptionResponse>('/payment/subscription/active');
-    return response as unknown as SubscriptionResponse;
+    const response = await fetchApi.get<SubscriptionResponse>('/payment/subscription/active');
+    return response.data as SubscriptionResponse;
   } catch (error: any) {
     console.error('获取订阅信息失败:', error);
     
@@ -254,8 +166,8 @@ export const getActiveSubscription = async (): Promise<SubscriptionResponse> => 
     if (error.code === 'TOKEN_REFRESHED' && error.shouldRetry) {
       console.log('尝试使用新token重新请求...');
       try {
-        const retryResponse = await apiClient.get<SubscriptionResponse>('/payment/subscription/active');
-        return retryResponse as unknown as SubscriptionResponse;
+        const retryResponse = await fetchApi.get<SubscriptionResponse>('/payment/subscription/active');
+        return retryResponse.data as SubscriptionResponse;
       } catch (retryError) {
         console.error('重试获取订阅信息失败:', retryError);
         throw retryError;
@@ -264,4 +176,4 @@ export const getActiveSubscription = async (): Promise<SubscriptionResponse> => 
     
     throw error;
   }
-}; 
+};

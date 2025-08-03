@@ -90,6 +90,17 @@ class EmailVerificationCode(BaseModel):
         }
     }
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+    
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "email": "user@example.com"
+            }
+        }
+    }
+
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str
@@ -106,12 +117,21 @@ class ResetPasswordRequest(BaseModel):
     }
 
 @router.post("/verify-email", response_model=ApiResponse, status_code=status.HTTP_200_OK)
-async def request_email_verification(request: EmailVerificationRequest) -> Any:
+async def request_email_verification(request: EmailVerificationRequest, db: Session = Depends(get_db)) -> Any:
     """
     请求发送邮箱验证码
     """
     try:
         logger.info(f"收到验证码请求: {request.email}")
+        # 新增：校验邮箱是否已注册
+        from app.models import User
+        if db.query(User).filter(User.email == request.email).first():
+            logger.warning(f"邮箱已注册: {request.email}")
+            return ErrorResponse(
+                success=False,
+                message="该邮箱已注册，请使用其他邮箱或直接登录",
+                code=400
+            )
         verification_service = get_verification_service()
         verification_code = verification_service.generate_code(request.email)
         logger.info(f"已生成验证码: {request.email}, 验证码长度: {len(verification_code)}")
@@ -147,6 +167,53 @@ async def request_email_verification(request: EmailVerificationRequest) -> Any:
         )
         logger.info(f"返回异常响应: {error_response}")
         return error_response
+
+@router.post("/forgot-password", response_model=ApiResponse, status_code=status.HTTP_200_OK)
+async def forgot_password(request: ForgotPasswordRequest, db: Session = Depends(get_db)) -> Any:
+    """
+    忘记密码 - 发送重置密码验证码
+    """
+    try:
+        logger.info(f"收到忘记密码请求: {request.email}")
+        
+        # 检查用户是否存在
+        user = db.query(User).filter(User.email == request.email).first()
+        if not user:
+            logger.warning(f"忘记密码失败，用户不存在: {request.email}")
+            return ErrorResponse(
+                message="该邮箱未注册，请先注册账户",
+                code=404
+            )
+        
+        # 生成验证码
+        verification_service = get_verification_service()
+        verification_code = verification_service.generate_code(request.email)
+        logger.info(f"已生成重置密码验证码: {request.email}, 验证码长度: {len(verification_code)}")
+        
+        # 发送重置密码邮件
+        email_service = get_email_service()
+        logger.info(f"准备发送重置密码邮件到: {request.email}")
+        success = await email_service.send_reset_password_email(request.email, verification_code)
+        
+        if not success:
+            logger.error(f"重置密码邮件发送失败: {request.email}")
+            return ErrorResponse(
+                message="邮件发送失败，请稍后重试",
+                code=500
+            )
+        
+        logger.info(f"重置密码验证码发送成功: {request.email}")
+        return ApiResponse(
+            success=True,
+            message="重置密码验证码已发送，请查收邮件",
+            data={"email": request.email}
+        )
+    except Exception as e:
+        logger.error(f"忘记密码过程中出错: {str(e)}")
+        return ErrorResponse(
+            message=f"发送重置密码验证码失败: {str(e)}",
+            code=500
+        )
 
 @router.post("/reset-password", response_model=ApiResponse, status_code=status.HTTP_200_OK)
 async def reset_password(request: ResetPasswordRequest, db: Session = Depends(get_db)) -> Any:
@@ -416,4 +483,4 @@ def logout_user() -> dict:
         success=True,
         message="登出成功",
         data={}
-    ) 
+    )

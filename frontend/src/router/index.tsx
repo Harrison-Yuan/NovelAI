@@ -17,20 +17,39 @@ import { lazy, Suspense } from "react";
 
 // 导入作品创作页面组件
 import { 
-  GenrePage,
   WorldbuildingPage 
-} from "@/pages/workCreation";
-import OutlineConfigPage from "@/pages/workCreation/outline/OutlineConfigPage";
-import ConfigSummaryDemo from "@/pages/workCreation/ConfigSummaryDemo";
+} from "@/pages/workspace/workCreation";
+import BasicConfigPage from '@/pages/workspace/workCreation/basic/BasicConfigPage';
+import ThemeConfigPage from '@/pages/workspace/workCreation/theme/ThemeConfigPage';
+
+import OutlineConfigPage from "@/pages/workspace/workCreation/outline/OutlineConfigPage";
+import CharacterBuildingPage from "@/pages/workspace/workCreation/characters/CharacterBuildingPage";
+import ConflictSystemPage from "@/pages/workspace/workCreation/conflicts/ConflictSystemPage";
+import LogicCheckPage from "@/pages/workspace/workCreation/logic-check/LogicCheckPage";
+import OptionalConfigPage from "@/pages/workspace/workCreation/optional-config/OptionalConfigPage";
+
+// 导入内容生成页面
+const ContentGenerationPage = lazy(() => import('@/pages/workspace/workCreation/content/ContentGenerationPage'));
+const ChapterSummaryPage = lazy(() => import('@/pages/workspace/workCreation/summary/ChapterSummaryPage'));
+const DetailedOutlinePage = lazy(() => import('@/pages/workspace/workCreation/detailed-outline/DetailedOutlinePage'));
 
 // AI相关页面
-const DeepSeekDemoPage = lazy(() => import("@/pages/ai/DeepSeekDemo"));
+const DeepSeekDemoPage = lazy(() => import("@/pages/workspace/ai/DeepSeekDemo"));
+
+// 组件演示页面
+const MessageDemo = lazy(() => import("@/pages/demo/MessageDemo"));
+const WorldbuildingPromptDemo = lazy(() => import("@/pages/demo/WorldbuildingPromptDemo"));
+const CharacterBuildingDemo = lazy(() => import("@/pages/demo/CharacterBuildingDemo"));
+const WorkCreationMenuDemo = lazy(() => import("@/pages/workspace/works/WorkCreationMenuDemo"));
+const MarkdownEditorDemo = lazy(() => import("@/pages/workspace/demo/MarkdownEditorDemo"));
+const StreamingInputDemo = lazy(() => import("@/pages/workspace/demo/StreamingInputDemo"));
+import ThirdPartyCallbackPage from "@/pages/auth/ThirdPartyCallbackPage";
 
 // 懒加载组件 - 工作区页面
-const WorksPage = lazy(() => import("@/pages/workspace-new/WorksPage"));
-const CreateWorkPage = lazy(() => import("@/pages/workspace-new/WorksPage/CreateWorkPage"));
-const MaterialsPage = lazy(() => import("@/pages/workspace-new/MaterialsPage"));
-const WorldBuilderPage = lazy(() => import("@/pages/workCreation/worldbuilding/WorldbuildingPage"));
+const WorksPage = lazy(() => import("@/pages/workspace/works"));
+const CreateWorkPage = lazy(() => import("@/pages/workspace/works/CreateWorkPage"));
+const MaterialsPage = lazy(() => import("@/pages/workspace/materials"));
+const WorldBuilderPage = lazy(() => import("@/pages/workspace/workCreation/worldbuilding/WorldbuildingPage"));
 
 // 临时占位组件，等待实际页面开发
 const PlaceholderPage = () => (
@@ -40,9 +59,7 @@ const PlaceholderPage = () => (
   </div>
 ); 
 
-// 三大支柱页面组件
-const NarrativeEnginePage = lazy(() => import("@/pages/workspace-new/narrative-engine/EmotionalValvePage")); 
-const CharacterMatrixPage = lazy(() => import("@/pages/workspace-new/character-matrix/PersonalitySpectrumPage"));
+// 工作台页面组件
 
 // 用于包装懒加载路由的组件
 const SuspenseWrapper = ({ children }: { children: React.ReactNode }) => (
@@ -111,64 +128,82 @@ export const router = createBrowserRouter([
           },
         ],
       },
-      // 工作区路由
-      {
-        path: "workspace",
-        element: (
-          <PrivateRoute>
-            <WorkspaceLayout />
-          </PrivateRoute>
-        ),
+    ],
+  },
+  // 工作区路由 - 独立布局，不包含HeaderBar
+  {
+    path: "workspace",
+    element: (
+      <PrivateRoute>
+        <WorkspaceLayout />
+      </PrivateRoute>
+    ),
         children: [
           {
             index: true,
-            element: (
-              <SuspenseWrapper>
-                <WorksPage />
-              </SuspenseWrapper>
-            ),
+            element: <BasicConfigPage />,
           },
-          {
-            path: "works",
-            element: (
-              <SuspenseWrapper>
-                <WorksPage />
-              </SuspenseWrapper>
-            ),
-          },
+
           {
             path: "works/create",
-            element: (
-              <SuspenseWrapper>
-                <CreateWorkPage />
-              </SuspenseWrapper>
-            ),
+            element: <BasicConfigPage />,
           },
           // 作品创作分步骤路由
           {
-            path: "works/create/genre",
-            element: <GenrePage />,
+            path: "works/create/basic",
+            element: <BasicConfigPage />,
+          },
+          {
+            path: "works/create/theme",
+            element: <ThemeConfigPage />,
           },
           {
             path: "works/create/characters",
-            element: <PlaceholderPage />,
+            element: <CharacterBuildingPage />,
           },
           {
             path: "works/create/conflicts",
-            element: <PlaceholderPage />,
+            element: <ConflictSystemPage />,
           },
           {
             path: "works/create/outline",
             element: <OutlineConfigPage />,
           },
           {
+            path: "works/create/summary",
+            element: (
+              <SuspenseWrapper>
+                <ChapterSummaryPage />
+              </SuspenseWrapper>
+            ),
+          },
+          {
+            path: "works/create/detailed-outline",
+            element: (
+              <SuspenseWrapper>
+                <DetailedOutlinePage />
+              </SuspenseWrapper>
+            ),
+          },
+          {
+            path: "works/create/content",
+            element: (
+              <SuspenseWrapper>
+                <ContentGenerationPage />
+              </SuspenseWrapper>
+            ),
+          },
+          {
             path: "works/create/worldbuilding",
             element: <WorldbuildingPage />,
           },
-          // 配置总览演示页面
           {
-            path: "works/config-demo",
-            element: <ConfigSummaryDemo />,
+            path: "works/create/logic-check",
+            element: <LogicCheckPage />,
+          },
+          {
+            path: "works/create/optional-config",
+            element: <OptionalConfigPage />,
           },
           {
             path: "materials",
@@ -194,23 +229,6 @@ export const router = createBrowserRouter([
               </SuspenseWrapper>
             ),
           },
-          // 三大支柱路由
-          {
-            path: "narrative-engine",
-            element: (
-              <SuspenseWrapper>
-                <NarrativeEnginePage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: "character-matrix",
-            element: (
-              <SuspenseWrapper>
-                <CharacterMatrixPage />
-              </SuspenseWrapper>
-            ),
-          },
           // AI工具路由
           {
             path: "ai/deepseek",
@@ -220,6 +238,64 @@ export const router = createBrowserRouter([
               </SuspenseWrapper>
             ),
           },
+          // 组件演示路由
+          {
+            path: "demo/message",
+            element: (
+              <SuspenseWrapper>
+                <MessageDemo />
+              </SuspenseWrapper>
+            ),
+          },
+          {
+            path: "demo/worldbuilding-prompt",
+            element: (
+              <SuspenseWrapper>
+                <WorldbuildingPromptDemo />
+              </SuspenseWrapper>
+            ),
+          },
+
+          {
+            path: "demo/character-building",
+            element: (
+              <SuspenseWrapper>
+                <CharacterBuildingDemo />
+              </SuspenseWrapper>
+            ),
+          },
+
+
+
+
+
+          {
+            path: "demo/work-creation-menu",
+            element: (
+              <SuspenseWrapper>
+                <WorkCreationMenuDemo />
+              </SuspenseWrapper>
+            ),
+          },
+          {
+            path: "demo/markdown-editor",
+            element: (
+              <SuspenseWrapper>
+                <MarkdownEditorDemo />
+              </SuspenseWrapper>
+            ),
+          },
+          {
+            path: "demo/streaming-input",
+            element: (
+              <SuspenseWrapper>
+                <StreamingInputDemo />
+              </SuspenseWrapper>
+            ),
+          },
+
+
+
           // 设置相关路由
           {
             path: "profile",
@@ -248,37 +324,40 @@ export const router = createBrowserRouter([
           },
         ],
       },
-      // 编辑器路由
+  // 编辑器路由
+  {
+    path: "editor/:novelId",
+    element: (
+      <PrivateRoute>
+        <div>编辑器页面</div>
+      </PrivateRoute>
+    ),
+  },
+  // 认证布局
+  {
+    path: "auth",
+    element: <AuthLayout />,
+    children: [
       {
-        path: "editor/:novelId",
-        element: (
-          <PrivateRoute>
-            <div>编辑器页面</div>
-          </PrivateRoute>
-        ),
+        path: "login",
+        element: <LoginPage />,
       },
-      // 认证布局
       {
-        path: "auth",
-        element: <AuthLayout />,
-        children: [
-          {
-            path: "login",
-            element: <LoginPage />,
-          },
-          {
-            path: "register",
-            element: <RegisterPage />,
-          },
-          {
-            path: "forgot-password",
-            element: <ForgotPasswordPage />,
-          },
-          {
-            path: "reset-password",
-            element: <ResetPasswordPage />,
-          },
-        ],
+        path: "register",
+        element: <RegisterPage />,
+      },
+      {
+        path: "forgot-password",
+        element: <ForgotPasswordPage />,
+      },
+      {
+        path: "reset-password",
+        element: <ResetPasswordPage />,
+      },
+      // 第三方登录回调路由
+      {
+        path: "callback/:provider",
+        element: <ThirdPartyCallbackPage />,
       },
     ],
   },

@@ -1,25 +1,191 @@
 import * as React from "react"
-
+import { Input as AntdInput } from 'antd'
+import type { InputProps as AntdInputProps, InputRef } from 'antd'
 import { cn } from "@/lib/utils"
 
-export interface InputProps
-  extends React.InputHTMLAttributes<HTMLInputElement> {}
+export interface InputProps extends Omit<AntdInputProps, 'onChange'> {
+  // 保持原有的自定义属性
+  variant?: 'outlined' | 'borderless' | 'filled' | 'underlined'
+  onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void
+  onValueChange?: (value: string) => void // 向后兼容
+}
 
-const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, ...props }, ref) => {
+export interface InputPasswordProps extends InputProps {
+  iconRender?: (visible: boolean) => React.ReactNode
+  visibilityToggle?: boolean | {
+    visible?: boolean
+    onVisibleChange?: (visible: boolean) => void
+  }
+}
+
+const Input = React.forwardRef<InputRef, InputProps>(
+  ({ 
+    className,
+    size = "middle",
+    variant = "outlined",
+    onChange,
+    onValueChange,
+    ...props 
+  }, ref) => {
+    
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      onChange?.(e)
+      onValueChange?.(e.target.value) // 向后兼容
+    }
+    
+    // 根据variant设置样式
+    const getVariantStyle = () => {
+      switch (variant) {
+        case 'borderless':
+          return { border: 'none', boxShadow: 'none' }
+        case 'filled':
+          return { backgroundColor: '#f5f5f5', border: '1px solid transparent' }
+        case 'underlined':
+          return { 
+            border: 'none', 
+            borderBottom: '1px solid #d9d9d9',
+            borderRadius: 0,
+            boxShadow: 'none'
+          }
+        default: // outlined
+          return {}
+      }
+    }
+    
     return (
-      <input
-        type={type}
-        className={cn(
-          "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
-          className
-        )}
+      <AntdInput
         ref={ref}
+        size={size}
+        className={cn(className)}
+        style={{
+          ...getVariantStyle(),
+          ...props.style
+        }}
+        onChange={handleChange}
         {...props}
       />
     )
   }
 )
+
 Input.displayName = "Input"
 
-export { Input }
+// Input.Password 组件
+const InputPassword = React.forwardRef<InputRef, InputPasswordProps>(
+  ({ 
+    className,
+    size = "middle",
+    variant = "outlined",
+    onChange,
+    onValueChange,
+    iconRender,
+    visibilityToggle = true,
+    ...props 
+  }, ref) => {
+    
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      onChange?.(e)
+      onValueChange?.(e.target.value) // 向后兼容
+    }
+    
+    // 根据variant设置样式
+    const getVariantStyle = () => {
+      switch (variant) {
+        case 'borderless':
+          return { border: 'none', boxShadow: 'none' }
+        case 'filled':
+          return { backgroundColor: '#f5f5f5', border: '1px solid transparent' }
+        case 'underlined':
+          return { 
+            border: 'none', 
+            borderBottom: '1px solid #d9d9d9',
+            borderRadius: 0,
+            boxShadow: 'none'
+          }
+        default: // outlined
+          return {}
+      }
+    }
+    
+    return (
+      <AntdInput.Password
+        ref={ref}
+        size={size}
+        className={cn(className)}
+        style={{
+          ...getVariantStyle(),
+          ...props.style
+        }}
+        onChange={handleChange}
+        iconRender={iconRender}
+        visibilityToggle={visibilityToggle}
+        {...props}
+      />
+    )
+  }
+)
+
+InputPassword.displayName = "Input.Password"
+
+// Input.TextArea 组件
+const InputTextArea = React.forwardRef<any, any>(
+  ({ 
+    className,
+    variant = "outlined",
+    onChange,
+    onValueChange,
+    ...props 
+  }, ref) => {
+    
+    const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      onChange?.(e)
+      onValueChange?.(e.target.value) // 向后兼容
+    }
+    
+    // 根据variant设置样式
+    const getVariantStyle = () => {
+      switch (variant) {
+        case 'borderless':
+          return { border: 'none', boxShadow: 'none' }
+        case 'filled':
+          return { backgroundColor: '#f5f5f5', border: '1px solid transparent' }
+        case 'underlined':
+          return { 
+            border: 'none', 
+            borderBottom: '1px solid #d9d9d9',
+            borderRadius: 0,
+            boxShadow: 'none'
+          }
+        default: // outlined
+          return {}
+      }
+    }
+    
+    return (
+      <AntdInput.TextArea
+        ref={ref}
+        className={cn(className)}
+        style={{
+          ...getVariantStyle(),
+          ...props.style
+        }}
+        onChange={handleChange}
+        {...props}
+      />
+    )
+  }
+)
+
+InputTextArea.displayName = "Input.TextArea"
+
+// 复合组件
+const CompoundInput = Input as typeof Input & {
+  Password: typeof InputPassword
+  TextArea: typeof InputTextArea
+}
+
+CompoundInput.Password = InputPassword
+CompoundInput.TextArea = InputTextArea
+
+export { CompoundInput as Input }
+export default CompoundInput

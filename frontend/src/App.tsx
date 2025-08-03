@@ -10,20 +10,33 @@ export default function App() {
   const initAuth = useInitAuth();
   
   useEffect(() => {
-    // 移除调试日志
+    // 初始化认证状态
     initAuth()
       .then(() => {
         // 认证状态初始化成功
       })
       .catch(err => console.error("初始化认证状态失败:", err));
+
+    // 监听401未授权事件
+    const handleUnauthorized = (event: CustomEvent) => {
+      const { returnUrl } = event.detail;
+      // 使用window.location.replace进行跳转，确保能够正确跳转到登录页
+      const encodedReturnUrl = encodeURIComponent(returnUrl);
+      window.location.replace(`/auth/login?redirect=${encodedReturnUrl}`);
+    };
+
+    // 添加事件监听器
+    window.addEventListener('auth:unauthorized', handleUnauthorized as EventListener);
+
+    // 清理函数
+    return () => {
+      window.removeEventListener('auth:unauthorized', handleUnauthorized as EventListener);
+    };
   }, [initAuth]);
 
   // 全局错误处理函数
   const handleGlobalError = (error: Error, errorInfo: any) => {
-    console.error('🚨 全局错误捕获:', error, errorInfo);
     
-    // 可以在这里添加错误上报逻辑
-    // 例如发送到错误监控服务
     
     // 记录到本地存储以便调试
     try {

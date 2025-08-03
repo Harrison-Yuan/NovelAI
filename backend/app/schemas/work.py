@@ -72,14 +72,28 @@ class WorldBuildingResponse(BaseModel):
     class Config:
         from_attributes = True
 
+# ======================== 基本配置相关Schema ========================
+
+class StepBasicConfig(BaseModel):
+    """基本配置步骤数据模型"""
+    novel_genre: str = Field(..., description="小说类型") 
+    writing_style: str = Field(..., description="写作风格")
+    core_selling_point: str = Field(..., description="核心卖点")
+    target_audience: str = Field(..., description="目标读者")
+
+
+
 # ======================== 作品相关Schema ========================
 
 class WorkCreate(BaseModel):
     """作品创建模式"""
-    # 作品基本信息三个核心字段
     work_name: str = Field(..., min_length=1, max_length=255, description="作品名称")
     novel_genre: str = Field(..., min_length=1, max_length=50, description="小说类型")
     writing_style: str = Field(..., min_length=1, max_length=50, description="写作风格")
+    core_selling_point: Optional[str] = Field(None, max_length=500, description="核心卖点")
+    target_audience: Optional[str] = Field(None, max_length=500, description="目标读者")
+    protagonist_archetype: Optional[str] = Field(None, max_length=500, description="主角原型")
+    core_theme: Optional[str] = Field(None, max_length=500, description="核心主题")
     basic_info_extra: Optional[Dict[str, Any]] = Field(default_factory=dict, description="基本信息扩展字段")
     
     # 世界观构建信息
@@ -87,10 +101,13 @@ class WorkCreate(BaseModel):
     
 class WorkUpdate(BaseModel):
     """作品更新模式"""
-    # 作品基本信息
     work_name: Optional[str] = Field(None, min_length=1, max_length=255, description="作品名称")
     novel_genre: Optional[str] = Field(None, min_length=1, max_length=50, description="小说类型")
     writing_style: Optional[str] = Field(None, min_length=1, max_length=50, description="写作风格")
+    core_selling_point: Optional[str] = Field(None, max_length=500, description="核心卖点")
+    target_audience: Optional[str] = Field(None, max_length=500, description="目标读者")
+    protagonist_archetype: Optional[str] = Field(None, max_length=500, description="主角原型")
+    core_theme: Optional[str] = Field(None, max_length=500, description="核心主题")
     basic_info_extra: Optional[Dict[str, Any]] = Field(None, description="基本信息扩展字段")
     
     # 世界观构建信息
@@ -110,11 +127,15 @@ class WorkSimpleResponse(BaseModel):
         from_attributes = True
 
 class WorkResponse(BaseModel):
-    """Work模型完整序列化Schema（包含扩展信息）"""
+    """作品响应模式"""
     id: str
     work_name: str
     novel_genre: str
     writing_style: str
+    core_selling_point: Optional[str] = None
+    target_audience: Optional[str] = None
+    protagonist_archetype: Optional[str] = None
+    core_theme: Optional[str] = None
     basic_info_extra: Dict[str, Any] = Field(default_factory=dict)
     user_id: int
     created_at: datetime
@@ -126,31 +147,57 @@ class WorkResponse(BaseModel):
     class Config:
         from_attributes = True
 
-# ======================== 基础配置响应 Schema ========================
+# ======================== 拆分后的配置响应 Schema ========================
 
 class StepThemeConfig(BaseModel):
-    """步骤1：主题配置数据"""
+    """主题配置步骤数据模型"""
     work_name: str = Field(..., description="作品名称")
-    novel_genre: str = Field(..., description="小说类型") 
-    writing_style: str = Field(..., description="写作风格")
+    protagonist_archetype: Optional[str] = Field(None, description="主角原型")
+    core_theme: Optional[str] = Field(None, description="核心主题")
+
+class StepBasicConfigResponse(ApiResponse):
+    """基本配置响应"""
+    data: Optional[Union[StepBasicConfig, Dict[str, Any], None]] = None
+
+class WorkThemeConfigResponse(ApiResponse):
+    """主题配置响应"""
+    data: Optional[Union[StepThemeConfig, Dict[str, Any], None]] = None
 
 class StepWorldConfig(BaseModel):
-    """步骤1：世界观配置数据 - 使用简化格式"""
+    """世界观配置数据 - 使用简化格式"""
     env: List[str] = Field(default_factory=list, description="环境设定内容数组")
     soc: List[str] = Field(default_factory=list, description="社会结构内容数组") 
     rules: List[str] = Field(default_factory=list, description="规则体系内容数组")
     history: List[str] = Field(default_factory=list, description="历史背景内容数组")
 
+class WorkWorldConfigResponse(ApiResponse):
+    """作品世界观配置API响应"""
+    data: Optional[Union[StepWorldConfig, Dict[str, Any], None]] = None
+
+class StepCharacterConfig(BaseModel):
+    """人物塑造配置数据"""
+    characters: List[Dict[str, Any]] = Field(default_factory=list, description="角色列表")
+    character_count: int = Field(default=0, description="角色数量")
+    main_characters: List[Dict[str, Any]] = Field(default_factory=list, description="主要角色列表")
+    supporting_characters: List[Dict[str, Any]] = Field(default_factory=list, description="配角列表")
+
+class WorkCharacterConfigResponse(ApiResponse):
+    """作品人物塑造配置API响应"""
+    data: Optional[Union[StepCharacterConfig, Dict[str, Any], None]] = None
+
+# ======================== 兼容性保留 Schema ========================
+
 class WorkBasicConfig(BaseModel):
-    """作品基础配置数据（按步骤分组）"""
+    """作品基础配置数据（按步骤分组）- 保留用于兼容性"""
     stepTheme: StepThemeConfig
     stepWorld: StepWorldConfig
+    stepCharacter: StepCharacterConfig
     
     class Config:
         from_attributes = True
 
 class WorkBasicConfigResponse(ApiResponse):
-    """作品基础配置API响应"""
+    """作品基础配置API响应 - 保留用于兼容性"""
     data: Optional[Union[WorkBasicConfig, Dict[str, Any], None]] = None
 
 # ======================== 通用响应 Schema ========================

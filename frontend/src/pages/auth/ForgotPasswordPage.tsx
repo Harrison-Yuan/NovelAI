@@ -17,7 +17,7 @@ import {
   AlertColor,
   Link,
 } from "@mui/material";
-// import { AuthService } from "@/services/auth";
+import { forgotPassword } from "@/api/auth";
 import { authStyles } from "@/styles/auth";
 
 const forgotPasswordSchema = z.object({
@@ -45,11 +45,19 @@ export default function ForgotPasswordPage() {
   const onSubmit = async (data: ForgotPasswordForm) => {
     try {
       setError("");
-      // await AuthService.sendResetPasswordEmail(data.email);
-      setIsSubmitted(true);
-      setSnackbarMessage("邮件已发送，请查收邮件并按照提示操作。");
-      setSnackbarSeverity("success");
-      setSnackbarOpen(true);
+      const result = await forgotPassword(data.email);
+      
+      if (result.success) {
+        setIsSubmitted(true);
+        setSnackbarMessage("重置密码验证码已发送，请查收邮件并按照提示操作。");
+        setSnackbarSeverity("success");
+        setSnackbarOpen(true);
+      } else {
+        setError(result.message || "发送重置密码邮件失败，请稍后重试");
+        setSnackbarMessage(result.message || "发送重置密码邮件失败，请稍后重试");
+        setSnackbarSeverity("error");
+        setSnackbarOpen(true);
+      }
     } catch (err: any) {
       setError(err.message || "发送重置密码邮件失败，请稍后重试");
       setSnackbarMessage(err.message || "发送重置密码邮件失败，请稍后重试");
@@ -68,7 +76,7 @@ export default function ForgotPasswordPage() {
         <Container maxWidth="sm">
           <Box sx={authStyles.formWrapper}>
             <Box sx={authStyles.logoBox}>
-              <Typography sx={authStyles.logoText}>AINovelist</Typography>
+              <Typography sx={authStyles.logoText}>AINovel</Typography>
             </Box>
 
             <Typography variant="h1" sx={authStyles.title}>
@@ -116,7 +124,7 @@ export default function ForgotPasswordPage() {
       <Container maxWidth="sm">
         <Box sx={authStyles.formWrapper}>
           <Box sx={authStyles.logoBox}>
-            <Typography sx={authStyles.logoText}>AINovelist</Typography>
+            <Typography sx={authStyles.logoText}>AINovel</Typography>
           </Box>
 
           <Typography variant="h1" sx={authStyles.title}>

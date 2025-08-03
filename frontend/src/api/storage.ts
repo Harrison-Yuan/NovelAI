@@ -2,7 +2,7 @@
  * 存储服务API
  * 用于文件上传、获取和管理
  */
-import request from '@/utils/request';
+import fetchApi from '@/utils/fetchClient';
 import type { ApiResponse } from '@/types/api';
 
 /**
@@ -18,13 +18,11 @@ export async function uploadFile(file: File, folder: string = 'general', isPubli
   formData.append('folder', folder);
   formData.append('is_public', isPublic.toString());
   
-  return request({
-    url: '/storage/upload',
-    method: 'POST',
-    data: formData,
+  return fetchApi.post('/storage/upload', formData, {
     headers: {
-      'Content-Type': 'multipart/form-data',
+      // 不设置Content-Type，让浏览器自动设置multipart/form-data边界
     },
+    timeout: 30000, // 30秒超时
   });
 }
 
@@ -36,9 +34,7 @@ export async function uploadFile(file: File, folder: string = 'general', isPubli
  * @returns 文件列表
  */
 export async function getFileList(folder: string = 'general', isPublic: boolean = true, recursive: boolean = true): Promise<ApiResponse<any>> {
-  return request({
-    url: '/storage/files',
-    method: 'GET',
+  return fetchApi.get('/storage/files', {
     params: {
       folder,
       is_public: isPublic,
@@ -54,9 +50,7 @@ export async function getFileList(folder: string = 'general', isPublic: boolean 
  * @returns 删除结果
  */
 export async function deleteFile(filePath: string, isPublic: boolean = true): Promise<ApiResponse<any>> {
-  return request({
-    url: `/storage/files/${encodeURIComponent(filePath)}`,
-    method: 'DELETE',
+  return fetchApi.delete(`/storage/files/${encodeURIComponent(filePath)}`, {
     params: {
       is_public: isPublic,
     },
@@ -71,9 +65,7 @@ export async function deleteFile(filePath: string, isPublic: boolean = true): Pr
  * @returns 文件访问URL
  */
 export async function getFileUrl(filePath: string, isPublic: boolean = false, expires: number = 3600): Promise<ApiResponse<any>> {
-  return request({
-    url: `/storage/files/${encodeURIComponent(filePath)}/url`,
-    method: 'GET',
+  return fetchApi.get(`/storage/files/${encodeURIComponent(filePath)}/url`, {
     params: {
       is_public: isPublic,
       expires,

@@ -50,7 +50,7 @@ export const initAuth = atom(
 // 登录
 export const login = atom(
   null,
-  async (get, set, { email, password, recaptchaToken }: { email: string; password: string; recaptchaToken: string }) => {
+  async (get, set, { email, password }: { email: string; password: string }) => {
     try {
       set(errorAtom, null);
       set(loadingAtom, true);
@@ -189,4 +189,4 @@ export const resetPass = atom(
       throw new Error(err.message || '重置密码失败');
     }
   }
-); 
+);

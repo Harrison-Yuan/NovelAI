@@ -18,19 +18,19 @@ class HTTPClientManager:
         self._client: Optional[httpx.AsyncClient] = None
         self._lock = asyncio.Lock()
         
-        # 连接池配置
+        # 连接池配置 - 优化为更高性能
         self.limits = httpx.Limits(
-            max_keepalive_connections=50,  # 最大保持连接数
-            max_connections=100,           # 最大连接数
-            keepalive_expiry=30.0         # 连接保持时间(秒)
+            max_keepalive_connections=100,  # 增加最大保持连接数
+            max_connections=200,            # 增加最大连接数
+            keepalive_expiry=60.0          # 增加保持连接时间
         )
         
-        # 超时配置
+        # 超时配置 - 优化为更快响应
         self.timeout = httpx.Timeout(
-            connect=10.0,    # 连接超时
-            read=60.0,       # 读取超时
-            write=10.0,      # 写入超时
-            pool=5.0         # 连接池超时
+            connect=5.0,     # 减少连接超时
+            read=60.0,       # 减少读取超时
+            write=5.0,       # 减少写入超时
+            pool=3.0         # 减少连接池超时
         )
         
         # 重试配置
@@ -170,4 +170,4 @@ async def cleanup_http_manager():
     global _http_manager
     if _http_manager is not None:
         await _http_manager.close()
-        _http_manager = None 
+        _http_manager = None

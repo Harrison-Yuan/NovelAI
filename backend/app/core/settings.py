@@ -142,7 +142,7 @@ API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 # 安全配置
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
 ALGORITHM = settings.get("AINOVEL_ALGORITHM", "HS256", str)
-ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 30, int)
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 1440, int)  # 默认设置为一天（1440分钟）
 REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
 

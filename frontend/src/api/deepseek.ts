@@ -1,17 +1,27 @@
-import axios from 'axios';
-import request from '../utils/request';
+// 移除axios依赖，使用原生fetch
+import fetchApi from '../utils/fetchClient';
+// 移除对本地配置文件的依赖，改为从后端API获取提示词模板
 
 // 调用类型枚举
 export enum CallType {
+  INSPIRATION = 'inspiration',
   WORLDBUILDING_INSPIRATION = 'worldbuilding_inspiration',
   OUTLINE_MAIN = 'outline_main',
   OUTLINE_CHAPTER = 'outline_chapter',
+  OUTLINE_STREAM = 'outline_stream',
+  OUTLINE_GENERATION = 'outline_generation',
   CHARACTER_CREATE = 'character_create',
   CHARACTER_DEVELOP = 'character_develop',
   WORLDBUILDING = 'worldbuilding',
   WRITING_ASSIST = 'writing_assist',
+  WORK_TITLE = 'work_title',
+  PROTAGONIST_ARCHETYPE = 'protagonist_archetype',
+  CORE_THEME = 'core_theme',
   PLOT_DEVELOP = 'plot_develop',
   DIALOGUE = 'dialogue',
+  MAIN_PLOT_CONFLICT = 'main_plot_conflict',
+  EPISODIC_CONFLICT = 'episodic_conflict',
+  INTERNAL_CONFLICT = 'internal_conflict',
   OTHER = 'other'
 }
 
@@ -88,23 +98,30 @@ class DeepSeekClient {
       const payload = this.buildPayload(request);
       
       // 发送请求到DeepSeek API
-      const response = await axios.post(`${this.baseUrl}/v1/chat/completions`, payload, {
+      const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${this.apiKey}`
-        }
+        },
+        body: JSON.stringify(payload)
       });
       
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      
+      const responseData = await response.json();
+      
       // 解析响应
-      const parsedData = this.parseResponse(response.data, request.type);
+      const parsedData = this.parseResponse(responseData, request.type);
       
       return {
         success: true,
-        data: response.data,
+        data: responseData,
         parsed: parsedData
       };
     } catch (error: any) {
-      console.error('DeepSeek API调用失败:', error);
       return {
         success: false,
         data: null,
@@ -260,26 +277,43 @@ export const callBackendDeepSeek = async (
   formatConfig?: ResponseFormatConfig
 ): Promise<DeepSeekApiResponse> => {
   try {
+    // 如果没有提供自定义提示词模板，从后端获取
+    let finalPromptTemplate = promptTemplate;
+    let maxTokens = 4096;
+    let temperature = 0.7;
+    
+    if (!promptTemplate) {
+      const template = await getPromptTemplateByCallType(callType);
+      if (template) {
+        // 构建完整的提示词模板
+        const { systemPrompt, userPrompt } = buildFinalPrompt(template, userInput);
+        finalPromptTemplate = systemPrompt;
+        // 使用构建后的用户提示词替换原始输入
+        userInput = userPrompt;
+        // 使用模板中的配置
+        maxTokens = template.max_tokens;
+        temperature = template.temperature;
+      }
+    }
+
     const requestData: DeepSeekCallRequest = {
       call_type: callType,
       user_input: userInput,
-      max_tokens: 4096,
-      temperature: 0.7,
+      max_tokens: maxTokens,
+      temperature: temperature,
       ...(sessionId && { session_id: sessionId }),
       ...(sessionName && { session_name: sessionName }),
-      ...(promptTemplate && { context_data: { prompt_template: promptTemplate } }),
+      ...(finalPromptTemplate && { context_data: { prompt_template: finalPromptTemplate } }),
       response_format: formatConfig?.response_format || 'full',
       custom_format_config: formatConfig?.custom_format_config
     };
 
-    // console.log('调用后端DeepSeek服务:', requestData);
 
     // 为DeepSeek API设置更长的超时时间（120秒）
-    const response = await request.post('/deepseek/call', requestData, {
+    const response = await fetchApi.post('/deepseek/call', requestData, {
       timeout: 120000 // 120秒超时，适应AI生成任务的长时间处理
     });
     
-    // console.log('后端DeepSeek服务响应:', response);
 
     if (response.success) {
       return response;
@@ -288,8 +322,6 @@ export const callBackendDeepSeek = async (
       throw new Error(response.message || '调用失败');
     }
   } catch (error: any) {
-    console.error('API请求失败: /deepseek/call');
-    console.error('请求错误:', error);
 
     return {
       success: false,
@@ -337,17 +369,34 @@ export const callBackendDeepSeekStreamWithId = async (
       return;
     }
 
+    // 如果没有提供自定义提示词模板，从后端获取
+    let maxTokens = 2048;
+    let temperature = 0.7;
+    let contextData: Record<string, any> = {};
+    
+    if (!promptTemplate) {
+      const template = await getPromptTemplateByCallType(callType);
+      if (template) {
+        const finalPrompt = buildFinalPrompt(template, userInput);
+        contextData.prompt_template = finalPrompt;
+        maxTokens = template.max_tokens || 2048;
+        temperature = template.temperature || 0.7;
+      }
+    } else {
+      contextData.prompt_template = promptTemplate;
+    }
+
     const requestData: DeepSeekCallRequest = {
       call_type: callType,
       user_input: userInput,
-      max_tokens: 2048,
-      temperature: 0.7,
+      max_tokens: maxTokens,
+      temperature: temperature,
       ...(sessionId && { session_id: sessionId }),
       ...(sessionName && { session_name: sessionName }),
-      ...(promptTemplate && { context_data: { prompt_template: promptTemplate } }),
+      ...(Object.keys(contextData).length > 0 && { context_data: contextData }),
     };
 
-    console.log(`调用后端DeepSeek流式服务 [${requestId}]:`, requestData);
+
 
     // 发起流式请求
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
@@ -365,7 +414,7 @@ export const callBackendDeepSeekStreamWithId = async (
       signal: abortSignal, // 传递取消信号
     });
 
-    console.log(`响应状态 [${requestId}]:`, response.status, response.statusText);
+
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -385,7 +434,7 @@ export const callBackendDeepSeekStreamWithId = async (
       while (true) {
         // 检查是否已被取消
         if (abortSignal.aborted) {
-          console.log(`请求已被取消 [${requestId}]`);
+
           reader.cancel();
           break;
         }
@@ -420,7 +469,7 @@ export const callBackendDeepSeekStreamWithId = async (
                 return;
               }
             } catch (parseError) {
-              console.warn(`解析SSE数据失败 [${requestId}]:`, parseError, line);
+          
             }
           }
         }
@@ -431,7 +480,6 @@ export const callBackendDeepSeekStreamWithId = async (
 
   } catch (error: any) {
     if (error.name === 'AbortError') {
-      console.log(`流式请求被取消 [${requestId}]`);
       return;
     }
     console.error(`流式API请求失败 [${requestId}]:`, error);
@@ -457,27 +505,38 @@ export const callBackendDeepSeekStream = async (
       return;
     }
 
+    // 如果没有提供自定义提示词模板，从本地配置获取
+    let maxTokens = 2048;
+    let temperature = 0.7;
+    let contextData: Record<string, any> = {};
+    
+    if (!promptTemplate) {
+      const template = await getPromptTemplateByCallType(callType);
+      if (template) {
+        const finalPrompt = buildFinalPrompt(template, userInput);
+        contextData.prompt_template = finalPrompt;
+        maxTokens = template.max_tokens || 2048;
+        temperature = template.temperature || 0.7;
+      }
+    } else {
+      contextData.prompt_template = promptTemplate;
+    }
+
     const requestData: DeepSeekCallRequest = {
       call_type: callType,
       user_input: userInput,
-      max_tokens: 2048,
-      temperature: 0.7,
+      max_tokens: maxTokens,
+      temperature: temperature,
       ...(sessionId && { session_id: sessionId }),
       ...(sessionName && { session_name: sessionName }),
-      ...(promptTemplate && { context_data: { prompt_template: promptTemplate } }),
+      ...(Object.keys(contextData).length > 0 && { context_data: contextData }),
     };
 
-    console.log('调用后端DeepSeek流式服务:', requestData);
+
 
     // 发起流式请求
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
     const url = new URL('/api/deepseek/call/stream', baseUrl);
-    
-    console.log('请求URL:', url.toString());
-    console.log('请求头:', {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    });
     
     // 由于EventSource不支持POST，我们需要使用fetch的stream模式
     const response = await fetch(url.toString(), {
@@ -486,11 +545,9 @@ export const callBackendDeepSeekStream = async (
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
       },
-      body: JSON.stringify(requestData),
+      body: JSON.stringify(requestData)
     });
 
-    console.log('响应状态:', response.status, response.statusText);
-    console.log('响应头:', Object.fromEntries(response.headers.entries()));
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -523,34 +580,26 @@ export const callBackendDeepSeekStream = async (
         for (const line of lines) {
           if (line.trim() === '') continue;
           
-          // console.log('收到原始行数据:', line);
           
           if (line.startsWith('data: ')) {
             try {
               const jsonStr = line.slice(6); // 移除 'data: ' 前缀
-              // console.log('解析JSON字符串:', jsonStr);
               const data = JSON.parse(jsonStr);
-              // console.log('解析后的数据:', data);
               
               if (data.type === 'chunk') {
-                // console.log('处理chunk数据:', data.content);
                 onChunk?.(data.content);
               } else if (data.type === 'complete') {
-                // console.log('处理complete数据:', data);
                 onComplete?.(data);
                 return;
               } else if (data.type === 'error') {
-                // console.log('处理error数据:', data.message);
                 onError?.(data.message);
                 return;
-              } else {
-                // console.log('未知数据类型:', data);
-              }
+              } 
             } catch (parseError) {
-              console.warn('解析SSE数据失败:', parseError, line);
+  
             }
           } else {
-            console.log('非data行:', line);
+
           }
         }
       }
@@ -566,15 +615,14 @@ export const callBackendDeepSeekStream = async (
 
 // 获取提示词模板
 export interface PromptTemplate {
-  id: number;
   call_type: string;
   name: string;
   description?: string;
   system_prompt: string;
   user_prompt_template: string;
+  max_tokens: number;
+  temperature: number;
   is_active: boolean;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface PromptTemplateResponse {
@@ -585,13 +633,129 @@ export interface PromptTemplateResponse {
 
 export const getPromptTemplates = async (): Promise<PromptTemplateResponse> => {
   try {
-    const response = await request.get<PromptTemplateResponse>('/deepseek/templates');
-    return response.data;
+    // 从后端API获取提示词模板
+    const response = await fetchApi.get('/deepseek/templates');
+    
+    if (response.success) {
+      return {
+        success: true,
+        message: '获取提示词模板成功',
+        data: response.data || []
+      };
+    } else {
+      throw new Error(response.message || '获取提示词模板失败');
+    }
   } catch (error: any) {
     console.error('获取提示词模板失败:', error);
-    throw new Error(error.message || '获取提示词模板失败');
+    return {
+      success: false,
+      message: error.message || '获取提示词模板失败',
+      data: []
+    };
   }
+};
+
+// 根据调用类型获取提示词模板
+export const getPromptTemplateByCallType = async (callType: string): Promise<PromptTemplate | undefined> => {
+  try {
+    const response = await getPromptTemplates();
+  
+    if (response.success) {
+      return response.data.find(template => template.call_type === callType);
+    }
+    return undefined;
+  } catch (error) {
+    console.error('获取提示词模板失败:', error);
+    return undefined;
+  }
+};
+
+// 构建最终的提示词
+export const buildFinalPrompt = (template: PromptTemplate, userInput: string): { systemPrompt: string; userPrompt: string } => {
+  const userPrompt = template.user_prompt_template.replace('{user_input}', userInput);
+  return {
+    systemPrompt: template.system_prompt,
+    userPrompt: userPrompt
+  };
 }; 
+
+// ===================== 提示词模板管理 API =====================
+
+// 创建提示词模板的请求接口
+export interface PromptTemplateCreateRequest {
+  call_type: string;
+  name: string;
+  description?: string;
+  system_prompt: string;
+  user_prompt_template: string;
+  max_tokens?: number;
+  temperature?: number;
+  is_active?: boolean;
+}
+
+// 更新提示词模板的请求接口
+export interface PromptTemplateUpdateRequest {
+  name?: string;
+  description?: string;
+  system_prompt?: string;
+  user_prompt_template?: string;
+  max_tokens?: number;
+  temperature?: number;
+  is_active?: boolean;
+}
+
+// 提示词模板操作响应接口
+export interface PromptTemplateOperationResponse {
+  success: boolean;
+  message: string;
+  data?: PromptTemplate;
+}
+
+// 创建提示词模板
+export const createPromptTemplate = async (templateData: PromptTemplateCreateRequest): Promise<PromptTemplateOperationResponse> => {
+  try {
+    const response = await fetchApi.post('/deepseek/templates', templateData);
+    
+    if (response.success) {
+      return {
+        success: true,
+        message: '创建提示词模板成功',
+        data: response.data
+      };
+    } else {
+      throw new Error(response.message || '创建提示词模板失败');
+    }
+  } catch (error: any) {
+    console.error('创建提示词模板失败:', error);
+    return {
+      success: false,
+      message: error.message || '创建提示词模板失败'
+    };
+  }
+};
+
+// 更新提示词模板
+export const updatePromptTemplate = async (callType: string, templateData: PromptTemplateUpdateRequest): Promise<PromptTemplateOperationResponse> => {
+  try {
+    const response = await fetchApi.put(`/deepseek/templates/${callType}`, templateData);
+    
+    if (response.success) {
+      return {
+        success: true,
+        message: '更新提示词模板成功',
+        data: response.data
+      };
+    } else {
+      throw new Error(response.message || '更新提示词模板失败');
+    }
+  } catch (error: any) {
+    console.error('更新提示词模板失败:', error);
+    return {
+      success: false,
+      message: error.message || '更新提示词模板失败'
+    };
+  }
+};
 
 /**
  * 使用说明：
@@ -638,4 +802,21 @@ export const getPromptTemplates = async (): Promise<PromptTemplateResponse> => {
  * - 避免长时间等待的超时问题
  * - 用户可以立即看到AI的输出
  * - 支持更长的文本生成
- */ 
+ * 
+ * 3. 提示词模板管理：
+ * ```typescript
+ * // 创建模板
+ * const createResult = await createPromptTemplate({
+ *   call_type: 'protagonist_archetype',
+ *   name: '主角原型模板',
+ *   system_prompt: '系统提示词',
+ *   user_prompt_template: '用户提示词模板 {user_input}'
+ * });
+ * 
+ * // 更新模板
+ * const updateResult = await updatePromptTemplate('protagonist_archetype', {
+ *   name: '更新后的主角原型模板',
+ *   system_prompt: '更新后的系统提示词'
+ * });
+ * ```
+ */

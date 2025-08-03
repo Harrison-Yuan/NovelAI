@@ -1,115 +1,670 @@
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
+from datetime import datetime
+import json
 
 from app.api.deps import get_db, get_current_user
-from app.schemas.base import ApiResponse
-from app.models import User
+from app.schemas.base import ApiResponse, PaginatedResponse
+from app.schemas.character import (
+    CharacterCreateRequest, CharacterUpdateRequest, CharacterSectionUpdateRequest,
+    CharacterResponse, CharacterListItem, CharacterAnalysisRequest, CharacterAnalysisResponse,
+    CharacterConfigResponse, CharacterGenerationRequest, CharacterGenerationResponse,
+    CharacterProfile, CharacterMetadata, CompletionStatus
+)
+from app.models import User, Character
+from app.middlewares import validate_resource_ownership
 
 router = APIRouter()
 
+# 创建资源所有权验证器
+validate_character_ownership = validate_resource_ownership(Character)
+
 @router.post("/create", response_model=ApiResponse)
 def create_character(
+    character_data: CharacterCreateRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
     创建新角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="创建角色成功",
-        data={"id": 1}
-    )
+    try:
+        # 准备角色数据
+        character_extra = {}
+        if character_data.character_profile:
+            character_extra["character_profile"] = character_data.character_profile.dict(exclude_none=True)
+        
+        # 初始化元数据
+        character_extra["metadata"] = {
+            "completion_status": CompletionStatus().dict(),
+            "completeness_score": 0.0,
+            "last_edited_section": None,
+            "ai_generation_history": []
+        }
+        
+        # 创建角色
+        character = Character(
+            name=character_data.name,
+            work_id=character_data.work_id,
+            description=character_data.description,
+            character_extra=character_extra,
+            user_id=current_user.id
+        )
+
+        db.add(character)
+        db.commit()
+        db.refresh(character)
+        
+        return ApiResponse(
+            success=True,
+            message="创建角色成功",
+            data={"id": character.id, "name": character.name}
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"创建角色失败: {str(e)}"
+        )
 
 @router.get("/list", response_model=ApiResponse)
 def get_characters(
-    work_id: Optional[int] = None,
+    work_id: Optional[str] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取角色列表
+    获取角色列表 - 只返回当前用户的角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="获取角色列表成功",
-        data={"items": [], "total": 0}
-    )
+    try:
+        # 查询当前用户的角色
+        query = db.query(Character).filter(Character.user_id == current_user.id)
+        
+        # 如果指定了作品ID，进一步过滤
+        if work_id:
+            query = query.filter(Character.work_id == work_id)
+        
+        # 计算总数
+        total = query.count()
+        
+        # 分页查询
+        characters = query.offset(skip).limit(limit).all()
+        
+        # 构建响应数据
+        items = []
+        for c in characters:
+            completeness_score = 0.0
+            if c.character_extra and "metadata" in c.character_extra:
+                completeness_score = c.character_extra["metadata"].get("completeness_score", 0.0)
+            
+            items.append({
+                "id": c.id,
+                "name": c.name,
+                "work_id": c.work_id,
+                "completeness_score": completeness_score,
+                "created_at": c.created_at,
+                "updated_at": c.updated_at
+            })
+        
+        return ApiResponse(
+            success=True,
+            message="获取角色列表成功",
+            data={
+                "items": items,
+                "total": total
+            }
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取角色列表失败: {str(e)}"
+        )
 
 @router.get("/{character_id}", response_model=ApiResponse)
 def get_character(
-    character_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    character: Character = Depends(validate_character_ownership),
+    db: Session = Depends(get_db)
 ):
     """
-    获取角色详情
+    获取角色详情 - 通过所有权验证器确保只能访问自己的角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="获取角色详情成功",
-        data={"id": character_id, "name": "示例角色"}
-    )
+    try:
+        # 构建响应数据
+        character_profile = None
+        completion_status = None
+        completeness_score = 0.0
+        
+        if character.character_extra:
+            # 获取角色档案
+            if "character_profile" in character.character_extra:
+                character_profile = character.character_extra["character_profile"]
+            
+            # 获取元数据
+            if "metadata" in character.character_extra:
+                metadata = character.character_extra["metadata"]
+                completion_status = metadata.get("completion_status")
+                completeness_score = metadata.get("completeness_score", 0.0)
+        
+        return ApiResponse(
+            success=True,
+            message="获取角色详情成功",
+            data={
+                "id": character.id,
+                "name": character.name,
+                "work_id": character.work_id,
+                "description": character.description,
+                "personality": character.personality,
+                "background": character.background,
+                "character_profile": character_profile,
+                "completion_status": completion_status,
+                "completeness_score": completeness_score,
+                "created_at": character.created_at,
+                "updated_at": character.updated_at
+            }
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取角色详情失败: {str(e)}"
+        )
 
 @router.put("/{character_id}", response_model=ApiResponse)
 def update_character(
-    character_id: int,
+    character_id: str,
+    character_data: CharacterUpdateRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    更新角色
+    更新角色 - 通过所有权验证器确保只能更新自己的角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="更新角色成功",
-        data={"id": character_id}
-    )
+    try:
+        # 验证角色所有权
+        validator = validate_character_ownership
+        validated_character_id = validator(character_id=character_id, current_user=current_user, db=db)
+        
+        # 在当前会话中重新查询角色对象
+        character = db.query(Character).filter(Character.id == validated_character_id).first()
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在"
+            )
+        # 更新基本信息
+        if character_data.name is not None:
+            character.name = character_data.name
+        if character_data.description is not None:
+            character.description = character_data.description
+        
+        # 更新角色档案
+        if character_data.character_profile is not None:
+            if not character.character_extra:
+                character.character_extra = {}
+            
+            # 合并现有数据和新数据
+            existing_profile = character.character_extra.get("character_profile", {})
+            new_profile = character_data.character_profile.dict(exclude_none=True)
+            
+            # 深度合并
+            def deep_merge(existing, new):
+                for key, value in new.items():
+                    if key in existing and isinstance(existing[key], dict) and isinstance(value, dict):
+                        deep_merge(existing[key], value)
+                    else:
+                        existing[key] = value
+            
+            deep_merge(existing_profile, new_profile)
+            character.character_extra["character_profile"] = existing_profile
+            
+            # 更新元数据
+            if "metadata" not in character.character_extra:
+                character.character_extra["metadata"] = {
+                    "completion_status": CompletionStatus().dict(),
+                    "completeness_score": 0.0,
+                    "last_edited_section": None,
+                    "ai_generation_history": []
+                }
+            
+            # 计算完整度评分
+            completeness_score = _calculate_completeness_score(existing_profile)
+            character.character_extra["metadata"]["completeness_score"] = completeness_score
+            
+            # 更新完成状态
+            completion_status = _calculate_completion_status(existing_profile)
+            character.character_extra["metadata"]["completion_status"] = completion_status
+        
+        db.commit()
+        db.refresh(character)
+        
+        return ApiResponse(
+            success=True,
+            message="更新角色成功",
+            data={"id": character.id, "name": character.name}
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新角色失败: {str(e)}"
+        )
 
 @router.delete("/{character_id}", response_model=ApiResponse)
 def delete_character(
-    character_id: int,
+    character_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    删除角色
+    删除角色 - 通过所有权验证器确保只能删除自己的角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="删除角色成功",
-        data=None
-    )
+    try:
+        # 验证角色所有权
+        validator = validate_character_ownership
+        validated_character_id = validator(character_id=character_id, current_user=current_user, db=db)
+        
+        # 在当前会话中重新查询角色对象
+        character = db.query(Character).filter(Character.id == validated_character_id).first()
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在"
+            )
+        
+        db.delete(character)
+        db.commit()
+        
+        return ApiResponse(
+            success=True,
+            message="删除角色成功",
+            data=None
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"删除角色失败: {str(e)}"
+        )
+
+# ===================== 新增接口 =====================
+
+@router.patch("/{character_id}/section/{section}", response_model=ApiResponse)
+def update_character_section(
+    character_id: str,
+    section: str,
+    section_data: CharacterSectionUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    部分更新角色的某个部分
+    """
+    try:
+        # 验证角色所有权
+        validator = validate_character_ownership
+        validated_character_id = validator(character_id=character_id, current_user=current_user, db=db)
+        
+        # 在当前会话中重新查询角色对象
+        character = db.query(Character).filter(Character.id == validated_character_id).first()
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在"
+            )
+        if not character.character_extra:
+            character.character_extra = {}
+        
+        if "character_profile" not in character.character_extra:
+            character.character_extra["character_profile"] = {}
+        
+        # 更新指定部分
+        character.character_extra["character_profile"][section] = section_data.section_data
+        
+        # 更新元数据
+        if "metadata" not in character.character_extra:
+            character.character_extra["metadata"] = {
+                "completion_status": CompletionStatus().dict(),
+                "completeness_score": 0.0,
+                "last_edited_section": None,
+                "ai_generation_history": []
+            }
+        
+        character.character_extra["metadata"]["last_edited_section"] = section
+        
+        # 标记JSON字段已修改，确保SQLAlchemy能检测到变化
+        flag_modified(character, "character_extra")
+        
+        # 重新计算完整度
+        profile = character.character_extra["character_profile"]
+        completeness_score = _calculate_completeness_score(profile)
+        completion_status = _calculate_completion_status(profile)
+        
+        character.character_extra["metadata"]["completeness_score"] = completeness_score
+        character.character_extra["metadata"]["completion_status"] = completion_status
+        
+        db.commit()
+        db.refresh(character)
+        
+        return ApiResponse(
+            success=True,
+            message=f"更新角色{section}部分成功",
+            data={
+                "id": character.id,
+                "section": section,
+                "completeness_score": completeness_score
+            }
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新角色部分失败: {str(e)}"
+        )
+
+@router.get("/config", response_model=ApiResponse)
+def get_character_config():
+    """
+    获取角色配置信息，用于前端显示选项
+    """
+    try:
+        config = {
+            "sections": [
+                "motivation", "personality", "arc", "identity", 
+                "pain_and_desire", "tags_and_abilities", "action_and_conflict",
+                "dialogue_and_relations", "highs_and_lows", "transformation"
+            ],
+            "driving_forces": [
+                "power", "love", "revenge", "justice", "survival", "knowledge", 
+                "freedom", "honor", "family", "duty", "redemption", "discovery"
+            ],
+            "personality_traits": [
+                "勇敢", "智慧", "善良", "冷静", "热情", "谨慎", "冲动", "理性",
+                "感性", "坚韧", "温和", "严厉", "幽默", "严肃", "乐观", "悲观",
+                "内向", "外向", "独立", "依赖", "自信", "自卑", "宽容", "严格"
+            ],
+            "speech_styles": [
+                "正式", "随意", "幽默", "严肃", "温和", "尖锐", "简洁", "啰嗦",
+                "文雅", "粗俗", "古典", "现代", "诗意", "直白", "委婉", "直接"
+            ],
+            "relationship_types": [
+                "盟友", "敌人", "恋人", "家人", "师父", "徒弟", "朋友", "竞争对手",
+                "合作伙伴", "下属", "上司", "同事", "邻居", "陌生人"
+            ]
+        }
+        
+        return ApiResponse(
+            success=True,
+            message="获取角色配置成功",
+            data=config
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取角色配置失败: {str(e)}"
+        )
+
+@router.post("/{character_id}/analyze", response_model=ApiResponse)
+def analyze_character(
+    analysis_request: CharacterAnalysisRequest,
+    character: Character = Depends(validate_character_ownership),
+    db: Session = Depends(get_db)
+):
+    """
+    分析角色，提供改进建议
+    """
+    try:
+        if not character.character_extra or "character_profile" not in character.character_extra:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="角色档案数据不完整，无法进行分析"
+            )
+        
+        profile = character.character_extra["character_profile"]
+        analysis_result = _analyze_character_profile(profile, analysis_request.analysis_type)
+        
+        return ApiResponse(
+            success=True,
+            message="角色分析完成",
+            data={
+                "character_id": character.id,
+                "analysis_type": analysis_request.analysis_type,
+                "analysis_result": analysis_result["result"],
+                "suggestions": analysis_result["suggestions"]
+            }
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"角色分析失败: {str(e)}"
+        )
+
+@router.post("/{character_id}/generate", response_model=ApiResponse)
+def generate_character_content(
+    generation_request: CharacterGenerationRequest,
+    character: Character = Depends(validate_character_ownership),
+    db: Session = Depends(get_db)
+):
+    """
+    AI生成角色内容
+    """
+    try:
+        # 这里应该调用AI服务生成内容
+        # 目前返回模拟数据
+        generated_content = _generate_character_section(
+            character, 
+            generation_request.section, 
+            generation_request.context,
+            generation_request.prompt
+        )
+        
+        # 记录生成历史
+        if not character.character_extra:
+            character.character_extra = {}
+        if "metadata" not in character.character_extra:
+            character.character_extra["metadata"] = {
+                "completion_status": CompletionStatus().dict(),
+                "completeness_score": 0.0,
+                "last_edited_section": None,
+                "ai_generation_history": []
+            }
+        
+        generation_record = {
+            "section": generation_request.section,
+            "generated_at": datetime.now().isoformat(),
+            "prompt_used": generation_request.prompt or "默认提示词"
+        }
+        
+        character.character_extra["metadata"]["ai_generation_history"].append(generation_record)
+        
+        db.commit()
+        
+        return ApiResponse(
+            success=True,
+            message="AI生成内容成功",
+            data={
+                "character_id": character.id,
+                "section": generation_request.section,
+                "generated_content": generated_content,
+                "prompt_used": generation_request.prompt or "默认提示词",
+                "generated_at": generation_record["generated_at"]
+            }
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"AI生成内容失败: {str(e)}"
+        )
 
 @router.get("/relationships/{work_id}", response_model=ApiResponse)
 def get_character_relationships(
-    work_id: int,
+    work_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取作品中角色关系图
+    获取作品中角色关系图 - 只返回当前用户作品中的角色
     """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
+    try:
+        # 查询当前用户指定作品中的角色
+        characters = db.query(Character).filter(
+            Character.user_id == current_user.id,
+            Character.work_id == work_id
+        ).all()
+        
+        # 这里应该实现角色关系图的逻辑
+        # 目前返回空的关系图
+        return ApiResponse(
+            success=True,
+            message="获取角色关系图成功",
+            data={
+                "nodes": [{"id": c.id, "name": c.name} for c in characters],
+                "edges": []
+            }
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取角色关系图失败: {str(e)}"
+        )
+
+# ===================== 辅助函数 =====================
+
+def _calculate_completeness_score(character_profile: Dict[str, Any]) -> float:
+    """
+    计算角色档案完整度分数
+    """
+    if not character_profile:
+        return 0.0
     
-    return ApiResponse(
-        success=True,
-        message="获取角色关系图成功",
-        data={
-            "nodes": [],
-            "edges": []
+    sections = [
+        "motivation", "personality", "arc", "identity", 
+        "pain_and_desire", "tags_and_abilities", "action_and_conflict",
+        "dialogue_and_relations", "highs_and_lows", "transformation"
+    ]
+    
+    completed_sections = 0
+    total_weight = 0
+    
+    for section in sections:
+        if section in character_profile and character_profile[section]:
+            section_data = character_profile[section]
+            if isinstance(section_data, dict):
+                # 检查字典中是否有非空值
+                if any(value for value in section_data.values() if value):
+                    completed_sections += 1
+            elif isinstance(section_data, list):
+                # 检查列表是否非空
+                if section_data:
+                    completed_sections += 1
+            elif section_data:
+                # 其他类型的非空值
+                completed_sections += 1
+        total_weight += 1
+    
+    return (completed_sections / total_weight) * 100 if total_weight > 0 else 0.0
+
+def _calculate_completion_status(character_profile: Dict[str, Any]) -> Dict[str, bool]:
+    """
+    计算各部分完成状态
+    """
+    sections = [
+        "motivation", "personality", "arc", "identity", 
+        "pain_and_desire", "tags_and_abilities", "action_and_conflict",
+        "dialogue_and_relations", "highs_and_lows", "transformation"
+    ]
+    
+    status = {}
+    for section in sections:
+        if section in character_profile and character_profile[section]:
+            section_data = character_profile[section]
+            if isinstance(section_data, dict):
+                status[section] = any(value for value in section_data.values() if value)
+            elif isinstance(section_data, list):
+                status[section] = bool(section_data)
+            else:
+                status[section] = bool(section_data)
+        else:
+            status[section] = False
+    
+    return status
+
+def _analyze_character_profile(character_profile: Dict[str, Any], analysis_type: str) -> Dict[str, Any]:
+    """
+    分析角色档案，提供改进建议
+    """
+    # 这里应该实现具体的分析逻辑
+    # 目前返回模拟数据
+    
+    if analysis_type == "consistency":
+        return {
+            "result": "角色设定基本一致，但在某些方面可以进一步完善",
+            "suggestions": [
+                "建议在人格特质和行为模式之间建立更强的关联",
+                "可以进一步细化角色的内在冲突",
+                "考虑添加更多具体的行为习惯"
+            ]
         }
-    ) 
+    elif analysis_type == "depth":
+        return {
+            "result": "角色深度中等，有进一步挖掘的空间",
+            "suggestions": [
+                "可以深入探索角色的童年经历对现在的影响",
+                "建议添加更多内心独白和思考过程",
+                "考虑角色在不同情境下的反应差异"
+            ]
+        }
+    elif analysis_type == "development":
+        return {
+            "result": "角色发展弧线清晰，但可以增加更多转折点",
+            "suggestions": [
+                "在关键转折点增加更多情感冲击",
+                "考虑添加意外的性格转变",
+                "建议设计更多成长催化事件"
+            ]
+        }
+    else:
+        return {
+            "result": "角色设定完整度良好",
+            "suggestions": [
+                "继续完善角色的各个方面",
+                "保持角色设定的一致性"
+            ]
+        }
+
+def _generate_character_section(character: Character, section: str, context: str = None, prompt: str = None) -> Dict[str, Any]:
+    """
+    AI生成角色内容的模拟函数
+    """
+    # 这里应该调用实际的AI服务
+    # 目前返回模拟数据
+    
+    base_content = {
+        "motivation": {
+            "core_desire": "寻求真相和正义",
+            "driving_force": "justice",
+            "internal_goal": "证明自己的价值",
+            "external_goal": "揭露腐败",
+            "stakes": "失去信任和地位"
+        },
+        "personality": {
+            "core_traits": ["正直", "坚韧", "理性"],
+            "behavioral_patterns": ["深思熟虑后行动", "坚持原则"],
+            "emotional_responses": ["面对不公时愤怒", "成功时谦逊"],
+            "quirks_and_habits": ["思考时摸下巴", "喜欢整理文件"]
+        },
+        "identity": {
+            "role_in_story": "主角",
+            "social_position": "调查记者",
+            "reputation": "以正直著称",
+            "self_perception": "正义的守护者",
+            "others_perception": "可信赖的专业人士"
+        }
+    }
+    
+    return base_content.get(section, {"generated": f"AI生成的{section}内容"})

@@ -7,13 +7,15 @@ import {
   WorkStepStatus 
 } from '@/api/works'
 import { useAtom } from 'jotai'
+import { atom } from 'jotai';
 import { 
-  currentStepAtom, 
-  genreAtom, 
-  workNameAtom, 
-  writingStyleAtom,
-  worldbuildingAtom 
-} from '@/pages/workspace-new/WorksPage/createWorkAtoms'
+  stepStatusAtom,
+  currentStepAtom,
+  genreAtom,
+  workNameAtom,
+  writingStyleAtom
+} from '@/pages/workspace/works/createWorkAtoms'
+import { worldSettingAtom } from '@/store/workConfigStore'
 
 export interface UseWorkConfigOptions {
   workId?: string
@@ -64,7 +66,7 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
   const [genre, setGenre] = useAtom(genreAtom)
   const [workName, setWorkName] = useAtom(workNameAtom)
   const [writingStyle, setWritingStyle] = useAtom(writingStyleAtom)
-  const [worldbuilding, setWorldbuilding] = useAtom(worldbuildingAtom)
+  const [worldbuilding, setWorldbuilding] = useAtom(worldSettingAtom)
   
   // 自动保存定时器
   const autoSaveTimerRef = useRef<NodeJS.Timeout>()
@@ -84,7 +86,6 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
       if (response.success && response.data) {
         setConfig(response.data)
         setLastSaved(response.data.last_updated)
-        console.log('📥 配置加载成功:', response.data)
       } else {
         throw new Error(response.message || '获取配置失败')
       }
@@ -110,17 +111,27 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
           work_name: workName,
           novel_genre: genre,
           writing_style: writingStyle,
-          worldbuilding: worldbuilding
+          worldbuilding: {
+            environment_setting: worldbuilding?.environment || '',
+            social_structure: worldbuilding?.society || '',
+            rule_system: worldbuilding?.rules || '',
+            historical_background: worldbuilding?.history || '',
+            structured_settings: worldbuilding?.structured_data || {},
+            worldbuilding_extra: {
+              uniqueFeatures: worldbuilding?.uniqueFeatures || [],
+              mysteryElements: worldbuilding?.mysteryElements || []
+            }
+          }
         },
         step_status: {
           current_step: currentStep,
           step_configs: {
             genre: !!genre && genre !== '其他',
             worldbuilding: !!worldbuilding && (
-              !!worldbuilding.environment_setting ||
-              !!worldbuilding.social_structure ||
-              !!worldbuilding.rule_system ||
-              !!worldbuilding.historical_background
+              !!worldbuilding.environment ||
+              !!worldbuilding.society ||
+              !!worldbuilding.rules ||
+              !!worldbuilding.history
             ),
             characters: false, // TODO: 未来实现
             conflicts: false,  // TODO: 未来实现
@@ -143,7 +154,6 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
       
       if (response.success) {
         setLastSaved(response.data?.updated_at || new Date().toISOString())
-        console.log('💾 配置保存成功')
         
         // 重新加载配置以获取最新状态
         await loadConfig()
@@ -181,37 +191,29 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
     
     const { basic_info, step_status } = config
     
-    console.log('🔄 恢复配置到状态管理:')
     
     // 恢复基础信息
     if (basic_info.work_name) {
       setWorkName(basic_info.work_name)
-      console.log(`  - 作品名称: ${basic_info.work_name}`)
     }
     
     if (basic_info.novel_genre) {
       setGenre(basic_info.novel_genre)
-      console.log(`  - 作品类型: ${basic_info.novel_genre}`)
     }
     
     if (basic_info.writing_style) {
       setWritingStyle(basic_info.writing_style)
-      console.log(`  - 写作风格: ${basic_info.writing_style}`)
     }
     
     // 恢复世界观设定
     if (basic_info.worldbuilding) {
       setWorldbuilding(basic_info.worldbuilding)
-      console.log(`  - 世界观设定: 已恢复`)
     }
     
     // 恢复步骤状态
     if (step_status.current_step !== undefined) {
       setCurrentStep(step_status.current_step)
-      console.log(`  - 当前步骤: Step ${step_status.current_step + 1}`)
     }
-    
-    console.log('✅ 配置恢复完成')
   }, [config, setWorkName, setGenre, setWritingStyle, setWorldbuilding, setCurrentStep])
   
   /**
@@ -273,4 +275,4 @@ export function useWorkConfig(options: UseWorkConfigOptions = {}): UseWorkConfig
     lastSaved,
     configVersion: config?.config_version || '1.0'
   }
-} 
+}

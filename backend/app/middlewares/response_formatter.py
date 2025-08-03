@@ -133,12 +133,10 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 
 def setup_middlewares(app):
     """设置中间件和异常处理器"""
-    from fastapi.exceptions import RequestValidationError
-    from starlette.exceptions import HTTPException
+    # 注意：异常处理器现在在 app.core.exceptions 中统一管理
+    # 这里只添加响应格式化中间件（如果需要的话）
+    # app.add_middleware(ResponseFormatterMiddleware)
     
-    # 添加响应格式化中间件
-    app.add_middleware(ResponseFormatterMiddleware)
-    
-    # 添加异常处理器
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    app.add_exception_handler(HTTPException, http_exception_handler) 
+    # 异常处理器已经在 app.core.exceptions.setup_exception_handlers 中设置
+    # 避免重复注册导致冲突
+    pass 

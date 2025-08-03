@@ -1,11 +1,15 @@
 import { atom } from 'jotai';
-import { WorldSetting } from '@/pages/workCreation/worldbuilding/types';
+import { WorldSetting } from '@/pages/workspace/workCreation/worldbuilding/types';
 
 // 作品基本信息类型
 export interface WorkBasicInfo {
   workTitle: string;
   selectedGenre: string;
   selectedStyle: string;
+  coreSellingPoint?: string;
+  targetAudience?: string;
+  protagonistArchetype?: string;
+  coreTheme?: string;
 }
 
 // 世界观配置类型
@@ -45,7 +49,11 @@ const initialWorkConfig: WorkConfiguration = {
   basicInfo: {
     workTitle: '',
     selectedGenre: '',
-    selectedStyle: ''
+    selectedStyle: '',
+    coreSellingPoint: '',
+    targetAudience: '',
+    protagonistArchetype: '',
+    coreTheme: ''
   },
   worldbuilding: {
     worldType: '',
@@ -197,4 +205,4 @@ export const convertToApiFormat = (config: WorkConfiguration) => {
       }
     }
   };
-}; 
+};

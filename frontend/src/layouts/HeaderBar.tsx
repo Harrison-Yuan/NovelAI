@@ -28,8 +28,6 @@ import { languageAtom } from '@/store';
 // 工作台导航菜单项 - 更新为新的功能模块
 const workspaceNavigation = [
   // { name: "世界观构建系统", href: "/workspace/worldbuilding-os", icon: "public" },
-  { name: "角色矩阵", href: "/workspace/character-matrix", icon: "people" },
-  { name: "叙事引擎", href: "/workspace/narrative-engine", icon: "auto_stories" },
   { name: "我的作品", href: "/workspace/works", icon: "library_books" },
 ];
 

@@ -16,4 +16,7 @@ export { NavbarMenu } from './navbar-menu';
 export { OtpInput } from './otp-input';
 export { PricingCard } from './pricing-card';
 export { Tooltip } from './tooltip';
-export { ModernTooltip } from './modern-tooltip'; 
+export { ModernTooltip } from './modern-tooltip';
+export { Tabs, TabsList, TabsTrigger, TabsContent } from './tabs';
+export { default as message, MessageProvider, useMessage } from './message';
+export type { MessageApi, MessageConfig, MessageType } from './message'; 

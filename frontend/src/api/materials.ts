@@ -1,13 +1,13 @@
-import request from '@/utils/request';
+import fetchApi from '@/utils/fetchClient';
 
 // 获取素材列表
 export function fetchMaterials(params?: { skip?: number; limit?: number; type?: string }) {
-  return request.get('/materials/list', { params });
+  return fetchApi.get('/materials/list', { params });
 }
 
 // 创建素材
 export function createMaterial(data: any) {
-  return request.post('/materials/create', data);
+  return fetchApi.post('/materials/create', data);
 }
 
 // 获取素材详情
@@ -19,7 +19,7 @@ export function getMaterial(id: string) {
       code: 400
     });
   }
-  return request.get(`/materials/${id}`);
+  return fetchApi.get(`/materials/${id}`);
 }
 
 // 更新素材
@@ -31,7 +31,7 @@ export function updateMaterial(id: string, data: any) {
       code: 400
     });
   }
-  return request.put(`/materials/${id}`, data);
+  return fetchApi.put(`/materials/${id}`, data);
 }
 
 // 删除素材
@@ -45,9 +45,9 @@ export function deleteMaterial(id: string) {
     });
   }
 
-  return request.delete(`/materials/${id}`, {
+  return fetchApi.delete(`/materials/${id}`, {
     headers: {
       'Content-Type': 'application/json'
     }
   });
-} 
+}

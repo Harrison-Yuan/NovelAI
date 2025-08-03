@@ -60,10 +60,14 @@ class Work(Base):
 
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     
-    # 作品基本信息三个核心字段
+    # 作品基本信息核心字段
     work_name = Column(String(255), nullable=False, comment="作品名称")
     novel_genre = Column(String(50), nullable=False, comment="小说类型") 
     writing_style = Column(String(50), nullable=False, comment="写作风格")
+    core_selling_point = Column(String(500), nullable=True, comment="核心卖点")
+    target_audience = Column(String(500), nullable=True, comment="目标读者")
+    protagonist_archetype = Column(String(500), nullable=True, comment="主角原型")
+    core_theme = Column(String(500), nullable=True, comment="核心主题")
     
     # 扩展信息字段(JSON格式，支持未来扩展)
     basic_info_extra = Column(JSON, default={}, comment="基本信息扩展字段")
@@ -187,17 +191,26 @@ class AuditLog(Base):
 # ===================== DeepSeek 相关模型 =====================
 
 class CallType(str, enum.Enum):
-    """DeepSeek调用类型枚举"""
+    """DeepSeek API调用类型枚举"""
     INSPIRATION = "inspiration"          # 小说灵感生成
     WORLDBUILDING_INSPIRATION = "worldbuilding_inspiration"  # 世界观灵感生成
     OUTLINE_MAIN = "outline_main"        # 主大纲生成  
     OUTLINE_CHAPTER = "outline_chapter"  # 章节细纲生成
+    OUTLINE_STREAM = "outline_stream"    # 流式大纲生成
+    OUTLINE_GENERATION = "outline_generation"  # 大纲生成（通用）
     CHARACTER_CREATE = "character_create"  # 角色创建
     CHARACTER_DEVELOP = "character_develop"  # 角色发展
     WORLDBUILDING = "worldbuilding"      # 世界观构建
     WRITING_ASSIST = "writing_assist"    # 写作辅助
     PLOT_DEVELOP = "plot_develop"        # 情节发展
     DIALOGUE = "dialogue"                # 对话生成
+    WORK_TITLE = "work_title"            # 作品名称生成
+    PROTAGONIST_ARCHETYPE = "protagonist_archetype"  # 主角原型生成
+    CORE_THEME = "core_theme"            # 核心主题生成
+    CORE_CONFLICT = "core_conflict"      # 核心冲突生成
+    MAIN_PLOT_CONFLICT = "main_plot_conflict"  # 主线冲突生成
+    EPISODIC_CONFLICT = "episodic_conflict"    # 情景冲突生成
+    INTERNAL_CONFLICT = "internal_conflict"    # 内在冲突生成
     OTHER = "other"                      # 其他类型
 
 class PromptTemplate(Base):
@@ -205,7 +218,7 @@ class PromptTemplate(Base):
     __tablename__ = "prompt_templates"
     
     id = Column(Integer, primary_key=True, index=True)
-    call_type = Column(Enum(CallType), nullable=False, unique=True, index=True)
+    call_type = Column(Enum(CallType), nullable=False, index=True)
     name = Column(String(100), nullable=False, comment="模板名称")
     description = Column(String(500), comment="模板描述")
     system_prompt = Column(Text, nullable=False, comment="系统提示词")
@@ -213,11 +226,22 @@ class PromptTemplate(Base):
     max_tokens = Column(Integer, default=2048, comment="最大token数")
     temperature = Column(Float, default=0.7, comment="温度参数")
     is_active = Column(Boolean, default=True, comment="是否启用")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True, comment="用户ID，为空表示系统默认模板")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     
+    # 添加用户关系
+    user = relationship("User", foreign_keys=[user_id])
+    
+    # 添加复合唯一约束：同一用户的同一类型只能有一个模板
+    __table_args__ = (
+        # 对于用户模板，call_type + user_id 必须唯一
+        # 对于系统模板（user_id为NULL），call_type 必须唯一
+        # 这里我们使用数据库级别的约束来处理
+    )
+    
     def __repr__(self):
-        return f"<PromptTemplate(call_type={self.call_type}, name={self.name})>"
+        return f"<PromptTemplate(call_type={self.call_type}, name={self.name}, user_id={self.user_id})>"
 
 class DeepSeekSession(Base):
     """DeepSeek会话管理表，用于保持上下文连续性"""
@@ -269,4 +293,143 @@ class DeepSeekCall(Base):
     user = relationship("User", foreign_keys=[user_id])
     
     def __repr__(self):
-        return f"<DeepSeekCall(id={self.id}, session_id={self.session_id}, call_type={self.call_type})>" 
+        return f"<DeepSeekCall(id={self.id}, session_id={self.session_id}, call_type={self.call_type})>"
+
+# ===================== 角色、大纲、素材模型 =====================
+
+class Character(Base):
+    """角色模型"""
+    __tablename__ = "characters"
+    
+    id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
+    name = Column(String(255), nullable=False, comment="角色名称")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    
+    # 角色基本信息
+    description = Column(Text, comment="角色描述")
+    personality = Column(Text, comment="性格特征")
+    background = Column(Text, comment="背景故事")
+    
+    # 扩展字段(JSON格式，支持未来扩展)
+    character_extra = Column(JSON, default={}, comment="角色扩展字段")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    
+    def __init__(self, **kwargs):
+        """
+        初始化角色模型，自动生成哈希ID
+        
+        Args:
+            **kwargs: 模型属性
+        """
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<Character(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
+class Outline(Base):
+    """大纲模型"""
+    __tablename__ = "outlines"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False, comment="大纲标题")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    
+    # 大纲结构数据
+    structure = Column(JSON, nullable=False, comment="大纲结构数据")
+    generation_prompt = Column(Text, comment="生成提示词")
+    generation_context = Column(JSON, default={}, comment="生成上下文数据")
+    
+    # 扩展字段(JSON格式，支持未来扩展)
+    outline_extra = Column(JSON, default={}, comment="大纲扩展字段")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    
+    def __repr__(self):
+        return f"<Outline(id={self.id}, title='{self.title}', work_id={self.work_id})>"
+
+class Material(Base):
+    """素材模型"""
+    __tablename__ = "materials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, comment="素材名称")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    
+    # 素材内容
+    content = Column(Text, comment="素材内容")
+    type = Column(String(50), comment="素材类型")
+    tags = Column(JSON, default=[], comment="标签列表")
+    
+    # 扩展字段
+    material_extra = Column(JSON, default={}, comment="素材扩展字段")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    
+    def __repr__(self):
+        return f"<Material(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
+
+class WorkConflictSystem(Base):
+    """作品矛盾体系模型"""
+    __tablename__ = "work_conflict_systems"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, unique=True, index=True, comment="所属作品ID")
+    
+    # 核心冲突
+    core_conflict = Column(Text, comment="核心冲突描述")
+    core_conflict_theme = Column(String(50), comment="核心冲突主题")
+    
+    # 主线冲突
+    main_plot_conflicts = Column(JSON, default=[], comment="主线冲突列表")
+    
+    # 情景冲突
+    episodic_conflicts = Column(JSON, default=[], comment="情景冲突列表")
+    
+    # 内在冲突
+    internal_conflicts = Column(JSON, default=[], comment="内在冲突列表")
+    
+    # 故事结构中的冲突设置
+    story_structure = Column(JSON, default={}, comment="故事结构冲突设置")
+    
+    # 矛盾分布策略
+    conflict_distribution = Column(JSON, default={}, comment="矛盾在章节中的分布策略")
+    
+    # 扩展字段
+    conflict_extra = Column(JSON, default={}, comment="矛盾体系扩展字段")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    work = relationship("Work", foreign_keys=[work_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __repr__(self):
+        return f"<WorkConflictSystem(id={self.id}, work_id={self.work_id}, user_id={self.user_id})>"

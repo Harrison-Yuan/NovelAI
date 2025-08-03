@@ -37,15 +37,21 @@ class ResourceOwnershipValidator:
         
     def __call__(
         self, 
-        resource_id: str,  # 修改为字符串类型
-        db: Session = Depends(get_db),
-        current_user: User = Depends(get_current_user)
-    ) -> Base:
+        character_id: str = None,  # 角色ID参数
+        outline_id: int = None,    # 大纲ID参数
+        material_id: int = None,   # 素材ID参数
+        work_id: str = None,       # 作品ID参数
+        current_user: User = Depends(get_current_user),
+        db: Session = Depends(get_db)
+    ) -> str:
         """
         验证当前用户是否拥有指定资源
         
         Args:
-            resource_id: 资源ID
+            character_id: 角色ID
+            outline_id: 大纲ID
+            material_id: 素材ID
+            work_id: 作品ID
             db: 数据库会话
             current_user: 当前用户
             
@@ -56,38 +62,61 @@ class ResourceOwnershipValidator:
             ResourceNotFoundException: 如果资源不存在
             HTTPException: 如果用户无权访问该资源
         """
-        # 管理员可以访问所有资源
-        if current_user.is_admin:
-            resource = db.query(self.model_class).filter(
-                getattr(self.model_class, self.resource_id_field) == resource_id
-            ).first()
-            if not resource:
-                raise ResourceNotFoundException(f"{self.model_class.__name__} with ID {resource_id} not found")
-            return resource
-            
-        # 普通用户只能访问自己的资源
-        resource = db.query(self.model_class).filter(
-            getattr(self.model_class, self.resource_id_field) == resource_id,
-            getattr(self.model_class, self.user_id_field) == current_user.id
-        ).first()
+        # 根据模型类型确定使用哪个ID参数
+        resource_id = None
+        if self.model_class.__name__ == 'Character' and character_id:
+            resource_id = character_id
+        elif self.model_class.__name__ == 'Outline' and outline_id:
+            resource_id = outline_id
+        elif self.model_class.__name__ == 'Material' and material_id:
+            resource_id = material_id
+        elif self.model_class.__name__ == 'Work' and work_id:
+            resource_id = work_id
         
-        if not resource:
-            # 检查资源是否存在但不属于当前用户
-            resource_exists = db.query(self.model_class).filter(
-                getattr(self.model_class, self.resource_id_field) == resource_id
-            ).first() is not None
-            
-            if resource_exists:
-                # 资源存在但不属于当前用户
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"No permission to access this {self.model_class.__name__}"
-                )
-            else:
-                # 资源不存在
-                raise ResourceNotFoundException(f"{self.model_class.__name__} with ID {resource_id} not found")
+        if resource_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Missing required ID parameter for {self.model_class.__name__}"
+            )
+        
+        # 使用临时会话进行权限验证
+        from app.db.session import SessionLocal
+        temp_db = SessionLocal()
+        try:
+            # 管理员可以访问所有资源
+            if current_user.is_admin:
+                resource = temp_db.query(self.model_class).filter(
+                    getattr(self.model_class, self.resource_id_field) == resource_id
+                ).first()
+                if not resource:
+                    raise ResourceNotFoundException(f"{self.model_class.__name__} with ID {resource_id} not found")
+                return resource_id
                 
-        return resource
+            # 普通用户只能访问自己的资源
+            resource = temp_db.query(self.model_class).filter(
+                getattr(self.model_class, self.resource_id_field) == resource_id,
+                getattr(self.model_class, self.user_id_field) == current_user.id
+            ).first()
+            
+            if not resource:
+                # 检查资源是否存在但不属于当前用户
+                resource_exists = temp_db.query(self.model_class).filter(
+                    getattr(self.model_class, self.resource_id_field) == resource_id
+                ).first() is not None
+                
+                if resource_exists:
+                    # 资源存在但不属于当前用户
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"No permission to access this {self.model_class.__name__}"
+                    )
+                else:
+                    # 资源不存在
+                    raise ResourceNotFoundException(f"{self.model_class.__name__} with ID {resource_id} not found")
+                    
+            return resource_id
+        finally:
+            temp_db.close()
 
 def validate_resource_ownership(model_class: Type[Base], resource_id_field: str = "id", user_id_field: str = "user_id"):
     """
@@ -101,4 +130,4 @@ def validate_resource_ownership(model_class: Type[Base], resource_id_field: str 
     Returns:
         资源所有权验证器
     """
-    return ResourceOwnershipValidator(model_class, resource_id_field, user_id_field) 
+    return ResourceOwnershipValidator(model_class, resource_id_field, user_id_field)

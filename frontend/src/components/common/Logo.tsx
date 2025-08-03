@@ -100,11 +100,6 @@ export default function Logo({
 
       {/* 文字标志 */}
       <div className={`font-bold ${textSizeClasses[size]}`}>
-        {/* <span
-          className={`bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent`}
-        >
-          AINovel
-        </span> */}
         <div className="text-2xl font-bold bg-gradient-to-r from-indigo-400 to-purple-300 bg-clip-text text-transparent">
           AINovel
         </div>

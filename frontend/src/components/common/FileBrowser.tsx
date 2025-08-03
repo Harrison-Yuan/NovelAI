@@ -4,6 +4,7 @@ import FileUploader from './FileUploader';
 import { Folder, Image, File, Trash2, ExternalLink, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { Card, Alert } from '@/components/ui';
 
 interface FileBrowserProps {
   /** 文件夹路径 */
@@ -142,12 +143,17 @@ function FileBrowser({
           <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
         </div>
       ) : error ? (
-        <div className="bg-red-900/20 border border-red-800 rounded-md p-4 text-red-400 text-center">
-          {error}
-          <Button onClick={refreshFiles} variant="ghost" size="sm" className="ml-2">
-            重试
-          </Button>
-        </div>
+        <Card className="my-4 p-4">
+          <Alert variant="destructive">
+            <p className="font-medium">加载失败</p>
+            <p>{error}</p>
+          </Alert>
+          <div className="mt-4 flex justify-center">
+            <Button onClick={refreshFiles} variant="outline" size="sm">
+              重试
+            </Button>
+          </div>
+        </Card>
       ) : files.length === 0 ? (
         <div className="border border-gray-700 rounded-md p-8 text-center">
           <Folder className="w-12 h-12 text-gray-600 mx-auto mb-3" />

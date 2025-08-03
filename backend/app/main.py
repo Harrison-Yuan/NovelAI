@@ -18,6 +18,10 @@ from app.core.settings import (
 from app.db.session import engine
 from app.models import Base, User, Work  # 从models.py导入Base和模型
 from app.middlewares.audit_middleware import AuditMiddleware
+from app.middlewares.security_middleware import SecurityMiddleware
+
+# 导入新的异常处理器
+from app.core.exceptions import setup_exception_handlers
 
 # 配置日志
 logging.basicConfig(
@@ -97,6 +101,12 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if ENV == "development" else None,  # 仅在开发环境启用ReDoc
     )
     
+    # 设置异常处理器 - 必须在其他设置之前
+    setup_exception_handlers(app)
+    
+    # 添加安全防护中间件 - 应该在请求处理的最前面
+    app.add_middleware(SecurityMiddleware)
+    
     # 添加请求体解析中间件
     app.add_middleware(RequestBodyMiddleware)
     
@@ -148,6 +158,13 @@ def create_app() -> FastAPI:
         from app.core.http_client import get_http_manager
         http_manager = get_http_manager()
         logger.info("HTTP客户端管理器已初始化")
+        
+        # 启动异步任务服务
+        from app.services.async_task_service import get_async_task_service
+        async_task_service = get_async_task_service()
+        await async_task_service.start()
+        logger.info("异步任务服务已启动")
+        
         logger.info("应用启动完成")
     
     # 添加应用关闭事件
@@ -155,6 +172,13 @@ def create_app() -> FastAPI:
     async def shutdown_event():
         """应用关闭时执行的操作"""
         logger.info("应用关闭中...")
+        
+        # 停止异步任务服务
+        from app.services.async_task_service import get_async_task_service
+        async_task_service = get_async_task_service()
+        await async_task_service.stop()
+        logger.info("异步任务服务已停止")
+        
         # 清理HTTP客户端连接池
         from app.core.http_client import cleanup_http_manager
         await cleanup_http_manager()
@@ -167,4 +191,4 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True) 
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
