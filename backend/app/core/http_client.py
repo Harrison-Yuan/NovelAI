@@ -3,12 +3,13 @@ HTTP客户端管理器
 提供全局连接池、重试机制和异步非阻塞HTTP调用
 """
 import asyncio
-import logging
 from typing import Optional, Dict, Any
 import httpx
 from contextlib import asynccontextmanager
 
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 class HTTPClientManager:

@@ -6,7 +6,6 @@ import os
 import io
 import uuid
 import json
-import logging
 from datetime import timedelta
 from typing import Dict, List, Optional, Tuple, Union, BinaryIO
 from minio import Minio
@@ -15,8 +14,9 @@ from fastapi import UploadFile, HTTPException, status
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-# 配置日志
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 # 加载环境变量
 # 先尝试从应用根目录加载，然后尝试今app目录加载

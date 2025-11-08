@@ -1,9 +1,9 @@
 import openai
 import os
-import logging
 
-# 配置日志
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 # 尝试从环境变量获取API密钥
 openai.api_key = os.getenv("OPENAI_API_KEY", "")

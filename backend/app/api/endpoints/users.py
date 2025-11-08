@@ -1,17 +1,17 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel, EmailStr
 from typing import Any, Dict, Optional, List
-import logging
-from app.services.verification_service import get_verification_service
-from app.services.email_service import get_email_service
 from datetime import datetime
 from sqlalchemy.orm import Session
+
+from app.core.logging_config import get_logger
+from app.services.verification_service import get_verification_service
+from app.services.email_service import get_email_service
 from app.models import User
 from app.utils.auth import get_password_hash, verify_password
 from app.api.deps import get_db, get_current_user, get_optional_current_user
 
-# 配置日志
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 router = APIRouter()
 
 # 依赖函数：从请求中获取JSON请求体

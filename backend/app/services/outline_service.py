@@ -1,10 +1,10 @@
 import time
 import json
-import logging
 from typing import List, Dict, Any, Optional, AsyncGenerator
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
+from app.core.logging_config import get_logger
 from ..models import Outline, Work, WorkWorldBuilding, WorkConflictSystem
 from ..schemas.outline import (
     OutlineCreate, 
@@ -19,7 +19,7 @@ from ..schemas.deepseek import DeepSeekCallRequest, CallType
 from .deepseek_service import DeepSeekService
 from .conflict_system_service import ConflictSystemService
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class OutlineService:
     def __init__(self, db: Session):

@@ -2,10 +2,10 @@
 支付相关API路由
 """
 import json
-import logging
+import uuid
 import traceback
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Header
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -13,35 +13,57 @@ from app.db.session import get_db
 from app.api.deps import get_current_user_id
 from app.schemas import payment as payment_schemas
 from app.services.unified_payment import UnifiedPaymentService
+from app.core.logging_config import get_logger
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # 创建支付
 @router.post("/create", response_model=payment_schemas.PaymentResponse)
 async def create_payment(
     payment_data: payment_schemas.PaymentCreate,
     db: Session = Depends(get_db),
-    user_id: int = Depends(get_current_user_id)
+    user_id: int = Depends(get_current_user_id),
+    idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key")
 ):
     """
     创建新支付
+    
+    Headers:
+        X-Idempotency-Key: 幂等键，防止重复创建（可选）
     """
-    logger.info(f"创建支付请求: user_id={user_id}, 方式={payment_data.payment_method}, 金额={payment_data.amount}")
-    logger.info(f"支付详情: 计划={payment_data.plan}, 周期={payment_data.billing_cycle}, 回调URL={payment_data.return_url}")
+    logger.info(
+        f"创建支付请求",
+        extra={
+            "user_id": user_id,
+            "payment_method": payment_data.payment_method.value,
+            "amount": payment_data.amount,
+            "plan": payment_data.plan.value,
+            "idempotency_key": idempotency_key
+        }
+    )
     
     try:
-        payment_service = UnifiedPaymentService(db)
-        result = await payment_service.create_payment(user_id, payment_data)
+        # 如果没有提供幂等键，生成一个
+        if not idempotency_key:
+            idempotency_key = uuid.uuid4().hex[:16]
         
-        logger.info(f"支付创建成功: order_id={result['order_id']}, payment_url={result.get('payment_url', '')[:30]}...")
+        payment_service = UnifiedPaymentService(db)
+        result = await payment_service.create_payment(
+            user_id, 
+            payment_data,
+            idempotency_key=idempotency_key
+        )
+        
+        logger.info(f"支付创建成功: order_id={result['order_id']}")
         return result
+    except HTTPException:
+        raise  # 重新抛出 HTTP 异常
     except Exception as e:
-        logger.error(f"创建支付失败: {str(e)}")
-        logger.error(traceback.format_exc())
+        logger.exception(f"创建支付失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"创建支付失败: {str(e)}"
+            detail="创建支付失败，请稍后重试"
         )
 
 # 查询支付状态
@@ -54,25 +76,24 @@ async def get_payment_status(
     """
     查询支付状态
     """
-    logger.info(f"查询支付状态: order_id={order_id}, user_id={user_id}")
+    logger.info(f"查询支付状态", extra={"order_id": order_id, "user_id": user_id})
     
     try:
         payment_service = UnifiedPaymentService(db)
         result = await payment_service.query_payment_status(order_id)
         if not result:
             logger.warning(f"支付不存在: order_id={order_id}")
-            raise HTTPException(status_code=404, detail="Payment not found")
+            raise HTTPException(status_code=404, detail="支付订单不存在")
         
-        logger.info(f"支付状态查询结果: order_id={order_id}, status={result.status}")
+        logger.info(f"支付状态: order_id={order_id}, status={result.status.value}")
         return result
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"查询支付状态失败: {str(e)}")
-        logger.error(traceback.format_exc())
+        logger.exception(f"查询支付状态失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"查询支付状态失败: {str(e)}"
+            detail="查询支付状态失败"
         )
 
 # 支付宝回调
@@ -124,7 +145,11 @@ async def alipay_return(request: Request, db: Session = Depends(get_db)):
 async def wechat_notify(request: Request, db: Session = Depends(get_db)):
     """
     微信支付结果通知
+    
+    微信支付会在请求头中包含签名信息，需要验证签名
     """
+    # ✅ 获取请求头（用于签名验证）
+    headers = dict(request.headers)
     # 解析JSON数据
     try:
         body = await request.body()
@@ -134,7 +159,8 @@ async def wechat_notify(request: Request, db: Session = Depends(get_db)):
         logger.info(f"解析后的微信支付回调数据: {json.dumps(callback_data, ensure_ascii=False)}")
         
         payment_service = UnifiedPaymentService(db)
-        success = await payment_service.handle_payment_callback("wechatpay", callback_data)
+        # ✅ 传递请求头用于签名验证
+        success = await payment_service.handle_payment_callback("wechatpay", callback_data, headers)
         
         if success:
             logger.info("微信支付回调处理成功")

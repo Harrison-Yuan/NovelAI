@@ -2,7 +2,6 @@
 统一支付服务
 使用统一支付模块提供支付服务
 """
-import logging
 import uuid
 from datetime import datetime
 from typing import Dict, Any, Optional, List, Union
@@ -13,8 +12,9 @@ from fastapi import HTTPException, status
 from app import models
 from app.payment import PaymentFactory, PaymentStatus, PaymentResponse
 from app.schemas import payment as payment_schemas
+from app.core.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class UnifiedPaymentService:
     """统一支付服务"""
@@ -54,25 +54,47 @@ class UnifiedPaymentService:
     
     async def create_payment(self, 
                        user_id: int, 
-                       payment_data: payment_schemas.PaymentCreate) -> Dict[str, Any]:
+                       payment_data: payment_schemas.PaymentCreate,
+                       idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         """
         创建支付
         
         Args:
             user_id: 用户ID
             payment_data: 支付数据
+            idempotency_key: 幂等键，防止重复创建
             
         Returns:
             Dict[str, Any]: 支付响应
         """
+        # ✅ 幂等性检查：防止重复创建订单
+        if idempotency_key:
+            existing_payment = self.db.query(models.Payment).filter(
+                models.Payment.user_id == user_id,
+                models.Payment.order_id.like(f"%{idempotency_key}%")
+            ).first()
+            
+            if existing_payment:
+                logger.info(f"幂等性检查：订单已存在 {existing_payment.order_id}")
+                return {
+                    "id": existing_payment.id,
+                    "payment_method": payment_schemas.PaymentMethod(existing_payment.payment_method.value),
+                    "amount": existing_payment.amount,
+                    "order_id": existing_payment.order_id,
+                    "status": payment_schemas.PaymentStatus(existing_payment.status.value),
+                    "created_at": existing_payment.created_at,
+                    "payment_url": ""  # 已存在的订单，可能没有支付链接
+                }
+        
         # 计算金额
         amount = payment_data.amount
         if amount == 0:
             amount = self._get_plan_amount(payment_data.plan, payment_data.billing_cycle)
         
-        # 生成订单ID
-        order_id = self._generate_order_id()
+        # 生成订单ID（包含幂等键）
+        order_id = self._generate_order_id() if not idempotency_key else f"AINovel_{idempotency_key}_{int(datetime.now().timestamp())}"
         
+        # ❌ 问题：应该在事务中一起提交
         # 创建支付记录
         payment = models.Payment(
             user_id=user_id,
@@ -83,7 +105,8 @@ class UnifiedPaymentService:
         )
         
         self.db.add(payment)
-        self.db.commit()
+        # 注意：这里先不 commit，等支付创建成功后再提交
+        self.db.flush()  # 获取 ID 但不提交
         self.db.refresh(payment)
         
         # 获取对应的支付提供者
@@ -107,27 +130,40 @@ class UnifiedPaymentService:
         )
         
         if not payment_response.success:
-            # 支付创建失败，更新状态
+            # 支付创建失败，更新状态并回滚
             payment.status = models.PaymentStatus.FAILED
-            self.db.commit()
+            self.db.rollback()
             
+            logger.error(f"创建支付失败: order_id={order_id}, error={payment_response.error_message}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"创建支付失败: {payment_response.error_message}"
             )
         
-        # 创建订阅（支付成功后激活）
-        subscription_end_date = self._calculate_subscription_end_date(payment_data.billing_cycle)
-        subscription = models.Subscription(
-            user_id=user_id,
-            plan=models.SubscriptionPlan(payment_data.plan.value),
-            billing_cycle=models.BillingCycle(payment_data.billing_cycle.value),
-            is_active=False,  # 支付成功后激活
-            end_date=subscription_end_date
-        )
-        
-        self.db.add(subscription)
-        self.db.commit()
+        try:
+            # 创建订阅（支付成功后激活）
+            subscription_end_date = self._calculate_subscription_end_date(payment_data.billing_cycle)
+            subscription = models.Subscription(
+                user_id=user_id,
+                plan=models.SubscriptionPlan(payment_data.plan.value),
+                billing_cycle=models.BillingCycle(payment_data.billing_cycle.value),
+                is_active=False,  # 支付成功后激活
+                end_date=subscription_end_date
+            )
+            
+            self.db.add(subscription)
+            # ✅ 改进：在一个事务中提交支付和订阅
+            self.db.commit()
+            
+            logger.info(f"支付订单创建成功: order_id={order_id}, payment_url={payment_response.payment_url}")
+            
+        except Exception as e:
+            self.db.rollback()
+            logger.exception(f"保存订单失败: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="保存订单失败"
+            )
         
         # 返回支付响应
         return {
@@ -140,19 +176,25 @@ class UnifiedPaymentService:
             "payment_url": payment_response.payment_url
         }
     
-    async def handle_payment_callback(self, 
-                                provider_name: str, 
-                                data: Union[Dict[str, Any], str]) -> bool:
+    async def handle_payment_callback(
+        self, 
+        provider_name: str, 
+        data: Union[Dict[str, Any], str],
+        headers: Optional[Dict[str, str]] = None
+    ) -> bool:
         """
         处理支付回调
         
         Args:
             provider_name: 支付提供者名称
             data: 回调数据
+            headers: 请求头（用于签名验证，微信支付需要）
             
         Returns:
             bool: 处理是否成功
         """
+        logger.info(f"处理 {provider_name} 支付回调")
+        
         # 获取支付提供者
         provider = PaymentFactory.get_provider(provider_name)
         if not provider:
@@ -160,7 +202,11 @@ class UnifiedPaymentService:
             return False
         
         # 处理回调
-        callback_response = await provider.process_callback(data)
+        # ✅ 对于微信支付，传递请求头用于签名验证
+        if provider_name == "wechatpay" and headers:
+            callback_response = await provider.process_callback(data, headers)
+        else:
+            callback_response = await provider.process_callback(data)
         
         if not callback_response.success:
             logger.error(f"处理支付回调失败: {callback_response.error_message}")
@@ -175,23 +221,34 @@ class UnifiedPaymentService:
             logger.error(f"找不到订单: {callback_response.order_id}")
             return False
         
-        # 更新支付状态
-        if callback_response.status == PaymentStatus.SUCCESS:
-            payment.status = models.PaymentStatus.SUCCESS
-            payment.transaction_id = callback_response.transaction_id
-            
-            # 记录回调数据
-            payment.callback_data = callback_response.raw_data
-            
-            # 激活订阅
-            self._activate_subscription(payment.user_id)
+        # ✅ 幂等性检查：防止重复处理回调
+        if payment.status == models.PaymentStatus.SUCCESS:
+            logger.info(f"订单已处理: {callback_response.order_id}，跳过重复处理")
+            return True  # 返回成功，避免支付平台重复回调
         
-        elif callback_response.status == PaymentStatus.CANCELLED:
-            payment.status = models.PaymentStatus.CANCELLED
-            payment.callback_data = callback_response.raw_data
-        
-        self.db.commit()
-        return True
+        try:
+            # ✅ 使用事务确保数据一致性
+            # 更新支付状态
+            if callback_response.status == PaymentStatus.SUCCESS:
+                payment.status = models.PaymentStatus.SUCCESS
+                payment.transaction_id = callback_response.transaction_id
+                payment.callback_data = callback_response.raw_data
+                
+                # 激活订阅
+                self._activate_subscription(payment.user_id)
+            
+            elif callback_response.status == PaymentStatus.CANCELLED:
+                payment.status = models.PaymentStatus.CANCELLED
+                payment.callback_data = callback_response.raw_data
+            
+            self.db.commit()
+            logger.info(f"支付回调处理成功: order_id={callback_response.order_id}, status={callback_response.status}")
+            return True
+            
+        except Exception as e:
+            self.db.rollback()
+            logger.exception(f"处理支付回调失败: {e}")
+            return False
     
     async def query_payment_status(self, order_id: str) -> Optional[payment_schemas.PaymentStatusResponse]:
         """

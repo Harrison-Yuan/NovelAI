@@ -1,0 +1,200 @@
+# Docker Compose for Infrastructure Services
+# 基础服务配置 - 用于本地开发环境
+# 只包含基础服务，应用程序本地调试时单独启动
+
+version: '3.8'
+
+services:
+  # PostgreSQL 数据库
+  postgres:
+    image: postgres:15-alpine
+    container_name: ainovel-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ainovel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ainovel_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-ainovel}
+      POSTGRES_INITDB_ARGS: "-E UTF8 --locale=en_US.UTF-8"
+      # PostgreSQL 性能优化
+      POSTGRES_SHARED_BUFFERS: 256MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 1GB
+      POSTGRES_WORK_MEM: 16MB
+      POSTGRES_MAINTENANCE_WORK_MEM: 128MB
+      POSTGRES_MAX_CONNECTIONS: 100
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-scripts:/docker-entrypoint-initdb.d
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ainovel} -d ${POSTGRES_DB:-ainovel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ainovel-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # MinIO 对象存储
+  minio:
+    image: minio/minio:latest
+    container_name: ainovel-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
+      MINIO_BROWSER: "on"
+      # 性能优化
+      MINIO_API_REQUESTS_MAX: 10000
+      MINIO_API_REQUESTS_DEADLINE: 10s
+    volumes:
+      - minio_data:/data
+    ports:
+      - "${MINIO_PORT:-9000}:9000"      # API 端口
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"  # Web 控制台端口
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ainovel-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # MinIO 初始化服务 (创建 buckets)
+  minio-init:
+    image: minio/mc:latest
+    container_name: ainovel-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set myminio http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
+      mc mb myminio/ainovel-public --ignore-existing;
+      mc mb myminio/ainovel-private --ignore-existing;
+      mc anonymous set download myminio/ainovel-public;
+      echo 'MinIO buckets initialized successfully';
+      exit 0;
+      "
+    networks:
+      - ainovel-network
+    restart: "no"
+
+  # Redis 缓存 (可选 - 用于会话存储、缓存等)
+  redis:
+    image: redis:7-alpine
+    container_name: ainovel-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save 60 1000
+      --save 300 100
+      --save 3600 1
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ainovel-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # MailHog (开发环境邮件测试工具)
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: ainovel-mailhog
+    restart: unless-stopped
+    ports:
+      - "${MAILHOG_SMTP_PORT:-1025}:1025"  # SMTP 端口
+      - "${MAILHOG_UI_PORT:-8025}:8025"    # Web UI 端口
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8025"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - ainovel-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # PgAdmin (PostgreSQL 管理工具 - 可选)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: ainovel-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@ainovel.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ainovel-network
+    profiles:
+      - admin
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# 数据卷
+volumes:
+  postgres_data:
+    driver: local
+    name: ainovel-postgres-data
+  minio_data:
+    driver: local
+    name: ainovel-minio-data
+  redis_data:
+    driver: local
+    name: ainovel-redis-data
+  pgadmin_data:
+    driver: local
+    name: ainovel-pgadmin-data
+
+# 网络
+networks:
+  ainovel-network:
+    driver: bridge
+    name: ainovel-network
+

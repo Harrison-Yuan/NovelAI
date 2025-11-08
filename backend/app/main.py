@@ -1,4 +1,3 @@
-import logging
 from typing import List
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,12 +22,12 @@ from app.middlewares.security_middleware import SecurityMiddleware
 # 导入新的异常处理器
 from app.core.exceptions import setup_exception_handlers
 
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO if DEBUG else logging.WARNING,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
-logger = logging.getLogger(__name__)
+# 导入日志配置
+from app.core.logging_config import setup_logging, get_logger
+
+# 初始化日志系统
+setup_logging()
+logger = get_logger(__name__)
 
 # 确保数据库表存在
 def setup_db():

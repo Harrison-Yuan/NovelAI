@@ -2,7 +2,6 @@
 支付宝支付提供者实现
 """
 import json
-import logging
 from typing import Any, Dict, Optional, Union
 from alipay.aop.api.DefaultAlipayClient import DefaultAlipayClient
 from alipay.aop.api.domain.AlipayTradePagePayModel import AlipayTradePagePayModel
@@ -15,35 +14,58 @@ from alipay.aop.api.request.AlipayTradeQueryRequest import AlipayTradeQueryReque
 from alipay.aop.api.request.AlipayTradeRefundRequest import AlipayTradeRefundRequest
 
 from app.payment.base import PaymentProvider, PaymentResponse, CallbackResponse, PaymentStatus
-from app.core.settings import AppSettings
+from app.core.settings import AppSettings, ALIPAY_APP_ID, ALIPAY_APP_PRIVATE_KEY, ALIPAY_ALIPAY_PUBLIC_KEY, ALIPAY_SANDBOX, ALIPAY_NOTIFY_URL, ALIPAY_RETURN_URL
+from app.core.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class AlipayProvider(PaymentProvider):
     """支付宝支付提供者"""
     
-    def __init__(self, settings: AppSettings):
+    def __init__(self, settings: AppSettings = None):
         """
         初始化支付宝支付提供者
         
         Args:
-            settings: 应用配置
+            settings: 应用配置（可选，默认从全局配置加载）
         """
         self.settings = settings
         
+        # 验证配置
+        self._validate_config()
+        
         # 初始化支付宝客户端
         self.client = None
-        if settings.ALIPAY_APP_ID and settings.ALIPAY_APP_PRIVATE_KEY and settings.ALIPAY_ALIPAY_PUBLIC_KEY:
-            self.client = DefaultAlipayClient(
-                serverUrl="https://openapi.alipay.com/gateway.do" if not settings.ALIPAY_SANDBOX else "https://openapi.alipaydev.com/gateway.do",
-                appId=settings.ALIPAY_APP_ID,
-                alipayPublicKey=settings.ALIPAY_ALIPAY_PUBLIC_KEY,
-                privateKey=settings.ALIPAY_APP_PRIVATE_KEY,
-                signType="RSA2",
-                charset="utf-8"
-            )
+        if ALIPAY_APP_ID and ALIPAY_APP_PRIVATE_KEY and ALIPAY_ALIPAY_PUBLIC_KEY:
+            try:
+                self.client = DefaultAlipayClient(
+                    serverUrl="https://openapi.alipaydev.com/gateway.do" if ALIPAY_SANDBOX else "https://openapi.alipay.com/gateway.do",
+                    appId=ALIPAY_APP_ID,
+                    alipayPublicKey=ALIPAY_ALIPAY_PUBLIC_KEY,
+                    privateKey=ALIPAY_APP_PRIVATE_KEY,
+                    signType="RSA2",
+                    charset="utf-8"
+                )
+                logger.info("支付宝客户端初始化成功")
+            except Exception as e:
+                logger.exception(f"初始化支付宝客户端失败: {e}")
         else:
             logger.warning("支付宝配置不完整，无法初始化客户端")
+    
+    def _validate_config(self) -> None:
+        """验证支付宝配置"""
+        missing = []
+        if not ALIPAY_APP_ID:
+            missing.append("ALIPAY_APP_ID")
+        if not ALIPAY_APP_PRIVATE_KEY:
+            missing.append("ALIPAY_APP_PRIVATE_KEY")
+        if not ALIPAY_ALIPAY_PUBLIC_KEY:
+            missing.append("ALIPAY_ALIPAY_PUBLIC_KEY")
+        
+        if missing:
+            logger.warning(f"支付宝配置缺失: {', '.join(missing)}")
+        else:
+            logger.info("支付宝配置验证通过")
     
     @property
     def provider_name(self) -> str:
@@ -92,8 +114,8 @@ class AlipayProvider(PaymentProvider):
                 model.subject = description
                 model.product_code = "FAST_INSTANT_TRADE_PAY"
                 
-                request = AlipayTradePagePayRequest(notify_url=notify_url or self.settings.ALIPAY_NOTIFY_URL)
-                request.set_return_url(return_url or self.settings.ALIPAY_RETURN_URL)
+                request = AlipayTradePagePayRequest(notify_url=notify_url or ALIPAY_NOTIFY_URL)
+                request.set_return_url(return_url or ALIPAY_RETURN_URL)
                 request.set_biz_model(model)
                 
                 response = self.client.page_execute(request, http_method="GET")
@@ -114,7 +136,7 @@ class AlipayProvider(PaymentProvider):
                 model.subject = description
                 model.product_code = "QUICK_MSECURITY_PAY"
                 
-                request = AlipayTradeAppPayRequest(notify_url=notify_url or self.settings.ALIPAY_NOTIFY_URL)
+                request = AlipayTradeAppPayRequest(notify_url=notify_url or ALIPAY_NOTIFY_URL)
                 request.set_biz_model(model)
                 
                 response = self.client.sdk_execute(request)
@@ -144,6 +166,42 @@ class AlipayProvider(PaymentProvider):
                 error_message=f"创建支付失败: {str(e)}"
             )
     
+    def _verify_alipay_signature(self, data: Dict[str, Any]) -> bool:
+        """
+        验证支付宝签名
+        
+        Args:
+            data: 回调数据
+            
+        Returns:
+            bool: 签名是否有效
+        """
+        if not self.client:
+            logger.warning("支付宝客户端未初始化，无法验证签名")
+            return False
+        
+        try:
+            # 提取签名
+            sign = data.get("sign")
+            if not sign:
+                logger.warning("回调数据中缺少签名")
+                return False
+            
+            # 移除sign和sign_type参数
+            verify_data = {k: v for k, v in data.items() if k not in ["sign", "sign_type"]}
+            
+            # 使用支付宝SDK验证签名
+            is_valid = self.client.verify(verify_data, sign)
+            
+            if not is_valid:
+                logger.warning("支付宝签名验证失败")
+            
+            return is_valid
+            
+        except Exception as e:
+            logger.exception(f"验证支付宝签名时发生错误: {e}")
+            return False
+    
     async def process_callback(self, data: Union[Dict[str, Any], str]) -> CallbackResponse:
         """
         处理支付宝回调
@@ -157,6 +215,16 @@ class AlipayProvider(PaymentProvider):
         try:
             # 确保data是字典类型
             callback_data = data if isinstance(data, dict) else dict(data)
+            
+            # ✅ 验证签名
+            if not self._verify_alipay_signature(callback_data):
+                logger.error("支付宝回调签名验证失败")
+                return CallbackResponse(
+                    success=False,
+                    order_id=callback_data.get("out_trade_no", "unknown"),
+                    status=PaymentStatus.FAILED,
+                    error_message="签名验证失败"
+                )
             
             order_id = callback_data.get("out_trade_no")
             trade_status = callback_data.get("trade_status")
@@ -172,8 +240,7 @@ class AlipayProvider(PaymentProvider):
             elif trade_status == "TRADE_FINISHED":
                 status = PaymentStatus.SUCCESS
             
-            # 验证签名
-            # 实际应用中应该验证签名，这里简化处理
+            logger.info(f"支付宝回调处理成功: order_id={order_id}, status={status.value}")
             
             return CallbackResponse(
                 success=True,
@@ -185,10 +252,10 @@ class AlipayProvider(PaymentProvider):
             )
             
         except Exception as e:
-            logger.exception(f"处理支付宝回调失败: {str(e)}")
+            logger.exception(f"处理支付宝回调失败: {e}")
             return CallbackResponse(
                 success=False,
-                order_id=callback_data.get("out_trade_no", "unknown"),
+                order_id=callback_data.get("out_trade_no", "unknown") if isinstance(data, dict) or hasattr(data, 'get') else "unknown",
                 status=PaymentStatus.FAILED,
                 error_message=f"处理回调失败: {str(e)}"
             )

@@ -1,12 +1,13 @@
 import asyncio
-import logging
 from typing import Dict, Any, Optional, Callable
 from datetime import datetime
 from sqlalchemy.orm import Session
+
+from app.core.logging_config import get_logger
 from app.db.session import get_db
 from app.models import Work, DeepSeekCall, DeepSeekSession
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class AsyncTaskService:
     """异步任务处理服务"""

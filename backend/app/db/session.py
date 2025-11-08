@@ -1,4 +1,3 @@
-import logging
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import Session
@@ -12,10 +11,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 from app.core.settings import (
     DATABASE_URL, DATABASE_TYPE, ENV
 )
+from app.core.logging_config import get_logger
 
-# 配置日志
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.WARNING)
+logger = get_logger(__name__)
 
 # 导出用于 Alembic 迁移
 SQLALCHEMY_DATABASE_URL = DATABASE_URL
@@ -23,36 +21,17 @@ SQLALCHEMY_DATABASE_URL = DATABASE_URL
 logger.info(f"数据库类型: {DATABASE_TYPE}")
 logger.info(f"数据库URL: {DATABASE_URL}")
 
-# 根据数据库类型配置引擎参数
-if DATABASE_TYPE.lower() == "postgresql":
-    # PostgreSQL特定配置（优化并发处理）
-    engine_kwargs = {
-        "pool_size": 20,  # 增加连接池大小以支持更多并发
-        "max_overflow": 30,  # 允许更多的溢出连接
-        "pool_recycle": 3600,  # 连接回收时间(秒)
-        "pool_pre_ping": True,  # 连接前ping测试
-        "pool_timeout": 30,  # 获取连接的超时时间
-        "echo": False  # 禁用SQL输出
-    }
-    logger.info("使用PostgreSQL数据库（优化并发配置）")
-elif DATABASE_TYPE.lower() == "sqlite":
-    # SQLite特定配置（优化并发处理）
-    engine_kwargs = {
-        "connect_args": {
-            "check_same_thread": False,  # 允许多线程访问
-            "timeout": 20,  # 数据库锁定超时时间
-        },
-        "pool_size": 10,  # SQLite也设置连接池
-        "max_overflow": 20,
-        "pool_recycle": 1800,
-        "pool_pre_ping": True,
-        "echo": False  # 禁用SQL输出，减少日志量
-    }
-    logger.info("使用SQLite数据库（优化并发配置）")
-else:
-    # 默认配置
-    engine_kwargs = {"echo": False}
-    logger.warning(f"未知数据库类型: {DATABASE_TYPE}，使用默认配置")
+# PostgreSQL 配置（优化并发处理）
+engine_kwargs = {
+    "pool_size": 20,  # 连接池大小
+    "max_overflow": 30,  # 允许的溢出连接数
+    "pool_recycle": 3600,  # 连接回收时间(秒)
+    "pool_pre_ping": True,  # 连接前ping测试，确保连接有效
+    "pool_timeout": 30,  # 获取连接的超时时间
+    "echo": False,  # 禁用SQL输出
+    "echo_pool": False,  # 禁用连接池日志
+}
+logger.info("使用 PostgreSQL 数据库（优化并发配置）")
 
 # 创建SQLAlchemy引擎
 engine = create_engine(DATABASE_URL, **engine_kwargs)

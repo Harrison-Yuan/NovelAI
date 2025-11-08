@@ -12,6 +12,9 @@ from starlette.types import ASGIApp
 
 from app.services.audit_service import audit_service
 from app.models import ActionType, ResourceType
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 # 资源ID解析正则表达式
 API_PATTERN: Dict[str, Dict[str, Any]] = {
@@ -234,4 +237,4 @@ class AuditMiddleware(BaseHTTPMiddleware):
             audit_service.log_action(**kwargs)
         except Exception as e:
             # 记录日志失败不应影响正常请求
-            print(f"记录审计日志失败: {str(e)}")
+            logger.error(f"记录审计日志失败: {str(e)}")

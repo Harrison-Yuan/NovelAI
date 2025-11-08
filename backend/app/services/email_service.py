@@ -1,13 +1,13 @@
 import os
-import logging
 import requests
 from pydantic import EmailStr
 import threading
 from typing import Optional
 
 from app.core.settings import EMAIL_FROM, EMAIL_FROM_NAME
+from app.core.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class EmailService:
     """简化的邮件服务 - 使用Resend API"""

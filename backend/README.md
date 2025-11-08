@@ -1,93 +1,206 @@
 # AINovel 后端服务
 
-## 开发环境配置
+## 🚀 快速开始
 
 ### 系统要求
-- Python 3.12 (推荐)
-- SQLite (开发环境)
-- PostgreSQL (生产环境)
+- Python 3.12+
+- [uv](https://github.com/astral-sh/uv) - 快速的 Python 包管理器
+- PostgreSQL 15+ (推荐) 或 Docker
 
-### 依赖管理
-
-本项目使用 `pg8000` 作为 PostgreSQL 的连接驱动，而不是 `psycopg2-binary`，主要出于以下考虑：
-- `pg8000` 是纯 Python 实现，无需编译，兼容性更好
-- 在 M1/M2/M4 等 Apple Silicon 芯片上更容易安装
-- 在 Windows/macOS/Linux 上表现一致
-
-### 环境变量
-
-设置 `.env` 文件：
-
-```
-ENV=development    # development 或 production
-DATABASE_URL=postgresql+pg8000://username:password@host:port/database  # 生产环境使用
-PORT=8080          # API 服务端口
-```
-
-### 虚拟环境设置
+### 安装 uv
 
 ```bash
-# 创建虚拟环境
-python -m venv venv
+# macOS 和 Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# 激活虚拟环境
-# Windows
-venv\Scripts\activate
-# macOS/Linux
-source venv/bin/activate
+# 或使用 pip
+pip install uv
 
-# 安装依赖
-pip install -r requirements.txt
-
-# 启动服务
-python run.py
+# 或使用 Homebrew (macOS)
+brew install uv
 ```
 
-## 开发注意事项
+### 启动基础服务
 
-### 依赖兼容性
+```bash
+# 启动 PostgreSQL, MinIO, Redis 等基础服务
+backend/scripts/start-services.sh
+```
 
-在 M4 芯片和其他新型硬件上，某些涉及原生编译的 Python 包会导致安装问题。请遵循以下原则：
+### 启动后端应用
 
-1. **优先使用纯 Python 实现**：
-   - 选择纯 Python 实现的库，如 `pg8000` 而非 `psycopg2-binary`
+```bash
+# 从 backend 目录启动
+cd backend
+scripts/start_backend.sh
+```
 
-2. **避免版本锁定**：
-   - 对于快速迭代的库，如 `greenlet`，不要锁定具体版本，使用 `>=x.y.z` 格式
+脚本会自动：
+- 检查 uv 是否安装
+- 同步所有依赖
+- 启动开发服务器（支持热重载）
 
-3. **数据库连接**：
-   - 开发时默认使用 SQLite
-   - 生产环境使用 PostgreSQL + pg8000
+### 数据库配置
 
-4. **Python 版本兼容**：
-   - 目前最稳定的版本是 Python 3.12
-   - 如果遇到兼容性问题，检查 requirements.txt 中的版本约束
+项目使用 **PostgreSQL** 作为数据库。
 
-### 常见问题解决
+**快速启动 (使用 Docker):**
+```bash
+docker run --name ainovel-postgres \
+  -e POSTGRES_USER=ainovel \
+  -e POSTGRES_PASSWORD=ainovel_password \
+  -e POSTGRES_DB=ainovel \
+  -p 5432:5432 \
+  -d postgres:15-alpine
+```
 
-1. **SQLAlchemy 相关错误**：
-   - 检查数据库连接字符串格式
-   - 确保数据库用户权限正确
+**创建 `.env` 文件:**
+```bash
+# 数据库配置
+AINOVEL_POSTGRES_SERVER=localhost
+AINOVEL_POSTGRES_PORT=5432
+AINOVEL_POSTGRES_USER=ainovel
+AINOVEL_POSTGRES_PASSWORD=ainovel_password
+AINOVEL_POSTGRES_DB=ainovel
 
-2. **依赖安装失败**：
-   - 升级 pip: `pip install --upgrade pip`
-   - 对于难以安装的库，寻找替代品或预编译的轮子
+# 或使用完整URL (优先级更高)
+# AINOVEL_DATABASE_URL=postgresql://ainovel:password@localhost:5432/ainovel
 
-3. **FastAPI 路由错误**：
-   - 确保导入的模块存在
-   - 检查路由注册顺序
+# 其他配置
+ENV=development
+AINOVEL_SECRET_KEY=your-secret-key-here
+```
 
-4. **pydantic 错误**：
-   - 确保 pydantic 和 pydantic-core 版本兼容
-   - Python 3.12+ 建议使用 pydantic 2.x 版本
+详细配置请参考 [DATABASE_SETUP.md](./DATABASE_SETUP.md)
 
-## API 访问
+## 📦 依赖管理
 
-默认访问地址：http://localhost:8080
+本项目使用 [uv](https://github.com/astral-sh/uv) 进行包管理，它比 pip 快 10-100 倍！
 
-- API 文档：http://localhost:8080/docs
-- 健康检查：http://localhost:8080/ping
-- 数据库测试：http://localhost:8080/db-test
+### 常用命令
+
+```bash
+# 添加依赖
+uv add package-name
+
+# 添加开发依赖
+uv add --dev package-name
+
+# 移除依赖
+uv remove package-name
+
+# 更新依赖
+uv sync --upgrade
+
+# 运行命令
+uv run python script.py
+uv run alembic upgrade head
+uv run pytest
+```
+
+### 手动启动（不推荐）
+
+如果需要手动启动：
+
+```bash
+# 同步依赖
+uv sync
+
+# 启动服务
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+## 📝 开发指南
+
+### 项目结构
+
+```
+backend/
+├── app/                    # 应用代码
+│   ├── api/               # API 路由
+│   ├── core/              # 核心配置
+│   ├── models/            # 数据模型
+│   ├── schemas/           # Pydantic 模式
+│   ├── services/          # 业务逻辑
+│   └── main.py            # 应用入口
+├── pyproject.toml         # 项目配置和依赖
+├── .python-version        # Python 版本
+├── start_backend.sh       # 启动脚本
+└── Dockerfile             # Docker 配置
+```
+
+### 数据库迁移
+
+```bash
+# 创建新迁移
+uv run alembic revision --autogenerate -m "描述"
+
+# 应用迁移
+uv run alembic upgrade head
+
+# 回滚迁移
+uv run alembic downgrade -1
+```
+
+### 运行测试
+
+```bash
+# 运行所有测试
+uv run pytest
+
+# 运行特定测试
+uv run pytest tests/test_api.py
+
+# 查看覆盖率
+uv run pytest --cov=app
+```
+
+## 🐛 故障排除
+
+### uv 命令未找到
+
+```bash
+# 安装 uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# 重新加载 shell
+source ~/.zshrc  # 或 ~/.bashrc
+```
+
+### 端口被占用
+
+```bash
+# 查找占用端口的进程
+lsof -i :8000
+
+# 杀死进程
+kill -9 <PID>
+```
+
+### 依赖同步失败
+
+```bash
+# 删除锁文件和虚拟环境
+rm -rf uv.lock .venv
+
+# 重新同步
+uv sync
+```
+
+### 数据库连接问题
+
+1. 检查 `.env` 文件中的 PostgreSQL 配置
+2. 确保 PostgreSQL 服务正在运行：`sudo systemctl status postgresql`
+3. 测试数据库连接：`psql -U ainovel -d ainovel`
+4. 查看详细配置指南：[DATABASE_SETUP.md](./DATABASE_SETUP.md)
+
+## 🌐 API 访问
+
+默认访问地址：http://localhost:8000
+
+- **API 文档**：http://localhost:8000/docs
+- **健康检查**：http://localhost:8000/health
+- **数据库测试**：http://localhost:8000/db-test
 
 ## MinIO存储服务
 
@@ -106,9 +219,40 @@ python run.py
    AINOVEL_MINIO_PRIVATE_BUCKET=ainovel-private
    ```
 
-2. 确保安装了依赖：
-   ```bash
-   pip install minio==7.2.15 python-dotenv==1.1.0
-   ```
+2. 依赖已包含在 `pyproject.toml` 中，运行 `uv sync` 即可安装
 
-详细说明请参考 [README.MinIO.md](README.MinIO.md) 
+详细说明请参考 [README.MinIO.md](README.MinIO.md)
+
+## 🐳 Docker 部署
+
+```bash
+# 构建镜像
+docker build -t ainovel-backend .
+
+# 运行容器
+docker run -p 8000:8000 ainovel-backend
+
+# 或使用 docker-compose
+docker-compose up backend
+```
+
+## 📚 更多文档
+
+- [DATABASE_SETUP.md](./DATABASE_SETUP.md) - PostgreSQL 配置和优化指南
+- [BACKEND_STARTUP.md](./BACKEND_STARTUP.md) - 详细的启动和使用指南
+- [UV_DEPLOYMENT.md](./UV_DEPLOYMENT.md) - 完整的部署指南
+- [PAYMENT_SYSTEM_BEST_PRACTICES.md](./PAYMENT_SYSTEM_BEST_PRACTICES.md) - 支付系统最佳实践
+- [PERFORMANCE_OPTIMIZATION.md](./PERFORMANCE_OPTIMIZATION.md) - 性能优化指南
+- [app/core/LOGGING_USAGE.md](./app/core/LOGGING_USAGE.md) - 日志使用指南
+
+## 🤝 贡献指南
+
+1. Fork 项目
+2. 创建功能分支：`git checkout -b feature/amazing-feature`
+3. 提交更改：`git commit -m 'Add amazing feature'`
+4. 推送到分支：`git push origin feature/amazing-feature`
+5. 提交 Pull Request
+
+## 📄 许可证
+
+本项目采用 MIT 许可证。 

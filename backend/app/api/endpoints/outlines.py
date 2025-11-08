@@ -2,9 +2,9 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-import logging
 import json
 
+from app.core.logging_config import get_logger
 from app.api.deps import get_db, get_current_user
 from app.schemas.base import ApiResponse
 from app.schemas.outline import (
@@ -17,7 +17,7 @@ from app.models import User, Outline
 from app.middlewares import validate_resource_ownership
 from app.services.outline_service import OutlineService
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 router = APIRouter()
 
 # 创建资源所有权验证器

@@ -1,9 +1,9 @@
 import json
-import logging
 from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
+from app.core.logging_config import get_logger
 from ..models import WorkConflictSystem, Work
 from ..schemas.conflict_system import (
     ConflictSystemCreate,
@@ -13,7 +13,7 @@ from ..schemas.conflict_system import (
     ConflictAnalysisResult
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class ConflictSystemService:
     def __init__(self, db: Session):

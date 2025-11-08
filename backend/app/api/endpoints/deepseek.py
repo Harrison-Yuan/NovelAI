@@ -2,19 +2,19 @@
 DeepSeek API路由端点
 提供DeepSeek API调用、会话管理、统计等功能的HTTP接口
 """
-import logging
 import json
 import asyncio
 from typing import List, Optional, Dict, Set
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import and_
 
+from app.core.logging_config import get_logger
+from app.core.settings import ENV  # 添加环境变量导入
 from app.api.deps import get_db, get_current_user
 from app.models import User, CallType, DeepSeekCall, DeepSeekSession
 from app.services.deepseek_service import DeepSeekService, DeepSeekAPIError
-from app.core.settings import ENV  # 添加环境变量导入
-from sqlalchemy import and_
 from app.schemas.deepseek import (
     DeepSeekCallRequest, DeepSeekCallApiResponse,
     DeepSeekSessionResponse, DeepSeekSessionApiResponse, SessionListApiResponse, SessionCallHistoryApiResponse,
@@ -23,7 +23,7 @@ from app.schemas.deepseek import (
     PromptTemplateApiResponse, PromptTemplateListApiResponse
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 router = APIRouter()
 
 # 全局任务管理器，用于跟踪和取消正在进行的流式任务

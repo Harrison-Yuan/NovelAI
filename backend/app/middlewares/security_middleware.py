@@ -2,7 +2,6 @@
 安全中间件
 用于检测和阻止常见的安全攻击，包括SQL注入、XSS等
 """
-import logging
 import re
 from typing import Set
 from fastapi import Request, Response, HTTPException, status
@@ -10,7 +9,9 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from urllib.parse import unquote
 
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 class SecurityMiddleware(BaseHTTPMiddleware):
     """安全防护中间件"""

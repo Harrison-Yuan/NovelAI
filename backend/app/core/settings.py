@@ -1,6 +1,5 @@
 import os
 import json
-import logging
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
 from dotenv import load_dotenv
@@ -8,9 +7,18 @@ from dotenv import load_dotenv
 # 在开始之前加载.env文件
 load_dotenv()
 
-# 配置日志
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.WARNING)
+# 延迟导入 logger 以避免循环导入
+def _get_settings_logger():
+    """延迟获取logger，避免循环导入"""
+    try:
+        from app.core.logging_config import get_logger
+        return get_logger(__name__)
+    except ImportError:
+        # 如果logging_config还未初始化，使用简单的print
+        class SimpleLogger:
+            def warning(self, msg): print(f"WARNING: {msg}")
+            def info(self, msg): print(f"INFO: {msg}")
+        return SimpleLogger()
 
 # 泛型类型变量，用于类型安全的配置获取
 T = TypeVar('T')
@@ -53,7 +61,7 @@ class AppSettings:
             try:
                 return int(value)
             except (ValueError, TypeError):
-                logger.warning(f"无法将值 '{value}' 转换为整数")
+                _get_settings_logger().warning(f"无法将值 '{value}' 转换为整数")
                 return 0
                 
         if type_hint == float:
@@ -62,7 +70,7 @@ class AppSettings:
             try:
                 return float(value)
             except (ValueError, TypeError):
-                logger.warning(f"无法将值 '{value}' 转换为浮点数")
+                _get_settings_logger().warning(f"无法将值 '{value}' 转换为浮点数")
                 return 0.0
                 
         if type_hint == list or type_hint == List:
@@ -72,7 +80,7 @@ class AppSettings:
                 try:
                     return json.loads(value)
                 except json.JSONDecodeError:
-                    logger.warning(f"无法将值 '{value}' 解析为JSON列表")
+                    _get_settings_logger().warning(f"无法将值 '{value}' 解析为JSON列表")
                     return []
             return []
             
@@ -83,7 +91,7 @@ class AppSettings:
                 try:
                     return json.loads(value)
                 except json.JSONDecodeError:
-                    logger.warning(f"无法将值 '{value}' 解析为JSON对象")
+                    _get_settings_logger().warning(f"无法将值 '{value}' 解析为JSON对象")
                     return {}
             return {}
             
@@ -123,7 +131,7 @@ class AppSettings:
 @lru_cache(maxsize=1)
 def get_settings():
     """获取设置单例"""
-    logger.warning("创建应用配置单例")
+    _get_settings_logger().info("创建应用配置单例")
     return AppSettings()
 
 settings = get_settings()
@@ -146,29 +154,23 @@ ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES"
 REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
 
-# 数据库配置
-DATABASE_URL = settings.get("AINOVEL_DATABASE_URL", f"sqlite:///./sqlite_db.db", str)
-DATABASE_TYPE = settings.get("AINOVEL_DATABASE_TYPE", "sqlite", str)  # sqlite 或 postgresql
+# 数据库配置 - 默认使用 PostgreSQL
+DATABASE_TYPE = settings.get("AINOVEL_DATABASE_TYPE", "postgresql", str)  # postgresql
 
-# PostgreSQL配置（当DATABASE_TYPE为postgresql时使用）
+# PostgreSQL配置
 POSTGRES_SERVER = settings.get("AINOVEL_POSTGRES_SERVER", "localhost", str)
 POSTGRES_USER = settings.get("AINOVEL_POSTGRES_USER", "ainovel", str)
 POSTGRES_PASSWORD = settings.get("AINOVEL_POSTGRES_PASSWORD", "password", str)
 POSTGRES_DB = settings.get("AINOVEL_POSTGRES_DB", "ainovel", str)
 POSTGRES_PORT = settings.get("AINOVEL_POSTGRES_PORT", 5432, int)
 
-# SQLite配置（当DATABASE_TYPE为sqlite时使用）
-SQLITE_DB_PATH = settings.get("AINOVEL_SQLITE_DB_PATH", "./sqlite_db.db", str)
-
 # 自动构建数据库URL
-if DATABASE_TYPE.lower() == "postgresql":
-    # 如果没有明确设置DATABASE_URL，自动构建PostgreSQL URL
-    if DATABASE_URL == "sqlite:///./sqlite_db.db":  # 默认值，说明没有设置
-        DATABASE_URL = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
-elif DATABASE_TYPE.lower() == "sqlite":
-    # 如果没有明确设置DATABASE_URL，自动构建SQLite URL
-    if DATABASE_URL == "sqlite:///./sqlite_db.db" or not DATABASE_URL.startswith("sqlite"):
-        DATABASE_URL = f"sqlite:///{SQLITE_DB_PATH}"
+# 优先使用环境变量中的 DATABASE_URL，否则根据 PostgreSQL 配置自动构建
+DATABASE_URL = settings.get(
+    "AINOVEL_DATABASE_URL",
+    f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}",
+    str
+)
 
 # CORS配置
 CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"], list)

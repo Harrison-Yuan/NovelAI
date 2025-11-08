@@ -1,8 +1,10 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
-import logging
+import json
+import asyncio
 
+from app.core.logging_config import get_logger
 from app.api.deps import get_db, get_current_user
 from app.schemas.work import (
     WorkCreate, WorkUpdate, WorkResponse, WorkSimpleResponse,
@@ -22,11 +24,8 @@ from app.middlewares import validate_resource_ownership
 from app.services.deepseek_service import DeepSeekService
 from app.schemas.deepseek import DeepSeekCallRequest
 from fastapi.responses import StreamingResponse
-import json
-import asyncio
 
-# 设置日志记录
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 router = APIRouter()
 

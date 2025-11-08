@@ -2,12 +2,12 @@ import random
 import string
 from datetime import datetime, timedelta
 from typing import Dict, Tuple, Optional
-import logging
 import time
 import threading
 
-# 配置日志
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 class VerificationService:
     def __init__(self):

@@ -4,7 +4,6 @@ DeepSeek API服务层
 优化版本：使用连接池和异步非阻塞机制
 """
 import json
-import logging
 import asyncio
 from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime, timedelta
@@ -14,6 +13,7 @@ import httpx
 import os
 
 from app.core.http_client import get_http_manager
+from app.core.logging_config import get_logger
 from app.models import (
     PromptTemplate, DeepSeekSession, DeepSeekCall, 
     CallType, User
@@ -25,7 +25,7 @@ from app.schemas.deepseek import (
 )
 from app.services.async_task_service import get_async_task_service
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class DeepSeekAPIError(Exception):

@@ -7,7 +7,10 @@ from functools import lru_cache
 from app.payment.base import PaymentProvider
 from app.payment.providers.alipay import AlipayProvider
 from app.payment.providers.wechatpay import WeChatPayProvider
-from app.core.settings import get_settings
+from app.payment.providers.stripe_provider import StripeProvider
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 class PaymentFactory:
     """支付工厂类，用于创建和获取支付提供者实例"""
@@ -75,7 +78,7 @@ class PaymentFactory:
 @lru_cache(maxsize=16)
 def get_cached_provider(provider_name: str, provider_class: Type[PaymentProvider]) -> PaymentProvider:
     """
-    获取缓存的支付提供者实例
+    获取缓存的支付提供者实例（使用 LRU 缓存避免重复初始化）
     
     Args:
         provider_name: 提供者名称
@@ -84,9 +87,11 @@ def get_cached_provider(provider_name: str, provider_class: Type[PaymentProvider
     Returns:
         PaymentProvider: 支付提供者实例
     """
-    settings = get_settings()
-    return provider_class(settings)
+    logger.info(f"初始化支付提供者: {provider_name}")
+    # ✅ Provider 不再需要传递 settings 参数，它们会从全局配置加载
+    return provider_class()
 
 # 注册内置支付提供者
 PaymentFactory.register_provider("alipay", AlipayProvider)
 PaymentFactory.register_provider("wechatpay", WeChatPayProvider)
+PaymentFactory.register_provider("stripe", StripeProvider)

@@ -1,9 +1,10 @@
 import os
-import logging
 import requests
 from typing import Tuple
 
-logger = logging.getLogger(__name__)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 class ReCaptchaVerifier:
     VERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"

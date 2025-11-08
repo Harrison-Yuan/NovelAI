@@ -52,10 +52,12 @@ venv.bak/
 *.db
 *.sqlite
 *.sqlite3
+sqlite_db.db
 
 # Logs
-logs
+logs/
 *.log
+app.log
 
 # Runtime data
 pids
@@ -177,13 +179,17 @@ profile_default/
 ipython_config.py
 
 # pyenv
-.python-version
+# .python-version  # 注释掉，因为 uv 需要这个文件
 
 # pipenv
 Pipfile.lock
 
 # poetry
 poetry.lock
+
+# uv
+uv.lock
+.venv/
 
 # celery beat schedule file
 celerybeat-schedule

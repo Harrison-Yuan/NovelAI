@@ -2,12 +2,13 @@
 微信支付提供者实现
 """
 import json
-import logging
 import traceback
 from typing import Any, Dict, Optional, Union
 
+from app.core.logging_config import get_logger
+
 # 检查wechatpay库结构并正确导入
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # 模拟WeChatPay类，避免导入失败时应用崩溃
 class WeChatPayMock:
@@ -35,9 +36,9 @@ try:
             logger.info("成功导入 wechatpay.WeChatPay")
     except ImportError:
         try:
-            # 尝试wechatpay-py库
-            from wechatpay_py import WeChatPay
-            logger.info("成功导入 wechatpay_py.WeChatPay")
+            # 尝试wechatpay-py库（包名是 wechatpaypy）
+            from wechatpaypy import WeChatPay
+            logger.info("成功导入 wechatpaypy.WeChatPay")
         except ImportError:
             # 最后尝试其他可能的导入方式
             import wechatpay
@@ -52,64 +53,83 @@ except ImportError as e:
     # 使用已经定义的模拟类
 
 from app.payment.base import PaymentProvider, PaymentResponse, CallbackResponse, PaymentStatus
-from app.core.settings import AppSettings
-
-logger = logging.getLogger(__name__)
-# 确保日志级别为DEBUG便于调试
-logger.setLevel(logging.DEBUG)
+from app.core.settings import (
+    AppSettings,
+    WECHAT_APP_ID,
+    WECHAT_MCH_ID,
+    WECHAT_MCH_PRIVATE_KEY,
+    WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER,
+    WECHAT_API_V3_KEY,
+    WECHAT_NOTIFY_URL,
+    WECHAT_RETURN_URL,
+    WECHAT_SANDBOX,
+    WECHAT_DEBUG,
+    FRONTEND_URL
+)
 
 class WeChatPayProvider(PaymentProvider):
     """微信支付提供者"""
     
-    def __init__(self, settings: AppSettings):
+    def __init__(self, settings: AppSettings = None):
         """
         初始化微信支付提供者
         
         Args:
-            settings: 应用配置
+            settings: 应用配置（可选，默认从全局配置加载）
         """
         self.settings = settings
+        
+        # 验证配置
+        self._validate_config()
         
         # 初始化微信支付客户端
         self.client = None
         logger.info("开始初始化微信支付客户端")
         
         # 输出配置参数（隐藏敏感信息）
-        logger.info(f"微信支付配置: APP_ID={settings.WECHAT_APP_ID[:4] if settings.WECHAT_APP_ID else '***'}*** MCH_ID={settings.WECHAT_MCH_ID[:4] if settings.WECHAT_MCH_ID else '***'}*** 私钥长度={len(settings.WECHAT_MCH_PRIVATE_KEY) if settings.WECHAT_MCH_PRIVATE_KEY else 0}")
-        logger.info(f"微信支付环境: {'沙盒' if settings.WECHAT_SANDBOX else '生产'}, 调试模式: {'开启' if settings.WECHAT_DEBUG else '关闭'}")
+        logger.info(f"微信支付配置: APP_ID={WECHAT_APP_ID[:4] if WECHAT_APP_ID else '***'}*** MCH_ID={WECHAT_MCH_ID[:4] if WECHAT_MCH_ID else '***'}*** 私钥长度={len(WECHAT_MCH_PRIVATE_KEY) if WECHAT_MCH_PRIVATE_KEY else 0}")
+        logger.info(f"微信支付环境: {'沙盒' if WECHAT_SANDBOX else '生产'}, 调试模式: {'开启' if WECHAT_DEBUG else '关闭'}")
         
-        if (settings.WECHAT_APP_ID and settings.WECHAT_MCH_ID and
-                settings.WECHAT_MCH_PRIVATE_KEY and settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER):
+        if (WECHAT_APP_ID and WECHAT_MCH_ID and
+                WECHAT_MCH_PRIVATE_KEY and WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER):
             try:
                 # 适配wechatpay库的初始化方式
                 self.client = WeChatPay(
-                    appid=settings.WECHAT_APP_ID,
-                    mchid=settings.WECHAT_MCH_ID,
-                    private_key=settings.WECHAT_MCH_PRIVATE_KEY,
-                    serial_no=settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER,
-                    apiv3_key=settings.WECHAT_API_V3_KEY,
+                    appid=WECHAT_APP_ID,
+                    mchid=WECHAT_MCH_ID,
+                    private_key=WECHAT_MCH_PRIVATE_KEY,
+                    serial_no=WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER,
+                    apiv3_key=WECHAT_API_V3_KEY,
                     # 可能的其他参数
-                    notify_url=settings.WECHAT_NOTIFY_URL,
+                    notify_url=WECHAT_NOTIFY_URL,
                     cert_dir=None,  # 证书目录
                     # 如果支持沙盒模式
-                    sandbox=settings.WECHAT_SANDBOX if hasattr(WeChatPay, 'sandbox') else None
+                    sandbox=WECHAT_SANDBOX if hasattr(WeChatPay, 'sandbox') else None
                 )
                 logger.info("微信支付客户端初始化成功")
             except Exception as e:
-                logger.error(f"初始化微信支付客户端失败: {str(e)}")
-                logger.error(traceback.format_exc())
+                logger.exception(f"初始化微信支付客户端失败: {e}")
         else:
-            missing_configs = []
-            if not settings.WECHAT_APP_ID:
-                missing_configs.append("WECHAT_APP_ID")
-            if not settings.WECHAT_MCH_ID:
-                missing_configs.append("WECHAT_MCH_ID")
-            if not settings.WECHAT_MCH_PRIVATE_KEY:
-                missing_configs.append("WECHAT_MCH_PRIVATE_KEY")
-            if not settings.WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER:
-                missing_configs.append("WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER")
-            
-            logger.warning(f"微信支付配置不完整，无法初始化客户端。缺少配置: {', '.join(missing_configs)}")
+            logger.warning("微信支付配置不完整，无法初始化客户端")
+    
+    def _validate_config(self) -> None:
+        """验证微信支付配置"""
+        missing = []
+        if not WECHAT_APP_ID:
+            missing.append("WECHAT_APP_ID")
+        if not WECHAT_MCH_ID:
+            missing.append("WECHAT_MCH_ID")
+        if not WECHAT_MCH_PRIVATE_KEY:
+            missing.append("WECHAT_MCH_PRIVATE_KEY")
+        if not WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER:
+            missing.append("WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER")
+        if not WECHAT_API_V3_KEY:
+            missing.append("WECHAT_API_V3_KEY")
+        
+        if missing:
+            logger.warning(f"微信支付配置缺失: {', '.join(missing)}")
+        else:
+            logger.info("微信支付配置验证通过")
     
     @property
     def provider_name(self) -> str:
@@ -174,10 +194,10 @@ class WeChatPayProvider(PaymentProvider):
                         "h5_info": {
                             "type": "Wap",
                             "app_name": "AINovel",
-                            "app_url": self.settings.FRONTEND_URL
+                            "app_url": FRONTEND_URL
                         }
                     },
-                    "notify_url": notify_url or self.settings.WECHAT_NOTIFY_URL
+                    "notify_url": notify_url or WECHAT_NOTIFY_URL
                 }
                 
                 logger.info(f"H5支付参数: {json.dumps(h5_pay_params, ensure_ascii=False)}")
@@ -189,10 +209,10 @@ class WeChatPayProvider(PaymentProvider):
                         description=description,
                         out_trade_no=order_id,
                         amount=amount_in_cents,
-                        notify_url=notify_url or self.settings.WECHAT_NOTIFY_URL,
+                        notify_url=notify_url or WECHAT_NOTIFY_URL,
                         client_ip=kwargs.get("client_ip", "127.0.0.1"),
                         app_name="AINovel",
-                        app_url=self.settings.FRONTEND_URL,
+                        app_url=FRONTEND_URL,
                     )
                     logger.info(f"微信支付API响应: {json.dumps(response, ensure_ascii=False) if isinstance(response, dict) else str(response)}")
                     
@@ -244,7 +264,7 @@ class WeChatPayProvider(PaymentProvider):
                         description=description,
                         out_trade_no=order_id,
                         amount=amount_in_cents,
-                        notify_url=notify_url or self.settings.WECHAT_NOTIFY_URL,
+                        notify_url=notify_url or WECHAT_NOTIFY_URL,
                         payer_openid=openid,
                     )
                     
@@ -284,7 +304,7 @@ class WeChatPayProvider(PaymentProvider):
                         description=description,
                         out_trade_no=order_id,
                         amount=amount_in_cents,
-                        notify_url=notify_url or self.settings.WECHAT_NOTIFY_URL,
+                        notify_url=notify_url or WECHAT_NOTIFY_URL,
                     )
                     
                     # 返回二维码链接
@@ -333,12 +353,61 @@ class WeChatPayProvider(PaymentProvider):
                 error_message=f"创建支付失败: {str(e)}"
             )
     
-    async def process_callback(self, data: Union[Dict[str, Any], str]) -> CallbackResponse:
+    def _verify_wechat_signature(self, headers: Dict[str, str], body: str) -> bool:
+        """
+        验证微信支付签名
+        
+        Args:
+            headers: 请求头（包含签名信息）
+            body: 请求体原始字符串
+            
+        Returns:
+            bool: 签名是否有效
+        """
+        if not self.client:
+            logger.warning("微信支付客户端未初始化，无法验证签名")
+            return False
+        
+        try:
+            # 从请求头中提取签名相关信息
+            timestamp = headers.get("Wechatpay-Timestamp")
+            nonce = headers.get("Wechatpay-Nonce")
+            signature = headers.get("Wechatpay-Signature")
+            serial = headers.get("Wechatpay-Serial")
+            
+            if not all([timestamp, nonce, signature, serial]):
+                logger.warning("微信支付回调请求头缺少必要的签名信息")
+                return False
+            
+            # 使用微信支付SDK验证签名
+            is_valid = self.client.verify_signature(
+                timestamp=timestamp,
+                nonce=nonce,
+                body=body,
+                signature=signature,
+                serial=serial
+            )
+            
+            if not is_valid:
+                logger.warning("微信支付签名验证失败")
+            
+            return is_valid
+            
+        except Exception as e:
+            logger.exception(f"验证微信支付签名时发生错误: {e}")
+            return False
+    
+    async def process_callback(
+        self, 
+        data: Union[Dict[str, Any], str],
+        headers: Optional[Dict[str, str]] = None
+    ) -> CallbackResponse:
         """
         处理微信支付回调
         
         Args:
             data: 回调数据，可能是字典或JSON字符串
+            headers: 请求头（用于签名验证）
             
         Returns:
             CallbackResponse: 回调处理结果
@@ -347,8 +416,19 @@ class WeChatPayProvider(PaymentProvider):
             # 确保data是字典类型
             callback_data = data if isinstance(data, dict) else json.loads(data) if isinstance(data, str) else {}
             
-            # 验证签名 - 实际应用中应验证签名
-            # 这里由于微信支付SDK应该已经处理了验证，简化处理
+            # ✅ 验证签名
+            if headers:
+                body_str = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+                if not self._verify_wechat_signature(headers, body_str):
+                    logger.error("微信支付回调签名验证失败")
+                    return CallbackResponse(
+                        success=False,
+                        order_id="unknown",
+                        status=PaymentStatus.FAILED,
+                        error_message="签名验证失败"
+                    )
+            else:
+                logger.warning("未提供请求头，跳过签名验证（不推荐）")
             
             # 解析回调数据
             resource = callback_data.get("resource", {})
@@ -364,7 +444,13 @@ class WeChatPayProvider(PaymentProvider):
                         ciphertext, nonce, associated_data
                     )
                 except Exception as e:
-                    logger.error(f"解密微信支付回调数据失败: {str(e)}")
+                    logger.error(f"解密微信支付回调数据失败: {e}")
+                    return CallbackResponse(
+                        success=False,
+                        order_id="unknown",
+                        status=PaymentStatus.FAILED,
+                        error_message="数据解密失败"
+                    )
             else:
                 # 如果没有加密数据，使用原始数据
                 decrypted_data = callback_data
@@ -385,6 +471,8 @@ class WeChatPayProvider(PaymentProvider):
             elif trade_state == "REFUND":
                 status = PaymentStatus.REFUNDED
             
+            logger.info(f"微信支付回调处理成功: order_id={out_trade_no}, status={status.value}")
+            
             return CallbackResponse(
                 success=True,
                 order_id=out_trade_no,
@@ -395,10 +483,10 @@ class WeChatPayProvider(PaymentProvider):
             )
             
         except Exception as e:
-            logger.exception(f"处理微信支付回调失败: {str(e)}")
+            logger.exception(f"处理微信支付回调失败: {e}")
             return CallbackResponse(
                 success=False,
-                order_id="unknown",  # 此时可能无法确定订单ID
+                order_id="unknown",
                 status=PaymentStatus.FAILED,
                 error_message=f"处理回调失败: {str(e)}"
             )
