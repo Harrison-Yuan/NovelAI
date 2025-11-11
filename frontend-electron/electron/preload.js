@@ -1,0 +1,39 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+// 暴露安全的 API 给渲染进程
+contextBridge.exposeInMainWorld('electronAPI', {
+  // 测试通信
+  ping: () => ipcRenderer.invoke('ping'),
+  
+  // 获取应用路径
+  getAppPath: () => ipcRenderer.invoke('get-app-path'),
+  
+  // 平台信息
+  platform: process.platform,
+  
+  // 版本信息
+  versions: {
+    node: process.versions.node,
+    chrome: process.versions.chrome,
+    electron: process.versions.electron,
+  },
+  
+  // ==================== 文件系统操作 ====================
+  file: {
+    // 创建文件
+    create: (options) => ipcRenderer.invoke('file:create', options),
+    
+    // 读取文件
+    read: (options) => ipcRenderer.invoke('file:read', options),
+    
+    // 更新文件
+    update: (options) => ipcRenderer.invoke('file:update', options),
+    
+    // 删除文件
+    delete: (options) => ipcRenderer.invoke('file:delete', options),
+    
+    // 列出目录
+    list: (options) => ipcRenderer.invoke('file:list', options),
+  },
+})
+

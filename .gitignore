@@ -43,10 +43,25 @@ venv.bak/
 # Environment variables
 .env
 .env.local
+.env.prod
+.env.production
+.env.development
 .env.development.local
 .env.test.local
 .env.production.local
-.env.example
+
+# Backend environment files
+backend/.env
+backend/.env.local
+backend/.env.prod
+backend/docker/.env
+backend/docker/.env.local
+backend/docker/.env.prod
+
+# Frontend environment files
+frontend/.env
+frontend/.env.local
+frontend/.env.production
 
 # Database
 *.db

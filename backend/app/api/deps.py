@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from pydantic import ValidationError
 
 from app.core.settings import (
-    SECRET_KEY, ALGORITHM, API_V1_STR
+    SECRET_KEY, ALGORITHM, API_V1_STR, ENV
 )
 from app.db.session import SessionLocal
 from app.schemas.token import TokenPayload
@@ -39,6 +39,22 @@ def get_current_user(
         detail="无效的身份验证凭据",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    
+    # 开发模式：支持测试 token
+    if ENV == "development" and token == "dev_test_token_for_development":
+        # 返回或创建测试用户
+        test_user = db.query(User).filter(User.email == "test@example.com").first()
+        if not test_user:
+            test_user = User(
+                email="test@example.com",
+                name="Test User",
+                password="",  # 测试用户无需密码
+                is_admin=False
+            )
+            db.add(test_user)
+            db.commit()
+            db.refresh(test_user)
+        return test_user
     
     try:
         # 解码JWT

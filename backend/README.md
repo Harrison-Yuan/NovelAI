@@ -1,5 +1,31 @@
 # AINovel 后端服务
 
+## 🚀 架构升级 - LangGraph Agent
+
+**重大更新**: 后端已升级为基于 **LangGraph** 的智能 Agent 架构，实现类似 **Cursor** 的实时交互体验！
+
+### 核心特性
+
+- ✨ **实时 WebSocket 通信** - 流式输出，实时反馈
+- 🤖 **LangGraph 状态图** - 复杂工作流编排
+- 🔧 **智能工具选择** - AI 自动规划和执行任务
+- 💾 **状态持久化** - 支持断点续传和恢复
+- 🎯 **上下文感知** - 理解小说创作上下文
+- 🌊 **流式生成** - 实时打字效果
+
+### 快速开始
+
+1. **LangGraph Agent** (推荐) 🌟
+   - 完整文档: [`LANGGRAPH_COMPLETE_SUMMARY.md`](./LANGGRAPH_COMPLETE_SUMMARY.md)
+   - 架构设计: [`LANGGRAPH_ARCHITECTURE.md`](./LANGGRAPH_ARCHITECTURE.md)
+   - 实施指南: [`LANGGRAPH_IMPLEMENTATION_GUIDE.md`](./LANGGRAPH_IMPLEMENTATION_GUIDE.md)
+
+2. **Simple Agent** (备选)
+   - 快速体验: [`QUICK_START_AGENT.md`](./QUICK_START_AGENT.md)
+   - API 使用: [`AGENT_USAGE_GUIDE.md`](./AGENT_USAGE_GUIDE.md)
+
+---
+
 ## 🚀 快速开始
 
 ### 系统要求
@@ -20,25 +46,33 @@ pip install uv
 brew install uv
 ```
 
-### 启动基础服务
-
-```bash
-# 启动 PostgreSQL, MinIO, Redis 等基础服务
-backend/scripts/start-services.sh
-```
-
-### 启动后端应用
+### 一键启动（本地开发）
 
 ```bash
 # 从 backend 目录启动
 cd backend
-scripts/start_backend.sh
+./start-dev.sh
 ```
 
 脚本会自动：
-- 检查 uv 是否安装
-- 同步所有依赖
-- 启动开发服务器（支持热重载）
+- ✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）
+- ✅ 等待所有服务就绪
+- ✅ 执行数据库迁移
+- ✅ 初始化应用模板
+- ✅ **自动检测并清理端口占用（8888）**
+- ✅ 启动后端服务（支持热重载）
+
+### 端口占用处理
+
+如果后端端口（8888）被占用，启动脚本会自动清理。也可以手动清理：
+
+```bash
+# 手动清理指定端口
+./kill-port.sh 8888
+
+# 或直接使用命令
+kill -9 $(lsof -ti:8888)
+```
 
 ### 数据库配置
 
@@ -171,7 +205,7 @@ source ~/.zshrc  # 或 ~/.bashrc
 
 ```bash
 # 查找占用端口的进程
-lsof -i :8000
+lsof -i :8888
 
 # 杀死进程
 kill -9 <PID>
@@ -196,11 +230,11 @@ uv sync
 
 ## 🌐 API 访问
 
-默认访问地址：http://localhost:8000
+默认访问地址：http://localhost:8888
 
-- **API 文档**：http://localhost:8000/docs
-- **健康检查**：http://localhost:8000/health
-- **数据库测试**：http://localhost:8000/db-test
+- **API 文档**：http://localhost:8888/docs
+- **健康检查**：http://localhost:8888/health
+- **数据库测试**：http://localhost:8888/db-test
 
 ## MinIO存储服务
 
@@ -230,7 +264,7 @@ uv sync
 docker build -t ainovel-backend .
 
 # 运行容器
-docker run -p 8000:8000 ainovel-backend
+docker run -p 8888:8888 ainovel-backend
 
 # 或使用 docker-compose
 docker-compose up backend

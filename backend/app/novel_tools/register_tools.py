@@ -1,0 +1,61 @@
+"""
+注册所有小说工具到工具注册表
+"""
+
+from app.tools.registry import get_tool_registry
+from app.tools.decorators import get_tool_from_function
+from app.novel_tools.editor_tools import (
+    edit_text_tool,
+    insert_text_tool,
+    replace_text_tool,
+    delete_text_tool
+)
+from app.novel_tools.generator_tools import (
+    generate_dialogue_tool,
+    generate_chapter_tool,
+    generate_description_tool,
+    generate_content_tool
+)
+from app.novel_tools.analyzer_tools import (
+    analyze_consistency_tool,
+    analyze_pacing_tool,
+    analyze_content_tool
+)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+def register_novel_tools():
+    """注册所有小说专用工具"""
+    registry = get_tool_registry()
+    
+    # 所有工具函数
+    tool_functions = [
+        # 编辑工具
+        edit_text_tool,
+        insert_text_tool,
+        replace_text_tool,
+        delete_text_tool,
+        # 生成工具
+        generate_dialogue_tool,
+        generate_chapter_tool,
+        generate_description_tool,
+        generate_content_tool,
+        # 分析工具
+        analyze_consistency_tool,
+        analyze_pacing_tool,
+        analyze_content_tool,
+    ]
+    
+    registered_count = 0
+    for func in tool_functions:
+        tool = get_tool_from_function(func)
+        if tool:
+            registry.register(tool)
+            registered_count += 1
+            logger.debug(f"Registered tool: {tool.name}")
+    
+    logger.info(f"Registered {registered_count} novel tools")
+    return registered_count
+

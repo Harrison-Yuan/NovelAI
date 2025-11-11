@@ -1,9 +1,15 @@
 from fastapi import APIRouter
 
-from app.api.endpoints import users, works, materials, outlines, characters, worldbuilding, payments, storage, deepseek, conflict_systems
+from app.api.endpoints import (
+    users, works, materials, outlines, characters, worldbuilding, 
+    payments, storage, deepseek, conflict_systems, ws_agent
+)
 
 # 创建API路由器
 api_router = APIRouter()
+
+# ✨ 注册 WebSocket Agent 路由（LangGraph 实时交互）
+api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"])
 
 # 注册各个模块的路由
 api_router.include_router(users.router, prefix="/users", tags=["users"])

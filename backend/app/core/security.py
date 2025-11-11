@@ -41,4 +41,20 @@ def create_refresh_token(data: dict) -> str:
         SECRET_KEY, 
         algorithm=ALGORITHM
     )
-    return encoded_jwt 
+    return encoded_jwt
+
+def decode_token(token: str) -> Optional[dict]:
+    """
+    解码 JWT token
+    
+    Args:
+        token: JWT token
+        
+    Returns:
+        解码后的 payload，如果失败返回 None
+    """
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return payload
+    except JWTError:
+        return None 

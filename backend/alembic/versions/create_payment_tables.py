@@ -19,19 +19,19 @@ depends_on = None
 def upgrade():
     # 创建 PaymentStatus 枚举类型
     payment_status = sa.Enum('pending', 'success', 'failed', 'refunded', 'cancelled', name='paymentstatus')
-    payment_status.create(op.get_bind())
+    payment_status.create(op.get_bind(), checkfirst=True)
     
     # 创建 PaymentMethod 枚举类型
     payment_method = sa.Enum('alipay', 'wechat', name='paymentmethod')
-    payment_method.create(op.get_bind())
+    payment_method.create(op.get_bind(), checkfirst=True)
     
     # 创建 SubscriptionPlan 枚举类型
     subscription_plan = sa.Enum('free', 'pro', 'enterprise', name='subscriptionplan')
-    subscription_plan.create(op.get_bind())
+    subscription_plan.create(op.get_bind(), checkfirst=True)
     
     # 创建 BillingCycle 枚举类型
     billing_cycle = sa.Enum('monthly', 'yearly', name='billingcycle')
-    billing_cycle.create(op.get_bind())
+    billing_cycle.create(op.get_bind(), checkfirst=True)
     
     # 创建支付表
     op.create_table('payments',
