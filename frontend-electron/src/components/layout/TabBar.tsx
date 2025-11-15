@@ -12,7 +12,7 @@ interface Tab {
 }
 
 export function TabBar() {
-  const { openedNovels, currentNovel, currentView, setCurrentView, setCurrentNovel, closeNovel } = useNovelStore()
+  const { openedNovels, currentNovel, currentView, setCurrentView, setCurrentNovel, closeNovel, loadVolumesAndChapters } = useNovelStore()
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
 
   // 构建标签页列表
@@ -33,15 +33,18 @@ export function TabBar() {
   // 当前激活的标签
   const activeTabId = currentView === 'list' ? 'list' : currentNovel?.id || 'list'
 
-  const handleTabClick = (tab: Tab) => {
+  const handleTabClick = async (tab: Tab) => {
     if (tab.type === 'list') {
-      // 切换到列表页
+      // 切换到作品列表页
       setCurrentView('list')
-    } else {
+      setCurrentNovel(null)
+    } else if (tab.workId) {
       // 切换到对应的作品编辑页
       const novel = openedNovels.find(n => n.id === tab.workId)
       if (novel) {
         setCurrentNovel(novel)
+        // 重新加载卷和章节数据，确保数据是最新的
+        await loadVolumesAndChapters(novel.id)
       }
     }
   }

@@ -78,11 +78,12 @@ interface NovelState {
   setLastSaved: (date: Date) => void
   toggleSidebar: () => void
   addChapter: (chapter: Chapter) => void
-  deleteChapter: (chapterId: number) => void
+  deleteChapter: (chapterId: number) => Promise<void>
+  renameChapter: (chapterId: number, title: string) => Promise<void>
   reorderChapters: (chapters: Chapter[]) => void
   addVolume: (title: string) => Promise<Volume | null>
-  renameVolume: (volumeId: number, title: string) => void
-  deleteVolume: (volumeId: number) => void
+  renameVolume: (volumeId: number, title: string) => Promise<void>
+  deleteVolume: (volumeId: number) => Promise<void>
   addChapterToVolume: (volumeId: number, title: string) => Chapter | null
   // 异步同步相关
   syncVolumeToServer: (tempVolumeId: number) => Promise<void>
@@ -179,18 +180,68 @@ export const useNovelStore = create<NovelState>()(
             }
           }),
         
-        deleteChapter: (chapterId) =>
-          set((state) => {
-            if (!state.currentNovel) return state
-            
-            return {
-              currentNovel: {
-                ...state.currentNovel,
-                chapters: state.currentNovel.chapters.filter((ch) => ch.id !== chapterId),
-              },
-              currentChapter: state.currentChapter?.id === chapterId ? null : state.currentChapter,
+        deleteChapter: async (chapterId) => {
+          const state = get()
+          if (!state.currentNovel) return
+
+          try {
+            // 先调用API删除服务器数据
+            await novelApi.deleteChapter(String(state.currentNovel.id), chapterId)
+
+            // 删除成功后更新本地状态
+            set((s) => {
+              if (!s.currentNovel) return s
+              
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  chapters: s.currentNovel.chapters.filter((c) => c.id !== chapterId),
+                },
+                currentChapter: s.currentChapter?.id === chapterId ? null : s.currentChapter,
+              }
+            })
+          } catch (error) {
+            console.error('删除章节失败:', error)
+            alert('删除章节失败，请重试')
+          }
+        },
+
+        renameChapter: async (chapterId, title) => {
+          const state = get()
+          if (!state.currentNovel) return
+
+          try {
+            // 先更新本地状态
+            set((s) => {
+              if (!s.currentNovel) return s
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  chapters: s.currentNovel.chapters.map((ch) =>
+                    ch.id === chapterId ? { ...ch, title, updatedAt: new Date().toISOString() } : ch
+                  ),
+                },
+                // 如果当前章节是被重命名的章节，也更新它
+                currentChapter: s.currentChapter?.id === chapterId 
+                  ? { ...s.currentChapter, title, updatedAt: new Date().toISOString() }
+                  : s.currentChapter,
+              }
+            })
+
+            // 调用API更新服务器
+            const chapter = state.currentNovel.chapters.find(ch => ch.id === chapterId)
+            if (chapter) {
+              await novelApi.updateChapterWithVolume(
+                String(state.currentNovel.id),
+                chapterId,
+                { title }
+              )
             }
-          }),
+          } catch (error) {
+            console.error('重命名章节失败:', error)
+            // 失败时可以考虑回滚本地状态
+          }
+        },
         
         reorderChapters: (chapters) =>
           set((state) => {
@@ -247,34 +298,58 @@ export const useNovelStore = create<NovelState>()(
           }
         },
 
-        renameVolume: (volumeId, title) =>
-          set((state) => {
-            if (!state.currentNovel || !state.currentNovel.volumes) return state
-            return {
-              currentNovel: {
-                ...state.currentNovel,
-                volumes: state.currentNovel.volumes.map((v) =>
-                  v.id === volumeId ? { ...v, title, updatedAt: new Date().toISOString() } : v
-                ),
-              },
-            }
-          }),
+        renameVolume: async (volumeId, title) => {
+          const state = get()
+          if (!state.currentNovel) return
 
-        deleteVolume: (volumeId) =>
-          set((state) => {
-            if (!state.currentNovel) return state
-            const volumes = (state.currentNovel.volumes || []).filter((v) => v.id !== volumeId)
-            const chapters = state.currentNovel.chapters.filter((ch) => ch.volumeId !== volumeId)
-            const currentChapter = state.currentChapter?.volumeId === volumeId ? null : state.currentChapter
-            return {
-              currentNovel: {
-                ...state.currentNovel,
-                volumes,
-                chapters,
-              },
-              currentChapter,
-            }
-          }),
+          try {
+            // 先更新本地状态
+            set((s) => {
+              if (!s.currentNovel || !s.currentNovel.volumes) return s
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  volumes: s.currentNovel.volumes.map((v) =>
+                    v.id === volumeId ? { ...v, title, updatedAt: new Date().toISOString() } : v
+                  ),
+                },
+              }
+            })
+
+            // 调用API更新服务器
+            await novelApi.updateVolume(String(state.currentNovel.id), volumeId, { title })
+          } catch (error) {
+            console.error('重命名卷失败:', error)
+            // 失败时可以考虑回滚本地状态
+          }
+        },
+
+        deleteVolume: async (volumeId) => {
+          const state = get()
+          if (!state.currentNovel) return
+
+          try {
+            // 先调用API删除服务器数据（后端会验证卷是否为空）
+            await novelApi.deleteVolume(String(state.currentNovel.id), volumeId)
+
+            // 删除成功后更新本地状态（只删除卷，不删除章节）
+            set((s) => {
+              if (!s.currentNovel) return s
+              const volumes = (s.currentNovel.volumes || []).filter((v) => v.id !== volumeId)
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  volumes,
+                },
+              }
+            })
+          } catch (error: any) {
+            console.error('删除卷失败:', error)
+            // 显示后端返回的错误信息
+            const errorMessage = error.response?.data?.detail || '删除卷失败，请重试'
+            alert(errorMessage)
+          }
+        },
 
         addChapterToVolume: (volumeId: number, title: string): Chapter | null => {
           let created: Chapter | null = null
@@ -404,6 +479,17 @@ export const useNovelStore = create<NovelState>()(
           try {
             const volumes = await novelApi.getVolumes(workId)
             
+            // 调试日志：查看后端返回的原始数据
+            console.log('=== 后端返回的卷数据 ===')
+            volumes.forEach((vol: any) => {
+              console.log(`卷 ${vol.id} (${vol.title}):`, vol)
+              if (vol.chapters && vol.chapters.length > 0) {
+                vol.chapters.forEach((ch: any) => {
+                  console.log(`  章节 ${ch.id} (${ch.title}): volume_id=${ch.volume_id}`)
+                })
+              }
+            })
+            
             set((state) => {
               if (!state.currentNovel) return state
               
@@ -418,7 +504,8 @@ export const useNovelStore = create<NovelState>()(
                   wordCount: ch.word_count || 0,
                   createdAt: ch.created_at,
                   updatedAt: ch.updated_at,
-                  volumeId: ch.volume_id,
+                  // 确保 volumeId 正确设置：优先使用 ch.volume_id，如果没有则使用当前卷的 id
+                  volumeId: ch.volume_id !== undefined && ch.volume_id !== null ? ch.volume_id : vol.id,
                   pending: false,
                 }))
                 allChapters.push(...chapters)
@@ -432,35 +519,10 @@ export const useNovelStore = create<NovelState>()(
                 }
               })
               
-              // 处理未分卷的章节：自动分配到最新卷的尾部
+              // 不允许未分卷的章节存在，如果发现未分卷章节，记录警告
               const unGroupedChapters = allChapters.filter(ch => !ch.volumeId)
-              if (unGroupedChapters.length > 0 && volumeMap.length > 0) {
-                // 找到最新的卷（order 最大的）
-                const latestVolume = volumeMap.reduce((latest, vol) => 
-                  vol.order > latest.order ? vol : latest
-                )
-                
-                // 获取该卷下现有章节的最大 order
-                const volumeChapters = allChapters.filter(ch => ch.volumeId === latestVolume.id)
-                const maxOrder = volumeChapters.length > 0 
-                  ? Math.max(...volumeChapters.map(ch => ch.order))
-                  : 0
-                
-                // 将未分卷章节分配到最新卷，并更新 order
-                unGroupedChapters.forEach((ch, index) => {
-                  ch.volumeId = latestVolume.id
-                  ch.order = maxOrder + index + 1
-                  
-                  // 异步更新到服务器
-                  novelApi.updateChapterWithVolume(workId, ch.id, {
-                    title: ch.title,
-                    content: ch.content,
-                    volume_id: latestVolume.id,
-                    order: ch.order,
-                  }).catch(err => {
-                    console.error('更新未分卷章节失败:', err)
-                  })
-                })
+              if (unGroupedChapters.length > 0) {
+                console.warn(`发现 ${unGroupedChapters.length} 个未分卷章节，这不应该发生！`, unGroupedChapters)
               }
               
               return {

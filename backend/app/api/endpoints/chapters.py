@@ -3,8 +3,9 @@
 """
 
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Body
 from sqlalchemy.orm import Session
+from datetime import datetime
 
 from app.core.logging_config import get_logger
 from app.api.deps import get_db, get_current_user
@@ -122,8 +123,18 @@ def get_volumes(
                 Chapter.user_id == current_user.id
             ).order_by(Chapter.order).all()
             
+            # 调试日志
+            logger.info(f"Volume {volume.id} ({volume.title}) has {len(chapters)} chapters")
+            for ch in chapters:
+                logger.info(f"  Chapter {ch.id}: title={ch.title}, volume_id={ch.volume_id}")
+            
             volume_data = VolumeDetailResponse.from_orm(volume)
             volume_data.chapters = [ChapterResponse.from_orm(ch) for ch in chapters]
+            
+            # 验证序列化后的数据
+            for ch_response in volume_data.chapters:
+                logger.info(f"  Serialized Chapter {ch_response.id}: volume_id={ch_response.volume_id}")
+            
             volume_responses.append(volume_data)
         
         return {
@@ -204,7 +215,7 @@ def delete_volume(
     current_user: User = Depends(get_current_user)
 ):
     """
-    删除卷（同时删除其下所有章节）
+    删除卷（只有空卷才能删除）
     
     - **work_id**: 作品ID
     - **volume_id**: 卷ID
@@ -221,6 +232,18 @@ def delete_volume(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="卷不存在或无权访问"
+            )
+        
+        # 检查卷下是否有章节
+        chapter_count = db.query(Chapter).filter(
+            Chapter.volume_id == volume_id,
+            Chapter.user_id == current_user.id
+        ).count()
+        
+        if chapter_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"无法删除该卷：卷下还有 {chapter_count} 个章节，请先删除所有章节"
             )
         
         db.delete(volume)
@@ -440,6 +463,61 @@ def update_chapter(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"更新章节失败: {str(e)}"
+        )
+
+@router.patch("/works/{work_id}/chapters/{chapter_id}/content", response_model=ApiResponse)
+def save_chapter_content(
+    work_id: str,
+    chapter_id: int,
+    content: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    保存章节内容
+    
+    - **work_id**: 作品ID
+    - **chapter_id**: 章节ID
+    - **content**: 章节内容
+    """
+    try:
+        # 验证章节存在且属于当前用户
+        chapter = db.query(Chapter).filter(
+            Chapter.id == chapter_id,
+            Chapter.work_id == work_id,
+            Chapter.user_id == current_user.id
+        ).first()
+        
+        if not chapter:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="章节不存在或无权访问"
+            )
+        
+        # 更新章节内容和字数
+        chapter.content = content
+        chapter.word_count = len(content)
+        chapter.updated_at = datetime.utcnow()
+        
+        db.commit()
+        db.refresh(chapter)
+        
+        logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
+        
+        return {
+            "success": True,
+            "message": "章节内容保存成功",
+            "data": ChapterResponse.from_orm(chapter)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to save chapter content: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"保存章节内容失败: {str(e)}"
         )
 
 @router.delete("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)

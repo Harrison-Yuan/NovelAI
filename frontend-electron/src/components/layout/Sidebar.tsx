@@ -27,6 +27,7 @@ export function Sidebar() {
     renameVolume,
     deleteVolume,
     deleteChapter,
+    renameChapter,
   } = useNovelStore()
 
   const volumes = currentNovel?.volumes?.slice().sort((a, b) => a.order - b.order) || []
@@ -219,10 +220,15 @@ export function Sidebar() {
                         <Pencil className="h-3 w-3" />
                       </button>
                       <button
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation()
-                          if (confirm(`确定要删除卷《${v.title}》吗？该卷下的所有章节也会被删除。`)) {
-                            deleteVolume(v.id)
+                          // 检查卷下是否有章节
+                          if (list.length > 0) {
+                            alert(`无法删除卷《${v.title}》：该卷下还有 ${list.length} 个章节，请先删除所有章节后再删除卷。`)
+                            return
+                          }
+                          if (confirm(`确定要删除卷《${v.title}》吗？`)) {
+                            await deleteVolume(v.id)
                           }
                         }}
                         className="p-1 hover:bg-red-200 rounded"
@@ -254,7 +260,34 @@ export function Sidebar() {
                               <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-1">
-                                  <span className="truncate text-sm">{chapter.title}</span>
+                                  {editingChapterId === chapter.id ? (
+                                    <input
+                                      type="text"
+                                      value={editingTitle}
+                                      onChange={(e) => setEditingTitle(e.target.value)}
+                                      onBlur={() => {
+                                        if (editingTitle.trim()) {
+                                          renameChapter(chapter.id, editingTitle.trim())
+                                        }
+                                        setEditingChapterId(null)
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          if (editingTitle.trim()) {
+                                            renameChapter(chapter.id, editingTitle.trim())
+                                          }
+                                          setEditingChapterId(null)
+                                        } else if (e.key === 'Escape') {
+                                          setEditingChapterId(null)
+                                        }
+                                      }}
+                                      onClick={(e) => e.stopPropagation()}
+                                      autoFocus
+                                      className="flex-1 px-1 text-sm border rounded"
+                                    />
+                                  ) : (
+                                    <span className="truncate text-sm">{chapter.title}</span>
+                                  )}
                                   {chapter.pending && (
                                     <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                                   )}
@@ -268,8 +301,19 @@ export function Sidebar() {
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation()
+                                  setEditingChapterId(chapter.id)
+                                  setEditingTitle(chapter.title)
+                                }}
+                                className="p-1 hover:bg-gray-200 rounded"
+                                title="编辑章节名"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                onClick={async (e) => {
+                                  e.stopPropagation()
                                   if (confirm(`确定要删除章节《${chapter.title}》吗？`)) {
-                                    deleteChapter(chapter.id)
+                                    await deleteChapter(chapter.id)
                                   }
                                 }}
                                 className="p-1 hover:bg-red-200 rounded"
@@ -312,7 +356,34 @@ export function Sidebar() {
                         <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1">
-                            <span className="truncate text-sm">{chapter.title}</span>
+                            {editingChapterId === chapter.id ? (
+                              <input
+                                type="text"
+                                value={editingTitle}
+                                onChange={(e) => setEditingTitle(e.target.value)}
+                                onBlur={() => {
+                                  if (editingTitle.trim()) {
+                                    renameChapter(chapter.id, editingTitle.trim())
+                                  }
+                                  setEditingChapterId(null)
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    if (editingTitle.trim()) {
+                                      renameChapter(chapter.id, editingTitle.trim())
+                                    }
+                                    setEditingChapterId(null)
+                                  } else if (e.key === 'Escape') {
+                                    setEditingChapterId(null)
+                                  }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                autoFocus
+                                className="flex-1 px-1 text-sm border rounded"
+                              />
+                            ) : (
+                              <span className="truncate text-sm">{chapter.title}</span>
+                            )}
                             {chapter.pending && (
                               <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                             )}
@@ -326,8 +397,19 @@ export function Sidebar() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
+                            setEditingChapterId(chapter.id)
+                            setEditingTitle(chapter.title)
+                          }}
+                          className="p-1 hover:bg-gray-200 rounded"
+                          title="编辑章节名"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={async (e) => {
+                            e.stopPropagation()
                             if (confirm(`确定要删除章节《${chapter.title}》吗？`)) {
-                              deleteChapter(chapter.id)
+                              await deleteChapter(chapter.id)
                             }
                           }}
                           className="p-1 hover:bg-red-200 rounded"
