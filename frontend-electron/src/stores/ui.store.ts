@@ -18,7 +18,7 @@ interface UIState {
 export const useUIStore = create<UIState>()(
   devtools(
     persist(
-      (set, get) => ({
+      (set) => ({
         mode: 'draft',
         search: '',
         collapsed: {

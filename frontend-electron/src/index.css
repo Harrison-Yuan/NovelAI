@@ -59,7 +59,59 @@
   }
 }
 
-/* 编辑器样式 */
+/* 小说编辑器自定义样式 */
+.novel-editor-content .ProseMirror {
+  @apply outline-none min-h-[500px];
+  font-size: 15px;
+  line-height: 1.8;
+  color: #333;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+/* 段落样式 - 每段首行缩进两个字符 */
+.novel-editor-content .ProseMirror p {
+  text-indent: 2em;
+  margin: 0;
+  padding: 0;
+}
+
+/* 空段落占位符 */
+.novel-editor-content .ProseMirror p.is-editor-empty:first-child::before {
+  color: #adb5bd;
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  text-indent: 0;
+}
+
+/* 加粗 */
+.novel-editor-content .ProseMirror strong {
+  font-weight: 600;
+}
+
+/* 斜体 */
+.novel-editor-content .ProseMirror em {
+  font-style: italic;
+}
+
+/* 删除线 */
+.novel-editor-content .ProseMirror s {
+  text-decoration: line-through;
+}
+
+/* 列表 */
+.novel-editor-content .ProseMirror ul,
+.novel-editor-content .ProseMirror ol {
+  padding-left: 2em;
+  margin: 0.5em 0;
+}
+
+.novel-editor-content .ProseMirror li {
+  margin: 0.25em 0;
+}
+
+/* 旧版编辑器样式（保留兼容） */
 .ProseMirror {
   @apply outline-none min-h-[500px] px-8 py-6;
 }

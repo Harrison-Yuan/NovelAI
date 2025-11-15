@@ -19,6 +19,9 @@ apiClient.interceptors.request.use(
     const token = localStorage.getItem('authToken')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
+      console.log('🔑 API 请求携带 token:', token.substring(0, 20) + '...')
+    } else {
+      console.warn('⚠️ API 请求未携带 token')
     }
     return config
   },

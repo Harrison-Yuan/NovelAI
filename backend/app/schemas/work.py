@@ -4,6 +4,72 @@ from pydantic import BaseModel, Field
 
 from app.schemas.base import ApiResponse
 
+# ======================== 卷相关Schema ========================
+
+class VolumeCreate(BaseModel):
+    """卷创建模式"""
+    title: str = Field(..., min_length=1, max_length=255, description="卷标题")
+
+class VolumeUpdate(BaseModel):
+    """卷更新模式"""
+    title: Optional[str] = Field(None, min_length=1, max_length=255, description="卷标题")
+    order: Optional[int] = Field(None, description="卷顺序")
+
+class VolumeResponse(BaseModel):
+    """卷响应模式"""
+    id: int
+    work_id: str
+    title: str
+    order: int
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+# ======================== 章节相关Schema ========================
+
+class ChapterCreate(BaseModel):
+    """章节创建模式"""
+    title: str = Field(..., min_length=1, max_length=255, description="章节标题")
+    volume_id: Optional[int] = Field(None, description="所属卷ID")
+    content: Optional[str] = Field("", description="章节内容")
+
+class ChapterUpdate(BaseModel):
+    """章节更新模式"""
+    title: Optional[str] = Field(None, min_length=1, max_length=255, description="章节标题")
+    content: Optional[str] = Field(None, description="章节内容")
+    volume_id: Optional[int] = Field(None, description="所属卷ID")
+    order: Optional[int] = Field(None, description="章节顺序")
+
+class ChapterResponse(BaseModel):
+    """章节响应模式"""
+    id: int
+    work_id: str
+    volume_id: Optional[int] = None
+    title: str
+    content: str
+    order: int
+    word_count: int
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+class VolumeDetailResponse(BaseModel):
+    """卷详情响应模式（包含章节）"""
+    id: int
+    work_id: str
+    title: str
+    order: int
+    chapters: List[ChapterResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
 # ======================== 世界观构建相关Schema ========================
 
 class WorldBuildingBase(BaseModel):
@@ -297,6 +363,40 @@ class WorkConfigUpdateResponse(ApiResponse):
     data: Optional[Union[Dict[str, Any], None]] = None
 
 # ======================== 简化世界观API响应 ========================
+
+# ======================== 简化的作品创建 Schema ========================
+
+class SimpleWorkCreate(BaseModel):
+    """简化的作品创建模式（用于前端快速创建）"""
+    title: str = Field(..., min_length=1, max_length=255, description="作品名称")
+    description: Optional[str] = Field(None, max_length=1000, description="作品描述")
+    genre: Optional[str] = Field(None, max_length=50, description="作品类型")
+    status: str = Field(default="draft", description="作品状态：draft/published/completed")
+
+class SimpleWorkResponse(BaseModel):
+    """简化的作品响应模式（用于列表和基础操作）"""
+    id: str  # 使用 6 位字符串 ID
+    title: str
+    description: Optional[str] = None
+    genre: Optional[str] = None
+    status: str
+    totalWords: int = 0
+    coverImage: Optional[str] = None
+    volumes: List[VolumeResponse] = Field(default_factory=list, description="卷列表")
+    chapters: List[ChapterResponse] = Field(default_factory=list, description="章节列表")
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+class SimpleWorkListResponse(ApiResponse):
+    """简化的作品列表响应"""
+    data: Optional[List[SimpleWorkResponse]] = None
+
+class SimpleWorkDetailResponse(ApiResponse):
+    """简化的作品详情响应"""
+    data: Optional[SimpleWorkResponse] = None
 
 class SimplifiedWorldbuildingApiResponse(ApiResponse):
     """简化世界观API响应模式 - 用户需要的数据结构"""

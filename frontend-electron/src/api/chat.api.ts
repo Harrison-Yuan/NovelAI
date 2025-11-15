@@ -1,5 +1,4 @@
 import apiClient from './client'
-import { createSSEClient } from './websocket'
 
 // ==================== 类型定义 ====================
 
@@ -151,9 +150,10 @@ export function connectWebSocket(
   onDisconnected?: () => void,
   onError?: (error: any) => void
 ) {
-  const wsUrl = `${apiClient.defaults.baseURL.replace('http', 'ws')}/api/ws-agent/ws/agent/${sessionId}?token=${token}`
+  const base = apiClient.defaults.baseURL ?? import.meta.env.VITE_API_BASE_URL
+  const wsUrl = `${base.replace(/^http/, 'ws')}/api/ws-agent/ws/agent/${sessionId}?token=${token}`
   const ws = new WebSocket(wsUrl)
-  let pingInterval: NodeJS.Timeout | null = null
+  let pingInterval: number | null = null
   let isClosed = false
 
   ws.onopen = () => {

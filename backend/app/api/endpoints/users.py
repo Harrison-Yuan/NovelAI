@@ -300,8 +300,49 @@ async def register_user(body: Dict = Depends(get_request_body), db: Session = De
                 code=400
             )
         
+        # 验证密码
+        try:
+            if not password:
+                logger.warning(f"注册失败，密码为空: {email}")
+                return ErrorResponse(
+                    message="密码不能为空",
+                    code=400
+                )
+            
+            password_bytes = password.encode('utf-8')
+            password_length = len(password_bytes)
+            
+            if password_length > 1000:
+                logger.warning(f"注册失败，密码过长: {email}, 长度: {password_length} 字节")
+                return ErrorResponse(
+                    message="密码过长，请输入不超过 1000 字节的密码",
+                    code=400
+                )
+            
+            logger.debug(f"密码验证通过: {email}, 长度: {password_length} 字节")
+        except Exception as e:
+            logger.error(f"密码验证异常: {email}, {str(e)}")
+            return ErrorResponse(
+                message="密码验证失败",
+                code=400
+            )
+        
         # 创建新用户
-        hashed_password = get_password_hash(password)
+        try:
+            hashed_password = get_password_hash(password)
+        except ValueError as e:
+            logger.warning(f"注册失败，密码处理错误: {email}, {str(e)}")
+            return ErrorResponse(
+                message=str(e),
+                code=400
+            )
+        except Exception as e:
+            logger.error(f"注册失败，未知错误: {email}, {str(e)}")
+            return ErrorResponse(
+                message="密码处理失败，请重试",
+                code=500
+            )
+        
         new_user = User(
             email=email,
             password=hashed_password,

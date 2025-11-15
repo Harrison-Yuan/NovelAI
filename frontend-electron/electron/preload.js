@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 获取应用路径
   getAppPath: () => ipcRenderer.invoke('get-app-path'),
   
+  // 打开编辑器窗口
+  openEditor: (workId, workTitle) => ipcRenderer.invoke('open-editor', { workId, workTitle }),
+  
   // 平台信息
   platform: process.platform,
   

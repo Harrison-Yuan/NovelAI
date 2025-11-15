@@ -5,14 +5,17 @@ const path = require('path')
 const isDev = !app.isPackaged
 
 let mainWindow
+const editorWindows = new Map() // 存储编辑器窗口
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
+function createWindow(route = '/', title = '作家助手') {
+  const win = new BrowserWindow({
     width: 1400,
     height: 900,
     minWidth: 1024,
     minHeight: 768,
-    // titleBarStyle: 'hiddenInset', // 暂时禁用，避免无法拖动窗口
+    title: title,
+    titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
+    trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -22,36 +25,53 @@ function createWindow() {
 
   // 加载应用
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+    win.loadURL(`http://localhost:5173${route}`)
     // 开发环境自动打开开发者工具
-    mainWindow.webContents.openDevTools()
+    win.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+    win.loadFile(path.join(__dirname, '../dist/index.html'))
   }
   
+  
   // 快捷键：Command/Ctrl + Shift + I 打开/关闭开发者工具
-  mainWindow.webContents.on('before-input-event', (event, input) => {
+  win.webContents.on('before-input-event', (event, input) => {
     if (input.key === 'I' && input.shift && (input.meta || input.control)) {
-      mainWindow.webContents.toggleDevTools()
+      win.webContents.toggleDevTools()
     }
     // Command/Ctrl + R 刷新
     if (input.key === 'r' && (input.meta || input.control) && !input.shift) {
-      mainWindow.webContents.reload()
+      win.webContents.reload()
     }
   })
 
-  mainWindow.on('closed', () => {
-    mainWindow = null
+  win.on('closed', () => {
+    // 从 map 中移除
+    for (const [key, value] of editorWindows.entries()) {
+      if (value === win) {
+        editorWindows.delete(key)
+        break
+      }
+    }
+    if (win === mainWindow) {
+      mainWindow = null
+    }
   })
+
+  return win
+}
+
+// 创建主窗口（作品列表）
+function createMainWindow() {
+  mainWindow = createWindow('/', '作家助手')
 }
 
 // 应用准备就绪
 app.whenReady().then(() => {
-  createWindow()
+  createMainWindow()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
+      createMainWindow()
     }
   })
 })
@@ -73,6 +93,18 @@ ipcMain.handle('ping', () => {
 // 获取应用路径
 ipcMain.handle('get-app-path', () => {
   return app.getPath('userData')
+})
+
+// 打开编辑器（在当前窗口中，通过前端路由）
+ipcMain.handle('open-editor', (event, { workId, workTitle }) => {
+  try {
+    console.log('📖 打开编辑器:', { workId, workTitle })
+    // 不创建新窗口，由前端处理
+    return { success: true, message: '编辑器已打开', workId, workTitle }
+  } catch (error) {
+    console.error('❌ 打开编辑器失败:', error)
+    return { success: false, error: error.message }
+  }
 })
 
 // ==================== 文件系统操作（安全受控）====================

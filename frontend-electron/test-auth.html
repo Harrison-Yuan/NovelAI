@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Auth Test</title>
+</head>
+<body>
+    <h1>认证测试</h1>
+    <div id="result"></div>
+    
+    <script>
+        const token = localStorage.getItem('authToken');
+        const result = document.getElementById('result');
+        
+        result.innerHTML = `
+            <p><strong>localStorage token:</strong> ${token || 'null'}</p>
+            <p><strong>Token 长度:</strong> ${token ? token.length : 0}</p>
+            <p><strong>Token 前20字符:</strong> ${token ? token.substring(0, 20) : 'N/A'}</p>
+        `;
+        
+        console.log('🔐 认证测试结果:', {
+            token,
+            length: token ? token.length : 0,
+        });
+        
+        // 如果没有 token，设置一个
+        if (!token) {
+            console.log('⚠️ 没有 token，正在设置...');
+            localStorage.setItem('authToken', 'dev_test_token_for_development');
+            result.innerHTML += '<p style="color: green;">✅ 已设置测试 token，请刷新页面</p>';
+        }
+    </script>
+</body>
+</html>

@@ -5,40 +5,32 @@ import CharacterCount from '@tiptap/extension-character-count'
 import { useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
-import { EditorToolbar } from './EditorToolbar'
-import { cn } from '@/lib/utils'
+import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 
-interface NovelEditorProps {
-  className?: string
-  onContentChange?: (content: string) => void
-}
-
-export function NovelEditor({ className, onContentChange }: NovelEditorProps) {
+export function NovelEditor() {
   const { currentChapter, updateChapterContent, setIsEditing } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
+  const { fontFamily, fontSize, lineHeight, maxWidth } = useEditorSettingsStore()
 
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        heading: {
-          levels: [1, 2, 3],
-        },
+        heading: false, // 禁用标题
+        blockquote: false, // 禁用引用
+        codeBlock: false, // 禁用代码块
+        horizontalRule: false, // 禁用分割线
       }),
       Placeholder.configure({
-        placeholder: '开始书写你的故事...',
+        placeholder: '　　开始书写你的故事...',
       }),
       CharacterCount.configure({
-        limit: 1000000, // 100万字符限制
+        limit: 1000000,
       }),
     ],
     content: currentChapter?.content || '',
     editorProps: {
       attributes: {
-        class: cn(
-          'prose prose-lg dark:prose-invert max-w-none',
-          'focus:outline-none',
-          className
-        ),
+        class: 'prose-custom focus:outline-none',
       },
     },
     onUpdate: ({ editor }) => {
@@ -46,19 +38,13 @@ export function NovelEditor({ className, onContentChange }: NovelEditorProps) {
       if (currentChapter) {
         updateChapterContent(currentChapter.id, content)
       }
-      onContentChange?.(content)
       setIsEditing(true)
     },
     onSelectionUpdate: ({ editor }) => {
-      // 更新选中的文本
       const { from, to } = editor.state.selection
       const selectedText = editor.state.doc.textBetween(from, to, ' ')
       setSelectedText(selectedText)
-      
-      // 更新光标位置
-      setCursorPosition({
-        offset: from,
-      })
+      setCursorPosition({ offset: from })
     },
   })
 
@@ -82,24 +68,52 @@ export function NovelEditor({ className, onContentChange }: NovelEditorProps) {
     }
   }, [currentChapter, editor])
 
-  if (!editor) {
+  // 计算字数（不包括空格和换行）
+  const wordCount = editor?.storage.characterCount.characters() || 0
+
+  if (!editor || !currentChapter) {
     return null
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <EditorToolbar editor={editor} />
+    <div className="flex flex-col h-full bg-[#f5f5f5]">
+      {/* 编辑区域 */}
       <div className="flex-1 overflow-auto">
-        <EditorContent editor={editor} className="h-full" />
-      </div>
-      <div className="flex items-center justify-between px-6 py-2 border-t text-xs text-muted-foreground">
-        <div>
-          字数: {editor.storage.characterCount.characters().toLocaleString()} / 词数:{' '}
-          {editor.storage.characterCount.words().toLocaleString()}
+        <div 
+          className="mx-auto px-16 py-12"
+          style={{ maxWidth: `${maxWidth}%` }}
+        >
+          {/* 章节标题 */}
+          <div className="text-2xl font-medium mb-8 text-gray-900">
+            {currentChapter.title}
+          </div>
+
+          {/* 章节内容 - TipTap 编辑器 */}
+          <div
+            style={{
+              fontFamily,
+              fontSize: `${fontSize}px`,
+              lineHeight: `${lineHeight}`,
+            }}
+          >
+            <EditorContent 
+              editor={editor} 
+              className="novel-editor-content"
+            />
+          </div>
         </div>
-        {currentChapter && (
-          <div>章节: {currentChapter.title}</div>
-        )}
+      </div>
+
+      {/* 底部状态栏 */}
+      <div className="flex items-center justify-between px-6 py-2 border-t bg-white text-xs text-gray-500">
+        <div className="flex items-center gap-4">
+          <button className="text-blue-600 hover:text-blue-700">+ 新建章节</button>
+          <span>字数: {wordCount.toLocaleString()}</span>
+        </div>
+        <div className="flex items-center gap-4">
+          <span>点击时间: 11</span>
+          <span>▲</span>
+        </div>
       </div>
     </div>
   )

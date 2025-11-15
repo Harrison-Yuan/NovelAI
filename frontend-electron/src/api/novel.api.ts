@@ -10,7 +10,7 @@ export const novelApi = {
   },
 
   // 获取单个作品
-  async getWork(id: number): Promise<Novel> {
+  async getWork(id: string): Promise<Novel> {
     const response = await apiClient.get(`/api/works/${id}`)
     return response.data
   },
@@ -22,37 +22,37 @@ export const novelApi = {
   },
 
   // 更新作品
-  async updateWork(id: number, data: Partial<Novel>): Promise<Novel> {
+  async updateWork(id: string, data: Partial<Novel>): Promise<Novel> {
     const response = await apiClient.put(`/api/works/${id}`, data)
     return response.data
   },
 
   // 删除作品
-  async deleteWork(id: number): Promise<void> {
+  async deleteWork(id: string): Promise<void> {
     await apiClient.delete(`/api/works/${id}`)
   },
 
   // 获取作品章节列表
-  async getChapters(workId: number): Promise<Chapter[]> {
+  async getChapters(workId: string): Promise<Chapter[]> {
     const response = await apiClient.get(`/api/works/${workId}/chapters`)
     return response.data
   },
 
   // 获取单个章节
-  async getChapter(workId: number, chapterId: number): Promise<Chapter> {
+  async getChapter(workId: string, chapterId: number): Promise<Chapter> {
     const response = await apiClient.get(`/api/works/${workId}/chapters/${chapterId}`)
     return response.data
   },
 
   // 创建章节
-  async createChapter(workId: number, data: Partial<Chapter>): Promise<Chapter> {
+  async createChapter(workId: string, data: Partial<Chapter>): Promise<Chapter> {
     const response = await apiClient.post(`/api/works/${workId}/chapters`, data)
     return response.data
   },
 
   // 更新章节
   async updateChapter(
-    workId: number,
+    workId: string,
     chapterId: number,
     data: Partial<Chapter>
   ): Promise<Chapter> {
@@ -64,13 +64,13 @@ export const novelApi = {
   },
 
   // 删除章节
-  async deleteChapter(workId: number, chapterId: number): Promise<void> {
+  async deleteChapter(workId: string, chapterId: number): Promise<void> {
     await apiClient.delete(`/api/works/${workId}/chapters/${chapterId}`)
   },
 
   // 保存章节内容
   async saveChapterContent(
-    workId: number,
+    workId: string,
     chapterId: number,
     content: string
   ): Promise<Chapter> {
@@ -79,6 +79,52 @@ export const novelApi = {
       { content }
     )
     return response.data
+  },
+
+  // 创建卷
+  async createVolume(workId: string, title: string): Promise<any> {
+    const response = await apiClient.post(`/api/works/${workId}/volumes`, { title })
+    return response.data?.data
+  },
+
+  // 获取卷列表
+  async getVolumes(workId: string): Promise<any[]> {
+    const response = await apiClient.get(`/api/works/${workId}/volumes`)
+    return response.data?.data || []
+  },
+
+  // 更新卷
+  async updateVolume(workId: string, volumeId: number, data: any): Promise<any> {
+    const response = await apiClient.put(`/api/works/${workId}/volumes/${volumeId}`, data)
+    return response.data?.data
+  },
+
+  // 删除卷
+  async deleteVolume(workId: string, volumeId: number): Promise<void> {
+    await apiClient.delete(`/api/works/${workId}/volumes/${volumeId}`)
+  },
+
+  // 创建章节
+  async createChapterWithVolume(workId: string, title: string, volumeId?: number): Promise<any> {
+    const response = await apiClient.post(`/api/works/${workId}/chapters`, {
+      title,
+      volume_id: volumeId,
+      content: ''
+    })
+    return response.data?.data
+  },
+
+  // 更新章节
+  async updateChapterWithVolume(
+    workId: string,
+    chapterId: number,
+    data: any
+  ): Promise<any> {
+    const response = await apiClient.put(
+      `/api/works/${workId}/chapters/${chapterId}`,
+      data
+    )
+    return response.data?.data
   },
 }
 

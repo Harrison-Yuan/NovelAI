@@ -18,7 +18,6 @@ export function useChat() {
     setStreamingMessageId,
     setWSStatus,
     setSSEStatus,
-    currentInput,
     setCurrentInput,
   } = useChatStore()
 

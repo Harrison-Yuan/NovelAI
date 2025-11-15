@@ -5,17 +5,84 @@ from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 from app.models import User
 from app.core.settings import SECRET_KEY, ALGORITHM
+from app.core.logging_config import get_logger
 import re
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+logger = get_logger(__name__)
+
+# 使用 argon2 作为主要方案，bcrypt 作为备选
+# argon2 没有 72 字节限制，更安全
+pwd_context = CryptContext(
+    schemes=["argon2", "bcrypt"],
+    deprecated="auto",
+    argon2__memory_cost=65536,  # 64 MB
+    argon2__time_cost=3,
+    argon2__parallelism=4,
+)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """验证密码"""
-    return pwd_context.verify(plain_password, hashed_password)
+    """
+    验证密码
+    
+    Args:
+        plain_password: 明文密码
+        hashed_password: 哈希密码
+        
+    Returns:
+        密码是否匹配
+        
+    Raises:
+        ValueError: 密码为空或过长
+    """
+    if not plain_password:
+        raise ValueError("密码不能为空")
+    
+    if len(plain_password.encode('utf-8')) > 1000:
+        raise ValueError("密码过长，请输入不超过 1000 字节的密码")
+    
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except Exception as e:
+        logger.error(f"密码验证失败: {str(e)}")
+        return False
 
 def get_password_hash(password: str) -> str:
-    """生成密码哈希"""
-    return pwd_context.hash(password)
+    """
+    生成密码哈希
+    
+    Args:
+        password: 明文密码
+        
+    Returns:
+        哈希密码
+        
+    Raises:
+        ValueError: 密码为空或过长
+    """
+    if not password:
+        raise ValueError("密码不能为空")
+    
+    password_bytes = password.encode('utf-8')
+    password_length = len(password_bytes)
+    
+    logger.debug(f"密码长度: {password_length} 字节")
+    
+    # 检查密码长度
+    if password_length > 1000:
+        raise ValueError("密码过长，请输入不超过 1000 字节的密码")
+    
+    # 对于 bcrypt，限制为 72 字节
+    # 对于 argon2，没有这个限制
+    if password_length > 72:
+        logger.warning(f"密码长度 {password_length} 字节超过 bcrypt 限制 72 字节，将使用 argon2")
+    
+    try:
+        hashed = pwd_context.hash(password)
+        logger.debug(f"密码哈希成功，哈希长度: {len(hashed)}")
+        return hashed
+    except Exception as e:
+        logger.error(f"密码哈希失败: {str(e)}")
+        raise ValueError(f"密码处理失败: {str(e)}")
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """创建访问令牌"""

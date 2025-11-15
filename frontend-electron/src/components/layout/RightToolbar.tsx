@@ -1,0 +1,54 @@
+import { 
+  Search, 
+  BookText, 
+  Map, 
+  Users, 
+  Lightbulb, 
+  Sparkles, 
+  Settings 
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+interface ToolbarItem {
+  id: string
+  label: string
+  icon: React.ReactNode
+}
+
+interface RightToolbarProps {
+  onToolSelect: (toolId: string) => void
+  activeTool: string | null
+}
+
+export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
+  const tools: ToolbarItem[] = [
+    { id: 'proofread', label: '校对', icon: <Search className="w-5 h-5" /> },
+    { id: 'dictionary', label: '词库', icon: <BookText className="w-5 h-5" /> },
+    { id: 'outline', label: '大纲', icon: <Map className="w-5 h-5" /> },
+    { id: 'characters', label: '角色', icon: <Users className="w-5 h-5" /> },
+    { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
+    { id: 'inspiration', label: '灵感', icon: <Lightbulb className="w-5 h-5" /> },
+    { id: 'ai-assistant', label: '妙笔', icon: <Sparkles className="w-5 h-5" /> },
+    { id: 'settings', label: '设置', icon: <Settings className="w-5 h-5" /> },
+  ]
+
+  return (
+    <div className="w-16 bg-white border-l border-gray-200 flex flex-col items-center py-4 gap-2">
+      {tools.map((tool) => (
+        <button
+          key={tool.id}
+          onClick={() => onToolSelect(tool.id)}
+          className={cn(
+            'flex flex-col items-center justify-center gap-1 p-2 rounded-lg transition-colors w-14 h-14',
+            'hover:bg-gray-100',
+            activeTool === tool.id && 'bg-blue-50 text-blue-600'
+          )}
+          title={tool.label}
+        >
+          {tool.icon}
+          <span className="text-xs">{tool.label}</span>
+        </button>
+      ))}
+    </div>
+  )
+}

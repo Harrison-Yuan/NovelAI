@@ -80,6 +80,8 @@ class Work(Base):
     # 关系
     user = relationship("User", back_populates="works")
     worldbuilding = relationship("WorkWorldBuilding", back_populates="work", uselist=False, cascade="all, delete-orphan")
+    volumes = relationship("Volume", back_populates="work", cascade="all, delete-orphan")
+    chapters = relationship("Chapter", back_populates="work", cascade="all, delete-orphan")
     
     def __init__(self, **kwargs):
         """
@@ -392,6 +394,49 @@ class Material(Base):
     def __repr__(self):
         return f"<Material(id={self.id}, name={self.name}, user_id={self.user_id})>"
 
+
+class Volume(Base):
+    """卷模型"""
+    __tablename__ = "volumes"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
+    title = Column(String(255), nullable=False, comment="卷标题")
+    order = Column(Integer, nullable=False, comment="卷顺序")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    work = relationship("Work", back_populates="volumes", foreign_keys=[work_id])
+    user = relationship("User", foreign_keys=[user_id])
+    chapters = relationship("Chapter", back_populates="volume", cascade="all, delete-orphan")
+    
+    def __repr__(self):
+        return f"<Volume(id={self.id}, work_id={self.work_id}, title={self.title})>"
+
+class Chapter(Base):
+    """章节模型"""
+    __tablename__ = "chapters"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    volume_id = Column(Integer, ForeignKey("volumes.id"), nullable=True, index=True, comment="所属卷ID")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
+    title = Column(String(255), nullable=False, comment="章节标题")
+    content = Column(Text, default="", comment="章节内容")
+    order = Column(Integer, nullable=False, comment="章节顺序")
+    word_count = Column(Integer, default=0, comment="字数统计")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    work = relationship("Work", back_populates="chapters", foreign_keys=[work_id])
+    volume = relationship("Volume", back_populates="chapters", foreign_keys=[volume_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __repr__(self):
+        return f"<Chapter(id={self.id}, work_id={self.work_id}, title={self.title})>"
 
 class WorkConflictSystem(Base):
     """作品矛盾体系模型"""

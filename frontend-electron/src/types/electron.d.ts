@@ -3,6 +3,11 @@
 export interface ElectronAPI {
   ping: () => Promise<string>
   getAppPath: () => Promise<string>
+  openEditor: (workId: string, workTitle: string) => Promise<{
+    success: boolean
+    message?: string
+    error?: string
+  }>
   platform: string
   versions: {
     node: string

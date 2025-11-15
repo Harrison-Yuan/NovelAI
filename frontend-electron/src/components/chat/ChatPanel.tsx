@@ -10,7 +10,6 @@ import {
   Plus,
   Loader2,
   Sparkles,
-  MessagesSquare,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import './chat-panel.css'
@@ -19,12 +18,9 @@ export function ChatPanel() {
   const {
     currentInput,
     setCurrentInput,
-    chatPanelOpen,
     toggleChatPanel,
     getCurrentSession,
     isLoading,
-    wsStatus,
-    sseStatus,
     createSession,
     currentSessionId,
   } = useChatStore()
@@ -69,49 +65,15 @@ export function ChatPanel() {
     }
   }
 
-  const getConnectionStatus = () => {
-    if (wsStatus === 'connected' && sseStatus === 'connected') {
-      return { text: 'Connected', color: 'text-green-500' }
-    }
-    if (wsStatus === 'connecting' || sseStatus === 'connecting') {
-      return { text: 'Connecting...', color: 'text-yellow-500' }
-    }
-    if (wsStatus === 'error' || sseStatus === 'error') {
-      return { text: 'Error', color: 'text-red-500' }
-    }
-    return { text: 'Disconnected', color: 'text-gray-400' }
-  }
-
-  if (!chatPanelOpen) {
-    return (
-      <div className="fixed right-0 top-0 bottom-0 z-50">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleChatPanel}
-          className="h-12 w-12 rounded-l-lg rounded-r-none border-l border-y bg-background shadow-lg hover:w-14 transition-all"
-          title="打开 AI 助手"
-        >
-          <MessagesSquare className="h-5 w-5" />
-        </Button>
-      </div>
-    )
-  }
-
-  const status = getConnectionStatus()
-
   return (
-    <div className="w-[400px] border-l bg-background flex flex-col h-full shadow-xl">
+    <div className="w-80 bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
       <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
         <div className="flex items-center gap-2">
           <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
             <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="text-sm font-semibold">AI Agent</span>
-          <div className={cn('text-[10px] font-medium', status.color)}>
-            {status.text}
-          </div>
+          <span className="text-sm font-semibold">DeepSeek-R1</span>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -162,7 +124,7 @@ export function ChatPanel() {
           </div>
         ) : (
           <div className="py-4 space-y-4">
-            {currentSession?.messages.map((message, index) => (
+            {currentSession?.messages.map((message) => (
               <div
                 key={message.id}
                 className={cn(

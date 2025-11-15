@@ -1,12 +1,40 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useNovelStore } from './stores/novel.store'
+import { useAuthStore } from './stores/auth.store'
+import { TabBar } from './components/layout/TabBar'
 import { Sidebar } from './components/layout/Sidebar'
+import { RightToolbar } from './components/layout/RightToolbar'
+import { HomePage } from './components/pages/HomePage'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { novelApi } from './api/novel.api'
 
 function App() {
-  const { currentNovel, currentChapter, setIsSaving, setLastSaved } = useNovelStore()
+  const { currentNovel, currentChapter, currentView, setIsSaving, setLastSaved, setCurrentNovel, setCurrentChapter } = useNovelStore()
+  const { token } = useAuthStore()
+  
+  // 右侧工具栏状态
+  const [activeTool, setActiveTool] = useState<string | null>(null)
+  
+  // 初始化：清理状态，确保从列表页开始
+  useEffect(() => {
+    setCurrentNovel(null)
+    setCurrentChapter(null)
+  }, [])
+  
+  // 处理工具选择
+  const handleToolSelect = (toolId: string) => {
+    // 如果点击的是当前激活的工具，则关闭
+    setActiveTool(activeTool === toolId ? null : toolId)
+  }
+  
+  // 调试：输出认证状态
+  useEffect(() => {
+    console.log('🔐 App 认证状态:', {
+      storeToken: token,
+      localStorageToken: localStorage.getItem('authToken'),
+    })
+  }, [token])
 
   // 自动保存
   useEffect(() => {
@@ -32,29 +60,40 @@ function App() {
   }, [currentChapter?.content, currentChapter?.id, currentNovel?.id])
 
   return (
-    <div className="h-screen flex overflow-hidden bg-background">
-      <Sidebar />
-      
-      <main className="flex-1 flex flex-col">
-        {currentChapter ? (
-          <NovelEditor />
-        ) : (
-          <div className="flex-1 flex items-center justify-center">
-            <div className="text-center space-y-4">
-              <div className="text-6xl">📝</div>
-              <h2 className="text-2xl font-semibold">欢迎使用 AINovel Editor</h2>
-              <p className="text-muted-foreground">
-                {currentNovel
-                  ? '请选择一个章节开始编辑'
-                  : '请先创建或选择一部作品'}
-              </p>
-            </div>
-          </div>
-        )}
-      </main>
+    <div className="h-screen flex flex-col overflow-hidden bg-background">
+      {/* 自定义标题栏（标签页 + 用户菜单） */}
+      <TabBar />
 
-      {/* AI 助手对话框 */}
-      <ChatPanel />
+      {/* 主容器 */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* 左侧边栏：章节列表 - 只在编辑页显示 */}
+        {currentView === 'editor' && currentNovel && <Sidebar />}
+        
+        {/* 中间主内容区 */}
+        <main className="flex-1 flex flex-col overflow-hidden">
+          {currentView === 'list' ? (
+            <HomePage />
+          ) : currentChapter ? (
+            <NovelEditor />
+          ) : currentNovel ? (
+            <div className="flex-1 flex items-center justify-center bg-[#f5f5f5]">
+              <div className="text-center space-y-4">
+                <div className="text-6xl">📝</div>
+                <h2 className="text-2xl font-semibold">欢迎使用 AINovel Editor</h2>
+                <p className="text-muted-foreground">请从左侧选择一个章节开始编辑</p>
+              </div>
+            </div>
+          ) : (
+            <HomePage />
+          )}
+        </main>
+
+        {/* 右侧面板 - 根据选择的工具显示不同内容（在工具栏左侧） */}
+        {activeTool === 'ai-assistant' && <ChatPanel />}
+
+        {/* 右侧工具栏 - 固定在最右侧，始终显示 */}
+        <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />
+      </div>
     </div>
   )
 }
