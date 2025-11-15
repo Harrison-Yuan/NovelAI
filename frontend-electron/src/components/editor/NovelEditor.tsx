@@ -2,15 +2,18 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import CharacterCount from '@tiptap/extension-character-count'
-import { useEffect } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
 import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 
 export function NovelEditor() {
-  const { currentChapter, updateChapterContent, setIsEditing } = useNovelStore()
+  const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
   const { fontFamily, fontSize, lineHeight, maxWidth } = useEditorSettingsStore()
+  const [editingTitle, setEditingTitle] = useState('')
+  const debounceTimerRef = useRef<number | null>(null)
+  const lastSavedTitleRef = useRef('')
 
   const editor = useEditor({
     extensions: [
@@ -68,6 +71,44 @@ export function NovelEditor() {
     }
   }, [currentChapter, editor])
 
+  // 当章节切换时，重置标题编辑状态和防抖定时器
+  useEffect(() => {
+    if (currentChapter) {
+      setEditingTitle(currentChapter.title)
+      lastSavedTitleRef.current = currentChapter.title
+      // 清除之前的防抖定时器
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current)
+        debounceTimerRef.current = null
+      }
+    }
+  }, [currentChapter?.id])
+
+  // 防抖函数：延迟同步章节标题
+  const debouncedRenameChapter = useCallback((chapterId: number, newTitle: string) => {
+    // 清除之前的定时器
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current)
+    }
+
+    // 设置新的定时器
+    debounceTimerRef.current = setTimeout(async () => {
+      if (newTitle.trim() && newTitle !== lastSavedTitleRef.current) {
+        await renameChapter(chapterId, newTitle.trim())
+        lastSavedTitleRef.current = newTitle.trim()
+      }
+    }, 500) // 500ms 防抖延迟
+  }, [renameChapter])
+
+  // 组件卸载时清除定时器
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current)
+      }
+    }
+  }, [])
+
   // 计算字数（不包括空格和换行）
   const wordCount = editor?.storage.characterCount.characters() || 0
 
@@ -84,8 +125,52 @@ export function NovelEditor() {
           style={{ maxWidth: `${maxWidth}%` }}
         >
           {/* 章节标题 */}
-          <div className="text-2xl font-medium mb-8 text-gray-900">
-            {currentChapter.title}
+          <div className="mb-8">
+            <input
+              type="text"
+              value={editingTitle}
+              onChange={(e) => {
+                const newTitle = e.target.value
+                setEditingTitle(newTitle)
+                // 使用防抖函数进行同步
+                debouncedRenameChapter(currentChapter.id, newTitle)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  // 立即保存，清除防抖定时器
+                  if (debounceTimerRef.current) {
+                    clearTimeout(debounceTimerRef.current)
+                    debounceTimerRef.current = null
+                  }
+                  if (editingTitle.trim() && editingTitle !== lastSavedTitleRef.current) {
+                    renameChapter(currentChapter.id, editingTitle.trim())
+                    lastSavedTitleRef.current = editingTitle.trim()
+                  }
+                  ;(e.target as HTMLInputElement).blur()
+                } else if (e.key === 'Escape') {
+                  // 取消编辑，恢复上次保存的标题
+                  if (debounceTimerRef.current) {
+                    clearTimeout(debounceTimerRef.current)
+                    debounceTimerRef.current = null
+                  }
+                  setEditingTitle(lastSavedTitleRef.current)
+                  ;(e.target as HTMLInputElement).blur()
+                }
+              }}
+              onBlur={() => {
+                // 失去焦点时，如果有待处理的防抖任务，立即执行
+                if (debounceTimerRef.current) {
+                  clearTimeout(debounceTimerRef.current)
+                  debounceTimerRef.current = null
+                  if (editingTitle.trim() && editingTitle !== lastSavedTitleRef.current) {
+                    renameChapter(currentChapter.id, editingTitle.trim())
+                    lastSavedTitleRef.current = editingTitle.trim()
+                  }
+                }
+              }}
+              className="text-2xl font-medium text-gray-900 w-full focus:outline-none bg-transparent border-b-2 border-transparent focus:border-blue-500 transition-colors cursor-text"
+            />
           </div>
 
           {/* 章节内容 - TipTap 编辑器 */}
