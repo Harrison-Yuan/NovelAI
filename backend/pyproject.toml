@@ -44,6 +44,7 @@ dependencies = [
     "langchain-core>=1.0.4",
     "langchain-community>=0.4.1",
     "langchain-openai>=1.0.2",
+    "langsmith>=0.1.0",
     "websockets>=15.0.1",
     "python-socketio>=5.14.3",
 ]

@@ -25,9 +25,15 @@ from app.core.exceptions import setup_exception_handlers
 # 导入日志配置
 from app.core.logging_config import setup_logging, get_logger
 
+# 导入 LangSmith 配置
+from app.core.langsmith_config import init_langsmith
+
 # 初始化日志系统
 setup_logging()
 logger = get_logger(__name__)
+
+# 初始化 LangSmith 追踪
+init_langsmith()
 
 # 确保数据库表存在
 def setup_db():
