@@ -1,0 +1,160 @@
+"""
+动态任务规划节点
+根据前一个任务的执行结果，动态生成下一个任务
+"""
+
+from typing import Dict, Any
+from app.langgraph_agent.state import AgentState
+from app.llm.factory import get_llm_provider
+from app.llm.base import Message
+from app.core.logging_config import get_logger
+import json
+import re
+
+logger = get_logger(__name__)
+
+
+async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
+    """
+    动态任务规划节点
+    
+    根据已完成任务的结果，重新规划待处理的任务
+    
+    Args:
+        state: 当前状态
+        
+    Returns:
+        更新后的状态
+    """
+    logger.info("🔄 开始动态任务规划...")
+    
+    tasks = state.get("tasks", [])
+    tool_results = state.get("tool_results", [])
+    user_input = state.get("user_input", "")
+    
+    try:
+        # 找到需要重新规划的任务
+        pending_tasks = [t for t in tasks if t.get("status") == "pending"]
+        completed_tasks = [t for t in tasks if t.get("status") == "completed"]
+        
+        if not pending_tasks:
+            logger.info("没有待处理的任务需要规划")
+            return {}
+        
+        # 获取最近完成的任务结果
+        last_result = tool_results[-1] if tool_results else {}
+        last_result_data = last_result.get("data", {})
+        last_result_message = last_result.get("message", "")
+        
+        logger.info(f"📊 最近任务结果数据: {json.dumps(last_result_data, ensure_ascii=False)[:500]}...")
+        logger.info(f"📝 待处理任务: {pending_tasks[0].get('description')}")
+        
+        # 获取 LLM
+        llm = get_llm_provider()
+        
+        # 构建提示词
+        system_prompt = """你是一个任务规划助手。根据前一个任务的执行结果，重新规划下一个任务的参数。
+
+**重要规则**：
+1. 从前一个任务的结果中提取实际的ID或数据
+2. 不要使用占位符或描述性文本
+3. 使用具体的数值或字符串
+4. 保持任务的原始意图不变
+
+**示例**：
+前一个任务结果包含章节树：
+```json
+{
+  "volumes": [
+    {
+      "volume_id": 1,
+      "title": "第一卷",
+      "chapters": [
+        {"chapter_id": 39, "title": "风起陇西", "word_count": 1200},
+        {"chapter_id": 40, "title": "暗流涌动", "word_count": 1500}
+      ]
+    }
+  ]
+}
+```
+
+待处理任务：删除"风起陇西"章节
+原参数：{"chapter_ids": ["需要从章节树中获取的章节ID"]}
+
+**优先使用 chapter_titles**：
+新参数：{"chapter_titles": ["风起陇西"]}
+
+**或者如果能从结果数据中找到确切的ID**：
+新参数：{"chapter_ids": [39]}
+
+**重要**：
+1. 优先使用 chapter_titles 或 volume_titles，因为工具支持通过标题查找
+2. 只有在结果数据中有明确的 ID 字段时才使用 ID
+3. 不要使用占位符或描述性文本
+"""
+        
+        # 构建用户提示
+        completed_info = []
+        for task in completed_tasks:
+            completed_info.append(f"- {task.get('description')} (工具: {task.get('tool_name')})")
+        
+        user_prompt = f"""用户原始请求: {user_input}
+
+已完成的任务:
+{chr(10).join(completed_info)}
+
+最近任务的执行结果:
+{last_result_message}
+
+结果数据:
+{json.dumps(last_result_data, ensure_ascii=False, indent=2)}
+
+待处理的任务:
+{json.dumps(pending_tasks[0], ensure_ascii=False, indent=2)}
+
+请根据执行结果，重新规划待处理任务的参数。返回 JSON 格式:
+{{
+  "tool_name": "任务的工具名称",
+  "tool_args": {{实际的参数，使用从结果中提取的具体值}}
+}}
+"""
+        
+        messages = [
+            Message(role="system", content=system_prompt),
+            Message(role="user", content=user_prompt)
+        ]
+        
+        response = await llm.chat(messages, temperature=0.3, max_tokens=1000)
+        
+        logger.info(f"🤖 LLM动态规划响应: {response.content}")
+        
+        # 解析响应
+        content = response.content.strip()
+        
+        # 移除可能的 markdown 代码块标记
+        if content.startswith("```"):
+            content = re.sub(r'^```(?:json)?\s*', '', content)
+            content = re.sub(r'\s*```$', '', content)
+        
+        result = json.loads(content)
+        
+        # 更新待处理任务的参数
+        updated_tasks = []
+        for task in tasks:
+            if task.get("status") == "pending" and task == pending_tasks[0]:
+                # 更新第一个待处理任务
+                task["tool_args"] = result.get("tool_args", task.get("tool_args", {}))
+                logger.info(f"✅ 更新任务参数: {task.get('description')}")
+                logger.info(f"   新参数: {task['tool_args']}")
+            updated_tasks.append(task)
+        
+        return {
+            "tasks": updated_tasks,
+            "needs_replan": False  # 重置标志
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ 动态任务规划失败: {e}")
+        return {
+            "needs_replan": False  # 即使失败也重置标志，避免无限循环
+        }

@@ -71,6 +71,29 @@ export function useChat() {
           console.log('🔌 WS 编辑操作:', data.operation)
         } else if (data.type === 'tool_call') {
           console.log('🔌 WS 工具调用:', data.tool, data.status)
+        } else if (data.type === 'tool_result') {
+          // 处理工具执行结果
+          console.log('🔌 WS 工具结果:', data.content?.tool, data.content?.success)
+          
+          const { tool, success } = data.content || {}
+          
+          if (success) {
+            // 章节相关工具：刷新章节列表
+            const chapterTools = [
+              'create_volume',
+              'create_chapter',
+              'create_volumes_and_chapters',
+              'update_chapter_content'
+            ]
+            
+            if (chapterTools.includes(tool)) {
+              const { currentNovel } = useNovelStore.getState()
+              if (currentNovel) {
+                console.log('🔄 刷新章节列表...')
+                useNovelStore.getState().loadVolumesAndChapters(currentNovel.id)
+              }
+            }
+          }
         } else if (data.type === 'chunk') {
           console.log('🔌 WS 文本块:', data.content?.substring(0, 50))
         }
@@ -155,29 +178,27 @@ export function useChat() {
               break
 
             case 'chunk':
-              // 追加文本块
-              console.log('📡 SSE chunk:', event.content?.substring(0, 50))
-              if (event.content) {
+            case 'text':
+              // 追加文本块（普通文本）
+              if (typeof event.content === 'string') {
+                console.log('📡 SSE text:', event.content.substring(0, 50))
+                appendToMessage(session.id, assistantMessageId, event.content)
+              }
+              break
+            
+            case 'final_summary':
+              // 最终总结（在所有工具执行完成后显示）
+              if (typeof event.content === 'string') {
+                console.log('✅ 最终总结:', event.content.substring(0, 50))
                 appendToMessage(session.id, assistantMessageId, event.content)
               }
               break
 
             case 'tool_call':
-              // 工具调用信息
+              // 工具调用信息 - 不再累积到 metadata，而是直接显示在文本中
               console.log('工具调用:', event.tool, event.parameters)
-              updateMessageMetadata(session.id, assistantMessageId, {
-                toolCalls: [
-                  ...(getCurrentSession()
-                    ?.messages.find((m) => m.id === assistantMessageId)
-                    ?.metadata?.toolCalls || []),
-                  {
-                    tool: event.tool,
-                    parameters: event.parameters,
-                    status: event.status,
-                    result: event.result,
-                  },
-                ],
-              })
+              // 工具调用状态会通过 text 事件的 output_chunks 来显示
+              // 这里不需要额外处理
               break
 
             case 'edit':
@@ -185,6 +206,33 @@ export function useChat() {
               console.log('编辑操作:', event.operation)
               if (event.operation) {
                 addEditOperation(session.id, assistantMessageId, event.operation)
+              }
+              break
+
+            case 'tool_result':
+              // 工具执行结果
+              if (typeof event.content === 'object' && event.content !== null) {
+                const { tool, success } = event.content
+                console.log('🔧 工具结果:', tool, success)
+                
+                if (success && tool) {
+                  // 章节相关工具：刷新章节列表
+                  const chapterTools = [
+                    'create_volume',
+                    'create_chapter',
+                    'create_volumes_and_chapters',
+                    'delete_volumes_and_chapters',
+                    'update_chapter_content',
+                    'get_chapter_tree'
+                  ]
+                  
+                  if (chapterTools.includes(tool)) {
+                    if (currentNovel) {
+                      console.log('🔄 刷新章节列表...')
+                      useNovelStore.getState().loadVolumesAndChapters(currentNovel.id)
+                    }
+                  }
+                }
               }
               break
 

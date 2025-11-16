@@ -144,11 +144,117 @@ export function ChatPanel() {
                   <div className="w-full space-y-3 message-animate-assistant">
                     {/* 消息内容 */}
                     {message.content && (
-                      <div className="text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
-                        {message.content}
-                        {message.streaming && (
-                          <span className="inline-block w-1.5 h-3.5 ml-1 bg-blue-600 rounded-sm typing-cursor" />
-                        )}
+                      <div className="space-y-2">
+                        {/* 分离工具执行块和其他内容 */}
+                        {(() => {
+                          const content = message.content
+                          const elements: Array<{type: 'text' | 'tool', content: string}> = []
+                          
+                          // 使用正则匹配工具执行块（从 🔧 到下一个 🔧 或到 ✅/❌ 状态结束）
+                          const toolPattern = /🔧 执行工具:.*?\n📝 任务:.*?\n[✅❌] 状态:.*?(?:\n❌ 错误:.*?)?(?=\n🔧 执行工具:|$)/gs
+                          
+                          let lastIndex = 0
+                          let match
+                          
+                          // 提取所有工具执行块
+                          while ((match = toolPattern.exec(content)) !== null) {
+                            // 添加工具块之前的文本
+                            if (match.index > lastIndex) {
+                              const textBefore = content.substring(lastIndex, match.index).trim()
+                              if (textBefore) {
+                                elements.push({ type: 'text', content: textBefore })
+                              }
+                            }
+                            
+                            // 添加工具执行块
+                            elements.push({ type: 'tool', content: match[0] })
+                            lastIndex = match.index + match[0].length
+                          }
+                          
+                          // 添加最后剩余的文本
+                          if (lastIndex < content.length) {
+                            const textAfter = content.substring(lastIndex).trim()
+                            if (textAfter) {
+                              elements.push({ type: 'text', content: textAfter })
+                            }
+                          }
+                          
+                          return (
+                            <>
+                              {elements.map((element, idx) => {
+                                if (element.type === 'text') {
+                                  return (
+                                    <div key={`text-${idx}`} className="text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                                      {element.content}
+                                    </div>
+                                  )
+                                } else {
+                                  // 工具执行卡片
+                                  const lines = element.content.trim().split('\n')
+                                  const toolLine = lines.find(l => l.includes('🔧 执行工具:'))
+                                  const taskLine = lines.find(l => l.includes('📝 任务:'))
+                                  const statusLine = lines.find(l => l.includes('状态:'))
+                                  const errorLine = lines.find(l => l.includes('❌ 错误:'))
+                                  
+                                  const isSuccess = statusLine?.includes('✅')
+                                  const isFailed = statusLine?.includes('❌')
+                                  
+                                  return (
+                                    <div
+                                      key={`tool-${idx}`}
+                                      className={cn(
+                                        'rounded-lg px-3 py-2 text-[12px] border',
+                                        isSuccess && 'bg-green-500/10 border-green-500/20',
+                                        isFailed && 'bg-red-500/10 border-red-500/20',
+                                        !isSuccess && !isFailed && 'bg-blue-500/10 border-blue-500/20'
+                                      )}
+                                    >
+                                      {toolLine && (
+                                        <div className={cn(
+                                          'flex items-center gap-2 font-medium',
+                                          isSuccess && 'text-green-700 dark:text-green-300',
+                                          isFailed && 'text-red-700 dark:text-red-300',
+                                          !isSuccess && !isFailed && 'text-blue-700 dark:text-blue-300'
+                                        )}>
+                                          {toolLine.replace(/\*\*/g, '')}
+                                        </div>
+                                      )}
+                                      {taskLine && (
+                                        <div className={cn(
+                                          'mt-1',
+                                          isSuccess && 'text-green-600/80 dark:text-green-400/80',
+                                          isFailed && 'text-red-600/80 dark:text-red-400/80',
+                                          !isSuccess && !isFailed && 'text-blue-600/80 dark:text-blue-400/80'
+                                        )}>
+                                          {taskLine}
+                                        </div>
+                                      )}
+                                      {statusLine && (
+                                        <div className={cn(
+                                          'mt-1 font-medium',
+                                          isSuccess && 'text-green-600 dark:text-green-400',
+                                          isFailed && 'text-red-600 dark:text-red-400'
+                                        )}>
+                                          {statusLine}
+                                        </div>
+                                      )}
+                                      {errorLine && (
+                                        <div className="mt-2 text-[11px] text-red-600/90 dark:text-red-400/90 bg-red-500/5 rounded px-2 py-1">
+                                          {errorLine}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                }
+                              })}
+                              
+                              {/* 流式输入光标 */}
+                              {message.streaming && (
+                                <span className="inline-block w-1.5 h-3.5 ml-1 bg-blue-600 rounded-sm typing-cursor" />
+                              )}
+                            </>
+                          )
+                        })()}
                       </div>
                     )}
 
@@ -205,45 +311,7 @@ export function ChatPanel() {
                       </div>
                     )}
 
-                    {/* 工具调用 - Cursor 风格 */}
-                    {message.metadata?.toolCalls && message.metadata.toolCalls.length > 0 && (
-                      <div className="space-y-2">
-                        <div className="text-[11px] text-muted-foreground font-medium">
-                          🔧 工具调用
-                        </div>
-                        <div className="space-y-1.5">
-                          {message.metadata.toolCalls.map((call: any, callIndex: number) => (
-                            <div
-                              key={callIndex}
-                              className={cn(
-                                'px-3 py-2 rounded-lg text-[12px] border tool-badge',
-                                call.status === 'completed'
-                                  ? 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-                                  : call.status === 'failed'
-                                  ? 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20'
-                                  : 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 border-yellow-500/20'
-                              )}
-                            >
-                              <div className="flex items-center gap-2">
-                                {call.status === 'running' && <Loader2 className="h-3 w-3 animate-spin" />}
-                                {call.status === 'completed' && <span className="text-green-600">✓</span>}
-                                {call.status === 'failed' && <span className="text-red-600">✗</span>}
-                                <span className="font-mono font-medium">{call.tool}</span>
-                                <span className="text-[10px] opacity-60">
-                                  {call.status === 'running' ? '执行中...' : 
-                                   call.status === 'completed' ? '已完成' : '失败'}
-                                </span>
-                              </div>
-                              {call.result?.error && (
-                                <div className="mt-1 text-[11px] opacity-80">
-                                  错误: {call.result.error}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {/* 工具调用状态已经通过文本流显示，不需要在这里重复显示 */}
 
                     {/* 错误消息 */}
                     {message.error && (

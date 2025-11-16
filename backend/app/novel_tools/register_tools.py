@@ -21,6 +21,15 @@ from app.novel_tools.analyzer_tools import (
     analyze_pacing_tool,
     analyze_content_tool
 )
+from app.novel_tools.chapter_tools import (
+    get_chapter_tree_tool,
+    get_current_chapter_tool,
+    create_volume_tool,
+    create_chapter_tool,
+    create_volumes_and_chapters_tool,
+    delete_volumes_and_chapters_tool,
+    update_chapter_content_tool
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -46,6 +55,14 @@ def register_novel_tools():
         analyze_consistency_tool,
         analyze_pacing_tool,
         analyze_content_tool,
+        # 章节管理工具
+        get_chapter_tree_tool,
+        get_current_chapter_tool,
+        create_volume_tool,
+        create_chapter_tool,
+        create_volumes_and_chapters_tool,
+        delete_volumes_and_chapters_tool,
+        update_chapter_content_tool,
     ]
     
     registered_count = 0

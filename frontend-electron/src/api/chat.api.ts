@@ -32,8 +32,14 @@ export interface EditOperation {
 }
 
 export interface SSEEvent {
-  type: 'start' | 'chunk' | 'tool_call' | 'edit' | 'status' | 'complete' | 'error'
-  content?: string
+  type: 'start' | 'chunk' | 'text' | 'final_summary' | 'tool_call' | 'tool_result' | 'edit' | 'status' | 'complete' | 'error'
+  content?: string | {
+    tool?: string
+    success?: boolean
+    data?: any
+    error?: string
+    message?: string
+  }
   operation?: EditOperation
   tool?: string
   parameters?: any

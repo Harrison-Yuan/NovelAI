@@ -56,6 +56,34 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
         
         # 决定是否继续
         should_continue = False
+        needs_replan = False
+        
+        # 检查是否有任务需要根据前一个任务的结果重新规划
+        # 如果有任务的参数包含占位符（如"需要从...获取"），则需要重新规划
+        logger.info(f"🔍 检查是否需要动态规划，待处理任务数: {pending_tasks}")
+        for task in tasks:
+            logger.debug(f"   任务: {task.get('description')}, 状态: {task.get('status')}")
+            if task.get("status") == "pending":
+                tool_args = task.get("tool_args", {})
+                logger.debug(f"   参数: {tool_args}")
+                # 检查参数中是否有字符串类型的占位符
+                for key, value in tool_args.items():
+                    if isinstance(value, str):
+                        # 检查是否是描述性文本而不是实际的ID或数据
+                        if any(keyword in value for keyword in ["需要", "获取", "查看", "从", "中", "的"]) and len(value) > 10:
+                            needs_replan = True
+                            logger.info(f"📌 检测到任务需要动态规划: {task.get('description')}, 参数 {key}={value}")
+                            break
+                    elif isinstance(value, list):
+                        for item in value:
+                            if isinstance(item, str):
+                                # 检查列表中的字符串是否是描述性文本
+                                if any(keyword in item for keyword in ["需要", "获取", "查看", "从", "中", "的"]) and len(item) > 10:
+                                    needs_replan = True
+                                    logger.info(f"📌 检测到任务需要动态规划: {task.get('description')}, 参数 {key} 包含占位符")
+                                    break
+                if needs_replan:
+                    break
         
         # 检查是否还有待处理的任务
         if pending_tasks > 0 and new_iteration < max_iterations:
@@ -69,6 +97,7 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
         return {
             "current_iteration": new_iteration,
             "should_continue": should_continue,
+            "needs_replan": needs_replan,
             "edit_operations": edit_operations
         }
         

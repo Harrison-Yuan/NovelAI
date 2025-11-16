@@ -43,10 +43,15 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
 
 可能的意图类型：
 1. chat - 简单对话/咨询，不需要工具
-2. edit - 编辑现有文本（修改、删除、替换）
-3. generate - 生成新内容（章节、对话、描写等）
-4. analyze - 分析内容（一致性、节奏等）
-5. complex - 复杂任务，需要多个步骤
+2. create - 创建新的卷或章节（"创建卷"、"新建章节"、"添加卷"）
+3. edit - 编辑现有文本（修改、删除、替换）
+4. generate - 生成内容（生成对话、生成描写、续写等）
+5. analyze - 分析内容（一致性、节奏等）
+6. complex - 复杂任务，需要多个步骤
+
+**重要规则**：
+- 如果用户说"创建卷"、"新建卷"、"添加卷"、"创建章节" → 必须是 create
+- 如果用户说"生成内容"、"续写"、"写一段" → 才是 generate
 
 请分析用户输入并返回：
 - intent: 意图类型
@@ -54,7 +59,7 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
 - reasoning: 判断理由
 
 只返回 JSON 格式，例如：
-{"intent": "generate", "confidence": 0.9, "reasoning": "用户想要生成对话内容"}
+{"intent": "create", "confidence": 0.95, "reasoning": "用户想要创建一个新卷"}
 """
         
         user_prompt = f"""用户输入: {user_input}

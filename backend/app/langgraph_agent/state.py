@@ -77,6 +77,7 @@ class AgentState(TypedDict, total=False):
     max_iterations: int
     current_iteration: int
     should_continue: bool
+    needs_replan: bool  # 是否需要动态重新规划
     error: Optional[str]
     
     # 反思
@@ -100,6 +101,8 @@ def create_initial_state(
         session_id: 会话ID
         context: 小说上下文
         max_iterations: 最大迭代次数
+        db: 数据库会话
+        user: 用户对象
         
     Returns:
         初始化的 AgentState

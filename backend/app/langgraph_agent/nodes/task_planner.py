@@ -64,19 +64,124 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 可用工具:
 {tools_text}
 
-请规划任务并返回 JSON 格式：
-{{
+**重要规则**：
+1. tool_args 必须包含所有必需参数
+2. work_id 会自动注入，不需要在 tool_args 中指定
+3. 从用户输入中提取参数值
+
+**示例 1 - 创建单个卷**：
+用户: "创建第二卷"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "创建第二卷",
+    "tool_name": "create_volume",
+    "tool_args": {{"title": "第二卷"}}
+  }}]
+}}
+
+**示例 2 - 创建章节**：
+用户: "在第一卷下创建第一章"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "创建第一章",
+    "tool_name": "create_chapter",
+    "tool_args": {{"volume_id": 1, "title": "第一章"}}
+  }}]
+}}
+
+**示例 3 - 批量创建（重要）**：
+用户: "按照大纲生成5个卷，每个卷5个章节"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "批量创建5个卷和章节",
+    "tool_name": "create_volumes_and_chapters",
+    "tool_args": {{
+      "volumes": [
+        {{
+          "title": "第一卷：开端",
+          "chapters": [
+            {{"title": "第一章"}},
+            {{"title": "第二章"}},
+            {{"title": "第三章"}},
+            {{"title": "第四章"}},
+            {{"title": "第五章"}}
+          ]
+        }},
+        {{
+          "title": "第二卷：发展",
+          "chapters": [
+            {{"title": "第一章"}},
+            {{"title": "第二章"}},
+            {{"title": "第三章"}},
+            {{"title": "第四章"}},
+            {{"title": "第五章"}}
+          ]
+        }}
+      ],
+      "preview_mode": false
+    }}
+  }}]
+}}
+
+**关键要求**：
+- 如果用户要求"生成多个卷和章节"或"按照大纲生成"，使用 create_volumes_and_chapters 工具
+- 如果只创建单个卷或章节，使用 create_volume 或 create_chapter 工具
+- 不要只返回文本描述，必须生成实际的工具调用任务
+- preview_mode 默认设为 false，直接创建
+- **重要**：在创建卷和章节之前，应该先使用 get_chapter_tree 工具查看现有的章节结构，避免重复创建
+
+**示例 4 - 先查看再创建**：
+用户: "按照大纲生成卷和章节"
+返回: {{
   "tasks": [
     {{
       "task_id": "1",
-      "description": "任务描述",
-      "tool_name": "工具名称",
-      "tool_args": {{"参数名": "参数值"}}
+      "description": "查看当前章节树结构",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}}
+    }},
+    {{
+      "task_id": "2",
+      "description": "批量创建卷和章节",
+      "tool_name": "create_volumes_and_chapters",
+      "tool_args": {{
+        "volumes": [...],
+        "preview_mode": false
+      }}
     }}
   ]
 }}
 
-如果不需要工具，返回空数组 {{"tasks": []}}
+**示例 5 - 批量删除（重要：优先使用标题）**：
+用户: "删除第1卷和第2卷"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "查看当前章节树，确认要删除的卷",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}}
+    }},
+    {{
+      "task_id": "2",
+      "description": "删除第1卷和第2卷",
+      "tool_name": "delete_volumes_and_chapters",
+      "tool_args": {{
+        "volume_titles": ["第1卷", "第2卷"]
+      }}
+    }}
+  ]
+}}
+
+**删除操作的关键规则**：
+1. ✅ **优先使用 volume_titles 和 chapter_titles**（支持模糊匹配）
+2. ❌ **不要使用 volume_ids 和 chapter_ids**（除非你从 get_chapter_tree 结果中获得了确切的 ID）
+3. 原因：卷/章节的 ID 不等于顺序号，"第3卷"的 ID 可能是 17 而不是 3
+
+请规划任务并返回 JSON 格式。如果不需要工具，返回 {{"tasks": []}}
 """
         
         user_prompt = f"""用户请求: {user_input}
@@ -86,22 +191,49 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 上下文:
 - 作品ID: {context.get('work_id', '未指定')}
 - 当前章节: {context.get('current_chapter', '未指定')}
-- 选中文本: {context.get('selected_text', '无')[:100] if context.get('selected_text') else '无'}
 
-请规划任务:"""
+请规划任务（必须包含所有必需参数）:"""
         
         messages = [
             Message(role="system", content=system_prompt),
             Message(role="user", content=user_prompt)
         ]
         
-        # 调用 LLM
-        response = await llm.chat(messages, temperature=0.5, max_tokens=500)
+        # 调用 LLM（增加 max_tokens 以支持复杂任务规划）
+        # DeepSeek Chat (deepseek-chat) 的最大输出限制是 8000 tokens
+        response = await llm.chat(messages, temperature=0.5, max_tokens=8000)
         
         # 解析响应
         import json
+        import re
+        
+        logger.debug(f"LLM 响应长度: {len(response.content)}, 前200字符: {response.content[:200]}")
+        
         try:
-            result = json.loads(response.content.strip())
+            # 尝试提取 JSON（可能被包裹在 markdown 代码块中）
+            content = response.content.strip()
+            
+            # 移除可能的 markdown 代码块标记
+            if content.startswith("```"):
+                content = re.sub(r'^```(?:json)?\s*', '', content)
+                content = re.sub(r'\s*```$', '', content)
+            
+            # 尝试修复不完整的 JSON（如果被截断）
+            if not content.endswith('}') and not content.endswith(']'):
+                logger.warning("JSON 可能被截断，尝试修复...")
+                # 找到最后一个完整的对象
+                last_complete = content.rfind('}')
+                if last_complete > 0:
+                    # 截取到最后一个完整对象
+                    content = content[:last_complete + 1]
+                    # 补充缺失的结束符
+                    if content.count('[') > content.count(']'):
+                        content += ']'
+                    if content.count('{') > content.count('}'):
+                        content += '}'
+                    logger.debug(f"修复后的 JSON: {content[-200:]}")
+            
+            result = json.loads(content)
             tasks_data = result.get("tasks", [])
             
             # 转换为 Task 对象
@@ -117,6 +249,10 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
                 tasks.append(task.dict())
             
             logger.info(f"✅ 任务规划完成: {len(tasks)} 个任务")
+            for i, task in enumerate(tasks, 1):
+                logger.info(f"   任务{i}: {task.get('description')}")
+                logger.info(f"   工具: {task.get('tool_name')}")
+                logger.info(f"   参数: {task.get('tool_args')}")
             
             # 生成任务列表输出
             task_list_text = []

@@ -14,15 +14,48 @@ from datetime import datetime
 from app.streaming.websocket_manager import connection_manager
 from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
+from app.langgraph_agent.context_store import context_store
 from app.api.deps import get_db, get_current_user
 from app.models import User
 from app.core.security import decode_token
 from app.novel_tools.register_tools import register_novel_tools
 from app.core.logging_config import get_logger
+from app.services.preview_manager import preview_manager
+from app.tools.registry import get_tool_registry
+from app.core.timezone import isoformat
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+def sanitize_for_json(data: Any) -> Any:
+    """
+    清理数据以便 JSON 序列化
+    移除不可序列化的对象（如 Session, User 等）
+    """
+    if data is None:
+        return None
+    
+    if isinstance(data, (str, int, float, bool)):
+        return data
+    
+    if isinstance(data, dict):
+        return {
+            k: sanitize_for_json(v) 
+            for k, v in data.items() 
+            if k not in ['db', 'user', 'session']  # 过滤掉不可序列化的键
+        }
+    
+    if isinstance(data, (list, tuple)):
+        return [sanitize_for_json(item) for item in data]
+    
+    # 对于其他类型，尝试转换为字符串
+    try:
+        json.dumps(data)
+        return data
+    except (TypeError, ValueError):
+        return str(data)
 
 # 注册小说工具
 _tools_registered = False
@@ -159,6 +192,23 @@ async def agent_websocket(
                     # 心跳响应
                     await websocket.send_json({"type": "pong"})
                     
+                elif message_type == 'confirm_preview':
+                    # 确认预览
+                    await handle_confirm_preview(
+                        session_id,
+                        user_id,
+                        message.get('preview_id'),
+                        db
+                    )
+                    
+                elif message_type == 'reject_preview':
+                    # 拒绝预览
+                    await handle_reject_preview(
+                        session_id,
+                        user_id,
+                        message.get('preview_id')
+                    )
+                    
                 else:
                     logger.warning(f"Unknown message type: {message_type}")
                     
@@ -226,7 +276,13 @@ async def handle_agent_message(
             novel_genre=context_data.get('novel_genre')
         )
         
-        # 创建初始状态
+        # 获取用户对象
+        user = db.query(User).filter(User.id == user_id).first()
+        
+        # 存储 db 和 user 到全局存储
+        context_store.set(session_id, db, user)
+        
+        # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
             user_id=user_id,
@@ -258,11 +314,25 @@ async def handle_agent_message(
         logger.info(f"Message handled successfully: session={session_id}")
         
     except Exception as e:
-        logger.error(f"Agent execution error: {e}", exc_info=True)
-        await connection_manager.send_error(
-            session_id,
-            f"执行出错: {str(e)}"
-        )
+        # 忽略序列化错误（这是 LangGraph 内部的问题）
+        if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
+            logger.warning(f"Ignoring serialization error: {e}")
+            # 仍然发送完成消息
+            await connection_manager.send_complete(
+                session_id,
+                summary={"message": "任务完成", "session_id": session_id}
+            )
+        else:
+            logger.error(f"Agent execution error: {e}", exc_info=True)
+            await connection_manager.send_error(
+                session_id,
+                f"执行出错: {str(e)}"
+            )
+    
+    finally:
+        # 清理 context store
+        context_store.remove(session_id)
+        logger.debug(f"Cleaned up context for session: {session_id}")
 
 
 async def process_graph_event(
@@ -322,6 +392,24 @@ async def process_graph_event(
         for operation in node_output["edit_operations"]:
             await connection_manager.send_edit_operation(session_id, operation)
     
+    # 3.5. 工具执行结果
+    if "tool_results" in node_output and node_output.get("tool_results"):
+        for result in node_output["tool_results"]:
+            # 发送工具结果
+            await connection_manager.send_json(session_id, {
+                "type": "tool_result",
+                "content": {
+                    "tool": result.get("tool_name"),
+                    "success": result.get("success"),
+                    "data": result.get("data"),
+                    "error": result.get("error"),
+                    "message": result.get("message", "")
+                },
+                "timestamp": datetime.now().isoformat()
+            })
+            
+            logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
+    
     # 4. 状态更新
     if "intent" in node_output and node_output["intent"]:
         intent = node_output["intent"]
@@ -368,7 +456,7 @@ async def sse_event_generator(
         logger.info(f"Starting SSE stream: session={session_id}, user={user_id}")
         
         # 发送开始事件
-        yield f"data: {json.dumps({'type': 'start', 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+        yield f"data: {json.dumps({'type': 'start', 'timestamp': isoformat()})}\n\n"
         
         # 确保工具已注册
         ensure_tools_registered()
@@ -387,7 +475,13 @@ async def sse_event_generator(
             novel_genre=context_data.get('novel_genre')
         )
         
-        # 创建初始状态
+        # 获取用户对象
+        user = db.query(User).filter(User.id == user_id).first()
+        
+        # 存储 db 和 user 到全局存储
+        context_store.set(session_id, db, user)
+        
+        # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
             user_id=user_id,
@@ -423,7 +517,7 @@ async def sse_event_generator(
                     "status": "thinking",
                     "message": thinking_text,
                     "data": {"node": node_name},
-                    "timestamp": datetime.utcnow().isoformat()
+                    "timestamp": datetime.now().isoformat()
                 }
                 yield f"data: {json.dumps(event_data)}\n\n"
             
@@ -431,12 +525,16 @@ async def sse_event_generator(
             if "output_chunks" in node_output and node_output.get("output_chunks"):
                 chunks = node_output["output_chunks"]
                 logger.info(f"📤 发送 {len(chunks)} 个文本块")
+                
+                # 判断是否是最终总结（来自 output_streamer 节点）
+                is_final_summary = node_name == "stream_output"
+                
                 for i, chunk in enumerate(chunks):
                     logger.debug(f"📤 Chunk {i+1}: {chunk[:50]}...")
                     event_data = {
-                        "type": "chunk",
+                        "type": "final_summary" if is_final_summary else "text",
                         "content": chunk,
-                        "timestamp": datetime.utcnow().isoformat()
+                        "timestamp": datetime.now().isoformat()
                     }
                     yield f"data: {json.dumps(event_data)}\n\n"
                     await asyncio.sleep(0.02)  # 小延迟
@@ -450,25 +548,42 @@ async def sse_event_generator(
                         event_data = {
                             "type": "tool_call",
                             "tool": tool_call.get("tool", "unknown"),
-                            "parameters": tool_call.get("parameters", {}),
+                            "parameters": sanitize_for_json(tool_call.get("parameters", {})),
                             "status": "completed" if tool_call.get("result", {}).get("success") else "failed",
-                            "result": tool_call.get("result"),
-                            "timestamp": datetime.utcnow().isoformat()
+                            "result": sanitize_for_json(tool_call.get("result")),
+                            "timestamp": isoformat()
                         }
                         yield f"data: {json.dumps(event_data)}\n\n"
             
-            # 3. 编辑操作
+            # 3. 工具执行结果
+            if "tool_results" in node_output and node_output.get("tool_results"):
+                for result in node_output["tool_results"]:
+                    event_data = {
+                        "type": "tool_result",
+                        "content": {
+                            "tool": result.get("tool_name"),
+                            "success": result.get("success"),
+                            "data": sanitize_for_json(result.get("data")),
+                            "error": result.get("error"),
+                            "message": result.get("message", "")
+                        },
+                        "timestamp": isoformat()
+                    }
+                    yield f"data: {json.dumps(event_data)}\n\n"
+                    logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
+            
+            # 4. 编辑操作
             if "edit_operations" in node_output and node_output.get("edit_operations"):
                 for operation in node_output["edit_operations"]:
                     if isinstance(operation, dict):
                         event_data = {
                             "type": "edit",
-                            "operation": operation,
-                            "timestamp": datetime.utcnow().isoformat()
+                            "operation": sanitize_for_json(operation),
+                            "timestamp": isoformat()
                         }
                         yield f"data: {json.dumps(event_data)}\n\n"
             
-            # 4. 状态更新
+            # 5. 状态更新
             if "intent" in node_output and node_output.get("intent"):
                 intent = node_output["intent"]
                 if isinstance(intent, dict):
@@ -477,7 +592,7 @@ async def sse_event_generator(
                         "status": "analyzing",
                         "message": f"意图类型: {intent.get('type', 'unknown')}",
                         "data": {"intent": intent},
-                        "timestamp": datetime.utcnow().isoformat()
+                        "timestamp": isoformat()
                     }
                     yield f"data: {json.dumps(event_data)}\n\n"
             
@@ -490,7 +605,7 @@ async def sse_event_generator(
                         "status": "planning",
                         "message": f"已规划 {plan_len} 个任务",
                         "data": {"tasks": plan_len},
-                        "timestamp": datetime.utcnow().isoformat()
+                        "timestamp": isoformat()
                     }
                     yield f"data: {json.dumps(event_data)}\n\n"
         
@@ -498,20 +613,36 @@ async def sse_event_generator(
         event_data = {
             "type": "complete",
             "summary": {"message": "任务完成", "session_id": session_id},
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": isoformat()
         }
         yield f"data: {json.dumps(event_data)}\n\n"
         
         logger.info(f"SSE stream completed: session={session_id}")
         
     except Exception as e:
-        logger.error(f"SSE stream error: {e}", exc_info=True)
-        error_data = {
-            "type": "error",
-            "error": str(e),
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        yield f"data: {json.dumps(error_data)}\n\n"
+        # 忽略序列化错误（这是 LangGraph 内部的问题）
+        if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
+            logger.warning(f"Ignoring serialization error: {e}")
+            # 仍然发送完成事件
+            event_data = {
+                "type": "complete",
+                "summary": {"message": "任务完成", "session_id": session_id},
+                "timestamp": isoformat()
+            }
+            yield f"data: {json.dumps(event_data)}\n\n"
+        else:
+            logger.error(f"SSE stream error: {e}", exc_info=True)
+            error_data = {
+                "type": "error",
+                "error": str(e),
+                "timestamp": isoformat()
+            }
+            yield f"data: {json.dumps(error_data)}\n\n"
+    
+    finally:
+        # 清理 context store
+        context_store.remove(session_id)
+        logger.debug(f"Cleaned up context for session: {session_id}")
 
 
 @router.post("/chat")

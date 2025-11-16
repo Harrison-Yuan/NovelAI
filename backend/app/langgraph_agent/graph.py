@@ -11,6 +11,7 @@ from app.langgraph_agent.nodes import (
     plan_tasks_node,
     execute_tools_node,
     review_results_node,
+    dynamic_plan_node,
     stream_output_node,
     reflect_node
 )
@@ -40,6 +41,7 @@ def create_agent_graph():
     workflow.add_node("plan_tasks", plan_tasks_node)
     workflow.add_node("execute_tools", execute_tools_node)
     workflow.add_node("review_results", review_results_node)
+    workflow.add_node("dynamic_plan", dynamic_plan_node)
     workflow.add_node("stream_output", stream_output_node)
     workflow.add_node("reflect", reflect_node)
     
@@ -63,15 +65,28 @@ def create_agent_graph():
     # 3. 工具执行 -> 结果审查
     workflow.add_edge("execute_tools", "review_results")
     
-    # 4. 结果审查 -> 条件分支
+    # 4. 结果审查 -> 条件分支（检查是否需要动态规划）
+    def should_replan_or_continue(state: AgentState) -> str:
+        """决定是否需要动态规划或继续执行"""
+        if state.get("needs_replan", False):
+            return "replan"
+        elif state.get("should_continue", False):
+            return "continue"
+        else:
+            return "done"
+    
     workflow.add_conditional_edges(
         "review_results",
-        should_continue,
+        should_replan_or_continue,
         {
+            "replan": "dynamic_plan",
             "continue": "execute_tools",
             "done": "stream_output"
         }
     )
+    
+    # 4.5. 动态规划 -> 执行工具
+    workflow.add_edge("dynamic_plan", "execute_tools")
     
     # 5. 输出流 -> 反思
     workflow.add_edge("stream_output", "reflect")

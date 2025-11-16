@@ -123,19 +123,13 @@ def get_volumes(
                 Chapter.user_id == current_user.id
             ).order_by(Chapter.order).all()
             
-            # 调试日志
-            logger.info(f"Volume {volume.id} ({volume.title}) has {len(chapters)} chapters")
-            for ch in chapters:
-                logger.info(f"  Chapter {ch.id}: title={ch.title}, volume_id={ch.volume_id}")
-            
             volume_data = VolumeDetailResponse.from_orm(volume)
             volume_data.chapters = [ChapterResponse.from_orm(ch) for ch in chapters]
-            
-            # 验证序列化后的数据
-            for ch_response in volume_data.chapters:
-                logger.info(f"  Serialized Chapter {ch_response.id}: volume_id={ch_response.volume_id}")
-            
             volume_responses.append(volume_data)
+        
+        # 成功：简洁日志
+        total_chapters = sum(len(v.chapters) for v in volume_responses)
+        logger.info(f"✅ 获取卷列表成功 - {len(volume_responses)} 卷, {total_chapters} 章节")
         
         return {
             "success": True,
@@ -146,7 +140,10 @@ def get_volumes(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to get volumes: {str(e)}")
+        # 失败：详细日志
+        logger.error(f"❌ 获取卷列表失败")
+        logger.error(f"   work_id: {work_id}")
+        logger.error(f"   错误: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"获取卷列表失败: {str(e)}"

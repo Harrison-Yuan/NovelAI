@@ -6,6 +6,7 @@
 from typing import Dict, Any
 from app.langgraph_agent.state import AgentState
 from app.tools.registry import get_tool_registry
+from app.langgraph_agent.context_store import context_store
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -70,6 +71,18 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         if "user_id" not in tool_args and context.get("user_id"):
             tool_args["user_id"] = context["user_id"]
         
+        # 从全局存储获取 db 和 user 对象
+        session_id = state.get("session_id")
+        ctx = context_store.get(session_id)
+        
+        if "db" not in tool_args and ctx.get("db"):
+            tool_args["db"] = ctx["db"]
+            logger.debug(f"Injected db from context store")
+        
+        if "user" not in tool_args and ctx.get("user"):
+            tool_args["user"] = ctx["user"]
+            logger.debug(f"Injected user from context store")
+        
         # 准备工具调用状态（开始执行）
         tool_call_start = {
             "tool": tool_name,
@@ -97,7 +110,8 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         if result.success:
             tasks[current_index]["status"] = "completed"
             tasks[current_index]["result"] = result.data
-            logger.info(f"✅ 工具执行成功: {tool_name}")
+            # 成功：简洁日志
+            logger.info(f"✅ {tool_name} - 完成")
             tool_call_final = {
                 "tool": tool_name,
                 "parameters": tool_args,
@@ -107,7 +121,10 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         else:
             tasks[current_index]["status"] = "failed"
             tasks[current_index]["error"] = result.error
-            logger.error(f"❌ 工具执行失败: {tool_name} - {result.error}")
+            # 失败：详细日志，包含任务描述和错误信息
+            logger.error(f"❌ {tool_name} - 失败")
+            logger.error(f"   任务: {current_task.get('description', '')}")
+            logger.error(f"   错误: {result.error}")
             tool_call_final = {
                 "tool": tool_name,
                 "parameters": tool_args,
@@ -118,15 +135,23 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         # 移到下一个任务
         next_index = current_index + 1
         
-        # 生成输出内容
-        output_chunks = [
-            f"🔧 执行工具: **{tool_name}**",
-            f"\n📝 任务: {current_task.get('description', '')}",
-            f"\n✅ 状态: {'完成' if result.success else '失败'}"
-        ]
+        # 生成输出内容 - 成功简洁展示，失败展示详细信息
+        output_chunks = []
         
-        if not result.success:
-            output_chunks.append(f"\n❌ 错误: {result.error}")
+        if result.success:
+            # 成功：只显示工具名和状态
+            output_chunks = [
+                f"🔧 执行工具: **{tool_name}**",
+                f"\n✅ 状态: 完成"
+            ]
+        else:
+            # 失败：显示完整信息包括错误原因
+            output_chunks = [
+                f"🔧 执行工具: **{tool_name}**",
+                f"\n📝 任务: {current_task.get('description', '')}",
+                f"\n❌ 状态: 失败",
+                f"\n❌ 错误: {result.error}"
+            ]
         
         return {
             "tasks": tasks,
