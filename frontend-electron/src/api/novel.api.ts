@@ -39,7 +39,7 @@ export const novelApi = {
   },
 
   // 获取单个章节
-  async getChapter(workId: string, chapterId: number): Promise<Chapter> {
+  async getChapter(workId: string, chapterId: string): Promise<Chapter> {
     const response = await apiClient.get(`/api/works/${workId}/chapters/${chapterId}`)
     return response.data
   },
@@ -53,7 +53,7 @@ export const novelApi = {
   // 更新章节
   async updateChapter(
     workId: string,
-    chapterId: number,
+    chapterId: string,
     data: Partial<Chapter>
   ): Promise<Chapter> {
     const response = await apiClient.put(
@@ -64,14 +64,14 @@ export const novelApi = {
   },
 
   // 删除章节
-  async deleteChapter(workId: string, chapterId: number): Promise<void> {
+  async deleteChapter(workId: string, chapterId: string): Promise<void> {
     await apiClient.delete(`/api/works/${workId}/chapters/${chapterId}`)
   },
 
   // 保存章节内容
   async saveChapterContent(
     workId: string,
-    chapterId: number,
+    chapterId: string,
     content: string
   ): Promise<Chapter> {
     const response = await apiClient.patch(
@@ -94,18 +94,18 @@ export const novelApi = {
   },
 
   // 更新卷
-  async updateVolume(workId: string, volumeId: number, data: any): Promise<any> {
+  async updateVolume(workId: string, volumeId: string, data: any): Promise<any> {
     const response = await apiClient.put(`/api/works/${workId}/volumes/${volumeId}`, data)
     return response.data?.data
   },
 
   // 删除卷
-  async deleteVolume(workId: string, volumeId: number): Promise<void> {
+  async deleteVolume(workId: string, volumeId: string): Promise<void> {
     await apiClient.delete(`/api/works/${workId}/volumes/${volumeId}`)
   },
 
   // 创建章节
-  async createChapterWithVolume(workId: string, title: string, volumeId?: number): Promise<any> {
+  async createChapterWithVolume(workId: string, title: string, volumeId?: string): Promise<any> {
     const response = await apiClient.post(`/api/works/${workId}/chapters`, {
       title,
       volume_id: volumeId,
@@ -117,7 +117,7 @@ export const novelApi = {
   // 更新章节
   async updateChapterWithVolume(
     workId: string,
-    chapterId: number,
+    chapterId: string,
     data: any
   ): Promise<any> {
     const response = await apiClient.put(

@@ -4,7 +4,7 @@ import apiClient from './client'
 
 export interface ChatContext {
   work_id?: string
-  current_chapter?: number
+  current_chapter?: string  // 6位UUID
   selected_text?: string
   current_position?: {
     line?: number
@@ -31,25 +31,109 @@ export interface EditOperation {
   confidence?: number
 }
 
+// SSE 事件类型（新的结构化事件）
+export type SSEEventType = 
+  | 'session_start'           // 会话开始
+  | 'phase_start'             // 阶段开始
+  | 'phase_complete'          // 阶段完成
+  | 'reasoning_step'          // 推理步骤（内部分析，不展示）
+  | 'tool_complete'           // 工具执行完成
+  | 'text_chunk'              // 文本块（中间分析内容，不展示）
+  | 'final_summary'           // 最终总结（展示给用户）
+  | 'file_operation'          // 文件操作（读取、修改文件）
+  | 'analysis_result'         // 分析结果（内部分析，不展示）
+  | 'task_list_update'        // 任务列表更新
+  | 'task_complete'           // 单个任务完成
+  | 'content_stream_start'    // 章节内容流式生成开始
+  | 'content_stream_chunk'    // 章节内容流式生成块
+  | 'content_stream_end'      // 章节内容流式生成结束
+  | 'content_stream_error'    // 章节内容流式生成错误
+  | 'session_end'             // 会话结束
+  | 'error'                   // 错误
+
+// 内容类型分类
+export type ContentCategory = 
+  | 'user_facing'        // 面向用户的内容（需要展示）
+  | 'internal_analysis'  // 内部分析（不展示）
+  | 'tool_execution'     // 工具执行（可折叠展示）
+  | 'file_operation'     // 文件操作（特殊样式展示）
+  | 'error'              // 错误信息（红色展示）
+
+export type Phase = 
+  | 'analyzing'    // 分析意图
+  | 'planning'     // 规划任务
+  | 'executing'    // 执行工具
+  | 'reviewing'    // 审查结果
+  | 'replanning'   // 重新规划
+  | 'summarizing'  // 生成总结
+  | 'reflecting'   // 反思
+
+export interface ReasoningStep {
+  step: number
+  thought: string
+  action?: string
+  action_display?: string
+  observation?: string
+  status: 'pending' | 'success' | 'failed'
+}
+
+export interface ToolCorrection {
+  reasoning: string
+  retry_status: string
+  new_parameters?: any
+}
+
 export interface SSEEvent {
-  type: 'start' | 'chunk' | 'text' | 'final_summary' | 'tool_call' | 'tool_result' | 'edit' | 'status' | 'complete' | 'error'
-  content?: string | {
-    tool?: string
-    success?: boolean
-    data?: any
-    error?: string
-    message?: string
-  }
-  operation?: EditOperation
-  tool?: string
-  parameters?: any
-  status?: string
-  result?: any
-  message?: string
-  data?: any
-  error?: string
-  summary?: any
+  type: SSEEventType
   timestamp: string
+  category?: ContentCategory  // 内容分类，用于前端判断展示方式
+  
+  // session_start
+  session_id?: string
+  user_input?: string
+  
+  // phase_start / phase_complete
+  phase?: Phase
+  phase_display?: string
+  status?: 'success' | 'failed'  // phase_complete 的状态
+  
+  // reasoning_step
+  step?: number
+  thought?: string
+  action?: string
+  action_display?: string
+  observation?: string
+  
+  // tool_complete
+  tool_name?: string
+  tool_display?: string
+  summary?: any
+  correction?: ToolCorrection
+  
+  // text_chunk / final_summary
+  content?: string
+  
+  // task_list_update / task_complete
+  tasks?: Array<{
+    id: string
+    description: string
+    tool_name?: string
+    status: 'pending' | 'running' | 'completed' | 'failed'
+  }>
+  completed_task_id?: string
+  
+  // content_stream_start / content_stream_chunk / content_stream_end
+  chapter_id?: string
+  chapter_title?: string
+  target_word_count?: number
+  total_length?: number
+  word_count?: number
+  
+  // session_end
+  total_duration_ms?: number
+  
+  // error
+  error?: string
 }
 
 // ==================== API 函数 ====================
@@ -125,9 +209,9 @@ export async function sendMessage(
               onError?.(event.error)
             }
             
-            // 完成事件
-            if (event.type === 'complete') {
-              console.log('📝 SSE: Complete')
+            // 会话结束事件
+            if (event.type === 'session_end') {
+              console.log('📝 SSE: Session End')
               onComplete?.()
             }
           } catch (e) {

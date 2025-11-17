@@ -10,7 +10,7 @@ class NovelContext(BaseModel):
     """小说上下文信息"""
     work_id: Optional[str] = Field(None, description="作品ID")
     user_id: int = Field(..., description="用户ID")
-    current_chapter: Optional[int] = Field(None, description="当前章节号")
+    current_chapter: Optional[str] = Field(None, description="当前章节ID (6位UUID)")
     current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
     selected_text: Optional[str] = Field(None, description="选中的文本")
     characters: List[Dict[str, Any]] = Field(default_factory=list, description="角色列表")
@@ -41,6 +41,17 @@ class Task(BaseModel):
     error: Optional[str] = Field(None, description="错误信息")
 
 
+class ReasoningStep(BaseModel):
+    """推理步骤（ReAct 模式）"""
+    step: int = Field(..., description="步骤编号")
+    thought: str = Field(..., description="思考过程")
+    action: Optional[str] = Field(None, description="执行的动作/工具")
+    action_input: Optional[Dict[str, Any]] = Field(None, description="动作输入参数")
+    observation: Optional[str] = Field(None, description="观察到的结果")
+    status: str = Field("pending", description="状态: pending, success, failed")
+    timestamp: Optional[str] = Field(None, description="时间戳")
+
+
 class AgentState(TypedDict, total=False):
     """
     LangGraph Agent 状态
@@ -60,6 +71,10 @@ class AgentState(TypedDict, total=False):
     tasks: List[Dict[str, Any]]  # Task 的字典列表
     current_task_index: int
     
+    # ReAct 推理链（新增）
+    reasoning_chain: List[Dict[str, Any]]  # ReasoningStep 的字典列表
+    current_thought: Optional[str]  # 当前正在思考的内容
+    
     # 工具执行
     tool_calls: List[Dict[str, Any]]
     tool_results: List[Dict[str, Any]]
@@ -78,6 +93,7 @@ class AgentState(TypedDict, total=False):
     current_iteration: int
     should_continue: bool
     needs_replan: bool  # 是否需要动态重新规划
+    replan_reason: Optional[str]  # 重新规划的原因（新增）
     error: Optional[str]
     
     # 反思
@@ -119,6 +135,8 @@ def create_initial_state(
         intent_confidence=0.0,
         tasks=[],
         current_task_index=0,
+        reasoning_chain=[],  # 新增：推理链
+        current_thought=None,  # 新增：当前思考
         tool_calls=[],
         tool_results=[],
         edit_operations=[],
@@ -129,6 +147,8 @@ def create_initial_state(
         max_iterations=max_iterations,
         current_iteration=0,
         should_continue=True,
+        needs_replan=False,
+        replan_reason=None,  # 新增：重新规划原因
         error=None,
         reflection=None,
         improvements=[]

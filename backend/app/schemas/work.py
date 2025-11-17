@@ -17,7 +17,7 @@ class VolumeUpdate(BaseModel):
 
 class VolumeResponse(BaseModel):
     """卷响应模式"""
-    id: int
+    id: str  # 6位UUID
     work_id: str
     title: str
     order: int
@@ -32,21 +32,21 @@ class VolumeResponse(BaseModel):
 class ChapterCreate(BaseModel):
     """章节创建模式"""
     title: str = Field(..., min_length=1, max_length=255, description="章节标题")
-    volume_id: Optional[int] = Field(None, description="所属卷ID")
+    volume_id: Optional[str] = Field(None, description="所属卷ID (6位UUID)")
     content: Optional[str] = Field("", description="章节内容")
 
 class ChapterUpdate(BaseModel):
     """章节更新模式"""
     title: Optional[str] = Field(None, min_length=1, max_length=255, description="章节标题")
     content: Optional[str] = Field(None, description="章节内容")
-    volume_id: Optional[int] = Field(None, description="所属卷ID")
+    volume_id: Optional[str] = Field(None, description="所属卷ID (6位UUID)")
     order: Optional[int] = Field(None, description="章节顺序")
 
 class ChapterResponse(BaseModel):
     """章节响应模式"""
-    id: int
+    id: str  # 6位UUID
     work_id: str
-    volume_id: Optional[int] = None
+    volume_id: Optional[str] = None  # 6位UUID
     title: str
     content: str
     order: int
@@ -59,7 +59,7 @@ class ChapterResponse(BaseModel):
 
 class VolumeDetailResponse(BaseModel):
     """卷详情响应模式（包含章节）"""
-    id: int
+    id: str  # 6位UUID
     work_id: str
     title: str
     order: int

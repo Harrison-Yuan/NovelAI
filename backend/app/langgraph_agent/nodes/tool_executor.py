@@ -3,16 +3,131 @@
 执行规划好的工具调用
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.context import AgentContext
 from app.tools.registry import get_tool_registry
-from app.langgraph_agent.context_store import context_store
 from app.core.logging_config import get_logger
+from app.llm.factory import get_llm_provider
+from app.llm.base import Message
+from langgraph.runtime import Runtime
 
 logger = get_logger(__name__)
 
 
-async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
+async def self_correct(
+    task: Dict[str, Any],
+    error: str,
+    context: Dict[str, Any],
+    tool_results: list
+) -> Optional[Dict[str, Any]]:
+    """
+    自我纠正机制
+    
+    当工具执行失败时，尝试分析原因并提供修正方案
+    
+    Args:
+        task: 失败的任务
+        error: 错误信息
+        context: 上下文信息
+        tool_results: 之前的工具执行结果
+        
+    Returns:
+        修正后的任务参数，如果无法修正则返回 None
+    """
+    logger.info("🔧 尝试自我纠正...")
+    
+    try:
+        llm = get_llm_provider()
+        
+        # 构建上下文信息
+        previous_results = []
+        for result in tool_results[-3:]:  # 只看最近3个结果
+            if result.get("success"):
+                previous_results.append(f"✅ {result.get('tool_name')}: 成功")
+            else:
+                previous_results.append(f"❌ {result.get('tool_name')}: {result.get('error')}")
+        
+        system_prompt = """你是一个智能错误分析助手。当工具执行失败时，你需要：
+
+1. 分析失败的根本原因
+2. 判断是否可以通过调整参数来修正
+3. 如果可以修正，提供新的参数
+
+**常见失败原因和修正方案**：
+- ID 不存在 → 使用标题代替 ID
+- 标题不匹配 → 使用模糊匹配或相似标题
+- 参数缺失 → 补充必需参数
+- 参数类型错误 → 转换为正确类型
+
+**不可修正的情况**：
+- 资源真的不存在
+- 权限不足
+- 系统错误
+
+如果可以修正，返回 JSON：
+{
+  "can_correct": true,
+  "reasoning": "失败原因分析和修正思路",
+  "new_tool_args": {修正后的参数}
+}
+
+如果无法修正，返回：
+{
+  "can_correct": false,
+  "reasoning": "无法修正的原因"
+}
+"""
+        
+        user_prompt = f"""任务失败了：
+
+任务描述: {task.get('description')}
+工具名称: {task.get('tool_name')}
+原参数: {task.get('tool_args')}
+错误信息: {error}
+
+之前的执行结果:
+{chr(10).join(previous_results) if previous_results else "无"}
+
+请分析是否可以修正这个错误。"""
+        
+        messages = [
+            Message(role="system", content=system_prompt),
+            Message(role="user", content=user_prompt)
+        ]
+        
+        response = await llm.chat(messages, temperature=0.3, max_tokens=500)
+        
+        # 解析响应
+        import json
+        import re
+        content = response.content.strip()
+        
+        # 移除 markdown 代码块
+        if content.startswith("```"):
+            content = re.sub(r'^```(?:json)?\s*', '', content)
+            content = re.sub(r'\s*```$', '', content)
+        
+        result = json.loads(content)
+        
+        if result.get("can_correct"):
+            logger.info(f"✅ 找到修正方案: {result.get('reasoning')}")
+            return {
+                "tool_name": task.get("tool_name"),
+                "tool_args": result.get("new_tool_args"),
+                "description": f"{task.get('description')} (自动修正)",
+                "reasoning": result.get("reasoning")
+            }
+        else:
+            logger.info(f"❌ 无法自动修正: {result.get('reasoning')}")
+            return None
+            
+    except Exception as e:
+        logger.error(f"自我纠正失败: {e}")
+        return None
+
+
+async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) -> Dict[str, Any]:
     """
     工具执行节点
     
@@ -24,11 +139,17 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
     
     Args:
         state: 当前状态
+        runtime: 运行时上下文（包含 db 和 user）
         
     Returns:
         更新后的状态
     """
     logger.info("🔧 开始执行工具...")
+    
+    # 从 runtime.context 获取 db 和 user
+    db = runtime.context.db
+    user = runtime.context.user
+    session_id = runtime.context.session_id
     
     tasks = state.get("tasks", [])
     current_index = state.get("current_task_index", 0)
@@ -71,17 +192,14 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         if "user_id" not in tool_args and context.get("user_id"):
             tool_args["user_id"] = context["user_id"]
         
-        # 从全局存储获取 db 和 user 对象
-        session_id = state.get("session_id")
-        ctx = context_store.get(session_id)
+        # 从 runtime.context 注入 db 和 user
+        if "db" not in tool_args:
+            tool_args["db"] = db
+            logger.debug(f"Injected db from runtime context")
         
-        if "db" not in tool_args and ctx.get("db"):
-            tool_args["db"] = ctx["db"]
-            logger.debug(f"Injected db from context store")
-        
-        if "user" not in tool_args and ctx.get("user"):
-            tool_args["user"] = ctx["user"]
-            logger.debug(f"Injected user from context store")
+        if "user" not in tool_args:
+            tool_args["user"] = user
+            logger.debug(f"Injected user from runtime context")
         
         # 准备工具调用状态（开始执行）
         tool_call_start = {
@@ -94,71 +212,162 @@ async def execute_tools_node(state: AgentState) -> Dict[str, Any]:
         # 执行工具
         result = await registry.execute(tool_name, tool_args)
         
-        # 记录结果
+        # 记录结果（不存储 data，避免序列化问题）
         tool_result = {
             "task_id": current_task.get("task_id"),
             "tool_name": tool_name,
             "success": result.success,
-            "data": result.data if result.success else None,
             "error": result.error if not result.success else None,
-            "metadata": result.metadata
+            "data": result.data if result.success else None,  # 保留 data 用于 SSE 发送
+            "step": current_index + 1,  # 添加步骤编号
+            # 不存储 metadata，它们可能包含不可序列化的对象
         }
         
         tool_results.append(tool_result)
         
-        # 更新任务状态
+        # 更新任务状态和推理链
+        reasoning_chain = state.get("reasoning_chain", [])
+        
         if result.success:
             tasks[current_index]["status"] = "completed"
-            tasks[current_index]["result"] = result.data
+            # 不存储 result，避免序列化问题
+            # 结果已经在 tool_results 中，不需要重复存储
+            tasks[current_index]["result"] = None
             # 成功：简洁日志
             logger.info(f"✅ {tool_name} - 完成")
             tool_call_final = {
                 "tool": tool_name,
                 "parameters": tool_args,
                 "status": "completed",
-                "result": {"success": True, "data": result.data}
+                # 不存储 result.data，避免序列化问题
             }
+            
+            # 更新推理链的 observation（成功）
+            observation = "执行成功"
+            if result.data and isinstance(result.data, dict):
+                # 提取关键信息作为观察结果
+                if "total_volumes" in result.data:
+                    observation = f"找到 {result.data['total_volumes']} 个卷，{result.data.get('total_chapters', 0)} 个章节"
+                elif "deleted_volumes" in result.data:
+                    deleted_vols = len(result.data.get("deleted_volumes", []))
+                    deleted_chs = len(result.data.get("deleted_chapters", []))
+                    observation = f"成功删除 {deleted_vols} 个卷，{deleted_chs} 个章节"
         else:
-            tasks[current_index]["status"] = "failed"
-            tasks[current_index]["error"] = result.error
             # 失败：详细日志，包含任务描述和错误信息
             logger.error(f"❌ {tool_name} - 失败")
             logger.error(f"   任务: {current_task.get('description', '')}")
             logger.error(f"   错误: {result.error}")
-            tool_call_final = {
-                "tool": tool_name,
-                "parameters": tool_args,
-                "status": "failed",
-                "result": {"success": False, "error": result.error}
-            }
+            
+            # 优先级 3: 尝试自我纠正
+            correction = await self_correct(
+                task=current_task,
+                error=result.error,
+                context=state.get("context", {}),
+                tool_results=tool_results
+            )
+            
+            if correction:
+                # 有修正方案，立即重试
+                logger.info(f"🔄 应用修正方案并重试...")
+                logger.info(f"   修正理由: {correction.get('reasoning')}")
+                logger.info(f"   新参数: {correction.get('tool_args')}")
+                
+                # 重新执行工具（注入 db 和 user 到 parameters）
+                corrected_args = correction["tool_args"].copy()
+                corrected_args["db"] = db
+                corrected_args["user"] = user
+                
+                corrected_result = await registry.execute(
+                    tool_name=correction["tool_name"],
+                    parameters=corrected_args
+                )
+                
+                if corrected_result.success:
+                    # 修正成功
+                    logger.info(f"✅ 修正后执行成功！")
+                    tasks[current_index]["status"] = "completed"
+                    tasks[current_index]["result"] = None  # 不存储，避免序列化问题
+                    tool_call_final = {
+                        "tool": tool_name,
+                        "parameters": correction["tool_args"],
+                        "status": "completed",
+                        # 不存储 result.data，避免序列化问题
+                    }
+                    
+                    # 更新观察结果
+                    observation = "初次失败后自动修正成功"
+                    if corrected_result.data and isinstance(corrected_result.data, dict):
+                        if "deleted_volumes" in corrected_result.data:
+                            deleted_vols = len(corrected_result.data.get("deleted_volumes", []))
+                            deleted_chs = len(corrected_result.data.get("deleted_chapters", []))
+                            observation = f"初次失败后自动修正成功: 删除 {deleted_vols} 个卷，{deleted_chs} 个章节"
+                    result = corrected_result  # 更新 result 以便后续处理
+                    
+                    # 更新 tool_result 为修正后的结果
+                    tool_result = {
+                        "task_id": current_task.get("task_id"),
+                        "tool_name": tool_name,
+                        "success": True,
+                        "error": None,
+                        "data": corrected_result.data,
+                        "step": current_index + 1,
+                        "correction": correction.get("reasoning")
+                    }
+                    # 更新数组中的结果
+                    tool_results[-1] = tool_result
+                else:
+                    # 修正后仍然失败
+                    logger.error(f"❌ 修正后仍然失败: {corrected_result.error}")
+                    tasks[current_index]["status"] = "failed"
+                    tasks[current_index]["error"] = f"原错误: {result.error}; 修正后: {corrected_result.error}"
+                    tool_call_final = {
+                        "tool": tool_name,
+                        "parameters": correction["tool_args"],
+                        "status": "failed",
+                        "result": {"success": False, "error": corrected_result.error}
+                    }
+                    observation = f"执行失败（已尝试自动修正）: {corrected_result.error}"
+                    
+                    # 更新 tool_result 为修正后的失败结果
+                    tool_result = {
+                        "task_id": current_task.get("task_id"),
+                        "tool_name": tool_name,
+                        "success": False,
+                        "error": f"原错误: {result.error}; 修正后: {corrected_result.error}",
+                        "data": None,
+                        "step": current_index + 1,
+                        "correction": correction.get("reasoning")
+                    }
+                    # 更新数组中的结果
+                    tool_results[-1] = tool_result
+            else:
+                # 无法自动修正
+                tasks[current_index]["status"] = "failed"
+                tasks[current_index]["error"] = result.error
+                tool_call_final = {
+                    "tool": tool_name,
+                    "parameters": tool_args,
+                    "status": "failed",
+                    "result": {"success": False, "error": result.error}
+                }
+                observation = f"执行失败: {result.error}"
+        
+        # 更新对应的推理步骤
+        for step in reasoning_chain:
+            if step.get("action") == tool_name and step.get("status") == "pending":
+                step["observation"] = observation
+                step["status"] = "success" if result.success else "failed"
+                break
         
         # 移到下一个任务
         next_index = current_index + 1
         
-        # 生成输出内容 - 成功简洁展示，失败展示详细信息
-        output_chunks = []
-        
-        if result.success:
-            # 成功：只显示工具名和状态
-            output_chunks = [
-                f"🔧 执行工具: **{tool_name}**",
-                f"\n✅ 状态: 完成"
-            ]
-        else:
-            # 失败：显示完整信息包括错误原因
-            output_chunks = [
-                f"🔧 执行工具: **{tool_name}**",
-                f"\n📝 任务: {current_task.get('description', '')}",
-                f"\n❌ 状态: 失败",
-                f"\n❌ 错误: {result.error}"
-            ]
-        
         return {
-            "tasks": tasks,
             "current_task_index": next_index,
-            "tool_results": tool_results,
+            "tasks": tasks,
+            "tool_results": tool_results,  # 保留完整数组用于状态管理
+            "current_tool_result": [tool_result],  # 只包含当前执行的工具结果
             "tool_calls": [tool_call_final],  # 工具调用记录
-            "output_chunks": output_chunks,
             "thinking": f"正在执行: {tool_name}"
         }
         

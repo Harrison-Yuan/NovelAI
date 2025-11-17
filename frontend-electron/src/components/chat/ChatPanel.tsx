@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '@/stores/chat.store'
-import { useEditorStore } from '@/stores/editor.store'
-import { useChat } from '@/hooks/useChat'
+import { useChatStream } from '@/hooks/useChatStream'
+import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
-import { EditOperationCard } from './EditOperationCard'
+import { PhaseCard } from './PhaseCard'
+import { TaskList } from './TaskList'
+import type { ChatMessage } from '@/types/chat.types'
 import {
   Send,
   X,
@@ -19,22 +21,63 @@ export function ChatPanel() {
     currentInput,
     setCurrentInput,
     toggleChatPanel,
-    getCurrentSession,
-    isLoading,
     createSession,
     currentSessionId,
   } = useChatStore()
 
-  const { applyEditOperation } = useEditorStore()
-  const { handleSendMessage } = useChat()
+  const { currentNovel, currentChapter, loadVolumesAndChapters, updateChapterContent } = useNovelStore()
+  
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  
+  const {
+    isStreaming,
+    currentPhase,
+    textBuffer,
+    phases,
+    tasks,
+    streamingChapter,
+    send,
+  } = useChatStream({
+    onMessageComplete: (message) => {
+      setMessages(prev => [...prev, message])
+    },
+    onError: (error) => {
+      console.error('Chat error:', error)
+    },
+    onChapterUpdate: () => {
+      // Agent 操作了章节，刷新章节树
+      console.log('📚 onChapterUpdate triggered, currentNovel:', currentNovel?.id)
+      if (currentNovel?.id) {
+        console.log('🔄 Loading volumes and chapters for novel:', currentNovel.id)
+        loadVolumesAndChapters(currentNovel.id)
+      } else {
+        console.warn('⚠️ No current novel, cannot refresh chapter tree')
+      }
+    },
+    onContentStream: (chapterId, content, isComplete) => {
+      // 实时更新章节内容
+      console.log(`📝 Content stream: chapter=${chapterId}, length=${content.length}, complete=${isComplete}`)
+      
+      // 更新章节内容到 store（会自动同步到编辑器）
+      updateChapterContent(chapterId, content)
+      
+      if (isComplete) {
+        console.log('✅ 章节内容生成完成')
+        // 刷新章节树（更新字数等信息）
+        if (currentNovel?.id) {
+          loadVolumesAndChapters(currentNovel.id)
+        }
+      }
+    }
+  })
+  
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const currentSession = getCurrentSession()
 
   // 自动滚动到底部
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [currentSession?.messages])
+  }, [messages, isStreaming])
 
   // 初始化会话
   useEffect(() => {
@@ -52,10 +95,24 @@ export function ChatPanel() {
   }, [currentInput])
 
   const handleSend = async () => {
-    if (!currentInput.trim() || !currentSession || isLoading) return
+    if (!currentInput.trim() || isStreaming) return
 
     const userMessage = currentInput
-    await handleSendMessage(userMessage)
+    setCurrentInput('')
+    
+    // 添加用户消息
+    setMessages(prev => [...prev, {
+      id: `user_${Date.now()}`,
+      role: 'user',
+      content: userMessage,
+      timestamp: new Date().toISOString()
+    }])
+    
+    // 发送到 Agent
+    await send(userMessage, {
+      work_id: currentNovel?.id,
+      current_chapter: currentChapter?.id
+    })
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -99,7 +156,7 @@ export function ChatPanel() {
 
       {/* 消息列表 - Cursor 风格 */}
       <div className="flex-1 overflow-y-auto chat-scrollbar">
-        {currentSession?.messages.length === 0 ? (
+        {messages.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 space-y-6">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center">
               <Sparkles className="h-8 w-8 text-white" />
@@ -124,7 +181,7 @@ export function ChatPanel() {
           </div>
         ) : (
           <div className="py-4 space-y-4">
-            {currentSession?.messages.map((message) => (
+            {messages.map((message) => (
               <div
                 key={message.id}
                 className={cn(
@@ -140,198 +197,84 @@ export function ChatPanel() {
                     </div>
                   </div>
                 ) : (
-                  /* AI 消息 - Cursor 风格 */
+                  /* AI 消息 - 新的结构化展示 */
                   <div className="w-full space-y-3 message-animate-assistant">
-                    {/* 消息内容 */}
+                    {/* 阶段卡片 */}
+                    {message.phases?.map(phase => (
+                      <PhaseCard key={phase.id || phase.name} phase={phase} />
+                    ))}
+                    
+                    {/* 最终文本内容 */}
                     {message.content && (
-                      <div className="space-y-2">
-                        {/* 分离工具执行块和其他内容 */}
-                        {(() => {
-                          const content = message.content
-                          const elements: Array<{type: 'text' | 'tool', content: string}> = []
-                          
-                          // 使用正则匹配工具执行块（从 🔧 到下一个 🔧 或到 ✅/❌ 状态结束）
-                          const toolPattern = /🔧 执行工具:.*?\n📝 任务:.*?\n[✅❌] 状态:.*?(?:\n❌ 错误:.*?)?(?=\n🔧 执行工具:|$)/gs
-                          
-                          let lastIndex = 0
-                          let match
-                          
-                          // 提取所有工具执行块
-                          while ((match = toolPattern.exec(content)) !== null) {
-                            // 添加工具块之前的文本
-                            if (match.index > lastIndex) {
-                              const textBefore = content.substring(lastIndex, match.index).trim()
-                              if (textBefore) {
-                                elements.push({ type: 'text', content: textBefore })
-                              }
-                            }
-                            
-                            // 添加工具执行块
-                            elements.push({ type: 'tool', content: match[0] })
-                            lastIndex = match.index + match[0].length
-                          }
-                          
-                          // 添加最后剩余的文本
-                          if (lastIndex < content.length) {
-                            const textAfter = content.substring(lastIndex).trim()
-                            if (textAfter) {
-                              elements.push({ type: 'text', content: textAfter })
-                            }
-                          }
-                          
-                          return (
-                            <>
-                              {elements.map((element, idx) => {
-                                if (element.type === 'text') {
-                                  return (
-                                    <div key={`text-${idx}`} className="text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
-                                      {element.content}
-                                    </div>
-                                  )
-                                } else {
-                                  // 工具执行卡片
-                                  const lines = element.content.trim().split('\n')
-                                  const toolLine = lines.find(l => l.includes('🔧 执行工具:'))
-                                  const taskLine = lines.find(l => l.includes('📝 任务:'))
-                                  const statusLine = lines.find(l => l.includes('状态:'))
-                                  const errorLine = lines.find(l => l.includes('❌ 错误:'))
-                                  
-                                  const isSuccess = statusLine?.includes('✅')
-                                  const isFailed = statusLine?.includes('❌')
-                                  
-                                  return (
-                                    <div
-                                      key={`tool-${idx}`}
-                                      className={cn(
-                                        'rounded-lg px-3 py-2 text-[12px] border',
-                                        isSuccess && 'bg-green-500/10 border-green-500/20',
-                                        isFailed && 'bg-red-500/10 border-red-500/20',
-                                        !isSuccess && !isFailed && 'bg-blue-500/10 border-blue-500/20'
-                                      )}
-                                    >
-                                      {toolLine && (
-                                        <div className={cn(
-                                          'flex items-center gap-2 font-medium',
-                                          isSuccess && 'text-green-700 dark:text-green-300',
-                                          isFailed && 'text-red-700 dark:text-red-300',
-                                          !isSuccess && !isFailed && 'text-blue-700 dark:text-blue-300'
-                                        )}>
-                                          {toolLine.replace(/\*\*/g, '')}
-                                        </div>
-                                      )}
-                                      {taskLine && (
-                                        <div className={cn(
-                                          'mt-1',
-                                          isSuccess && 'text-green-600/80 dark:text-green-400/80',
-                                          isFailed && 'text-red-600/80 dark:text-red-400/80',
-                                          !isSuccess && !isFailed && 'text-blue-600/80 dark:text-blue-400/80'
-                                        )}>
-                                          {taskLine}
-                                        </div>
-                                      )}
-                                      {statusLine && (
-                                        <div className={cn(
-                                          'mt-1 font-medium',
-                                          isSuccess && 'text-green-600 dark:text-green-400',
-                                          isFailed && 'text-red-600 dark:text-red-400'
-                                        )}>
-                                          {statusLine}
-                                        </div>
-                                      )}
-                                      {errorLine && (
-                                        <div className="mt-2 text-[11px] text-red-600/90 dark:text-red-400/90 bg-red-500/5 rounded px-2 py-1">
-                                          {errorLine}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )
-                                }
-                              })}
-                              
-                              {/* 流式输入光标 */}
-                              {message.streaming && (
-                                <span className="inline-block w-1.5 h-3.5 ml-1 bg-blue-600 rounded-sm typing-cursor" />
-                              )}
-                            </>
-                          )
-                        })()}
-                      </div>
-                    )}
-
-                    {/* 编辑操作 - Cursor 风格 */}
-                    {message.editOperations && message.editOperations.length > 0 && (
-                      <div className="space-y-2">
-                        {message.editOperations.map((op, opIndex) => (
-                          <EditOperationCard
-                            key={opIndex}
-                            operation={op}
-                            onApply={(operation) => {
-                              const success = applyEditOperation(operation)
-                              if (success) {
-                                console.log('✅ 编辑操作已应用:', operation)
-                              } else {
-                                console.error('❌ 编辑操作应用失败:', operation)
-                              }
-                            }}
-                            onReject={(operation) => {
-                              console.log('拒绝编辑操作:', operation)
-                            }}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    {/* 思考状态 */}
-                    {message.metadata?.thinking && (
-                      <div className="bg-purple-500/10 border border-purple-500/20 rounded-lg px-3 py-2 text-[12px]">
-                        <div className="flex items-center gap-2 text-purple-700 dark:text-purple-300">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          <span className="font-medium">
-                            {message.metadata.thinkingNode 
-                              ? `思考中 (${message.metadata.thinkingNode})`
-                              : '思考中...'}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-purple-600/80 dark:text-purple-400/80">
-                          {message.metadata.thinking}
-                        </div>
+                      <div className="text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                        {message.content}
                       </div>
                     )}
                     
-                    {/* 状态消息 */}
-                    {message.metadata?.statusMessage && !message.metadata?.thinking && (
-                      <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg px-3 py-2 text-[12px]">
-                        <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
-                          <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                          <span className="font-medium">{message.metadata.status || '处理中'}</span>
-                        </div>
-                        <div className="mt-1 text-blue-600/80 dark:text-blue-400/80">
-                          {message.metadata.statusMessage}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 工具调用状态已经通过文本流显示，不需要在这里重复显示 */}
-
-                    {/* 错误消息 */}
-                    {message.error && (
-                      <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-[13px] text-red-700 dark:text-red-400">
-                        ⚠️ 出现错误
+                    {/* 耗时 */}
+                    {(message.duration_ms ?? 0) > 0 && (
+                      <div className="text-[10px] text-muted-foreground/60">
+                        总耗时: {Math.round(message.duration_ms! / 1000)}s
                       </div>
                     )}
 
                     {/* 时间戳 */}
                     <div className="text-[10px] text-muted-foreground/60">
-                      {message.timestamp.toLocaleTimeString()}
+                      {new Date(message.timestamp).toLocaleTimeString()}
                     </div>
                   </div>
                 )}
               </div>
             ))}
+            
+            {/* 当前流式消息 */}
+            {isStreaming && (
+              <div className="px-4 py-3 message-fade-in">
+                <div className="w-full space-y-1 message-animate-assistant">
+                  {/* 已完成的阶段 */}
+                  {phases.map((phase, index) => {
+                    const key = phase.id || `phase-${index}-${phase.name}-${phase.startTime}`
+                    return <PhaseCard key={key} phase={phase} />
+                  })}
+                  
+                  {/* 当前阶段 */}
+                  {currentPhase && (
+                    <PhaseCard phase={currentPhase} isActive />
+                  )}
+                  
+                  {/* 章节内容生成进度 */}
+                  {streamingChapter && (
+                    <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
+                      <div className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>正在生成《{streamingChapter.title}》内容...</span>
+                        <span className="text-xs text-blue-600 dark:text-blue-400">
+                          {streamingChapter.content.length} 字
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  
+                  {/* 文本缓冲区 - 总结内容 */}
+                  {textBuffer && (
+                    <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+                      <div className="text-[15px] leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
+                        {textBuffer}
+                        <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            
             <div ref={messagesEndRef} />
           </div>
         )}
       </div>
+
+      {/* 任务列表 - 固定在输入框上方 */}
+      <TaskList tasks={tasks} />
 
       {/* 输入框 - Cursor 风格 */}
       <div className="border-t bg-background p-3">
@@ -343,21 +286,21 @@ export function ChatPanel() {
             onKeyDown={handleKeyDown}
             placeholder="Ask AI anything... (⏎ to send)"
             className="w-full min-h-[44px] max-h-[200px] resize-none rounded-xl border bg-muted/30 px-4 py-3 pr-12 text-[13px] placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-transparent transition-all chat-textarea"
-            disabled={isLoading}
+            disabled={isStreaming}
             rows={1}
           />
           <Button
             onClick={handleSend}
-            disabled={!currentInput.trim() || isLoading}
+            disabled={!currentInput.trim() || isStreaming}
             size="icon"
             className={cn(
               'absolute right-2 bottom-2 h-8 w-8 rounded-lg transition-all chat-button',
-              currentInput.trim() && !isLoading
+              currentInput.trim() && !isStreaming
                 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
                 : 'bg-muted hover:bg-muted'
             )}
           >
-            {isLoading ? (
+            {isStreaming ? (
               <Loader2 className="h-4 w-4 loading-spin" />
             ) : (
               <Send className="h-4 w-4" />

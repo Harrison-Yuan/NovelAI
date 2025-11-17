@@ -152,7 +152,7 @@ async def get_chapter_tree_tool(
 )
 async def get_current_chapter_tool(
     work_id: str,
-    chapter_id: Optional[int] = None,
+    chapter_id: Optional[str] = None,
     db: Session = None,
     user: User = None,
     **kwargs
@@ -612,7 +612,7 @@ async def create_volumes_and_chapters_tool(
 
 @tool(
     name="delete_volumes_and_chapters",
-    description="批量删除卷和章节（可以使用卷/章节的ID或名称）",
+    description="批量删除卷和章节（可以使用卷/章节的ID或名称，或者删除所有）",
     category="chapter",
     parameters=[
         {
@@ -620,6 +620,18 @@ async def create_volumes_and_chapters_tool(
             "type": "string",
             "description": "作品ID",
             "required": True
+        },
+        {
+            "name": "delete_all_volumes",
+            "type": "boolean",
+            "description": "是否删除所有卷（如果为true，将删除作品下的所有卷）",
+            "required": False
+        },
+        {
+            "name": "delete_all_chapters",
+            "type": "boolean",
+            "description": "是否删除所有章节（如果为true，将删除作品下的所有章节）",
+            "required": False
         },
         {
             "name": "volume_ids",
@@ -649,8 +661,10 @@ async def create_volumes_and_chapters_tool(
 )
 async def delete_volumes_and_chapters_tool(
     work_id: str,
-    volume_ids: Optional[List[int]] = None,
-    chapter_ids: Optional[List[int]] = None,
+    delete_all_volumes: bool = False,
+    delete_all_chapters: bool = False,
+    volume_ids: Optional[List[str]] = None,
+    chapter_ids: Optional[List[str]] = None,
     volume_titles: Optional[List[str]] = None,
     chapter_titles: Optional[List[str]] = None,
     db: Session = None,
@@ -670,10 +684,29 @@ async def delete_volumes_and_chapters_tool(
         volume_titles = volume_titles or []
         chapter_titles = chapter_titles or []
         
+        # 如果指定了删除所有，则查找所有的卷/章节
+        if delete_all_volumes:
+            logger.info("🗑️ 删除所有卷")
+            all_volumes = db.query(Volume).filter(
+                Volume.work_id == work_id,
+                Volume.user_id == user.id
+            ).all()
+            volume_ids = [v.id for v in all_volumes]
+            logger.info(f"   找到 {len(volume_ids)} 个卷")
+        
+        if delete_all_chapters:
+            logger.info("🗑️ 删除所有章节")
+            all_chapters = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id
+            ).all()
+            chapter_ids = [c.id for c in all_chapters]
+            logger.info(f"   找到 {len(chapter_ids)} 个章节")
+        
         if not volume_ids and not chapter_ids and not volume_titles and not chapter_titles:
             return ToolResult(
                 success=False,
-                error="必须指定要删除的卷ID/标题或章节ID/标题"
+                error="必须指定要删除的卷ID/标题或章节ID/标题，或者设置 delete_all_volumes/delete_all_chapters 为 true"
             )
         
         logger.info(f"🗑️ 开始批量删除操作:")
@@ -1037,7 +1070,7 @@ async def delete_volumes_and_chapters_tool(
 )
 async def update_chapter_content_tool(
     work_id: str,
-    chapter_id: int,
+    chapter_id: str,
     content: str,
     mode: str = "replace",
     db: Session = None,

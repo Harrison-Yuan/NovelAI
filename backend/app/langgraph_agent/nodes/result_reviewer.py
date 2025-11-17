@@ -43,6 +43,43 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
         
         logger.info(f"📊 任务状态: 总计={total_tasks}, 完成={completed_tasks}, 失败={failed_tasks}, 待处理={pending_tasks}")
         
+        # 优先级 2: 失败时自动触发重新规划
+        if failed_tasks > 0:
+            # 收集失败任务信息
+            failed_task_info = []
+            for task in tasks:
+                if task.get("status") == "failed":
+                    failed_task_info.append({
+                        "description": task.get("description"),
+                        "tool_name": task.get("tool_name"),
+                        "error": task.get("error")
+                    })
+            
+            logger.warning(f"⚠️ 检测到 {failed_tasks} 个失败任务")
+            for info in failed_task_info:
+                logger.warning(f"   失败任务: {info['description']}")
+                logger.warning(f"   错误: {info['error']}")
+            
+            # 检查是否已经尝试过重新规划（防止无限循环）
+            # 如果当前迭代 > 1 且没有待处理任务，说明重新规划没有产生新任务，应该停止
+            if current_iteration > 1 and pending_tasks == 0:
+                logger.error(f"❌ 重新规划未产生新任务，停止执行")
+                return {
+                    "needs_replan": False,
+                    "should_continue": False,
+                    "current_iteration": current_iteration + 1,
+                    "final_status": "failed",
+                    "error": f"有 {failed_tasks} 个任务失败，重新规划未能解决问题"
+                }
+            
+            logger.warning(f"⚠️ 触发重新规划")
+            return {
+                "needs_replan": True,
+                "replan_reason": f"有 {failed_tasks} 个任务失败，需要调整策略重试",
+                "should_continue": False,
+                "current_iteration": current_iteration + 1
+            }
+        
         # 收集编辑操作
         edit_operations = []
         for result in tool_results:

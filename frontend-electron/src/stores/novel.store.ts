@@ -4,14 +4,14 @@ import { novelApi } from '@/api/novel.api'
 
 // 章节接口
 export interface Chapter {
-  id: number
+  id: string  // 6位UUID
   title: string
   content: string
   order: number
   wordCount: number
   createdAt: string
   updatedAt: string
-  volumeId?: number | null
+  volumeId?: string | null  // 6位UUID
   pending?: boolean  // 是否待同步
 }
 
@@ -30,7 +30,7 @@ export interface Novel {
 }
 
 export interface Volume {
-  id: number
+  id: string  // 6位UUID
   title: string
   order: number
   createdAt: string
@@ -40,7 +40,7 @@ export interface Volume {
 
 // ID 映射表：本地临时 ID -> 服务器真实 ID
 interface IdMapping {
-  [tempId: number]: number
+  [tempId: string]: string
 }
 
 // 状态接口
@@ -63,6 +63,9 @@ interface NovelState {
   // 侧边栏状态
   sidebarOpen: boolean
   
+  // 加载状态
+  isLoadingChapters: boolean
+  
   // ID 映射表（本地临时 ID -> 服务器真实 ID）
   volumeIdMapping: IdMapping
   chapterIdMapping: IdMapping
@@ -72,22 +75,22 @@ interface NovelState {
   setCurrentChapter: (chapter: Chapter | null) => void
   setCurrentView: (view: 'list' | 'editor') => void
   closeNovel: (novelId: string) => void
-  updateChapterContent: (chapterId: number, content: string) => void
+  updateChapterContent: (chapterId: string, content: string) => void
   setIsEditing: (isEditing: boolean) => void
   setIsSaving: (isSaving: boolean) => void
   setLastSaved: (date: Date) => void
   toggleSidebar: () => void
   addChapter: (chapter: Chapter) => void
-  deleteChapter: (chapterId: number) => Promise<void>
-  renameChapter: (chapterId: number, title: string) => Promise<void>
+  deleteChapter: (chapterId: string) => Promise<void>
+  renameChapter: (chapterId: string, title: string) => Promise<void>
   reorderChapters: (chapters: Chapter[]) => void
   addVolume: (title: string) => Promise<Volume | null>
-  renameVolume: (volumeId: number, title: string) => Promise<void>
-  deleteVolume: (volumeId: number) => Promise<void>
-  addChapterToVolume: (volumeId: number, title: string) => Chapter | null
+  renameVolume: (volumeId: string, title: string) => Promise<void>
+  deleteVolume: (volumeId: string) => Promise<void>
+  addChapterToVolume: (volumeId: string, title: string) => Chapter | null
   // 异步同步相关
-  syncVolumeToServer: (tempVolumeId: number) => Promise<void>
-  syncChapterToServer: (tempChapterId: number) => Promise<void>
+  syncVolumeToServer: (tempVolumeId: string) => Promise<void>
+  syncChapterToServer: (tempChapterId: string) => Promise<void>
   loadVolumesAndChapters: (workId: string) => Promise<void>
 }
 
@@ -104,6 +107,7 @@ export const useNovelStore = create<NovelState>()(
         isSaving: false,
         lastSaved: null,
         sidebarOpen: true,
+        isLoadingChapters: false,
         volumeIdMapping: {},
         chapterIdMapping: {},
 
@@ -184,25 +188,41 @@ export const useNovelStore = create<NovelState>()(
           const state = get()
           if (!state.currentNovel) return
 
-          try {
-            // 先调用API删除服务器数据
-            await novelApi.deleteChapter(String(state.currentNovel.id), chapterId)
+          // 保存原始数据用于回滚
+          const originalChapters = state.currentNovel.chapters
+          const originalCurrentChapter = state.currentChapter
 
-            // 删除成功后更新本地状态
-            set((s) => {
-              if (!s.currentNovel) return s
-              
-              return {
-                currentNovel: {
-                  ...s.currentNovel,
-                  chapters: s.currentNovel.chapters.filter((c) => c.id !== chapterId),
-                },
-                currentChapter: s.currentChapter?.id === chapterId ? null : s.currentChapter,
-              }
-            })
+          // 1. 立即更新本地状态（乐观更新）
+          set((s) => {
+            if (!s.currentNovel) return s
+            
+            return {
+              currentNovel: {
+                ...s.currentNovel,
+                chapters: s.currentNovel.chapters.filter((c) => c.id !== chapterId),
+              },
+              currentChapter: s.currentChapter?.id === chapterId ? null : s.currentChapter,
+            }
+          })
+
+          // 2. 异步调用 API 删除服务器数据
+          try {
+            await novelApi.deleteChapter(String(state.currentNovel.id), chapterId)
           } catch (error) {
             console.error('删除章节失败:', error)
             alert('删除章节失败，请重试')
+            
+            // 3. API 失败时回滚本地状态
+            set((s) => {
+              if (!s.currentNovel) return s
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  chapters: originalChapters,
+                },
+                currentChapter: originalCurrentChapter,
+              }
+            })
           }
         },
 
@@ -259,42 +279,72 @@ export const useNovelStore = create<NovelState>()(
           const state = get()
           if (!state.currentNovel) return null
 
+          const now = new Date().toISOString()
+          // 使用 temp_ 前缀的字符串作为临时 ID
+          const tempId = `temp_${Date.now()}_${Math.floor(Math.random() * 10000)}`
+          const order = (state.currentNovel.volumes || []).length + 1
+          
+          // 1. 立即创建本地临时卷（乐观更新）
+          const volume: Volume = {
+            id: tempId,
+            title,
+            order,
+            createdAt: now,
+            updatedAt: now,
+            pending: true  // 标记为待同步
+          }
+          
+          set((s) => {
+            if (!s.currentNovel) return s
+            return {
+              currentNovel: {
+                ...s.currentNovel,
+                volumes: [...(s.currentNovel.volumes || []), volume],
+              },
+            }
+          })
+
+          // 2. 异步同步到服务器
           try {
-            // 直接调用 API 创建卷（同步）
             const response = await novelApi.createVolume(
               String(state.currentNovel.id),
               title
             )
             
             if (response && response.id) {
-              const now = new Date().toISOString()
-              const volume: Volume = {
-                id: response.id,
-                title: response.title,
-                order: response.order,
-                createdAt: response.created_at || now,
-                updatedAt: response.updated_at || now,
-                pending: false
-              }
+              // 3. 更新 ID 映射，将临时 ID 替换为真实 ID
+              const newMapping = { ...get().volumeIdMapping, [tempId]: response.id }
               
-              // 更新本地状态
               set((s) => {
                 if (!s.currentNovel) return s
                 return {
+                  volumeIdMapping: newMapping,
                   currentNovel: {
                     ...s.currentNovel,
-                    volumes: [...(s.currentNovel.volumes || []), volume],
+                    volumes: s.currentNovel.volumes?.map(v =>
+                      v.id === tempId
+                        ? {
+                            id: response.id,
+                            title: response.title,
+                            order: response.order,
+                            createdAt: response.created_at || now,
+                            updatedAt: response.updated_at || now,
+                            pending: false
+                          }
+                        : v
+                    ),
                   },
                 }
               })
               
-              return volume
+              return { ...volume, id: response.id, pending: false }
             }
             
-            return null
+            return volume
           } catch (error) {
             console.error('创建卷失败:', error)
-            return null
+            // 失败时保持 pending 状态，可以考虑添加重试逻辑
+            return volume
           }
         },
 
@@ -328,36 +378,50 @@ export const useNovelStore = create<NovelState>()(
           const state = get()
           if (!state.currentNovel) return
 
-          try {
-            // 先调用API删除服务器数据（后端会验证卷是否为空）
-            await novelApi.deleteVolume(String(state.currentNovel.id), volumeId)
+          // 保存原始数据用于回滚
+          const originalVolumes = state.currentNovel.volumes || []
 
-            // 删除成功后更新本地状态（只删除卷，不删除章节）
-            set((s) => {
-              if (!s.currentNovel) return s
-              const volumes = (s.currentNovel.volumes || []).filter((v) => v.id !== volumeId)
-              return {
-                currentNovel: {
-                  ...s.currentNovel,
-                  volumes,
-                },
-              }
-            })
+          // 1. 立即更新本地状态（乐观更新）
+          set((s) => {
+            if (!s.currentNovel) return s
+            const volumes = (s.currentNovel.volumes || []).filter((v) => v.id !== volumeId)
+            return {
+              currentNovel: {
+                ...s.currentNovel,
+                volumes,
+              },
+            }
+          })
+
+          // 2. 异步调用 API 删除服务器数据（后端会验证卷是否为空）
+          try {
+            await novelApi.deleteVolume(String(state.currentNovel.id), volumeId)
           } catch (error: any) {
             console.error('删除卷失败:', error)
             // 显示后端返回的错误信息
             const errorMessage = error.response?.data?.detail || '删除卷失败，请重试'
             alert(errorMessage)
+            
+            // 3. API 失败时回滚本地状态
+            set((s) => {
+              if (!s.currentNovel) return s
+              return {
+                currentNovel: {
+                  ...s.currentNovel,
+                  volumes: originalVolumes,
+                },
+              }
+            })
           }
         },
 
-        addChapterToVolume: (volumeId: number, title: string): Chapter | null => {
+        addChapterToVolume: (volumeId: string, title: string): Chapter | null => {
           let created: Chapter | null = null
           set((state) => {
             if (!state.currentNovel) return state
             const now = new Date().toISOString()
-            // 使用负数作为临时 ID（确保是整数）
-            const tempId = -Math.floor(Date.now() % 100000 + Math.random() * 10000)
+            // 使用 temp_ 前缀的字符串作为临时 ID
+            const tempId = `temp_${Date.now()}_${Math.floor(Math.random() * 10000)}`
             const order = state.currentNovel.chapters.filter((c) => c.volumeId === volumeId).length + 1
             const chapter: Chapter = {
               id: tempId,
@@ -391,7 +455,7 @@ export const useNovelStore = create<NovelState>()(
         },
 
         // 异步同步卷到服务器
-        syncVolumeToServer: async (tempVolumeId: number) => {
+        syncVolumeToServer: async (tempVolumeId: string) => {
           try {
             const state = get()
             if (!state.currentNovel) return
@@ -429,7 +493,7 @@ export const useNovelStore = create<NovelState>()(
         },
 
         // 异步同步章节到服务器
-        syncChapterToServer: async (tempChapterId: number) => {
+        syncChapterToServer: async (tempChapterId: string) => {
           try {
             const state = get()
             if (!state.currentNovel) return
@@ -476,6 +540,9 @@ export const useNovelStore = create<NovelState>()(
 
         // 从服务器加载卷和章节
         loadVolumesAndChapters: async (workId: string) => {
+          // 设置加载状态
+          set({ isLoadingChapters: true })
+          
           try {
             const volumes = await novelApi.getVolumes(workId)
             
@@ -536,6 +603,9 @@ export const useNovelStore = create<NovelState>()(
             })
           } catch (error) {
             console.error('Failed to load volumes and chapters:', error)
+          } finally {
+            // 清除加载状态
+            set({ isLoadingChapters: false })
           }
         },
       }),

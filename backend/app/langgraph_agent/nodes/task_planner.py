@@ -41,7 +41,6 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
             return {
                 "tasks": [],
                 "current_task_index": 0,
-                "output_chunks": ["💬 这是一个简单对话，无需使用工具"],
                 "thinking": "用户只是想聊天，不需要调用工具"
             }
         
@@ -76,7 +75,8 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
     "task_id": "1",
     "description": "创建第二卷",
     "tool_name": "create_volume",
-    "tool_args": {{"title": "第二卷"}}
+    "tool_args": {{"title": "第二卷"}},
+    "reasoning": "用户明确要求创建第二卷，使用 create_volume 工具可以直接创建"
   }}]
 }}
 
@@ -87,7 +87,8 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
     "task_id": "1",
     "description": "创建第一章",
     "tool_name": "create_chapter",
-    "tool_args": {{"volume_id": 1, "title": "第一章"}}
+    "tool_args": {{"volume_id": 1, "title": "第一章"}},
+    "reasoning": "用户指定了卷（第一卷，volume_id=1）和章节标题，使用 create_chapter 创建单个章节"
   }}]
 }}
 
@@ -141,7 +142,8 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
       "task_id": "1",
       "description": "查看当前章节树结构",
       "tool_name": "get_chapter_tree",
-      "tool_args": {{}}
+      "tool_args": {{}},
+      "reasoning": "需要先查看现有的章节结构，避免重复创建，并确定从哪个卷号开始"
     }},
     {{
       "task_id": "2",
@@ -150,7 +152,8 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
       "tool_args": {{
         "volumes": [...],
         "preview_mode": false
-      }}
+      }},
+      "reasoning": "用户要求批量生成，使用 create_volumes_and_chapters 可以一次性创建多个卷和章节"
     }}
   ]
 }}
@@ -180,6 +183,21 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 1. ✅ **优先使用 volume_titles 和 chapter_titles**（支持模糊匹配）
 2. ❌ **不要使用 volume_ids 和 chapter_ids**（除非你从 get_chapter_tree 结果中获得了确切的 ID）
 3. 原因：卷/章节的 ID 不等于顺序号，"第3卷"的 ID 可能是 17 而不是 3
+
+**ReAct 推理要求（重要）**：
+每个任务必须包含 `reasoning` 字段，解释：
+1. **为什么**需要这个工具？
+2. **期望**得到什么结果？
+3. **如何**使用这个结果？
+
+示例：
+{{
+  "task_id": "1",
+  "description": "查看章节树",
+  "tool_name": "get_chapter_tree",
+  "tool_args": {{}},
+  "reasoning": "需要先查看所有卷的信息，因为用户说的'第三卷'可能不是 ID=3，需要通过标题来确认真实的卷 ID"
+}}
 
 请规划任务并返回 JSON 格式。如果不需要工具，返回 {{"tasks": []}}
 """
@@ -236,8 +254,10 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
             result = json.loads(content)
             tasks_data = result.get("tasks", [])
             
-            # 转换为 Task 对象
+            # 转换为 Task 对象，并记录推理链
             tasks = []
+            reasoning_chain = state.get("reasoning_chain", [])
+            
             for i, task_data in enumerate(tasks_data):
                 task = Task(
                     task_id=str(i + 1),
@@ -247,6 +267,21 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
                     status="pending"
                 )
                 tasks.append(task.dict())
+                
+                # 记录推理步骤到 reasoning_chain
+                reasoning = task_data.get("reasoning", "")
+                if reasoning or task.tool_name:
+                    from datetime import datetime
+                    reasoning_step = {
+                        "step": len(reasoning_chain) + 1,
+                        "thought": reasoning or f"执行任务: {task.description}",
+                        "action": task.tool_name,
+                        "action_input": task.tool_args,
+                        "observation": None,  # 将在执行后填充
+                        "status": "pending",
+                        "timestamp": datetime.now().isoformat()
+                    }
+                    reasoning_chain.append(reasoning_step)
             
             logger.info(f"✅ 任务规划完成: {len(tasks)} 个任务")
             for i, task in enumerate(tasks, 1):
@@ -255,23 +290,10 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
                 logger.info(f"   参数: {task.get('tool_args')}")
             
             # 生成任务列表输出
-            task_list_text = []
-            for i, task in enumerate(tasks):
-                desc = task.get("description", "")
-                tool = task.get("tool_name", "")
-                task_list_text.append(f"{i+1}. {desc} (工具: {tool})")
-            
-            output_chunks = [
-                f"📋 正在规划任务...",
-                f"\n✅ 已规划 {len(tasks)} 个任务:"
-            ]
-            if task_list_text:
-                output_chunks.append("\n" + "\n".join(task_list_text))
-            
             return {
                 "tasks": tasks,
                 "current_task_index": 0,
-                "output_chunks": output_chunks,
+                "reasoning_chain": reasoning_chain,  # 新增：返回推理链
                 "thinking": f"规划了 {len(tasks)} 个任务来完成用户请求"
             }
             

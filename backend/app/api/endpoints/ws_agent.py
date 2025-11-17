@@ -37,25 +37,113 @@ def sanitize_for_json(data: Any) -> Any:
     if data is None:
         return None
     
+    # 基本类型直接返回
     if isinstance(data, (str, int, float, bool)):
         return data
     
+    # 字典类型：递归清理
     if isinstance(data, dict):
-        return {
-            k: sanitize_for_json(v) 
-            for k, v in data.items() 
-            if k not in ['db', 'user', 'session']  # 过滤掉不可序列化的键
-        }
+        result = {}
+        for k, v in data.items():
+            # 跳过不可序列化的键
+            if k in ['db', 'user', 'session', 'context_store']:
+                continue
+            # 跳过以 _ 开头的私有属性
+            if isinstance(k, str) and k.startswith('_'):
+                continue
+            try:
+                result[k] = sanitize_for_json(v)
+            except Exception:
+                # 如果清理失败，转为字符串
+                result[k] = str(v)
+        return result
     
+    # 列表/元组类型：递归清理
     if isinstance(data, (list, tuple)):
-        return [sanitize_for_json(item) for item in data]
+        result = []
+        for item in data:
+            try:
+                result.append(sanitize_for_json(item))
+            except Exception:
+                result.append(str(item))
+        return result
     
-    # 对于其他类型，尝试转换为字符串
+    # 其他类型：尝试序列化，失败则转字符串
     try:
         json.dumps(data)
         return data
     except (TypeError, ValueError):
+        # 检查是否是数据库对象
+        type_name = type(data).__name__
+        if 'Session' in type_name or 'User' in type_name or 'Model' in type_name:
+            return f"<{type_name}>"
         return str(data)
+
+
+def get_phase_from_node(node_name: str) -> str:
+    """根据节点名称获取阶段"""
+    phase_mapping = {
+        "analyze_intent": "analyzing",
+        "plan_tasks": "planning",
+        "execute_tools": "executing",
+        "review_results": "reviewing",
+        "dynamic_plan": "replanning",
+        "stream_output": "summarizing"
+    }
+    return phase_mapping.get(node_name, "executing")
+
+
+def get_phase_display(phase: str) -> str:
+    """获取阶段的显示名称"""
+    display_mapping = {
+        "analyzing": "🤔 分析您的请求",
+        "planning": "📋 规划任务",
+        "executing": "🔧 执行工具",
+        "reviewing": "👀 审查结果",
+        "replanning": "🔄 重新规划",
+        "summarizing": "📝 生成总结",
+        "reflecting": "💭 反思"
+    }
+    return display_mapping.get(phase, phase)
+
+
+def sse_event(event_type: str, **kwargs) -> str:
+    """生成 SSE 事件 - 只接受基本类型"""
+    event_data = {
+        "type": event_type,
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # 只添加可序列化的字段
+    for key, value in kwargs.items():
+        if value is None:
+            continue
+        # 只接受基本类型和简单容器
+        if isinstance(value, (str, int, float, bool)):
+            event_data[key] = value
+        elif isinstance(value, (list, dict)):
+            # 尝试序列化，失败则跳过
+            try:
+                json.dumps(value)
+                event_data[key] = value
+            except (TypeError, ValueError) as e:
+                logger.warning(f"Skipping non-serializable field {key}: {e}")
+                continue
+        else:
+            # 其他类型转为字符串
+            event_data[key] = str(value)
+    
+    try:
+        return f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+    except Exception as e:
+        logger.error(f"Failed to serialize SSE event: {e}")
+        # 返回错误事件
+        error_data = {
+            "type": "error",
+            "timestamp": datetime.now().isoformat(),
+            "error": f"Serialization failed: {str(e)}"
+        }
+        return f"data: {json.dumps(error_data)}\n\n"
 
 # 注册小说工具
 _tools_registered = False
@@ -455,9 +543,6 @@ async def sse_event_generator(
     try:
         logger.info(f"Starting SSE stream: session={session_id}, user={user_id}")
         
-        # 发送开始事件
-        yield f"data: {json.dumps({'type': 'start', 'timestamp': isoformat()})}\n\n"
-        
         # 确保工具已注册
         ensure_tools_registered()
         
@@ -478,9 +563,6 @@ async def sse_event_generator(
         # 获取用户对象
         user = db.query(User).filter(User.id == user_id).first()
         
-        # 存储 db 和 user 到全局存储
-        context_store.set(session_id, db, user)
-        
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
@@ -493,11 +575,45 @@ async def sse_event_generator(
         # 获取 Agent 图
         graph = get_agent_graph()
         
-        # 流式执行图
+        # 发送 session_start 事件
+        yield sse_event("session_start", session_id=session_id, user_input=user_input)
+        
+        # 跟踪当前阶段
+        current_phase = None
+        phase_start_time = None
+        
+        # 导入 AgentContext
+        from app.langgraph_agent.context import AgentContext
+        
+        # 创建内容流队列
+        from app.novel_tools.content_generator import set_content_stream_queue
+        content_queue = asyncio.Queue()
+        set_content_stream_queue(content_queue)
+        
+        # 流式执行图（通过 context 参数传递 db 和 user）
         async for event in graph.astream(
             initial_state,
+            context=AgentContext(db=db, user=user, session_id=session_id),
             config={"configurable": {"thread_id": session_id}}
         ):
+            # 检查并转发内容流事件
+            while not content_queue.empty():
+                try:
+                    content_event = content_queue.get_nowait()
+                    yield sse_event(
+                        content_event["type"],
+                        chapter_id=content_event.get("chapter_id"),
+                        chapter_title=content_event.get("chapter_title"),
+                        target_word_count=content_event.get("target_word_count"),
+                        content=content_event.get("content"),
+                        total_length=content_event.get("total_length"),
+                        word_count=content_event.get("word_count"),
+                        error=content_event.get("error"),
+                        category="user_facing"
+                    )
+                except asyncio.QueueEmpty:
+                    break
+            
             # 处理每个节点的输出
             node_name = list(event.keys())[0]
             node_output = event[node_name]
@@ -509,79 +625,185 @@ async def sse_event_generator(
                 logger.warning(f"Node output is not a dict: {type(node_output)}, skipping")
                 continue
             
-            # 0. 思考过程（thinking）
-            if "thinking" in node_output and node_output.get("thinking"):
-                thinking_text = node_output["thinking"]
-                event_data = {
-                    "type": "status",
-                    "status": "thinking",
-                    "message": thinking_text,
-                    "data": {"node": node_name},
-                    "timestamp": datetime.now().isoformat()
-                }
-                yield f"data: {json.dumps(event_data)}\n\n"
+            # 阶段管理
+            phase = get_phase_from_node(node_name)
+            if phase != current_phase:
+                # 完成上一个阶段
+                if current_phase:
+                    yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
+                # 开始新阶段
+                current_phase = phase
+                phase_start_time = datetime.now()
+                yield sse_event("phase_start", phase=phase, phase_display=get_phase_display(phase))
             
-            # 1. 流式输出文本块
+            # 任务列表更新
+            if "tasks" in node_output and node_output.get("tasks"):
+                tasks_data = []
+                for i, task in enumerate(node_output["tasks"]):
+                    tasks_data.append({
+                        "id": f"task_{i}",
+                        "description": str(task.get("description", "")),
+                        "tool_name": str(task.get("tool_name", "")),
+                        "status": str(task.get("status", "pending"))
+                    })
+                if tasks_data:
+                    yield sse_event("task_list_update", tasks=tasks_data, category="user_facing")
+                    logger.info(f"📋 发送任务列表: {len(tasks_data)} 个任务")
+            
+            # 推理链 - 只发送必要的字段，不发送 action_input
+            if "reasoning_chain" in node_output and node_output.get("reasoning_chain"):
+                for step_data in node_output["reasoning_chain"]:
+                    # 只提取需要的字段，避免序列化问题
+                    yield sse_event(
+                        "reasoning_step",
+                        step=step_data.get("step"),
+                        thought=str(step_data.get("thought", "")) if step_data.get("thought") else None,
+                        action=str(step_data.get("action", "")) if step_data.get("action") else None,
+                        action_display=str(step_data.get("action_display", "")) if step_data.get("action_display") else None,
+                        observation=str(step_data.get("observation", "")) if step_data.get("observation") else None,
+                        status=step_data.get("status", "pending")
+                    )
+            
+            # 文本块
             if "output_chunks" in node_output and node_output.get("output_chunks"):
                 chunks = node_output["output_chunks"]
                 logger.info(f"📤 发送 {len(chunks)} 个文本块")
                 
-                # 判断是否是最终总结（来自 output_streamer 节点）
-                is_final_summary = node_name == "stream_output"
-                
-                for i, chunk in enumerate(chunks):
-                    logger.debug(f"📤 Chunk {i+1}: {chunk[:50]}...")
-                    event_data = {
-                        "type": "final_summary" if is_final_summary else "text",
-                        "content": chunk,
-                        "timestamp": datetime.now().isoformat()
-                    }
-                    yield f"data: {json.dumps(event_data)}\n\n"
-                    await asyncio.sleep(0.02)  # 小延迟
-            else:
-                logger.warning(f"❌ 节点 {node_name} 没有 output_chunks 字段")
+                is_final = node_name == "stream_output"
+                for chunk in chunks:
+                    yield sse_event(
+                        "final_summary" if is_final else "text_chunk", 
+                        content=chunk,
+                        category="user_facing" if is_final else "internal_analysis"
+                    )
+                    await asyncio.sleep(0.01)
             
-            # 2. 工具调用信息
-            if "tool_calls" in node_output and node_output.get("tool_calls"):
-                for tool_call in node_output["tool_calls"]:
-                    if isinstance(tool_call, dict):
-                        event_data = {
-                            "type": "tool_call",
-                            "tool": tool_call.get("tool", "unknown"),
-                            "parameters": sanitize_for_json(tool_call.get("parameters", {})),
-                            "status": "completed" if tool_call.get("result", {}).get("success") else "failed",
-                            "result": sanitize_for_json(tool_call.get("result")),
-                            "timestamp": isoformat()
-                        }
-                        yield f"data: {json.dumps(event_data)}\n\n"
+            # 工具执行结果（只处理当前执行的工具，避免重复发送）
+            current_results = node_output.get("current_tool_result") or node_output.get("tool_results")
+            if current_results:
+                for result in current_results:
+                    tool_name = str(result.get("tool_name", "unknown"))
+                    success = bool(result.get("success", False))
+                    
+                    # 确定状态
+                    if success:
+                        status = "completed"
+                    elif result.get("correction"):
+                        status = "failed_then_corrected"
+                    else:
+                        status = "failed"
+                    
+                    # 只提取字符串字段
+                    observation = str(result.get("observation", "")) if result.get("observation") else ""
+                    
+                    # summary - 只提取简单信息
+                    data = result.get("data")
+                    summary_text = ""
+                    if data and isinstance(data, dict):
+                        # 提取关键信息
+                        if "deleted_volumes" in data:
+                            deleted_vols = len(data.get("deleted_volumes", []))
+                            deleted_chs = len(data.get("deleted_chapters", []))
+                            summary_text = f"删除了 {deleted_vols} 个卷，{deleted_chs} 个章节"
+                        elif "total_volumes" in data:
+                            summary_text = f"找到 {data.get('total_volumes', 0)} 个卷"
+                        else:
+                            summary_text = str(data)[:200]  # 限制长度
+                    
+                    # 延迟 100ms 确保数据库事务完全提交并对其他连接可见
+                    # 这解决了数据库连接池和事务隔离级别导致的时序问题
+                    await asyncio.sleep(0.1)
+                    
+                    yield sse_event(
+                        "tool_complete",
+                        tool_name=tool_name,
+                        tool_display=tool_name,
+                        status=status,
+                        observation=observation,
+                        summary=summary_text,
+                        step=int(result.get("step", 0)),
+                        category="tool_execution"
+                    )
+                    logger.info(f"Sent tool_complete: {tool_name}, status={status}")
+                    
+                    # 更新任务状态 - 标记刚完成的任务，并更新整个任务列表
+                    if "tasks" in node_output and node_output.get("tasks"):
+                        current_task_index = node_output.get("current_task_index", 0)
+                        tasks = node_output["tasks"]
+                        
+                        # current_task_index 是下一个要执行的任务索引
+                        # 所以 current_task_index - 1 是刚完成的任务
+                        completed_task_index = current_task_index - 1 if current_task_index > 0 else 0
+                        
+                        # 构建更新后的任务列表
+                        tasks_data = []
+                        for i, task in enumerate(tasks):
+                            # 确定任务状态
+                            if i < completed_task_index:
+                                task_status = "completed"
+                            elif i == completed_task_index:
+                                task_status = "completed"  # 刚完成的任务
+                            elif i == current_task_index:
+                                task_status = "running"  # 下一个要执行的任务
+                            else:
+                                task_status = "pending"  # 未开始的任务
+                            
+                            tasks_data.append({
+                                "id": f"task_{i}",
+                                "description": str(task.get("description", "")),
+                                "tool_name": str(task.get("tool_name", "")),
+                                "status": task_status
+                            })
+                        
+                        if tasks_data:
+                            yield sse_event("task_list_update", tasks=tasks_data, category="user_facing")
+                            logger.info(f"📋 更新任务列表: 任务 {completed_task_index} 已完成，下一个任务 {current_task_index}")
+        
+        # 完成最后一个阶段
+        if current_phase:
+            yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
+        
+        # 发送 session_end 事件
+        total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
+        yield sse_event("session_end", total_duration_ms=int(total_duration))
+        
+        logger.info(f"SSE stream completed: session={session_id}")
+    
+    except Exception as e:
+        logger.error(f"SSE stream error: {e}")
+        yield sse_event("error", error=str(e))
+
+
+# 保留旧代码以防需要回滚
+async def sse_event_generator_old(
+    user_input: str,
+    session_id: str,
+    user_id: int,
+    novel_context: dict,
+    db: Session
+):
+    """旧的 SSE 事件生成器（已废弃）"""
+    try:
+        # 创建初始状态
+        initial_state = create_initial_state(
+            user_input=user_input,
+            user_id=user_id,
+            session_id=session_id,
+            context=novel_context,
+            max_iterations=10
+        )
+        
+        graph = get_agent_graph()
+        
+        async for event in graph.astream(
+            initial_state,
+            config={"configurable": {"thread_id": session_id}}
+        ):
+            node_name = list(event.keys())[0]
+            node_output = event[node_name]
             
-            # 3. 工具执行结果
-            if "tool_results" in node_output and node_output.get("tool_results"):
-                for result in node_output["tool_results"]:
-                    event_data = {
-                        "type": "tool_result",
-                        "content": {
-                            "tool": result.get("tool_name"),
-                            "success": result.get("success"),
-                            "data": sanitize_for_json(result.get("data")),
-                            "error": result.get("error"),
-                            "message": result.get("message", "")
-                        },
-                        "timestamp": isoformat()
-                    }
-                    yield f"data: {json.dumps(event_data)}\n\n"
-                    logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
-            
-            # 4. 编辑操作
-            if "edit_operations" in node_output and node_output.get("edit_operations"):
-                for operation in node_output["edit_operations"]:
-                    if isinstance(operation, dict):
-                        event_data = {
-                            "type": "edit",
-                            "operation": sanitize_for_json(operation),
-                            "timestamp": isoformat()
-                        }
-                        yield f"data: {json.dumps(event_data)}\n\n"
+            if not isinstance(node_output, dict):
+                continue
             
             # 5. 状态更新
             if "intent" in node_output and node_output.get("intent"):

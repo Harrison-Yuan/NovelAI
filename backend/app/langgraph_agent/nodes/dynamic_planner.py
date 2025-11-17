@@ -93,15 +93,29 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 3. 不要使用占位符或描述性文本
 """
         
-        # 构建用户提示
+        # 构建用户提示（包含失败信息）
         completed_info = []
-        for task in completed_tasks:
-            completed_info.append(f"- {task.get('description')} (工具: {task.get('tool_name')})")
+        failed_info = []
+        
+        for task in tasks:
+            status = task.get('status')
+            if status == 'completed':
+                completed_info.append(f"- ✅ {task.get('description')} (工具: {task.get('tool_name')})")
+            elif status == 'failed':
+                failed_info.append(f"- ❌ {task.get('description')} (工具: {task.get('tool_name')}, 错误: {task.get('error')})")
+        
+        # 获取重新规划原因
+        replan_reason = state.get("replan_reason", "需要调整参数")
         
         user_prompt = f"""用户原始请求: {user_input}
 
+重新规划原因: {replan_reason}
+
 已完成的任务:
-{chr(10).join(completed_info)}
+{chr(10).join(completed_info) if completed_info else "无"}
+
+失败的任务:
+{chr(10).join(failed_info) if failed_info else "无"}
 
 最近任务的执行结果:
 {last_result_message}
@@ -110,12 +124,18 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 {json.dumps(last_result_data, ensure_ascii=False, indent=2)}
 
 待处理的任务:
-{json.dumps(pending_tasks[0], ensure_ascii=False, indent=2)}
+{json.dumps(pending_tasks[0] if pending_tasks else {}, ensure_ascii=False, indent=2)}
 
-请根据执行结果，重新规划待处理任务的参数。返回 JSON 格式:
+请分析失败原因并重新规划：
+1. 如果是参数错误，使用正确的参数重试
+2. 如果是工具选择错误，选择正确的工具
+3. 如果需要额外步骤，添加前置任务
+
+返回 JSON 格式:
 {{
   "tool_name": "任务的工具名称",
-  "tool_args": {{实际的参数，使用从结果中提取的具体值}}
+  "tool_args": {{实际的参数，使用从结果中提取的具体值}},
+  "reasoning": "为什么这样调整"
 }}
 """
         
@@ -143,6 +163,10 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
         for task in tasks:
             if task.get("status") == "pending" and task == pending_tasks[0]:
                 # 更新第一个待处理任务
+                if "tool_name" in result:
+                    task["tool_name"] = result["tool_name"]
+                    logger.info(f"✅ 更新工具: {task.get('description')}")
+                    logger.info(f"   新工具: {task['tool_name']}")
                 task["tool_args"] = result.get("tool_args", task.get("tool_args", {}))
                 logger.info(f"✅ 更新任务参数: {task.get('description')}")
                 logger.info(f"   新参数: {task['tool_args']}")

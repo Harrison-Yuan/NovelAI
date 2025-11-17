@@ -99,13 +99,8 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
             "intent": intent,
             "intent_confidence": confidence,
             "llm_response": reasoning,
-            # 添加输出内容，供 SSE 推送
-            "output_chunks": [
-                f"🔍 正在分析您的请求...",
-                f"\n✅ 识别意图: **{intent}**",
-                f"\n📊 置信度: {confidence:.0%}",
-                f"\n💭 分析: {reasoning}"
-            ],
+            # 不再输出分析内容到前端
+            # 这些信息仅用于内部日志
             "thinking": f"分析用户意图: {reasoning}"
         }
         

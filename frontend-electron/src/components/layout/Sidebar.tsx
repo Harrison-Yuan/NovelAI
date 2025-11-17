@@ -1,7 +1,7 @@
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   FileText,
   ChevronRight,
@@ -15,6 +15,67 @@ import {
   Trash2,
 } from 'lucide-react'
 
+// 右键菜单组件
+interface ContextMenuProps {
+  x: number
+  y: number
+  items: Array<{
+    label: string
+    icon?: React.ReactNode
+    onClick: () => void
+    danger?: boolean
+  }>
+  onClose: () => void
+}
+
+function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose()
+      }
+    }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose()
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [onClose])
+
+  return (
+    <div
+      ref={menuRef}
+      className="fixed z-50 min-w-[160px] bg-popover border rounded-md shadow-md py-1"
+      style={{ left: x, top: y }}
+    >
+      {items.map((item, index) => (
+        <button
+          key={index}
+          onClick={() => {
+            item.onClick()
+            onClose()
+          }}
+          className={cn(
+            "w-full px-3 py-2 text-sm text-left hover:bg-accent flex items-center gap-2",
+            item.danger && "text-red-600 hover:bg-red-50"
+          )}
+        >
+          {item.icon}
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Sidebar() {
   const {
     currentNovel,
@@ -22,6 +83,7 @@ export function Sidebar() {
     setCurrentChapter,
     sidebarOpen,
     toggleSidebar,
+    isLoadingChapters,
     addVolume,
     addChapterToVolume,
     renameVolume,
@@ -32,14 +94,26 @@ export function Sidebar() {
 
   const volumes = currentNovel?.volumes?.slice().sort((a, b) => a.order - b.order) || []
   const chapters = currentNovel?.chapters || []
-  const [openVolumeIds, setOpenVolumeIds] = useState<Record<number, boolean>>({})
-  const [activeVolumeId, setActiveVolumeId] = useState<number | null>(null)
+  const [openVolumeIds, setOpenVolumeIds] = useState<Record<string, boolean>>({})
+  const [activeVolumeId, setActiveVolumeId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [editingVolumeId, setEditingVolumeId] = useState<number | null>(null)
-  const [editingChapterId, setEditingChapterId] = useState<number | null>(null)
+  const [editingVolumeId, setEditingVolumeId] = useState<string | null>(null)
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+    type: 'volume' | 'chapter'
+    id: string
+    title: string
+  } | null>(null)
 
-  const filteredChaptersByVolume = (volumeId: number) =>
+  // 获取卷下的所有章节（不受搜索过滤影响，用于验证卷是否为空）
+  const getChaptersByVolume = (volumeId: string) =>
+    chapters.filter((ch) => ch.volumeId === volumeId)
+
+  // 获取卷下的过滤后章节（受搜索过滤影响，用于显示）
+  const filteredChaptersByVolume = (volumeId: string) =>
     chapters
       .filter((ch) => ch.volumeId === volumeId)
       .filter((ch) => (query ? ch.title.toLowerCase().includes(query.toLowerCase()) : true))
@@ -146,16 +220,34 @@ export function Sidebar() {
 
       {/* 可滚动区域：卷和章节列表 */}
       <div className="flex-1 overflow-y-auto p-3">
-        {volumes.length === 0 && unGroupedChapters.length === 0 ? (
+        {isLoadingChapters && (
+          <div className="flex items-center justify-center py-4 text-sm text-muted-foreground">
+            <Clock className="h-4 w-4 mr-2 animate-spin" />
+            正在刷新章节树...
+          </div>
+        )}
+        {!isLoadingChapters && volumes.length === 0 && unGroupedChapters.length === 0 ? (
           <div className="text-center py-8 text-sm text-muted-foreground">暂无内容</div>
-        ) : (
+        ) : !isLoadingChapters ? (
           <div className="space-y-1">
             {volumes.map((v) => {
               const open = openVolumeIds[v.id] ?? true
               const list = filteredChaptersByVolume(v.id)
               return (
                 <div key={v.id}>
-                  <div className="group w-full flex items-center gap-2 p-2 rounded-md hover:bg-accent">
+                  <div
+                    className="group w-full flex items-center gap-2 p-2 rounded-md hover:bg-accent"
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        type: 'volume',
+                        id: v.id,
+                        title: v.title
+                      })
+                    }}
+                  >
                     <button
                       onClick={() => {
                         setOpenVolumeIds((s) => ({ ...s, [v.id]: !open }))
@@ -203,40 +295,8 @@ export function Sidebar() {
                           <Clock className="h-3 w-3 text-yellow-500 animate-spin" />
                         </div>
                       )}
-                      <span className="ml-auto text-xs text-muted-foreground">{list.length} 章节</span>
+                      <span className="ml-auto text-xs text-muted-foreground">{list.length}</span>
                     </button>
-                    
-                    {/* 编辑和删除按钮 */}
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setEditingVolumeId(v.id)
-                          setEditingTitle(v.title)
-                        }}
-                        className="p-1 hover:bg-gray-200 rounded"
-                        title="编辑卷名"
-                      >
-                        <Pencil className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation()
-                          // 检查卷下是否有章节
-                          if (list.length > 0) {
-                            alert(`无法删除卷《${v.title}》：该卷下还有 ${list.length} 个章节，请先删除所有章节后再删除卷。`)
-                            return
-                          }
-                          if (confirm(`确定要删除卷《${v.title}》吗？`)) {
-                            await deleteVolume(v.id)
-                          }
-                        }}
-                        className="p-1 hover:bg-red-200 rounded"
-                        title="删除卷"
-                      >
-                        <Trash2 className="h-3 w-3 text-red-600" />
-                      </button>
-                    </div>
                   </div>
 
                   {open && (
@@ -252,6 +312,16 @@ export function Sidebar() {
                               'hover:bg-accent',
                               currentChapter?.id === chapter.id && 'bg-accent text-accent-foreground font-medium'
                             )}
+                            onContextMenu={(e) => {
+                              e.preventDefault()
+                              setContextMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                type: 'chapter',
+                                id: chapter.id,
+                                title: chapter.title
+                              })
+                            }}
                           >
                             <button
                               onClick={() => setCurrentChapter(chapter)}
@@ -295,33 +365,6 @@ export function Sidebar() {
                                 <div className="text-xs text-muted-foreground">{(chapter.wordCount || 0).toLocaleString()} 字</div>
                               </div>
                             </button>
-                            
-                            {/* 编辑和删除按钮 */}
-                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 mt-0.5">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setEditingChapterId(chapter.id)
-                                  setEditingTitle(chapter.title)
-                                }}
-                                className="p-1 hover:bg-gray-200 rounded"
-                                title="编辑章节名"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                              <button
-                                onClick={async (e) => {
-                                  e.stopPropagation()
-                                  if (confirm(`确定要删除章节《${chapter.title}》吗？`)) {
-                                    await deleteChapter(chapter.id)
-                                  }
-                                }}
-                                className="p-1 hover:bg-red-200 rounded"
-                                title="删除章节"
-                              >
-                                <Trash2 className="h-3 w-3 text-red-600" />
-                              </button>
-                            </div>
                           </div>
                         ))
                       )}
@@ -424,8 +467,66 @@ export function Sidebar() {
               </div>
             )}
           </div>
-        )}
+        ) : null}
       </div>
+
+      {/* 右键菜单 */}
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={
+            contextMenu.type === 'volume'
+              ? [
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="h-4 w-4" />,
+                    onClick: () => {
+                      setEditingVolumeId(contextMenu.id)
+                      setEditingTitle(contextMenu.title)
+                    }
+                  },
+                  {
+                    label: '删除卷',
+                    icon: <Trash2 className="h-4 w-4" />,
+                    danger: true,
+                    onClick: async () => {
+                      // 使用不受搜索过滤影响的函数检查卷是否为空
+                      const allChapters = getChaptersByVolume(contextMenu.id)
+                      if (allChapters.length > 0) {
+                        alert(`无法删除卷《${contextMenu.title}》：该卷下还有 ${allChapters.length} 个章节，请先删除所有章节后再删除卷。`)
+                        return
+                      }
+                      if (confirm(`确定要删除卷《${contextMenu.title}》吗？`)) {
+                        await deleteVolume(contextMenu.id)
+                      }
+                    }
+                  }
+                ]
+              : [
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="h-4 w-4" />,
+                    onClick: () => {
+                      setEditingChapterId(contextMenu.id)
+                      setEditingTitle(contextMenu.title)
+                    }
+                  },
+                  {
+                    label: '删除章节',
+                    icon: <Trash2 className="h-4 w-4" />,
+                    danger: true,
+                    onClick: async () => {
+                      if (confirm(`确定要删除章节《${contextMenu.title}》吗？`)) {
+                        await deleteChapter(contextMenu.id)
+                      }
+                    }
+                  }
+                ]
+          }
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

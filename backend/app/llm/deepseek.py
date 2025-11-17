@@ -2,9 +2,10 @@
 DeepSeek LLM 提供商
 """
 
-from typing import List
+from typing import List, AsyncGenerator
 from app.llm.base import LLMProvider, LLMResponse, Message
 import httpx
+import json
 
 
 class DeepSeekProvider(LLMProvider):
@@ -61,4 +62,69 @@ class DeepSeekProvider(LLMProvider):
             content=content,
             finish_reason=finish_reason
         )
-
+    
+    async def stream_chat(
+        self,
+        messages: List[Message],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """DeepSeek 流式聊天完成"""
+        
+        # 转换消息格式
+        api_messages = [
+            {"role": msg.role, "content": msg.content}
+            for msg in messages
+        ]
+        
+        # 构建请求
+        payload = {
+            "model": self.model,
+            "messages": api_messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,  # 启用流式
+            **kwargs
+        }
+        
+        # 调用 API（流式）
+        async with httpx.AsyncClient() as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json"
+                },
+                timeout=120.0
+            ) as response:
+                response.raise_for_status()
+                
+                # 逐行读取 SSE 流
+                async for line in response.aiter_lines():
+                    if not line or line.strip() == "":
+                        continue
+                    
+                    # SSE 格式：data: {...}
+                    if line.startswith("data: "):
+                        data_str = line[6:]  # 去掉 "data: " 前缀
+                        
+                        # 检查是否是结束标记
+                        if data_str.strip() == "[DONE]":
+                            break
+                        
+                        try:
+                            data = json.loads(data_str)
+                            
+                            # 提取内容
+                            if "choices" in data and len(data["choices"]) > 0:
+                                delta = data["choices"][0].get("delta", {})
+                                content = delta.get("content", "")
+                                
+                                if content:
+                                    yield content
+                        except json.JSONDecodeError:
+                            # 忽略无法解析的行
+                            continue

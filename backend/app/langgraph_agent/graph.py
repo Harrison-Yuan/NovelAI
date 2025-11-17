@@ -6,6 +6,7 @@ from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.nodes import (
     analyze_intent_node,
     plan_tasks_node,
@@ -33,8 +34,11 @@ def create_agent_graph():
     """
     logger.info("创建 LangGraph Agent 状态图...")
     
-    # 创建状态图
-    workflow = StateGraph(AgentState)
+    # 创建状态图（指定 context_schema）
+    workflow = StateGraph(
+        state_schema=AgentState,
+        context_schema=AgentContext
+    )
     
     # 添加节点
     workflow.add_node("analyze_intent", analyze_intent_node)
@@ -94,9 +98,12 @@ def create_agent_graph():
     # 6. 反思 -> 结束
     workflow.add_edge("reflect", END)
     
-    # 编译状态图（使用内存检查点）
-    memory = MemorySaver()
-    compiled_graph = workflow.compile(checkpointer=memory)
+    # 编译状态图（使用 MinimalCheckpointer）
+    # MinimalCheckpointer 只序列化状态数据，避免序列化 Runtime Context
+    from app.langgraph_agent.minimal_checkpointer import create_minimal_checkpointer
+    
+    checkpointer = create_minimal_checkpointer()
+    compiled_graph = workflow.compile(checkpointer=checkpointer)
     
     logger.info("✅ LangGraph Agent 状态图创建完成")
     logger.info(f"   节点数: {len(workflow.nodes)}")

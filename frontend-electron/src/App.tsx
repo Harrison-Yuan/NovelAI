@@ -91,8 +91,10 @@ function App() {
         {/* 右侧面板 - 根据选择的工具显示不同内容（在工具栏左侧） */}
         {activeTool === 'ai-assistant' && <ChatPanel />}
 
-        {/* 右侧工具栏 - 固定在最右侧，始终显示 */}
-        <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />
+        {/* 右侧工具栏 - 固定在最右侧，只在有小说时显示 */}
+        {currentNovel && (
+          <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />
+        )}
       </div>
     </div>
   )

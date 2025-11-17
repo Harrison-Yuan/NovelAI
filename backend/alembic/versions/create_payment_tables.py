@@ -17,31 +17,18 @@ depends_on = None
 
 
 def upgrade():
-    # 创建 PaymentStatus 枚举类型
-    payment_status = sa.Enum('pending', 'success', 'failed', 'refunded', 'cancelled', name='paymentstatus')
-    payment_status.create(op.get_bind(), checkfirst=True)
-    
-    # 创建 PaymentMethod 枚举类型
-    payment_method = sa.Enum('alipay', 'wechat', name='paymentmethod')
-    payment_method.create(op.get_bind(), checkfirst=True)
-    
-    # 创建 SubscriptionPlan 枚举类型
-    subscription_plan = sa.Enum('free', 'pro', 'enterprise', name='subscriptionplan')
-    subscription_plan.create(op.get_bind(), checkfirst=True)
-    
-    # 创建 BillingCycle 枚举类型
-    billing_cycle = sa.Enum('monthly', 'yearly', name='billingcycle')
-    billing_cycle.create(op.get_bind(), checkfirst=True)
+    # 使用 postgresql.ENUM 并设置 create_type=False 避免重复创建
+    # 枚举类型会在模型中自动创建，这里只需要引用
     
     # 创建支付表
     op.create_table('payments',
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('user_id', sa.Integer(), nullable=True),
-        sa.Column('payment_method', payment_method, nullable=True),
+        sa.Column('payment_method', postgresql.ENUM('alipay', 'wechat', name='paymentmethod', create_type=False), nullable=True),
         sa.Column('amount', sa.Float(), nullable=False),
         sa.Column('transaction_id', sa.String(length=128), nullable=True),
         sa.Column('order_id', sa.String(length=128), nullable=False),
-        sa.Column('status', payment_status, default='pending', nullable=True),
+        sa.Column('status', postgresql.ENUM('pending', 'success', 'failed', 'refunded', 'cancelled', name='paymentstatus', create_type=False), default='pending', nullable=True),
         sa.Column('callback_data', postgresql.JSON(astext_type=sa.Text()), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=True),
@@ -55,8 +42,8 @@ def upgrade():
     op.create_table('subscriptions',
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('user_id', sa.Integer(), nullable=True),
-        sa.Column('plan', subscription_plan, default='free', nullable=True),
-        sa.Column('billing_cycle', billing_cycle, default='monthly', nullable=True),
+        sa.Column('plan', postgresql.ENUM('free', 'pro', 'enterprise', name='subscriptionplan', create_type=False), default='free', nullable=True),
+        sa.Column('billing_cycle', postgresql.ENUM('monthly', 'yearly', name='billingcycle', create_type=False), default='monthly', nullable=True),
         sa.Column('start_date', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
         sa.Column('end_date', sa.DateTime(timezone=True), nullable=False),
         sa.Column('is_active', sa.Boolean(), default=True, nullable=True),

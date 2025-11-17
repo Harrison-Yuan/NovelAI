@@ -30,6 +30,9 @@ from app.novel_tools.chapter_tools import (
     delete_volumes_and_chapters_tool,
     update_chapter_content_tool
 )
+from app.novel_tools.content_generator import (
+    generate_chapter_content_tool
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -63,6 +66,8 @@ def register_novel_tools():
         create_volumes_and_chapters_tool,
         delete_volumes_and_chapters_tool,
         update_chapter_content_tool,
+        # 内容生成工具
+        generate_chapter_content_tool,
     ]
     
     registered_count = 0

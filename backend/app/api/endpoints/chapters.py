@@ -405,7 +405,7 @@ def get_chapters(
 @router.put("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
 def update_chapter(
     work_id: str,
-    chapter_id: int,
+    chapter_id: str,
     chapter_data: ChapterUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -465,7 +465,7 @@ def update_chapter(
 @router.patch("/works/{work_id}/chapters/{chapter_id}/content", response_model=ApiResponse)
 def save_chapter_content(
     work_id: str,
-    chapter_id: int,
+    chapter_id: str,
     content: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -520,7 +520,7 @@ def save_chapter_content(
 @router.delete("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
 def delete_chapter(
     work_id: str,
-    chapter_id: int,
+    chapter_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
