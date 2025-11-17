@@ -54,7 +54,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         
       case 'phase_start':
         // 开始新阶段 - 如果已存在同名 phase，则复用它
-        const existingPhaseIndex = phases.findIndex(p => p.name === event.phase)
+        const existingPhaseIndex = phases.findIndex(p => p && p.name === event.phase)
         
         if (existingPhaseIndex >= 0) {
           // 已存在同名 phase，复用它（保持引用）
@@ -95,7 +95,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         if (currentPhase && currentPhase.name === event.phase) {
           // 更新 phases 数组中对应的 phase
           setPhases(prev => {
-            const phaseIndex = prev.findIndex(p => p.id === currentPhase.id)
+            const phaseIndex = prev.findIndex(p => p && p.id === currentPhase.id)
             if (phaseIndex >= 0) {
               const newPhases = [...prev]
               newPhases[phaseIndex] = {
@@ -161,7 +161,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           
           // 同步更新 phases 数组中对应的 phase
           setPhases(prev => {
-            const phaseIndex = prev.findIndex(p => p.id === currentPhase.id)
+            const phaseIndex = prev.findIndex(p => p && p.id === currentPhase.id)
             if (phaseIndex >= 0) {
               const newPhases = [...prev]
               newPhases[phaseIndex] = updatedPhase

@@ -10,6 +10,8 @@ from app.tools.decorators import tool
 from app.tools.base import ToolResult
 from app.models import Work, Volume, Chapter, User
 from app.core.logging_config import get_logger
+from app.llm.factory import get_llm_provider
+from app.llm.base import Message
 
 logger = get_logger(__name__)
 
@@ -1146,4 +1148,159 @@ async def update_chapter_content_tool(
         return ToolResult(
             success=False,
             error=f"更新章节内容失败: {str(e)}"
+        )
+
+
+@tool(
+    name="polish_chapter",
+    description="润色并扩充章节内容（读取原内容，调用 LLM 润色，然后更新章节）",
+    category="chapter",
+    parameters=[
+        {
+            "name": "work_id",
+            "type": "string",
+            "description": "作品ID",
+            "required": True
+        },
+        {
+            "name": "chapter_id",
+            "type": "string",
+            "description": "章节ID",
+            "required": True
+        },
+        {
+            "name": "target_word_count",
+            "type": "integer",
+            "description": "目标字数（可选，默认2000字）",
+            "required": False
+        },
+        {
+            "name": "polish_requirements",
+            "type": "string",
+            "description": "润色要求（可选，如：优化语言表达、丰富细节描写等）",
+            "required": False
+        }
+    ]
+)
+async def polish_chapter_tool(
+    work_id: str,
+    chapter_id: str,
+    target_word_count: int = 2000,
+    polish_requirements: Optional[str] = None,
+    db: Session = None,
+    user: User = None,
+    **kwargs
+) -> ToolResult:
+    """润色章节工具"""
+    try:
+        if not db or not user:
+            return ToolResult(
+                success=False,
+                error="缺少数据库会话或用户信息"
+            )
+        
+        logger.info(f"🎨 开始润色章节: chapter_id={chapter_id}, target_word_count={target_word_count}")
+        
+        # 1. 验证章节所有权并获取原内容
+        chapter = db.query(Chapter).filter(
+            Chapter.id == chapter_id,
+            Chapter.work_id == work_id,
+            Chapter.user_id == user.id
+        ).first()
+        
+        if not chapter:
+            return ToolResult(
+                success=False,
+                error="章节不存在或无权访问"
+            )
+        
+        original_content = chapter.content or ""
+        original_word_count = len(original_content)
+        
+        logger.info(f"📖 原章节内容: {original_word_count} 字")
+        
+        # 2. 构建润色提示词
+        polish_prompt = f"""请对以下章节内容进行润色和扩充：
+
+**章节标题**: {chapter.title}
+**当前字数**: {original_word_count} 字
+**目标字数**: {target_word_count} 字
+
+**润色要求**:
+1. 优化语言表达和文笔，使其更加流畅生动
+2. 丰富细节描写，增强画面感和代入感
+3. 扩充内容使总字数达到 {target_word_count} 字左右
+4. 保持原有的情节发展和人物性格
+5. 保持故事的连贯性和逻辑性
+"""
+        
+        if polish_requirements:
+            polish_prompt += f"\n**额外要求**: {polish_requirements}\n"
+        
+        polish_prompt += f"""
+**原章节内容**:
+{original_content}
+
+**输出要求**:
+- 直接输出润色后的完整章节内容
+- 不要添加任何解释或说明
+- 确保内容完整、连贯
+- 字数应接近 {target_word_count} 字
+"""
+        
+        # 3. 调用 LLM 进行润色
+        logger.info("🤖 调用 LLM 进行润色...")
+        llm = get_llm_provider()
+        
+        messages = [
+            Message(role="user", content=polish_prompt)
+        ]
+        
+        response = await llm.chat(
+            messages=messages,
+            temperature=0.7,
+            max_tokens=target_word_count * 2  # 预留足够的 token
+        )
+        
+        polished_content = response.content.strip()
+        polished_word_count = len(polished_content)
+        
+        logger.info(f"✅ 润色完成: {original_word_count} 字 → {polished_word_count} 字")
+        
+        # 4. 更新章节内容
+        chapter.content = polished_content
+        chapter.word_count = polished_word_count
+        
+        db.commit()
+        db.refresh(chapter)
+        
+        return ToolResult(
+            success=True,
+            data={
+                "chapter_id": chapter.id,
+                "title": chapter.title,
+                "original_word_count": original_word_count,
+                "polished_word_count": polished_word_count,
+                "content": polished_content[:200] + "..." if len(polished_content) > 200 else polished_content
+            },
+            message=f"✅ 成功润色章节《{chapter.title}》，字数: {original_word_count} → {polished_word_count}",
+            metadata={
+                "action": "polish_chapter",
+                "edit_operation": {
+                    "type": "polish",
+                    "chapter_id": chapter.id,
+                    "original_word_count": original_word_count,
+                    "polished_word_count": polished_word_count,
+                    "target_word_count": target_word_count,
+                    "confidence": 1.0
+                }
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"❌ 润色章节失败: {e}")
+        db.rollback()
+        return ToolResult(
+            success=False,
+            error=f"润色章节失败: {str(e)}"
         )

@@ -200,8 +200,11 @@ export function ChatPanel() {
                   /* AI 消息 - 新的结构化展示 */
                   <div className="w-full space-y-3 message-animate-assistant">
                     {/* 阶段卡片 */}
-                    {message.phases?.map(phase => (
-                      <PhaseCard key={phase.id || phase.name} phase={phase} />
+                    {message.phases?.map((phase, index) => (
+                      <PhaseCard 
+                        key={phase?.id || `msg-${message.id}-phase-${index}-${phase?.name || 'unknown'}`} 
+                        phase={phase} 
+                      />
                     ))}
                     
                     {/* 最终文本内容 */}
@@ -233,13 +236,14 @@ export function ChatPanel() {
                 <div className="w-full space-y-1 message-animate-assistant">
                   {/* 已完成的阶段 */}
                   {phases.map((phase, index) => {
-                    const key = phase.id || `phase-${index}-${phase.name}-${phase.startTime}`
-                    return <PhaseCard key={key} phase={phase} />
+                    // 确保 key 唯一：使用 id，如果没有则用 index + name + startTime + status
+                    const key = phase?.id || `phase-${index}-${phase?.name || 'unknown'}-${phase?.startTime || Date.now()}-${phase?.status || 'unknown'}`
+                    return phase ? <PhaseCard key={key} phase={phase} /> : null
                   })}
                   
-                  {/* 当前阶段 */}
+                  {/* 当前阶段 - 使用特殊的 key 前缀避免与已完成阶段冲突 */}
                   {currentPhase && (
-                    <PhaseCard phase={currentPhase} isActive />
+                    <PhaseCard key={`current-${currentPhase.id || currentPhase.name}`} phase={currentPhase} isActive />
                   )}
                   
                   {/* 章节内容生成进度 */}
