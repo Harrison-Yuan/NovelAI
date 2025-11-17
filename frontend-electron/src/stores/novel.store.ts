@@ -52,8 +52,9 @@ interface NovelState {
   currentNovel: Novel | null
   currentChapter: Chapter | null
   
-  // 当前视图：'list' 表示列表页，'editor' 表示编辑页
-  currentView: 'list' | 'editor'
+  // 当前视图：'dashboard' 表示首页，'list' 表示列表页，'editor' 表示编辑页，'outline-templates' 表示大纲模板页，'outline-detail' 表示大纲详情页
+  currentView: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail'
+  currentTemplateId: string | null  // 当前查看的模板 ID
   
   // 编辑器状态
   isEditing: boolean
@@ -73,7 +74,7 @@ interface NovelState {
   // Actions
   setCurrentNovel: (novel: Novel | null) => void
   setCurrentChapter: (chapter: Chapter | null) => void
-  setCurrentView: (view: 'list' | 'editor') => void
+  setCurrentView: (view: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
   setIsEditing: (isEditing: boolean) => void
@@ -102,7 +103,8 @@ export const useNovelStore = create<NovelState>()(
         openedNovels: [],
         currentNovel: null,
         currentChapter: null,
-        currentView: 'list' as 'list' | 'editor',
+        currentView: 'dashboard' as 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail',
+        currentTemplateId: null,
         isEditing: false,
         isSaving: false,
         lastSaved: null,
@@ -112,6 +114,10 @@ export const useNovelStore = create<NovelState>()(
         chapterIdMapping: {},
 
         // Actions
+        setCurrentView: (view: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => {
+          set({ currentView: view, currentTemplateId: templateId || null })
+        },
+        
         setCurrentNovel: (novel) => {
           if (novel) {
             // 添加到已打开列表（如果不存在）
@@ -119,22 +125,24 @@ export const useNovelStore = create<NovelState>()(
             if (!openedNovels.find(n => n.id === novel.id)) {
               set({ openedNovels: [...openedNovels, novel] })
             }
+            // 打开作品时设置为编辑器视图
+            set({ currentNovel: novel, currentView: 'editor' })
+          } else {
+            // 关闭作品时只清除 novel，不改变 view
+            set({ currentNovel: null })
           }
-          set({ currentNovel: novel, currentView: novel ? 'editor' : 'list' })
         },
         
         setCurrentChapter: (chapter) => set({ currentChapter: chapter }),
-        
-        setCurrentView: (view) => set({ currentView: view }),
         
         closeNovel: (novelId) => {
           const { openedNovels, currentNovel } = get()
           const newOpenedNovels = openedNovels.filter(n => n.id !== novelId)
           set({ openedNovels: newOpenedNovels })
           
-          // 如果关闭的是当前作品，切换到列表页
+          // 如果关闭的是当前作品，切换到首页
           if (currentNovel?.id === novelId) {
-            set({ currentNovel: null, currentChapter: null, currentView: 'list' })
+            set({ currentNovel: null, currentChapter: null, currentView: 'dashboard' })
           }
         },
         

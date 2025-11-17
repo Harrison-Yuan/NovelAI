@@ -4,22 +4,26 @@ import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
 import { Sidebar } from './components/layout/Sidebar'
 import { RightToolbar } from './components/layout/RightToolbar'
+import { Dashboard } from './pages/Dashboard'
 import { HomePage } from './components/pages/HomePage'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { ChatPanel } from './components/chat/ChatPanel'
+import { OutlineTemplates } from './pages/OutlineTemplates'
+import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
 
 function App() {
-  const { currentNovel, currentChapter, currentView, setIsSaving, setLastSaved, setCurrentNovel, setCurrentChapter } = useNovelStore()
+  const { currentNovel, currentChapter, currentView, setIsSaving, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView } = useNovelStore()
   const { token } = useAuthStore()
   
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
   
-  // 初始化：清理状态，确保从列表页开始
+  // 初始化：清理状态，确保从首页开始
   useEffect(() => {
     setCurrentNovel(null)
     setCurrentChapter(null)
+    setCurrentView('dashboard')
   }, [])
   
   // 处理工具选择
@@ -71,8 +75,14 @@ function App() {
         
         {/* 中间主内容区 */}
         <main className="flex-1 flex flex-col overflow-hidden">
-          {currentView === 'list' ? (
+          {currentView === 'dashboard' ? (
+            <Dashboard />
+          ) : currentView === 'list' ? (
             <HomePage />
+          ) : currentView === 'outline-templates' ? (
+            <OutlineTemplates />
+          ) : currentView === 'outline-detail' ? (
+            <OutlineDetail />
           ) : currentChapter ? (
             <NovelEditor />
           ) : currentNovel ? (
@@ -84,7 +94,7 @@ function App() {
               </div>
             </div>
           ) : (
-            <HomePage />
+            <Dashboard />
           )}
         </main>
 
