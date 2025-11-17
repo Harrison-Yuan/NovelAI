@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { X, Sparkles } from 'lucide-react'
-import { CreateWorkDialog } from '@/components/dialogs/CreateWorkDialog'
 import { UserMenu } from '@/components/layout/UserMenu'
 import { outlineTemplates } from '@/data/outlineTemplates'
 
@@ -32,7 +31,6 @@ const TAB_CONFIG = [
 
 export function TabBar() {
   const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, loadVolumesAndChapters, currentTemplateId } = useNovelStore()
-  const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [openedTabs, setOpenedTabs] = useState<Set<string>>(new Set())
   const [openedTemplates, setOpenedTemplates] = useState<Set<string>>(new Set())
 
@@ -227,8 +225,6 @@ export function TabBar() {
         </div>
       </div>
 
-      <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
-      
       {/* 隐藏滚动条的样式 */}
       <style>{`
         .scrollbar-hide::-webkit-scrollbar {

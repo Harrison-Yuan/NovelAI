@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { Novel } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
-import { BookOpen, Trash2 } from 'lucide-react'
+import { BookOpen, Trash2, Plus } from 'lucide-react'
+import { CreateWorkDialog } from '@/components/dialogs/CreateWorkDialog'
 
 export function HomePage() {
   const { setCurrentNovel } = useNovelStore()
@@ -10,6 +11,7 @@ export function HomePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
 
   // 加载作品列表
   useEffect(() => {
@@ -76,24 +78,37 @@ export function HomePage() {
     }
   }
 
-  // 空状态
+  // 空状态（仍然显示新增卡片）
   if (!loading && works.length === 0) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-white">
-        <div className="text-center space-y-6">
-          {/* 空状态图标 */}
-          <div className="flex justify-center">
-            <div className="w-32 h-32 bg-blue-100 rounded-lg flex items-center justify-center">
-              <BookOpen className="w-16 h-16 text-blue-300" />
+      <div className="flex-1 flex flex-col bg-white overflow-hidden">
+        {/* 标题 */}
+        <div className="px-6 py-4 border-b border-gray-200 flex-shrink-0">
+          <h1 className="text-2xl font-semibold text-gray-900">我的作品</h1>
+        </div>
+
+        {/* 新增作品卡片 */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-6">
+            {/* 新增作品卡片 */}
+            <div
+              onClick={() => setCreateDialogOpen(true)}
+              className="group cursor-pointer"
+            >
+              <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-blue-400 hover:bg-blue-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+                <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center group-hover:bg-blue-200 transition-colors">
+                  <Plus className="w-8 h-8 text-blue-500" />
+                </div>
+                <div className="text-center">
+                  <p className="font-semibold text-gray-700 group-hover:text-blue-600 transition-colors">新增作品</p>
+                  <p className="text-xs text-gray-500 mt-1">创建你的第一部作品</p>
+                </div>
+              </div>
             </div>
           </div>
-          
-          {/* 空状态文本 */}
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold text-gray-800">暂无作品</h2>
-            <p className="text-gray-500">点击顶部"新增作品"按钮创建你的第一部作品</p>
-          </div>
         </div>
+
+        <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
       </div>
     )
   }
@@ -135,6 +150,23 @@ export function HomePage() {
       {/* 作品列表 */}
       <div className="flex-1 overflow-y-auto">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-6">
+          {/* 新增作品卡片 - 始终在第一个位置 */}
+          <div
+            onClick={() => setCreateDialogOpen(true)}
+            className="group cursor-pointer"
+          >
+            <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-blue-400 hover:bg-blue-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+              <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center group-hover:bg-blue-200 transition-colors">
+                <Plus className="w-8 h-8 text-blue-500" />
+              </div>
+              <div className="text-center">
+                <p className="font-semibold text-gray-700 group-hover:text-blue-600 transition-colors">新增作品</p>
+                <p className="text-xs text-gray-500 mt-1">点击创建新作品</p>
+              </div>
+            </div>
+          </div>
+
+          {/* 现有作品列表 */}
           {works.map((work) => (
             <div
               key={work.id}
@@ -204,6 +236,9 @@ export function HomePage() {
           ))}
         </div>
       </div>
+
+      {/* 新增作品弹窗 */}
+      <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
     </div>
   )
 }
