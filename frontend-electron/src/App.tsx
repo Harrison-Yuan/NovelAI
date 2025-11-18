@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNovelStore } from './stores/novel.store'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
+import { EditorToolbar } from './components/layout/EditorToolbar'
 import { Sidebar } from './components/layout/Sidebar'
 import { RightToolbar } from './components/layout/RightToolbar'
 import { Dashboard } from './pages/Dashboard'
@@ -67,6 +68,9 @@ function App() {
     <div className="h-screen flex flex-col overflow-hidden bg-background">
       {/* 自定义标题栏（标签页 + 用户菜单） */}
       <TabBar />
+      
+      {/* 编辑器工具栏（查找替换、取名等功能）- 只在编辑页显示 */}
+      {currentView === 'editor' && <EditorToolbar />}
 
       {/* 主容器 */}
       <div className="flex-1 flex overflow-hidden">

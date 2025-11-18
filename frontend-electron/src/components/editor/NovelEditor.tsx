@@ -12,7 +12,7 @@ export function NovelEditor() {
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
   const { fontFamily, fontSize, lineHeight, maxWidth } = useEditorSettingsStore()
   const [editingTitle, setEditingTitle] = useState('')
-  const debounceTimerRef = useRef<number | null>(null)
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedTitleRef = useRef('')
 
   const editor = useEditor({
@@ -85,7 +85,7 @@ export function NovelEditor() {
   }, [currentChapter?.id])
 
   // 防抖函数：延迟同步章节标题
-  const debouncedRenameChapter = useCallback((chapterId: number, newTitle: string) => {
+  const debouncedRenameChapter = useCallback((chapterId: string, newTitle: string) => {
     // 清除之前的定时器
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current)
