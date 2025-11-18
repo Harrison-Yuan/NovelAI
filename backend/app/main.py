@@ -74,21 +74,25 @@ class RequestBodyMiddleware(BaseHTTPMiddleware):
     
     async def dispatch(self, request: Request, call_next) -> Response:
         """处理请求并解析请求体"""
-        # 只处理POST请求
+        # 只处理POST请求，且Content-Type为application/json
         if request.method == "POST":
-            try:
-                # 读取请求体
-                body_bytes = await request.body()
-                if body_bytes:
-                    # 尝试解析为JSON
-                    body_str = body_bytes.decode()
-                    body = json.loads(body_str)
-                    # 将解析后的请求体存储在request.state中
-                    request.state.json_body = body
-                    logger.debug(f"已解析请求体: {body}")
-            except Exception as e:
-                logger.error(f"解析请求体失败: {str(e)}")
-                # 继续处理请求，即使解析失败
+            content_type = request.headers.get("content-type", "")
+            
+            # 只解析 JSON 请求，跳过 multipart/form-data 和其他类型
+            if "application/json" in content_type:
+                try:
+                    # 读取请求体
+                    body_bytes = await request.body()
+                    if body_bytes:
+                        # 尝试解析为JSON
+                        body_str = body_bytes.decode()
+                        body = json.loads(body_str)
+                        # 将解析后的请求体存储在request.state中
+                        request.state.json_body = body
+                        logger.debug(f"已解析请求体: {body}")
+                except Exception as e:
+                    logger.error(f"解析JSON请求体失败: {str(e)}")
+                    # 继续处理请求，即使解析失败
         
         # 调用下一个中间件或路由处理程序
         response = await call_next(request)

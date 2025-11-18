@@ -1,0 +1,255 @@
+/**
+ * 导入大纲模板对话框
+ * 支持从阅文创作导入思维导图模板
+ */
+
+import { useState } from 'react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Download, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+interface ImportTemplateDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onImportSuccess: (template: any) => void
+}
+
+export function ImportTemplateDialog({
+  open,
+  onOpenChange,
+  onImportSuccess
+}: ImportTemplateDialogProps) {
+  const [url, setUrl] = useState('')
+  const [cookies, setCookies] = useState('')
+  const [xCheckToken, setXCheckToken] = useState('')
+  const [timestamp, setTimestamp] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [error, setError] = useState<string>('')
+  const [success, setSuccess] = useState(false)
+
+  const handleImport = async () => {
+    if (!url.trim()) {
+      setError('请输入阅文创作模板链接')
+      return
+    }
+
+    // 验证 URL 格式
+    const urlPattern = /^https?:\/\/pcwrite\.yuewen\.com\/authorh5\/templateshare\/[A-Za-z0-9]+$/
+    if (!urlPattern.test(url.trim())) {
+      setError('请输入有效的阅文创作模板链接，格式如：https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7')
+      return
+    }
+
+    setImporting(true)
+    setError('')
+    setSuccess(false)
+
+    try {
+      // 提取模板 ID
+      const templateId = url.trim().split('/').pop()
+      
+      // 调用后端 API 解析模板
+      const response = await fetch(`http://localhost:8888/api/outline/import-yuewen-template`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('authToken')}`
+        },
+        body: JSON.stringify({ 
+          template_id: templateId,
+          cookies: cookies.trim() || undefined,
+          x_check_token: xCheckToken.trim() || undefined,
+          timestamp: timestamp.trim() || undefined
+        })
+      })
+
+      if (!response.ok) {
+        const errorData = await response.json()
+        throw new Error(errorData.detail || '导入失败')
+      }
+
+      const data = await response.json()
+      
+      if (data.success) {
+        setSuccess(true)
+        setTimeout(() => {
+          onImportSuccess(data.data)
+          onOpenChange(false)
+          // 重置状态
+          setUrl('')
+          setCookies('')
+          setXCheckToken('')
+          setError('')
+          setSuccess(false)
+          setTimestamp('') // 成功后清空 timestamp
+        }, 1500)
+      } else {
+        throw new Error(data.message || '导入失败')
+      }
+    } catch (err: any) {
+      console.error('导入失败:', err)
+      setError(err.message || '导入失败，请重试')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleClose = () => {
+    if (!importing) {
+      onOpenChange(false)
+      setUrl('')
+      setCookies('')
+      setXCheckToken('')
+      setTimestamp('')
+      setError('')
+      setSuccess(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle>导入阅文创作模板</DialogTitle>
+          <DialogDescription>
+            从阅文创作平台导入思维导图模板
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {/* URL 输入 */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium">模板链接</label>
+            <input
+              type="url"
+              placeholder="https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7"
+              value={url}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                setUrl(e.target.value)
+                setError('')
+              }}
+              disabled={importing}
+              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+            <p className="text-xs text-muted-foreground">
+              请输入阅文创作平台的模板分享链接
+            </p>
+            <div className="mt-2 p-2 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+              <p className="font-medium mb-1">💡 导入说明</p>
+              <p>阅文创作需要登录认证。请在浏览器中登录后，复制 Cookie 并粘贴到下方输入框。</p>
+            </div>
+          </div>
+
+          {/* Cookie 输入 */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium">Cookie（必需）</label>
+            <textarea
+              placeholder="粘贴从浏览器开发者工具中复制的 Cookie..."
+              value={cookies}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
+                setCookies(e.target.value)
+                setError('')
+              }}
+              disabled={importing}
+              rows={3}
+              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+            />
+            <p className="text-xs text-muted-foreground">
+              浏览器 F12 → Network → 找到 getInviteTemplateInfo 请求 → Headers → Cookie
+            </p>
+          </div>
+
+          {/* x-check-token 和 timestamp 输入 */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">x-check-token（必需）</label>
+              <input
+                type="text"
+                placeholder="x-check-token..."
+                value={xCheckToken}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                  setXCheckToken(e.target.value)
+                  setError('')
+                }}
+                disabled={importing}
+                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">timestamp（必需）</label>
+              <input
+                type="text"
+                placeholder="timestamp..."
+                value={timestamp}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                  setTimestamp(e.target.value)
+                  setError('')
+                }}
+                disabled={importing}
+                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground -mt-1">
+            从同一个请求的 Request Headers 中复制 x-check-token 和 timestamp
+          </p>
+
+          {/* 错误提示 */}
+          {error && (
+            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
+              <AlertCircle className="w-4 h-4 text-red-600 flex-none mt-0.5" />
+              <p className="text-sm text-red-600">{error}</p>
+            </div>
+          )}
+
+          {/* 成功提示 */}
+          {success && (
+            <div className="flex items-start gap-2 p-3 bg-green-50 border border-green-200 rounded-lg">
+              <CheckCircle className="w-4 h-4 text-green-600 flex-none mt-0.5" />
+              <div className="text-sm text-green-600">
+                <p className="font-medium">导入成功！</p>
+                <p className="text-xs mt-1 text-green-600/80">
+                  已创建基础模板结构，你可以在详情页中编辑和完善思维导图
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* 操作按钮 */}
+          <div className="flex justify-end gap-2 pt-4 border-t">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={importing}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              onClick={handleImport}
+              disabled={!url.trim() || importing}
+              className={cn(
+                "min-w-[100px]",
+                importing && "cursor-not-allowed"
+              )}
+            >
+              {importing ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  导入中...
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4 mr-2" />
+                  导入模板
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

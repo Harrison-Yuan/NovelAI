@@ -19,18 +19,19 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 # 加载环境变量
-# 先尝试从应用根目录加载，然后尝试今app目录加载
+# 优先加载 .env.local（本地开发配置），然后是 .env（默认配置）
 root_env_path = os.path.join(os.path.dirname(__file__), "../../.env")
-app_env_path = os.path.join(os.path.dirname(__file__), "../.env")
+root_env_local_path = os.path.join(os.path.dirname(__file__), "../../.env.local")
 
+# 先加载默认配置
 if os.path.exists(root_env_path):
     load_dotenv(root_env_path)
-    logger.info(f"Loaded environment variables from {root_env_path}")
-elif os.path.exists(app_env_path):
-    load_dotenv(app_env_path)
-    logger.info(f"Loaded environment variables from {app_env_path}")
-else:
-    logger.warning("No .env file found")
+    logger.info(f"Loaded default environment from {root_env_path}")
+
+# 本地配置覆盖默认配置
+if os.path.exists(root_env_local_path):
+    load_dotenv(root_env_local_path, override=True)
+    logger.info(f"Loaded local environment from {root_env_local_path} (overriding defaults)")
 
 class MinioConfig(BaseModel):
     """MinIO配置模型"""

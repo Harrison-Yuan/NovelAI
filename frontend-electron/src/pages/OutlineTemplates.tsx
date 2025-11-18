@@ -7,22 +7,28 @@ import { useNovelStore } from '@/stores/novel.store'
 import { outlineTemplates, outlineCategories } from '@/data/outlineTemplates'
 import { OutlineTemplate } from '@/types/outline.types'
 import { Button } from '@/components/ui/button'
+import { ImportTemplateDialog } from '@/components/dialogs/ImportTemplateDialog'
 import { 
   Search, 
   TrendingUp, 
   FileText,
   ChevronRight,
-  Sparkles
+  Sparkles,
+  Download
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export function OutlineTemplates() {
-  const { setCurrentView } = useNovelStore()
+  const { setCurrentView, importedTemplates, addImportedTemplate } = useNovelStore()
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
+
+  // 合并本地模板和导入的模板
+  const allTemplates = [...outlineTemplates, ...importedTemplates]
 
   // 过滤模板
-  const filteredTemplates = outlineTemplates.filter(template => {
+  const filteredTemplates = allTemplates.filter(template => {
     const matchCategory = selectedCategory === 'all' || template.category === selectedCategory
     const matchSearch = template.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                        template.description.toLowerCase().includes(searchQuery.toLowerCase())
@@ -32,6 +38,11 @@ export function OutlineTemplates() {
   // 处理模板点击
   const handleTemplateClick = (template: OutlineTemplate) => {
     setCurrentView('outline-detail', template.id)
+  }
+
+  // 处理导入成功
+  const handleImportSuccess = (template: OutlineTemplate) => {
+    addImportedTemplate(template)
   }
 
   return (
@@ -49,6 +60,13 @@ export function OutlineTemplates() {
                 精选优质大纲模板，助你快速构建故事框架
               </p>
             </div>
+            <Button
+              onClick={() => setImportDialogOpen(true)}
+              className="flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              导入模板
+            </Button>
           </div>
 
           {/* 搜索栏 */}
@@ -147,6 +165,13 @@ export function OutlineTemplates() {
           )}
         </div>
       </div>
+
+      {/* 导入对话框 */}
+      <ImportTemplateDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        onImportSuccess={handleImportSuccess}
+      />
     </div>
   )
 }

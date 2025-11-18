@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { Novel } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
-import { BookOpen, Trash2, Plus } from 'lucide-react'
+import { BookOpen, Trash2, Plus, ImagePlus } from 'lucide-react'
 import { CreateWorkDialog } from '@/components/dialogs/CreateWorkDialog'
+import { UploadCoverDialog } from '@/components/dialogs/UploadCoverDialog'
 
 export function HomePage() {
   const { setCurrentNovel } = useNovelStore()
@@ -12,6 +13,8 @@ export function HomePage() {
   const [error, setError] = useState('')
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [uploadCoverDialogOpen, setUploadCoverDialogOpen] = useState(false)
+  const [selectedWorkForCover, setSelectedWorkForCover] = useState<Novel | null>(null)
 
   // 加载作品列表
   useEffect(() => {
@@ -62,20 +65,39 @@ export function HomePage() {
       setDeletingId(workId)
       await novelApi.deleteWork(workId)
       
-      // 从列表中移除
-      setWorks(works.filter(w => w.id !== workId))
-      
-      // 如果删除的是当前打开的作品，关闭它
-      const { currentNovel, closeNovel } = useNovelStore.getState()
-      if (currentNovel?.id === workId) {
-        closeNovel(workId)
-      }
-    } catch (err) {
-      console.error('删除作品失败:', err)
-      alert('删除失败，请重试')
+      // 刷新作品列表
+      const response = await fetch('http://localhost:8888/api/works', {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
+        },
+      })
+      const data = await response.json()
+      setWorks(data.data || [])
+    } catch (error) {
+      console.error('删除作品失败:', error)
+      alert('删除作品失败，请重试')
     } finally {
       setDeletingId(null)
     }
+  }
+
+  // 打开封面上传对话框
+  const handleEditCover = (work: Novel, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setSelectedWorkForCover(work)
+    setUploadCoverDialogOpen(true)
+  }
+
+  // 封面上传成功回调
+  const handleCoverUploadSuccess = (coverUrl: string) => {
+    // 更新本地作品列表中的封面URL
+    setWorks(prevWorks => 
+      prevWorks.map(work => 
+        work.id === selectedWorkForCover?.id 
+          ? { ...work, coverImage: coverUrl }
+          : work
+      )
+    )
   }
 
   // 空状态（仍然显示新增卡片）
@@ -171,6 +193,10 @@ export function HomePage() {
             <div
               key={work.id}
               onClick={() => handleWorkClick(work)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                handleEditCover(work, e)
+              }}
               className="group cursor-pointer"
             >
               {/* 作品卡片 */}
@@ -207,19 +233,31 @@ export function HomePage() {
                     </div>
                   )}
 
-                  {/* 删除按钮 */}
-                  <button
-                    onClick={(e) => handleDeleteWork(work.id, work.title, e)}
-                    disabled={deletingId === work.id}
-                    className="absolute top-2 right-2 p-1.5 bg-red-500/80 hover:bg-red-600 rounded-md opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50"
-                    title="删除作品"
-                  >
-                    {deletingId === work.id ? (
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <Trash2 className="w-4 h-4 text-white" />
-                    )}
-                  </button>
+                  {/* 操作按钮组 */}
+                  <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {/* 编辑封面按钮 */}
+                    <button
+                      onClick={(e) => handleEditCover(work, e)}
+                      className="p-1.5 bg-blue-500/80 hover:bg-blue-600 rounded-md"
+                      title="编辑封面"
+                    >
+                      <ImagePlus className="w-4 h-4 text-white" />
+                    </button>
+                    
+                    {/* 删除按钮 */}
+                    <button
+                      onClick={(e) => handleDeleteWork(work.id, work.title, e)}
+                      disabled={deletingId === work.id}
+                      className="p-1.5 bg-red-500/80 hover:bg-red-600 rounded-md disabled:opacity-50"
+                      title="删除作品"
+                    >
+                      {deletingId === work.id ? (
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4 text-white" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* 信息区域 */}
@@ -239,6 +277,18 @@ export function HomePage() {
 
       {/* 新增作品弹窗 */}
       <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      
+      {/* 封面上传弹窗 */}
+      {selectedWorkForCover && (
+        <UploadCoverDialog
+          open={uploadCoverDialogOpen}
+          onOpenChange={setUploadCoverDialogOpen}
+          workId={selectedWorkForCover.id}
+          workTitle={selectedWorkForCover.title}
+          currentCoverUrl={selectedWorkForCover.coverImage}
+          onUploadSuccess={handleCoverUploadSuccess}
+        />
+      )}
     </div>
   )
 }

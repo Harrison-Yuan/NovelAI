@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { novelApi } from '@/api/novel.api'
+import { OutlineTemplate } from '@/types/outline.types'
 
 // 章节接口
 export interface Chapter {
@@ -55,6 +56,7 @@ interface NovelState {
   // 当前视图：'dashboard' 表示首页，'list' 表示列表页，'editor' 表示编辑页，'outline-templates' 表示大纲模板页，'outline-detail' 表示大纲详情页
   currentView: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail'
   currentTemplateId: string | null  // 当前查看的模板 ID
+  importedTemplates: OutlineTemplate[]  // 导入的模板列表
   
   // 编辑器状态
   isEditing: boolean
@@ -93,6 +95,8 @@ interface NovelState {
   syncVolumeToServer: (tempVolumeId: string) => Promise<void>
   syncChapterToServer: (tempChapterId: string) => Promise<void>
   loadVolumesAndChapters: (workId: string) => Promise<void>
+  // 导入模板相关
+  addImportedTemplate: (template: OutlineTemplate) => void
 }
 
 export const useNovelStore = create<NovelState>()(
@@ -105,6 +109,7 @@ export const useNovelStore = create<NovelState>()(
         currentChapter: null,
         currentView: 'dashboard' as 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail',
         currentTemplateId: null,
+        importedTemplates: [],
         isEditing: false,
         isSaving: false,
         lastSaved: null,
@@ -615,6 +620,13 @@ export const useNovelStore = create<NovelState>()(
             // 清除加载状态
             set({ isLoadingChapters: false })
           }
+        },
+
+        // 添加导入的模板
+        addImportedTemplate: (template: OutlineTemplate) => {
+          set((state) => ({
+            importedTemplates: [...state.importedTemplates, template]
+          }))
         },
       }),
       {

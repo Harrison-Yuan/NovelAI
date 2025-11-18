@@ -14,6 +14,70 @@ from app.models import User
 
 router = APIRouter()
 
+@router.post("/get-upload-url")
+async def get_upload_url(
+    filename: str = Form(...),
+    folder: str = Form("general"),
+    content_type: str = Form("application/octet-stream"),
+    is_public: bool = Form(True),
+    expires: int = Form(3600),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取预签名上传 URL（类似阿里云 OSS）
+    
+    - **filename**: 文件名
+    - **folder**: 存储文件夹，默认为general
+    - **content_type**: 文件类型
+    - **is_public**: 是否公开访问，默认为True
+    - **expires**: URL过期时间（秒），默认3600秒
+    
+    返回预签名 URL，前端可直接 PUT 上传文件
+    """
+    user_id = current_user.id
+    bucket_name = minio_service.config.public_bucket if is_public else minio_service.config.private_bucket
+    
+    # 构建对象路径
+    import uuid
+    from datetime import datetime
+    
+    # 生成唯一文件名：user_id/folder/timestamp_uuid_filename
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    unique_id = str(uuid.uuid4())[:8]
+    safe_filename = filename.replace(" ", "_")
+    object_name = f"user_{user_id}/{folder}/{timestamp}_{unique_id}_{safe_filename}"
+    
+    try:
+        from datetime import timedelta
+        
+        # 生成预签名上传 URL（仅用于上传，有时效性）
+        upload_url = minio_service.client.presigned_put_object(
+            bucket_name=bucket_name,
+            object_name=object_name,
+            expires=timedelta(seconds=expires)
+        )
+        
+        # 构建永久访问 URL（公共 bucket 的文件可永久访问）
+        protocol = "https" if minio_service.config.secure else "http"
+        access_url = f"{protocol}://{minio_service.endpoint}/{bucket_name}/{object_name}"
+        
+        return {
+            "success": True,
+            "message": "获取上传URL成功",
+            "data": {
+                "upload_url": upload_url,  # 用于上传的预签名 URL（有时效，默认1小时）
+                "access_url": access_url,  # 永久访问 URL（公共 bucket）
+                "object_name": object_name,
+                "bucket": bucket_name,
+                "upload_expires_in": expires,  # 上传 URL 的有效期
+                "method": "PUT"  # 使用 PUT 方法上传
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取上传URL失败: {str(e)}")
+
+
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
@@ -25,7 +89,7 @@ async def upload_file(
     current_user: User = Depends(get_current_user)
 ):
     """
-    上传文件到MinIO存储服务
+    上传文件到MinIO存储服务（传统方式，通过后端中转）
     
     - **file**: 要上传的文件
     - **folder**: 存储文件夹，默认为general

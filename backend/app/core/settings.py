@@ -5,7 +5,9 @@ from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
 from dotenv import load_dotenv
 
 # 在开始之前加载.env文件
-load_dotenv()
+# 优先加载 .env.local（本地开发配置），然后是 .env（默认配置）
+load_dotenv('.env')  # 先加载默认配置
+load_dotenv('.env.local', override=True)  # 本地配置覆盖默认配置
 
 # 延迟导入 logger 以避免循环导入
 def _get_settings_logger():

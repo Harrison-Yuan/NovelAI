@@ -2281,3 +2281,122 @@ def get_simplified_worldbuilding(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"获取世界观设定失败: {str(e)}"
         )
+
+
+# ===================== 作品封面管理接口 =====================
+
+@router.post("/{work_id}/cover", response_model=dict)
+def update_work_cover(
+    work_id: str,
+    cover_data: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    更新作品封面 URL
+    
+    前端先上传图片到 MinIO，然后将 URL 发送到这个接口保存
+    
+    请求体:
+    {
+        "cover_url": "https://img.cosvast.cn/ainovel-public/user_1/covers/xxx.jpg"
+    }
+    """
+    try:
+        # 验证作品所有权
+        work = db.query(Work).filter(Work.id == work_id, Work.user_id == current_user.id).first()
+        if not work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="作品不存在或无权访问"
+            )
+        
+        # 获取封面 URL
+        cover_url = cover_data.get("cover_url")
+        if not cover_url:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="缺少 cover_url 参数"
+            )
+        
+        # 验证 URL 格式（简单验证）
+        if not cover_url.startswith(("http://", "https://")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="无效的图片 URL"
+            )
+        
+        # 更新作品封面URL
+        work.cover_image = cover_url
+        db.commit()
+        db.refresh(work)
+        
+        logger.info(f"作品封面更新成功: work_id={work_id}, url={cover_url}")
+        
+        return {
+            "success": True,
+            "message": "封面更新成功",
+            "data": {
+                "cover_url": cover_url,
+                "work_id": work_id
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"更新作品封面失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新封面失败: {str(e)}"
+        )
+
+
+@router.delete("/{work_id}/cover", response_model=dict)
+def delete_work_cover(
+    work_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    删除作品封面（清空数据库中的封面 URL）
+    
+    注意：MinIO 中的文件需要前端自行删除
+    """
+    try:
+        # 验证作品所有权
+        work = db.query(Work).filter(Work.id == work_id, Work.user_id == current_user.id).first()
+        if not work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="作品不存在或无权访问"
+            )
+        
+        if not work.cover_image:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="作品没有封面"
+            )
+        
+        # 清空封面URL
+        work.cover_image = None
+        db.commit()
+        
+        logger.info(f"作品封面删除成功: work_id={work_id}")
+        
+        return {
+            "success": True,
+            "message": "封面删除成功",
+            "data": {
+                "work_id": work_id
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除作品封面失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"删除封面失败: {str(e)}"
+        )

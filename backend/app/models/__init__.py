@@ -68,6 +68,7 @@ class Work(Base):
     target_audience = Column(String(500), nullable=True, comment="目标读者")
     protagonist_archetype = Column(String(500), nullable=True, comment="主角原型")
     core_theme = Column(String(500), nullable=True, comment="核心主题")
+    cover_image = Column(String(500), nullable=True, comment="封面图片URL")
     
     # 扩展信息字段(JSON格式，支持未来扩展)
     basic_info_extra = Column(JSON, default={}, comment="基本信息扩展字段")

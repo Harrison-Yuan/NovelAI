@@ -16,10 +16,13 @@ import {
 } from 'lucide-react'
 
 export function OutlineDetail() {
-  const { currentTemplateId, setCurrentView } = useNovelStore()
+  const { currentTemplateId, setCurrentView, importedTemplates } = useNovelStore()
+
+  // 合并本地模板和导入的模板
+  const allTemplates = [...outlineTemplates, ...importedTemplates]
 
   // 查找当前模板
-  const template = outlineTemplates.find(t => t.id === currentTemplateId)
+  const template = allTemplates.find(t => t.id === currentTemplateId)
 
   if (!template) {
     return (
