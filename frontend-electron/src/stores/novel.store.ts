@@ -57,6 +57,7 @@ interface NovelState {
   currentView: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail'
   currentTemplateId: string | null  // 当前查看的模板 ID
   importedTemplates: OutlineTemplate[]  // 导入的模板列表
+  deletedTemplateIds: string[]  // 已删除的模板 ID 列表（用于隐藏内置模板）
   
   // 编辑器状态
   isEditing: boolean
@@ -97,6 +98,8 @@ interface NovelState {
   loadVolumesAndChapters: (workId: string) => Promise<void>
   // 导入模板相关
   addImportedTemplate: (template: OutlineTemplate) => void
+  removeImportedTemplate: (templateId: string) => void
+  deleteTemplate: (templateId: string) => void
 }
 
 export const useNovelStore = create<NovelState>()(
@@ -110,6 +113,7 @@ export const useNovelStore = create<NovelState>()(
         currentView: 'dashboard' as 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail',
         currentTemplateId: null,
         importedTemplates: [],
+        deletedTemplateIds: [],
         isEditing: false,
         isSaving: false,
         lastSaved: null,
@@ -628,6 +632,30 @@ export const useNovelStore = create<NovelState>()(
             importedTemplates: [...state.importedTemplates, template]
           }))
         },
+
+        // 删除导入的模板
+        removeImportedTemplate: (templateId: string) => {
+          set((state) => ({
+            importedTemplates: state.importedTemplates.filter(t => t.id !== templateId)
+          }))
+        },
+
+        // 删除模板（通用方法）
+        deleteTemplate: (templateId: string) => {
+          set((state) => {
+            // 如果是导入的模板，直接从列表中移除
+            const isImported = state.importedTemplates.some(t => t.id === templateId)
+            if (isImported) {
+              return {
+                importedTemplates: state.importedTemplates.filter(t => t.id !== templateId)
+              }
+            }
+            // 如果是内置模板，添加到已删除列表
+            return {
+              deletedTemplateIds: [...state.deletedTemplateIds, templateId]
+            }
+          })
+        },
       }),
       {
         name: 'novel-storage',
@@ -635,6 +663,8 @@ export const useNovelStore = create<NovelState>()(
           currentNovel: state.currentNovel,
           currentChapter: state.currentChapter,
           sidebarOpen: state.sidebarOpen,
+          importedTemplates: state.importedTemplates,
+          deletedTemplateIds: state.deletedTemplateIds,
         }),
       }
     )

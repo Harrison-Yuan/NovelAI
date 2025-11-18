@@ -27,6 +27,59 @@ export function ImportTemplateDialog({
   const [importing, setImporting] = useState(false)
   const [error, setError] = useState<string>('')
   const [success, setSuccess] = useState(false)
+  const [rawInput, setRawInput] = useState('')
+  const [showAdvanced, setShowAdvanced] = useState(false)
+
+  // 智能解析开发者工具内容
+  const parseDevToolsContent = (content: string) => {
+    try {
+      // 提取 URL (支持多种格式)
+      const urlMatch = content.match(/(?:Request URL|URL)[:\s]*\n?\s*(https?:\/\/[^\s\n]+)/i) ||
+                      content.match(/(https?:\/\/pcwrite\.yuewen\.com[^\s\n]+)/i)
+      if (urlMatch) {
+        const extractedUrl = urlMatch[1].trim()
+        // 转换 API URL 为模板页面 URL
+        if (extractedUrl.includes('/getInviteTemplateInfo')) {
+          const shareIdMatch = extractedUrl.match(/shareId=([A-Za-z0-9]+)/)
+          if (shareIdMatch) {
+            setUrl(`https://pcwrite.yuewen.com/authorh5/templateshare/${shareIdMatch[1]}`)
+          }
+        } else {
+          setUrl(extractedUrl)
+        }
+      }
+
+      // 提取 Cookie
+      const cookieMatch = content.match(/(?:cookie|Cookie)[:\s]*\n?\s*([^\n]+)/i)
+      if (cookieMatch) {
+        setCookies(cookieMatch[1].trim())
+      }
+
+      // 提取 x-check-token
+      const tokenMatch = content.match(/(?:x-check-token)[:\s]*\n?\s*([^\n]+)/i)
+      if (tokenMatch) {
+        setXCheckToken(tokenMatch[1].trim())
+      }
+
+      // 提取 timestamp
+      const timestampMatch = content.match(/(?:timestamp)[:\s]*\n?\s*([^\n]+)/i)
+      if (timestampMatch) {
+        setTimestamp(timestampMatch[1].trim())
+      }
+
+      setError('')
+    } catch (err) {
+      setError('解析失败，请检查输入内容')
+    }
+  }
+
+  // 处理原始输入变化
+  const handleRawInputChange = (value: string) => {
+    setRawInput(value)
+    if (value.trim()) {
+      parseDevToolsContent(value)
+    }
+  }
 
   const handleImport = async () => {
     if (!url.trim()) {
@@ -118,82 +171,107 @@ export function ImportTemplateDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          {/* URL 输入 */}
+          {/* 智能输入框 */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">模板链接</label>
-            <input
-              type="url"
-              placeholder="https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7"
-              value={url}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                setUrl(e.target.value)
-                setError('')
-              }}
-              disabled={importing}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
-            />
-            <p className="text-xs text-muted-foreground">
-              请输入阅文创作平台的模板分享链接
-            </p>
-            <div className="mt-2 p-2 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
-              <p className="font-medium mb-1">💡 导入说明</p>
-              <p>阅文创作需要登录认证。请在浏览器中登录后，复制 Cookie 并粘贴到下方输入框。</p>
-            </div>
-          </div>
-
-          {/* Cookie 输入 */}
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Cookie（必需）</label>
+            <label className="text-sm font-medium flex items-center justify-between">
+              <span>智能导入（推荐）</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="h-6 text-xs"
+              >
+                {showAdvanced ? '隐藏' : '显示'}高级选项
+              </Button>
+            </label>
             <textarea
-              placeholder="粘贴从浏览器开发者工具中复制的 Cookie..."
-              value={cookies}
-              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
-                setCookies(e.target.value)
-                setError('')
-              }}
+              placeholder="粘贴浏览器开发者工具中的完整请求信息（包含 URL、Cookie、Headers 等）..."
+              value={rawInput}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleRawInputChange(e.target.value)}
               disabled={importing}
-              rows={3}
+              rows={6}
               className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
             />
-            <p className="text-xs text-muted-foreground">
-              浏览器 F12 → Network → 找到 getInviteTemplateInfo 请求 → Headers → Cookie
-            </p>
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+              <p className="font-medium mb-1">💡 使用说明</p>
+              <ol className="list-decimal list-inside space-y-1">
+                <li>在浏览器中打开阅文创作模板页面并登录</li>
+                <li>按 F12 打开开发者工具，切换到 Network 标签</li>
+                <li>刷新页面，找到 <code className="bg-blue-100 px-1 rounded">getInviteTemplateInfo</code> 请求</li>
+                <li>右键点击该请求，选择"Copy" → "Copy all as text"</li>
+                <li>粘贴到上方输入框，系统会自动解析所需参数</li>
+              </ol>
+            </div>
           </div>
 
-          {/* x-check-token 和 timestamp 输入 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">x-check-token（必需）</label>
-              <input
-                type="text"
-                placeholder="x-check-token..."
-                value={xCheckToken}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                  setXCheckToken(e.target.value)
-                  setError('')
-                }}
-                disabled={importing}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">timestamp（必需）</label>
-              <input
-                type="text"
-                placeholder="timestamp..."
-                value={timestamp}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                  setTimestamp(e.target.value)
-                  setError('')
-                }}
-                disabled={importing}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
-              />
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground -mt-1">
-            从同一个请求的 Request Headers 中复制 x-check-token 和 timestamp
-          </p>
+          {/* 高级选项 - 手动输入 */}
+          {showAdvanced && (
+            <>
+              {/* URL 输入 */}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">模板链接</label>
+                <input
+                  type="url"
+                  placeholder="https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7"
+                  value={url}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                    setUrl(e.target.value)
+                    setError('')
+                  }}
+                  disabled={importing}
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+              </div>
+
+              {/* Cookie 输入 */}
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Cookie（必需）</label>
+                <textarea
+                  placeholder="粘贴从浏览器开发者工具中复制的 Cookie..."
+                  value={cookies}
+                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
+                    setCookies(e.target.value)
+                    setError('')
+                  }}
+                  disabled={importing}
+                  rows={3}
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                />
+              </div>
+
+              {/* x-check-token 和 timestamp 输入 */}
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">x-check-token（必需）</label>
+                  <input
+                    type="text"
+                    placeholder="x-check-token..."
+                    value={xCheckToken}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      setXCheckToken(e.target.value)
+                      setError('')
+                    }}
+                    disabled={importing}
+                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">timestamp（必需）</label>
+                  <input
+                    type="text"
+                    placeholder="timestamp..."
+                    value={timestamp}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      setTimestamp(e.target.value)
+                      setError('')
+                    }}
+                    disabled={importing}
+                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           {/* 错误提示 */}
           {error && (

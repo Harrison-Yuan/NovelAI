@@ -14,18 +14,22 @@ import {
   FileText,
   ChevronRight,
   Sparkles,
-  Download
+  Download,
+  Trash2
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export function OutlineTemplates() {
-  const { setCurrentView, importedTemplates, addImportedTemplate } = useNovelStore()
+  const { setCurrentView, importedTemplates, addImportedTemplate, deleteTemplate, deletedTemplateIds } = useNovelStore()
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
 
-  // 合并本地模板和导入的模板
-  const allTemplates = [...outlineTemplates, ...importedTemplates]
+  // 合并本地模板和导入的模板，过滤掉已删除的模板
+  const allTemplates = [...outlineTemplates, ...importedTemplates].filter(
+    template => !deletedTemplateIds.includes(template.id)
+  )
 
   // 过滤模板
   const filteredTemplates = allTemplates.filter(template => {
@@ -43,6 +47,20 @@ export function OutlineTemplates() {
   // 处理导入成功
   const handleImportSuccess = (template: OutlineTemplate) => {
     addImportedTemplate(template)
+  }
+
+  // 处理删除模板
+  const handleDeleteTemplate = (templateId: string, e: React.MouseEvent) => {
+    e.stopPropagation() // 阻止事件冒泡
+    setDeleteConfirmId(templateId)
+  }
+
+  // 确认删除
+  const confirmDelete = () => {
+    if (deleteConfirmId) {
+      deleteTemplate(deleteConfirmId)
+      setDeleteConfirmId(null)
+    }
   }
 
   return (
@@ -146,6 +164,15 @@ export function OutlineTemplates() {
                           <span>{template.author}</span>
                         </div>
                       </div>
+                      {/* 删除按钮 */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => handleDeleteTemplate(template.id, e)}
+                        className="h-7 w-7 p-0 hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
                     </div>
                   </div>
 
@@ -172,6 +199,32 @@ export function OutlineTemplates() {
         onOpenChange={setImportDialogOpen}
         onImportSuccess={handleImportSuccess}
       />
+
+      {/* 删除确认对话框 */}
+      {deleteConfirmId && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-card border rounded-lg p-6 max-w-md w-full mx-4">
+            <h3 className="text-lg font-semibold mb-2">确认删除</h3>
+            <p className="text-sm text-muted-foreground mb-6">
+              确定要删除这个模板吗？此操作无法撤销。
+            </p>
+            <div className="flex justify-end gap-3">
+              <Button
+                variant="outline"
+                onClick={() => setDeleteConfirmId(null)}
+              >
+                取消
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={confirmDelete}
+              >
+                删除
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
