@@ -257,21 +257,30 @@ def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> D
     if not description:
         description = f"{template_title} - {template_type}"
     
-    # 提取思维导图数据 - 只处理 outline 类型
+    # 提取思维导图数据
     mind_map_raw = None
     all_data = detail.get("data", [])
     
-    # 只提取 type 为 "outline" 的数据
+    # 记录所有数据类型，便于调试
+    data_types = [section.get("type") for section in all_data]
+    logger.info(f"模板包含的数据类型: {data_types}")
+    
+    # 提取可用于构建思维导图的数据
+    # 支持多种类型：outline（总纲）、story（细纲）、first（开头）、chapter（章节）
+    valid_types = ["outline", "story", "first", "chapter"]
     outline_data_list = []
     for section in all_data:
-        if section.get("type") == "outline":
+        section_type = section.get("type")
+        if section_type in valid_types:
             outline_data_list.append(section)
+            logger.info(f"找到可用数据段，类型: {section_type}")
     
-    logger.info(f"找到 {len(outline_data_list)} 个 outline 数据段")
+    logger.info(f"共找到 {len(outline_data_list)} 个可用数据段")
     
     # 转换思维导图节点
     if not outline_data_list:
-        raise ValueError("未找到 outline 类型的数据，无法构建思维导图")
+        available_types = ", ".join(data_types) if data_types else "无"
+        raise ValueError(f"未找到可用的大纲数据。模板包含的类型: {available_types}。支持的类型: {', '.join(valid_types)}")
     
     # 从阅文创作的 outline 数据构建思维导图
     mind_map = _build_mindmap_from_yuewen_data(name, outline_data_list)

@@ -31,6 +31,18 @@ export function OutlineTemplates() {
     template => !deletedTemplateIds.includes(template.id)
   )
 
+  // 动态计算分类数量
+  const categoryCounts = allTemplates.reduce((acc, template) => {
+    acc[template.category] = (acc[template.category] || 0) + 1
+    return acc
+  }, {} as Record<string, number>)
+
+  // 更新分类列表的数量
+  const categoriesWithCount = outlineCategories.map(cat => ({
+    ...cat,
+    count: cat.id === 'all' ? allTemplates.length : (categoryCounts[cat.id] || 0)
+  }))
+
   // 过滤模板
   const filteredTemplates = allTemplates.filter(template => {
     const matchCategory = selectedCategory === 'all' || template.category === selectedCategory
@@ -106,7 +118,7 @@ export function OutlineTemplates() {
         <div className="max-w-7xl mx-auto px-6 py-6">
           {/* 分类标签 */}
           <div className="flex gap-2 mb-6 flex-wrap">
-            {outlineCategories.map(category => (
+            {categoriesWithCount.map(category => (
               <Button
                 key={category.id}
                 variant={selectedCategory === category.id ? 'default' : 'outline'}
@@ -115,7 +127,7 @@ export function OutlineTemplates() {
                 className="rounded-full"
               >
                 {category.name}
-                {category.count && (
+                {category.count !== undefined && (
                   <span className="ml-1 text-xs opacity-70">
                     ({category.count})
                   </span>

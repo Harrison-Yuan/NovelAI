@@ -3,7 +3,7 @@
  * 支持从阅文创作导入思维导图模板
  */
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Download, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
@@ -29,6 +29,22 @@ export function ImportTemplateDialog({
   const [success, setSuccess] = useState(false)
   const [rawInput, setRawInput] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
+  const [category, setCategory] = useState<'general' | 'detailed' | 'opening'>('general')
+
+  // 监听对话框打开状态，打开时清空所有数据
+  useEffect(() => {
+    if (open) {
+      setUrl('')
+      setCookies('')
+      setXCheckToken('')
+      setTimestamp('')
+      setRawInput('')
+      setError('')
+      setSuccess(false)
+      setCategory('general')
+      setShowAdvanced(false)
+    }
+  }, [open])
 
   // 智能解析开发者工具内容
   const parseDevToolsContent = (content: string) => {
@@ -127,7 +143,12 @@ export function ImportTemplateDialog({
       if (data.success) {
         setSuccess(true)
         setTimeout(() => {
-          onImportSuccess(data.data)
+          // 添加分类信息到模板数据
+          const templateWithCategory = {
+            ...data.data,
+            category: category
+          }
+          onImportSuccess(templateWithCategory)
           onOpenChange(false)
           // 重置状态
           setUrl('')
@@ -136,6 +157,7 @@ export function ImportTemplateDialog({
           setError('')
           setSuccess(false)
           setTimestamp('') // 成功后清空 timestamp
+          setCategory('general') // 重置分类
         }, 1500)
       } else {
         throw new Error(data.message || '导入失败')
@@ -202,6 +224,58 @@ export function ImportTemplateDialog({
                 <li>粘贴到上方输入框，系统会自动解析所需参数</li>
               </ol>
             </div>
+          </div>
+
+          {/* 分类选择 */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium">模板分类</label>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setCategory('general')}
+                disabled={importing}
+                className={cn(
+                  "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
+                  category === 'general'
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                  importing && "opacity-50 cursor-not-allowed"
+                )}
+              >
+                总纲模板
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategory('detailed')}
+                disabled={importing}
+                className={cn(
+                  "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
+                  category === 'detailed'
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                  importing && "opacity-50 cursor-not-allowed"
+                )}
+              >
+                细纲模板
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategory('opening')}
+                disabled={importing}
+                className={cn(
+                  "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
+                  category === 'opening'
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                  importing && "opacity-50 cursor-not-allowed"
+                )}
+              >
+                开头模板
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              选择导入模板的分类，便于后续查找和管理
+            </p>
           </div>
 
           {/* 高级选项 - 手动输入 */}

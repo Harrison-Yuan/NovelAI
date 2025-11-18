@@ -8,12 +8,10 @@ import { OutlineTemplate, OutlineCategory } from '@/types/outline.types'
  * 大纲模板分类
  */
 export const outlineCategories: OutlineCategory[] = [
-  { id: 'all', name: '全部', count: 12 },
-  { id: 'xuanhuan', name: '玄幻', count: 3 },
-  { id: 'dushi', name: '都市', count: 2 },
-  { id: 'yanqing', name: '言情', count: 2 },
-  { id: 'xuanyi', name: '悬疑', count: 2 },
-  { id: 'kehuan', name: '科幻', count: 3 },
+  { id: 'all', name: '全部' },
+  { id: 'general', name: '总纲模板' },
+  { id: 'detailed', name: '细纲模板' },
+  { id: 'opening', name: '开头模板' },
 ]
 
 /**
@@ -24,7 +22,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-1',
     name: '莲花地图',
     description: '核心舞台埋藏着一堆秘密，解密牵引起不同地图的探索。',
-    category: 'xuanyi',
+    category: 'general',
     mindMap: {
       id: 'root',
       topic: '莲花地图',
@@ -93,7 +91,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-2',
     name: '修仙升级体系',
     description: '经典修仙小说的境界划分和升级路线图',
-    category: 'xuanhuan',
+    category: 'general',
     mindMap: {
       id: 'root',
       topic: '修仙体系',
@@ -138,7 +136,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-3',
     name: '都市霸总人设',
     description: '都市言情小说中霸道总裁的人物设定框架',
-    category: 'dushi',
+    category: 'detailed',
     mindMap: {
       id: 'root',
       topic: '霸总人设',
@@ -183,7 +181,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-4',
     name: '悬疑推理结构',
     description: '悬疑推理小说的情节结构和线索布局',
-    category: 'xuanyi',
+    category: 'detailed',
     mindMap: {
       id: 'root',
       topic: '悬疑推理',
@@ -228,7 +226,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-5',
     name: '星际文明设定',
     description: '科幻小说的星际文明体系和科技树',
-    category: 'kehuan',
+    category: 'opening',
     mindMap: {
       id: 'root',
       topic: '星际文明',
@@ -273,7 +271,7 @@ export const outlineTemplates: OutlineTemplate[] = [
     id: 'template-6',
     name: '古风言情设定',
     description: '古代言情小说的世界观和人物关系',
-    category: 'yanqing',
+    category: 'opening',
     mindMap: {
       id: 'root',
       topic: '古风言情',
