@@ -15,6 +15,7 @@ from app.streaming.websocket_manager import connection_manager
 from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
+from app.langgraph_agent.memory_store import append_message, get_history
 from app.api.deps import get_db, get_current_user
 from app.models import User
 from app.core.security import decode_token
@@ -343,6 +344,9 @@ async def handle_agent_message(
     try:
         logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
         
+        # 保存用户消息到对话历史
+        append_message(session_id, "user", user_input, user_id=user_id)
+        
         # 发送处理中状态
         await connection_manager.send_status(
             session_id,
@@ -370,6 +374,9 @@ async def handle_agent_message(
         # 存储 db 和 user 到全局存储
         context_store.set(session_id, db, user)
         
+        # 获取对话历史（最近10条）
+        conversation_history = get_history(session_id, limit=10)
+        
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
@@ -379,16 +386,29 @@ async def handle_agent_message(
             max_iterations=10
         )
         
+        # 添加对话历史到状态
+        initial_state["conversation_history"] = conversation_history
+        
         # 获取 Agent 图
         graph = get_agent_graph()
         
         # 流式执行图
+        final_output = None
         async for event in graph.astream(
             initial_state,
             config={"configurable": {"thread_id": session_id}}
         ):
             # 处理每个节点的输出
             await process_graph_event(session_id, event)
+            
+            # 保存最终输出
+            for node_output in event.values():
+                if isinstance(node_output, dict) and "final_output" in node_output:
+                    final_output = node_output["final_output"]
+        
+        # 保存 AI 回复到对话历史
+        if final_output:
+            append_message(session_id, "assistant", final_output, user_id=user_id)
         
         # 发送完成消息
         await connection_manager.send_complete(

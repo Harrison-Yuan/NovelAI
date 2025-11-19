@@ -47,6 +47,8 @@ dependencies = [
     "langsmith>=0.1.0",
     "websockets>=15.0.1",
     "python-socketio>=5.14.3",
+    # Code Interpreter
+    "e2b-code-interpreter>=1.0.4",
 ]
 
 [build-system]

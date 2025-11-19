@@ -35,6 +35,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     tool_results = state.get("tool_results", [])
     edit_operations = state.get("edit_operations", [])
     llm_response = state.get("llm_response", "")
+    context = state.get("context", {})
+    conversation_history = state.get("conversation_history", [])
     
     try:
         # 获取 LLM
@@ -71,7 +73,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             completed = sum(1 for t in tasks if t.get("status") == "completed")
             failed = sum(1 for t in tasks if t.get("status") == "failed")
             
-            # 构建结果摘要（只展示失败的任务，成功的任务简洁展示）
+            # 构建结果摘要（包含工具的实际输出）
             results_summary = []
             success_count = 0
             
@@ -81,8 +83,28 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                 tool_name = task.get("tool_name", "")
                 
                 if status == "completed":
-                    # 成功任务只计数，不展示详情
-                    success_count += 1
+                    # 成功任务：展示工具输出
+                    # 查找对应的工具结果
+                    tool_output = None
+                    for result in tool_results:
+                        if result.get("tool_name") == tool_name:
+                            # 获取工具的实际输出
+                            if result.get("success") and result.get("data"):
+                                data = result["data"]
+                                # 对于 code_interpreter，提取 output 字段
+                                if tool_name == "code_interpreter" and "output" in data:
+                                    tool_output = data["output"]
+                                # 对于其他工具，可以提取关键信息
+                                elif isinstance(data, dict):
+                                    # 尝试提取有用的信息
+                                    tool_output = str(data)[:200]  # 限制长度
+                            break
+                    
+                    if tool_output:
+                        results_summary.append(f"✅ {desc}\n   结果: {tool_output}")
+                        success_count += 1
+                    else:
+                        success_count += 1
                 elif status == "failed":
                     # 失败任务展示关键信息
                     error = task.get("error", "未知错误")
@@ -110,8 +132,19 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                     edit_summaries.append(f"- {op_type}: {reasoning}")
                 edit_text = "\n\n编辑操作:\n" + "\n".join(edit_summaries)
             
+            # 构建上下文信息文本
+            context_text = ""
+            if context:
+                work_id = context.get("work_id")
+                current_chapter = context.get("current_chapter")
+                
+                if work_id:
+                    context_text += f"\n当前作品ID: {work_id}"
+                if current_chapter:
+                    context_text += f"\n当前章节ID: {current_chapter}"
+            
             # 生成最终响应
-            system_prompt = """你是一个AI助手。根据任务执行情况生成友好的响应。
+            system_prompt = """你是一个AI小说创作助手。根据任务执行情况和小说上下文生成友好的响应。
 
 **绝对禁止的行为**：
 1. ❌ 绝对不能编造或虚构任何工具调用的结果
@@ -124,23 +157,45 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 2. ✅ 对于标记为"❌"的任务，必须说明失败原因
 3. ✅ 对于标记为"⏸️"的任务，必须说明未执行
 4. ✅ 保持100%的诚实和准确性
+5. ✅ 使用小说上下文信息（如果提供）来生成更准确的回复
 
 **示例**：
 如果只执行了 get_chapter_tree 和 analyze_consistency，绝对不能说"已删除章节"。
 只能说"已查看章节树"和"已分析一致性"。"""
             
+            # 构建对话历史文本
+            history_text = ""
+            if conversation_history:
+                history_text = "\n\n对话历史（最近几轮）:"
+                for msg in conversation_history[-6:]:  # 只显示最近3轮对话
+                    role = "用户" if msg.get("role") == "user" else "助手"
+                    content = msg.get("content", "")[:100]  # 限制长度
+                    history_text += f"\n{role}: {content}"
+            
             user_prompt = f"""用户请求: {user_input}
+{context_text}
+{history_text}
 
 实际执行的任务（每个任务前的符号表示真实状态）:
 {results_text}
 {edit_text}
 
-请严格按照上述任务的真实执行状态生成回复，**绝对不能编造任何未执行的操作**:"""
+请严格按照上述任务的真实执行状态、小说上下文和对话历史生成回复，**绝对不能编造任何未执行的操作**:"""
             
+            # 构建消息列表（包含对话历史）
             messages = [
-                Message(role="system", content=system_prompt),
-                Message(role="user", content=user_prompt)
+                Message(role="system", content=system_prompt)
             ]
+            
+            # 添加对话历史（最近4轮）
+            for msg in conversation_history[-8:]:
+                messages.append(Message(
+                    role=msg.get("role"),
+                    content=msg.get("content", "")
+                ))
+            
+            # 添加当前请求
+            messages.append(Message(role="user", content=user_prompt))
             
             response = await llm.chat(messages, temperature=0.7, max_tokens=400)
             final_output = response.content.strip()

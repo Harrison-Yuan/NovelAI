@@ -62,6 +62,9 @@ class AgentState(TypedDict, total=False):
     session_id: str
     user_input: str
     
+    # 对话历史
+    conversation_history: List[Dict[str, Any]]  # 对话历史消息列表
+    
     # 小说上下文
     context: Dict[str, Any]  # NovelContext 的字典形式
     
@@ -130,6 +133,7 @@ def create_initial_state(
         user_id=user_id,
         session_id=session_id,
         user_input=user_input,
+        conversation_history=[],  # 初始化为空列表
         context=context.dict(),
         intent=None,
         intent_confidence=0.0,

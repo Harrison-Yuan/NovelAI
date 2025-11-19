@@ -33,6 +33,9 @@ from app.novel_tools.chapter_tools import (
 from app.novel_tools.content_generator import (
     generate_chapter_content_tool
 )
+from app.novel_tools.code_interpreter_tool import (
+    code_interpreter_tool
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -68,6 +71,8 @@ def register_novel_tools():
         update_chapter_content_tool,
         # 内容生成工具
         generate_chapter_content_tool,
+        # 系统工具
+        code_interpreter_tool,
     ]
     
     registered_count = 0
