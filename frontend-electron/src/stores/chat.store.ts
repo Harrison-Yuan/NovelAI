@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { devtools } from 'zustand/middleware'
+import { devtools, persist, createJSONStorage } from 'zustand/middleware'
 
 // 编辑操作类型
 export interface EditOperation {
@@ -41,7 +41,14 @@ export interface ChatMessage {
   }
 }
 
-// 会话类型
+// 作品会话类型（按作品隔离）
+export interface WorkChatSession {
+  workId: string
+  messages: ChatMessage[]
+  lastUpdated: Date
+}
+
+// 会话类型（已废弃，保留兼容性）
 export interface ChatSession {
   id: string
   title: string
@@ -58,8 +65,15 @@ export interface ChatSession {
 // WebSocket 连接状态
 export type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error'
 
+// 本地存储的最大消息数
+const MAX_MESSAGES_PER_WORK = 1000
+
 interface ChatState {
-  // 会话列表
+  // 按作品存储的会话（新架构）
+  workSessions: Record<string, WorkChatSession>
+  currentWorkId: string | null
+  
+  // 旧的会话列表（保留兼容性，已废弃）
   sessions: ChatSession[]
   currentSessionId: string | null
   
@@ -84,13 +98,22 @@ interface ChatState {
   setChatPanelOpen: (open: boolean) => void
   toggleChatPanel: () => void
   
-  // Session actions
+  // 作品会话操作（新架构）
+  switchWork: (workId: string) => void
+  addWorkMessage: (message: Omit<ChatMessage, 'id' | 'timestamp'>) => string
+  updateWorkMessage: (messageId: string, content: string) => void
+  appendToWorkMessage: (messageId: string, chunk: string) => void
+  updateWorkMessageMetadata: (messageId: string, metadata: any) => void
+  clearWorkHistory: (workId?: string) => void
+  getWorkMessages: () => ChatMessage[]
+  
+  // Session actions（旧架构，保留兼容性）
   createSession: (metadata?: ChatSession['metadata']) => string
   deleteSession: (sessionId: string) => void
   setCurrentSession: (sessionId: string) => void
   updateSessionTitle: (sessionId: string, title: string) => void
   
-  // Message actions
+  // Message actions（旧架构）
   addMessage: (sessionId: string, message: Omit<ChatMessage, 'id' | 'timestamp'>) => string
   updateMessage: (sessionId: string, messageId: string, content: string) => void
   deleteMessage: (sessionId: string, messageId: string) => void
@@ -114,23 +137,168 @@ interface ChatState {
 
 export const useChatStore = create<ChatState>()(
   devtools(
-    (set, get) => ({
-      // 初始状态
-      sessions: [],
-      currentSessionId: null,
-      wsStatus: 'disconnected',
-      sseStatus: 'disconnected',
-      currentInput: '',
-      streamingMessageId: null,
-      isLoading: false,
-      chatPanelOpen: true,
+    persist(
+      (set, get) => ({
+        // 初始状态
+        workSessions: {},
+        currentWorkId: null,
+        sessions: [],
+        currentSessionId: null,
+        wsStatus: 'disconnected',
+        sseStatus: 'disconnected',
+        currentInput: '',
+        streamingMessageId: null,
+        isLoading: false,
+        chatPanelOpen: true,
 
-      // Input actions
-      setCurrentInput: (input) => set({ currentInput: input }),
-      
-      setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
-      
-      toggleChatPanel: () => set((state) => ({ chatPanelOpen: !state.chatPanelOpen })),
+        // Input actions
+        setCurrentInput: (input) => set({ currentInput: input }),
+        
+        setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
+        
+        toggleChatPanel: () => set((state) => ({ chatPanelOpen: !state.chatPanelOpen })),
+
+        // 作品会话操作（新架构）
+        switchWork: (workId) => {
+          set({ currentWorkId: workId })
+          
+          // 如果该作品还没有会话，创建一个
+          const state = get()
+          if (!state.workSessions[workId]) {
+            set((state) => ({
+              workSessions: {
+                ...state.workSessions,
+                [workId]: {
+                  workId,
+                  messages: [],
+                  lastUpdated: new Date()
+                }
+              }
+            }))
+          }
+        },
+
+        addWorkMessage: (message) => {
+          const workId = get().currentWorkId
+          if (!workId) {
+            console.warn('No current work selected')
+            return ''
+          }
+
+          const messageId = `msg-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+          const newMessage: ChatMessage = {
+            ...message,
+            id: messageId,
+            timestamp: new Date(),
+          }
+
+          set((state) => {
+            const session = state.workSessions[workId] || {
+              workId,
+              messages: [],
+              lastUpdated: new Date()
+            }
+
+            const updatedMessages = [...session.messages, newMessage]
+            
+            // 自动清理：只保留最近 MAX_MESSAGES_PER_WORK 条
+            const trimmedMessages = updatedMessages.length > MAX_MESSAGES_PER_WORK
+              ? updatedMessages.slice(-MAX_MESSAGES_PER_WORK)
+              : updatedMessages
+
+            return {
+              workSessions: {
+                ...state.workSessions,
+                [workId]: {
+                  ...session,
+                  messages: trimmedMessages,
+                  lastUpdated: new Date()
+                }
+              }
+            }
+          })
+
+          return messageId
+        },
+
+        updateWorkMessage: (messageId, content) => {
+          const workId = get().currentWorkId
+          if (!workId) return
+
+          set((state) => ({
+            workSessions: {
+              ...state.workSessions,
+              [workId]: {
+                ...state.workSessions[workId],
+                messages: state.workSessions[workId].messages.map((msg) =>
+                  msg.id === messageId ? { ...msg, content } : msg
+                ),
+                lastUpdated: new Date()
+              }
+            }
+          }))
+        },
+
+        appendToWorkMessage: (messageId, chunk) => {
+          const workId = get().currentWorkId
+          if (!workId) return
+
+          set((state) => ({
+            workSessions: {
+              ...state.workSessions,
+              [workId]: {
+                ...state.workSessions[workId],
+                messages: state.workSessions[workId].messages.map((msg) =>
+                  msg.id === messageId ? { ...msg, content: msg.content + chunk } : msg
+                ),
+                lastUpdated: new Date()
+              }
+            }
+          }))
+        },
+
+        updateWorkMessageMetadata: (messageId, metadata) => {
+          const workId = get().currentWorkId
+          if (!workId) return
+
+          set((state) => ({
+            workSessions: {
+              ...state.workSessions,
+              [workId]: {
+                ...state.workSessions[workId],
+                messages: state.workSessions[workId].messages.map((msg) =>
+                  msg.id === messageId
+                    ? { ...msg, metadata: { ...msg.metadata, ...metadata } }
+                    : msg
+                ),
+                lastUpdated: new Date()
+              }
+            }
+          }))
+        },
+
+        clearWorkHistory: (workId) => {
+          const targetWorkId = workId || get().currentWorkId
+          if (!targetWorkId) return
+
+          set((state) => ({
+            workSessions: {
+              ...state.workSessions,
+              [targetWorkId]: {
+                workId: targetWorkId,
+                messages: [],
+                lastUpdated: new Date()
+              }
+            }
+          }))
+        },
+
+        getWorkMessages: () => {
+          const workId = get().currentWorkId
+          if (!workId) return []
+          
+          return get().workSessions[workId]?.messages || []
+        },
 
       // Session actions
       createSession: (metadata) => {
@@ -316,6 +484,16 @@ export const useChatStore = create<ChatState>()(
         }
       },
     }),
+      {
+        name: 'novel-chat-sessions',
+        storage: createJSONStorage(() => localStorage),
+        // 只持久化作品会话，不持久化连接状态等临时数据
+        partialize: (state) => ({
+          workSessions: state.workSessions,
+          currentWorkId: state.currentWorkId,
+        }),
+      }
+    ),
     {
       name: 'ChatStore',
     }

@@ -344,8 +344,14 @@ async def handle_agent_message(
     try:
         logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
         
-        # 保存用户消息到对话历史
-        append_message(session_id, "user", user_input, user_id=user_id)
+        # 获取 work_id
+        work_id = context_data.get('work_id', '')
+        if not work_id:
+            logger.warning(f"No work_id in context, using session_id as fallback")
+            work_id = session_id
+        
+        # 保存用户消息到对话历史（按作品隔离）
+        append_message(user_id, work_id, "user", user_input)
         
         # 发送处理中状态
         await connection_manager.send_status(
@@ -374,8 +380,8 @@ async def handle_agent_message(
         # 存储 db 和 user 到全局存储
         context_store.set(session_id, db, user)
         
-        # 获取对话历史（最近10条）
-        conversation_history = get_history(session_id, limit=10)
+        # 获取对话历史（按作品隔离，最近10条）
+        conversation_history = get_history(user_id, work_id, limit=10)
         
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
@@ -406,9 +412,9 @@ async def handle_agent_message(
                 if isinstance(node_output, dict) and "final_output" in node_output:
                     final_output = node_output["final_output"]
         
-        # 保存 AI 回复到对话历史
+        # 保存 AI 回复到对话历史（按作品隔离）
         if final_output:
-            append_message(session_id, "assistant", final_output, user_id=user_id)
+            append_message(user_id, work_id, "assistant", final_output)
         
         # 发送完成消息
         await connection_manager.send_complete(
