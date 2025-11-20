@@ -3,7 +3,7 @@ LLM 提供商基类
 """
 
 from abc import ABC, abstractmethod
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, AsyncGenerator
 from pydantic import BaseModel
 
 
@@ -44,6 +44,17 @@ class LLMProvider(ABC):
         **kwargs
     ) -> LLMResponse:
         """聊天完成"""
+        pass
+    
+    @abstractmethod
+    async def stream_chat(
+        self,
+        messages: List[Message],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式聊天完成"""
         pass
     
     def get_model(self):

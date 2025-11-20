@@ -690,19 +690,35 @@ async def sse_event_generator(
                         status=step_data.get("status", "pending")
                     )
             
-            # 文本块
+            # 流式文本块 - 根据节点类型决定事件类型
             if "output_chunks" in node_output and node_output.get("output_chunks"):
                 chunks = node_output["output_chunks"]
-                logger.info(f"📤 发送 {len(chunks)} 个文本块")
+                logger.info(f"📤 发送 {len(chunks)} 个文本块 (节点: {node_name})")
                 
-                is_final = node_name == "stream_output"
+                # 根据节点类型决定事件类型和分类
+                if node_name == "analyze_intent":
+                    event_type = "thinking_chunk"
+                    category = "internal_analysis"
+                    logger.debug(f"  → 意图分析思考块")
+                elif node_name == "plan_tasks":
+                    event_type = "planning_chunk"
+                    category = "internal_analysis"
+                    logger.debug(f"  → 任务规划思考块")
+                elif node_name == "stream_output":
+                    event_type = "final_summary_chunk"
+                    category = "user_facing"
+                    logger.debug(f"  → 最终总结块")
+                else:
+                    event_type = "text_chunk"
+                    category = "internal_analysis"
+                
                 for chunk in chunks:
                     yield sse_event(
-                        "final_summary" if is_final else "text_chunk", 
+                        event_type,
                         content=chunk,
-                        category="user_facing" if is_final else "internal_analysis"
+                        category=category
                     )
-                    await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.01)  # 模拟打字效果
             
             # 工具执行结果（只处理当前执行的工具，避免重复发送）
             current_results = node_output.get("current_tool_result") or node_output.get("tool_results")

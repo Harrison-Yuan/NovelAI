@@ -76,13 +76,17 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
             Message(role="user", content=user_prompt)
         ]
         
-        # 调用 LLM
-        response = await llm.chat(messages, temperature=0.3, max_tokens=200)
-        
-        # 解析响应
+        # 使用流式调用
         import json
+        thinking_chunks = []
+        async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=200):
+            thinking_chunks.append(chunk)
+        
+        # 解析完整响应
+        full_response = "".join(thinking_chunks)
+        
         try:
-            result = json.loads(response.content.strip())
+            result = json.loads(full_response.strip())
             intent = result.get("intent", "chat")
             confidence = result.get("confidence", 0.5)
             reasoning = result.get("reasoning", "")
@@ -99,8 +103,7 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
             "intent": intent,
             "intent_confidence": confidence,
             "llm_response": reasoning,
-            # 不再输出分析内容到前端
-            # 这些信息仅用于内部日志
+            "output_chunks": thinking_chunks,  # 用于 SSE 推送思考过程
             "thinking": f"分析用户意图: {reasoning}"
         }
         

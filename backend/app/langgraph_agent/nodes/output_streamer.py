@@ -56,14 +56,12 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                 Message(role="user", content=user_prompt)
             ]
             
-            response = await llm.chat(messages, temperature=0.8, max_tokens=500)
-            final_output = response.content.strip()
-            
-            # 将输出分成小块，用于流式推送
+            # 使用流式调用
             output_chunks = []
-            chunk_size = 20  # 每块字符数
-            for i in range(0, len(final_output), chunk_size):
-                output_chunks.append(final_output[i:i+chunk_size])
+            async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=500):
+                output_chunks.append(chunk)
+            
+            final_output = "".join(output_chunks)
             
         else:
             # 有任务执行，总结结果
@@ -197,14 +195,12 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 添加当前请求
             messages.append(Message(role="user", content=user_prompt))
             
-            response = await llm.chat(messages, temperature=0.7, max_tokens=400)
-            final_output = response.content.strip()
-            
-            # 将输出分成小块，用于流式推送
+            # 使用流式调用
             output_chunks = []
-            chunk_size = 20  # 每块字符数
-            for i in range(0, len(final_output), chunk_size):
-                output_chunks.append(final_output[i:i+chunk_size])
+            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=400):
+                output_chunks.append(chunk)
+            
+            final_output = "".join(output_chunks)
         
         logger.info(f"✅ 输出生成完成: {len(final_output)} 字符")
         

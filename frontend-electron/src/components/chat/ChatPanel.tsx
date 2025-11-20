@@ -3,8 +3,8 @@ import { useChatStore } from '@/stores/chat.store'
 import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
-import { PhaseCard } from './PhaseCard'
 import { TaskList } from './TaskList'
+import { MessageCard } from './MessageCard'
 import type { ChatMessage } from '@/types/chat.types'
 import {
   Send,
@@ -29,14 +29,31 @@ export function ChatPanel() {
   
   const [messages, setMessages] = useState<ChatMessage[]>([])
   
+  // 为历史消息添加折叠状态控制
+  const handleToggleThinking = (messageId: string) => {
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, isThinkingCollapsed: !msg.isThinkingCollapsed }
+        : msg
+    ))
+  }
+  
+  const handleTogglePlanning = (messageId: string) => {
+    setMessages(prev => prev.map(msg => 
+      msg.id === messageId 
+        ? { ...msg, isPlanningCollapsed: !msg.isPlanningCollapsed }
+        : msg
+    ))
+  }
+  
   const {
-    isStreaming,
-    currentPhase,
-    textBuffer,
-    phases,
+    currentMessage,
     tasks,
     streamingChapter,
+    isStreaming,
     send,
+    toggleThinkingCollapsed,
+    togglePlanningCollapsed
   } = useChatStream({
     onMessageComplete: (message) => {
       setMessages(prev => [...prev, message])
@@ -185,8 +202,7 @@ export function ChatPanel() {
               <div
                 key={message.id}
                 className={cn(
-                  'px-4 message-fade-in',
-                  message.role === 'user' ? 'flex justify-end' : ''
+                  message.role === 'user' ? 'flex justify-end px-4' : ''
                 )}
               >
                 {message.role === 'user' ? (
@@ -197,77 +213,36 @@ export function ChatPanel() {
                     </div>
                   </div>
                 ) : (
-                  /* AI 消息 - 新的结构化展示 */
-                  <div className="w-full space-y-3 message-animate-assistant">
-                    {/* 阶段卡片 */}
-                    {message.phases?.map((phase, index) => (
-                      <PhaseCard 
-                        key={phase?.id || `msg-${message.id}-phase-${index}-${phase?.name || 'unknown'}`} 
-                        phase={phase} 
-                      />
-                    ))}
-                    
-                    {/* 最终文本内容 */}
-                    {message.content && (
-                      <div className="text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
-                        {message.content}
-                      </div>
-                    )}
-                    
-                    {/* 耗时 */}
-                    {(message.duration_ms ?? 0) > 0 && (
-                      <div className="text-[10px] text-muted-foreground/60">
-                        总耗时: {Math.round(message.duration_ms! / 1000)}s
-                      </div>
-                    )}
-
-                    {/* 时间戳 */}
-                    <div className="text-[10px] text-muted-foreground/60">
-                      {new Date(message.timestamp).toLocaleTimeString()}
-                    </div>
-                  </div>
+                  /* AI 消息 - 使用统一的 MessageCard 组件 */
+                  <MessageCard 
+                    message={message}
+                    onToggleThinking={() => handleToggleThinking(message.id)}
+                    onTogglePlanning={() => handleTogglePlanning(message.id)}
+                  />
                 )}
               </div>
             ))}
             
-            {/* 当前流式消息 */}
-            {isStreaming && (
-              <div className="px-4 py-3 message-fade-in">
-                <div className="w-full space-y-1 message-animate-assistant">
-                  {/* 已完成的阶段 */}
-                  {phases.map((phase, index) => {
-                    // 确保 key 唯一：使用 id，如果没有则用 index + name + startTime + status
-                    const key = phase?.id || `phase-${index}-${phase?.name || 'unknown'}-${phase?.startTime || Date.now()}-${phase?.status || 'unknown'}`
-                    return phase ? <PhaseCard key={key} phase={phase} /> : null
-                  })}
-                  
-                  {/* 当前阶段 - 使用特殊的 key 前缀避免与已完成阶段冲突 */}
-                  {currentPhase && (
-                    <PhaseCard key={`current-${currentPhase.id || currentPhase.name}`} phase={currentPhase} isActive />
-                  )}
-                  
-                  {/* 章节内容生成进度 */}
-                  {streamingChapter && (
-                    <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-                      <div className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>正在生成《{streamingChapter.title}》内容...</span>
-                        <span className="text-xs text-blue-600 dark:text-blue-400">
-                          {streamingChapter.content.length} 字
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* 文本缓冲区 - 总结内容 */}
-                  {textBuffer && (
-                    <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
-                      <div className="text-[15px] leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
-                        {textBuffer}
-                        <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
-                      </div>
-                    </div>
-                  )}
+            {/* 当前流式消息 - 只显示正在流式输出的消息 */}
+            {currentMessage && currentMessage.isStreaming && (
+              <MessageCard 
+                message={currentMessage}
+                onToggleThinking={toggleThinkingCollapsed}
+                onTogglePlanning={togglePlanningCollapsed}
+              />
+            )}
+            
+            {/* 章节内容生成进度 */}
+            {streamingChapter && (
+              <div className="px-4 py-3">
+                <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
+                  <div className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>正在生成《{streamingChapter.title}》内容...</span>
+                    <span className="text-xs text-blue-600 dark:text-blue-400">
+                      {streamingChapter.content.length} 字
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

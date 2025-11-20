@@ -217,19 +217,23 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
             Message(role="user", content=user_prompt)
         ]
         
-        # 调用 LLM（增加 max_tokens 以支持复杂任务规划）
+        # 使用流式调用（增加 max_tokens 以支持复杂任务规划）
         # DeepSeek Chat (deepseek-chat) 的最大输出限制是 8000 tokens
-        response = await llm.chat(messages, temperature=0.5, max_tokens=8000)
-        
-        # 解析响应
         import json
         import re
         
-        logger.debug(f"LLM 响应长度: {len(response.content)}, 前200字符: {response.content[:200]}")
+        planning_chunks = []
+        async for chunk in llm.stream_chat(messages, temperature=0.5, max_tokens=8000):
+            planning_chunks.append(chunk)
+        
+        # 解析完整响应
+        full_response = "".join(planning_chunks)
+        
+        logger.debug(f"LLM 响应长度: {len(full_response)}, 前200字符: {full_response[:200]}")
         
         try:
             # 尝试提取 JSON（可能被包裹在 markdown 代码块中）
-            content = response.content.strip()
+            content = full_response.strip()
             
             # 移除可能的 markdown 代码块标记
             if content.startswith("```"):
@@ -294,6 +298,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
                 "tasks": tasks,
                 "current_task_index": 0,
                 "reasoning_chain": reasoning_chain,  # 新增：返回推理链
+                "output_chunks": planning_chunks,  # 用于 SSE 推送规划过程
                 "thinking": f"规划了 {len(tasks)} 个任务来完成用户请求"
             }
             

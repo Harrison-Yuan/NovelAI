@@ -45,6 +45,18 @@ export interface ChatMessage {
   reasoning_chain?: ReasoningStep[]
   duration_ms?: number
   session_id?: string
+  
+  // 流式状态
+  isStreaming?: boolean  // 是否正在流式输出
+  
+  // 思考过程（可折叠）
+  thinkingProcess?: string  // 意图分析思考
+  planningProcess?: string  // 任务规划思考
+  isThinkingCollapsed?: boolean  // 思考过程是否折叠
+  isPlanningCollapsed?: boolean  // 规划过程是否折叠
+  
+  // 工具执行列表（按顺序展示）
+  toolExecutions?: ToolExecution[]
 }
 
 // ==================== 状态图标映射 ====================

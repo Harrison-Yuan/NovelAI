@@ -36,6 +36,9 @@ export type SSEEventType =
   | 'session_start'           // 会话开始
   | 'phase_start'             // 阶段开始
   | 'phase_complete'          // 阶段完成
+  | 'thinking_chunk'          // 思考过程块（意图分析）
+  | 'planning_chunk'          // 规划过程块（任务规划）
+  | 'final_summary_chunk'     // 最终总结块（逐字显示）
   | 'reasoning_step'          // 推理步骤（内部分析，不展示）
   | 'tool_complete'           // 工具执行完成
   | 'text_chunk'              // 文本块（中间分析内容，不展示）
