@@ -225,6 +225,59 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         
         tool_results.append(tool_result)
         
+        # 🔥 动态任务生成：如果是 get_chapter_tree，检查是否需要生成后续任务
+        if result.success and tool_name == "get_chapter_tree":
+            # 检查下一个任务是否是 generate_chapter_content
+            if current_index + 1 < len(tasks):
+                next_task = tasks[current_index + 1]
+                if next_task.get("tool_name") == "generate_chapter_content":
+                    # 检查是否只有少量示例任务（< 5个生成任务）
+                    generate_tasks_count = sum(
+                        1 for t in tasks[current_index + 1:] 
+                        if t.get("tool_name") == "generate_chapter_content"
+                    )
+                    
+                    if generate_tasks_count < 5 and result.data:
+                        # 动态生成所有章节的任务
+                        logger.info(f"🔄 检测到批量生成需求，动态生成所有章节任务...")
+                        
+                        volumes = result.data.get("volumes", [])
+                        new_tasks = []
+                        task_id_counter = len(tasks) + 1
+                        
+                        for volume in volumes:
+                            chapters = volume.get("chapters", [])
+                            for chapter in chapters:
+                                # 注意：get_chapter_tree 返回的字段名是 chapter_id，不是 id
+                                chapter_id = chapter.get("chapter_id") or chapter.get("id")
+                                chapter_title = chapter.get("title", "未命名章节")
+                                volume_title = volume.get("title", "未命名卷")
+                                
+                                # 获取目标字数（从第一个示例任务中获取）
+                                target_word_count = next_task.get("tool_args", {}).get("target_word_count", 2000)
+                                
+                                new_task = {
+                                    "task_id": str(task_id_counter),
+                                    "description": f"为{volume_title}{chapter_title}生成{target_word_count}字内容",
+                                    "tool_name": "generate_chapter_content",
+                                    "tool_args": {
+                                        "chapter_id": chapter_id,
+                                        "target_word_count": target_word_count
+                                    },
+                                    "status": "pending"
+                                }
+                                new_tasks.append(new_task)
+                                task_id_counter += 1
+                        
+                        # 移除原有的示例任务，替换为完整任务列表
+                        tasks = tasks[:current_index + 1] + new_tasks
+                        logger.info(f"✅ 动态生成了 {len(new_tasks)} 个章节生成任务")
+                        
+                        # 调试：打印前3个任务
+                        for i, task in enumerate(new_tasks[:3], 1):
+                            logger.debug(f"   任务{i}: {task.get('description')}")
+                            logger.debug(f"   参数: {task.get('tool_args')}")
+        
         # 更新任务状态和推理链
         reasoning_chain = state.get("reasoning_chain", [])
         

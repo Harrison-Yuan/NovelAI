@@ -49,6 +49,9 @@ dependencies = [
     "python-socketio>=5.14.3",
     # Code Interpreter
     "e2b-code-interpreter>=1.0.4",
+    # Search Services
+    "elasticsearch==8.11.0",
+    "qdrant-client>=1.7.0",
 ]
 
 [build-system]

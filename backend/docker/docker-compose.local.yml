@@ -186,6 +186,72 @@ services:
         max-size: ${LOG_MAX_SIZE:-10m}
         max-file: ${LOG_MAX_FILE:-3}
 
+  # Elasticsearch 全文搜索引擎
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: ${ELASTICSEARCH_CONTAINER_NAME:-ainovel-elasticsearch}
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - TZ=Asia/Shanghai
+      # 性能优化
+      - bootstrap.memory_lock=true
+      - cluster.name=${ELASTICSEARCH_CLUSTER_NAME:-ainovel-cluster}
+      - node.name=${ELASTICSEARCH_NODE_NAME:-ainovel-node-1}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+      - "${ELASTICSEARCH_TRANSPORT_PORT:-9300}:9300"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - ${DOCKER_NETWORK_NAME:-ainovel-network}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-10m}
+        max-file: ${LOG_MAX_FILE:-3}
+
+  # Qdrant 向量数据库
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ${QDRANT_CONTAINER_NAME:-ainovel-qdrant}
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "${QDRANT_HTTP_PORT:-6333}:6333"  # HTTP API
+      - "${QDRANT_GRPC_PORT:-6334}:6334"  # gRPC API
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6333/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ${DOCKER_NETWORK_NAME:-ainovel-network}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-10m}
+        max-file: ${LOG_MAX_FILE:-3}
+
 # 数据卷
 volumes:
   postgres_data:
@@ -200,6 +266,12 @@ volumes:
   pgadmin_data:
     driver: local
     name: ${PGADMIN_VOLUME_NAME:-ainovel-pgadmin-data}
+  elasticsearch_data:
+    driver: local
+    name: ${ELASTICSEARCH_VOLUME_NAME:-ainovel-elasticsearch-data}
+  qdrant_data:
+    driver: local
+    name: ${QDRANT_VOLUME_NAME:-ainovel-qdrant-data}
 
 # 网络
 networks:

@@ -2,8 +2,8 @@
 章节和卷管理 API 端点
 """
 
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status, Query, BackgroundTasks, Body
 from sqlalchemy.orm import Session
 from datetime import datetime
 
@@ -15,6 +15,7 @@ from app.schemas.work import (
     ChapterCreate, ChapterUpdate, ChapterResponse
 )
 from app.schemas.base import ApiResponse
+from app.services.search.chapter_indexer import get_chapter_indexer
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -462,16 +463,17 @@ def update_chapter(
         )
 
 @router.patch("/works/{work_id}/chapters/{chapter_id}/content", response_model=ApiResponse)
-def save_chapter_content(
+async def save_chapter_content(
     work_id: str,
     chapter_id: str,
     content: str = Body(...),
     word_count: int = Body(...),
+    background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    保存章节内容
+    保存章节内容（异步索引）
     
     - **work_id**: 作品ID
     - **chapter_id**: 章节ID
@@ -502,10 +504,23 @@ def save_chapter_content(
         
         logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
         
+        # 后台异步索引
+        if background_tasks:
+            background_tasks.add_task(
+                index_chapter_background,
+                chapter_id=chapter.id,
+                work_id=chapter.work_id,
+                user_id=chapter.user_id,
+                title=chapter.title,
+                content=chapter.content,
+                word_count=chapter.word_count
+            )
+        
         return {
             "success": True,
             "message": "章节内容保存成功",
-            "data": ChapterResponse.from_orm(chapter)
+            "data": ChapterResponse.from_orm(chapter),
+            "indexing": True  # 告诉前端正在索引
         }
         
     except HTTPException:
@@ -517,6 +532,32 @@ def save_chapter_content(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"保存章节内容失败: {str(e)}"
         )
+
+
+async def index_chapter_background(
+    chapter_id: str,
+    work_id: str,
+    user_id: int,
+    title: str,
+    content: str,
+    word_count: int
+):
+    """后台索引任务（带错误处理）"""
+    try:
+        indexer = await get_chapter_indexer()
+        result = await indexer.index_chapter(
+            chapter_id=chapter_id,
+            work_id=work_id,
+            user_id=user_id,
+            title=title,
+            content=content,
+            word_count=word_count
+        )
+        logger.info(f"✅ 章节索引完成: {chapter_id}, 结果: {result['status']}")
+    except Exception as e:
+        # 索引失败不影响章节保存，只记录错误
+        logger.error(f"❌ 索引章节失败 {chapter_id}: {e}")
+        # 不抛出异常，避免影响后续任务
 
 @router.delete("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
 def delete_chapter(

@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.endpoints import (
     users, works, materials, outlines, characters, worldbuilding, 
-    payments, storage, deepseek, conflict_systems, ws_agent, chapters, works_simple, outline_import
+    payments, storage, deepseek, conflict_systems, ws_agent, chapters, works_simple, outline_import, search
 )
 
 # 创建API路由器
@@ -25,3 +25,4 @@ api_router.include_router(conflict_systems.router, prefix="/conflict-systems", t
 api_router.include_router(payments.router, prefix="/payment", tags=["payment"]) 
 api_router.include_router(storage.router, prefix="/storage", tags=["storage"])
 api_router.include_router(deepseek.router, prefix="/deepseek", tags=["deepseek"])
+api_router.include_router(search.router, prefix="/search", tags=["search"])

@@ -240,3 +240,21 @@ PLAN_PRICES = settings.get("AINOVEL_PLAN_PRICES", {
     "pro": {"monthly": 39.99, "yearly": 399.99},
     "enterprise": {"monthly": 99.99, "yearly": 999.99}
 }, dict)
+
+# Elasticsearch 配置
+ELASTICSEARCH_URL = settings.get("ELASTICSEARCH_URL", "http://localhost:9200", str)
+ELASTICSEARCH_INDEX_PREFIX = settings.get("ELASTICSEARCH_INDEX_PREFIX", "ainovel", str)
+ELASTICSEARCH_ENABLED = settings.get("ELASTICSEARCH_ENABLED", True, bool)  # 是否启用索引
+
+# Qdrant 配置
+QDRANT_HOST = settings.get("QDRANT_HOST", "localhost", str)
+QDRANT_PORT = settings.get("QDRANT_PORT", 6333, int)
+QDRANT_COLLECTION_PREFIX = settings.get("QDRANT_COLLECTION_PREFIX", "ainovel", str)
+QDRANT_ENABLED = settings.get("QDRANT_ENABLED", True, bool)  # 是否启用向量索引
+
+# DeepSeek API 配置
+DEEPSEEK_API_KEY = settings.get("DEEPSEEK_API_KEY", "", str)
+DEEPSEEK_API_BASE = settings.get("DEEPSEEK_API_BASE", "https://api.deepseek.com/v1", str)
+DEEPSEEK_CHAT_MODEL = settings.get("DEEPSEEK_CHAT_MODEL", "deepseek-chat", str)
+DEEPSEEK_EMBEDDING_MODEL = settings.get("DEEPSEEK_EMBEDDING_MODEL", "deepseek-embedding", str)
+DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)  # 是否启用 DeepSeek 服务

@@ -174,6 +174,19 @@ def create_app() -> FastAPI:
         await async_task_service.start()
         logger.info("异步任务服务已启动")
         
+        # 初始化搜索服务
+        try:
+            from app.services.search.chapter_indexer import get_chapter_indexer
+            from app.services.search.novel_context_manager import get_context_manager
+            
+            indexer = await get_chapter_indexer()
+            logger.info("章节索引器已初始化")
+            
+            context_manager = await get_context_manager()
+            logger.info("上下文管理器已初始化")
+        except Exception as e:
+            logger.warning(f"搜索服务初始化失败（可选服务）: {e}")
+        
         logger.info("应用启动完成")
     
     # 添加应用关闭事件
