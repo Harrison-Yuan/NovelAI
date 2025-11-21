@@ -23,7 +23,7 @@ from app.novel_tools.analyzer_tools import (
 )
 from app.novel_tools.chapter_tools import (
     get_chapter_tree_tool,
-    get_current_chapter_tool,
+    get_chapter_content_tool,
     create_volume_tool,
     create_chapter_tool,
     create_volumes_and_chapters_tool,
@@ -63,7 +63,7 @@ def register_novel_tools():
         analyze_content_tool,
         # 章节管理工具
         get_chapter_tree_tool,
-        get_current_chapter_tool,
+        get_chapter_content_tool,
         create_volume_tool,
         create_chapter_tool,
         create_volumes_and_chapters_tool,

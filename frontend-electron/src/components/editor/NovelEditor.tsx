@@ -2,10 +2,11 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import CharacterCount from '@tiptap/extension-character-count'
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
 import { useEditorSettingsStore } from '@/stores/editorSettings.store'
+import { countWords } from '@/utils/wordCount'
 
 export function NovelEditor() {
   const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
@@ -109,8 +110,11 @@ export function NovelEditor() {
     }
   }, [])
 
-  // 计算字数（不包括空格和换行）
-  const wordCount = editor?.storage.characterCount.characters() || 0
+  // 计算字数（使用统一的字数统计工具）
+  const wordCount = useMemo(() => {
+    if (!currentChapter?.content) return 0
+    return countWords(currentChapter.content)
+  }, [currentChapter?.content])
 
   if (!editor || !currentChapter) {
     return null

@@ -159,12 +159,12 @@ export const useNovelStore = create<NovelState>()(
           set((state) => {
             if (!state.currentNovel) return state
             
+            // 注意：这里只更新 content，wordCount 由保存时单独更新
             const updatedChapters = state.currentNovel.chapters.map((ch) =>
               ch.id === chapterId
                 ? { 
                     ...ch, 
-                    content, 
-                    wordCount: content.length,
+                    content,
                     updatedAt: new Date().toISOString() 
                   }
                 : ch
@@ -176,7 +176,7 @@ export const useNovelStore = create<NovelState>()(
                 chapters: updatedChapters,
               },
               currentChapter: state.currentChapter?.id === chapterId
-                ? { ...state.currentChapter, content, wordCount: content.length }
+                ? { ...state.currentChapter, content }
                 : state.currentChapter,
             }
           }),

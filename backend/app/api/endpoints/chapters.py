@@ -324,7 +324,7 @@ def create_chapter(
         
         next_order = (max_order[0] + 1) if max_order else 1
         
-        # 创建章节
+        # 创建章节（字数默认为0，由前端更新）
         chapter = Chapter(
             work_id=work_id,
             volume_id=chapter_data.volume_id,
@@ -332,7 +332,7 @@ def create_chapter(
             title=chapter_data.title,
             content=chapter_data.content or "",
             order=next_order,
-            word_count=len(chapter_data.content or "")
+            word_count=0
         )
         
         db.add(chapter)
@@ -430,12 +430,11 @@ def update_chapter(
                 detail="章节不存在或无权访问"
             )
         
-        # 更新字段
+        # 更新字段（字数由前端通过 save_chapter_content 接口更新）
         if chapter_data.title is not None:
             chapter.title = chapter_data.title
         if chapter_data.content is not None:
             chapter.content = chapter_data.content
-            chapter.word_count = len(chapter_data.content)
         if chapter_data.volume_id is not None:
             chapter.volume_id = chapter_data.volume_id
         if chapter_data.order is not None:
@@ -466,7 +465,8 @@ def update_chapter(
 def save_chapter_content(
     work_id: str,
     chapter_id: str,
-    content: str = Body(..., embed=True),
+    content: str = Body(...),
+    word_count: int = Body(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -476,6 +476,7 @@ def save_chapter_content(
     - **work_id**: 作品ID
     - **chapter_id**: 章节ID
     - **content**: 章节内容
+    - **word_count**: 字数（前端统计）
     """
     try:
         # 验证章节存在且属于当前用户
@@ -491,9 +492,9 @@ def save_chapter_content(
                 detail="章节不存在或无权访问"
             )
         
-        # 更新章节内容和字数
+        # 更新章节内容和字数（字数由前端统计传入）
         chapter.content = content
-        chapter.word_count = len(content)
+        chapter.word_count = word_count
         chapter.updated_at = datetime.utcnow()
         
         db.commit()

@@ -72,11 +72,12 @@ export const novelApi = {
   async saveChapterContent(
     workId: string,
     chapterId: string,
-    content: string
+    content: string,
+    wordCount: number
   ): Promise<Chapter> {
     const response = await apiClient.patch(
       `/api/works/${workId}/chapters/${chapterId}/content`,
-      { content }
+      { content, word_count: wordCount }
     )
     return response.data
   },

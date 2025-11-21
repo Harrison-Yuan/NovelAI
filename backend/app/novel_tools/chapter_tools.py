@@ -134,8 +134,8 @@ async def get_chapter_tree_tool(
 
 
 @tool(
-    name="get_current_chapter",
-    description="获取当前正在编辑的章节内容",
+    name="get_chapter_content",
+    description="获取指定章节的完整内容。支持通过章节ID或章节标题查询。\n\n**使用场景**：\n- 用户询问某个章节写了什么内容\n- 需要查看章节的具体文字\n- 分析章节内容\n\n**参数说明**：\n- 可以使用 chapter_id（精确查询）\n- 也可以使用 chapter_title（模糊匹配，如'第一章'、'序章'等）\n- 如果两者都不提供，返回最新章节",
     category="chapter",
     parameters=[
         {
@@ -146,20 +146,27 @@ async def get_chapter_tree_tool(
         },
         {
             "name": "chapter_id",
-            "type": "integer",
-            "description": "章节ID（可选，如果不提供则返回最新章节）",
+            "type": "string",
+            "description": "章节ID（精确查询，优先使用）",
+            "required": False
+        },
+        {
+            "name": "chapter_title",
+            "type": "string",
+            "description": "章节标题（模糊匹配，如'第一章'、'序章'等）",
             "required": False
         }
     ]
 )
-async def get_current_chapter_tool(
+async def get_chapter_content_tool(
     work_id: str,
     chapter_id: Optional[str] = None,
+    chapter_title: Optional[str] = None,
     db: Session = None,
     user: User = None,
     **kwargs
 ) -> ToolResult:
-    """获取当前章节内容工具"""
+    """获取章节内容工具"""
     try:
         if not db or not user:
             return ToolResult(
@@ -167,7 +174,7 @@ async def get_current_chapter_tool(
                 error="缺少数据库会话或用户信息"
             )
         
-        logger.info(f"Getting chapter: work_id={work_id}, chapter_id={chapter_id}, user_id={user.id}")
+        logger.info(f"Getting chapter: work_id={work_id}, chapter_id={chapter_id}, chapter_title={chapter_title}, user_id={user.id}")
         
         # 验证作品所有权
         work = db.query(Work).filter(
@@ -182,46 +189,149 @@ async def get_current_chapter_tool(
             )
         
         # 获取章节
+        chapter = None
+        
+        # 1. 优先使用 chapter_id（精确查询）
         if chapter_id:
             chapter = db.query(Chapter).filter(
                 Chapter.id == chapter_id,
                 Chapter.work_id == work_id,
                 Chapter.user_id == user.id
             ).first()
+            
+            if not chapter:
+                return ToolResult(
+                    success=False,
+                    error=f"未找到 ID 为 {chapter_id} 的章节"
+                )
+        
+        # 2. 使用 chapter_title（模糊匹配）
+        elif chapter_title:
+            # 先尝试精确匹配
+            chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id,
+                Chapter.title == chapter_title
+            ).first()
+            
+            # 如果精确匹配失败，尝试模糊匹配
+            if not chapter:
+                logger.info(f"精确匹配失败，尝试模糊匹配章节标题: {chapter_title}")
+                all_chapters = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.user_id == user.id
+                ).all()
+                
+                # 中文数字转换
+                chinese_nums = {
+                    '一': '1', '二': '2', '三': '3', '四': '4', '五': '5',
+                    '六': '6', '七': '7', '八': '8', '九': '9', '十': '10',
+                    '十一': '11', '十二': '12', '十三': '13', '十四': '14', '十五': '15',
+                    '十六': '16', '十七': '17', '十八': '18', '十九': '19', '二十': '20'
+                }
+                
+                def normalize_title(t: str) -> str:
+                    """标准化标题：中文数字转阿拉伯数字"""
+                    for cn, num in chinese_nums.items():
+                        t = t.replace(cn, num)
+                    return t.lower().strip()
+                
+                normalized_input = normalize_title(chapter_title)
+                
+                # 尝试多种匹配方式
+                for ch in all_chapters:
+                    normalized_ch = normalize_title(ch.title)
+                    
+                    # 1. 包含匹配
+                    if normalized_input in normalized_ch or normalized_ch in normalized_input:
+                        chapter = ch
+                        logger.info(f"✅ 包含匹配成功: '{chapter_title}' → '{ch.title}'")
+                        break
+                    
+                    # 2. 数字转换后完全匹配
+                    if normalized_input == normalized_ch:
+                        chapter = ch
+                        logger.info(f"✅ 标准化匹配成功: '{chapter_title}' → '{ch.title}'")
+                        break
+            
+            if not chapter:
+                # 提供相似章节建议
+                all_chapters = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.user_id == user.id
+                ).order_by(Chapter.order).all()
+                
+                if all_chapters:
+                    suggestions = [f"《{ch.title}》" for ch in all_chapters[:5]]
+                    return ToolResult(
+                        success=False,
+                        error=f"未找到标题为 '{chapter_title}' 的章节。\n\n可用的章节：{', '.join(suggestions)}"
+                    )
+                else:
+                    return ToolResult(
+                        success=False,
+                        error="当前作品还没有章节"
+                    )
+        
+        # 3. 都不提供，返回最新章节
         else:
-            # 获取最新章节
             chapter = db.query(Chapter).filter(
                 Chapter.work_id == work_id,
                 Chapter.user_id == user.id
             ).order_by(Chapter.updated_at.desc()).first()
-        
-        if not chapter:
-            return ToolResult(
-                success=False,
-                error="章节不存在"
-            )
+            
+            if not chapter:
+                return ToolResult(
+                    success=False,
+                    error="当前作品还没有章节"
+                )
         
         # 获取卷信息
         volume = None
         if chapter.volume_id:
             volume = db.query(Volume).filter(Volume.id == chapter.volume_id).first()
         
-        logger.info(f"Chapter retrieved: id={chapter.id}, title={chapter.title}, word_count={chapter.word_count}")
+        content = chapter.content or ""
+        word_count = chapter.word_count or 0
+        
+        logger.info(f"Chapter retrieved: id={chapter.id}, title={chapter.title}, word_count={word_count}")
+        
+        # 构建可读的摘要信息
+        summary_lines = [
+            f"📖 章节：《{chapter.title}》",
+            f"📊 字数：{word_count} 字",
+        ]
+        
+        if volume:
+            summary_lines.append(f"📚 所属卷：《{volume.title}》")
+        
+        summary_lines.append(f"📝 顺序：第 {chapter.order} 章")
+        
+        # 如果有内容，显示内容预览
+        if content:
+            # 显示前200字作为预览
+            preview = content[:200] + "..." if len(content) > 200 else content
+            summary_lines.append(f"\n内容预览：\n{preview}")
+            summary_lines.append(f"\n完整内容见下方 data.content 字段")
+        else:
+            summary_lines.append("\n⚠️ 该章节暂无内容")
+        
+        summary = "\n".join(summary_lines)
         
         return ToolResult(
             success=True,
             data={
                 "chapter_id": chapter.id,
                 "title": chapter.title,
-                "content": chapter.content or "",
-                "word_count": chapter.word_count or 0,
+                "content": content,
+                "word_count": word_count,
                 "volume_id": chapter.volume_id,
                 "volume_title": volume.title if volume else None,
                 "order": chapter.order,
                 "created_at": chapter.created_at.isoformat() if chapter.created_at else None,
                 "updated_at": chapter.updated_at.isoformat() if chapter.updated_at else None
             },
-            message=f"成功获取章节《{chapter.title}》，共 {chapter.word_count or 0} 字"
+            message=summary
         )
         
     except Exception as e:
@@ -401,14 +511,14 @@ async def create_chapter_tool(
             Chapter.user_id == user.id
         ).count()
         
-        # 创建章节
+        # 创建章节（字数默认为0）
         chapter = Chapter(
             work_id=work_id,
             volume_id=volume_id,
             user_id=user.id,
             title=title,
             content=content or "",
-            word_count=len(content) if content else 0,
+            word_count=0,
             order=max_order + 1
         )
         
@@ -562,7 +672,7 @@ async def create_volumes_and_chapters_tool(
                 "order": volume.order
             })
             
-            # 创建章节
+            # 创建章节（字数默认为0）
             for idx, chapter_data in enumerate(chapters_data, 1):
                 chapter_title = chapter_data.get('title', f'第{idx}章')
                 chapter_content = chapter_data.get('content', '')
@@ -573,7 +683,7 @@ async def create_volumes_and_chapters_tool(
                     user_id=user.id,
                     title=chapter_title,
                     content=chapter_content,
-                    word_count=len(chapter_content),
+                    word_count=0,
                     order=idx
                 )
                 
