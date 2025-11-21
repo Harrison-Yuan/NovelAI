@@ -125,6 +125,8 @@ class ElasticsearchService:
                 logger.warning(f"Elasticsearch 不健康，跳过索引章节: {chapter_id}")
                 return False
             
+            from datetime import datetime
+            
             doc = {
                 "chapter_id": chapter_id,
                 "work_id": work_id,
@@ -133,7 +135,7 @@ class ElasticsearchService:
                 "content": content,
                 "summary": summary or "",
                 "word_count": word_count,
-                "updated_at": "now"
+                "updated_at": datetime.utcnow().isoformat()
             }
             
             await self.client.index(

@@ -187,6 +187,14 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"搜索服务初始化失败（可选服务）: {e}")
         
+        # 注册小说工具
+        try:
+            from app.novel_tools.register_tools import register_novel_tools
+            count = register_novel_tools()
+            logger.info(f"小说工具已注册: {count} 个工具")
+        except Exception as e:
+            logger.warning(f"工具注册失败: {e}")
+        
         logger.info("应用启动完成")
     
     # 添加应用关闭事件

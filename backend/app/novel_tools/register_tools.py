@@ -36,6 +36,13 @@ from app.novel_tools.content_generator import (
 from app.novel_tools.code_interpreter_tool import (
     code_interpreter_tool
 )
+from app.novel_tools.search_tools import (
+    search_content_tool,
+    search_chapters_by_keyword_tool
+)
+from app.novel_tools.reindex_tools import (
+    reindex_all_chapters_tool
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -73,6 +80,11 @@ def register_novel_tools():
         generate_chapter_content_tool,
         # 系统工具
         code_interpreter_tool,
+        # 搜索工具
+        search_content_tool,
+        search_chapters_by_keyword_tool,
+        # 维护工具
+        reindex_all_chapters_tool,
     ]
     
     registered_count = 0

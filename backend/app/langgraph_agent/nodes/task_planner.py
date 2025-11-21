@@ -103,7 +103,19 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 3. 从用户输入中提取参数值
 4. 每个任务必须包含 reasoning 字段（ReAct推理）
 
-**示例 1 - 创建单个卷**：
+**示例 1 - 搜索内容**：
+用户: "森林入口章节的内容是什么"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "搜索森林入口章节的内容",
+    "tool_name": "search_content",
+    "tool_args": {{"query": "森林入口"}},
+    "reasoning": "用户询问具体章节的内容，需要使用搜索工具在作品中查找相关内容"
+  }}]
+}}
+
+**示例 2 - 创建单个卷**：
 用户: "创建第二卷"
 返回: {{
   "tasks": [{{
@@ -115,7 +127,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   }}]
 }}
 
-**示例 2 - 创建章节**：
+**示例 3 - 创建章节**：
 用户: "在第一卷下创建第一章"
 返回: {{
   "tasks": [{{
@@ -127,7 +139,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   }}]
 }}
 
-**示例 3 - 批量创建（重要）**：
+**示例 4 - 批量创建（重要）**：
 用户: "按照大纲生成5个卷，每个卷5个章节"
 返回: {{
   "tasks": [{{
@@ -174,7 +186,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   3. 任务必须按章节顺序排列（第一卷第一章 → 第一卷第二章 → ... → 第二卷第一章 → ...）
   4. 每个任务完成后会自动更新前端，然后才执行下一个任务
 
-**示例 4 - 先查看再创建**：
+**示例 5 - 先查看再创建**：
 用户: "按照大纲生成卷和章节"
 返回: {{
   "tasks": [
@@ -198,7 +210,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   ]
 }}
 
-**示例 5 - 批量生成章节内容（使用动态任务生成）**：
+**示例 6 - 批量生成章节内容（使用动态任务生成）**：
 用户: "为所有章节生成2000字内容" 或 "每个章节随机生成2000字的内容"
 返回: {{
   "tasks": [
@@ -231,7 +243,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 6. ❌ 不要手动为所有章节创建任务（会消耗大量 token）
 7. ❌ 不要创建一个任务批量处理所有章节
 
-**示例 6 - 批量删除（重要：优先使用标题）**：
+**示例 7 - 批量删除（重要：优先使用标题）**：
 用户: "删除第1卷和第2卷"
 返回: {{
   "tasks": [

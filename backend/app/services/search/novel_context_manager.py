@@ -5,6 +5,7 @@ from app.core.logging_config import get_logger
 from .elasticsearch_service import ElasticsearchService
 from .qdrant_service import QdrantService
 from .deepseek_service import DeepSeekService
+from .openai_embedding_service import get_openai_embedding_service
 
 logger = get_logger(__name__)
 
@@ -16,6 +17,7 @@ class NovelContextManager:
         self.es = ElasticsearchService()
         self.qdrant = QdrantService()
         self.deepseek = DeepSeekService()
+        self.embedding_service = get_openai_embedding_service()
         
     async def initialize(self):
         """初始化服务"""
@@ -33,25 +35,43 @@ class NovelContextManager:
     ) -> str:
         """获取相关上下文（类似 Cursor 的上下文窗口管理）"""
         try:
-            # 1. 生成查询向量
-            query_vector = await self.deepseek.get_embedding(query)
+            # 1. 生成查询向量（可选）
+            query_vector = None
+            try:
+                query_vector = await self.embedding_service.get_embedding(query)
+                if query_vector is None:
+                    logger.info("Embedding 服务不可用，跳过语义搜索")
+            except Exception as e:
+                logger.warning(f"生成查询向量失败: {e}，跳过语义搜索")
             
             # 2. 并行搜索
-            # 2.1 语义搜索（Qdrant）
-            semantic_results = await self.qdrant.search_similar_chapters(
-                query_vector=query_vector,
-                work_id=work_id,
-                user_id=user_id,
-                limit=max_chapters
-            )
+            semantic_results = []
+            keyword_results = []
+            
+            # 2.1 语义搜索（Qdrant）- 仅在有向量时执行
+            if query_vector:
+                try:
+                    semantic_results = await self.qdrant.search_similar_chapters(
+                        query_vector=query_vector,
+                        work_id=work_id,
+                        user_id=user_id,
+                        limit=max_chapters
+                    )
+                except Exception as e:
+                    logger.warning(f"语义搜索失败: {e}")
+                    semantic_results = []
             
             # 2.2 关键词搜索（Elasticsearch）
-            keyword_results = await self.es.search_chapters(
-                query=query,
-                work_id=work_id,
-                user_id=user_id,
-                limit=max_chapters
-            )
+            try:
+                keyword_results = await self.es.search_chapters(
+                    query=query,
+                    work_id=work_id,
+                    user_id=user_id,
+                    limit=max_chapters
+                )
+            except Exception as e:
+                logger.warning(f"关键词搜索失败: {e}")
+                keyword_results = []
             
             # 3. 合并结果（去重）
             merged_results = self._merge_results(semantic_results, keyword_results)
