@@ -601,6 +601,15 @@ async def sse_event_generator(
         # 获取 Agent 图
         graph = get_agent_graph()
         
+        # Cursor 策略 - 项目打开时检查和预热索引
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            await cursor_indexer.on_conversation_start(user_id, novel_context.work_id)
+            logger.info(f"✅ Cursor 项目打开策略已执行: {novel_context.work_id}")
+        except Exception as e:
+            logger.warning(f"Cursor 项目打开策略失败: {e}")
+        
         # 发送 session_start 事件
         yield sse_event("session_start", session_id=session_id, user_input=user_input)
         
@@ -804,6 +813,14 @@ async def sse_event_generator(
         # 完成最后一个阶段
         if current_phase:
             yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
+        
+        # Cursor-like 索引 - 对话结束时批量处理
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            await cursor_indexer.on_conversation_end(user_id, novel_context.work_id)
+        except Exception as e:
+            logger.warning(f"智能索引批量处理失败: {e}")
         
         # 发送 session_end 事件
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0

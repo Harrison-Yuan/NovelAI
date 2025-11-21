@@ -5,7 +5,8 @@
 import { useState } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { RefreshCw, X } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
+import { nameApi } from '@/api/name.api'
 
 interface QuickNameDialogProps {
   open: boolean
@@ -51,17 +52,57 @@ export function QuickNameDialog({
   const [selectedWordCount, setSelectedWordCount] = useState('不限')
   const [customSurname, setCustomSurname] = useState('')
   const [requirement, setRequirement] = useState('')
+  const [generatedNames, setGeneratedNames] = useState<string[]>(sampleNames)
+  const [isGenerating, setIsGenerating] = useState(false)
 
-  const handleGenerateName = () => {
-    // TODO: 调用 AI 生成名字
-    console.log('生成名字', {
-      category: selectedCategory,
-      location: selectedLocation,
-      gender: selectedGender,
-      wordCount: selectedWordCount,
-      surname: customSurname,
-      requirement,
-    })
+  // 随机选择单姓
+  const handleRandomSingleSurname = async () => {
+    try {
+      const surname = await nameApi.getRandomSurname({
+        location: selectedLocation,
+        surname_type: 'single'
+      })
+      setCustomSurname(surname)
+    } catch (error) {
+      console.error('获取随机单姓失败:', error)
+    }
+  }
+
+  // 随机选择复姓
+  const handleRandomDoubleSurname = async () => {
+    try {
+      const surname = await nameApi.getRandomSurname({
+        location: selectedLocation,
+        surname_type: 'double'
+      })
+      setCustomSurname(surname)
+    } catch (error) {
+      console.error('获取随机复姓失败:', error)
+    }
+  }
+
+  const handleGenerateName = async () => {
+    setIsGenerating(true)
+    try {
+      // 调用 DeepSeek API 生成名字
+      const names = await nameApi.generateNames({
+        category: selectedCategory,
+        location: selectedLocation,
+        gender: selectedGender,
+        word_count: selectedWordCount,
+        surname: customSurname,
+        requirement,
+      })
+      
+      // 更新生成的名字列表
+      setGeneratedNames(names)
+    } catch (error) {
+      console.error('生成名字失败:', error)
+      // 失败时使用示例名字
+      setGeneratedNames(sampleNames)
+    } finally {
+      setIsGenerating(false)
+    }
   }
 
   return (
@@ -69,14 +110,6 @@ export function QuickNameDialog({
       <DialogContent className="sm:max-w-[900px] max-h-[80vh] overflow-hidden flex flex-col">
         <DialogHeader>
           <DialogTitle>快速取名</DialogTitle>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onOpenChange(false)}
-            className="absolute right-4 top-4 h-6 w-6"
-          >
-            <X className="h-4 w-4" />
-          </Button>
         </DialogHeader>
 
         <div className="flex gap-6 flex-1 overflow-hidden">
@@ -88,7 +121,7 @@ export function QuickNameDialog({
                 <button
                   key={cat.id}
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`w-full px-4 py-2 text-left rounded-lg transition-colors ${
+                  className={`w-full px-4 h-[32px] text-left rounded-lg transition-colors ${
                     selectedCategory === cat.id
                       ? 'bg-blue-50 text-blue-600 font-medium'
                       : 'hover:bg-gray-100'
@@ -110,7 +143,7 @@ export function QuickNameDialog({
                   <button
                     key={loc}
                     onClick={() => setSelectedLocation(loc)}
-                    className={`px-4 py-2 rounded-lg border transition-colors ${
+                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
                       selectedLocation === loc
                         ? 'border-blue-500 bg-blue-50 text-blue-600'
                         : 'border-gray-300 hover:border-gray-400'
@@ -130,7 +163,7 @@ export function QuickNameDialog({
                   <button
                     key={gender}
                     onClick={() => setSelectedGender(gender)}
-                    className={`px-4 py-2 rounded-lg border transition-colors ${
+                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
                       selectedGender === gender
                         ? 'border-blue-500 bg-blue-50 text-blue-600'
                         : 'border-gray-300 hover:border-gray-400'
@@ -150,7 +183,7 @@ export function QuickNameDialog({
                   <button
                     key={count}
                     onClick={() => setSelectedWordCount(count)}
-                    className={`px-4 py-2 rounded-lg border transition-colors ${
+                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
                       selectedWordCount === count
                         ? 'border-blue-500 bg-blue-50 text-blue-600'
                         : 'border-gray-300 hover:border-gray-400'
@@ -162,25 +195,48 @@ export function QuickNameDialog({
               </div>
             </div>
 
-            {/* 姓氏 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">姓氏</label>
-                <div className="flex gap-2 text-xs">
-                  <button className="text-blue-600 hover:underline">单姓</button>
-                  <button className="text-blue-600 hover:underline">复姓</button>
+            {/* 姓氏 - 仅人物分类显示 */}
+            {selectedCategory === 'character' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">姓氏</label>
+                  <div className="flex gap-2 text-xs">
+                    {selectedLocation === '中国' ? (
+                      <>
+                        <button 
+                          onClick={handleRandomSingleSurname}
+                          className="text-blue-600 hover:underline"
+                        >
+                          单姓
+                        </button>
+                        <button 
+                          onClick={handleRandomDoubleSurname}
+                          className="text-blue-600 hover:underline"
+                        >
+                          复姓
+                        </button>
+                      </>
+                    ) : (
+                      <button 
+                        onClick={handleRandomSingleSurname}
+                        className="text-blue-600 hover:underline"
+                      >
+                        随机姓氏
+                      </button>
+                    )}
+                  </div>
                 </div>
+                <input
+                  type="text"
+                  placeholder={selectedLocation === '中国' ? '选填，仅支持汉字' : '选填'}
+                  value={customSurname}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCustomSurname(e.target.value)}
+                  maxLength={20}
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="text-xs text-gray-500">0 / {selectedLocation === '中国' ? '8' : '20'}</p>
               </div>
-              <input
-                type="text"
-                placeholder="选填，仅支持汉字"
-                value={customSurname}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCustomSurname(e.target.value)}
-                maxLength={8}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-              <p className="text-xs text-gray-500">0 / 8</p>
-            </div>
+            )}
 
             {/* 取名灵感 */}
             <div className="space-y-2">
@@ -207,22 +263,22 @@ export function QuickNameDialog({
             {/* 生成按钮 */}
             <Button
               onClick={handleGenerateName}
-              className="w-full gap-2"
-              size="lg"
+              disabled={isGenerating}
+              className="w-full h-[32px] gap-2"
             >
-              <RefreshCw className="h-4 w-4" />
-              随机取名
+              <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
+              {isGenerating ? '生成中...' : '随机取名'}
             </Button>
           </div>
 
           {/* 右侧：名字列表 */}
           <div className="w-[280px] flex-none space-y-4 overflow-y-auto">
             <div className="grid grid-cols-3 gap-2">
-              {sampleNames.map((name, index) => (
+              {generatedNames.map((name, index) => (
                 <button
                   key={index}
                   onClick={() => onSelectName(name)}
-                  className="px-3 py-2 text-center border rounded-lg hover:border-blue-500 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                  className="px-3 h-[32px] text-center border rounded-lg hover:border-blue-500 hover:bg-blue-50 hover:text-blue-600 transition-colors"
                 >
                   {name}
                 </button>

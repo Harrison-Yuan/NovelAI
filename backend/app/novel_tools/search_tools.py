@@ -86,6 +86,14 @@ async def search_content_tool(
         
         logger.info(f"Searching content: work_id={work_id}, query={query}, user_id={user.id}")
         
+        # 记录用户查询 - 用于学习查询模式
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            await cursor_indexer.on_user_query(user.id, query)
+        except Exception as e:
+            logger.warning(f"记录用户查询失败: {e}")
+        
         # 验证作品所有权
         work = db.query(Work).filter(
             Work.id == work_id,
@@ -98,18 +106,78 @@ async def search_content_tool(
                 error="作品不存在或无权访问"
             )
         
-        # 创建上下文管理器
-        context_manager = NovelContextManager()
-        await context_manager.initialize()
-        
-        # 获取相关上下文
-        context = await context_manager.get_relevant_context(
-            query=query,
-            work_id=work_id,
-            user_id=user.id,
-            max_chapters=max_results,
-            include_content=include_content
-        )
+        # 使用 Faiss 本地搜索 - Cursor 方案
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            local_results = await cursor_indexer.search_local(
+                query=query,
+                work_id=work_id,
+                user_id=user.id,
+                limit=max_results
+            )
+            
+            if local_results:
+                # 格式化 Faiss 搜索结果
+                context_lines = [f"根据搜索结果，我找到了《{local_results[0]['title']}》章节的相关信息：\n"]
+                
+                for i, result in enumerate(local_results, 1):
+                    context_lines.append(f"**章节标题**：《{result['title']}》")
+                    
+                    # 获取章节分析信息
+                    metadata = result.get('metadata', {})
+                    analysis = metadata.get('analysis', {})
+                    
+                    # 显示章节摘要
+                    if analysis.get('summary'):
+                        context_lines.append(f"**章节摘要**：{analysis['summary']}")
+                    
+                    # 显示关键信息
+                    if analysis.get('characters'):
+                        context_lines.append(f"**主要人物**：{', '.join(analysis['characters'])}")
+                    
+                    if analysis.get('locations'):
+                        context_lines.append(f"**主要地点**：{', '.join(analysis['locations'])}")
+                    
+                    if analysis.get('events'):
+                        context_lines.append(f"**关键事件**：")
+                        for event in analysis['events']:
+                            context_lines.append(f"  - {event}")
+                    
+                    # 显示基本信息
+                    context_lines.append(f"**字数**：{result['word_count']}")
+                    
+                    # 内容类型
+                    content_type_map = {
+                        'dialogue': '对话为主',
+                        'action': '动作场景',
+                        'description': '描写为主'
+                    }
+                    if analysis.get('content_type'):
+                        content_type_desc = content_type_map.get(analysis['content_type'], '未知')
+                        context_lines.append(f"**内容类型**：{content_type_desc}")
+                    
+                    # 如果需要显示原文片段
+                    if include_content and result['content'] and i == 1:  # 只显示第一个结果的内容片段
+                        content = result['content']
+                        if len(content) > 300:
+                            # 智能截取：优先显示开头
+                            content_preview = content[:300] + "..."
+                        else:
+                            content_preview = content
+                        
+                        context_lines.append(f"\n**内容片段**：{content_preview}")
+                    
+                    if i < len(local_results):
+                        context_lines.append("")  # 空行分隔
+                
+                context = "\n".join(context_lines)
+            else:
+                context = "未找到相关内容"
+                
+        except Exception as e:
+            logger.error(f"Faiss 搜索失败: {e}")
+            context = "搜索服务暂时不可用"
         
         # 如果没有找到相关内容
         if not context or context == "未找到相关章节。":

@@ -1,0 +1,195 @@
+"""
+快速取名 API
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from typing import List, Optional
+from app.api.deps import get_current_user
+from app.models import User
+from app.core.settings import DEEPSEEK_API_KEY
+from app.config.name_config import get_surnames, get_category_config
+import httpx
+import logging
+import random
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+class NameGenerateRequest(BaseModel):
+    category: str  # 分类：character, location, power, skill, equipment, monster, item
+    location: str  # 位置：中国、西方、日本
+    gender: Optional[str] = "不限"  # 性别：不限、男性、女性、中性
+    word_count: Optional[str] = "不限"  # 字数：不限、1字、2字
+    surname: Optional[str] = ""  # 自定义姓氏
+    requirement: Optional[str] = ""  # 取名灵感
+
+
+class NameGenerateResponse(BaseModel):
+    names: List[str]
+
+
+class RandomSurnameRequest(BaseModel):
+    location: str  # 位置：中国、西方、日本
+    surname_type: str  # 类型：single（单姓）、double（复姓）、all（所有）
+
+
+class RandomSurnameResponse(BaseModel):
+    surname: str
+
+
+@router.post("/generate", response_model=NameGenerateResponse)
+async def generate_names(
+    request: NameGenerateRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """生成名字"""
+    try:
+        # 构建提示词
+        category_map = {
+            'character': '人物',
+            'location': '地点',
+            'power': '势力',
+            'skill': '招式',
+            'equipment': '装备',
+            'monster': '怪物',
+            'item': '道具'
+        }
+        
+        category_name = category_map.get(request.category, '人物')
+        
+        prompt_parts = [
+            f"请为小说生成18个{category_name}名字。",
+            f"风格：{request.location}风格。"
+        ]
+        
+        # 如果是人物分类，添加姓氏参考
+        if request.category == 'character':
+            surnames_config = get_surnames(request.location)
+            
+            if request.surname:
+                # 用户指定了姓氏
+                prompt_parts.append(f"姓氏必须是：{request.surname}。")
+            else:
+                # 提供姓氏参考
+                if request.location == "中国":
+                    sample_surnames = random.sample(surnames_config.get("single", []), min(10, len(surnames_config.get("single", []))))
+                    sample_double = random.sample(surnames_config.get("double", []), min(5, len(surnames_config.get("double", []))))
+                    prompt_parts.append(f"可参考的单姓：{', '.join(sample_surnames)}。")
+                    prompt_parts.append(f"可参考的复姓：{', '.join(sample_double)}。")
+                else:
+                    sample_surnames = random.sample(surnames_config.get("all", []), min(15, len(surnames_config.get("all", []))))
+                    prompt_parts.append(f"可参考的姓氏：{', '.join(sample_surnames)}。")
+        
+        # 如果是其他分类，添加配置参考
+        elif request.category in ['location', 'power', 'skill', 'equipment', 'monster', 'item']:
+            config = get_category_config(request.category, request.location)
+            if config:
+                # 根据配置类型添加参考信息
+                if 'full_names' in config:
+                    samples = random.sample(config['full_names'], min(10, len(config['full_names'])))
+                    prompt_parts.append(f"可参考：{', '.join(samples)}。")
+                elif 'prefixes' in config and 'suffixes' in config:
+                    prompt_parts.append(f"可使用前缀：{', '.join(random.sample(config['prefixes'], min(8, len(config['prefixes']))))}。")
+                    prompt_parts.append(f"可使用后缀：{', '.join(random.sample(config['suffixes'], min(8, len(config['suffixes']))))}。")
+        
+        if request.gender and request.gender != "不限":
+            prompt_parts.append(f"性别：{request.gender}。")
+        
+        if request.word_count and request.word_count != "不限":
+            word_num = request.word_count.replace("字", "")
+            if request.surname:
+                prompt_parts.append(f"名字部分必须是{word_num}个字。")
+            else:
+                prompt_parts.append(f"名字必须是{word_num}个字。")
+        
+        if request.requirement:
+            prompt_parts.append(f"要求：{request.requirement}。")
+        
+        prompt_parts.append("要求：")
+        prompt_parts.append("1. 只返回名字列表，每行一个名字")
+        prompt_parts.append("2. 不要有序号、标点或其他说明")
+        prompt_parts.append("3. 名字要符合小说场景，有文化内涵")
+        prompt_parts.append("4. 确保返回18个名字")
+        
+        prompt = "\n".join(prompt_parts)
+        
+        # 调用 DeepSeek API
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                "https://api.deepseek.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+                    "Content-Type": "application/json"
+                },
+                json={
+                    "model": "deepseek-chat",
+                    "messages": [
+                        {"role": "user", "content": prompt}
+                    ],
+                    "temperature": 0.8,
+                    "max_tokens": 500
+                }
+            )
+            
+            if response.status_code != 200:
+                logger.error(f"DeepSeek API 错误: {response.text}")
+                raise HTTPException(status_code=500, detail="生成名字失败")
+            
+            result = response.json()
+            content = result["choices"][0]["message"]["content"]
+            
+            # 解析名字列表
+            names = [
+                line.strip() 
+                for line in content.strip().split('\n') 
+                if line.strip() and not line.strip().startswith('#')
+            ]
+            
+            # 确保至少有一些名字
+            if not names:
+                raise HTTPException(status_code=500, detail="未能生成有效的名字")
+            
+            # 限制最多18个
+            names = names[:18]
+            
+            logger.info(f"成功生成 {len(names)} 个名字")
+            
+            return NameGenerateResponse(names=names)
+            
+    except httpx.TimeoutException:
+        logger.error("DeepSeek API 超时")
+        raise HTTPException(status_code=504, detail="生成名字超时，请重试")
+    except Exception as e:
+        logger.error(f"生成名字失败: {e}")
+        raise HTTPException(status_code=500, detail=f"生成名字失败: {str(e)}")
+
+
+@router.post("/random-surname", response_model=RandomSurnameResponse)
+async def get_random_surname(
+    request: RandomSurnameRequest,
+    current_user: User = Depends(get_current_user)
+):
+    """获取随机姓氏"""
+    try:
+        surnames_config = get_surnames(request.location)
+        
+        if request.location == "中国":
+            # 中国姓氏分单姓和复姓
+            if request.surname_type == "single":
+                surname = random.choice(surnames_config.get("single", []))
+            elif request.surname_type == "double":
+                surname = random.choice(surnames_config.get("double", []))
+            else:
+                # 随机选择单姓或复姓
+                all_surnames = surnames_config.get("single", []) + surnames_config.get("double", [])
+                surname = random.choice(all_surnames)
+        else:
+            # 西方和日本姓氏
+            surname = random.choice(surnames_config.get("all", []))
+        
+        return RandomSurnameResponse(surname=surname)
+        
+    except Exception as e:
+        logger.error(f"获取随机姓氏失败: {e}")
+        raise HTTPException(status_code=500, detail=f"获取随机姓氏失败: {str(e)}")

@@ -174,18 +174,17 @@ def create_app() -> FastAPI:
         await async_task_service.start()
         logger.info("异步任务服务已启动")
         
-        # 初始化搜索服务
+        # 初始化 Faiss 本地搜索服务 - Cursor 方案
         try:
-            from app.services.search.chapter_indexer import get_chapter_indexer
-            from app.services.search.novel_context_manager import get_context_manager
-            
-            indexer = await get_chapter_indexer()
-            logger.info("章节索引器已初始化")
-            
-            context_manager = await get_context_manager()
-            logger.info("上下文管理器已初始化")
+            from app.services.search.faiss_local_search import get_faiss_search
+            faiss_search = await get_faiss_search()
+            if faiss_search:
+                logger.info("✅ Faiss 本地搜索服务已初始化")
+            else:
+                logger.warning("⚠️ Faiss 搜索服务初始化失败")
         except Exception as e:
-            logger.warning(f"搜索服务初始化失败（可选服务）: {e}")
+            logger.warning(f"⚠️ Faiss 搜索服务初始化失败: {e}")
+            logger.info("💡 提示: 运行 'uv add faiss-cpu' 安装 Faiss")
         
         # 注册小说工具
         try:
@@ -194,6 +193,14 @@ def create_app() -> FastAPI:
             logger.info(f"小说工具已注册: {count} 个工具")
         except Exception as e:
             logger.warning(f"工具注册失败: {e}")
+        
+        # 初始化 Cursor-like 索引器
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            logger.info("Cursor-like 索引器已初始化")
+        except Exception as e:
+            logger.warning(f"Cursor-like 索引器初始化失败: {e}")
         
         logger.info("应用启动完成")
     
@@ -208,6 +215,15 @@ def create_app() -> FastAPI:
         async_task_service = get_async_task_service()
         await async_task_service.stop()
         logger.info("异步任务服务已停止")
+        
+        # 清理 Cursor-like 索引器
+        try:
+            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
+            cursor_indexer = await get_cursor_like_indexer()
+            await cursor_indexer.close()
+            logger.info("Cursor-like 索引器已关闭")
+        except Exception as e:
+            logger.warning(f"Cursor-like 索引器关闭失败: {e}")
         
         # 清理HTTP客户端连接池
         from app.core.http_client import cleanup_http_manager

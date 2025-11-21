@@ -52,6 +52,7 @@ dependencies = [
     # Search Services
     "elasticsearch==8.11.0",
     "qdrant-client>=1.7.0",
+    "faiss-cpu>=1.13.0",
 ]
 
 [build-system]
