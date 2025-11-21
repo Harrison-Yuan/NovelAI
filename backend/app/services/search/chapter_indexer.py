@@ -7,6 +7,7 @@ from app.core.logging_config import get_logger
 from .elasticsearch_service import ElasticsearchService
 from .qdrant_service import QdrantService
 from .deepseek_service import DeepSeekService
+from .openai_embedding_service import get_openai_embedding_service
 
 logger = get_logger(__name__)
 
@@ -17,7 +18,8 @@ class ChapterIndexer:
     def __init__(self):
         self.es = ElasticsearchService()
         self.qdrant = QdrantService()
-        self.deepseek = DeepSeekService()
+        self.deepseek = DeepSeekService()  # 用于生成摘要
+        self.embedding_service = get_openai_embedding_service()  # 用于生成向量
         self.cache: Dict[str, Dict[str, Any]] = {}  # 内存缓存
         
     async def initialize(self):
@@ -70,13 +72,17 @@ class ChapterIndexer:
                 logger.warning(f"生成摘要失败: {e}，使用内容前200字作为摘要")
                 summary = content[:200] if content else "无内容"
             
-            # 3. 生成向量（带错误处理）
+            # 3. 生成向量（使用 OpenAI Embedding）
             embedding = None
             try:
                 logger.info(f"生成章节向量: {chapter_id}")
                 # 使用标题 + 摘要生成向量（更准确）
                 embedding_text = f"{title}\n{summary}"
-                embedding = await self.deepseek.get_embedding(embedding_text)
+                embedding = await self.embedding_service.get_embedding(embedding_text)
+                
+                # 如果返回 None（服务不可用），记录并跳过
+                if embedding is None:
+                    logger.info(f"Embedding 服务不可用，跳过向量索引: {chapter_id}")
             except Exception as e:
                 logger.warning(f"生成向量失败: {e}，跳过向量索引")
             

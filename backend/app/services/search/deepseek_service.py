@@ -21,30 +21,19 @@ class DeepSeekService:
             "Content-Type": "application/json"
         }
     
-    async def get_embedding(self, text: str) -> List[float]:
-        """获取文本向量"""
-        try:
-            # 限制文本长度（避免超过 token 限制）
-            if len(text) > 8000:
-                text = text[:8000]
-            
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
-                    f"{self.api_base}/embeddings",
-                    headers=self.headers,
-                    json={
-                        "model": self.embedding_model,
-                        "input": text
-                    }
-                )
-                response.raise_for_status()
-                data = response.json()
-                return data["data"][0]["embedding"]
-                
-        except Exception as e:
-            logger.error(f"获取向量失败: {e}")
-            # 返回零向量作为降级方案
-            return [0.0] * 1536
+    async def get_embedding(self, text: str) -> Optional[List[float]]:
+        """获取文本向量
+        
+        注意：DeepSeek API 目前不支持 Embedding 功能（返回404）
+        根据官方FAQ："We do not support these features at this moment, but they are in our development plans."
+        
+        如果需要 embedding 功能，建议使用：
+        - OpenAI text-embedding-3-small
+        - Sentence Transformers (本地模型)
+        - 其他兼容的 embedding 服务
+        """
+        logger.info("DeepSeek 暂不支持 Embedding API，跳过向量生成")
+        return None
     
     async def chat(
         self,

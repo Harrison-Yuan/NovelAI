@@ -16,7 +16,7 @@ class QdrantService:
         self.client = QdrantClient(host=QDRANT_HOST, port=QDRANT_PORT)
         self.collection_prefix = QDRANT_COLLECTION_PREFIX
         self.chapters_collection = f"{self.collection_prefix}_chapters"
-        self.vector_size = 1536  # DeepSeek embedding 维度
+        self.vector_size = 3072  # OpenAI text-embedding-3-large 维度
         
     async def initialize(self):
         """初始化集合"""

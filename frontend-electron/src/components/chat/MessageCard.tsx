@@ -99,7 +99,7 @@ export function MessageCard({
             
             {!isPlanningCollapsed && (
               <div className="px-3 py-2 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700">
-                <pre className="text-xs text-gray-600 dark:text-gray-400 font-mono whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+                <pre className="text-xs text-gray-600 dark:text-gray-400 font-mono whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
                   {planningProcess}
                   {isStreaming && !isPlanningCollapsed && (
                     <span className="inline-block w-1 h-3 ml-1 bg-green-500 rounded-sm animate-pulse" />

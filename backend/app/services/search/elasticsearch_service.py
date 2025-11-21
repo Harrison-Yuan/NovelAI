@@ -26,9 +26,26 @@ class ElasticsearchService:
         self.index_prefix = ELASTICSEARCH_INDEX_PREFIX
         self.chapters_index = f"{self.index_prefix}_chapters"
         
+    async def health_check(self) -> bool:
+        """检查 Elasticsearch 健康状态"""
+        try:
+            health = await self.client.cluster.health(wait_for_status='yellow', timeout='5s')
+            status = health.get('status', 'red')
+            logger.info(f"Elasticsearch 健康状态: {status}")
+            return status in ['yellow', 'green']
+        except Exception as e:
+            logger.warning(f"Elasticsearch 健康检查失败: {e}")
+            return False
+    
     async def initialize(self):
         """初始化索引"""
         try:
+            # 先检查健康状态
+            is_healthy = await self.health_check()
+            if not is_healthy:
+                logger.warning("Elasticsearch 不健康，跳过索引初始化")
+                return
+            
             # 检查索引是否存在
             exists = await self.client.indices.exists(index=self.chapters_index)
             
@@ -39,7 +56,8 @@ class ElasticsearchService:
                     body={
                         "settings": {
                             "number_of_shards": 1,
-                            "number_of_replicas": 0,
+                            "number_of_replicas": 0,  # 单节点不需要副本
+                            "index.write.wait_for_active_shards": "1",  # 只等待主分片
                             "analysis": {
                                 "analyzer": {
                                     "chinese_analyzer": {
@@ -76,10 +94,18 @@ class ElasticsearchService:
                     }
                 )
                 logger.info(f"创建索引: {self.chapters_index}")
+                
+                # 等待索引就绪
+                await self.client.cluster.health(
+                    index=self.chapters_index,
+                    wait_for_status='yellow',
+                    timeout='30s'
+                )
             
         except Exception as e:
             logger.error(f"初始化 Elasticsearch 失败: {e}")
-            raise
+            # 不抛出异常，允许应用继续运行（降级到无搜索功能）
+            logger.warning("Elasticsearch 初始化失败，搜索功能将不可用")
     
     async def index_chapter(
         self,
@@ -93,6 +119,12 @@ class ElasticsearchService:
     ) -> bool:
         """索引单个章节"""
         try:
+            # 先检查健康状态
+            is_healthy = await self.health_check()
+            if not is_healthy:
+                logger.warning(f"Elasticsearch 不健康，跳过索引章节: {chapter_id}")
+                return False
+            
             doc = {
                 "chapter_id": chapter_id,
                 "work_id": work_id,
@@ -107,7 +139,8 @@ class ElasticsearchService:
             await self.client.index(
                 index=self.chapters_index,
                 id=chapter_id,
-                body=doc
+                body=doc,
+                refresh='wait_for'  # 等待索引刷新，确保立即可搜索
             )
             
             logger.info(f"索引章节: {chapter_id}")
