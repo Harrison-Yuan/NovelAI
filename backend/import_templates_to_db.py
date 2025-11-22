@@ -42,28 +42,7 @@ def import_templates():
             print("❌ 数据库中没有用户，请先创建用户")
             return
         
-        # 获取或创建一个专门的模板作品
-        template_work = db.query(Work).filter(
-            Work.user_id == user.id,
-            Work.work_name == "大纲模板库"
-        ).first()
-        
-        if not template_work:
-            template_work = Work(
-                user_id=user.id,
-                work_name="大纲模板库",
-                novel_genre="模板",
-                writing_style="通用",
-                core_selling_point="大纲模板集合",
-                basic_info_extra={"is_template_collection": True}
-            )
-            db.add(template_work)
-            db.commit()
-            db.refresh(template_work)
-            print(f"✅ 创建模板作品: {template_work.work_name} (ID: {template_work.id})")
-        else:
-            print(f"✅ 使用现有模板作品: {template_work.work_name} (ID: {template_work.id})")
-        
+        print("📝 模板将作为独立的 Outline 记录存储（不关联 Work）")
         print()
         
         # 导入每个模板
@@ -86,9 +65,9 @@ def import_templates():
                     skip_count += 1
                     continue
                 
-                # 创建大纲记录
+                # 创建大纲记录（模板不关联 work_id）
                 outline = Outline(
-                    work_id=template_work.id,
+                    work_id=None,  # 模板不关联作品
                     user_id=user.id,
                     title=template_name,
                     structure={
@@ -99,13 +78,14 @@ def import_templates():
                     },
                     generation_prompt=template.get('description', ''),
                     generation_context={
-                        "source": template.get('source', 'yuewen'),
+                        "source": template.get('source', 'yuewen'),  # 通过 source 识别模板
                         "template_id": template.get('id', ''),
                         "category": template.get('category', 'general'),
                         "author": template.get('author', '阅文创作'),
                         "mindmap": template.get('mindMap'),
                         "usage_count": template.get('usageCount', 0),
-                        "imported_at": datetime.now().isoformat()
+                        "imported_at": datetime.now().isoformat(),
+                        "is_template": True  # 标记为模板
                     }
                 )
                 

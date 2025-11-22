@@ -295,24 +295,9 @@ def get_outline_template_detail(
     获取单个大纲模板详情
     """
     try:
-        from app.models import Work
-        
-        # 查找"大纲模板库"作品
-        template_work = db.query(Work).filter(
-            Work.user_id == current_user.id,
-            Work.work_name == "大纲模板库"
-        ).first()
-        
-        if not template_work:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="模板库不存在"
-            )
-        
-        # 查询指定模板
+        # 直接查询模板（通过 generation_context 中的 source 字段识别）
         outline = db.query(Outline).filter(
             Outline.id == template_id,
-            Outline.work_id == template_work.id,
             Outline.user_id == current_user.id
         ).first()
         
@@ -374,34 +359,15 @@ def get_outline_templates(
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取大纲模板列表（从"大纲模板库"作品中获取）
+    获取大纲模板列表（通过 generation_context.source 识别模板）
     """
     try:
-        from app.models import Work
-        
-        # 查找"大纲模板库"作品
-        template_work = db.query(Work).filter(
-            Work.user_id == current_user.id,
-            Work.work_name == "大纲模板库"
-        ).first()
-        
-        if not template_work:
-            # 如果没有模板作品，返回空列表
-            return OutlineListApiResponse(
-                success=True,
-                message="暂无模板",
-                data={
-                    "items": [],
-                    "total": 0,
-                    "skip": skip,
-                    "limit": limit
-                }
-            )
-        
-        # 查询模板作品下的所有大纲
+        # 查询所有模板（通过 generation_context 中的 source 字段识别）
+        # 模板的特征：generation_context 包含 'source' 字段
+        from sqlalchemy import cast, String
         outlines = db.query(Outline).filter(
-            Outline.work_id == template_work.id,
-            Outline.user_id == current_user.id
+            Outline.user_id == current_user.id,
+            Outline.generation_context.op('?')('source')  # JSON 包含 'source' 键
         ).order_by(Outline.id).all()
         
         # 分页处理

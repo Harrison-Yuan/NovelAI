@@ -346,7 +346,7 @@ class Outline(Base):
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     title = Column(String(255), nullable=False, comment="大纲标题")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID（模板时为NULL）")
     
     # 大纲结构数据
     structure = Column(JSON, nullable=False, comment="大纲结构数据")
