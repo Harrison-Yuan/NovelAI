@@ -364,10 +364,11 @@ def get_outline_templates(
     try:
         # 查询所有模板（通过 generation_context 中的 source 字段识别）
         # 模板的特征：generation_context 包含 'source' 字段
-        from sqlalchemy import cast, String
+        from sqlalchemy import cast, text
+        from sqlalchemy.dialects.postgresql import JSONB
         outlines = db.query(Outline).filter(
             Outline.user_id == current_user.id,
-            Outline.generation_context.op('?')('source')  # JSON 包含 'source' 键
+            cast(Outline.generation_context, JSONB).op('?')('source')  # JSONB 包含 'source' 键
         ).order_by(Outline.id).all()
         
         # 分页处理
