@@ -1241,14 +1241,6 @@ def delete_work(
                 detail="作品不存在或您无权删除"
             )
         
-        # 防止删除系统保留作品（如大纲模板库）
-        if work.work_name == "大纲模板库":
-            logger.warning(f"尝试删除系统保留作品: {work.work_name}")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="不能删除系统保留作品"
-            )
-        
         # 记录要删除的作品信息
         logger.info(f"找到要删除的作品: ID={work.id}, 名称='{work.work_name}', 用户ID={work.user_id}")
         
