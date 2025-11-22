@@ -16,18 +16,24 @@ export interface Chapter {
   pending?: boolean  // 是否待同步
 }
 
-// 作品接口
+// 作品接口（使用后端字段名）
 export interface Novel {
-  id: string  // 后端使用 6 位字符串 ID
-  title: string
-  description: string
-  genre: string
-  writing_style?: string
-  status: 'draft' | 'published' | 'completed'
-  coverImage?: string
-  totalWords: number
-  chapters: Chapter[]
+  id: string  // 6 位字符串 ID
+  work_name: string  // 作品名称
+  novel_genre: string  // 小说类型
+  writing_style?: string  // 写作风格
+  core_selling_point?: string  // 核心卖点
+  target_audience?: string  // 目标读者
+  protagonist_archetype?: string  // 主角原型
+  core_theme?: string  // 核心主题
+  status?: 'draft' | 'published' | 'completed'
+  cover_url?: string  // 封面URL
+  total_words?: number  // 总字数
+  chapters?: Chapter[]
   volumes?: Volume[]
+  user_id?: number
+  created_at?: string
+  updated_at?: string
 }
 
 export interface Volume {

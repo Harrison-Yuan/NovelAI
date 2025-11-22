@@ -5,26 +5,26 @@ import { Novel, Chapter } from '../stores/novel.store'
 export const novelApi = {
   // 获取所有作品
   async getWorks(): Promise<Novel[]> {
-    const response = await apiClient.get('/api/works')
-    return response.data
+    const response = await apiClient.get('/api/works/list')
+    return response.data?.data?.items || []
   },
 
   // 获取单个作品
   async getWork(id: string): Promise<Novel> {
     const response = await apiClient.get(`/api/works/${id}`)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 创建作品
   async createWork(data: Partial<Novel>): Promise<Novel> {
     const response = await apiClient.post('/api/works', data)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 更新作品
   async updateWork(id: string, data: Partial<Novel>): Promise<Novel> {
     const response = await apiClient.put(`/api/works/${id}`, data)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 删除作品
@@ -35,7 +35,7 @@ export const novelApi = {
   // 获取作品章节列表
   async getChapters(workId: string): Promise<Chapter[]> {
     const response = await apiClient.get(`/api/works/${workId}/chapters`)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 获取单个章节

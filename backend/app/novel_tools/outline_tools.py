@@ -580,3 +580,203 @@ def search_outline_chapters(
     except Exception as e:
         logger.error(f"搜索大纲章节失败: outline_id={outline_id}, error={str(e)}")
         return []
+
+
+@tool(
+    name="get_outline_templates",
+    description="""获取大纲模板库中的模板列表。
+
+**与 get_all_outlines 的区别**：
+- get_all_outlines：获取用户创建的所有大纲（用于写作的实际大纲）
+- get_outline_templates：获取模板库中的模板（用于参考和复用的模板）
+
+**使用场景**：
+- 查看可用的大纲模板："有哪些大纲模板？"、"列出所有模板"
+- 选择合适的模板："有没有玄幻类的大纲模板？"、"推荐一个适合新手的模板"
+- 了解模板特点："这个模板适合什么类型的小说？"
+
+**返回数据**：
+- 模板ID、名称、描述
+- 分类（general/detailed/opening）、作者、使用次数
+- 是否包含思维导图
+
+**注意**：返回的是模板列表，如需查看具体模板的详细内容，请使用 get_outline_template_detail 工具。""",
+    category="outline",
+    parameters=[
+        {
+            "name": "category",
+            "type": "string",
+            "description": "模板分类（可选）：general-总纲模板, detailed-细纲模板, opening-开头模板",
+            "required": False
+        }
+    ]
+)
+async def get_outline_templates_tool(
+    category: str = None,
+    db: Session = None,
+    user: User = None,
+    **kwargs
+) -> ToolResult:
+    """获取大纲模板列表工具"""
+    try:
+        from app.models import Work
+        
+        # 查找"大纲模板库"作品
+        template_work = db.query(Work).filter(
+            Work.user_id == user.id,
+            Work.work_name == "大纲模板库"
+        ).first()
+        
+        if not template_work:
+            return ToolResult(
+                success=True,
+                data=[],
+                message="暂无大纲模板"
+            )
+        
+        # 查询模板
+        query = db.query(Outline).filter(
+            Outline.work_id == template_work.id,
+            Outline.user_id == user.id
+        )
+        
+        outlines = query.order_by(Outline.id).all()
+        
+        # 转换为工具返回格式
+        templates = []
+        for outline in outlines:
+            context = outline.generation_context or {}
+            template_category = context.get("category", "general")
+            
+            # 如果指定了分类，进行过滤
+            if category and template_category != category:
+                continue
+            
+            templates.append({
+                "id": outline.id,
+                "name": outline.title,
+                "description": outline.generation_prompt or "",
+                "category": template_category,
+                "author": context.get("author", "阅文创作"),
+                "usageCount": context.get("usage_count", 0),
+                "hasMindMap": bool(context.get("mindmap"))
+            })
+        
+        logger.info(f"获取大纲模板成功: count={len(templates)}, category={category}")
+        
+        return ToolResult(
+            success=True,
+            data=templates,
+            message=f"找到 {len(templates)} 个大纲模板" + (f"（分类：{category}）" if category else "")
+        )
+        
+    except Exception as e:
+        logger.error(f"获取大纲模板失败: error={str(e)}")
+        return ToolResult(
+            success=False,
+            error=str(e),
+            message="获取大纲模板失败"
+        )
+
+
+@tool(
+    name="get_outline_template_detail",
+    description="""获取大纲模板库中某个模板的详细信息。
+
+**与 get_outline_detail 的区别**：
+- get_outline_detail：获取用户创建的大纲详情（用于写作的实际大纲）
+- get_outline_template_detail：获取模板库中的模板详情（用于参考的模板）
+
+**使用场景**：
+- 查看模板详情："这个模板的具体内容是什么？"
+- 了解模板结构："模板包含哪些章节？"
+- 查看思维导图："模板的思维导图是怎样的？"
+- 参考模板创建大纲："用这个模板创建一个新大纲"
+
+**返回数据**：
+- 模板的完整信息（ID、名称、描述、分类等）
+- 大纲结构（章节列表、字数目标等）
+- 思维导图数据（如果有）
+- 生成提示词和上下文
+
+**注意**：返回的是单个模板的完整详情，包含所有可用信息。""",
+    category="outline",
+    parameters=[
+        {
+            "name": "template_id",
+            "type": "string",
+            "description": "模板ID（6位字符串）",
+            "required": True
+        }
+    ]
+)
+async def get_outline_template_detail_tool(
+    template_id: str,
+    db: Session = None,
+    user: User = None,
+    **kwargs
+) -> ToolResult:
+    """获取大纲模板详情工具"""
+    try:
+        from app.models import Work
+        
+        # 查找"大纲模板库"作品
+        template_work = db.query(Work).filter(
+            Work.user_id == user.id,
+            Work.work_name == "大纲模板库"
+        ).first()
+        
+        if not template_work:
+            return ToolResult(
+                success=False,
+                error="模板库不存在",
+                message="未找到大纲模板库"
+            )
+        
+        # 查询指定模板
+        outline = db.query(Outline).filter(
+            Outline.id == template_id,
+            Outline.work_id == template_work.id,
+            Outline.user_id == user.id
+        ).first()
+        
+        if not outline:
+            return ToolResult(
+                success=False,
+                error="模板不存在",
+                message=f"未找到ID为 {template_id} 的模板"
+            )
+        
+        # 提取模板数据
+        context = outline.generation_context or {}
+        mindmap = context.get("mindmap")
+        
+        template_detail = {
+            "id": outline.id,
+            "name": outline.title,
+            "description": outline.generation_prompt or "",
+            "category": context.get("category", "general"),
+            "author": context.get("author", "阅文创作"),
+            "source": context.get("source", "yuewen"),
+            "usageCount": context.get("usage_count", 0),
+            "structure": outline.structure,
+            "mindMap": mindmap,
+            "generationPrompt": outline.generation_prompt,
+            "generationContext": outline.generation_context
+        }
+        
+        logger.info(f"获取模板详情成功: template_id={template_id}")
+        
+        return ToolResult(
+            success=True,
+            data=template_detail,
+            message=f"成功获取模板：{outline.title}"
+        )
+        
+    except Exception as e:
+        logger.error(f"获取模板详情失败: template_id={template_id}, error={str(e)}")
+        return ToolResult(
+            success=False,
+            error=str(e),
+            message="获取模板详情失败"
+        )

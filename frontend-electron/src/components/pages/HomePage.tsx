@@ -55,7 +55,7 @@ export function HomePage() {
       setDeletingId(workId)
       await novelApi.deleteWork(workId)
       
-      // 刷新作品列表
+
       const works = await novelApi.getWorks()
       setWorks(works)
     } catch (error) {
@@ -188,10 +188,10 @@ export function HomePage() {
               <div className="relative bg-gradient-to-br from-blue-100 to-blue-50 rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200 h-48 flex flex-col">
                 {/* 封面区域 */}
                 <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-blue-200 to-blue-100 relative overflow-hidden">
-                  {work.coverImage ? (
+                  {work.cover_url ? (
                     <img
-                      src={work.coverImage}
-                      alt={work.title}
+                      src={work.cover_url}
+                      alt={work.work_name}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -231,7 +231,7 @@ export function HomePage() {
                     
                     {/* 删除按钮 */}
                     <button
-                      onClick={(e) => handleDeleteWork(work.id, work.title, e)}
+                      onClick={(e) => handleDeleteWork(work.id, work.work_name, e)}
                       disabled={deletingId === work.id}
                       className="p-1.5 bg-red-500/80 hover:bg-red-600 rounded-md disabled:opacity-50"
                       title="删除作品"
@@ -248,10 +248,10 @@ export function HomePage() {
                 {/* 信息区域 */}
                 <div className="p-3 bg-white border-t border-gray-100">
                   <h3 className="font-semibold text-gray-900 truncate text-sm">
-                    {work.title}
+                    {work.work_name}
                   </h3>
                   <p className="text-xs text-gray-500 mt-1">
-                    {work.totalWords || 0} 字
+                    {work.total_words || 0} 字
                   </p>
                 </div>
               </div>
@@ -269,8 +269,8 @@ export function HomePage() {
           open={uploadCoverDialogOpen}
           onOpenChange={setUploadCoverDialogOpen}
           workId={selectedWorkForCover.id}
-          workTitle={selectedWorkForCover.title}
-          currentCoverUrl={selectedWorkForCover.coverImage}
+          workTitle={selectedWorkForCover.work_name}
+          currentCoverUrl={selectedWorkForCover.cover_url}
           onUploadSuccess={handleCoverUploadSuccess}
         />
       )}
