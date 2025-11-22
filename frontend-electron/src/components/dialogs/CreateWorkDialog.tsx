@@ -32,22 +32,22 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
     setError('')
     
     try {
-      // 使用统一的 API 调用
+      // 使用统一的 API 调用（使用后端字段名）
       const newWork = await novelApi.createWork({
-        title: title.trim(),
-        description: description.trim(),
-        genre: genre || '其他',
+        work_name: title.trim(),
+        novel_genre: genre || '其他',
+        writing_style: '',
         status: 'draft',
       })
 
       // 设置为当前作品
       setCurrentNovel({
         id: newWork.id,
-        title: newWork.title,
-        description: newWork.description,
-        genre: newWork.genre,
+        work_name: newWork.work_name,
+        novel_genre: newWork.novel_genre,
+        writing_style: newWork.writing_style,
         status: newWork.status,
-        totalWords: 0,
+        total_words: 0,
         chapters: [],
         volumes: [],
       })

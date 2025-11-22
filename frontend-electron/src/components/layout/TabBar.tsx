@@ -72,7 +72,7 @@ export function TabBar() {
 
   // 添加作品标签
   openedNovels.forEach(novel => {
-    tabs.push({ id: novel.id, title: novel.title, closable: true })
+    tabs.push({ id: novel.id, title: novel.work_name, closable: true })
   })
 
   // 当前激活的标签：自动识别

@@ -29,7 +29,7 @@ export interface Novel {
   status?: 'draft' | 'published' | 'completed'
   cover_url?: string  // 封面URL
   total_words?: number  // 总字数
-  chapters?: Chapter[]
+  chapters: Chapter[]  // 章节列表（必需，默认为空数组）
   volumes?: Volume[]
   user_id?: number
   created_at?: string
