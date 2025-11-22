@@ -22,6 +22,10 @@ class NameGenerateRequest(BaseModel):
     gender: Optional[str] = "不限"  # 性别：不限、男性、女性、中性
     word_count: Optional[str] = "不限"  # 字数：不限、1字、2字
     surname: Optional[str] = ""  # 自定义姓氏
+    suffix: Optional[str] = ""  # 地点/招式/装备/怪物后缀
+    skill_type: Optional[str] = ""  # 招式类型：武功、修真、魔法
+    equipment_type: Optional[str] = ""  # 装备类型：冷兵器、热武器、护具、法宝
+    monster_type: Optional[str] = ""  # 怪物类型：东方妖兽、西方怪物
     requirement: Optional[str] = ""  # 取名灵感
 
 
@@ -81,8 +85,94 @@ async def generate_names(
                     sample_surnames = random.sample(surnames_config.get("all", []), min(15, len(surnames_config.get("all", []))))
                     prompt_parts.append(f"可参考的姓氏：{', '.join(sample_surnames)}。")
         
+        # 如果是地点分类，特殊处理后缀
+        elif request.category == 'location':
+            config = get_category_config(request.category, request.location)
+            if config:
+                # 如果用户指定了后缀
+                if request.suffix:
+                    prompt_parts.append(f"名字必须以「{request.suffix}」结尾。")
+                
+                # 添加配置参考
+                if 'full_names' in config or 'real_places' in config:
+                    all_places = config.get('full_names', []) + config.get('real_places', [])
+                    if all_places:
+                        samples = random.sample(all_places, min(10, len(all_places)))
+                        prompt_parts.append(f"可参考：{', '.join(samples)}。")
+                elif 'prefixes' in config and 'suffixes' in config:
+                    prompt_parts.append(f"可使用前缀：{', '.join(random.sample(config['prefixes'], min(8, len(config['prefixes']))))}。")
+                    if not request.suffix:  # 如果没有指定后缀，才提供后缀参考
+                        prompt_parts.append(f"可使用后缀：{', '.join(random.sample(config['suffixes'], min(8, len(config['suffixes']))))}。")
+        
+        # 如果是招式分类，特殊处理类型和后缀
+        elif request.category == 'skill':
+            # 添加招式类型要求
+            if request.skill_type:
+                prompt_parts.append(f"招式类型：{request.skill_type}。")
+            
+            # 如果用户指定了后缀
+            if request.suffix:
+                prompt_parts.append(f"名字必须以「{request.suffix}」结尾。")
+            
+            config = get_category_config(request.category, request.location)
+            if config:
+                # 根据配置类型添加参考信息
+                if 'classic_skills' in config:
+                    samples = random.sample(config['classic_skills'], min(10, len(config['classic_skills'])))
+                    prompt_parts.append(f"可参考：{', '.join(samples)}。")
+                elif 'prefixes' in config and 'suffixes' in config:
+                    prompt_parts.append(f"可使用前缀：{', '.join(random.sample(config['prefixes'], min(8, len(config['prefixes']))))}。")
+                    if not request.suffix:  # 如果没有指定后缀，才提供后缀参考
+                        prompt_parts.append(f"可使用后缀：{', '.join(random.sample(config['suffixes'], min(8, len(config['suffixes']))))}。")
+        
+        # 如果是装备分类，特殊处理类型和后缀
+        elif request.category == 'equipment':
+            # 添加装备类型要求
+            if request.equipment_type:
+                prompt_parts.append(f"装备类型：{request.equipment_type}。")
+            
+            # 如果用户指定了后缀
+            if request.suffix:
+                prompt_parts.append(f"名字必须以「{request.suffix}」结尾。")
+            
+            config = get_category_config(request.category, request.location)
+            if config:
+                # 根据配置类型添加参考信息
+                if 'weapons' in config or 'armors' in config:
+                    all_equipment = config.get('weapons', {}).get('full_names', []) + config.get('armors', {}).get('full_names', [])
+                    if all_equipment:
+                        samples = random.sample(all_equipment, min(10, len(all_equipment)))
+                        prompt_parts.append(f"可参考：{', '.join(samples)}。")
+                elif 'prefixes' in config and 'suffixes' in config:
+                    prompt_parts.append(f"可使用前缀：{', '.join(random.sample(config['prefixes'], min(8, len(config['prefixes']))))}。")
+                    if not request.suffix:  # 如果没有指定后缀，才提供后缀参考
+                        prompt_parts.append(f"可使用后缀：{', '.join(random.sample(config['suffixes'], min(8, len(config['suffixes']))))}。")
+        
+        # 如果是怪物分类，特殊处理类型和后缀
+        elif request.category == 'monster':
+            # 添加怪物类型要求
+            if request.monster_type:
+                prompt_parts.append(f"怪物类型：{request.monster_type}。")
+            
+            # 如果用户指定了后缀
+            if request.suffix:
+                prompt_parts.append(f"名字必须以「{request.suffix}」结尾。")
+            
+            config = get_category_config(request.category, request.location)
+            if config:
+                # 根据配置类型添加参考信息
+                if 'full_names' in config or 'mythical_beasts' in config or 'mythical_creatures' in config:
+                    all_monsters = config.get('full_names', []) + config.get('mythical_beasts', []) + config.get('mythical_creatures', [])
+                    if all_monsters:
+                        samples = random.sample(all_monsters, min(10, len(all_monsters)))
+                        prompt_parts.append(f"可参考：{', '.join(samples)}。")
+                elif 'prefixes' in config and 'suffixes' in config:
+                    prompt_parts.append(f"可使用前缀：{', '.join(random.sample(config['prefixes'], min(8, len(config['prefixes']))))}。")
+                    if not request.suffix:  # 如果没有指定后缀，才提供后缀参考
+                        prompt_parts.append(f"可使用后缀：{', '.join(random.sample(config['suffixes'], min(8, len(config['suffixes']))))}。")
+        
         # 如果是其他分类，添加配置参考
-        elif request.category in ['location', 'power', 'skill', 'equipment', 'monster', 'item']:
+        elif request.category in ['power', 'item']:
             config = get_category_config(request.category, request.location)
             if config:
                 # 根据配置类型添加参考信息

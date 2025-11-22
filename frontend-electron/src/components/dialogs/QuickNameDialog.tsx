@@ -51,6 +51,13 @@ export function QuickNameDialog({
   const [selectedGender, setSelectedGender] = useState('不限')
   const [selectedWordCount, setSelectedWordCount] = useState('不限')
   const [customSurname, setCustomSurname] = useState('')
+  const [locationSuffix, setLocationSuffix] = useState('')  // 地点后缀
+  const [skillType, setSkillType] = useState('武功')  // 招式类型：武功、修真、魔法
+  const [skillSuffix, setSkillSuffix] = useState('')  // 招式后缀
+  const [equipmentType, setEquipmentType] = useState('冷兵器')  // 装备类型：冷兵器、热武器、护具、法宝
+  const [equipmentSuffix, setEquipmentSuffix] = useState('')  // 装备后缀
+  const [monsterType, setMonsterType] = useState('东方妖兽')  // 怪物类型：东方妖兽、西方怪物
+  const [monsterSuffix, setMonsterSuffix] = useState('')  // 怪物后缀
   const [requirement, setRequirement] = useState('')
   const [generatedNames, setGeneratedNames] = useState<string[]>(sampleNames)
   const [isGenerating, setIsGenerating] = useState(false)
@@ -84,6 +91,18 @@ export function QuickNameDialog({
   const handleGenerateName = async () => {
     setIsGenerating(true)
     try {
+      // 根据分类确定后缀
+      let suffix = ''
+      if (selectedCategory === 'location') {
+        suffix = locationSuffix
+      } else if (selectedCategory === 'skill') {
+        suffix = skillSuffix
+      } else if (selectedCategory === 'equipment') {
+        suffix = equipmentSuffix
+      } else if (selectedCategory === 'monster') {
+        suffix = monsterSuffix
+      }
+
       // 调用 DeepSeek API 生成名字
       const names = await nameApi.generateNames({
         category: selectedCategory,
@@ -91,6 +110,10 @@ export function QuickNameDialog({
         gender: selectedGender,
         word_count: selectedWordCount,
         surname: customSurname,
+        suffix,
+        skill_type: selectedCategory === 'skill' ? skillType : undefined,
+        equipment_type: selectedCategory === 'equipment' ? equipmentType : undefined,
+        monster_type: selectedCategory === 'monster' ? monsterType : undefined,
         requirement,
       })
       
@@ -135,65 +158,137 @@ export function QuickNameDialog({
 
           {/* 中间：筛选条件 */}
           <div className="flex-1 space-y-6 overflow-y-auto">
-            {/* 位置 */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">位置</label>
-              <div className="flex gap-2">
-                {locations.map((loc) => (
-                  <button
-                    key={loc}
-                    onClick={() => setSelectedLocation(loc)}
-                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
-                      selectedLocation === loc
-                        ? 'border-blue-500 bg-blue-50 text-blue-600'
-                        : 'border-gray-300 hover:border-gray-400'
-                    }`}
-                  >
-                    {loc}
-                  </button>
-                ))}
+            {/* 招式类型 - 仅招式分类显示 */}
+            {selectedCategory === 'skill' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">类型</label>
+                <div className="flex gap-2">
+                  {['武功', '修真', '魔法'].map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => setSkillType(type)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        skillType === type
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* 性别 */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">性别</label>
-              <div className="flex gap-2">
-                {genders.map((gender) => (
-                  <button
-                    key={gender}
-                    onClick={() => setSelectedGender(gender)}
-                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
-                      selectedGender === gender
-                        ? 'border-blue-500 bg-blue-50 text-blue-600'
-                        : 'border-gray-300 hover:border-gray-400'
-                    }`}
-                  >
-                    {gender}
-                  </button>
-                ))}
+            {/* 装备类型 - 仅装备分类显示 */}
+            {selectedCategory === 'equipment' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">类型</label>
+                <div className="flex gap-2">
+                  {['冷兵器', '热武器', '护具', '法宝'].map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => setEquipmentType(type)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        equipmentType === type
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* 字数 */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">字数</label>
-              <div className="flex gap-2">
-                {wordCounts.map((count) => (
-                  <button
-                    key={count}
-                    onClick={() => setSelectedWordCount(count)}
-                    className={`px-4 h-[32px] rounded-lg border transition-colors ${
-                      selectedWordCount === count
-                        ? 'border-blue-500 bg-blue-50 text-blue-600'
-                        : 'border-gray-300 hover:border-gray-400'
-                    }`}
-                  >
-                    {count}
-                  </button>
-                ))}
+            {/* 怪物类型 - 仅怪物分类显示 */}
+            {selectedCategory === 'monster' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">类型</label>
+                <div className="flex gap-2">
+                  {['东方妖兽', '西方怪物'].map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => setMonsterType(type)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        monsterType === type
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
+
+            {/* 位置 - 非招式、装备、怪物分类显示 */}
+            {selectedCategory !== 'skill' && selectedCategory !== 'equipment' && selectedCategory !== 'monster' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">位置</label>
+                <div className="flex gap-2">
+                  {locations.map((loc) => (
+                    <button
+                      key={loc}
+                      onClick={() => setSelectedLocation(loc)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        selectedLocation === loc
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {loc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 性别 - 仅人物分类显示 */}
+            {selectedCategory === 'character' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">性别</label>
+                <div className="flex gap-2">
+                  {genders.map((gender) => (
+                    <button
+                      key={gender}
+                      onClick={() => setSelectedGender(gender)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        selectedGender === gender
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {gender}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 字数 - 仅人物分类显示 */}
+            {selectedCategory === 'character' && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">字数</label>
+                <div className="flex gap-2">
+                  {wordCounts.map((count) => (
+                    <button
+                      key={count}
+                      onClick={() => setSelectedWordCount(count)}
+                      className={`px-4 h-[32px] rounded-lg border transition-colors ${
+                        selectedWordCount === count
+                          ? 'border-blue-500 bg-blue-50 text-blue-600'
+                          : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* 姓氏 - 仅人物分类显示 */}
             {selectedCategory === 'character' && (
@@ -234,7 +329,143 @@ export function QuickNameDialog({
                   maxLength={20}
                   className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                 />
-                <p className="text-xs text-gray-500">0 / {selectedLocation === '中国' ? '8' : '20'}</p>
+                <p className="text-xs text-gray-500">{customSurname.length} / {selectedLocation === '中国' ? '8' : '20'}</p>
+              </div>
+            )}
+
+            {/* 后缀 - 仅地点分类显示 */}
+            {selectedCategory === 'location' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">后缀</label>
+                  <button 
+                    onClick={() => {
+                      const suffixes = ['城', '镇', '府', '港', '湾', '岛', '郡', '州', '村', '市', '区', '县']
+                      const randomSuffix = suffixes[Math.floor(Math.random() * suffixes.length)]
+                      setLocationSuffix(randomSuffix)
+                    }}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    随机
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  placeholder="选填"
+                  value={locationSuffix}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocationSuffix(e.target.value)}
+                  maxLength={8}
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="text-xs text-gray-500">{locationSuffix.length} / 8</p>
+              </div>
+            )}
+
+            {/* 后缀 - 仅招式分类显示 */}
+            {selectedCategory === 'skill' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">后缀</label>
+                  <button 
+                    onClick={() => {
+                      // 根据招式类型选择不同的后缀
+                      let suffixes: string[] = []
+                      if (skillType === '武功') {
+                        suffixes = ['剑', '掌', '拳', '指', '腿', '刀', '枪', '棍', '步', '功', '诀', '式', '招', '手', '爪']
+                      } else if (skillType === '修真') {
+                        suffixes = ['诀', '术', '法', '经', '典', '咒', '印', '阵', '符', '道', '真', '元', '灵', '神', '仙']
+                      } else if (skillType === '魔法') {
+                        suffixes = ['术', '法', '咒', '阵', '印', '魔', '灵', '元', '力', '波', '弹', '盾', '壁', '环', '光']
+                      }
+                      const randomSuffix = suffixes[Math.floor(Math.random() * suffixes.length)]
+                      setSkillSuffix(randomSuffix)
+                    }}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    随机
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  placeholder="选填"
+                  value={skillSuffix}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSkillSuffix(e.target.value)}
+                  maxLength={8}
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="text-xs text-gray-500">{skillSuffix.length} / 8</p>
+              </div>
+            )}
+
+            {/* 后缀 - 仅装备分类显示 */}
+            {selectedCategory === 'equipment' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">后缀</label>
+                  <button 
+                    onClick={() => {
+                      // 根据装备类型选择不同的后缀
+                      let suffixes: string[] = []
+                      if (equipmentType === '冷兵器') {
+                        suffixes = ['剑', '刀', '枪', '戟', '斧', '锤', '弓', '弩', '鞭', '棍', '矛', '戈', '钺', '叉', '镰']
+                      } else if (equipmentType === '热武器') {
+                        suffixes = ['枪', '炮', '弹', '雷', '弩', '箭', '器', '机', '铳', '火', '爆', '弹', '矢', '箭', '镖']
+                      } else if (equipmentType === '护具') {
+                        suffixes = ['甲', '盔', '盾', '靴', '袍', '衣', '裳', '带', '环', '镯', '冠', '帽', '履', '鞋', '护']
+                      } else if (equipmentType === '法宝') {
+                        suffixes = ['珠', '符', '印', '镜', '钟', '鼎', '塔', '幡', '旗', '扇', '伞', '葫', '瓶', '炉', '宝']
+                      }
+                      const randomSuffix = suffixes[Math.floor(Math.random() * suffixes.length)]
+                      setEquipmentSuffix(randomSuffix)
+                    }}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    随机
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  placeholder="选填，仅支持汉字"
+                  value={equipmentSuffix}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEquipmentSuffix(e.target.value)}
+                  maxLength={8}
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="text-xs text-gray-500">{equipmentSuffix.length} / 8</p>
+              </div>
+            )}
+
+            {/* 后缀 - 仅怪物分类显示 */}
+            {selectedCategory === 'monster' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">后缀</label>
+                  <button 
+                    onClick={() => {
+                      // 根据怪物类型选择不同的后缀
+                      let suffixes: string[] = []
+                      if (monsterType === '东方妖兽') {
+                        suffixes = ['兽', '妖', '怪', '精', '魔', '鬼', '灵', '仙', '神', '龙', '凤', '麟', '虎', '狼', '豹']
+                      } else if (monsterType === '西方怪物') {
+                        suffixes = ['龙', '兽', '魔', '怪', '鬼', '灵', '妖', '精', '狼', '蝠', '蛛', '蛇', '鹰', '熊', '狮']
+                      }
+                      const randomSuffix = suffixes[Math.floor(Math.random() * suffixes.length)]
+                      setMonsterSuffix(randomSuffix)
+                    }}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    随机
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  placeholder="选填，仅支持汉字"
+                  value={monsterSuffix}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setMonsterSuffix(e.target.value)}
+                  maxLength={8}
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="text-xs text-gray-500">{monsterSuffix.length} / 8</p>
               </div>
             )}
 
