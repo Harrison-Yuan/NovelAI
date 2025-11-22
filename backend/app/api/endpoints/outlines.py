@@ -319,7 +319,6 @@ def get_outline_template_detail(
         # 构建响应数据（直接使用字典，包含所有字段）
         template_data = {
             "id": outline.id,
-            "work_id": outline.work_id,
             "title": outline.title,
             "name": outline.title,
             "description": outline.generation_prompt or "",
@@ -390,7 +389,6 @@ def get_outline_templates(
             # 构建模板数据（直接使用字典）
             template_data = {
                 "id": outline.id,
-                "work_id": outline.work_id,
                 "title": outline.title,
                 "name": outline.title,
                 "description": outline.generation_prompt or "",
