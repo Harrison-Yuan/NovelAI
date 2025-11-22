@@ -83,6 +83,7 @@ class Work(Base):
     worldbuilding = relationship("WorkWorldBuilding", back_populates="work", uselist=False, cascade="all, delete-orphan")
     volumes = relationship("Volume", back_populates="work", cascade="all, delete-orphan")
     chapters = relationship("Chapter", back_populates="work", cascade="all, delete-orphan")
+    outlines = relationship("Outline", back_populates="work", cascade="all, delete-orphan", foreign_keys="[Outline.work_id]")
     
     def __init__(self, **kwargs):
         """
