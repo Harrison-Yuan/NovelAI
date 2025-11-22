@@ -65,9 +65,8 @@ def import_templates():
                     skip_count += 1
                     continue
                 
-                # 创建大纲记录（模板不关联 work_id）
+                # 创建大纲模板记录（独立存在，不关联作品）
                 outline = Outline(
-                    work_id=None,  # 模板不关联作品
                     user_id=user.id,
                     title=template_name,
                     structure={

@@ -70,6 +70,9 @@ class Work(Base):
     core_theme = Column(String(500), nullable=True, comment="核心主题")
     cover_image = Column(String(500), nullable=True, comment="封面图片URL")
     
+    # 大纲模板关联（作品可以选择一个模板作为参考）
+    outline_template_id = Column(String(6), ForeignKey("outlines.id"), nullable=True, comment="关联的大纲模板ID")
+    
     # 扩展信息字段(JSON格式，支持未来扩展)
     basic_info_extra = Column(JSON, default={}, comment="基本信息扩展字段")
     
@@ -83,7 +86,8 @@ class Work(Base):
     worldbuilding = relationship("WorkWorldBuilding", back_populates="work", uselist=False, cascade="all, delete-orphan")
     volumes = relationship("Volume", back_populates="work", cascade="all, delete-orphan")
     chapters = relationship("Chapter", back_populates="work", cascade="all, delete-orphan")
-    # outlines 不使用级联删除，因为模板可以独立存在（work_id=NULL）
+    # 关联的大纲模板（多个作品可以使用同一个模板）
+    outline_template = relationship("Outline", foreign_keys=[outline_template_id], uselist=False)
     
     def __init__(self, **kwargs):
         """
@@ -341,12 +345,11 @@ class Character(Base):
         return f"<Character(id={self.id}, name={self.name}, user_id={self.user_id})>"
 
 class Outline(Base):
-    """大纲模型"""
+    """大纲模板模型（独立存在，不属于任何作品）"""
     __tablename__ = "outlines"
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     title = Column(String(255), nullable=False, comment="大纲标题")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID（模板时为NULL）")
     
     # 大纲结构数据
     structure = Column(JSON, nullable=False, comment="大纲结构数据")
@@ -363,7 +366,6 @@ class Outline(Base):
     
     # 关系
     user = relationship("User", foreign_keys=[user_id])
-    work = relationship("Work", foreign_keys=[work_id])
     
     def __init__(self, **kwargs):
         if 'id' not in kwargs:
@@ -371,7 +373,7 @@ class Outline(Base):
         super().__init__(**kwargs)
     
     def __repr__(self):
-        return f"<Outline(id={self.id}, title='{self.title}', work_id={self.work_id})>"
+        return f"<Outline(id={self.id}, title='{self.title}')>"
 
 class Material(Base):
     """素材模型"""
