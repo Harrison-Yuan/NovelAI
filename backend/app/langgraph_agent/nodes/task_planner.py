@@ -44,6 +44,11 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
                 "thinking": "用户只是想聊天，不需要调用工具"
             }
         
+        # 大纲查询 - 不使用快速路径，让 LLM 规划
+        # 因为可能需要多步骤：先找大纲ID，再获取详情
+        # if intent == "outline":
+        #     pass  # 继续使用 LLM 规划
+        
         # 获取可用工具
         registry = get_tool_registry()
         available_tools = registry.list_tools()
@@ -99,23 +104,57 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 
 **重要规则**：
 1. tool_args 必须包含所有必需参数
-2. work_id 会自动注入，不需要在 tool_args 中指定
-3. 从用户输入中提取参数值
-4. 每个任务必须包含 reasoning 字段（ReAct推理）
+2. work_id 会从上下文自动注入（如果上下文中有），不需要在 tool_args 中指定
+3. **如果需要 work_id 但上下文中没有，必须返回空任务列表，并在 thinking 中说明需要用户提供作品ID**
+4. 从用户输入中提取参数值
+5. 每个任务必须包含 reasoning 字段（ReAct推理）
 
-**示例 1 - 搜索内容**：
+**示例 1 - work_id 缺失时的处理**：
+用户: "搜索莲花地图总纲相关内容"
+上下文: work_id 为空
+返回: {{
+  "tasks": [],
+  "thinking": "用户想要搜索内容，但上下文中没有提供作品ID（work_id）。搜索功能需要知道在哪个作品中搜索。请用户先选择或指定要操作的作品。"
+}}
+
+**示例 2 - 搜索内容（有 work_id）**：
 用户: "森林入口章节的内容是什么"
+上下文: work_id = "ABC123"
 返回: {{
   "tasks": [{{
     "task_id": "1",
     "description": "搜索森林入口章节的内容",
     "tool_name": "search_content",
     "tool_args": {{"query": "森林入口"}},
-    "reasoning": "用户询问具体章节的内容，需要使用搜索工具在作品中查找相关内容"
+    "reasoning": "用户询问具体章节的内容，需要使用搜索工具在作品中查找相关内容。work_id 会从上下文自动注入。"
   }}]
 }}
 
-**示例 2 - 创建单个卷**：
+**示例 3 - 查看特定大纲的详细内容（单步，通过标题）**：
+用户: "莲花地图总纲内容总结一下给我"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "获取'莲花地图总纲'的详细内容",
+    "tool_name": "get_outline_detail",
+    "tool_args": {{"title": "莲花地图总纲"}},
+    "reasoning": "用户想查看'莲花地图总纲'的详细内容，直接使用 get_outline_detail 工具通过标题查询，工具支持模糊匹配"
+  }}]
+}}
+
+**示例 4 - 查看所有大纲（单步）**：
+用户: "我有哪些大纲？"
+返回: {{
+  "tasks": [{{
+    "task_id": "1",
+    "description": "获取所有大纲列表",
+    "tool_name": "get_all_outlines",
+    "tool_args": {{}},
+    "reasoning": "用户想查看所有大纲，直接使用 get_all_outlines 工具即可"
+  }}]
+}}
+
+**示例 5 - 创建单个卷**：
 用户: "创建第二卷"
 返回: {{
   "tasks": [{{
@@ -127,7 +166,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   }}]
 }}
 
-**示例 3 - 创建章节**：
+**示例 6 - 创建章节**：
 用户: "在第一卷下创建第一章"
 返回: {{
   "tasks": [{{
@@ -139,7 +178,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   }}]
 }}
 
-**示例 4 - 批量创建（重要）**：
+**示例 7 - 批量创建（重要）**：
 用户: "按照大纲生成5个卷，每个卷5个章节"
 返回: {{
   "tasks": [{{
@@ -186,7 +225,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   3. 任务必须按章节顺序排列（第一卷第一章 → 第一卷第二章 → ... → 第二卷第一章 → ...）
   4. 每个任务完成后会自动更新前端，然后才执行下一个任务
 
-**示例 5 - 先查看再创建**：
+**示例 8 - 先查看再创建**：
 用户: "按照大纲生成卷和章节"
 返回: {{
   "tasks": [
@@ -243,7 +282,7 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 6. ❌ 不要手动为所有章节创建任务（会消耗大量 token）
 7. ❌ 不要创建一个任务批量处理所有章节
 
-**示例 7 - 批量删除（重要：优先使用标题）**：
+**示例 9 - 批量删除（重要：优先使用标题）**：
 用户: "删除第1卷和第2卷"
 返回: {{
   "tasks": [

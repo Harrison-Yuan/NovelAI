@@ -46,6 +46,12 @@ from app.novel_tools.reindex_tools import (
 from app.novel_tools.faiss_migration_tool import (
     migrate_to_faiss_tool
 )
+from app.novel_tools.outline_tools import (
+    get_all_outlines_tool,
+    get_work_outlines_tool,
+    get_outline_detail_tool,
+    search_outline_chapters_tool
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -89,6 +95,11 @@ def register_novel_tools():
         # 维护工具
         reindex_all_chapters_tool,
         migrate_to_faiss_tool,
+        # 大纲工具
+        get_all_outlines_tool,
+        get_work_outlines_tool,
+        get_outline_detail_tool,
+        search_outline_chapters_tool,
     ]
     
     registered_count = 0

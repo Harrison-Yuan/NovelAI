@@ -190,6 +190,48 @@ def create_outline(
             detail=f"创建大纲失败: {str(e)}"
         )
 
+@router.get("/all", response_model=OutlineListApiResponse)
+def get_all_user_outlines(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取当前用户的所有大纲（跨作品）
+    """
+    try:
+        # 查询用户的所有大纲
+        outlines = db.query(Outline).filter(
+            Outline.user_id == current_user.id
+        ).order_by(Outline.updated_at.desc()).all()
+        
+        # 分页处理
+        total = len(outlines)
+        outlines = outlines[skip:skip + limit]
+        
+        # 转换为响应格式
+        outlines_data = [OutlineResponse.model_validate(outline) for outline in outlines]
+        
+        return OutlineListApiResponse(
+            success=True,
+            message="获取大纲列表成功",
+            data={
+                "items": outlines_data,
+                "total": total,
+                "skip": skip,
+                "limit": limit
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"获取所有大纲失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取所有大纲失败: {str(e)}"
+        )
+
+
 @router.get("/work/{work_id}", response_model=OutlineListApiResponse)
 def get_work_outlines(
     work_id: str,
@@ -241,6 +283,180 @@ def get_work_outlines(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"获取大纲列表失败: {str(e)}"
+        )
+
+@router.get("/templates/{template_id}", response_model=OutlineApiResponse)
+def get_outline_template_detail(
+    template_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取单个大纲模板详情
+    """
+    try:
+        from app.models import Work
+        
+        # 查找"大纲模板库"作品
+        template_work = db.query(Work).filter(
+            Work.user_id == current_user.id,
+            Work.work_name == "大纲模板库"
+        ).first()
+        
+        if not template_work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="模板库不存在"
+            )
+        
+        # 查询指定模板
+        outline = db.query(Outline).filter(
+            Outline.id == template_id,
+            Outline.work_id == template_work.id,
+            Outline.user_id == current_user.id
+        ).first()
+        
+        if not outline:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="模板不存在"
+            )
+        
+        # 提取模板元数据
+        context = outline.generation_context or {}
+        mindmap = context.get("mindmap")
+        # 确保 mindmap 有效（有 topic 属性）或为 None
+        if mindmap and not isinstance(mindmap, dict):
+            mindmap = None
+        elif mindmap and not mindmap.get("topic"):
+            mindmap = None
+        
+        # 构建响应数据（直接使用字典，包含所有字段）
+        template_data = {
+            "id": outline.id,
+            "work_id": outline.work_id,
+            "title": outline.title,
+            "name": outline.title,
+            "description": outline.generation_prompt or "",
+            "structure": outline.structure,
+            "generation_prompt": outline.generation_prompt,
+            "generation_context": outline.generation_context,
+            "category": context.get("category", "general"),
+            "author": context.get("author", "阅文创作"),
+            "source": context.get("source", "yuewen"),
+            "usageCount": context.get("usage_count", 0),
+            "mindMap": mindmap,  # 可能是 None 或有效的 mindmap 对象
+            "isTemplate": True,
+            "created_at": outline.created_at.isoformat() if outline.created_at else None,
+            "updated_at": outline.updated_at.isoformat() if outline.updated_at else None,
+        }
+        
+        return OutlineApiResponse(
+            success=True,
+            message="获取模板详情成功",
+            data=template_data
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取模板详情失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取模板详情失败: {str(e)}"
+        )
+
+@router.get("/templates", response_model=OutlineListApiResponse)
+def get_outline_templates(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取大纲模板列表（从"大纲模板库"作品中获取）
+    """
+    try:
+        from app.models import Work
+        
+        # 查找"大纲模板库"作品
+        template_work = db.query(Work).filter(
+            Work.user_id == current_user.id,
+            Work.work_name == "大纲模板库"
+        ).first()
+        
+        if not template_work:
+            # 如果没有模板作品，返回空列表
+            return OutlineListApiResponse(
+                success=True,
+                message="暂无模板",
+                data={
+                    "items": [],
+                    "total": 0,
+                    "skip": skip,
+                    "limit": limit
+                }
+            )
+        
+        # 查询模板作品下的所有大纲
+        outlines = db.query(Outline).filter(
+            Outline.work_id == template_work.id,
+            Outline.user_id == current_user.id
+        ).order_by(Outline.id).all()
+        
+        # 分页处理
+        total = len(outlines)
+        outlines = outlines[skip:skip + limit]
+        
+        # 转换为响应格式，并添加模板特有字段
+        outlines_data = []
+        for outline in outlines:
+            # 从 generation_context 中提取模板元数据
+            context = outline.generation_context or {}
+            mindmap = context.get("mindmap")
+            # 确保 mindmap 有效或为 None
+            if mindmap and not isinstance(mindmap, dict):
+                mindmap = None
+            elif mindmap and not mindmap.get("topic"):
+                mindmap = None
+            
+            # 构建模板数据（直接使用字典）
+            template_data = {
+                "id": outline.id,
+                "work_id": outline.work_id,
+                "title": outline.title,
+                "name": outline.title,
+                "description": outline.generation_prompt or "",
+                "structure": outline.structure,
+                "generation_prompt": outline.generation_prompt,
+                "generation_context": outline.generation_context,
+                "category": context.get("category", "general"),
+                "author": context.get("author", "阅文创作"),
+                "source": context.get("source", "yuewen"),
+                "usageCount": context.get("usage_count", 0),
+                "mindMap": mindmap,  # 可能是 None 或有效的 mindmap 对象
+                "isTemplate": True,
+                "created_at": outline.created_at.isoformat() if outline.created_at else None,
+                "updated_at": outline.updated_at.isoformat() if outline.updated_at else None,
+            }
+            outlines_data.append(template_data)
+        
+        return OutlineListApiResponse(
+            success=True,
+            message="获取模板列表成功",
+            data={
+                "items": outlines_data,
+                "total": total,
+                "skip": skip,
+                "limit": limit
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"获取模板列表失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取模板列表失败: {str(e)}"
         )
 
 @router.get("/{outline_id}", response_model=OutlineApiResponse)

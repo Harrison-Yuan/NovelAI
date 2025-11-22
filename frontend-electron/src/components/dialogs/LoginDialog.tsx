@@ -66,24 +66,11 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     setError('')
     
     try {
-      // 调用请求验证码的接口
-      const response = await fetch('http://localhost:8888/api/users/verify-email', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || data.detail || '发送验证码失败')
-      }
-
-      // 显示成功提示，包含邮箱信息
-      const successMsg = data.message || `验证码已发送到 ${data.data?.email || email}`
-      setSuccess(successMsg)
+      // 使用统一的 API 调用
+      const result = await authApi.sendVerificationCode(email)
+      
+      // 显示成功提示
+      setSuccess(`验证码已发送到 ${result.email}`)
       
       // 开始 60 秒倒计时
       setCodeCountdown(60)

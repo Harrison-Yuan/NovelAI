@@ -101,6 +101,25 @@ export const authApi = {
   },
 
   /**
+   * 发送验证码
+   */
+  async sendVerificationCode(email: string): Promise<{ email: string; message: string }> {
+    const response = await apiClient.post<ApiResponse<{ email: string }>>(
+      '/api/users/verify-email',
+      { email }
+    )
+    
+    if (!response.data.success) {
+      throw new Error(response.data.message || '发送验证码失败')
+    }
+    
+    return {
+      email: response.data.data?.email || email,
+      message: response.data.message || '验证码已发送'
+    }
+  },
+
+  /**
    * 登出
    */
   async logout(): Promise<void> {

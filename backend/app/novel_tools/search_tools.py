@@ -84,6 +84,9 @@ async def search_content_tool(
                 error="缺少数据库会话或用户信息"
             )
         
+        # 确保 work_id 是字符串类型（防止 Agent 传入整数）
+        work_id = str(work_id)
+        
         logger.info(f"Searching content: work_id={work_id}, query={query}, user_id={user.id}")
         
         # 记录用户查询 - 用于学习查询模式
@@ -267,6 +270,9 @@ async def search_chapters_by_keyword_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         logger.info(f"Searching chapters by keyword: work_id={work_id}, keyword={keyword}, user_id={user.id}")
         

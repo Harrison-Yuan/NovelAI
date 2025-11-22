@@ -84,6 +84,9 @@ async def generate_chapter_content_tool(
                 error="缺少数据库会话或用户信息"
             )
         
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
+        
         logger.info(f"Generating chapter content: work_id={work_id}, chapter_id={chapter_id}, target_words={target_word_count}")
         
         # 验证作品所有权

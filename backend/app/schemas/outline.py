@@ -38,7 +38,7 @@ class OutlineUpdate(BaseModel):
 
 class OutlineResponse(BaseModel):
     """大纲响应模式"""
-    id: int
+    id: str  # 使用6位字符串ID，与Work、Character等模型保持一致
     work_id: str
     title: str
     structure: OutlineStructure

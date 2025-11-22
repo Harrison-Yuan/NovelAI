@@ -34,14 +34,14 @@ class OutlineService:
             Outline.work_id == work_id
         ).order_by(desc(Outline.created_at)).all()
     
-    def get_outline_by_id(self, user_id: int, outline_id: int) -> Optional[Outline]:
+    def get_outline_by_id(self, user_id: int, outline_id: str) -> Optional[Outline]:
         """根据ID获取大纲"""
         return self.db.query(Outline).filter(
             Outline.id == outline_id,
             Outline.user_id == user_id
         ).first()
     
-    def delete_outline(self, user_id: int, outline_id: int) -> bool:
+    def delete_outline(self, user_id: int, outline_id: str) -> bool:
         """删除大纲"""
         outline = self.get_outline_by_id(user_id, outline_id)
         if outline:

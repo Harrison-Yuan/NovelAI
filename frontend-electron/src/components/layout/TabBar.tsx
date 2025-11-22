@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { X, Sparkles } from 'lucide-react'
 import { UserMenu } from '@/components/layout/UserMenu'
-import { outlineTemplates } from '@/data/outlineTemplates'
 
 // 标签配置：定义每个标签对应的视图
 const TAB_CONFIG = [
@@ -30,7 +29,7 @@ const TAB_CONFIG = [
 ]
 
 export function TabBar() {
-  const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, loadVolumesAndChapters, currentTemplateId } = useNovelStore()
+  const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, loadVolumesAndChapters, currentTemplateId, importedTemplates } = useNovelStore()
   const [openedTabs, setOpenedTabs] = useState<Set<string>>(new Set())
   const [openedTemplates, setOpenedTemplates] = useState<Set<string>>(new Set())
 
@@ -65,7 +64,7 @@ export function TabBar() {
 
   // 添加模版详情标签
   openedTemplates.forEach(templateId => {
-    const template = outlineTemplates.find(t => t.id === templateId)
+    const template = importedTemplates.find(t => t.id === templateId)
     if (template) {
       tabs.push({ id: `template-${templateId}`, title: template.name, closable: true })
     }

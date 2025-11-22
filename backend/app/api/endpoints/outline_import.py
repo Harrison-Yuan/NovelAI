@@ -181,6 +181,53 @@ async def import_yuewen_template(
         # 转换为我们的模板格式
         converted_template = _convert_yuewen_template(template_data, request.template_id)
         
+        # 保存到数据库
+        from app.models import Outline, Work
+        
+        # 获取用户的第一个作品（或者让前端传入 work_id）
+        work = db.query(Work).filter(Work.user_id == current_user.id).first()
+        if not work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="请先创建作品"
+            )
+        
+        # 检查是否已存在同名大纲
+        existing = db.query(Outline).filter(
+            Outline.title == converted_template['name'],
+            Outline.user_id == current_user.id
+        ).first()
+        
+        if not existing:
+            # 创建大纲记录
+            outline = Outline(
+                work_id=work.id,
+                user_id=current_user.id,
+                title=converted_template['name'],
+                structure={
+                    "total_chapters": 0,
+                    "target_word_count": 0,
+                    "narrative_structure": "导入模板",
+                    "chapters": []
+                },
+                generation_prompt=f"从阅文创作导入: {converted_template['name']}",
+                generation_context={
+                    "source": "yuewen",
+                    "template_id": request.template_id,
+                    "mindmap": converted_template.get('mindMap')
+                }
+            )
+            
+            db.add(outline)
+            db.commit()
+            db.refresh(outline)
+            
+            logger.info(f"已保存到数据库: outline_id={outline.id}")
+            converted_template['outline_id'] = outline.id
+        else:
+            logger.info(f"大纲已存在: {existing.title} (ID: {existing.id})")
+            converted_template['outline_id'] = existing.id
+        
         logger.info(f"成功导入阅文创作模板: {converted_template['name']}")
         
         return {

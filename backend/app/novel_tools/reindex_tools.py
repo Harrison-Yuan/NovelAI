@@ -63,6 +63,9 @@ async def reindex_all_chapters_tool(
                 error="缺少数据库会话或用户信息"
             )
         
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
+        
         logger.info(f"Starting reindex: work_id={work_id}, force={force}, user_id={user.id}")
         
         # 验证作品所有权

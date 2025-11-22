@@ -96,11 +96,20 @@ export function QuickNameDialog({
   const handleCategoryChange = (categoryId: CategoryId) => {
     setSelectedCategory(categoryId)
     const config = getCategoryConfig(categoryId)
-    setFieldValues(prev => ({
-      ...prev,
-      type: config.typeField?.defaultValue || '',
+    
+    // 切换分类时重置所有字段为默认值，避免参数相互影响
+    setFieldValues({
+      location: '中国',
+      gender: '不限',
+      wordCount: '不限',
+      surname: '',
       suffix: config.suffixField?.defaultValue || '',
-    }))
+      type: config.typeField?.defaultValue || '',
+    })
+    
+    // 清空取名灵感
+    setRequirement('')
+    
     // 切换分类时加载该分类的默认示例名字
     setGeneratedNames(generateSampleNames(categoryId))
   }

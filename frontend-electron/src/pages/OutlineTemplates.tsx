@@ -2,10 +2,18 @@
  * 大纲模板列表页
  */
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
-import { outlineTemplates, outlineCategories } from '@/data/outlineTemplates'
 import { OutlineTemplate } from '@/types/outline.types'
+import { novelApi } from '@/api/novel.api'
+
+// 大纲分类（移到这里）
+const outlineCategories = [
+  { id: 'all', name: '全部' },
+  { id: 'general', name: '总纲模板' },
+  { id: 'detailed', name: '细纲模板' },
+  { id: 'opening', name: '开头模板' },
+]
 import { Button } from '@/components/ui/button'
 import { ImportTemplateDialog } from '@/components/dialogs/ImportTemplateDialog'
 import { 
@@ -20,16 +28,33 @@ import {
 import { cn } from '@/lib/utils'
 
 export function OutlineTemplates() {
-  const { setCurrentView, importedTemplates, addImportedTemplate, deleteTemplate, deletedTemplateIds } = useNovelStore()
+  const { setCurrentView } = useNovelStore()
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [templates, setTemplates] = useState<OutlineTemplate[]>([])
+  const [loading, setLoading] = useState(true)
 
-  // 合并本地模板和导入的模板，过滤掉已删除的模板
-  const allTemplates = [...outlineTemplates, ...importedTemplates].filter(
-    template => !deletedTemplateIds.includes(template.id)
-  )
+  // 从数据库加载模板
+  useEffect(() => {
+    loadTemplates()
+  }, [])
+
+  const loadTemplates = async () => {
+    try {
+      setLoading(true)
+      const data = await novelApi.getOutlineTemplates()
+      setTemplates(data)
+    } catch (error) {
+      console.error('加载模板失败:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // 使用从数据库加载的模板
+  const allTemplates = templates
 
   // 动态计算分类数量
   const categoryCounts = allTemplates.reduce((acc, template) => {
@@ -53,25 +78,36 @@ export function OutlineTemplates() {
 
   // 处理模板点击
   const handleTemplateClick = (template: OutlineTemplate) => {
+    // ID 现在是 6 位字符串，直接使用
     setCurrentView('outline-detail', template.id)
   }
 
   // 处理导入成功
-  const handleImportSuccess = (template: OutlineTemplate) => {
-    addImportedTemplate(template)
+  const handleImportSuccess = () => {
+    // 导入成功后重新加载模板列表
+    loadTemplates()
   }
 
   // 处理删除模板
-  const handleDeleteTemplate = (templateId: string, e: React.MouseEvent) => {
+  const handleDeleteTemplate = (templateId: string | number, e: React.MouseEvent) => {
     e.stopPropagation() // 阻止事件冒泡
-    setDeleteConfirmId(templateId)
+    // ID 现在是 6 位字符串
+    setDeleteConfirmId(String(templateId))
   }
 
   // 确认删除
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (deleteConfirmId) {
-      deleteTemplate(deleteConfirmId)
-      setDeleteConfirmId(null)
+      try {
+        // 使用统一的 API 调用
+        await novelApi.deleteOutline(deleteConfirmId)
+        // 重新加载模板列表
+        await loadTemplates()
+        setDeleteConfirmId(null)
+      } catch (error) {
+        console.error('删除模板失败:', error)
+        // TODO: 显示错误提示给用户
+      }
     }
   }
 
@@ -137,7 +173,12 @@ export function OutlineTemplates() {
           </div>
 
           {/* 模板网格 */}
-          {filteredTemplates.length > 0 ? (
+          {loading ? (
+            <div className="text-center py-20">
+              <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+              <p className="text-muted-foreground mt-4">加载模板中...</p>
+            </div>
+          ) : filteredTemplates.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredTemplates.map(template => (
                 <div

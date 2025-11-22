@@ -2,8 +2,9 @@
  * 大纲模板详情页
  */
 
+import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
-import { outlineTemplates } from '@/data/outlineTemplates'
+import { novelApi } from '@/api/novel.api'
 import { MarkmapView } from '@/components/outline/MarkmapView'
 import { Button } from '@/components/ui/button'
 import { 
@@ -12,24 +13,58 @@ import {
   Share2,
   TrendingUp,
   FileText,
-  Sparkles
+  Sparkles,
+  Loader2
 } from 'lucide-react'
 
 export function OutlineDetail() {
-  const { currentTemplateId, setCurrentView, importedTemplates } = useNovelStore()
+  const { currentTemplateId, setCurrentView } = useNovelStore()
+  const [template, setTemplate] = useState<any>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string>('')
 
-  // 合并本地模板和导入的模板
-  const allTemplates = [...outlineTemplates, ...importedTemplates]
+  // 从 API 加载模板详情
+  useEffect(() => {
+    if (!currentTemplateId) {
+      setLoading(false)
+      return
+    }
 
-  // 查找当前模板
-  const template = allTemplates.find(t => t.id === currentTemplateId)
+    const loadTemplate = async () => {
+      try {
+        setLoading(true)
+        const data = await novelApi.getOutlineTemplateDetail(currentTemplateId)
+        console.log('模板数据:', data)
+        console.log('mindMap:', data?.mindMap)
+        setTemplate(data)
+      } catch (err) {
+        console.error('加载模板详情失败:', err)
+        setError('加载模板详情失败')
+      } finally {
+        setLoading(false)
+      }
+    }
 
-  if (!template) {
+    loadTemplate()
+  }, [currentTemplateId])
+
+  if (loading) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 mx-auto text-primary animate-spin mb-4" />
+          <p className="text-muted-foreground">加载中...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (error || !template) {
     return (
       <div className="h-full flex items-center justify-center">
         <div className="text-center">
           <FileText className="w-16 h-16 mx-auto text-muted-foreground/30 mb-4" />
-          <p className="text-muted-foreground">模板不存在</p>
+          <p className="text-muted-foreground">{error || '模板不存在'}</p>
           <Button
             variant="outline"
             className="mt-4"
@@ -101,7 +136,16 @@ export function OutlineDetail() {
 
       {/* 思维导图内容区 */}
       <div className="flex-1 overflow-hidden">
-        <MarkmapView rootNode={template.mindMap} />
+        {template.mindMap ? (
+          <MarkmapView rootNode={template.mindMap} />
+        ) : (
+          <div className="h-full flex items-center justify-center">
+            <div className="text-center">
+              <FileText className="w-16 h-16 mx-auto text-muted-foreground/30 mb-4" />
+              <p className="text-muted-foreground">该模板暂无思维导图数据</p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
+import { novelApi } from '@/api/novel.api'
 import { Button } from '@/components/ui/button'
 import { X, Upload } from 'lucide-react'
 
@@ -31,30 +32,13 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
     setError('')
     
     try {
-      const token = localStorage.getItem('authToken')
-      console.log('🔑 创建作品请求 token:', token ? token.substring(0, 20) + '...' : 'null')
-      
-      // 调用 API 创建作品
-      const response = await fetch('http://localhost:8888/api/works', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim(),
-          genre: genre || '其他',
-          status: 'draft',
-        }),
+      // 使用统一的 API 调用
+      const newWork = await novelApi.createWork({
+        title: title.trim(),
+        description: description.trim(),
+        genre: genre || '其他',
+        status: 'draft',
       })
-
-      if (!response.ok) {
-        throw new Error('创建作品失败')
-      }
-
-      const data = await response.json()
-      const newWork = data.data
 
       // 设置为当前作品
       setCurrentNovel({

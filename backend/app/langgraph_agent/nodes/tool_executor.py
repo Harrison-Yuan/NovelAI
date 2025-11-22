@@ -187,8 +187,13 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         registry = get_tool_registry()
         
         # 添加上下文信息到工具参数
-        if "work_id" not in tool_args and context.get("work_id"):
-            tool_args["work_id"] = context["work_id"]
+        # 注意：只有当 work_id 不为空字符串时才注入
+        if "work_id" not in tool_args:
+            work_id_from_context = context.get("work_id")
+            if work_id_from_context and work_id_from_context.strip():
+                tool_args["work_id"] = work_id_from_context
+                logger.debug(f"Injected work_id from context: {work_id_from_context}")
+        
         if "user_id" not in tool_args and context.get("user_id"):
             tool_args["user_id"] = context["user_id"]
         

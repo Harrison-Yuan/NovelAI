@@ -38,7 +38,7 @@ class ResourceOwnershipValidator:
     def __call__(
         self, 
         character_id: str = None,  # 角色ID参数
-        outline_id: int = None,    # 大纲ID参数
+        outline_id: str = None,    # 大纲ID参数（6位字符串）
         material_id: int = None,   # 素材ID参数
         work_id: str = None,       # 作品ID参数
         current_user: User = Depends(get_current_user),

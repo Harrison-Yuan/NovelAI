@@ -55,6 +55,9 @@ async def get_chapter_tree_tool(
                 error="缺少数据库会话或用户信息"
             )
         
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
+        
         logger.info(f"Getting chapter tree: work_id={work_id}, user_id={user.id}")
         
         # 验证作品所有权
@@ -205,6 +208,9 @@ async def get_chapter_content_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         logger.info(f"Getting chapter: work_id={work_id}, chapter_id={chapter_id}, chapter_title={chapter_title}, user_id={user.id}")
         
@@ -408,6 +414,9 @@ async def create_volume_tool(
                 error="缺少数据库会话或用户信息"
             )
         
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
+        
         logger.info(f"Creating volume: work_id={work_id}, title={title}, user_id={user.id}")
         
         # 验证作品所有权
@@ -509,6 +518,9 @@ async def create_chapter_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         logger.info(f"Creating chapter: work_id={work_id}, volume_id={volume_id}, title={title}, user_id={user.id}")
         
@@ -624,6 +636,9 @@ async def create_volumes_and_chapters_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         logger.info(f"Creating volumes and chapters: work_id={work_id}, volumes_count={len(volumes)}, preview_mode={preview_mode}, user_id={user.id}")
         
@@ -822,6 +837,9 @@ async def delete_volumes_and_chapters_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         volume_ids = volume_ids or []
         chapter_ids = chapter_ids or []
@@ -1228,6 +1246,9 @@ async def update_chapter_content_tool(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
+        
+        # 确保 work_id 是字符串类型
+        work_id = str(work_id)
         
         logger.info(f"Updating chapter content: chapter_id={chapter_id}, mode={mode}, user_id={user.id}")
         

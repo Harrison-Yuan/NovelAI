@@ -21,18 +21,8 @@ export function HomePage() {
     const loadWorks = async () => {
       try {
         setLoading(true)
-        const response = await fetch('http://localhost:8888/api/works', {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
-          },
-        })
-
-        if (!response.ok) {
-          throw new Error('加载作品失败')
-        }
-
-        const data = await response.json()
-        setWorks(data.data || [])
+        const works = await novelApi.getWorks()
+        setWorks(works)
       } catch (err) {
         setError(err instanceof Error ? err.message : '加载失败')
         console.error('加载作品列表失败:', err)
@@ -66,13 +56,8 @@ export function HomePage() {
       await novelApi.deleteWork(workId)
       
       // 刷新作品列表
-      const response = await fetch('http://localhost:8888/api/works', {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
-        },
-      })
-      const data = await response.json()
-      setWorks(data.data || [])
+      const works = await novelApi.getWorks()
+      setWorks(works)
     } catch (error) {
       console.error('删除作品失败:', error)
       alert('删除作品失败，请重试')

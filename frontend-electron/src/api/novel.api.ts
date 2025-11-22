@@ -127,6 +127,34 @@ export const novelApi = {
     )
     return response.data?.data
   },
+
+  // 获取大纲模板列表
+  async getOutlineTemplates(): Promise<any[]> {
+    const response = await apiClient.get('/api/outlines/templates')
+    return response.data?.data?.items || []
+  },
+
+  // 获取单个大纲模板详情
+  async getOutlineTemplateDetail(templateId: string): Promise<any> {
+    const response = await apiClient.get(`/api/outlines/templates/${templateId}`)
+    return response.data?.data
+  },
+
+  // 删除大纲
+  async deleteOutline(outlineId: string): Promise<void> {
+    await apiClient.delete(`/api/outlines/${outlineId}`)
+  },
+
+  // 导入阅文模板
+  async importYuewenTemplate(params: {
+    template_id: string
+    cookies?: string
+    x_check_token?: string
+    timestamp?: string
+  }): Promise<any> {
+    const response = await apiClient.post('/api/outline/import-yuewen-template', params)
+    return response.data
+  },
 }
 
 // AI 相关 API

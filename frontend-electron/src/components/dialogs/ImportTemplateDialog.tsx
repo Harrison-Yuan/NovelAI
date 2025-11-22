@@ -8,11 +8,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from '@/components/ui/button'
 import { Download, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { novelApi } from '@/api/novel.api'
 
 interface ImportTemplateDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onImportSuccess: (template: any) => void
+  onImportSuccess: () => void
 }
 
 export function ImportTemplateDialog({
@@ -118,37 +119,18 @@ export function ImportTemplateDialog({
       // 提取模板 ID
       const templateId = url.trim().split('/').pop()
       
-      // 调用后端 API 解析模板
-      const response = await fetch(`http://localhost:8888/api/outline/import-yuewen-template`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('authToken')}`
-        },
-        body: JSON.stringify({ 
-          template_id: templateId,
-          cookies: cookies.trim() || undefined,
-          x_check_token: xCheckToken.trim() || undefined,
-          timestamp: timestamp.trim() || undefined
-        })
+      // 使用统一的 API 调用
+      const data = await novelApi.importYuewenTemplate({
+        template_id: templateId!,
+        cookies: cookies.trim() || undefined,
+        x_check_token: xCheckToken.trim() || undefined,
+        timestamp: timestamp.trim() || undefined
       })
-
-      if (!response.ok) {
-        const errorData = await response.json()
-        throw new Error(errorData.detail || '导入失败')
-      }
-
-      const data = await response.json()
       
       if (data.success) {
         setSuccess(true)
         setTimeout(() => {
-          // 添加分类信息到模板数据
-          const templateWithCategory = {
-            ...data.data,
-            category: category
-          }
-          onImportSuccess(templateWithCategory)
+          onImportSuccess()
           onOpenChange(false)
           // 重置状态
           setUrl('')

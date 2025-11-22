@@ -343,7 +343,7 @@ class Outline(Base):
     """大纲模型"""
     __tablename__ = "outlines"
     
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     title = Column(String(255), nullable=False, comment="大纲标题")
     work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
     
@@ -363,6 +363,11 @@ class Outline(Base):
     # 关系
     user = relationship("User", foreign_keys=[user_id])
     work = relationship("Work", foreign_keys=[work_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
     
     def __repr__(self):
         return f"<Outline(id={self.id}, title='{self.title}', work_id={self.work_id})>"
