@@ -732,11 +732,28 @@ def list_works(
             for wb in worldbuilding_list:
                 worldbuildings[wb.work_id] = WorldBuildingResponse.model_validate(wb)
         
+        # 批量计算总字数
+        from app.models import Chapter
+        work_ids = [work.id for work in works]
+        word_counts = {}
+        if work_ids:
+            from sqlalchemy import func
+            word_count_query = db.query(
+                Chapter.work_id,
+                func.sum(Chapter.word_count).label('total_words')
+            ).filter(
+                Chapter.work_id.in_(work_ids)
+            ).group_by(Chapter.work_id).all()
+            
+            for work_id, total in word_count_query:
+                word_counts[work_id] = total or 0
+        
         # 构建响应数据
         works_data = []
         for work in works:
             work_response = WorkResponse.model_validate(work)
             work_response.worldbuilding = worldbuildings.get(work.id)
+            work_response.total_words = word_counts.get(work.id, 0)
             works_data.append(work_response)
         
         return WorkListResponse(

@@ -202,6 +202,8 @@ class WorkResponse(BaseModel):
     target_audience: Optional[str] = None
     protagonist_archetype: Optional[str] = None
     core_theme: Optional[str] = None
+    cover_image: Optional[str] = None  # 封面图片URL
+    total_words: int = 0  # 总字数（从章节统计）
     basic_info_extra: Dict[str, Any] = Field(default_factory=dict)
     user_id: int
     created_at: datetime

@@ -188,9 +188,9 @@ export function HomePage() {
               <div className="relative bg-gradient-to-br from-blue-100 to-blue-50 rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200 h-48 flex flex-col">
                 {/* 封面区域 */}
                 <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-blue-200 to-blue-100 relative overflow-hidden">
-                  {work.cover_url ? (
+                  {work.cover_image ? (
                     <img
-                      src={work.cover_url}
+                      src={work.cover_image}
                       alt={work.work_name}
                       className="w-full h-full object-cover"
                     />
@@ -270,7 +270,7 @@ export function HomePage() {
           onOpenChange={setUploadCoverDialogOpen}
           workId={selectedWorkForCover.id}
           workTitle={selectedWorkForCover.work_name}
-          currentCoverUrl={selectedWorkForCover.cover_url}
+          currentCoverUrl={selectedWorkForCover.cover_image}
           onUploadSuccess={handleCoverUploadSuccess}
         />
       )}

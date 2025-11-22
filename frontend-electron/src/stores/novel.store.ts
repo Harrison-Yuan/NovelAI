@@ -16,7 +16,7 @@ export interface Chapter {
   pending?: boolean  // 是否待同步
 }
 
-// 作品接口（使用后端字段名）
+// 作品接口（完全使用后端字段名，不做任何兼容）
 export interface Novel {
   id: string  // 6 位字符串 ID
   work_name: string  // 作品名称
@@ -27,8 +27,8 @@ export interface Novel {
   protagonist_archetype?: string  // 主角原型
   core_theme?: string  // 核心主题
   status?: 'draft' | 'published' | 'completed'
-  cover_url?: string  // 封面URL
-  total_words?: number  // 总字数
+  cover_image?: string  // 封面图片URL（后端字段名）
+  total_words?: number  // 总字数（后端计算）
   chapters: Chapter[]  // 章节列表（必需，默认为空数组）
   volumes?: Volume[]
   user_id?: number
