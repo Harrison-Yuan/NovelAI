@@ -18,32 +18,20 @@ export function HomePage() {
 
   // 加载作品列表
   useEffect(() => {
-    let cancelled = false
-    
     const loadWorks = async () => {
       try {
         setLoading(true)
         const works = await novelApi.getWorks()
-        if (!cancelled) {
-          setWorks(works)
-        }
+        setWorks(works)
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : '加载失败')
-          console.error('加载作品列表失败:', err)
-        }
+        setError(err instanceof Error ? err.message : '加载失败')
+        console.error('加载作品列表失败:', err)
       } finally {
-        if (!cancelled) {
-          setLoading(false)
-        }
+        setLoading(false)
       }
     }
 
     loadWorks()
-    
-    return () => {
-      cancelled = true
-    }
   }, [])
 
   // 处理作品点击

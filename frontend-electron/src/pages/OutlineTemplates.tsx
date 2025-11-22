@@ -38,31 +38,7 @@ export function OutlineTemplates() {
 
   // 从数据库加载模板
   useEffect(() => {
-    let cancelled = false
-    
-    const loadTemplates = async () => {
-      try {
-        setLoading(true)
-        const data = await novelApi.getOutlineTemplates()
-        if (!cancelled) {
-          setTemplates(data)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.error('加载模板失败:', error)
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
-        }
-      }
-    }
-    
     loadTemplates()
-    
-    return () => {
-      cancelled = true
-    }
   }, [])
 
   const loadTemplates = async () => {
