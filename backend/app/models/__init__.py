@@ -83,7 +83,7 @@ class Work(Base):
     worldbuilding = relationship("WorkWorldBuilding", back_populates="work", uselist=False, cascade="all, delete-orphan")
     volumes = relationship("Volume", back_populates="work", cascade="all, delete-orphan")
     chapters = relationship("Chapter", back_populates="work", cascade="all, delete-orphan")
-    outlines = relationship("Outline", back_populates="work", cascade="all, delete-orphan", foreign_keys="[Outline.work_id]")
+    # outlines 不使用级联删除，因为模板可以独立存在（work_id=NULL）
     
     def __init__(self, **kwargs):
         """
