@@ -6,10 +6,11 @@ export interface NameGenerateRequest {
   gender?: string
   word_count?: string
   surname?: string
-  suffix?: string  // 地点/招式/装备/怪物后缀
+  suffix?: string  // 地点/招式/装备/怪物/道具后缀
   skill_type?: string  // 招式类型：武功、修真、魔法
   equipment_type?: string  // 装备类型：冷兵器、热武器、护具、法宝
   monster_type?: string  // 怪物类型：东方妖兽、西方怪物
+  item_type?: string  // 道具类型：天材地宝、丹药、西方宝物
   requirement?: string
 }
 
