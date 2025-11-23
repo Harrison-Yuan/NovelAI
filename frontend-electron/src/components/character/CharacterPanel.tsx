@@ -63,12 +63,7 @@ export function CharacterPanel() {
   ])
   
   // 角色列表
-  const [characters, setCharacters] = useState<Character[]>([
-    // 临时示例数据
-    { id: '1', name: '张三', categoryId: '1', description: '男主角，25岁侦探' },
-    { id: '2', name: '李四', categoryId: '2', description: '助手，警察' },
-    { id: '3', name: '王五', categoryId: '1', description: '女主角' },
-  ])
+  const [characters, setCharacters] = useState<Character[]>([])
 
   // 过滤角色（只按搜索词过滤）
   const filteredCharacters = characters.filter(char => {
