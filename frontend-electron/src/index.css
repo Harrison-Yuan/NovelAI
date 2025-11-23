@@ -113,7 +113,7 @@
 
 /* 旧版编辑器样式（保留兼容） */
 .ProseMirror {
-  @apply outline-none min-h-[500px] px-8 py-6;
+  @apply outline-none min-h-[500px] px-4 py-6;
 }
 
 .ProseMirror p.is-editor-empty:first-child::before {

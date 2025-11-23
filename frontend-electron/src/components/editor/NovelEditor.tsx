@@ -132,11 +132,11 @@ export function NovelEditor() {
       {/* 编辑区域 */}
       <div className="flex-1 overflow-auto">
         <div 
-          className="mx-auto px-16 py-12"
+          className="mx-auto px-8 py-12"
           style={{ maxWidth: `${maxWidth}%` }}
         >
           {/* 章节标题 */}
-          <div className="mb-8">
+          <div>
             <input
               type="text"
               value={editingTitle}

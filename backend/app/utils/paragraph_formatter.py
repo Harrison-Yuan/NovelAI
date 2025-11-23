@@ -64,8 +64,58 @@ class MarkdownParagraphFormatter:
         # 6. 组合成最终 Markdown 文本（段落间用空行分隔）
         return '\n\n'.join(paragraphs)
     
+    def _check_paired_symbols(self, text: str) -> str:
+        """检查并修复成对符号的完整性"""
+        # 定义成对符号（开始符号: 结束符号）
+        paired_symbols = {
+            '\u201c': '\u201d',  # 中文双引号 " "
+            '\u2018': '\u2019',  # 中文单引号 ' '
+            '\u300c': '\u300d',  # 日文引号 「 」
+            '\u300e': '\u300f',  # 日文书名号 『 』
+            '\uff08': '\uff09',  # 中文括号 （ ）
+            '\u3010': '\u3011',  # 中文方括号 【 】
+        }
+        
+        lines = text.split('\n')
+        result = []
+        
+        for i, line in enumerate(lines):
+            if not line.strip():
+                result.append(line)
+                continue
+            
+            # 检查每种成对符号
+            for open_sym, close_sym in paired_symbols.items():
+                open_count = line.count(open_sym)
+                close_count = line.count(close_sym)
+                
+                # 如果开始符号多于结束符号，检查下一行是否有结束符号
+                if open_count > close_count and i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    # 如果下一行以结束符号开头，合并
+                    if next_line.startswith(close_sym):
+                        line = line.rstrip() + next_line
+                        lines[i + 1] = ''  # 清空下一行
+                
+                # 如果结束符号多于开始符号，检查上一行是否有开始符号
+                elif close_count > open_count and result:
+                    prev_line = result[-1]
+                    # 如果前一行有未闭合的开始符号，合并到前一行
+                    if prev_line and open_sym in prev_line:
+                        result[-1] = prev_line.rstrip() + line
+                        line = ''  # 当前行已合并，清空
+                        break
+            
+            if line:  # 只添加非空行
+                result.append(line)
+        
+        return '\n'.join(result)
+    
     def _fix_quote_separation(self, text: str) -> str:
         """修复引号分离问题"""
+        # 先检查成对符号
+        text = self._check_paired_symbols(text)
+        
         lines = text.split('\n')
         result = []
         
