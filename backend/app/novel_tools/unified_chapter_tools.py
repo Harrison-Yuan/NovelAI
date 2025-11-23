@@ -11,6 +11,7 @@ from app.tools.base import ToolResult
 from app.models import Work, Volume, Chapter, User
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
+from app.llm.base import Message
 
 logger = get_logger(__name__)
 
@@ -449,7 +450,7 @@ async def _generate_chapter_content(
     
     # 调用 LLM 生成
     llm = get_llm_provider()
-    response = await llm.chat([{"role": "user", "content": prompt}])
+    response = await llm.chat([Message(role="user", content=prompt)])
     
     generated_content = response.content
     actual_word_count = len(generated_content)
@@ -496,7 +497,7 @@ async def _generate_dialogue(
     prompt += "\n请生成自然流畅的对话，包含必要的对话标签和动作描写。"
     
     llm = get_llm_provider()
-    response = await llm.chat([{"role": "user", "content": prompt}])
+    response = await llm.chat([Message(role="user", content=prompt)])
     
     generated_content = response.content
     
@@ -533,7 +534,7 @@ async def _generate_description(
     prompt += "\n请生成生动细腻的场景描述，注重感官细节。"
     
     llm = get_llm_provider()
-    response = await llm.chat([{"role": "user", "content": prompt}])
+    response = await llm.chat([Message(role="user", content=prompt)])
     
     generated_content = response.content
     
