@@ -305,6 +305,33 @@ class DeepSeekCall(Base):
 
 # ===================== 角色、大纲、素材模型 =====================
 
+class CharacterCategory(Base):
+    """角色分类模型"""
+    __tablename__ = "character_categories"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    name = Column(String(255), nullable=False, comment="分类名称")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    order = Column(Integer, default=0, comment="排序顺序")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    characters = relationship("Character", back_populates="category", cascade="all, delete-orphan")
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<CharacterCategory(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
 class Character(Base):
     """角色模型"""
     __tablename__ = "characters"
@@ -312,11 +339,14 @@ class Character(Base):
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
     name = Column(String(255), nullable=False, comment="角色名称")
     work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    category_id = Column(String(6), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 角色基本信息
     description = Column(Text, comment="角色描述")
     personality = Column(Text, comment="性格特征")
     background = Column(Text, comment="背景故事")
+    appearance = Column(Text, comment="外貌特征")
+    other = Column(Text, comment="其他信息")
     
     # 扩展字段(JSON格式，支持未来扩展)
     character_extra = Column(JSON, default={}, comment="角色扩展字段")
@@ -329,6 +359,8 @@ class Character(Base):
     # 关系
     user = relationship("User", foreign_keys=[user_id])
     work = relationship("Work", foreign_keys=[work_id])
+    category = relationship("CharacterCategory", foreign_keys=[category_id], back_populates="characters")
+    chapter_mentions = relationship("ChapterCharacter", back_populates="character", cascade="all, delete-orphan")
     
     def __init__(self, **kwargs):
         """
@@ -455,6 +487,7 @@ class Chapter(Base):
     work = relationship("Work", back_populates="chapters", foreign_keys=[work_id])
     volume = relationship("Volume", back_populates="chapters", foreign_keys=[volume_id])
     user = relationship("User", foreign_keys=[user_id])
+    character_mentions = relationship("ChapterCharacter", back_populates="chapter", cascade="all, delete-orphan")
     
     def __init__(self, **kwargs):
         """
@@ -469,6 +502,24 @@ class Chapter(Base):
     
     def __repr__(self):
         return f"<Chapter(id={self.id}, work_id={self.work_id}, title={self.title})>"
+
+class ChapterCharacter(Base):
+    """章节-角色关联模型（记录角色在哪些章节中出现）"""
+    __tablename__ = "chapter_characters"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    chapter_id = Column(String(6), ForeignKey("chapters.id"), nullable=False, index=True, comment="章节ID")
+    character_id = Column(String(6), ForeignKey("characters.id"), nullable=False, index=True, comment="角色ID")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="用户ID")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    # 关系
+    chapter = relationship("Chapter", back_populates="character_mentions")
+    character = relationship("Character", back_populates="chapter_mentions")
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __repr__(self):
+        return f"<ChapterCharacter(chapter_id={self.chapter_id}, character_id={self.character_id})>"
 
 class WorkConflictSystem(Base):
     """作品矛盾体系模型"""

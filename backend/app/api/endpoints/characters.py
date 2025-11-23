@@ -13,7 +13,7 @@ from app.schemas.character import (
     CharacterConfigResponse, CharacterGenerationRequest, CharacterGenerationResponse,
     CharacterProfile, CharacterMetadata, CompletionStatus
 )
-from app.models import User, Character
+from app.models import User, Character, CharacterCategory, ChapterCharacter, Chapter
 from app.middlewares import validate_resource_ownership
 
 router = APIRouter()
@@ -668,3 +668,301 @@ def _generate_character_section(character: Character, section: str, context: str
     }
     
     return base_content.get(section, {"generated": f"AI生成的{section}内容"})
+
+# ===================== 角色分类相关接口 =====================
+
+@router.post("/categories/create", response_model=ApiResponse)
+def create_category(
+    name: str,
+    work_id: Optional[str] = None,
+    order: int = 0,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """创建角色分类"""
+    try:
+        category = CharacterCategory(
+            name=name,
+            work_id=work_id,
+            order=order,
+            user_id=current_user.id
+        )
+        db.add(category)
+        db.commit()
+        db.refresh(category)
+        
+        return ApiResponse(
+            success=True,
+            message="创建分类成功",
+            data={"id": category.id, "name": category.name, "order": category.order}
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"创建分类失败: {str(e)}"
+        )
+
+@router.get("/categories/list", response_model=ApiResponse)
+def get_categories(
+    work_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """获取角色分类列表"""
+    try:
+        query = db.query(CharacterCategory).filter(CharacterCategory.user_id == current_user.id)
+        
+        if work_id:
+            query = query.filter(CharacterCategory.work_id == work_id)
+        
+        categories = query.order_by(CharacterCategory.order).all()
+        
+        items = [{
+            "id": c.id,
+            "name": c.name,
+            "work_id": c.work_id,
+            "order": c.order,
+            "created_at": c.created_at,
+            "updated_at": c.updated_at
+        } for c in categories]
+        
+        return ApiResponse(
+            success=True,
+            message="获取分类列表成功",
+            data={"items": items, "total": len(items)}
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取分类列表失败: {str(e)}"
+        )
+
+@router.put("/categories/{category_id}", response_model=ApiResponse)
+def update_category(
+    category_id: str,
+    name: Optional[str] = None,
+    order: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """更新角色分类"""
+    try:
+        category = db.query(CharacterCategory).filter(
+            CharacterCategory.id == category_id,
+            CharacterCategory.user_id == current_user.id
+        ).first()
+        
+        if not category:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="分类不存在"
+            )
+        
+        if name is not None:
+            category.name = name
+        if order is not None:
+            category.order = order
+        
+        db.commit()
+        db.refresh(category)
+        
+        return ApiResponse(
+            success=True,
+            message="更新分类成功",
+            data={"id": category.id, "name": category.name, "order": category.order}
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新分类失败: {str(e)}"
+        )
+
+@router.delete("/categories/{category_id}", response_model=ApiResponse)
+def delete_category(
+    category_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """删除角色分类"""
+    try:
+        category = db.query(CharacterCategory).filter(
+            CharacterCategory.id == category_id,
+            CharacterCategory.user_id == current_user.id
+        ).first()
+        
+        if not category:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="分类不存在"
+            )
+        
+        db.delete(category)
+        db.commit()
+        
+        return ApiResponse(
+            success=True,
+            message="删除分类成功",
+            data=None
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"删除分类失败: {str(e)}"
+        )
+
+# ===================== 角色提及章节相关接口 =====================
+
+@router.get("/{character_id}/chapters", response_model=ApiResponse)
+def get_character_chapters(
+    character_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """获取角色出现的章节列表"""
+    try:
+        # 验证角色所有权
+        character = db.query(Character).filter(
+            Character.id == character_id,
+            Character.user_id == current_user.id
+        ).first()
+        
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在"
+            )
+        
+        # 查询角色出现的章节
+        chapter_mentions = db.query(ChapterCharacter, Chapter).join(
+            Chapter, ChapterCharacter.chapter_id == Chapter.id
+        ).filter(
+            ChapterCharacter.character_id == character_id,
+            ChapterCharacter.user_id == current_user.id
+        ).order_by(Chapter.order).all()
+        
+        chapters = [{
+            "id": chapter.id,
+            "title": chapter.title,
+            "order": chapter.order,
+            "volume_id": chapter.volume_id,
+            "mentioned_at": mention.created_at
+        } for mention, chapter in chapter_mentions]
+        
+        return ApiResponse(
+            success=True,
+            message="获取角色章节列表成功",
+            data={"items": chapters, "total": len(chapters)}
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取角色章节列表失败: {str(e)}"
+        )
+
+@router.post("/{character_id}/chapters/{chapter_id}", response_model=ApiResponse)
+def add_character_to_chapter(
+    character_id: str,
+    chapter_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """添加角色到章节"""
+    try:
+        # 验证角色和章节所有权
+        character = db.query(Character).filter(
+            Character.id == character_id,
+            Character.user_id == current_user.id
+        ).first()
+        
+        chapter = db.query(Chapter).filter(
+            Chapter.id == chapter_id,
+            Chapter.user_id == current_user.id
+        ).first()
+        
+        if not character:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="角色不存在")
+        if not chapter:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="章节不存在")
+        
+        # 检查是否已存在
+        existing = db.query(ChapterCharacter).filter(
+            ChapterCharacter.character_id == character_id,
+            ChapterCharacter.chapter_id == chapter_id
+        ).first()
+        
+        if existing:
+            return ApiResponse(
+                success=True,
+                message="角色已在该章节中",
+                data=None
+            )
+        
+        # 创建关联
+        chapter_character = ChapterCharacter(
+            character_id=character_id,
+            chapter_id=chapter_id,
+            user_id=current_user.id
+        )
+        db.add(chapter_character)
+        db.commit()
+        
+        return ApiResponse(
+            success=True,
+            message="添加角色到章节成功",
+            data=None
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"添加角色到章节失败: {str(e)}"
+        )
+
+@router.delete("/{character_id}/chapters/{chapter_id}", response_model=ApiResponse)
+def remove_character_from_chapter(
+    character_id: str,
+    chapter_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """从章节中移除角色"""
+    try:
+        chapter_character = db.query(ChapterCharacter).filter(
+            ChapterCharacter.character_id == character_id,
+            ChapterCharacter.chapter_id == chapter_id,
+            ChapterCharacter.user_id == current_user.id
+        ).first()
+        
+        if not chapter_character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色章节关联不存在"
+            )
+        
+        db.delete(chapter_character)
+        db.commit()
+        
+        return ApiResponse(
+            success=True,
+            message="从章节中移除角色成功",
+            data=None
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"从章节中移除角色失败: {str(e)}"
+        )
