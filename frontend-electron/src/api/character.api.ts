@@ -30,7 +30,9 @@ export const updateCharacterField = async (
   field: string,
   value: string
 ): Promise<void> => {
-  await apiClient.patch(`/api/characters/${characterId}/field`, { field, value })
+  await apiClient.patch(`/api/characters/${characterId}/field`, null, {
+    params: { field, value }
+  })
 }
 
 /**
