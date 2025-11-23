@@ -262,3 +262,60 @@ def format_paragraphs(text: str) -> str:
         格式化后的文本
     """
     return _formatter.format(text)
+
+
+def text_to_html(text: str) -> str:
+    """
+    将纯文本转换为 HTML 格式（用于前端 TipTap 编辑器）
+    
+    Args:
+        text: 纯文本（段落用 \n\n 分隔）
+        
+    Returns:
+        HTML 格式文本
+    """
+    if not text or not text.strip():
+        return '<p></p>'
+    
+    # 分割段落
+    paragraphs = text.split('\n\n')
+    
+    # 转换为 HTML
+    html_parts = []
+    for para in paragraphs:
+        para = para.strip()
+        if para:
+            # 将单个换行符转换为 <br>
+            para = para.replace('\n', '<br>')
+            html_parts.append(f'<p>{para}</p>')
+    
+    return ''.join(html_parts) if html_parts else '<p></p>'
+
+
+def html_to_text(html: str) -> str:
+    """
+    将 HTML 格式转换为纯文本（用于保存到数据库）
+    
+    Args:
+        html: HTML 格式文本
+        
+    Returns:
+        纯文本（段落用 \n\n 分隔）
+    """
+    if not html or not html.strip():
+        return ''
+    
+    import re
+    
+    # 移除 HTML 标签，保留内容
+    # 将 </p> 转换为 \n\n（段落分隔）
+    text = re.sub(r'</p>\s*<p>', '\n\n', html)
+    # 将 <br> 转换为 \n
+    text = re.sub(r'<br\s*/?>', '\n', text)
+    # 移除所有其他 HTML 标签
+    text = re.sub(r'<[^>]+>', '', text)
+    # 解码 HTML 实体
+    import html as html_module
+    text = html_module.unescape(text)
+    
+    return text.strip()
