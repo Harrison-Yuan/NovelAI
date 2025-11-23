@@ -6,9 +6,6 @@ from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
 from app.models import Chapter
 from app.utils.paragraph_formatter import format_paragraphs
-from app.core.logging_config import get_logger
-
-logger = get_logger(__name__)
 
 
 def fix_chapter_quotes(db: Session, preview: bool = True, limit: int = None):
@@ -28,7 +25,7 @@ def fix_chapter_quotes(db: Session, preview: bool = True, limit: int = None):
     
     chapters = query.all()
     
-    logger.info(f"找到 {len(chapters)} 个章节需要检查")
+    print(f"找到 {len(chapters)} 个章节需要检查")
     
     fixed_count = 0
     error_count = 0
@@ -42,42 +39,42 @@ def fix_chapter_quotes(db: Session, preview: bool = True, limit: int = None):
             
             # 检查是否有变化
             if original_content != fixed_content:
-                logger.info(f"\n{'='*60}")
-                logger.info(f"章节 {i}/{len(chapters)}: {chapter.title} (ID: {chapter.id})")
-                logger.info(f"用户ID: {chapter.user_id}")
-                logger.info(f"原始长度: {len(original_content)}, 修复后长度: {len(fixed_content)}")
+                print(f"\n{'='*60}")
+                print(f"章节 {i}/{len(chapters)}: {chapter.title} (ID: {chapter.id})")
+                print(f"用户ID: {chapter.user_id}")
+                print(f"原始长度: {len(original_content)}, 修复后长度: {len(fixed_content)}")
                 
                 # 显示前100个字符的对比
-                logger.info(f"\n原始内容（前100字）:\n{original_content[:100]}")
-                logger.info(f"\n修复后内容（前100字）:\n{fixed_content[:100]}")
+                print(f"\n原始内容（前100字）:\n{original_content[:100]}")
+                print(f"\n修复后内容（前100字）:\n{fixed_content[:100]}")
                 
                 if not preview:
                     chapter.content = fixed_content
                     fixed_count += 1
-                    logger.info("✅ 已修复")
+                    print("✅ 已修复")
                 else:
-                    logger.info("⚠️  预览模式，未实际修改")
+                    print("⚠️  预览模式，未实际修改")
                     fixed_count += 1
             
         except Exception as e:
-            logger.error(f"处理章节 {chapter.id} 时出错: {str(e)}")
+            print(f"处理章节 {chapter.id} 时出错: {str(e)}")
             error_count += 1
             continue
     
     if not preview:
         db.commit()
-        logger.info(f"\n{'='*60}")
-        logger.info(f"✅ 修复完成！")
-        logger.info(f"总计: {len(chapters)} 个章节")
-        logger.info(f"修复: {fixed_count} 个章节")
-        logger.info(f"错误: {error_count} 个章节")
+        print(f"\n{'='*60}")
+        print(f"✅ 修复完成！")
+        print(f"总计: {len(chapters)} 个章节")
+        print(f"修复: {fixed_count} 个章节")
+        print(f"错误: {error_count} 个章节")
     else:
-        logger.info(f"\n{'='*60}")
-        logger.info(f"📋 预览完成！")
-        logger.info(f"总计: {len(chapters)} 个章节")
-        logger.info(f"需要修复: {fixed_count} 个章节")
-        logger.info(f"错误: {error_count} 个章节")
-        logger.info(f"\n运行 python fix_chapter_quotes.py --fix 来实际修复")
+        print(f"\n{'='*60}")
+        print(f"📋 预览完成！")
+        print(f"总计: {len(chapters)} 个章节")
+        print(f"需要修复: {fixed_count} 个章节")
+        print(f"错误: {error_count} 个章节")
+        print(f"\n运行 uv run python fix_chapter_quotes.py --fix 来实际修复")
 
 
 def main():
