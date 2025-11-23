@@ -309,7 +309,7 @@ class CharacterCategory(Base):
     """角色分类模型"""
     __tablename__ = "character_categories"
     
-    id = Column(String(6), primary_key=True, index=True)
+    id = Column(String(36), primary_key=True, index=True)  # UUID
     name = Column(String(255), nullable=False, comment="分类名称")
     work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
     order = Column(Integer, default=0, comment="排序顺序")
@@ -326,7 +326,8 @@ class CharacterCategory(Base):
     
     def __init__(self, **kwargs):
         if 'id' not in kwargs:
-            kwargs['id'] = generate_unique_hash_id()
+            import uuid
+            kwargs['id'] = str(uuid.uuid4())
         super().__init__(**kwargs)
     
     def __repr__(self):
@@ -336,10 +337,10 @@ class Character(Base):
     """角色模型"""
     __tablename__ = "characters"
     
-    id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
+    id = Column(String(36), primary_key=True, index=True)  # UUID
     name = Column(String(255), nullable=False, comment="角色名称")
     work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
-    category_id = Column(String(6), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
+    category_id = Column(String(36), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 角色基本信息
     description = Column(Text, comment="角色描述")
@@ -347,6 +348,10 @@ class Character(Base):
     background = Column(Text, comment="背景故事")
     appearance = Column(Text, comment="外貌特征")
     other = Column(Text, comment="其他信息")
+    
+    # 角色元数据
+    relationship = Column(String(50), comment="与主角的关系: Mentor, Enemy, Family, Lover等")
+    status = Column(String(50), comment="当前状态: Alive, Deceased, Missing")
     
     # 扩展字段(JSON格式，支持未来扩展)
     character_extra = Column(JSON, default={}, comment="角色扩展字段")
@@ -364,13 +369,14 @@ class Character(Base):
     
     def __init__(self, **kwargs):
         """
-        初始化角色模型，自动生成哈希ID
+        初始化角色模型，自动生成UUID
         
         Args:
             **kwargs: 模型属性
         """
         if 'id' not in kwargs:
-            kwargs['id'] = generate_unique_hash_id()
+            import uuid
+            kwargs['id'] = str(uuid.uuid4())
         super().__init__(**kwargs)
     
     def __repr__(self):
@@ -509,7 +515,7 @@ class ChapterCharacter(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     chapter_id = Column(String(6), ForeignKey("chapters.id"), nullable=False, index=True, comment="章节ID")
-    character_id = Column(String(6), ForeignKey("characters.id"), nullable=False, index=True, comment="角色ID")
+    character_id = Column(String(36), ForeignKey("characters.id"), nullable=False, index=True, comment="角色ID (UUID)")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="用户ID")
     created_at = Column(DateTime, default=datetime.utcnow)
     

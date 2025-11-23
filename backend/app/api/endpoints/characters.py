@@ -149,6 +149,9 @@ def get_character(
                 completion_status = metadata.get("completion_status")
                 completeness_score = metadata.get("completeness_score", 0.0)
         
+        # 获取角色出现的章节ID列表
+        chapter_ids = [mention.chapter_id for mention in character.chapter_mentions]
+        
         return ApiResponse(
             success=True,
             message="获取角色详情成功",
@@ -156,9 +159,15 @@ def get_character(
                 "id": character.id,
                 "name": character.name,
                 "work_id": character.work_id,
+                "category_id": character.category_id,
                 "description": character.description,
                 "personality": character.personality,
                 "background": character.background,
+                "appearance": character.appearance,
+                "other": character.other,
+                "relationship": character.relationship,
+                "status": character.status,
+                "chapter_ids": chapter_ids,
                 "character_profile": character_profile,
                 "completion_status": completion_status,
                 "completeness_score": completeness_score,
@@ -965,4 +974,56 @@ def remove_character_from_chapter(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"从章节中移除角色失败: {str(e)}"
+        )
+
+# ===================== 角色字段快速更新接口（用于自动保存） =====================
+
+@router.patch("/{character_id}/field", response_model=ApiResponse)
+def update_character_field(
+    character_id: str,
+    field: str,
+    value: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """快速更新角色单个字段（用于自动保存）"""
+    try:
+        character = db.query(Character).filter(
+            Character.id == character_id,
+            Character.user_id == current_user.id
+        ).first()
+        
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在"
+            )
+        
+        # 允许更新的字段列表
+        allowed_fields = ['name', 'description', 'personality', 'background', 'appearance', 'other', 'relationship', 'status', 'category_id']
+        
+        if field not in allowed_fields:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"不允许更新字段: {field}"
+            )
+        
+        # 更新字段
+        setattr(character, field, value)
+        
+        db.commit()
+        db.refresh(character)
+        
+        return ApiResponse(
+            success=True,
+            message=f"更新{field}成功",
+            data={"id": character.id, "field": field, "value": value}
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"更新字段失败: {str(e)}"
         )

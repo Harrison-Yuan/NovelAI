@@ -37,6 +37,9 @@ export interface Character {
   personality?: string
   appearance?: string
   other?: string
+  relationship?: string  // 与主角的关系
+  status?: string  // 当前状态
+  chapterIds?: string[]  // 出现的章节ID列表
 }
 
 export function CharacterPanel() {

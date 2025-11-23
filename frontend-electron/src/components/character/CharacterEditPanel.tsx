@@ -3,9 +3,7 @@
  * 显示在角色列表左侧，用于编辑角色详细信息
  */
 
-import { useState } from 'react'
-import { Save } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { useState, useEffect, useCallback } from 'react'
 import { Input } from '@/components/ui/input'
 import type { Character } from './CharacterPanel'
 
@@ -13,15 +11,27 @@ interface CharacterEditPanelProps {
   character: Character
   onClose?: () => void
   onSave: (character: Character) => void
+  onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
-export function CharacterEditPanel({ character, onClose, onSave }: CharacterEditPanelProps) {
+export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
 
-  const handleSave = () => {
-    onSave(editedCharacter)
-  }
+  // 当传入的character变化时，更新本地状态
+  useEffect(() => {
+    setEditedCharacter(character)
+  }, [character])
+
+  // 自动保存函数
+  const handleFieldChange = useCallback((field: string, value: string) => {
+    setEditedCharacter(prev => ({ ...prev, [field]: value }))
+    
+    // 调用父组件的字段更新回调（自动保存到后端）
+    if (onFieldChange && character.id) {
+      onFieldChange(character.id, field, value)
+    }
+  }, [character.id, onFieldChange])
 
   return (
     <div className="w-[300px] bg-white border-r border-gray-200 flex flex-col h-full">
@@ -68,11 +78,48 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
           <Input
             value={editedCharacter.name}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setEditedCharacter({ ...editedCharacter, name: e.target.value })
+              handleFieldChange('name', e.target.value)
             }
             placeholder="输入角色名称"
             className="text-sm"
           />
+        </div>
+
+        {/* 与主角的关系 */}
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+            与主角的关系
+          </label>
+          <select
+            value={editedCharacter.relationship || ''}
+            onChange={(e) => handleFieldChange('relationship', e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+          >
+            <option value="">请选择</option>
+            <option value="Mentor">导师</option>
+            <option value="Enemy">敌人</option>
+            <option value="Family">家人</option>
+            <option value="Lover">恋人</option>
+            <option value="Friend">朋友</option>
+            <option value="Rival">对手</option>
+          </select>
+        </div>
+
+        {/* 当前状态 */}
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+            当前状态
+          </label>
+          <select
+            value={editedCharacter.status || ''}
+            onChange={(e) => handleFieldChange('status', e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+          >
+            <option value="">请选择</option>
+            <option value="Alive">存活</option>
+            <option value="Deceased">已故</option>
+            <option value="Missing">失踪</option>
+          </select>
         </div>
 
         {/* 背景 */}
@@ -82,9 +129,7 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
           </label>
           <textarea
             value={editedCharacter.background || ''}
-            onChange={(e) =>
-              setEditedCharacter({ ...editedCharacter, background: e.target.value })
-            }
+            onChange={(e) => handleFieldChange('background', e.target.value)}
             placeholder="角色的背景故事、经历等"
             className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
           />
@@ -97,9 +142,7 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
           </label>
           <textarea
             value={editedCharacter.personality || ''}
-            onChange={(e) =>
-              setEditedCharacter({ ...editedCharacter, personality: e.target.value })
-            }
+            onChange={(e) => handleFieldChange('personality', e.target.value)}
             placeholder="角色的性格特点、行为习惯等"
             className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
           />
@@ -112,9 +155,7 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
           </label>
           <textarea
             value={editedCharacter.appearance || ''}
-            onChange={(e) =>
-              setEditedCharacter({ ...editedCharacter, appearance: e.target.value })
-            }
+            onChange={(e) => handleFieldChange('appearance', e.target.value)}
             placeholder="角色的外貌特征、穿着打扮等"
             className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
           />
@@ -127,9 +168,7 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
           </label>
           <textarea
             value={editedCharacter.other || ''}
-            onChange={(e) =>
-              setEditedCharacter({ ...editedCharacter, other: e.target.value })
-            }
+            onChange={(e) => handleFieldChange('other', e.target.value)}
             placeholder="其他补充信息"
             className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
           />
@@ -147,18 +186,6 @@ export function CharacterEditPanel({ character, onClose, onSave }: CharacterEdit
             </div>
           </div>
         )}
-      </div>
-
-      {/* 底部操作按钮 */}
-      <div className="flex-none p-3 border-t border-gray-200">
-        <Button
-          size="sm"
-          className="w-full gap-1"
-          onClick={handleSave}
-        >
-          <Save className="w-3 h-3" />
-          保存修改
-        </Button>
       </div>
     </div>
   )
