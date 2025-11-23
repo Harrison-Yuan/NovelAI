@@ -419,10 +419,12 @@ async def generate_content_tool(
             )
         
     except Exception as e:
-        logger.error(f"内容生成失败: {e}")
+        import traceback
+        error_detail = traceback.format_exc()
+        logger.error(f"内容生成失败: {e}\n{error_detail}")
         return ToolResult(
             success=False,
-            error=f"内容生成失败: {str(e)}"
+            error=f"内容生成失败: {str(e) if str(e) else type(e).__name__}"
         )
 
 
@@ -517,8 +519,15 @@ async def _generate_dialogue(
     
     prompt += "\n请生成自然流畅的对话，包含必要的对话标签和动作描写。"
     
+    # 根据目标字数计算 max_tokens
+    estimated_tokens = int(target_word_count * 2.5)
+    max_tokens = max(estimated_tokens, 2000)
+    
     llm = get_llm_provider()
-    response = await llm.chat([Message(role="user", content=prompt)])
+    response = await llm.chat(
+        [Message(role="user", content=prompt)],
+        max_tokens=max_tokens
+    )
     
     generated_content = response.content
     
@@ -554,8 +563,15 @@ async def _generate_description(
     
     prompt += "\n请生成生动细腻的场景描述，注重感官细节。"
     
+    # 根据目标字数计算 max_tokens
+    estimated_tokens = int(target_word_count * 2.5)
+    max_tokens = max(estimated_tokens, 2000)
+    
     llm = get_llm_provider()
-    response = await llm.chat([Message(role="user", content=prompt)])
+    response = await llm.chat(
+        [Message(role="user", content=prompt)],
+        max_tokens=max_tokens
+    )
     
     generated_content = response.content
     
