@@ -160,21 +160,28 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   "tasks": [{{
     "task_id": "1",
     "description": "创建第二卷",
-    "tool_name": "create_volume",
-    "tool_args": {{"title": "第二卷"}},
-    "reasoning": "用户明确要求创建第二卷，使用 create_volume 工具可以直接创建"
+    "tool_name": "create_volumes_and_chapters",
+    "tool_args": {{
+      "volumes": [{{"title": "第二卷"}}]
+    }},
+    "reasoning": "用户要求创建第二卷，使用 create_volumes_and_chapters 工具创建单个卷"
   }}]
 }}
 
-**示例 6 - 创建章节**：
+**示例 6 - 创建单个章节**：
 用户: "在第一卷下创建第一章"
 返回: {{
   "tasks": [{{
     "task_id": "1",
     "description": "创建第一章",
-    "tool_name": "create_chapter",
-    "tool_args": {{"volume_id": 1, "title": "第一章"}},
-    "reasoning": "用户指定了卷（第一卷，volume_id=1）和章节标题，使用 create_chapter 创建单个章节"
+    "tool_name": "create_volumes_and_chapters",
+    "tool_args": {{
+      "chapters": [{{
+        "title": "第一章",
+        "volume_number": 1
+      }}]
+    }},
+    "reasoning": "用户指定了卷（第一卷）和章节标题，使用 create_volumes_and_chapters 创建单个章节"
   }}]
 }}
 
@@ -209,16 +216,153 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
         }}
       ],
       "preview_mode": false
-    }}
+    }},
+    "reasoning": "用户要求批量创建多个卷和章节，使用 create_volumes_and_chapters 工具一次性创建"
   }}]
 }}
 
+**示例 8 - 复杂任务：在指定位置插入章节并生成内容**：
+用户: "在第二卷第三章前插入一个新章节，标题叫'转折点'，并生成内容"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "查看章节树，找到第二卷第三章的位置",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "reasoning": "需要先查看章节结构，确认第二卷第三章的确切位置和 order_in_volume，才能正确插入"
+    }},
+    {{
+      "task_id": "2",
+      "description": "在第二卷第二章后插入新章节'转折点'",
+      "tool_name": "create_volumes_and_chapters",
+      "tool_args": {{
+        "chapters": [{{
+          "title": "转折点",
+          "volume_number": 2,
+          "insert_after_order_in_volume": 2
+        }}]
+      }},
+      "reasoning": "在第二卷第三章前插入，即在第二章后插入。使用 insert_after_order_in_volume=2 指定插入位置"
+    }},
+    {{
+      "task_id": "3",
+      "description": "为新章节'转折点'生成内容",
+      "tool_name": "generate_chapter_content",
+      "tool_args": {{
+        "volume_number": 2,
+        "chapter_number": 3
+      }},
+      "reasoning": "插入后，新章节成为第二卷第三章，使用 volume_number 和 chapter_number 定位并生成内容"
+    }}
+  ]
+}}
+
+**示例 9 - 复杂任务：删除章节并重新生成**：
+用户: "删除第六章，然后重新生成一个更好的版本"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "删除第六章",
+      "tool_name": "delete_chapter",
+      "tool_args": {{"absolute_order": 6}},
+      "reasoning": "用户说'第六章'，使用 absolute_order=6 定位全书第6章并删除"
+    }},
+    {{
+      "task_id": "2",
+      "description": "创建新的第六章",
+      "tool_name": "create_volumes_and_chapters",
+      "tool_args": {{
+        "chapters": [{{
+          "title": "第六章（新版）",
+          "insert_after_order": 5
+        }}]
+      }},
+      "reasoning": "在第5章后插入新章节，成为新的第6章"
+    }},
+    {{
+      "task_id": "3",
+      "description": "为新第六章生成内容",
+      "tool_name": "generate_chapter_content",
+      "tool_args": {{"absolute_order": 6}},
+      "reasoning": "使用 absolute_order=6 定位新创建的第6章并生成内容"
+    }}
+  ]
+}}
+
+**示例 10 - 复杂任务：查看内容后修改**：
+用户: "看看第二卷第一章写了什么，然后帮我优化一下开头"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "获取第二卷第一章的内容",
+      "tool_name": "get_chapter_content",
+      "tool_args": {{
+        "volume_number": 2,
+        "chapter_number": 1
+      }},
+      "reasoning": "先读取章节内容，了解当前写了什么"
+    }},
+    {{
+      "task_id": "2",
+      "description": "优化第二卷第一章的开头",
+      "tool_name": "generate_chapter_content",
+      "tool_args": {{
+        "volume_number": 2,
+        "chapter_number": 1,
+        "requirements": "优化开头部分，使其更吸引人"
+      }},
+      "reasoning": "基于读取的内容，使用 generate_chapter_content 重新生成优化后的版本"
+    }}
+  ]
+}}
+
+**示例 11 - 复杂任务：批量操作**：
+用户: "为第一卷的所有章节生成内容"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "获取章节树，找出第一卷的所有章节",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "reasoning": "先获取章节结构，确定第一卷有哪些章节"
+    }},
+    {{
+      "task_id": "2",
+      "description": "为第一卷第一章生成内容",
+      "tool_name": "generate_chapter_content",
+      "tool_args": {{
+        "volume_number": 1,
+        "chapter_number": 1
+      }},
+      "reasoning": "为第一卷第一章生成内容"
+    }},
+    {{
+      "task_id": "3",
+      "description": "为第一卷第二章生成内容",
+      "tool_name": "generate_chapter_content",
+      "tool_args": {{
+        "volume_number": 1,
+        "chapter_number": 2
+      }},
+      "reasoning": "为第一卷第二章生成内容"
+    }}
+    // ... 为每个章节创建一个任务
+  ]
+}}
+
 **关键要求**：
-- 如果用户要求"生成多个卷和章节"或"按照大纲生成"，使用 create_volumes_and_chapters 工具
-- 如果只创建单个卷或章节，使用 create_volume 或 create_chapter 工具
+- **统一使用 create_volumes_and_chapters 工具**：无论创建单个还是批量，都使用这个工具
+  - 创建单个卷：`create_volumes_and_chapters(volumes=[{{title: "第一卷"}}])`
+  - 创建单个章节：`create_volumes_and_chapters(chapters=[{{title: "第一章"}}])`
+  - 批量创建：传入多个卷和章节
 - 不要只返回文本描述，必须生成实际的工具调用任务
 - preview_mode 默认设为 false，直接创建
 - **重要**：在创建卷和章节之前，应该先使用 get_chapter_tree 工具查看现有的章节结构，避免重复创建
+- **插入章节**：使用 `insert_after_order_in_volume` 或 `insert_after_order` 参数指定插入位置
 
 **章节定位规则（超级简单）**：
 - **方式1（推荐）**：使用 chapter_id（从 get_chapter_tree 获取）
