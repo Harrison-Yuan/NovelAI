@@ -16,6 +16,7 @@ from app.schemas.work import (
 )
 from app.schemas.base import ApiResponse
 from app.services.search.chapter_indexer import get_chapter_indexer
+from app.utils.paragraph_formatter import format_paragraphs
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -435,7 +436,11 @@ def update_chapter(
         if chapter_data.title is not None:
             chapter.title = chapter_data.title
         if chapter_data.content is not None:
-            chapter.content = chapter_data.content
+            # 智能分段处理
+            formatted_content = format_paragraphs(chapter_data.content)
+            chapter.content = formatted_content
+            chapter.word_count = len(formatted_content)
+            logger.info(f"智能分段完成: 章节 {chapter_id}")
         if chapter_data.volume_id is not None:
             chapter.volume_id = chapter_data.volume_id
         if chapter_data.order is not None:
@@ -494,9 +499,13 @@ async def save_chapter_content(
                 detail="章节不存在或无权访问"
             )
         
-        # 更新章节内容和字数（字数由前端统计传入）
-        chapter.content = content
-        chapter.word_count = word_count
+        # 智能分段处理
+        formatted_content = format_paragraphs(content)
+        logger.info(f"智能分段完成: 章节 {chapter_id}, 原始段落数: {content.count(chr(10))}, 格式化后: {formatted_content.count(chr(10))}")
+        
+        # 更新章节内容和字数（使用格式化后的内容）
+        chapter.content = formatted_content
+        chapter.word_count = len(formatted_content)  # 使用格式化后的字数
         chapter.updated_at = datetime.utcnow()
         
         db.commit()
