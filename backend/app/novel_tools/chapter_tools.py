@@ -160,10 +160,12 @@ async def get_chapter_tree_tool(
 
 **查询方式**（按优先级）：
 1. 使用 chapter_id（最精确，推荐）
-2. 使用 volume_number + chapter_number（卷号+章节号，简单明确）
-3. 使用 chapter_title（模糊匹配，兜底方案）
+2. 使用 absolute_order（全书第几章，如"第6章"指全书第6章）
+3. 使用 volume_number + chapter_number（卷号+章节号，如"第2卷第1章"）
+4. 使用 chapter_title（模糊匹配，兜底方案）
 
 **示例**：
+- 用户说"第六章" → absolute_order=6（全书第6章）
 - 用户说"第二卷第一章" → volume_number=2, chapter_number=1
 - 用户说"第一章"（默认第一卷） → volume_number=1, chapter_number=1
 - 用户说"序章" → chapter_title="序章"
@@ -190,6 +192,12 @@ async def get_chapter_tree_tool(
             "required": False
         },
         {
+            "name": "absolute_order",
+            "type": "integer",
+            "description": "全书章节序号（如'第6章'指全书第6章，order=6）",
+            "required": False
+        },
+        {
             "name": "volume_number",
             "type": "integer",
             "description": "卷号（第几卷，从1开始）",
@@ -212,6 +220,7 @@ async def get_chapter_tree_tool(
 async def get_chapter_content_tool(
     work_id: str,
     chapter_id: Optional[str] = None,
+    absolute_order: Optional[int] = None,
     volume_number: Optional[int] = None,
     chapter_number: Optional[int] = None,
     chapter_title: Optional[str] = None,
@@ -261,7 +270,23 @@ async def get_chapter_content_tool(
                     error=f"未找到 ID 为 {chapter_id} 的章节"
                 )
         
-        # 策略2: 使用卷号+章节号（简单明确）
+        # 策略2: 使用全书序号（如"第6章"）
+        elif absolute_order is not None:
+            chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id,
+                Chapter.order == absolute_order
+            ).first()
+            
+            if not chapter:
+                return ToolResult(
+                    success=False,
+                    error=f"未找到全书第 {absolute_order} 章"
+                )
+            
+            logger.info(f"✅ 通过全书序号定位成功: 第{absolute_order}章 → '{chapter.title}'")
+        
+        # 策略3: 使用卷号+章节号（简单明确）
         elif volume_number is not None and chapter_number is not None:
             # 找到目标卷
             volume = db.query(Volume).filter(

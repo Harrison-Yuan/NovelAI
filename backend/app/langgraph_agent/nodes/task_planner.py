@@ -222,13 +222,21 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 
 **章节定位规则（超级简单）**：
 - **方式1（推荐）**：使用 chapter_id（从 get_chapter_tree 获取）
-- **方式2（简单）**：使用 volume_number + chapter_number
+- **方式2（全书序号）**：使用 absolute_order
+  - 用户说"第六章"、"删除第六章" → absolute_order=6（全书第6章）
+  - 用户说"第一章" → absolute_order=1（全书第1章）
+- **方式3（卷内序号）**：使用 volume_number + chapter_number
   - 用户说"第二卷第一章" → volume_number=2, chapter_number=1
-  - 用户说"第一章"（默认第一卷） → volume_number=1, chapter_number=1
-- **方式3（兜底）**：使用 chapter_title（如"序章"）
+  - 用户说"第一卷第三章" → volume_number=1, chapter_number=3
+- **方式4（兜底）**：使用 chapter_title（如"序章"）
+
+**重要**：
+- 如果用户只说"第X章"（没有提到卷），使用 absolute_order=X（全书序号）
+- 如果用户说"第X卷第Y章"，使用 volume_number=X, chapter_number=Y
 
 **示例**：
 ```
+get_chapter_content(absolute_order=6)                   # 第六章（全书）
 get_chapter_content(volume_number=2, chapter_number=1)  # 第二卷第一章
 generate_chapter_content(chapter_id="abc123")           # 使用章节ID
 ```
