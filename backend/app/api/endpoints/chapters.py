@@ -773,11 +773,28 @@ async def save_chapter_content(
             logger.warning(f"Faiss 索引失败: {e}")
             # 不再回退到传统索引，保持轻量级
         
+        # 角色提及检测（保存时同步检测）
+        mentioned_character_ids = []
+        try:
+            from app.services.character_mention_detector import CharacterMentionDetector
+            detector = CharacterMentionDetector(db)
+            mentioned_character_ids = detector.detect_and_update(
+                chapter_id=chapter.id,
+                content=chapter.content,
+                work_id=work_id,
+                user_id=current_user.id
+            )
+            if mentioned_character_ids:
+                logger.info(f"✅ 角色提及检测完成: 章节 {chapter.id}, 提及 {len(mentioned_character_ids)} 个角色")
+        except Exception as e:
+            logger.warning(f"⚠️ 角色提及检测失败: {e}")
+        
         return {
             "success": True,
             "message": "章节内容保存成功",
             "data": ChapterResponse.from_orm(chapter),
-            "indexing": True  # 告诉前端正在索引
+            "indexing": True,  # 告诉前端正在索引
+            "mentioned_characters": mentioned_character_ids  # 返回提及的角色ID列表
         }
         
     except HTTPException:

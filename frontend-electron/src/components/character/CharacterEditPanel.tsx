@@ -14,14 +14,52 @@ interface CharacterEditPanelProps {
   onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
+interface MentionedChapter {
+  id: string
+  title: string
+  volume_id?: string
+  volume_title?: string
+  order: number
+}
+
 export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
+  const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
+  const [loadingChapters, setLoadingChapters] = useState(false)
 
   // 当传入的character变化时，更新本地状态
   useEffect(() => {
     setEditedCharacter(character)
   }, [character])
+
+  // 当切换到提及章节tab时，加载章节列表
+  useEffect(() => {
+    if (activeTab === 'chapters' && character.id) {
+      loadMentionedChapters()
+    }
+  }, [activeTab, character.id])
+
+  const loadMentionedChapters = async () => {
+    setLoadingChapters(true)
+    try {
+      // TODO: 调用API获取提及章节列表
+      // const response = await api.get(`/characters/${character.id}/mentioned-chapters`)
+      // setMentionedChapters(response.data)
+      
+      // 临时模拟数据
+      setTimeout(() => {
+        setMentionedChapters([
+          { id: '1', title: '第一章 开端', volume_title: '第一卷', order: 1 },
+          { id: '3', title: '第三章 相遇', volume_title: '第一卷', order: 3 },
+        ])
+        setLoadingChapters(false)
+      }, 500)
+    } catch (error) {
+      console.error('加载提及章节失败:', error)
+      setLoadingChapters(false)
+    }
+  }
 
   // 自动保存函数
   const handleFieldChange = useCallback((field: string, value: string) => {
@@ -178,12 +216,36 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
           /* 提及章节列表 */
           <div className="space-y-2">
             <p className="text-xs text-gray-500 mb-3">
-              该角色出现的章节列表
+              该角色出现的章节列表（自动检测）
             </p>
-            {/* TODO: 从后端获取章节列表 */}
-            <div className="text-xs text-gray-400 text-center py-8">
-              暂无提及章节
-            </div>
+            
+            {loadingChapters ? (
+              <div className="text-xs text-gray-400 text-center py-8">
+                加载中...
+              </div>
+            ) : mentionedChapters.length === 0 ? (
+              <div className="text-xs text-gray-400 text-center py-8">
+                暂无提及章节
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {mentionedChapters.map((chapter) => (
+                  <div
+                    key={chapter.id}
+                    className="px-3 py-2 text-xs bg-gray-50 hover:bg-gray-100 rounded cursor-pointer transition-colors"
+                  >
+                    <div className="font-medium text-gray-900">
+                      {chapter.title}
+                    </div>
+                    {chapter.volume_title && (
+                      <div className="text-gray-500 mt-0.5">
+                        {chapter.volume_title}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

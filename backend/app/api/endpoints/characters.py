@@ -848,9 +848,12 @@ def get_character_chapters(
                 detail="角色不存在"
             )
         
-        # 查询角色出现的章节
-        chapter_mentions = db.query(ChapterCharacter, Chapter).join(
+        # 查询角色出现的章节（包含卷信息）
+        from app.models import Volume
+        chapter_mentions = db.query(ChapterCharacter, Chapter, Volume).join(
             Chapter, ChapterCharacter.chapter_id == Chapter.id
+        ).outerjoin(
+            Volume, Chapter.volume_id == Volume.id
         ).filter(
             ChapterCharacter.character_id == character_id,
             ChapterCharacter.user_id == current_user.id
@@ -861,8 +864,9 @@ def get_character_chapters(
             "title": chapter.title,
             "order": chapter.order,
             "volume_id": chapter.volume_id,
+            "volume_title": volume.title if volume else None,
             "mentioned_at": mention.created_at
-        } for mention, chapter in chapter_mentions]
+        } for mention, chapter, volume in chapter_mentions]
         
         return ApiResponse(
             success=True,
@@ -1000,7 +1004,7 @@ def update_character_field(
             )
         
         # 允许更新的字段列表
-        allowed_fields = ['name', 'description', 'personality', 'background', 'appearance', 'other', 'relationship', 'status', 'category_id']
+        allowed_fields = ['name', 'description', 'personality', 'background', 'appearance', 'other', 'character_relationship', 'character_status', 'category_id']
         
         if field not in allowed_fields:
             raise HTTPException(
@@ -1008,16 +1012,39 @@ def update_character_field(
                 detail=f"不允许更新字段: {field}"
             )
         
+        # 记录旧值（用于判断是否需要重新扫描）
+        old_value = getattr(character, field, None)
+        
         # 更新字段
         setattr(character, field, value)
         
         db.commit()
         db.refresh(character)
         
+        # 如果是名称变更，触发重新扫描该作品的所有章节
+        rescan_triggered = False
+        if field == 'name' and old_value != value:
+            try:
+                from app.services.character_mention_detector import CharacterMentionDetector
+                detector = CharacterMentionDetector(db)
+                stats = detector.rescan_work_chapters(
+                    work_id=character.work_id,
+                    user_id=current_user.id
+                )
+                rescan_triggered = True
+                logger.info(f"✅ 角色名称变更，重新扫描完成: {stats}")
+            except Exception as e:
+                logger.warning(f"⚠️ 重新扫描失败: {e}")
+        
         return ApiResponse(
             success=True,
             message=f"更新{field}成功",
-            data={"id": character.id, "field": field, "value": value}
+            data={
+                "id": character.id, 
+                "field": field, 
+                "value": value,
+                "rescan_triggered": rescan_triggered
+            }
         )
     except HTTPException:
         raise
@@ -1026,4 +1053,55 @@ def update_character_field(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"更新字段失败: {str(e)}"
+        )
+
+
+@router.post("/works/{work_id}/rescan-mentions", response_model=ApiResponse)
+def rescan_character_mentions(
+    work_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    重新扫描作品的所有章节，检测角色提及
+    
+    使用场景：
+    - 批量导入角色后
+    - 角色名称批量修改后
+    - 用户手动触发刷新
+    """
+    try:
+        # 验证作品存在且属于当前用户
+        work = db.query(Work).filter(
+            Work.id == work_id,
+            Work.user_id == current_user.id
+        ).first()
+        
+        if not work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="作品不存在或无权访问"
+            )
+        
+        # 执行重新扫描
+        from app.services.character_mention_detector import CharacterMentionDetector
+        detector = CharacterMentionDetector(db)
+        stats = detector.rescan_work_chapters(
+            work_id=work_id,
+            user_id=current_user.id
+        )
+        
+        logger.info(f"✅ 手动触发重新扫描完成: 作品 {work_id}, 统计: {stats}")
+        
+        return ApiResponse(
+            success=True,
+            message="重新扫描完成",
+            data=stats
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"重新扫描失败: {str(e)}"
         )
