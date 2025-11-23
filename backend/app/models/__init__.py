@@ -339,7 +339,7 @@ class Character(Base):
     
     id = Column(String(36), primary_key=True, index=True)  # UUID
     name = Column(String(255), nullable=False, comment="角色名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
     category_id = Column(String(36), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 角色基本信息
