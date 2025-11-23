@@ -623,13 +623,14 @@ async def get_outline_templates_tool(
 ) -> ToolResult:
     """获取大纲模板列表工具"""
     try:
-        from sqlalchemy import cast
+        from sqlalchemy import cast, func
         from sqlalchemy.dialects.postgresql import JSONB
         
         # 查询模板：generation_context 中包含 'source' 字段的大纲
+        # 使用 PostgreSQL 的 JSONB 操作符
         query = db.query(Outline).filter(
             Outline.user_id == user.id,
-            Outline.generation_context.astext.cast(JSONB).op('?')('source')
+            cast(Outline.generation_context, JSONB).op('?')('source')
         )
         
         outlines = query.order_by(Outline.id).all()
