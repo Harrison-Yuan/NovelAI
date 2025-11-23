@@ -392,31 +392,34 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   "tasks": [
     {{
       "task_id": "1",
-      "description": "查看章节树，确认第二卷第一章的位置",
-      "tool_name": "get_chapter_tree",
-      "tool_args": {{}},
-      "reasoning": "用户提到'第二卷第一章'，需要先查看章节树确认该章节是否存在，并获取其 chapter_id"
+      "description": "查询章节树，确认第二卷第一章的位置",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "用户提到'第二卷第一章'，需要先查询章节树确认该章节是否存在，并获取其 chapter_id"
     }},
     {{
       "task_id": "2",
       "description": "获取第二卷第一章的内容",
-      "tool_name": "get_chapter_content",
+      "tool_name": "query_resource",
       "tool_args": {{
-        "volume_number": 2,
-        "chapter_number": 1
+        "resource_type": "chapter_content",
+        "resource_id": "从任务1获取第二卷第一章的chapter_id"
       }},
-      "reasoning": "从 get_chapter_tree 确认章节存在后，使用卷号和章节号读取内容"
+      "reasoning": "从章节树确认章节存在后，使用 chapter_id 读取内容"
     }},
     {{
       "task_id": "3",
       "description": "优化第二卷第一章的开头",
-      "tool_name": "generate_chapter_content",
+      "tool_name": "generate_resource",
       "tool_args": {{
-        "volume_number": 2,
-        "chapter_number": 1,
+        "content_type": "chapter",
+        "resource_id": "从任务1获取的chapter_id",
+        "target_length": 1500,
         "requirements": "优化开头部分，使其更吸引人"
       }},
-      "reasoning": "基于读取的内容，使用 generate_chapter_content 重新生成优化后的版本"
+      "reasoning": "基于读取的内容，使用 generate_resource 重新生成优化后的版本"
     }}
   ]
 }}
@@ -427,34 +430,93 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   "tasks": [
     {{
       "task_id": "1",
-      "description": "获取章节树，找出第一卷的所有章节",
-      "tool_name": "get_chapter_tree",
-      "tool_args": {{}},
-      "reasoning": "先获取章节结构，确定第一卷有哪些章节"
+      "description": "查询章节树，找出第一卷的所有章节",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "先获取章节结构，确定第一卷有哪些章节及其 chapter_id"
     }},
     {{
       "task_id": "2",
       "description": "为第一卷第一章生成内容",
-      "tool_name": "generate_chapter_content",
+      "tool_name": "generate_resource",
       "tool_args": {{
-        "volume_number": 1,
-        "chapter_number": 1
+        "content_type": "chapter",
+        "resource_id": "从任务1获取第一卷第一章的chapter_id",
+        "target_length": 1500
       }},
       "reasoning": "为第一卷第一章生成内容"
     }},
     {{
       "task_id": "3",
       "description": "为第一卷第二章生成内容",
-      "tool_name": "generate_chapter_content",
+      "tool_name": "generate_resource",
       "tool_args": {{
-        "volume_number": 1,
-        "chapter_number": 2
+        "content_type": "chapter",
+        "resource_id": "从任务1获取第一卷第二章的chapter_id",
+        "target_length": 1500
       }},
       "reasoning": "为第一卷第二章生成内容"
     }}
     // ... 为每个章节创建一个任务
   ]
 }}
+
+**示例 12 - 续写场景：接着上一章的情节续写（重要）**：
+用户: "宫廷暗流的内容要接着上一章的情节续写"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "查询章节树，找到'宫廷暗流'章节及其上一章",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "需要先获取章节树，找到'宫廷暗流'章节的位置（如第3卷第2章），以及其上一章（如第3卷第1章'王城风云'）的信息"
+    }},
+    {{
+      "task_id": "2",
+      "description": "获取上一章（如'王城风云'）的详细内容",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapter_content",
+        "resource_id": "从任务1中获取上一章的chapter_id"
+      }},
+      "reasoning": "要续写必须先了解上一章的内容，从中提取关键情节、人物状态、场景等信息"
+    }},
+    {{
+      "task_id": "3",
+      "description": "总结上一章的关键情节和结尾",
+      "tool_name": "code_interpreter",
+      "tool_args": {{
+        "code": "# 从任务2的内容中提取关键信息\\n# 1. 主要情节\\n# 2. 人物状态\\n# 3. 场景描述\\n# 4. 结尾悬念\\n# 返回结构化的总结"
+      }},
+      "reasoning": "使用代码解释器分析上一章内容，提取关键情节点，为续写提供清晰的上下文"
+    }},
+    {{
+      "task_id": "4",
+      "description": "基于上一章总结，为'宫廷暗流'生成续写内容",
+      "tool_name": "generate_resource",
+      "tool_args": {{
+        "content_type": "chapter",
+        "resource_id": "从任务1中获取'宫廷暗流'的chapter_id",
+        "target_length": 1500,
+        "requirements": "接续上一章的情节，保持人物状态和场景的连贯性",
+        "context": "上一章总结：从任务3获取"
+      }},
+      "reasoning": "使用上一章的总结作为上下文，生成与前文连贯的续写内容"
+    }}
+  ]
+}}
+
+**续写场景的关键要点**：
+1. ✅ **必须获取上一章内容**：续写的前提是了解前文
+2. ✅ **总结关键信息**：提取情节、人物、场景等关键点
+3. ✅ **传递上下文**：将总结作为 context 参数传给生成工具
+4. ✅ **保持连贯性**：在 requirements 中明确要求接续前文
+5. ❌ **不要直接生成**：没有上一章内容就续写会导致情节断裂
 
 **关键要求**：
 - **统一使用 create_volumes_and_chapters 工具**：无论创建单个还是批量，都使用这个工具
