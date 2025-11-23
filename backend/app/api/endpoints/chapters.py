@@ -372,23 +372,119 @@ def create_chapter(
                     detail="卷不存在或无权访问"
                 )
         
-        # 获取下一个全书顺序号
-        max_order = db.query(Chapter).filter(
-            Chapter.work_id == work_id,
-            Chapter.user_id == current_user.id
-        ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
-        next_order = (max_order[0] + 1) if max_order else 1
-        
-        # 获取卷内顺序号
-        if chapter_data.volume_id:
-            max_order_in_volume = db.query(Chapter).filter(
+        # 确定插入位置
+        # 优先使用 insert_after_order_in_volume（卷内插入）
+        if chapter_data.insert_after_order_in_volume is not None and chapter_data.volume_id:
+            # 在卷内指定位置插入
+            insert_position = chapter_data.insert_after_order_in_volume
+            
+            # 将该卷内后续章节的 order_in_volume 后移
+            db.query(Chapter).filter(
                 Chapter.work_id == work_id,
                 Chapter.volume_id == chapter_data.volume_id,
-                Chapter.user_id == current_user.id
-            ).with_entities(Chapter.order_in_volume).order_by(Chapter.order_in_volume.desc()).first()
-            next_order_in_volume = (max_order_in_volume[0] + 1) if max_order_in_volume else 1
+                Chapter.user_id == current_user.id,
+                Chapter.order_in_volume > insert_position
+            ).update(
+                {Chapter.order_in_volume: Chapter.order_in_volume + 1},
+                synchronize_session=False
+            )
+            
+            next_order_in_volume = insert_position + 1
+            
+            # 获取全书顺序号（在该卷该位置对应的全书位置插入）
+            ref_chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.volume_id == chapter_data.volume_id,
+                Chapter.user_id == current_user.id,
+                Chapter.order_in_volume == insert_position
+            ).first()
+            
+            if ref_chapter:
+                # 将全书后续章节的 order 后移
+                db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.user_id == current_user.id,
+                    Chapter.order > ref_chapter.order
+                ).update(
+                    {Chapter.order: Chapter.order + 1},
+                    synchronize_session=False
+                )
+                next_order = ref_chapter.order + 1
+            else:
+                # 如果找不到参考章节，追加到末尾
+                max_order = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.user_id == current_user.id
+                ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
+                next_order = (max_order[0] + 1) if max_order else 1
+        
+        # 其次使用 insert_after_order（全书插入）
+        elif chapter_data.insert_after_order is not None:
+            insert_position = chapter_data.insert_after_order
+            
+            # 将全书后续章节的 order 后移
+            db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == current_user.id,
+                Chapter.order > insert_position
+            ).update(
+                {Chapter.order: Chapter.order + 1},
+                synchronize_session=False
+            )
+            
+            next_order = insert_position + 1
+            
+            # 如果指定了卷，计算卷内顺序号
+            if chapter_data.volume_id:
+                # 找到该卷在该全书位置对应的卷内位置
+                ref_chapter = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.user_id == current_user.id,
+                    Chapter.order == insert_position
+                ).first()
+                
+                if ref_chapter and ref_chapter.volume_id == chapter_data.volume_id:
+                    # 在同一卷内插入，将后续章节的 order_in_volume 后移
+                    db.query(Chapter).filter(
+                        Chapter.work_id == work_id,
+                        Chapter.volume_id == chapter_data.volume_id,
+                        Chapter.user_id == current_user.id,
+                        Chapter.order_in_volume > ref_chapter.order_in_volume
+                    ).update(
+                        {Chapter.order_in_volume: Chapter.order_in_volume + 1},
+                        synchronize_session=False
+                    )
+                    next_order_in_volume = ref_chapter.order_in_volume + 1
+                else:
+                    # 不在同一卷，追加到该卷末尾
+                    max_order_in_volume = db.query(Chapter).filter(
+                        Chapter.work_id == work_id,
+                        Chapter.volume_id == chapter_data.volume_id,
+                        Chapter.user_id == current_user.id
+                    ).with_entities(Chapter.order_in_volume).order_by(Chapter.order_in_volume.desc()).first()
+                    next_order_in_volume = (max_order_in_volume[0] + 1) if max_order_in_volume else 1
+            else:
+                next_order_in_volume = 1
+        
+        # 默认：追加到末尾
         else:
-            next_order_in_volume = 1
+            # 获取下一个全书顺序号
+            max_order = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == current_user.id
+            ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
+            next_order = (max_order[0] + 1) if max_order else 1
+            
+            # 获取卷内顺序号
+            if chapter_data.volume_id:
+                max_order_in_volume = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.volume_id == chapter_data.volume_id,
+                    Chapter.user_id == current_user.id
+                ).with_entities(Chapter.order_in_volume).order_by(Chapter.order_in_volume.desc()).first()
+                next_order_in_volume = (max_order_in_volume[0] + 1) if max_order_in_volume else 1
+            else:
+                next_order_in_volume = 1
         
         # 创建章节（字数默认为0，由前端更新）
         chapter = Chapter(
@@ -406,7 +502,16 @@ def create_chapter(
         db.commit()
         db.refresh(chapter)
         
-        logger.info(f"Created chapter: {chapter.id} for work: {work_id}, user: {current_user.id}")
+        # 记录创建信息
+        insert_info = ""
+        if chapter_data.insert_after_order_in_volume is not None:
+            insert_info = f", inserted after order_in_volume={chapter_data.insert_after_order_in_volume}"
+        elif chapter_data.insert_after_order is not None:
+            insert_info = f", inserted after order={chapter_data.insert_after_order}"
+        else:
+            insert_info = ", appended to end"
+        
+        logger.info(f"Created chapter: {chapter.id} (order={chapter.order}, order_in_volume={chapter.order_in_volume}) for work: {work_id}{insert_info}")
         
         return {
             "success": True,

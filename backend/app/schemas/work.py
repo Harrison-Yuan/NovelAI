@@ -34,6 +34,8 @@ class ChapterCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=255, description="章节标题")
     volume_id: Optional[str] = Field(None, description="所属卷ID (6位UUID)")
     content: Optional[str] = Field("", description="章节内容")
+    insert_after_order: Optional[int] = Field(None, description="插入位置：在全书第几章之后插入（不指定则追加到末尾）")
+    insert_after_order_in_volume: Optional[int] = Field(None, description="插入位置：在卷内第几章之后插入（不指定则追加到卷末尾）")
 
 class ChapterUpdate(BaseModel):
     """章节更新模式"""
