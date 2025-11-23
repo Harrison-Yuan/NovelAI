@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard'
 import { HomePage } from './components/pages/HomePage'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { ChatPanel } from './components/chat/ChatPanel'
+import { CharacterPanel } from './components/character/CharacterPanel'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
@@ -132,6 +133,7 @@ function App() {
 
         {/* 右侧面板 - 根据选择的工具显示不同内容（在工具栏左侧） */}
         {activeTool === 'ai-assistant' && <ChatPanel />}
+        {activeTool === 'characters' && <CharacterPanel />}
 
         {/* 右侧工具栏 - 固定在最右侧，只在有小说时显示 */}
         {currentNovel && (
