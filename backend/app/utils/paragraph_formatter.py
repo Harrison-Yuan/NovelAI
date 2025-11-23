@@ -19,7 +19,11 @@ class MarkdownParagraphFormatter:
         r'^就这样.*了[。！？]$',  # "就这样结束了。"
         r'^它.*消失了[。！？]$',  # "它就这样消失了。"
         r'^连同.*一起[。！？]$',  # "连同她一起。"
-        r'^[^。！？]{1,20}[。！？]$',  # 短句（20字以内）
+        r'^终于[。！？]$',  # "终于。"
+        r'^完了[。！？]$',  # "完了。"
+        r'^结束了[。！？]$',  # "结束了。"
+        r'^死了[。！？]$',  # "死了。"
+        r'^[^。！？]{1,8}[！？]$',  # 极短句（8字以内）且结尾是！？
     ]
     
     # 时间/场景转换标记
@@ -237,8 +241,8 @@ class MarkdownParagraphFormatter:
                 i += 1
                 continue
             
-            # 规则4：段落长度控制（150-300字为宜）
-            if current_length + sentence_length > 300 and current_paragraph:
+            # 规则4：段落长度控制（100-200字为宜，网文最佳实践）
+            if current_length + sentence_length > 200 and current_paragraph:
                 # 保存当前段落
                 paragraphs.append(''.join(current_paragraph))
                 current_paragraph = [sentence]
@@ -325,11 +329,8 @@ class MarkdownParagraphFormatter:
     
     def _is_emphasis(self, sentence: str) -> bool:
         """判断是否为强调句"""
-        # 短句（20字以内）
-        if len(sentence) <= 20:
-            return True
-        
-        # 匹配强调模式
+        # 只有匹配强调模式的才是强调句
+        # 不再简单地根据长度判断
         for pattern in self.EMPHASIS_PATTERNS:
             if re.match(pattern, sentence):
                 return True
@@ -354,8 +355,8 @@ class MarkdownParagraphFormatter:
                         i += 2
                         continue
             
-            # 过长段落（>400字），拆分
-            if len(para) > 400:
+            # 过长段落（>300字），拆分
+            if len(para) > 300:
                 sub_paras = self._split_long_paragraph(para)
                 result.extend(sub_paras)
             else:
@@ -374,7 +375,7 @@ class MarkdownParagraphFormatter:
         current_length = 0
         
         for sentence in sentences:
-            if current_length + len(sentence) > 250 and current:
+            if current_length + len(sentence) > 150 and current:
                 result.append(''.join(current))
                 current = [sentence]
                 current_length = len(sentence)
