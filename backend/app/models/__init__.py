@@ -105,7 +105,7 @@ class WorkWorldBuilding(Base):
     __tablename__ = "work_worldbuilding"
 
     id = Column(Integer, primary_key=True, index=True)
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, unique=True, index=True)
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, unique=True, index=True)
     
     # 四个核心世界观字段
     environment_setting = Column(Text, comment="环境设定")
@@ -311,7 +311,7 @@ class CharacterCategory(Base):
     
     id = Column(String(36), primary_key=True, index=True)  # UUID
     name = Column(String(255), nullable=False, comment="分类名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
     order = Column(Integer, default=0, comment="排序顺序")
     
     # 元数据
@@ -419,7 +419,7 @@ class Material(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, comment="素材名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
     
     # 素材内容
     content = Column(Text, comment="素材内容")
@@ -447,7 +447,7 @@ class Volume(Base):
     __tablename__ = "volumes"
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
     title = Column(String(255), nullable=False, comment="卷标题")
     order = Column(Integer, nullable=False, comment="卷顺序")
@@ -478,7 +478,7 @@ class Chapter(Base):
     __tablename__ = "chapters"
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
     volume_id = Column(String(6), ForeignKey("volumes.id"), nullable=True, index=True, comment="所属卷ID")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
     title = Column(String(255), nullable=False, comment="章节标题")
@@ -532,7 +532,7 @@ class WorkConflictSystem(Base):
     __tablename__ = "work_conflict_systems"
     
     id = Column(Integer, primary_key=True, index=True)
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, unique=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, unique=True, index=True, comment="所属作品ID")
     
     # 核心冲突
     core_conflict = Column(Text, comment="核心冲突描述")

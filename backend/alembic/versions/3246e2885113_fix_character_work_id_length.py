@@ -19,9 +19,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # 修改 characters 表的 work_id 字段长度从 6 改为 36
+    # 修改所有表的 work_id 字段长度从 6 改为 36
     # 使用原生SQL确保修改生效
-    op.execute('ALTER TABLE characters ALTER COLUMN work_id TYPE VARCHAR(36)')
+    tables = [
+        'characters',
+        'character_categories',
+        'work_worldbuilding',
+        'materials',
+        'volumes',
+        'chapters',
+        'work_conflict_systems'
+    ]
+    
+    for table in tables:
+        op.execute(f'ALTER TABLE {table} ALTER COLUMN work_id TYPE VARCHAR(36)')
 
 
 def downgrade() -> None:
