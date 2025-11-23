@@ -78,7 +78,7 @@ export const novelApi = {
       `/api/works/${workId}/chapters/${chapterId}/content`,
       { content }
     )
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 创建卷
