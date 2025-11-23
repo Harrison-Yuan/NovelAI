@@ -38,7 +38,8 @@ async def self_correct(
     logger.info("🔧 尝试自我纠正...")
     
     try:
-        llm = get_llm_provider()
+        model = context.get('model')  # None 会使用默认模型
+        llm = get_llm_provider(model)
         
         # 构建上下文信息
         previous_results = []

@@ -106,8 +106,8 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
                 # 检查参数中是否有字符串类型的占位符
                 for key, value in tool_args.items():
                     if isinstance(value, str):
-                        # 检查是否是描述性文本而不是实际的ID或数据
-                        if any(keyword in value for keyword in ["需要", "获取", "查看", "从", "中", "的"]) and len(value) > 10:
+                        # 检查是否是占位符（PLACEHOLDER）或描述性文本
+                        if "PLACEHOLDER" in value or (any(keyword in value for keyword in ["需要", "获取", "查看", "从", "中", "的"]) and len(value) > 10):
                             needs_replan = True
                             logger.info(f"📌 检测到任务需要动态规划: {task.get('description')}, 参数 {key}={value}")
                             break

@@ -39,8 +39,9 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     conversation_history = state.get("conversation_history", [])
     
     try:
-        # 获取 LLM
-        llm = get_llm_provider()
+        # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
+        model = context.get('model')  # None 会使用默认模型
+        llm = get_llm_provider(model)
         
         # 根据不同情况生成响应
         if not tasks:
@@ -79,19 +80,45 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                 status = task.get("status", "pending")
                 desc = task.get("description", "未知任务")
                 tool_name = task.get("tool_name", "")
+                task_id = task.get("task_id", "")
                 
                 if status == "completed":
                     # 成功任务：展示工具输出
-                    # 查找对应的工具结果
+                    # 查找对应的工具结果（按任务ID匹配，更精确）
                     tool_output = None
                     for result in tool_results:
-                        if result.get("tool_name") == tool_name:
+                        # 优先按任务ID匹配，如果没有则按工具名匹配
+                        result_task_id = result.get("task_id", "")
+                        if (result_task_id and result_task_id == task_id) or (not result_task_id and result.get("tool_name") == tool_name):
                             # 获取工具的实际输出
                             if result.get("success") and result.get("data"):
                                 data = result["data"]
                                 # 对于 code_interpreter，提取 output 字段
                                 if tool_name == "code_interpreter" and "output" in data:
                                     tool_output = data["output"]
+                                # 对于 query_resource，智能提取关键信息
+                                elif tool_name == "query_resource" and isinstance(data, dict):
+                                    # 提取章节角色信息
+                                    if "chapter_title" in data and "characters" in data:
+                                        chapter_title = data.get("chapter_title", "")
+                                        chapter_id = data.get("chapter_id", "")
+                                        characters = data.get("characters", [])
+                                        char_names = [c.get("name", "") for c in characters]
+                                        # 明确显示章节标题和角色
+                                        tool_output = f"查询章节：「{chapter_title}」(ID: {chapter_id})\n角色列表：{', '.join(char_names) if char_names else '无角色'}"
+                                    # 提取章节树信息
+                                    elif "volumes" in data:
+                                        volumes = data.get("volumes", [])
+                                        total_chapters = sum(len(v.get("chapters", [])) for v in volumes)
+                                        tool_output = f"共 {len(volumes)} 个卷，{total_chapters} 个章节"
+                                    # 提取角色列表
+                                    elif "characters" in data:
+                                        characters = data.get("characters", [])
+                                        char_names = [c.get("name", "") for c in characters[:5]]
+                                        more = len(characters) - 5
+                                        tool_output = f"找到 {len(characters)} 个角色：{', '.join(char_names)}" + (f" 等{more}个" if more > 0 else "")
+                                    else:
+                                        tool_output = str(data)[:200]
                                 # 对于其他工具，可以提取关键信息
                                 elif isinstance(data, dict):
                                     # 尝试提取有用的信息
@@ -101,7 +128,9 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                     if tool_output:
                         results_summary.append(f"✅ {desc}\n   结果: {tool_output}")
                         success_count += 1
+                        logger.debug(f"任务 {task_id} ({desc}) 的输出: {tool_output[:100]}")
                     else:
+                        logger.warning(f"任务 {task_id} ({desc}) 完成但没有找到工具输出")
                         success_count += 1
                 elif status == "failed":
                     # 失败任务展示关键信息
@@ -149,6 +178,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 2. ❌ 绝对不能说"已删除"、"已创建"、"已修改"等，除非对应的工具明确标记为"✅ 完成"
 3. ❌ 绝对不能推测或假设未执行的操作的结果
 4. ❌ 绝对不能描述失败任务的成功结果
+5. ❌ 绝对不能混淆"卷"和"章"：第一卷不是第一章！
 
 **必须遵守的规则**：
 1. ✅ 只能描述标记为"✅"的任务的实际结果
@@ -156,10 +186,24 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 3. ✅ 对于标记为"⏸️"的任务，必须说明未执行
 4. ✅ 保持100%的诚实和准确性
 5. ✅ 使用小说上下文信息（如果提供）来生成更准确的回复
+6. ✅ 正确区分卷和章：用户问"第一章"时，必须回答第一章，不是第一卷！
 
-**示例**：
-如果只执行了 get_chapter_tree 和 analyze_consistency，绝对不能说"已删除章节"。
-只能说"已查看章节树"和"已分析一致性"。"""
+**章节信息展示规则（必须严格遵守）**：
+- ✅ 必须在回复开头明确说明查询的章节完整标题
+- ✅ 格式：「章节标题」或 第X章「章节标题」
+- ✅ 让用户清楚知道查询的是哪个章节
+- ❌ 不能只说"第一章"而不说章节名称
+- ❌ 不能用"第一卷"的信息回答"第一章"的问题
+
+**正确示例**：
+用户问："第一章涉及的角色有哪些？"
+✅ 正确回答："根据查询结果，第一章「[实际章节标题]」中涉及以下角色：[实际角色列表]"
+✅ 正确回答："在第一章「[实际章节标题]」中，主要涉及以下角色：[实际角色列表]"
+❌ 错误回答："在第一章中，主要涉及以下角色：..."（缺少章节标题）
+❌ 错误回答："第一卷：XXX中的角色：..."（混淆卷和章）
+❌ 错误回答：使用示例中的章节名而不是实际查询到的章节名
+
+**重要**：必须使用工具返回的实际章节标题，不要使用示例中的名称！"""
             
             # 构建对话历史文本
             history_text = ""
@@ -178,7 +222,13 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 {results_text}
 {edit_text}
 
-请严格按照上述任务的真实执行状态、小说上下文和对话历史生成回复，**绝对不能编造任何未执行的操作**:"""
+🚨 **关键要求**：
+1. **必须使用上述任务结果中的实际数据**（章节标题、角色名称等）
+2. **禁止编造任何不在结果中的信息**（如章节名、角色名）
+3. **如果结果中显示"查询章节：「XXX」"，你的回复必须使用「XXX」作为章节名**
+4. **如果结果中显示"角色列表：A, B, C"，你的回复必须只提到 A, B, C，不能添加其他角色**
+
+请严格按照上述任务的真实执行状态和实际数据生成回复:"""
             
             # 构建消息列表（包含对话历史）
             messages = [

@@ -16,6 +16,7 @@ export interface ChatContext {
   worldbuilding?: any
   writing_style?: string
   novel_genre?: string
+  model?: 'deepseek' | 'gpt-4o'  // 模型选择
 }
 
 export interface EditOperation {

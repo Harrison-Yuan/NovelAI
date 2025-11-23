@@ -371,7 +371,8 @@ async def handle_agent_message(
             outline=context_data.get('outline'),
             worldbuilding=context_data.get('worldbuilding'),
             writing_style=context_data.get('writing_style'),
-            novel_genre=context_data.get('novel_genre')
+            novel_genre=context_data.get('novel_genre'),
+            model=context_data.get('model')  # 传递模型选择
         )
         
         # 获取用户对象
@@ -583,7 +584,8 @@ async def sse_event_generator(
             outline=context_data.get('outline'),
             worldbuilding=context_data.get('worldbuilding'),
             writing_style=context_data.get('writing_style'),
-            novel_genre=context_data.get('novel_genre')
+            novel_genre=context_data.get('novel_genre'),
+            model=context_data.get('model')  # 传递模型选择
         )
         
         # 获取用户对象

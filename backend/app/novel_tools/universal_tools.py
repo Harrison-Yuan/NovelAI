@@ -29,9 +29,10 @@ logger = get_logger(__name__)
 **支持的资源类型**：
 - chapters: 章节和卷的树形结构
 - chapter_content: 具体章节的内容
+- chapter_characters: 特定章节中出现的角色列表
 - outlines: 大纲模板列表
 - outline_detail: 大纲详细内容
-- characters: 角色列表
+- characters: 角色列表（作品中所有角色）
 - character_detail: 角色详细信息
 - materials: 素材列表
 - material_detail: 素材详细内容
@@ -40,14 +41,19 @@ logger = get_logger(__name__)
 
 **使用示例**：
 1. 查询章节树：query_resource(resource_type="chapters", work_id="abc123")
-2. 查询角色列表：query_resource(resource_type="characters", work_id="abc123")
-3. 搜索内容：query_resource(resource_type="search", query="龙族", work_id="abc123")
-4. 查询大纲：query_resource(resource_type="outlines")
+2. 查询所有角色：query_resource(resource_type="characters", work_id="abc123")
+3. 查询特定章节的角色：query_resource(resource_type="chapter_characters", resource_id="chapter123")
+4. 搜索内容：query_resource(resource_type="search", query="龙族", work_id="abc123")
+5. 查询大纲：query_resource(resource_type="outlines")
+
+**重要提示**：
+- 查询"第一章的角色"时，使用 resource_type="chapter_characters" + resource_id="章节ID"
+- 查询"作品中所有角色"时，使用 resource_type="characters" + work_id="作品ID"
 """
 )
 async def query_resource_tool(
     resource_type: Literal[
-        "chapters", "chapter_content", "outlines", "outline_detail",
+        "chapters", "chapter_content", "chapter_characters", "outlines", "outline_detail",
         "characters", "character_detail", "materials", "material_detail",
         "worldbuilding", "search"
     ],
@@ -69,6 +75,8 @@ async def query_resource_tool(
             return await _query_chapters(db, user, work_id)
         elif resource_type == "chapter_content":
             return await _query_chapter_content(db, user, work_id, resource_id)
+        elif resource_type == "chapter_characters":
+            return await _query_chapter_characters(db, user, resource_id)
         elif resource_type == "outlines":
             return await _query_outlines(db, user, filters)
         elif resource_type == "outline_detail":
@@ -245,8 +253,52 @@ async def _query_outline_detail(db: Session, user: User, outline_id: str) -> Too
     return await get_outline_detail_tool(outline_id=outline_id, db=db, user=user)
 
 
+async def _query_chapter_characters(db: Session, user: User, chapter_id: str) -> ToolResult:
+    """查询特定章节中出现的角色"""
+    from app.models import ChapterCharacter
+    
+    # 验证章节所有权
+    chapter = db.query(Chapter).filter(
+        Chapter.id == chapter_id,
+        Chapter.user_id == user.id
+    ).first()
+    
+    if not chapter:
+        return ToolResult(success=False, error=f"未找到章节 ID: {chapter_id}")
+    
+    # 查询章节中的角色
+    chapter_characters = db.query(ChapterCharacter, Character).join(
+        Character, ChapterCharacter.character_id == Character.id
+    ).filter(
+        ChapterCharacter.chapter_id == chapter_id,
+        ChapterCharacter.user_id == user.id
+    ).all()
+    
+    characters_data = [
+        {
+            "id": character.id,
+            "name": character.name,
+            "description": character.description[:100] if character.description else None,
+            "personality": character.personality[:100] if character.personality else None,
+            "mentioned_at": mention.created_at.isoformat() if mention.created_at else None
+        }
+        for mention, character in chapter_characters
+    ]
+    
+    return ToolResult(
+        success=True,
+        data={
+            "chapter_id": chapter_id,
+            "chapter_title": chapter.title,
+            "characters": characters_data,
+            "total": len(characters_data)
+        },
+        message=f"章节「{chapter.title}」中有 {len(characters_data)} 个角色"
+    )
+
+
 async def _query_characters(db: Session, user: User, work_id: str, filters: Optional[Dict] = None) -> ToolResult:
-    """查询角色列表"""
+    """查询角色列表（作品中所有角色）"""
     characters = db.query(Character).filter(
         Character.work_id == work_id,
         Character.user_id == user.id

@@ -30,7 +30,7 @@ export function CharacterTooltip({ characterId, position, onClose }: CharacterTo
 
   return (
     <div
-      className="fixed z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 p-4 max-w-sm"
+      className="fixed z-50 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 w-80"
       style={{
         left: `${position.x}px`,
         top: `${position.y}px`,
@@ -39,70 +39,53 @@ export function CharacterTooltip({ characterId, position, onClose }: CharacterTo
       onMouseLeave={onClose}
     >
       {loading ? (
-        <div className="flex items-center gap-2 text-sm text-gray-500">
+        <div className="flex items-center gap-2 text-sm text-gray-500 p-4">
           <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
           <span>加载中...</span>
         </div>
       ) : character ? (
-        <div className="space-y-3">
-          {/* 角色名称 */}
-          <div className="flex items-center gap-2 border-b border-gray-200 dark:border-gray-700 pb-2">
-            <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-300 font-medium">
-              {character.name.charAt(0)}
-            </div>
-            <div>
-              <h3 className="font-medium text-gray-900 dark:text-gray-100">{character.name}</h3>
-              {character.status && (
-                <p className="text-xs text-gray-500 dark:text-gray-400">{character.status}</p>
-              )}
-            </div>
+        <div>
+          {/* 角色名称 - 顶部标题栏 */}
+          <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700">
+            <h3 className="text-base font-medium text-gray-900 dark:text-gray-100">{character.name}</h3>
+            {character.status && (
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{character.status}</p>
+            )}
           </div>
 
-          {/* 角色信息 */}
-          <div className="space-y-2 text-sm max-h-64 overflow-y-auto">
-            {character.description && (
+          {/* 角色信息 - 内容区域 */}
+          <div className="px-4 py-3 space-y-3 text-sm max-h-80 overflow-y-auto">
+            {character.background && (
               <div>
-                <span className="text-gray-500 dark:text-gray-400">简介：</span>
-                <span className="text-gray-900 dark:text-gray-100">{character.description}</span>
+                <div className="text-xs text-gray-400 dark:text-gray-500 mb-1">背景</div>
+                <div className="text-gray-900 dark:text-gray-100 leading-relaxed">{character.background}</div>
               </div>
             )}
             
             {character.personality && (
               <div>
-                <span className="text-gray-500 dark:text-gray-400">性格：</span>
-                <span className="text-gray-900 dark:text-gray-100">{character.personality}</span>
+                <div className="text-xs text-gray-400 dark:text-gray-500 mb-1">性格</div>
+                <div className="text-gray-900 dark:text-gray-100 leading-relaxed">{character.personality}</div>
               </div>
             )}
             
             {character.appearance && (
               <div>
-                <span className="text-gray-500 dark:text-gray-400">外貌：</span>
-                <span className="text-gray-900 dark:text-gray-100">{character.appearance}</span>
+                <div className="text-xs text-gray-400 dark:text-gray-500 mb-1">外貌</div>
+                <div className="text-gray-900 dark:text-gray-100 leading-relaxed">{character.appearance}</div>
               </div>
             )}
             
-            {character.background && (
+            {character.other && (
               <div>
-                <span className="text-gray-500 dark:text-gray-400">背景：</span>
-                <span className="text-gray-900 dark:text-gray-100">{character.background}</span>
+                <div className="text-xs text-gray-400 dark:text-gray-500 mb-1">其他</div>
+                <div className="text-gray-900 dark:text-gray-100 leading-relaxed">{character.other}</div>
               </div>
             )}
-            
-            {character.relationship && (
-              <div>
-                <span className="text-gray-500 dark:text-gray-400">关系：</span>
-                <span className="text-gray-900 dark:text-gray-100">{character.relationship}</span>
-              </div>
-            )}
-          </div>
-
-          {/* 提示 */}
-          <div className="text-xs text-gray-400 dark:text-gray-500 pt-2 border-t border-gray-100 dark:border-gray-700">
-            点击查看完整信息
           </div>
         </div>
       ) : (
-        <div className="text-sm text-gray-500">
+        <div className="text-sm text-gray-500 p-4">
           角色信息加载失败
         </div>
       )}

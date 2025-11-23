@@ -59,8 +59,9 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
             tools_desc.append(f"- {tool.name}: {tool.description}")
         tools_text = "\n".join(tools_desc)
         
-        # 获取 LLM
-        llm = get_llm_provider()
+        # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
+        model = context.get('model')  # None 会使用默认模型
+        llm = get_llm_provider(model)
         
         # 构建任务规划提示词
         system_prompt = f"""你是一个智能任务规划专家。根据用户请求和可用工具，智能拆分和规划执行步骤。
@@ -128,21 +129,92 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
    - 示例：整体规划 → 卷级处理 → 章节级处理
 
 **🚨 关键规则（必须严格遵守）**：
-1. **章节定位规则**：当用户提到"第X章"、"第X卷第Y章"等章节引用时：
-   - ✅ **必须先调用 get_chapter_tree** 查看实际的章节结构
-   - ❌ **不能假设章节存在**：用户说的"第六章"可能不存在
-   - ✅ 从 get_chapter_tree 结果中获取准确的 chapter_id、order 等信息
-   - ✅ 使用 chapter_id 最可靠，比 absolute_order 更精确
 
-2. **参数规则**：
+1. **资源定位的铁律（最重要！）**：
+   - 🔴 **当用户提到任何具体资源时，第一个任务必须是 query_resource**
+   - 🔴 **不能使用上下文中的 current_chapter 作为目标章节**
+   - 🔴 **必须从用户输入中提取目标资源，而不是使用当前上下文**
+   
+   **示例**：
+   - 用户说"第一章的角色"，当前在第二章 → 查询第一章，不是第二章！
+   - 用户说"删除第六章"，当前在第三章 → 查询第六章，不是第三章！
+   - 用户说"生成第五章内容"，当前在第一章 → 查询第五章，不是第一章！
+
+2. **章节定位规则**：当用户提到"第X章"、"第X卷第Y章"等章节引用时：
+   - ✅ **必须先调用 query_resource(resource_type="chapters")** 查看实际的章节结构
+   - ❌ **不能假设章节存在**：用户说的"第六章"可能不存在
+   - ❌ **不能使用 current_chapter**：用户说的章节不是当前章节
+   - ✅ 从 query_resource 结果中获取准确的 chapter_id、order 等信息
+   - ✅ 使用 chapter_id 最可靠，比 absolute_order 更精确
+   
+   **章节树结构说明**：
+   - volumes 是一个数组，包含多个卷
+   - 每个卷有 title（卷标题）和 chapters（章节数组）
+   - 每个章节有 chapter_id、title、order
+   - 示例：volumes[0].title = "第一卷：命运的序章"（这是卷！）
+   - 示例：volumes[0].chapters[0].title = "第一章"（这才是章！）
+   - 🔴 **"第一章"是在 volumes[0].chapters[0]，不是 volumes[0]！**
+   - 🔴 **卷（volume）和章（chapter）是不同的概念！**
+
+3. **角色查询规则**：
+   - 查询"第X章的角色" → query_resource(resource_type="chapters") → query_resource(resource_type="chapter_characters", resource_id="章节ID")
+   - 查询"所有角色" → query_resource(resource_type="characters")
+   - ❌ **不能直接使用 current_chapter 查询角色**
+
+4. **参数规则**：
    - tool_args 必须包含所有必需参数
    - work_id 会从上下文自动注入（如果上下文中有），不需要在 tool_args 中指定
    - **如果需要 work_id 但上下文中没有，必须返回空任务列表，并在 thinking 中说明需要用户提供作品ID**
-   - 从用户输入中提取参数值
+   - 从用户输入中提取参数值，不要从上下文中提取
+   - **动态参数规则**：如果参数需要从前一个任务的结果中获取，使用占位符 `PLACEHOLDER_XXX_FROM_TASK_N`
+     - 示例：`"resource_id": "PLACEHOLDER_CHAPTER_ID_FROM_TASK_1"` 表示从任务1结果中提取 chapter_id
+     - 系统会自动触发动态规划，从前置任务结果中提取实际值
 
-3. **推理规则**：
+5. **推理规则**：
    - 每个任务必须包含 reasoning 字段（ReAct推理）
    - 解释为什么需要这个工具、期望得到什么结果、如何使用结果
+   - 如果使用占位符，必须在 reasoning 中说明如何从前置任务结果中提取
+
+**示例 0 - 查询特定章节的角色（重要！）**：
+用户: "第一章涉及的角色有哪些？"
+上下文: work_id = "ABC123", current_chapter = "第二章"
+
+章节树返回结果示例：
+{{
+  "volumes": [
+    {{
+      "title": "第一卷：命运的序章",
+      "chapters": [
+        {{"chapter_id": "ch001", "title": "第一章", "order": 1}},
+        {{"chapter_id": "ch002", "title": "第二章", "order": 2}}
+      ]
+    }}
+  ]
+}}
+
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "查询章节树，找到第一章的 chapter_id",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "用户询问第一章的角色，必须先查询章节树找到第一章的 chapter_id。注意：不能使用 current_chapter（第二章），用户明确说的是第一章！从结果中找到 volumes[0].chapters[0].chapter_id = 'ch001'，这才是第一章！"
+    }},
+    {{
+      "task_id": "2",
+      "description": "查询第一章中出现的角色",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapter_characters",
+        "resource_id": "PLACEHOLDER_CHAPTER_ID_FROM_TASK_1"
+      }},
+      "reasoning": "使用第一章的 chapter_id 查询该章节中出现的角色列表。注意：chapter_id 需要从任务1的结果中动态获取（volumes[0].chapters[0].chapter_id）。使用占位符 PLACEHOLDER_CHAPTER_ID_FROM_TASK_1，系统会自动从任务1结果中提取。"
+    }}
+  ]
+}}
 
 **示例 1 - work_id 缺失时的处理**：
 用户: "搜索莲花地图总纲相关内容"
@@ -776,6 +848,9 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
         
     except Exception as e:
         logger.error(f"❌ 任务规划失败: {e}")
+        logger.error(f"错误类型: {type(e).__name__}")
+        import traceback
+        logger.error(f"错误堆栈: {traceback.format_exc()}")
         return {
             "tasks": [],
             "current_task_index": 0,

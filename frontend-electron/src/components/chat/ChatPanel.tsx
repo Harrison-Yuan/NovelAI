@@ -23,6 +23,8 @@ export function ChatPanel() {
     toggleChatPanel,
     createSession,
     currentSessionId,
+    selectedModel,
+    setSelectedModel,
   } = useChatStore()
 
   const { currentNovel, currentChapter, loadVolumesAndChapters, updateChapterContent } = useNovelStore()
@@ -125,10 +127,11 @@ export function ChatPanel() {
       timestamp: new Date().toISOString()
     }])
     
-    // 发送到 Agent
+    // 发送到 Agent，包含模型选择
     await send(userMessage, {
       work_id: currentNovel?.id,
-      current_chapter: currentChapter?.id
+      current_chapter: currentChapter?.id,
+      model: selectedModel
     })
   }
 
@@ -288,7 +291,18 @@ export function ChatPanel() {
         </div>
         <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground/60">
           <span>⇧⏎ for new line</span>
-          <span>Powered by DeepSeek</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px]">Model:</span>
+            <select
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value as 'deepseek' | 'gpt-4o')}
+              className="text-[10px] bg-muted/50 border border-muted-foreground/20 rounded px-2 py-0.5 cursor-pointer hover:bg-muted transition-colors"
+              disabled={isStreaming}
+            >
+              <option value="deepseek">DeepSeek</option>
+              <option value="gpt-4o">GPT-4o</option>
+            </select>
+          </div>
         </div>
       </div>
     </div>

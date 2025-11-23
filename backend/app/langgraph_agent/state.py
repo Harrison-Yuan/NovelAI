@@ -18,6 +18,7 @@ class NovelContext(BaseModel):
     worldbuilding: Optional[Dict[str, Any]] = Field(None, description="世界观设定")
     writing_style: Optional[str] = Field(None, description="写作风格")
     novel_genre: Optional[str] = Field(None, description="小说类型")
+    model: Optional[str] = Field("deepseek", description="使用的模型: deepseek, gpt-4o")
 
 
 class EditOperation(BaseModel):

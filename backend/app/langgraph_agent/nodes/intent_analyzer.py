@@ -35,8 +35,9 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
     context = state.get("context", {})
     
     try:
-        # 获取 LLM
-        llm = get_llm_provider()
+        # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
+        model = context.get('model')  # None 会使用默认模型
+        llm = get_llm_provider(model)
         
         # 构建意图分析提示词
         system_prompt = """你是一个智能意图分析助手。分析用户的请求并识别其意图类型。

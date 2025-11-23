@@ -203,6 +203,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         
       case 'task_list_update':
         // 任务列表更新
+        console.log('📋 Task list update received:', event.tasks)
         if (event.tasks) {
           const newTasks = event.tasks.map((task: any) => ({
             id: task.task_id || task.id || `task_${Date.now()}`,
@@ -210,6 +211,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             tool_name: task.tool_name,
             status: task.status || 'pending'
           }))
+          console.log('📋 Setting tasks:', newTasks)
           setTasks(newTasks)
         }
         break

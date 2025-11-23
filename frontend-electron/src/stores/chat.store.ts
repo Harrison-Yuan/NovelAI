@@ -92,11 +92,15 @@ interface ChatState {
   
   // 侧边栏展开状态
   chatPanelOpen: boolean
+  
+  // 模型选择
+  selectedModel: 'deepseek' | 'gpt-4o'
 
   // Actions
   setCurrentInput: (input: string) => void
   setChatPanelOpen: (open: boolean) => void
   toggleChatPanel: () => void
+  setSelectedModel: (model: 'deepseek' | 'gpt-4o') => void
   
   // 作品会话操作（新架构）
   switchWork: (workId: string) => void
@@ -150,6 +154,7 @@ export const useChatStore = create<ChatState>()(
         streamingMessageId: null,
         isLoading: false,
         chatPanelOpen: true,
+        selectedModel: 'deepseek',
 
         // Input actions
         setCurrentInput: (input) => set({ currentInput: input }),
@@ -157,6 +162,8 @@ export const useChatStore = create<ChatState>()(
         setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
         
         toggleChatPanel: () => set((state) => ({ chatPanelOpen: !state.chatPanelOpen })),
+        
+        setSelectedModel: (model) => set({ selectedModel: model }),
 
         // 作品会话操作（新架构）
         switchWork: (workId) => {

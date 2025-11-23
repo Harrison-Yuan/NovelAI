@@ -31,6 +31,7 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
     tasks = state.get("tasks", [])
     tool_results = state.get("tool_results", [])
     user_input = state.get("user_input", "")
+    context = state.get("context", {})
     
     try:
         # 找到需要重新规划的任务
@@ -49,8 +50,9 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
         logger.info(f"📊 最近任务结果数据: {json.dumps(last_result_data, ensure_ascii=False)[:500]}...")
         logger.info(f"📝 待处理任务: {pending_tasks[0].get('description')}")
         
-        # 获取 LLM
-        llm = get_llm_provider()
+        # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
+        model = context.get('model')  # None 会使用默认模型
+        llm = get_llm_provider(model)
         
         # 构建提示词
         system_prompt = """你是一个任务规划助手。根据前一个任务的执行结果，重新规划下一个任务的参数。

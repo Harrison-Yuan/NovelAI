@@ -18,6 +18,7 @@ from app.schemas.character import (
 from app.models import User, Character, CharacterCategory, ChapterCharacter, Chapter
 from app.middlewares.resource_ownership import validate_resource_ownership
 from app.utils import generate_hash_id
+from app.services.search.character_index_service import get_character_index_service
 
 router = APIRouter()
 
@@ -78,6 +79,27 @@ def create_character(
         db.add(character)
         db.commit()
         db.refresh(character)
+        
+        # 异步索引角色
+        try:
+            import asyncio
+            character_index = get_character_index_service()
+            asyncio.create_task(character_index.index_character(
+                character_id=character.id,
+                work_id=character.work_id or '',
+                user_id=current_user.id,
+                character_data={
+                    'name': character.name,
+                    'background': character_data.description,
+                    'personality': character_extra.get('character_profile', {}).get('personality'),
+                    'appearance': character_extra.get('character_profile', {}).get('appearance'),
+                    'relationship': character_extra.get('character_profile', {}).get('relationship'),
+                    'status': character_extra.get('character_profile', {}).get('status'),
+                    'other': character_extra.get('character_profile', {}).get('other')
+                }
+            ))
+        except Exception as e:
+            logger.warning(f"角色索引失败: {e}")
         
         return ApiResponse(
             success=True,
@@ -892,6 +914,44 @@ def delete_category(
             detail=f"删除分类失败: {str(e)}"
         )
 
+# ===================== 角色搜索接口 =====================
+
+@router.get("/search", response_model=ApiResponse)
+async def search_characters(
+    query: str,
+    work_id: Optional[str] = None,
+    top_k: int = 5,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """语义搜索角色"""
+    try:
+        character_index = get_character_index_service()
+        
+        # 确保索引已初始化
+        if character_index.index is None:
+            await character_index.initialize()
+        
+        # 搜索角色
+        results = await character_index.search_characters(
+            query=query,
+            user_id=current_user.id,
+            work_id=work_id,
+            top_k=top_k
+        )
+        
+        return ApiResponse(
+            success=True,
+            message="搜索成功",
+            data=results
+        )
+    except Exception as e:
+        logger.error(f"搜索角色失败: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"搜索角色失败: {str(e)}"
+        )
+
 # ===================== 角色提及章节相关接口 =====================
 
 @router.get("/{character_id}/chapters", response_model=ApiResponse)
@@ -1107,6 +1167,27 @@ def update_character_field(
                 logger.info(f"✅ 角色名称变更，重新扫描完成: {stats}")
             except Exception as e:
                 logger.warning(f"⚠️ 重新扫描失败: {e}")
+        
+        # 异步更新角色索引
+        try:
+            import asyncio
+            character_index = get_character_index_service()
+            asyncio.create_task(character_index.index_character(
+                character_id=character.id,
+                work_id=character.work_id or '',
+                user_id=current_user.id,
+                character_data={
+                    'name': character.name,
+                    'background': character.description,
+                    'personality': character.personality,
+                    'appearance': character.appearance,
+                    'relationship': character.character_relationship,
+                    'status': character.character_status,
+                    'other': character.other
+                }
+            ))
+        except Exception as e:
+            logger.warning(f"更新角色索引失败: {e}")
         
         return ApiResponse(
             success=True,
