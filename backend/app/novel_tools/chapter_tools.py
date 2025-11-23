@@ -1369,6 +1369,8 @@ async def delete_chapter_tool(
         # 使用 get_chapter_content_tool 的逻辑查找章节
         chapter = None
         
+        logger.info(f"🔍 查找要删除的章节: work_id={work_id}, chapter_id={chapter_id}, absolute_order={absolute_order}, volume_number={volume_number}, chapter_number={chapter_number}, chapter_title={chapter_title}")
+        
         # 策略1: 使用 chapter_id
         if chapter_id:
             chapter = db.query(Chapter).filter(
@@ -1384,6 +1386,9 @@ async def delete_chapter_tool(
                 Chapter.user_id == user.id,
                 Chapter.order == absolute_order
             ).first()
+            
+            if chapter:
+                logger.info(f"✅ 通过全书序号找到章节: order={absolute_order} → '{chapter.title}' (id={chapter.id})")
         
         # 策略3: 使用卷号+章节号
         elif volume_number is not None and chapter_number is not None:
@@ -1410,9 +1415,38 @@ async def delete_chapter_tool(
             ).first()
         
         if not chapter:
+            # 提供更详细的错误信息
+            error_msg = "未找到要删除的章节。"
+            
+            # 查询当前作品的所有章节，提供建议
+            all_chapters = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id
+            ).order_by(Chapter.order).all()
+            
+            if all_chapters:
+                chapter_list = []
+                for ch in all_chapters[:10]:  # 最多显示10个
+                    chapter_list.append(f"第{ch.order}章《{ch.title}》")
+                
+                error_msg += f"\n\n当前作品共有 {len(all_chapters)} 个章节："
+                error_msg += "\n" + "\n".join(chapter_list)
+                if len(all_chapters) > 10:
+                    error_msg += f"\n... 还有 {len(all_chapters) - 10} 个章节"
+                
+                # 显示查询条件
+                if absolute_order is not None:
+                    error_msg += f"\n\n查询条件：全书第 {absolute_order} 章"
+                elif volume_number is not None and chapter_number is not None:
+                    error_msg += f"\n\n查询条件：第 {volume_number} 卷第 {chapter_number} 章"
+                elif chapter_title:
+                    error_msg += f"\n\n查询条件：标题为 '{chapter_title}'"
+            else:
+                error_msg += "\n\n当前作品还没有任何章节。"
+            
             return ToolResult(
                 success=False,
-                error=f"未找到要删除的章节"
+                error=error_msg
             )
         
         # 保存章节信息
