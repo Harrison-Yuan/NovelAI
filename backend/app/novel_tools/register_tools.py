@@ -50,7 +50,8 @@ from app.novel_tools.outline_tools import (
     get_all_outlines_tool,
     get_work_outlines_tool,
     get_outline_detail_tool,
-    search_outline_chapters_tool
+    search_outline_chapters_tool,
+    get_outline_templates_tool
 )
 from app.core.logging_config import get_logger
 
@@ -100,6 +101,7 @@ def register_novel_tools():
         get_work_outlines_tool,
         get_outline_detail_tool,
         search_outline_chapters_tool,
+        get_outline_templates_tool,
     ]
     
     registered_count = 0

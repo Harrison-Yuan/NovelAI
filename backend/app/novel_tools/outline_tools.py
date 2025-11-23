@@ -14,7 +14,11 @@ logger = get_logger(__name__)
 
 @tool(
     name="get_work_outlines",
-    description="""获取指定作品的所有大纲列表。
+    description="""获取指定作品的所有大纲列表（作品自己的大纲，不是模板）。
+
+**重要区分**：
+- 本工具：获取作品自己创建的大纲（用于实际写作）
+- get_outline_templates：获取模板中心的模板（用于参考）
 
 **使用场景**：
 - 查看作品有哪些大纲版本："这部小说有几个大纲？"、"列出所有大纲"
@@ -619,25 +623,13 @@ async def get_outline_templates_tool(
 ) -> ToolResult:
     """获取大纲模板列表工具"""
     try:
-        from app.models import Work
+        from sqlalchemy import cast
+        from sqlalchemy.dialects.postgresql import JSONB
         
-        # 查找"大纲模板库"作品
-        template_work = db.query(Work).filter(
-            Work.user_id == user.id,
-            Work.work_name == "大纲模板库"
-        ).first()
-        
-        if not template_work:
-            return ToolResult(
-                success=True,
-                data=[],
-                message="暂无大纲模板"
-            )
-        
-        # 查询模板
+        # 查询模板：generation_context 中包含 'source' 字段的大纲
         query = db.query(Outline).filter(
-            Outline.work_id == template_work.id,
-            Outline.user_id == user.id
+            Outline.user_id == user.id,
+            Outline.generation_context.astext.cast(JSONB).op('?')('source')
         )
         
         outlines = query.order_by(Outline.id).all()
@@ -658,6 +650,7 @@ async def get_outline_templates_tool(
                 "description": outline.generation_prompt or "",
                 "category": template_category,
                 "author": context.get("author", "阅文创作"),
+                "source": context.get("source", "unknown"),
                 "usageCount": context.get("usage_count", 0),
                 "hasMindMap": bool(context.get("mindmap"))
             })
