@@ -160,6 +160,7 @@ class CharacterCreateRequest(BaseModel):
     """创建角色请求"""
     name: str = Field(..., description="角色名称")
     work_id: Optional[str] = Field(None, description="所属作品ID")
+    category_id: Optional[str] = Field(None, description="所属分类ID")
     description: Optional[str] = Field(None, description="角色描述")
     character_profile: Optional[CharacterProfile] = Field(None, description="角色档案")
 

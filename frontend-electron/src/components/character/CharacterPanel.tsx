@@ -3,7 +3,7 @@
  * 显示在编辑器右侧，包含四个角色分类
  */
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { 
   UserPlus, 
   Search, 
@@ -60,14 +60,81 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
     data: CharacterCategory | Character
   } | null>(null)
   
-  // 分类列表（默认提供主要角色和次要角色）
-  const [categories, setCategories] = useState<CharacterCategory[]>([
-    { id: '1', name: '主要角色', order: 1 },
-    { id: '2', name: '次要角色', order: 2 },
-  ])
+  // 分类列表（从后端加载，不使用硬编码）
+  const [categories, setCategories] = useState<CharacterCategory[]>([])
   
   // 角色列表
   const [characters, setCharacters] = useState<Character[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // 加载分类和角色数据
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true)
+        
+        // 1. 加载分类列表
+        const { getCategories, createCategory } = await import('@/api/character.api')
+        let categoriesResult = await getCategories(workId)
+        
+        // 如果没有分类，创建默认分类
+        if (categoriesResult.length === 0) {
+          console.log('📝 没有分类，创建默认分类...')
+          const mainCategory = await createCategory({
+            name: '主要角色',
+            work_id: workId,
+            order: 1
+          })
+          const secondaryCategory = await createCategory({
+            name: '次要角色',
+            work_id: workId,
+            order: 2
+          })
+          categoriesResult = [mainCategory, secondaryCategory]
+        }
+        
+        const loadedCategories: CharacterCategory[] = categoriesResult.map(cat => ({
+          id: cat.id,
+          name: cat.name,
+          order: cat.order
+        }))
+        setCategories(loadedCategories)
+        console.log('✅ 加载了', loadedCategories.length, '个分类')
+        
+        // 2. 使用统一 API 获取角色列表
+        const { getCharacters } = await import('@/api/character.api')
+        const result = await getCharacters(workId)
+        
+        console.log('📋 角色列表数据:', result)
+        
+        // 转换数据格式
+        const loadedCharacters: Character[] = result.items.map(char => ({
+          id: char.id,
+          name: char.name,
+          categoryId: char.category_id || loadedCategories[0]?.id, // 使用刚加载的分类
+          description: char.description,
+          background: char.background,
+          personality: char.personality,
+          appearance: char.appearance,
+          other: char.other,
+          relationship: char.character_relationship,
+          status: char.character_status,
+          chapterIds: char.chapter_ids || []
+        }))
+        
+        setCharacters(loadedCharacters)
+        console.log('✅ 加载了', loadedCharacters.length, '个角色')
+      } catch (error) {
+        console.error('❌ 加载数据失败:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+    
+    if (workId) {
+      loadData()
+    }
+  }, [workId])
 
   // 过滤角色（只按搜索词过滤）
   const filteredCharacters = characters.filter(char => {
@@ -115,23 +182,49 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   }
   
   // 处理保存分类名称
-  const handleSaveCategoryName = () => {
+  const handleSaveCategoryName = async () => {
     if (editingCategoryId && editingCategoryName.trim()) {
-      setCategories(categories.map(cat => 
-        cat.id === editingCategoryId 
-          ? { ...cat, name: editingCategoryName.trim() }
-          : cat
-      ))
+      try {
+        const { updateCategory } = await import('@/api/character.api')
+        await updateCategory(editingCategoryId, editingCategoryName.trim())
+        
+        setCategories(categories.map(cat => 
+          cat.id === editingCategoryId 
+            ? { ...cat, name: editingCategoryName.trim() }
+            : cat
+        ))
+        console.log('✅ 分类名称更新成功')
+      } catch (error) {
+        console.error('更新分类名称失败:', error)
+        alert('更新分类名称失败，请重试')
+      }
     }
     setEditingCategoryId(null)
     setEditingCategoryName('')
   }
   
   // 处理删除分类
-  const handleDeleteCategory = (categoryId: string) => {
-    // 删除分类及其下的所有角色
-    setCategories(categories.filter(cat => cat.id !== categoryId))
-    setCharacters(characters.filter(char => char.categoryId !== categoryId))
+  const handleDeleteCategory = async (categoryId: string) => {
+    // 检查分类下是否有角色
+    const categoryCharacters = characters.filter(char => char.categoryId === categoryId)
+    if (categoryCharacters.length > 0) {
+      alert(`该分类下还有 ${categoryCharacters.length} 个角色，无法删除`)
+      return
+    }
+    
+    const category = categories.find(cat => cat.id === categoryId)
+    if (window.confirm(`确定要删除分类「${category?.name}」吗？`)) {
+      try {
+        const { deleteCategory } = await import('@/api/character.api')
+        await deleteCategory(categoryId)
+        
+        setCategories(categories.filter(cat => cat.id !== categoryId))
+        console.log('✅ 分类删除成功')
+      } catch (error) {
+        console.error('删除分类失败:', error)
+        alert('删除分类失败，请重试')
+      }
+    }
   }
   
   // 处理新建角色
@@ -162,12 +255,49 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   }
 
   // 处理删除角色
-  const handleDeleteCharacter = (character: Character) => {
+  const handleDeleteCharacter = async (character: Character) => {
     if (window.confirm(`确定要删除角色「${character.name}」吗？`)) {
-      setCharacters(characters.filter(char => char.id !== character.id))
-      if (selectedCharacter?.id === character.id) {
-        setSelectedCharacter(null)
+      try {
+        const { deleteCharacter } = await import('@/api/character.api')
+        await deleteCharacter(character.id)
+        
+        setCharacters(characters.filter(char => char.id !== character.id))
+        if (selectedCharacter?.id === character.id) {
+          setSelectedCharacter(null)
+        }
+        console.log('✅ 角色删除成功')
+      } catch (error) {
+        console.error('删除角色失败:', error)
+        alert('删除角色失败，请重试')
       }
+    }
+  }
+
+  // 处理选择角色（加载详情）
+  const handleSelectCharacter = async (character: Character) => {
+    try {
+      const { getCharacter } = await import('@/api/character.api')
+      const details = await getCharacter(character.id)
+      
+      // 合并详情数据
+      const fullCharacter: Character = {
+        ...character,
+        description: details.description,
+        personality: details.personality,
+        background: details.background,
+        appearance: details.appearance,
+        other: details.other,
+        relationship: details.relationship,
+        status: details.status,
+        chapterIds: details.chapter_ids || []
+      }
+      
+      setSelectedCharacter(fullCharacter)
+      console.log('✅ 加载角色详情:', fullCharacter)
+    } catch (error) {
+      console.error('加载角色详情失败:', error)
+      // 失败时仍然选中，但只有基本信息
+      setSelectedCharacter(character)
     }
   }
 
@@ -248,7 +378,11 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       {/* 角色列表 */}
       <ScrollArea className="flex-1">
         <div className="p-2 space-y-3">
-          {groupedCharacters.map(category => (
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-xs text-gray-500">加载中...</div>
+            </div>
+          ) : groupedCharacters.map(category => (
             <div key={category.id} className="space-y-2">
               {/* 分类标题 */}
               <div 
@@ -299,7 +433,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                     <div
                       key={character.id}
                       className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
-                      onClick={() => setSelectedCharacter(character)}
+                      onClick={() => handleSelectCharacter(character)}
                       onContextMenu={(e) => {
                         e.preventDefault()
                         e.stopPropagation()

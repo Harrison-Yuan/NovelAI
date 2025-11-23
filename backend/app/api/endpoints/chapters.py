@@ -183,7 +183,29 @@ def get_volumes(
             ).order_by(Chapter.order).all()
             
             volume_data = VolumeDetailResponse.from_orm(volume)
-            volume_data.chapters = [ChapterResponse.from_orm(ch) for ch in chapters]
+            
+            # 为每个章节添加 mentioned_characters
+            chapter_responses = []
+            for ch in chapters:
+                chapter_data = ChapterResponse.from_orm(ch).dict()
+                
+                # 获取章节中提及的角色
+                mentioned_characters = []
+                if ch.character_mentions:
+                    from app.models import Character
+                    character_ids = [mention.character_id for mention in ch.character_mentions]
+                    characters = db.query(Character).filter(
+                        Character.id.in_(character_ids)
+                    ).all()
+                    mentioned_characters = [
+                        {"id": char.id, "name": char.name}
+                        for char in characters
+                    ]
+                
+                chapter_data["mentioned_characters"] = mentioned_characters
+                chapter_responses.append(chapter_data)
+            
+            volume_data.chapters = chapter_responses
             volume_responses.append(volume_data)
         
         # 成功：简洁日志
@@ -601,10 +623,26 @@ def get_chapter(
                 detail="章节不存在或无权访问"
             )
         
+        # 获取章节中提及的角色
+        mentioned_characters = []
+        if chapter.character_mentions:
+            from app.models import Character
+            character_ids = [mention.character_id for mention in chapter.character_mentions]
+            characters = db.query(Character).filter(
+                Character.id.in_(character_ids)
+            ).all()
+            mentioned_characters = [
+                {"id": char.id, "name": char.name}
+                for char in characters
+            ]
+        
+        chapter_data = ChapterResponse.from_orm(chapter).dict()
+        chapter_data["mentioned_characters"] = mentioned_characters
+        
         return {
             "success": True,
             "message": "获取章节成功",
-            "data": ChapterResponse.from_orm(chapter)
+            "data": chapter_data
         }
         
     except HTTPException:

@@ -309,9 +309,9 @@ class CharacterCategory(Base):
     """角色分类模型"""
     __tablename__ = "character_categories"
     
-    id = Column(String(36), primary_key=True, index=True)  # UUID
+    id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="分类名称")
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
     order = Column(Integer, default=0, comment="排序顺序")
     
     # 元数据
@@ -326,8 +326,7 @@ class CharacterCategory(Base):
     
     def __init__(self, **kwargs):
         if 'id' not in kwargs:
-            import uuid
-            kwargs['id'] = str(uuid.uuid4())
+            kwargs['id'] = generate_unique_hash_id()
         super().__init__(**kwargs)
     
     def __repr__(self):
@@ -337,10 +336,10 @@ class Character(Base):
     """角色模型"""
     __tablename__ = "characters"
     
-    id = Column(String(36), primary_key=True, index=True)  # UUID
+    id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="角色名称")
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
-    category_id = Column(String(36), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    category_id = Column(String(6), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 角色基本信息
     description = Column(Text, comment="角色描述")
@@ -369,14 +368,13 @@ class Character(Base):
     
     def __init__(self, **kwargs):
         """
-        初始化角色模型，自动生成UUID
+        初始化角色模型，自动生成6位哈希ID
         
         Args:
             **kwargs: 模型属性
         """
         if 'id' not in kwargs:
-            import uuid
-            kwargs['id'] = str(uuid.uuid4())
+            kwargs['id'] = generate_unique_hash_id()
         super().__init__(**kwargs)
     
     def __repr__(self):
@@ -515,7 +513,7 @@ class ChapterCharacter(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     chapter_id = Column(String(6), ForeignKey("chapters.id"), nullable=False, index=True, comment="章节ID")
-    character_id = Column(String(36), ForeignKey("characters.id"), nullable=False, index=True, comment="角色ID (UUID)")
+    character_id = Column(String(6), ForeignKey("characters.id"), nullable=False, index=True, comment="角色ID")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="用户ID")
     created_at = Column(DateTime, default=datetime.utcnow)
     

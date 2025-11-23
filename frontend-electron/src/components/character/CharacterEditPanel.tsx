@@ -3,7 +3,7 @@
  * 显示在角色列表左侧，用于编辑角色详细信息
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
@@ -20,6 +20,8 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
   const [loadingChapters, setLoadingChapters] = useState(false)
+  const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   // 当传入的character变化时，更新本地状态
   useEffect(() => {
@@ -49,22 +51,76 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
     }
   }
 
-  // 自动保存函数
+  // 清理定时器
+  useEffect(() => {
+    return () => {
+      Object.values(debounceTimers.current).forEach(timer => clearTimeout(timer))
+    }
+  }, [])
+
+  // 实际保存函数
+  const saveField = useCallback(async (field: string, value: string) => {
+    if (!onFieldChange || !character.id) return
+    
+    try {
+      setSavingStatus('saving')
+      await onFieldChange(character.id, field, value)
+      setSavingStatus('saved')
+      
+      // 2秒后恢复idle状态
+      setTimeout(() => setSavingStatus('idle'), 2000)
+    } catch (error) {
+      console.error('保存失败:', error)
+      setSavingStatus('idle')
+    }
+  }, [character.id, onFieldChange])
+
+  // 防抖保存函数（输入时触发）
   const handleFieldChange = useCallback((field: string, value: string) => {
     setEditedCharacter(prev => ({ ...prev, [field]: value }))
     
-    // 调用父组件的字段更新回调（自动保存到后端）
-    if (onFieldChange && character.id) {
-      onFieldChange(character.id, field, value)
+    // 清除该字段的旧定时器
+    if (debounceTimers.current[field]) {
+      clearTimeout(debounceTimers.current[field])
     }
-  }, [character.id, onFieldChange])
+    
+    // 设置新的防抖定时器（1.5秒后保存）
+    debounceTimers.current[field] = setTimeout(() => {
+      saveField(field, value)
+    }, 1500)
+  }, [saveField])
+
+  // 失焦保存函数（立即保存）
+  const handleFieldBlur = useCallback((field: string, value: string) => {
+    // 清除防抖定时器
+    if (debounceTimers.current[field]) {
+      clearTimeout(debounceTimers.current[field])
+      delete debounceTimers.current[field]
+    }
+    
+    // 立即保存
+    saveField(field, value)
+  }, [saveField])
 
   return (
     <div className="w-[300px] bg-white border-r border-gray-200 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none border-b border-gray-200">
-        <div className="p-3">
+        <div className="p-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-gray-900">编辑角色</h2>
+          {/* 保存状态提示 */}
+          {savingStatus === 'saving' && (
+            <span className="text-xs text-blue-600 flex items-center gap-1">
+              <span className="inline-block w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+              保存中...
+            </span>
+          )}
+          {savingStatus === 'saved' && (
+            <span className="text-xs text-green-600 flex items-center gap-1">
+              <span>✓</span>
+              已保存
+            </span>
+          )}
         </div>
         
         {/* Tab 切换 */}
@@ -105,6 +161,9 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
             value={editedCharacter.name}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               handleFieldChange('name', e.target.value)
+            }
+            onBlur={(e: React.FocusEvent<HTMLInputElement>) =>
+              handleFieldBlur('name', e.target.value)
             }
             placeholder="输入角色名称"
             className="text-sm"

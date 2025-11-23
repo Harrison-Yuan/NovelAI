@@ -14,6 +14,7 @@ export interface Chapter {
   updatedAt: string
   volumeId?: string | null  // 6位UUID
   pending?: boolean  // 是否待同步
+  mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
 }
 
 // 作品接口（完全使用后端字段名，不做任何兼容）
@@ -172,7 +173,8 @@ export const useNovelStore = create<NovelState>()(
               wordCount: (rawChapter as any).word_count || rawChapter.wordCount || 0,
               createdAt: (rawChapter as any).created_at || rawChapter.createdAt,
               updatedAt: (rawChapter as any).updated_at || rawChapter.updatedAt,
-              volumeId: (rawChapter as any).volume_id || rawChapter.volumeId || null
+              volumeId: (rawChapter as any).volume_id || rawChapter.volumeId || null,
+              mentionedCharacters: (rawChapter as any).mentioned_characters || rawChapter.mentionedCharacters || []
             }
             
             console.log('refreshChapter - refreshedChapter.wordCount:', refreshedChapter.wordCount)
@@ -641,6 +643,7 @@ export const useNovelStore = create<NovelState>()(
                   updatedAt: ch.updated_at,
                   // 确保 volumeId 正确设置：优先使用 ch.volume_id，如果没有则使用当前卷的 id
                   volumeId: ch.volume_id !== undefined && ch.volume_id !== null ? ch.volume_id : vol.id,
+                  mentionedCharacters: ch.mentioned_characters || [],
                   pending: false,
                 }))
                 allChapters.push(...chapters)

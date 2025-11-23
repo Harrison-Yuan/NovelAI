@@ -9,13 +9,15 @@ from loguru import logger
 from app.api.deps import get_db, get_current_user
 from app.schemas.base import ApiResponse, PaginatedResponse
 from app.schemas.character import (
-    CharacterCreateRequest, CharacterUpdateRequest, CharacterSectionUpdateRequest,
+    CharacterCreateRequest, 
+    CharacterUpdateRequest, CharacterSectionUpdateRequest,
     CharacterResponse, CharacterListItem, CharacterAnalysisRequest, CharacterAnalysisResponse,
     CharacterConfigResponse, CharacterGenerationRequest, CharacterGenerationResponse,
     CharacterProfile, CharacterMetadata, CompletionStatus
 )
 from app.models import User, Character, CharacterCategory, ChapterCharacter, Chapter
-from app.middlewares import validate_resource_ownership
+from app.middlewares.resource_ownership import validate_resource_ownership
+from app.utils import generate_hash_id
 
 router = APIRouter()
 
@@ -32,6 +34,20 @@ def create_character(
     创建新角色
     """
     try:
+        # 检查同名角色
+        existing = db.query(Character).filter(
+            Character.user_id == current_user.id,
+            Character.name == character_data.name
+        )
+        if character_data.work_id:
+            existing = existing.filter(Character.work_id == character_data.work_id)
+        
+        if existing.first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"角色名称「{character_data.name}」已存在"
+            )
+        
         # 准备角色数据
         character_extra = {}
         if character_data.character_profile:
@@ -45,10 +61,15 @@ def create_character(
             "ai_generation_history": []
         }
         
+        # 生成唯一的 6 位哈希 ID
+        character_id = generate_hash_id(6)
+        
         # 创建角色
         character = Character(
+            id=character_id,  # 使用生成的 ID
             name=character_data.name,
             work_id=character_data.work_id,
+            category_id=character_data.category_id,  # 保存分类ID
             description=character_data.description,
             character_extra=character_extra,
             user_id=current_user.id
@@ -106,6 +127,7 @@ def get_characters(
                 "id": c.id,
                 "name": c.name,
                 "work_id": c.work_id,
+                "category_id": c.category_id,  # 添加分类ID
                 "completeness_score": completeness_score,
                 "created_at": c.created_at,
                 "updated_at": c.updated_at
@@ -127,13 +149,26 @@ def get_characters(
 
 @router.get("/{character_id}", response_model=ApiResponse)
 def get_character(
-    character: Character = Depends(validate_character_ownership),
+    character_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    获取角色详情 - 通过所有权验证器确保只能访问自己的角色
+    获取角色详情
     """
     try:
+        # 验证角色所有权并获取角色对象
+        character = db.query(Character).filter(
+            Character.id == character_id,
+            Character.user_id == current_user.id
+        ).first()
+        
+        if not character:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="角色不存在或无权访问"
+            )
+        
         # 构建响应数据
         character_profile = None
         completion_status = None
@@ -691,7 +726,25 @@ def create_category(
 ):
     """创建角色分类"""
     try:
+        # 检查同名分类
+        existing = db.query(CharacterCategory).filter(
+            CharacterCategory.user_id == current_user.id,
+            CharacterCategory.name == name
+        )
+        if work_id:
+            existing = existing.filter(CharacterCategory.work_id == work_id)
+        
+        if existing.first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"分类名称「{name}」已存在"
+            )
+        
+        # 生成唯一的 6 位哈希 ID
+        category_id = generate_hash_id(6)
+        
         category = CharacterCategory(
+            id=category_id,  # 使用生成的 ID
             name=name,
             work_id=work_id,
             order=order,
@@ -740,7 +793,7 @@ def get_categories(
         return ApiResponse(
             success=True,
             message="获取分类列表成功",
-            data={"items": items, "total": len(items)}
+            data=items  # 直接返回数组，符合标准格式
         )
     except Exception as e:
         raise HTTPException(
@@ -808,6 +861,18 @@ def delete_category(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="分类不存在"
+            )
+        
+        # 检查分类下是否有角色
+        character_count = db.query(Character).filter(
+            Character.category_id == category_id,
+            Character.user_id == current_user.id
+        ).count()
+        
+        if character_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"该分类下还有 {character_count} 个角色，无法删除"
             )
         
         db.delete(category)

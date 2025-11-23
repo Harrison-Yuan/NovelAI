@@ -108,9 +108,15 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     return True
         
         # 检查常见的数值型参数
-        if param_name in {"page", "size", "id", "user_id", "work_id"}:
+        if param_name in {"page", "size", "user_id"}:
             # 这些参数应该是纯数字
             if not re.match(r"^\d+$", param_value.strip()):
+                return True
+        
+        # 检查哈希ID参数（6位字母数字组合）
+        if param_name in {"id", "work_id", "chapter_id", "character_id", "volume_id", "category_id", "outline_id"}:
+            # 这些参数应该是6位字母数字组合
+            if not re.match(r"^[a-zA-Z0-9]{6}$", param_value.strip()):
                 return True
         
         return False

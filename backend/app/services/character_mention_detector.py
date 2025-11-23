@@ -145,7 +145,7 @@ class CharacterMentionDetector:
         判断名称是否在内容中被提及
         
         规则：
-        1. 中文名称：前后不能是汉字（避免"王"匹配"王国"）
+        1. 中文名称：直接匹配（中文名称通常是完整的词）
         2. 英文名称：词边界匹配
         3. 忽略大小写
         """
@@ -154,13 +154,13 @@ class CharacterMentionDetector:
         
         # 判断是否为中文名称
         if self._is_chinese(name):
-            # 中文：前后不能是汉字
-            pattern = f'(?<![\\u4e00-\\u9fff]){re.escape(name)}(?![\\u4e00-\\u9fff])'
+            # 中文：直接匹配（"张三"、"李四"等名称通常是完整的）
+            # 不需要词边界检查，因为中文名称本身就是独立的词
+            return name in content
         else:
             # 英文：词边界匹配
             pattern = r'\b' + re.escape(name) + r'\b'
-        
-        return bool(re.search(pattern, content, re.IGNORECASE))
+            return bool(re.search(pattern, content, re.IGNORECASE))
     
     def _is_chinese(self, text: str) -> bool:
         """判断文本是否包含中文字符"""
