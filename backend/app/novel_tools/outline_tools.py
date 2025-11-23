@@ -75,19 +75,26 @@ async def get_work_outlines_tool(
 
 @tool(
     name="get_all_outlines",
-    description="""获取用户所有作品的大纲列表。
+    description="""获取用户所有大纲列表（包括系统模板和用户自建大纲）。
+
+**重要说明**：
+- 返回用户可见的所有大纲，包括系统模板和用户自己创建的大纲
+- 通过 is_template 字段区分是否为系统模板
+- 大纲是独立的，不绑定到具体作品
 
 **使用场景**：
 - 查看所有大纲："我有哪些大纲？"、"列出所有大纲"
-- 搜索大纲："找到包含'莲花地图'的大纲"、"哪个大纲是关于修仙的？"
-- 跨作品查看："所有作品的大纲规划情况"
+- 统计数量："一共有多少个大纲？"
+- 搜索大纲："找到包含'修仙'的大纲"
 
 **返回数据**：
-- 大纲ID、标题、作品ID、作品名称
-- 总章节数、目标字数、叙事结构
+- 大纲ID、标题、是否为模板
+- 分类、总章节数、目标字数、叙事结构
 - 创建和更新时间
 
-**注意**：这个工具不需要 work_id，会返回用户所有作品的大纲。""",
+**与 get_outline_templates 的区别**：
+- get_all_outlines：返回所有大纲（模板+自建）
+- get_outline_templates：只返回系统模板""",
     category="outline",
     parameters=[]
 )
@@ -127,33 +134,35 @@ def get_all_outlines(
     user_id: int
 ) -> List[Dict[str, Any]]:
     """
-    获取用户所有作品的大纲列表
+    获取用户所有大纲列表（包括系统模板和用户自建大纲）
     
     Args:
         db: 数据库会话
         user_id: 用户ID
         
     Returns:
-        大纲列表，包含作品信息和大纲基本信息
+        大纲列表，包含大纲基本信息和是否为模板的标识
     """
     try:
-        # 查询用户的所有大纲，并关联作品信息
+        # 查询用户的所有大纲
         outlines = db.query(Outline).filter(
             Outline.user_id == user_id
         ).order_by(Outline.updated_at.desc()).all()
         
         result = []
         for outline in outlines:
-            # 获取作品信息
-            work = db.query(Work).filter(Work.id == outline.work_id).first()
-            work_name = work.work_name if work else "未知作品"
-            
+            context = outline.generation_context or {}
             structure = outline.structure or {}
+            
+            # 判断是否为系统模板
+            is_template = 'source' in context
+            
             result.append({
                 "id": outline.id,
                 "title": outline.title,
-                "work_id": outline.work_id,
-                "work_name": work_name,
+                "is_template": is_template,
+                "source": context.get("source") if is_template else None,
+                "category": context.get("category", "general"),
                 "total_chapters": structure.get("total_chapters", 0),
                 "target_word_count": structure.get("target_word_count", 0),
                 "narrative_structure": structure.get("narrative_structure", ""),
