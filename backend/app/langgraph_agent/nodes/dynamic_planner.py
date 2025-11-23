@@ -61,19 +61,23 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 3. 使用具体的数值或字符串
 4. 保持任务的原始意图不变
 
-**🎯 新工具参数规范**：
+**🎯 通用工具参数规范**：
 
-1. **modify_chapter** 工具：
-   - 必需参数：action（delete/update/move）, chapter_id
-   - chapter_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
+1. **query_resource** 工具：
+   - 必需参数：resource_type（chapters/characters/materials等）
+   - 可选参数：resource_id, query, filters
    
-2. **generate_content** 工具：
-   - 必需参数：content_type（chapter/dialogue/description）, chapter_id
-   - chapter_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
-   - 可选参数：target_word_count, requirements
+2. **modify_resource** 工具：
+   - 必需参数：action（create/update/delete/move）, resource_type（chapter/character等）
+   - resource_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
+   
+3. **generate_resource** 工具：
+   - 必需参数：content_type（chapter/character/outline等）, resource_id
+   - resource_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
+   - 可选参数：target_length, requirements
 
 **示例 1 - 从章节树提取 chapter_id**：
-前一个任务结果（get_chapter_tree）：
+前一个任务结果（query_resource with resource_type="chapters"）：
 ```json
 {
   "volumes": [
@@ -90,13 +94,14 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 ```
 
 待处理任务：为"风起陇西"生成内容
-原参数：{"content_type": "chapter", "chapter_id": "从任务1获取"}
+原参数：{"content_type": "chapter", "resource_id": "从任务1获取"}
 
 ✅ 正确的新参数：
 ```json
 {
   "content_type": "chapter",
-  "chapter_id": "abc123"
+  "resource_id": "abc123",
+  "target_length": 1500
 }
 ```
 
@@ -104,26 +109,28 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 ```json
 {
   "content_type": "chapter",
-  "chapter_id": "从章节树中获取的ID"
+  "resource_id": "从章节树中获取的ID"
 }
 ```
 
 **示例 2 - 删除章节**：
 待处理任务：删除"暗流涌动"章节
-原参数：{"action": "delete", "chapter_id": "从get_chapter_tree获取"}
+原参数：{"action": "delete", "resource_type": "chapter", "resource_id": "从query_resource获取"}
 
 ✅ 正确的新参数：
 ```json
 {
   "action": "delete",
-  "chapter_id": "def456"
+  "resource_type": "chapter",
+  "resource_id": "def456"
 }
 ```
 
 **重要提醒**：
-- chapter_id 必须是字符串类型的实际 ID
-- 从 get_chapter_tree 结果的 chapters 数组中提取 chapter_id 字段
-- 如果找不到对应的章节，返回错误说明
+- resource_id 必须是字符串类型的实际 ID
+- 从 query_resource 结果的 chapters 数组中提取 chapter_id 字段
+- 工具名称必须使用新的通用工具：query_resource, modify_resource, generate_resource
+- 如果找不到对应的资源，返回错误说明
 """
         
         # 构建用户提示（包含失败信息）
