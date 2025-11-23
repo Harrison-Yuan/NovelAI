@@ -68,16 +68,15 @@ export const novelApi = {
     await apiClient.delete(`/api/works/${workId}/chapters/${chapterId}`)
   },
 
-  // 保存章节内容
+  // 保存章节内容（字数由后端自动计算）
   async saveChapterContent(
     workId: string,
     chapterId: string,
-    content: string,
-    wordCount: number
+    content: string
   ): Promise<Chapter> {
     const response = await apiClient.patch(
       `/api/works/${workId}/chapters/${chapterId}/content`,
-      { content, word_count: wordCount }
+      { content }
     )
     return response.data
   },

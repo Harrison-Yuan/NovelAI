@@ -477,7 +477,6 @@ async def save_chapter_content(
     work_id: str,
     chapter_id: str,
     content: str = Body(...),
-    word_count: int = Body(...),
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -488,7 +487,8 @@ async def save_chapter_content(
     - **work_id**: 作品ID
     - **chapter_id**: 章节ID
     - **content**: 章节内容
-    - **word_count**: 字数（前端统计）
+    
+    注意：字数由后端自动计算，前端无需传递
     """
     try:
         # 验证章节存在且属于当前用户

@@ -12,7 +12,7 @@ import { ChatPanel } from './components/chat/ChatPanel'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
-import { countWords, isEmptyContent } from './utils/wordCount'
+import { isEmptyContent } from './utils/wordCount'
 
 function App() {
   const { currentNovel, currentChapter, currentView, setIsSaving, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
@@ -55,25 +55,24 @@ function App() {
         if (isEmptyContent(content)) {
           content = ''
           // 同步更新 store
-          updateChapterContent(currentChapter.id, content)
+          if (currentChapter) {
+            updateChapterContent(currentChapter.id, content)
+          }
         }
         
-        // 前端统计字数
-        const wordCount = countWords(content)
-        
-        // 保存到后端（包含字数）
-        await novelApi.saveChapterContent(
+        // 保存到后端（字数由后端自动计算）
+        const response = await novelApi.saveChapterContent(
           currentNovel.id,
           currentChapter.id,
-          content,
-          wordCount
+          content
         )
         
-        // 更新本地 store 中的字数（同步到章节树）
-        if (currentChapter.wordCount !== wordCount) {
-          const updatedChapter = { ...currentChapter, wordCount }
+        // 使用后端返回的字数更新本地 store
+        const backendWordCount = (response as any).word_count || response.wordCount || 0
+        if (currentChapter.wordCount !== backendWordCount) {
+          const updatedChapter = { ...currentChapter, wordCount: backendWordCount }
           const updatedChapters = currentNovel.chapters.map(ch =>
-            ch.id === currentChapter.id ? { ...ch, wordCount } : ch
+            ch.id === currentChapter.id ? { ...ch, wordCount: backendWordCount } : ch
           )
           setCurrentNovel({
             ...currentNovel,
