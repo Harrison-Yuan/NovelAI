@@ -159,6 +159,10 @@ export const useNovelStore = create<NovelState>()(
             // 只获取单个章节的最新内容
             const rawChapter = await novelApi.getChapter(currentNovel.id, chapterId)
             
+            console.log('refreshChapter - rawChapter:', rawChapter)
+            console.log('refreshChapter - word_count:', (rawChapter as any).word_count)
+            console.log('refreshChapter - wordCount:', rawChapter.wordCount)
+            
             // 转换字段名：后端蛇形 -> 前端驼峰
             const refreshedChapter = {
               id: rawChapter.id,
@@ -170,6 +174,8 @@ export const useNovelStore = create<NovelState>()(
               updatedAt: (rawChapter as any).updated_at || rawChapter.updatedAt,
               volumeId: (rawChapter as any).volume_id || rawChapter.volumeId || null
             }
+            
+            console.log('refreshChapter - refreshedChapter.wordCount:', refreshedChapter.wordCount)
             
             // 更新章节列表中的这一个章节
             const updatedChapters = currentNovel.chapters.map(ch =>
