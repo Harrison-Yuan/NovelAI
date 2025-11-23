@@ -3,6 +3,7 @@
 遵循 Cursor 设计理念：查询-操作分离，工具最小化
 """
 
+import re
 from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 
@@ -438,22 +439,35 @@ async def _generate_chapter_content(
     prompt = f"""请为小说《{work.work_name}》的章节《{chapter.title}》生成内容。
 
 目标字数：{target_word_count}字
+
+**重要要求**：
+1. 不要包含章节标题（标题已经是"{chapter.title}"）
+2. 直接从正文内容开始
+3. 不要包含任何解释、元信息或额外说明
+4. 只输出纯正文内容
 """
     
     if requirements:
-        prompt += f"特殊要求：{requirements}\n"
+        prompt += f"\n特殊要求：{requirements}"
     
     if context:
-        prompt += f"上下文：{context}\n"
-    
-    prompt += "\n请直接生成章节内容，不要包含任何解释或元信息。"
+        prompt += f"\n上下文：{context}"
     
     # 调用 LLM 生成
     llm = get_llm_provider()
     response = await llm.chat([Message(role="user", content=prompt)])
     
-    generated_content = response.content
-    actual_word_count = len(generated_content)
+    generated_content = response.content.strip()
+    
+    # 移除可能的标题（如果 LLM 还是生成了）
+    lines = generated_content.split('\n')
+    if lines and lines[0].strip() == chapter.title:
+        # 如果第一行是标题，移除它
+        generated_content = '\n'.join(lines[1:]).strip()
+    
+    # 计算实际中文字数（不包括标点、空格、换行）
+    chinese_chars = re.findall(r'[\u4e00-\u9fff]', generated_content)
+    actual_word_count = len(chinese_chars)
     
     # 保存到数据库
     chapter.content = generated_content
