@@ -80,7 +80,7 @@ export function Sidebar() {
   const {
     currentNovel,
     currentChapter,
-    refreshChapter,
+    setCurrentChapter,
     sidebarOpen,
     toggleSidebar,
     isLoadingChapters,
@@ -324,7 +324,7 @@ export function Sidebar() {
                             }}
                           >
                             <button
-                              onClick={() => refreshChapter(chapter.id)}
+                              onClick={() => setCurrentChapter(chapter)}
                               className="flex items-start gap-2 flex-1 min-w-0 text-left"
                             >
                               <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
@@ -393,7 +393,7 @@ export function Sidebar() {
                       )}
                     >
                       <button
-                        onClick={() => refreshChapter(chapter.id)}
+                        onClick={() => setCurrentChapter(chapter)}
                         className="flex items-start gap-2 flex-1 min-w-0 text-left"
                       >
                         <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />

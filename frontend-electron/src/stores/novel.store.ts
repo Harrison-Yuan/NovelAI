@@ -156,33 +156,31 @@ export const useNovelStore = create<NovelState>()(
           if (!currentNovel) return
           
           try {
-            // 从服务器重新获取所有章节
-            const rawChapters = await novelApi.getChapters(currentNovel.id)
+            // 只获取单个章节的最新内容
+            const rawChapter = await novelApi.getChapter(currentNovel.id, chapterId)
             
             // 转换字段名：后端蛇形 -> 前端驼峰
-            const chapters = rawChapters.map(ch => ({
-              id: ch.id,
-              title: ch.title,
-              content: ch.content,
-              order: ch.order,
-              wordCount: (ch as any).word_count || ch.wordCount || 0,
-              createdAt: (ch as any).created_at || ch.createdAt,
-              updatedAt: (ch as any).updated_at || ch.updatedAt,
-              volumeId: (ch as any).volume_id || ch.volumeId || null
-            }))
-            
-            // 找到目标章节
-            const refreshedChapter = chapters.find(ch => ch.id === chapterId)
-            if (!refreshedChapter) {
-              console.warn(`章节 ${chapterId} 未找到`)
-              return
+            const refreshedChapter = {
+              id: rawChapter.id,
+              title: rawChapter.title,
+              content: rawChapter.content,
+              order: rawChapter.order,
+              wordCount: (rawChapter as any).word_count || rawChapter.wordCount || 0,
+              createdAt: (rawChapter as any).created_at || rawChapter.createdAt,
+              updatedAt: (rawChapter as any).updated_at || rawChapter.updatedAt,
+              volumeId: (rawChapter as any).volume_id || rawChapter.volumeId || null
             }
             
-            // 完全替换章节列表（保持最新数据）
+            // 更新章节列表中的这一个章节
+            const updatedChapters = currentNovel.chapters.map(ch =>
+              ch.id === chapterId ? refreshedChapter : ch
+            )
+            
+            // 更新状态
             set({
               currentNovel: {
                 ...currentNovel,
-                chapters: chapters
+                chapters: updatedChapters
               },
               currentChapter: refreshedChapter
             })
