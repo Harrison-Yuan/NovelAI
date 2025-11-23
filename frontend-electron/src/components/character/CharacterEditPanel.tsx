@@ -6,20 +6,13 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Input } from '@/components/ui/input'
 import type { Character } from './CharacterPanel'
+import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 
 interface CharacterEditPanelProps {
   character: Character
   onClose?: () => void
   onSave: (character: Character) => void
   onFieldChange?: (characterId: string, field: string, value: string) => void
-}
-
-interface MentionedChapter {
-  id: string
-  title: string
-  volume_id?: string
-  volume_title?: string
-  order: number
 }
 
 export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
@@ -44,36 +37,9 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
     console.log('开始加载提及章节, character.id:', character.id)
     setLoadingChapters(true)
     try {
-      // 调用API获取提及章节列表
-      const token = localStorage.getItem('token')
-      const url = `http://localhost:8000/api/characters/${character.id}/chapters`
-      console.log('请求URL:', url)
-      
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      })
-      
-      console.log('响应状态:', response.status, response.statusText)
-      
-      if (!response.ok) {
-        const errorText = await response.text()
-        console.error('API错误响应:', errorText)
-        throw new Error(`获取提及章节失败: ${response.status}`)
-      }
-      
-      const result = await response.json()
+      const result = await getCharacterChapters(character.id)
       console.log('API响应数据:', result)
-      
-      if (result.success && result.data?.items) {
-        console.log('设置章节列表:', result.data.items.length, '个章节')
-        setMentionedChapters(result.data.items)
-      } else {
-        console.log('没有章节数据')
-        setMentionedChapters([])
-      }
+      setMentionedChapters(result.items || [])
     } catch (error) {
       console.error('加载提及章节失败:', error)
       setMentionedChapters([])
