@@ -40,6 +40,11 @@ class DeepSeekProvider(LLMProvider):
         }
         
         # 调用 API
+        # 根据 max_tokens 动态设置超时时间
+        # 估算：每 1000 tokens 约需 10-15 秒
+        estimated_time = max(max_tokens / 1000 * 15, 60)  # 至少 60 秒
+        timeout_seconds = min(estimated_time, 300)  # 最多 5 分钟
+        
         async with httpx.AsyncClient() as client:
             response = await client.post(
                 f"{self.base_url}/chat/completions",
@@ -48,7 +53,7 @@ class DeepSeekProvider(LLMProvider):
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json"
                 },
-                timeout=60.0
+                timeout=timeout_seconds
             )
             response.raise_for_status()
             data = response.json()
@@ -89,6 +94,10 @@ class DeepSeekProvider(LLMProvider):
         }
         
         # 调用 API（流式）
+        # 流式接口超时时间更长（因为是逐步返回）
+        estimated_time = max(max_tokens / 1000 * 20, 120)  # 至少 120 秒
+        timeout_seconds = min(estimated_time, 600)  # 最多 10 分钟
+        
         async with httpx.AsyncClient() as client:
             async with client.stream(
                 "POST",
@@ -98,7 +107,7 @@ class DeepSeekProvider(LLMProvider):
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json"
                 },
-                timeout=120.0
+                timeout=timeout_seconds
             ) as response:
                 response.raise_for_status()
                 
