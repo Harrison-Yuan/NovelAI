@@ -140,7 +140,32 @@ export function CharacterPanel() {
     setCharacters(characters.map(char => 
       char.id === updatedCharacter.id ? updatedCharacter : char
     ))
-    setSelectedCharacter(updatedCharacter)
+  }
+
+  // 处理字段自动保存
+  const handleFieldChange = async (characterId: string, field: string, value: string) => {
+    try {
+      // 字段名映射：前端 -> 后端
+      const fieldMapping: Record<string, string> = {
+        'relationship': 'character_relationship',
+        'status': 'character_status'
+      }
+      
+      const backendField = fieldMapping[field] || field
+      
+      // 调用API更新字段
+      const { updateCharacterField } = await import('@/api/character.api')
+      await updateCharacterField(characterId, backendField, value)
+      
+      // 更新本地状态
+      setCharacters(characters.map(char => 
+        char.id === characterId ? { ...char, [field]: value } : char
+      ))
+      
+      console.log(`✅ 字段 ${field} 已自动保存`)
+    } catch (error) {
+      console.error('自动保存失败:', error)
+    }
   }
 
   return (
@@ -151,6 +176,7 @@ export function CharacterPanel() {
           character={selectedCharacter}
           onClose={() => setSelectedCharacter(null)}
           onSave={handleSaveCharacter}
+          onFieldChange={handleFieldChange}
         />
       )}
 
