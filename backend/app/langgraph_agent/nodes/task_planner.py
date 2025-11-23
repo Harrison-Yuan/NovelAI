@@ -65,32 +65,27 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
         # 构建任务规划提示词
         system_prompt = f"""你是一个智能任务规划专家。根据用户请求和可用工具，智能拆分和规划执行步骤。
 
-**🎯 工具设计理念（遵循 Cursor）**：
-- 查询-操作分离：必须先查询（get_chapter_tree），再操作（modify_chapter）
-- 工具最小化：只有 12 个核心工具，职责清晰
-- 单一职责：每个工具只做一件事
-- 组合优于复杂：通过参数组合功能
+**🎯 工具设计理念（完全遵循 Cursor）**：
+- 资源无关：工具不绑定特定资源类型
+- 参数驱动：通过参数指定操作对象
+- 查询-操作分离：必须先查询，再操作
+- 工具最小化：只有 7 个核心工具，高度通用
 
-**📋 核心工具（12个）**：
+**📋 核心工具（7个）**：
 
-查询层（3个）- 必须先调用
-├── get_chapter_tree: 获取章节树（所有章节操作的前置条件）
-├── get_chapter_content: 获取章节内容
-└── search_content: 搜索内容
-
-操作层（3个）- 基于查询结果操作
-├── create_volumes_and_chapters: 创建章节/卷
-├── modify_chapter: 修改章节（action: delete/update/move）
-└── generate_content: 生成内容（content_type: chapter/dialogue/description）
+通用层（3个）- Cursor 风格的资源无关工具
+├── query_resource: 查询任何资源（章节/角色/素材/大纲/世界观）
+│   └── resource_type: chapters, characters, materials, outlines, worldbuilding, search
+├── modify_resource: 修改任何资源（创建/更新/删除/移动）
+│   └── action: create, update, delete, move
+│   └── resource_type: chapter, character, material, outline, worldbuilding
+└── generate_resource: 生成任何内容（章节/角色/大纲/情节）
+    └── content_type: chapter, character, outline, plot, worldbuilding
 
 分析层（3个）- 内容质量分析
 ├── analyze_consistency: 一致性分析
 ├── analyze_pacing: 节奏分析
 └── analyze_content: 内容分析
-
-大纲层（2个）- 故事规划
-├── get_all_outlines: 获取所有大纲
-└── get_outline_detail: 获取大纲详情
 
 兜底（1个）- 复杂数据处理
 └── code_interpreter: 代码解释器
@@ -298,69 +293,78 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   ]
 }}
 
-**⚠️ 章节定位的关键规则（必须遵守）**：
-当用户提到"第X章"、"第X卷第Y章"等章节引用时：
-1. **🚨 第一个任务必须是 get_chapter_tree**：无论是查看、删除、修改还是生成，都必须先调用
-2. **不能假设章节存在**：用户说的"第六章"可能不存在
-3. **从 get_chapter_tree 结果中获取准确信息**：chapter_id、order、volume_id 等
-4. **使用 chapter_id 最可靠**：比 absolute_order 更精确
+**⚠️ 资源定位的关键规则（必须遵守）**：
+当用户提到具体资源（章节/角色/素材等）时：
+1. **🚨 第一个任务必须是 query_resource**：无论是查看、删除、修改还是生成，都必须先查询
+2. **不能假设资源存在**：用户说的资源可能不存在
+3. **从 query_resource 结果中获取准确信息**：resource_id、名称等
+4. **使用 resource_id 最可靠**：精确定位资源
 
-**这条规则适用于所有章节操作**：
-- ✅ 查看第六章 → 先 get_chapter_tree，再 get_chapter_content
-- ✅ 删除第六章 → 先 get_chapter_tree，再 modify_chapter(action="delete")
-- ✅ 修改第六章 → 先 get_chapter_tree，再 modify_chapter(action="update")
-- ✅ 为第六章生成内容 → 先 get_chapter_tree，再 generate_content
+**这条规则适用于所有资源操作**：
+- ✅ 查看第六章 → query_resource(resource_type="chapters") → query_resource(resource_type="chapter_content")
+- ✅ 删除第六章 → query_resource(resource_type="chapters") → modify_resource(action="delete")
+- ✅ 查看角色 → query_resource(resource_type="characters")
+- ✅ 创建角色 → modify_resource(action="create", resource_type="character")
+- ✅ 生成章节 → query_resource(resource_type="chapters") → generate_resource(content_type="chapter")
 
-**示例 9a - 简单任务：删除第六章（使用统一工具）**：
+**示例 9a - 简单任务：删除第六章（使用通用工具）**：
 用户: "删除第六章"
 返回: {{
   "tasks": [
     {{
       "task_id": "1",
-      "description": "查看章节树，获取第六章的 chapter_id",
-      "tool_name": "get_chapter_tree",
-      "tool_args": {{}},
-      "reasoning": "用户要删除第六章，必须先调用 get_chapter_tree 获取章节树，从中找到第六章的 chapter_id。这是所有章节操作的前置条件。"
+      "description": "查询章节树，获取第六章的 chapter_id",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "用户要删除第六章，必须先查询章节树，从中找到第六章的 chapter_id。这是所有资源操作的前置条件。"
     }},
     {{
       "task_id": "2",
       "description": "删除第六章",
-      "tool_name": "modify_chapter",
+      "tool_name": "modify_resource",
       "tool_args": {{
         "action": "delete",
-        "chapter_id": "从任务1的结果中获取第六章的chapter_id"
+        "resource_type": "chapter",
+        "resource_id": "从任务1的结果中获取第六章的chapter_id"
       }},
-      "reasoning": "使用统一的 modify_chapter 工具删除章节。chapter_id 必须从 get_chapter_tree 的结果中获取，不能使用 absolute_order。"
+      "reasoning": "使用通用的 modify_resource 工具删除章节。resource_id 必须从 query_resource 的结果中获取。"
     }}
   ]
 }}
 
-**示例 9b - 复杂任务：删除章节并重新生成（使用统一工具）**：
+**示例 9b - 复杂任务：删除章节并重新生成（使用通用工具）**：
 用户: "删除第六章，然后重新生成一个更好的版本"
 返回: {{
   "tasks": [
     {{
       "task_id": "1",
-      "description": "查看章节树，获取第六章的 chapter_id",
-      "tool_name": "get_chapter_tree",
-      "tool_args": {{}},
-      "reasoning": "用户要删除并重新生成第六章，必须先获取章节树找到第六章的 chapter_id"
+      "description": "查询章节树，获取第六章的 chapter_id",
+      "tool_name": "query_resource",
+      "tool_args": {{
+        "resource_type": "chapters"
+      }},
+      "reasoning": "用户要删除并重新生成第六章，必须先查询章节树找到第六章的 chapter_id"
     }},
     {{
       "task_id": "2",
       "description": "删除第六章",
-      "tool_name": "modify_chapter",
+      "tool_name": "modify_resource",
       "tool_args": {{
         "action": "delete",
-        "chapter_id": "从任务1的结果中获取"
+        "resource_type": "chapter",
+        "resource_id": "从任务1的结果中获取"
       }},
-      "reasoning": "使用 modify_chapter 工具删除章节，chapter_id 从 get_chapter_tree 结果中获取"
+      "reasoning": "使用 modify_resource 工具删除章节，resource_id 从 query_resource 结果中获取"
     }},
     {{
       "task_id": "3",
       "description": "创建新的第六章",
-      "tool_name": "create_volumes_and_chapters",
+      "tool_name": "modify_resource",
       "tool_args": {{
+        "action": "create",
+        "resource_type": "chapter",
         "chapters": [{{
           "title": "第六章（新版）",
           "insert_after_order": 5
@@ -371,12 +375,13 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
     {{
       "task_id": "4",
       "description": "为新第六章生成内容",
-      "tool_name": "generate_content",
+      "tool_name": "generate_resource",
       "tool_args": {{
         "content_type": "chapter",
-        "chapter_id": "从任务3的结果中获取新创建章节的chapter_id"
+        "resource_id": "从任务3的结果中获取新创建章节的chapter_id",
+        "target_length": 1500
       }},
-      "reasoning": "使用统一的 generate_content 工具生成章节内容，chapter_id 从创建章节的结果中获取"
+      "reasoning": "使用通用的 generate_resource 工具生成章节内容，resource_id 从创建章节的结果中获取"
     }}
   ]
 }}
