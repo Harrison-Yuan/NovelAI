@@ -228,14 +228,22 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       case 'content_stream_chunk':
         // 章节内容流块
         if (event.chapter_id && event.content) {
-          setStreamingChapter(prev => prev ? {
-            ...prev,
-            content: prev.content + event.content
-          } : prev)
-          
-          if (options.onContentStream) {
-            options.onContentStream(event.chapter_id, event.content, false)
-          }
+          const chapterId = event.chapter_id
+          setStreamingChapter(prev => {
+            if (!prev) return prev
+            
+            const newContent = prev.content + event.content
+            
+            // 传递累积的完整内容，而不是单个 chunk
+            if (options.onContentStream) {
+              options.onContentStream(chapterId, newContent, false)
+            }
+            
+            return {
+              ...prev,
+              content: newContent
+            }
+          })
         }
         break
         

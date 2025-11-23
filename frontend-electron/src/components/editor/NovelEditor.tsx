@@ -72,9 +72,30 @@ export function NovelEditor() {
   // 当章节变化时更新编辑器内容
   useEffect(() => {
     if (editor && currentChapter) {
-      const currentContent = editor.getHTML()
-      if (currentContent !== currentChapter.content) {
-        editor.commands.setContent(currentChapter.content)
+      // 使用 Markdown 格式比较，避免 HTML 和 Markdown 的格式差异
+      const currentMarkdown = editor.storage.markdown.getMarkdown()
+      const newMarkdown = currentChapter.content || ''
+      
+      // 只有内容真正不同时才更新（避免流式生成时的频繁重置）
+      if (currentMarkdown !== newMarkdown) {
+        // 保存当前光标位置
+        const { from, to } = editor.state.selection
+        
+        // 更新内容
+        editor.commands.setContent(newMarkdown)
+        
+        // 如果是流式生成（内容在增长），将光标移到末尾
+        if (newMarkdown.length > currentMarkdown.length) {
+          editor.commands.focus('end')
+        } else {
+          // 否则尝试恢复光标位置
+          try {
+            editor.commands.setTextSelection({ from, to })
+          } catch {
+            // 如果恢复失败，移到末尾
+            editor.commands.focus('end')
+          }
+        }
       }
     }
   }, [currentChapter, editor])
