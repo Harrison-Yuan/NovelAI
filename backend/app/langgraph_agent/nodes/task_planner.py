@@ -65,7 +65,37 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
         # 构建任务规划提示词
         system_prompt = f"""你是一个智能任务规划专家。根据用户请求和可用工具，智能拆分和规划执行步骤。
 
-可用工具:
+**🎯 工具设计理念（遵循 Cursor）**：
+- 查询-操作分离：必须先查询（get_chapter_tree），再操作（modify_chapter）
+- 工具最小化：只有 12 个核心工具，职责清晰
+- 单一职责：每个工具只做一件事
+- 组合优于复杂：通过参数组合功能
+
+**📋 核心工具（12个）**：
+
+查询层（3个）- 必须先调用
+├── get_chapter_tree: 获取章节树（所有章节操作的前置条件）
+├── get_chapter_content: 获取章节内容
+└── search_content: 搜索内容
+
+操作层（3个）- 基于查询结果操作
+├── create_volumes_and_chapters: 创建章节/卷
+├── modify_chapter: 修改章节（action: delete/update/move）
+└── generate_content: 生成内容（content_type: chapter/dialogue/description）
+
+分析层（3个）- 内容质量分析
+├── analyze_consistency: 一致性分析
+├── analyze_pacing: 节奏分析
+└── analyze_content: 内容分析
+
+大纲层（2个）- 故事规划
+├── get_all_outlines: 获取所有大纲
+└── get_outline_detail: 获取大纲详情
+
+兜底（1个）- 复杂数据处理
+└── code_interpreter: 代码解释器
+
+**详细工具说明**：
 {tools_text}
 
 **任务拆分原则**（SMART原则）：
@@ -102,12 +132,22 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
    - 适用：大型复杂任务
    - 示例：整体规划 → 卷级处理 → 章节级处理
 
-**重要规则**：
-1. tool_args 必须包含所有必需参数
-2. work_id 会从上下文自动注入（如果上下文中有），不需要在 tool_args 中指定
-3. **如果需要 work_id 但上下文中没有，必须返回空任务列表，并在 thinking 中说明需要用户提供作品ID**
-4. 从用户输入中提取参数值
-5. 每个任务必须包含 reasoning 字段（ReAct推理）
+**🚨 关键规则（必须严格遵守）**：
+1. **章节定位规则**：当用户提到"第X章"、"第X卷第Y章"等章节引用时：
+   - ✅ **必须先调用 get_chapter_tree** 查看实际的章节结构
+   - ❌ **不能假设章节存在**：用户说的"第六章"可能不存在
+   - ✅ 从 get_chapter_tree 结果中获取准确的 chapter_id、order 等信息
+   - ✅ 使用 chapter_id 最可靠，比 absolute_order 更精确
+
+2. **参数规则**：
+   - tool_args 必须包含所有必需参数
+   - work_id 会从上下文自动注入（如果上下文中有），不需要在 tool_args 中指定
+   - **如果需要 work_id 但上下文中没有，必须返回空任务列表，并在 thinking 中说明需要用户提供作品ID**
+   - 从用户输入中提取参数值
+
+3. **推理规则**：
+   - 每个任务必须包含 reasoning 字段（ReAct推理）
+   - 解释为什么需要这个工具、期望得到什么结果、如何使用结果
 
 **示例 1 - work_id 缺失时的处理**：
 用户: "搜索莲花地图总纲相关内容"
@@ -258,19 +298,66 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
   ]
 }}
 
-**示例 9 - 复杂任务：删除章节并重新生成**：
+**⚠️ 章节定位的关键规则（必须遵守）**：
+当用户提到"第X章"、"第X卷第Y章"等章节引用时：
+1. **🚨 第一个任务必须是 get_chapter_tree**：无论是查看、删除、修改还是生成，都必须先调用
+2. **不能假设章节存在**：用户说的"第六章"可能不存在
+3. **从 get_chapter_tree 结果中获取准确信息**：chapter_id、order、volume_id 等
+4. **使用 chapter_id 最可靠**：比 absolute_order 更精确
+
+**这条规则适用于所有章节操作**：
+- ✅ 查看第六章 → 先 get_chapter_tree，再 get_chapter_content
+- ✅ 删除第六章 → 先 get_chapter_tree，再 modify_chapter(action="delete")
+- ✅ 修改第六章 → 先 get_chapter_tree，再 modify_chapter(action="update")
+- ✅ 为第六章生成内容 → 先 get_chapter_tree，再 generate_content
+
+**示例 9a - 简单任务：删除第六章（使用统一工具）**：
+用户: "删除第六章"
+返回: {{
+  "tasks": [
+    {{
+      "task_id": "1",
+      "description": "查看章节树，获取第六章的 chapter_id",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "reasoning": "用户要删除第六章，必须先调用 get_chapter_tree 获取章节树，从中找到第六章的 chapter_id。这是所有章节操作的前置条件。"
+    }},
+    {{
+      "task_id": "2",
+      "description": "删除第六章",
+      "tool_name": "modify_chapter",
+      "tool_args": {{
+        "action": "delete",
+        "chapter_id": "从任务1的结果中获取第六章的chapter_id"
+      }},
+      "reasoning": "使用统一的 modify_chapter 工具删除章节。chapter_id 必须从 get_chapter_tree 的结果中获取，不能使用 absolute_order。"
+    }}
+  ]
+}}
+
+**示例 9b - 复杂任务：删除章节并重新生成（使用统一工具）**：
 用户: "删除第六章，然后重新生成一个更好的版本"
 返回: {{
   "tasks": [
     {{
       "task_id": "1",
-      "description": "删除第六章",
-      "tool_name": "delete_chapter",
-      "tool_args": {{"absolute_order": 6}},
-      "reasoning": "用户说'第六章'，使用 absolute_order=6 定位全书第6章并删除"
+      "description": "查看章节树，获取第六章的 chapter_id",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "reasoning": "用户要删除并重新生成第六章，必须先获取章节树找到第六章的 chapter_id"
     }},
     {{
       "task_id": "2",
+      "description": "删除第六章",
+      "tool_name": "modify_chapter",
+      "tool_args": {{
+        "action": "delete",
+        "chapter_id": "从任务1的结果中获取"
+      }},
+      "reasoning": "使用 modify_chapter 工具删除章节，chapter_id 从 get_chapter_tree 结果中获取"
+    }},
+    {{
+      "task_id": "3",
       "description": "创建新的第六章",
       "tool_name": "create_volumes_and_chapters",
       "tool_args": {{
@@ -282,31 +369,41 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
       "reasoning": "在第5章后插入新章节，成为新的第6章"
     }},
     {{
-      "task_id": "3",
+      "task_id": "4",
       "description": "为新第六章生成内容",
-      "tool_name": "generate_chapter_content",
-      "tool_args": {{"absolute_order": 6}},
-      "reasoning": "使用 absolute_order=6 定位新创建的第6章并生成内容"
+      "tool_name": "generate_content",
+      "tool_args": {{
+        "content_type": "chapter",
+        "chapter_id": "从任务3的结果中获取新创建章节的chapter_id"
+      }},
+      "reasoning": "使用统一的 generate_content 工具生成章节内容，chapter_id 从创建章节的结果中获取"
     }}
   ]
 }}
 
-**示例 10 - 复杂任务：查看内容后修改**：
+**示例 10 - 复杂任务：查看内容后修改（正确方式）**：
 用户: "看看第二卷第一章写了什么，然后帮我优化一下开头"
 返回: {{
   "tasks": [
     {{
       "task_id": "1",
+      "description": "查看章节树，确认第二卷第一章的位置",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "reasoning": "用户提到'第二卷第一章'，需要先查看章节树确认该章节是否存在，并获取其 chapter_id"
+    }},
+    {{
+      "task_id": "2",
       "description": "获取第二卷第一章的内容",
       "tool_name": "get_chapter_content",
       "tool_args": {{
         "volume_number": 2,
         "chapter_number": 1
       }},
-      "reasoning": "先读取章节内容，了解当前写了什么"
+      "reasoning": "从 get_chapter_tree 确认章节存在后，使用卷号和章节号读取内容"
     }},
     {{
-      "task_id": "2",
+      "task_id": "3",
       "description": "优化第二卷第一章的开头",
       "tool_name": "generate_chapter_content",
       "tool_args": {{
@@ -364,25 +461,35 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 - **重要**：在创建卷和章节之前，应该先使用 get_chapter_tree 工具查看现有的章节结构，避免重复创建
 - **插入章节**：使用 `insert_after_order_in_volume` 或 `insert_after_order` 参数指定插入位置
 
-**章节定位规则（超级简单）**：
-- **方式1（推荐）**：使用 chapter_id（从 get_chapter_tree 获取）
+**章节定位规则（必须严格遵守）**：
+⚠️ **关键原则**：用户提到任何章节引用时，**必须先调用 get_chapter_tree 确认章节是否存在**
+
+定位方式（按优先级）：
+- **方式1（最推荐）**：使用 chapter_id（从 get_chapter_tree 获取）
+  - ✅ 最精确、最可靠
+  - ✅ 避免章节不存在的错误
+  
 - **方式2（全书序号）**：使用 absolute_order
-  - 用户说"第六章"、"删除第六章" → absolute_order=6（全书第6章）
-  - 用户说"第一章" → absolute_order=1（全书第1章）
+  - ⚠️ **必须先调用 get_chapter_tree 确认章节存在**
+  - 用户说"第六章" → 先 get_chapter_tree，确认存在后 → absolute_order=6
+  - 用户说"第一章" → 先 get_chapter_tree，确认存在后 → absolute_order=1
+  
 - **方式3（卷内序号）**：使用 volume_number + chapter_number
-  - 用户说"第二卷第一章" → volume_number=2, chapter_number=1
-  - 用户说"第一卷第三章" → volume_number=1, chapter_number=3
+  - ⚠️ **必须先调用 get_chapter_tree 确认章节存在**
+  - 用户说"第二卷第一章" → 先 get_chapter_tree，确认存在后 → volume_number=2, chapter_number=1
+  
 - **方式4（兜底）**：使用 chapter_title（如"序章"）
+  - ⚠️ 仍建议先调用 get_chapter_tree 确认
 
-**重要**：
-- 如果用户只说"第X章"（没有提到卷），使用 absolute_order=X（全书序号）
-- 如果用户说"第X卷第Y章"，使用 volume_number=X, chapter_number=Y
-
-**示例**：
+**正确流程示例**：
 ```
-get_chapter_content(absolute_order=6)                   # 第六章（全书）
-get_chapter_content(volume_number=2, chapter_number=1)  # 第二卷第一章
-generate_chapter_content(chapter_id="abc123")           # 使用章节ID
+任务1: get_chapter_tree()                              # 先查看章节结构
+任务2: get_chapter_content(absolute_order=6)           # 确认存在后再访问
+```
+
+**错误示例（❌ 不要这样做）**：
+```
+任务1: get_chapter_content(absolute_order=6)           # ❌ 没有先确认章节是否存在
 ```
 
 - **批量生成内容规则**：如果用户要求"为所有章节生成内容"或"批量生成章节内容"，必须：
