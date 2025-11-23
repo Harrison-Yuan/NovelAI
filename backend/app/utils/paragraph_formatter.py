@@ -406,3 +406,55 @@ def format_paragraphs(markdown: str) -> str:
     return _formatter.format(markdown)
 
 
+def validate_content_format(markdown: str) -> dict:
+    """
+    验证内容格式是否符合规范
+    
+    Args:
+        markdown: Markdown 文本
+        
+    Returns:
+        验证结果字典，包含 is_valid 和 issues 列表
+    """
+    issues = []
+    
+    # 检查成对符号
+    paired_symbols = {
+        '"': '"',
+        '（': '）',
+        '《': '》',
+        '【': '】',
+        '「': '」',
+        '『': '』',
+    }
+    
+    paragraphs = markdown.split('\n\n')
+    
+    for i, para in enumerate(paragraphs):
+        para_num = i + 1
+        
+        # 检查段落长度
+        if len(para) > 200:
+            issues.append(f"第 {para_num} 段超过 200 字（{len(para)} 字）")
+        
+        # 检查成对符号
+        for open_sym, close_sym in paired_symbols.items():
+            open_count = para.count(open_sym)
+            close_count = para.count(close_sym)
+            
+            if open_count != close_count:
+                issues.append(f"第 {para_num} 段符号不成对：{open_sym}{close_sym} (开:{open_count}, 闭:{close_count})")
+        
+        # 检查引号是否跨行
+        lines = para.split('\n')
+        if len(lines) > 1:
+            for line_idx, line in enumerate(lines):
+                if '"' in line and '"' not in line:
+                    issues.append(f"第 {para_num} 段第 {line_idx + 1} 行引号可能跨行")
+    
+    return {
+        'is_valid': len(issues) == 0,
+        'issues': issues
+    }
+
+
