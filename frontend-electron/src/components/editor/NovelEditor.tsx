@@ -196,7 +196,6 @@ export function NovelEditor() {
       {/* 底部状态栏 */}
       <div className="flex items-center justify-between px-6 py-2 border-t bg-white text-xs text-gray-500">
         <div className="flex items-center gap-4">
-          <button className="text-blue-600 hover:text-blue-700">+ 新建章节</button>
           <span>字数: {wordCount.toLocaleString()}</span>
         </div>
         <div className="flex items-center gap-4">

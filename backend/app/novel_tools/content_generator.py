@@ -13,6 +13,7 @@ from app.models import Work, Volume, Chapter, User
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
+from app.utils.paragraph_formatter import format_paragraphs
 
 logger = get_logger(__name__)
 
@@ -222,22 +223,27 @@ async def generate_chapter_content_tool(
                         "total_length": len(generated_content)
                     })
         
+        # 智能分段处理
+        logger.info("开始智能分段处理...")
+        formatted_content = format_paragraphs(generated_content)
+        logger.info(f"分段完成，原始段落数: {generated_content.count(chr(10))}, 格式化后: {formatted_content.count(chr(10))}")
+        
         # 发送完成事件
         if queue:
             await queue.put({
                 "type": "content_stream_end",
                 "chapter_id": chapter_id,
-                "total_length": len(generated_content),
-                "word_count": len(generated_content)
+                "total_length": len(formatted_content),
+                "word_count": len(formatted_content)
             })
         
-        # 保存到数据库
-        chapter.content = generated_content
-        chapter.word_count = len(generated_content)
+        # 保存到数据库（使用格式化后的内容）
+        chapter.content = formatted_content
+        chapter.word_count = len(formatted_content)
         db.commit()
         db.refresh(chapter)
         
-        logger.info(f"章节内容生成并保存完成: {len(generated_content)} 字")
+        logger.info(f"章节内容生成并保存完成: {len(formatted_content)} 字")
         
         # 返回结果
         return ToolResult(
@@ -245,12 +251,13 @@ async def generate_chapter_content_tool(
             data={
                 "chapter_id": chapter_id,
                 "chapter_title": chapter.title,
-                "generated_length": len(generated_content),
-                "word_count": len(generated_content),
+                "generated_length": len(formatted_content),
+                "word_count": len(formatted_content),
                 "target_word_count": target_word_count,
-                "saved": True
+                "saved": True,
+                "formatted": True
             },
-            message=f"成功生成并保存章节《{chapter.title}》内容，共 {len(generated_content)} 字"
+            message=f"成功生成并保存章节《{chapter.title}》内容，共 {len(formatted_content)} 字（已智能分段）"
         )
         
     except Exception as e:
