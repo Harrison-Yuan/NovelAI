@@ -9,7 +9,6 @@ import { cn } from '@/lib/utils'
 export interface Task {
   id: string
   description: string
-  tool_name?: string
   status: 'pending' | 'running' | 'completed' | 'failed'
 }
 
@@ -65,11 +64,6 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
               <span className="flex-1 text-gray-700 dark:text-gray-300">
                 {index + 1}. {task.description}
               </span>
-              {task.tool_name && (
-                <span className="text-xs text-gray-500 dark:text-gray-500 font-mono">
-                  {task.tool_name}
-                </span>
-              )}
             </div>
           ))}
         </div>
