@@ -80,7 +80,7 @@ export function Sidebar() {
   const {
     currentNovel,
     currentChapter,
-    setCurrentChapter,
+    refreshChapter,
     sidebarOpen,
     toggleSidebar,
     isLoadingChapters,
@@ -146,7 +146,7 @@ export function Sidebar() {
         <div className="flex items-center gap-2">
           <BookOpen className="h-5 w-5" />
           <span className="font-semibold truncate">
-            {currentNovel?.title || '未选择作品'}
+            {currentNovel?.work_name || '未选择作品'}
           </span>
         </div>
         <Button
@@ -324,7 +324,7 @@ export function Sidebar() {
                             }}
                           >
                             <button
-                              onClick={() => setCurrentChapter(chapter)}
+                              onClick={() => refreshChapter(chapter.id)}
                               className="flex items-start gap-2 flex-1 min-w-0 text-left"
                             >
                               <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
@@ -393,7 +393,7 @@ export function Sidebar() {
                       )}
                     >
                       <button
-                        onClick={() => setCurrentChapter(chapter)}
+                        onClick={() => refreshChapter(chapter.id)}
                         className="flex items-start gap-2 flex-1 min-w-0 text-left"
                       >
                         <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />

@@ -83,6 +83,7 @@ interface NovelState {
   // Actions
   setCurrentNovel: (novel: Novel | null) => void
   setCurrentChapter: (chapter: Chapter | null) => void
+  refreshChapter: (chapterId: string) => Promise<void>
   setCurrentView: (view: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
@@ -149,6 +150,36 @@ export const useNovelStore = create<NovelState>()(
         },
         
         setCurrentChapter: (chapter) => set({ currentChapter: chapter }),
+        
+        refreshChapter: async (chapterId) => {
+          const { currentNovel } = get()
+          if (!currentNovel) return
+          
+          try {
+            // 从服务器重新获取所有章节
+            const chapters = await novelApi.getChapters(currentNovel.id)
+            
+            // 找到目标章节
+            const refreshedChapter = chapters.find(ch => ch.id === chapterId)
+            if (!refreshedChapter) return
+            
+            // 更新 currentNovel 中的章节列表
+            const updatedChapters = currentNovel.chapters.map(ch =>
+              ch.id === chapterId ? refreshedChapter : ch
+            )
+            
+            // 更新状态
+            set({
+              currentNovel: {
+                ...currentNovel,
+                chapters: updatedChapters
+              },
+              currentChapter: refreshedChapter
+            })
+          } catch (error) {
+            console.error('刷新章节失败:', error)
+          }
+        },
         
         closeNovel: (novelId) => {
           const { openedNovels, currentNovel } = get()
