@@ -518,7 +518,7 @@ def update_chapter(
 async def save_chapter_content(
     work_id: str,
     chapter_id: str,
-    content: str = Body(...),
+    content: str = Body(..., embed=True),
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
