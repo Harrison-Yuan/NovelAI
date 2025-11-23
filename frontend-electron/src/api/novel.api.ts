@@ -47,7 +47,7 @@ export const novelApi = {
   // 创建章节
   async createChapter(workId: string, data: Partial<Chapter>): Promise<Chapter> {
     const response = await apiClient.post(`/api/works/${workId}/chapters`, data)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 更新章节
@@ -60,7 +60,7 @@ export const novelApi = {
       `/api/works/${workId}/chapters/${chapterId}`,
       data
     )
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 删除章节
@@ -84,7 +84,7 @@ export const novelApi = {
   // 创建卷
   async createVolume(workId: string, title: string): Promise<any> {
     const response = await apiClient.post(`/api/works/${workId}/volumes`, { title })
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 获取卷列表
@@ -96,7 +96,7 @@ export const novelApi = {
   // 更新卷
   async updateVolume(workId: string, volumeId: string, data: any): Promise<any> {
     const response = await apiClient.put(`/api/works/${workId}/volumes/${volumeId}`, data)
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 删除卷
@@ -111,7 +111,7 @@ export const novelApi = {
       volume_id: volumeId,
       content: ''
     })
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 更新章节
@@ -124,7 +124,7 @@ export const novelApi = {
       `/api/works/${workId}/chapters/${chapterId}`,
       data
     )
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 获取大纲模板列表
@@ -136,7 +136,7 @@ export const novelApi = {
   // 获取单个大纲模板详情
   async getOutlineTemplateDetail(templateId: string): Promise<any> {
     const response = await apiClient.get(`/api/outlines/templates/${templateId}`)
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 删除大纲
@@ -245,7 +245,7 @@ export const storageApi = {
         'Content-Type': 'multipart/form-data',
       },
     })
-    return response.data?.data
+    return response.data?.data || response.data
   },
 
   // 上传文件到 MinIO（通过预签名 URL）
