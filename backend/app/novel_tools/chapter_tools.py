@@ -1274,6 +1274,188 @@ async def delete_volumes_and_chapters_tool(
 
 
 @tool(
+    name="delete_chapter",
+    description="""删除单个章节（支持多种定位方式）。
+
+**使用场景**：
+- 删除指定章节："删除第六章"、"删除第二卷第一章"
+- 删除错误章节："删除序章"
+
+**定位方式**（按优先级）：
+1. chapter_id（最精确）
+2. absolute_order（全书第几章，如"第6章"）
+3. volume_number + chapter_number（卷内定位）
+4. chapter_title（标题匹配）
+
+**示例**：
+- "删除第六章" → absolute_order=6
+- "删除第二卷第一章" → volume_number=2, chapter_number=1
+- "删除序章" → chapter_title="序章"
+
+**注意**：
+- 删除后会自动重排序后续章节
+- 删除操作不可恢复，请谨慎使用""",
+    category="chapter",
+    parameters=[
+        {
+            "name": "work_id",
+            "type": "string",
+            "description": "作品ID",
+            "required": True
+        },
+        {
+            "name": "chapter_id",
+            "type": "string",
+            "description": "章节ID（最精确）",
+            "required": False
+        },
+        {
+            "name": "absolute_order",
+            "type": "integer",
+            "description": "全书章节序号（如'第6章'指全书第6章）",
+            "required": False
+        },
+        {
+            "name": "volume_number",
+            "type": "integer",
+            "description": "卷号（第几卷）",
+            "required": False
+        },
+        {
+            "name": "chapter_number",
+            "type": "integer",
+            "description": "章节号（卷内第几章）",
+            "required": False
+        },
+        {
+            "name": "chapter_title",
+            "type": "string",
+            "description": "章节标题（模糊匹配）",
+            "required": False
+        }
+    ]
+)
+async def delete_chapter_tool(
+    work_id: str,
+    chapter_id: Optional[str] = None,
+    absolute_order: Optional[int] = None,
+    volume_number: Optional[int] = None,
+    chapter_number: Optional[int] = None,
+    chapter_title: Optional[str] = None,
+    db: Session = None,
+    user: User = None,
+    **kwargs
+) -> ToolResult:
+    """删除单个章节工具"""
+    try:
+        if not db or not user:
+            return ToolResult(
+                success=False,
+                error="数据库连接或用户信息缺失"
+            )
+        
+        # 验证作品存在
+        work = db.query(Work).filter(
+            Work.id == work_id,
+            Work.user_id == user.id
+        ).first()
+        
+        if not work:
+            return ToolResult(
+                success=False,
+                error="作品不存在或无权访问"
+            )
+        
+        # 使用 get_chapter_content_tool 的逻辑查找章节
+        chapter = None
+        
+        # 策略1: 使用 chapter_id
+        if chapter_id:
+            chapter = db.query(Chapter).filter(
+                Chapter.id == chapter_id,
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id
+            ).first()
+        
+        # 策略2: 使用全书序号
+        elif absolute_order is not None:
+            chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id,
+                Chapter.order == absolute_order
+            ).first()
+        
+        # 策略3: 使用卷号+章节号
+        elif volume_number is not None and chapter_number is not None:
+            volume = db.query(Volume).filter(
+                Volume.work_id == work_id,
+                Volume.user_id == user.id,
+                Volume.order == volume_number
+            ).first()
+            
+            if volume:
+                chapter = db.query(Chapter).filter(
+                    Chapter.work_id == work_id,
+                    Chapter.volume_id == volume.id,
+                    Chapter.user_id == user.id,
+                    Chapter.order_in_volume == chapter_number
+                ).first()
+        
+        # 策略4: 使用标题
+        elif chapter_title:
+            chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id,
+                Chapter.title == chapter_title
+            ).first()
+        
+        if not chapter:
+            return ToolResult(
+                success=False,
+                error=f"未找到要删除的章节"
+            )
+        
+        # 保存章节信息
+        deleted_title = chapter.title
+        deleted_order = chapter.order
+        deleted_order_in_volume = chapter.order_in_volume
+        deleted_volume_id = chapter.volume_id
+        
+        # 删除章节
+        db.delete(chapter)
+        db.commit()
+        
+        # 重新排序（调用 API 中的辅助函数）
+        from app.api.endpoints.chapters import reorder_all_chapters, reorder_chapters_in_volume
+        
+        reorder_all_chapters(db, work_id, user.id)
+        if deleted_volume_id:
+            reorder_chapters_in_volume(db, deleted_volume_id, user.id)
+        
+        logger.info(f"✅ 删除章节成功: '{deleted_title}' (order={deleted_order}, order_in_volume={deleted_order_in_volume})")
+        
+        return ToolResult(
+            success=True,
+            message=f"成功删除章节《{deleted_title}》，已自动重排序后续章节",
+            data={
+                "deleted_chapter": {
+                    "title": deleted_title,
+                    "order": deleted_order,
+                    "order_in_volume": deleted_order_in_volume
+                }
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"删除章节失败: {e}")
+        db.rollback()
+        return ToolResult(
+            success=False,
+            error=f"删除章节失败: {str(e)}"
+        )
+
+
+@tool(
     name="update_chapter_content",
     description="更新章节内容（替换整个章节内容或追加内容）",
     category="chapter",

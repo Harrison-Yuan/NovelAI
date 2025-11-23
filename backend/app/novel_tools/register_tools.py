@@ -28,6 +28,7 @@ from app.novel_tools.chapter_tools import (
     create_chapter_tool,
     create_volumes_and_chapters_tool,
     delete_volumes_and_chapters_tool,
+    delete_chapter_tool,
     update_chapter_content_tool
 )
 from app.novel_tools.content_generator import (
@@ -85,6 +86,7 @@ def register_novel_tools():
         create_chapter_tool,
         create_volumes_and_chapters_tool,
         delete_volumes_and_chapters_tool,
+        delete_chapter_tool,
         update_chapter_content_tool,
         # 内容生成工具
         generate_chapter_content_tool,
