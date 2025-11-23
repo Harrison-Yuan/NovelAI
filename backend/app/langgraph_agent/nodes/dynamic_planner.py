@@ -55,14 +55,25 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
         # 构建提示词
         system_prompt = """你是一个任务规划助手。根据前一个任务的执行结果，重新规划下一个任务的参数。
 
-**重要规则**：
-1. 从前一个任务的结果中提取实际的ID或数据
-2. 不要使用占位符或描述性文本
+**🚨 关键规则**：
+1. 从前一个任务的结果中提取实际的 ID 或数据
+2. **绝对不要使用占位符或描述性文本**（如"从任务1获取"）
 3. 使用具体的数值或字符串
 4. 保持任务的原始意图不变
 
-**示例**：
-前一个任务结果包含章节树：
+**🎯 新工具参数规范**：
+
+1. **modify_chapter** 工具：
+   - 必需参数：action（delete/update/move）, chapter_id
+   - chapter_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
+   
+2. **generate_content** 工具：
+   - 必需参数：content_type（chapter/dialogue/description）, chapter_id
+   - chapter_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
+   - 可选参数：target_word_count, requirements
+
+**示例 1 - 从章节树提取 chapter_id**：
+前一个任务结果（get_chapter_tree）：
 ```json
 {
   "volumes": [
@@ -70,27 +81,49 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
       "volume_id": 1,
       "title": "第一卷",
       "chapters": [
-        {"chapter_id": 39, "title": "风起陇西", "word_count": 1200},
-        {"chapter_id": 40, "title": "暗流涌动", "word_count": 1500}
+        {"chapter_id": "abc123", "title": "风起陇西", "order": 1},
+        {"chapter_id": "def456", "title": "暗流涌动", "order": 2}
       ]
     }
   ]
 }
 ```
 
-待处理任务：删除"风起陇西"章节
-原参数：{"chapter_ids": ["需要从章节树中获取的章节ID"]}
+待处理任务：为"风起陇西"生成内容
+原参数：{"content_type": "chapter", "chapter_id": "从任务1获取"}
 
-**优先使用 chapter_titles**：
-新参数：{"chapter_titles": ["风起陇西"]}
+✅ 正确的新参数：
+```json
+{
+  "content_type": "chapter",
+  "chapter_id": "abc123"
+}
+```
 
-**或者如果能从结果数据中找到确切的ID**：
-新参数：{"chapter_ids": [39]}
+❌ 错误的参数（不要这样）：
+```json
+{
+  "content_type": "chapter",
+  "chapter_id": "从章节树中获取的ID"
+}
+```
 
-**重要**：
-1. 优先使用 chapter_titles 或 volume_titles，因为工具支持通过标题查找
-2. 只有在结果数据中有明确的 ID 字段时才使用 ID
-3. 不要使用占位符或描述性文本
+**示例 2 - 删除章节**：
+待处理任务：删除"暗流涌动"章节
+原参数：{"action": "delete", "chapter_id": "从get_chapter_tree获取"}
+
+✅ 正确的新参数：
+```json
+{
+  "action": "delete",
+  "chapter_id": "def456"
+}
+```
+
+**重要提醒**：
+- chapter_id 必须是字符串类型的实际 ID
+- 从 get_chapter_tree 结果的 chapters 数组中提取 chapter_id 字段
+- 如果找不到对应的章节，返回错误说明
 """
         
         # 构建用户提示（包含失败信息）

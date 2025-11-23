@@ -10,6 +10,7 @@ from app.tools.decorators import tool
 from app.tools.base import ToolResult
 from app.models import Work, Volume, Chapter, User
 from app.core.logging_config import get_logger
+from app.llm.factory import get_llm_provider
 
 logger = get_logger(__name__)
 
@@ -121,9 +122,24 @@ async def modify_chapter_tool(
         ).first()
         
         if not chapter:
+            # 提供更详细的错误信息
+            all_chapters = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id
+            ).all()
+            
+            if all_chapters:
+                chapter_list = [f"'{ch.id}': {ch.title}" for ch in all_chapters[:5]]
+                error_msg = f"未找到章节 ID: {chapter_id}\n\n"
+                error_msg += f"当前作品的可用章节 ID：\n" + "\n".join(chapter_list)
+                if len(all_chapters) > 5:
+                    error_msg += f"\n... 还有 {len(all_chapters) - 5} 个章节"
+            else:
+                error_msg = f"未找到章节 ID: {chapter_id}。当前作品还没有任何章节。"
+            
             return ToolResult(
                 success=False,
-                error=f"未找到章节 ID: {chapter_id}。请先调用 get_chapter_tree 获取正确的章节ID"
+                error=error_msg + "\n\n请先调用 get_chapter_tree 获取正确的章节ID"
             )
         
         # 执行操作
@@ -361,9 +377,24 @@ async def generate_content_tool(
         ).first()
         
         if not chapter:
+            # 提供更详细的错误信息
+            all_chapters = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.user_id == user.id
+            ).all()
+            
+            if all_chapters:
+                chapter_list = [f"'{ch.id}': {ch.title}" for ch in all_chapters[:5]]
+                error_msg = f"未找到章节 ID: {chapter_id}\n\n"
+                error_msg += f"当前作品的可用章节 ID：\n" + "\n".join(chapter_list)
+                if len(all_chapters) > 5:
+                    error_msg += f"\n... 还有 {len(all_chapters) - 5} 个章节"
+            else:
+                error_msg = f"未找到章节 ID: {chapter_id}。当前作品还没有任何章节。"
+            
             return ToolResult(
                 success=False,
-                error=f"未找到章节 ID: {chapter_id}。请先调用 get_chapter_tree 获取正确的章节ID"
+                error=error_msg + "\n\n请先调用 get_chapter_tree 获取正确的章节ID"
             )
         
         # 根据内容类型生成
