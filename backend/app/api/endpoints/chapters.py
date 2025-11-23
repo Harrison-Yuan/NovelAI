@@ -16,7 +16,7 @@ from app.schemas.work import (
 )
 from app.schemas.base import ApiResponse
 from app.services.search.chapter_indexer import get_chapter_indexer
-from app.utils.paragraph_formatter import format_paragraphs, html_to_text, text_to_html
+from app.utils.paragraph_formatter import format_paragraphs
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -383,24 +383,16 @@ def get_chapters(
                 detail="作品不存在或无权访问"
             )
         
-        # 获取所有章节
+        # 获取所有章节（直接返回 Markdown 格式）
         chapters = db.query(Chapter).filter(
             Chapter.work_id == work_id,
             Chapter.user_id == current_user.id
         ).order_by(Chapter.order).all()
         
-        # 转换章节内容为 HTML 格式（用于前端 TipTap 编辑器）
-        chapters_data = []
-        for ch in chapters:
-            ch_dict = ChapterResponse.from_orm(ch).dict()
-            # 将纯文本转换为 HTML
-            ch_dict['content'] = text_to_html(ch.content)
-            chapters_data.append(ch_dict)
-        
         return {
             "success": True,
             "message": "获取章节列表成功",
-            "data": chapters_data
+            "data": [ChapterResponse.from_orm(ch) for ch in chapters]
         }
         
     except HTTPException:
@@ -444,11 +436,11 @@ def update_chapter(
         if chapter_data.title is not None:
             chapter.title = chapter_data.title
         if chapter_data.content is not None:
-            # 智能分段处理
+            # 轻量级分段优化（Markdown 格式）
             formatted_content = format_paragraphs(chapter_data.content)
             chapter.content = formatted_content
             chapter.word_count = len(formatted_content)
-            logger.info(f"智能分段完成: 章节 {chapter_id}")
+            logger.info(f"Markdown 分段优化完成: 章节 {chapter_id}")
         if chapter_data.volume_id is not None:
             chapter.volume_id = chapter_data.volume_id
         if chapter_data.order is not None:
@@ -507,16 +499,13 @@ async def save_chapter_content(
                 detail="章节不存在或无权访问"
             )
         
-        # 1. 将前端 HTML 转换为纯文本
-        plain_text = html_to_text(content)
+        # 轻量级分段优化（Markdown 格式）
+        formatted_content = format_paragraphs(content)
+        logger.info(f"Markdown 分段优化完成: 章节 {chapter_id}, 段落数: {formatted_content.count(chr(10)) // 2 + 1}")
         
-        # 2. 智能分段处理
-        formatted_text = format_paragraphs(plain_text)
-        logger.info(f"智能分段完成: 章节 {chapter_id}, 原始段落数: {plain_text.count(chr(10))}, 格式化后: {formatted_text.count(chr(10))}")
-        
-        # 3. 更新章节内容和字数（存储纯文本）
-        chapter.content = formatted_text
-        chapter.word_count = len(formatted_text)
+        # 更新章节内容和字数（存储 Markdown）
+        chapter.content = formatted_content
+        chapter.word_count = len(formatted_content)
         chapter.updated_at = datetime.utcnow()
         
         db.commit()

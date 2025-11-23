@@ -1,13 +1,14 @@
 """
-智能分段工具
+智能分段工具（Markdown 格式）
 根据小说写作规范，对生成的内容进行智能分段处理
+统一使用 Markdown 格式存储和处理
 """
 
 import re
 from typing import List
 
 
-class ParagraphFormatter:
+class MarkdownParagraphFormatter:
     """段落格式化器"""
     
     # 对话标记
@@ -31,33 +32,33 @@ class ParagraphFormatter:
     def __init__(self):
         pass
     
-    def format(self, text: str) -> str:
+    def format(self, markdown: str) -> str:
         """
-        对文本进行智能分段
+        对 Markdown 文本进行智能分段
         
         Args:
-            text: 原始文本
+            markdown: 原始 Markdown 文本
             
         Returns:
-            格式化后的文本
+            格式化后的 Markdown 文本
         """
-        if not text or not text.strip():
-            return text
+        if not markdown or not markdown.strip():
+            return markdown
         
         # 1. 预处理：统一换行符
-        text = text.replace('\r\n', '\n').replace('\r', '\n')
+        markdown = markdown.replace('\r\n', '\n').replace('\r', '\n')
         
         # 2. 如果已经有合理的分段，保留原有分段
-        if self._has_reasonable_paragraphs(text):
-            return self._clean_paragraphs(text)
+        if self._has_reasonable_paragraphs(markdown):
+            return self._clean_paragraphs(markdown)
         
-        # 3. 智能分段
-        paragraphs = self._smart_split(text)
+        # 3. 智能分段（保留 Markdown 格式）
+        paragraphs = self._smart_split(markdown)
         
         # 4. 后处理：合并过短的段落，拆分过长的段落
         paragraphs = self._post_process(paragraphs)
         
-        # 5. 组合成最终文本
+        # 5. 组合成最终 Markdown 文本（段落间用空行分隔）
         return '\n\n'.join(paragraphs)
     
     def _has_reasonable_paragraphs(self, text: str) -> bool:
@@ -248,74 +249,19 @@ class ParagraphFormatter:
 
 
 # 全局实例
-_formatter = ParagraphFormatter()
+_formatter = MarkdownParagraphFormatter()
 
 
-def format_paragraphs(text: str) -> str:
+def format_paragraphs(markdown: str) -> str:
     """
-    格式化段落（全局函数）
+    格式化段落（全局函数）- Markdown 格式
     
     Args:
-        text: 原始文本
+        markdown: 原始 Markdown 文本
         
     Returns:
-        格式化后的文本
+        格式化后的 Markdown 文本
     """
-    return _formatter.format(text)
+    return _formatter.format(markdown)
 
 
-def text_to_html(text: str) -> str:
-    """
-    将纯文本转换为 HTML 格式（用于前端 TipTap 编辑器）
-    
-    Args:
-        text: 纯文本（段落用 \n\n 分隔）
-        
-    Returns:
-        HTML 格式文本
-    """
-    if not text or not text.strip():
-        return '<p></p>'
-    
-    # 分割段落
-    paragraphs = text.split('\n\n')
-    
-    # 转换为 HTML
-    html_parts = []
-    for para in paragraphs:
-        para = para.strip()
-        if para:
-            # 将单个换行符转换为 <br>
-            para = para.replace('\n', '<br>')
-            html_parts.append(f'<p>{para}</p>')
-    
-    return ''.join(html_parts) if html_parts else '<p></p>'
-
-
-def html_to_text(html: str) -> str:
-    """
-    将 HTML 格式转换为纯文本（用于保存到数据库）
-    
-    Args:
-        html: HTML 格式文本
-        
-    Returns:
-        纯文本（段落用 \n\n 分隔）
-    """
-    if not html or not html.strip():
-        return ''
-    
-    import re
-    
-    # 移除 HTML 标签，保留内容
-    # 将 </p> 转换为 \n\n（段落分隔）
-    text = re.sub(r'</p>\s*<p>', '\n\n', html)
-    # 将 <br> 转换为 \n
-    text = re.sub(r'<br\s*/?>', '\n', text)
-    # 移除所有其他 HTML 标签
-    text = re.sub(r'<[^>]+>', '', text)
-    # 解码 HTML 实体
-    import html as html_module
-    text = html_module.unescape(text)
-    
-    return text.strip()

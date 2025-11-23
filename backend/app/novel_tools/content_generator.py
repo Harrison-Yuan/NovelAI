@@ -168,13 +168,40 @@ async def generate_chapter_content_tool(
         
         system_prompt = f"""你是一位专业的小说作家。请根据提供的信息，为当前章节生成精彩的正文内容。
 
-**要求**：
+**格式要求**：
+1. 使用 Markdown 格式输出
+2. 段落之间用空行分隔（\\n\\n）
+3. 直接输出章节正文，不要添加任何标题、说明或元信息
+
+**分段原则**（重要）：
+1. **对话分段**：每个人说话都要换行独立成段
+   示例：
+   "你觉得这一切会结束吗？"他轻声问道。
+   
+   "我不知道。"她的声音低得几乎听不见。
+
+2. **场景转换分段**：时间/地点变化时必须换行
+   示例：
+   他推开门，灰尘簌簌落下。
+   
+   第二天清晨，阳光洒进房间。
+
+3. **强调分段**：重要信息或短句独立成段，增强冲击力
+   示例：
+   他翻遍了所有抽屉，找遍了每个角落。
+   
+   它就这样消失了。
+   
+   连同她一起。
+
+4. **段落长度**：每段 150-300 字为宜，避免过长或过短
+
+**内容要求**：
 1. 字数：约 {target_word_count} 字
 2. {style_instruction}
 3. 保持与前文的连贯性
 4. 情节推进自然，人物刻画生动
 5. 语言流畅，富有感染力
-6. 直接输出章节正文，不要添加任何标题、说明或元信息
 
 **上下文信息**：
 {context}
@@ -223,10 +250,10 @@ async def generate_chapter_content_tool(
                         "total_length": len(generated_content)
                     })
         
-        # 智能分段处理
-        logger.info("开始智能分段处理...")
+        # 轻量级分段优化（温和模式，保留 AI 创作意图）
+        logger.info("开始轻量级分段优化...")
         formatted_content = format_paragraphs(generated_content)
-        logger.info(f"分段完成，原始段落数: {generated_content.count(chr(10))}, 格式化后: {formatted_content.count(chr(10))}")
+        logger.info(f"分段优化完成，段落数: {formatted_content.count(chr(10)) // 2 + 1}")
         
         # 发送完成事件
         if queue:

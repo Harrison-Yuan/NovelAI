@@ -2,6 +2,7 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import CharacterCount from '@tiptap/extension-character-count'
+import { Markdown } from 'tiptap-markdown'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
@@ -24,6 +25,11 @@ export function NovelEditor() {
         codeBlock: false, // 禁用代码块
         horizontalRule: false, // 禁用分割线
       }),
+      Markdown.configure({
+        html: false, // 禁用 HTML，只用 Markdown
+        transformPastedText: true, // 粘贴时转换为 Markdown
+        transformCopiedText: true, // 复制时转换为 Markdown
+      }),
       Placeholder.configure({
         placeholder: '　　开始书写你的故事...',
       }),
@@ -38,7 +44,8 @@ export function NovelEditor() {
       },
     },
     onUpdate: ({ editor }) => {
-      const content = editor.getHTML()
+      // 获取 Markdown 格式内容
+      const content = editor.storage.markdown.getMarkdown()
       if (currentChapter) {
         updateChapterContent(currentChapter.id, content)
       }
