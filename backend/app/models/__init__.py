@@ -350,8 +350,8 @@ class Character(Base):
     other = Column(Text, comment="其他信息")
     
     # 角色元数据
-    relationship = Column(String(50), comment="与主角的关系: Mentor, Enemy, Family, Lover等")
-    status = Column(String(50), comment="当前状态: Alive, Deceased, Missing")
+    character_relationship = Column(String(50), comment="与主角的关系: Mentor, Enemy, Family, Lover等")
+    character_status = Column(String(50), comment="当前状态: Alive, Deceased, Missing")
     
     # 扩展字段(JSON格式，支持未来扩展)
     character_extra = Column(JSON, default={}, comment="角色扩展字段")

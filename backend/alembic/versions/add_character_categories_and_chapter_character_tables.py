@@ -58,8 +58,8 @@ def upgrade():
     op.add_column('characters', sa.Column('category_id', sa.String(length=36), nullable=True, comment='所属分类ID (UUID)'))
     op.add_column('characters', sa.Column('appearance', sa.Text(), nullable=True, comment='外貌特征'))
     op.add_column('characters', sa.Column('other', sa.Text(), nullable=True, comment='其他信息'))
-    op.add_column('characters', sa.Column('relationship', sa.String(length=50), nullable=True, comment='与主角的关系'))
-    op.add_column('characters', sa.Column('status', sa.String(length=50), nullable=True, comment='当前状态'))
+    op.add_column('characters', sa.Column('character_relationship', sa.String(length=50), nullable=True, comment='与主角的关系'))
+    op.add_column('characters', sa.Column('character_status', sa.String(length=50), nullable=True, comment='当前状态'))
     op.create_index(op.f('ix_characters_category_id'), 'characters', ['category_id'], unique=False)
     op.create_foreign_key(None, 'characters', 'character_categories', ['category_id'], ['id'])
 
@@ -68,8 +68,8 @@ def downgrade():
     # 删除角色表的外键和新字段
     op.drop_constraint(None, 'characters', type_='foreignkey')
     op.drop_index(op.f('ix_characters_category_id'), table_name='characters')
-    op.drop_column('characters', 'status')
-    op.drop_column('characters', 'relationship')
+    op.drop_column('characters', 'character_status')
+    op.drop_column('characters', 'character_relationship')
     op.drop_column('characters', 'other')
     op.drop_column('characters', 'appearance')
     op.drop_column('characters', 'category_id')
