@@ -293,11 +293,27 @@ class MarkdownParagraphFormatter:
         return result
     
     def _is_dialogue(self, sentence: str) -> bool:
-        """判断是否为对话"""
+        """判断是否为纯对话（只有对话内容，没有动作描写）"""
         # 检查是否包含对话标记
+        has_dialogue = False
         for mark in self.DIALOGUE_MARKS:
             if mark in sentence:
-                return True
+                has_dialogue = True
+                break
+        
+        if not has_dialogue:
+            return False
+        
+        # 检查是否为纯对话（引号后没有动作描写）
+        # 如果引号后还有内容（除了标点），说明有动作描写，不应该独立成段
+        stripped = sentence.strip()
+        
+        # 检查是否以引号结尾（可能有标点）
+        if stripped.endswith('"') or stripped.endswith('"') or stripped.endswith('」') or stripped.endswith('』'):
+            # 纯对话，应该独立成段
+            return True
+        
+        # 引号后还有内容，说明有动作描写，不独立成段
         return False
     
     def _is_transition(self, sentence: str) -> bool:
