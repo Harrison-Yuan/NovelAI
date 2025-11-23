@@ -219,6 +219,20 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
 - 不要只返回文本描述，必须生成实际的工具调用任务
 - preview_mode 默认设为 false，直接创建
 - **重要**：在创建卷和章节之前，应该先使用 get_chapter_tree 工具查看现有的章节结构，避免重复创建
+
+**章节定位规则（超级简单）**：
+- **方式1（推荐）**：使用 chapter_id（从 get_chapter_tree 获取）
+- **方式2（简单）**：使用 volume_number + chapter_number
+  - 用户说"第二卷第一章" → volume_number=2, chapter_number=1
+  - 用户说"第一章"（默认第一卷） → volume_number=1, chapter_number=1
+- **方式3（兜底）**：使用 chapter_title（如"序章"）
+
+**示例**：
+```
+get_chapter_content(volume_number=2, chapter_number=1)  # 第二卷第一章
+generate_chapter_content(chapter_id="abc123")           # 使用章节ID
+```
+
 - **批量生成内容规则**：如果用户要求"为所有章节生成内容"或"批量生成章节内容"，必须：
   1. 第一个任务：使用 get_chapter_tree 获取所有章节
   2. 后续任务：为每个章节创建一个独立的 generate_chapter_content 任务

@@ -309,22 +309,23 @@ def create_chapter(
                     detail="卷不存在或无权访问"
                 )
         
-        # 获取下一个顺序号（确保用户隔离）
+        # 获取下一个全书顺序号
+        max_order = db.query(Chapter).filter(
+            Chapter.work_id == work_id,
+            Chapter.user_id == current_user.id
+        ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
+        next_order = (max_order[0] + 1) if max_order else 1
+        
+        # 获取卷内顺序号
         if chapter_data.volume_id:
-            # 如果指定了卷，获取该卷下的最大 order
-            max_order = db.query(Chapter).filter(
+            max_order_in_volume = db.query(Chapter).filter(
                 Chapter.work_id == work_id,
                 Chapter.volume_id == chapter_data.volume_id,
                 Chapter.user_id == current_user.id
-            ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
+            ).with_entities(Chapter.order_in_volume).order_by(Chapter.order_in_volume.desc()).first()
+            next_order_in_volume = (max_order_in_volume[0] + 1) if max_order_in_volume else 1
         else:
-            # 如果没有指定卷，获取该作品下的最大 order
-            max_order = db.query(Chapter).filter(
-                Chapter.work_id == work_id,
-                Chapter.user_id == current_user.id
-            ).with_entities(Chapter.order).order_by(Chapter.order.desc()).first()
-        
-        next_order = (max_order[0] + 1) if max_order else 1
+            next_order_in_volume = 1
         
         # 创建章节（字数默认为0，由前端更新）
         chapter = Chapter(
@@ -334,6 +335,7 @@ def create_chapter(
             title=chapter_data.title,
             content=chapter_data.content or "",
             order=next_order,
+            order_in_volume=next_order_in_volume,
             word_count=0
         )
         

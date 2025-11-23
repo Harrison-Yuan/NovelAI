@@ -158,10 +158,15 @@ async def get_chapter_tree_tool(
 - 续写参考："根据上一章内容继续写"、"接着第二章的剧情发展"
 - 内容修改："修改第二章的开头"、"优化第一章的描写"
 
-**查询方式**：
-- 使用 chapter_id（精确查询，推荐）
-- 使用 chapter_title（模糊匹配，如'第一章'、'序章'、'第1章'等）
-- 都不提供则返回最新章节
+**查询方式**（按优先级）：
+1. 使用 chapter_id（最精确，推荐）
+2. 使用 volume_number + chapter_number（卷号+章节号，简单明确）
+3. 使用 chapter_title（模糊匹配，兜底方案）
+
+**示例**：
+- 用户说"第二卷第一章" → volume_number=2, chapter_number=1
+- 用户说"第一章"（默认第一卷） → volume_number=1, chapter_number=1
+- 用户说"序章" → chapter_title="序章"
 
 **返回数据**：
 - 章节完整内容（content）
@@ -169,8 +174,7 @@ async def get_chapter_tree_tool(
 
 **注意**：
 - 一次只能查询一个章节
-- 如需查看多个章节或整体结构，请使用 get_chapter_tree 工具
-- 支持中文数字转换（"第一章" 等同于 "第1章"）""",
+- 如需查看多个章节或整体结构，请使用 get_chapter_tree 工具""",
     category="chapter",
     parameters=[
         {
@@ -182,13 +186,25 @@ async def get_chapter_tree_tool(
         {
             "name": "chapter_id",
             "type": "string",
-            "description": "章节ID（精确查询，优先使用）",
+            "description": "章节ID（最精确，优先使用）",
+            "required": False
+        },
+        {
+            "name": "volume_number",
+            "type": "integer",
+            "description": "卷号（第几卷，从1开始）",
+            "required": False
+        },
+        {
+            "name": "chapter_number",
+            "type": "integer",
+            "description": "章节号（卷内第几章，从1开始）",
             "required": False
         },
         {
             "name": "chapter_title",
             "type": "string",
-            "description": "章节标题（模糊匹配，如'第一章'、'序章'等）",
+            "description": "章节标题（模糊匹配，如'序章'等，兜底方案）",
             "required": False
         }
     ]
@@ -196,6 +212,8 @@ async def get_chapter_tree_tool(
 async def get_chapter_content_tool(
     work_id: str,
     chapter_id: Optional[str] = None,
+    volume_number: Optional[int] = None,
+    chapter_number: Optional[int] = None,
     chapter_title: Optional[str] = None,
     db: Session = None,
     user: User = None,
@@ -229,7 +247,7 @@ async def get_chapter_content_tool(
         # 获取章节
         chapter = None
         
-        # 1. 优先使用 chapter_id（精确查询）
+        # 策略1: 使用 chapter_id（最精确）
         if chapter_id:
             chapter = db.query(Chapter).filter(
                 Chapter.id == chapter_id,
@@ -243,7 +261,38 @@ async def get_chapter_content_tool(
                     error=f"未找到 ID 为 {chapter_id} 的章节"
                 )
         
-        # 2. 使用 chapter_title（模糊匹配）
+        # 策略2: 使用卷号+章节号（简单明确）
+        elif volume_number is not None and chapter_number is not None:
+            # 找到目标卷
+            volume = db.query(Volume).filter(
+                Volume.work_id == work_id,
+                Volume.user_id == user.id,
+                Volume.order == volume_number
+            ).first()
+            
+            if not volume:
+                return ToolResult(
+                    success=False,
+                    error=f"未找到第 {volume_number} 卷"
+                )
+            
+            # 直接查询卷内第N章
+            chapter = db.query(Chapter).filter(
+                Chapter.work_id == work_id,
+                Chapter.volume_id == volume.id,
+                Chapter.user_id == user.id,
+                Chapter.order_in_volume == chapter_number
+            ).first()
+            
+            if not chapter:
+                return ToolResult(
+                    success=False,
+                    error=f"第 {volume_number} 卷中未找到第 {chapter_number} 章"
+                )
+            
+            logger.info(f"✅ 通过卷号+章节号定位成功: 第{volume_number}卷第{chapter_number}章 → '{chapter.title}'")
+        
+        # 策略3: 使用 chapter_title（模糊匹配，兜底）
         elif chapter_title:
             # 先尝试精确匹配
             chapter = db.query(Chapter).filter(
