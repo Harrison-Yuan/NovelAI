@@ -133,7 +133,9 @@ function App() {
 
         {/* 右侧面板 - 根据选择的工具显示不同内容（在工具栏左侧），只在编辑页显示 */}
         {currentView === 'editor' && activeTool === 'ai-assistant' && <ChatPanel />}
-        {currentView === 'editor' && activeTool === 'characters' && <CharacterPanel />}
+        {currentView === 'editor' && activeTool === 'characters' && currentNovel && (
+          <CharacterPanel workId={currentNovel.id} />
+        )}
 
         {/* 右侧工具栏 - 固定在最右侧，只在编辑页显示 */}
         {currentView === 'editor' && currentNovel && (

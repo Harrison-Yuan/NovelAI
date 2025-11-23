@@ -42,7 +42,11 @@ export interface Character {
   chapterIds?: string[]  // 出现的章节ID列表
 }
 
-export function CharacterPanel() {
+interface CharacterPanelProps {
+  workId: string  // 当前作品ID
+}
+
+export function CharacterPanel({ workId }: CharacterPanelProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCharacter, setSelectedCharacter] = useState<Character | null>(null)
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
@@ -115,14 +119,30 @@ export function CharacterPanel() {
   }
   
   // 处理新建角色
-  const handleCreateCharacter = (categoryId: string) => {
-    const newCharacter: Character = {
-      id: Date.now().toString(),
-      name: '新角色',
-      categoryId,
+  const handleCreateCharacter = async (categoryId: string) => {
+    try {
+      // 调用API创建角色
+      const { createCharacter } = await import('@/api/character.api')
+      const result = await createCharacter({
+        name: '新角色',
+        work_id: workId,
+        category_id: categoryId
+      })
+      
+      // 添加到本地列表
+      const newCharacter: Character = {
+        id: result.id,
+        name: result.name,
+        categoryId,
+      }
+      setCharacters([...characters, newCharacter])
+      setSelectedCharacter(newCharacter)
+      
+      console.log('✅ 角色创建成功:', result)
+    } catch (error) {
+      console.error('创建角色失败:', error)
+      alert('创建角色失败，请重试')
     }
-    setCharacters([...characters, newCharacter])
-    setSelectedCharacter(newCharacter)
   }
 
   // 处理删除角色

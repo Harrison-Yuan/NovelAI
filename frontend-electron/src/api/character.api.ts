@@ -14,6 +14,26 @@ export interface CharacterChaptersResponse {
   total: number
 }
 
+export interface CreateCharacterRequest {
+  name: string
+  work_id: string
+  description?: string
+  category_id?: string
+}
+
+export interface CreateCharacterResponse {
+  id: string
+  name: string
+}
+
+/**
+ * 创建角色
+ */
+export const createCharacter = async (data: CreateCharacterRequest): Promise<CreateCharacterResponse> => {
+  const response = await apiClient.post('/api/characters/create', data)
+  return response.data?.data
+}
+
 /**
  * 获取角色提及的章节列表
  */
