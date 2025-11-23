@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from datetime import datetime
 import json
+from loguru import logger
 
 from app.api.deps import get_db, get_current_user
 from app.schemas.base import ApiResponse, PaginatedResponse
