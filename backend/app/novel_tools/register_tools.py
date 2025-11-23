@@ -24,10 +24,7 @@ from app.novel_tools.analyzer_tools import (
 from app.novel_tools.chapter_tools import (
     get_chapter_tree_tool,
     get_chapter_content_tool,
-    create_volume_tool,
-    create_chapter_tool,
     create_volumes_and_chapters_tool,
-    delete_volumes_and_chapters_tool,
     delete_chapter_tool,
     update_chapter_content_tool
 )
@@ -79,13 +76,10 @@ def register_novel_tools():
         analyze_consistency_tool,
         analyze_pacing_tool,
         analyze_content_tool,
-        # 章节管理工具
+        # 章节管理工具（5个核心工具）
         get_chapter_tree_tool,
         get_chapter_content_tool,
-        create_volume_tool,
-        create_chapter_tool,
         create_volumes_and_chapters_tool,
-        delete_volumes_and_chapters_tool,
         delete_chapter_tool,
         update_chapter_content_tool,
         # 内容生成工具
