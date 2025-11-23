@@ -21,6 +21,63 @@ from app.utils.paragraph_formatter import format_paragraphs
 logger = get_logger(__name__)
 router = APIRouter()
 
+
+# ===================== 辅助函数 =====================
+
+def reorder_volumes(db: Session, work_id: str, user_id: int):
+    """
+    重新排序卷的 order 字段，确保连续性
+    删除卷后调用此函数
+    """
+    volumes = db.query(Volume).filter(
+        Volume.work_id == work_id,
+        Volume.user_id == user_id
+    ).order_by(Volume.order).all()
+    
+    for idx, volume in enumerate(volumes, 1):
+        if volume.order != idx:
+            volume.order = idx
+    
+    db.commit()
+    logger.info(f"Reordered {len(volumes)} volumes for work {work_id}")
+
+
+def reorder_chapters_in_volume(db: Session, volume_id: str, user_id: int):
+    """
+    重新排序卷内章节的 order_in_volume 字段，确保连续性
+    删除章节后调用此函数
+    """
+    chapters = db.query(Chapter).filter(
+        Chapter.volume_id == volume_id,
+        Chapter.user_id == user_id
+    ).order_by(Chapter.order).all()
+    
+    for idx, chapter in enumerate(chapters, 1):
+        if chapter.order_in_volume != idx:
+            chapter.order_in_volume = idx
+    
+    db.commit()
+    logger.info(f"Reordered {len(chapters)} chapters in volume {volume_id}")
+
+
+def reorder_all_chapters(db: Session, work_id: str, user_id: int):
+    """
+    重新排序整个作品的章节 order 字段，确保连续性
+    删除章节后调用此函数
+    """
+    chapters = db.query(Chapter).filter(
+        Chapter.work_id == work_id,
+        Chapter.user_id == user_id
+    ).order_by(Chapter.order).all()
+    
+    for idx, chapter in enumerate(chapters, 1):
+        if chapter.order != idx:
+            chapter.order = idx
+    
+    db.commit()
+    logger.info(f"Reordered {len(chapters)} chapters for work {work_id}")
+
+
 # ===================== 卷管理端点 =====================
 
 @router.post("/works/{work_id}/volumes", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
@@ -245,14 +302,20 @@ def delete_volume(
                 detail=f"无法删除该卷：卷下还有 {chapter_count} 个章节，请先删除所有章节"
             )
         
+        # 保存卷的 order，用于后续重排序
+        deleted_order = volume.order
+        
         db.delete(volume)
         db.commit()
         
-        logger.info(f"Deleted volume: {volume_id} for work: {work_id}")
+        # 重新排序剩余的卷，确保 order 连续
+        reorder_volumes(db, work_id, current_user.id)
+        
+        logger.info(f"Deleted volume: {volume_id} (order={deleted_order}) for work: {work_id}, reordered remaining volumes")
         
         return {
             "success": True,
-            "message": "卷删除成功"
+            "message": "卷删除成功，已重新排序剩余卷"
         }
         
     except HTTPException:
@@ -675,14 +738,27 @@ def delete_chapter(
                 detail="章节不存在或无权访问"
             )
         
+        # 保存章节信息，用于后续重排序
+        deleted_volume_id = chapter.volume_id
+        deleted_order = chapter.order
+        deleted_order_in_volume = chapter.order_in_volume
+        
         db.delete(chapter)
         db.commit()
         
-        logger.info(f"Deleted chapter: {chapter_id} for work: {work_id}")
+        # 重新排序：
+        # 1. 重排序全书的章节 order
+        reorder_all_chapters(db, work_id, current_user.id)
+        
+        # 2. 如果章节属于某个卷，重排序该卷内的 order_in_volume
+        if deleted_volume_id:
+            reorder_chapters_in_volume(db, deleted_volume_id, current_user.id)
+        
+        logger.info(f"Deleted chapter: {chapter_id} (order={deleted_order}, order_in_volume={deleted_order_in_volume}) for work: {work_id}, reordered remaining chapters")
         
         return {
             "success": True,
-            "message": "章节删除成功"
+            "message": "章节删除成功，已重新排序剩余章节"
         }
         
     except HTTPException:
