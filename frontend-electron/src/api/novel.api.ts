@@ -41,7 +41,7 @@ export const novelApi = {
   // 获取单个章节
   async getChapter(workId: string, chapterId: string): Promise<Chapter> {
     const response = await apiClient.get(`/api/works/${workId}/chapters/${chapterId}`)
-    return response.data
+    return response.data?.data || response.data
   },
 
   // 创建章节

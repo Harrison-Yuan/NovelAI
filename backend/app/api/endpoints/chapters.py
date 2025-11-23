@@ -404,6 +404,48 @@ def get_chapters(
             detail=f"获取章节列表失败: {str(e)}"
         )
 
+@router.get("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
+def get_chapter(
+    work_id: str,
+    chapter_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取单个章节的详细信息
+    
+    - **work_id**: 作品ID
+    - **chapter_id**: 章节ID
+    """
+    try:
+        # 验证章节存在且属于当前用户
+        chapter = db.query(Chapter).filter(
+            Chapter.id == chapter_id,
+            Chapter.work_id == work_id,
+            Chapter.user_id == current_user.id
+        ).first()
+        
+        if not chapter:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="章节不存在或无权访问"
+            )
+        
+        return {
+            "success": True,
+            "message": "获取章节成功",
+            "data": ChapterResponse.from_orm(chapter)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get chapter: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取章节失败: {str(e)}"
+        )
+
 @router.put("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
 def update_chapter(
     work_id: str,
