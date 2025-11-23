@@ -435,12 +435,17 @@ def update_chapter(
         # 更新字段（字数由前端通过 save_chapter_content 接口更新）
         if chapter_data.title is not None:
             chapter.title = chapter_data.title
-        if chapter_data.content is not None:
+        if chapter_data.content:
             # 轻量级分段优化（Markdown 格式）
             formatted_content = format_paragraphs(chapter_data.content)
+            
+            # 计算字数（与前端统一：中文字符 + 英文单词）
+            from app.utils.word_counter import count_words
+            calculated_word_count = count_words(formatted_content)
+            
             chapter.content = formatted_content
-            chapter.word_count = len(formatted_content)
-            logger.info(f"Markdown 分段优化完成: 章节 {chapter_id}")
+            chapter.word_count = calculated_word_count
+            logger.info(f"Markdown 分段优化完成: 章节 {chapter_id}, 字数: {calculated_word_count}")
         if chapter_data.volume_id is not None:
             chapter.volume_id = chapter_data.volume_id
         if chapter_data.order is not None:
@@ -503,9 +508,13 @@ async def save_chapter_content(
         formatted_content = format_paragraphs(content)
         logger.info(f"Markdown 分段优化完成: 章节 {chapter_id}, 段落数: {formatted_content.count(chr(10)) // 2 + 1}")
         
+        # 计算字数（与前端统一：中文字符 + 英文单词）
+        from app.utils.word_counter import count_words
+        calculated_word_count = count_words(formatted_content)
+        
         # 更新章节内容和字数（存储 Markdown）
         chapter.content = formatted_content
-        chapter.word_count = len(formatted_content)
+        chapter.word_count = calculated_word_count
         chapter.updated_at = datetime.utcnow()
         
         db.commit()
