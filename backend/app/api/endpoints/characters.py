@@ -836,6 +836,8 @@ def get_character_chapters(
 ):
     """获取角色出现的章节列表"""
     try:
+        logger.info(f"获取角色提及章节: character_id={character_id}, user_id={current_user.id}")
+        
         # 验证角色所有权
         character = db.query(Character).filter(
             Character.id == character_id,
@@ -859,14 +861,18 @@ def get_character_chapters(
             ChapterCharacter.user_id == current_user.id
         ).order_by(Chapter.order).all()
         
+        logger.info(f"查询到 {len(chapter_mentions)} 个提及章节")
+        
         chapters = [{
             "id": chapter.id,
             "title": chapter.title,
             "order": chapter.order,
             "volume_id": chapter.volume_id,
             "volume_title": volume.title if volume else None,
-            "mentioned_at": mention.created_at
+            "mentioned_at": mention.created_at.isoformat() if mention.created_at else None
         } for mention, chapter, volume in chapter_mentions]
+        
+        logger.info(f"返回章节列表: {len(chapters)} 个章节")
         
         return ApiResponse(
             success=True,
