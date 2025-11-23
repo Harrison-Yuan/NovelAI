@@ -43,20 +43,28 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
   const loadMentionedChapters = async () => {
     setLoadingChapters(true)
     try {
-      // TODO: 调用API获取提及章节列表
-      // const response = await api.get(`/characters/${character.id}/mentioned-chapters`)
-      // setMentionedChapters(response.data)
+      // 调用API获取提及章节列表
+      const token = localStorage.getItem('token')
+      const response = await fetch(`http://localhost:8000/api/characters/${character.id}/chapters`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      })
       
-      // 临时模拟数据
-      setTimeout(() => {
-        setMentionedChapters([
-          { id: '1', title: '第一章 开端', volume_title: '第一卷', order: 1 },
-          { id: '3', title: '第三章 相遇', volume_title: '第一卷', order: 3 },
-        ])
-        setLoadingChapters(false)
-      }, 500)
+      if (!response.ok) {
+        throw new Error('获取提及章节失败')
+      }
+      
+      const result = await response.json()
+      if (result.success && result.data?.items) {
+        setMentionedChapters(result.data.items)
+      } else {
+        setMentionedChapters([])
+      }
     } catch (error) {
       console.error('加载提及章节失败:', error)
+      setMentionedChapters([])
+    } finally {
       setLoadingChapters(false)
     }
   }
@@ -121,6 +129,9 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
             placeholder="输入角色名称"
             className="text-sm"
           />
+          <p className="text-xs text-gray-500 mt-1">
+            💡 修改名称会自动更新提及关系，但不会修改章节内容
+          </p>
         </div>
 
         {/* 与主角的关系 */}
