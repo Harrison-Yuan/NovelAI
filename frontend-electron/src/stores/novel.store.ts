@@ -157,22 +157,32 @@ export const useNovelStore = create<NovelState>()(
           
           try {
             // 从服务器重新获取所有章节
-            const chapters = await novelApi.getChapters(currentNovel.id)
+            const rawChapters = await novelApi.getChapters(currentNovel.id)
+            
+            // 转换字段名：后端蛇形 -> 前端驼峰
+            const chapters = rawChapters.map(ch => ({
+              id: ch.id,
+              title: ch.title,
+              content: ch.content,
+              order: ch.order,
+              wordCount: (ch as any).word_count || ch.wordCount || 0,
+              createdAt: (ch as any).created_at || ch.createdAt,
+              updatedAt: (ch as any).updated_at || ch.updatedAt,
+              volumeId: (ch as any).volume_id || ch.volumeId || null
+            }))
             
             // 找到目标章节
             const refreshedChapter = chapters.find(ch => ch.id === chapterId)
-            if (!refreshedChapter) return
+            if (!refreshedChapter) {
+              console.warn(`章节 ${chapterId} 未找到`)
+              return
+            }
             
-            // 更新 currentNovel 中的章节列表
-            const updatedChapters = currentNovel.chapters.map(ch =>
-              ch.id === chapterId ? refreshedChapter : ch
-            )
-            
-            // 更新状态
+            // 完全替换章节列表（保持最新数据）
             set({
               currentNovel: {
                 ...currentNovel,
-                chapters: updatedChapters
+                chapters: chapters
               },
               currentChapter: refreshedChapter
             })
