@@ -455,13 +455,13 @@ async def _modify_worldbuilding(db: Session, user: User, action: str, work_id: s
 
 # ==================== 生成实现函数（示例） ====================
 
-async def _generate_chapter(db: Session, user: User, work_id: str, chapter_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
+async def _generate_chapter(db: Session, user: User, work_id: str, resource_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
     """生成章节内容"""
     from app.novel_tools.unified_chapter_tools import generate_content_tool
     return await generate_content_tool(
         content_type="chapter",
         work_id=work_id,
-        chapter_id=chapter_id,
+        chapter_id=resource_id,  # resource_id 就是 chapter_id
         target_word_count=target_length,
         requirements=requirements,
         context=context,
@@ -470,13 +470,13 @@ async def _generate_chapter(db: Session, user: User, work_id: str, chapter_id: s
     )
 
 
-async def _generate_dialogue(db: Session, user: User, work_id: str, chapter_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
+async def _generate_dialogue(db: Session, user: User, work_id: str, resource_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
     """生成对话"""
     from app.novel_tools.unified_chapter_tools import generate_content_tool
     return await generate_content_tool(
         content_type="dialogue",
         work_id=work_id,
-        chapter_id=chapter_id,
+        chapter_id=resource_id,
         target_word_count=target_length,
         requirements=requirements,
         context=context,
@@ -485,13 +485,13 @@ async def _generate_dialogue(db: Session, user: User, work_id: str, chapter_id: 
     )
 
 
-async def _generate_description(db: Session, user: User, work_id: str, chapter_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
+async def _generate_description(db: Session, user: User, work_id: str, resource_id: str, target_length: int, requirements: str, context: str) -> ToolResult:
     """生成描述"""
     from app.novel_tools.unified_chapter_tools import generate_content_tool
     return await generate_content_tool(
         content_type="description",
         work_id=work_id,
-        chapter_id=chapter_id,
+        chapter_id=resource_id,
         target_word_count=target_length,
         requirements=requirements,
         context=context,
