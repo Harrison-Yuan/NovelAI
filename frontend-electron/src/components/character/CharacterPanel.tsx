@@ -81,15 +81,31 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   }))
 
   // 处理新建分类
-  const handleCreateCategory = () => {
-    const newCategory: CharacterCategory = {
-      id: Date.now().toString(),
-      name: '新分类',
-      order: categories.length + 1,
+  const handleCreateCategory = async () => {
+    try {
+      // 调用API创建分类
+      const { createCategory } = await import('@/api/character.api')
+      const result = await createCategory({
+        name: '新分类',
+        work_id: workId,
+        order: categories.length + 1
+      })
+      
+      // 添加到本地列表
+      const newCategory: CharacterCategory = {
+        id: result.id,
+        name: result.name,
+        order: result.order,
+      }
+      setCategories([...categories, newCategory])
+      setEditingCategoryId(newCategory.id)
+      setEditingCategoryName(newCategory.name)
+      
+      console.log('✅ 分类创建成功:', result)
+    } catch (error) {
+      console.error('创建分类失败:', error)
+      alert('创建分类失败，请重试')
     }
-    setCategories([...categories, newCategory])
-    setEditingCategoryId(newCategory.id)
-    setEditingCategoryName(newCategory.name)
   }
   
   // 处理编辑分类名称

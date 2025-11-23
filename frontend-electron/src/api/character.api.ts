@@ -26,6 +26,28 @@ export interface CreateCharacterResponse {
   name: string
 }
 
+export interface CreateCategoryRequest {
+  name: string
+  work_id?: string
+  order?: number
+}
+
+export interface CreateCategoryResponse {
+  id: string
+  name: string
+  order: number
+}
+
+/**
+ * 创建角色分类
+ */
+export const createCategory = async (data: CreateCategoryRequest): Promise<CreateCategoryResponse> => {
+  const response = await apiClient.post('/api/characters/categories/create', null, {
+    params: data
+  })
+  return response.data?.data
+}
+
 /**
  * 创建角色
  */
