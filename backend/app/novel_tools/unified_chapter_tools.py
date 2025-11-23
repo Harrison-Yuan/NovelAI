@@ -454,8 +454,15 @@ async def _generate_chapter_content(
         prompt += f"\n上下文：{context}"
     
     # 调用 LLM 生成
+    # 根据目标字数计算 max_tokens（中文约 1.5 tokens/字，加上标点和格式）
+    estimated_tokens = int(target_word_count * 2.5)  # 留出足够空间
+    max_tokens = max(estimated_tokens, 4000)  # 至少 4000 tokens
+    
     llm = get_llm_provider()
-    response = await llm.chat([Message(role="user", content=prompt)])
+    response = await llm.chat(
+        [Message(role="user", content=prompt)],
+        max_tokens=max_tokens
+    )
     
     generated_content = response.content.strip()
     
