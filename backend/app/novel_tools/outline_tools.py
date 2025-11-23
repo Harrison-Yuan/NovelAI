@@ -588,23 +588,29 @@ def search_outline_chapters(
 
 @tool(
     name="get_outline_templates",
-    description="""获取大纲模板库中的模板列表。
+    description="""获取系统模板库中的大纲模板列表（不是作品的大纲）。
 
-**与 get_all_outlines 的区别**：
+**重要说明**：
+- 这是系统提供的通用模板库，供所有用户参考使用
+- 模板是独立的，不属于任何具体作品
+- 用户可以基于模板创建自己作品的大纲
+
+**与其他工具的区别**：
 - get_all_outlines：获取用户创建的所有大纲（用于写作的实际大纲）
-- get_outline_templates：获取模板库中的模板（用于参考和复用的模板）
+- get_work_outlines：获取指定作品的大纲（作品专属）
+- get_outline_templates：获取系统模板库的模板（通用参考）
 
 **使用场景**：
-- 查看可用的大纲模板："有哪些大纲模板？"、"列出所有模板"
-- 选择合适的模板："有没有玄幻类的大纲模板？"、"推荐一个适合新手的模板"
-- 了解模板特点："这个模板适合什么类型的小说？"
+- 查看模板库："有哪些大纲模板？"、"模板中心有多少模板？"
+- 选择模板："有没有玄幻类的大纲模板？"、"推荐一个适合新手的模板"
+- 了解模板："这个模板适合什么类型的小说？"
 
 **返回数据**：
 - 模板ID、名称、描述
-- 分类（general/detailed/opening）、作者、使用次数
-- 是否包含思维导图
+- 分类（general/detailed/opening）、作者、来源
+- 使用次数、是否包含思维导图
 
-**注意**：返回的是模板列表，如需查看具体模板的详细内容，请使用 get_outline_template_detail 工具。""",
+**注意**：返回的是模板列表，如需查看具体模板的详细内容，请使用 get_outline_detail 工具。""",
     category="outline",
     parameters=[
         {
@@ -658,10 +664,24 @@ async def get_outline_templates_tool(
         
         logger.info(f"获取大纲模板成功: count={len(templates)}, category={category}")
         
+        # 构建详细的返回消息
+        if len(templates) == 0:
+            message = "模板中心暂无大纲模板"
+        else:
+            message = f"模板中心共有 {len(templates)} 个大纲模板可供选择"
+            if category:
+                message += f"（分类：{category}）"
+            
+            # 列出模板名称
+            template_names = [t["name"] for t in templates[:5]]  # 最多显示5个
+            message += "，包括：" + "、".join(template_names)
+            if len(templates) > 5:
+                message += f" 等{len(templates)}个模板"
+        
         return ToolResult(
             success=True,
             data=templates,
-            message=f"找到 {len(templates)} 个大纲模板" + (f"（分类：{category}）" if category else "")
+            message=message
         )
         
     except Exception as e:
