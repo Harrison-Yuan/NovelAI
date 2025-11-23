@@ -75,14 +75,36 @@ class MarkdownParagraphFormatter:
         return False
     
     def _clean_paragraphs(self, text: str) -> str:
-        """清理已有的段落格式"""
+        """清理段落：移除多余空行，修复引号分离问题"""
         lines = text.split('\n')
         paragraphs = []
         
-        for line in lines:
-            line = line.strip()
-            if line:
-                paragraphs.append(line)
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            if not line:
+                i += 1
+                continue
+            
+            # 检查是否是孤立的引号
+            if line in ['"', '"', '"', "'", "'", "'"]:
+                # 尝试与前一段合并
+                if paragraphs:
+                    paragraphs[-1] += line
+                i += 1
+                continue
+            
+            # 检查是否以孤立引号开头
+            if line.startswith(('"', '"', '"')) and len(line) <= 2:
+                # 与下一行合并
+                if i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    if next_line:
+                        line = line + next_line
+                        i += 1
+            
+            paragraphs.append(line)
+            i += 1
         
         return '\n\n'.join(paragraphs)
     
@@ -162,11 +184,40 @@ class MarkdownParagraphFormatter:
         return paragraphs
     
     def _split_sentences(self, text: str) -> List[str]:
-        """按句子分割文本"""
+        """按句子分割文本，保持对话和动作描写的完整性"""
         # 使用正则表达式分割句子（保留标点）
         pattern = r'([^。！？…]+[。！？…]+|[^。！？…]+$)'
         sentences = re.findall(pattern, text)
-        return [s.strip() for s in sentences if s.strip()]
+        
+        # 合并对话和紧随的动作描写
+        result = []
+        i = 0
+        while i < len(sentences):
+            sentence = sentences[i].strip()
+            if not sentence:
+                i += 1
+                continue
+            
+            # 如果是对话，检查下一句是否是动作描写
+            if self._is_dialogue(sentence):
+                # 合并后续的动作描写（如"他说道"、"她笑了"等）
+                combined = sentence
+                j = i + 1
+                while j < len(sentences):
+                    next_sentence = sentences[j].strip()
+                    # 如果下一句是短句且不是对话，可能是动作描写
+                    if not self._is_dialogue(next_sentence) and len(next_sentence) < 30:
+                        combined += next_sentence
+                        j += 1
+                    else:
+                        break
+                result.append(combined)
+                i = j
+            else:
+                result.append(sentence)
+                i += 1
+        
+        return result
     
     def _is_dialogue(self, sentence: str) -> bool:
         """判断是否为对话"""
