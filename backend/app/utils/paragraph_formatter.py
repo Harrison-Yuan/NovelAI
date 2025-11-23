@@ -48,18 +48,63 @@ class MarkdownParagraphFormatter:
         # 1. 预处理：统一换行符
         markdown = markdown.replace('\r\n', '\n').replace('\r', '\n')
         
-        # 2. 如果已经有合理的分段，保留原有分段
+        # 2. 先修复引号分离问题（无论是否有合理分段）
+        markdown = self._fix_quote_separation(markdown)
+        
+        # 3. 如果已经有合理的分段，只做清理
         if self._has_reasonable_paragraphs(markdown):
             return self._clean_paragraphs(markdown)
         
-        # 3. 智能分段（保留 Markdown 格式）
+        # 4. 智能分段（保留 Markdown 格式）
         paragraphs = self._smart_split(markdown)
         
-        # 4. 后处理：合并过短的段落，拆分过长的段落
+        # 5. 后处理：合并过短的段落，拆分过长的段落
         paragraphs = self._post_process(paragraphs)
         
-        # 5. 组合成最终 Markdown 文本（段落间用空行分隔）
+        # 6. 组合成最终 Markdown 文本（段落间用空行分隔）
         return '\n\n'.join(paragraphs)
+    
+    def _fix_quote_separation(self, text: str) -> str:
+        """修复引号分离问题"""
+        lines = text.split('\n')
+        result = []
+        
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            
+            # 跳过空行
+            if not line:
+                result.append('')
+                i += 1
+                continue
+            
+            # 检查是否是孤立的引号
+            if line in ['"', '"', '"', "'", "'", "'"]:
+                # 尝试与前一行合并
+                if result and result[-1]:
+                    result[-1] += line
+                # 如果前一行是空行，尝试与下一行合并
+                elif i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    if next_line:
+                        lines[i + 1] = line + next_line
+                i += 1
+                continue
+            
+            # 检查是否以孤立引号开头（引号后只有空格或换行）
+            if line in ['"', '"', '"', "'", "'", "'"]:
+                # 与下一行合并
+                if i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    if next_line:
+                        line = line + next_line
+                        i += 1
+            
+            result.append(line)
+            i += 1
+        
+        return '\n'.join(result)
     
     def _has_reasonable_paragraphs(self, text: str) -> bool:
         """检查文本是否已有合理的分段"""
@@ -75,36 +120,14 @@ class MarkdownParagraphFormatter:
         return False
     
     def _clean_paragraphs(self, text: str) -> str:
-        """清理段落：移除多余空行，修复引号分离问题"""
+        """清理段落：移除多余空行，保持合理分段"""
         lines = text.split('\n')
         paragraphs = []
         
-        i = 0
-        while i < len(lines):
-            line = lines[i].strip()
-            if not line:
-                i += 1
-                continue
-            
-            # 检查是否是孤立的引号
-            if line in ['"', '"', '"', "'", "'", "'"]:
-                # 尝试与前一段合并
-                if paragraphs:
-                    paragraphs[-1] += line
-                i += 1
-                continue
-            
-            # 检查是否以孤立引号开头
-            if line.startswith(('"', '"', '"')) and len(line) <= 2:
-                # 与下一行合并
-                if i + 1 < len(lines):
-                    next_line = lines[i + 1].strip()
-                    if next_line:
-                        line = line + next_line
-                        i += 1
-            
-            paragraphs.append(line)
-            i += 1
+        for line in lines:
+            line = line.strip()
+            if line:
+                paragraphs.append(line)
         
         return '\n\n'.join(paragraphs)
     
