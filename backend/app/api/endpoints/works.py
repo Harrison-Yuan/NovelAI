@@ -32,14 +32,126 @@ router = APIRouter()
 # 创建资源所有权验证器
 validate_work_ownership = validate_resource_ownership(Work)
 
+
+# ===================== 作品索引构建 =====================
+
+async def _build_work_index_async(work_id: str, user_id: int):
+    """
+    异步构建作品级索引
+    类似 Cursor 的项目打开时索引构建
+    
+    包含两个步骤：
+    1. 构建作品级索引（元数据）
+    2. 触发 Cursor-like 索引器（章节内容索引）
+    """
+    try:
+        from app.core.database import SessionLocal
+        from app.services.search.work_index_builder import get_work_index_builder
+        from app.services.search.cursor_like_indexer import get_cursor_indexer
+        
+        logger.info(f"开始构建作品索引: work_id={work_id}, user_id={user_id}")
+        
+        # 创建独立的数据库会话
+        db = SessionLocal()
+        try:
+            # 步骤1: 构建作品级索引（元数据）
+            index_builder = await get_work_index_builder()
+            work_index = await index_builder.build_work_index(db, work_id, user_id)
+            
+            logger.info(f"作品级索引构建完成: work_id={work_id}")
+            
+            # 步骤2: 触发 Cursor-like 索引器（章节内容索引）
+            indexer = await get_cursor_indexer()
+            await indexer.on_conversation_start(user_id, work_id)
+            
+            logger.info(f"章节内容索引构建完成: work_id={work_id}")
+            
+        finally:
+            db.close()
+            
+    except Exception as e:
+        logger.error(f"作品索引构建失败: work_id={work_id}, error={e}")
+
+
+@router.get("/{work_id}/index-status")
+async def get_work_index_status(
+    work_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取作品索引状态
+    """
+    try:
+        # 验证作品所有权
+        work = db.query(Work).filter(
+            Work.id == work_id,
+            Work.user_id == current_user.id
+        ).first()
+        
+        if not work:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="作品不存在或您无权访问"
+            )
+        
+        from app.services.search.faiss_local_search import get_faiss_search
+        faiss_search = await get_faiss_search()
+        
+        # 检查作品是否有索引
+        # 简单检查：查询作品的章节数和已索引章节数
+        from app.models import Chapter
+        total_chapters = db.query(Chapter).filter(
+            Chapter.work_id == work_id,
+            Chapter.user_id == current_user.id
+        ).count()
+        
+        # 检查 Faiss 索引中的章节数
+        indexed_count = 0
+        if faiss_search and hasattr(faiss_search, 'id_to_metadata'):
+            for chapter_id, metadata in faiss_search.id_to_metadata.items():
+                if metadata.get('work_id') == work_id:
+                    indexed_count += 1
+        
+        # 判断索引状态
+        if total_chapters == 0:
+            status_text = "empty"  # 空作品
+        elif indexed_count == 0:
+            status_text = "pending"  # 待索引
+        elif indexed_count < total_chapters:
+            status_text = "building"  # 构建中
+        else:
+            status_text = "completed"  # 已完成
+        
+        return {
+            "success": True,
+            "data": {
+                "work_id": work_id,
+                "index_status": status_text,
+                "total_chapters": total_chapters,
+                "indexed_chapters": indexed_count,
+                "progress": round(indexed_count / max(total_chapters, 1) * 100, 2)
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取作品索引状态失败: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取索引状态失败: {str(e)}"
+        )
+
 @router.post("/create", response_model=WorkDetailResponse, status_code=status.HTTP_201_CREATED)
-def create_work(
+async def create_work(
     work_data: WorkCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
     创建新作品（包含基本信息和世界观构建）
+    同时自动构建作品级索引
     """
     try:
         # 创建作品基本信息
@@ -61,9 +173,30 @@ def create_work(
         
         logger.info(f"Created work: {work.id} for user: {current_user.id}")
         
+        # 如果包含世界观数据，创建世界观记录
+        if work_data.worldbuilding:
+            from app.models import WorkWorldBuilding
+            worldbuilding = WorkWorldBuilding(
+                work_id=work.id,
+                user_id=current_user.id,
+                environment_setting=work_data.worldbuilding.environment_setting,
+                social_structure=work_data.worldbuilding.social_structure,
+                rule_system=work_data.worldbuilding.rule_system,
+                historical_background=work_data.worldbuilding.historical_background,
+                worldbuilding_extra=work_data.worldbuilding.worldbuilding_extra or {}
+            )
+            db.add(worldbuilding)
+            db.commit()
+            logger.info(f"Created worldbuilding for work: {work.id}")
+        
+        # 异步构建作品级索引（不阻塞响应）
+        asyncio.create_task(_build_work_index_async(work.id, current_user.id))
+        
+        logger.info(f"Triggered work index building for: {work.id}")
+        
         return {
             "success": True,
-            "message": "作品创建成功",
+            "message": "作品创建成功，正在构建索引...",
             "data": {
                 "id": work.id,
                 "work_name": work.work_name,
@@ -75,7 +208,8 @@ def create_work(
                 "core_theme": work.core_theme,
                 "basic_info_extra": work.basic_info_extra,
                 "created_at": work.created_at.isoformat(),
-                "updated_at": work.updated_at.isoformat()
+                "updated_at": work.updated_at.isoformat(),
+                "index_status": "building"  # 索引构建状态
             }
         }
         

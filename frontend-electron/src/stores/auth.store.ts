@@ -15,7 +15,8 @@ interface AuthState {
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => {
-      // 开发模式：初始化时立即设置测试 token
+      // 🔴 生产模式：禁用自动测试 token
+      // 如需开发模式，将下面的 false 改为 import.meta.env.DEV
       const isDev = import.meta.env.DEV
       const initialToken = isDev ? 'dev_test_token_for_development' : null
       

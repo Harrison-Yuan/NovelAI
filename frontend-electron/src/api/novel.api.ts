@@ -17,7 +17,7 @@ export const novelApi = {
 
   // 创建作品
   async createWork(data: Partial<Novel>): Promise<Novel> {
-    const response = await apiClient.post('/api/works', data)
+    const response = await apiClient.post('/api/works/create', data)
     return response.data.data
   },
 

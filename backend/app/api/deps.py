@@ -34,33 +34,41 @@ def get_current_user(
     """
     获取当前登录用户
     """
+    from app.core.logging_config import get_logger
+    logger = get_logger(__name__)
+    
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="无效的身份验证凭据",
         headers={"WWW-Authenticate": "Bearer"},
     )
     
-    # 开发模式：支持测试 token
-    if ENV == "development" and token == "dev_test_token_for_development":
-        # 返回或创建测试用户
-        test_user = db.query(User).filter(User.email == "test@example.com").first()
-        if not test_user:
-            test_user = User(
-                email="test@example.com",
-                name="Test User",
-                password="",  # 测试用户无需密码
-                is_admin=False
-            )
-            db.add(test_user)
-            db.commit()
-            db.refresh(test_user)
-        return test_user
-    
     try:
+        # 开发模式：支持测试 token
+        if ENV == "development" and token == "dev_test_token_for_development":
+            logger.info("开发模式：使用测试 token")
+            # 返回或创建测试用户
+            test_user = db.query(User).filter(User.email == "test@example.com").first()
+            if not test_user:
+                # 创建测试用户
+                from app.core.security import get_password_hash
+                test_user = User(
+                    email="test@example.com",
+                    name="Test User",
+                    password=get_password_hash("test123")
+                )
+                db.add(test_user)
+                db.commit()
+                db.refresh(test_user)
+                logger.info(f"创建测试用户: id={test_user.id}")
+            return test_user
+        
         # 解码JWT
+        logger.info(f"开始解码token: {token[:20]}...")
         payload = jwt.decode(
             token, SECRET_KEY, algorithms=[ALGORITHM]
         )
+        logger.info(f"Token解码成功，payload: {payload}")
         
         # 从令牌获取用户标识（sub字段）- 可能是email或id
         sub = payload.get("sub")
@@ -73,19 +81,26 @@ def get_current_user(
         try:
             if isinstance(sub, int) or (isinstance(sub, str) and sub.isdigit()):
                 user_id = int(sub)
+                logger.info(f"按ID查找用户: {user_id}")
                 user = db.query(User).filter(User.id == user_id).first()
             else:
                 # 否则按邮箱查找
+                logger.info(f"按邮箱查找用户: {sub}")
                 user = db.query(User).filter(User.email == sub).first()
         except ValueError:
             # 如果转换失败，按邮箱查找
+            logger.info(f"转换失败，按邮箱查找用户: {sub}")
             user = db.query(User).filter(User.email == sub).first()
             
         if user is None:
+            logger.warning(f"未找到用户: sub={sub}")
             raise credentials_exception
+        
+        logger.info(f"找到用户: id={user.id}, email={user.email}")
             
         token_data = TokenPayload(sub=sub, exp=payload.get("exp"))
-    except (JWTError, ValidationError):
+    except (JWTError, ValidationError) as e:
+        logger.error(f"Token解码失败: {str(e)}")
         raise credentials_exception
     
     return user

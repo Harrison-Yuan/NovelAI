@@ -291,6 +291,25 @@ class ChapterAnalyzer:
             return 'action'    # 动作为主
         else:
             return 'description'  # 描述为主
+    
+    def extract_plot_keywords(self, content: str) -> List[str]:
+        """提取情节关键词（用于情节线识别）"""
+        plot_keywords = []
+        
+        # 情节类型关键词
+        keyword_patterns = {
+            '复仇': ['复仇', '报仇', '仇恨'],
+            '感情': ['爱情', '恋人', '喜欢'],
+            '成长': ['突破', '修炼', '进阶'],
+            '探索': ['探索', '寻找', '发现'],
+            '战斗': ['战斗', '对决', '交手']
+        }
+        
+        for plot_type, keywords in keyword_patterns.items():
+            if any(kw in content for kw in keywords):
+                plot_keywords.append(plot_type)
+        
+        return plot_keywords
 
 
 # 全局单例

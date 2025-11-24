@@ -28,7 +28,17 @@ export const isAuthenticatedAtom = atom(
 export const initAuth = atom(
   null,
   async (get, set) => {
-    if (localStorage.getItem('token')) {
+    const token = localStorage.getItem('token');
+    if (token) {
+      // 检查是否是无效的测试 token
+      if (token.startsWith('dev_test_token') || token.length < 50) {
+        console.warn('检测到无效的测试 token，已自动清除');
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
+        set(userAtom, null);
+        return;
+      }
+      
       try {
         set(loadingAtom, true);
         const response = await getCurrentUser();
