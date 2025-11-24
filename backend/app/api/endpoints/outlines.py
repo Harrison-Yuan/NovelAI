@@ -316,21 +316,18 @@ def get_outline_template_detail(
         elif mindmap and not mindmap.get("topic"):
             mindmap = None
         
-        # 构建响应数据（直接使用字典，包含所有字段）
+        # 构建响应数据（去除重复字段，只保留必要信息）
         template_data = {
             "id": outline.id,
             "title": outline.title,
-            "name": outline.title,
             "description": outline.generation_prompt or "",
-            "structure": outline.structure,
-            "generation_prompt": outline.generation_prompt,
-            "generation_context": outline.generation_context,
             "category": context.get("category", "general"),
             "author": context.get("author", "阅文创作"),
             "source": context.get("source", "yuewen"),
-            "usageCount": context.get("usage_count", 0),
-            "mindMap": mindmap,  # 可能是 None 或有效的 mindmap 对象
+            "mindMap": mindmap,  # 思维导图数据
+            "structure": outline.structure,  # 结构化数据
             "isTemplate": True,
+            "usageCount": context.get("usage_count", 0),
             "created_at": outline.created_at.isoformat() if outline.created_at else None,
             "updated_at": outline.updated_at.isoformat() if outline.updated_at else None,
         }

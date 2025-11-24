@@ -10,6 +10,7 @@ import { HomePage } from './components/pages/HomePage'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { CharacterPanel } from './components/character/CharacterPanel'
+import { OutlinePanel } from './components/outline/OutlinePanel'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
@@ -135,6 +136,9 @@ function App() {
         {currentView === 'editor' && activeTool === 'ai-assistant' && <ChatPanel />}
         {currentView === 'editor' && activeTool === 'characters' && currentNovel && (
           <CharacterPanel workId={currentNovel.id} />
+        )}
+        {currentView === 'editor' && activeTool === 'outline' && (
+          <OutlinePanel onClose={() => setActiveTool(null)} />
         )}
 
         {/* 右侧工具栏 - 固定在最右侧，只在编辑页显示 */}
