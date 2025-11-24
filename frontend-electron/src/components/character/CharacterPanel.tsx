@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { CharacterEditPanel } from './CharacterEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
+import { useNovelStore } from '@/stores/novel.store'
 
 // 角色分类数据类型
 export interface CharacterCategory {
@@ -170,8 +171,10 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       
       console.log('✅ 分类创建成功:', result)
     } catch (error) {
-      console.error('创建分类失败:', error)
-      alert('创建分类失败，请重试')
+      const { getErrorMessage } = await import('@/utils/errorHandler')
+      const errorMsg = getErrorMessage(error)
+      console.error('创建分类失败:', errorMsg, error)
+      alert(`创建分类失败: ${errorMsg}`)
     }
   }
   
@@ -195,8 +198,10 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         ))
         console.log('✅ 分类名称更新成功')
       } catch (error) {
-        console.error('更新分类名称失败:', error)
-        alert('更新分类名称失败，请重试')
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('更新分类名称失败:', errorMsg, error)
+        alert(`更新分类名称失败: ${errorMsg}`)
       }
     }
     setEditingCategoryId(null)
@@ -221,8 +226,10 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         setCategories(categories.filter(cat => cat.id !== categoryId))
         console.log('✅ 分类删除成功')
       } catch (error) {
-        console.error('删除分类失败:', error)
-        alert('删除分类失败，请重试')
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('删除分类失败:', errorMsg, error)
+        alert(`删除分类失败: ${errorMsg}`)
       }
     }
   }
@@ -247,10 +254,25 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       setCharacters([...characters, newCharacter])
       setSelectedCharacter(newCharacter)
       
+      // 如果有当前打开的章节，刷新以更新角色列表（触发高亮）
+      const { currentChapter, currentNovel, setCurrentChapter } = useNovelStore.getState()
+      if (currentChapter && currentNovel) {
+        const { novelApi } = await import('@/api/novel.api')
+        try {
+          const updatedChapter = await novelApi.getChapter(currentNovel.id, currentChapter.id)
+          setCurrentChapter(updatedChapter)
+          console.log('✅ 已刷新章节，新角色高亮将自动应用')
+        } catch (error) {
+          console.warn('刷新章节失败:', error)
+        }
+      }
+      
       console.log('✅ 角色创建成功:', result)
     } catch (error) {
-      console.error('创建角色失败:', error)
-      alert('创建角色失败，请重试')
+      const { getErrorMessage } = await import('@/utils/errorHandler')
+      const errorMsg = getErrorMessage(error)
+      console.error('创建角色失败:', errorMsg, error)
+      alert(`创建角色失败: ${errorMsg}`)
     }
   }
 
@@ -265,10 +287,27 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         if (selectedCharacter?.id === character.id) {
           setSelectedCharacter(null)
         }
+        
+        // 前端动态高亮方案：删除角色后，重新加载章节会自动不显示该角色的高亮
+        // 如果有当前打开的章节，刷新以更新角色列表
+        const { currentChapter, currentNovel, setCurrentChapter } = useNovelStore.getState()
+        if (currentChapter && currentNovel) {
+          const { novelApi } = await import('@/api/novel.api')
+          try {
+            const updatedChapter = await novelApi.getChapter(currentNovel.id, currentChapter.id)
+            setCurrentChapter(updatedChapter)
+            console.log('✅ 已刷新章节，角色高亮将自动更新')
+          } catch (error) {
+            console.warn('刷新章节失败:', error)
+          }
+        }
+        
         console.log('✅ 角色删除成功')
       } catch (error) {
-        console.error('删除角色失败:', error)
-        alert('删除角色失败，请重试')
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('删除角色失败:', errorMsg, error)
+        alert(`删除角色失败: ${errorMsg}`)
       }
     }
   }

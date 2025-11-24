@@ -30,20 +30,38 @@ apiClient.interceptors.request.use(
   }
 )
 
+// 定义后端错误响应接口
+interface ApiErrorResponse {
+  success: false
+  message: string
+  detail?: string
+  data?: unknown
+}
+
 // 响应拦截器
 apiClient.interceptors.response.use(
   (response) => {
     return response
   },
-  (error: AxiosError) => {
+  (error: AxiosError<ApiErrorResponse>) => {
+    // 提取后端返回的错误信息
+    const errorData = error.response?.data
+    const backendMessage = errorData?.detail || errorData?.message
+    
     // 处理错误响应
     console.error('❌ API 请求失败:', {
       url: error.config?.url,
       method: error.config?.method,
       status: error.response?.status,
       message: error.message,
+      backendMessage,
       response: error.response?.data
     })
+
+    // 将后端错误信息附加到 error 对象上，方便前端组件使用
+    if (backendMessage) {
+      (error as any).backendMessage = backendMessage
+    }
 
     if (error.response) {
       switch (error.response.status) {
@@ -54,16 +72,19 @@ apiClient.interceptors.response.use(
           window.location.href = '/login'
           break
         case 403:
-          console.error('🚫 没有权限访问该资源')
+          console.error('🚫 没有权限访问该资源:', backendMessage || '无权限')
           break
         case 404:
-          console.error('🔍 请求的资源不存在')
+          console.error('🔍 请求的资源不存在:', backendMessage || '资源不存在')
+          break
+        case 400:
+          console.error('⚠️ 请求参数错误:', backendMessage || '参数错误')
           break
         case 500:
-          console.error('💥 服务器错误')
+          console.error('💥 服务器错误:', backendMessage || '服务器内部错误')
           break
         default:
-          console.error('⚠️ 请求失败:', error.message)
+          console.error('⚠️ 请求失败:', backendMessage || error.message)
       }
     } else if (error.request) {
       console.error('🌐 网络错误，请检查：')

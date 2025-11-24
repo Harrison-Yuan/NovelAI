@@ -233,6 +233,9 @@ def get_character(
                 "updated_at": character.updated_at
             }
         )
+    except HTTPException:
+        # 重新抛出 HTTP 异常（如 404）
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -326,7 +329,9 @@ def delete_character(
     current_user: User = Depends(get_current_user)
 ):
     """
-    删除角色 - 通过所有权验证器确保只能删除自己的角色
+    删除角色
+    前端动态高亮方案：删除角色后，ChapterCharacter 关联会自动删除（cascade），
+    前端重新加载章节时会自动不显示该角色的高亮
     """
     try:
         # 验证角色所有权
@@ -341,14 +346,21 @@ def delete_character(
                 detail="角色不存在"
             )
         
+        character_name = character.name
+        
+        # 删除角色（ChapterCharacter 关联会自动删除，因为设置了 cascade）
         db.delete(character)
         db.commit()
+        
+        logger.info(f"删除角色 {character_name} (ID: {character_id})")
         
         return ApiResponse(
             success=True,
             message="删除角色成功",
             data=None
         )
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(

@@ -605,6 +605,7 @@ def get_chapter(
 ):
     """
     获取单个章节的详细信息
+    返回纯文本内容和角色列表，由前端动态添加高亮
     
     - **work_id**: 作品ID
     - **chapter_id**: 章节ID
@@ -629,7 +630,8 @@ def get_chapter(
             from app.models import Character
             character_ids = [mention.character_id for mention in chapter.character_mentions]
             characters = db.query(Character).filter(
-                Character.id.in_(character_ids)
+                Character.id.in_(character_ids),
+                Character.user_id == current_user.id
             ).all()
             mentioned_characters = [
                 {"id": char.id, "name": char.name}

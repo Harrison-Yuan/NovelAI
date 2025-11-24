@@ -17,7 +17,7 @@ import { novelApi } from './api/novel.api'
 import { isEmptyContent } from './utils/wordCount'
 
 function App() {
-  const { currentNovel, currentChapter, currentView, setIsSaving, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
+  const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
   const { token } = useAuthStore()
   
   // 右侧工具栏状态
@@ -44,55 +44,60 @@ function App() {
     })
   }, [token])
 
-  // 自动保存
+  // 自动保存：isEditing 为 true 时立即保存
   useEffect(() => {
-    if (!currentChapter || !currentNovel) return
+    if (!currentChapter || !currentNovel || !isEditing) return
 
-    const timer = setTimeout(async () => {
+    // 立即执行保存（防抖已在编辑器内部处理）
+    const save = async () => {
       try {
         setIsSaving(true)
         
-        // 处理内容：如果是空内容，清理为空字符串
+        // 处理内容
         let content = currentChapter.content
         if (isEmptyContent(content)) {
           content = ''
-          // 同步更新 store
-          if (currentChapter) {
-            updateChapterContent(currentChapter.id, content)
-          }
+          updateChapterContent(currentChapter.id, content)
         }
         
-        // 保存到后端（字数由后端自动计算）
+        // 保存到后端
         const response = await novelApi.saveChapterContent(
           currentNovel.id,
           currentChapter.id,
           content
         )
         
-        // 使用后端返回的字数更新本地 store
+        // 刷新章节获取 mentionedCharacters
+        const updatedChapterData = await novelApi.getChapter(currentNovel.id, currentChapter.id)
+        
+        // 更新本地 store（不更新 content）
         const backendWordCount = (response as any).word_count || response.wordCount || 0
-        if (currentChapter.wordCount !== backendWordCount) {
-          const updatedChapter = { ...currentChapter, wordCount: backendWordCount }
-          const updatedChapters = currentNovel.chapters.map(ch =>
-            ch.id === currentChapter.id ? { ...ch, wordCount: backendWordCount } : ch
-          )
-          setCurrentNovel({
-            ...currentNovel,
-            chapters: updatedChapters
-          })
-          setCurrentChapter(updatedChapter)
+        const updatedChapter = { 
+          ...currentChapter, 
+          wordCount: backendWordCount,
+          mentionedCharacters: updatedChapterData.mentionedCharacters,
+          content: currentChapter.content
         }
+        const updatedChapters = currentNovel.chapters.map(ch =>
+          ch.id === currentChapter.id ? { ...ch, wordCount: backendWordCount } : ch
+        )
+        setCurrentNovel({
+          ...currentNovel,
+          chapters: updatedChapters
+        })
+        setCurrentChapter(updatedChapter)
         
         setLastSaved(new Date())
+        setIsEditing(false)
       } catch (error) {
         console.error('自动保存失败:', error)
       } finally {
         setIsSaving(false)
       }
-    }, 3000) // 3秒后自动保存
+    }
 
-    return () => clearTimeout(timer)
-  }, [currentChapter?.content, currentChapter?.id, currentNovel?.id])
+    save()
+  }, [isEditing])
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">

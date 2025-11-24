@@ -10,6 +10,7 @@ import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 import { countWords } from '@/utils/wordCount'
 import { CharacterHighlight } from '@/extensions/CharacterHighlight'
 import { CharacterTooltip } from '@/components/character/CharacterTooltip'
+import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
 export function NovelEditor() {
@@ -19,6 +20,9 @@ export function NovelEditor() {
   const [editingTitle, setEditingTitle] = useState('')
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedTitleRef = useRef('')
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isLoadingChapterRef = useRef(false)  // 标记是否正在加载章节
+  const lastCharacterIdsRef = useRef<string>('')  // 记录上次的角色ID列表
   
   // Tooltip 状态
   const [tooltip, setTooltip] = useState<{
@@ -54,13 +58,31 @@ export function NovelEditor() {
         class: 'prose-custom focus:outline-none',
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
       // 获取 Markdown 格式内容
       const content = editor.storage.markdown.getMarkdown()
-      if (currentChapter) {
-        updateChapterContent(currentChapter.id, content)
+      if (!currentChapter) return
+      
+      // 更新本地内容
+      updateChapterContent(currentChapter.id, content)
+      
+      // 跳过保存的情况：
+      // 1. 正在加载章节
+      // 2. 程序操作（如角色高亮）
+      // 3. 文档未变化
+      if (isLoadingChapterRef.current || transaction.getMeta('preventSave') || !transaction.docChanged) {
+        return
       }
-      setIsEditing(true)
+      
+      // 清除之前的定时器
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+      }
+      
+      // 3秒后自动保存
+      saveTimerRef.current = setTimeout(() => {
+        setIsEditing(true)
+      }, 3000)
     },
     onSelectionUpdate: ({ editor }) => {
       const { from, to } = editor.state.selection
@@ -80,76 +102,7 @@ export function NovelEditor() {
     }
   }, [editor, setEditor])
 
-  // 高亮角色名称（使用 TipTap 的 mark）
-  useEffect(() => {
-    console.log('🎨 角色高亮检查:', {
-      hasEditor: !!editor,
-      mentionedCharacters: currentChapter?.mentionedCharacters,
-      chapterId: currentChapter?.id
-    })
-
-    if (!editor || !currentChapter?.mentionedCharacters || currentChapter.mentionedCharacters.length === 0) {
-      console.log('❌ 跳过高亮：缺少必要数据')
-      return
-    }
-
-    // 等待编辑器内容加载完成
-    const timer = setTimeout(() => {
-      try {
-        const { state, view } = editor
-        const { doc } = state
-        let tr = state.tr
-        let markCount = 0
-
-        console.log('🔍 开始查找角色名称...')
-
-        // 遍历文档查找角色名称
-        doc.descendants((node, pos) => {
-          if (!node.isText || !node.text) return
-
-          currentChapter.mentionedCharacters?.forEach(character => {
-            const text = node.text!
-            let index = 0
-
-            while (index < text.length) {
-              const foundIndex = text.indexOf(character.name, index)
-              if (foundIndex === -1) break
-
-              const from = pos + foundIndex
-              const to = from + character.name.length
-
-              console.log(`✅ 找到角色: ${character.name} at ${from}-${to}`)
-
-              // 添加 characterHighlight mark
-              tr = tr.addMark(
-                from,
-                to,
-                editor.schema.marks.characterHighlight.create({
-                  characterId: character.id,
-                  characterName: character.name,
-                })
-              )
-              markCount++
-
-              index = foundIndex + character.name.length
-            }
-          })
-        })
-
-        // 应用变更
-        if (tr.docChanged) {
-          view.dispatch(tr)
-          console.log(`✨ 应用了 ${markCount} 个高亮标记`)
-        } else {
-          console.log('⚠️ 没有需要应用的变更')
-        }
-      } catch (error) {
-        console.error('❌ 高亮失败:', error)
-      }
-    }, 300)
-
-    return () => clearTimeout(timer)
-  }, [editor, currentChapter?.mentionedCharacters, currentChapter?.content])
+  // 旧的高亮逻辑已移除，现在使用动态高亮方案（见下方章节变化时的 useEffect）
 
   // 添加鼠标事件监听
   useEffect(() => {
@@ -183,47 +136,90 @@ export function NovelEditor() {
     }
   }, [editor])
 
-  // 当章节变化时更新编辑器内容
+  // 当章节内容变化时更新编辑器
   useEffect(() => {
     if (editor && currentChapter) {
-      // 使用 Markdown 格式比较，避免 HTML 和 Markdown 的格式差异
       const currentMarkdown = editor.storage.markdown.getMarkdown()
       const newMarkdown = currentChapter.content || ''
       
-      // 只有内容真正不同时才更新（避免流式生成时的频繁重置）
+      // 只有内容真正不同时才更新
       if (currentMarkdown !== newMarkdown) {
-        // 保存当前光标位置
-        const { from, to } = editor.state.selection
+        // 标记正在加载章节
+        isLoadingChapterRef.current = true
+        
+        // 清除保存定时器
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current)
+          saveTimerRef.current = null
+        }
         
         // 更新内容
+        const { from, to } = editor.state.selection
         editor.commands.setContent(newMarkdown)
         
-        // 如果是流式生成（内容在增长），将光标移到末尾
+        // 重新应用角色高亮
+        setTimeout(() => {
+          updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
+          // 加载完成，重置标志
+          isLoadingChapterRef.current = false
+        }, 100)
+        
+        // 恢复光标位置
         if (newMarkdown.length > currentMarkdown.length) {
           editor.commands.focus('end')
         } else {
-          // 否则尝试恢复光标位置
           try {
             editor.commands.setTextSelection({ from, to })
           } catch {
-            // 如果恢复失败，移到末尾
             editor.commands.focus('end')
           }
         }
       }
     }
-  }, [editor, currentChapter])
+  }, [editor, currentChapter?.content, currentChapter?.id])
 
-  // 当章节切换时，重置标题编辑状态和防抖定时器
+  // 当角色列表变化时更新高亮（独立于内容变化）
+  useEffect(() => {
+    if (editor && currentChapter) {
+      // 生成当前角色ID列表的字符串表示
+      const currentCharacterIds = (currentChapter.mentionedCharacters || [])
+        .map(c => c.id)
+        .sort()
+        .join(',')
+      
+      // 只有角色列表真正变化时才更新高亮
+      if (currentCharacterIds !== lastCharacterIdsRef.current) {
+        lastCharacterIdsRef.current = currentCharacterIds
+        
+        // 应用动态角色高亮（先清除旧的，再应用新的）
+        setTimeout(() => {
+          updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
+        }, 100) // 延迟确保内容已渲染
+      }
+    }
+  }, [editor, currentChapter?.mentionedCharacters])
+
+  // 当章节切换时，清除所有定时器并重置编辑状态
   useEffect(() => {
     if (currentChapter) {
       setEditingTitle(currentChapter.title)
       lastSavedTitleRef.current = currentChapter.title
-      // 清除之前的防抖定时器
+      
+      // 清除所有定时器
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current)
         debounceTimerRef.current = null
       }
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      
+      // 重置角色ID记录，确保新章节能正确应用高亮
+      lastCharacterIdsRef.current = ''
+      
+      // 重置编辑状态，避免切换章节时触发保存
+      setIsEditing(false)
     }
   }, [currentChapter?.id])
 
