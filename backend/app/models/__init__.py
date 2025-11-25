@@ -565,3 +565,71 @@ class WorkConflictSystem(Base):
     
     def __repr__(self):
         return f"<WorkConflictSystem(id={self.id}, work_id={self.work_id}, user_id={self.user_id})>"
+
+# ===================== 设定模型 =====================
+
+class SettingCategory(Base):
+    """设定分类模型"""
+    __tablename__ = "setting_categories"
+    
+    id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
+    name = Column(String(255), nullable=False, comment="分类名称")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    order = Column(Integer, default=0, comment="排序顺序")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    settings = relationship("Setting", back_populates="category", cascade="all, delete-orphan")
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<SettingCategory(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
+class Setting(Base):
+    """设定模型"""
+    __tablename__ = "settings"
+    
+    id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
+    name = Column(String(255), nullable=False, comment="设定名称")
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    category_id = Column(String(6), ForeignKey("setting_categories.id"), nullable=True, index=True, comment="所属分类ID")
+    
+    # 设定内容
+    content = Column(Text, comment="设定内容")
+    
+    # 扩展字段(JSON格式，支持未来扩展)
+    setting_extra = Column(JSON, default={}, comment="设定扩展字段")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    category = relationship("SettingCategory", foreign_keys=[category_id], back_populates="settings")
+    
+    def __init__(self, **kwargs):
+        """
+        初始化设定模型，自动生成6位哈希ID
+        
+        Args:
+            **kwargs: 模型属性
+        """
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<Setting(id={self.id}, name={self.name}, user_id={self.user_id})>"

@@ -1,0 +1,506 @@
+/**
+ * 设定管理面板
+ * 显示在编辑器右侧，包含设定分组和设定列表
+ */
+
+import { useState, useEffect } from 'react'
+import { 
+  FilePlus, 
+  Search, 
+  FileText, 
+  FolderPlus,
+  Trash2,
+  Pencil
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { SettingEditPanel } from './SettingEditPanel'
+import { ContextMenu } from '@/components/ui/context-menu'
+
+// 设定分类数据类型
+export interface SettingCategory {
+  id: string
+  name: string
+  order: number
+}
+
+// 设定数据类型
+export interface Setting {
+  id: string
+  name: string
+  categoryId: string
+  content?: string
+}
+
+interface SettingPanelProps {
+  workId: string  // 当前作品ID
+}
+
+export function SettingPanel({ workId }: SettingPanelProps) {
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedSetting, setSelectedSetting] = useState<Setting | null>(null)
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
+  const [editingCategoryName, setEditingCategoryName] = useState('')
+  
+  // 右键菜单状态
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+    type: 'category' | 'setting'
+    data: SettingCategory | Setting
+  } | null>(null)
+  
+  // 分类列表
+  const [categories, setCategories] = useState<SettingCategory[]>([])
+  
+  // 设定列表
+  const [settings, setSettings] = useState<Setting[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // 组件挂载时自动选中第一个设定
+  useEffect(() => {
+    if (settings.length > 0 && !selectedSetting) {
+      handleSelectSetting(settings[0])
+    }
+  }, [settings.length])
+
+  // 组件卸载时清除选中的设定
+  useEffect(() => {
+    return () => {
+      setSelectedSetting(null)
+    }
+  }, [])
+
+  // 加载分类和设定数据
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true)
+        
+        // 1. 加载分类列表（后端会自动创建默认分类）
+        const { getSettingCategories } = await import('@/api/setting.api')
+        const categoriesResult = await getSettingCategories(workId)
+        
+        const loadedCategories: SettingCategory[] = categoriesResult.map(cat => ({
+          id: cat.id,
+          name: cat.name,
+          order: cat.order
+        }))
+        setCategories(loadedCategories)
+        console.log('✅ 加载了', loadedCategories.length, '个设定分类')
+        
+        // 2. 获取设定列表
+        const { getSettings } = await import('@/api/setting.api')
+        const result = await getSettings(workId)
+        
+        console.log('📋 设定列表数据:', result)
+        
+        // 转换数据格式
+        const loadedSettings: Setting[] = result.items.map((setting: any) => ({
+          id: setting.id,
+          name: setting.name,
+          categoryId: setting.category_id || loadedCategories[0]?.id,
+          content: setting.content
+        }))
+        
+        setSettings(loadedSettings)
+        console.log('✅ 加载了', loadedSettings.length, '个设定')
+      } catch (error) {
+        console.error('❌ 加载数据失败:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+    
+    if (workId) {
+      loadData()
+    }
+  }, [workId])
+
+  // 过滤设定（只按搜索词过滤）
+  const filteredSettings = settings.filter(setting => {
+    return setting.name.toLowerCase().includes(searchQuery.toLowerCase())
+  })
+
+  // 按分类分组
+  const groupedSettings = categories.map(category => ({
+    ...category,
+    settings: filteredSettings.filter(setting => setting.categoryId === category.id),
+  }))
+
+  // 处理新建分类
+  const handleCreateCategory = async () => {
+    try {
+      const { createSettingCategory } = await import('@/api/setting.api')
+      const result = await createSettingCategory({
+        name: '新分类',
+        work_id: workId,
+        order: categories.length + 1
+      })
+      
+      const newCategory: SettingCategory = {
+        id: result.id,
+        name: result.name,
+        order: result.order,
+      }
+      setCategories([...categories, newCategory])
+      setEditingCategoryId(newCategory.id)
+      setEditingCategoryName(newCategory.name)
+      
+      console.log('✅ 设定分类创建成功:', result)
+    } catch (error) {
+      const { getErrorMessage } = await import('@/utils/errorHandler')
+      const errorMsg = getErrorMessage(error)
+      console.error('创建设定分类失败:', errorMsg, error)
+      alert(`创建设定分类失败: ${errorMsg}`)
+    }
+  }
+  
+  // 处理编辑分类名称
+  const handleEditCategoryName = (categoryId: string, currentName: string) => {
+    setEditingCategoryId(categoryId)
+    setEditingCategoryName(currentName)
+  }
+  
+  // 处理保存分类名称
+  const handleSaveCategoryName = async () => {
+    if (editingCategoryId && editingCategoryName.trim()) {
+      try {
+        const { updateSettingCategory } = await import('@/api/setting.api')
+        await updateSettingCategory(editingCategoryId, editingCategoryName.trim())
+        
+        setCategories(categories.map(cat => 
+          cat.id === editingCategoryId 
+            ? { ...cat, name: editingCategoryName.trim() }
+            : cat
+        ))
+        console.log('✅ 设定分类名称更新成功')
+      } catch (error) {
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('更新设定分类名称失败:', errorMsg, error)
+        alert(`更新设定分类名称失败: ${errorMsg}`)
+      }
+    }
+    setEditingCategoryId(null)
+    setEditingCategoryName('')
+  }
+  
+  // 处理删除分类
+  const handleDeleteCategory = async (categoryId: string) => {
+    const categorySettings = settings.filter(setting => setting.categoryId === categoryId)
+    if (categorySettings.length > 0) {
+      alert(`该分类下还有 ${categorySettings.length} 个设定，无法删除`)
+      return
+    }
+    
+    const category = categories.find(cat => cat.id === categoryId)
+    if (window.confirm(`确定要删除分类「${category?.name}」吗？`)) {
+      try {
+        const { deleteSettingCategory } = await import('@/api/setting.api')
+        await deleteSettingCategory(categoryId)
+        
+        setCategories(categories.filter(cat => cat.id !== categoryId))
+        console.log('✅ 设定分类删除成功')
+      } catch (error) {
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('删除设定分类失败:', errorMsg, error)
+        alert(`删除设定分类失败: ${errorMsg}`)
+      }
+    }
+  }
+  
+  // 处理新建设定
+  const handleCreateSetting = async (categoryId: string) => {
+    try {
+      const { createSetting } = await import('@/api/setting.api')
+      const result = await createSetting({
+        name: '新设定',
+        work_id: workId,
+        category_id: categoryId
+      })
+      
+      const newSetting: Setting = {
+        id: result.id,
+        name: result.name,
+        categoryId,
+      }
+      setSettings([...settings, newSetting])
+      setSelectedSetting(newSetting)
+      
+      console.log('✅ 设定创建成功:', result)
+    } catch (error) {
+      const { getErrorMessage } = await import('@/utils/errorHandler')
+      const errorMsg = getErrorMessage(error)
+      console.error('创建设定失败:', errorMsg, error)
+      alert(`创建设定失败: ${errorMsg}`)
+    }
+  }
+
+  // 处理删除设定
+  const handleDeleteSetting = async (setting: Setting) => {
+    if (window.confirm(`确定要删除设定「${setting.name}」吗？`)) {
+      try {
+        const { deleteSetting } = await import('@/api/setting.api')
+        await deleteSetting(setting.id)
+        
+        setSettings(settings.filter(s => s.id !== setting.id))
+        if (selectedSetting?.id === setting.id) {
+          setSelectedSetting(null)
+        }
+        
+        console.log('✅ 设定删除成功')
+      } catch (error) {
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        const errorMsg = getErrorMessage(error)
+        console.error('删除设定失败:', errorMsg, error)
+        alert(`删除设定失败: ${errorMsg}`)
+      }
+    }
+  }
+
+  // 处理选择设定（加载详情）
+  const handleSelectSetting = async (setting: Setting) => {
+    try {
+      const { getSetting } = await import('@/api/setting.api')
+      const details = await getSetting(setting.id)
+      
+      const fullSetting: Setting = {
+        ...setting,
+        content: details.content
+      }
+      
+      setSelectedSetting(fullSetting)
+      console.log('✅ 加载设定详情:', fullSetting)
+    } catch (error) {
+      console.error('加载设定详情失败:', error)
+      setSelectedSetting(setting)
+    }
+  }
+
+  // 处理字段自动保存
+  const handleFieldChange = async (settingId: string, field: string, value: string) => {
+    try {
+      const { updateSettingField } = await import('@/api/setting.api')
+      await updateSettingField(settingId, field, value)
+      
+      setSettings(settings.map(s => 
+        s.id === settingId ? { ...s, [field]: value } : s
+      ))
+      
+      console.log(`✅ 字段 ${field} 已自动保存`)
+    } catch (error) {
+      console.error('自动保存失败:', error)
+    }
+  }
+
+  return (
+    <>
+      {/* 设定编辑面板 - 有选中设定时显示 */}
+      {selectedSetting && (
+        <SettingEditPanel
+          setting={selectedSetting}
+          onClose={() => setSelectedSetting(null)}
+          onFieldChange={handleFieldChange}
+        />
+      )}
+
+      {/* 设定列表面板 - 始终显示 */}
+      <div className="w-[162px] bg-white border-l border-gray-200 flex flex-col h-full">
+      {/* 头部 */}
+      <div className="flex-none p-3 border-b border-gray-200">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-semibold text-gray-900">设定</h2>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 w-6 p-0"
+            onClick={handleCreateCategory}
+            title="新建分类"
+          >
+            <FolderPlus className="w-4 h-4" />
+          </Button>
+        </div>
+
+        {/* 搜索框 */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <Input
+            placeholder="搜索设定..."
+            value={searchQuery}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+      </div>
+
+      {/* 设定列表 */}
+      <ScrollArea className="flex-1">
+        <div className="p-2 space-y-3">
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-xs text-gray-500">加载中...</div>
+            </div>
+          ) : groupedSettings.map(category => (
+            <div key={category.id} className="space-y-2">
+              {/* 分类标题 */}
+              <div 
+                className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-gray-100 rounded-md transition-colors"
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    type: 'category',
+                    data: category
+                  })
+                }}
+              >
+                {editingCategoryId === category.id ? (
+                  <Input
+                    value={editingCategoryName}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditingCategoryName(e.target.value)}
+                    onBlur={handleSaveCategoryName}
+                    onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                      if (e.key === 'Enter') handleSaveCategoryName()
+                      if (e.key === 'Escape') {
+                        setEditingCategoryId(null)
+                        setEditingCategoryName('')
+                      }
+                    }}
+                    autoFocus
+                    className="h-6 text-xs px-2"
+                    onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                  />
+                ) : (
+                  <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
+                    <h3 className="text-xs font-medium text-gray-600">
+                      {category.name}
+                    </h3>
+                    <span className="text-xs text-gray-400">
+                      ({category.settings.length})
+                    </span>
+                  </div>
+                )}
+              </div>
+
+                {/* 设定卡片 */}
+                <div className="space-y-1">
+                  {category.settings.map(setting => (
+                    <div
+                      key={setting.id}
+                      className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
+                      onClick={() => handleSelectSetting(setting)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          type: 'setting',
+                          data: setting
+                        })
+                      }}
+                    >
+                      <span className="text-sm text-gray-700 truncate">
+                        {setting.name}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+            </div>
+          ))}
+
+          {/* 空状态 */}
+          {filteredSettings.length === 0 && !loading && (
+            <div className="text-center py-8 px-4">
+              <FileText className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+              <p className="text-xs text-gray-500 mb-3">
+                {searchQuery ? '没有找到匹配的设定' : '还没有创建设定'}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => {
+                  console.log('🔘 点击创建设定按钮, categories:', categories)
+                  // 后端保证至少有默认分类，直接在第一个分类下创建设定
+                  if (categories.length > 0) {
+                    console.log('✅ 在分类下创建设定:', categories[0])
+                    handleCreateSetting(categories[0].id)
+                  } else {
+                    console.error('❌ 没有可用的分类')
+                    alert('加载分类失败，请刷新页面重试')
+                  }
+                }}
+              >
+                <FilePlus className="w-3 h-3 mr-1" />
+                创建设定
+              </Button>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
+
+      {/* 底部提示 */}
+      <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
+        <p className="text-xs text-gray-500 text-center">
+          💡 右键菜单管理分类和设定
+        </p>
+      </div>
+      </div>
+
+      {/* 右键菜单 */}
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={
+            contextMenu.type === 'category'
+              ? [
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleEditCategoryName(cat.id, cat.name)
+                    }
+                  },
+                  {
+                    label: '新建设定',
+                    icon: <FilePlus className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleCreateSetting(cat.id)
+                    }
+                  },
+                  {
+                    label: '删除分类',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleDeleteCategory(cat.id)
+                    }
+                  }
+                ]
+              : [
+                  {
+                    label: '删除',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const setting = contextMenu.data as Setting
+                      handleDeleteSetting(setting)
+                    }
+                  }
+                ]
+          }
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+    </>
+  )
+}

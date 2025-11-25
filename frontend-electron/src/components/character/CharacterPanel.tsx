@@ -68,6 +68,20 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   const [characters, setCharacters] = useState<Character[]>([])
   const [loading, setLoading] = useState(true)
 
+  // 组件挂载时自动选中第一个角色
+  useEffect(() => {
+    if (characters.length > 0 && !selectedCharacter) {
+      handleSelectCharacter(characters[0])
+    }
+  }, [characters.length])
+
+  // 组件卸载时清除选中的角色
+  useEffect(() => {
+    return () => {
+      setSelectedCharacter(null)
+    }
+  }, [])
+
   // 加载分类和角色数据
   useEffect(() => {
     const loadData = async () => {
@@ -505,7 +519,31 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                 size="sm"
                 variant="outline"
                 className="h-7 text-xs"
-                onClick={() => categories.length > 0 && handleCreateCharacter(categories[0].id)}
+                onClick={async () => {
+                  if (categories.length === 0) {
+                    // 没有分组时先创建默认分组
+                    try {
+                      const { createCategory } = await import('@/api/character.api')
+                      const result = await createCategory({
+                        name: '默认分组',
+                        work_id: workId,
+                        order: 1
+                      })
+                      const newCategory: CharacterCategory = {
+                        id: result.id,
+                        name: result.name,
+                        order: result.order,
+                      }
+                      setCategories([newCategory])
+                      // 创建角色
+                      handleCreateCharacter(newCategory.id)
+                    } catch (error) {
+                      console.error('创建默认分组失败:', error)
+                    }
+                  } else {
+                    handleCreateCharacter(categories[0].id)
+                  }
+                }}
               >
                 <UserPlus className="w-3 h-3 mr-1" />
                 创建角色
