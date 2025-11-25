@@ -220,6 +220,17 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"⚠️ 角色关系网索引服务初始化失败: {e}")
         
+        # 初始化设定（世界观）索引服务
+        try:
+            from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
+            worldbuilding_index = await get_worldbuilding_index_service()
+            if worldbuilding_index:
+                logger.info("✅ 世界观索引服务已初始化")
+            else:
+                logger.warning("⚠️ 世界观索引服务初始化失败")
+        except Exception as e:
+            logger.warning(f"⚠️ 世界观索引服务初始化失败: {e}")
+        
         logger.info("应用启动完成")
     
     # 添加应用关闭事件

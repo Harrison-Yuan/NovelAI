@@ -9,17 +9,17 @@ import ReactFlow, {
   Edge,
   Controls,
   Background,
-  MiniMap,
   useNodesState,
   useEdgesState,
   MarkerType,
   BackgroundVariant,
   NodeMouseHandler,
-  ConnectionMode
+  ConnectionMode,
+  getNodesBounds
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import * as d3 from 'd3'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Plus, Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Character } from './CharacterPanel'
 import type { CharacterRelationship } from '@/api/character-relationship.api'
@@ -67,6 +67,7 @@ export function CharacterRelationshipGraph({
   } | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const [showDownloadMenu, setShowDownloadMenu] = useState(false)
   const simulationRef = useRef<d3.Simulation<any, any> | null>(null)
 
   // 加载关系数据
@@ -439,10 +440,160 @@ export function CharacterRelationshipGraph({
     setEdges(flowEdges)
   }
 
-  // 自动布局
-  const handleAutoLayout = () => {
-    convertToFlowData(characters, relationships)
-  }
+  // 下载为 SVG
+  const downloadAsSVG = useCallback(() => {
+    const svg = document.querySelector('.react-flow__viewport') as SVGElement
+    if (!svg) return
+
+    // 获取所有节点的边界
+    const nodesBounds = getNodesBounds(nodes)
+
+    // 克隆 SVG
+    const svgClone = svg.cloneNode(true) as SVGElement
+    
+    // 设置 SVG 属性
+    const width = nodesBounds.width + 200
+    const height = nodesBounds.height + 200
+    svgClone.setAttribute('width', width.toString())
+    svgClone.setAttribute('height', height.toString())
+    svgClone.setAttribute('viewBox', `${nodesBounds.x - 100} ${nodesBounds.y - 100} ${width} ${height}`)
+    svgClone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    
+    // 添加白色背景
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    rect.setAttribute('width', '100%')
+    rect.setAttribute('height', '100%')
+    rect.setAttribute('fill', 'white')
+    svgClone.insertBefore(rect, svgClone.firstChild)
+
+    // 转换为 Blob
+    const svgData = new XMLSerializer().serializeToString(svgClone)
+    const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+
+    // 下载
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `角色关系网-${new Date().toISOString().slice(0, 10)}.svg`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    
+    setShowDownloadMenu(false)
+  }, [nodes])
+
+  // 下载为 PNG
+  const downloadAsPNG = useCallback(async () => {
+    try {
+      // 获取 React Flow 容器
+      const flowElement = document.querySelector('.react-flow') as HTMLElement
+      if (!flowElement) {
+        console.error('找不到 React Flow 元素')
+        alert('无法找到关系图元素')
+        return
+      }
+
+      // 动态导入 html2canvas
+      const html2canvas = (await import('html2canvas')).default
+
+      // 获取所有节点的边界（React Flow 内部坐标）
+      const nodesBounds = getNodesBounds(nodes)
+      const padding = 100
+      
+      // 获取 React Flow 的 viewport 元素（包含变换）
+      const viewport = flowElement.querySelector('.react-flow__viewport') as HTMLElement
+      if (!viewport) {
+        console.error('找不到 viewport 元素')
+        alert('无法找到关系图视口')
+        return
+      }
+
+      // 获取当前的变换矩阵
+      const transform = viewport.style.transform
+      const match = transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/)
+      
+      let translateX = 0
+      let translateY = 0
+      let scale = 1
+      
+      if (match) {
+        translateX = parseFloat(match[1])
+        translateY = parseFloat(match[2])
+        scale = parseFloat(match[3])
+      }
+
+      // 计算实际的屏幕坐标
+      const screenX = nodesBounds.x * scale + translateX
+      const screenY = nodesBounds.y * scale + translateY
+      const screenWidth = nodesBounds.width * scale
+      const screenHeight = nodesBounds.height * scale
+
+      // 截取整个 React Flow 容器
+      const fullCanvas = await html2canvas(flowElement, {
+        backgroundColor: '#ffffff',
+        scale: 2, // 2x 分辨率
+        logging: false,
+        useCORS: true,
+        allowTaint: true
+      })
+
+      // 创建新的 canvas 用于裁剪
+      const croppedCanvas = document.createElement('canvas')
+      const ctx = croppedCanvas.getContext('2d')
+      if (!ctx) {
+        console.error('无法获取 canvas context')
+        alert('Canvas 创建失败')
+        return
+      }
+
+      // 设置裁剪后的尺寸（包含 padding）
+      const finalWidth = (screenWidth + padding * 2 * scale) * 2 // 2x scale
+      const finalHeight = (screenHeight + padding * 2 * scale) * 2
+      croppedCanvas.width = finalWidth
+      croppedCanvas.height = finalHeight
+
+      // 填充白色背景
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, finalWidth, finalHeight)
+
+      // 裁剪并绘制到新 canvas
+      ctx.drawImage(
+        fullCanvas,
+        (screenX - padding * scale) * 2, // 源 x
+        (screenY - padding * scale) * 2, // 源 y
+        finalWidth, // 源宽度
+        finalHeight, // 源高度
+        0, // 目标 x
+        0, // 目标 y
+        finalWidth, // 目标宽度
+        finalHeight // 目标高度
+      )
+
+      // 转换为 PNG 并下载
+      croppedCanvas.toBlob((blob: Blob | null) => {
+        if (!blob) {
+          console.error('无法生成 PNG blob')
+          alert('PNG 生成失败')
+          return
+        }
+        const pngUrl = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = pngUrl
+        link.download = `角色关系网-${new Date().toISOString().slice(0, 10)}.png`
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(pngUrl)
+        console.log('PNG 下载成功')
+      }, 'image/png')
+
+      setShowDownloadMenu(false)
+    } catch (error) {
+      console.error('PNG 下载失败:', error)
+      alert('PNG 下载失败: ' + (error as Error).message)
+    }
+  }, [nodes])
 
   // 点击边 - 打开编辑对话框
   const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
@@ -519,7 +670,13 @@ export function CharacterRelationshipGraph({
   return (
     <div 
       className="relative w-full h-full"
-      onClick={handleCloseContextMenu}
+      onClick={(e) => {
+        handleCloseContextMenu()
+        // 点击外部关闭下载菜单
+        if (showDownloadMenu && !(e.target as HTMLElement).closest('.download-menu-container')) {
+          setShowDownloadMenu(false)
+        }
+      }}
     >
       {/* 隐藏默认连接点的样式 */}
       <style>{`
@@ -552,15 +709,37 @@ export function CharacterRelationshipGraph({
           <option value="force">力导向布局（智能避免交叉）</option>
         </select>
         
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={handleAutoLayout}
-          className="bg-white shadow-md"
-        >
-          <RefreshCw className="w-4 h-4 mr-1" />
-          重新布局
-        </Button>
+        {/* 下载按钮和菜单 */}
+        <div className="relative download-menu-container">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowDownloadMenu(!showDownloadMenu)}
+            className="bg-white shadow-md"
+          >
+            <Download className="w-4 h-4 mr-1" />
+            下载
+          </Button>
+          
+          {showDownloadMenu && (
+            <div className="absolute top-full left-0 mt-1 bg-white shadow-lg rounded-lg border border-gray-200 py-1 z-50 min-w-[120px]">
+              <button
+                className="w-full px-3 py-2 text-sm text-left hover:bg-gray-50 flex items-center gap-2"
+                onClick={downloadAsSVG}
+              >
+                <Download className="w-4 h-4" />
+                下载 SVG
+              </button>
+              <button
+                className="w-full px-3 py-2 text-sm text-left hover:bg-gray-50 flex items-center gap-2"
+                onClick={downloadAsPNG}
+              >
+                <Download className="w-4 h-4" />
+                下载 PNG
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 图例 */}
@@ -623,12 +802,6 @@ export function CharacterRelationshipGraph({
       >
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
         <Controls />
-        <MiniMap
-          nodeColor={(node: Node) => {
-            return node.id === currentCharacterId ? '#3b82f6' : '#ddd'
-          }}
-          maskColor="rgba(0, 0, 0, 0.1)"
-        />
       </ReactFlow>
 
       {/* 右键菜单 */}

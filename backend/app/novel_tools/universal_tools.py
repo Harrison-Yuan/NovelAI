@@ -402,25 +402,116 @@ async def _query_worldbuilding(db: Session, user: User, work_id: str) -> ToolRes
     if not worldbuilding:
         return ToolResult(success=False, error="该作品还没有世界观设定")
     
+    # 构建世界观数据（使用新的数据结构）
+    data = {
+        "id": worldbuilding.id,
+        "work_id": worldbuilding.work_id,
+        "environment_setting": worldbuilding.environment_setting,
+        "social_structure": worldbuilding.social_structure,
+        "rule_system": worldbuilding.rule_system,
+        "historical_background": worldbuilding.historical_background,
+        "worldbuilding_extra": worldbuilding.worldbuilding_extra or {},
+        "created_at": worldbuilding.created_at.isoformat(),
+        "updated_at": worldbuilding.updated_at.isoformat()
+    }
+    
+    # 提取简化数据格式
+    if worldbuilding.worldbuilding_extra and "simplified_data" in worldbuilding.worldbuilding_extra:
+        simplified_data = worldbuilding.worldbuilding_extra["simplified_data"]
+        data["simplified_data"] = simplified_data
+    
     return ToolResult(
         success=True,
-        data={
-            "id": worldbuilding.id,
-            "world_name": worldbuilding.world_name,
-            "world_description": worldbuilding.world_description,
-            "geography": worldbuilding.geography,
-            "history": worldbuilding.history,
-            "culture": worldbuilding.culture,
-            "magic_system": worldbuilding.magic_system,
-            "technology_level": worldbuilding.technology_level
-        }
+        message="成功获取世界观设定",
+        data=data
     )
 
 
 async def _search_all_resources(db: Session, user: User, work_id: str, query: str) -> ToolResult:
-    """全文搜索所有资源"""
-    from app.novel_tools.search_tools import search_content_tool
-    return await search_content_tool(work_id=work_id, query=query, db=db, user=user)
+    """全文搜索所有资源（包括章节和世界观）"""
+    try:
+        # 搜索章节内容
+        from app.novel_tools.search_tools import search_content_tool
+        chapter_results = await search_content_tool(work_id=work_id, query=query, db=db, user=user)
+        
+        # 搜索世界观设定
+        from app.novel_tools.worldbuilding_search_tool import search_worldbuilding_tool
+        worldbuilding_results = await search_worldbuilding_tool(
+            work_id=work_id, 
+            query=query, 
+            db=db, 
+            user=user,
+            limit=3,  # 世界观结果较少，限制为3个
+            score_threshold=0.6  # 降低阈值以获得更多结果
+        )
+        
+        # 合并结果
+        all_results = []
+        total_found = 0
+        
+        # 添加章节结果
+        if chapter_results.success and chapter_results.data:
+            chapter_data = chapter_results.data.get('results', [])
+            for result in chapter_data:
+                result['resource_type'] = 'chapter'
+                all_results.append(result)
+            total_found += len(chapter_data)
+        
+        # 添加世界观结果
+        if worldbuilding_results.success and worldbuilding_results.data:
+            wb_data = worldbuilding_results.data.get('results', [])
+            for result in wb_data:
+                result['resource_type'] = 'worldbuilding'
+                all_results.append(result)
+            total_found += len(wb_data)
+        
+        # 按相似度排序
+        all_results.sort(key=lambda x: x.get('similarity', 0), reverse=True)
+        
+        if not all_results:
+            return ToolResult(
+                success=True,
+                message=f"未找到与'{query}'相关的内容",
+                data={
+                    "query": query,
+                    "results": [],
+                    "total": 0,
+                    "chapter_count": 0,
+                    "worldbuilding_count": 0
+                }
+            )
+        
+        # 统计各类型结果数量
+        chapter_count = len([r for r in all_results if r.get('resource_type') == 'chapter'])
+        worldbuilding_count = len([r for r in all_results if r.get('resource_type') == 'worldbuilding'])
+        
+        # 生成摘要消息
+        summary_parts = []
+        if chapter_count > 0:
+            summary_parts.append(f"{chapter_count}个章节")
+        if worldbuilding_count > 0:
+            summary_parts.append(f"{worldbuilding_count}个世界观设定")
+        
+        summary = f"找到与'{query}'相关的内容: {', '.join(summary_parts)}"
+        
+        return ToolResult(
+            success=True,
+            message=summary,
+            data={
+                "query": query,
+                "results": all_results,
+                "total": total_found,
+                "chapter_count": chapter_count,
+                "worldbuilding_count": worldbuilding_count
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"搜索所有资源失败: {e}")
+        return ToolResult(
+            success=False,
+            error=f"搜索失败: {str(e)}"
+        )
 
 
 # ==================== 修改实现函数（示例） ====================

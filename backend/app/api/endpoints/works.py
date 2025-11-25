@@ -2171,6 +2171,9 @@ def save_worldbuilding(
         db.commit()
         db.refresh(worldbuilding)
         
+        # 异步更新世界观索引（不阻塞响应）
+        asyncio.create_task(_update_worldbuilding_index_async(work_id, current_user.id, worldbuilding))
+        
         # 构建响应，包含简化数据格式
         response_data = WorldBuildingResponse.model_validate(worldbuilding)
         
@@ -2329,6 +2332,9 @@ def save_simplified_worldbuilding(
         
         db.commit()
         db.refresh(worldbuilding)
+        
+        # 异步更新世界观索引（不阻塞响应）
+        asyncio.create_task(_update_worldbuilding_index_async(work_id, current_user.id, worldbuilding))
         
         # 构建简化响应数据 - 直接使用保存的数据而不是依赖数据库读取
         response_data = SimplifiedWorldbuildingResponse(
@@ -2551,3 +2557,38 @@ def delete_work_cover(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"删除封面失败: {str(e)}"
         )
+
+
+# ===================== 世界观索引构建 =====================
+
+async def _update_worldbuilding_index_async(work_id: str, user_id: int, worldbuilding: WorkWorldBuilding):
+    """
+    异步更新世界观索引
+    类似 Cursor 的文件保存时立即索引
+    """
+    try:
+        from app.core.database import SessionLocal
+        from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
+        
+        logger.info(f"开始更新世界观索引: work_id={work_id}, user_id={user_id}")
+        
+        # 获取世界观索引服务
+        index_service = await get_worldbuilding_index_service()
+        if not index_service:
+            logger.warning("世界观索引服务不可用")
+            return
+        
+        # 更新索引
+        success = await index_service.index_worldbuilding(
+            work_id=work_id,
+            user_id=user_id,
+            worldbuilding=worldbuilding
+        )
+        
+        if success:
+            logger.info(f"✅ 世界观索引更新成功: work_id={work_id}")
+        else:
+            logger.error(f"❌ 世界观索引更新失败: work_id={work_id}")
+            
+    except Exception as e:
+        logger.error(f"世界观索引更新异常: work_id={work_id}, error={e}")
