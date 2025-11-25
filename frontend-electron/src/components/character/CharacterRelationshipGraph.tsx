@@ -1,0 +1,692 @@
+/**
+ * 角色关系网可视化组件
+ * 使用 React Flow 展示角色之间的关系
+ */
+
+import { useState, useEffect, useCallback, useRef } from 'react'
+import ReactFlow, {
+  Node,
+  Edge,
+  Controls,
+  Background,
+  MiniMap,
+  useNodesState,
+  useEdgesState,
+  MarkerType,
+  BackgroundVariant,
+  NodeMouseHandler,
+  ConnectionMode
+} from 'reactflow'
+import 'reactflow/dist/style.css'
+import * as d3 from 'd3'
+import { Plus, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import type { Character } from './CharacterPanel'
+import type { CharacterRelationship } from '@/api/character-relationship.api'
+import {
+  getCharacterRelationships
+} from '@/api/character-relationship.api'
+import { AddRelationshipDialog } from './AddRelationshipDialog'
+import { EditRelationshipDialog } from './EditRelationshipDialog'
+
+interface CharacterRelationshipGraphProps {
+  workId: string
+  characters: Character[]
+  currentCharacterId?: string
+}
+
+// 关系类型颜色映射
+const RELATIONSHIP_COLORS = {
+  family: '#10b981',    // 绿色 - 家人
+  friend: '#3b82f6',    // 蓝色 - 朋友
+  enemy: '#ef4444',     // 红色 - 敌人
+  mentor: '#f59e0b',    // 橙色 - 师徒
+  lover: '#ec4899',     // 粉色 - 爱情
+  other: '#6b7280'      // 灰色 - 其他
+}
+
+export function CharacterRelationshipGraph({
+  workId,
+  characters,
+  currentCharacterId
+}: CharacterRelationshipGraphProps) {
+  const [nodes, setNodes, onNodesChange] = useNodesState([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState([])
+  const [relationships, setRelationships] = useState<CharacterRelationship[]>([])
+  const [loading, setLoading] = useState(true)
+  const [showAddDialog, setShowAddDialog] = useState(false)
+  const [showEditDialog, setShowEditDialog] = useState(false)
+  const [editingRelationship, setEditingRelationship] = useState<CharacterRelationship | null>(null)
+  const [defaultSourceId, setDefaultSourceId] = useState<string | undefined>(undefined)
+  const [layoutType, setLayoutType] = useState<'circle' | 'grid' | 'force' | 'tree'>('circle')
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+    characterId: string
+    characterName: string
+  } | null>(null)
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const simulationRef = useRef<d3.Simulation<any, any> | null>(null)
+
+  // 加载关系数据
+  const loadRelationships = useCallback(async () => {
+    try {
+      setLoading(true)
+      const result = await getCharacterRelationships(workId)
+      setRelationships(result.items || [])
+      
+      // 转换为 React Flow 格式
+      convertToFlowData(characters, result.items || [])
+    } catch (error) {
+      console.error('加载角色关系失败:', error)
+    } finally {
+      setLoading(false)
+    }
+  }, [workId, characters])
+
+  useEffect(() => {
+    if (workId && characters.length > 0) {
+      loadRelationships()
+    }
+  }, [workId, characters.length, loadRelationships])
+
+  // 布局类型变化时重新布局
+  useEffect(() => {
+    if (characters.length > 0 && relationships.length >= 0) {
+      convertToFlowData(characters, relationships)
+    }
+  }, [layoutType])
+
+  // 悬停状态变化时更新节点和边样式
+  useEffect(() => {
+    if (characters.length > 0 && relationships.length >= 0) {
+      convertToFlowData(characters, relationships)
+    }
+  }, [hoveredNodeId, hoveredEdgeId])
+
+  // 力导向布局算法（优化版 - 减少边交叉）
+  const applyForceLayout = (chars: Character[], rels: CharacterRelationship[]): Node[] => {
+    // 停止之前的模拟
+    if (simulationRef.current) {
+      simulationRef.current.stop()
+    }
+
+    // 创建初始节点 - 使用圆形初始布局减少交叉
+    const simulationNodes = chars.map((char, index) => {
+      const angle = (index / chars.length) * 2 * Math.PI
+      const radius = 250
+      return {
+        id: char.id,
+        name: char.name,
+        x: 400 + radius * Math.cos(angle),
+        y: 300 + radius * Math.sin(angle)
+      }
+    })
+
+    // 创建链接
+    const links = rels.map(rel => ({
+      source: rel.source_character_id,
+      target: rel.target_character_id,
+      strength: rel.strength / 10 // 归一化强度
+    }))
+
+    // 计算每个节点的度数（连接数）
+    const nodeDegree = new Map<string, number>()
+    chars.forEach(char => nodeDegree.set(char.id, 0))
+    rels.forEach(rel => {
+      nodeDegree.set(rel.source_character_id, (nodeDegree.get(rel.source_character_id) || 0) + 1)
+      nodeDegree.set(rel.target_character_id, (nodeDegree.get(rel.target_character_id) || 0) + 1)
+    })
+
+    // 创建力导向模拟 - 优化参数减少交叉
+    const simulation = d3.forceSimulation(simulationNodes)
+      .force('link', d3.forceLink(links)
+        .id((d: any) => d.id)
+        .distance((d: any) => {
+          // 根据节点度数动态调整距离
+          const sourceDegree = nodeDegree.get(d.source.id) || 1
+          const targetDegree = nodeDegree.get(d.target.id) || 1
+          return 180 + (sourceDegree + targetDegree) * 15 // 连接多的节点距离更远
+        })
+        .strength(0.3) // 降低链接强度，让节点更自由
+      )
+      .force('charge', d3.forceManyBody()
+        .strength((d: any) => {
+          // 根据节点度数调整排斥力
+          const degree = nodeDegree.get(d.id) || 1
+          return -400 - degree * 50 // 连接多的节点排斥力更强
+        })
+        .distanceMax(500) // 限制排斥力作用范围
+      )
+      .force('center', d3.forceCenter(400, 300))
+      .force('collision', d3.forceCollide()
+        .radius((d: any) => {
+          // 根据节点度数调整碰撞半径
+          const degree = nodeDegree.get(d.id) || 1
+          return 70 + degree * 10 // 连接多的节点需要更大空间
+        })
+        .strength(0.9) // 强碰撞检测
+      )
+      // 添加 X/Y 方向的分离力，减少节点在同一直线上
+      .force('x', d3.forceX(400).strength(0.05))
+      .force('y', d3.forceY(300).strength(0.05))
+      .alphaDecay(0.015) // 更慢的衰减，让布局更充分
+      .velocityDecay(0.4) // 增加阻尼，减少震荡
+
+    // 运行更多次迭代以获得更稳定的布局
+    simulation.tick(500)
+
+    simulationRef.current = simulation
+
+    // 转换为 React Flow 节点
+    return simulationNodes.map(node => {
+      const char = chars.find(c => c.id === node.id)!
+      return createNode(char, node.x!, node.y!)
+    })
+
+    function createNode(char: Character, x: number, y: number): Node {
+      const isCurrentChar = char.id === currentCharacterId
+      const isHovered = char.id === hoveredNodeId
+      const isRelatedToHovered = hoveredNodeId && rels.some(
+        r => (r.source_character_id === hoveredNodeId && r.target_character_id === char.id) ||
+             (r.target_character_id === hoveredNodeId && r.source_character_id === char.id)
+      )
+      
+      return {
+        id: char.id,
+        type: 'default',
+        position: { x, y },
+        data: { 
+          label: char.name 
+        },
+        // 不设置固定连接位置，让边从最近点连接
+        sourcePosition: undefined,
+        targetPosition: undefined,
+        style: {
+          background: isCurrentChar ? '#3b82f6' : isHovered ? '#60a5fa' : '#fff',
+          color: isCurrentChar || isHovered ? '#fff' : '#000',
+          border: `2px solid ${isCurrentChar ? '#3b82f6' : isHovered ? '#60a5fa' : isRelatedToHovered ? '#93c5fd' : '#e5e7eb'}`,
+          borderRadius: '50%',
+          width: 100,
+          height: 100,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '14px',
+          fontWeight: 500,
+          boxShadow: isHovered ? '0 4px 12px rgba(59, 130, 246, 0.3)' : '0 2px 8px rgba(0,0,0,0.1)',
+          transition: 'all 0.2s ease',
+          cursor: 'pointer',
+          opacity: hoveredNodeId && !isHovered && !isRelatedToHovered ? 0.4 : 1
+        },
+        // 隐藏默认的连接点（handles）
+        className: 'no-handles'
+      }
+    }
+  }
+
+  // 清理模拟
+  useEffect(() => {
+    return () => {
+      if (simulationRef.current) {
+        simulationRef.current.stop()
+      }
+    }
+  }, [])
+
+  // 注：React Flow 的 smoothstep 类型会自动从节点边缘的最近点连接
+  // 不再需要手动计算偏移量，保留此函数以备将来需要自定义边时使用
+  // const calculateEdgeOffset = (currentRel: CharacterRelationship, allRels: CharacterRelationship[]): number => {
+  //   ...
+  // }
+
+  // 转换为 React Flow 数据格式
+  const convertToFlowData = (chars: Character[], rels: CharacterRelationship[]) => {
+    let flowNodes: Node[] = []
+    
+    // 根据布局类型计算节点位置
+    if (layoutType === 'circle') {
+      // 圆形布局 - 优化排序减少交叉
+      const radius = Math.max(200, chars.length * 25) // 动态调整半径
+      const centerX = 400
+      const centerY = 300
+      
+      // 按连接数排序，连接多的节点分开放置
+      const sortedChars = [...chars].sort((a, b) => {
+        const degreeA = rels.filter(r => r.source_character_id === a.id || r.target_character_id === a.id).length
+        const degreeB = rels.filter(r => r.source_character_id === b.id || r.target_character_id === b.id).length
+        return degreeB - degreeA // 降序排列
+      })
+      
+      flowNodes = sortedChars.map((char, index) => {
+        const angle = (index / sortedChars.length) * 2 * Math.PI
+        const x = centerX + radius * Math.cos(angle)
+        const y = centerY + radius * Math.sin(angle)
+        
+        return createNode(char, x, y)
+      })
+    } else if (layoutType === 'grid') {
+      // 网格布局 - 增加间距减少交叉
+      const cols = Math.ceil(Math.sqrt(chars.length))
+      const spacing = 180 // 增加间距
+      const startX = 100
+      const startY = 100
+      
+      // 按连接数排序，让连接多的节点在中心区域
+      const sortedChars = [...chars].sort((a, b) => {
+        const degreeA = rels.filter(r => r.source_character_id === a.id || r.target_character_id === a.id).length
+        const degreeB = rels.filter(r => r.source_character_id === b.id || r.target_character_id === b.id).length
+        return degreeB - degreeA
+      })
+      
+      flowNodes = sortedChars.map((char, index) => {
+        const row = Math.floor(index / cols)
+        const col = index % cols
+        const x = startX + col * spacing
+        const y = startY + row * spacing
+        
+        return createNode(char, x, y)
+      })
+    } else if (layoutType === 'tree') {
+      // 树形布局（以当前角色为根）
+      const levels: Character[][] = [[]]
+      const visited = new Set<string>()
+      
+      // 找到根节点（当前角色或第一个角色）
+      const rootChar = chars.find(c => c.id === currentCharacterId) || chars[0]
+      if (rootChar) {
+        levels[0].push(rootChar)
+        visited.add(rootChar.id)
+        
+        // BFS 构建层级
+        let currentLevel = 0
+        while (levels[currentLevel].length > 0) {
+          const nextLevel: Character[] = []
+          levels[currentLevel].forEach(char => {
+            rels.forEach(rel => {
+              if (rel.source_character_id === char.id && !visited.has(rel.target_character_id)) {
+                const targetChar = chars.find(c => c.id === rel.target_character_id)
+                if (targetChar) {
+                  nextLevel.push(targetChar)
+                  visited.add(targetChar.id)
+                }
+              }
+            })
+          })
+          if (nextLevel.length > 0) {
+            levels.push(nextLevel)
+            currentLevel++
+          } else {
+            break
+          }
+        }
+        
+        // 添加未访问的节点到最后一层
+        const unvisited = chars.filter(c => !visited.has(c.id))
+        if (unvisited.length > 0) {
+          levels.push(unvisited)
+        }
+      }
+      
+      // 计算节点位置
+      const levelHeight = 150
+      const startY = 100
+      
+      flowNodes = []
+      levels.forEach((level, levelIndex) => {
+        const levelWidth = level.length * 150
+        const startX = (800 - levelWidth) / 2
+        
+        level.forEach((char, charIndex) => {
+          const x = startX + charIndex * 150 + 75
+          const y = startY + levelIndex * levelHeight
+          flowNodes.push(createNode(char, x, y))
+        })
+      })
+    } else {
+      // force - 真正的力导向布局
+      flowNodes = applyForceLayout(chars, rels)
+    }
+
+    // 创建节点的辅助函数
+    function createNode(char: Character, x: number, y: number): Node {
+      const isCurrentChar = char.id === currentCharacterId
+      const isHovered = char.id === hoveredNodeId
+      const isRelatedToHovered = hoveredNodeId && rels.some(
+        r => (r.source_character_id === hoveredNodeId && r.target_character_id === char.id) ||
+             (r.target_character_id === hoveredNodeId && r.source_character_id === char.id)
+      )
+      
+      return {
+        id: char.id,
+        type: 'default',
+        position: { x, y },
+        data: { 
+          label: char.name 
+        },
+        // 不设置固定连接位置，让边从最近点连接
+        sourcePosition: undefined,
+        targetPosition: undefined,
+        style: {
+          background: isCurrentChar ? '#3b82f6' : isHovered ? '#60a5fa' : '#fff',
+          color: isCurrentChar || isHovered ? '#fff' : '#000',
+          border: `2px solid ${isCurrentChar ? '#3b82f6' : isHovered ? '#60a5fa' : isRelatedToHovered ? '#93c5fd' : '#e5e7eb'}`,
+          borderRadius: '50%',
+          width: 100,
+          height: 100,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '14px',
+          fontWeight: 500,
+          boxShadow: isHovered ? '0 4px 12px rgba(59, 130, 246, 0.3)' : '0 2px 8px rgba(0,0,0,0.1)',
+          transition: 'all 0.2s ease',
+          cursor: 'pointer',
+          opacity: hoveredNodeId && !isHovered && !isRelatedToHovered ? 0.4 : 1
+        },
+        // 隐藏默认的连接点（handles）
+        className: 'no-handles'
+      }
+    }
+
+    // 创建边
+    const flowEdges: Edge[] = rels.map(rel => {
+      const color = RELATIONSHIP_COLORS[rel.relationship_type as keyof typeof RELATIONSHIP_COLORS] || '#6b7280'
+      const isHovered = rel.id === hoveredEdgeId
+      const isRelatedToHoveredNode = hoveredNodeId && (
+        rel.source_character_id === hoveredNodeId || rel.target_character_id === hoveredNodeId
+      )
+      
+      return {
+        id: rel.id,
+        source: rel.source_character_id,
+        target: rel.target_character_id,
+        label: rel.relationship_label,
+        type: 'default', // 使用 default 类型（贝塞尔曲线），从最近点连接
+        animated: rel.strength > 7 || isHovered,
+        // 不指定 sourceHandle 和 targetHandle，让边自动连接到最近点
+        sourceHandle: undefined,
+        targetHandle: undefined,
+        markerEnd: rel.is_bidirectional ? undefined : {
+          type: MarkerType.ArrowClosed,
+          color,
+          width: isHovered ? 25 : 20,
+          height: isHovered ? 25 : 20
+        },
+        style: {
+          stroke: color,
+          strokeWidth: isHovered ? Math.max(3, rel.strength / 2) : Math.max(2, rel.strength / 3),
+          strokeDasharray: rel.strength < 5 ? '5,5' : undefined,
+          opacity: hoveredNodeId && !isRelatedToHoveredNode ? 0.2 : 1,
+          transition: 'all 0.2s ease'
+        },
+        labelStyle: {
+          fill: color,
+          fontSize: isHovered ? 13 : 12,
+          fontWeight: 600
+        },
+        labelBgStyle: {
+          fill: '#fff',
+          fillOpacity: 0.9,
+          rx: 4,
+          ry: 4
+        }
+      }
+    })
+
+    setNodes(flowNodes)
+    setEdges(flowEdges)
+  }
+
+  // 自动布局
+  const handleAutoLayout = () => {
+    convertToFlowData(characters, relationships)
+  }
+
+  // 点击边 - 打开编辑对话框
+  const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    const relationship = relationships.find(r => r.id === edge.id)
+    if (relationship) {
+      setEditingRelationship(relationship)
+      setShowEditDialog(true)
+    }
+  }, [relationships])
+
+  // 右键点击节点
+  const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
+    event.preventDefault()
+    const character = characters.find(c => c.id === node.id)
+    if (character) {
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        characterId: character.id,
+        characterName: character.name
+      })
+    }
+  }, [characters])
+
+  // 关闭右键菜单
+  const handleCloseContextMenu = useCallback(() => {
+    setContextMenu(null)
+  }, [])
+
+  // 从右键菜单添加关系
+  const handleAddRelationshipFromContext = useCallback(() => {
+    if (contextMenu) {
+      setDefaultSourceId(contextMenu.characterId)
+    }
+    setShowAddDialog(true)
+    setContextMenu(null)
+  }, [contextMenu])
+
+  // 节点悬停事件
+  const handleNodeMouseEnter: NodeMouseHandler = useCallback((_event, node) => {
+    setHoveredNodeId(node.id)
+  }, [])
+
+  const handleNodeMouseLeave: NodeMouseHandler = useCallback(() => {
+    setHoveredNodeId(null)
+  }, [])
+
+  // 边悬停事件
+  const handleEdgeMouseEnter = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    setHoveredEdgeId(edge.id)
+  }, [])
+
+  const handleEdgeMouseLeave = useCallback(() => {
+    setHoveredEdgeId(null)
+  }, [])
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full">
+        <div className="text-sm text-gray-500 mb-4">加载中...</div>
+      </div>
+    )
+  }
+
+  if (characters.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full">
+        <div className="text-sm text-gray-500 mb-4">还没有创建角色</div>
+        <p className="text-xs text-gray-400">请先在角色面板创建角色</p>
+      </div>
+    )
+  }
+
+  return (
+    <div 
+      className="relative w-full h-full"
+      onClick={handleCloseContextMenu}
+    >
+      {/* 隐藏默认连接点的样式 */}
+      <style>{`
+        .no-handles .react-flow__handle {
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+      `}</style>
+      {/* 工具栏 */}
+      <div className="absolute top-4 left-4 z-10 flex gap-2">
+        <Button
+          size="sm"
+          onClick={() => setShowAddDialog(true)}
+          className="bg-white shadow-md hover:bg-gray-50"
+        >
+          <Plus className="w-4 h-4 mr-1" />
+          添加关系
+        </Button>
+        
+        {/* 布局选择 */}
+        <select
+          value={layoutType}
+          onChange={(e) => setLayoutType(e.target.value as any)}
+          className="px-3 py-1 text-sm border border-gray-300 rounded-md bg-white shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+          title="选择布局方式以优化关系展示"
+        >
+          <option value="circle">圆形布局（推荐）</option>
+          <option value="grid">网格布局</option>
+          <option value="tree">树形布局</option>
+          <option value="force">力导向布局（智能避免交叉）</option>
+        </select>
+        
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleAutoLayout}
+          className="bg-white shadow-md"
+        >
+          <RefreshCw className="w-4 h-4 mr-1" />
+          重新布局
+        </Button>
+      </div>
+
+      {/* 图例 */}
+      <div className="absolute top-4 right-4 z-10 bg-white shadow-md rounded-lg p-3 max-w-xs">
+        <div className="text-xs font-semibold mb-2">关系类型</div>
+        <div className="space-y-1 mb-3">
+          {Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => (
+            <div key={type} className="flex items-center gap-2">
+              <div
+                className="w-3 h-3 rounded-full"
+                style={{ backgroundColor: color }}
+              />
+              <span className="text-xs">
+                {type === 'family' && '家人'}
+                {type === 'friend' && '朋友'}
+                {type === 'enemy' && '敌人'}
+                {type === 'mentor' && '师徒'}
+                {type === 'lover' && '爱情'}
+                {type === 'other' && '其他'}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="text-xs text-gray-500 border-t pt-2">
+          <div className="mb-1">💡 <span className="font-medium">优化提示：</span></div>
+          <ul className="space-y-1 ml-4 text-[10px]">
+            <li>• 虚线表示弱关系（强度 &lt; 5）</li>
+            <li>• 多条连线会自动分散避免重叠</li>
+            <li>• 拖拽节点可手动调整位置</li>
+            <li>• 使用"力导向布局"智能优化</li>
+          </ul>
+        </div>
+      </div>
+
+      {/* React Flow 画布 */}
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={handleEdgeMouseEnter}
+        onEdgeMouseLeave={handleEdgeMouseLeave}
+        onNodeContextMenu={handleNodeContextMenu}
+        onNodeMouseEnter={handleNodeMouseEnter}
+        onNodeMouseLeave={handleNodeMouseLeave}
+        nodesDraggable={true}
+        nodesConnectable={false}
+        elementsSelectable={true}
+        fitView
+        fitViewOptions={{ padding: 0.2 }}
+        minZoom={0.5}
+        maxZoom={2}
+        connectionRadius={50}
+        connectionMode={ConnectionMode.Loose}
+        defaultEdgeOptions={{
+          type: 'default'
+        }}
+        attributionPosition="bottom-left"
+      >
+        <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
+        <Controls />
+        <MiniMap
+          nodeColor={(node: Node) => {
+            return node.id === currentCharacterId ? '#3b82f6' : '#ddd'
+          }}
+          maskColor="rgba(0, 0, 0, 0.1)"
+        />
+      </ReactFlow>
+
+      {/* 右键菜单 */}
+      {contextMenu && (
+        <div
+          className="fixed bg-white shadow-lg rounded-lg border border-gray-200 py-1 z-50"
+          style={{
+            left: `${contextMenu.x}px`,
+            top: `${contextMenu.y}px`
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-3 py-2 text-xs text-gray-500 border-b border-gray-100">
+            {contextMenu.characterName}
+          </div>
+          <button
+            className="w-full px-3 py-2 text-sm text-left hover:bg-gray-50 flex items-center gap-2"
+            onClick={handleAddRelationshipFromContext}
+          >
+            <Plus className="w-4 h-4" />
+            添加关系
+          </button>
+        </div>
+      )}
+
+      {/* 添加关系对话框 */}
+      {showAddDialog && (
+        <AddRelationshipDialog
+          workId={workId}
+          characters={characters}
+          defaultSourceCharacterId={defaultSourceId}
+          onClose={() => {
+            setShowAddDialog(false)
+            setDefaultSourceId(undefined)
+          }}
+          onSuccess={() => {
+            setShowAddDialog(false)
+            setDefaultSourceId(undefined)
+            loadRelationships()
+          }}
+        />
+      )}
+
+      {/* 编辑关系对话框 */}
+      {showEditDialog && editingRelationship && (
+        <EditRelationshipDialog
+          relationship={editingRelationship}
+          onClose={() => {
+            setShowEditDialog(false)
+            setEditingRelationship(null)
+          }}
+          onSuccess={() => {
+            setShowEditDialog(false)
+            setEditingRelationship(null)
+            loadRelationships()
+          }}
+        />
+      )}
+    </div>
+  )
+}

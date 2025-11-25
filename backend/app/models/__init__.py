@@ -380,6 +380,49 @@ class Character(Base):
     def __repr__(self):
         return f"<Character(id={self.id}, name={self.name}, user_id={self.user_id})>"
 
+class CharacterRelationship(Base):
+    """角色关系模型"""
+    __tablename__ = "character_relationships"
+    
+    id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
+    work_id = Column(String(6), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    
+    # 关系双方
+    source_character_id = Column(String(6), ForeignKey("characters.id"), nullable=False, index=True, comment="源角色ID")
+    target_character_id = Column(String(6), ForeignKey("characters.id"), nullable=False, index=True, comment="目标角色ID")
+    
+    # 关系类型和描述
+    relationship_type = Column(String(50), comment="关系类型: family, friend, enemy, mentor, lover, other")
+    relationship_label = Column(String(100), comment="关系标签，如：父子、师徒、情侣")
+    description = Column(Text, comment="关系详细描述")
+    
+    # 关系属性
+    strength = Column(Integer, default=5, comment="关系强度 1-10")
+    is_bidirectional = Column(Boolean, default=True, comment="是否双向关系")
+    
+    # AI 自动识别标记
+    is_auto_detected = Column(Boolean, default=False, comment="是否由AI自动识别")
+    confidence_score = Column(Float, comment="AI识别的置信度 0-1")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    source_character = relationship("Character", foreign_keys=[source_character_id])
+    target_character = relationship("Character", foreign_keys=[target_character_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<CharacterRelationship(id={self.id}, source={self.source_character_id}, target={self.target_character_id})>"
+
 class Outline(Base):
     """大纲模板模型（独立存在，不属于任何作品）"""
     __tablename__ = "outlines"

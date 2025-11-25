@@ -393,6 +393,8 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       {selectedCharacter && (
         <CharacterEditPanel
           character={selectedCharacter}
+          characters={characters}
+          workId={workId}
           onClose={() => setSelectedCharacter(null)}
           onSave={handleSaveCharacter}
           onFieldChange={handleFieldChange}

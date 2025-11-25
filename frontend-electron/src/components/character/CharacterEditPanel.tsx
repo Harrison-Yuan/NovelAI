@@ -5,22 +5,28 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { Network } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
+import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
 
 interface CharacterEditPanelProps {
   character: Character
+  characters: Character[]  // 新增：所有角色列表，用于关系网
+  workId: string  // 新增：作品ID
   onClose?: () => void
   onSave: (character: Character) => void
   onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
-export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
+export function CharacterEditPanel({ character, characters, workId, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
   const [loadingChapters, setLoadingChapters] = useState(false)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [showRelationshipDialog, setShowRelationshipDialog] = useState(false)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   // 当传入的character变化时，更新本地状态
@@ -106,21 +112,33 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
     <div className="w-[300px] bg-white border-r border-gray-200 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none border-b border-gray-200">
-        <div className="p-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-900">编辑角色</h2>
-          {/* 保存状态提示 */}
-          {savingStatus === 'saving' && (
-            <span className="text-xs text-blue-600 flex items-center gap-1">
-              <span className="inline-block w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-              保存中...
-            </span>
-          )}
-          {savingStatus === 'saved' && (
-            <span className="text-xs text-green-600 flex items-center gap-1">
-              <span>✓</span>
-              已保存
-            </span>
-          )}
+        <div className="p-3">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold text-gray-900">编辑角色</h2>
+            {/* 保存状态提示 */}
+            {savingStatus === 'saving' && (
+              <span className="text-xs text-blue-600 flex items-center gap-1">
+                <span className="inline-block w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                保存中...
+              </span>
+            )}
+            {savingStatus === 'saved' && (
+              <span className="text-xs text-green-600 flex items-center gap-1">
+                <span>✓</span>
+                已保存
+              </span>
+            )}
+          </div>
+          {/* 关系网按钮 */}
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-8 text-xs"
+            onClick={() => setShowRelationshipDialog(true)}
+          >
+            <Network className="w-4 h-4 mr-1.5" />
+            查看关系网
+          </Button>
         </div>
         
         {/* Tab 切换 */}
@@ -133,7 +151,7 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
             }`}
             onClick={() => setActiveTab('info')}
           >
-            角色
+            角色信息
           </button>
           <button
             className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
@@ -263,7 +281,6 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
         </div>
           </>
         ) : (
-          /* 提及章节列表 */
           <div className="space-y-2">
             <p className="text-xs text-gray-500 mb-3">
               该角色出现的章节列表（自动检测）
@@ -299,6 +316,16 @@ export function CharacterEditPanel({ character, onClose, onSave, onFieldChange }
           </div>
         )}
       </div>
+
+      {/* 关系网弹窗 */}
+      {showRelationshipDialog && (
+        <CharacterRelationshipDialog
+          workId={workId}
+          characters={characters}
+          currentCharacterId={character.id}
+          onClose={() => setShowRelationshipDialog(false)}
+        />
+      )}
     </div>
   )
 }

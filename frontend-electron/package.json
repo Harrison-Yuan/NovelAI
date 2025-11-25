@@ -25,6 +25,7 @@
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-tabs": "^1.1.1",
     "@radix-ui/react-tooltip": "^1.1.4",
+    "@tailwindcss/typography": "^0.5.10",
     "@tiptap/core": "2.27.1",
     "@tiptap/extension-character-count": "^2.8.0",
     "@tiptap/extension-placeholder": "^2.8.0",
@@ -39,13 +40,14 @@
     "markmap-view": "^0.18.12",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "reactflow": "^11.11.4",
     "tailwind-merge": "^2.5.4",
     "tailwindcss-animate": "^1.0.7",
-    "@tailwindcss/typography": "^0.5.10",
     "tiptap-markdown": "^0.9.0",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
+    "@types/d3": "^7.4.3",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@typescript-eslint/eslint-plugin": "^8.15.0",

@@ -5,10 +5,9 @@ interface CharacterTooltipProps {
   characterId: string
   characterName: string
   position: { x: number; y: number }
-  onClose: () => void
 }
 
-export function CharacterTooltip({ characterId, position, onClose }: CharacterTooltipProps) {
+export function CharacterTooltip({ characterId, position }: CharacterTooltipProps) {
   const [character, setCharacter] = useState<CharacterDetail | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -36,7 +35,6 @@ export function CharacterTooltip({ characterId, position, onClose }: CharacterTo
         top: `${position.y}px`,
         transform: 'translateY(8px)',
       }}
-      onMouseLeave={onClose}
     >
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-gray-500 p-4">

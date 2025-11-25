@@ -30,6 +30,7 @@ export function NovelEditor() {
     characterName: string
     position: { x: number; y: number }
   } | null>(null)
+  const tooltipCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const editor = useEditor({
     extensions: [
@@ -111,6 +112,12 @@ export function NovelEditor() {
     const handleMouseEnter = (e: MouseEvent) => {
       const target = e.target as HTMLElement
       if (target.classList.contains('character-highlight')) {
+        // 清除关闭定时器
+        if (tooltipCloseTimerRef.current) {
+          clearTimeout(tooltipCloseTimerRef.current)
+          tooltipCloseTimerRef.current = null
+        }
+        
         const characterId = target.getAttribute('data-character-id')
         const characterName = target.getAttribute('data-character-name')
         
@@ -128,11 +135,21 @@ export function NovelEditor() {
       }
     }
 
+    const handleMouseLeave = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (target.classList.contains('character-highlight')) {
+        // 鼠标移出高亮时立即关闭 tooltip
+        setTooltip(null)
+      }
+    }
+
     const editorElement = editor.view.dom
     editorElement.addEventListener('mouseenter', handleMouseEnter, true)
+    editorElement.addEventListener('mouseleave', handleMouseLeave, true)
 
     return () => {
       editorElement.removeEventListener('mouseenter', handleMouseEnter, true)
+      editorElement.removeEventListener('mouseleave', handleMouseLeave, true)
     }
   }, [editor])
 
@@ -367,7 +384,6 @@ export function NovelEditor() {
           characterId={tooltip.characterId}
           characterName={tooltip.characterName}
           position={tooltip.position}
-          onClose={() => setTooltip(null)}
         />
       )}
     </div>
