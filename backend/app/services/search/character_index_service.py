@@ -171,21 +171,45 @@ class CharacterIndexService:
         except Exception as e:
             logger.error(f"保存角色元数据失败: {e}")
     
-    def _build_character_content(self, character_data: Dict[str, Any]) -> str:
+    def _build_character_content(self, character_data: Dict[str, Any], relationships: Optional[List[Dict[str, Any]]] = None) -> str:
         """构建角色的完整文本内容用于索引（使用智能提取器）"""
-        return self.extractor.extract_from_dict(character_data)
+        # 基础角色信息
+        content = self.extractor.extract_from_dict(character_data)
+        
+        # 添加关系网信息
+        if relationships:
+            rel_parts = []
+            for rel in relationships:
+                source_name = rel.get('source_character_name', '')
+                target_name = rel.get('target_character_name', '')
+                rel_label = rel.get('relationship_label', '')
+                rel_type = rel.get('relationship_type', '')
+                
+                if source_name and target_name:
+                    rel_text = f"{source_name} 与 {target_name}"
+                    if rel_label:
+                        rel_text += f" - {rel_label}"
+                    if rel_type:
+                        rel_text += f" ({rel_type})"
+                    rel_parts.append(rel_text)
+            
+            if rel_parts:
+                content += "\n\n角色关系网络：\n" + "\n".join(rel_parts)
+        
+        return content
     
     async def index_character(
         self,
         character_id: str,
         work_id: str,
         user_id: int,
-        character_data: Dict[str, Any]
+        character_data: Dict[str, Any],
+        relationships: Optional[List[Dict[str, Any]]] = None
     ) -> bool:
-        """索引单个角色"""
+        """索引单个角色（包含关系网信息）"""
         try:
-            # 构建角色内容
-            content = self._build_character_content(character_data)
+            # 构建角色内容（包含关系网）
+            content = self._build_character_content(character_data, relationships)
             if not content.strip():
                 logger.warning(f"角色 {character_id} 没有可索引的内容")
                 return False
