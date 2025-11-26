@@ -87,9 +87,71 @@ export const novelApi = {
     return response.data.data
   },
 
-  // 获取卷列表
-  async getVolumes(workId: string): Promise<any[]> {
-    const response = await apiClient.get(`/api/works/${workId}/volumes`)
+  // 获取卷列表（支持分页）
+  async getVolumes(
+    workId: string,
+    options?: {
+      page?: number
+      page_size?: number
+      include_chapters?: boolean
+      chapters_per_volume?: number
+    }
+  ): Promise<{
+    volumes: any[]
+    pagination: {
+      page: number
+      page_size: number
+      total_volumes: number
+      total_pages: number
+      has_next: boolean
+      has_prev: boolean
+    }
+  }> {
+    const params = new URLSearchParams()
+    if (options?.page) params.append('page', options.page.toString())
+    if (options?.page_size) params.append('page_size', options.page_size.toString())
+    if (options?.include_chapters !== undefined) {
+      params.append('include_chapters', options.include_chapters.toString())
+    }
+    if (options?.chapters_per_volume) {
+      params.append('chapters_per_volume', options.chapters_per_volume.toString())
+    }
+
+    const url = `/api/works/${workId}/volumes${params.toString() ? `?${params.toString()}` : ''}`
+    const response = await apiClient.get(url)
+    return response.data.data
+  },
+
+  // 获取单个卷的章节列表（支持分页）
+  async getVolumeChapters(
+    workId: string,
+    volumeId: string,
+    options?: {
+      page?: number
+      page_size?: number
+    }
+  ): Promise<{
+    chapters: any[]
+    pagination: {
+      page: number
+      page_size: number
+      total_chapters: number
+      total_pages: number
+      has_next: boolean
+      has_prev: boolean
+    }
+    volume_info: {
+      id: string
+      title: string
+      order: number
+    }
+  }> {
+    const params = new URLSearchParams()
+    if (options?.page) params.append('page', options.page.toString())
+    if (options?.page_size) params.append('page_size', options.page_size.toString())
+
+    const url = `/api/works/${workId}/volumes/${volumeId}/chapters${params.toString() ? `?${params.toString()}` : ''}`
+    const response = await apiClient.get(url)
     return response.data.data
   },
 

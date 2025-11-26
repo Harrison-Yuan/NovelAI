@@ -147,13 +147,34 @@ def create_volume(
 @router.get("/works/{work_id}/volumes", response_model=ApiResponse)
 def get_volumes(
     work_id: str,
+    page: int = Query(1, ge=1, description="页码，从1开始"),
+    page_size: int = Query(10, ge=1, le=100, description="每页卷数，最大100"),
+    include_chapters: bool = Query(True, description="是否包含章节"),
+    chapters_per_volume: int = Query(50, ge=1, le=500, description="每卷返回的章节数，最大500"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取作品的所有卷
+    分页获取作品的卷列表
     
     - **work_id**: 作品ID
+    - **page**: 页码，从1开始
+    - **page_size**: 每页卷数，默认10，最大100
+    - **include_chapters**: 是否包含章节，默认true
+    - **chapters_per_volume**: 每卷返回的章节数，默认50，最大500
+    
+    返回格式：
+    {
+        "volumes": [...],
+        "pagination": {
+            "page": 1,
+            "page_size": 10,
+            "total_volumes": 100,
+            "total_pages": 10,
+            "has_next": true,
+            "has_prev": false
+        }
+    }
     """
     try:
         # 验证作品存在且属于当前用户
@@ -168,54 +189,94 @@ def get_volumes(
                 detail="作品不存在或无权访问"
             )
         
-        # 获取所有卷及其章节
+        # 获取总卷数
+        total_volumes = db.query(Volume).filter(
+            Volume.work_id == work_id,
+            Volume.user_id == current_user.id
+        ).count()
+        
+        # 计算分页
+        total_pages = (total_volumes + page_size - 1) // page_size
+        offset = (page - 1) * page_size
+        
+        # 分页获取卷
         volumes = db.query(Volume).filter(
             Volume.work_id == work_id,
             Volume.user_id == current_user.id
-        ).order_by(Volume.order).all()
+        ).order_by(Volume.order).offset(offset).limit(page_size).all()
         
-        # 构建响应数据，包含章节
+        # 构建响应数据
         volume_responses = []
         for volume in volumes:
-            chapters = db.query(Chapter).filter(
-                Chapter.volume_id == volume.id,
-                Chapter.user_id == current_user.id
-            ).order_by(Chapter.order).all()
-            
             volume_data = VolumeDetailResponse.from_orm(volume)
             
-            # 为每个章节添加 mentioned_characters
-            chapter_responses = []
-            for ch in chapters:
-                chapter_data = ChapterResponse.from_orm(ch).dict()
+            if include_chapters:
+                # 获取该卷的章节（支持限制数量）
+                chapters_query = db.query(Chapter).filter(
+                    Chapter.volume_id == volume.id,
+                    Chapter.user_id == current_user.id
+                ).order_by(Chapter.order)
                 
-                # 获取章节中提及的角色
-                mentioned_characters = []
-                if ch.character_mentions:
-                    from app.models import Character
-                    character_ids = [mention.character_id for mention in ch.character_mentions]
-                    characters = db.query(Character).filter(
-                        Character.id.in_(character_ids)
-                    ).all()
-                    mentioned_characters = [
-                        {"id": char.id, "name": char.name}
-                        for char in characters
-                    ]
+                # 限制每卷返回的章节数
+                chapters = chapters_query.limit(chapters_per_volume).all()
+                total_chapters_in_volume = chapters_query.count()
                 
-                chapter_data["mentioned_characters"] = mentioned_characters
-                chapter_responses.append(chapter_data)
+                # 为每个章节添加 mentioned_characters
+                chapter_responses = []
+                for ch in chapters:
+                    chapter_data = ChapterResponse.from_orm(ch).dict()
+                    
+                    # 获取章节中提及的角色
+                    mentioned_characters = []
+                    if ch.character_mentions:
+                        from app.models import Character
+                        character_ids = [mention.character_id for mention in ch.character_mentions]
+                        characters = db.query(Character).filter(
+                            Character.id.in_(character_ids)
+                        ).all()
+                        mentioned_characters = [
+                            {"id": char.id, "name": char.name}
+                            for char in characters
+                        ]
+                    
+                    chapter_data["mentioned_characters"] = mentioned_characters
+                    chapter_responses.append(chapter_data)
+                
+                volume_data.chapters = chapter_responses
+                # 添加章节统计信息
+                volume_data.total_chapters = total_chapters_in_volume
+                volume_data.chapters_loaded = len(chapter_responses)
+            else:
+                # 不包含章节，只返回卷信息
+                volume_data.chapters = []
+                volume_data.total_chapters = db.query(Chapter).filter(
+                    Chapter.volume_id == volume.id,
+                    Chapter.user_id == current_user.id
+                ).count()
+                volume_data.chapters_loaded = 0
             
-            volume_data.chapters = chapter_responses
             volume_responses.append(volume_data)
         
+        # 构建分页信息
+        pagination = {
+            "page": page,
+            "page_size": page_size,
+            "total_volumes": total_volumes,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_prev": page > 1
+        }
+        
         # 成功：简洁日志
-        total_chapters = sum(len(v.chapters) for v in volume_responses)
-        logger.info(f"✅ 获取卷列表成功 - {len(volume_responses)} 卷, {total_chapters} 章节")
+        total_chapters = sum(v.chapters_loaded for v in volume_responses)
+        logger.info(f"✅ 获取卷列表成功 - 第{page}页, {len(volume_responses)} 卷, {total_chapters} 章节")
         
         return {
             "success": True,
-            "message": "获取卷列表成功",
-            "data": volume_responses
+            "data": {
+                "volumes": volume_responses,
+                "pagination": pagination
+            }
         }
         
     except HTTPException:
@@ -228,6 +289,129 @@ def get_volumes(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"获取卷列表失败: {str(e)}"
+        )
+
+@router.get("/works/{work_id}/volumes/{volume_id}/chapters", response_model=ApiResponse)
+def get_volume_chapters(
+    work_id: str,
+    volume_id: str,
+    page: int = Query(1, ge=1, description="页码，从1开始"),
+    page_size: int = Query(50, ge=1, le=500, description="每页章节数，最大500"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    分页获取指定卷的章节列表
+    
+    - **work_id**: 作品ID
+    - **volume_id**: 卷ID
+    - **page**: 页码，从1开始
+    - **page_size**: 每页章节数，默认50，最大500
+    
+    返回格式：
+    {
+        "chapters": [...],
+        "pagination": {
+            "page": 1,
+            "page_size": 50,
+            "total_chapters": 1000,
+            "total_pages": 20,
+            "has_next": true,
+            "has_prev": false
+        },
+        "volume_info": {
+            "id": 1,
+            "title": "第一卷",
+            "order": 1
+        }
+    }
+    """
+    try:
+        # 验证卷存在且属于当前用户
+        volume = db.query(Volume).filter(
+            Volume.id == volume_id,
+            Volume.work_id == work_id,
+            Volume.user_id == current_user.id
+        ).first()
+        
+        if not volume:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="卷不存在或无权访问"
+            )
+        
+        # 获取总章节数
+        total_chapters = db.query(Chapter).filter(
+            Chapter.volume_id == volume_id,
+            Chapter.user_id == current_user.id
+        ).count()
+        
+        # 计算分页
+        total_pages = (total_chapters + page_size - 1) // page_size
+        offset = (page - 1) * page_size
+        
+        # 分页获取章节
+        chapters = db.query(Chapter).filter(
+            Chapter.volume_id == volume_id,
+            Chapter.user_id == current_user.id
+        ).order_by(Chapter.order).offset(offset).limit(page_size).all()
+        
+        # 构建章节响应
+        chapter_responses = []
+        for ch in chapters:
+            chapter_data = ChapterResponse.from_orm(ch).dict()
+            
+            # 获取章节中提及的角色
+            mentioned_characters = []
+            if ch.character_mentions:
+                from app.models import Character
+                character_ids = [mention.character_id for mention in ch.character_mentions]
+                characters = db.query(Character).filter(
+                    Character.id.in_(character_ids)
+                ).all()
+                mentioned_characters = [
+                    {"id": char.id, "name": char.name}
+                    for char in characters
+                ]
+            
+            chapter_data["mentioned_characters"] = mentioned_characters
+            chapter_responses.append(chapter_data)
+        
+        # 构建分页信息
+        pagination = {
+            "page": page,
+            "page_size": page_size,
+            "total_chapters": total_chapters,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_prev": page > 1
+        }
+        
+        # 卷信息
+        volume_info = {
+            "id": volume.id,
+            "title": volume.title,
+            "order": volume.order
+        }
+        
+        logger.info(f"✅ 获取卷章节成功 - 卷{volume_id}, 第{page}页, {len(chapter_responses)} 章节")
+        
+        return {
+            "success": True,
+            "data": {
+                "chapters": chapter_responses,
+                "pagination": pagination,
+                "volume_info": volume_info
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ 获取卷章节失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"获取卷章节失败: {str(e)}"
         )
 
 @router.put("/works/{work_id}/volumes/{volume_id}", response_model=ApiResponse)

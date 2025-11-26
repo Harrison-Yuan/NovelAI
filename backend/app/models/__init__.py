@@ -105,7 +105,7 @@ class WorkWorldBuilding(Base):
     __tablename__ = "work_worldbuilding"
 
     id = Column(Integer, primary_key=True, index=True)
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, unique=True, index=True)
+    work_id = Column(String(36), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
     
     # 四个核心世界观字段
     environment_setting = Column(Text, comment="环境设定")
@@ -311,7 +311,7 @@ class CharacterCategory(Base):
     
     id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="分类名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=True, index=True, comment="所属作品ID")
     order = Column(Integer, default=0, comment="排序顺序")
     
     # 元数据
@@ -338,7 +338,7 @@ class Character(Base):
     
     id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="角色名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=True, index=True, comment="所属作品ID")
     category_id = Column(String(6), ForeignKey("character_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 角色基本信息
@@ -460,7 +460,7 @@ class Material(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, comment="素材名称")
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id", ondelete="CASCADE"), nullable=True, index=True, comment="所属作品ID")
     
     # 素材内容
     content = Column(Text, comment="素材内容")
@@ -488,7 +488,7 @@ class Volume(Base):
     __tablename__ = "volumes"
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, index=True, comment="所属作品ID")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
     title = Column(String(255), nullable=False, comment="卷标题")
     order = Column(Integer, nullable=False, comment="卷顺序")
@@ -519,7 +519,7 @@ class Chapter(Base):
     __tablename__ = "chapters"
     
     id = Column(String(6), primary_key=True, index=True)  # 使用6位字符串作为ID
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, index=True, comment="所属作品ID")
     volume_id = Column(String(6), ForeignKey("volumes.id"), nullable=True, index=True, comment="所属卷ID")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所有者用户ID")
     title = Column(String(255), nullable=False, comment="章节标题")
@@ -568,12 +568,248 @@ class ChapterCharacter(Base):
     def __repr__(self):
         return f"<ChapterCharacter(chapter_id={self.chapter_id}, character_id={self.character_id})>"
 
+
+# ======================== 矛盾体系模型 ========================
+
+class Conflict(Base):
+    """矛盾模型"""
+    __tablename__ = "conflicts"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    
+    # 基本信息
+    name = Column(String(255), nullable=False, comment="矛盾名称")
+    type = Column(String(20), nullable=False, comment="矛盾类型: main/sub/micro")
+    category = Column(String(50), comment="矛盾分类: person_vs_person等")
+    
+    # 矛盾内容
+    description = Column(Text, comment="矛盾描述")
+    root_cause = Column(Text, comment="根本原因")
+    stakes = Column(Text, comment="利害关系")
+    goal_a = Column(Text, comment="一方的目标")
+    goal_b = Column(Text, comment="另一方的目标")
+    
+    # 参与方 (JSON格式)
+    participants = Column(JSON, default={"character_ids": [], "faction_ids": []}, comment="参与方")
+    
+    # 状态
+    intensity = Column(Integer, default=5, comment="强度等级 1-10")
+    status = Column(String(20), default="brewing", comment="状态: brewing/active/escalating/resolving/resolved")
+    
+    # 时间线
+    introduced_at = Column(String(6), comment="引入章节ID")
+    resolved_at = Column(String(6), comment="解决章节ID")
+    resolution = Column(Text, comment="解决方式")
+    
+    # 关联
+    parent_conflict_id = Column(String(6), comment="父矛盾ID")
+    
+    # 元数据
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<Conflict(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
+
+class ConflictMoment(Base):
+    """矛盾关键时刻模型"""
+    __tablename__ = "conflict_moments"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    conflict_id = Column(String(6), ForeignKey("conflicts.id"), nullable=False, index=True)
+    chapter_id = Column(String(6), ForeignKey("chapters.id"), nullable=False, index=True)
+    
+    # 事件信息
+    event_description = Column(Text, comment="事件描述")
+    intensity_before = Column(Integer, comment="之前强度")
+    intensity_after = Column(Integer, comment="之后强度")
+    is_turning_point = Column(Boolean, default=False, comment="是否转折点")
+    
+    # 内容定位 (JSON格式)
+    content_blocks = Column(JSON, comment="内容块定位")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    # 关系
+    conflict = relationship("Conflict", foreign_keys=[conflict_id])
+    chapter = relationship("Chapter", foreign_keys=[chapter_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<ConflictMoment(id={self.id}, conflict_id={self.conflict_id})>"
+
+
+class ConflictRelationship(Base):
+    """矛盾关系模型"""
+    __tablename__ = "conflict_relationships"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    conflict_a_id = Column(String(6), ForeignKey("conflicts.id"), nullable=False, index=True)
+    conflict_b_id = Column(String(6), ForeignKey("conflicts.id"), nullable=False, index=True)
+    relationship_type = Column(String(20), nullable=False, comment="关系类型: triggers/contains/conflicts_with/supports")
+    strength = Column(Integer, default=5, comment="关系强度 1-10")
+    description = Column(Text, comment="关系描述")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    # 关系
+    conflict_a = relationship("Conflict", foreign_keys=[conflict_a_id])
+    conflict_b = relationship("Conflict", foreign_keys=[conflict_b_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<ConflictRelationship(id={self.id}, type={self.relationship_type})>"
+
+
+# ======================== 情节体系模型 ========================
+
+class Plot(Base):
+    """情节线模型"""
+    __tablename__ = "plots"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    
+    # 基本信息
+    name = Column(String(255), nullable=False, comment="情节线名称")
+    type = Column(String(20), nullable=False, comment="情节类型: main/sub/background")
+    description = Column(Text, comment="情节描述")
+    
+    # 情节状态
+    status = Column(String(20), default="planning", comment="状态: planning/ongoing/completed")
+    
+    # 时间线
+    start_chapter_id = Column(String(6), comment="开始章节ID")
+    end_chapter_id = Column(String(6), comment="结束章节ID")
+    
+    # 涉及元素 (JSON格式)
+    characters = Column(JSON, default=[], comment="涉及角色ID列表")
+    locations = Column(JSON, default=[], comment="涉及地点ID列表")
+    
+    # 关联矛盾 (JSON格式)
+    drives_conflicts = Column(JSON, default=[], comment="推动的矛盾ID列表")
+    resolves_conflicts = Column(JSON, default=[], comment="解决的矛盾ID列表")
+    
+    # 元数据
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    # 关系
+    user = relationship("User", foreign_keys=[user_id])
+    work = relationship("Work", foreign_keys=[work_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<Plot(id={self.id}, name={self.name}, user_id={self.user_id})>"
+
+
+class PlotEvent(Base):
+    """情节事件模型"""
+    __tablename__ = "plot_events"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    plot_id = Column(String(6), ForeignKey("plots.id"), nullable=False, index=True)
+    chapter_id = Column(String(6), ForeignKey("chapters.id"), nullable=False, index=True)
+    
+    # 事件信息
+    event_description = Column(Text, comment="事件描述")
+    event_type = Column(String(20), comment="事件类型: introduction/development/climax/resolution")
+    is_turning_point = Column(Boolean, default=False, comment="是否转折点")
+    
+    # 关联矛盾 (JSON格式)
+    related_conflicts = Column(JSON, default=[], comment="相关矛盾ID列表")
+    conflict_actions = Column(JSON, default=[], comment="对矛盾的影响")
+    
+    # 内容定位 (JSON格式)
+    content_blocks = Column(JSON, comment="内容块定位")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    # 关系
+    plot = relationship("Plot", foreign_keys=[plot_id])
+    chapter = relationship("Chapter", foreign_keys=[chapter_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<PlotEvent(id={self.id}, plot_id={self.plot_id})>"
+
+
+class PlotConflictAssociation(Base):
+    """情节-矛盾关联模型"""
+    __tablename__ = "plot_conflict_associations"
+    
+    id = Column(String(6), primary_key=True, index=True)
+    plot_id = Column(String(6), ForeignKey("plots.id"), nullable=False, index=True)
+    conflict_id = Column(String(6), ForeignKey("conflicts.id"), nullable=False, index=True)
+    association_type = Column(String(20), nullable=False, comment="关联类型: drives/resolves/affected_by")
+    strength = Column(Integer, default=5, comment="关联强度 1-10")
+    description = Column(Text, comment="关联描述")
+    
+    # 时间范围
+    start_chapter_id = Column(String(6), comment="开始章节ID")
+    end_chapter_id = Column(String(6), comment="结束章节ID")
+    
+    # 元数据
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    # 关系
+    plot = relationship("Plot", foreign_keys=[plot_id])
+    conflict = relationship("Conflict", foreign_keys=[conflict_id])
+    user = relationship("User", foreign_keys=[user_id])
+    
+    def __init__(self, **kwargs):
+        if 'id' not in kwargs:
+            kwargs['id'] = generate_unique_hash_id()
+        super().__init__(**kwargs)
+    
+    def __repr__(self):
+        return f"<PlotConflictAssociation(id={self.id}, type={self.association_type})>"
+
 class WorkConflictSystem(Base):
     """作品矛盾体系模型"""
     __tablename__ = "work_conflict_systems"
     
     id = Column(Integer, primary_key=True, index=True)
-    work_id = Column(String(36), ForeignKey("works.id"), nullable=False, unique=True, index=True, comment="所属作品ID")
+    work_id = Column(String(36), ForeignKey("works.id", ondelete="CASCADE"), nullable=False, unique=True, index=True, comment="所属作品ID")
     
     # 核心冲突
     core_conflict = Column(Text, comment="核心冲突描述")
@@ -617,7 +853,7 @@ class SettingCategory(Base):
     
     id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="分类名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=True, index=True, comment="所属作品ID")
     order = Column(Integer, default=0, comment="排序顺序")
     
     # 元数据
@@ -644,7 +880,7 @@ class Setting(Base):
     
     id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID
     name = Column(String(255), nullable=False, comment="设定名称")
-    work_id = Column(String(6), ForeignKey("works.id"), nullable=True, index=True, comment="所属作品ID")
+    work_id = Column(String(6), ForeignKey("works.id", ondelete="CASCADE"), nullable=True, index=True, comment="所属作品ID")
     category_id = Column(String(6), ForeignKey("setting_categories.id"), nullable=True, index=True, comment="所属分类ID")
     
     # 设定内容

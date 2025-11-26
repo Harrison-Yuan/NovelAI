@@ -12,6 +12,8 @@ import { ChatPanel } from './components/chat/ChatPanel'
 import { CharacterPanel } from './components/character/CharacterPanel'
 import { SettingPanel } from './components/setting/SettingPanel'
 import { OutlinePanel } from './components/outline/OutlinePanel'
+import { ConflictPanel } from './components/conflict/ConflictPanel'
+import { PlotPanel } from './components/plot/PlotPanel'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
@@ -142,6 +144,12 @@ function App() {
         {currentView === 'editor' && activeTool === 'ai-assistant' && <ChatPanel />}
         {currentView === 'editor' && activeTool === 'characters' && currentNovel && (
           <CharacterPanel workId={currentNovel.id} />
+        )}
+        {currentView === 'editor' && activeTool === 'conflicts' && currentNovel && (
+          <ConflictPanel workId={currentNovel.id} />
+        )}
+        {currentView === 'editor' && activeTool === 'plots' && currentNovel && (
+          <PlotPanel workId={currentNovel.id} />
         )}
         {currentView === 'editor' && activeTool === 'worldbuilding' && currentNovel && (
           <SettingPanel workId={currentNovel.id} />

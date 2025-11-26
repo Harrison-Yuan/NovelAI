@@ -175,7 +175,13 @@ DATABASE_URL = settings.get(
 )
 
 # CORS配置
-CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"], list)
+CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", [
+    "http://localhost:5173", 
+    "http://127.0.0.1:5173", 
+    "http://localhost:8888", 
+    "app://.",
+    "file://"
+], list)
 CORS_ALLOW_CREDENTIALS = settings.get("AINOVEL_CORS_ALLOW_CREDENTIALS", True, bool)
 CORS_ALLOW_METHODS = settings.get("AINOVEL_CORS_ALLOW_METHODS", ["*"], list)
 CORS_ALLOW_HEADERS = settings.get("AINOVEL_CORS_ALLOW_HEADERS", ["*"], list)

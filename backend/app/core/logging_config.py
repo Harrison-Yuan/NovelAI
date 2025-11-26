@@ -86,7 +86,18 @@ def setup_logging():
         diagnose=True,
     )
     
-    # 4. JSON 格式日志 - 用于日志分析工具
+    # 4. 导入日志 - 单独文件（用于调试导入接口）
+    logger.add(
+        LOG_DIR / "import_{time:YYYY-MM-DD}.log",
+        format=FILE_FORMAT,
+        level="DEBUG",
+        filter=lambda record: "import" in record["name"].lower() or "📤" in record["message"] or "💾" in record["message"] or "🚀" in record["message"],
+        rotation="10 MB",
+        retention="7 days",
+        encoding="utf-8",
+    )
+    
+    # 5. JSON 格式日志 - 用于日志分析工具
     if ENV == "production":
         logger.add(
             LOG_DIR / "app_json_{time:YYYY-MM-DD}.log",

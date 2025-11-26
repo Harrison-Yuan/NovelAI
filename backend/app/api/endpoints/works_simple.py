@@ -422,19 +422,8 @@ def delete_work(
                 detail="作品不存在或您无权访问"
             )
         
-        # 删除相关的章节
-        db.query(Chapter).filter(
-            Chapter.work_id == work.id,
-            Chapter.user_id == current_user.id
-        ).delete()
-        
-        # 删除相关的卷
-        db.query(Volume).filter(
-            Volume.work_id == work.id,
-            Volume.user_id == current_user.id
-        ).delete()
-        
-        # 删除作品
+        # 像 Cursor 一样：数据库级联删除，只需删除主记录
+        # 所有相关数据（章节、卷、角色、矛盾、情节等）会自动被数据库删除
         db.delete(work)
         db.commit()
         

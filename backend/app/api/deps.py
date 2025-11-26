@@ -1,5 +1,5 @@
 from typing import Generator, Optional
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status, Query
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
 from sqlalchemy.orm import Session
@@ -142,3 +142,57 @@ def get_current_user_id(
     获取当前登录用户的ID
     """
     return current_user.id 
+
+def get_current_user_from_token_param(
+    db: Session = Depends(get_db),
+    token: Optional[str] = Query(None)
+) -> User:
+    """
+    从 URL 参数获取 token 并验证用户（用于 SSE）
+    """
+    from app.core.logging_config import get_logger
+    logger = get_logger(__name__)
+    
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="缺少认证 token",
+        )
+    
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="无效的身份验证凭据",
+    )
+    
+    try:
+        # 开发模式：支持测试 token
+        if ENV == "development" and token == "dev_test_token_for_development":
+            logger.info("开发模式：使用测试 token")
+            # 返回或创建测试用户
+            test_user = db.query(User).filter(User.email == "test@example.com").first()
+            if not test_user:
+                test_user = User(
+                    email="test@example.com",
+                    username="testuser",
+                    hashed_password="test_password_hash",
+                    is_active=True
+                )
+                db.add(test_user)
+                db.commit()
+                db.refresh(test_user)
+            return test_user
+        
+        # 解析 JWT token
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id: int = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+        token_data = TokenPayload(sub=user_id)
+    except (JWTError, ValidationError):
+        raise credentials_exception
+    
+    user = db.query(User).filter(User.id == token_data.sub).first()
+    if user is None:
+        raise credentials_exception
+    
+    return user

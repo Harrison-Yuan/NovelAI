@@ -311,7 +311,8 @@ async def _query_characters(db: Session, user: User, work_id: str, filters: Opti
                 {
                     "id": ch.id,
                     "name": ch.name,
-                    "role": ch.role,
+                    "relationship": ch.character_relationship,
+                    "status": ch.character_status,
                     "description": ch.description[:100] if ch.description else None
                 }
                 for ch in characters
@@ -336,11 +337,13 @@ async def _query_character_detail(db: Session, user: User, character_id: str) ->
         data={
             "id": character.id,
             "name": character.name,
-            "role": character.role,
+            "relationship": character.character_relationship,
+            "status": character.character_status,
             "description": character.description,
             "personality": character.personality,
             "background": character.background,
-            "relationships": character.relationships
+            "appearance": character.appearance,
+            "other": character.other
         }
     )
 

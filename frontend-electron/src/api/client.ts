@@ -23,6 +23,12 @@ apiClient.interceptors.request.use(
     } else {
       console.warn('⚠️ API 请求未携带 token')
     }
+    
+    // 如果是 FormData，删除 Content-Type 头，让 axios 自动处理 multipart/form-data
+    if (config.data instanceof FormData) {
+      delete config.headers['Content-Type']
+    }
+    
     return config
   },
   (error) => {

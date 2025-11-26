@@ -66,6 +66,8 @@ class VolumeDetailResponse(BaseModel):
     title: str
     order: int
     chapters: List[ChapterResponse] = Field(default_factory=list)
+    total_chapters: Optional[int] = Field(None, description="该卷的总章节数")
+    chapters_loaded: Optional[int] = Field(None, description="已加载的章节数")
     created_at: datetime
     updated_at: datetime
     

@@ -104,6 +104,8 @@ interface NovelState {
   syncVolumeToServer: (tempVolumeId: string) => Promise<void>
   syncChapterToServer: (tempChapterId: string) => Promise<void>
   loadVolumesAndChapters: (workId: string) => Promise<void>
+  loadVolumeChapters: (volumeId: string, page?: number) => Promise<{ hasMore: boolean; totalChapters: number }>
+  volumeChapterPages: Record<string, number> // 记录每个卷已加载到第几页
   // 导入模板相关
   addImportedTemplate: (template: OutlineTemplate) => void
   removeImportedTemplate: (templateId: string) => void
@@ -119,6 +121,7 @@ export const useNovelStore = create<NovelState>()(
         currentNovel: null,
         currentChapter: null,
         currentView: 'dashboard' as 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail',
+        volumeChapterPages: {}, // 记录每个卷已加载到第几页
         currentTemplateId: null,
         importedTemplates: [],
         deletedTemplateIds: [],
@@ -608,67 +611,49 @@ export const useNovelStore = create<NovelState>()(
           }
         },
 
-        // 从服务器加载卷和章节
+        // 从服务器加载卷和章节（懒加载模式：只加载卷信息）
         loadVolumesAndChapters: async (workId: string) => {
           // 设置加载状态
           set({ isLoadingChapters: true })
           
           try {
-            const volumes = await novelApi.getVolumes(workId)
+            // 只加载卷信息，不加载章节（懒加载优化）
+            const response = await novelApi.getVolumes(workId, {
+              page: 1,
+              page_size: 100, // 一次加载最多100个卷
+              include_chapters: false, // 不加载章节，展开时再加载
+            })
+            
+            const volumes = response.volumes
             
             // 调试日志：查看后端返回的原始数据
-            console.log('=== 后端返回的卷数据 ===')
+            console.log('=== 懒加载模式：只加载卷信息 ===')
+            console.log('分页信息:', response.pagination)
             volumes.forEach((vol: any) => {
-              console.log(`卷 ${vol.id} (${vol.title}):`, vol)
-              if (vol.chapters && vol.chapters.length > 0) {
-                vol.chapters.forEach((ch: any) => {
-                  console.log(`  章节 ${ch.id} (${ch.title}): volume_id=${ch.volume_id}`)
-                })
-              }
+              console.log(`卷 ${vol.id} (${vol.title}): 总章节数 ${vol.total_chapters}`)
             })
             
             set((state) => {
               if (!state.currentNovel) return state
               
-              // 构建卷和章节的映射
-              const allChapters: Chapter[] = []
-              const volumeMap = volumes.map((vol: any) => {
-                const chapters = (vol.chapters || []).map((ch: any) => ({
-                  id: ch.id,
-                  title: ch.title,
-                  content: ch.content || '',
-                  order: ch.order,
-                  wordCount: ch.word_count || 0,
-                  createdAt: ch.created_at,
-                  updatedAt: ch.updated_at,
-                  // 确保 volumeId 正确设置：优先使用 ch.volume_id，如果没有则使用当前卷的 id
-                  volumeId: ch.volume_id !== undefined && ch.volume_id !== null ? ch.volume_id : vol.id,
-                  mentionedCharacters: ch.mentioned_characters || [],
-                  pending: false,
-                }))
-                allChapters.push(...chapters)
-                return {
-                  id: vol.id,
-                  title: vol.title,
-                  order: vol.order,
-                  createdAt: vol.created_at,
-                  updatedAt: vol.updated_at,
-                  pending: false,
-                }
-              })
+              // 懒加载模式：只构建卷列表，章节为空
+              const volumeMap = volumes.map((vol: any) => ({
+                id: vol.id,
+                title: vol.title,
+                order: vol.order,
+                createdAt: vol.created_at,
+                updatedAt: vol.updated_at,
+                pending: false,
+              }))
               
-              // 不允许未分卷的章节存在，如果发现未分卷章节，记录警告
-              const unGroupedChapters = allChapters.filter(ch => !ch.volumeId)
-              if (unGroupedChapters.length > 0) {
-                console.warn(`发现 ${unGroupedChapters.length} 个未分卷章节，这不应该发生！`, unGroupedChapters)
-              }
+              console.log(`✅ 加载了 ${volumeMap.length} 个卷，章节将在展开时按需加载`)
               
               return {
                 currentNovel: {
                   ...state.currentNovel,
                   volumes: volumeMap,
-                  chapters: allChapters,
-                  totalWords: allChapters.reduce((sum, c) => sum + c.wordCount, 0),
+                  chapters: [], // 初始章节为空，展开卷时再加载
+                  totalWords: 0,
                 },
               }
             })
@@ -677,6 +662,65 @@ export const useNovelStore = create<NovelState>()(
           } finally {
             // 清除加载状态
             set({ isLoadingChapters: false })
+          }
+        },
+
+        // 按需加载单个卷的章节（支持分页）
+        loadVolumeChapters: async (volumeId: string, page: number = 1) => {
+          const state = get()
+          if (!state.currentNovel) return { hasMore: false, totalChapters: 0 }
+
+          try {
+            const result = await novelApi.getVolumeChapters(
+              state.currentNovel.id,
+              volumeId,
+              {
+                page,
+                page_size: 50 // 每页50章，避免一次性加载过多
+              }
+            )
+
+            console.log(`📖 加载卷 ${volumeId} 第 ${page} 页: ${result.chapters.length} 章 (总共 ${result.pagination.total_chapters} 章)`)
+
+            set((state) => {
+              if (!state.currentNovel) return state
+
+              // 将新加载的章节添加到 chapters 数组中
+              const existingChapterIds = new Set(state.currentNovel.chapters.map(ch => ch.id))
+              const newChapters = result.chapters
+                .filter(ch => !existingChapterIds.has(ch.id))
+                .map(ch => ({
+                  id: ch.id,
+                  title: ch.title,
+                  content: ch.content || '',
+                  order: ch.order,
+                  wordCount: ch.word_count || 0,
+                  createdAt: ch.created_at,
+                  updatedAt: ch.updated_at,
+                  volumeId: ch.volume_id || volumeId,
+                  mentionedCharacters: ch.mentioned_characters || [],
+                  pending: false,
+                }))
+
+              return {
+                currentNovel: {
+                  ...state.currentNovel,
+                  chapters: [...state.currentNovel.chapters, ...newChapters],
+                },
+                volumeChapterPages: {
+                  ...state.volumeChapterPages,
+                  [volumeId]: page
+                }
+              }
+            })
+
+            return {
+              hasMore: result.pagination.has_next,
+              totalChapters: result.pagination.total_chapters
+            }
+          } catch (error) {
+            console.error(`Failed to load chapters for volume ${volumeId}:`, error)
+            return { hasMore: false, totalChapters: 0 }
           }
         },
 

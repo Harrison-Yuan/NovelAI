@@ -76,6 +76,55 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   )
 }
 
+// 滚动加载触发器组件
+interface LoadMoreTriggerProps {
+  isLoading: boolean
+  onLoadMore: () => Promise<void>
+}
+
+function LoadMoreTrigger({ isLoading, onLoadMore }: LoadMoreTriggerProps) {
+  const triggerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const element = triggerRef.current
+    if (!element) return
+
+    const observer = new IntersectionObserver(
+      async (entries) => {
+        const entry = entries[0]
+        if (entry.isIntersecting && !isLoading) {
+          await onLoadMore()
+        }
+      },
+      { threshold: 0.1 }
+    )
+
+    observer.observe(element)
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [isLoading, onLoadMore])
+
+  return (
+    <div
+      ref={triggerRef}
+      className="w-full px-2 py-2 text-xs text-center text-muted-foreground"
+    >
+      {isLoading ? (
+        <span className="flex items-center justify-center gap-1">
+          <Clock className="h-3 w-3 animate-spin" />
+          加载中...
+        </span>
+      ) : (
+        <span className="text-muted-foreground/60">
+          滚动加载更多...
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function Sidebar() {
   const {
     currentNovel,
@@ -90,11 +139,15 @@ export function Sidebar() {
     deleteVolume,
     deleteChapter,
     renameChapter,
+    loadVolumeChapters,
   } = useNovelStore()
 
   const volumes = currentNovel?.volumes?.slice().sort((a, b) => a.order - b.order) || []
   const chapters = currentNovel?.chapters || []
   const [openVolumeIds, setOpenVolumeIds] = useState<Record<string, boolean>>({})
+  const [loadedVolumeIds, setLoadedVolumeIds] = useState<Record<string, boolean>>({}) // 记录已加载章节的卷
+  const [volumeHasMore, setVolumeHasMore] = useState<Record<string, boolean>>({}) // 记录卷是否还有更多章节
+  const [loadingMoreVolumeIds, setLoadingMoreVolumeIds] = useState<Record<string, boolean>>({}) // 记录正在加载更多的卷
   const [activeVolumeId, setActiveVolumeId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [editingVolumeId, setEditingVolumeId] = useState<string | null>(null)
@@ -249,9 +302,18 @@ export function Sidebar() {
                     }}
                   >
                     <button
-                      onClick={() => {
-                        setOpenVolumeIds((s) => ({ ...s, [v.id]: !open }))
+                      onClick={async () => {
+                        const willOpen = !open
+                        setOpenVolumeIds((s) => ({ ...s, [v.id]: willOpen }))
                         setActiveVolumeId(v.id)
+                        
+                        // 懒加载：展开卷时才加载第一页章节
+                        if (willOpen && !loadedVolumeIds[v.id]) {
+                          console.log(`📖 懒加载卷 ${v.id} 的章节...`)
+                          const result = await loadVolumeChapters(v.id, 1)
+                          setLoadedVolumeIds((s) => ({ ...s, [v.id]: true }))
+                          setVolumeHasMore((s) => ({ ...s, [v.id]: result.hasMore }))
+                        }
                       }}
                       className="flex items-center gap-2 flex-1 min-w-0"
                       title={v.title}
@@ -304,7 +366,8 @@ export function Sidebar() {
                       {list.length === 0 ? (
                         <div className="text-xs text-muted-foreground px-2 py-1">该卷暂无章节</div>
                       ) : (
-                        list.map((chapter) => (
+                        <>
+                        {list.map((chapter) => (
                           <div
                             key={chapter.id}
                             className={cn(
@@ -366,7 +429,22 @@ export function Sidebar() {
                               </div>
                             </button>
                           </div>
-                        ))
+                        ))}
+                        
+                        {/* 滚动加载触发器 */}
+                        {volumeHasMore[v.id] && (
+                          <LoadMoreTrigger
+                            isLoading={loadingMoreVolumeIds[v.id]}
+                            onLoadMore={async () => {
+                              setLoadingMoreVolumeIds((s) => ({ ...s, [v.id]: true }))
+                              const currentPage = useNovelStore.getState().volumeChapterPages[v.id] || 1
+                              const result = await loadVolumeChapters(v.id, currentPage + 1)
+                              setVolumeHasMore((s) => ({ ...s, [v.id]: result.hasMore }))
+                              setLoadingMoreVolumeIds((s) => ({ ...s, [v.id]: false }))
+                            }}
+                          />
+                        )}
+                        </>
                       )}
                     </div>
                   )}

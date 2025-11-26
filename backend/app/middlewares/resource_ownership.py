@@ -41,6 +41,8 @@ class ResourceOwnershipValidator:
         outline_id: str = None,    # 大纲ID参数（6位字符串）
         material_id: int = None,   # 素材ID参数
         work_id: str = None,       # 作品ID参数
+        conflict_id: str = None,   # 矛盾ID参数
+        plot_id: str = None,       # 情节ID参数
         current_user: User = Depends(get_current_user),
         db: Session = Depends(get_db)
     ) -> str:
@@ -52,6 +54,8 @@ class ResourceOwnershipValidator:
             outline_id: 大纲ID
             material_id: 素材ID
             work_id: 作品ID
+            conflict_id: 矛盾ID
+            plot_id: 情节ID
             db: 数据库会话
             current_user: 当前用户
             
@@ -72,6 +76,10 @@ class ResourceOwnershipValidator:
             resource_id = material_id
         elif self.model_class.__name__ == 'Work' and work_id:
             resource_id = work_id
+        elif self.model_class.__name__ == 'Conflict' and conflict_id:
+            resource_id = conflict_id
+        elif self.model_class.__name__ == 'Plot' and plot_id:
+            resource_id = plot_id
         
         if resource_id is None:
             raise HTTPException(

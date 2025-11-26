@@ -1,10 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { Novel } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
-import { BookOpen, Trash2, Plus, ImagePlus } from 'lucide-react'
+import { apiClient } from '@/api/client'
+import { BookOpen, Trash2, Plus, ImagePlus, Upload, Loader2 } from 'lucide-react'
 import { CreateWorkDialog } from '@/components/dialogs/CreateWorkDialog'
 import { UploadCoverDialog } from '@/components/dialogs/UploadCoverDialog'
+import { ImportNovelDialog } from '@/components/dialogs/ImportNovelDialog'
+
+interface ImportTask {
+  task_id: string
+  work_name: string
+  progress: number
+  message: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+}
 
 export function HomePage() {
   const { setCurrentNovel } = useNovelStore()
@@ -14,7 +24,10 @@ export function HomePage() {
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [uploadCoverDialogOpen, setUploadCoverDialogOpen] = useState(false)
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [selectedWorkForCover, setSelectedWorkForCover] = useState<Novel | null>(null)
+  const [importTasks, setImportTasks] = useState<Map<string, ImportTask>>(new Map())
+  const eventSourcesRef = useRef<Map<string, EventSource>>(new Map())
 
   // 加载作品列表
   useEffect(() => {
@@ -85,6 +98,99 @@ export function HomePage() {
     )
   }
 
+  // 导入成功回调（接收 task_id 和 work_name）
+  const handleImportSuccess = async (taskId: string, workName?: string) => {
+    setImportDialogOpen(false)
+    
+    // 开始监听任务进度
+    startTaskProgress(taskId, workName)
+  }
+  
+  // 开始监听任务进度（SSE）
+  const startTaskProgress = (taskId: string, workName?: string) => {
+    const token = localStorage.getItem('token')
+    if (!token) return
+    
+    // EventSource 不支持自定义头，需要通过 URL 参数传递 token
+    const eventSource = new EventSource(
+      `${apiClient.defaults.baseURL}/api/import/import-progress-stream/${taskId}?token=${token}`
+    )
+    
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        
+        setImportTasks(prev => {
+          const newMap = new Map(prev)
+          const existing = newMap.get(taskId) || { 
+            task_id: taskId, 
+            work_name: workName || '导入中...', 
+            progress: 0, 
+            message: '', 
+            status: 'pending' 
+          }
+          newMap.set(taskId, {
+            ...existing,
+            progress: data.progress || existing.progress,
+            message: data.message || existing.message,
+            status: data.status || existing.status
+          })
+          return newMap
+        })
+        
+        // 任务完成，关闭连接并刷新列表
+        if (data.status === 'completed') {
+          eventSource.close()
+          eventSourcesRef.current.delete(taskId)
+          
+          // 延迟移除任务显示
+          setTimeout(() => {
+            setImportTasks(prev => {
+              const newMap = new Map(prev)
+              newMap.delete(taskId)
+              return newMap
+            })
+            // 刷新作品列表
+            novelApi.getWorks().then(setWorks)
+          }, 2000)
+        }
+        
+        // 任务失败
+        if (data.status === 'failed') {
+          eventSource.close()
+          eventSourcesRef.current.delete(taskId)
+          console.error('导入失败:', data.message)
+          
+          // 显示错误信息，3秒后移除任务卡片
+          setTimeout(() => {
+            setImportTasks(prev => {
+              const newMap = new Map(prev)
+              newMap.delete(taskId)
+              return newMap
+            })
+          }, 3000)
+        }
+      } catch (err) {
+        console.error('解析进度数据失败:', err)
+      }
+    }
+    
+    eventSource.onerror = () => {
+      eventSource.close()
+      eventSourcesRef.current.delete(taskId)
+    }
+    
+    eventSourcesRef.current.set(taskId, eventSource)
+  }
+  
+  // 组件卸载时关闭所有 EventSource
+  useEffect(() => {
+    return () => {
+      eventSourcesRef.current.forEach(es => es.close())
+      eventSourcesRef.current.clear()
+    }
+  }, [])
+
   // 空状态（仍然显示新增卡片）
   if (!loading && works.length === 0) {
     return (
@@ -109,6 +215,22 @@ export function HomePage() {
                 <div className="text-center">
                   <p className="font-semibold text-gray-700 group-hover:text-blue-600 transition-colors">新增作品</p>
                   <p className="text-xs text-gray-500 mt-1">创建你的第一部作品</p>
+                </div>
+              </div>
+            </div>
+
+            {/* 导入作品卡片 */}
+            <div
+              onClick={() => setImportDialogOpen(true)}
+              className="group cursor-pointer"
+            >
+              <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-green-400 hover:bg-green-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+                <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center group-hover:bg-green-200 transition-colors">
+                  <Upload className="w-8 h-8 text-green-500" />
+                </div>
+                <div className="text-center">
+                  <p className="font-semibold text-gray-700 group-hover:text-green-600 transition-colors">导入作品</p>
+                  <p className="text-xs text-gray-500 mt-1">上传 txt 文件导入</p>
                 </div>
               </div>
             </div>
@@ -172,6 +294,70 @@ export function HomePage() {
               </div>
             </div>
           </div>
+
+          {/* 导入作品卡片 - 第二个位置 */}
+          <div
+            onClick={() => setImportDialogOpen(true)}
+            className="group cursor-pointer"
+          >
+            <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-green-400 hover:bg-green-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+              <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center group-hover:bg-green-200 transition-colors">
+                <Upload className="w-8 h-8 text-green-500" />
+              </div>
+              <div className="text-center">
+                <p className="font-semibold text-gray-700 group-hover:text-green-600 transition-colors">导入作品</p>
+                <p className="text-xs text-gray-500 mt-1">上传 txt 文件导入</p>
+              </div>
+            </div>
+          </div>
+
+          {/* 导入中的任务 */}
+          {Array.from(importTasks.values()).map((task) => {
+            const isError = task.status === 'failed'
+            const bgColor = isError ? 'from-red-100 to-red-50' : 'from-green-100 to-green-50'
+            const bgGradient = isError ? 'from-red-200 to-red-100' : 'from-green-200 to-green-100'
+            const textColor = isError ? 'text-red-800' : 'text-green-800'
+            const iconColor = isError ? 'text-red-600' : 'text-green-600'
+            const progressColor = isError ? 'bg-red-500' : 'bg-green-500'
+            
+            return (
+              <div key={task.task_id} className="group">
+                <div className={`relative bg-gradient-to-br ${bgColor} rounded-lg overflow-hidden shadow-sm h-48 flex flex-col`}>
+                  <div className={`flex-1 flex items-center justify-center bg-gradient-to-br ${bgGradient} relative`}>
+                    <div className="flex flex-col items-center space-y-3">
+                      {isError ? (
+                        <div className="w-12 h-12 bg-red-200 rounded-full flex items-center justify-center">
+                          <span className="text-2xl">❌</span>
+                        </div>
+                      ) : (
+                        <Loader2 className={`w-12 h-12 ${iconColor} animate-spin`} />
+                      )}
+                      <div className="text-center px-4">
+                        <p className={`text-sm font-medium ${textColor}`}>{task.work_name || '导入中...'}</p>
+                        <p className={`text-xs ${iconColor} mt-1`}>{task.message}</p>
+                      </div>
+                    </div>
+                  </div>
+                
+                {/* 进度条 */}
+                <div className="bg-white px-3 py-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-gray-600">{isError ? '导入失败' : '处理进度'}</span>
+                    <span className={`text-xs font-medium ${iconColor}`}>{isError ? '❌' : `${task.progress}%`}</span>
+                  </div>
+                  {!isError && (
+                    <div className="w-full bg-gray-200 rounded-full h-2">
+                      <div 
+                        className={`${progressColor} h-2 rounded-full transition-all duration-300`}
+                        style={{ width: `${task.progress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+            )
+          })}
 
           {/* 现有作品列表 */}
           {works.map((work) => (
@@ -262,6 +448,13 @@ export function HomePage() {
 
       {/* 新增作品弹窗 */}
       <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      
+      {/* 导入作品弹窗 */}
+      <ImportNovelDialog 
+        open={importDialogOpen} 
+        onOpenChange={setImportDialogOpen}
+        onImportSuccess={handleImportSuccess}
+      />
       
       {/* 封面上传弹窗 */}
       {selectedWorkForCover && (

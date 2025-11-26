@@ -5,7 +5,9 @@ import {
   Users, 
   Lightbulb, 
   Sparkles, 
-  Settings 
+  Settings,
+  Zap,
+  TrendingUp
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -26,6 +28,8 @@ export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
     { id: 'dictionary', label: '词库', icon: <BookText className="w-5 h-5" /> },
     { id: 'outline', label: '大纲', icon: <Map className="w-5 h-5" /> },
     { id: 'characters', label: '角色', icon: <Users className="w-5 h-5" /> },
+    { id: 'conflicts', label: '矛盾', icon: <Zap className="w-5 h-5" /> },
+    { id: 'plots', label: '情节', icon: <TrendingUp className="w-5 h-5" /> },
     { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
     { id: 'inspiration', label: '灵感', icon: <Lightbulb className="w-5 h-5" /> },
     { id: 'ai-assistant', label: '妙笔', icon: <Sparkles className="w-5 h-5" /> },
