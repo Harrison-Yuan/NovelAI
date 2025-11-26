@@ -178,21 +178,57 @@ def create_app() -> FastAPI:
         try:
             from app.services.search.faiss_local_search import get_faiss_search
             faiss_search = await get_faiss_search()
-            if faiss_search:
-                logger.info("✅ Faiss 本地搜索服务已初始化")
-            else:
-                logger.warning("⚠️ Faiss 搜索服务初始化失败")
+            logger.info("✅ Faiss 搜索服务初始化成功")
+            
+            # 初始化索引清理服务（启动定期清理任务）
+            from app.services.search.index_cleanup_service import get_cleanup_service
+            from app.db.session import SessionLocal
+            
+            db = SessionLocal()
+            try:
+                cleanup_service = await get_cleanup_service(db, faiss_search)
+                logger.info("✅ 索引清理服务已启动（每天凌晨3点自动清理）")
+                
+                # 启动时执行一次一致性检查（不清理）
+                report = await cleanup_service.verify_index_consistency()
+                if not report["consistent"]:
+                    orphan_count = len(report['orphan_indexes'])
+                    missing_count = len(report['missing_indexes'])
+                    
+                    logger.warning(
+                        f"⚠️  索引数据不一致：\n"
+                        f"   孤立索引: {orphan_count} 个（索引存在但章节已删除）\n"
+                        f"   缺失索引: {missing_count} 个（章节存在但未索引）\n"
+                        f"   建议执行清理：POST /api/index-management/cleanup/all"
+                    )
+                    
+                    # 如果孤立索引过多（超过100个），自动清理
+                    if orphan_count > 100:
+                        logger.info(f"🔄 检测到大量孤立索引（{orphan_count}个），开始自动清理...")
+                        try:
+                            stats = await cleanup_service.cleanup_all()
+                            logger.info(
+                                f"✅ 自动清理完成：\n"
+                                f"   清理孤立章节索引: {stats['orphan_chapters']} 个\n"
+                                f"   清理孤立作品索引: {stats['orphan_works']} 个\n"
+                                f"   总计清理: {stats['total_cleaned']} 个"
+                            )
+                        except Exception as e:
+                            logger.error(f"❌ 自动清理失败: {str(e)}")
+                
+                # 初始化统一索引协调器
+                try:
+                    from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+                    coordinator = await get_unified_index_coordinator()
+                    logger.info("✅ 统一索引协调器已初始化")
+                except Exception as e:
+                    logger.warning(f"⚠️ 统一索引协调器初始化失败: {str(e)}")
+                    
+            finally:
+                db.close()
+                
         except Exception as e:
-            logger.warning(f"⚠️ Faiss 搜索服务初始化失败: {e}")
-            logger.info("💡 提示: 运行 'uv add faiss-cpu' 安装 Faiss")
-        
-        # 注册小说工具
-        try:
-            from app.novel_tools.register_tools import register_novel_tools
-            count = register_novel_tools()
-            logger.info(f"小说工具已注册: {count} 个工具")
-        except Exception as e:
-            logger.warning(f"工具注册失败: {e}")
+            logger.error(f"❌ 服务初始化失败: {str(e)}")
         
         # 初始化 Cursor-like 索引器
         try:

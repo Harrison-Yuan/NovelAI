@@ -26,7 +26,7 @@ router = APIRouter()
 validate_character_ownership = validate_resource_ownership(Character)
 
 @router.post("/create", response_model=ApiResponse)
-def create_character(
+async def create_character(
     character_data: CharacterCreateRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -110,22 +110,11 @@ def create_character(
                     'is_bidirectional': rel.is_bidirectional
                 })
             
-            character_index = get_character_index_service()
-            asyncio.create_task(character_index.index_character(
-                character_id=character.id,
-                work_id=character.work_id or '',
-                user_id=current_user.id,
-                character_data={
-                    'name': character.name,
-                    'background': character_data.description,
-                    'personality': character_extra.get('character_profile', {}).get('personality'),
-                    'appearance': character_extra.get('character_profile', {}).get('appearance'),
-                    'relationship': character_extra.get('character_profile', {}).get('relationship'),
-                    'status': character_extra.get('character_profile', {}).get('status'),
-                    'other': character_extra.get('character_profile', {}).get('other')
-                },
-                relationships=rel_data
-            ))
+            # 使用统一索引协调器
+            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+            coordinator = await get_unified_index_coordinator()
+            await coordinator.on_character_created(db, character.work_id or '', character.id)
+            logger.info(f"👤 [角色] 角色创建索引已触发: {character.id}")
         except Exception as e:
             logger.warning(f"角色索引失败: {e}")
         
@@ -418,70 +407,23 @@ async def delete_character(
             from app.services.search.character_index_service import get_character_index_service
             from app.services.search.character_relationship_index_service import get_relationship_index_service
             
-            # 删除角色索引
-            character_index = get_character_index_service()
-            asyncio.create_task(character_index.delete_character(
-                character_id=character_id,
-                user_id=current_user.id
-            ))
+            # 使用统一索引协调器删除角色索引
+            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+            coordinator = await get_unified_index_coordinator()
+            await coordinator.on_character_deleted(
+                character.work_id or '',
+                character_id,
+                current_user.id
+            )
+            logger.info(f"👤 [角色] 角色删除索引已触发: {character_id}")
             
-            # 删除关系索引
-            if relationship_ids:
-                relationship_index = get_relationship_index_service()
-                for rel_id in relationship_ids:
-                    asyncio.create_task(relationship_index.delete_relationship(
-                        relationship_id=rel_id,
-                        user_id=current_user.id
-                    ))
-            
-            # 更新受影响的其他角色的索引（移除已删除角色的关系）
+            # 更新受影响的其他角色的索引
             for affected_char_id in affected_character_ids:
-                affected_char = db.query(Character).filter(Character.id == affected_char_id).first()
-                if not affected_char:
-                    continue
-                
-                # 获取该角色的剩余关系
-                remaining_relationships = db.query(CharacterRelationship).filter(
-                    (CharacterRelationship.source_character_id == affected_char_id) |
-                    (CharacterRelationship.target_character_id == affected_char_id),
-                    CharacterRelationship.user_id == current_user.id
-                ).all()
-                
-                # 构建关系数据
-                rel_data = []
-                for rel in remaining_relationships:
-                    src = db.query(Character).filter(Character.id == rel.source_character_id).first()
-                    tgt = db.query(Character).filter(Character.id == rel.target_character_id).first()
-                    if src and tgt:  # 确保角色仍然存在
-                        rel_data.append({
-                            'id': rel.id,
-                            'source_character_id': rel.source_character_id,
-                            'target_character_id': rel.target_character_id,
-                            'source_character_name': src.name,
-                            'target_character_name': tgt.name,
-                            'relationship_type': rel.relationship_type,
-                            'relationship_label': rel.relationship_label,
-                            'description': rel.description,
-                            'strength': rel.strength,
-                            'is_bidirectional': rel.is_bidirectional
-                        })
-                
-                # 重新索引受影响的角色（不包含已删除角色的关系）
-                asyncio.create_task(character_index.index_character(
-                    character_id=affected_char.id,
-                    work_id=affected_char.work_id or '',
-                    user_id=current_user.id,
-                    character_data={
-                        'name': affected_char.name,
-                        'background': affected_char.description,
-                        'personality': affected_char.personality,
-                        'appearance': affected_char.appearance,
-                        'relationship': affected_char.character_relationship,
-                        'status': affected_char.character_status,
-                        'other': affected_char.other
-                    },
-                    relationships=rel_data
-                ))
+                await coordinator.on_character_updated(
+                    db,
+                    character.work_id or '',
+                    affected_char_id
+                )
             
             logger.info(f"已触发索引清理：角色索引、{len(relationship_ids)} 个关系索引、{len(affected_character_ids)} 个受影响角色的索引更新")
             
@@ -1266,7 +1208,7 @@ def remove_character_from_chapter(
 # ===================== 角色字段快速更新接口（用于自动保存） =====================
 
 @router.patch("/{character_id}/field", response_model=ApiResponse)
-def update_character_field(
+async def update_character_field(
     character_id: str,
     field: str,
     value: Optional[str] = None,
@@ -1349,22 +1291,11 @@ def update_character_field(
                     'is_bidirectional': rel.is_bidirectional
                 })
             
-            character_index = get_character_index_service()
-            asyncio.create_task(character_index.index_character(
-                character_id=character.id,
-                work_id=character.work_id or '',
-                user_id=current_user.id,
-                character_data={
-                    'name': character.name,
-                    'background': character.description,
-                    'personality': character.personality,
-                    'appearance': character.appearance,
-                    'relationship': character.character_relationship,
-                    'status': character.character_status,
-                    'other': character.other
-                },
-                relationships=rel_data
-            ))
+            # 使用统一索引协调器
+            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+            coordinator = await get_unified_index_coordinator()
+            await coordinator.on_character_updated(db, character.work_id or '', character.id)
+            logger.info(f"👤 [角色] 角色更新索引已触发: {character.id}")
         except Exception as e:
             logger.warning(f"更新角色索引失败: {e}")
         

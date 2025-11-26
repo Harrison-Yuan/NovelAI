@@ -501,6 +501,39 @@ class FaissLocalSearch:
             logger.error(f"获取统计信息失败: {e}")
             return {}
     
+    async def get_all_content_ids(self) -> List[str]:
+        """
+        获取所有已索引的章节ID
+        
+        用于索引清理服务检查孤立索引
+        
+        Returns:
+            所有章节ID列表
+        """
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute("SELECT DISTINCT chapter_id FROM vector_entries")
+                chapter_ids = [row[0] for row in cursor.fetchall()]
+                return chapter_ids
+                
+        except Exception as e:
+            logger.error(f"获取章节ID列表失败: {e}")
+            return []
+    
+    async def delete_content(self, chapter_id: str) -> bool:
+        """
+        删除指定章节的索引
+        
+        用于索引清理服务删除孤立索引
+        
+        Args:
+            chapter_id: 章节ID
+            
+        Returns:
+            是否成功删除
+        """
+        return await self.remove_content(chapter_id)
+    
     async def remove_content(self, chapter_id: str) -> bool:
         """删除内容（注意：Faiss 不支持直接删除，需要重建索引）"""
         try:

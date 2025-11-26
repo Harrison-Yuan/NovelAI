@@ -33,44 +33,38 @@ router = APIRouter()
 validate_work_ownership = validate_resource_ownership(Work)
 
 
-# ===================== 作品索引构建 =====================
+# ===================== 作品索引构建（使用统一协调器） =====================
 
-async def _build_work_index_async(work_id: str, user_id: int):
+async def _trigger_work_index(db: Session, work_id: str, user_id: int):
     """
-    异步构建作品级索引
-    类似 Cursor 的项目打开时索引构建
+    触发作品索引构建（使用统一索引协调器）
     
-    包含两个步骤：
-    1. 构建作品级索引（元数据）
-    2. 触发 Cursor-like 索引器（章节内容索引）
+    场景：用户创建新作品
+    策略：
+    1. 立即构建作品结构索引
+    2. 立即索引作品元信息向量
+    3. 不索引章节（因为还没有章节）
     """
     try:
-        from app.core.database import SessionLocal
-        from app.services.search.work_index_builder import get_work_index_builder
-        from app.services.search.cursor_like_indexer import get_cursor_indexer
+        from app.db.session import SessionLocal
+        from app.services.search.unified_index_coordinator import get_unified_index_coordinator
         
-        logger.info(f"开始构建作品索引: work_id={work_id}, user_id={user_id}")
+        logger.info(f"📚 [场景1] 触发作品索引: work_id={work_id}")
         
         # 创建独立的数据库会话
-        db = SessionLocal()
+        db_session = SessionLocal()
         try:
-            # 步骤1: 构建作品级索引（元数据）
-            index_builder = await get_work_index_builder()
-            work_index = await index_builder.build_work_index(db, work_id, user_id)
+            # 使用统一索引协调器
+            coordinator = await get_unified_index_coordinator()
+            result = await coordinator.on_work_created(db_session, work_id, user_id)
             
-            logger.info(f"作品级索引构建完成: work_id={work_id}")
-            
-            # 步骤2: 触发 Cursor-like 索引器（章节内容索引）
-            indexer = await get_cursor_indexer()
-            await indexer.on_conversation_start(user_id, work_id)
-            
-            logger.info(f"章节内容索引构建完成: work_id={work_id}")
+            logger.info(f"✅ 作品索引完成: {result}")
             
         finally:
-            db.close()
+            db_session.close()
             
     except Exception as e:
-        logger.error(f"作品索引构建失败: work_id={work_id}, error={e}")
+        logger.error(f"❌ 作品索引失败: work_id={work_id}, error={e}", exc_info=True)
 
 
 @router.get("/{work_id}/index-status")
@@ -189,10 +183,10 @@ async def create_work(
             db.commit()
             logger.info(f"Created worldbuilding for work: {work.id}")
         
-        # 异步构建作品级索引（不阻塞响应）
-        asyncio.create_task(_build_work_index_async(work.id, current_user.id))
+        # 使用统一索引协调器构建索引（不阻塞响应）
+        asyncio.create_task(_trigger_work_index(db, work.id, current_user.id))
         
-        logger.info(f"Triggered work index building for: {work.id}")
+        logger.info(f"Triggered unified index coordinator for: {work.id}")
         
         return {
             "success": True,
@@ -1354,13 +1348,23 @@ def update_work(
         )
 
 @router.delete("/{work_id}", response_model=WorkDetailResponse)
-def delete_work(
+async def delete_work(
     work_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    删除作品（级联删除世界观构建信息）
+    删除作品（完整清理所有关联数据）
+    
+    清理内容：
+    - 作品基本信息
+    - 世界观构建信息（cascade）
+    - 卷和章节（cascade）
+    - 角色和角色分类（cascade）
+    - 设定和设定分类（cascade）
+    - 矛盾冲突数据
+    - 情节数据
+    - Faiss 向量索引
     """
     logger.info(f"尝试删除作品，ID: {work_id}，用户ID: {current_user.id}")
     
@@ -1378,11 +1382,57 @@ def delete_work(
         # 记录要删除的作品信息
         logger.info(f"找到要删除的作品: ID={work.id}, 名称='{work.work_name}', 用户ID={work.user_id}")
         
-        # 由于设置了cascade="all, delete-orphan"，删除作品时会自动删除关联的世界观构建信息
+        # 1. 清理 Faiss 索引（异步，不阻塞删除）
+        try:
+            from app.services.search.faiss_local_search import get_faiss_search
+            faiss_search = await get_faiss_search()
+            
+            # 获取所有章节ID
+            from app.models import Chapter
+            chapter_ids = [ch.id for ch in db.query(Chapter).filter(Chapter.work_id == work_id).all()]
+            
+            # 批量删除索引
+            for chapter_id in chapter_ids:
+                try:
+                    await faiss_search.delete_content(chapter_id)
+                except Exception as e:
+                    logger.warning(f"删除章节索引失败 {chapter_id}: {str(e)}")
+            
+            logger.info(f"✅ 清理 Faiss 索引完成：{len(chapter_ids)} 个章节")
+        except Exception as e:
+            logger.warning(f"清理 Faiss 索引失败: {str(e)}")
+        
+        # 2. 清理矛盾冲突数据
+        try:
+            from app.models import Conflict
+            conflicts = db.query(Conflict).filter(Conflict.work_id == work_id).all()
+            for conflict in conflicts:
+                db.delete(conflict)
+            logger.info(f"✅ 清理矛盾冲突数据：{len(conflicts)} 条")
+        except Exception as e:
+            logger.warning(f"清理矛盾冲突数据失败: {str(e)}")
+        
+        # 3. 清理情节数据
+        try:
+            from app.models import Plot
+            plots = db.query(Plot).filter(Plot.work_id == work_id).all()
+            for plot in plots:
+                db.delete(plot)
+            logger.info(f"✅ 清理情节数据：{len(plots)} 条")
+        except Exception as e:
+            logger.warning(f"清理情节数据失败: {str(e)}")
+        
+        # 4. 删除作品（级联删除关联数据）
+        # cascade="all, delete-orphan" 会自动删除：
+        # - worldbuilding（世界观）
+        # - volumes（卷）
+        # - chapters（章节）
+        # - characters（角色，通过 category）
+        # - settings（设定，通过 category）
         db.delete(work)
         db.commit()
         
-        logger.info(f"成功删除作品，ID: {work_id}")
+        logger.info(f"✅ 成功删除作品及所有关联数据，ID: {work_id}")
         
         return WorkDetailResponse(
             success=True,

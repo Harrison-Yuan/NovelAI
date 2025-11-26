@@ -131,52 +131,20 @@ async def create_character_relationship(
         except Exception as e:
             logger.warning(f"关系索引失败: {e}")
         
-        # 异步更新相关角色的索引（包含新关系）
+        # 使用统一索引协调器
         try:
-            character_index = get_character_index_service()
-            for char in [source_char, target_char]:
-                # 获取角色的所有关系
-                char_relationships = db.query(CharacterRelationship).filter(
-                    (CharacterRelationship.source_character_id == char.id) |
-                    (CharacterRelationship.target_character_id == char.id),
-                    CharacterRelationship.user_id == current_user.id
-                ).all()
-                
-                # 构建关系数据
-                rel_data = []
-                for rel in char_relationships:
-                    src = db.query(Character).filter(Character.id == rel.source_character_id).first()
-                    tgt = db.query(Character).filter(Character.id == rel.target_character_id).first()
-                    rel_data.append({
-                        'id': rel.id,
-                        'source_character_id': rel.source_character_id,
-                        'target_character_id': rel.target_character_id,
-                        'source_character_name': src.name if src else '',
-                        'target_character_name': tgt.name if tgt else '',
-                        'relationship_type': rel.relationship_type,
-                        'relationship_label': rel.relationship_label,
-                        'description': rel.description,
-                        'strength': rel.strength,
-                        'is_bidirectional': rel.is_bidirectional
-                    })
-                
-                asyncio.create_task(character_index.index_character(
-                    character_id=char.id,
-                    work_id=char.work_id or '',
-                    user_id=current_user.id,
-                    character_data={
-                        'name': char.name,
-                        'background': char.description,
-                        'personality': char.personality,
-                        'appearance': char.appearance,
-                        'relationship': char.character_relationship,
-                        'status': char.character_status,
-                        'other': char.other
-                    },
-                    relationships=rel_data
-                ))
+            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+            coordinator = await get_unified_index_coordinator()
+            await coordinator.on_relationship_created(
+                db,
+                source_char.work_id or '',
+                new_relationship.id,
+                source_char.id,
+                target_char.id
+            )
+            logger.info(f"🔗 [关系] 关系创建索引已触发: {new_relationship.id}")
         except Exception as e:
-            logger.warning(f"更新角色索引失败: {e}")
+            logger.warning(f"关系索引失败: {e}")
         
         return ApiResponse(
             success=True,

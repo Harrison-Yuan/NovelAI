@@ -958,44 +958,24 @@ async def save_chapter_content(
         
         logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
         
-        # Faiss 本地索引 - Cursor 方案
+        # 使用统一索引协调器（场景3：保存章节）
         try:
-            from app.services.search.faiss_local_search import get_faiss_search
-            faiss_search = await get_faiss_search()
-            if faiss_search and content.strip():
-                # 直接添加到 Faiss 索引
-                success = await faiss_search.add_or_update_content(
-                    chapter_id=chapter.id,
-                    work_id=chapter.work_id,
-                    user_id=chapter.user_id,
-                    content=chapter.content,
-                    metadata={
-                        'title': chapter.title,
-                        'word_count': chapter.word_count,
-                        'updated_at': chapter.updated_at.isoformat()
-                    }
-                )
-                if success:
-                    logger.info(f"✅ Faiss 索引更新成功: {chapter.id}")
-                else:
-                    logger.warning(f"⚠️ Faiss 索引更新失败: {chapter.id}")
+            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+            coordinator = await get_unified_index_coordinator()
             
-            # Cursor 策略：文件保存时立即索引
-            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-            cursor_indexer = await get_cursor_like_indexer()
-            await cursor_indexer.on_content_change(
-                chapter_id=chapter.id,
-                work_id=chapter.work_id,
-                user_id=chapter.user_id,
-                title=chapter.title,
-                content=chapter.content,
-                word_count=chapter.word_count,
-                immediate=True  # Cursor 策略：立即索引
+            # 触发章节保存索引更新
+            await coordinator.on_chapter_saved(
+                db, 
+                chapter.work_id, 
+                chapter.id, 
+                current_user.id
             )
             
+            logger.info(f"💾 [场景3] 章节保存索引已触发: {chapter.id}")
+            
         except Exception as e:
-            logger.warning(f"Faiss 索引失败: {e}")
-            # 不再回退到传统索引，保持轻量级
+            logger.warning(f"索引更新失败: {e}")
+            # 索引失败不影响保存操作
         
         # 角色提及检测（保存时同步检测）
         mentioned_character_ids = []
