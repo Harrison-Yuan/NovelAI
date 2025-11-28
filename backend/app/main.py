@@ -174,13 +174,13 @@ def create_app() -> FastAPI:
         await async_task_service.start()
         logger.info("异步任务服务已启动")
         
-        # 初始化 Faiss 本地搜索服务 - Cursor 方案
+        # 初始化 Faiss 本地搜索服务
         try:
             from app.services.search.faiss_local_search import get_faiss_search
             faiss_search = await get_faiss_search()
             logger.info("✅ Faiss 搜索服务初始化成功")
             
-            # 初始化索引清理服务（启动定期清理任务）
+            # 初始化索引清理服务
             from app.services.search.index_cleanup_service import get_cleanup_service
             from app.db.session import SessionLocal
             
@@ -189,7 +189,7 @@ def create_app() -> FastAPI:
                 cleanup_service = await get_cleanup_service(db, faiss_search)
                 logger.info("✅ 索引清理服务已启动（每天凌晨3点自动清理）")
                 
-                # 启动时执行一次一致性检查（不清理）
+                # 启动时执行一次一致性检查
                 report = await cleanup_service.verify_index_consistency()
                 if not report["consistent"]:
                     orphan_count = len(report['orphan_indexes'])
@@ -197,46 +197,33 @@ def create_app() -> FastAPI:
                     
                     logger.warning(
                         f"⚠️  索引数据不一致：\n"
-                        f"   孤立索引: {orphan_count} 个（索引存在但章节已删除）\n"
-                        f"   缺失索引: {missing_count} 个（章节存在但未索引）\n"
+                        f"   孤立索引: {orphan_count} 个\n"
+                        f"   缺失索引: {missing_count} 个\n"
                         f"   建议执行清理：POST /api/index-management/cleanup/all"
                     )
                     
-                    # 如果孤立索引过多（超过100个），自动清理
+                    # 如果孤立索引过多，自动清理
                     if orphan_count > 100:
                         logger.info(f"🔄 检测到大量孤立索引（{orphan_count}个），开始自动清理...")
-                        try:
-                            stats = await cleanup_service.cleanup_all()
-                            logger.info(
-                                f"✅ 自动清理完成：\n"
-                                f"   清理孤立章节索引: {stats['orphan_chapters']} 个\n"
-                                f"   清理孤立作品索引: {stats['orphan_works']} 个\n"
-                                f"   总计清理: {stats['total_cleaned']} 个"
-                            )
-                        except Exception as e:
-                            logger.error(f"❌ 自动清理失败: {str(e)}")
-                
-                # 初始化统一索引协调器
-                try:
-                    from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-                    coordinator = await get_unified_index_coordinator()
-                    logger.info("✅ 统一索引协调器已初始化")
-                except Exception as e:
-                    logger.warning(f"⚠️ 统一索引协调器初始化失败: {str(e)}")
-                    
+                        stats = await cleanup_service.cleanup_all()
+                        logger.info(
+                            f"✅ 自动清理完成：\n"
+                            f"   清理孤立章节索引: {stats['orphan_chapters']} 个\n"
+                            f"   清理孤立作品索引: {stats['orphan_works']} 个"
+                        )
             finally:
                 db.close()
-                
         except Exception as e:
-            logger.error(f"❌ 服务初始化失败: {str(e)}")
+            logger.warning(f"Faiss 搜索服务初始化失败: {e}")
         
-        # 初始化 Cursor-like 索引器
+        # 初始化统一抽象索引中枢
         try:
-            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-            cursor_indexer = await get_cursor_like_indexer()
-            logger.info("Cursor-like 索引器已初始化")
+            from app.services.core.unified_abstract_index import get_unified_abstract_index
+            unified_index = await get_unified_abstract_index()
+            logger.info("✅ 统一抽象索引中枢已初始化")
         except Exception as e:
-            logger.warning(f"Cursor-like 索引器初始化失败: {e}")
+            logger.warning(f"统一抽象索引中枢初始化失败: {e}")
+        
         
         # 初始化角色索引服务
         try:
@@ -281,14 +268,6 @@ def create_app() -> FastAPI:
         await async_task_service.stop()
         logger.info("异步任务服务已停止")
         
-        # 清理 Cursor-like 索引器
-        try:
-            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-            cursor_indexer = await get_cursor_like_indexer()
-            await cursor_indexer.close()
-            logger.info("Cursor-like 索引器已关闭")
-        except Exception as e:
-            logger.warning(f"Cursor-like 索引器关闭失败: {e}")
         
         # 清理HTTP客户端连接池
         from app.core.http_client import cleanup_http_manager
