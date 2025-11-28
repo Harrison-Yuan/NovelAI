@@ -43,9 +43,14 @@ class VectorEntry:
 class FaissLocalSearch:
     """Faiss 本地向量搜索服务"""
     
-    def __init__(self, data_dir: str = "./data/faiss"):
+    def __init__(self, data_dir: str = None):
         if not FAISS_AVAILABLE:
             raise ImportError("Faiss not available. Install with: pip install faiss-cpu")
+        
+        # 使用用户数据目录（桌面端）
+        if data_dir is None:
+            from app.core.settings import USER_DATA_DIR
+            data_dir = os.path.join(USER_DATA_DIR, "index", "faiss")
         
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)

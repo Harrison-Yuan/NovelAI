@@ -157,22 +157,56 @@ REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7,
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
 
 # 数据库配置 - 默认使用 PostgreSQL
-DATABASE_TYPE = settings.get("AINOVEL_DATABASE_TYPE", "postgresql", str)  # postgresql
+# ==================== 用户数据目录配置 ====================
 
-# PostgreSQL配置
-POSTGRES_SERVER = settings.get("AINOVEL_POSTGRES_SERVER", "localhost", str)
-POSTGRES_USER = settings.get("AINOVEL_POSTGRES_USER", "ainovel", str)
-POSTGRES_PASSWORD = settings.get("AINOVEL_POSTGRES_PASSWORD", "password", str)
-POSTGRES_DB = settings.get("AINOVEL_POSTGRES_DB", "ainovel", str)
-POSTGRES_PORT = settings.get("AINOVEL_POSTGRES_PORT", 5432, int)
+def get_user_data_dir() -> str:
+    """获取用户数据目录（跨平台）"""
+    import os
+    from pathlib import Path
+    
+    # 优先使用环境变量
+    if 'USER_DATA_DIR' in os.environ:
+        data_dir = os.environ['USER_DATA_DIR']
+    else:
+        # 根据操作系统选择默认目录
+        if os.name == 'nt':  # Windows
+            base_dir = os.environ.get('APPDATA', os.path.expanduser('~'))
+        elif os.name == 'posix':  # macOS/Linux
+            base_dir = os.path.expanduser('~')
+        else:
+            base_dir = os.path.expanduser('~')
+        
+        data_dir = os.path.join(base_dir, '.novelai')
+    
+    # 确保目录存在
+    Path(data_dir).mkdir(parents=True, exist_ok=True)
+    return data_dir
 
-# 自动构建数据库URL
-# 优先使用环境变量中的 DATABASE_URL，否则根据 PostgreSQL 配置自动构建
-DATABASE_URL = settings.get(
-    "AINOVEL_DATABASE_URL",
-    f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}",
-    str
-)
+USER_DATA_DIR = get_user_data_dir()
+
+# ==================== 数据库配置 ====================
+
+# 数据库类型：sqlite（桌面端） 或 postgresql（服务器端）
+DATABASE_TYPE = settings.get("AINOVEL_DATABASE_TYPE", "sqlite", str)
+
+# SQLite 配置（桌面端默认）
+if DATABASE_TYPE == "sqlite":
+    DATABASE_PATH = os.path.join(USER_DATA_DIR, "novelai.db")
+    DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
+else:
+    # PostgreSQL 配置（服务器端）
+    POSTGRES_SERVER = settings.get("AINOVEL_POSTGRES_SERVER", "localhost", str)
+    POSTGRES_USER = settings.get("AINOVEL_POSTGRES_USER", "ainovel", str)
+    POSTGRES_PASSWORD = settings.get("AINOVEL_POSTGRES_PASSWORD", "password", str)
+    POSTGRES_DB = settings.get("AINOVEL_POSTGRES_DB", "ainovel", str)
+    POSTGRES_PORT = settings.get("AINOVEL_POSTGRES_PORT", 5432, int)
+    
+    # 自动构建数据库URL
+    DATABASE_URL = settings.get(
+        "AINOVEL_DATABASE_URL",
+        f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}",
+        str
+    )
 
 # CORS配置
 CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", [

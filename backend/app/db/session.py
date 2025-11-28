@@ -21,17 +21,32 @@ SQLALCHEMY_DATABASE_URL = DATABASE_URL
 logger.info(f"数据库类型: {DATABASE_TYPE}")
 logger.info(f"数据库URL: {DATABASE_URL}")
 
-# PostgreSQL 配置（优化并发处理）
-engine_kwargs = {
-    "pool_size": 20,  # 连接池大小
-    "max_overflow": 30,  # 允许的溢出连接数
-    "pool_recycle": 3600,  # 连接回收时间(秒)
-    "pool_pre_ping": True,  # 连接前ping测试，确保连接有效
-    "pool_timeout": 30,  # 获取连接的超时时间
-    "echo": False,  # 禁用SQL输出
-    "echo_pool": False,  # 禁用连接池日志
-}
-logger.info("使用 PostgreSQL 数据库（优化并发配置）")
+# 根据数据库类型配置引擎参数
+if DATABASE_TYPE == "sqlite":
+    # SQLite 配置（桌面端优化）
+    from sqlalchemy.pool import StaticPool
+    
+    engine_kwargs = {
+        "connect_args": {
+            "check_same_thread": False,  # 允许多线程访问
+            "timeout": 30  # 锁超时时间
+        },
+        "poolclass": StaticPool,  # 使用静态连接池（单连接）
+        "echo": False,
+    }
+    logger.info(f"使用 SQLite 数据库（桌面端模式）: {DATABASE_URL}")
+else:
+    # PostgreSQL 配置（服务器端优化）
+    engine_kwargs = {
+        "pool_size": 20,  # 连接池大小
+        "max_overflow": 30,  # 允许的溢出连接数
+        "pool_recycle": 3600,  # 连接回收时间(秒)
+        "pool_pre_ping": True,  # 连接前ping测试，确保连接有效
+        "pool_timeout": 30,  # 获取连接的超时时间
+        "echo": False,  # 禁用SQL输出
+        "echo_pool": False,  # 禁用连接池日志
+    }
+    logger.info(f"使用 PostgreSQL 数据库（服务器端模式）: {DATABASE_URL}")
 
 # 创建SQLAlchemy引擎
 engine = create_engine(DATABASE_URL, **engine_kwargs)
