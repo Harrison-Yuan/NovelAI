@@ -23,6 +23,7 @@ except ImportError:
 from app.core.logging_config import get_logger
 from app.services.search.openai_embedding_service import get_openai_embedding_service
 from app.services.search.smart_index_base import SmartIndexExtractor, IndexConfig, IndexMetadata
+from app.services.search.bm25_search import get_bm25_search_service
 
 logger = get_logger(__name__)
 
@@ -66,6 +67,8 @@ class CharacterIndexService:
         
         # 嵌入服务
         self.embedding_service = None
+        self.extractor = SmartIndexExtractor()
+        self.bm25_service = None  # BM25 搜索服务
         
         # 智能索引提取器
         self.extractor = SmartIndexExtractor(IndexConfig(
@@ -89,8 +92,12 @@ class CharacterIndexService:
             # 初始化嵌入服务
             self.embedding_service = get_openai_embedding_service()
             
-            # 初始化数据库
-            await self._init_database()
+            # 初始化 BM25 服务
+            try:
+                self.bm25_service = await get_bm25_search_service()
+                logger.info("✅ 角色 BM25 搜索服务已初始化")
+            except Exception as e:
+                logger.warning(f"⚠️ 角色 BM25 服务初始化失败: {e}")
             
             # 加载或创建 Faiss 索引
             await self._load_or_create_index()
@@ -230,6 +237,20 @@ class CharacterIndexService:
             vector_id = self.next_id
             self.index.add(vector)
             
+            # 同时添加到 BM25 索引
+            if self.bm25_service:
+                try:
+                    await self.bm25_service.add_or_update_document(
+                        chapter_id=f"char_{character_id}",
+                        work_id=work_id,
+                        user_id=user_id,
+                        title=character_data.get('name', ''),
+                        content=content,
+                        metadata={'type': 'character', 'character_id': character_id}
+                    )
+                except Exception as e:
+                    logger.warning(f"添加角色到 BM25 失败: {e}")
+            
             # 保存元数据
             metadata = {
                 'character_id': character_id,
@@ -288,52 +309,144 @@ class CharacterIndexService:
         work_id: Optional[str] = None,
         top_k: int = 5
     ) -> List[Dict[str, Any]]:
-        """搜索相关角色"""
+        """搜索相关角色（混合搜索：BM25 + 向量）"""
         try:
             if self.index.ntotal == 0:
                 return []
             
-            # 生成查询向量
-            query_embedding = await self.embedding_service.get_embedding(query)
-            query_vector = np.array(query_embedding, dtype=np.float32).reshape(1, -1)
+            # 如果 BM25 可用，使用混合搜索
+            if self.bm25_service:
+                return await self._hybrid_search_characters(query, user_id, work_id, top_k)
             
-            # 搜索
-            distances, indices = self.index.search(query_vector, min(top_k * 3, self.index.ntotal))
-            
-            # 过滤结果
-            results = []
-            for dist, idx in zip(distances[0], indices[0]):
-                if idx == -1:
-                    continue
-                
-                metadata = self.id_to_metadata.get(int(idx))
-                if not metadata:
-                    continue
-                
-                # 用户隔离
-                if metadata['user_id'] != user_id:
-                    continue
-                
-                # 作品过滤
-                if work_id and metadata['work_id'] != work_id:
-                    continue
-                
-                results.append({
-                    'character_id': metadata['character_id'],
-                    'name': metadata['name'],
-                    'content': metadata['content'],
-                    'score': float(dist),
-                    'metadata': metadata
-                })
-                
-                if len(results) >= top_k:
-                    break
-            
-            return results
+            # 回退到纯向量搜索
+            return await self._vector_search_characters(query, user_id, work_id, top_k)
             
         except Exception as e:
             logger.error(f"搜索角色失败: {e}")
             return []
+    
+    async def _vector_search_characters(
+        self,
+        query: str,
+        user_id: int,
+        work_id: Optional[str],
+        top_k: int
+    ) -> List[Dict[str, Any]]:
+        """纯向量搜索（回退方案）"""
+        # 生成查询向量
+        query_embedding = await self.embedding_service.get_embedding(query)
+        query_vector = np.array(query_embedding, dtype=np.float32).reshape(1, -1)
+        
+        # 搜索
+        distances, indices = self.index.search(query_vector, min(top_k * 3, self.index.ntotal))
+        
+        # 过滤结果
+        results = []
+        for dist, idx in zip(distances[0], indices[0]):
+            if idx == -1:
+                continue
+            
+            metadata = self.id_to_metadata.get(int(idx))
+            if not metadata:
+                continue
+            
+            # 用户隔离
+            if metadata['user_id'] != user_id:
+                continue
+            
+            # 作品过滤
+            if work_id and metadata['work_id'] != work_id:
+                continue
+            
+            results.append({
+                'character_id': metadata['character_id'],
+                'name': metadata['name'],
+                'content': metadata['content'],
+                'score': float(dist),
+                'metadata': metadata
+            })
+            
+            if len(results) >= top_k:
+                break
+        
+        return results
+    
+    async def _hybrid_search_characters(
+        self,
+        query: str,
+        user_id: int,
+        work_id: Optional[str],
+        top_k: int
+    ) -> List[Dict[str, Any]]:
+        """混合搜索（BM25 + 向量）"""
+        # BM25 关键词搜索
+        bm25_results = await self.bm25_service.search(
+            query=query,
+            work_id=work_id,
+            user_id=user_id,
+            limit=top_k * 2
+        )
+        
+        # 过滤出角色类型
+        bm25_char_results = [
+            r for r in bm25_results 
+            if r.get('metadata', {}).get('type') == 'character'
+        ]
+        
+        # 向量搜索
+        vector_results = await self._vector_search_characters(query, user_id, work_id, top_k * 2)
+        
+        # 归一化分数
+        if bm25_char_results:
+            max_bm25 = max(r['score'] for r in bm25_char_results)
+            for r in bm25_char_results:
+                r['bm25_score'] = r['score'] / max_bm25 if max_bm25 > 0 else 0
+                r['vector_score'] = 0
+        
+        if vector_results:
+            max_vector = max(r['score'] for r in vector_results)
+            for r in vector_results:
+                r['vector_score'] = r['score'] / max_vector if max_vector > 0 else 0
+                r['bm25_score'] = 0
+        
+        # 合并结果（按 character_id）
+        merged = {}
+        for r in bm25_char_results:
+            char_id = r['metadata'].get('character_id')
+            if char_id:
+                merged[char_id] = {
+                    'character_id': char_id,
+                    'name': r['title'],
+                    'content': r['content'],
+                    'bm25_score': r['bm25_score'],
+                    'vector_score': 0,
+                    'metadata': r['metadata']
+                }
+        
+        for r in vector_results:
+            char_id = r['character_id']
+            if char_id in merged:
+                merged[char_id]['vector_score'] = r['vector_score']
+            else:
+                merged[char_id] = {
+                    'character_id': char_id,
+                    'name': r['name'],
+                    'content': r['content'],
+                    'bm25_score': 0,
+                    'vector_score': r['vector_score'],
+                    'metadata': r['metadata']
+                }
+        
+        # 计算最终分数（角色搜索：BM25 权重更高）
+        for char_id, data in merged.items():
+            data['final_score'] = 0.6 * data['bm25_score'] + 0.4 * data['vector_score']
+        
+        # 排序并返回
+        results = sorted(merged.values(), key=lambda x: x['final_score'], reverse=True)[:top_k]
+        
+        logger.info(f"角色混合搜索完成: 查询='{query}', BM25={len(bm25_char_results)}, 向量={len(vector_results)}, 最终={len(results)}")
+        
+        return results
     
     async def delete_character(self, character_id: str, user_id: int) -> bool:
         """删除角色索引"""

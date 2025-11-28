@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
 from app.models import User
-from app.novel_tools.base import ToolResult
+from app.tools.base import ToolResult
 from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
 
 logger = get_logger(__name__)

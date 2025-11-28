@@ -25,6 +25,12 @@ from app.novel_tools.code_interpreter_tool import (
     code_interpreter_tool
 )
 
+# === 章节理解工具（2个）===
+from app.novel_tools.chapter_understanding_tool import (
+    understand_chapter_tool,
+    search_by_abstract_tool
+)
+
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -34,7 +40,7 @@ def register_novel_tools():
     """注册所有小说专用工具 - 完全采用 Cursor 通用工具设计"""
     registry = get_tool_registry()
     
-    # === 核心工具（7个）===
+    # === 核心工具（9个）===
     tool_functions = [
         # 通用层（3个）- Cursor 风格的资源无关工具
         query_resource_tool,              # 🔍 查询任何资源（章节/角色/素材/大纲/世界观）
@@ -45,6 +51,10 @@ def register_novel_tools():
         analyze_consistency_tool,         # 🔬 一致性分析
         analyze_pacing_tool,             # ⏱️ 节奏分析
         analyze_content_tool,            # 📊 内容分析
+        
+        # 章节理解层（2个）- 基于抽象索引的内容理解
+        understand_chapter_tool,         # 📖 理解章节内容（优先使用抽象索引）
+        search_by_abstract_tool,         # 🔎 基于抽象搜索（语义搜索抽象）
         
         # 兜底工具（1个）- 复杂数据处理
         code_interpreter_tool,           # 🔧 代码解释器
@@ -59,12 +69,12 @@ def register_novel_tools():
             logger.debug(f"✅ Registered: {tool.name}")
     
     logger.info(f"🎉 已注册 {registered_count} 个核心工具（完全采用 Cursor 通用工具设计）")
-    logger.info(f"� 通用层: query_resource, modify_resource, generate_resource")
+    logger.info(f"🔍 通用层: query_resource, modify_resource, generate_resource")
     logger.info(f"📊 分析层: analyze_consistency, analyze_pacing, analyze_content")
-    logger.info(f"� 兜底: code_interpreter")
+    logger.info(f"📖 理解层: understand_chapter, search_by_abstract")
+    logger.info(f"🔧 兜底: code_interpreter")
     logger.info(f"")
-    logger.info(f"✨ 工具数量：从 12 个专用工具 → 7 个通用工具（减少 42%）")
+    logger.info(f"✨ 工具数量：从 12 个专用工具 → 9 个通用工具（减少 25%）")
     logger.info(f"✨ 核心理念：资源无关、参数驱动、高度灵活")
     
     return registered_count
-

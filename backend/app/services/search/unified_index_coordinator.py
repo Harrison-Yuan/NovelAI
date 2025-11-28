@@ -40,6 +40,7 @@ class UnifiedIndexCoordinator:
         self.character_index = None
         self.relationship_index = None
         self.worldbuilding_index = None
+        self.abstract_indexer = None  # 抽象索引服务
         
         # 索引任务队列
         self.index_queue: asyncio.Queue = asyncio.Queue()
@@ -75,11 +76,29 @@ class UnifiedIndexCoordinator:
             
             try:
                 from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
-                self.worldbuilding_index = get_worldbuilding_index_service()
+                self.worldbuilding_index = await get_worldbuilding_index_service()
                 await self.worldbuilding_index.initialize()
                 logger.info("   ✅ 世界观索引服务已加载")
             except Exception as e:
                 logger.warning(f"   ⚠️ 世界观索引服务加载失败: {str(e)}")
+            
+            # 初始化抽象索引服务
+            try:
+                from app.services.abstraction.abstract_indexer import get_abstract_indexer
+                from app.services.deepseek_service import DeepSeekService
+                from app.db.session import SessionLocal
+                
+                # 创建DeepSeek服务实例（用于抽象提取）
+                db = SessionLocal()
+                deepseek_service = DeepSeekService(db)
+                
+                self.abstract_indexer = get_abstract_indexer(
+                    llm_service=deepseek_service,
+                    faiss_service=self.faiss_search
+                )
+                logger.info("   ✅ 抽象索引服务已加载（DeepSeek驱动）")
+            except Exception as e:
+                logger.warning(f"   ⚠️ 抽象索引服务加载失败: {str(e)}")
             
             # 启动后台索引任务处理器
             self._worker_task = asyncio.create_task(self._process_index_queue())
@@ -400,7 +419,8 @@ class UnifiedIndexCoordinator:
         db: Session,
         work_id: str,
         user_id: int,
-        total_chapters: int
+        total_chapters: int,
+        analyze_conflicts: bool = True  # 是否分析矛盾体系
     ) -> Dict[str, Any]:
         """
         场景2：用户导入已有作品
@@ -410,13 +430,15 @@ class UnifiedIndexCoordinator:
         索引策略：
         1. 立即构建作品结构索引
         2. 后台批量索引所有章节（异步，不阻塞）
-        3. 显示索引进度
+        3. 智能分析矛盾体系（可选）
+        4. 显示索引进度
         
         Args:
             db: 数据库会话
             work_id: 作品ID
             user_id: 用户ID
             total_chapters: 总章节数
+            analyze_conflicts: 是否分析矛盾体系（默认True）
             
         Returns:
             索引结果
@@ -439,11 +461,19 @@ class UnifiedIndexCoordinator:
                 self._batch_index_imported_work(db, work_id, user_id, total_chapters)
             )
             
+            # 3. 智能分析矛盾体系（可选）
+            if analyze_conflicts:
+                logger.info("   步骤3: 启动矛盾体系智能分析...")
+                asyncio.create_task(
+                    self._analyze_imported_work_conflicts(db, work_id, user_id)
+                )
+            
             return {
                 "work_id": work_id,
                 "index_status": "indexing",
                 "total_chapters": total_chapters,
-                "message": "作品导入成功，正在后台索引章节..."
+                "conflict_analysis": analyze_conflicts,
+                "message": "作品导入成功，正在后台索引章节" + ("和分析矛盾体系..." if analyze_conflicts else "...")
             }
             
         except Exception as e:
@@ -486,6 +516,74 @@ class UnifiedIndexCoordinator:
             
         except Exception as e:
             logger.error(f"批量索引失败: {str(e)}", exc_info=True)
+    
+    async def _analyze_imported_work_conflicts(
+        self,
+        db: Session,
+        work_id: str,
+        user_id: int
+    ):
+        """
+        智能分析导入作品（使用分层分析器）
+        
+        分析层次：
+        1. 章节级：角色、情节、冲突、世界观元素
+        2. 卷级：情节弧线、角色发展、矛盾演变
+        3. 作品级：整体矛盾体系、角色关系网、世界观
+        4. 关系网络：角色关系、矛盾关联、情节线索
+        
+        这是一个AI驱动的分层分析过程
+        """
+        try:
+            logger.info(f"🔍 [分层分析] 开始智能分析作品: {work_id}")
+            
+            # 使用分层分析器进行深度分析
+            from app.services.analysis.layered_content_analyzer import get_layered_analyzer
+            
+            analyzer = get_layered_analyzer()
+            
+            # 定义进度回调
+            async def progress_callback(percent: int, message: str):
+                logger.info(f"   [{percent}%] {message}")
+            
+            # 执行分层分析
+            analysis_result = await analyzer.analyze_imported_work(
+                db, work_id, user_id, progress_callback
+            )
+            
+            # 将分析结果存储到作品的extra字段中
+            from app.models import Work
+            work = db.query(Work).filter(Work.id == work_id).first()
+            if work:
+                if not work.basic_info_extra:
+                    work.basic_info_extra = {}
+                
+                # 存储完整的分层分析结果
+                work.basic_info_extra["layered_analysis"] = analysis_result
+                work.basic_info_extra["analysis_timestamp"] = datetime.now().isoformat()
+                
+                # 提取关键信息到顶层（便于快速访问）
+                work.basic_info_extra["analysis_summary"] = {
+                    "total_chapters": analysis_result["statistics"]["total_chapters"],
+                    "detected_conflicts": analysis_result["statistics"]["detected_conflicts"],
+                    "detected_characters": analysis_result["statistics"]["detected_characters"],
+                    "plot_threads": analysis_result["statistics"]["plot_threads"],
+                    "status": "completed"
+                }
+                
+                db.commit()
+                logger.info(f"   分析结果已保存到作品元数据")
+            
+            logger.info(
+                f"✅ [分层分析] 分析完成: {work_id}\n"
+                f"   章节: {analysis_result['statistics']['total_chapters']}\n"
+                f"   矛盾: {analysis_result['statistics']['detected_conflicts']}\n"
+                f"   角色: {analysis_result['statistics']['detected_characters']}\n"
+                f"   情节线: {analysis_result['statistics']['plot_threads']}"
+            )
+            
+        except Exception as e:
+            logger.error(f"矛盾体系分析失败: {str(e)}", exc_info=True)
     
     # ==================== 场景3：编辑已有章节 ====================
     
@@ -544,6 +642,7 @@ class UnifiedIndexCoordinator:
         1. 立即更新章节索引（Cursor策略）
         2. 异步更新作品统计信息
         3. 异步更新相关的情节线、角色出场记录
+        4. 异步提取章节抽象并索引（新增）
         """
         try:
             logger.info(f"💾 [场景3] 用户保存章节: {chapter_id}")
@@ -559,6 +658,17 @@ class UnifiedIndexCoordinator:
                 "user_id": user_id,
                 "db": db
             })
+            
+            # 3. 异步提取章节抽象并索引
+            if self.abstract_indexer:
+                await self.index_queue.put({
+                    "type": "chapter_abstract",
+                    "work_id": work_id,
+                    "chapter_id": chapter_id,
+                    "user_id": user_id,
+                    "db": db
+                })
+                logger.info(f"📊 [抽象索引] 已加入队列: {chapter_id}")
             
         except Exception as e:
             logger.error(f"保存章节索引任务失败: {str(e)}")
@@ -750,10 +860,147 @@ class UnifiedIndexCoordinator:
                     )
                 
                 elif task_type == "chapter_saved":
-                    # 更新作品统计
-                    await self.work_index_builder.update_work_index(
-                        db, work_id, task.get("user_id")
-                    )
+                    # 章节内容变动时，智能检测变更并同步更新相关索引
+                    chapter_id = task.get("chapter_id")
+                    user_id = task.get("user_id")
+                    
+                    logger.info(f"🔄 [章节保存] 开始智能变更检测: {chapter_id}")
+                    
+                    from app.models import Chapter
+                    chapter = db.query(Chapter).filter(Chapter.id == chapter_id).first()
+                    
+                    if chapter:
+                        # 使用智能变更检测器（类比 Cursor 的增量索引）
+                        try:
+                            from app.services.analysis.smart_change_detector import get_smart_change_detector
+                            detector = get_smart_change_detector()
+                            
+                            # 获取旧内容（从缓存或数据库）
+                            old_content = task.get("old_content", "")
+                            new_content = chapter.content or ''
+                            
+                            # 检测变更并规划索引策略
+                            change_analysis, strategy = await detector.detect_and_plan(
+                                chapter_id=chapter_id,
+                                old_content=old_content,
+                                new_content=new_content
+                            )
+                            
+                            if not strategy.get("update_hash"):
+                                logger.info(f"✅ 章节 {chapter_id} 无变更，跳过索引")
+                                continue
+                            
+                            logger.info(
+                                f"📋 索引策略: "
+                                f"向量={strategy.get('update_vector')}, "
+                                f"结构={strategy.get('update_structure')}, "
+                                f"深度分析={strategy.get('deep_analyze')}, "
+                                f"增量分析={strategy.get('incremental_analyze')}"
+                            )
+                            
+                        except Exception as e:
+                            logger.warning(f"智能变更检测失败，使用默认策略: {e}")
+                            # 默认策略：全量更新
+                            strategy = {
+                                "update_vector": True,
+                                "update_structure": True,
+                                "deep_analyze": True,
+                                "incremental_analyze": False
+                            }
+                            change_analysis = None
+                        # 1. 不再索引原文，只索引抽象
+                        # （原文索引已移除，改为仅抽象索引策略）
+                        logger.info(f"   ⏭️ 跳过原文索引（仅抽象索引策略）")
+                        
+                        # 3. 更新作品结构索引（根据策略）
+                        if strategy.get("update_structure"):
+                            try:
+                                await self.work_index_builder.update_work_index(
+                                    db, work_id, user_id
+                                )
+                                logger.info(f"   ✅ 作品结构索引已更新")
+                            except Exception as e:
+                                logger.warning(f"   ⚠️ 作品结构索引更新失败: {e}")
+                        
+                        # 4. 触发章节级深度分析（根据策略）
+                        if strategy.get("deep_analyze"):
+                            try:
+                                from app.services.analysis.chapter_deep_analyzer import get_chapter_deep_analyzer
+                                deep_analyzer = get_chapter_deep_analyzer()
+                                
+                                # 异步分析章节（不阻塞）
+                                asyncio.create_task(
+                                    deep_analyzer.analyze_chapter(
+                                        chapter_id=chapter.id,
+                                        chapter_title=chapter.title,
+                                        chapter_content=chapter.content or '',
+                                        chapter_order=chapter.order,
+                                        context=None
+                                    )
+                                )
+                                logger.info(f"   ✅ 章节深度分析已触发（完整分析）")
+                            except Exception as e:
+                                logger.warning(f"   ⚠️ 章节深度分析触发失败: {e}")
+                        
+                        # 4.5 增量分析变更的段落（根据策略）
+                        elif strategy.get("incremental_analyze") and change_analysis:
+                            try:
+                                from app.services.analysis.chapter_deep_analyzer import get_chapter_deep_analyzer
+                                deep_analyzer = get_chapter_deep_analyzer()
+                                
+                                # 只分析变更的段落
+                                changed_para_indices = change_analysis.changed_paragraphs
+                                logger.info(f"   🔄 增量分析 {len(changed_para_indices)} 个变更段落")
+                                
+                                # TODO: 实现段落级增量分析
+                                # asyncio.create_task(
+                                #     deep_analyzer.analyze_paragraphs(
+                                #         chapter_id=chapter.id,
+                                #         paragraph_indices=changed_para_indices,
+                                #         content=chapter.content
+                                #     )
+                                # )
+                                
+                            except Exception as e:
+                                logger.warning(f"   ⚠️ 增量分析失败: {e}")
+                        
+                        # 5. 更新世界观索引（如果章节包含世界观元素）
+                        if self.worldbuilding_index and strategy.get("deep_analyze"):
+                            try:
+                                # TODO: 从章节内容中提取世界观元素并索引
+                                # 这需要 LLM 分析章节内容
+                                logger.debug(f"   ⏭️ 世界观索引更新（待实现）")
+                            except Exception as e:
+                                logger.warning(f"   ⚠️ 世界观索引更新失败: {e}")
+                        
+                        logger.info(f"✅ [章节保存] 智能索引完成: {chapter_id}")
+                    else:
+                        logger.warning(f"⚠️ [章节保存] 章节不存在: {chapter_id}")
+                
+                elif task_type == "chapter_abstract":
+                    # 处理章节抽象索引
+                    if self.abstract_indexer:
+                        try:
+                            from app.models import Chapter
+                            chapter = db.query(Chapter).filter(
+                                Chapter.id == task.get("chapter_id"),
+                                Chapter.user_id == task.get("user_id")
+                            ).first()
+                            
+                            if chapter:
+                                logger.info(f"📊 [抽象索引] 开始处理: 第{chapter.order}章 {chapter.title}")
+                                
+                                # 提取章节抽象并索引
+                                await self.abstract_indexer.index_chapter_on_save(chapter, db)
+                                
+                                logger.info(f"✅ [抽象索引] 完成: 第{chapter.order}章")
+                            else:
+                                logger.warning(f"⚠️ [抽象索引] 章节不存在: {task.get('chapter_id')}")
+                        
+                        except Exception as e:
+                            logger.error(f"❌ [抽象索引] 失败: {str(e)}")
+                    else:
+                        logger.warning(f"⚠️ [抽象索引] 服务未初始化")
                 
                 self.index_queue.task_done()
                 

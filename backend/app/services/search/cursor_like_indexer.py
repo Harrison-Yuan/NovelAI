@@ -23,6 +23,7 @@ from collections import defaultdict, deque
 from app.core.logging_config import get_logger
 from app.services.search.chapter_indexer import get_chapter_indexer
 from app.services.search.faiss_local_search import get_faiss_search
+from app.services.search.hybrid_search import get_hybrid_search_service
 from app.models import Chapter, Work, User
 from sqlalchemy.orm import Session
 
@@ -97,6 +98,9 @@ class CursorLikeIndexer:
         # Faiss 本地搜索
         self.faiss_search = None
         
+        # 混合搜索服务
+        self.hybrid_search = None
+        
         # 线程锁
         self.db_lock = threading.Lock()
         self.cache_lock = threading.Lock()
@@ -117,10 +121,17 @@ class CursorLikeIndexer:
             # 初始化 Faiss 搜索
             self.faiss_search = await get_faiss_search()
             
+            # 初始化混合搜索（BM25 + Faiss）
+            self.hybrid_search = await get_hybrid_search_service(
+                faiss_service=self.faiss_search,
+                bm25_weight=0.4,  # BM25 权重
+                vector_weight=0.6  # 向量权重
+            )
+            
             # Cursor 策略：启动定期同步任务（每10分钟）
             self.sync_task = asyncio.create_task(self._periodic_sync_loop())
             
-            logger.info("✅ Cursor-like 索引器初始化完成（含10分钟定期同步）")
+            logger.info("✅ Cursor-like 索引器初始化完成（含混合搜索 + 10分钟定期同步）")
             
         except Exception as e:
             logger.error(f"索引器初始化失败: {e}")
@@ -394,39 +405,67 @@ class CursorLikeIndexer:
         user_id: int,
         limit: int = 10
     ) -> List[Dict[str, Any]]:
-        """本地向量搜索 - 类似 Cursor 的本地搜索"""
+        """混合搜索 - Cursor 风格（BM25 + 向量）"""
         try:
-            if not self.faiss_search:
-                logger.warning("Faiss 搜索不可用")
-                return []
+            if not self.hybrid_search:
+                logger.warning("混合搜索不可用，回退到纯向量搜索")
+                if not self.faiss_search:
+                    return []
+                
+                # 回退到纯向量搜索
+                results = await self.faiss_search.search_similar(
+                    query=query,
+                    work_id=work_id,
+                    user_id=user_id,
+                    limit=limit,
+                    score_threshold=0.3
+                )
+                
+                formatted_results = []
+                for result in results:
+                    formatted_results.append({
+                        'chapter_id': result['chapter_id'],
+                        'title': result['metadata'].get('title', ''),
+                        'content': result['content'],
+                        'similarity': result['similarity'],
+                        'word_count': result['metadata'].get('word_count', 0),
+                        'metadata': result['metadata'],
+                        'source': 'faiss_local'
+                    })
+                
+                return formatted_results
             
-            # 使用 Faiss 进行本地搜索
-            results = await self.faiss_search.search_similar(
+            # 使用混合搜索（BM25 + Faiss）
+            results = await self.hybrid_search.search(
                 query=query,
                 work_id=work_id,
                 user_id=user_id,
                 limit=limit,
-                score_threshold=0.3  # 降低阈值，提高召回率
+                bm25_limit=20,  # BM25 搜索返回20个候选
+                vector_limit=20,  # 向量搜索返回20个候选
+                score_threshold=0.0  # 不过滤，由排序决定
             )
             
-            # 转换为统一格式（保留完整的 metadata 包括 analysis）
+            # 转换为统一格式
             formatted_results = []
             for result in results:
                 formatted_results.append({
                     'chapter_id': result['chapter_id'],
-                    'title': result['metadata'].get('title', ''),
+                    'title': result.get('title', ''),
                     'content': result['content'],
-                    'similarity': result['similarity'],
-                    'word_count': result['metadata'].get('word_count', 0),
-                    'metadata': result['metadata'],  # 保留完整的 metadata（包含 analysis）
-                    'source': 'faiss_local'
+                    'similarity': result['final_score'],  # 使用混合分数
+                    'word_count': result.get('metadata', {}).get('word_count', 0),
+                    'metadata': result.get('metadata', {}),
+                    'source': result.get('source', 'hybrid'),
+                    'bm25_score': result.get('bm25_score', 0.0),
+                    'vector_score': result.get('vector_score', 0.0)
                 })
             
-            logger.info(f"本地搜索完成: 查询='{query}', 结果={len(formatted_results)}")
+            logger.info(f"混合搜索完成: 查询='{query}', 结果={len(formatted_results)}")
             return formatted_results
             
         except Exception as e:
-            logger.error(f"本地搜索失败: {e}")
+            logger.error(f"混合搜索失败: {e}")
             return []
     
     def _record_index_activity(self, user_id: int, work_id: str):

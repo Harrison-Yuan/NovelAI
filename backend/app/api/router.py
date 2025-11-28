@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.endpoints import (
     users, works, materials, outlines, characters, worldbuilding, 
-    payments, storage, deepseek, conflict_systems, ws_agent, chapters, works_simple, outline_import, search, name_generator, settings, character_relationships, conflicts, plots, novel_import, index_management
+    payments, storage, deepseek, conflict_systems, ws_agent, chapters, works_simple, outline_import, search, name_generator, settings, character_relationships, conflicts, plots, novel_import, index_management, auto_detection
 )
 
 # 创建API路由器
@@ -29,6 +29,7 @@ api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(name_generator.router, prefix="/name-generator", tags=["name-generator"])
 api_router.include_router(settings.router, tags=["settings"])
 api_router.include_router(character_relationships.router, tags=["character-relationships"])
+api_router.include_router(auto_detection.router, tags=["auto-detection"])  # 自动识别
 api_router.include_router(conflicts.router, prefix="/works", tags=["conflicts"])
 api_router.include_router(plots.router, prefix="/works", tags=["plots"])
 api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])

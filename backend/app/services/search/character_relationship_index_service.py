@@ -285,16 +285,41 @@ class CharacterRelationshipIndexService:
         character_id: Optional[str] = None,
         top_k: int = 5
     ) -> List[Dict[str, Any]]:
-        """搜索相关关系"""
+        """搜索相关关系（混合搜索：BM25 + 向量）"""
         try:
             if self.index.ntotal == 0:
                 return []
+            
+            # 尝试使用混合搜索
+            try:
+                from app.services.search.bm25_search import get_bm25_search_service
+                bm25_service = await get_bm25_search_service()
+                
+                # BM25 搜索
+                bm25_results = await bm25_service.search(
+                    query=query,
+                    work_id=work_id,
+                    user_id=user_id,
+                    limit=top_k * 2
+                )
+                
+                # 过滤出关系类型
+                bm25_rel_results = [
+                    r for r in bm25_results
+                    if r.get('metadata', {}).get('type') == 'relationship'
+                ]
+                
+                logger.info(f"关系 BM25 搜索: 查询='{query}', 结果={len(bm25_rel_results)}")
+                
+            except Exception as e:
+                logger.warning(f"BM25 搜索失败: {e}")
+                bm25_rel_results = []
             
             # 生成查询向量
             query_embedding = await self.embedding_service.get_embedding(query)
             query_vector = np.array(query_embedding, dtype=np.float32).reshape(1, -1)
             
-            # 搜索
+            # 向量搜索
             distances, indices = self.index.search(query_vector, min(top_k * 3, self.index.ntotal))
             
             # 过滤结果

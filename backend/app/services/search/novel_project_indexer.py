@@ -67,7 +67,7 @@ class NovelProjectIndexer:
     async def initialize(self):
         """初始化索引器"""
         try:
-            self.embedding_service = await get_openai_embedding_service()
+            self.embedding_service = get_openai_embedding_service()
             
             # 启动异步更新任务
             self._update_task = asyncio.create_task(self._process_update_queue())

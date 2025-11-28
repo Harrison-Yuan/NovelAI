@@ -151,20 +151,44 @@ class WorldBuildingIndexService:
         limit: int = 10,
         score_threshold: float = 0.7
     ) -> List[Dict[str, Any]]:
-        """搜索世界观设定"""
+        """搜索世界观设定（混合搜索：BM25 + 向量）"""
         try:
             if not self.faiss_search:
                 logger.warning("Faiss 搜索服务不可用")
                 return []
             
-            # 使用 Faiss 搜索
-            results = await self.faiss_search.search_similar(
-                query=query,
-                work_id=work_id,
-                user_id=user_id,
-                limit=limit * 2,  # 搜索更多结果用于过滤
-                score_threshold=score_threshold
-            )
+            # 尝试使用混合搜索
+            try:
+                from app.services.search.hybrid_search import get_hybrid_search_service
+                hybrid_search = await get_hybrid_search_service(
+                    faiss_service=self.faiss_search,
+                    bm25_weight=0.5,  # 世界观搜索：平衡权重
+                    vector_weight=0.5
+                )
+                
+                # 使用混合搜索
+                results = await hybrid_search.search(
+                    query=query,
+                    work_id=work_id,
+                    user_id=user_id,
+                    limit=limit * 2,
+                    bm25_limit=20,
+                    vector_limit=20,
+                    score_threshold=0.0
+                )
+                
+                logger.info(f"世界观混合搜索: 查询='{query}', 结果={len(results)}")
+                
+            except Exception as e:
+                logger.warning(f"混合搜索失败，回退到纯向量搜索: {e}")
+                # 回退到纯 Faiss 搜索
+                results = await self.faiss_search.search_similar(
+                    query=query,
+                    work_id=work_id,
+                    user_id=user_id,
+                    limit=limit * 2,
+                    score_threshold=score_threshold
+                )
             
             # 过滤出世界观设定结果
             worldbuilding_results = []

@@ -958,23 +958,25 @@ async def save_chapter_content(
         
         logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
         
-        # 使用统一索引协调器（场景3：保存章节）
+        # 使用统一抽象索引中枢（核心数据中枢）
         try:
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
+            from app.services.core.unified_abstract_index import get_unified_abstract_index
+            unified_index = await get_unified_abstract_index()
             
-            # 触发章节保存索引更新
-            await coordinator.on_chapter_saved(
-                db, 
-                chapter.work_id, 
-                chapter.id, 
-                current_user.id
+            # 索引章节（多维度分析 + 统一存储）
+            index_result = await unified_index.index_chapter(
+                chapter_id=chapter.id,
+                work_id=chapter.work_id,
+                user_id=current_user.id,
+                title=chapter.title,
+                content=formatted_content,
+                word_count=calculated_word_count
             )
             
-            logger.info(f"💾 [场景3] 章节保存索引已触发: {chapter.id}")
+            logger.info(f"💾 [统一抽象索引] 章节 {chapter.id} 索引完成")
             
         except Exception as e:
-            logger.warning(f"索引更新失败: {e}")
+            logger.warning(f"统一索引失败: {e}")
             # 索引失败不影响保存操作
         
         # 角色提及检测（保存时同步检测）
@@ -993,12 +995,38 @@ async def save_chapter_content(
         except Exception as e:
             logger.warning(f"⚠️ 角色提及检测失败: {e}")
         
+        # 自动识别角色和关系（基于索引数据，异步后台任务）
+        auto_detection_result = {}
+        if background_tasks:
+            try:
+                from app.services.character.auto_relationship_detector_v2 import get_auto_relationship_detector_v2
+                
+                detector = get_auto_relationship_detector_v2()
+                
+                # 添加后台任务（分析整个作品）
+                background_tasks.add_task(
+                    detector.analyze_work_relationships,
+                    work_id,
+                    current_user.id,
+                    db,
+                    3,  # 最小共现次数
+                    0.6  # 置信度阈值
+                )
+                
+                logger.info(f"🤖 自动角色关系识别任务已添加（基于索引数据）: 作品 {work_id}")
+                auto_detection_result = {"status": "pending", "message": "正在后台分析角色和关系（基于索引数据）"}
+                
+            except Exception as e:
+                logger.warning(f"⚠️ 自动识别任务添加失败: {e}")
+                auto_detection_result = {"status": "failed", "message": str(e)}
+        
         return {
             "success": True,
             "message": "章节内容保存成功",
             "data": ChapterResponse.from_orm(chapter),
             "indexing": True,  # 告诉前端正在索引
-            "mentioned_characters": mentioned_character_ids  # 返回提及的角色ID列表
+            "mentioned_characters": mentioned_character_ids,  # 返回提及的角色ID列表
+            "auto_detection": auto_detection_result  # 自动识别状态
         }
         
     except HTTPException:

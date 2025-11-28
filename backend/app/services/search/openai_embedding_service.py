@@ -9,6 +9,7 @@ from app.core.settings import (
     OPENAI_EMBEDDING_ENABLED
 )
 from app.core.logging_config import get_logger
+from app.services.search.text_compressor import get_text_compressor
 
 logger = get_logger(__name__)
 
@@ -25,12 +26,18 @@ class OpenAIEmbeddingService:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
         }
+        # 文本压缩器（text-embedding-3-large 最大8191 tokens，留余量使用8000）
+        self.compressor = get_text_compressor(max_tokens=8000)
     
-    async def get_embedding(self, text: str) -> Optional[List[float]]:
+    async def get_embedding(self, text: str, content_type: str = "general") -> Optional[List[float]]:
         """获取文本向量
         
         使用 OpenAI Embeddings API
         模型: text-embedding-3-large (3072维)
+        
+        Args:
+            text: 原始文本
+            content_type: 内容类型（chapter/character/relationship/abstract/general）
         """
         if not self.enabled:
             logger.warning("OpenAI Embedding 服务未启用")
@@ -41,9 +48,8 @@ class OpenAIEmbeddingService:
             return None
         
         try:
-            # 限制文本长度（text-embedding-3-large 支持 8191 tokens）
-            if len(text) > 8000:
-                text = text[:8000]
+            # 使用智能压缩器（保留关键信息）
+            compressed_text = self.compressor.compress_for_embedding(text, content_type)
             
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
@@ -51,7 +57,7 @@ class OpenAIEmbeddingService:
                     headers=self.headers,
                     json={
                         "model": self.model,
-                        "input": text,
+                        "input": compressed_text,
                         "encoding_format": "float"
                     }
                 )
@@ -69,11 +75,16 @@ class OpenAIEmbeddingService:
             logger.error(f"获取向量失败: {e}")
             return None
     
-    async def get_embeddings_batch(self, texts: List[str]) -> Optional[List[List[float]]]:
+    async def get_embeddings_batch(
+        self, 
+        texts: List[str],
+        content_type: str = "general"
+    ) -> Optional[List[List[float]]]:
         """批量获取文本向量
         
         Args:
             texts: 文本列表（最多2048个）
+            content_type: 内容类型（chapter/character/relationship/abstract/general）
             
         Returns:
             向量列表，失败返回None
@@ -87,8 +98,11 @@ class OpenAIEmbeddingService:
                 logger.warning(f"批量请求超过限制，截断到2048个")
                 texts = texts[:2048]
             
-            # 限制每个文本长度
-            texts = [t[:8000] if len(t) > 8000 else t for t in texts]
+            # 使用智能压缩器处理每个文本
+            compressed_texts = [
+                self.compressor.compress_for_embedding(t, content_type) 
+                for t in texts
+            ]
             
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
@@ -96,7 +110,7 @@ class OpenAIEmbeddingService:
                     headers=self.headers,
                     json={
                         "model": self.model,
-                        "input": texts,
+                        "input": compressed_texts,
                         "encoding_format": "float"
                     }
                 )
