@@ -2617,7 +2617,7 @@ async def _update_worldbuilding_index_async(work_id: str, user_id: int, worldbui
     类似 Cursor 的文件保存时立即索引
     """
     try:
-        from app.core.database import SessionLocal
+        from app.db.session import SessionLocal
         from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
         
         logger.info(f"开始更新世界观索引: work_id={work_id}, user_id={user_id}")

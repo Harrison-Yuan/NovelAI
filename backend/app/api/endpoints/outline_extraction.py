@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import Optional, List
 
-from app.database import get_db
+from app.db.session import get_db
 from app.models import User
 from app.api.dependencies import get_current_user
 from app.schemas.base import ApiResponse
