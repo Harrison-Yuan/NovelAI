@@ -20,7 +20,7 @@ import sqlite3
 
 from app.core.logging_config import get_logger
 from app.services.search.chapter_analyzer import ChapterAnalyzer
-from app.services.search.faiss_local_search import get_faiss_local_search
+from app.services.search.faiss_local_search import get_faiss_search
 from app.services.core.smart_index_updater import get_smart_index_updater
 
 logger = get_logger(__name__)
@@ -102,7 +102,7 @@ class UnifiedAbstractIndex:
     
     async def initialize(self):
         """初始化服务"""
-        self.faiss_search = await get_faiss_local_search()
+        self.faiss_search = await get_faiss_search()
         logger.info("✅ 统一抽象索引中枢已初始化")
     
     async def index_chapter(
