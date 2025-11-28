@@ -1,11 +1,13 @@
 const { app, BrowserWindow, ipcMain } = require('electron')
 const path = require('path')
+const BackendManager = require('./backend-manager')
 
 // 是否为开发环境
 const isDev = !app.isPackaged
 
 let mainWindow
 const editorWindows = new Map() // 存储编辑器窗口
+const backendManager = new BackendManager() // 后端管理器
 
 function createWindow(route = '/', title = '作家助手') {
   const win = new BrowserWindow({
@@ -66,14 +68,38 @@ function createMainWindow() {
 }
 
 // 应用准备就绪
-app.whenReady().then(() => {
-  createMainWindow()
-
+app.whenReady().then(async () => {
+  try {
+    // 1. 启动后端服务
+    console.log('🚀 正在启动后端服务...')
+    await backendManager.start()
+    
+    // 2. 等待后端就绪
+    console.log('⏳ 等待后端服务就绪...')
+    await backendManager.waitForReady()
+    
+    console.log('✅ 后端服务已就绪')
+    
+    // 3. 创建主窗口
+    createMainWindow()
+    
+  } catch (error) {
+    console.error('❌ 启动失败:', error)
+    // 即使后端启动失败，也创建窗口（可能用户想查看错误）
+    createMainWindow()
+  }
+  
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow()
     }
   })
+})
+
+// 应用退出前停止后端
+app.on('before-quit', () => {
+  console.log('🛑 应用退出，停止后端服务...')
+  backendManager.stop()
 })
 
 // 所有窗口关闭时退出应用（macOS 除外）
