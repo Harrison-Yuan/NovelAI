@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.schemas.conflict import (
     ConflictCreate, ConflictUpdate, ConflictResponse, ConflictListResponse,
@@ -28,7 +28,7 @@ validate_work_ownership = validate_resource_ownership(Work)
 def get_conflicts(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_work_id: str = Depends(validate_work_ownership)
 ):
     """获取作品的矛盾列表"""
@@ -64,7 +64,7 @@ def get_conflict(
     work_id: str,
     conflict_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_conflict_id: str = Depends(validate_conflict_ownership)
 ):
     """获取矛盾详情"""
@@ -103,7 +103,7 @@ def create_conflict(
     work_id: str,
     conflict_data: ConflictCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_work_id: str = Depends(validate_work_ownership)
 ):
     """创建矛盾"""
@@ -170,7 +170,7 @@ def update_conflict(
     conflict_id: str,
     conflict_data: ConflictUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_conflict_id: str = Depends(validate_conflict_ownership)
 ):
     """更新矛盾"""
@@ -238,7 +238,7 @@ def delete_conflict(
     work_id: str,
     conflict_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_conflict_id: str = Depends(validate_conflict_ownership)
 ):
     """删除矛盾"""
@@ -298,7 +298,7 @@ def get_conflict_moments(
     work_id: str,
     conflict_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取矛盾的关键时刻"""
     try:
@@ -338,7 +338,7 @@ def create_conflict_moment(
     conflict_id: str,
     moment_data: ConflictMomentCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建矛盾关键时刻"""
     try:
@@ -388,7 +388,7 @@ def create_conflict_moment(
 def get_conflict_relationships(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取作品的矛盾关系"""
     try:
@@ -423,7 +423,7 @@ def create_conflict_relationship(
     work_id: str,
     relationship_data: ConflictRelationshipCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建矛盾关系"""
     try:
@@ -475,7 +475,7 @@ def delete_conflict_relationship(
     work_id: str,
     relationship_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除矛盾关系"""
     try:

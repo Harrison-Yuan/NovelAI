@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user, get_current_user_from_token_param
+from app.api.deps import get_db, get_current_user, get_current_user_from_token_param, TokenUser
 from app.models import User, Work
 from app.schemas.base import ApiResponse
 from app.services.novel_import.novel_project_importer import NovelProjectImporter
@@ -121,7 +121,7 @@ class FileImportRequest(BaseModel):
 async def import_novel_project(
     request: ProjectImportRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """
@@ -173,7 +173,7 @@ async def import_novel_file(
     file: UploadFile = File(...),
     work_name: str = Form(...),
     options: str = Form(default="{}"),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
 ) -> ApiResponse:
     """
     导入单个小说文件（TXT格式）
@@ -261,7 +261,7 @@ async def import_novel_file(
 @router.get("/task/{task_id}")
 async def get_import_task_status(
     task_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
 ) -> ApiResponse:
     """
     查询导入任务状态和进度
@@ -298,7 +298,7 @@ async def get_import_task_status(
 @router.get("/import-progress/{task_id}")
 async def get_import_progress(
     task_id: str,
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     查询导入任务进度

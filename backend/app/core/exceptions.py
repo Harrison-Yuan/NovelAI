@@ -139,7 +139,17 @@ async def http_exception_handler(request: Request, exc: Union[HTTPException, Sta
     }
     
     # 获取错误消息
-    message = str(exc.detail) if hasattr(exc, 'detail') and exc.detail else default_messages.get(status_code, "请求处理失败")
+    # 优先使用 exc.detail，如果没有则使用默认消息
+    if hasattr(exc, 'detail') and exc.detail:
+        message = str(exc.detail)
+        # 调试：记录详细的异常信息（使用ERROR级别确保输出）
+        if status_code == 401:
+            logger.error(f"🔵 HTTP 401异常详情: detail={exc.detail}, type={type(exc.detail)}, hasattr={hasattr(exc, 'detail')}")
+    else:
+        message = default_messages.get(status_code, "请求处理失败")
+        # 调试：记录为什么使用了默认消息（使用ERROR级别确保输出）
+        if status_code == 401:
+            logger.error(f"🔵 HTTP 401使用默认消息: has_detail={hasattr(exc, 'detail')}, detail_value={getattr(exc, 'detail', None)}, exc_type={type(exc)}")
     
     # 记录错误日志
     if status_code >= 500:

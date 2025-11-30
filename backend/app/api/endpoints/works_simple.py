@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.work import (
     SimpleWorkCreate, SimpleWorkResponse, SimpleWorkListResponse, 
     SimpleWorkDetailResponse, VolumeResponse, ChapterResponse
@@ -24,7 +24,7 @@ router = APIRouter()
 def create_work(
     work_data: SimpleWorkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新作品（简化版本，关联卷和章节）
@@ -95,7 +95,7 @@ def list_works(
     limit: int = Query(20, ge=1, le=100),
     search: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取当前用户的作品列表（包含卷和章节）
@@ -198,7 +198,7 @@ def list_works(
 def get_work(
     work_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品详情（包含卷和章节）
@@ -294,7 +294,7 @@ def update_work(
     work_id: int,
     work_data: SimpleWorkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品信息
@@ -404,7 +404,7 @@ def update_work(
 def delete_work(
     work_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除作品（同时删除相关的卷和章节）

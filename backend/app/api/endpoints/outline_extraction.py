@@ -10,7 +10,7 @@ from typing import Optional, List
 
 from app.db.session import get_db
 from app.models import User
-from app.api.dependencies import get_current_user
+from app.api.deps import get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.schemas.outline import OutlineStructure, OutlineCreate, OutlineResponse
 from app.services.analysis.outline_extractor import get_outline_extractor
@@ -30,7 +30,7 @@ async def extract_outline_from_chapters(
     save_as_template: bool = False,
     template_title: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     从作品的章节内容中提取大纲
@@ -103,7 +103,7 @@ async def extract_outline_batch(
     work_id: str,
     chapter_ids: Optional[List[str]] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     批量提取章节大纲（支持部分章节）
@@ -145,7 +145,7 @@ async def update_outline_incremental(
     work_id: str,
     changed_chapter_ids: List[str],
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     增量更新大纲（只更新变更的章节）
@@ -187,7 +187,7 @@ async def extract_single_chapter_outline(
     work_id: str,
     chapter_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     提取单个章节的大纲

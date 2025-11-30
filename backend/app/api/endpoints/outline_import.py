@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User
 from app.core.logging_config import get_logger
 
@@ -60,7 +60,7 @@ class OutlineTemplateResponse(BaseModel):
 async def import_yuewen_template(
     request: YuewenTemplateImportRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     从阅文创作平台导入思维导图模板

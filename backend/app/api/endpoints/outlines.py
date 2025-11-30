@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 import json
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.schemas.outline import (
     OutlineCreate, OutlineUpdate, OutlineResponse, OutlineApiResponse,
@@ -27,7 +27,7 @@ validate_outline_ownership = validate_resource_ownership(Outline)
 async def generate_outline(
     request: OutlineGenerationRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     根据前置配置数据生成大纲
@@ -59,7 +59,7 @@ async def generate_outline(
 async def generate_outline_stream(
     request: OutlineGenerationRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     流式生成大纲 - 返回纯文本内容（与世界观生成保持一致）
@@ -107,7 +107,7 @@ async def generate_outline_stream(
 async def generate_conflict_enhanced_outline(
     request: ConflictEnhancedOutlineRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     生成融入矛盾体系的增强大纲
@@ -139,7 +139,7 @@ async def generate_conflict_enhanced_outline(
 def create_outline(
     outline_data: OutlineCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新大纲
@@ -195,7 +195,7 @@ def get_all_user_outlines(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取当前用户的所有大纲（跨作品）
@@ -238,7 +238,7 @@ def get_work_outlines(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取指定作品的所有大纲
@@ -289,47 +289,41 @@ def get_work_outlines(
 def get_outline_template_detail(
     template_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    获取单个大纲模板详情
+    获取单个大纲模板详情（从本地 JSON 文件）
     """
     try:
-        # 直接查询模板（通过 generation_context 中的 source 字段识别）
-        outline = db.query(Outline).filter(
-            Outline.id == template_id,
-            Outline.user_id == current_user.id
-        ).first()
+        # 使用本地模板服务
+        from app.services.local_template_service import get_local_template_service
         
-        if not outline:
+        template_service = get_local_template_service()
+        template = template_service.get_template_by_id(template_id)
+        
+        if not template:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="模板不存在"
             )
         
-        # 提取模板元数据
-        context = outline.generation_context or {}
-        mindmap = context.get("mindmap")
-        # 确保 mindmap 有效（有 topic 属性）或为 None
-        if mindmap and not isinstance(mindmap, dict):
-            mindmap = None
-        elif mindmap and not mindmap.get("topic"):
-            mindmap = None
+        # 直接使用模板中的 mindmap
+        mindmap = template.get('mindmap')
         
-        # 构建响应数据（去除重复字段，只保留必要信息）
+        # 构建响应数据
         template_data = {
-            "id": outline.id,
-            "title": outline.title,
-            "description": outline.generation_prompt or "",
-            "category": context.get("category", "general"),
-            "author": context.get("author", "阅文创作"),
-            "source": context.get("source", "yuewen"),
-            "mindMap": mindmap,  # 思维导图数据
-            "structure": outline.structure,  # 结构化数据
+            "id": template.get('id'),
+            "title": template.get('title'),
+            "description": template.get('description', ''),
+            "category": template.get('category', 'general'),
+            "author": template.get('author', '系统模板'),
+            "source": template.get('source', 'local'),
+            "mindMap": mindmap,  # 直接使用原始 mindmap
+            "structure": template.get('structure'),
             "isTemplate": True,
-            "usageCount": context.get("usage_count", 0),
-            "created_at": outline.created_at.isoformat() if outline.created_at else None,
-            "updated_at": outline.updated_at.isoformat() if outline.updated_at else None,
+            "usageCount": template.get('usageCount', 0),
+            "created_at": None,
+            "updated_at": None,
         }
         
         return OutlineApiResponse(
@@ -352,54 +346,49 @@ def get_outline_templates(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    获取大纲模板列表（通过 generation_context.source 识别模板）
+    获取大纲模板列表（从本地 JSON 文件加载）
     """
     try:
-        # 查询所有模板（通过 generation_context 中的 source 字段识别）
-        # 模板的特征：generation_context 包含 'source' 字段
-        from sqlalchemy import cast, text
-        from sqlalchemy.dialects.postgresql import JSONB
-        outlines = db.query(Outline).filter(
-            Outline.user_id == current_user.id,
-            cast(Outline.generation_context, JSONB).op('?')('source')  # JSONB 包含 'source' 键
-        ).order_by(Outline.id).all()
+        # 使用本地模板服务
+        from app.services.local_template_service import get_local_template_service
+        
+        template_service = get_local_template_service()
+        templates = template_service.get_all_templates()
         
         # 分页处理
-        total = len(outlines)
-        outlines = outlines[skip:skip + limit]
+        total = len(templates)
+        templates = templates[skip:skip + limit]
         
-        # 转换为响应格式，并添加模板特有字段
+        # 转换为响应格式
         outlines_data = []
-        for outline in outlines:
-            # 从 generation_context 中提取模板元数据
-            context = outline.generation_context or {}
-            mindmap = context.get("mindmap")
-            # 确保 mindmap 有效或为 None
-            if mindmap and not isinstance(mindmap, dict):
-                mindmap = None
-            elif mindmap and not mindmap.get("topic"):
-                mindmap = None
+        for template in templates:
+            # 直接使用模板中的 mindmap（如果有）
+            mindmap = template.get('mindmap')
             
-            # 构建模板数据（直接使用字典）
+            # 构建模板数据
             template_data = {
-                "id": outline.id,
-                "title": outline.title,
-                "name": outline.title,
-                "description": outline.generation_prompt or "",
-                "structure": outline.structure,
-                "generation_prompt": outline.generation_prompt,
-                "generation_context": outline.generation_context,
-                "category": context.get("category", "general"),
-                "author": context.get("author", "阅文创作"),
-                "source": context.get("source", "yuewen"),
-                "usageCount": context.get("usage_count", 0),
-                "mindMap": mindmap,  # 可能是 None 或有效的 mindmap 对象
+                "id": template.get('id'),
+                "title": template.get('title'),
+                "name": template.get('title'),
+                "description": template.get('description', ''),
+                "structure": template.get('structure'),
+                "generation_prompt": template.get('description'),
+                "generation_context": {
+                    "category": template.get('category'),
+                    "source": template.get('source', 'local'),
+                    "tags": template.get('tags', [])
+                },
+                "category": template.get('category', 'general'),
+                "author": template.get('author', '系统模板'),
+                "source": template.get('source', 'local'),
+                "usageCount": template.get('usageCount', 0),
+                "mindMap": mindmap,  # 直接使用原始 mindmap
                 "isTemplate": True,
-                "created_at": outline.created_at.isoformat() if outline.created_at else None,
-                "updated_at": outline.updated_at.isoformat() if outline.updated_at else None,
+                "created_at": None,
+                "updated_at": None,
             }
             outlines_data.append(template_data)
         

@@ -1,8 +1,11 @@
-import apiClient from './client'
+import authClient from './auth-client'
 
 /**
  * 统一的用户认证 API
  * 所有认证相关的接口都在这里定义
+ * 
+ * 注意：所有认证接口现在都使用 auth-service 服务（端口 8887）
+ * 而不是原来的 backend 服务（端口 8888）
  */
 
 export interface LoginRequest {
@@ -15,7 +18,7 @@ export interface LoginResponse {
   user: {
     id: number
     email: string
-    username?: string
+    name?: string
   }
 }
 
@@ -45,7 +48,7 @@ export const authApi = {
    * 登录
    */
   async login(data: LoginRequest): Promise<LoginResponse> {
-    const response = await apiClient.post<ApiResponse<LoginResponse>>(
+    const response = await authClient.post<ApiResponse<LoginResponse>>(
       '/api/users/login',
       data
     )
@@ -61,7 +64,7 @@ export const authApi = {
    * 注册
    */
   async register(data: RegisterRequest): Promise<void> {
-    const response = await apiClient.post<ApiResponse>(
+    const response = await authClient.post<ApiResponse>(
       '/api/users/register',
       data
     )
@@ -75,7 +78,7 @@ export const authApi = {
    * 忘记密码
    */
   async forgotPassword(data: ForgotPasswordRequest): Promise<void> {
-    const response = await apiClient.post<ApiResponse>(
+    const response = await authClient.post<ApiResponse>(
       '/api/users/forgot-password',
       data
     )
@@ -89,7 +92,7 @@ export const authApi = {
    * 获取当前用户信息
    */
   async getCurrentUser(): Promise<any> {
-    const response = await apiClient.get<ApiResponse>(
+    const response = await authClient.get<ApiResponse>(
       '/api/users/me'
     )
     
@@ -104,7 +107,7 @@ export const authApi = {
    * 发送验证码
    */
   async sendVerificationCode(email: string): Promise<{ email: string; message: string }> {
-    const response = await apiClient.post<ApiResponse<{ email: string }>>(
+    const response = await authClient.post<ApiResponse<{ email: string }>>(
       '/api/users/verify-email',
       { email }
     )
@@ -124,11 +127,52 @@ export const authApi = {
    */
   async logout(): Promise<void> {
     try {
-      await apiClient.post<ApiResponse>('/api/users/logout')
+      await authClient.post<ApiResponse>('/api/users/logout')
     } catch (error) {
       // 登出失败也要清除本地 token
       console.error('登出失败:', error)
     }
+  },
+
+  /**
+   * 微信登录：创建二维码
+   */
+  async createWeChatQRCode(): Promise<{ session_id: string; qr_token: string; qr_code_url: string; expires_in: number }> {
+    const response = await authClient.post<ApiResponse<{
+      session_id: string
+      qr_token: string
+      qr_code_url: string
+      expires_in: number
+    }>>('/api/users/wechat/qrcode')
+    
+    if (!response.data.success) {
+      throw new Error(response.data.message || '创建二维码失败')
+    }
+    
+    return response.data.data!
+  },
+
+  /**
+   * 微信登录：获取登录状态
+   */
+  async getWeChatLoginStatus(sessionId: string): Promise<{
+    status: string
+    message?: string
+    access_token?: string
+    user?: any
+  }> {
+    const response = await authClient.get<ApiResponse<{
+      status: string
+      message?: string
+      access_token?: string
+      user?: any
+    }>>(`/api/users/wechat/status/${sessionId}`)
+    
+    if (!response.data.success) {
+      throw new Error(response.data.message || '获取状态失败')
+    }
+    
+    return response.data.data!
   },
 }
 

@@ -8,7 +8,7 @@ from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user_id, get_current_user
+from app.api.deps import get_db, get_current_user_id, get_current_user, TokenUser
 from app.services.minio_service import minio_service
 from app.models import User
 
@@ -22,7 +22,7 @@ async def get_upload_url(
     is_public: bool = Form(True),
     expires: int = Form(3600),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取预签名上传 URL（类似阿里云 OSS）
@@ -86,7 +86,7 @@ async def upload_file(
     tags: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     上传文件到MinIO存储服务（传统方式，通过后端中转）
@@ -135,7 +135,7 @@ async def list_files(
     is_public: bool = Query(True),
     recursive: bool = Query(True),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     列出用户的文件
@@ -173,7 +173,7 @@ async def delete_file(
     file_path: str,
     is_public: bool = Query(True),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除文件
@@ -210,7 +210,7 @@ async def get_file_url(
     is_public: bool = Query(False),
     expires: int = Query(3600),  # 默认1小时
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取文件访问URL
@@ -263,7 +263,7 @@ async def update_file_metadata(
     tags: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新文件元数据

@@ -23,7 +23,7 @@ logger = get_logger(__name__)
 async def create_payment(
     payment_data: payment_schemas.PaymentCreate,
     db: Session = Depends(get_db),
-    user_id: int = Depends(get_current_user_id),
+    user_id: str = Depends(get_current_user_id),  # 6位UUID字符串
     idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key")
 ):
     """
@@ -71,7 +71,7 @@ async def create_payment(
 async def get_payment_status(
     order_id: str,
     db: Session = Depends(get_db),
-    user_id: int = Depends(get_current_user_id)
+    user_id: str = Depends(get_current_user_id)  # 6位UUID字符串
 ):
     """
     查询支付状态
@@ -177,7 +177,7 @@ async def wechat_notify(request: Request, db: Session = Depends(get_db)):
 @router.get("/subscription", response_model=payment_schemas.SubscriptionResponse)
 async def get_active_subscription(
     db: Session = Depends(get_db),
-    user_id: int = Depends(get_current_user_id)
+    user_id: str = Depends(get_current_user_id)  # 6位UUID字符串
 ):
     """
     获取用户当前活跃的订阅

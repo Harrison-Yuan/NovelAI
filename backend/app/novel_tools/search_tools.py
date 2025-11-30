@@ -10,7 +10,6 @@ from app.tools.decorators import tool
 from app.tools.base import ToolResult
 from app.models import Work, User
 from app.core.logging_config import get_logger
-from app.services.search.novel_context_manager import NovelContextManager
 
 logger = get_logger(__name__)
 

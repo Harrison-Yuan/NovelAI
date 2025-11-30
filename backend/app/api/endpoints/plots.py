@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.schemas.plot import (
     PlotCreate, PlotUpdate, PlotResponse, PlotListResponse,
@@ -28,7 +28,7 @@ validate_work_ownership = validate_resource_ownership(Work)
 def get_plots(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_work_id: str = Depends(validate_work_ownership)
 ):
     """获取作品的情节列表"""
@@ -64,7 +64,7 @@ def get_plot(
     work_id: str,
     plot_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取情节详情"""
     try:
@@ -99,7 +99,7 @@ def create_plot(
     work_id: str,
     plot_data: PlotCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     validated_work_id: str = Depends(validate_work_ownership)
 ):
     """创建情节"""
@@ -162,7 +162,7 @@ def update_plot(
     plot_id: str,
     plot_data: PlotUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新情节"""
     try:
@@ -223,7 +223,7 @@ def delete_plot(
     work_id: str,
     plot_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除情节"""
     try:
@@ -278,7 +278,7 @@ def get_plot_events(
     work_id: str,
     plot_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取情节的事件列表"""
     try:
@@ -317,7 +317,7 @@ def create_plot_event(
     work_id: str,
     event_data: PlotEventCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建情节事件"""
     try:
@@ -368,7 +368,7 @@ def update_plot_event(
     event_id: str,
     event_data: PlotEventUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新情节事件"""
     try:
@@ -421,7 +421,7 @@ def delete_plot_event(
     work_id: str,
     event_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除情节事件"""
     try:
@@ -462,7 +462,7 @@ def get_plot_conflict_associations(
     work_id: str,
     plot_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取情节的矛盾关联"""
     try:
@@ -501,7 +501,7 @@ def create_plot_conflict_association(
     work_id: str,
     association_data: PlotConflictAssociationCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建情节-矛盾关联"""
     try:
@@ -551,7 +551,7 @@ def delete_plot_conflict_association(
     work_id: str,
     association_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除情节-矛盾关联"""
     try:

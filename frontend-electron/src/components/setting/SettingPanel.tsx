@@ -82,7 +82,7 @@ export function SettingPanel({ workId }: SettingPanelProps) {
         const { getSettingCategories } = await import('@/api/setting.api')
         const categoriesResult = await getSettingCategories(workId)
         
-        const loadedCategories: SettingCategory[] = categoriesResult.map(cat => ({
+        const loadedCategories: SettingCategory[] = categoriesResult.map((cat: any) => ({
           id: cat.id,
           name: cat.name,
           order: cat.order

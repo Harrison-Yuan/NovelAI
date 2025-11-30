@@ -1,70 +1,102 @@
 import { useState, useEffect } from 'react'
 import { LoginDialog } from '@/components/dialogs/LoginDialog'
 import { User, LogOut, Settings } from 'lucide-react'
-
-interface UserInfo {
-  id: number
-  email: string
-  username?: string
-}
+import { useAuthStore } from '@/stores/auth.store'
+import { authApi } from '@/api/auth.api'
 
 export function UserMenu() {
-  const [user, setUser] = useState<UserInfo | null>(null)
+  // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
+  // 注意：使用解构赋值方式，与首页 Dashboard 保持一致
+  const { name, token, email } = useAuthStore()
+  
   const [loginDialogOpen, setLoginDialogOpen] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
 
-  // 从 localStorage 加载用户信息
+  // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
+  const isAuthenticated = !!token
+  
+  // 调试：监听状态变化
   useEffect(() => {
-    const userStr = localStorage.getItem('user')
-    const token = localStorage.getItem('authToken')
-    
-    if (userStr && token) {
-      try {
-        setUser(JSON.parse(userStr))
-      } catch (e) {
-        console.error('Failed to parse user:', e)
-      }
+    if (import.meta.env.DEV) {
+      console.log('🔍 UserMenu: 状态更新', { 
+        name, 
+        token: token ? token.substring(0, 20) + '...' : null, 
+        email, 
+        isAuthenticated 
+      })
     }
-  }, [])
+  }, [name, token, email, isAuthenticated])
 
-  const handleLogout = () => {
-    localStorage.removeItem('authToken')
-    localStorage.removeItem('user')
-    setUser(null)
-    setShowMenu(false)
-    window.location.reload()
+  const clearAuth = useAuthStore((state) => state.clearAuth)
+  
+  const handleLogout = async () => {
+    try {
+      // 调用退出登录接口
+      await authApi.logout()
+    } catch (error) {
+      // 即使接口调用失败，也要清除本地信息
+      console.error('退出登录接口调用失败:', error)
+    } finally {
+      // 清除所有登录信息
+      console.log('🔐 开始清除登录信息...')
+      clearAuth()
+      // 强制清除所有可能的存储
+      localStorage.removeItem('authToken')
+      localStorage.removeItem('auth-storage')
+      localStorage.removeItem('user')
+      // 等待一下确保清除完成
+      await new Promise(resolve => setTimeout(resolve, 100))
+      // 验证清除结果
+      if (import.meta.env.DEV) {
+        const { token, userId, name, email } = useAuthStore.getState()
+        console.log('🔐 退出登录后验证:', {
+          token,
+          userId,
+          name,
+          email,
+          localStorageToken: localStorage.getItem('authToken'),
+          persistStorage: localStorage.getItem('auth-storage')
+        })
+      }
+      setShowMenu(false)
+      // 不再刷新页面，使用状态管理更新
+    }
   }
 
-  // 未登录状态
-  if (!user) {
+  // 未登录状态（与首页逻辑一致：没有 token 就显示登录按钮）
+  if (!isAuthenticated) {
     return (
       <>
         <button
           onClick={() => setLoginDialogOpen(true)}
-          className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2"
+          className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2 border border-red-500 text-red-600"
           title="登录"
         >
-          <User className="w-5 h-5 text-gray-600" />
-          <span className="text-sm text-gray-600">登录</span>
+          <User className="w-5 h-5 text-red-600" />
+          <span className="text-sm text-red-600 font-medium">登录</span>
         </button>
         <LoginDialog open={loginDialogOpen} onOpenChange={setLoginDialogOpen} />
       </>
     )
   }
 
-  // 已登录状态
+  // 已登录状态（与首页逻辑一致：直接使用 name，如果没有则显示默认值）
+  // 显示名称：与首页一致，name || '用户'（首页显示 '作家'，这里显示 '用户'）
+  const displayName = name || '用户'
+  
   return (
     <div className="relative">
       <button
         onClick={() => setShowMenu(!showMenu)}
         className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2"
-        title={user.email}
+        title={displayName}
       >
-        <div className="w-6 h-6 bg-blue-500 rounded-full flex items-center justify-center text-white text-xs font-bold">
-          {user.email?.[0]?.toUpperCase() || 'U'}
+        {/* 头像：与首页一致，显示 name 的首字母 */}
+        <div className="w-6 h-6 bg-gradient-to-br from-blue-400 to-purple-500 rounded-full flex items-center justify-center text-white text-xs font-bold">
+          {name ? name.charAt(0).toUpperCase() : 'U'}
         </div>
         <span className="text-sm text-gray-600 hidden sm:inline max-w-[100px] truncate">
-          {user.username || user.email}
+          {displayName}
         </span>
       </button>
 
@@ -73,8 +105,10 @@ export function UserMenu() {
         <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
           {/* 用户信息 */}
           <div className="px-4 py-3 border-b border-gray-100">
-            <p className="text-sm font-medium text-gray-900">{user.username || '用户'}</p>
-            <p className="text-xs text-gray-500 truncate">{user.email}</p>
+            <p className="text-sm font-medium text-gray-900">{displayName}</p>
+            {email && (
+              <p className="text-xs text-gray-500 truncate">{email}</p>
+            )}
           </div>
 
           {/* 菜单项 */}

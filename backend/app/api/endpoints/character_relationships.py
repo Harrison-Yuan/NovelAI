@@ -5,7 +5,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Character, CharacterRelationship
 from app.schemas.base import ApiResponse
 from app.services.search.character_index_service import get_character_index_service
@@ -27,7 +27,7 @@ router = APIRouter()
 async def get_character_relationships(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取作品的所有角色关系"""
     try:
@@ -65,7 +65,7 @@ async def get_character_relationships(
 async def create_character_relationship(
     relationship: CharacterRelationshipCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建角色关系"""
     try:
@@ -165,7 +165,7 @@ async def update_character_relationship(
     relationship_id: str,
     relationship: CharacterRelationshipUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新角色关系"""
     try:
@@ -272,7 +272,7 @@ async def update_character_relationship(
 async def delete_character_relationship(
     relationship_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除角色关系"""
     try:

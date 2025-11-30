@@ -1,0 +1,108 @@
+version: '3.8'
+
+services:
+  # PostgreSQL 数据库
+  postgres:
+    image: postgres:15-alpine
+    container_name: ainovel-auth-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ainovel_auth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME}
+      POSTGRES_DB: ${POSTGRES_DB:-ainovel_auth}
+      POSTGRES_INITDB_ARGS: "-E UTF8 --locale=en_US.UTF-8"
+      TZ: Asia/Shanghai
+      # PostgreSQL 性能优化
+      POSTGRES_SHARED_BUFFERS: ${POSTGRES_SHARED_BUFFERS:-256MB}
+      POSTGRES_EFFECTIVE_CACHE_SIZE: ${POSTGRES_EFFECTIVE_CACHE_SIZE:-1GB}
+      POSTGRES_WORK_MEM: ${POSTGRES_WORK_MEM:-16MB}
+      POSTGRES_MAINTENANCE_WORK_MEM: ${POSTGRES_MAINTENANCE_WORK_MEM:-128MB}
+      POSTGRES_MAX_CONNECTIONS: ${POSTGRES_MAX_CONNECTIONS:-100}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ainovel_auth} -d ${POSTGRES_DB:-ainovel_auth}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ainovel-auth-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-50m}
+        max-file: ${LOG_MAX_FILE:-10}
+
+  # 后端服务
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: ainovel-auth-backend
+    restart: unless-stopped
+    environment:
+      - PYTHONPATH=/app
+      - TZ=Asia/Shanghai
+      - ENV=production
+      # 数据库配置
+      - AINOVEL_POSTGRES_SERVER=postgres
+      - AINOVEL_POSTGRES_PORT=5432
+      - AINOVEL_POSTGRES_USER=${POSTGRES_USER:-ainovel_auth}
+      - AINOVEL_POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - AINOVEL_POSTGRES_DB=${POSTGRES_DB:-ainovel_auth}
+      - AINOVEL_DATABASE_TYPE=postgresql
+      # 从环境变量文件加载其他配置
+      - AINOVEL_SECRET_KEY=${AINOVEL_SECRET_KEY}
+      - AINOVEL_DEBUG=${AINOVEL_DEBUG:-false}
+      # 微信登录配置
+      - AINOVEL_WECHAT_APP_ID=${AINOVEL_WECHAT_APP_ID:-}
+      - AINOVEL_WECHAT_APP_SECRET=${AINOVEL_WECHAT_APP_SECRET:-}
+      - AINOVEL_WECHAT_LOGIN_REDIRECT_URI=${AINOVEL_WECHAT_LOGIN_REDIRECT_URI:-}
+      # 邮件服务配置（Resend API）
+      - AINOVEL_RESEND_API_KEY=${AINOVEL_RESEND_API_KEY:-}
+      - AINOVEL_MAIL_FROM=${AINOVEL_MAIL_FROM:-}
+      - AINOVEL_EMAIL_FROM_NAME=${AINOVEL_EMAIL_FROM_NAME:-AINovel}
+      # CORS配置
+      - AINOVEL_CORS_ORIGINS=${AINOVEL_CORS_ORIGINS:-[]}
+      - AINOVEL_CORS_ALLOW_CREDENTIALS=${AINOVEL_CORS_ALLOW_CREDENTIALS:-true}
+      # 日志配置
+      - AINOVEL_LOG_LEVEL=${AINOVEL_LOG_LEVEL:-INFO}
+    volumes:
+      - ../logs:/app/logs
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    ports:
+      - "${BACKEND_PORT:-8887}:8887"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ainovel-auth-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8887/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-50m}
+        max-file: ${LOG_MAX_FILE:-10}
+
+# 数据卷
+volumes:
+  postgres_data:
+    driver: local
+    name: ${POSTGRES_VOLUME_NAME:-ainovel-auth-postgres-data}
+
+# 网络
+networks:
+  ainovel-auth-network:
+    driver: bridge
+    name: ${DOCKER_NETWORK_NAME:-ainovel-auth-network}

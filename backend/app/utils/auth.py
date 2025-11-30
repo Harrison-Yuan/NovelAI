@@ -18,6 +18,8 @@ pwd_context = CryptContext(
     argon2__memory_cost=65536,  # 64 MB
     argon2__time_cost=3,
     argon2__parallelism=4,
+    bcrypt__default_rounds=12,
+    bcrypt__default_ident="2b"  # 使用 2b 版本，避免 wrap bug 检测
 )
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -37,8 +39,10 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     if not plain_password:
         raise ValueError("密码不能为空")
     
-    if len(plain_password.encode('utf-8')) > 1000:
-        raise ValueError("密码过长，请输入不超过 1000 字节的密码")
+    # bcrypt 限制密码长度为 72 字节，截断过长的密码
+    password_bytes = plain_password.encode('utf-8')
+    if len(password_bytes) > 72:
+        plain_password = password_bytes[:72].decode('utf-8', errors='ignore')
     
     try:
         return pwd_context.verify(plain_password, hashed_password)
@@ -67,14 +71,10 @@ def get_password_hash(password: str) -> str:
     
     logger.debug(f"密码长度: {password_length} 字节")
     
-    # 检查密码长度
-    if password_length > 1000:
-        raise ValueError("密码过长，请输入不超过 1000 字节的密码")
-    
-    # 对于 bcrypt，限制为 72 字节
-    # 对于 argon2，没有这个限制
+    # bcrypt 限制为 72 字节，自动截断
     if password_length > 72:
-        logger.warning(f"密码长度 {password_length} 字节超过 bcrypt 限制 72 字节，将使用 argon2")
+        logger.warning(f"密码长度 {password_length} 字节超过 bcrypt 限制 72 字节，将自动截断")
+        password = password_bytes[:72].decode('utf-8', errors='ignore')
     
     try:
         hashed = pwd_context.hash(password)

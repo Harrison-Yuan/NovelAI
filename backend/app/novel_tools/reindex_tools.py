@@ -10,7 +10,6 @@ from app.tools.decorators import tool
 from app.tools.base import ToolResult
 from app.models import Work, Chapter, User
 from app.core.logging_config import get_logger
-from app.services.search.chapter_indexer import get_chapter_indexer
 
 logger = get_logger(__name__)
 
@@ -26,8 +25,8 @@ logger = get_logger(__name__)
 
 **功能**：
 - 获取指定作品的所有章节
-- 重新建立 Elasticsearch 和 Qdrant 索引
-- 生成章节摘要和向量
+- 重新建立 Faiss 向量索引和 BM25 关键词索引
+- 生成章节摘要和分析
 
 **注意**：
 - 这是一个维护工具，通常在搜索出现问题时使用
@@ -99,8 +98,10 @@ async def reindex_all_chapters_tool(
                 message=f"作品《{work.work_name}》中没有章节需要索引"
             )
         
-        # 获取章节索引器
-        indexer = await get_chapter_indexer()
+        # 使用统一抽象索引（使用 NST）
+        from app.services.core.unified_abstract_index import get_unified_abstract_index
+        
+        unified_index = await get_unified_abstract_index(db=db)
         
         # 重新索引所有章节
         results = []
@@ -121,7 +122,7 @@ async def reindex_all_chapters_tool(
             try:
                 logger.info(f"Reindexing chapter: {chapter.id} - {chapter.title}")
                 
-                result = await indexer.index_chapter(
+                result = await unified_index.index_chapter(
                     chapter_id=chapter.id,
                     work_id=chapter.work_id,
                     user_id=chapter.user_id,
@@ -131,16 +132,14 @@ async def reindex_all_chapters_tool(
                     force=force
                 )
                 
-                if result["status"] == "indexed":
+                if result.get("success"):
                     success_count += 1
                 
                 results.append({
                     "chapter_id": chapter.id,
                     "title": chapter.title,
-                    "status": result["status"],
-                    "word_count": chapter.word_count or 0,
-                    "es_success": result.get("es_success", False),
-                    "qdrant_success": result.get("qdrant_success", False)
+                    "status": "indexed" if result.get("success") else "failed",
+                    "word_count": chapter.word_count or 0
                 })
                 
             except Exception as e:

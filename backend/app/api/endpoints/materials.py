@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.models import User, Material
 from app.middlewares import validate_resource_ownership
@@ -16,7 +16,7 @@ validate_material_ownership = validate_resource_ownership(Material)
 def create_material(
     material_data: dict,  # 这里应该定义具体的schema
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新素材
@@ -48,7 +48,7 @@ def get_materials(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取素材列表 - 只返回当前用户的素材

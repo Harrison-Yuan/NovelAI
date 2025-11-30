@@ -1,9 +1,9 @@
 from fastapi import APIRouter
 
 from app.api.endpoints import (
-    auth, users, works, chapters, characters, character_relationships,
-    worldbuilding, outline, outline_extraction, novel_import, index_management, auto_detection,
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots
+    users, works, chapters, characters, character_relationships,
+    worldbuilding, outline_extraction, novel_import, index_management, auto_detection,
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, nst, knowledge_graph
 )
 
 # 创建API路由器
@@ -36,3 +36,5 @@ api_router.include_router(plots.router, prefix="/works", tags=["plots"])
 api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])
 api_router.include_router(index_management.router, prefix="/index-management", tags=["index-management"])
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
+api_router.include_router(nst.router, prefix="/nst", tags=["nst"])  # NST 叙事结构树
+api_router.include_router(knowledge_graph.router, prefix="/knowledge-graph", tags=["knowledge-graph"])  # 知识图谱

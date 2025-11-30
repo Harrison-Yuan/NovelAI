@@ -16,7 +16,7 @@ export function EditorTabs() {
     { id: 'home', title: '作家助手', type: 'home' },
     ...(currentNovel ? [{
       id: `work-${currentNovel.id}`,
-      title: currentNovel.title,
+      title: (currentNovel as any).title || (currentNovel as any).name || currentNovel.id,
       type: 'editor' as const,
       workId: currentNovel.id,
     }] : []),

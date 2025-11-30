@@ -11,7 +11,7 @@ _lock = RLock()
 MAX_MESSAGES_PER_WORK = 100
 
 def append_message(
-    user_id: int, 
+    user_id: str,  # 6位UUID字符串
     work_id: str, 
     role: str, 
     content: str, 
@@ -53,7 +53,7 @@ def append_message(
             _store[user_id][work_id] = _store[user_id][work_id][-MAX_MESSAGES_PER_WORK:]
 
 def get_history(
-    user_id: int, 
+    user_id: str,  # 6位UUID字符串 
     work_id: str, 
     limit: int | None = None
 ) -> List[Dict[str, Any]]:
@@ -78,7 +78,7 @@ def get_history(
         return messages[-limit:]
     return messages
 
-def clear_work_history(user_id: int, work_id: str) -> None:
+def clear_work_history(user_id: str, work_id: str) -> None:
     """
     清空指定作品的对话历史
     
@@ -90,7 +90,7 @@ def clear_work_history(user_id: int, work_id: str) -> None:
         if user_id in _store and work_id in _store[user_id]:
             del _store[user_id][work_id]
 
-def clear_user_history(user_id: int) -> None:
+def clear_user_history(user_id: str) -> None:
     """
     清空指定用户的所有对话历史
     

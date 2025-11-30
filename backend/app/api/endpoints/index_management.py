@@ -6,7 +6,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User
 from app.schemas.base import ApiResponse
 from app.services.search.faiss_local_search import get_faiss_search
@@ -20,7 +20,7 @@ router = APIRouter()
 @router.post("/cleanup/all", response_model=ApiResponse)
 async def cleanup_all_indexes(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """
@@ -59,7 +59,7 @@ async def cleanup_all_indexes(
 @router.post("/cleanup/orphan-chapters", response_model=ApiResponse)
 async def cleanup_orphan_chapter_indexes(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """
@@ -91,7 +91,7 @@ async def cleanup_orphan_chapter_indexes(
 async def cleanup_work_indexes(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """
@@ -137,7 +137,7 @@ async def cleanup_work_indexes(
 @router.get("/verify-consistency", response_model=ApiResponse)
 async def verify_index_consistency(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """
@@ -175,7 +175,7 @@ async def verify_index_consistency(
 @router.get("/stats", response_model=ApiResponse)
 async def get_index_stats(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     faiss_search = Depends(get_faiss_search)
 ):
     """

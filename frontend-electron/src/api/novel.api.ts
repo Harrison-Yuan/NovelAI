@@ -1,4 +1,5 @@
 import apiClient from './client'
+import { authApi } from './auth.api'
 import { Novel, Chapter } from '../stores/novel.store'
 
 // 作品相关 API
@@ -247,29 +248,40 @@ export const aiApi = {
 
 // 用户相关 API
 export const userApi = {
-  // 登录
+  // 登录（已迁移到 authApi，保留此方法以保持兼容性）
   async login(username: string, password: string): Promise<{ token: string; user: any }> {
-    const response = await apiClient.post('/api/users/login', {
-      username,
+    // 使用统一的 authApi，指向 auth-service 服务
+    const result = await authApi.login({
+      email: username, // 注意：authApi 使用 email 而不是 username
       password,
     })
-    return response.data
+    return {
+      token: result.access_token,
+      user: result.user,
+    }
   },
 
-  // 注册
+  // 注册（已迁移到 authApi，保留此方法以保持兼容性）
   async register(data: {
     username: string
     email: string
     password: string
   }): Promise<{ token: string; user: any }> {
-    const response = await apiClient.post('/api/users/register', data)
-    return response.data
+    // 使用统一的 authApi，指向 auth-service 服务
+    // 注意：需要先发送验证码，这里假设验证码已通过其他方式获取
+    await authApi.register({
+      email: data.email,
+      password: data.password,
+      code: '', // 需要从外部传入验证码
+      name: data.username,
+    })
+    // 注册成功后自动登录
+    return await this.login(data.email, data.password)
   },
 
-  // 获取当前用户信息
+  // 获取当前用户信息（已迁移到 authApi）
   async getCurrentUser(): Promise<any> {
-    const response = await apiClient.get('/api/users/me')
-    return response.data
+    return await authApi.getCurrentUser()
   },
 
   // 登出

@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse
 from app.models import User
 
@@ -11,7 +11,7 @@ router = APIRouter()
 @router.post("/elements", response_model=ApiResponse)
 def create_world_element(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建世界观元素
@@ -31,7 +31,7 @@ def get_world_elements(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取世界观元素列表
@@ -48,7 +48,7 @@ def get_world_elements(
 def get_world_element(
     element_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取世界观元素详情
@@ -65,7 +65,7 @@ def get_world_element(
 def update_world_element(
     element_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新世界观元素
@@ -82,7 +82,7 @@ def update_world_element(
 def delete_world_element(
     element_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除世界观元素
@@ -99,7 +99,7 @@ def delete_world_element(
 def get_world_map(
     work_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取世界地图数据

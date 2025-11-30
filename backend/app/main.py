@@ -119,8 +119,8 @@ def create_app() -> FastAPI:
     # 添加请求体解析中间件
     app.add_middleware(RequestBodyMiddleware)
     
-    # 添加自定义CORS中间件
-    app.add_middleware(CORSHeaderMiddleware)
+    # 禁用自定义CORS中间件（会导致500错误时没有CORS头）
+    # app.add_middleware(CORSHeaderMiddleware)
     
     # 添加审计日志中间件
     app.add_middleware(
@@ -281,4 +281,27 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
+    import sys
+    
+    # 解析命令行参数
+    host = "127.0.0.1"
+    port = 8888
+    reload = False
+    
+    # 简单的参数解析
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        if args[i] == "--host" and i + 1 < len(args):
+            host = args[i + 1]
+            i += 2
+        elif args[i] == "--port" and i + 1 < len(args):
+            port = int(args[i + 1])
+            i += 2
+        elif args[i] == "--reload":
+            reload = True
+            i += 1
+        else:
+            i += 1
+    
+    uvicorn.run("app.main:app", host=host, port=port, reload=reload)

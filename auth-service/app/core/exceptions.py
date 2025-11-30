@@ -1,0 +1,176 @@
+"""
+全局异常处理器
+用于统一处理应用中的各种异常，确保返回一致的错误响应格式
+"""
+import traceback
+import json
+from typing import Any, Dict, Union
+from fastapi import Request, HTTPException, status
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """
+    全局异常处理器 - 处理所有未被其他处理器捕获的异常
+    
+    Args:
+        request: 请求对象
+        exc: 异常对象
+        
+    Returns:
+        JSONResponse: 标准化的错误响应
+    """
+    # 如果异常已经是JSONResponse，直接返回
+    if isinstance(exc, JSONResponse):
+        return exc
+    
+    # 记录异常详情
+    logger.error(f"全局异常: {str(exc)}")
+    logger.error(traceback.format_exc())
+    
+    # 根据异常类型返回不同的错误信息
+    if isinstance(exc, HTTPException):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "success": False,
+                "code": exc.status_code,
+                "message": str(exc.detail),
+                "data": None
+            }
+        )
+    elif isinstance(exc, SQLAlchemyError):
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "success": False,
+                "code": 500,
+                "message": "数据库操作失败",
+                "data": None
+            }
+        )
+    else:
+        # 通用服务器错误
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "success": False,
+                "code": 500,
+                "message": "系统内部错误",
+                "data": None
+            }
+        )
+
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """
+    请求验证异常处理器
+    
+    Args:
+        request: 请求对象
+        exc: 验证异常对象
+        
+    Returns:
+        JSONResponse: 标准化的验证错误响应
+    """
+    errors = exc.errors()
+    
+    # 记录验证错误
+    error_detail = f"query -> {errors[0]['loc'][-1]}: {errors[0]['msg']}" if errors else "参数验证失败"
+    logger.warning(f"请求验证错误: {error_detail}")
+    
+    # 构建错误消息
+    error_messages = []
+    for error in errors:
+        loc = error.get("loc", [])
+        loc_str = " -> ".join(str(item) for item in loc)
+        error_messages.append({
+            "loc": loc_str,
+            "msg": error.get("msg", "")
+        })
+    
+    # 获取第一个错误作为主要消息
+    main_message = error_messages[0]["msg"] if error_messages else "参数验证失败"
+    
+    # 确保返回的是dict而不是JSONResponse对象
+    response_content = {
+        "success": False,
+        "code": 400,
+        "message": main_message,
+        "data": None,
+        "errors": error_messages
+    }
+    
+    return JSONResponse(
+        status_code=400,
+        content=response_content
+    )
+
+async def http_exception_handler(request: Request, exc: Union[HTTPException, StarletteHTTPException]) -> JSONResponse:
+    """
+    HTTP异常处理器
+    
+    Args:
+        request: 请求对象
+        exc: HTTP异常对象
+        
+    Returns:
+        JSONResponse: 标准化的HTTP错误响应
+    """
+    status_code = exc.status_code
+    
+    # 默认错误消息映射
+    default_messages = {
+        400: "请求参数错误",
+        401: "认证失败，请先登录",
+        403: "权限不足，无法访问",
+        404: "请求的资源不存在",
+        409: "资源冲突",
+        422: "请求数据格式错误",
+        429: "请求过于频繁，请稍后重试",
+        500: "服务器内部错误",
+        502: "网关错误",
+        503: "服务暂时不可用"
+    }
+    
+    # 获取错误消息
+    message = str(exc.detail) if hasattr(exc, 'detail') and exc.detail else default_messages.get(status_code, "请求处理失败")
+    
+    # 记录错误日志
+    if status_code >= 500:
+        logger.error(f"HTTP {status_code}错误: {message}")
+    else:
+        logger.warning(f"HTTP {status_code}错误: {message}")
+    
+    # 确保返回的是dict而不是JSONResponse对象
+    response_content = {
+        "success": False,
+        "code": status_code,
+        "message": message,
+        "data": None
+    }
+    
+    return JSONResponse(
+        status_code=status_code,
+        content=response_content
+    )
+
+def setup_exception_handlers(app):
+    """
+    设置应用的异常处理器
+    
+    Args:
+        app: FastAPI应用实例
+    """
+    # 注册异常处理器，按照优先级顺序
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(Exception, global_exception_handler)
+    
+    logger.info("异常处理器已注册完成") 

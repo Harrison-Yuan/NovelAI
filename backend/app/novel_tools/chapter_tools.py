@@ -408,6 +408,37 @@ async def get_chapter_content_tool(
         
         logger.info(f"Chapter retrieved: id={chapter.id}, title={chapter.title}, word_count={word_count}")
         
+        # 获取 NST 抽象（如果有）
+        nst_abstract = None
+        nst_summary = None
+        try:
+            from app.services.core.nst_unified_index import get_nst_unified_index
+            nst_index = await get_nst_unified_index()
+            nst = await nst_index.get_chapter_nst(chapter.id, user.id)
+            
+            if nst:
+                from app.nst import NSTDecompiler
+                decompiler = NSTDecompiler()
+                
+                # 使用紧凑格式作为摘要
+                nst_summary = decompiler.decompile_to_text(nst, format="compact")
+                
+                # 完整的 NST 数据
+                nst_abstract = {
+                    "plot_point": nst.narrative_layer.plot_point,
+                    "conflict": nst.narrative_layer.conflict,
+                    "scene": nst.story_layer.scene,
+                    "characters": nst.story_layer.characters,
+                    "location": nst.story_layer.location,
+                    "events": nst.key_elements.events,
+                    "emotions": nst.key_elements.emotions,
+                    "summary": nst.summary,
+                    "keywords": nst.keywords
+                }
+                logger.info(f"✅ 已加载章节 NST 抽象")
+        except Exception as e:
+            logger.warning(f"获取 NST 抽象失败: {e}")
+        
         # 构建可读的摘要信息
         summary_lines = [
             f"📖 章节：《{chapter.title}》",
@@ -418,6 +449,10 @@ async def get_chapter_content_tool(
             summary_lines.append(f"📚 所属卷：《{volume.title}》")
         
         summary_lines.append(f"📝 顺序：第 {chapter.order} 章")
+        
+        # 添加 NST 摘要
+        if nst_summary:
+            summary_lines.append(f"\n🎯 核心内容：{nst_summary}")
         
         # 如果有内容，显示内容预览
         if content:
@@ -441,7 +476,8 @@ async def get_chapter_content_tool(
                 "volume_title": volume.title if volume else None,
                 "order": chapter.order,
                 "created_at": chapter.created_at.isoformat() if chapter.created_at else None,
-                "updated_at": chapter.updated_at.isoformat() if chapter.updated_at else None
+                "updated_at": chapter.updated_at.isoformat() if chapter.updated_at else None,
+                "nst_abstract": nst_abstract  # NST 抽象数据
             },
             message=summary
         )

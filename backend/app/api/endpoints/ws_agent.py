@@ -16,9 +16,7 @@ from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.langgraph_agent.memory_store import append_message, get_history
-from app.api.deps import get_db, get_current_user
-from app.models import User
-from app.core.security import decode_token
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.novel_tools.register_tools import register_novel_tools
 from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
@@ -158,52 +156,24 @@ def ensure_tools_registered():
         logger.info("Novel tools registered")
 
 
-async def verify_websocket_token(token: str, db: Session) -> User:
+async def verify_websocket_token(token: str, db: Session) -> TokenUser:
     """
-    验证 WebSocket 连接的 token
+    验证 WebSocket 连接的 token（使用新的 auth-service 认证系统）
     
     Args:
         token: JWT token
-        db: 数据库会话
+        db: 数据库会话（保留参数以兼容现有代码，但不使用）
         
     Returns:
-        User: 用户对象
+        TokenUser: 从 token 中解析的用户信息（用户ID为6位UUID字符串）
         
     Raises:
         Exception: 验证失败
     """
     try:
-        # 开发模式：支持测试 token
-        from app.core.settings import ENV
-        if ENV == "development" and token == "dev_test_token_for_development":
-            # 返回或创建测试用户
-            test_user = db.query(User).filter(User.email == "test@example.com").first()
-            if not test_user:
-                test_user = User(
-                    email="test@example.com",
-                    name="Test User",
-                    password="",
-                    is_admin=False
-                )
-                db.add(test_user)
-                db.commit()
-                db.refresh(test_user)
-            return test_user
-        
-        # 正常 JWT 验证
-        payload = decode_token(token)
-        user_id = payload.get("sub")
-        
-        if not user_id:
-            raise Exception("Invalid token")
-            
-        user = db.query(User).filter(User.id == int(user_id)).first()
-        
-        if not user:
-            raise Exception("User not found")
-            
-        return user
-        
+        # 使用新的 auth_validator 验证 token
+        from app.core.auth_validator import auth_validator
+        return auth_validator.verify_token(token)
     except Exception as e:
         logger.error(f"Token verification failed: {e}")
         raise
@@ -326,7 +296,7 @@ async def agent_websocket(
 
 async def handle_agent_message(
     session_id: str,
-    user_id: int,
+    user_id: str,  # 6位UUID字符串
     user_input: str,
     context_data: Dict[str, Any],
     db: Session
@@ -375,8 +345,10 @@ async def handle_agent_message(
             model=context_data.get('model')  # 传递模型选择
         )
         
-        # 获取用户对象
-        user = db.query(User).filter(User.id == user_id).first()
+        # 注意：不再查询数据库获取用户对象
+        # 用户数据现在在独立的 auth-service 数据库中
+        # 创建一个轻量级用户对象用于 context_store
+        user = TokenUser(id=user_id, email=None, name=None)
         
         # 存储 db 和 user 到全局存储
         context_store.set(session_id, db, user)
@@ -549,7 +521,7 @@ async def process_graph_event(
 
 async def sse_event_generator(
     user_input: str,
-    user_id: int,
+    user_id: str,  # 6位UUID字符串
     session_id: str,
     context_data: Dict[str, Any],
     db: Session
@@ -588,8 +560,10 @@ async def sse_event_generator(
             model=context_data.get('model')  # 传递模型选择
         )
         
-        # 获取用户对象
-        user = db.query(User).filter(User.id == user_id).first()
+        # 注意：不再查询数据库获取用户对象
+        # 用户数据现在在独立的 auth-service 数据库中
+        # 创建一个轻量级用户对象用于 AgentContext
+        user = TokenUser(id=user_id, email=None, name=None)
         
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
@@ -839,7 +813,7 @@ async def sse_event_generator(
 async def sse_event_generator_old(
     user_input: str,
     session_id: str,
-    user_id: int,
+    user_id: str,  # 6位UUID字符串
     novel_context: dict,
     db: Session
 ):
@@ -931,7 +905,7 @@ async def sse_event_generator_old(
 @router.post("/chat")
 async def chat_with_agent(
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -990,7 +964,7 @@ async def chat_with_agent(
 
 @router.post("/sessions")
 async def create_chat_session(
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -1022,7 +996,7 @@ async def create_chat_session(
 @router.get("/sessions/{session_id}/history")
 async def get_session_history(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -1063,7 +1037,7 @@ async def get_session_history(
 @router.delete("/sessions/{session_id}")
 async def delete_chat_session(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """

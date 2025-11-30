@@ -12,7 +12,7 @@ from sqlalchemy import and_
 
 from app.core.logging_config import get_logger
 from app.core.settings import ENV  # 添加环境变量导入
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, CallType, DeepSeekCall, DeepSeekSession
 from app.services.deepseek_service import DeepSeekService, DeepSeekAPIError
 from app.schemas.deepseek import (
@@ -37,7 +37,7 @@ cancelled_requests: Set[str] = set()
 async def deepseek_call(
     request: DeepSeekCallRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     处理DeepSeek API调用
@@ -89,7 +89,7 @@ async def deepseek_call_stream(
     request_body: DeepSeekCallRequest,
     http_request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     流式处理DeepSeek API调用（优化版：支持请求ID和任务取消）
@@ -218,7 +218,7 @@ async def deepseek_call_stream(
     )
 
 
-def cancel_user_tasks(user_id: int, call_type: str = None):
+def cancel_user_tasks(user_id: str, call_type: str = None):  # 6位UUID字符串
     """取消指定用户的活跃任务"""
     cancelled_count = 0
     for request_id in list(active_tasks.keys()):
@@ -236,7 +236,7 @@ def cancel_user_tasks(user_id: int, call_type: str = None):
 @router.post("/call/cancel/{request_id}")
 async def cancel_request(
     request_id: str = Path(..., description="要取消的请求ID"),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     取消指定的流式请求
@@ -274,7 +274,7 @@ def get_user_sessions(
     limit: int = Query(20, ge=1, le=100, description="返回数量限制"),
     offset: int = Query(0, ge=0, description="偏移量"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取用户的DeepSeek会话列表
@@ -337,7 +337,7 @@ def get_user_sessions(
 def get_session_history(
     session_id: str = Path(..., description="会话ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取指定会话的调用历史
@@ -378,7 +378,7 @@ def get_session_history(
 def deactivate_session(
     session_id: str = Path(..., description="会话ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     停用指定会话
@@ -427,7 +427,7 @@ def deactivate_session(
 def get_user_stats(
     days: int = Query(30, ge=1, le=365, description="统计天数（1-365）"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取用户的DeepSeek使用统计
@@ -462,7 +462,7 @@ def get_user_stats(
 def get_prompt_templates(
     is_active: Optional[bool] = Query(None, description="筛选活跃/非活跃模板"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取用户的提示词模板（优先用户自定义，回退到系统默认）
@@ -500,7 +500,7 @@ def get_prompt_templates(
 def create_prompt_template(
     template_data: PromptTemplateCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新的用户提示词模板
@@ -551,7 +551,7 @@ def update_prompt_template(
     template_data: PromptTemplateUpdate,
     call_type: CallType = Path(..., description="调用类型"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新用户的指定类型提示词模板
@@ -595,7 +595,7 @@ def update_prompt_template(
 def delete_prompt_template(
     call_type: CallType = Path(..., description="调用类型"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除指定类型的提示词模板

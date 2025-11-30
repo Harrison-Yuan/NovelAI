@@ -31,6 +31,9 @@ function createWindow(route = '/', title = '作家助手') {
     // 开发环境自动打开开发者工具
     win.webContents.openDevTools()
   } else {
+    // 生产环境：加载 index.html
+    // 注意：Electron 中使用 loadFile 时，所有路由都应该由前端处理
+    // 不要使用 window.location.href 进行导航
     win.loadFile(path.join(__dirname, '../dist/index.html'))
   }
   
@@ -69,23 +72,39 @@ function createMainWindow() {
 
 // 应用准备就绪
 app.whenReady().then(async () => {
+  // 检查是否禁用自动启动后端（开发环境可以通过环境变量控制）
+  const disableAutoBackend = process.env.DISABLE_AUTO_BACKEND === 'true'
+  
+  if (disableAutoBackend && isDev) {
+    console.log('⚠️  已禁用自动启动后端（DISABLE_AUTO_BACKEND=true）')
+    console.log('💡 提示：请手动启动后端服务，或移除 DISABLE_AUTO_BACKEND 环境变量')
+    createMainWindow()
+    return
+  }
+  
   try {
     // 1. 启动后端服务
     console.log('🚀 正在启动后端服务...')
     await backendManager.start()
     
-    // 2. 等待后端就绪
+    // 2. 等待后端就绪（不阻塞，超时后继续）
     console.log('⏳ 等待后端服务就绪...')
-    await backendManager.waitForReady()
-    
-    console.log('✅ 后端服务已就绪')
+    try {
+      await backendManager.waitForReady(10000) // 10秒超时
+      console.log('✅ 后端服务已就绪')
+    } catch (timeoutError) {
+      console.warn('⚠️  后端服务启动超时，但应用将继续运行')
+      console.warn('💡 提示：如果后端服务未运行，请手动启动后端服务')
+    }
     
     // 3. 创建主窗口
     createMainWindow()
     
   } catch (error) {
-    console.error('❌ 启动失败:', error)
-    // 即使后端启动失败，也创建窗口（可能用户想查看错误）
+    console.error('❌ 后端启动失败:', error.message)
+    console.warn('⚠️  应用将继续运行，但后端服务可能不可用')
+    console.warn('💡 提示：请检查后端服务是否已手动启动，或修复后端启动问题')
+    // 即使后端启动失败，也创建窗口（可能用户想查看错误或手动启动后端）
     createMainWindow()
   }
   
@@ -98,8 +117,21 @@ app.whenReady().then(async () => {
 
 // 应用退出前停止后端
 app.on('before-quit', () => {
-  console.log('🛑 应用退出，停止后端服务...')
-  backendManager.stop()
+  try {
+    console.log('🛑 应用退出，停止后端服务...')
+    backendManager.stop()
+  } catch (error) {
+    // 忽略退出时的错误
+  }
+})
+
+// 捕获未处理的异常
+process.on('uncaughtException', (error) => {
+  // 忽略 EPIPE 错误（后端进程已退出）
+  if (error.code === 'EPIPE') {
+    return
+  }
+  console.error('未捕获的异常:', error)
 })
 
 // 所有窗口关闭时退出应用（macOS 除外）

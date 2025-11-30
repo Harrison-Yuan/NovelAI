@@ -5,7 +5,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Setting, SettingCategory
 from app.schemas.base import ApiResponse
 from app.schemas.setting import (
@@ -26,7 +26,7 @@ router = APIRouter()
 async def get_setting_categories(
     work_id: str = Query(..., description="作品ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取设定分类列表（如果为空则自动创建默认分类）"""
     categories = db.query(SettingCategory).filter(
@@ -66,7 +66,7 @@ async def get_setting_categories(
 async def create_setting_category(
     category: SettingCategoryCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建设定分类"""
     db_category = SettingCategory(
@@ -89,7 +89,7 @@ async def update_setting_category(
     category_id: str,
     category: SettingCategoryUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新设定分类"""
     db_category = db.query(SettingCategory).filter(
@@ -113,7 +113,7 @@ async def update_setting_category(
 async def delete_setting_category(
     category_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除设定分类"""
     db_category = db.query(SettingCategory).filter(
@@ -138,7 +138,7 @@ async def delete_setting_category(
 async def get_settings(
     work_id: str = Query(..., description="作品ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取设定列表"""
     settings = db.query(Setting).filter(
@@ -159,7 +159,7 @@ async def get_settings(
 async def get_setting(
     setting_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取设定详情"""
     setting = db.query(Setting).filter(
@@ -180,7 +180,7 @@ async def get_setting(
 async def create_setting(
     setting: SettingCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建设定"""
     db_setting = Setting(
@@ -204,7 +204,7 @@ async def update_setting_field(
     setting_id: str,
     update_data: dict,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新设定字段"""
     setting = db.query(Setting).filter(
@@ -232,7 +232,7 @@ async def update_setting_field(
 async def delete_setting(
     setting_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除设定"""
     setting = db.query(Setting).filter(

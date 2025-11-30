@@ -2,20 +2,19 @@
 章节和卷管理 API 端点
 """
 
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query, BackgroundTasks, Body
 from sqlalchemy.orm import Session
 from datetime import datetime
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Work, Volume, Chapter
 from app.schemas.work import (
     VolumeCreate, VolumeUpdate, VolumeResponse, VolumeDetailResponse,
     ChapterCreate, ChapterUpdate, ChapterResponse
 )
 from app.schemas.base import ApiResponse
-from app.services.search.chapter_indexer import get_chapter_indexer
 from app.utils.paragraph_formatter import format_paragraphs
 
 logger = get_logger(__name__)
@@ -24,7 +23,7 @@ router = APIRouter()
 
 # ===================== 辅助函数 =====================
 
-def reorder_volumes(db: Session, work_id: str, user_id: int):
+def reorder_volumes(db: Session, work_id: str, user_id: str):  # 6位UUID字符串
     """
     重新排序卷的 order 字段，确保连续性
     删除卷后调用此函数
@@ -42,7 +41,7 @@ def reorder_volumes(db: Session, work_id: str, user_id: int):
     logger.info(f"Reordered {len(volumes)} volumes for work {work_id}")
 
 
-def reorder_chapters_in_volume(db: Session, volume_id: str, user_id: int):
+def reorder_chapters_in_volume(db: Session, volume_id: str, user_id: str):  # 6位UUID字符串
     """
     重新排序卷内章节的 order_in_volume 字段，确保连续性
     删除章节后调用此函数
@@ -60,7 +59,7 @@ def reorder_chapters_in_volume(db: Session, volume_id: str, user_id: int):
     logger.info(f"Reordered {len(chapters)} chapters in volume {volume_id}")
 
 
-def reorder_all_chapters(db: Session, work_id: str, user_id: int):
+def reorder_all_chapters(db: Session, work_id: str, user_id: str):  # 6位UUID字符串
     """
     重新排序整个作品的章节 order 字段，确保连续性
     删除章节后调用此函数
@@ -85,7 +84,7 @@ def create_volume(
     work_id: str,
     volume_data: VolumeCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建卷
@@ -152,7 +151,7 @@ def get_volumes(
     include_chapters: bool = Query(True, description="是否包含章节"),
     chapters_per_volume: int = Query(50, ge=1, le=500, description="每卷返回的章节数，最大500"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     分页获取作品的卷列表
@@ -298,7 +297,7 @@ def get_volume_chapters(
     page: int = Query(1, ge=1, description="页码，从1开始"),
     page_size: int = Query(50, ge=1, le=500, description="每页章节数，最大500"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     分页获取指定卷的章节列表
@@ -420,7 +419,7 @@ def update_volume(
     volume_id: int,
     volume_data: VolumeUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新卷信息
@@ -474,7 +473,7 @@ def delete_volume(
     work_id: str,
     volume_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除卷（只有空卷才能删除）
@@ -541,7 +540,7 @@ def create_chapter(
     work_id: str,
     chapter_data: ChapterCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建章节
@@ -739,7 +738,7 @@ def create_chapter(
 def get_chapters(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的所有章节
@@ -785,7 +784,7 @@ def get_chapter(
     work_id: str,
     chapter_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取单个章节的详细信息
@@ -846,7 +845,7 @@ def update_chapter(
     chapter_id: str,
     chapter_data: ChapterUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新章节信息
@@ -913,9 +912,10 @@ async def save_chapter_content(
     work_id: str,
     chapter_id: str,
     content: str = Body(..., embed=True),
+    nst_data: Optional[Dict[str, Any]] = Body(None, embed=True),
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     保存章节内容（异步索引）
@@ -923,8 +923,11 @@ async def save_chapter_content(
     - **work_id**: 作品ID
     - **chapter_id**: 章节ID
     - **content**: 章节内容
+    - **nst_data**: 可选的预生成 NST 数据（Agent 生成章节时提供）
     
-    注意：字数由后端自动计算，前端无需传递
+    注意：
+    - 字数由后端自动计算，前端无需传递
+    - 如果提供了 nst_data，将直接使用，不会再次调用 LLM 抽象
     """
     try:
         # 验证章节存在且属于当前用户
@@ -958,26 +961,81 @@ async def save_chapter_content(
         
         logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
         
-        # 使用统一抽象索引中枢（核心数据中枢）
+        # 使用 NST 统一索引服务（新版，基于叙事结构树）
         try:
-            from app.services.core.unified_abstract_index import get_unified_abstract_index
-            unified_index = await get_unified_abstract_index()
+            from app.services.core.nst_unified_index import get_nst_unified_index
+            from app.nst import NSTStructure
             
-            # 索引章节（多维度分析 + 统一存储）
-            index_result = await unified_index.index_chapter(
-                chapter_id=chapter.id,
-                work_id=chapter.work_id,
-                user_id=current_user.id,
-                title=chapter.title,
-                content=formatted_content,
-                word_count=calculated_word_count
-            )
+            # 如果提供了预生成的 NST 数据，直接使用
+            if nst_data:
+                logger.info(f"📦 使用预生成的 NST 数据（跳过 LLM 抽象）")
+                try:
+                    # 解析 NST 数据
+                    nst = NSTStructure(**nst_data)
+                    nst.source = "pregenerated"
+                    nst.confidence = 0.95  # 预生成的置信度高
+                    
+                    # 直接索引
+                    nst_index = await get_nst_unified_index()
+                    index_result = await nst_index.index_chapter_with_nst(
+                        chapter_id=chapter.id,
+                        work_id=chapter.work_id,
+                        user_id=current_user.id,
+                        title=chapter.title,
+                        content=formatted_content,
+                        word_count=calculated_word_count,
+                        nst=nst
+                    )
+                    
+                    logger.info(f"✅ [NST 索引] 章节 {chapter.id} 使用预生成 NST 索引完成")
+                    
+                except Exception as e:
+                    logger.error(f"❌ 预生成 NST 数据格式错误: {e}")
+                    # 降级到 LLM 抽象
+                    nst_data = None
             
-            logger.info(f"💾 [统一抽象索引] 章节 {chapter.id} 索引完成")
+            # 如果没有预生成的 NST，使用 LLM 抽象
+            if not nst_data:
+                logger.info(f"🤖 使用 LLM 进行 NST 抽象")
+                
+                # 获取 LLM 提供者（用于高质量 NST 编译）
+                async def llm_provider(prompt: str, system_prompt: str) -> str:
+                    from app.services.deepseek_service import DeepSeekService
+                    deepseek = DeepSeekService(db)
+                    response, _, _ = await deepseek.call_deepseek_api(
+                        user_input=prompt,
+                        system_prompt=system_prompt,
+                        max_tokens=4000,  # NST JSON 结构较大，需要更多 tokens
+                        temperature=0.7
+                    )
+                    return response
+                
+                # 获取 NST 索引服务
+                nst_index = await get_nst_unified_index(llm_provider)
+                
+                # 索引章节（使用 LLM 按照 NST Schema 分析）
+                index_result = await nst_index.index_chapter(
+                    chapter_id=chapter.id,
+                    work_id=chapter.work_id,
+                    user_id=current_user.id,
+                    title=chapter.title,
+                    content=formatted_content,
+                    word_count=calculated_word_count
+                )
+                
+                if index_result.get('success'):
+                    nst = index_result.get('nst')
+                    logger.info(
+                        f"✅ [NST 索引] 章节 {chapter.id} 索引完成 "
+                        f"(方法: {nst.source}, 置信度: {nst.confidence:.2f})"
+                    )
+                else:
+                    logger.warning(f"⚠️ [NST 索引] 章节 {chapter.id} 索引失败: {index_result.get('error')}")
             
         except Exception as e:
-            logger.warning(f"统一索引失败: {e}")
+            logger.error(f"❌ NST 索引失败: {e}")
             # 索引失败不影响保存操作
+            # 注意：不使用规则编译降级，因为规则无法处理不规则的小说文本
         
         # 角色提及检测（保存时同步检测）
         mentioned_character_ids = []
@@ -1048,18 +1106,26 @@ async def index_chapter_background(
     content: str,
     word_count: int
 ):
-    """后台索引任务（带错误处理）"""
+    """后台索引任务（带错误处理，使用 NST）"""
     try:
-        indexer = await get_chapter_indexer()
-        result = await indexer.index_chapter(
-            chapter_id=chapter_id,
-            work_id=work_id,
-            user_id=user_id,
-            title=title,
-            content=content,
-            word_count=word_count
-        )
-        logger.info(f"✅ 章节索引完成: {chapter_id}, 结果: {result['status']}")
+        from app.services.core.unified_abstract_index import get_unified_abstract_index
+        from app.db.session import SessionLocal
+        
+        # 创建数据库会话用于 LLM provider
+        db = SessionLocal()
+        try:
+            unified_index = await get_unified_abstract_index(db=db)
+            result = await unified_index.index_chapter(
+                chapter_id=chapter_id,
+                work_id=work_id,
+                user_id=user_id,
+                title=title,
+                content=content,
+                word_count=word_count
+            )
+            logger.info(f"✅ 章节索引完成: {chapter_id}, 结果: {result.get('success')}")
+        finally:
+            db.close()
     except Exception as e:
         # 索引失败不影响章节保存，只记录错误
         logger.error(f"❌ 索引章节失败 {chapter_id}: {e}")
@@ -1070,7 +1136,7 @@ def delete_chapter(
     work_id: str,
     chapter_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除章节

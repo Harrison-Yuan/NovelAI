@@ -48,6 +48,34 @@ npm run dev
 这将同时启动：
 1. Vite 开发服务器 (http://localhost:5173)
 2. Electron 应用窗口
+3. **自动启动后端服务**（通过 `uv run uvicorn`）
+
+#### 开发环境后端启动说明
+
+**重要**：开发环境**不需要**打包后端，Electron 会自动尝试启动后端服务。
+
+如果遇到后端启动错误，有两种解决方案：
+
+**方案 1：禁用自动启动后端（推荐）**
+
+在 `.env` 文件中添加：
+```env
+DISABLE_AUTO_BACKEND=true
+```
+
+然后手动启动后端服务：
+```bash
+# 在 backend 目录下
+cd ../backend
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8888
+```
+
+**方案 2：修复后端启动问题**
+
+确保：
+- 已安装 `uv`：`curl -LsSf https://astral.sh/uv/install.sh | sh`
+- 后端依赖已安装：在 `backend` 目录运行 `uv sync`
+- 后端路径正确：`frontend-electron/electron/backend-manager.js` 中的路径配置
 
 ### 构建生产版本
 

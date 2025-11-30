@@ -8,6 +8,7 @@
  * - 支持10,000+章节流畅渲染
  */
 
+import React from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRef, useEffect } from 'react'
 import { FileText, Clock } from 'lucide-react'
@@ -110,9 +111,9 @@ export function VirtualChapterList({
                 {chapter.pending && (
                   <Clock className="h-3 w-3 flex-shrink-0 text-muted-foreground animate-spin" />
                 )}
-                {chapter.word_count > 0 && (
+                {chapter.wordCount > 0 && (
                   <span className="text-xs text-muted-foreground flex-shrink-0">
-                    {chapter.word_count}字
+                    {chapter.wordCount}字
                   </span>
                 )}
               </button>
@@ -160,9 +161,9 @@ export const ChapterItem = React.memo(({
       {chapter.pending && (
         <Clock className="h-3 w-3 flex-shrink-0 text-muted-foreground animate-spin" />
       )}
-      {chapter.word_count > 0 && (
+      {chapter.wordCount > 0 && (
         <span className="text-xs text-muted-foreground flex-shrink-0">
-          {chapter.word_count}字
+          {chapter.wordCount}字
         </span>
       )}
     </button>

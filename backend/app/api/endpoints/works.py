@@ -5,7 +5,7 @@ import json
 import asyncio
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.work import (
     WorkCreate, WorkUpdate, WorkResponse, WorkSimpleResponse,
     WorkListResponse, WorkDetailResponse, WorkSimpleUpdateResponse,
@@ -35,7 +35,7 @@ validate_work_ownership = validate_resource_ownership(Work)
 
 # ===================== 作品索引构建（使用统一协调器） =====================
 
-async def _trigger_work_index(db: Session, work_id: str, user_id: int):
+async def _trigger_work_index(db: Session, work_id: str, user_id: str):  # 6位UUID字符串
     """
     触发作品索引构建（使用统一索引协调器）
     
@@ -71,7 +71,7 @@ async def _trigger_work_index(db: Session, work_id: str, user_id: int):
 async def get_work_index_status(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品索引状态
@@ -141,7 +141,7 @@ async def get_work_index_status(
 async def create_work(
     work_data: WorkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新作品（包含基本信息和世界观构建）
@@ -222,7 +222,7 @@ async def generate_work_title_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     AI流式生成作品名称 - 简化版本，直接返回DeepSeek流式内容
@@ -318,7 +318,7 @@ async def generate_protagonist_archetype_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     AI流式生成主角原型 - 简化版本，直接返回DeepSeek流式内容
@@ -405,7 +405,7 @@ async def generate_core_theme_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     AI流式生成核心主题 - 简化版本，直接返回DeepSeek流式内容
@@ -492,7 +492,7 @@ async def generate_core_conflict_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     流式生成核心冲突
@@ -581,7 +581,7 @@ async def generate_main_plot_conflict_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """生成主线冲突"""
     try:
@@ -662,7 +662,7 @@ async def generate_episodic_conflict_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """生成情景冲突"""
     try:
@@ -743,7 +743,7 @@ async def generate_internal_conflict_stream(
     work_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """生成内在冲突"""
     try:
@@ -827,7 +827,7 @@ def list_works(
     novel_genre: Optional[str] = None,
     writing_style: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取当前用户的作品列表
@@ -903,7 +903,7 @@ def list_works(
 def get_work_theme_config(
     workId: str = Query(..., description="作品ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的主题配置信息
@@ -965,7 +965,7 @@ def get_work_theme_config(
 def get_work_world_config(
     workId: str = Query(..., description="作品ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的世界观构建详情配置信息
@@ -1071,7 +1071,7 @@ def get_work_world_config(
 def get_work_character_list(
     workId: str = Query(..., description="作品ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的角色列表（仅包含ID和名称）
@@ -1143,7 +1143,7 @@ def get_character_detail(
     workId: str = Query(..., description="作品ID"),
     characterId: str = Query(..., description="角色ID"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     通过作品ID和角色ID获取单个角色的详情配置信息
@@ -1351,7 +1351,7 @@ def update_work(
 async def delete_work(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除作品（完整清理所有关联数据）
@@ -1456,7 +1456,7 @@ def update_work_step_basic_config(
     work_id: str,
     basic_data: StepBasicConfig,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品基本配置步骤（独立基本配置页面）
@@ -1518,7 +1518,7 @@ def update_work_step_basic_config(
 def get_work_step_basic_config(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品基本配置步骤（独立基本配置页面）
@@ -1571,7 +1571,7 @@ def update_work_basic_config(
     work_id: str,
     basic_data: StepBasicConfig,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品基本配置（前置配置页面）
@@ -1635,7 +1635,7 @@ def update_work_basic_config(
 def get_work_basic_config(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品基本配置（包含所有步骤配置）
@@ -1712,7 +1712,7 @@ def update_work_theme_config(
     work_id: str,
     theme_data: StepThemeConfig,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品主题配置
@@ -1776,7 +1776,7 @@ def update_work_theme_config(
 def get_work_step_theme_config(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品主题配置步骤（独立主题配置页面）
@@ -1887,7 +1887,7 @@ def _analyze_step_status(work: Work, worldbuilding: Optional[WorkWorldBuilding])
 def get_work_complete_config(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的完整配置信息
@@ -1969,7 +1969,7 @@ def update_work_config(
     work_id: str,
     config_data: WorkConfigUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品配置信息 (优化版本：返回简化响应)
@@ -2090,7 +2090,7 @@ def update_work_config(
 def get_work_characters(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品角色信息 (预留接口)
@@ -2121,7 +2121,7 @@ def get_work_characters(
 def get_work_outlines(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品大纲信息 (预留接口)
@@ -2155,7 +2155,7 @@ def save_worldbuilding(
     work_id: str,
     worldbuilding_data: WorldBuildingUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     独立保存世界观设定
@@ -2250,7 +2250,7 @@ def save_worldbuilding(
 def get_worldbuilding(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取世界观设定
@@ -2311,7 +2311,7 @@ def save_simplified_worldbuilding(
     work_id: str,
     worldbuilding_data: SimplifiedWorldbuildingUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     保存简化世界观设定 - 只包含必要的4个字段
@@ -2416,7 +2416,7 @@ def save_simplified_worldbuilding(
 def get_simplified_worldbuilding(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取简化世界观设定 - 只返回必要的4个字段
@@ -2497,7 +2497,7 @@ def update_work_cover(
     work_id: str,
     cover_data: dict,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新作品封面 URL
@@ -2563,7 +2563,7 @@ def update_work_cover(
 def delete_work_cover(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除作品封面（清空数据库中的封面 URL）
@@ -2611,7 +2611,7 @@ def delete_work_cover(
 
 # ===================== 世界观索引构建 =====================
 
-async def _update_worldbuilding_index_async(work_id: str, user_id: int, worldbuilding: WorkWorldBuilding):
+async def _update_worldbuilding_index_async(work_id: str, user_id: str, worldbuilding: WorkWorldBuilding):  # 6位UUID字符串
     """
     异步更新世界观索引
     类似 Cursor 的文件保存时立即索引

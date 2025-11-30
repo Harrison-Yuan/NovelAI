@@ -20,7 +20,7 @@ export function HomePage() {
   const { setCurrentNovel } = useNovelStore()
   const [works, setWorks] = useState<Novel[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [uploadCoverDialogOpen, setUploadCoverDialogOpen] = useState(false)
@@ -34,11 +34,21 @@ export function HomePage() {
     const loadWorks = async () => {
       try {
         setLoading(true)
+        setError(null) // 清除之前的错误
         const works = await novelApi.getWorks()
         setWorks(works)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : '加载失败')
-        console.error('加载作品列表失败:', err)
+      } catch (err: any) {
+        // 提取错误信息（优先使用后端返回的错误信息）
+        const errorMessage = err?.backendMessage || err?.response?.data?.detail || err?.response?.data?.message || err?.message || '加载失败'
+        setError(errorMessage)
+        console.error('加载作品列表失败:', {
+          error: err,
+          message: errorMessage,
+          status: err?.response?.status,
+          data: err?.response?.data
+        })
+        // 注意：不在这里跳转，错误提示由 axios 拦截器统一处理（toast）
+        // 这里只设置错误状态，用于在 UI 中显示错误信息
       } finally {
         setLoading(false)
       }
@@ -259,10 +269,42 @@ export function HomePage() {
   // 错误状态
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-white">
-        <div className="text-center space-y-4">
-          <div className="text-6xl">⚠️</div>
-          <p className="text-red-500">{error}</p>
+      <div className="flex-1 flex flex-col bg-white overflow-hidden">
+        {/* 标题 */}
+        <div className="px-6 py-4 border-b border-gray-200 flex-shrink-0">
+          <h1 className="text-2xl font-semibold text-gray-900">我的作品</h1>
+        </div>
+        
+        {/* 错误信息 */}
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center space-y-4 max-w-md px-6">
+            <div className="text-6xl">⚠️</div>
+            <h2 className="text-xl font-semibold text-gray-900">加载失败</h2>
+            <p className="text-red-500 break-words">{error}</p>
+            <button
+              onClick={() => {
+                setError(null)
+                // 重新加载
+                const loadWorks = async () => {
+                  try {
+                    setLoading(true)
+                    const works = await novelApi.getWorks()
+                    setWorks(works)
+                  } catch (err: any) {
+                    const errorMessage = err?.backendMessage || err?.response?.data?.detail || err?.response?.data?.message || err?.message || '加载失败'
+                    setError(errorMessage)
+                    console.error('重新加载作品列表失败:', err)
+                  } finally {
+                    setLoading(false)
+                  }
+                }
+                loadWorks()
+              }}
+              className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+            >
+              重试
+            </button>
+          </div>
         </div>
       </div>
     )

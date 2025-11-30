@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Character, CharacterRelationship
 from app.schemas.base import ApiResponse
 
@@ -21,7 +21,7 @@ router = APIRouter()
 def get_auto_detected_characters(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取自动识别的角色列表
@@ -63,7 +63,7 @@ def get_auto_detected_characters(
 def get_auto_detected_relationships(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取自动识别的关系列表
@@ -115,7 +115,7 @@ def confirm_auto_detected_character(
     work_id: str,
     character_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     确认自动识别的角色（将 is_auto_detected 标记为 False）
@@ -166,7 +166,7 @@ def confirm_auto_detected_relationship(
     work_id: str,
     relationship_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     确认自动识别的关系（将 is_auto_detected 标记为 False）

@@ -24,35 +24,58 @@ class BackendManager {
     return new Promise((resolve, reject) => {
       console.log('🚀 启动后端服务...');
 
-      // 获取 Python 路径
-      const pythonPath = this.getPythonPath();
-      
-      // 后端代码路径
-      const backendPath = this.getBackendPath();
+      // 获取后端可执行文件路径
+      const backendExecutable = this.getBackendExecutable();
       
       // 用户数据目录
       const userDataDir = this.getUserDataDir();
       
-      console.log(`   Python: ${pythonPath}`);
-      console.log(`   后端路径: ${backendPath}`);
+      console.log(`   后端可执行文件: ${backendExecutable}`);
       console.log(`   数据目录: ${userDataDir}`);
 
-      // 启动 FastAPI
-      this.process = spawn(pythonPath, [
-        '-m', 'uvicorn',
-        'app.main:app',
-        '--host', '127.0.0.1',
-        '--port', this.port.toString(),
-        '--log-level', 'info'
-      ], {
-        cwd: backendPath,
-        env: {
-          ...process.env,
-          PYTHONUNBUFFERED: '1',
-          USER_DATA_DIR: userDataDir,
-          AINOVEL_DATABASE_TYPE: 'sqlite'
-        }
-      });
+      // 启动后端服务
+      // 生产环境：直接运行打包后的可执行文件
+      // 开发环境：使用 Python + uvicorn
+      if (app.isPackaged) {
+        // 生产环境：运行打包后的可执行文件
+        // 可执行文件已经包含了所有依赖和 Python 运行时
+        this.process = spawn(backendExecutable, [
+          '--host', '127.0.0.1',
+          '--port', this.port.toString(),
+        ], {
+          env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            USER_DATA_DIR: userDataDir,
+            AINOVEL_DATABASE_TYPE: 'sqlite'
+          }
+        });
+      } else {
+        // 开发环境：使用 uv run 来确保使用项目的虚拟环境
+        const backendPath = this.getBackendPath();
+        
+        console.log(`   后端路径: ${backendPath}`);
+        console.log(`   使用 uv run 启动（确保使用项目虚拟环境）`);
+        
+        // 检查是否有 uv 命令
+        const uvPath = this.getUvPath();
+        
+        this.process = spawn(uvPath, [
+          'run', 'uvicorn',
+          'app.main:app',
+          '--host', '127.0.0.1',
+          '--port', this.port.toString(),
+          '--log-level', 'info'
+        ], {
+          cwd: backendPath,
+          env: {
+            ...process.env,
+            PYTHONUNBUFFERED: '1',
+            USER_DATA_DIR: userDataDir,
+            AINOVEL_DATABASE_TYPE: 'sqlite'
+          }
+        });
+      }
 
       // 监听输出
       this.process.stdout.on('data', (data) => {
@@ -99,36 +122,77 @@ class BackendManager {
    */
   stop() {
     if (this.process) {
-      console.log('🛑 停止后端服务...');
-      this.process.kill();
-      this.process = null;
-      this.isReady = false;
-      console.log('✅ 后端服务已停止');
+      try {
+        console.log('🛑 停止后端服务...');
+        
+        // 移除所有监听器，防止 EPIPE 错误
+        this.process.stdout.removeAllListeners();
+        this.process.stderr.removeAllListeners();
+        this.process.removeAllListeners();
+        
+        // 发送 SIGTERM 信号
+        this.process.kill('SIGTERM');
+        
+        // 等待一段时间后强制杀死
+        setTimeout(() => {
+          if (this.process && !this.process.killed) {
+            this.process.kill('SIGKILL');
+          }
+        }, 2000);
+        
+        this.process = null;
+        this.isReady = false;
+        console.log('✅ 后端服务已停止');
+      } catch (error) {
+        // 忽略停止时的错误
+        console.log('⚠️  后端停止时出现错误（已忽略）');
+      }
     }
   }
 
   /**
-   * 获取 Python 路径
+   * 获取后端可执行文件路径（生产环境）
+   */
+  getBackendExecutable() {
+    const platform = process.platform;
+    const backendDir = path.join(process.resourcesPath, 'backend');
+    
+    if (platform === 'win32') {
+      return path.join(backendDir, 'novelai-backend.exe');
+    } else {
+      return path.join(backendDir, 'novelai-backend');
+    }
+  }
+
+  /**
+   * 获取 uv 路径（仅开发环境使用）
+   */
+  getUvPath() {
+    // 开发环境：使用 uv 命令
+    // 优先检查是否有 uv 在 PATH 中
+    return 'uv';
+  }
+
+  /**
+   * 获取 Python 路径（仅开发环境使用，已废弃，改用 uv run）
    */
   getPythonPath() {
-    // 开发环境：使用系统 Python
+    // 开发环境：使用系统 Python 或 uv
     if (process.env.NODE_ENV === 'development' || !app.isPackaged) {
-      return 'python3';
+      // 优先使用 uv run python
+      if (process.platform !== 'win32') {
+        return 'python3';
+      } else {
+        return 'python';
+      }
     }
-
-    // 生产环境：使用打包的 Python
-    const platform = process.platform;
-    if (platform === 'win32') {
-      return path.join(process.resourcesPath, 'backend', 'python', 'python.exe');
-    } else if (platform === 'darwin') {
-      return path.join(process.resourcesPath, 'backend', 'python', 'bin', 'python3');
-    } else {
-      return path.join(process.resourcesPath, 'backend', 'python', 'bin', 'python3');
-    }
+    
+    // 生产环境不应该调用这个方法
+    throw new Error('生产环境不应使用 Python 路径');
   }
 
   /**
-   * 获取后端代码路径
+   * 获取后端代码路径（仅开发环境使用）
    */
   getBackendPath() {
     // 开发环境
@@ -136,9 +200,9 @@ class BackendManager {
       // 假设后端在 ../backend
       return path.join(__dirname, '..', '..', 'backend');
     }
-
-    // 生产环境
-    return path.join(process.resourcesPath, 'backend');
+    
+    // 生产环境不应该调用这个方法
+    throw new Error('生产环境不应使用后端代码路径');
   }
 
   /**
@@ -172,7 +236,8 @@ class BackendManager {
       
       // 尝试连接
       try {
-        const response = await fetch(`http://127.0.0.1:${this.port}/api/health`);
+        // 健康检查端点是 /health，不是 /api/health
+        const response = await fetch(`http://127.0.0.1:${this.port}/health`);
         if (response.ok) {
           this.isReady = true;
           return true;

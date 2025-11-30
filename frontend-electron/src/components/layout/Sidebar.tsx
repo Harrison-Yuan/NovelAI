@@ -13,7 +13,26 @@ import {
   Clock,
   Pencil,
   Trash2,
+  AlertCircle,
 } from 'lucide-react'
+
+// 格式化相对时间
+function formatRelativeTime(dateString: string): string {
+  const date = new Date(dateString)
+  const now = new Date()
+  const diffMs = now.getTime() - date.getTime()
+  const diffMins = Math.floor(diffMs / 60000)
+  const diffHours = Math.floor(diffMs / 3600000)
+  const diffDays = Math.floor(diffMs / 86400000)
+
+  if (diffMins < 1) return '刚刚'
+  if (diffMins < 60) return `${diffMins}分钟前`
+  if (diffHours < 24) return `${diffHours}小时前`
+  if (diffDays < 7) return `${diffDays}天前`
+  if (diffDays < 30) return `${Math.floor(diffDays / 7)}周前`
+  if (diffDays < 365) return `${Math.floor(diffDays / 30)}个月前`
+  return `${Math.floor(diffDays / 365)}年前`
+}
 
 // 右键菜单组件
 interface ContextMenuProps {
@@ -144,11 +163,21 @@ export function Sidebar() {
 
   const volumes = currentNovel?.volumes?.slice().sort((a, b) => a.order - b.order) || []
   const chapters = currentNovel?.chapters || []
-  const [openVolumeIds, setOpenVolumeIds] = useState<Record<string, boolean>>({})
+  // 卷折叠状态（持久化到 localStorage）
+  const [openVolumeIds, setOpenVolumeIds] = useState<Record<string, boolean>>(() => {
+    if (!currentNovel?.id) return {}
+    try {
+      const saved = localStorage.getItem(`volume_state_${currentNovel.id}`)
+      return saved ? JSON.parse(saved) : {}
+    } catch {
+      return {}
+    }
+  })
   const [loadedVolumeIds, setLoadedVolumeIds] = useState<Record<string, boolean>>({}) // 记录已加载章节的卷
   const [volumeHasMore, setVolumeHasMore] = useState<Record<string, boolean>>({}) // 记录卷是否还有更多章节
   const [loadingMoreVolumeIds, setLoadingMoreVolumeIds] = useState<Record<string, boolean>>({}) // 记录正在加载更多的卷
   const [activeVolumeId, setActiveVolumeId] = useState<string | null>(null)
+  const [isInitialized, setIsInitialized] = useState(false) // 标记是否已初始化
   const [query, setQuery] = useState('')
   const [editingVolumeId, setEditingVolumeId] = useState<string | null>(null)
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null)
@@ -160,6 +189,49 @@ export function Sidebar() {
     id: string
     title: string
   } | null>(null)
+
+  // 切换作品时重置初始化状态
+  useEffect(() => {
+    setIsInitialized(false)
+    setLoadedVolumeIds({})
+    setVolumeHasMore({})
+  }, [currentNovel?.id])
+
+  // 初始化时自动加载已展开卷的章节
+  useEffect(() => {
+    if (!currentNovel?.id || isInitialized) return
+    
+    const loadOpenVolumes = async () => {
+      const openVolumes = Object.entries(openVolumeIds)
+        .filter(([_, isOpen]) => isOpen)
+        .map(([volumeId]) => volumeId)
+      
+      if (openVolumes.length === 0) {
+        setIsInitialized(true)
+        return
+      }
+      
+      // 并行加载所有已展开的卷
+      await Promise.all(
+        openVolumes.map(async (volumeId) => {
+          if (!loadedVolumeIds[volumeId]) {
+            console.log(`📖 初始化加载卷 ${volumeId} 的章节...`)
+            try {
+              const result = await loadVolumeChapters(volumeId, 1)
+              setLoadedVolumeIds((s) => ({ ...s, [volumeId]: true }))
+              setVolumeHasMore((s) => ({ ...s, [volumeId]: result.hasMore }))
+            } catch (error) {
+              console.error(`加载卷 ${volumeId} 失败:`, error)
+            }
+          }
+        })
+      )
+      
+      setIsInitialized(true)
+    }
+    
+    loadOpenVolumes()
+  }, [currentNovel?.id, openVolumeIds, loadedVolumeIds, isInitialized, loadVolumeChapters])
 
   // 获取卷下的所有章节（不受搜索过滤影响，用于验证卷是否为空）
   const getChaptersByVolume = (volumeId: string) =>
@@ -284,7 +356,7 @@ export function Sidebar() {
         ) : !isLoadingChapters ? (
           <div className="space-y-1">
             {volumes.map((v) => {
-              const open = openVolumeIds[v.id] ?? true
+              const open = openVolumeIds[v.id] ?? false  // 默认收起
               const list = filteredChaptersByVolume(v.id)
               return (
                 <div key={v.id}>
@@ -304,8 +376,14 @@ export function Sidebar() {
                     <button
                       onClick={async () => {
                         const willOpen = !open
-                        setOpenVolumeIds((s) => ({ ...s, [v.id]: willOpen }))
+                        const newState = { ...openVolumeIds, [v.id]: willOpen }
+                        setOpenVolumeIds(newState)
                         setActiveVolumeId(v.id)
+                        
+                        // 持久化折叠状态
+                        if (currentNovel?.id) {
+                          localStorage.setItem(`volume_state_${currentNovel.id}`, JSON.stringify(newState))
+                        }
                         
                         // 懒加载：展开卷时才加载第一页章节
                         if (willOpen && !loadedVolumeIds[v.id]) {
@@ -425,7 +503,24 @@ export function Sidebar() {
                                     <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                                   )}
                                 </div>
-                                <div className="text-xs text-muted-foreground">{(chapter.wordCount || 0).toLocaleString()} 字</div>
+                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                  {/* 字数显示 */}
+                                  {chapter.wordCount > 0 ? (
+                                    <span>{chapter.wordCount.toLocaleString()} 字</span>
+                                  ) : (
+                                    <span className="flex items-center gap-1 text-orange-500">
+                                      <AlertCircle className="h-3 w-3" />
+                                      空
+                                    </span>
+                                  )}
+                                  
+                                  {/* 最后修改时间（相对时间）*/}
+                                  {chapter.updatedAt && (
+                                    <span title={new Date(chapter.updatedAt).toLocaleString()}>
+                                      {formatRelativeTime(chapter.updatedAt)}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </button>
                           </div>

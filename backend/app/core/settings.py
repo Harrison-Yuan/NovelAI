@@ -263,8 +263,11 @@ ALIPAY_NOTIFY_URL = settings.get("AINOVEL_ALIPAY_NOTIFY_URL", "", str)
 ALIPAY_RETURN_URL = settings.get("AINOVEL_ALIPAY_RETURN_URL", "", str)
 ALIPAY_SANDBOX = settings.get("AINOVEL_ALIPAY_SANDBOX", True, bool)
 
-# 微信支付配置
+# 微信开放平台配置（用于扫码登录）
 WECHAT_APP_ID = settings.get("AINOVEL_WECHAT_APP_ID", "", str)
+WECHAT_APP_SECRET = settings.get("AINOVEL_WECHAT_APP_SECRET", "", str)
+
+# 微信支付配置
 WECHAT_MCH_ID = settings.get("AINOVEL_WECHAT_MCH_ID", "", str)
 WECHAT_MCH_PRIVATE_KEY = settings.get("AINOVEL_WECHAT_MCH_PRIVATE_KEY", "", str)
 WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER = settings.get("AINOVEL_WECHAT_MCH_CERTIFICATE_SERIAL_NUMBER", "", str)

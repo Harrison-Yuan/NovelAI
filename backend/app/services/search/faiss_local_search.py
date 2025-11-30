@@ -3,6 +3,7 @@ Faiss 本地向量搜索服务
 完全模仿 Cursor 的本地向量搜索实现
 """
 
+import os
 import asyncio
 import sqlite3
 import numpy as np

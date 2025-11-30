@@ -30,8 +30,11 @@ class AutoRelationshipDetectorV2:
     """
     
     def __init__(self, unified_index=None):
+        import os
         self.unified_index = unified_index  # 统一抽象索引中枢
-        self.faiss_db_path = "./data/faiss/metadata.db"
+        # 使用统一的 Faiss 数据库路径
+        user_data_dir = os.getenv('USER_DATA_DIR', os.path.expanduser('~/.novelai'))
+        self.faiss_db_path = os.path.join(user_data_dir, 'faiss_index.db')
     
     async def analyze_work_relationships(
         self,
@@ -157,7 +160,7 @@ class AutoRelationshipDetectorV2:
             # 查询该作品的所有章节索引
             cursor.execute("""
                 SELECT chapter_id, metadata
-                FROM faiss_index
+                FROM vector_entries
                 WHERE work_id = ? AND user_id = ?
             """, (work_id, user_id))
             

@@ -1,4 +1,7 @@
 import axios, { AxiosInstance, AxiosError } from 'axios'
+import { toast } from '@/stores/toast.store'
+import { handleApiError } from '@/api/error-handler'
+import { useAuthStore } from '@/stores/auth.store'
 
 // API 配置
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
@@ -15,13 +18,37 @@ export const apiClient: AxiosInstance = axios.create({
 // 请求拦截器
 apiClient.interceptors.request.use(
   (config) => {
-    // 从 localStorage 获取 token
-    const token = localStorage.getItem('authToken')
+    // 优先从 authStore 获取 token（确保使用最新的 token）
+    // 如果 store 中没有，再从 localStorage 读取（兼容旧代码）
+    let token: string | null = useAuthStore.getState().token
+    
+    // 如果 store 中没有 token，尝试从 localStorage 读取
+    if (!token) {
+      token = localStorage.getItem('authToken')
+    }
+    
     if (token) {
+      // 确保 token 格式正确（去除可能的空格）
+      token = token.trim()
       config.headers.Authorization = `Bearer ${token}`
-      console.log('🔑 API 请求携带 token:', token.substring(0, 20) + '...')
+      if (import.meta.env.DEV) {
+        console.log('🔑 API 请求携带 token:', {
+          url: config.url,
+          method: config.method,
+          tokenPreview: token.substring(0, 20) + '...',
+          tokenLength: token.length,
+          headerValue: `Bearer ${token.substring(0, 20)}...`
+        })
+      }
     } else {
-      console.warn('⚠️ API 请求未携带 token')
+      if (import.meta.env.DEV) {
+        console.warn('⚠️ API 请求未携带 token:', {
+          url: config.url,
+          method: config.method,
+          storeToken: useAuthStore.getState().token,
+          localStorageToken: localStorage.getItem('authToken')
+        })
+      }
     }
     
     // 如果是 FormData，删除 Content-Type 头，让 axios 自动处理 multipart/form-data
@@ -49,7 +76,7 @@ apiClient.interceptors.response.use(
   (response) => {
     return response
   },
-  (error: AxiosError<ApiErrorResponse>) => {
+  async (error: AxiosError<ApiErrorResponse>) => {
     // 提取后端返回的错误信息
     const errorData = error.response?.data
     const backendMessage = errorData?.detail || errorData?.message
@@ -61,7 +88,15 @@ apiClient.interceptors.response.use(
       status: error.response?.status,
       message: error.message,
       backendMessage,
-      response: error.response?.data
+      response: error.response?.data,
+      requestHeaders: error.config?.headers,
+      // 检查 Authorization 头是否正确设置
+      hasAuthHeader: !!error.config?.headers?.Authorization,
+      authHeaderPreview: error.config?.headers?.Authorization 
+        ? (typeof error.config.headers.Authorization === 'string' 
+          ? error.config.headers.Authorization.substring(0, 30) + '...' 
+          : String(error.config.headers.Authorization))
+        : 'missing'
     })
 
     // 将后端错误信息附加到 error 对象上，方便前端组件使用
@@ -72,33 +107,68 @@ apiClient.interceptors.response.use(
     if (error.response) {
       switch (error.response.status) {
         case 401:
-          // 未授权，清除 token 并跳转登录
-          console.error('🔒 未授权，清除 token')
-          localStorage.removeItem('authToken')
-          window.location.href = '/login'
+          // 检查是否是旧格式token错误（需要重新登录获取新格式token）
+          // 调试：打印完整的错误信息
+          if (import.meta.env.DEV) {
+            console.log('🔍 401错误详情:', {
+              backendMessage,
+              errorData,
+              fullResponse: error.response?.data
+            })
+          }
+          
+          const isOldTokenFormat = backendMessage && (
+            backendMessage.includes('Token格式已过期') ||
+            backendMessage.includes('重新登录获取新格式') ||
+            backendMessage.includes('用户ID为6位UUID') ||
+            backendMessage.includes('格式已过期')
+          )
+          
+          if (isOldTokenFormat) {
+            // 旧格式token，自动清除并提示重新登录
+            console.warn('🔒 检测到旧格式token，自动清除并提示重新登录', { backendMessage })
+            const { useAuthStore } = await import('@/stores/auth.store')
+            const clearAuth = useAuthStore.getState().clearAuth
+            clearAuth()
+            // 强制清除所有可能的存储
+            localStorage.removeItem('authToken')
+            localStorage.removeItem('auth-storage')
+            localStorage.removeItem('user')
+            // 等待一下确保清除完成
+            await new Promise(resolve => setTimeout(resolve, 100))
+            toast.error('Token格式已过期，请重新登录获取新格式的token')
+          } else {
+            // 其他401错误，显示错误提示但不自动清除
+            console.error('🔒 未授权，显示错误提示', { backendMessage })
+            toast.error(backendMessage || '登录已过期，请重新登录')
+          }
           break
         case 403:
-          console.error('🚫 没有权限访问该资源:', backendMessage || '无权限')
+          toast.error(backendMessage || '没有权限访问该资源')
           break
         case 404:
-          console.error('🔍 请求的资源不存在:', backendMessage || '资源不存在')
+          toast.error(backendMessage || '请求的资源不存在')
           break
         case 400:
-          console.error('⚠️ 请求参数错误:', backendMessage || '参数错误')
+          toast.error(backendMessage || '请求参数错误，请检查输入')
           break
         case 500:
-          console.error('💥 服务器错误:', backendMessage || '服务器内部错误')
+          toast.error(backendMessage || '服务器错误，请稍后重试')
           break
         default:
-          console.error('⚠️ 请求失败:', backendMessage || error.message)
+          toast.error(backendMessage || error.message || '请求失败，请重试')
       }
     } else if (error.request) {
+      const networkError = `网络连接失败，请检查网络连接`
       console.error('🌐 网络错误，请检查：')
       console.error('  1. 后端服务是否运行在', API_BASE_URL)
       console.error('  2. CORS 配置是否正确')
       console.error('  3. 网络连接是否正常')
+      toast.error(networkError)
     } else {
+      const configError = handleApiError(error) || '请求配置错误'
       console.error('⚙️ 请求配置错误:', error.message)
+      toast.error(configError)
     }
     return Promise.reject(error)
   }

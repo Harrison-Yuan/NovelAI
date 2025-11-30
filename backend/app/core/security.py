@@ -4,15 +4,28 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from app.core.settings import SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
 
-# 重用auth.py中的密码上下文
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# 配置密码上下文，禁用 bcrypt 的自动检测以避免初始化错误
+pwd_context = CryptContext(
+    schemes=["bcrypt"],
+    deprecated="auto",
+    bcrypt__default_rounds=12,
+    bcrypt__default_ident="2b"  # 使用 2b 版本，避免 wrap bug 检测
+)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """验证密码"""
+    # bcrypt 限制密码长度为 72 字节，按字节截断
+    password_bytes = plain_password.encode('utf-8')
+    if len(password_bytes) > 72:
+        plain_password = password_bytes[:72].decode('utf-8', errors='ignore')
     return pwd_context.verify(plain_password, hashed_password)
 
 def get_password_hash(password: str) -> str:
     """生成密码哈希"""
+    # bcrypt 限制密码长度为 72 字节，按字节截断
+    password_bytes = password.encode('utf-8')
+    if len(password_bytes) > 72:
+        password = password_bytes[:72].decode('utf-8', errors='ignore')
     return pwd_context.hash(password)
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:

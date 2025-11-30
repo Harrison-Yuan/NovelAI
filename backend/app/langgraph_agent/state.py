@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class NovelContext(BaseModel):
     """小说上下文信息"""
     work_id: Optional[str] = Field(None, description="作品ID")
-    user_id: int = Field(..., description="用户ID")
+    user_id: str = Field(..., description="用户ID（6位UUID字符串）")
     current_chapter: Optional[str] = Field(None, description="当前章节ID (6位UUID)")
     current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
     selected_text: Optional[str] = Field(None, description="选中的文本")
@@ -59,7 +59,7 @@ class AgentState(TypedDict, total=False):
     所有节点共享的状态
     """
     # 基础信息
-    user_id: int
+    user_id: str  # 6位UUID字符串
     session_id: str
     user_input: str
     
@@ -107,7 +107,7 @@ class AgentState(TypedDict, total=False):
 
 def create_initial_state(
     user_input: str,
-    user_id: int,
+    user_id: str,  # 6位UUID字符串
     session_id: str,
     context: Optional[NovelContext] = None,
     max_iterations: int = 10

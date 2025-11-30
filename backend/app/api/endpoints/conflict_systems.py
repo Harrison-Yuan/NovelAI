@@ -6,7 +6,7 @@ import json
 import asyncio
 
 from app.core.logging_config import get_logger
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.conflict_system import (
     ConflictSystemCreate, ConflictSystemUpdate, ConflictSystemResponse,
     ConflictSystemApiResponse, ConflictSystemListResponse,
@@ -31,7 +31,7 @@ validate_conflict_system_ownership = validate_resource_ownership(WorkConflictSys
 def create_conflict_system(
     conflict_data: ConflictSystemCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新的矛盾体系
@@ -100,7 +100,7 @@ def create_conflict_system(
 def get_work_conflict_system(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品的矛盾体系
@@ -149,7 +149,7 @@ def update_conflict_system(
     system_id: int,
     conflict_data: ConflictSystemUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新矛盾体系
@@ -209,7 +209,7 @@ def update_conflict_system(
 def delete_conflict_system(
     system_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除矛盾体系
@@ -255,7 +255,7 @@ def save_simplified_conflict_system(
     work_id: str,
     conflict_data: SimplifiedConflictSystemUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     保存简化的矛盾体系数据（与前端ConflictData接口对应）
@@ -380,7 +380,7 @@ def save_simplified_conflict_system(
 def get_simplified_conflict_system(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取简化的矛盾体系数据（与前端ConflictData接口对应）
@@ -447,7 +447,7 @@ def get_simplified_conflict_system(
 def analyze_conflict_system(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     分析矛盾体系的完整性和质量

@@ -235,10 +235,11 @@ async def update_chapter(
         pm = get_project_manager()
         pm.update_chapter(chapter_path, request.content)
         
-        # 触发索引更新
+        # 触发索引更新（使用 NST）
         try:
             from app.services.core.unified_abstract_index import get_unified_abstract_index
-            unified_index = await get_unified_abstract_index()
+            
+            unified_index = await get_unified_abstract_index(db=db)
             
             # 读取更新后的章节
             chapter_data = pm.read_chapter(chapter_path)

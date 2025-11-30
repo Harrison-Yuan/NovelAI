@@ -21,7 +21,6 @@ import threading
 from collections import defaultdict, deque
 
 from app.core.logging_config import get_logger
-from app.services.search.chapter_indexer import get_chapter_indexer
 from app.services.search.faiss_local_search import get_faiss_search
 from app.services.search.hybrid_search import get_hybrid_search_service
 from app.models import Chapter, Work, User
@@ -779,20 +778,27 @@ class CursorLikeIndexer:
             entry.status = IndexStatus.INDEXING
             await self._save_index_entry(entry)
             
-            # 调用实际的索引服务
-            indexer = await get_chapter_indexer()
-            result = await indexer.index_chapter(
-                chapter_id=entry.chapter_id,
-                work_id=entry.work_id,
-                user_id=entry.user_id,
-                title=entry.title,
-                content=entry.blocks[0].content if entry.blocks else "",  # 简化
-                word_count=entry.word_count,
-                force=False
-            )
+            # 使用统一抽象索引（使用 NST）
+            from app.services.core.unified_abstract_index import get_unified_abstract_index
+            from app.db.session import SessionLocal
+            
+            # 创建数据库会话用于 LLM provider
+            db = SessionLocal()
+            try:
+                unified_index = await get_unified_abstract_index(db=db)
+                result = await unified_index.index_chapter(
+                    chapter_id=entry.chapter_id,
+                    work_id=entry.work_id,
+                    user_id=entry.user_id,
+                    title=entry.title,
+                    content=entry.blocks[0].content if entry.blocks else "",
+                    word_count=entry.word_count
+                )
+            finally:
+                db.close()
             
             # 更新状态
-            if result.get('status') == 'indexed':
+            if result.get('success'):
                 entry.status = IndexStatus.COMPLETED
                 entry.indexed_at = datetime.now()
             else:

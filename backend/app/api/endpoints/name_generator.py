@@ -4,7 +4,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, TokenUser
 from app.models import User
 from app.core.settings import DEEPSEEK_API_KEY
 from app.config.name_config import get_surnames, get_category_config
@@ -46,7 +46,7 @@ class RandomSurnameResponse(BaseModel):
 @router.post("/generate", response_model=NameGenerateResponse)
 async def generate_names(
     request: NameGenerateRequest,
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """生成名字"""
     try:
@@ -278,7 +278,7 @@ async def generate_names(
 @router.post("/random-surname", response_model=RandomSurnameResponse)
 async def get_random_surname(
     request: RandomSurnameRequest,
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取随机姓氏"""
     try:

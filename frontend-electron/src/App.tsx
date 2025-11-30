@@ -14,10 +14,12 @@ import { SettingPanel } from './components/setting/SettingPanel'
 import { OutlinePanel } from './components/outline/OutlinePanel'
 import { ConflictPanel } from './components/conflict/ConflictPanel'
 import { PlotPanel } from './components/plot/PlotPanel'
+import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
 import { isEmptyContent } from './utils/wordCount'
+import { ToastContainer } from './components/ui/toast'
 
 function App() {
   const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
@@ -104,6 +106,9 @@ function App() {
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">
+      {/* Toast 提示容器 */}
+      <ToastContainer />
+      
       {/* 自定义标题栏（标签页 + 用户菜单） */}
       <TabBar />
       
@@ -150,6 +155,18 @@ function App() {
         )}
         {currentView === 'editor' && activeTool === 'plots' && currentNovel && (
           <PlotPanel workId={currentNovel.id} />
+        )}
+        {currentView === 'editor' && activeTool === 'foreshadowing' && currentNovel && (
+          <ForeshadowingPanel 
+            workId={currentNovel.id}
+            onChapterClick={(chapterId) => {
+              // 查找并切换到指定章节
+              const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
+              if (chapter) {
+                setCurrentChapter(chapter)
+              }
+            }}
+          />
         )}
         {currentView === 'editor' && activeTool === 'worldbuilding' && currentNovel && (
           <SettingPanel workId={currentNovel.id} />

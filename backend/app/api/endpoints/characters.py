@@ -6,7 +6,7 @@ from datetime import datetime
 import json
 from loguru import logger
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, TokenUser
 from app.schemas.base import ApiResponse, PaginatedResponse
 from app.schemas.character import (
     CharacterCreateRequest, 
@@ -29,7 +29,7 @@ validate_character_ownership = validate_resource_ownership(Character)
 async def create_character(
     character_data: CharacterCreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     创建新角色
@@ -136,7 +136,7 @@ def get_characters(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取角色列表 - 只返回当前用户的角色
@@ -189,7 +189,7 @@ def get_characters(
 @router.get("/{character_id}", response_model=ApiResponse)
 def get_character(
     character_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: TokenUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -264,7 +264,7 @@ def update_character(
     character_id: str,
     character_data: CharacterUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     更新角色 - 通过所有权验证器确保只能更新自己的角色
@@ -343,7 +343,7 @@ def update_character(
 async def delete_character(
     character_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     删除角色（级联删除）
@@ -457,7 +457,7 @@ def update_character_section(
     section: str,
     section_data: CharacterSectionUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     部分更新角色的某个部分
@@ -665,7 +665,7 @@ def generate_character_content(
 def get_character_relationships(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取作品中角色关系图 - 只返回当前用户作品中的角色
@@ -837,7 +837,7 @@ def create_category(
     work_id: Optional[str] = None,
     order: int = 0,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """创建角色分类"""
     try:
@@ -885,7 +885,7 @@ def create_category(
 def get_categories(
     work_id: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取角色分类列表"""
     try:
@@ -922,7 +922,7 @@ def update_category(
     name: Optional[str] = None,
     order: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """更新角色分类"""
     try:
@@ -963,7 +963,7 @@ def update_category(
 def delete_category(
     category_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """删除角色分类"""
     try:
@@ -1015,7 +1015,7 @@ async def search_characters(
     work_id: Optional[str] = None,
     top_k: int = 5,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """语义搜索角色"""
     try:
@@ -1051,7 +1051,7 @@ async def search_characters(
 def get_character_chapters(
     character_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """获取角色出现的章节列表"""
     try:
@@ -1111,7 +1111,7 @@ def add_character_to_chapter(
     character_id: str,
     chapter_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """添加角色到章节"""
     try:
@@ -1172,7 +1172,7 @@ def remove_character_from_chapter(
     character_id: str,
     chapter_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """从章节中移除角色"""
     try:
@@ -1213,7 +1213,7 @@ async def update_character_field(
     field: str,
     value: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """快速更新角色单个字段（用于自动保存）"""
     try:
@@ -1323,7 +1323,7 @@ async def update_character_field(
 def rescan_character_mentions(
     work_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     重新扫描作品的所有章节，检测角色提及

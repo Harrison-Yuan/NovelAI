@@ -4,10 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import Optional
 from pydantic import BaseModel
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, TokenUser
 from app.models import User
 from app.core.logging_config import get_logger
-from app.services.search.novel_context_manager import get_context_manager
 from app.schemas.base import ApiResponse
 
 logger = get_logger(__name__)
@@ -32,10 +31,10 @@ class SearchResponse(BaseModel):
 @router.post("/search", response_model=ApiResponse)
 async def search_chapters(
     request: SearchRequest,
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    搜索章节
+    搜索章节（使用混合搜索：Faiss + BM25）
     
     - **query**: 搜索查询
     - **work_id**: 作品ID
@@ -43,25 +42,39 @@ async def search_chapters(
     - **include_content**: 是否包含详细内容（默认False）
     """
     try:
-        # 获取上下文管理器
-        context_manager = await get_context_manager()
+        # 使用 Cursor 风格索引器进行搜索
+        from app.services.search.cursor_like_indexer import get_cursor_like_indexer
         
-        # 获取相关上下文
-        context = await context_manager.get_relevant_context(
+        cursor_indexer = await get_cursor_like_indexer()
+        results = await cursor_indexer.search_local(
             query=request.query,
             work_id=request.work_id,
             user_id=current_user.id,
-            max_chapters=request.max_results,
-            include_content=request.include_content
+            limit=request.max_results
         )
+        
+        # 格式化结果
+        formatted_results = []
+        for result in results:
+            item = {
+                "chapter_id": result.get("chapter_id"),
+                "title": result.get("title"),
+                "score": result.get("score", 0.0)
+            }
+            
+            if request.include_content:
+                item["content"] = result.get("content", "")
+                item["metadata"] = result.get("metadata", {})
+            
+            formatted_results.append(item)
         
         return {
             "success": True,
             "message": "搜索成功",
             "data": {
                 "query": request.query,
-                "context": context,
-                "results_count": request.max_results
+                "results": formatted_results,
+                "results_count": len(formatted_results)
             }
         }
         
@@ -76,16 +89,21 @@ async def search_chapters(
 @router.get("/search/analyze")
 async def analyze_query(
     query: str = Query(..., description="查询文本"),
-    current_user: User = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    分析查询意图
+    分析查询意图（简化版）
     
     - **query**: 查询文本
     """
     try:
-        context_manager = await get_context_manager()
-        analysis = await context_manager.analyze_query(query)
+        # 简单的查询分析
+        analysis = {
+            "query": query,
+            "query_length": len(query),
+            "has_keywords": bool(query.strip()),
+            "search_type": "hybrid"  # 使用混合搜索
+        }
         
         return {
             "success": True,
