@@ -19,6 +19,10 @@ class NovelContext(BaseModel):
     writing_style: Optional[str] = Field(None, description="写作风格")
     novel_genre: Optional[str] = Field(None, description="小说类型")
     model: Optional[str] = Field("deepseek", description="使用的模型: deepseek, gpt-4o")
+    memory_snippets: List[str] = Field(
+        default_factory=list,
+        description="从 Cognee 检索到的相关记忆片段（世界观/人物/时间线等）",
+    )
 
 
 class EditOperation(BaseModel):

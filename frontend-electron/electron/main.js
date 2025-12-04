@@ -72,12 +72,14 @@ function createMainWindow() {
 
 // 应用准备就绪
 app.whenReady().then(async () => {
-  // 检查是否禁用自动启动后端（开发环境可以通过环境变量控制）
-  const disableAutoBackend = process.env.DISABLE_AUTO_BACKEND === 'true'
+  // 开发环境默认不自动启动后端（需要手动启动）
+  // 生产环境仍然自动启动后端
+  const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND === 'true'
   
-  if (disableAutoBackend && isDev) {
-    console.log('⚠️  已禁用自动启动后端（DISABLE_AUTO_BACKEND=true）')
-    console.log('💡 提示：请手动启动后端服务，或移除 DISABLE_AUTO_BACKEND 环境变量')
+  if (!shouldAutoStartBackend) {
+    console.log('ℹ️  开发模式：不自动启动后端服务')
+    console.log('💡 提示：请手动启动后端服务（cd backend && ./start-dev.sh）')
+    console.log('💡 如需自动启动，设置环境变量: ENABLE_AUTO_BACKEND=true')
     createMainWindow()
     return
   }
@@ -115,11 +117,14 @@ app.whenReady().then(async () => {
   })
 })
 
-// 应用退出前停止后端
+// 应用退出前停止后端（仅当后端是由 Electron 启动的）
 app.on('before-quit', () => {
   try {
-    console.log('🛑 应用退出，停止后端服务...')
-    backendManager.stop()
+    // 只有后端进程存在时才停止
+    if (backendManager.process) {
+      console.log('🛑 应用退出，停止后端服务...')
+      backendManager.stop()
+    }
   } catch (error) {
     // 忽略退出时的错误
   }

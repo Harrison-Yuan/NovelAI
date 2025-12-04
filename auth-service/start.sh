@@ -1,7 +1,8 @@
 #!/bin/bash
 
-# AINovel 服务器后端启动脚本
-# 自动启动 PostgreSQL Docker 服务
+# AINovel Auth-Service 启动脚本
+# 自动启动 PostgreSQL 和 Redis Docker 服务
+# 支持 RS256 公钥/私钥方案（推荐）
 
 set -e
 
@@ -24,14 +25,31 @@ fi
 
 # 加载环境变量
 # 使用更安全的方式加载，避免 JSON 数组等特殊字符导致的问题
+echo "📋 加载环境变量..."
 set -a
-if ! source .env 2>/dev/null; then
-    echo "⚠️  警告: 加载 .env 文件时出现问题"
-    echo "请检查 .env 文件中的 JSON 数组格式是否正确（需要用引号包裹）"
-    echo "示例: AINOVEL_CORS_ORIGINS='[\"http://localhost:5173\"]'"
+# 先尝试加载，捕获错误信息
+ENV_ERROR=$(source .env 2>&1)
+ENV_EXIT_CODE=$?
+set +a
+
+if [ $ENV_EXIT_CODE -ne 0 ]; then
+    echo "❌ 加载 .env 文件失败"
+    echo ""
+    echo "错误信息:"
+    echo "$ENV_ERROR" | head -10
+    echo ""
+    echo "常见问题："
+    echo "  1. 值中包含空格但未使用引号"
+    echo "  2. 值中包含特殊字符（如括号、百分号）但未使用引号"
+    echo "  3. JSON 数组格式错误"
+    echo ""
+    echo "修复建议："
+    echo "  - 包含空格的值需要用引号包裹，如: AINOVEL_PROJECT_NAME=\"AINovel Authentication Service\""
+    echo "  - 包含特殊字符的值需要用引号包裹，如: AINOVEL_LOG_FORMAT=\"%(asctime)s - %(name)s - %(levelname)s - %(message)s\""
+    echo "  - JSON 数组需要用引号包裹，如: AINOVEL_CORS_ORIGINS='[\"http://localhost:5173\"]'"
     exit 1
 fi
-set +a
+echo "✅ 环境变量加载成功"
 
 # 检查 Docker 是否运行
 if ! command -v docker &> /dev/null; then
@@ -187,11 +205,56 @@ echo ""
 echo "📦 检查依赖..."
 uv sync
 
+# 定义端口（在检查配置之前定义，以便在提示中使用）
+PORT="${BACKEND_PORT:-8887}"
+
+# 检查RSA密钥配置（RS256算法）
+echo "🔐 检查认证配置..."
+ALGORITHM="${AINOVEL_ALGORITHM:-RS256}"
+echo "   算法: ${ALGORITHM}"
+
+if [ "$ALGORITHM" = "RS256" ]; then
+    echo "   ✅ 使用RS256算法（公钥/私钥方案，推荐）"
+    
+    # 确定密钥目录（使用与settings.py相同的逻辑）
+    if [ -n "$USER_DATA_DIR" ]; then
+        DATA_DIR="$USER_DATA_DIR"
+    else
+        DATA_DIR="$HOME/.novelai"
+    fi
+    RSA_KEYS_DIR="$DATA_DIR/rsa_keys"
+    PRIVATE_KEY_PATH="${AINOVEL_PRIVATE_KEY_PATH:-$RSA_KEYS_DIR/private_key.pem}"
+    
+    # 创建密钥目录
+    mkdir -p "$(dirname "$PRIVATE_KEY_PATH")"
+    
+    # 检查密钥文件是否存在
+    if [ ! -f "$PRIVATE_KEY_PATH" ]; then
+        echo "   ℹ️  私钥文件不存在，将在首次启动时自动生成"
+        echo "   密钥将保存到: $PRIVATE_KEY_PATH"
+    else
+        echo "   ✅ 私钥文件已存在: $PRIVATE_KEY_PATH"
+    fi
+    
+    # 显示公钥获取提示
+    echo "   💡 接入平台可通过以下方式获取公钥："
+    echo "      - API: GET http://localhost:${PORT}/api/config/public-key"
+    echo "      - SDK会自动获取（推荐）"
+else
+    echo "   ⚠️  使用${ALGORITHM}算法"
+    if [ "$ALGORITHM" = "HS256" ]; then
+        if [ -z "$AINOVEL_SECRET_KEY" ] || [ "$AINOVEL_SECRET_KEY" = "your-secret-key-here-change-this-in-production" ]; then
+            echo "   ⚠️  警告: HS256算法需要配置AINOVEL_SECRET_KEY"
+            echo "   💡 建议切换到RS256算法（无需共享密钥，更安全）"
+        else
+            echo "   ✅ SECRET_KEY已配置"
+        fi
+    fi
+fi
+echo ""
+
 # 创建日志目录
 mkdir -p logs
-
-# 定义端口
-PORT=8887
 
 # 检查并清理端口占用
 echo "🔍 检查端口 ${PORT} 占用情况..."
@@ -227,10 +290,20 @@ fi
 echo ""
 
 # 启动服务
-echo "🚀 启动服务..."
+echo "🚀 启动 Auth-Service..."
 echo "   地址: http://0.0.0.0:${PORT}"
 echo "   文档: http://localhost:${PORT}/docs"
 echo "   健康检查: http://localhost:${PORT}/health"
+echo "   公钥端点: http://localhost:${PORT}/api/config/public-key"
+echo ""
+echo "服务信息:"
+echo "   算法: ${ALGORITHM}"
+if [ "$ALGORITHM" = "RS256" ]; then
+    if [ -n "$RSA_KEYS_DIR" ]; then
+        echo "   密钥目录: $RSA_KEYS_DIR"
+    fi
+    echo "   💡 接入平台配置: AINOVEL_AUTH_SERVICE_URL=http://localhost:${PORT}"
+fi
 echo ""
 echo "按 Ctrl+C 停止服务"
 echo "=========================================="

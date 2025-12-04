@@ -60,6 +60,17 @@ class BackendManager {
         // 检查是否有 uv 命令
         const uvPath = this.getUvPath();
         
+        // 构建环境变量，确保包含必要的配置
+        const env = {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          USER_DATA_DIR: userDataDir,
+          AINOVEL_DATABASE_TYPE: 'sqlite',
+          // 确保 auth-service 配置正确
+          AINOVEL_AUTH_SERVICE_URL: process.env.AINOVEL_AUTH_SERVICE_URL || 'http://localhost:8887',
+          AINOVEL_ALGORITHM: process.env.AINOVEL_ALGORITHM || 'RS256',
+        };
+        
         this.process = spawn(uvPath, [
           'run', 'uvicorn',
           'app.main:app',
@@ -68,12 +79,7 @@ class BackendManager {
           '--log-level', 'info'
         ], {
           cwd: backendPath,
-          env: {
-            ...process.env,
-            PYTHONUNBUFFERED: '1',
-            USER_DATA_DIR: userDataDir,
-            AINOVEL_DATABASE_TYPE: 'sqlite'
-          }
+          env: env
         });
       }
 

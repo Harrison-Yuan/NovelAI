@@ -72,10 +72,24 @@ class CORSHeaderMiddleware(BaseHTTPMiddleware):
 class RequestBodyMiddleware(BaseHTTPMiddleware):
     """解析请求体并将其添加到request.state.body中"""
     
+    def _receive_factory(self, body_bytes: bytes):
+        """创建请求体接收函数工厂，用于重置请求体"""
+        _consumed = False  # 标记是否已消费，防止无限循环
+        
+        async def receive():
+            nonlocal _consumed
+            if _consumed:
+                # 已经消费过，返回空数据表示结束
+                return {"type": "http.request", "body": b""}
+            _consumed = True
+            # 返回数据并标记没有更多数据
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
+        return receive
+    
     async def dispatch(self, request: Request, call_next) -> Response:
         """处理请求并解析请求体"""
-        # 只处理POST请求，且Content-Type为application/json
-        if request.method == "POST":
+        # 只处理POST/PUT/PATCH请求，且Content-Type为application/json
+        if request.method in ["POST", "PUT", "PATCH"]:
             content_type = request.headers.get("content-type", "")
             
             # 只解析 JSON 请求，跳过 multipart/form-data 和其他类型
@@ -89,9 +103,10 @@ class RequestBodyMiddleware(BaseHTTPMiddleware):
                         body = json.loads(body_str)
                         # 将解析后的请求体存储在request.state中
                         request.state.json_body = body
-                        logger.debug(f"已解析请求体: {body}")
+                        # 重置请求体，使其可以再次被读取
+                        request._receive = self._receive_factory(body_bytes)
                 except Exception as e:
-                    logger.error(f"解析JSON请求体失败: {str(e)}")
+                    logger.debug(f"解析JSON请求体失败: {str(e)}")
                     # 继续处理请求，即使解析失败
         
         # 调用下一个中间件或路由处理程序
@@ -123,9 +138,15 @@ def create_app() -> FastAPI:
     # app.add_middleware(CORSHeaderMiddleware)
     
     # 添加审计日志中间件
+    # 排除认证相关路径，避免未认证请求的审计日志
     app.add_middleware(
         AuditMiddleware,
-        exclude_paths=["/docs", "/redoc", "/openapi.json", "/health"],
+        exclude_paths=[
+            "/docs", "/redoc", "/openapi.json", "/health",
+            "/api/v1/users/login", "/api/v1/users/register",
+            "/api/v1/users/forgot-password", "/api/v1/users/verify-email",
+            "/api/v1/users/refresh", "/api/v1/users/wechat"
+        ],
         include_response=False
     )
     
@@ -162,6 +183,18 @@ def create_app() -> FastAPI:
     async def startup_event():
         """应用启动时执行的操作"""
         logger.info(f"应用启动中，环境：{ENV}")
+        
+        # 检查auth-service配置
+        from app.core.settings import AINOVEL_AUTH_SERVICE_URL
+        logger.info(f"Auth-Service URL: {AINOVEL_AUTH_SERVICE_URL}")
+        if "8888" in AINOVEL_AUTH_SERVICE_URL:
+            logger.warning(
+                f"⚠️  警告：AINOVEL_AUTH_SERVICE_URL 包含 8888 端口，"
+                f"这可能导致循环代理！\n"
+                f"当前配置: {AINOVEL_AUTH_SERVICE_URL}\n"
+                f"Auth-Service 应该在 8887 端口，Backend 在 8888 端口"
+            )
+        
         setup_db()
         # 预热HTTP客户端连接池
         from app.core.http_client import get_http_manager
@@ -223,6 +256,16 @@ def create_app() -> FastAPI:
             logger.info("✅ 统一抽象索引中枢已初始化")
         except Exception as e:
             logger.warning(f"统一抽象索引中枢初始化失败: {e}")
+
+        # 初始化并健康检查 Cognee
+        try:
+            from app.services.cognee_client import ensure_cognee_ready
+
+            await ensure_cognee_ready()
+        except Exception as e:
+            # 这里选择**直接抛出**，让应用启动失败，避免在运行时出现“记忆功能悄悄失效”
+            logger.error(f"Cognee 初始化失败，应用启动中止: {e}")
+            raise
         
         
         # 初始化角色索引服务

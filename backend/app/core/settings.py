@@ -5,9 +5,8 @@ from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
 from dotenv import load_dotenv
 
 # 在开始之前加载.env文件
-# 优先加载 .env.local（本地开发配置），然后是 .env（默认配置）
-load_dotenv('.env')  # 先加载默认配置
-load_dotenv('.env.local', override=True)  # 本地配置覆盖默认配置
+# 只加载 .env 文件（统一配置）
+load_dotenv('.env')
 
 # 延迟导入 logger 以避免循环导入
 def _get_settings_logger():
@@ -150,8 +149,15 @@ DESCRIPTION = settings.get("AINOVEL_DESCRIPTION", "An AI-powered novel creation 
 API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 
 # 安全配置
+# Auth-Service 接入配置（推荐使用RS256公钥/私钥方案）
+AINOVEL_AUTH_SERVICE_URL = settings.get("AINOVEL_AUTH_SERVICE_URL", "http://localhost:8887", str)
+AINOVEL_ALGORITHM = settings.get("AINOVEL_ALGORITHM", "RS256", str)  # 默认使用RS256（推荐）
+AINOVEL_PUBLIC_KEY = settings.get("AINOVEL_PUBLIC_KEY", None, str)  # 可选，会自动从auth-service获取
+
+# 兼容旧配置（不推荐，仅用于HS256算法）
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
-ALGORITHM = settings.get("AINOVEL_ALGORITHM", "HS256", str)
+ALGORITHM = AINOVEL_ALGORITHM  # 使用新的配置名
+
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 1440, int)  # 默认设置为一天（1440分钟）
 REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)

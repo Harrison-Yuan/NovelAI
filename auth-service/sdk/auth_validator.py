@@ -28,14 +28,24 @@ class AuthValidator:
     """
     统一的认证验证器
     
+    支持两种验证模式：
+    1. 本地验证（需要共享 SECRET_KEY）：直接使用 JWT 库验证 token
+    2. API 验证（推荐，无需共享 SECRET_KEY）：通过调用 auth-service 的验证 API
+    
     使用方式：
     ```python
     from ainovel_auth_sdk import AuthValidator
     
-    # 初始化（通常在应用启动时）
+    # 方式1：本地验证（需要共享 SECRET_KEY）
     auth_validator = AuthValidator(
         secret_key="your-secret-key",
         algorithm="HS256"
+    )
+    
+    # 方式2：API 验证（推荐，无需共享 SECRET_KEY）
+    auth_validator = AuthValidator(
+        auth_service_url="http://localhost:8887",
+        verify_mode="api"  # 使用 API 验证模式
     )
     
     # 在依赖中使用
@@ -49,26 +59,63 @@ class AuthValidator:
     
     def __init__(
         self,
-        secret_key: str,
-        algorithm: str = "HS256",
+        secret_key: Optional[str] = None,
+        public_key: Optional[str] = None,
+        algorithm: str = "RS256",
         token_url: Optional[str] = None,
         enable_dev_token: bool = False,
-        dev_token: str = "dev_test_token_for_development"
+        dev_token: str = "dev_test_token_for_development",
+        # 新增：API 验证模式
+        auth_service_url: Optional[str] = None,
+        verify_mode: str = "local",  # "local" 或 "api"
+        auto_fetch_public_key: bool = True  # 是否自动从auth-service获取公钥
     ):
         """
         初始化认证验证器
         
         Args:
-            secret_key: JWT 密钥（必须与 auth-service 一致）
-            algorithm: JWT 算法（默认 HS256）
+            secret_key: JWT 密钥（HS256算法需要，本地验证模式）
+            public_key: RSA公钥（RS256算法需要，PEM格式）
+            algorithm: JWT 算法（默认 RS256，推荐使用公钥验证）
             token_url: Token URL（用于 OAuth2PasswordBearer，可选）
             enable_dev_token: 是否启用开发模式测试 token
             dev_token: 开发模式测试 token 值
+            auth_service_url: auth-service 的 URL（API验证模式或自动获取公钥）
+            verify_mode: 验证模式，"local"（本地验证）或 "api"（API 验证，推荐）
+            auto_fetch_public_key: 是否自动从auth-service获取公钥（RS256算法，verify_mode="local"时）
         """
-        self.secret_key = secret_key
+        self.verify_mode = verify_mode
         self.algorithm = algorithm
         self.enable_dev_token = enable_dev_token
         self.dev_token = dev_token
+        self.auth_service_url = auth_service_url.rstrip("/") if auth_service_url else None
+        
+        if verify_mode == "api":
+            # API 验证模式：通过API验证，不需要密钥
+            if not auth_service_url:
+                raise ValueError("API 验证模式需要提供 auth_service_url")
+            self.secret_key = None
+            self.public_key = None
+        else:
+            # 本地验证模式：需要密钥
+            if algorithm == "RS256":
+                # RS256算法：使用公钥验证
+                if public_key:
+                    self.public_key = public_key
+                elif auth_service_url and auto_fetch_public_key:
+                    # 自动从auth-service获取公钥
+                    self.public_key = self._fetch_public_key(auth_service_url)
+                else:
+                    raise ValueError(
+                        "RS256算法需要提供public_key，或设置auth_service_url和auto_fetch_public_key=True"
+                    )
+                self.secret_key = None
+            else:
+                # HS256算法：使用共享密钥
+                if not secret_key:
+                    raise ValueError("HS256算法需要提供secret_key")
+                self.secret_key = secret_key
+                self.public_key = None
         
         # 创建 HTTPBearer 实例（用于从 Header 提取 token）
         self.security = HTTPBearer(
@@ -82,6 +129,30 @@ class AuthValidator:
             self.oauth2_scheme = OAuth2PasswordBearer(tokenUrl=token_url)
         else:
             self.oauth2_scheme = None
+    
+    def _fetch_public_key(self, auth_service_url: str) -> str:
+        """
+        从auth-service获取公钥
+        
+        Args:
+            auth_service_url: auth-service的URL
+            
+        Returns:
+            PEM格式的公钥字符串
+        """
+        import httpx
+        
+        try:
+            public_key_url = f"{auth_service_url}/api/config/public-key"
+            response = httpx.get(public_key_url, timeout=5.0)
+            
+            if response.status_code == 200:
+                data = response.json()
+                return data.get("public_key", "")
+            else:
+                raise ValueError(f"获取公钥失败: {response.status_code}")
+        except Exception as e:
+            raise ValueError(f"无法从auth-service获取公钥: {str(e)}")
     
     def verify_token(self, token: str) -> TokenUser:
         """
@@ -107,15 +178,37 @@ class AuthValidator:
             if self.enable_dev_token and token == self.dev_token:
                 return TokenUser(id="000000", email="test@example.com", name="Test User")
             
-            # 解码 JWT
-            try:
-                payload = jwt.decode(
-                    token, 
-                    self.secret_key, 
-                    algorithms=[self.algorithm]
-                )
-            except JWTError as e:
-                raise credentials_exception from e
+            # API 验证模式：通过调用 auth-service 验证
+            if self.verify_mode == "api":
+                return self._verify_token_via_api(token)
+            
+            # 本地验证模式：使用JWT库验证
+            if self.algorithm == "RS256":
+                # RS256算法：使用公钥验证
+                if not self.public_key:
+                    raise ValueError("RS256算法需要提供public_key")
+                
+                try:
+                    payload = jwt.decode(
+                        token,
+                        self.public_key,
+                        algorithms=["RS256"]
+                    )
+                except JWTError as e:
+                    raise credentials_exception from e
+            else:
+                # HS256算法：使用共享密钥验证
+                if not self.secret_key:
+                    raise ValueError("HS256算法需要提供secret_key")
+                
+                try:
+                    payload = jwt.decode(
+                        token,
+                        self.secret_key,
+                        algorithms=[self.algorithm]
+                    )
+                except JWTError as e:
+                    raise credentials_exception from e
             
             # 从 token 中提取用户信息
             sub = payload.get("sub")
@@ -137,6 +230,69 @@ class AuthValidator:
             return TokenUser(id=user_id, email=email, name=name)
             
         except (JWTError, ValidationError, ValueError) as e:
+            if isinstance(e, HTTPException):
+                raise
+            raise credentials_exception from e
+    
+    def _verify_token_via_api(self, token: str) -> TokenUser:
+        """
+        通过 API 验证 token（内部方法）
+        
+        Args:
+            token: JWT token 字符串
+            
+        Returns:
+            TokenUser: 从 API 响应中解析的用户信息
+            
+        Raises:
+            HTTPException: Token 无效或 API 调用失败
+        """
+        import httpx
+        
+        credentials_exception = HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="无效的身份验证凭据",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        
+        try:
+            # 调用 auth-service 的验证 API
+            verify_url = f"{self.auth_service_url}/api/users/verify-token"
+            response = httpx.post(
+                verify_url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=5.0  # 5秒超时
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("success"):
+                    user_data = data.get("data", {})
+                    return TokenUser(
+                        id=str(user_data.get("id", "")),
+                        email=user_data.get("email"),
+                        name=user_data.get("name")
+                    )
+            
+            # API 返回错误
+            raise credentials_exception
+            
+        except httpx.TimeoutException:
+            # 超时：降级为本地验证（如果提供了 secret_key）
+            # 或者抛出错误
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="认证服务暂时不可用",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        except httpx.RequestError as e:
+            # 网络错误
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"无法连接到认证服务: {str(e)}",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        except Exception as e:
             raise credentials_exception from e
     
     async def get_current_user(
@@ -226,16 +382,26 @@ def create_auth_validator_from_env() -> AuthValidator:
     """
     从环境变量创建认证验证器（推荐方式）
     
-    环境变量：
-    - AINOVEL_SECRET_KEY: JWT 密钥（必须）
-    - AINOVEL_ALGORITHM: JWT 算法（默认 HS256）
-    - AINOVEL_API_V1_STR: API 前缀（可选，用于 token_url）
-    - ENV: 环境（development/production）
+    最简单的配置方式（推荐）：
+    - 只需设置：AINOVEL_AUTH_SERVICE_URL=http://localhost:8887
+    - 自动使用 RS256 算法，自动获取公钥，无需共享密钥
+    
+    环境变量（按优先级）：
+    1. AINOVEL_AUTH_SERVICE_URL: auth-service 的 URL（推荐）
+       - 如果设置了，自动使用公钥验证（RS256）或API验证模式
+    2. AINOVEL_PUBLIC_KEY: RSA公钥（PEM格式，可选，会自动从auth-service获取）
+    3. AINOVEL_ALGORITHM: JWT 算法（默认 RS256，推荐）
+    4. AINOVEL_SECRET_KEY: JWT 密钥（HS256算法需要，不推荐）
+    5. ENV: 环境（development/production，默认 production）
+    6. AINOVEL_API_V1_STR: API 前缀（可选，默认 /api）
+    7. AINOVEL_VERIFY_MODE: 验证模式（"local" 或 "api"，默认根据配置自动选择）
     
     使用方式：
     ```python
     from ainovel_auth_sdk import create_auth_validator_from_env
     
+    # 最简单：只需设置 AINOVEL_AUTH_SERVICE_URL
+    # SDK会自动获取公钥并使用RS256验证
     auth_validator = create_auth_validator_from_env()
     ```
     """
@@ -245,18 +411,59 @@ def create_auth_validator_from_env() -> AuthValidator:
     # 加载环境变量
     load_dotenv()
     
+    auth_service_url = os.getenv("AINOVEL_AUTH_SERVICE_URL")
+    public_key = os.getenv("AINOVEL_PUBLIC_KEY")
     secret_key = os.getenv("AINOVEL_SECRET_KEY")
-    if not secret_key:
-        raise ValueError("AINOVEL_SECRET_KEY 环境变量未设置")
-    
-    algorithm = os.getenv("AINOVEL_ALGORITHM", "HS256")
+    algorithm = os.getenv("AINOVEL_ALGORITHM", "RS256")
+    verify_mode = os.getenv("AINOVEL_VERIFY_MODE")
     env = os.getenv("ENV", "production")
     api_v1_str = os.getenv("AINOVEL_API_V1_STR", "/api")
     
-    return AuthValidator(
-        secret_key=secret_key,
-        algorithm=algorithm,
-        token_url=f"{api_v1_str}/users/login" if api_v1_str else None,
-        enable_dev_token=(env == "development")
-    )
+    # 自动选择验证模式
+    if verify_mode:
+        pass  # 使用用户指定的模式
+    elif auth_service_url:
+        # 如果设置了auth_service_url，优先使用本地公钥验证（更高效）
+        if algorithm == "RS256":
+            verify_mode = "local"  # 使用公钥本地验证
+        else:
+            verify_mode = "api"  # HS256使用API验证
+    elif secret_key:
+        verify_mode = "local"
+    else:
+        raise ValueError(
+            "必须设置以下环境变量之一：\n"
+            "  1. AINOVEL_AUTH_SERVICE_URL (推荐，例如: http://localhost:8887)\n"
+            "  2. AINOVEL_PUBLIC_KEY (RS256算法)\n"
+            "  3. AINOVEL_SECRET_KEY (HS256算法，不推荐)"
+        )
+    
+    if verify_mode == "api":
+        return AuthValidator(
+            auth_service_url=auth_service_url,
+            verify_mode="api",
+            algorithm=algorithm,
+            token_url=f"{api_v1_str}/users/login" if api_v1_str else None,
+            enable_dev_token=(env == "development")
+        )
+    else:
+        # 本地验证模式
+        if algorithm == "RS256":
+            return AuthValidator(
+                public_key=public_key,  # 如果提供则使用，否则自动获取
+                algorithm="RS256",
+                auth_service_url=auth_service_url,  # 用于自动获取公钥
+                auto_fetch_public_key=(public_key is None and auth_service_url is not None),
+                token_url=f"{api_v1_str}/users/login" if api_v1_str else None,
+                enable_dev_token=(env == "development"),
+                verify_mode="local"
+            )
+        else:
+            return AuthValidator(
+                secret_key=secret_key,
+                algorithm=algorithm,
+                token_url=f"{api_v1_str}/users/login" if api_v1_str else None,
+                enable_dev_token=(env == "development"),
+                verify_mode="local"
+            )
 

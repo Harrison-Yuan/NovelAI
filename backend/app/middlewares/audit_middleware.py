@@ -94,6 +94,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
         """
         # 检查是否需要排除
         path = request.url.path
+        # 检查路径是否匹配排除列表中的任何路径
         if any(exclude in path for exclude in self.exclude_paths):
             return await call_next(request)
             
@@ -111,15 +112,21 @@ class AuditMiddleware(BaseHTTPMiddleware):
         resource_type, resource_id = self._parse_resource_info(path)
         
         # 记录请求体
+        # 优先使用 RequestBodyMiddleware 解析的请求体，避免重复读取
         request_body = None
         if method in ["POST", "PUT", "PATCH"]:
             try:
-                # 克隆请求体，避免影响后续处理
-                body_bytes = await request.body()
-                request_body = body_bytes.decode()
-                # 重置请求体，使其可以再次被读取
-                request._receive = self._receive_factory(body_bytes)
-            except:
+                # 优先使用中间件解析的请求体
+                if hasattr(request.state, 'json_body'):
+                    request_body = json.dumps(request.state.json_body)
+                else:
+                    # 如果没有中间件解析的请求体，则读取并重置
+                    body_bytes = await request.body()
+                    request_body = body_bytes.decode()
+                    # 重置请求体，使其可以再次被读取
+                    request._receive = self._receive_factory(body_bytes)
+            except Exception as e:
+                logger.debug(f"获取请求体失败: {str(e)}")
                 pass
         
         # 准备详细信息
@@ -168,8 +175,16 @@ class AuditMiddleware(BaseHTTPMiddleware):
     
     def _receive_factory(self, body_bytes: bytes) -> Callable:
         """创建请求体接收函数工厂"""
+        _consumed = False  # 标记是否已消费，防止无限循环
+        
         async def receive():
-            return {"type": "http.request", "body": body_bytes}
+            nonlocal _consumed
+            if _consumed:
+                # 已经消费过，返回空数据表示结束
+                return {"type": "http.request", "body": b""}
+            _consumed = True
+            # 返回数据并标记没有更多数据
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
         return receive
     
     def _parse_resource_info(self, path: str) -> tuple:

@@ -5,13 +5,13 @@ import { handleApiError } from '@/api/error-handler'
 
 /**
  * 认证服务 API 客户端
- * 专门用于连接 auth-service 服务（端口 8887）
+ * 统一通过 backend 服务访问认证接口（backend 会转发到 auth-service）
  * 所有登录、注册、微信登录等认证相关接口都使用此客户端
  */
 
 // 认证服务 API 配置
-// 优先使用环境变量，如果没有则使用默认的 auth-service 地址
-const AUTH_API_BASE_URL = import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:8887'
+// 统一使用 backend 服务地址（backend 会转发到 auth-service）
+const AUTH_API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
 
 // 创建认证服务专用的 axios 实例
 export const authClient: AxiosInstance = axios.create({

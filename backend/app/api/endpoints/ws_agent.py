@@ -16,6 +16,10 @@ from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.langgraph_agent.memory_store import append_message, get_history
+from app.services.cognee_client import (
+    add_memory_entry,
+    search_relevant_memories,
+)
 from app.api.deps import get_db, get_current_user, TokenUser
 from app.novel_tools.register_tools import register_novel_tools
 from app.core.logging_config import get_logger
@@ -320,8 +324,23 @@ async def handle_agent_message(
             logger.warning(f"No work_id in context, using session_id as fallback")
             work_id = session_id
         
-        # 保存用户消息到对话历史（按作品隔离）
+        # 保存用户消息到对话历史（按作品隔离，短期记忆）
         append_message(user_id, work_id, "user", user_input)
+
+        # 将用户输入写入 Cognee 作为长期记忆（世界观/人物/时间线线索）
+        try:
+            await add_memory_entry(
+                user_id=user_id,
+                work_id=work_id,
+                text=user_input,
+                kind="conversation_user_input",
+                metadata={
+                    "session_id": session_id,
+                },
+            )
+        except Exception as e:
+            # Cognee 集成失败时仅记录日志，不阻断主流程
+            logger.warning(f"Failed to add user message to Cognee: {e}")
         
         # 发送处理中状态
         await connection_manager.send_status(
@@ -330,7 +349,19 @@ async def handle_agent_message(
             "正在思考..."
         )
         
-        # 构建小说上下文
+        # 从 Cognee 检索与当前请求相关的长期记忆（世界观/人物/时间线）
+        try:
+            memory_snippets = await search_relevant_memories(
+                user_id=user_id,
+                work_id=work_id,
+                query=user_input,
+                limit=8,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to search memories from Cognee: {e}")
+            memory_snippets = []
+
+        # 构建小说上下文（包含 Cognee 提供的记忆片段）
         novel_context = NovelContext(
             work_id=context_data.get('work_id', ''),
             user_id=user_id,
@@ -342,7 +373,8 @@ async def handle_agent_message(
             worldbuilding=context_data.get('worldbuilding'),
             writing_style=context_data.get('writing_style'),
             novel_genre=context_data.get('novel_genre'),
-            model=context_data.get('model')  # 传递模型选择
+            model=context_data.get('model'),  # 传递模型选择
+            memory_snippets=memory_snippets,
         )
         
         # 注意：不再查询数据库获取用户对象
@@ -388,6 +420,20 @@ async def handle_agent_message(
         # 保存 AI 回复到对话历史（按作品隔离）
         if final_output:
             append_message(user_id, work_id, "assistant", final_output)
+
+            # 将 AI 回复写入 Cognee，作为可检索的世界观/剧情信息
+            try:
+                await add_memory_entry(
+                    user_id=user_id,
+                    work_id=work_id,
+                    text=final_output,
+                    kind="conversation_assistant_output",
+                    metadata={
+                        "session_id": session_id,
+                    },
+                )
+            except Exception as e:
+                logger.warning(f"Failed to add assistant reply to Cognee: {e}")
         
         # 发送完成消息
         await connection_manager.send_complete(

@@ -81,14 +81,12 @@ else
 fi
 
 # 检查后端配置
-if [ -f "$SCRIPT_DIR/.env.local" ]; then
-    echo -e "${GREEN}  ✅ 后端配置: backend/.env.local${NC}"
-elif [ -f "$SCRIPT_DIR/.env" ]; then
+if [ -f "$SCRIPT_DIR/.env" ]; then
     echo -e "${GREEN}  ✅ 后端配置: backend/.env${NC}"
 else
     echo -e "${YELLOW}  ⚠️  后端配置文件不存在${NC}"
     echo -e "${YELLOW}  将使用默认配置${NC}"
-    echo -e "${BLUE}  建议: cp env.local.example .env.local${NC}"
+    echo -e "${BLUE}  建议: 创建 .env 文件并配置环境变量${NC}"
 fi
 
 echo ""

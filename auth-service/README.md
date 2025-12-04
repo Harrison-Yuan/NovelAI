@@ -112,9 +112,16 @@ cp env.example .env
 
 **重要配置项：**
 - 数据库配置（PostgreSQL）- **使用独立的数据库 `ainovel_auth`**
-- 安全配置（SECRET_KEY）- **必须与 backend 服务使用相同的值**
+- 安全配置（SECRET_KEY）- **auth-service 使用自己的 SECRET_KEY，无需与其他服务共享**
 - 邮件服务配置（SMTP）
 - 微信登录配置（可选）
+
+**关于 SECRET_KEY 的说明：**
+auth-service 作为独立服务，使用自己的 SECRET_KEY 来签名 JWT token。其他服务可以通过两种方式验证 token：
+1. **API 验证模式（推荐）**：通过调用 `/api/users/verify-token` 端点验证，无需共享 SECRET_KEY
+2. **本地验证模式**：使用相同的 SECRET_KEY 进行本地验证（需要共享密钥，不推荐）
+
+推荐使用 API 验证模式，这样每个服务可以独立管理自己的密钥，更符合微服务架构原则。
 
 **注意：** `auth-service` 使用完全独立的数据库，与 `backend` 业务服务分离。默认数据库名称为 `ainovel_auth`。详细说明请参考 [DATABASE_INDEPENDENCE.md](./DATABASE_INDEPENDENCE.md)。
 
@@ -256,9 +263,18 @@ Token 的 `sub` 字段包含 6 位 UUID 字符串：
    ```
 
 2. **配置环境变量**
+
+   **方式1：API 验证模式（推荐，无需共享 SECRET_KEY）**
+   ```bash
+   AINOVEL_AUTH_SERVICE_URL=http://localhost:8887
+   AINOVEL_VERIFY_MODE=api
+   ```
+
+   **方式2：本地验证模式（需要共享 SECRET_KEY）**
    ```bash
    AINOVEL_SECRET_KEY=your-secret-key  # 必须与 auth-service 一致
    AINOVEL_ALGORITHM=HS256
+   AINOVEL_VERIFY_MODE=local
    ```
 
 详细接入指南请参考：
@@ -268,24 +284,50 @@ Token 的 `sub` 字段包含 6 位 UUID 字符串：
 
 ## 与 Backend 服务的集成
 
-### SECRET_KEY 同步
+### Token 验证方式
 
-**重要**: `auth-service` 和所有接入服务必须使用**相同的** `AINOVEL_SECRET_KEY`，否则 token 验证会失败。
+auth-service 作为独立服务，使用自己的 `SECRET_KEY` 来签名 JWT token。其他服务可以通过两种方式验证 token：
 
+#### 方式1：API 验证模式（推荐）
+
+**优点：**
+- 无需共享 SECRET_KEY，每个服务独立管理密钥
+- 更符合微服务架构原则
+- 更安全，密钥泄露影响范围小
+
+**配置：**
+```env
+# backend/.env
+AINOVEL_AUTH_SERVICE_URL=http://localhost:8887
+AINOVEL_VERIFY_MODE=api
+```
+
+**使用：**
+```python
+from ainovel_auth_sdk import create_auth_validator_from_env
+
+# 自动使用 API 验证模式
+auth_validator = create_auth_validator_from_env()
+```
+
+#### 方式2：本地验证模式（不推荐）
+
+**缺点：**
+- 需要共享 SECRET_KEY，所有服务必须使用相同的密钥
+- 密钥泄露影响所有服务
+- 不符合微服务独立部署原则
+
+**配置：**
 ```env
 # auth-service/.env
 AINOVEL_SECRET_KEY=your-secret-key
 
 # backend/.env
-AINOVEL_SECRET_KEY=your-secret-key  # 必须相同
-
-# service-a/.env
-AINOVEL_SECRET_KEY=your-secret-key  # 必须相同
+AINOVEL_SECRET_KEY=your-secret-key  # 必须与 auth-service 相同
+AINOVEL_VERIFY_MODE=local
 ```
 
-详细说明请参考：
-- [CONFIG_MANAGEMENT.md](./CONFIG_MANAGEMENT.md) - 配置管理方案
-- [../SECRET_KEY_SYNC.md](../SECRET_KEY_SYNC.md) - SECRET_KEY 同步说明
+**注意：** 推荐使用 API 验证模式，这样 auth-service 可以独立管理自己的密钥，其他服务通过 API 调用来验证 token，无需共享密钥。
 
 ### 用户 ID 类型
 
@@ -335,7 +377,7 @@ AINOVEL_SECRET_KEY=your-secret-key  # 必须相同
 ## 注意事项
 
 1. **独立的数据库**: 使用完全独立的数据库 `ainovel_auth`
-2. **SECRET_KEY 同步**: 必须与 backend 服务使用相同的 SECRET_KEY
+2. **Token 验证方式**: 推荐使用 API 验证模式，无需共享 SECRET_KEY
 3. **用户 ID 格式**: 使用 6 位 UUID 字符串，不是整数
 4. **Docker 自动启动**: 启动脚本会自动启动 PostgreSQL 容器
 

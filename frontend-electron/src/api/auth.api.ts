@@ -4,8 +4,8 @@ import authClient from './auth-client'
  * 统一的用户认证 API
  * 所有认证相关的接口都在这里定义
  * 
- * 注意：所有认证接口现在都使用 auth-service 服务（端口 8887）
- * 而不是原来的 backend 服务（端口 8888）
+ * 注意：所有认证接口统一通过 backend 服务访问（端口 8888）
+ * backend 会将请求转发到 auth-service（端口 8887）
  */
 
 export interface LoginRequest {

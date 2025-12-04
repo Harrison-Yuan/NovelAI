@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, chapters, characters, character_relationships,
     worldbuilding, outline_extraction, novel_import, index_management, auto_detection,
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, nst, knowledge_graph
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, nst, knowledge_graph, auth_proxy
 )
 
 # 创建API路由器
@@ -11,6 +11,9 @@ api_router = APIRouter()
 
 # ✨ 注册 WebSocket Agent 路由（LangGraph 实时交互）
 api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"])
+
+# 注册认证代理路由（必须在 users 路由之前，避免冲突）
+api_router.include_router(auth_proxy.router, prefix="/users", tags=["auth-proxy"])
 
 # 注册各个模块的路由
 api_router.include_router(users.router, prefix="/users", tags=["users"])

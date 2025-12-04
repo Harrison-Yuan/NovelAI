@@ -117,8 +117,8 @@ class AppSettings:
             # 缓存结果
             self._cache[key] = value
             
-        # 如果值不存在，返回默认值
-        if value is None:
+        # 如果值不存在或为空字符串，返回默认值
+        if value is None or (isinstance(value, str) and value.strip() == ""):
             return cast(T, default)
             
         # 如果指定了类型，尝试转换
@@ -151,7 +151,8 @@ API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 
 # 安全配置
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
-ALGORITHM = settings.get("AINOVEL_ALGORITHM", "HS256", str)
+ALGORITHM = settings.get("AINOVEL_ALGORITHM", "RS256", str)  # 默认使用RS256（推荐）
+
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 1440, int)  # 默认设置为一天（1440分钟）
 REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
@@ -183,6 +184,21 @@ def get_user_data_dir() -> str:
     return data_dir
 
 USER_DATA_DIR = get_user_data_dir()
+
+# RSA密钥配置（RS256算法使用）
+# 如果密钥文件不存在，会自动生成
+# 注意：必须在USER_DATA_DIR定义之后
+RSA_KEYS_DIR = os.path.join(USER_DATA_DIR, "rsa_keys")
+PRIVATE_KEY_PATH = settings.get(
+    "AINOVEL_PRIVATE_KEY_PATH",
+    os.path.join(RSA_KEYS_DIR, "private_key.pem"),
+    str
+)
+PUBLIC_KEY_PATH = settings.get(
+    "AINOVEL_PUBLIC_KEY_PATH",
+    os.path.join(RSA_KEYS_DIR, "public_key.pem"),
+    str
+)
 
 # ==================== 数据库配置 ====================
 

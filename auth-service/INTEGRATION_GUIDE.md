@@ -56,15 +56,32 @@ pip install ainovel-auth-sdk
 
 创建 `.env` 文件：
 
+**方式1：API 验证模式（推荐，无需共享 SECRET_KEY）**
+
+```bash
+# 必须配置：auth-service 的 URL
+AINOVEL_AUTH_SERVICE_URL=http://localhost:8887
+AINOVEL_VERIFY_MODE=api
+
+# 可选配置
+ENV=development  # 或 production
+AINOVEL_API_V1_STR=/api
+```
+
+**方式2：本地验证模式（需要共享 SECRET_KEY）**
+
 ```bash
 # 必须配置：JWT 密钥（与 auth-service 保持一致）
 AINOVEL_SECRET_KEY=your-secret-key-here
+AINOVEL_VERIFY_MODE=local
 
 # 可选配置
 AINOVEL_ALGORITHM=HS256
 ENV=development  # 或 production
 AINOVEL_API_V1_STR=/api
 ```
+
+**推荐使用方式1（API 验证模式）**，这样无需共享 SECRET_KEY，更符合微服务架构原则。
 
 ### 3. 在服务中使用
 
@@ -88,6 +105,7 @@ async def protected_route(
 
 #### 方式二：手动初始化
 
+**API 验证模式（推荐）：**
 ```python
 from ainovel_auth_sdk import AuthValidator
 from fastapi import FastAPI, Depends
@@ -95,10 +113,33 @@ import os
 
 app = FastAPI()
 
-# 手动初始化
+# 手动初始化（API 验证模式）
+auth_validator = AuthValidator(
+    auth_service_url=os.getenv("AINOVEL_AUTH_SERVICE_URL", "http://localhost:8887"),
+    verify_mode="api",
+    enable_dev_token=(os.getenv("ENV") == "development")
+)
+
+@app.get("/protected")
+async def protected_route(
+    current_user = Depends(auth_validator.get_current_user)
+):
+    return {"user_id": current_user.id}
+```
+
+**本地验证模式（不推荐）：**
+```python
+from ainovel_auth_sdk import AuthValidator
+from fastapi import FastAPI, Depends
+import os
+
+app = FastAPI()
+
+# 手动初始化（本地验证模式，需要共享 SECRET_KEY）
 auth_validator = AuthValidator(
     secret_key=os.getenv("AINOVEL_SECRET_KEY"),
     algorithm=os.getenv("AINOVEL_ALGORITHM", "HS256"),
+    verify_mode="local",
     enable_dev_token=(os.getenv("ENV") == "development")
 )
 
@@ -113,9 +154,19 @@ async def protected_route(
 
 ### 必需配置
 
+**API 验证模式（推荐）：**
+
+| 环境变量 | 说明 | 示例 |
+|---------|------|------|
+| `AINOVEL_AUTH_SERVICE_URL` | auth-service 的 URL | `http://localhost:8887` |
+| `AINOVEL_VERIFY_MODE` | 验证模式 | `api` |
+
+**本地验证模式（不推荐）：**
+
 | 环境变量 | 说明 | 示例 |
 |---------|------|------|
 | `AINOVEL_SECRET_KEY` | JWT 密钥（必须与 auth-service 一致） | `your-secret-key-here` |
+| `AINOVEL_VERIFY_MODE` | 验证模式 | `local` |
 
 ### 可选配置
 
