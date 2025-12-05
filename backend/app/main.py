@@ -131,8 +131,9 @@ def create_app() -> FastAPI:
     # 添加安全防护中间件 - 应该在请求处理的最前面
     app.add_middleware(SecurityMiddleware)
     
-    # 添加请求体解析中间件
-    app.add_middleware(RequestBodyMiddleware)
+    # 🔥 暂时禁用RequestBodyMiddleware - 会导致 "Unexpected message received: http.request" 错误
+    # 这是BaseHTTPMiddleware的已知问题,FastAPI已经可以很好地处理请求体
+    # app.add_middleware(RequestBodyMiddleware)
     
     # 禁用自定义CORS中间件（会导致500错误时没有CORS头）
     # app.add_middleware(CORSHeaderMiddleware)

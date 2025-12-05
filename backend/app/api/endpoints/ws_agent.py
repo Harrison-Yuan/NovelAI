@@ -380,7 +380,8 @@ async def handle_agent_message(
         # 注意：不再查询数据库获取用户对象
         # 用户数据现在在独立的 auth-service 数据库中
         # 创建一个轻量级用户对象用于 context_store
-        user = TokenUser(id=user_id, email=None, name=None)
+        from dataclasses import dataclass
+        user = TokenUser(id=user_id)  # dataclass只需要id参数
         
         # 存储 db 和 user 到全局存储
         context_store.set(session_id, db, user)
