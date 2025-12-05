@@ -16,6 +16,7 @@ class TokenUser:
     id: str  # 6位UUID字符串
     email: Optional[str] = None
     name: Optional[str] = None
+    is_admin: bool = False
     
     def __post_init__(self):
         """验证用户ID格式"""

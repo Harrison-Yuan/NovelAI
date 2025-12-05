@@ -24,7 +24,7 @@ class SettingCategoryResponse(BaseModel):
     name: str
     work_id: Optional[str]
     order: int
-    user_id: int
+    user_id: str  # 修改为str (6位UUID)
     created_at: datetime
     updated_at: datetime
 
@@ -52,7 +52,7 @@ class SettingResponse(BaseModel):
     work_id: Optional[str]
     category_id: Optional[str]
     content: Optional[str]
-    user_id: int
+    user_id: str  # 修改为str (6位UUID)
     created_at: datetime
     updated_at: datetime
 
