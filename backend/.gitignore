@@ -41,3 +41,9 @@ sqlite_db.db
 
 # Alembic revisions (optionally)
 # alembic/versions/
+
+# Cognee 数据目录（开发环境）
+data/cognee/
+
+# 用户数据目录（如果在项目内）
+.novelai/

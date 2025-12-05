@@ -257,15 +257,16 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"统一抽象索引中枢初始化失败: {e}")
 
-        # 初始化并健康检查 Cognee
+        # 验证 Cognee 配置（轻量级，不初始化数据库）
         try:
-            from app.services.cognee_client import ensure_cognee_ready
-
-            await ensure_cognee_ready()
+            from app.services.cognee_client import validate_cognee_config
+            
+            # 只验证配置，不进行健康检查（懒加载策略）
+            is_valid = validate_cognee_config()
+            if not is_valid:
+                logger.warning("⚠️ Cognee 配置无效，记忆功能将不可用")
         except Exception as e:
-            # 这里选择**直接抛出**，让应用启动失败，避免在运行时出现“记忆功能悄悄失效”
-            logger.error(f"Cognee 初始化失败，应用启动中止: {e}")
-            raise
+            logger.warning(f"⚠️ Cognee 配置验证失败: {e}")
         
         
         # 初始化角色索引服务

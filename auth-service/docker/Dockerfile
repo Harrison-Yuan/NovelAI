@@ -44,7 +44,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY app ./app
 COPY pyproject.toml ./
 
-# 创建非root用户
+# 创建非root用户并设置权限
 RUN useradd --create-home --shell /bin/bash app \
     && chown -R app:app /app
 USER app

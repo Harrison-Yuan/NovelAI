@@ -11,7 +11,7 @@ import { handleApiError } from '@/api/error-handler'
 
 // 认证服务 API 配置
 // 统一使用 backend 服务地址（backend 会转发到 auth-service）
-const AUTH_API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+const AUTH_API_BASE_URL = import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:8887'
 
 // 创建认证服务专用的 axios 实例
 export const authClient: AxiosInstance = axios.create({
@@ -28,19 +28,19 @@ authClient.interceptors.request.use(
     // 优先从 authStore 获取 token（与 UserMenu 保持一致）
     // 如果 store 中没有，再从 localStorage 读取（兼容旧代码）
     let token: string | null = useAuthStore.getState().token
-    
+
     // 如果 store 中没有 token，尝试从 localStorage 读取
     if (!token) {
       token = localStorage.getItem('authToken')
     }
-    
+
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
       if (import.meta.env.DEV) {
         console.log('🔑 认证 API 请求携带 token:', token.substring(0, 20) + '...')
       }
     }
-    
+
     return config
   },
   (error) => {
@@ -65,7 +65,7 @@ authClient.interceptors.response.use(
     // 提取后端返回的错误信息
     const errorData = error.response?.data
     const backendMessage = errorData?.detail || errorData?.message
-    
+
     // 处理错误响应
     console.error('❌ 认证 API 请求失败:', {
       url: error.config?.url,
@@ -93,14 +93,14 @@ authClient.interceptors.response.use(
               fullResponse: error.response?.data
             })
           }
-          
+
           const isOldTokenFormat = backendMessage && (
             backendMessage.includes('Token格式已过期') ||
             backendMessage.includes('重新登录获取新格式') ||
             backendMessage.includes('用户ID为6位UUID') ||
             backendMessage.includes('格式已过期')
           )
-          
+
           if (isOldTokenFormat) {
             // 旧格式token，自动清除并提示重新登录
             console.warn('🔒 检测到旧格式token，自动清除并提示重新登录', { backendMessage })
