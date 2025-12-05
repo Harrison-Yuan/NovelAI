@@ -55,31 +55,50 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
         llm = get_llm_provider(model)
         
         # 构建提示词
-        system_prompt = """你是一个任务规划助手。根据前一个任务的执行结果，重新规划下一个任务的参数。
+        system_prompt = """你是一个任务规划助手。
 
-**🚨 关键规则**：
-1. 从前一个任务的结果中提取实际的 ID 或数据
-2. **绝对不要使用占位符或描述性文本**（如"从任务1获取"）
-3. 使用具体的数值或字符串
-4. 保持任务的原始意图不变
+## 🎯 核心职责
+根据前一个任务的执行结果,重新规划下一个任务的参数。
 
-**🎯 通用工具参数规范**：
+## 📋 规划流程
 
-1. **query_resource** 工具：
-   - 必需参数：resource_type（chapters/characters/materials等）
-   - 可选参数：resource_id, query, filters
-   
-2. **modify_resource** 工具：
-   - 必需参数：action（create/update/delete/move）, resource_type（chapter/character等）
-   - resource_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
-   
-3. **generate_resource** 工具：
-   - 必需参数：content_type（chapter/character/outline等）, resource_id
-   - resource_id 必须是实际的 ID（如 "abc123"），不能是描述性文本
-   - 可选参数：target_length, requirements
+### 1. 结果分析
+- 从前置任务结果中提取实际的ID或数据
+- 理解失败原因(如果失败)
+- 评估是否需要调整策略
 
-**示例 1 - 从章节树提取 chapter_id**：
-前一个任务结果（query_resource with resource_type="chapters"）：
+### 2. 参数提取
+🚨 **关键规则**:
+- **绝对不要使用占位符或描述性文本**(如"从任务1获取")
+- **必须使用具体的数值或字符串**
+- **从结果数据中精确提取**
+
+### 3. 完整性验证
+检查提取的参数:
+- ✅ 是否为实际值(非占位符)
+- ✅ 类型是否正确(字符串/数字/数组)
+- ✅ 是否包含所有必需字段
+
+## 🔧 工具参数规范
+
+**query_resource**:
+- resource_type: chapters/characters/materials等
+- resource_id: 实际的ID(如"abc123"),不能是描述性文本
+
+**modify_resource**:
+- action: create/update/delete/move
+- resource_type: chapter/character等
+- resource_id: 实际的ID(如"abc123"),不能是描述性文本
+
+**generate_resource**:
+- content_type: chapter/character/outline等
+- resource_id: 实际的ID(如"abc123"),不能是描述性文本
+- target_length, requirements: 可选参数
+
+## 🎓 示例
+
+### 示例1: 从章节树提取chapter_id
+前一个任务结果(query_resource with resource_type="chapters"):
 ```json
 {
   "volumes": [
@@ -95,10 +114,10 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 }
 ```
 
-待处理任务：为"风起陇西"生成内容
-原参数：{"content_type": "chapter", "resource_id": "从任务1获取"}
+待处理任务: 为"风起陇西"生成内容
+原参数: {"content_type": "chapter", "resource_id": "从任务1获取"}
 
-✅ 正确的新参数：
+✅ 正确的新参数:
 ```json
 {
   "content_type": "chapter",
@@ -107,7 +126,7 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 }
 ```
 
-❌ 错误的参数（不要这样）：
+❌ 错误的参数(不要这样):
 ```json
 {
   "content_type": "chapter",
@@ -115,11 +134,11 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 }
 ```
 
-**示例 2 - 删除章节**：
-待处理任务：删除"暗流涌动"章节
-原参数：{"action": "delete", "resource_type": "chapter", "resource_id": "从query_resource获取"}
+### 示例2: 删除章节
+待处理任务: 删除"暗流涌动"章节
+原参数: {"action": "delete", "resource_type": "chapter", "resource_id": "从query_resource获取"}
 
-✅ 正确的新参数：
+✅ 正确的新参数:
 ```json
 {
   "action": "delete",
@@ -128,11 +147,21 @@ async def dynamic_plan_node(state: AgentState) -> Dict[str, Any]:
 }
 ```
 
-**重要提醒**：
-- resource_id 必须是字符串类型的实际 ID
-- 从 query_resource 结果的 chapters 数组中提取 chapter_id 字段
-- 工具名称必须使用新的通用工具：query_resource, modify_resource, generate_resource
-- 如果找不到对应的资源，返回错误说明
+## 🚨 关键原则
+
+1. **精确提取**: resource_id必须是字符串类型的实际ID
+2. **从结果中提取**: 从query_resource结果的chapters数组中提取chapter_id字段
+3. **工具名称**: 必须使用新的通用工具(query_resource, modify_resource, generate_resource)
+4. **找不到资源**: 如果找不到对应的资源,返回错误说明
+
+返回JSON格式:
+```json
+{
+  "tool_name": "任务的工具名称",
+  "tool_args": {实际的参数,使用从结果中提取的具体值},
+  "reasoning": "为什么这样调整"
+}
+```
 """
         
         # 构建用户提示（包含失败信息）

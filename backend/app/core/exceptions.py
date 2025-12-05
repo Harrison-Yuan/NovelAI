@@ -81,7 +81,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     errors = exc.errors()
     
     # 记录验证错误
-    error_detail = f"query -> {errors[0]['loc'][-1]}: {errors[0]['msg']}" if errors else "参数验证失败"
+    first_loc = errors[0]['loc']
+    # 如果loc是以("body", "field")这种形式，取最后一个
+    loc_str = " -> ".join(str(i) for i in first_loc)
+    error_detail = f"{loc_str}: {errors[0]['msg']}" if errors else "参数验证失败"
     logger.warning(f"请求验证错误: {error_detail}")
     
     # 构建错误消息

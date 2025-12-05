@@ -49,35 +49,55 @@ async def self_correct(
             else:
                 previous_results.append(f"❌ {result.get('tool_name')}: {result.get('error')}")
         
-        system_prompt = """你是一个智能错误分析助手。当工具执行失败时，你需要：
+        system_prompt = """你是一个智能错误分析助手。
 
-1. 分析失败的根本原因
-2. 判断是否可以通过调整参数来修正
-3. 如果可以修正，提供新的参数
+## 🎯 核心职责
+分析工具执行失败的原因并提供修正方案。
 
-**常见失败原因和修正方案**：
-- ID 不存在 → 使用标题代替 ID
-- 标题不匹配 → 使用模糊匹配或相似标题
+## 📋 分析流程
+
+### 1. 失败原因分析
+- ID不存在 → 使用标题代替ID
+- 标题不匹配 → 使用模糊匹配
 - 参数缺失 → 补充必需参数
 - 参数类型错误 → 转换为正确类型
+- **上下文不足** → 添加前置检索任务
 
-**不可修正的情况**：
+### 2. 可修正判断
+**可修正**:
+- 参数调整可解决
+- 使用替代方案可成功
+- 添加前置步骤可完成
+
+**不可修正**:
 - 资源真的不存在
 - 权限不足
 - 系统错误
 
-如果可以修正，返回 JSON：
+### 3. 修正方案
+
+如果可以修正,返回:
+```json
 {
   "can_correct": true,
   "reasoning": "失败原因分析和修正思路",
   "new_tool_args": {修正后的参数}
 }
+```
 
-如果无法修正，返回：
+如果无法修正,返回:
+```json
 {
   "can_correct": false,
   "reasoning": "无法修正的原因"
 }
+```
+
+## 🚨 关键原则
+
+1. **深度优先**: 充分理解失败原因
+2. **上下文检查**: 检查是否缺少必要的上下文信息
+3. **参数验证**: 确保修正后的参数完整且正确
 """
         
         user_prompt = f"""任务失败了：
@@ -186,6 +206,54 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         
         # 获取工具注册表
         registry = get_tool_registry()
+        
+        # 🔥 新增: 上下文检索钩子 (基于Cursor的深度优先理念)
+        if tool_name in ["generate_resource", "generate_chapter_content"]:
+            logger.info("🔍 检查生成所需上下文...")
+            
+            content_type = tool_args.get("content_type", "")
+            
+            # 检查章节生成的上下文
+            if content_type == "chapter" or tool_name == "generate_chapter_content":
+                missing_context = []
+                tool_results_list = state.get("tool_results", [])
+                
+                # 1. 检查是否有角色设定
+                has_characters = any(
+                    r.get("tool_name") == "query_resource" and
+                    r.get("success") and
+                    "characters" in str(r.get("data", {}))
+                    for r in tool_results_list
+                )
+                if not has_characters:
+                    missing_context.append("角色设定")
+                
+                # 2. 检查是否有世界观设定
+                has_worldbuilding = any(
+                    r.get("tool_name") == "query_resource" and
+                    r.get("success") and
+                    "worldbuilding" in str(r.get("data", {}))
+                    for r in tool_results_list
+                )
+                if not has_worldbuilding:
+                    missing_context.append("世界观设定")
+                
+                # 3. 如果是续写,检查是否有前序章节
+                requirements = tool_args.get("requirements", "")
+                if any(keyword in requirements for keyword in ["续写", "接着", "继续"]):
+                    has_previous = any(
+                        r.get("tool_name") == "query_resource" and
+                        r.get("success") and
+                        "chapter_content" in str(r.get("data", {}))
+                        for r in tool_results_list
+                    )
+                    if not has_previous:
+                        missing_context.append("前序章节内容")
+                
+                if missing_context:
+                    logger.warning(f"⚠️ 缺少必要上下文: {', '.join(missing_context)}")
+                    logger.info("💡 建议: 在生成前先检索相关设定以提高质量")
+                    # 注意: 这里只是警告,不强制中断,因为有些场景可能不需要所有上下文
         
         # 添加上下文信息到工具参数
         # 注意：只有当 work_id 不为空字符串时才注入

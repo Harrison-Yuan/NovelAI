@@ -16,7 +16,27 @@ logger = get_logger(__name__)
 
 @tool(
     name="search_content",
-    description="""在作品中搜索指定内容，返回相关章节和具体内容片段。
+    description="""⚠️ **已废弃 (DEPRECATED)** - 请使用 semantic_search 代替
+
+此工具已被 semantic_search 替代,semantic_search 提供:
+- ✅ 相同的搜索能力 (Faiss混合搜索)
+- ✅ 范围限定 (scope参数)
+- ✅ 搜索建议 (Cursor策略)
+- ✅ 章节分析信息
+- ✅ 更灵活的参数
+
+**迁移指南**:
+```
+# 旧方式
+search_content(work_id="xxx", query="主角成长")
+
+# 新方式
+semantic_search(work_id="xxx", query="哪些章节描述了主角的成长?")
+```
+
+---
+
+在作品中搜索指定内容，返回相关章节和具体内容片段。
 
 **使用场景**：
 - 查找特定内容："真相一角的内容是什么？"、"找到提到'李明'的章节"

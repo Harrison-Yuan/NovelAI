@@ -139,10 +139,16 @@ async def get_work_index_status(
 
 @router.post("/create", response_model=WorkDetailResponse, status_code=status.HTTP_201_CREATED)
 async def create_work(
-    work_data: WorkCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: TokenUser = Depends(get_current_user)
 ):
+    # 手动解析参数，完全绕过 FastAPI 的参数解析机制
+    try:
+        body = await request.json()
+        work_data = WorkCreate(**body)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid request body: {str(e)}")
     """
     创建新作品（包含基本信息和世界观构建）
     同时自动构建作品级索引
@@ -214,6 +220,7 @@ async def create_work(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"创建作品失败: {str(e)}"
         )
+
 
 # ===================== AI生成接口 =====================
 

@@ -189,7 +189,7 @@ class WorkSimpleResponse(BaseModel):
     work_name: str
     novel_genre: str
     writing_style: str
-    user_id: int
+    user_id: str  # 6位UUID字符串
     created_at: datetime
     updated_at: datetime
     
@@ -209,7 +209,7 @@ class WorkResponse(BaseModel):
     cover_image: Optional[str] = None  # 封面图片URL
     total_words: int = 0  # 总字数（从章节统计）
     basic_info_extra: Dict[str, Any] = Field(default_factory=dict)
-    user_id: int
+    user_id: str  # 6位UUID字符串
     created_at: datetime
     updated_at: datetime
     

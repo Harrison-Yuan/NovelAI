@@ -333,8 +333,7 @@ class AuthValidator:
     
     async def get_current_user(
         self,
-        request: Request,
-        credentials: Optional[HTTPAuthorizationCredentials] = None
+        request: Request
     ) -> TokenUser:
         """
         FastAPI 依赖：获取当前登录用户
@@ -351,33 +350,28 @@ class AuthValidator:
         import logging
         logger = logging.getLogger(__name__)
         
-        # 优先从 Authorization header 获取
-        if credentials:
-            token = credentials.credentials
-            logger.debug(f"从 credentials 获取 token: {token[:20]}...")
-        else:
-            # 尝试从 header 手动提取
-            authorization = request.headers.get("Authorization")
-            if not authorization:
-                logger.warning("缺少 Authorization header")
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="缺少认证 token",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            
-            # 提取 Bearer token
-            parts = authorization.split()
-            if len(parts) != 2 or parts[0].lower() != "bearer":
-                logger.warning(f"Authorization 格式错误: {authorization[:50]}...")
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="认证格式错误，应为: Bearer <token>",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            
-            token = parts[1]
-            logger.debug(f"从 header 提取 token: {token[:20]}...")
+        # 从 Authorization header 提取 token
+        authorization = request.headers.get("Authorization")
+        if not authorization:
+            logger.warning("缺少 Authorization header")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="缺少认证 token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        
+        # 提取 Bearer token
+        parts = authorization.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            logger.warning(f"Authorization 格式错误: {authorization[:50]}...")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="认证格式错误，应为: Bearer <token>",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        
+        token = parts[1]
+        logger.debug(f"从 header 提取 token: {token[:20]}...")
         
         # 验证 token
         logger.info(f"开始验证 token，算法: {self.algorithm}, 验证模式: {self.verify_mode}, 公钥已设置: {self.public_key is not None if self.algorithm == 'RS256' else 'N/A'}")
@@ -391,8 +385,7 @@ class AuthValidator:
     
     async def get_optional_current_user(
         self,
-        request: Request,
-        credentials: Optional[HTTPAuthorizationCredentials] = None
+        request: Request
     ) -> Optional[TokenUser]:
         """
         FastAPI 依赖：获取当前可选的登录用户（用于同时支持登录和未登录访问的API）
@@ -409,7 +402,7 @@ class AuthValidator:
         ```
         """
         try:
-            return await self.get_current_user(request, credentials)
+            return await self.get_current_user(request)
         except HTTPException:
             return None
     
