@@ -912,3 +912,7 @@ class Setting(Base):
     
     def __repr__(self):
         return f"<Setting(id={self.id}, name={self.name}, user_id={self.user_id})>"
+# 任务列表模型
+from app.models.task_list import TaskList
+
+__all__ = ['Base', 'User', 'Work', 'TaskList']

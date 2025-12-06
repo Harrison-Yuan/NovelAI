@@ -387,9 +387,9 @@ semantic_search(query="主角能力的提升", scope={{}})
             tasks_data = result.get("tasks", [])
             
             # 转换为 Task 对象，并记录推理链
-            tasks = []
-            reasoning_chain = state.get("reasoning_chain", [])
-            
+            # 注意: 这里的 tasks 列表将用于后续的 insert_manage_tasks_calls
+            # 初始的 tasks 列表应该包含 LLM 规划出的原始任务
+            initial_tasks = []
             for i, task_data in enumerate(tasks_data):
                 task = Task(
                     task_id=str(i + 1),
@@ -398,36 +398,55 @@ semantic_search(query="主角能力的提升", scope={{}})
                     tool_args=task_data.get("tool_args", {}),
                     status="pending"
                 )
-                tasks.append(task.dict())
+                initial_tasks.append(task) # 存储 Task 对象，而不是 dict
+            
+            logger.info(f"✅ LLM 规划了 {len(initial_tasks)} 个任务")
+            
+            # 智能插入manage_tasks调用(如果是复杂任务)
+            from app.langgraph_agent.utils.task_helpers import insert_manage_tasks_calls
+            work_id = context.get("work_id")
+            
+            # insert_manage_tasks_calls 期望 Task 对象列表
+            final_tasks = insert_manage_tasks_calls(initial_tasks, user_input, work_id)
+            
+            if len(final_tasks) > len(initial_tasks):
+                logger.info(f"📋 已插入manage_tasks调用,总任务数: {len(final_tasks)}")
+            
+            # 将最终的 Task 对象列表转换为 dict 列表，并记录推理链
+            tasks_for_output = []
+            reasoning_chain = state.get("reasoning_chain", [])
+            
+            for i, task_obj in enumerate(final_tasks):
+                tasks_for_output.append(task_obj.dict())
                 
                 # 记录推理步骤到 reasoning_chain
-                reasoning = task_data.get("reasoning", "")
-                if reasoning or task.tool_name:
+                # 使用task的description作为thought
+                if task_obj.tool_name:
                     from datetime import datetime
                     reasoning_step = {
                         "step": len(reasoning_chain) + 1,
-                        "thought": reasoning or f"执行任务: {task.description}",
-                        "action": task.tool_name,
-                        "action_input": task.tool_args,
+                        "thought": task_obj.description or f"执行任务: {task_obj.tool_name}",
+                        "action": task_obj.tool_name,
+                        "action_input": task_obj.tool_args,
                         "observation": None,  # 将在执行后填充
                         "status": "pending",
                         "timestamp": datetime.now().isoformat()
                     }
                     reasoning_chain.append(reasoning_step)
             
-            logger.info(f"✅ 任务规划完成: {len(tasks)} 个任务")
-            for i, task in enumerate(tasks, 1):
+            logger.info(f"✅ 任务规划完成: {len(tasks_for_output)} 个任务")
+            for i, task in enumerate(tasks_for_output, 1):
                 logger.info(f"   任务{i}: {task.get('description')}")
                 logger.info(f"   工具: {task.get('tool_name')}")
                 logger.info(f"   参数: {task.get('tool_args')}")
             
             # 生成任务列表输出
             return {
-                "tasks": tasks,
+                "tasks": tasks_for_output,
                 "current_task_index": 0,
                 "reasoning_chain": reasoning_chain,  # 新增：返回推理链
                 "output_chunks": planning_chunks,  # 用于 SSE 推送规划过程
-                "thinking": f"规划了 {len(tasks)} 个任务来完成用户请求"
+                "thinking": f"规划了 {len(tasks_for_output)} 个任务来完成用户请求"
             }
             
         except json.JSONDecodeError as e:

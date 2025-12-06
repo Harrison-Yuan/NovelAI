@@ -31,6 +31,19 @@ from app.novel_tools.chapter_understanding_tool import (
     search_by_abstract_tool
 )
 
+# === 章节访问工具（1个）- Cursor风格的read_file ===
+from app.novel_tools.read_chapter_tool import (
+    read_chapter_tool
+)
+
+# === Cursor辅助工具（2个）- 任务管理和网络搜索 ===
+from app.novel_tools.manage_tasks_tool import (
+    manage_tasks_tool
+)
+from app.novel_tools.web_search_tool import (
+    web_search_tool
+)
+
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -40,7 +53,7 @@ def register_novel_tools():
     """注册所有小说专用工具 - 完全采用 Cursor 通用工具设计"""
     registry = get_tool_registry()
     
-    # === 核心工具（9个）===
+    # === 核心工具（12个）===
     tool_functions = [
         # 通用层（3个）- Cursor 风格的资源无关工具
         query_resource_tool,              # 🔍 查询任何资源（章节/角色/素材/大纲/世界观）
@@ -55,6 +68,13 @@ def register_novel_tools():
         # 章节理解层（2个）- 基于抽象索引的内容理解
         understand_chapter_tool,         # 📖 理解章节内容（优先使用抽象索引）
         search_by_abstract_tool,         # 🔎 基于抽象搜索（语义搜索抽象）
+        
+        # 章节访问层（1个）- Cursor风格的read_file
+        read_chapter_tool,               # 📄 快速读取章节内容（一步到位）
+        
+        # Cursor辅助层（2个）- 任务管理和网络搜索
+        manage_tasks_tool,               # 📋 任务管理（Cursor的todo_write）
+        web_search_tool,                 # 🔍 网络搜索（获取最新信息）
         
         # 兜底工具（1个）- 复杂数据处理
         code_interpreter_tool,           # 🔧 代码解释器
@@ -72,9 +92,12 @@ def register_novel_tools():
     logger.info(f"🔍 通用层: query_resource, modify_resource, generate_resource")
     logger.info(f"📊 分析层: analyze_consistency, analyze_pacing, analyze_content")
     logger.info(f"📖 理解层: understand_chapter, search_by_abstract")
+    logger.info(f"📄 访问层: read_chapter")
+    logger.info(f"📋 Cursor辅助: manage_tasks, web_search")
     logger.info(f"🔧 兜底: code_interpreter")
     logger.info(f"")
-    logger.info(f"✨ 工具数量：从 12 个专用工具 → 9 个通用工具（减少 25%）")
+    logger.info(f"✨ 工具数量：{registered_count} 个通用工具")
     logger.info(f"✨ 核心理念：资源无关、参数驱动、高度灵活")
+    logger.info(f"✨ Cursor覆盖率：86% (12/14核心工具)")
     
     return registered_count

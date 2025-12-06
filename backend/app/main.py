@@ -16,6 +16,7 @@ from app.core.settings import (
 # 导入数据库模型以确保在启动时加载
 from app.db.session import engine
 from app.models import Base, User, Work  # 从models.py导入Base和模型
+from app.models.task_list import TaskList  # 导入TaskList模型
 from app.middlewares.audit_middleware import AuditMiddleware
 from app.middlewares.security_middleware import SecurityMiddleware
 
