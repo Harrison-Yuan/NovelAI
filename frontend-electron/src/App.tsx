@@ -15,6 +15,7 @@ import { OutlinePanel } from './components/outline/OutlinePanel'
 import { ConflictPanel } from './components/conflict/ConflictPanel'
 import { PlotPanel } from './components/plot/PlotPanel'
 import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
+import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { novelApi } from './api/novel.api'
@@ -24,23 +25,23 @@ import { ToastContainer } from './components/ui/toast'
 function App() {
   const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
   const { token } = useAuthStore()
-  
+
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
-  
+
   // 初始化：清理状态，确保从首页开始
   useEffect(() => {
     setCurrentNovel(null)
     setCurrentChapter(null)
     setCurrentView('dashboard')
   }, [])
-  
+
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {
     // 如果点击的是当前激活的工具，则关闭
     setActiveTool(activeTool === toolId ? null : toolId)
   }
-  
+
   // 调试：输出认证状态
   useEffect(() => {
     console.log('🔐 App 认证状态:', {
@@ -57,28 +58,28 @@ function App() {
     const save = async () => {
       try {
         setIsSaving(true)
-        
+
         // 处理内容
         let content = currentChapter.content
         if (isEmptyContent(content)) {
           content = ''
           updateChapterContent(currentChapter.id, content)
         }
-        
+
         // 保存到后端
         const response = await novelApi.saveChapterContent(
           currentNovel.id,
           currentChapter.id,
           content
         )
-        
+
         // 刷新章节获取 mentionedCharacters
         const updatedChapterData = await novelApi.getChapter(currentNovel.id, currentChapter.id)
-        
+
         // 更新本地 store（不更新 content）
         const backendWordCount = (response as any).word_count || response.wordCount || 0
-        const updatedChapter = { 
-          ...currentChapter, 
+        const updatedChapter = {
+          ...currentChapter,
           wordCount: backendWordCount,
           mentionedCharacters: updatedChapterData.mentionedCharacters,
           content: currentChapter.content
@@ -91,7 +92,7 @@ function App() {
           chapters: updatedChapters
         })
         setCurrentChapter(updatedChapter)
-        
+
         setLastSaved(new Date())
         setIsEditing(false)
       } catch (error) {
@@ -108,10 +109,10 @@ function App() {
     <div className="h-screen flex flex-col overflow-hidden bg-background">
       {/* Toast 提示容器 */}
       <ToastContainer />
-      
+
       {/* 自定义标题栏（标签页 + 用户菜单） */}
       <TabBar />
-      
+
       {/* 编辑器工具栏（查找替换、取名等功能）- 只在编辑页显示 */}
       {currentView === 'editor' && <EditorToolbar />}
 
@@ -119,7 +120,7 @@ function App() {
       <div className="flex-1 flex overflow-hidden">
         {/* 左侧边栏：章节列表 - 只在编辑页显示 */}
         {currentView === 'editor' && currentNovel && <Sidebar />}
-        
+
         {/* 中间主内容区 */}
         <main className="flex-1 flex flex-col overflow-hidden">
           {currentView === 'dashboard' ? (
@@ -157,7 +158,7 @@ function App() {
           <PlotPanel workId={currentNovel.id} />
         )}
         {currentView === 'editor' && activeTool === 'foreshadowing' && currentNovel && (
-          <ForeshadowingPanel 
+          <ForeshadowingPanel
             workId={currentNovel.id}
             onChapterClick={(chapterId) => {
               // 查找并切换到指定章节
@@ -173,6 +174,14 @@ function App() {
         )}
         {currentView === 'editor' && activeTool === 'outline' && (
           <OutlinePanel onClose={() => setActiveTool(null)} />
+        )}
+
+        {/* 关系图谱弹窗 - 点击关系按钮时显示 */}
+        {currentView === 'editor' && activeTool === 'relationship' && currentNovel && (
+          <RelationshipGraphDialog
+            workId={currentNovel.id}
+            onClose={() => setActiveTool(null)}
+          />
         )}
 
         {/* 右侧工具栏 - 固定在最右侧，只在编辑页显示 */}

@@ -1,14 +1,14 @@
-import { 
-  Search, 
-  BookText, 
-  Map, 
-  Users, 
-  Lightbulb, 
-  Sparkles, 
-  Settings,
+import {
+  Search,
+  BookText,
+  Map,
+  Users,
+  Lightbulb,
+  Sparkles,
   Zap,
   TrendingUp,
-  GitBranch
+  GitBranch,
+  Network
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -35,7 +35,7 @@ export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
     { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
     { id: 'inspiration', label: '灵感', icon: <Lightbulb className="w-5 h-5" /> },
     { id: 'ai-assistant', label: '妙笔', icon: <Sparkles className="w-5 h-5" /> },
-    { id: 'settings', label: '设置', icon: <Settings className="w-5 h-5" /> },
+    { id: 'relationship', label: '关系', icon: <Network className="w-5 h-5" /> },
   ]
 
   return (
