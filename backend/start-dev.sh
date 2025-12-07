@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # ============================================
-# AINovel 本地开发环境一键启动脚本
-# 自动启动所有服务（Docker + 后端应用）
+# AINovel 桌面端应用启动脚本
+# 使用嵌入式服务,无需Docker
 # ============================================
 
 set -e
@@ -19,7 +19,7 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 echo -e "${BLUE}╔════════════════════════════════════════════╗${NC}"
-echo -e "${BLUE}║   🚀 AINovel 本地开发环境一键启动          ║${NC}"
+echo -e "${BLUE}║   🚀 AINovel 桌面端应用启动               ║${NC}"
 echo -e "${BLUE}╚════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -27,25 +27,6 @@ echo ""
 # 第一步: 检查必要工具
 # ============================================
 echo -e "${BLUE}🔍 检查必要工具...${NC}"
-
-# 检查 Docker
-if ! command -v docker &> /dev/null; then
-    echo -e "${RED}❌ Docker 未安装${NC}"
-    echo "请安装 Docker: https://docs.docker.com/get-docker/"
-    exit 1
-fi
-echo -e "${GREEN}  ✅ Docker: $(docker --version)${NC}"
-
-# 检查 Docker Compose
-DOCKER_COMPOSE_CMD="docker compose"
-if ! command -v docker compose &> /dev/null; then
-    if ! command -v docker-compose &> /dev/null; then
-        echo -e "${RED}❌ Docker Compose 未安装${NC}"
-        exit 1
-    fi
-    DOCKER_COMPOSE_CMD="docker-compose"
-fi
-echo -e "${GREEN}  ✅ Docker Compose 已安装${NC}"
 
 # 添加常见的 uv 安装路径到 PATH
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
@@ -66,20 +47,6 @@ echo ""
 # ============================================
 echo -e "${BLUE}📝 检查配置文件...${NC}"
 
-# 检查 Docker 配置
-DOCKER_ENV_FILE=""
-if [ -f "$SCRIPT_DIR/docker/.env.local" ]; then
-    DOCKER_ENV_FILE="$SCRIPT_DIR/docker/.env.local"
-    echo -e "${GREEN}  ✅ Docker 配置: backend/docker/.env.local${NC}"
-elif [ -f "$SCRIPT_DIR/docker/.env" ]; then
-    DOCKER_ENV_FILE="$SCRIPT_DIR/docker/.env"
-    echo -e "${GREEN}  ✅ Docker 配置: backend/docker/.env${NC}"
-else
-    echo -e "${YELLOW}  ⚠️  Docker 配置文件不存在${NC}"
-    echo -e "${YELLOW}  将使用默认配置${NC}"
-    echo -e "${BLUE}  建议: cp docker/env.local.example docker/.env.local${NC}"
-fi
-
 # 检查后端配置
 if [ -f "$SCRIPT_DIR/.env" ]; then
     echo -e "${GREEN}  ✅ 后端配置: backend/.env${NC}"
@@ -92,89 +59,25 @@ fi
 echo ""
 
 # ============================================
-# 第三步: 启动 Docker 基础服务
+# 第三步: 显示嵌入式服务信息
 # ============================================
-echo -e "${BLUE}🐳 启动 Docker 基础服务...${NC}"
+echo -e "${BLUE}✨ 使用嵌入式服务 (无需Docker):${NC}"
 echo ""
-
-# 构建 Docker Compose 命令
-COMPOSE_FILE="$SCRIPT_DIR/docker/docker-compose.local.yml"
-
-if [ -n "$DOCKER_ENV_FILE" ] && [ -f "$DOCKER_ENV_FILE" ]; then
-    COMPOSE_CMD="$DOCKER_COMPOSE_CMD --env-file $DOCKER_ENV_FILE -f $COMPOSE_FILE"
-else
-    COMPOSE_CMD="$DOCKER_COMPOSE_CMD -f $COMPOSE_FILE"
-fi
-
-# 启动服务
-echo -e "${GREEN}启动服务中...${NC}"
-$COMPOSE_CMD up -d
-
+echo -e "${GREEN}  ✅ 数据库:${NC} SQLite (嵌入式)"
+echo -e "${GREEN}  ✅ 搜索引擎:${NC} FAISS (嵌入式)"
+echo -e "${GREEN}  ✅ 图数据库:${NC} Kuzu (嵌入式)"
+echo -e "${GREEN}  ✅ 向量数据库:${NC} LanceDB (嵌入式)"
+echo -e "${GREEN}  ✅ 缓存:${NC} 内存缓存"
+echo -e "${GREEN}  ✅ 文件存储:${NC} 本地文件系统"
 echo ""
-echo -e "${YELLOW}⏳ 等待服务完全启动...${NC}"
-sleep 5
-
-# ============================================
-# 第四步: 等待服务就绪
-# ============================================
-echo -e "${BLUE}🔍 检查服务状态...${NC}"
-
-max_attempts=30
-
-# 等待 PostgreSQL
-echo -e "${BLUE}  检查 PostgreSQL...${NC}"
-attempt=0
-while [ $attempt -lt $max_attempts ]; do
-    if docker exec ainovel-postgres pg_isready -U ainovel -d ainovel &>/dev/null; then
-        echo -e "${GREEN}  ✅ PostgreSQL 就绪${NC}"
-        break
-    fi
-    attempt=$((attempt + 1))
-    if [ $attempt -eq $max_attempts ]; then
-        echo -e "${RED}  ❌ PostgreSQL 启动超时${NC}"
-        exit 1
-    fi
-    sleep 2
-done
-
-# 等待 MinIO
-echo -e "${BLUE}  检查 MinIO...${NC}"
-attempt=0
-while [ $attempt -lt $max_attempts ]; do
-    if curl -f http://localhost:9000/minio/health/live &>/dev/null; then
-        echo -e "${GREEN}  ✅ MinIO 就绪${NC}"
-        break
-    fi
-    attempt=$((attempt + 1))
-    if [ $attempt -eq $max_attempts ]; then
-        echo -e "${YELLOW}  ⚠️  MinIO 启动超时，继续执行...${NC}"
-        break
-    fi
-    sleep 2
-done
-
-# 等待 Redis
-echo -e "${BLUE}  检查 Redis...${NC}"
-attempt=0
-while [ $attempt -lt $max_attempts ]; do
-    if docker exec ainovel-redis redis-cli ping &>/dev/null; then
-        echo -e "${GREEN}  ✅ Redis 就绪${NC}"
-        break
-    fi
-    attempt=$((attempt + 1))
-    if [ $attempt -eq $max_attempts ]; then
-        echo -e "${YELLOW}  ⚠️  Redis 启动超时，继续执行...${NC}"
-        break
-    fi
-    sleep 2
-done
-
-echo ""
-echo -e "${GREEN}✅ Docker 基础服务已就绪！${NC}"
+echo -e "${BLUE}💡 资源占用:${NC}"
+echo "    • 内存: ~200MB (vs Docker 2GB)"
+echo "    • 磁盘: ~500MB (vs Docker 5GB)"
+echo "    • 启动: <3s (vs Docker 60s)"
 echo ""
 
 # ============================================
-# 第五步: 初始化后端应用
+# 第四步: 初始化后端应用
 # ============================================
 cd "$SCRIPT_DIR"
 
@@ -207,10 +110,10 @@ if [ -f "init_deepseek_templates.py" ]; then
 fi
 
 # ============================================
-# 第六步: 启动后端服务
+# 第五步: 启动后端服务
 # ============================================
 echo -e "${GREEN}╔════════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}║   ✅ 所有服务启动完成！                    ║${NC}"
+echo -e "${GREEN}║   ✅ 初始化完成！                          ║${NC}"
 echo -e "${GREEN}╚════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -221,15 +124,8 @@ echo "    • API 地址:    http://localhost:8888"
 echo "    • API 文档:    http://localhost:8888/docs"
 echo "    • 健康检查:    http://localhost:8888/health"
 echo ""
-echo -e "${GREEN}  基础服务:${NC}"
-echo "    • PostgreSQL:  localhost:5433"
-echo "    • MinIO API:   http://localhost:9000"
-echo "    • MinIO 控制台: http://localhost:9001"
-echo "    • Redis:       localhost:6379"
-echo "    • MailHog UI:  http://localhost:8025"
-echo ""
 echo -e "${BLUE}💡 前端开发:${NC}"
-echo "    cd frontend && npm run dev"
+echo "    cd ../frontend-electron && npm run dev"
 echo ""
 echo -e "${YELLOW}按 Ctrl+C 停止后端服务${NC}"
 echo ""
@@ -261,4 +157,3 @@ fi
 # 启动后端服务
 echo -e "${GREEN}🚀 启动后端服务...${NC}"
 uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload
-

@@ -28,26 +28,26 @@ export function ChatPanel() {
   } = useChatStore()
 
   const { currentNovel, currentChapter, loadVolumesAndChapters, updateChapterContent } = useNovelStore()
-  
+
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  
+
   // 为历史消息添加折叠状态控制
   const handleToggleThinking = (messageId: string) => {
-    setMessages(prev => prev.map(msg => 
-      msg.id === messageId 
+    setMessages(prev => prev.map(msg =>
+      msg.id === messageId
         ? { ...msg, isThinkingCollapsed: !msg.isThinkingCollapsed }
         : msg
     ))
   }
-  
+
   const handleTogglePlanning = (messageId: string) => {
-    setMessages(prev => prev.map(msg => 
-      msg.id === messageId 
+    setMessages(prev => prev.map(msg =>
+      msg.id === messageId
         ? { ...msg, isPlanningCollapsed: !msg.isPlanningCollapsed }
         : msg
     ))
   }
-  
+
   const {
     currentMessage,
     tasks,
@@ -76,10 +76,10 @@ export function ChatPanel() {
     onContentStream: (chapterId, content, isComplete) => {
       // 实时更新章节内容
       console.log(`📝 Content stream: chapter=${chapterId}, length=${content.length}, complete=${isComplete}`)
-      
+
       // 更新章节内容到 store（会自动同步到编辑器）
       updateChapterContent(chapterId, content)
-      
+
       if (isComplete) {
         console.log('✅ 章节内容生成完成')
         // 刷新章节树（更新字数等信息）
@@ -89,7 +89,7 @@ export function ChatPanel() {
       }
     }
   })
-  
+
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -118,7 +118,7 @@ export function ChatPanel() {
 
     const userMessage = currentInput
     setCurrentInput('')
-    
+
     // 添加用户消息
     setMessages(prev => [...prev, {
       id: `user_${Date.now()}`,
@@ -126,7 +126,7 @@ export function ChatPanel() {
       content: userMessage,
       timestamp: new Date().toISOString()
     }])
-    
+
     // 发送到 Agent，包含模型选择
     await send(userMessage, {
       work_id: currentNovel?.id,
@@ -150,7 +150,7 @@ export function ChatPanel() {
           <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
             <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="text-sm font-semibold">DeepSeek-R1</span>
+          <span className="text-sm font-semibold">妙笔生花</span>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -217,7 +217,7 @@ export function ChatPanel() {
                   </div>
                 ) : (
                   /* AI 消息 - 使用统一的 MessageCard 组件 */
-                  <MessageCard 
+                  <MessageCard
                     message={message}
                     onToggleThinking={() => handleToggleThinking(message.id)}
                     onTogglePlanning={() => handleTogglePlanning(message.id)}
@@ -225,16 +225,16 @@ export function ChatPanel() {
                 )}
               </div>
             ))}
-            
+
             {/* 当前流式消息 - 只显示正在流式输出的消息 */}
             {currentMessage && currentMessage.isStreaming && (
-              <MessageCard 
+              <MessageCard
                 message={currentMessage}
                 onToggleThinking={toggleThinkingCollapsed}
                 onTogglePlanning={togglePlanningCollapsed}
               />
             )}
-            
+
             {/* 章节内容生成进度 */}
             {streamingChapter && (
               <div className="px-4 py-3">
@@ -249,7 +249,7 @@ export function ChatPanel() {
                 </div>
               </div>
             )}
-            
+
             <div ref={messagesEndRef} />
           </div>
         )}

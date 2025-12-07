@@ -43,8 +43,8 @@ dependencies = [
     "loguru>=0.7.3",
     "stripe>=13.2.0",
     "langgraph>=1.0.2",
-    # Redis 客户端（用于 token 撤销检查）
-    "redis>=5.0.0",
+    # Redis 客户端（桌面端不需要,已使用内存缓存）
+    # "redis>=5.0.0",
     "langchain>=1.0.5",
     "langchain-core>=1.0.4",
     "langchain-community>=0.4.1",
@@ -54,15 +54,15 @@ dependencies = [
     "python-socketio>=5.14.3",
     # Code Interpreter
     "e2b-code-interpreter>=1.0.4",
-    # Search Services
-    "elasticsearch==8.11.0",
-    "qdrant-client>=1.7.0",
+    # Search Services (桌面端使用FAISS,不需要Elasticsearch和Qdrant)
+    # "elasticsearch==8.11.0",
+    # "qdrant-client>=1.7.0",
     "faiss-cpu>=1.13.0",
     # Text Processing
     "chardet>=5.0.0",
     "rank-bm25>=0.2.2",
     "jieba>=0.42.1",
-    # Graph Database
+    # Graph Database (桌面端使用Kuzu)
     "networkx>=3.2.1",
     "congee>=0.0.1.dev1",
     "cognee>=0.4.1",
