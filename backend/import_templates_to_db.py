@@ -80,7 +80,7 @@ def import_templates():
                         "source": template.get('source', 'yuewen'),  # 通过 source 识别模板
                         "template_id": template.get('id', ''),
                         "category": template.get('category', 'general'),
-                        "author": template.get('author', '阅文创作'),
+                        "author": template.get('author', '在线平台'),
                         "mindmap": template.get('mindMap'),
                         "usage_count": template.get('usageCount', 0),
                         "imported_at": datetime.now().isoformat(),

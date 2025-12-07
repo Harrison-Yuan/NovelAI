@@ -673,7 +673,7 @@ async def get_outline_templates_tool(
                 "name": outline.title,
                 "description": outline.generation_prompt or "",
                 "category": template_category,
-                "author": context.get("author", "阅文创作"),
+                "author": context.get("author", "在线平台"),
                 "source": context.get("source", "unknown"),
                 "usageCount": context.get("usage_count", 0),
                 "hasMindMap": bool(context.get("mindmap"))
@@ -787,7 +787,7 @@ async def get_outline_template_detail_tool(
             "name": outline.title,
             "description": outline.generation_prompt or "",
             "category": context.get("category", "general"),
-            "author": context.get("author", "阅文创作"),
+            "author": context.get("author", "在线平台"),
             "source": context.get("source", "yuewen"),
             "usageCount": context.get("usage_count", 0),
             "structure": outline.structure,

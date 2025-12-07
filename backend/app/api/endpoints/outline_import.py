@@ -1,6 +1,6 @@
 """
 大纲模板导入API端点
-支持从阅文创作平台导入思维导图模板
+支持从在线平台平台导入思维导图模板
 """
 import re
 import json
@@ -20,9 +20,9 @@ router = APIRouter()
 
 
 class YuewenTemplateImportRequest(BaseModel):
-    """阅文创作模板导入请求"""
+    """在线平台模板导入请求"""
     template_id: str
-    cookies: Optional[str] = None  # 可选：阅文创作的 Cookie（用于认证）
+    cookies: Optional[str] = None  # 可选：在线平台的 Cookie（用于认证）
     x_check_token: Optional[str] = None  # 可选：x-check-token（从浏览器复制）
     timestamp: Optional[str] = None  # 可选：与 x-check-token 对应的 timestamp
 
@@ -31,7 +31,7 @@ class ManualTemplateImportRequest(BaseModel):
     """手动导入模板请求"""
     name: str
     description: str
-    data: List[Dict[str, Any]]  # 阅文创作的 data 结构
+    data: List[Dict[str, Any]]  # 在线平台的 data 结构
 
 
 class MindMapNode(BaseModel):
@@ -52,7 +52,7 @@ class OutlineTemplateResponse(BaseModel):
     description: str
     category: str
     mindMap: MindMapNode
-    author: Optional[str] = "阅文创作"
+    author: Optional[str] = "在线平台"
     source: Optional[str] = "yuewen"
 
 
@@ -63,16 +63,16 @@ async def import_yuewen_template(
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    从阅文创作平台导入思维导图模板
+    从在线平台平台导入思维导图模板
     
-    - **template_id**: 阅文创作模板ID（从URL中提取）
+    - **template_id**: 在线平台模板ID（从URL中提取）
     
     返回转换后的大纲模板数据
     """
     try:
-        logger.info(f"用户 {current_user.id} 开始导入阅文创作模板: {request.template_id}")
+        logger.info(f"用户 {current_user.id} 开始导入在线平台模板: {request.template_id}")
         
-        # 阅文创作的正确 API 端点（通过分析 JavaScript 找到）
+        # 在线平台的正确 API 端点（通过分析 JavaScript 找到）
         api_url = f"https://pcwrite.yuewen.com/ccauthorweb/desk/template/getInviteTemplateInfo"
         
         template_data = None
@@ -159,7 +159,7 @@ async def import_yuewen_template(
                 if return_code in [4000, 4103]:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="该模板需要登录阅文创作才能访问。请在浏览器中登录后，使用开发者工具复制模板数据手动导入。"
+                        detail="该模板需要登录在线平台才能访问。请在浏览器中登录后，使用开发者工具复制模板数据手动导入。"
                     )
                 
                 raise HTTPException(
@@ -210,7 +210,7 @@ async def import_yuewen_template(
                     "narrative_structure": "导入模板",
                     "chapters": []
                 },
-                generation_prompt=f"从阅文创作导入: {converted_template['name']}",
+                generation_prompt=f"从在线平台导入: {converted_template['name']}",
                 generation_context={
                     "source": "yuewen",
                     "template_id": request.template_id,
@@ -228,7 +228,7 @@ async def import_yuewen_template(
             logger.info(f"大纲已存在: {existing.title} (ID: {existing.id})")
             converted_template['outline_id'] = existing.id
         
-        logger.info(f"成功导入阅文创作模板: {converted_template['name']}")
+        logger.info(f"成功导入在线平台模板: {converted_template['name']}")
         
         return {
             "success": True,
@@ -248,10 +248,10 @@ async def import_yuewen_template(
 
 def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> Dict[str, Any]:
     """
-    将阅文创作的模板数据转换为我们的格式
+    将在线平台的模板数据转换为我们的格式
     
     Args:
-        yuewen_data: 阅文创作的原始数据
+        yuewen_data: 在线平台的原始数据
         template_id: 模板ID
         
     Returns:
@@ -329,7 +329,7 @@ def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> D
         available_types = ", ".join(data_types) if data_types else "无"
         raise ValueError(f"未找到可用的大纲数据。模板包含的类型: {available_types}。支持的类型: {', '.join(valid_types)}")
     
-    # 从阅文创作的 outline 数据构建思维导图
+    # 从在线平台的 outline 数据构建思维导图
     mind_map = _build_mindmap_from_yuewen_data(name, outline_data_list)
     
     # 验证思维导图是否有效
@@ -348,7 +348,7 @@ def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> D
         "description": description,
         "category": category,
         "mindMap": mind_map,
-        "author": "阅文创作",
+        "author": "在线平台",
         "source": "yuewen",
         "usageCount": 0,
         "createdAt": None,
@@ -358,11 +358,11 @@ def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> D
 
 def _build_mindmap_from_yuewen_data(name: str, data_list: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
-    从阅文创作的 outline data 结构构建思维导图
+    从在线平台的 outline data 结构构建思维导图
     
     Args:
         name: 模板名称
-        data_list: 阅文创作的 outline data 数组
+        data_list: 在线平台的 outline data 数组
         
     Returns:
         思维导图根节点
@@ -487,13 +487,13 @@ def _convert_mind_map_node(node_data: Dict[str, Any], parent_direction: Optional
     递归转换思维导图节点
     
     Args:
-        node_data: 阅文创作的节点数据
+        node_data: 在线平台的节点数据
         parent_direction: 父节点方向
         
     Returns:
         转换后的节点数据
     """
-    # 阅文创作的节点结构可能包含：id, data.text, children 等字段
+    # 在线平台的节点结构可能包含：id, data.text, children 等字段
     node_id = node_data.get("id", f"node-{id(node_data)}")
     topic = node_data.get("data", {}).get("text") or node_data.get("topic") or node_data.get("title", "")
     
