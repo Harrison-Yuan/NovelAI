@@ -55,32 +55,32 @@ interface IdMapping {
 interface NovelState {
   // 已打开的作品列表
   openedNovels: Novel[]
-  
+
   // 当前激活的作品
   currentNovel: Novel | null
   currentChapter: Chapter | null
-  
+
   // 当前视图：'dashboard' 表示首页，'list' 表示列表页，'editor' 表示编辑页，'outline-templates' 表示大纲模板页，'outline-detail' 表示大纲详情页
   currentView: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail'
   currentTemplateId: string | null  // 当前查看的模板 ID
   importedTemplates: OutlineTemplate[]  // 导入的模板列表
   deletedTemplateIds: string[]  // 已删除的模板 ID 列表（用于隐藏内置模板）
-  
+
   // 编辑器状态
   isEditing: boolean
   isSaving: boolean
   lastSaved: Date | null
-  
+
   // 侧边栏状态
   sidebarOpen: boolean
-  
+
   // 加载状态
   isLoadingChapters: boolean
-  
+
   // ID 映射表（本地临时 ID -> 服务器真实 ID）
   volumeIdMapping: IdMapping
   chapterIdMapping: IdMapping
-  
+
   // Actions
   setCurrentNovel: (novel: Novel | null) => void
   setCurrentChapter: (chapter: Chapter | null) => void
@@ -137,7 +137,7 @@ export const useNovelStore = create<NovelState>()(
         setCurrentView: (view: 'dashboard' | 'list' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => {
           set({ currentView: view, currentTemplateId: templateId || null })
         },
-        
+
         setCurrentNovel: (novel) => {
           if (novel) {
             // 添加到已打开列表（如果不存在）
@@ -152,21 +152,21 @@ export const useNovelStore = create<NovelState>()(
             set({ currentNovel: null })
           }
         },
-        
+
         setCurrentChapter: (chapter) => set({ currentChapter: chapter }),
-        
+
         refreshChapter: async (chapterId) => {
           const { currentNovel } = get()
           if (!currentNovel) return
-          
+
           try {
             // 只获取单个章节的最新内容
             const rawChapter = await novelApi.getChapter(currentNovel.id, chapterId)
-            
+
             console.log('refreshChapter - rawChapter:', rawChapter)
             console.log('refreshChapter - word_count:', (rawChapter as any).word_count)
             console.log('refreshChapter - wordCount:', rawChapter.wordCount)
-            
+
             // 转换字段名：后端蛇形 -> 前端驼峰
             const refreshedChapter = {
               id: rawChapter.id,
@@ -179,14 +179,14 @@ export const useNovelStore = create<NovelState>()(
               volumeId: (rawChapter as any).volume_id || rawChapter.volumeId || null,
               mentionedCharacters: (rawChapter as any).mentioned_characters || rawChapter.mentionedCharacters || []
             }
-            
+
             console.log('refreshChapter - refreshedChapter.wordCount:', refreshedChapter.wordCount)
-            
+
             // 更新章节列表中的这一个章节
             const updatedChapters = currentNovel.chapters.map(ch =>
               ch.id === chapterId ? refreshedChapter : ch
             )
-            
+
             // 更新状态
             set({
               currentNovel: {
@@ -199,33 +199,33 @@ export const useNovelStore = create<NovelState>()(
             console.error('刷新章节失败:', error)
           }
         },
-        
+
         closeNovel: (novelId) => {
           const { openedNovels, currentNovel } = get()
           const newOpenedNovels = openedNovels.filter(n => n.id !== novelId)
           set({ openedNovels: newOpenedNovels })
-          
+
           // 如果关闭的是当前作品，切换到首页
           if (currentNovel?.id === novelId) {
             set({ currentNovel: null, currentChapter: null, currentView: 'dashboard' })
           }
         },
-        
+
         updateChapterContent: (chapterId, content) =>
           set((state) => {
             if (!state.currentNovel) return state
-            
+
             // 注意：这里只更新 content，wordCount 由保存时单独更新
             const updatedChapters = state.currentNovel.chapters.map((ch) =>
               ch.id === chapterId
-                ? { 
-                    ...ch, 
-                    content,
-                    updatedAt: new Date().toISOString() 
-                  }
+                ? {
+                  ...ch,
+                  content,
+                  updatedAt: new Date().toISOString()
+                }
                 : ch
             )
-            
+
             return {
               currentNovel: {
                 ...state.currentNovel,
@@ -236,19 +236,19 @@ export const useNovelStore = create<NovelState>()(
                 : state.currentChapter,
             }
           }),
-        
+
         setIsEditing: (isEditing) => set({ isEditing }),
-        
+
         setIsSaving: (isSaving) => set({ isSaving }),
-        
+
         setLastSaved: (date) => set({ lastSaved: date }),
-        
+
         toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-        
+
         addChapter: (chapter) =>
           set((state) => {
             if (!state.currentNovel) return state
-            
+
             return {
               currentNovel: {
                 ...state.currentNovel,
@@ -256,7 +256,7 @@ export const useNovelStore = create<NovelState>()(
               },
             }
           }),
-        
+
         deleteChapter: async (chapterId) => {
           const state = get()
           if (!state.currentNovel) return
@@ -268,7 +268,7 @@ export const useNovelStore = create<NovelState>()(
           // 1. 立即更新本地状态（乐观更新）
           set((s) => {
             if (!s.currentNovel) return s
-            
+
             return {
               currentNovel: {
                 ...s.currentNovel,
@@ -284,7 +284,7 @@ export const useNovelStore = create<NovelState>()(
           } catch (error) {
             console.error('删除章节失败:', error)
             alert('删除章节失败，请重试')
-            
+
             // 3. API 失败时回滚本地状态
             set((s) => {
               if (!s.currentNovel) return s
@@ -315,7 +315,7 @@ export const useNovelStore = create<NovelState>()(
                   ),
                 },
                 // 如果当前章节是被重命名的章节，也更新它
-                currentChapter: s.currentChapter?.id === chapterId 
+                currentChapter: s.currentChapter?.id === chapterId
                   ? { ...s.currentChapter, title, updatedAt: new Date().toISOString() }
                   : s.currentChapter,
               }
@@ -335,11 +335,11 @@ export const useNovelStore = create<NovelState>()(
             // 失败时可以考虑回滚本地状态
           }
         },
-        
+
         reorderChapters: (chapters) =>
           set((state) => {
             if (!state.currentNovel) return state
-            
+
             return {
               currentNovel: {
                 ...state.currentNovel,
@@ -356,7 +356,7 @@ export const useNovelStore = create<NovelState>()(
           // 使用 temp_ 前缀的字符串作为临时 ID
           const tempId = `temp_${Date.now()}_${Math.floor(Math.random() * 10000)}`
           const order = (state.currentNovel.volumes || []).length + 1
-          
+
           // 1. 立即创建本地临时卷（乐观更新）
           const volume: Volume = {
             id: tempId,
@@ -366,7 +366,7 @@ export const useNovelStore = create<NovelState>()(
             updatedAt: now,
             pending: true  // 标记为待同步
           }
-          
+
           set((s) => {
             if (!s.currentNovel) return s
             return {
@@ -383,11 +383,11 @@ export const useNovelStore = create<NovelState>()(
               String(state.currentNovel.id),
               title
             )
-            
+
             if (response && response.id) {
               // 3. 更新 ID 映射，将临时 ID 替换为真实 ID
               const newMapping = { ...get().volumeIdMapping, [tempId]: response.id }
-              
+
               set((s) => {
                 if (!s.currentNovel) return s
                 return {
@@ -397,22 +397,22 @@ export const useNovelStore = create<NovelState>()(
                     volumes: s.currentNovel.volumes?.map(v =>
                       v.id === tempId
                         ? {
-                            id: response.id,
-                            title: response.title,
-                            order: response.order,
-                            createdAt: response.created_at || now,
-                            updatedAt: response.updated_at || now,
-                            pending: false
-                          }
+                          id: response.id,
+                          title: response.title,
+                          order: response.order,
+                          createdAt: response.created_at || now,
+                          updatedAt: response.updated_at || now,
+                          pending: false
+                        }
                         : v
                     ),
                   },
                 }
               })
-              
+
               return { ...volume, id: response.id, pending: false }
             }
-            
+
             return volume
           } catch (error) {
             console.error('创建卷失败:', error)
@@ -474,7 +474,7 @@ export const useNovelStore = create<NovelState>()(
             // 显示后端返回的错误信息
             const errorMessage = error.response?.data?.detail || '删除卷失败，请重试'
             alert(errorMessage)
-            
+
             // 3. API 失败时回滚本地状态
             set((s) => {
               if (!s.currentNovel) return s
@@ -518,12 +518,12 @@ export const useNovelStore = create<NovelState>()(
               currentChapter: chapter,
             }
           })
-          
+
           // 后台异步同步到服务器
           if (created !== null && get().currentNovel) {
             get().syncChapterToServer((created as Chapter).id)
           }
-          
+
           return created
         },
 
@@ -538,11 +538,11 @@ export const useNovelStore = create<NovelState>()(
 
             // 调用 API 创建卷
             const response = await novelApi.createVolume(String(state.currentNovel.id), volume.title)
-            
+
             if (response && response.id) {
               // 更新 ID 映射
               const newMapping = { ...state.volumeIdMapping, [tempVolumeId]: response.id }
-              
+
               // 更新本地状态，将临时 ID 替换为真实 ID
               set((s) => {
                 if (!s.currentNovel) return s
@@ -581,11 +581,11 @@ export const useNovelStore = create<NovelState>()(
               chapter.title,
               chapter.volumeId || undefined
             )
-            
+
             if (response && response.id) {
               // 更新 ID 映射
               const newMapping = { ...state.chapterIdMapping, [tempChapterId]: response.id }
-              
+
               // 更新本地状态，将临时 ID 替换为真实 ID
               set((s) => {
                 if (!s.currentNovel) return s
@@ -615,7 +615,7 @@ export const useNovelStore = create<NovelState>()(
         loadVolumesAndChapters: async (workId: string) => {
           // 设置加载状态
           set({ isLoadingChapters: true })
-          
+
           try {
             // 只加载卷信息，不加载章节（懒加载优化）
             const response = await novelApi.getVolumes(workId, {
@@ -623,19 +623,19 @@ export const useNovelStore = create<NovelState>()(
               page_size: 100, // 一次加载最多100个卷
               include_chapters: false, // 不加载章节，展开时再加载
             })
-            
+
             const volumes = response.volumes
-            
+
             // 调试日志：查看后端返回的原始数据
             console.log('=== 懒加载模式：只加载卷信息 ===')
             console.log('分页信息:', response.pagination)
             volumes.forEach((vol: any) => {
               console.log(`卷 ${vol.id} (${vol.title}): 总章节数 ${vol.total_chapters}`)
             })
-            
+
             set((state) => {
               if (!state.currentNovel) return state
-              
+
               // 懒加载模式：只构建卷列表，章节为空
               const volumeMap = volumes.map((vol: any) => ({
                 id: vol.id,
@@ -645,9 +645,9 @@ export const useNovelStore = create<NovelState>()(
                 updatedAt: vol.updated_at,
                 pending: false,
               }))
-              
+
               console.log(`✅ 加载了 ${volumeMap.length} 个卷，章节将在展开时按需加载`)
-              
+
               return {
                 currentNovel: {
                   ...state.currentNovel,
@@ -657,6 +657,23 @@ export const useNovelStore = create<NovelState>()(
                 },
               }
             })
+
+            // 🆕 自动展开并加载第一个卷的章节
+            if (volumes.length > 0) {
+              const firstVolume = volumes[0]
+              console.log(`📖 自动加载第一个卷的章节: ${firstVolume.title}`)
+
+              try {
+                const result = await get().loadVolumeChapters(firstVolume.id, 1)
+                console.log(`✅ 第一个卷加载完成: ${result.totalChapters} 个章节`)
+
+                // 保存展开状态到 localStorage
+                const volumeState = { [firstVolume.id]: true }
+                localStorage.setItem(`volume_state_${workId}`, JSON.stringify(volumeState))
+              } catch (error) {
+                console.error('自动加载第一个卷失败:', error)
+              }
+            }
           } catch (error) {
             console.error('Failed to load volumes and chapters:', error)
           } finally {
@@ -680,14 +697,23 @@ export const useNovelStore = create<NovelState>()(
               }
             )
 
+            // 验证返回数据
+            if (!result || !result.chapters || !result.pagination) {
+              console.error(`❌ 卷 ${volumeId} 返回数据格式错误:`, result)
+              return { hasMore: false, totalChapters: 0 }
+            }
+
             console.log(`📖 加载卷 ${volumeId} 第 ${page} 页: ${result.chapters.length} 章 (总共 ${result.pagination.total_chapters} 章)`)
 
             set((state) => {
               if (!state.currentNovel) return state
 
+              // 确保chapters数组存在
+              const currentChapters = state.currentNovel.chapters || []
+
               // 将新加载的章节添加到 chapters 数组中
-              const existingChapterIds = new Set(state.currentNovel.chapters.map(ch => ch.id))
-              const newChapters = result.chapters
+              const existingChapterIds = new Set(currentChapters.map(ch => ch.id))
+              const newChapters = (result.chapters || [])
                 .filter(ch => !existingChapterIds.has(ch.id))
                 .map(ch => ({
                   id: ch.id,
@@ -705,7 +731,7 @@ export const useNovelStore = create<NovelState>()(
               return {
                 currentNovel: {
                   ...state.currentNovel,
-                  chapters: [...state.currentNovel.chapters, ...newChapters],
+                  chapters: [...currentChapters, ...newChapters],
                 },
                 volumeChapterPages: {
                   ...state.volumeChapterPages,
@@ -715,11 +741,11 @@ export const useNovelStore = create<NovelState>()(
             })
 
             return {
-              hasMore: result.pagination.has_next,
-              totalChapters: result.pagination.total_chapters
+              hasMore: result.pagination?.has_next || false,
+              totalChapters: result.pagination?.total_chapters || 0
             }
           } catch (error) {
-            console.error(`Failed to load chapters for volume ${volumeId}:`, error)
+            console.error(`❌ 加载卷 ${volumeId} 失败:`, error)
             return { hasMore: false, totalChapters: 0 }
           }
         },
@@ -757,7 +783,7 @@ export const useNovelStore = create<NovelState>()(
       }),
       {
         name: 'novel-storage',
-        partialize: (state) => ({ 
+        partialize: (state) => ({
           currentNovel: state.currentNovel,
           currentChapter: state.currentChapter,
           sidebarOpen: state.sidebarOpen,

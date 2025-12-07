@@ -11,6 +11,7 @@ from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from langgraph.runtime import Runtime
+from app.langgraph_agent.validators import validator_registry, ValidationResult
 
 logger = get_logger(__name__)
 
@@ -362,6 +363,92 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             tasks[current_index]["result"] = None
             # 成功：简洁日志
             logger.info(f"✅ {tool_name} - 完成")
+            
+            # 🆕 验证结果
+            validation_result = await validator_registry.validate(
+                tool_name=tool_name,
+                task=current_task,
+                result=result,
+                db=db
+            )
+            
+            if not validation_result.success:
+                # 验证失败
+                logger.error(f"❌ 验证失败: {validation_result.reason}")
+                if validation_result.suggestions:
+                    logger.error(f"   建议: {', '.join(validation_result.suggestions)}")
+                
+                # 标记任务失败
+                tasks[current_index]["status"] = "failed"
+                tasks[current_index]["error"] = f"验证失败: {validation_result.reason}"
+                
+                # 如果是严重错误,尝试自我纠正
+                if validation_result.is_critical():
+                    logger.info("🔧 尝试自我纠正...")
+                    correction = await self_correct(
+                        task=current_task,
+                        error=validation_result.reason,
+                        context=context,
+                        tool_results=tool_results
+                    )
+                    
+                    if correction:
+                        # 有修正方案,重新执行
+                        logger.info(f"🔄 验证失败,使用修正方案重试: {correction.get('reasoning')}")
+                        
+                        # 更新任务参数
+                        current_task["tool_args"] = correction.get("tool_args", {})
+                        current_task["description"] = correction.get("description", current_task["description"])
+                        
+                        # 重新执行工具
+                        try:
+                            result = await registry.execute(
+                                tool_name=correction.get("tool_name", tool_name),
+                                tool_args=correction.get("tool_args", {})
+                            )
+                            
+                            # 重新验证
+                            validation_result = await validator_registry.validate(
+                                tool_name=tool_name,
+                                task=current_task,
+                                result=result,
+                                db=db
+                            )
+                            
+                            if validation_result.success:
+                                logger.info("✅ 修正后验证通过")
+                                tasks[current_index]["status"] = "completed"
+                                tasks[current_index]["result"] = result.data if hasattr(result, 'data') else None
+                                tasks[current_index]["error"] = None
+                            else:
+                                logger.error("❌ 修正后仍然验证失败,停止执行")
+                                return {
+                                    "should_continue": False,
+                                    "error": f"任务验证失败且修正无效: {validation_result.reason}"
+                                }
+                        except Exception as retry_error:
+                            logger.error(f"❌ 重试执行失败: {retry_error}")
+                            return {
+                                "should_continue": False,
+                                "error": f"任务重试失败: {str(retry_error)}"
+                            }
+                    else:
+                        # 无法修正,停止执行
+                        logger.error("❌ 无法自动修正,停止执行")
+                        return {
+                            "should_continue": False,
+                            "error": f"任务验证失败且无法修正: {validation_result.reason}"
+                        }
+                else:
+                    # 警告级别,记录但继续执行
+                    logger.warning(f"⚠️  验证警告: {validation_result.reason}")
+                    tasks[current_index]["status"] = "completed"
+                    tasks[current_index]["warning"] = validation_result.reason
+            else:
+                # 验证通过
+                logger.info(f"✅ 验证通过: {tool_name}")
+                tasks[current_index]["status"] = "completed"
+            
             tool_call_final = {
                 "tool": tool_name,
                 "parameters": tool_args,
