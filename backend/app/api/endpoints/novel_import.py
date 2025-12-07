@@ -76,22 +76,34 @@ async def _import_file_background(
                 work.work_name = work_name
                 db.commit()
         
-        # 触发批量索引（场景2：导入已有作品）
-        await task_manager.update_progress(task.task_id, 97, "构建索引...")
+        # ❌ 已移除: 触发批量索引(第79-94行)
+        # 现在使用双通道提取系统替代
+        
+        # 🆕 触发批量双通道提取
+        await task_manager.update_progress(task.task_id, 98, "启动知识图谱提取...")
         try:
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
+            from app.services.knowledge_graph.extraction_trigger import trigger_batch_extraction
+            from app.models import Chapter
             
-            total_chapters = result.get("total_chapters", 0)
-            await coordinator.on_work_imported(
-                db, 
-                result["work_id"], 
-                task.user_id,
-                total_chapters
-            )
-            logger.info(f"📥 [场景2] 导入作品索引已触发: {result['work_id']}")
+            # 获取所有章节ID
+            chapters = db.query(Chapter).filter(
+                Chapter.work_id == result["work_id"],
+                Chapter.user_id == task.user_id
+            ).order_by(Chapter.order).all()
+            
+            chapter_ids = [ch.id for ch in chapters]
+            
+            if chapter_ids:
+                extraction_task_id = await trigger_batch_extraction(
+                    work_id=result["work_id"],
+                    chapter_ids=chapter_ids,
+                    user_id=task.user_id,
+                    priority="high"
+                )
+                logger.info(f"✅ [双通道提取] 批量提取已触发: task_id={extraction_task_id}, chapters={len(chapter_ids)}")
+            
         except Exception as e:
-            logger.error(f"触发导入索引失败: {str(e)}")
+            logger.error(f"❌ 双通道提取触发失败: {e}", exc_info=True)
         
         await task_manager.update_progress(task.task_id, 100, "导入完成！")
         return result

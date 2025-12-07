@@ -961,131 +961,62 @@ async def save_chapter_content(
         
         logger.info(f"Saved chapter content: {chapter_id} for work: {work_id}, word_count: {chapter.word_count}")
         
-        # 使用 NST 统一索引服务（新版，基于叙事结构树）
-        try:
-            from app.services.core.nst_unified_index import get_nst_unified_index
-            from app.nst import NSTStructure
-            
-            # 如果提供了预生成的 NST 数据，直接使用
-            if nst_data:
-                logger.info(f"📦 使用预生成的 NST 数据（跳过 LLM 抽象）")
-                try:
-                    # 解析 NST 数据
-                    nst = NSTStructure(**nst_data)
-                    nst.source = "pregenerated"
-                    nst.confidence = 0.95  # 预生成的置信度高
-                    
-                    # 直接索引
-                    nst_index = await get_nst_unified_index()
-                    index_result = await nst_index.index_chapter_with_nst(
-                        chapter_id=chapter.id,
-                        work_id=chapter.work_id,
-                        user_id=current_user.id,
-                        title=chapter.title,
-                        content=formatted_content,
-                        word_count=calculated_word_count,
-                        nst=nst
-                    )
-                    
-                    logger.info(f"✅ [NST 索引] 章节 {chapter.id} 使用预生成 NST 索引完成")
-                    
-                except Exception as e:
-                    logger.error(f"❌ 预生成 NST 数据格式错误: {e}")
-                    # 降级到 LLM 抽象
-                    nst_data = None
-            
-            # 如果没有预生成的 NST，使用 LLM 抽象
-            if not nst_data:
-                logger.info(f"🤖 使用 LLM 进行 NST 抽象")
-                
-                # 获取 LLM 提供者（用于高质量 NST 编译）
-                async def llm_provider(prompt: str, system_prompt: str) -> str:
-                    from app.services.deepseek_service import DeepSeekService
-                    deepseek = DeepSeekService(db)
-                    response, _, _ = await deepseek.call_deepseek_api(
-                        user_input=prompt,
-                        system_prompt=system_prompt,
-                        max_tokens=4000,  # NST JSON 结构较大，需要更多 tokens
-                        temperature=0.7
-                    )
-                    return response
-                
-                # 获取 NST 索引服务
-                nst_index = await get_nst_unified_index(llm_provider)
-                
-                # 索引章节（使用 LLM 按照 NST Schema 分析）
-                index_result = await nst_index.index_chapter(
-                    chapter_id=chapter.id,
-                    work_id=chapter.work_id,
-                    user_id=current_user.id,
-                    title=chapter.title,
-                    content=formatted_content,
-                    word_count=calculated_word_count
-                )
-                
-                if index_result.get('success'):
-                    nst = index_result.get('nst')
-                    logger.info(
-                        f"✅ [NST 索引] 章节 {chapter.id} 索引完成 "
-                        f"(方法: {nst.source}, 置信度: {nst.confidence:.2f})"
-                    )
-                else:
-                    logger.warning(f"⚠️ [NST 索引] 章节 {chapter.id} 索引失败: {index_result.get('error')}")
-            
-        except Exception as e:
-            logger.error(f"❌ NST 索引失败: {e}")
-            # 索引失败不影响保存操作
-            # 注意：不使用规则编译降级，因为规则无法处理不规则的小说文本
+        # ❌ 已移除: NST 统一索引服务(第964-1038行)
+        # 现在使用双通道提取系统替代
         
-        # 角色提及检测（保存时同步检测）
+        # 🆕 角色提及检测(使用Kuzu图数据库)
         mentioned_character_ids = []
         try:
-            from app.services.character_mention_detector import CharacterMentionDetector
-            detector = CharacterMentionDetector(db)
-            mentioned_character_ids = detector.detect_and_update(
+            from app.services.knowledge_graph.kuzu_character_mention_detector import KuzuCharacterMentionDetector
+            
+            detector = KuzuCharacterMentionDetector(db)
+            mentioned_character_ids = await detector.detect_and_update(
                 chapter_id=chapter.id,
                 content=chapter.content,
                 work_id=work_id,
                 user_id=current_user.id
             )
+            
             if mentioned_character_ids:
-                logger.info(f"✅ 角色提及检测完成: 章节 {chapter.id}, 提及 {len(mentioned_character_ids)} 个角色")
+                logger.info(f"✅ [Kuzu角色提及] 检测到 {len(mentioned_character_ids)} 个角色")
+                
         except Exception as e:
-            logger.warning(f"⚠️ 角色提及检测失败: {e}")
+            logger.error(f"❌ Kuzu角色提及检测失败: {e}", exc_info=True)
         
-        # 自动识别角色和关系（基于索引数据，异步后台任务）
-        auto_detection_result = {}
-        if background_tasks:
-            try:
-                from app.services.character.auto_relationship_detector_v2 import get_auto_relationship_detector_v2
+        # 🆕 触发双通道提取(带防抖,5分钟)
+        try:
+            from app.services.knowledge_graph.extraction_trigger import trigger_single_extraction_debounced
+            
+            # 异步触发提取(防抖5分钟)
+            task_id = await trigger_single_extraction_debounced(
+                chapter_id=chapter.id,
+                work_id=chapter.work_id,
+                user_id=current_user.id,
+                priority="low",
+                trigger_source="user_edit",
+                debounce_seconds=300  # 5分钟防抖
+            )
+            
+            if task_id:
+                logger.info(f"✅ [双通道提取] 触发成功: task_id={task_id}")
+            else:
+                logger.info(f"⏱️  [双通道提取] 防抖跳过")
                 
-                detector = get_auto_relationship_detector_v2()
-                
-                # 添加后台任务（分析整个作品）
-                background_tasks.add_task(
-                    detector.analyze_work_relationships,
-                    work_id,
-                    current_user.id,
-                    db,
-                    3,  # 最小共现次数
-                    0.6  # 置信度阈值
-                )
-                
-                logger.info(f"🤖 自动角色关系识别任务已添加（基于索引数据）: 作品 {work_id}")
-                auto_detection_result = {"status": "pending", "message": "正在后台分析角色和关系（基于索引数据）"}
-                
-            except Exception as e:
-                logger.warning(f"⚠️ 自动识别任务添加失败: {e}")
-                auto_detection_result = {"status": "failed", "message": str(e)}
+        except Exception as e:
+            logger.error(f"❌ 双通道提取触发失败: {e}", exc_info=True)
         
-        return {
-            "success": True,
-            "message": "章节内容保存成功",
-            "data": ChapterResponse.from_orm(chapter),
-            "indexing": True,  # 告诉前端正在索引
-            "mentioned_characters": mentioned_character_ids,  # 返回提及的角色ID列表
-            "auto_detection": auto_detection_result  # 自动识别状态
-        }
+        # ❌ 已移除: 自动识别角色和关系(第1078-1100行)
+        # 现在由双通道提取系统自动完成
+        
+        return ApiResponse(
+            success=True,
+            message="保存成功",
+            data={
+                "chapter_id": chapter.id,
+                "word_count": chapter.word_count,
+                "mentioned_characters": len(mentioned_character_ids)
+            }
+        )
         
     except HTTPException:
         raise

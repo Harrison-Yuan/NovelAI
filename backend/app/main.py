@@ -251,15 +251,11 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"Faiss 搜索服务初始化失败: {e}")
         
-        # 初始化统一抽象索引中枢
-        try:
-            from app.services.core.unified_abstract_index import get_unified_abstract_index
-            unified_index = await get_unified_abstract_index()
-            logger.info("✅ 统一抽象索引中枢已初始化")
-        except Exception as e:
-            logger.warning(f"统一抽象索引中枢初始化失败: {e}")
-
-        # 验证 Cognee 配置（轻量级，不初始化数据库）
+        
+    # ❌ 已移除: 统一抽象索引中枢初始化(第250-258行)
+    # 现在使用双通道提取系统替代
+    
+    # ✅ Cognee 配置验证（懒加载，首次使用时自动初始化）数据库）
         try:
             from app.services.cognee_client import validate_cognee_config
             

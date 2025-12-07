@@ -411,33 +411,9 @@ async def get_chapter_content_tool(
         # 获取 NST 抽象（如果有）
         nst_abstract = None
         nst_summary = None
-        try:
-            from app.services.core.nst_unified_index import get_nst_unified_index
-            nst_index = await get_nst_unified_index()
-            nst = await nst_index.get_chapter_nst(chapter.id, user.id)
-            
-            if nst:
-                from app.nst import NSTDecompiler
-                decompiler = NSTDecompiler()
-                
-                # 使用紧凑格式作为摘要
-                nst_summary = decompiler.decompile_to_text(nst, format="compact")
-                
-                # 完整的 NST 数据
-                nst_abstract = {
-                    "plot_point": nst.narrative_layer.plot_point,
-                    "conflict": nst.narrative_layer.conflict,
-                    "scene": nst.story_layer.scene,
-                    "characters": nst.story_layer.characters,
-                    "location": nst.story_layer.location,
-                    "events": nst.key_elements.events,
-                    "emotions": nst.key_elements.emotions,
-                    "summary": nst.summary,
-                    "keywords": nst.keywords
-                }
-                logger.info(f"✅ 已加载章节 NST 抽象")
-        except Exception as e:
-            logger.warning(f"获取 NST 抽象失败: {e}")
+        
+        # ❌ 已移除: NST 索引(第414-450行)
+        # 现在使用双通道提取系统替代
         
         # 构建可读的摘要信息
         summary_lines = [

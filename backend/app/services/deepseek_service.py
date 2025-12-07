@@ -1354,6 +1354,49 @@ class DeepSeekService:
         ).first()
         
         return system_template
+    
+    async def call_deepseek_async(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int = 2048
+    ) -> str:
+        """
+        简化的异步DeepSeek API调用方法
+        
+        Args:
+            messages: 消息列表,格式: [{"role": "user", "content": "..."}]
+            temperature: 温度参数
+            max_tokens: 最大token数
+            
+        Returns:
+            str: API响应内容
+            
+        Raises:
+            DeepSeekAPIError: API调用失败
+        """
+        if not self.api_key:
+            raise DeepSeekAPIError("DeepSeek API密钥未配置")
+        
+        # 从messages中提取system和user内容
+        system_prompt = ""
+        user_input = ""
+        
+        for msg in messages:
+            if msg.get("role") == "system":
+                system_prompt = msg.get("content", "")
+            elif msg.get("role") == "user":
+                user_input = msg.get("content", "")
+        
+        # 使用现有的call_deepseek_api方法
+        content, tokens, cost = await self.call_deepseek_api(
+            user_input=user_input,
+            system_prompt=system_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature
+        )
+        
+        return content
 
 
 def get_deepseek_service(db: Session) -> DeepSeekService:
