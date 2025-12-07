@@ -207,7 +207,7 @@ export const novelApi = {
     await apiClient.delete(`/api/outlines/${outlineId}`)
   },
 
-  // 导入阅文模板
+  // 导入模板
   async importYuewenTemplate(params: {
     template_id: string
     cookies?: string

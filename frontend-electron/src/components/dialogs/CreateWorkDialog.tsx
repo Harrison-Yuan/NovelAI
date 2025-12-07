@@ -113,7 +113,7 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
       <div className="bg-white rounded-lg shadow-lg w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
         {/* 头部 */}
         <div className="flex items-center justify-between p-6 border-b">
-          <h2 className="text-xl font-semibold">新建阅文作品</h2>
+          <h2 className="text-xl font-semibold">新建作品</h2>
           <button
             onClick={() => onOpenChange(false)}
             className="p-1 hover:bg-gray-100 rounded-md transition-colors"
@@ -167,7 +167,7 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">请选择</option>
-                  <option value="qidian">起点中文网</option>
+                  <option value="qidian">在线平台A</option>
                   <option value="jjwxc">晋江文学城</option>
                   <option value="zongheng">纵横中文网</option>
                   <option value="other">其他</option>
@@ -289,7 +289,7 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
             disabled={loading}
             className="bg-blue-500 hover:bg-blue-600 text-white"
           >
-            {loading ? '创建中...' : '新建阅文作品'}
+            {loading ? '创建中...' : '新建作品'}
           </Button>
         </div>
       </div>

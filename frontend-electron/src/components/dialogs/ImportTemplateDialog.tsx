@@ -1,6 +1,6 @@
 /**
  * 导入大纲模板对话框
- * 支持从阅文创作导入思维导图模板
+ * 支持从在线平台导入思维导图模板
  */
 
 import { useState, useEffect } from 'react'
@@ -100,14 +100,14 @@ export function ImportTemplateDialog({
 
   const handleImport = async () => {
     if (!url.trim()) {
-      setError('请输入阅文创作模板链接')
+      setError('请输入在线平台模板链接')
       return
     }
 
     // 验证 URL 格式
     const urlPattern = /^https?:\/\/pcwrite\.yuewen\.com\/authorh5\/templateshare\/[A-Za-z0-9]+$/
     if (!urlPattern.test(url.trim())) {
-      setError('请输入有效的阅文创作模板链接，格式如：https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7')
+      setError('请输入有效的在线平台模板链接，格式如：https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7')
       return
     }
 
@@ -168,9 +168,9 @@ export function ImportTemplateDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>导入阅文创作模板</DialogTitle>
+          <DialogTitle>导入在线平台模板</DialogTitle>
           <DialogDescription>
-            从阅文创作平台导入思维导图模板
+            从在线平台平台导入思维导图模板
           </DialogDescription>
         </DialogHeader>
 
@@ -199,7 +199,7 @@ export function ImportTemplateDialog({
             <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
               <p className="font-medium mb-1">💡 使用说明</p>
               <ol className="list-decimal list-inside space-y-1">
-                <li>在浏览器中打开阅文创作模板页面并登录</li>
+                <li>在浏览器中打开在线平台模板页面并登录</li>
                 <li>按 F12 打开开发者工具，切换到 Network 标签</li>
                 <li>刷新页面，找到 <code className="bg-blue-100 px-1 rounded">getInviteTemplateInfo</code> 请求</li>
                 <li>右键点击该请求，选择"Copy" → "Copy all as text"</li>
