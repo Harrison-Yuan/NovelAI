@@ -1,15 +1,9 @@
-/**
- * 关系图谱弹窗组件
- * 使用 AntV G6 5.0 展示作品中的角色关系网络
- */
-
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Graph } from '@antv/g6'
-import { getCharacters } from '@/api/character.api'
-import { getCharacterRelationships } from '@/api/character-relationship.api'
-import type { CharacterRelationship } from '@/api/character-relationship.api'
+import { getGraphRelationships } from '@/api/graph-relationship.api'
+import type { GraphNode, GraphEdge } from '@/api/graph-relationship.api'
 
 interface RelationshipGraphDialogProps {
     workId: string
@@ -26,6 +20,25 @@ const RELATIONSHIP_COLORS: Record<string, string> = {
     other: '#6b7280'      // 灰色 - 其他
 }
 
+// 视觉编码配置 - 策略 A
+const NODE_COLORS: Record<string, { fill: string, stroke: string }> = {
+    person: { fill: '#EBF5FF', stroke: '#3B82F6' },      // 蓝色 - 人物
+    location: { fill: '#F0FDF4', stroke: '#22C55E' },    // 绿色 - 地点
+    event: { fill: '#FFF7ED', stroke: '#F97316' }        // 橙色 - 事件
+}
+
+const NODE_SHAPES: Record<string, string> = {
+    person: 'circle',    // 圆形 - 主体
+    location: 'rect',    // 矩形 - 容器
+    event: 'diamond'     // 菱形 - 关键点
+}
+
+const NODE_SIZES: Record<string, number> = {
+    person: 40,    // 人物最大
+    location: 30,  // 地点中等
+    event: 20      // 事件最小（连接枢纽）
+}
+
 export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDialogProps) {
     const containerRef = useRef<HTMLDivElement>(null)
     const graphRef = useRef<Graph | null>(null)
@@ -40,115 +53,237 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 setLoading(true)
                 setError(null)
 
-                // 加载角色和关系数据
-                const [charactersData, relationshipsData] = await Promise.all([
-                    getCharacters(workId),
-                    getCharacterRelationships(workId)
-                ])
+                // 从 KùzuDB 加载关系图谱数据
+                const graphData = await getGraphRelationships(workId)
 
-                const characters = charactersData.items || []
-                const relationships: CharacterRelationship[] = relationshipsData.items || []
+                const nodes: GraphNode[] = graphData.nodes || []
+                const edges: GraphEdge[] = graphData.edges || []
+                const combos: any[] = graphData.combos || []
 
-                if (characters.length === 0) {
-                    setError('暂无角色数据')
+                console.log('📊 原始数据:', graphData)
+                console.log('📊 节点列表:', nodes)
+                console.log('📊 边列表:', edges)
+                console.log('📊 加载数据统计:', {
+                    nodes: nodes.length,
+                    edges: edges.length,
+                    combos: combos.length,
+                    nodeTypes: {
+                        person: nodes.filter(n => n.type === 'person').length,
+                        location: nodes.filter(n => n.type === 'location').length,
+                        event: nodes.filter(n => n.type === 'event').length
+                    }
+                })
+
+                // 检查是否有重复的节点 ID
+                const nodeIds = nodes.map(n => n.id)
+                const uniqueNodeIds = new Set(nodeIds)
+                if (nodeIds.length !== uniqueNodeIds.size) {
+                    console.warn('⚠️  发现重复的节点 ID!')
+                    const duplicates = nodeIds.filter((id, index) => nodeIds.indexOf(id) !== index)
+                    console.warn('重复的 ID:', duplicates)
+                }
+
+                if (nodes.length === 0) {
+                    setError('暂无图谱数据')
                     setLoading(false)
                     return
                 }
 
                 // 转换为 G6 5.0 数据格式
-                const graphData = {
-                    nodes: characters.map(char => ({
-                        id: char.id,
-                        data: {
-                            label: char.name,
-                        },
-                    })),
-                    edges: relationships.map(rel => {
-                        const color = RELATIONSHIP_COLORS[rel.relationship_type] || '#6b7280'
+                const g6Data = {
+                    nodes: nodes.map(node => {
+                        const colors = NODE_COLORS[node.type] || NODE_COLORS.person
                         return {
-                            id: rel.id,
-                            source: rel.source_character_id,
-                            target: rel.target_character_id,
+                            id: node.id,
                             data: {
-                                label: rel.relationship_label,
-                                color: color,
-                                strength: rel.strength,
-                                isBidirectional: rel.is_bidirectional,
-                            },
+                                label: node.name,
+                                type: node.type,
+                                location_text: node.location_text || '',  // 添加 location_text
+                                ...colors
+                            }
                         }
                     }),
+                    edges: edges.map(edge => ({
+                        id: edge.id,
+                        source: edge.source,
+                        target: edge.target,
+                        data: {
+                            label: edge.relationship_label || edge.type,
+                            type: edge.type,
+                            color: RELATIONSHIP_COLORS[edge.relationship_type] || RELATIONSHIP_COLORS.other,
+                            strength: edge.strength || 5
+                        },
+                    })),
+                    combos: combos.map(combo => ({
+                        id: combo.id,
+                        data: {
+                            label: combo.label
+                        }
+                    }))
                 }
 
-                // 创建 G6 图实例
+                // 为节点添加初始位置，事件节点按时间顺序水平排列
+                const eventNodes = g6Data.nodes.filter(n => n.data.type === 'event')
+                const otherNodes = g6Data.nodes.filter(n => n.data.type !== 'event')
+
+                // 按 chronological_order 排序事件节点
+                eventNodes.sort((a, b) => {
+                    const orderA = parseInt(a.id.split('_').pop() || '0')
+                    const orderB = parseInt(b.id.split('_').pop() || '0')
+                    return orderA - orderB
+                })
+
+                const nodesWithPosition: any[] = []
+
+                // 事件节点：水平排列在底部
+                const eventSpacing = 250  // 事件间距
+                const eventY = 600        // 事件 Y 坐标（底部）
+                const eventStartX = 200   // 起始 X 坐标
+
+                eventNodes.forEach((node, index) => {
+                    const x = eventStartX + index * eventSpacing
+                    const y = eventY
+                    nodesWithPosition.push({
+                        id: node.id,
+                        data: node.data,
+                        style: {
+                            x,
+                            y
+                        }
+                    })
+                })
+
+                // 其他节点：网格布局在上方
+                const cols = Math.ceil(Math.sqrt(otherNodes.length))
+                const spacing = 200
+                const startY = 100  // 从顶部开始
+
+                otherNodes.forEach((node, index) => {
+                    const row = Math.floor(index / cols)
+                    const col = index % cols
+                    const x = 200 + col * spacing
+                    const y = startY + row * spacing
+                    nodesWithPosition.push({
+                        id: node.id,
+                        data: node.data,
+                        style: {
+                            x,
+                            y
+                        }
+                    })
+                })
+
+                console.log('🎨 G6 数据:', {
+                    nodes: nodesWithPosition.length,
+                    edges: g6Data.edges.length,
+                    combos: g6Data.combos.length,
+                    eventNodes: eventNodes.length,
+                    otherNodes: otherNodes.length
+                })
+                console.log('🎨 事件节点（时间轴）:', eventNodes.map(n => ({
+                    id: n.id,
+                    name: n.data.label,
+                    x: nodesWithPosition.find(p => p.id === n.id)?.style?.x
+                })))
+                console.log('🎨 G6 边:', g6Data.edges)
+                console.log('🎨 G6 Combos:', g6Data.combos)
+
+                // 销毁旧的图实例（如果存在）
+                if (graphRef.current) {
+                    console.log('🗑️  销毁旧的图实例')
+                    graphRef.current.destroy()
+                    graphRef.current = null
+                }
+
+                // 确保容器存在且已清空
+                if (!containerRef.current) {
+                    console.error('❌ 容器不存在')
+                    return
+                }
+
+                // 清空容器内容，防止重复渲染
+                containerRef.current.innerHTML = ''
+
+                console.log('🎨 开始创建 G6 图实例...')
+
+                // 创建 G6 图实例 - 使用固定位置（禁用布局）
                 const graph = new Graph({
                     container: containerRef.current!,
                     width: containerRef.current!.offsetWidth,
                     height: containerRef.current!.offsetHeight,
-                    data: graphData,
+                    data: {
+                        nodes: nodesWithPosition,
+                        edges: g6Data.edges
+                    },
+
+                    // 禁用自动布局，使用节点的初始位置
                     layout: {
-                        type: 'force',
-                        preventOverlap: true,
-                        nodeSpacing: 100,
-                        linkDistance: 200,
+                        type: 'preset',  // 使用预设位置
                     },
+
+                    // 节点样式 - 视觉编码（形状+颜色+大小）
                     node: {
-                        style: {
-                            size: 60,
-                            fill: '#fff',
-                            stroke: '#3b82f6',
-                            lineWidth: 2,
-                            labelText: (d: any) => d.data.label,
-                            labelFill: '#000',
-                            labelFontSize: 14,
-                            labelFontWeight: 500,
+                        type: (d: any) => {
+                            const nodeType = d.data.type as string
+                            return NODE_SHAPES[nodeType] || 'circle'
                         },
-                        state: {
-                            hover: {
-                                fill: '#e0f2fe',
-                                stroke: '#0ea5e9',
-                                lineWidth: 3,
+                        style: {
+                            size: (d: any) => {
+                                const nodeType = d.data.type as string
+                                return NODE_SIZES[nodeType] || 30
                             },
+                            fill: (d: any) => {
+                                const nodeType = d.data.type as string
+                                const colors = NODE_COLORS[nodeType] || NODE_COLORS.person
+                                return colors.fill
+                            },
+                            stroke: (d: any) => {
+                                const nodeType = d.data.type as string
+                                const colors = NODE_COLORS[nodeType] || NODE_COLORS.person
+                                return colors.stroke
+                            },
+                            lineWidth: 2,
+                            labelText: (d: any) => {
+                                const label = d.data.label
+                                const locationText = d.data.location_text
+                                // 如果是事件且有普通地点文本，显示在节点下方
+                                if (d.data.type === 'event' && locationText) {
+                                    return `${label}\n📍${locationText}`
+                                }
+                                return label
+                            },
+                            labelFill: '#000',
+                            labelFontSize: 12,
+                            labelPosition: 'bottom',
                         },
                     },
+
+                    // 边样式 - 简洁统一
                     edge: {
                         style: {
-                            stroke: (d: any) => d.data.color || '#6b7280',
-                            lineWidth: (d: any) => Math.max(2, (d.data.strength || 5) / 3),
-                            endArrow: (d: any) => !d.data.isBidirectional,
+                            stroke: '#99ADD1',
+                            lineWidth: 2,
+                            endArrow: true,
                             labelText: (d: any) => d.data.label,
-                            labelFill: (d: any) => d.data.color || '#6b7280',
-                            labelFontSize: 12,
-                            labelFontWeight: 600,
+                            labelFill: '#666',
+                            labelFontSize: 10,
                             labelBackground: true,
                             labelBackgroundFill: '#fff',
                             labelBackgroundOpacity: 0.9,
-                            labelBackgroundRadius: 4,
-                            labelPadding: [2, 4, 2, 4],
-                        },
-                        state: {
-                            hover: {
-                                lineWidth: 4,
-                                labelFontSize: 13,
-                            },
                         },
                     },
+
+                    // 交互行为
                     behaviors: [
-                        {
-                            type: 'drag-canvas',
-                            key: 'drag-canvas',
-                        },
-                        {
-                            type: 'zoom-canvas',
-                            key: 'zoom-canvas',
-                        },
-                        {
-                            type: 'drag-element',
-                            key: 'drag-element',
-                        },
+                        'drag-canvas',
+                        'zoom-canvas',
+                        'drag-element',
                     ],
                 })
 
+                console.log('🎨 图实例创建完成，开始渲染...')
                 await graph.render()
+                console.log('✅ 图渲染完成')
 
                 graphRef.current = graph
                 setLoading(false)
@@ -164,6 +299,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
         // 清理函数
         return () => {
+            console.log('🧹 组件卸载，清理图实例')
             if (graphRef.current) {
                 graphRef.current.destroy()
                 graphRef.current = null
@@ -231,33 +367,57 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 </div>
 
                 {/* 图例 */}
-                <div className="absolute top-20 right-6 bg-white shadow-md rounded-lg p-3 max-w-xs z-20">
-                    <div className="text-xs font-semibold mb-2">关系类型</div>
-                    <div className="space-y-1">
-                        {Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => (
-                            <div key={type} className="flex items-center gap-2">
-                                <div
-                                    className="w-3 h-3 rounded-full"
-                                    style={{ backgroundColor: color }}
-                                />
-                                <span className="text-xs">
-                                    {type === 'family' && '家人'}
-                                    {type === 'friend' && '朋友'}
-                                    {type === 'enemy' && '敌人'}
-                                    {type === 'mentor' && '师徒'}
-                                    {type === 'lover' && '爱情'}
-                                    {type === 'other' && '其他'}
-                                </span>
-                            </div>
-                        ))}
+                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg p-4 text-sm">
+                    <div className="font-semibold mb-3 text-gray-700">图例</div>
+
+                    {/* 节点类型 - 视觉编码 */}
+                    <div className="space-y-2 mb-4">
+                        <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
+
+                        {/* Person - 圆形 */}
+                        <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
+                            <span className="text-gray-700">人物 (Person)</span>
+                            <span className="text-xs text-gray-400">40px 圆形</span>
+                        </div>
+
+                        {/* Location - 矩形 */}
+                        <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
+                            <span className="text-gray-700">地点 (Location)</span>
+                            <span className="text-xs text-gray-400">30px 矩形</span>
+                        </div>
+
+                        {/* Event - 菱形 */}
+                        <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
+                            <span className="text-gray-700">事件 (Event)</span>
+                            <span className="text-xs text-gray-400">20px 菱形</span>
+                        </div>
                     </div>
-                    <div className="text-xs text-gray-500 border-t pt-2 mt-2">
-                        <div className="mb-1">💡 <span className="font-medium">操作提示：</span></div>
-                        <ul className="space-y-1 ml-4 text-[10px]">
-                            <li>• 拖拽节点调整位置</li>
-                            <li>• 滚轮缩放画布</li>
-                            <li>• 拖拽空白处移动画布</li>
-                        </ul>
+
+                    {/* 关系类型 */}
+                    <div className="space-y-2 border-t pt-3">
+                        <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-8 h-0.5 bg-blue-300"></div>
+                            <span className="text-gray-700">人物关系</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-8 h-0.5 bg-green-300"></div>
+                            <span className="text-gray-700">地点关系</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-8 h-0.5 bg-orange-300"></div>
+                            <span className="text-gray-700">事件关系</span>
+                        </div>
+                    </div>
+
+                    {/* 操作提示 */}
+                    <div className="mt-4 pt-3 border-t text-xs text-gray-500">
+                        <div>• 拖拽画布移动</div>
+                        <div>• 滚轮缩放</div>
+                        <div>• 拖拽节点调整位置</div>
                     </div>
                 </div>
             </div>

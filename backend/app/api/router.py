@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, chapters, characters, character_relationships,
     worldbuilding, outline_extraction, novel_import, index_management, auto_detection,
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships
 )
 
 # 创建API路由器
@@ -41,3 +41,4 @@ api_router.include_router(index_management.router, prefix="/index-management", t
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
 # api_router.include_router(nst.router, prefix="/nst", tags=["nst"])  # ❌ 已移除NST端点
 api_router.include_router(knowledge_graph.router, prefix="/knowledge-graph", tags=["knowledge-graph"])  # 知识图谱
+api_router.include_router(graph_relationships.router, tags=["graph-relationships"])  # KùzuDB 关系图谱

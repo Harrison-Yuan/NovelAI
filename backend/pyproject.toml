@@ -66,7 +66,9 @@ dependencies = [
     "networkx>=3.2.1",
     "congee>=0.0.1.dev1",
     "cognee>=0.4.1",
-    "kuzu>=0.7.0",  # Cognee 图数据库后端
+    "kuzu>=0.7.0", # Cognee 图数据库后端
+    "llama-cpp-python>=0.3.16",
+    "huggingface-hub>=0.36.0",
 ]
 
 [build-system]

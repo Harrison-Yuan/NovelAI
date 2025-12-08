@@ -105,7 +105,8 @@ class DeepSeekService:
             ],
             "max_tokens": max_tokens,
             "temperature": temperature,
-            "stream": False
+            "stream": False,
+            "response_format": {"type": "json_object"}  # 强制返回 JSON
         }
         
         try:

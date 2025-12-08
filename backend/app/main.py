@@ -184,11 +184,10 @@ def create_app() -> FastAPI:
     @app.on_event("startup")
     async def startup_event():
         """应用启动时执行的操作"""
-        logger.info(f"应用启动中，环境：{ENV}")
+        # 静默启动，只在有问题时输出
         
         # 检查auth-service配置
         from app.core.settings import AINOVEL_AUTH_SERVICE_URL
-        logger.info(f"Auth-Service URL: {AINOVEL_AUTH_SERVICE_URL}")
         if "8888" in AINOVEL_AUTH_SERVICE_URL:
             logger.warning(
                 f"⚠️  警告：AINOVEL_AUTH_SERVICE_URL 包含 8888 端口，"
@@ -201,19 +200,18 @@ def create_app() -> FastAPI:
         # 预热HTTP客户端连接池
         from app.core.http_client import get_http_manager
         http_manager = get_http_manager()
-        logger.info("HTTP客户端管理器已初始化")
         
         # 启动异步任务服务
         from app.services.async_task_service import get_async_task_service
         async_task_service = get_async_task_service()
         await async_task_service.start()
-        logger.info("异步任务服务已启动")
+        
+        # Qwen 服务已配置（懒加载）
         
         # 初始化 Faiss 本地搜索服务
         try:
             from app.services.search.faiss_local_search import get_faiss_search
             faiss_search = await get_faiss_search()
-            logger.info("✅ Faiss 搜索服务初始化成功")
             
             # 初始化索引清理服务
             from app.services.search.index_cleanup_service import get_cleanup_service
@@ -222,7 +220,6 @@ def create_app() -> FastAPI:
             db = SessionLocal()
             try:
                 cleanup_service = await get_cleanup_service(db, faiss_search)
-                logger.info("✅ 索引清理服务已启动（每天凌晨3点自动清理）")
                 
                 # 启动时执行一次一致性检查
                 report = await cleanup_service.verify_index_consistency()

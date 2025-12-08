@@ -47,7 +47,7 @@ def setup_logging():
         logger.add(
             sys.stdout,
             format=CONSOLE_FORMAT,
-            level="DEBUG" if DEBUG else "INFO",
+            level="DEBUG" if DEBUG else "WARNING",  # 默认只显示 WARNING 及以上
             colorize=True,
             backtrace=True,  # 显示完整的异常堆栈
             diagnose=True,   # 显示变量值
@@ -110,7 +110,7 @@ def setup_logging():
             serialize=True,  # 自动序列化为 JSON
         )
     
-    logger.info(f"日志系统初始化完成 - 环境: {ENV}, 调试模式: {DEBUG}")
+    # 日志系统初始化完成（静默）
 
 
 def get_logger(name: str = None):
@@ -168,9 +168,9 @@ def setup_uvicorn_logging():
     logging.getLogger("uvicorn.error").handlers = [InterceptHandler()]
     
     # 设置日志级别
-    logging.getLogger("uvicorn").setLevel(logging.INFO)
-    logging.getLogger("uvicorn.access").setLevel(logging.INFO)
-    logging.getLogger("uvicorn.error").setLevel(logging.INFO)
+    logging.getLogger("uvicorn").setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     
     # 过滤第三方库的警告
     logging.getLogger("wechatpay").setLevel(logging.ERROR)

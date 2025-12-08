@@ -105,8 +105,11 @@ class KuzuGraphClient:
             CREATE NODE TABLE IF NOT EXISTS Event(
                 id STRING,
                 summary STRING,
+                location_text STRING,
                 chapter_id STRING,
                 chronological_order INT64,
+                temporal_order INT64,
+                time_indicator STRING,
                 importance INT64,
                 PRIMARY KEY(id)
             )
@@ -234,7 +237,16 @@ class KuzuGraphClient:
                 FROM Conflict TO Event,
                 evolution_type STRING
             )
+            """,
+            
+            # 12. 事件发生地点（舞台模型核心）
             """
+            CREATE REL TABLE IF NOT EXISTS HAPPENED_AT(
+                FROM Event TO Location,
+                chapter_id STRING
+            )
+            """
+
         ]
         
         # 执行节点表创建
@@ -249,9 +261,9 @@ class KuzuGraphClient:
         for i, query in enumerate(rel_tables, 1):
             try:
                 self.conn.execute(query)
-                logger.info(f"   ✅ 关系表 {i}/7 创建成功")
+                logger.info(f"   ✅ 关系表 {i}/12 创建成功")
             except Exception as e:
-                logger.warning(f"   ⚠️  关系表 {i}/7 已存在或创建失败: {e}")
+                logger.warning(f"   ⚠️  关系表 {i}/12 已存在或创建失败: {e}")
         
         logger.info("✅ Schema创建完成")
     
@@ -369,8 +381,13 @@ class KuzuGraphClient:
         event_id: str,
         summary: str,
         chapter_id: str,
+        location_text: str = "",
         chronological_order: int = 0,
-        importance: int = 5
+        temporal_order: int = 0,
+        time_indicator: str = "",
+        importance: int = 5,
+        story_arc: Optional[str] = None,
+        sequence_in_arc: Optional[int] = None
     ) -> bool:
         """创建事件节点"""
         try:
@@ -378,8 +395,11 @@ class KuzuGraphClient:
             CREATE (e:Event {
                 id: $id,
                 summary: $summary,
+                location_text: $location_text,
                 chapter_id: $chapter_id,
                 chronological_order: $chronological_order,
+                temporal_order: $temporal_order,
+                time_indicator: $time_indicator,
                 importance: $importance
             })
             RETURN e
@@ -388,8 +408,11 @@ class KuzuGraphClient:
             self.conn.execute(query, {
                 "id": event_id,
                 "summary": summary,
+                "location_text": location_text,
                 "chapter_id": chapter_id,
                 "chronological_order": chronological_order,
+                "temporal_order": temporal_order,
+                "time_indicator": time_indicator,
                 "importance": importance
             })
             
@@ -668,6 +691,188 @@ class KuzuGraphClient:
         except Exception as e:
             logger.error(f"❌ 添加矛盾因果失败: {e}")
             return False
+    
+    async def add_person_location(
+        self,
+        person_name: str,
+        location_name: str,
+        chapter_id: str
+    ) -> bool:
+        """
+        添加 Person-Location 关系
+        
+        Args:
+            person_name: 人物名称
+            location_name: 地点名称
+            chapter_id: 章节ID
+        """
+        try:
+            query = """
+            MATCH (p:Person {name: $person_name}), (l:Location {name: $location_name})
+            MERGE (p)-[r:LocatedAt]->(l)
+            ON CREATE SET r.chapter_id = $chapter_id
+            RETURN r
+            """
+            
+            self.conn.execute(query, {
+                "person_name": person_name,
+                "location_name": location_name,
+                "chapter_id": chapter_id
+            })
+            
+            logger.debug(f"   ✅ Person-Location: {person_name} -> {location_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加 Person-Location 关系失败: {e}")
+            return False
+    
+    async def add_event_location(
+        self,
+        event_id: str,
+        location_name: str,
+        chapter_id: str
+    ) -> bool:
+        """
+        添加 Event-Location 关系（舞台模型核心）
+        
+        Args:
+            event_id: 事件ID
+            location_name: 地点名称
+            chapter_id: 章节ID
+        """
+        try:
+            query = """
+            MATCH (e:Event {id: $event_id}), (l:Location {name: $location_name})
+            CREATE (e)-[r:HAPPENED_AT {
+                chapter_id: $chapter_id
+            }]->(l)
+            RETURN r
+            """
+            
+            self.conn.execute(query, {
+                "event_id": event_id,
+                "location_name": location_name,
+                "chapter_id": chapter_id
+            })
+            
+            logger.debug(f"   ✅ Event-Location: {event_id} -> {location_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加 Event-Location 关系失败: {e}")
+            return False
+    
+    async def add_event_participant(
+        self,
+        event_id: str,
+        person_name: str,
+        role: str = "参与者"
+    ) -> bool:
+        """
+        添加 Person-Event 关系（PARTICIPATED）
+        
+        Args:
+            event_id: 事件ID
+            person_name: 人物名称
+            role: 角色（如：主角、配角、参与者等）
+        """
+        try:
+            query = """
+            MATCH (p:Person {name: $person_name}), (e:Event {id: $event_id})
+            CREATE (p)-[r:PARTICIPATED {role: $role}]->(e)
+            """
+            
+            self.conn.execute(query, {
+                "person_name": person_name,
+                "event_id": event_id,
+                "role": role
+            })
+            
+            logger.debug(f"   ✅ Person-Event: {person_name} -> {event_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加 Person-Event 关系失败: {e}")
+            return False
+
+    
+    async def delete_chapter_data(self, chapter_id: str):
+        """
+        删除指定章节的所有数据
+        
+        Args:
+            chapter_id: 章节ID
+        """
+        try:
+            logger.info(f"🗑️  开始删除章节 {chapter_id} 的数据...")
+            
+            # 1. 删除该章节的 Event 节点（会级联删除相关的关系，包括 HAPPENED_AT）
+            delete_events = """
+            MATCH (e:Event)
+            WHERE e.chapter_id = $chapter_id
+            DETACH DELETE e
+            """
+            result = self.conn.execute(delete_events, {"chapter_id": chapter_id})
+            logger.info(f"   ✅ 删除 Event 节点及相关关系")
+            
+            # 2. 删除该章节的人物关系（Interact）
+            delete_interact = """
+            MATCH (p1:Person)-[r:Interact]->(p2:Person)
+            WHERE r.start_chapter = $chapter_id
+            DELETE r
+            """
+            result = self.conn.execute(delete_interact, {"chapter_id": chapter_id})
+            logger.info(f"   ✅ 删除 Interact 关系")
+            
+            # 3. 删除该章节的 Conflict 节点及相关关系
+            delete_conflicts = """
+            MATCH (c:Conflict)
+            WHERE c.start_chapter = $chapter_id
+            DETACH DELETE c
+            """
+            result = self.conn.execute(delete_conflicts, {"chapter_id": chapter_id})
+            logger.info(f"   ✅ 删除 Conflict 节点及相关关系")
+            
+            # 4. 删除孤立的 Person 节点（没有任何关系的）
+            delete_orphan_persons = """
+            MATCH (p:Person)
+            WHERE NOT EXISTS {
+                MATCH (p)-[r]-()
+            }
+            DELETE p
+            """
+            result = self.conn.execute(delete_orphan_persons)
+            logger.info(f"   ✅ 清理孤立 Person 节点")
+            
+            # 5. 删除孤立的 Location 节点
+            delete_orphan_locations = """
+            MATCH (l:Location)
+            WHERE NOT EXISTS {
+                MATCH (l)-[r]-()
+            }
+            DELETE l
+            """
+            result = self.conn.execute(delete_orphan_locations)
+            logger.info(f"   ✅ 清理孤立 Location 节点")
+            
+            # 6. 删除孤立的 Item 节点
+            delete_orphan_items = """
+            MATCH (i:Item)
+            WHERE NOT EXISTS {
+                MATCH (i)-[r]-()
+            }
+            DELETE i
+            """
+            result = self.conn.execute(delete_orphan_items)
+            logger.info(f"   ✅ 清理孤立 Item 节点")
+            
+            logger.info(f"✅ 章节 {chapter_id} 的数据删除完成")
+            
+        except Exception as e:
+            logger.error(f"❌ 删除章节数据失败: {e}", exc_info=True)
+            raise
+
     
     async def close(self):
         """关闭数据库连接"""
