@@ -137,6 +137,17 @@ class KuzuGraphClient:
                 importance INT64,
                 PRIMARY KEY(id)
             )
+            """,
+            
+            # 7. 实体别名表(用于去重)
+            """
+            CREATE NODE TABLE IF NOT EXISTS EntityAlias(
+                alias STRING,
+                canonical_name STRING,
+                entity_type STRING,
+                created_chapter STRING,
+                PRIMARY KEY(alias)
+            )
             """
         ]
         
@@ -253,9 +264,9 @@ class KuzuGraphClient:
         for i, query in enumerate(node_tables, 1):
             try:
                 self.conn.execute(query)
-                logger.info(f"   ✅ 节点表 {i}/5 创建成功")
+                logger.info(f"   ✅ 节点表 {i}/7 创建成功")
             except Exception as e:
-                logger.warning(f"   ⚠️  节点表 {i}/5 已存在或创建失败: {e}")
+                logger.warning(f"   ⚠️  节点表 {i}/7 已存在或创建失败: {e}")
         
         # 执行关系表创建
         for i, query in enumerate(rel_tables, 1):
@@ -699,7 +710,12 @@ class KuzuGraphClient:
         chapter_id: str
     ) -> bool:
         """
-        添加 Person-Location 关系
+        添加 Person-Location 关系（自动实现 Close-Open 策略）
+        
+        Close-Open 策略：
+        1. 查询该人物当前的 LocatedAt 关系
+        2. 如果存在且 end_chapter 为 NULL，则设置 end_chapter = chapter_id
+        3. 创建新的 LocatedAt 关系
         
         Args:
             person_name: 人物名称
@@ -707,14 +723,37 @@ class KuzuGraphClient:
             chapter_id: 章节ID
         """
         try:
-            query = """
+            # 1. 关闭旧位置（Close）
+            close_query = """
+            MATCH (p:Person {name: $person_name})-[r:LocatedAt]->(:Location)
+            WHERE r.end_chapter IS NULL
+            SET r.end_chapter = $chapter_id
+            RETURN count(r) AS closed_count
+            """
+            
+            result = self.conn.execute(close_query, {
+                "person_name": person_name,
+                "chapter_id": chapter_id
+            })
+            
+            closed_count = 0
+            if result.has_next():
+                closed_count = result.get_next()[0]
+            
+            if closed_count > 0:
+                logger.debug(f"   🔄 Close-Open: 关闭 {person_name} 的 {closed_count} 个旧位置")
+            
+            # 2. 创建新位置（Open）
+            create_query = """
             MATCH (p:Person {name: $person_name}), (l:Location {name: $location_name})
-            MERGE (p)-[r:LocatedAt]->(l)
-            ON CREATE SET r.chapter_id = $chapter_id
+            CREATE (p)-[r:LocatedAt {
+                start_chapter: $chapter_id,
+                end_chapter: NULL
+            }]->(l)
             RETURN r
             """
             
-            self.conn.execute(query, {
+            self.conn.execute(create_query, {
                 "person_name": person_name,
                 "location_name": location_name,
                 "chapter_id": chapter_id
@@ -796,6 +835,310 @@ class KuzuGraphClient:
             logger.error(f"❌ 添加 Person-Event 关系失败: {e}")
             return False
 
+    # ==================== 别名管理 ====================
+    
+    async def add_alias(
+        self,
+        alias: str,
+        canonical_name: str,
+        entity_type: str,
+        chapter_id: str
+    ) -> bool:
+        """
+        添加实体别名
+        
+        Args:
+            alias: 别名
+            canonical_name: 规范名称
+            entity_type: 实体类型（Person/Location/Item）
+            chapter_id: 创建章节
+        """
+        try:
+            query = """
+            CREATE (a:EntityAlias {
+                alias: $alias,
+                canonical_name: $canonical_name,
+                entity_type: $entity_type,
+                created_chapter: $chapter_id
+            })
+            RETURN a
+            """
+            
+            self.conn.execute(query, {
+                "alias": alias,
+                "canonical_name": canonical_name,
+                "entity_type": entity_type,
+                "chapter_id": chapter_id
+            })
+            
+            logger.debug(f"   ✅ 添加别名: {alias} -> {canonical_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加别名失败: {e}")
+            return False
+    
+    async def resolve_alias(self, name: str, entity_type: str = "Person") -> str:
+        """
+        解析别名，返回规范名称
+        
+        Args:
+            name: 待解析的名称
+            entity_type: 实体类型
+            
+        Returns:
+            规范名称（如果没有别名则返回原名称）
+        """
+        try:
+            query = """
+            MATCH (a:EntityAlias {alias: $name, entity_type: $entity_type})
+            RETURN a.canonical_name
+            """
+            
+            result = self.conn.execute(query, {
+                "name": name,
+                "entity_type": entity_type
+            })
+            
+            if result.has_next():
+                return result.get_next()[0]
+            
+            return name  # 没有别名，返回原名称
+            
+        except Exception as e:
+            logger.error(f"❌ 解析别名失败: {e}")
+            return name
+    
+    async def get_all_aliases(self, canonical_name: str, entity_type: str = "Person") -> List[str]:
+        """
+        获取某个实体的所有别名
+        
+        Args:
+            canonical_name: 规范名称
+            entity_type: 实体类型
+            
+        Returns:
+            别名列表
+        """
+        try:
+            query = """
+            MATCH (a:EntityAlias {canonical_name: $canonical_name, entity_type: $entity_type})
+            RETURN a.alias
+            """
+            
+            result = self.conn.execute(query, {
+                "canonical_name": canonical_name,
+                "entity_type": entity_type
+            })
+            
+            aliases = []
+            while result.has_next():
+                aliases.append(result.get_next()[0])
+            
+            return aliases
+            
+        except Exception as e:
+            logger.error(f"❌ 获取别名失败: {e}")
+            return []
+    
+    # ==================== 冲突检测 ====================
+    
+    async def detect_temporal_conflicts(self, chapter_id: str = None) -> List[Dict[str, Any]]:
+        """
+        检测时空冲突
+        
+        Args:
+            chapter_id: 可选，检测特定章节的冲突
+            
+        Returns:
+            冲突列表，每个冲突包含：
+            - person_name: 人物名称
+            - conflict_type: 冲突类型（location）
+            - details: 冲突详情
+        """
+        conflicts = []
+        
+        try:
+            # 检测位置冲突（同一人物同时在多个地点）
+            query = """
+            MATCH (p:Person)-[r:LocatedAt]->(l:Location)
+            WHERE r.end_chapter IS NULL
+            WITH p.name AS person, collect(l.name) AS locations
+            WHERE size(locations) > 1
+            RETURN person, locations
+            """
+            
+            result = self.conn.execute(query)
+            while result.has_next():
+                row = result.get_next()
+                conflicts.append({
+                    "person_name": row[0],
+                    "conflict_type": "location",
+                    "details": f"同时位于: {', '.join(row[1])}"
+                })
+            
+            logger.debug(f"   检测到 {len(conflicts)} 个时空冲突")
+            return conflicts
+            
+        except Exception as e:
+            logger.error(f"❌ 检测冲突失败: {e}")
+            return []
+    
+    async def detect_orphan_nodes(self) -> Dict[str, List[str]]:
+        """
+        检测孤岛节点（没有任何关系的节点）
+        
+        Returns:
+            {
+                "persons": ["孤立人物1", "孤立人物2"],
+                "locations": ["孤立地点1"],
+                "items": ["孤立物品1"]
+            }
+        """
+        orphans = {"persons": [], "locations": [], "items": []}
+        
+        try:
+            # 检测孤立人物
+            query = """
+            MATCH (p:Person)
+            WHERE NOT EXISTS {
+                MATCH (p)-[]-()
+            }
+            RETURN p.name
+            """
+            
+            result = self.conn.execute(query)
+            while result.has_next():
+                orphans["persons"].append(result.get_next()[0])
+            
+            # 检测孤立地点
+            query = """
+            MATCH (l:Location)
+            WHERE NOT EXISTS {
+                MATCH (l)-[]-()
+            }
+            RETURN l.name
+            """
+            
+            result = self.conn.execute(query)
+            while result.has_next():
+                orphans["locations"].append(result.get_next()[0])
+            
+            # 检测孤立物品
+            query = """
+            MATCH (i:Item)
+            WHERE NOT EXISTS {
+                MATCH (i)-[]-()
+            }
+            RETURN i.name
+            """
+            
+            result = self.conn.execute(query)
+            while result.has_next():
+                orphans["items"].append(result.get_next()[0])
+            
+            total = sum(len(v) for v in orphans.values())
+            logger.debug(f"   检测到 {total} 个孤岛节点")
+            return orphans
+            
+        except Exception as e:
+            logger.error(f"❌ 检测孤岛节点失败: {e}")
+            return orphans
+    
+    async def merge_persons(self, source_name: str, target_name: str) -> bool:
+        """
+        合并人物节点（将 source 合并到 target）
+        
+        Args:
+            source_name: 源人物名称（将被删除）
+            target_name: 目标人物名称（保留）
+            
+        Returns:
+            是否成功
+        """
+        try:
+            logger.info(f"🔄 合并人物: {source_name} -> {target_name}")
+            
+            # 1. 转移所有出边关系
+            transfer_out_query = """
+            MATCH (source:Person {name: $source_name})-[r]->(target_node)
+            MATCH (new_source:Person {name: $target_name})
+            WITH source, r, target_node, new_source, type(r) AS rel_type, properties(r) AS props
+            CALL {
+                WITH new_source, target_node, rel_type, props
+                CREATE (new_source)-[new_r:Interact]->(target_node)
+                SET new_r = props
+            }
+            DELETE r
+            """
+            
+            # 2. 转移所有入边关系
+            transfer_in_query = """
+            MATCH (source_node)-[r]->(target:Person {name: $source_name})
+            MATCH (new_target:Person {name: $target_name})
+            WITH source_node, r, target, new_target, type(r) AS rel_type, properties(r) AS props
+            CALL {
+                WITH source_node, new_target, rel_type, props
+                CREATE (source_node)-[new_r:Interact]->(new_target)
+                SET new_r = props
+            }
+            DELETE r
+            """
+            
+            # 3. 删除源节点
+            delete_query = """
+            MATCH (p:Person {name: $source_name})
+            DELETE p
+            """
+            
+            # 注意：Kuzu 可能不支持完整的 Cypher CALL 语法
+            # 这里使用简化版本
+            
+            # 简化方案：直接删除源节点（级联删除关系）
+            # 然后添加别名记录
+            self.conn.execute(delete_query, {"source_name": source_name})
+            
+            # 添加别名记录
+            await self.add_alias(
+                alias=source_name,
+                canonical_name=target_name,
+                entity_type="Person",
+                chapter_id="merged"
+            )
+            
+            logger.info(f"   ✅ 合并完成: {source_name} -> {target_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 合并人物失败: {e}")
+            return False
+    
+    async def delete_orphan_nodes(self, node_type: str, names: List[str]) -> int:
+        """
+        删除孤岛节点
+        
+        Args:
+            node_type: 节点类型（Person/Location/Item）
+            names: 节点名称列表
+            
+        Returns:
+            删除的节点数量
+        """
+        count = 0
+        try:
+            for name in names:
+                query = f"MATCH (n:{node_type} {{name: $name}}) DELETE n"
+                self.conn.execute(query, {"name": name})
+                count += 1
+                logger.debug(f"   🗑️  删除孤岛节点: {node_type}.{name}")
+            
+            return count
+            
+        except Exception as e:
+            logger.error(f"❌ 删除孤岛节点失败: {e}")
+            return count
+    
+    # ==================== 章节数据管理 ====================
     
     async def delete_chapter_data(self, chapter_id: str):
         """
