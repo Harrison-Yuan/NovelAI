@@ -62,7 +62,7 @@ class FaissLocalSearch:
         self.metadata_path = self.data_dir / "metadata.pkl"
         
         # Faiss 索引
-        self.dimension = 3072  # OpenAI text-embedding-3-large 维度
+        self.dimension = 1024  # BGE-M3 维度
         self.index: Optional[faiss.Index] = None
         self.id_to_metadata: Dict[int, Dict[str, Any]] = {}
         self.content_hash_to_id: Dict[str, int] = {}

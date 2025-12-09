@@ -483,33 +483,31 @@ class DualChannelExtractor:
         return tagged_chunks
     
     async def _batch_generate_embeddings(self, chunks: List[Dict[str, Any]]) -> List[List[float]]:
-        """批量生成Embedding"""
-        embeddings = []
-        
-        # 提取文本
-        texts = [chunk["text"] for chunk in chunks]
-        
-        # 批量调用Embedding API
+        """批量生成向量（使用BGE-M3本地模型）"""
         try:
-            # 使用OpenAI Embedding API
-            from openai import AsyncOpenAI
-            import os
+            from app.services.search.embedding_service import get_embedding_service
             
-            client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            # 获取统一embedding服务（默认使用BGE-M3）
+            embedding_service = await get_embedding_service()
             
-            response = await client.embeddings.create(
-                model="text-embedding-3-small",
-                input=texts
-            )
+            # 提取文本
+            texts = [chunk["text"] for chunk in chunks]
             
-            embeddings = [item.embedding for item in response.data]
+            logger.info(f"   使用BGE-M3生成 {len(texts)} 个向量...")
+            
+            # 批量生成向量
+            embeddings = await embedding_service.get_embeddings_batch(texts, content_type="chapter")
+            
+            if not embeddings:
+                logger.error("   ❌ Embedding生成失败")
+                return []
+            
+            logger.info(f"   ✅ 成功生成 {len(embeddings)} 个向量，维度: {len(embeddings[0])}")
+            return embeddings
             
         except Exception as e:
             logger.error(f"   ❌ Embedding生成失败: {e}")
-            # 返回零向量
-            embeddings = [[0.0] * 1536 for _ in texts]
-        
-        return embeddings
+            return []
     
     async def _write_to_kuzu(self, result: Dict[str, Any], chapter_id: str, work_id: str):
         """写入Kuzu图数据库和SQLite数据库"""

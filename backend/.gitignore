@@ -10,19 +10,37 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
 
 # Virtual environments
 venv/
+.venv/
 env/
 ENV/
+env.bak/
+venv.bak/
 
 # Testing
 .coverage
 htmlcov/
+.pytest_cache/
+.tox/
+test_*.py
+*_test.py
+tests/__pycache__/
 
 # IDE
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
+.DS_Store
 
 # Application data
 *.sqlite
@@ -31,6 +49,8 @@ sqlite_db.db
 
 # Logs
 *.log
+logs/
+*.log.*
 
 # Environment variables
 .env
@@ -47,3 +67,78 @@ data/cognee/
 
 # 用户数据目录（如果在项目内）
 .novelai/
+
+# ==================== 模型和向量库 ====================
+# AI 模型文件（通常很大，不应提交）
+models/
+*.onnx
+*.onnx_data
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.h5
+*.pb
+*.ckpt
+
+# FAISS 索引文件
+data/faiss/
+data/faiss_*/
+*.faiss
+*.index
+
+# KuzuDB 数据库
+data/kuzu_*/
+data/graph_db/
+
+# LanceDB 向量数据库
+data/lancedb/
+*.lance
+
+# ==================== 临时文件和缓存 ====================
+# 提取结果临时文件
+extraction_results/
+*_步骤*.json
+*_stage_*.json
+
+# 临时文件
+*.tmp
+*.temp
+*.bak
+*.backup
+*_old.py
+*_backup.py
+*_header.py
+
+# 调试脚本
+debug_*.py
+test_*.py
+reextract_*.py
+store_to_*.py
+
+# ==================== Node.js (如果有前端) ====================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+
+# ==================== 其他 ====================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# 压缩文件
+*.zip
+*.tar.gz
+*.rar
+
+# 大文件标记
+*.large
