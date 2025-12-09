@@ -160,6 +160,9 @@ class DualChannelExtractor:
             logger.info(f"   📊 左通道: 三阶段提取...")
             logger.debug(f"   章节文本长度: {len(chapter_text)} 字符")
             
+            # 🗑️ 清理该章节的旧提取结果
+            self._cleanup_old_extraction_results(chapter_id)
+            
             # ========== 第一阶段：文本切割 ==========
             if progress_callback:
                 await progress_callback(20, "第一阶段: 文本切割...")
@@ -648,10 +651,11 @@ class DualChannelExtractor:
             for conflict in conflicts:
                 if conflict.get("is_new", True):
                     conflict_id = str(uuid.uuid4())
+                    conflict_name = f"{conflict.get('conflict_type', '未知冲突')}_{conflict_id[:8]}"
                     await self.kuzu_client.create_conflict(
                         conflict_id=conflict_id,
-                        name=conflict["name"],
-                        conflict_type=conflict["type"],
+                        name=conflict_name,
+                        conflict_type=conflict.get("conflict_type", "其他"),
                         description=conflict.get("description", ""),
                         start_chapter=chapter_id,
                         current_status=conflict.get("status", "萌芽"),
@@ -659,7 +663,7 @@ class DualChannelExtractor:
                     )
                     
                     # 添加涉及的人物
-                    for person_name in conflict.get("involved_persons", []):
+                    for person_name in conflict.get("parties", []):
                         await self.kuzu_client.add_conflict_person(
                             conflict_id=conflict_id,
                             person_name=person_name,
@@ -1017,6 +1021,32 @@ class DualChannelExtractor:
             logger.info(f"   💾 已导出: {filename}")
         except Exception as e:
             logger.warning(f"   ⚠️  导出结果失败: {e}")
+    
+    def _cleanup_old_extraction_results(self, chapter_id: str):
+        """清理该章节的旧提取结果文件"""
+        try:
+            export_dir = os.path.join(os.getcwd(), "extraction_results")
+            if not os.path.exists(export_dir):
+                return
+            
+            # 查找该章节的所有旧文件
+            old_files = []
+            for filename in os.listdir(export_dir):
+                if filename.startswith(chapter_id[:8]) and filename.endswith(".json"):
+                    old_files.append(os.path.join(export_dir, filename))
+            
+            # 删除旧文件
+            for filepath in old_files:
+                try:
+                    os.remove(filepath)
+                    logger.debug(f"   🗑️  删除旧结果: {os.path.basename(filepath)}")
+                except Exception as e:
+                    logger.warning(f"   ⚠️  删除文件失败: {filepath}, {e}")
+            
+            if old_files:
+                logger.info(f"   🧹 清理了 {len(old_files)} 个旧提取结果文件")
+        except Exception as e:
+            logger.warning(f"   ⚠️  清理旧结果失败: {e}")
 
     async def _extract_entities_from_chunk(self, chunk_text: str, chunk_index: int) -> Dict[str, Any]:
         """从单个文本片段提取实体（使用DeepSeek）"""
@@ -1030,12 +1060,14 @@ class DualChannelExtractor:
             )
             result_dict = self._parse_json_response(response)
             logger.debug(f"   ✅ 片段 {chunk_index} 实体提取完成")
+            
             return {
                 "persons": result_dict.get("persons", []),
                 "locations": result_dict.get("locations", []),
                 "items": result_dict.get("items", []),
                 "concepts": result_dict.get("concepts", [])
             }
+            
         except Exception as e:
             logger.error(f"   ❌ 片段 {chunk_index} 实体提取失败: {e}")
             return {"persons": [], "locations": [], "items": [], "concepts": []}
@@ -1050,4 +1082,3 @@ async def get_dual_channel_extractor() -> 'DualChannelExtractor':
     if _extractor_instance is None:
         _extractor_instance = DualChannelExtractor()
     return _extractor_instance
-

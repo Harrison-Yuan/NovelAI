@@ -16,7 +16,7 @@
       "source": "罗峰",
       "target": "徐欣",
       "relation_type": "暗恋",
-      "description": "罗峰暗恋徐欣但未表白"
+      "description": "罗峰暗恋徐欣但未追求"
     }
   ],
   "events": [
@@ -27,8 +27,8 @@
         "魏文"
       ],
       "location": "南岸小区",
-      "description": "罗峰与魏文放学后在南岸小区分开回家",
-      "importance": "中",
+      "description": "罗峰与魏文放学后在南岸小区分开，罗峰回家",
+      "importance": "低",
       "temporal_order": 1,
       "time_indicator": "放学后"
     },
@@ -39,18 +39,18 @@
         "罗华"
       ],
       "location": "南岸小区",
-      "description": "罗峰与弟弟罗华在家中进行历史问答",
+      "description": "罗峰与弟弟罗华在家中通过问答复习历史知识",
       "importance": "中",
       "temporal_order": 2,
       "time_indicator": "回家后"
     },
     {
-      "event_name": "回忆大涅槃",
+      "event_name": "回忆大涅槃时期",
       "participants": [
         "罗峰"
       ],
       "location": "南岸小区",
-      "description": "罗峰复述大涅槃时期病毒演变历史",
+      "description": "罗峰在回答弟弟问题时，复述大涅槃时期的历史事件",
       "importance": "高",
       "temporal_order": 3,
       "time_indicator": "问答中"
@@ -70,7 +70,7 @@
         "人类",
         "RR病毒"
       ],
-      "description": "人类与大涅槃时期RR病毒的生存斗争"
+      "description": "大涅槃时期，人类与RR病毒引发的全球疫情抗争"
     }
   ]
 }
