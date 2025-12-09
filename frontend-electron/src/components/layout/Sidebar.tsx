@@ -14,6 +14,7 @@ import {
   Pencil,
   Trash2,
   AlertCircle,
+  Sparkles,
 } from 'lucide-react'
 
 // 格式化相对时间
@@ -683,6 +684,24 @@ export function Sidebar() {
                 }
               ]
               : [
+                {
+                  label: '提取知识图谱',
+                  icon: <Sparkles className="h-4 w-4" />,
+                  onClick: async () => {
+                    try {
+                      const { triggerChapterExtraction } = await import('@/api/extraction.api')
+                      const result = await triggerChapterExtraction(
+                        currentNovel!.id,
+                        contextMenu.id
+                      )
+                      console.log('✅ 提取任务已触发:', result.data.task_id)
+                      // TODO: 显示成功提示
+                    } catch (error) {
+                      console.error('❌ 触发提取失败:', error)
+                      // TODO: 显示错误提示
+                    }
+                  }
+                },
                 {
                   label: '重命名',
                   icon: <Pencil className="h-4 w-4" />,

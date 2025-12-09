@@ -24,31 +24,29 @@ def merge_entities(all_results: List[Dict]) -> Dict:
     }
     
     for result in all_results:
-        if not result.get("success", True):
-            continue
-        
-        entities = result.get("entities", {})
+        # result 本身就是实体字典 {persons: [], locations: [], ...}
+        # 不需要 result.get("entities", {})
         
         # 合并人物（按name去重）
-        for person in entities.get("persons", []):
+        for person in result.get("persons", []):
             name = person.get("name")
             if name and name not in merged["persons"]:
                 merged["persons"][name] = person
         
         # 合并地点
-        for location in entities.get("locations", []):
+        for location in result.get("locations", []):
             name = location.get("name")
             if name and name not in merged["locations"]:
                 merged["locations"][name] = location
         
         # 合并物品
-        for item in entities.get("items", []):
+        for item in result.get("items", []):
             name = item.get("name")
             if name and name not in merged["items"]:
                 merged["items"][name] = item
         
         # 合并概念
-        for concept in entities.get("concepts", []):
+        for concept in result.get("concepts", []):
             name = concept.get("name")
             if name and name not in merged["concepts"]:
                 merged["concepts"][name] = concept

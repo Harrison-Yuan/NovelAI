@@ -52,7 +52,6 @@ async def trigger_single_extraction(
             task_func=_extract_chapter_task,
             chapter_id=chapter_id,
             work_id=work_id,
-            user_id=user_id,
             trigger_source=trigger_source
         )
         
@@ -138,8 +137,7 @@ async def trigger_batch_extraction(
             user_id=user_id,
             task_func=_batch_extract_task,
             work_id=work_id,
-            chapter_ids=chapter_ids,
-            user_id=user_id
+            chapter_ids=chapter_ids
         )
         
         logger.info(f"📋 触发批量提取: work_id={work_id}, chapters={len(chapter_ids)}, task_id={task_id}")
@@ -154,10 +152,12 @@ async def _extract_chapter_task(
     task: BackgroundTask,
     chapter_id: str,
     work_id: str,
-    user_id: int,
     trigger_source: str
 ):
     """单个章节提取任务"""
+    # 从 task 对象获取 user_id
+    user_id = task.user_id
+    
     db = SessionLocal()
     try:
         # 获取章节

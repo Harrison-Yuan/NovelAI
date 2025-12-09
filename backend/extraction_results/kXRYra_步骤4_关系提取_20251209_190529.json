@@ -1,0 +1,124 @@
+{
+  "relationships": [
+    {
+      "source": "罗峰",
+      "target": "魏文",
+      "relation_type": "朋友",
+      "description": "从小一起长大的死党"
+    },
+    {
+      "source": "罗峰",
+      "target": "徐欣",
+      "relation_type": "暗恋",
+      "description": "罗峰暗恋徐欣"
+    },
+    {
+      "source": "罗峰",
+      "target": "张昊白",
+      "relation_type": "敌人",
+      "description": "罗峰在武馆击败张昊白"
+    },
+    {
+      "source": "罗峰",
+      "target": "壮硕男生",
+      "relation_type": "师徒",
+      "description": "罗峰答应指导壮硕男生"
+    }
+  ],
+  "events": [
+    {
+      "event_name": "武馆成名战",
+      "participants": [
+        "罗峰",
+        "张昊白"
+      ],
+      "location": "武馆",
+      "description": "罗峰在武馆比武台连挑三名高级学员",
+      "importance": "高",
+      "temporal_order": 1,
+      "time_indicator": "过去"
+    },
+    {
+      "event_name": "放学请教",
+      "participants": [
+        "罗峰",
+        "壮硕男生"
+      ],
+      "location": "宜安区第三高中",
+      "description": "壮硕男生向罗峰请教出拳发劲",
+      "importance": "中",
+      "temporal_order": 2,
+      "time_indicator": "下午三点左右"
+    },
+    {
+      "event_name": "校门偶遇",
+      "participants": [
+        "罗峰",
+        "徐欣"
+      ],
+      "location": "宜安区第三高中",
+      "description": "罗峰在校门口看到暗恋对象徐欣",
+      "importance": "中",
+      "temporal_order": 3,
+      "time_indicator": "放学后"
+    },
+    {
+      "event_name": "校门对峙",
+      "participants": [
+        "罗峰",
+        "张昊白"
+      ],
+      "location": "宜安区第三高中",
+      "description": "罗峰与张昊白在校门口相遇",
+      "importance": "中",
+      "temporal_order": 4,
+      "time_indicator": "放学后"
+    },
+    {
+      "event_name": "黑冠金雕鸣叫",
+      "participants": [],
+      "location": "宜安区",
+      "description": "黑冠金雕在城市高空鸣叫引发混乱",
+      "importance": "高",
+      "temporal_order": 5,
+      "time_indicator": "回家途中"
+    },
+    {
+      "event_name": "讨论武者梦想",
+      "participants": [
+        "罗峰",
+        "魏文"
+      ],
+      "location": "宜安区",
+      "description": "罗峰与魏文讨论武者称号和未来",
+      "importance": "高",
+      "temporal_order": 6,
+      "time_indicator": "回家途中"
+    }
+  ],
+  "conflicts": [
+    {
+      "conflict_type": "人物冲突",
+      "parties": [
+        "罗峰",
+        "张昊白"
+      ],
+      "description": "罗峰在学业和武力上压制张昊白"
+    },
+    {
+      "conflict_type": "内心冲突",
+      "parties": [
+        "罗峰"
+      ],
+      "description": "罗峰在暗恋徐欣和专注武道之间的挣扎"
+    },
+    {
+      "conflict_type": "环境冲突",
+      "parties": [
+        "人类",
+        "怪兽"
+      ],
+      "description": "人类城市受到怪兽黑冠金雕的威胁"
+    }
+  ]
+}

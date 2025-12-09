@@ -13,6 +13,8 @@ import asyncio
 import json
 import uuid
 import re
+import os
+from datetime import datetime
 from typing import Dict, Any, List, Optional, Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,6 +24,12 @@ from app.services.knowledge_graph.faiss_style_store import get_faiss_store
 from app.services.knowledge_graph.prompts import (
     build_unified_extraction_prompt,
     build_style_tagging_prompt
+)
+from app.services.knowledge_graph.chunk_splitter import split_into_chunks
+from app.services.knowledge_graph.entity_merger import merge_entities
+from app.services.knowledge_graph.three_stage_prompts import (
+    build_entity_extraction_prompt,
+    build_relationship_extraction_prompt
 )
 from app.services.knowledge_graph.extraction_models import ChapterExtractionResult
 from app.services.deepseek_service import DeepSeekService
@@ -143,47 +151,57 @@ class DualChannelExtractor:
         progress_callback: Optional[Callable] = None
     ) -> Dict[str, Any]:
         """
-        左通道: 三阶段提取
-        1. 场景拆分（Qwen3-1.7B-Base）
-        2. 实体提取（Qwen3-1.7B-Base）
+        左通道: 三阶段提取（基于文本切割）
+        1. 文本切割（Python）
+        2. 实体提取（DeepSeek，1+2策略）
         3. 关系提取（DeepSeek）
         """
         try:
             logger.info(f"   📊 左通道: 三阶段提取...")
             logger.debug(f"   章节文本长度: {len(chapter_text)} 字符")
             
-            # ========== 第一阶段：场景拆分 ==========
+            # ========== 第一阶段：文本切割 ==========
             if progress_callback:
-                await progress_callback(20, "第一阶段: 场景拆分...")
+                await progress_callback(20, "第一阶段: 文本切割...")
             
-            logger.info(f"   🎬 第一阶段: 场景拆分...")
-            scenes = await self._split_scenes(chapter_text)
-            logger.info(f"   ✅ 场景拆分完成: {len(scenes)} 个场景")
+            logger.info(f"   ✂️  第一阶段: 文本切割...")
+            chunks = split_into_chunks(chapter_text, num_chunks=3, context_overlap=200)
+            logger.info(f"   ✅ 文本切割完成: {len(chunks)} 个片段")
             
-            # ========== 第二阶段：实体提取 ==========
+            # 💾 步骤1: 导出文本切割结果
+            self._export_stage_result(chapter_id, "步骤1_文本切割", {
+                "chunk_count": len(chunks),
+                "chunks": [{"index": i+1, "text": chunk, "length": len(chunk)} for i, chunk in enumerate(chunks)]
+            })
+            
+            # ========== 第二阶段：实体提取（1+2策略）==========
             if progress_callback:
                 await progress_callback(40, "第二阶段: 实体提取...")
             
-            logger.info(f"   👥 第二阶段: 实体提取...")
-            all_entities = {
-                "persons": [],
-                "locations": [],
-                "items": [],
-                "concepts": []
-            }
+            logger.info(f"   👥 第二阶段: 实体提取（1+2策略）...")
             
-            for i, scene in enumerate(scenes):
-                progress = 40 + int((i / len(scenes)) * 20)  # 40-60%
-                if progress_callback:
-                    await progress_callback(
-                        progress,
-                        f"第二阶段: 提取场景 {i+1}/{len(scenes)} 的实体..."
-                    )
-                
-                scene_entities = await self._extract_scene_entities(scene)
-                
-                # 合并实体（去重）
-                self._merge_entities(all_entities, scene_entities)
+            # 第一个片段串行提取（建立缓存）
+            first_chunk_entities = await self._extract_entities_from_chunk(chunks[0], 1)
+            
+            # 剩余片段并行提取（利用缓存）
+            if len(chunks) > 1:
+                tasks = [
+                    self._extract_entities_from_chunk(chunk, i+2)
+                    for i, chunk in enumerate(chunks[1:])
+                ]
+                remaining_entities = await asyncio.gather(*tasks)
+                all_chunk_entities = [first_chunk_entities] + list(remaining_entities)
+            else:
+                all_chunk_entities = [first_chunk_entities]
+            
+            # 💾 步骤2: 导出每个片段的实体提取结果
+            self._export_stage_result(chapter_id, "步骤2_片段实体提取", {
+                "chunk_count": len(all_chunk_entities),
+                "chunks": [{"chunk_index": i+1, "entities": entities} for i, entities in enumerate(all_chunk_entities)]
+            })
+            
+            # 合并所有片段的实体
+            all_entities = merge_entities(all_chunk_entities)
             
             logger.info(
                 f"   ✅ 实体提取完成: "
@@ -193,22 +211,66 @@ class DualChannelExtractor:
                 f"概念={len(all_entities['concepts'])}"
             )
             
+            # 🔍 详细日志：打印提取的实体
+            logger.info(f"   📋 提取的人物: {[p.get('name', '?') for p in all_entities.get('persons', [])]}")
+            logger.info(f"   📋 提取的地点: {[l.get('name', '?') for l in all_entities.get('locations', [])]}")
+            logger.info(f"   �� 提取的物品: {[i.get('name', '?') for i in all_entities.get('items', [])]}")
+            logger.info(f"   📋 提取的概念: {[c.get('name', '?') for c in all_entities.get('concepts', [])]}")
+            
+            # 💾 步骤3: 导出合并后的实体
+            self._export_stage_result(chapter_id, "步骤3_实体合并", all_entities)
+            
             # ========== 第三阶段：关系提取 ==========
             if progress_callback:
                 await progress_callback(60, "第三阶段: 关系提取...")
             
             logger.info(f"   🔗 第三阶段: 关系提取...")
-            relationships_result = await self._extract_relationships(
-                chapter_text=chapter_text,
-                all_entities=all_entities,
-                chapter_id=chapter_id,
-                chapter_order=chapter_order
+            
+            # 准备实体摘要
+            persons_names = [p.get('name', '?') for p in all_entities.get('persons', [])]
+            locations_names = [l.get('name', '?') for l in all_entities.get('locations', [])]
+            items_names = [i.get('name', '?') for i in all_entities.get('items', [])]
+            concepts_names = [c.get('name', '?') for c in all_entities.get('concepts', [])]
+            
+            entities_summary = f"""已提取实体：
+人物：{', '.join(persons_names) if persons_names else '无'}
+地点：{', '.join(locations_names) if locations_names else '无'}
+物品：{', '.join(items_names) if items_names else '无'}
+概念：{', '.join(concepts_names) if concepts_names else '无'}"""
+            
+            # 构建关系提取 prompt
+            relationship_prompt = build_relationship_extraction_prompt(
+                content=chapter_text,
+                entities_summary=entities_summary
             )
+            
+            # 调用 DeepSeek 提取关系
+            response = await self.llm_service.call_deepseek_async(
+                messages=[{"role": "user", "content": relationship_prompt}],
+                temperature=0.3,
+                max_tokens=4000
+            )
+            
+            # 解析关系提取结果
+            relationships_result = self._parse_json_response(response)
+            
             logger.info(
                 f"   ✅ 关系提取完成: "
                 f"关系={len(relationships_result.get('relationships', []))}, "
                 f"事件={len(relationships_result.get('events', []))}"
             )
+            
+            # 🔍 详细日志：打印提取的关系和事件
+            logger.info(f"   📋 提取的关系: {len(relationships_result.get('relationships', []))} 条")
+            for rel in relationships_result.get('relationships', [])[:5]:  # 只打印前5条
+                logger.info(f"      - {rel.get('source', '?')} -> {rel.get('target', '?')}: {rel.get('relation_type', '?')}")
+            
+            logger.info(f"   📋 提取的事件: {len(relationships_result.get('events', []))} 个")
+            for evt in relationships_result.get('events', [])[:5]:  # 只打印前5个
+                logger.info(f"      - {evt.get('event_name', '?')} (时序:{evt.get('temporal_order', '?')}, {evt.get('time_indicator', '?')})")
+            
+            # 💾 步骤4: 导出关系提取结果
+            self._export_stage_result(chapter_id, "步骤4_关系提取", relationships_result)
             
             # ========== 合并最终结果 ==========
             result = {
@@ -251,6 +313,9 @@ class DualChannelExtractor:
             try:
                 await self._write_to_kuzu(result, chapter_id, work_id)
                 logger.info(f"   ✅ 数据写入成功")
+                
+                # 💾 步骤5: 导出最终结果
+                self._export_stage_result(chapter_id, "步骤5_最终结果", result)
             except Exception as write_error:
                 logger.error(f"   ❌ 数据写入失败: {write_error}", exc_info=True)
                 raise
@@ -264,10 +329,6 @@ class DualChannelExtractor:
             
         except Exception as e:
             logger.error(f"   ❌ 左通道提取失败: {e}", exc_info=True)
-            print(f"❌ 左通道提取失败: {e}")  # 同时打印到stdout
-            import traceback
-            traceback.print_exc()
-            # 重新抛出异常,而不是返回空字典
             raise
     
     async def _right_channel_extract(
@@ -487,40 +548,47 @@ class DualChannelExtractor:
             # 2. 写入关系边
             for rel in relationships:
                 await self.kuzu_client.update_relationship(
-                    from_person=rel["from"],
-                    to_person=rel["to"],
-                    rel_type=rel["type"],
-                    summary=rel.get("summary", ""),
+                    from_person=rel["source"],
+                    to_person=rel["target"],
+                    rel_type=rel["relation_type"],
+                    summary=rel.get("description", ""),
                     chapter_id=chapter_id,
                     is_new=rel.get("is_new", False),
                     is_changed=rel.get("is_changed", False),
                     old_type=rel.get("old_type"),
                     intensity=rel.get("intensity", 5)
                 )
-            
-            # 3. 写入事件节点和关系（事件星型拓扑的核心）
+                logger.info(f"   ✅ 写入关系: {rel['source']} -> {rel['target']} ({rel['relation_type']})")
             # 3. 写入事件节点和关系（事件星型拓扑的核心）
             for event in events:
-                event_summary = event["summary"]
-                logger.info(f"   🔄 处理事件: {event_summary[:20]}...")
+                event_name = event.get("event_name", "未命名事件")
+                event_description = event.get("description", "")
+                logger.info(f"   🔄 处理事件: {event_name[:20]}...")
                 
                 event_id = str(uuid.uuid4())
                 
                 # 创建事件节点
                 await self.kuzu_client.create_event(
                     event_id=event_id,
-                    summary=event_summary,
+                    summary=event_description or event_name,
                     chapter_id=chapter_id,
-                    chronological_order=0,  # TODO: 实现时间顺序推断
-                    importance=event.get("importance", 5),
-                    story_arc=event.get("story_arc"),
-                    sequence_in_arc=event.get("sequence_in_arc")
+                    chronological_order=event.get("temporal_order", 0),
+                    importance=event.get("importance", 5) if isinstance(event.get("importance"), int) else 5
                 )
+
                 
                 # 添加参与者关系 (Person -> Event: PARTICIPATED)
-                for participant in event.get("participants", []):
-                    person_name = participant.get("person")
-                    role = participant.get("role", "witness")
+                participants = event.get("participants", [])
+                for participant in participants:
+                    # 支持字符串格式（新）和字典格式（旧）
+                    if isinstance(participant, str):
+                        person_name = participant
+                        role = "participant"
+                    elif isinstance(participant, dict):
+                        person_name = participant.get("person")
+                        role = participant.get("role", "witness")
+                    else:
+                        continue
                     
                     if person_name:
                         try:
@@ -529,6 +597,7 @@ class DualChannelExtractor:
                                 person_name=person_name,
                                 role=role
                             )
+                            logger.debug(f"      ✅ 添加参与者: {person_name} -> {event_name[:20]}...")
                         except Exception as e:
                             logger.warning(f"   ⚠️  添加事件参与者失败: {person_name} -> {event_id}, 错误: {e}")
                 
@@ -536,35 +605,44 @@ class DualChannelExtractor:
                 location_name = event.get("location")
                 if location_name:
                     try:
-                        # 确保地点节点存在
-                        await self.kuzu_client.add_location(name=location_name, location_type="未知")
+                        # 确保地点节点存在（使用merge_location）
+                        await self.kuzu_client.merge_location(
+                            name=location_name,
+                            location_type="未知",
+                            description=""
+                        )
                         
                         await self.kuzu_client.add_event_location(
                             event_id=event_id,
-                            location_name=location_name
+                            location_name=location_name,
+                            chapter_id=chapter_id
                         )
+                        logger.info(f"   🔗 事件地点: {event_name[:20]}... -> {location_name}")
                         
-                        # 关键修复：添加 Person -> Location 关系
-                        logger.info(f"   🔗 为事件 {event_summary[:10]}... 建立 Person-Location 关系...")
-                        for participant in event.get("participants", []):
-                            person_name = participant.get("person")
+                        # 舞台模型：为每个参与者建立 Person -> Location 关系
+                        for participant in participants:
+                            if isinstance(participant, str):
+                                person_name = participant
+                            elif isinstance(participant, dict):
+                                person_name = participant.get("person")
+                            else:
+                                continue
+                                
                             if person_name:
                                 try:
-                                    logger.info(f"      添加关系: {person_name} -> {location_name}")
                                     success = await self.kuzu_client.add_person_location(
                                         person_name=person_name,
                                         location_name=location_name,
                                         chapter_id=chapter_id
                                     )
                                     if success:
-                                        logger.info(f"      ✅ 成功建立: {person_name} -> {location_name}")
-                                    else:
-                                        logger.error(f"      ❌ 建立失败(返回False): {person_name} -> {location_name}")
+                                        logger.debug(f"      ✅ 舞台关系: {person_name} -> {location_name}")
                                 except Exception as e:
-                                    logger.error(f"      ❌ 建立失败(异常): {person_name} -> {location_name}, 错误: {e}", exc_info=True)
+                                    logger.warning(f"      ⚠️  建立舞台关系失败: {person_name} -> {location_name}, {e}")
 
                     except Exception as e:
-                        logger.warning(f"   ⚠️  添加事件地点/人物地点关系失败: {event_id} -> {location_name}, 错误: {e}")
+                        logger.warning(f"   ⚠️  添加事件地点关系失败: {event_id} -> {location_name}, 错误: {e}")
+
             
             # 4. 写入矛盾节点和关系
             for conflict in conflicts:
@@ -739,11 +817,17 @@ class DualChannelExtractor:
         
         # 从事件中收集
         for event in events:
-            # 收集参与者
-            for participant in event.get("participants", []):
-                person_name = participant.get("person")
-                if person_name:
-                    connected_persons.add(person_name)
+            # 收集参与者（participants 是字符串列表）
+            participants = event.get("participants", [])
+            if isinstance(participants, list):
+                for participant in participants:
+                    if isinstance(participant, str):
+                        connected_persons.add(participant)
+                    elif isinstance(participant, dict):
+                        # 兼容旧格式
+                        person_name = participant.get("person")
+                        if person_name:
+                            connected_persons.add(person_name)
             
             # 收集地点
             location_name = event.get("location")
@@ -752,8 +836,8 @@ class DualChannelExtractor:
         
         # 从关系中收集
         for rel in relationships:
-            connected_persons.add(rel.get("from", ""))
-            connected_persons.add(rel.get("to", ""))
+            connected_persons.add(rel.get("source", ""))
+            connected_persons.add(rel.get("target", ""))
         
         # 过滤 Person
         original_persons = entities.get("persons", [])
@@ -919,3 +1003,51 @@ class DualChannelExtractor:
             return {"persons": [], "locations": [], "items": [], "concepts": []}
 
     
+
+    def _export_stage_result(self, chapter_id: str, stage_name: str, data: Dict[str, Any]):
+        """导出阶段结果到JSON文件"""
+        try:
+            export_dir = os.path.join(os.getcwd(), "extraction_results")
+            os.makedirs(export_dir, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"{chapter_id[:8]}_{stage_name}_{timestamp}.json"
+            filepath = os.path.join(export_dir, filename)
+            with open(filepath, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            logger.info(f"   💾 已导出: {filename}")
+        except Exception as e:
+            logger.warning(f"   ⚠️  导出结果失败: {e}")
+
+    async def _extract_entities_from_chunk(self, chunk_text: str, chunk_index: int) -> Dict[str, Any]:
+        """从单个文本片段提取实体（使用DeepSeek）"""
+        try:
+            logger.debug(f"   提取片段 {chunk_index} 的实体...")
+            entity_prompt = build_entity_extraction_prompt(chunk_text)
+            response = await self.llm_service.call_deepseek_async(
+                messages=[{"role": "user", "content": entity_prompt}],
+                temperature=0.3,
+                max_tokens=2000
+            )
+            result_dict = self._parse_json_response(response)
+            logger.debug(f"   ✅ 片段 {chunk_index} 实体提取完成")
+            return {
+                "persons": result_dict.get("persons", []),
+                "locations": result_dict.get("locations", []),
+                "items": result_dict.get("items", []),
+                "concepts": result_dict.get("concepts", [])
+            }
+        except Exception as e:
+            logger.error(f"   ❌ 片段 {chunk_index} 实体提取失败: {e}")
+            return {"persons": [], "locations": [], "items": [], "concepts": []}
+
+
+# ==================== 单例工厂函数 ====================
+_extractor_instance = None
+
+async def get_dual_channel_extractor() -> 'DualChannelExtractor':
+    """获取 DualChannelExtractor 单例"""
+    global _extractor_instance
+    if _extractor_instance is None:
+        _extractor_instance = DualChannelExtractor()
+    return _extractor_instance
+
