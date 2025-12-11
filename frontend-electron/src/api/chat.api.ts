@@ -33,7 +33,7 @@ export interface EditOperation {
 }
 
 // SSE 事件类型（新的结构化事件）
-export type SSEEventType = 
+export type SSEEventType =
   | 'session_start'           // 会话开始
   | 'phase_start'             // 阶段开始
   | 'phase_complete'          // 阶段完成
@@ -56,14 +56,14 @@ export type SSEEventType =
   | 'error'                   // 错误
 
 // 内容类型分类
-export type ContentCategory = 
+export type ContentCategory =
   | 'user_facing'        // 面向用户的内容（需要展示）
   | 'internal_analysis'  // 内部分析（不展示）
   | 'tool_execution'     // 工具执行（可折叠展示）
   | 'file_operation'     // 文件操作（特殊样式展示）
   | 'error'              // 错误信息（红色展示）
 
-export type Phase = 
+export type Phase =
   | 'analyzing'    // 分析意图
   | 'planning'     // 规划任务
   | 'executing'    // 执行工具
@@ -91,32 +91,32 @@ export interface SSEEvent {
   type: SSEEventType
   timestamp: string
   category?: ContentCategory  // 内容分类，用于前端判断展示方式
-  
+
   // session_start
   session_id?: string
   user_input?: string
-  
+
   // phase_start / phase_complete
   phase?: Phase
   phase_display?: string
   status?: 'success' | 'failed'  // phase_complete 的状态
-  
+
   // reasoning_step
   step?: number
   thought?: string
   action?: string
   action_display?: string
   observation?: string
-  
+
   // tool_complete
   tool_name?: string
   tool_display?: string
   summary?: any
   correction?: ToolCorrection
-  
+
   // text_chunk / final_summary
   content?: string
-  
+
   // task_list_update / task_complete
   tasks?: Array<{
     id: string
@@ -125,17 +125,17 @@ export interface SSEEvent {
     status: 'pending' | 'running' | 'completed' | 'failed'
   }>
   completed_task_id?: string
-  
+
   // content_stream_start / content_stream_chunk / content_stream_end
   chapter_id?: string
   chapter_title?: string
   target_word_count?: number
   total_length?: number
   word_count?: number
-  
+
   // session_end
   total_duration_ms?: number
-  
+
   // error
   error?: string
 }
@@ -153,6 +153,28 @@ export async function sendMessage(
   onError?: (error: any) => void
 ) {
   try {
+    // ✅ 自动生成 session_id（基于 work_id）
+    let sessionId = context?.sessionId
+
+    if (!sessionId && context?.work_id) {
+      // 从 localStorage 获取 user_id
+      const authStorage = localStorage.getItem('auth-storage')
+      let userId = 'unknown'
+
+      if (authStorage) {
+        try {
+          const authData = JSON.parse(authStorage)
+          userId = authData.state?.userId || 'unknown'
+        } catch (e) {
+          console.warn('Failed to parse auth storage:', e)
+        }
+      }
+
+      // 生成格式：session_{user_id}_{work_id}_{timestamp}
+      sessionId = `session_${userId}_${context.work_id}_${Date.now()}`
+      console.log('🔑 Auto-generated session_id:', sessionId)
+    }
+
     const response = await fetch(`${apiClient.defaults.baseURL}/api/ws-agent/chat`, {
       method: 'POST',
       headers: {
@@ -161,6 +183,7 @@ export async function sendMessage(
       },
       body: JSON.stringify({
         message,
+        session_id: sessionId,  // ✅ 传递 session_id
         context,
       }),
     })
@@ -180,7 +203,7 @@ export async function sendMessage(
 
     while (true) {
       const { done, value } = await reader.read()
-      
+
       if (done) {
         onComplete?.()
         break
@@ -188,7 +211,7 @@ export async function sendMessage(
 
       // 解码数据块
       buffer += decoder.decode(value, { stream: true })
-      
+
       // 处理 SSE 数据格式
       const lines = buffer.split('\n')
       buffer = lines.pop() || ''
@@ -196,7 +219,7 @@ export async function sendMessage(
       for (const line of lines) {
         if (line.startsWith('data: ')) {
           const data = line.slice(6)
-          
+
           if (data === '[DONE]') {
             console.log('📝 SSE: [DONE]')
             onComplete?.()
@@ -207,12 +230,12 @@ export async function sendMessage(
             const event: SSEEvent = JSON.parse(data)
             console.log('📝 SSE Event:', event.type, event)
             onEvent?.(event)
-            
+
             // 错误事件
             if (event.type === 'error' && event.error) {
               onError?.(event.error)
             }
-            
+
             // 会话结束事件
             if (event.type === 'session_end') {
               console.log('📝 SSE: Session End')
@@ -247,13 +270,13 @@ export function connectWebSocket(
   const base = apiClient.defaults.baseURL ?? import.meta.env.VITE_API_BASE_URL
   const wsUrl = `${base.replace(/^http/, 'ws')}/api/ws-agent/ws/agent/${sessionId}?token=${token}`
   const ws = new WebSocket(wsUrl)
-  let pingInterval: number | null = null
+  let pingInterval: ReturnType<typeof setInterval> | null = null
   let isClosed = false
 
   ws.onopen = () => {
     console.log('✅ WebSocket 连接成功:', sessionId)
     onConnected?.()
-    
+
     // 启动心跳检测 (每30秒发送一次 ping)
     pingInterval = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -265,12 +288,12 @@ export function connectWebSocket(
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data)
-      
+
       // 忽略 pong 消息
       if (data.type === 'pong') {
         return
       }
-      
+
       onMessage?.(data)
     } catch (error) {
       console.error('解析 WebSocket 消息失败:', error)
@@ -287,7 +310,7 @@ export function connectWebSocket(
       console.log('⚠️  WebSocket 连接关闭:', event.code, event.reason)
       onDisconnected?.()
     }
-    
+
     // 清理心跳定时器
     if (pingInterval) {
       clearInterval(pingInterval)

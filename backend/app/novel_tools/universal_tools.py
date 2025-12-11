@@ -23,37 +23,30 @@ logger = get_logger(__name__)
 # ==================== 通用查询工具 ====================
 
 @tool(
-    name="query_resource",
-    description="""通用资源查询工具 - 可查询任何类型的资源。
+    name="get_resource_list",
+    description="""获取资源列表 - 查询章节列表、角色列表、大纲等基础信息。
+
+**重要**：此工具只返回列表和基本信息，不返回详细内容！
 
 **支持的资源类型**：
-- chapters: 章节和卷的树形结构
-- chapter_content: 具体章节的内容
-- chapter_characters: 特定章节中出现的角色列表
+- chapters: 章节和卷的树形结构（列表）
+- characters: 角色列表
 - outlines: 大纲模板列表
-- outline_detail: 大纲详细内容
-- characters: 角色列表（作品中所有角色）
-- character_detail: 角色详细信息
 - materials: 素材列表
-- material_detail: 素材详细内容
 - worldbuilding: 世界观设定
-- search: 全文搜索（跨所有资源）
 
 **使用示例**：
-1. 查询章节树：query_resource(resource_type="chapters", work_id="abc123")
-2. 查询所有角色：query_resource(resource_type="characters", work_id="abc123")
-3. 查询特定章节的角色：query_resource(resource_type="chapter_characters", resource_id="chapter123")
-4. 搜索内容：query_resource(resource_type="search", query="龙族", work_id="abc123")
-5. 查询大纲：query_resource(resource_type="outlines")
+1. 获取章节列表：get_resource_list(resource_type="chapters", work_id="abc123")
+2. 获取角色列表：get_resource_list(resource_type="characters", work_id="abc123")
+3. 获取大纲列表：get_resource_list(resource_type="outlines")
 
-**重要提示**：
-- 查询"第一章的角色"时，使用 resource_type="chapter_characters" + resource_id="章节ID"
-- 查询"作品中所有角色"时，使用 resource_type="characters" + work_id="作品ID"
+**不支持**：
+- ❌ 查询章节详细内容 → 使用 query_chapter_content 或 KuzuDB 工具
+- ❌ 查询关系、事件、矛盾 → 使用 KuzuDB 工具
 """
 )
-async def query_resource_tool(
+async def get_resource_list(
     resource_type: Literal[
-        "chapters", "chapter_content", "chapter_characters", "outlines", "outline_detail",
         "characters", "character_detail", "materials", "material_detail",
         "worldbuilding", "search"
     ],

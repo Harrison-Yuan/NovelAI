@@ -105,22 +105,54 @@ class BGEM3EmbeddingService:
             raise
     
     def _mean_pooling(self, model_output, attention_mask):
-        """平均池化"""
+        """平均池化 - 兼容多种模型输出格式"""
         import torch
         
-        # 兼容不同的输出格式
-        if hasattr(model_output, 'last_hidden_state'):
-            # 标准 transformers 输出
-            token_embeddings = model_output.last_hidden_state
-        elif isinstance(model_output, dict) and 'last_hidden_state' in model_output:
-            # 字典格式输出
-            token_embeddings = model_output['last_hidden_state']
-        elif isinstance(model_output, (tuple, list)):
-            # 元组/列表格式输出
-            token_embeddings = model_output[0]
-        else:
-            raise ValueError(f"不支持的模型输出格式: {type(model_output)}")
+        token_embeddings = None
         
+        # 1. 标准 transformers 输出（BaseModelOutput）
+        if hasattr(model_output, 'last_hidden_state'):
+            token_embeddings = model_output.last_hidden_state
+        
+        # 2. 字典格式输出（ONNX 常见格式）
+        elif isinstance(model_output, dict):
+            # 尝试多个可能的键名
+            for key in ['last_hidden_state', 'hidden_states', 'logits']:
+                if key in model_output:
+                    token_embeddings = model_output[key]
+                    break
+            
+            # 如果还没找到，尝试第一个 3D tensor
+            if token_embeddings is None and len(model_output) > 0:
+                for value in model_output.values():
+                    if isinstance(value, torch.Tensor) and len(value.shape) == 3:
+                        token_embeddings = value
+                        break
+        
+        # 3. 元组/列表格式输出（ONNX 常见格式）
+        elif isinstance(model_output, (tuple, list)) and len(model_output) > 0:
+            token_embeddings = model_output[0]
+        
+        # 4. 直接是 Tensor
+        elif isinstance(model_output, torch.Tensor):
+            token_embeddings = model_output
+        
+        # 验证结果
+        if token_embeddings is None:
+            raise ValueError(
+                f"无法从模型输出中提取 token embeddings。"
+                f"输出类型: {type(model_output)}, "
+                f"输出键: {list(model_output.keys()) if isinstance(model_output, dict) else 'N/A'}"
+            )
+        
+        # 确保是 3D tensor [batch_size, seq_len, hidden_size]
+        if not isinstance(token_embeddings, torch.Tensor) or len(token_embeddings.shape) != 3:
+            raise ValueError(
+                f"Token embeddings 应该是 3D tensor，但得到: "
+                f"type={type(token_embeddings)}, shape={getattr(token_embeddings, 'shape', 'N/A')}"
+            )
+        
+        # 平均池化
         input_mask_expanded = attention_mask.unsqueeze(-1).expand(token_embeddings.size()).float()
         return (token_embeddings * input_mask_expanded).sum(1) / input_mask_expanded.sum(1).clamp(min=1e-9)
     
@@ -144,6 +176,11 @@ class BGEM3EmbeddingService:
             if not self._model_loaded:
                 self._load_model()
             
+            # 文本长度检查（避免过长文本卡死）
+            if len(text) > 10000:  # 约 2500 tokens
+                logger.warning(f"文本过长 ({len(text)} 字符)，截断到 10000 字符")
+                text = text[:10000]
+            
             # Tokenize
             inputs = self.tokenizer(
                 text,
@@ -153,14 +190,33 @@ class BGEM3EmbeddingService:
                 return_tensors="pt"
             )
             
-            # ONNX推理
-            outputs = self.model(**inputs)
+            # ONNX 推理（添加超时保护）
+            import torch
+            import signal
+            
+            def timeout_handler(signum, frame):
+                raise TimeoutError("ONNX 推理超时")
+            
+            # 设置 30 秒超时（仅 Unix 系统）
+            import platform
+            if platform.system() != 'Windows':
+                old_handler = signal.signal(signal.SIGALRM, timeout_handler)
+                signal.alarm(30)
+            
+            try:
+                # ONNX 推理
+                with torch.no_grad():  # 禁用梯度计算，节省内存
+                    outputs = self.model(**inputs)
+            finally:
+                # 取消超时
+                if platform.system() != 'Windows':
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, old_handler)
             
             # 平均池化
             embeddings = self._mean_pooling(outputs, inputs['attention_mask'])
             
             # 归一化
-            import torch
             embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
             
             # 转换为列表
@@ -169,8 +225,13 @@ class BGEM3EmbeddingService:
             logger.debug(f"生成向量成功，维度: {len(embedding_list)}")
             return embedding_list
             
+        except TimeoutError as e:
+            logger.error(f"ONNX 推理超时: {e}")
+            return None
         except Exception as e:
-            logger.error(f"生成向量失败: {e}")
+            logger.error(f"生成向量失败: {type(e).__name__}: {e}")
+            import traceback
+            logger.debug(f"详细错误: {traceback.format_exc()}")
             return None
     
     async def get_embeddings_batch(

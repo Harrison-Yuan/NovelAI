@@ -22,7 +22,6 @@ except ImportError:
     FAISS_AVAILABLE = False
 
 from app.core.logging_config import get_logger
-from app.services.search.openai_embedding_service import get_openai_embedding_service
 
 logger = get_logger(__name__)
 
@@ -74,8 +73,9 @@ class FaissLocalSearch:
     async def initialize(self):
         """初始化 Faiss 搜索服务"""
         try:
-            # 初始化嵌入服务
-            self.embedding_service = get_openai_embedding_service()
+            # 初始化嵌入服务（使用统一接口）
+            from app.services.search.embedding_service import get_embedding_service
+            self.embedding_service = await get_embedding_service()
             
             # 初始化数据库
             await self._init_database()

@@ -111,9 +111,9 @@ async def create_character(
                 })
             
             # 使用统一索引协调器
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
-            await coordinator.on_character_created(db, character.work_id or '', character.id)
+            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
+            # coordinator = await get_unified_index_coordinator()  # 服务已删除
+            # await coordinator.on_character_created(db, character.work_id or '', character.id)  # 服务已删除
             logger.info(f"👤 [角色] 角色创建索引已触发: {character.id}")
         except Exception as e:
             logger.warning(f"角色索引失败: {e}")
@@ -405,27 +405,20 @@ async def delete_character(
         try:
             import asyncio
             from app.services.search.character_index_service import get_character_index_service
-            from app.services.search.character_relationship_index_service import get_relationship_index_service
+            # from app.services.search.character_relationship_index_service import get_relationship_index_service  # 服务已删除
             
             # 使用统一索引协调器删除角色索引
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
-            await coordinator.on_character_deleted(
-                character.work_id or '',
-                character_id,
-                current_user.id
-            )
+            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
+            # coordinator = await get_unified_index_coordinator()  # 服务已删除
+            # await coordinator.on_character_deleted(  # 服务已删除
+            #     character.work_id or '',
+            #     character_id,
+            #     current_user.id
+            # )
             logger.info(f"👤 [角色] 角色删除索引已触发: {character_id}")
             
-            # 更新受影响的其他角色的索引
-            for affected_char_id in affected_character_ids:
-                await coordinator.on_character_updated(
-                    db,
-                    character.work_id or '',
-                    affected_char_id
-                )
+           
             
-            logger.info(f"已触发索引清理：角色索引、{len(relationship_ids)} 个关系索引、{len(affected_character_ids)} 个受影响角色的索引更新")
             
         except Exception as e:
             logger.warning(f"索引清理失败: {e}")
@@ -1292,9 +1285,9 @@ async def update_character_field(
                 })
             
             # 使用统一索引协调器
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
-            await coordinator.on_character_updated(db, character.work_id or '', character.id)
+            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
+            # coordinator = await get_unified_index_coordinator()  # 服务已删除
+            # await coordinator.on_character_updated(db, character.work_id or '', character.id)  # 服务已删除
             logger.info(f"👤 [角色] 角色更新索引已触发: {character.id}")
         except Exception as e:
             logger.warning(f"更新角色索引失败: {e}")

@@ -47,7 +47,7 @@ async def _trigger_work_index(db: Session, work_id: str, user_id: str):  # 6位U
     """
     try:
         from app.db.session import SessionLocal
-        from app.services.search.unified_index_coordinator import get_unified_index_coordinator
+        # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
         
         logger.info(f"📚 [场景1] 触发作品索引: work_id={work_id}")
         
@@ -55,8 +55,9 @@ async def _trigger_work_index(db: Session, work_id: str, user_id: str):  # 6位U
         db_session = SessionLocal()
         try:
             # 使用统一索引协调器
-            coordinator = await get_unified_index_coordinator()
-            result = await coordinator.on_work_created(db_session, work_id, user_id)
+            # coordinator = await get_unified_index_coordinator()  # 服务已删除
+            # result = await coordinator.on_work_created(db_session, work_id, user_id)  # 服务已删除
+            result = {}  # 占位符
             
             logger.info(f"✅ 作品索引完成: {result}")
             

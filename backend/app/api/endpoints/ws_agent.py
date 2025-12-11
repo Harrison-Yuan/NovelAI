@@ -318,11 +318,23 @@ async def handle_agent_message(
     try:
         logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
         
-        # 获取 work_id
+        # ✅ 验证 work_id（必须）
         work_id = context_data.get('work_id', '')
         if not work_id:
-            logger.warning(f"No work_id in context, using session_id as fallback")
-            work_id = session_id
+            error_msg = (
+                "❌ **缺少作品上下文**\n\n"
+                "请在作品编辑页中使用 Agent。\n\n"
+                "**如何使用：**\n"
+                "1. 打开一个作品\n"
+                "2. 在作品编辑页中打开 Agent 对话\n"
+                "3. 开始对话\n\n"
+                "💡 提示：每个作品都有独立的 Agent 对话，互不干扰。"
+            )
+            await connection_manager.send_error(session_id, error_msg)
+            logger.warning(f"No work_id in context for session: {session_id}, user: {user_id}")
+            return  # ✅ 提前返回，不执行 Agent
+        
+        logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
         
         # 保存用户消息到对话历史（按作品隔离，短期记忆）
         append_message(user_id, work_id, "user", user_input)

@@ -9,7 +9,7 @@ from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Character, CharacterRelationship
 from app.schemas.base import ApiResponse
 from app.services.search.character_index_service import get_character_index_service
-from app.services.search.character_relationship_index_service import get_relationship_index_service
+# from app.services.search.character_relationship_index_service import get_relationship_index_service  # 服务已删除
 from app.core.logging_config import get_logger
 import asyncio
 
@@ -109,39 +109,39 @@ async def create_character_relationship(
         db.commit()
         db.refresh(db_relationship)
         
-        # 异步索引关系
-        try:
-            relationship_index = get_relationship_index_service()
-            asyncio.create_task(relationship_index.index_relationship(
-                relationship_id=db_relationship.id,
-                work_id=db_relationship.work_id,
-                user_id=current_user.id,
-                relationship_data={
-                    'source_character_id': db_relationship.source_character_id,
-                    'target_character_id': db_relationship.target_character_id,
-                    'source_character_name': source_char.name,
-                    'target_character_name': target_char.name,
-                    'relationship_type': db_relationship.relationship_type,
-                    'relationship_label': db_relationship.relationship_label,
-                    'description': db_relationship.description,
-                    'strength': db_relationship.strength,
-                    'is_bidirectional': db_relationship.is_bidirectional
-                }
-            ))
-        except Exception as e:
-            logger.warning(f"关系索引失败: {e}")
+        # # 异步索引关系
+        # try:
+            # # relationship_index = get_relationship_index_service()  # 服务已删除
+            # # asyncio.create_task(relationship_index.index_relationship(  # 服务已删除
+                # relationship_id=db_relationship.id,
+                # work_id=db_relationship.work_id,
+                # user_id=current_user.id,
+                # relationship_data={
+                    # 'source_character_id': db_relationship.source_character_id,
+                    # 'target_character_id': db_relationship.target_character_id,
+                    # 'source_character_name': source_char.name,
+                    # 'target_character_name': target_char.name,
+                    # 'relationship_type': db_relationship.relationship_type,
+                    # 'relationship_label': db_relationship.relationship_label,
+                    # 'description': db_relationship.description,
+                    # 'strength': db_relationship.strength,
+                    # 'is_bidirectional': db_relationship.is_bidirectional
+                # }
+            # ))
+        # except Exception as e:
+            # logger.warning(f"关系索引失败: {e}")
         
         # 使用统一索引协调器
         try:
-            from app.services.search.unified_index_coordinator import get_unified_index_coordinator
-            coordinator = await get_unified_index_coordinator()
-            await coordinator.on_relationship_created(
-                db,
-                source_char.work_id or '',
-                new_relationship.id,
-                source_char.id,
-                target_char.id
-            )
+            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
+            # coordinator = await get_unified_index_coordinator()  # 服务已删除
+            # await coordinator.on_relationship_created(  # 服务已删除
+            #     db,
+            #     source_char.work_id or '',
+            #     new_relationship.id,
+            #     source_char.id,
+            #     target_char.id
+            # )
             logger.info(f"🔗 [关系] 关系创建索引已触发: {new_relationship.id}")
         except Exception as e:
             logger.warning(f"关系索引失败: {e}")
@@ -190,23 +190,23 @@ async def update_character_relationship(
             source_char = db.query(Character).filter(Character.id == db_relationship.source_character_id).first()
             target_char = db.query(Character).filter(Character.id == db_relationship.target_character_id).first()
             
-            relationship_index = get_relationship_index_service()
-            asyncio.create_task(relationship_index.index_relationship(
-                relationship_id=db_relationship.id,
-                work_id=db_relationship.work_id,
-                user_id=current_user.id,
-                relationship_data={
-                    'source_character_id': db_relationship.source_character_id,
-                    'target_character_id': db_relationship.target_character_id,
-                    'source_character_name': source_char.name if source_char else '',
-                    'target_character_name': target_char.name if target_char else '',
-                    'relationship_type': db_relationship.relationship_type,
-                    'relationship_label': db_relationship.relationship_label,
-                    'description': db_relationship.description,
-                    'strength': db_relationship.strength,
-                    'is_bidirectional': db_relationship.is_bidirectional
-                }
-            ))
+            # relationship_index = get_relationship_index_service()  # 服务已删除
+            # # asyncio.create_task(relationship_index.index_relationship(  # 服务已删除
+            #     relationship_id=db_relationship.id,
+            #     work_id=db_relationship.work_id,
+            #     user_id=current_user.id,
+            #     relationship_data={
+            #         'source_character_id': db_relationship.source_character_id,
+            #         'target_character_id': db_relationship.target_character_id,
+            #         'source_character_name': source_char.name if source_char else '',
+            #         'target_character_name': target_char.name if target_char else '',
+            #         'relationship_type': db_relationship.relationship_type,
+            #         'relationship_label': db_relationship.relationship_label,
+            #         'description': db_relationship.description,
+            #         'strength': db_relationship.strength,
+            #         'is_bidirectional': db_relationship.is_bidirectional
+            #     }
+            # ))
             
             # 更新相关角色的索引
             character_index = get_character_index_service()
@@ -294,11 +294,11 @@ async def delete_character_relationship(
         
         # 异步删除关系索引
         try:
-            relationship_index = get_relationship_index_service()
-            asyncio.create_task(relationship_index.delete_relationship(
-                relationship_id=relationship_id,
-                user_id=current_user.id
-            ))
+            # relationship_index = get_relationship_index_service()  # 服务已删除
+            # asyncio.create_task(relationship_index.delete_relationship(  # 服务已删除
+            #     relationship_id=relationship_id,
+            #     user_id=current_user.id
+            # ))
             
             # 更新相关角色的索引（移除已删除的关系）
             character_index = get_character_index_service()

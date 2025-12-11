@@ -62,49 +62,69 @@ class AgentState(TypedDict, total=False):
     LangGraph Agent 状态
     所有节点共享的状态
     """
-    # 基础信息
+    # ==================== 基础信息 ====================
     user_id: str  # 6位UUID字符串
     session_id: str
     user_input: str
     
-    # 对话历史
+    # ==================== 对话历史 ====================
     conversation_history: List[Dict[str, Any]]  # 对话历史消息列表
     
-    # 小说上下文
+    # ==================== 小说上下文 ====================
     context: Dict[str, Any]  # NovelContext 的字典形式
     
-    # 意图和计划
+    # ==================== 上下文管理（认知架构新增）====================
+    current_work_id: Optional[str]  # 当前作品 ID
+    current_work_name: Optional[str]  # 当前作品名称
+    explicit_work_id: Optional[str]  # 显式传入的 work_id（最高优先级）
+    
+    # ==================== 意图和计划 ====================
     intent: Optional[str]
     intent_confidence: float
     tasks: List[Dict[str, Any]]  # Task 的字典列表
     current_task_index: int
     
-    # ReAct 推理链（新增）
+    # ==================== 槽位填充（认知架构新增）====================
+    slots: Dict[str, Any]  # 提取的参数槽位
+    missing_slots: List[str]  # 缺失的参数
+    
+    # ==================== 参数依赖链（认知架构新增）====================
+    dependency_tasks: List[Dict[str, Any]]  # 依赖任务列表
+    resolved_params: Dict[str, Any]  # 已解析的参数
+    
+    # ==================== ReAct 推理链 ====================
     reasoning_chain: List[Dict[str, Any]]  # ReasoningStep 的字典列表
     current_thought: Optional[str]  # 当前正在思考的内容
+    thoughts: List[str]  # 思考过程列表（认知架构新增）
     
-    # 工具执行
+    # ==================== Cognee 记忆（认知架构新增）====================
+    cognee_context: Dict[str, Any]  # Cognee 检索的上下文
+    cognee_stored: bool  # 是否已存储到 Cognee
+    
+    # ==================== 工具执行 ====================
     tool_calls: List[Dict[str, Any]]
     tool_results: List[Dict[str, Any]]
     
-    # 编辑操作
+    # ==================== 编辑操作 ====================
     edit_operations: List[Dict[str, Any]]  # EditOperation 的字典列表
     
-    # 输出
+    # ==================== 输出 ====================
     llm_response: Optional[str]
     final_output: Optional[str]
     output_chunks: List[str]  # 流式输出的文本块
     thinking: Optional[str]  # 当前思考内容
     
-    # 控制
+    # ==================== 控制 ====================
     max_iterations: int
     current_iteration: int
     should_continue: bool
     needs_replan: bool  # 是否需要动态重新规划
-    replan_reason: Optional[str]  # 重新规划的原因（新增）
+    replan_reason: Optional[str]  # 重新规划的原因
+    needs_clarification: bool  # 是否需要用户澄清（认知架构新增）
+    clarification_question: Optional[str]  # 澄清问题（认知架构新增）
     error: Optional[str]
     
-    # 反思
+    # ==================== 反思 ====================
     reflection: Optional[str]
     improvements: List[str]
 
@@ -135,30 +155,65 @@ def create_initial_state(
         context = NovelContext(user_id=user_id)
     
     return AgentState(
+        # 基础信息
         user_id=user_id,
         session_id=session_id,
         user_input=user_input,
-        conversation_history=[],  # 初始化为空列表
+        conversation_history=[],
         context=context.dict(),
+        
+        # 上下文管理（认知架构）
+        current_work_id=context.work_id,
+        current_work_name=None,
+        explicit_work_id=None,
+        
+        # 意图和计划
         intent=None,
         intent_confidence=0.0,
         tasks=[],
         current_task_index=0,
-        reasoning_chain=[],  # 新增：推理链
-        current_thought=None,  # 新增：当前思考
+        
+        # 槽位填充（认知架构）
+        slots={},
+        missing_slots=[],
+        
+        # 参数依赖链（认知架构）
+        dependency_tasks=[],
+        resolved_params={},
+        
+        # ReAct 推理链
+        reasoning_chain=[],
+        current_thought=None,
+        thoughts=[],
+        
+        # Cognee 记忆（认知架构）
+        cognee_context={},
+        cognee_stored=False,
+        
+        # 工具执行
         tool_calls=[],
         tool_results=[],
+        
+        # 编辑操作
         edit_operations=[],
+        
+        # 输出
         llm_response=None,
         final_output=None,
         output_chunks=[],
         thinking=None,
+        
+        # 控制
         max_iterations=max_iterations,
         current_iteration=0,
         should_continue=True,
         needs_replan=False,
-        replan_reason=None,  # 新增：重新规划原因
+        replan_reason=None,
+        needs_clarification=False,
+        clarification_question=None,
         error=None,
+        
+        # 反思
         reflection=None,
         improvements=[]
     )

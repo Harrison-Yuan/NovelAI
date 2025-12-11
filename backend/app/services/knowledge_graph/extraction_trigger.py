@@ -180,6 +180,7 @@ async def _extract_chapter_task(
             chapter_id=chapter.id,
             chapter_text=chapter.content,
             chapter_order=chapter.order,
+            chapter_title=chapter.title,  # ✅ 传递标题
             work_id=work_id,
             user_id=user_id,
             progress_callback=lambda p, m: task_manager.update_progress(task.task_id, p, m)

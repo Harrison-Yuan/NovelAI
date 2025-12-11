@@ -21,7 +21,6 @@ except ImportError:
     FAISS_AVAILABLE = False
 
 from app.core.logging_config import get_logger
-from app.services.search.openai_embedding_service import get_openai_embedding_service
 from app.services.search.smart_index_base import SmartIndexExtractor, IndexConfig, IndexMetadata
 from app.services.search.bm25_search import get_bm25_search_service
 
@@ -89,8 +88,9 @@ class CharacterIndexService:
     async def initialize(self):
         """初始化角色索引服务"""
         try:
-            # 初始化嵌入服务
-            self.embedding_service = get_openai_embedding_service()
+            # 初始化嵌入服务（使用统一接口）
+            from app.services.search.embedding_service import get_embedding_service
+            self.embedding_service = await get_embedding_service()
             
             # 初始化 BM25 服务
             try:

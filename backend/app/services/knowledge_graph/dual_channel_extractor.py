@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from app.core.logging_config import get_logger
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.knowledge_graph.faiss_style_store import get_faiss_store
+from app.services.knowledge_graph.faiss_chapter_store import get_chapter_store
 from app.services.knowledge_graph.prompts import (
     build_unified_extraction_prompt,
     build_style_tagging_prompt
@@ -43,7 +44,8 @@ class DualChannelExtractor:
     
     def __init__(self):
         self.kuzu_client = None
-        self.faiss_store = None
+        self.faiss_store = None  # 文风存储
+        self.chapter_store = None  # 章节内容存储
         self.llm_service = None
         self.qwen_service = None  # 新增：Qwen 模型服务
     
@@ -55,6 +57,9 @@ class DualChannelExtractor:
             
             # 初始化FAISS存储
             self.faiss_store = await get_faiss_store()
+            
+            # 初始化章节内容存储
+            self.chapter_store = await get_chapter_store()
             
             # 初始化LLM服务
             db = SessionLocal()
@@ -75,6 +80,7 @@ class DualChannelExtractor:
         chapter_id: str,
         chapter_text: str,
         chapter_order: int,
+        chapter_title: str,  # ✅ 新增参数
         work_id: str,
         user_id: int,
         progress_callback: Optional[Callable[[int, str], None]] = None
@@ -86,6 +92,7 @@ class DualChannelExtractor:
             chapter_id: 章节ID
             chapter_text: 章节内容
             chapter_order: 章节顺序
+            chapter_title: 章节标题  # ✅ 新增
             work_id: 作品ID
             user_id: 用户ID
             progress_callback: 进度回调函数
@@ -322,6 +329,68 @@ class DualChannelExtractor:
             except Exception as write_error:
                 logger.error(f"   ❌ 数据写入失败: {write_error}", exc_info=True)
                 raise
+            
+            # ========== 新增：向量化章节内容 ==========
+            if progress_callback:
+                await progress_callback(85, "向量化章节内容...")
+            
+            logger.info(f"   🔢 开始向量化章节内容...")
+            
+            try:
+                # 1. 生成章节摘要
+                chapter_summary = self._generate_chapter_summary(result)
+                
+                if chapter_summary:
+                    # 2. 格式化摘要为文本
+                    summary_text = self._format_summary_for_embedding(chapter_summary)
+                    
+                    if summary_text:
+                        # 3. 生成摘要向量
+                        summary_embedding = await self._generate_embedding(summary_text)
+                        
+                        if summary_embedding:
+                            # 4. 存储章节摘要向量
+                            await self.chapter_store.add_chapter_summary(
+                                chapter_id=chapter_id,
+                                work_id=work_id,
+                                chapter_order=chapter_order,
+                                chapter_title=chapter_title,  # ✅ 传递标题
+                                summary_data=chapter_summary,
+                                embedding=summary_embedding
+                            )
+                            logger.info(f"   ✅ 章节摘要向量化完成")
+                
+                # 5. 向量化矛盾信息
+                conflicts = result.get("conflicts", [])
+                if conflicts:
+                    logger.info(f"   🔢 向量化 {len(conflicts)} 个矛盾...")
+                    
+                    for conflict in conflicts:
+                        # 生成矛盾ID
+                        conflict_id = conflict.get("id") or str(uuid.uuid4())
+                        conflict["id"] = conflict_id
+                        
+                        # 格式化矛盾文本
+                        conflict_text = self._format_conflict_for_embedding(conflict)
+                        
+                        if conflict_text:
+                            # 生成矛盾向量
+                            conflict_embedding = await self._generate_embedding(conflict_text)
+                            
+                            if conflict_embedding:
+                                # 存储矛盾向量
+                                await self.chapter_store.add_conflict(
+                                    conflict_id=conflict_id,
+                                    chapter_id=chapter_id,
+                                    work_id=work_id,
+                                    conflict_data=conflict,
+                                    embedding=conflict_embedding
+                                )
+                    
+                    logger.info(f"   ✅ 矛盾向量化完成")
+                
+            except Exception as vector_error:
+                logger.warning(f"   ⚠️  章节内容向量化失败（不影响主流程）: {vector_error}")
             
             if progress_callback:
                 await progress_callback(90, "左通道: 完成")
@@ -1069,6 +1138,185 @@ class DualChannelExtractor:
         except Exception as e:
             logger.error(f"   ❌ 片段 {chunk_index} 实体提取失败: {e}")
             return {"persons": [], "locations": [], "items": [], "concepts": []}
+    
+    def _generate_chapter_summary(self, extraction_result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        生成章节摘要
+        
+        Args:
+            extraction_result: 左通道提取结果
+            
+        Returns:
+            章节摘要数据
+        """
+        try:
+            entities = extraction_result.get("entities", {})
+            events = extraction_result.get("events", [])
+            conflicts = extraction_result.get("conflicts", [])
+            relationships = extraction_result.get("relationships", [])
+            settings = extraction_result.get("settings", [])
+            
+            # 提取主要事件（前5个）
+            main_events = [
+                event.get("event_name", event.get("description", ""))[:50]
+                for event in events[:5]
+            ]
+            
+            # 提取关键人物（前10个）
+            key_characters = [
+                person.get("name", "")
+                for person in entities.get("persons", [])[:10]
+            ]
+            
+            # 提取矛盾摘要
+            conflict_summaries = [
+                f"{c.get('conflict_type', '未知')}: {c.get('description', '')[:30]}"
+                for c in conflicts[:3]
+            ]
+            
+            # 提取关键关系（前5个）
+            key_relationships = [
+                {
+                    "source": rel.get("source", ""),
+                    "target": rel.get("target", ""),
+                    "type": rel.get("relation_type", "")
+                }
+                for rel in relationships[:5]
+            ]
+            
+            # 提取设定（前3个）
+            key_settings = [
+                setting.get("name", "")
+                for setting in settings[:3]
+            ]
+            
+            summary = {
+                "main_events": main_events,
+                "key_characters": key_characters,
+                "conflicts": conflict_summaries,
+                "key_relationships": key_relationships,
+                "settings": key_settings,
+                "stats": {
+                    "total_events": len(events),
+                    "total_characters": len(entities.get("persons", [])),
+                    "total_conflicts": len(conflicts),
+                    "total_relationships": len(relationships)
+                }
+            }
+            
+            return summary
+            
+        except Exception as e:
+            logger.error(f"   ❌ 生成章节摘要失败: {e}")
+            return {}
+    
+    def _format_summary_for_embedding(self, summary: Dict[str, Any]) -> str:
+        """
+        将章节摘要格式化为适合向量化的文本
+        
+        Args:
+            summary: 章节摘要数据
+            
+        Returns:
+            格式化的文本
+        """
+        try:
+            parts = []
+            
+            # 主要事件
+            if summary.get("main_events"):
+                events_text = "、".join(summary["main_events"])
+                parts.append(f"主要事件：{events_text}")
+            
+            # 关键人物
+            if summary.get("key_characters"):
+                characters_text = "、".join(summary["key_characters"])
+                parts.append(f"关键人物：{characters_text}")
+            
+            # 矛盾
+            if summary.get("conflicts"):
+                conflicts_text = "；".join(summary["conflicts"])
+                parts.append(f"矛盾：{conflicts_text}")
+            
+            # 关系
+            if summary.get("key_relationships"):
+                rel_texts = [
+                    f"{r['source']}-{r['type']}-{r['target']}"
+                    for r in summary["key_relationships"]
+                ]
+                parts.append(f"关系：{'; '.join(rel_texts)}")
+            
+            # 设定
+            if summary.get("settings"):
+                settings_text = "、".join(summary["settings"])
+                parts.append(f"设定：{settings_text}")
+            
+            return "。".join(parts)
+            
+        except Exception as e:
+            logger.error(f"   ❌ 格式化摘要失败: {e}")
+            return ""
+    
+    def _format_conflict_for_embedding(self, conflict: Dict[str, Any]) -> str:
+        """
+        将矛盾数据格式化为适合向量化的文本
+        
+        Args:
+            conflict: 矛盾数据
+            
+        Returns:
+            格式化的文本
+        """
+        try:
+            parts = []
+            
+            # 矛盾类型
+            conflict_type = conflict.get("conflict_type", "未知矛盾")
+            parts.append(f"{conflict_type}")
+            
+            # 描述
+            description = conflict.get("description", "")
+            if description:
+                parts.append(description)
+            
+            # 涉及方
+            parties = conflict.get("parties", [])
+            if parties:
+                parties_text = "、".join(parties)
+                parts.append(f"涉及：{parties_text}")
+            
+            # 状态
+            status = conflict.get("status", "")
+            if status:
+                parts.append(f"状态：{status}")
+            
+            return "。".join(parts)
+            
+        except Exception as e:
+            logger.error(f"   ❌ 格式化矛盾失败: {e}")
+            return ""
+    
+    async def _generate_embedding(self, text: str) -> Optional[List[float]]:
+        """
+        生成文本向量
+        
+        Args:
+            text: 文本
+            
+        Returns:
+            向量
+        """
+        try:
+            from app.services.search.embedding_service import get_embedding_service
+            
+            embedding_service = await get_embedding_service()
+            embedding = await embedding_service.get_embedding(text, content_type="chapter")
+            
+            return embedding
+            
+        except Exception as e:
+            logger.error(f"   ❌ 生成向量失败: {e}")
+            return None
 
 
 # ==================== 单例工厂函数 ====================

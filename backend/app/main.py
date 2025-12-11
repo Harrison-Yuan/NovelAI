@@ -273,14 +273,15 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"⚠️ 角色索引服务初始化失败: {e}")
         
-        # 初始化角色关系网索引服务
-        try:
-            from app.services.search.character_relationship_index_service import get_relationship_index_service
-            relationship_index = get_relationship_index_service()
-            await relationship_index.initialize()
-            logger.info("✅ 角色关系网索引服务已初始化")
-        except Exception as e:
-            logger.warning(f"⚠️ 角色关系网索引服务初始化失败: {e}")
+        
+        # 初始化角色关系网索引服务（已删除 - 改用 KuzuDB 直接查询）
+        # try:
+        #     from app.services.search.character_relationship_index_service import get_relationship_index_service
+        #     relationship_index = get_relationship_index_service()
+        #     await relationship_index.initialize()
+        #     logger.info("✅ 角色关系网索引服务已初始化")
+        # except Exception as e:
+        #     logger.warning(f"⚠️ 角色关系网索引服务初始化失败: {e}")
         
         # 初始化设定（世界观）索引服务
         try:

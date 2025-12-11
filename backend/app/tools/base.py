@@ -51,7 +51,19 @@ class Tool(BaseModel):
         """执行工具"""
         if self.function:
             try:
-                return await self.function(**kwargs)
+                result = await self.function(**kwargs)
+                
+                # 如果返回的已经是 ToolResult，直接返回
+                if isinstance(result, ToolResult):
+                    return result
+                
+                # 如果返回字符串，包装为 ToolResult
+                if isinstance(result, str):
+                    return ToolResult(success=True, data=result)
+                
+                # 其他类型也包装为 ToolResult
+                return ToolResult(success=True, data=result)
+                
             except Exception as e:
                 return ToolResult(success=False, error=str(e))
         return ToolResult(success=False, error="Tool function not implemented")

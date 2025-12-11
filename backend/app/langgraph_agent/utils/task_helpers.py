@@ -74,12 +74,6 @@ def create_task_list_from_tasks(tasks: List[Task]) -> List[str]:
         elif tool_name == "generate_resource":
             resource_type = params.get("resource_type", "内容")
             desc = f"生成{resource_type}"
-        elif tool_name == "analyze_consistency":
-            desc = "分析一致性"
-        elif tool_name == "analyze_pacing":
-            desc = "分析节奏"
-        elif tool_name == "analyze_content":
-            desc = "分析内容"
         else:
             desc = f"执行{tool_name}"
         

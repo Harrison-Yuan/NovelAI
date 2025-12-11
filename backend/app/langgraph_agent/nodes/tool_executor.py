@@ -190,7 +190,16 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         # 获取当前任务
         current_task = tasks[current_index]
         tool_name = current_task.get("tool_name")
-        tool_args = current_task.get("tool_args", {})
+        tool_args = current_task.get("tool_args", {}).copy()  # 复制避免修改原始数据
+        
+        # 🔥 动态注入 resolved_params（Cursor 架构）
+        resolved_params = state.get("resolved_params", {})
+        if resolved_params:
+            logger.info(f"📋 检测到已解析参数: {list(resolved_params.keys())}")
+            for param_name, param_value in resolved_params.items():
+                if param_name not in tool_args:
+                    tool_args[param_name] = param_value
+                    logger.info(f"✅ 自动注入参数: {param_name} = {param_value}")
         
         if not tool_name:
             logger.warning(f"任务 {current_index + 1} 没有指定工具")
