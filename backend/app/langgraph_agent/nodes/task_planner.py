@@ -623,6 +623,22 @@ semantic_search(query="主角能力的提升", scope={{}})
 请规划任务并返回JSON格式。如果不需要工具,返回{{"tasks": []}}
 """
         
+        # 🔥 关键修复：构建包含已完成任务信息的 user_prompt
+        existing_tasks = state.get("tasks", [])
+        completed_tasks = [t for t in existing_tasks if t.get("status") == "completed"]
+        
+        completed_tasks_info = ""
+        if completed_tasks:
+            completed_tasks_info = "\n\n## ✅ 已完成的任务\n\n"
+            completed_tasks_info += "以下任务已经完成，**请不要重新规划这些任务**：\n\n"
+            for i, task in enumerate(completed_tasks, 1):
+                completed_tasks_info += f"{i}. {task.get('description')}\n"
+                completed_tasks_info += f"   - 工具: {task.get('tool_name')}\n"
+                if task.get('result'):
+                    result_preview = str(task.get('result'))[:100]
+                    completed_tasks_info += f"   - 结果: {result_preview}...\n"
+            completed_tasks_info += "\n**请只规划剩余未完成的任务。**\n"
+        
         user_prompt = f"""用户请求: {user_input}
 
 意图类型: {intent}
@@ -630,7 +646,7 @@ semantic_search(query="主角能力的提升", scope={{}})
 上下文:
 - 作品ID: {context.get('work_id', '未指定')}
 - 当前章节: {context.get('current_chapter', '未指定')}
-
+{completed_tasks_info}
 请规划任务（必须包含所有必需参数）:"""
         
         messages = [
@@ -678,40 +694,7 @@ semantic_search(query="主角能力的提升", scope={{}})
                         content += '}'
                     logger.debug(f"修复后的 JSON: {content[-200:]}")
             
-            # 构建用户提示词
-            context_info = []
-            if context.get("work_id"):
-                context_info.append(f"作品ID: {context['work_id']}")
-            if context.get("work_name"):
-                context_info.append(f"作品名称: {context['work_name']}")
-            
-            context_str = "\n".join(context_info) if context_info else "无特定上下文"
-            
-            # 🔥 关键修复：如果是 replan，告诉 LLM 哪些任务已完成
-            existing_tasks = state.get("tasks", [])
-            completed_tasks = [t for t in existing_tasks if t.get("status") == "completed"]
-            
-            completed_tasks_info = ""
-            if completed_tasks:
-                completed_tasks_info = "\n\n## ✅ 已完成的任务\n\n"
-                completed_tasks_info += "以下任务已经完成，**请不要重新规划这些任务**：\n\n"
-                for i, task in enumerate(completed_tasks, 1):
-                    completed_tasks_info += f"{i}. {task.get('description')}\n"
-                    completed_tasks_info += f"   - 工具: {task.get('tool_name')}\n"
-                    if task.get('result'):
-                        result_preview = str(task.get('result'))[:100]
-                        completed_tasks_info += f"   - 结果: {result_preview}...\n"
-                completed_tasks_info += "\n**请只规划剩余未完成的任务。**\n"
-            
-            user_prompt = f"""
-## 用户请求
-{user_input}
 
-## 上下文信息
-{context_str}
-{completed_tasks_info}
-请规划完成此请求所需的任务序列。
-"""
             
             result = json.loads(content)
             tasks_data = result.get("tasks", [])
