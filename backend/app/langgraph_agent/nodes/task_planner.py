@@ -173,36 +173,20 @@ generate_resource: 生成内容
 └─ 何时用: 需要AI生成内容
 ```
 
-## 🗺️ 图查询层 (KuzuDB - 结构化数据)
+## � 图查询层 (KuzuDB) - 结构化数据
 
-**何时使用图查询？**
-✅ 查询实体属性（人物性别、地点描述、物品特征）
+**数据来源**: KuzuDB 图数据库
+**特点**: 精确查询、关系网络、时间序列
+
+**使用场景**:
 ✅ 查询关系网络（谁认识谁、谁在哪里、谁拥有什么）
-✅ 查询事件序列（时间线、因果关系、参与者）
-✅ 查询矛盾状态（矛盾类型、参与者、发展状态）
 
 **可用工具**:
 ```
-query_entities: 查询实体（人物/地点/物品）
-├─ entity_type: Person, Location, Item
-├─ entity_name: 实体名称（模糊匹配）
-└─ 何时用: 需要实体的结构化信息（属性、首次出现等）
-
 query_relationships: 查询人物关系
 ├─ person_name: 人物名称
 ├─ relationship_type: 关系类型
-└─ 何时用: 查询关系网络、社交图谱、人物联系
-
-query_events: 查询事件
-├─ event_type: 事件类型
-├─ participant: 参与者
-├─ chapter_id: 章节ID
-└─ 何时用: 查询情节发展、时间线、事件序列
-
-query_graph_conflicts: 查询矛盾（图数据库）
-├─ conflict_type: 矛盾类型
-├─ participant: 参与者
-└─ 何时用: 查询矛盾状态、冲突关系、矛盾发展
+└─ 何时用: 查询关系网络、社交图谱、人物联系（跨章节）
 ```
 
 ## 🎯 工具使用最佳实践
@@ -241,10 +225,8 @@ query_graph_conflicts: 查询矛盾（图数据库）
 用户查询
 │
 ├─ 需要精确结构化信息？
-│  ├─ 实体属性 → query_entities (KuzuDB)
 │  ├─ 关系网络 → query_relationships (KuzuDB) ⚠️ 不要用 get_resource_list
-│  ├─ 事件序列 → query_events (KuzuDB)
-│  └─ 矛盾状态 → query_graph_conflicts (KuzuDB)
+│  └─ 其他结构化信息 → 考虑 get_chapter_detail 或后续扩展
 │
 └─ 需要语义理解？
    ├─ 章节内容 → query_chapter_content (FAISS)
@@ -254,11 +236,8 @@ query_graph_conflicts: 查询矛盾（图数据库）
 ### 对比表
 
 | 查询类型 | 使用工具 | 数据源 | 示例 |
-|---------|---------|--------|------|
-| **精确属性** | query_entities | KuzuDB | "罗峰的性别是什么？" |
+|---------|---------|--------|------
 | **关系查询** | query_relationships | KuzuDB | "罗峰认识哪些人？" ⚠️ 不要用 get_resource_list |
-| **事件查询** | query_events | KuzuDB | "罗峰参与了哪些事件？" |
-| **矛盾状态** | query_graph_conflicts | KuzuDB | "主角与谁有矛盾？" |
 | **语义理解** | query_chapter_content | FAISS | "哪些章节描述了主角的成长？" |
 | **内容搜索** | query_conflicts | FAISS | "找出所有紧张的冲突场景" |
 
