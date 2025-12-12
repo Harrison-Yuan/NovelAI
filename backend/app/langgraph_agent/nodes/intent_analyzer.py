@@ -7,6 +7,7 @@ from typing import Dict, Any
 from app.langgraph_agent.state import AgentState
 from app.core.logging_config import get_logger
 from app.langgraph_agent.sse_helper import push_status, push_thought
+from app.llm.factory import get_llm_provider
 
 logger = get_logger(__name__)
 
@@ -26,6 +27,9 @@ async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
         # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
         model = context.get('model')  # None 会使用默认模型
         llm = get_llm_provider(model)
+        
+        # 导入 Message 类
+        from app.llm.base import Message
         
         # 构建意图分析提示词
         system_prompt = """你是一个智能意图分析助手。分析用户的请求并识别其意图类型。

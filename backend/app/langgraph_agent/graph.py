@@ -12,7 +12,6 @@ from app.langgraph_agent.nodes import (
     plan_tasks_node,
     execute_tools_node,
     review_results_node,
-    dynamic_plan_node,
     stream_output_node,
     reflect_node
 )
@@ -64,7 +63,6 @@ def create_agent_graph():
     workflow.add_node("execute_tools", execute_tools_node)
     workflow.add_node("review_tool_result", review_tool_result_node)  # 🔥 OODA 循环
     workflow.add_node("review_results", review_results_node)
-    workflow.add_node("dynamic_plan", dynamic_plan_node)
     workflow.add_node("stream_output", stream_output_node)
     workflow.add_node("store_cognee_memory", store_cognee_memory_node)
     workflow.add_node("reflect", reflect_node)
@@ -126,7 +124,7 @@ def create_agent_graph():
         "review_tool_result",
         should_retry_or_continue,
         {
-            "replan": "dynamic_plan",
+            "replan": "plan_tasks",
             "continue": "review_results"
         }
     )
@@ -145,14 +143,11 @@ def create_agent_graph():
         "review_results",
         should_replan_or_continue,
         {
-            "replan": "dynamic_plan",
+            "replan": "plan_tasks",
             "continue": "execute_tools",
             "done": "stream_output"
         }
     )
-    
-    # 4.5. 动态规划 -> 执行工具
-    workflow.add_edge("dynamic_plan", "execute_tools")
     
     # 5. 输出流 -> Cognee 存储
     workflow.add_edge("stream_output", "store_cognee_memory")

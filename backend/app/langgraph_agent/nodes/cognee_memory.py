@@ -130,13 +130,12 @@ async def store_cognee_memory_node(state: AgentState) -> Dict[str, Any]:
         # 提取对话摘要
         summary = extract_conversation_summary(state)
         
-        # 存入 Cognee
-        cognee_client = CogneeClient()
-        await cognee_client.add_memory(
+        # 存入 Cognee（使用函数式 API）
+        await cognee_client.add_memory_entry(
             user_id=user_id,
             work_id=work_id,
-            memory_type="conversation_summary",
-            content=summary,
+            text=summary,  # 修正：content → text
+            kind="conversation_summary",  # 修正：memory_type → kind
             metadata={
                 "timestamp": datetime.now().isoformat(),
                 "intent": state.get("intent"),

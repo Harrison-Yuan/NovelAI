@@ -984,26 +984,15 @@ async def save_chapter_content(
             logger.error(f"❌ Kuzu角色提及检测失败: {e}", exc_info=True)
         
         # 🆕 触发双通道提取(带防抖,5分钟)
-        try:
-            from app.services.knowledge_graph.extraction_trigger import trigger_single_extraction_debounced
-            
-            # 异步触发提取(防抖5分钟)
-            task_id = await trigger_single_extraction_debounced(
+        # ✅ 使用 BackgroundTasks 避免阻塞接口响应
+        if background_tasks:
+            background_tasks.add_task(
+                _trigger_extraction_background,
                 chapter_id=chapter.id,
                 work_id=chapter.work_id,
-                user_id=current_user.id,
-                priority="low",
-                trigger_source="user_edit",
-                debounce_seconds=300  # 5分钟防抖
+                user_id=current_user.id
             )
-            
-            if task_id:
-                logger.info(f"✅ [双通道提取] 触发成功: task_id={task_id}")
-            else:
-                logger.info(f"⏱️  [双通道提取] 防抖跳过")
-                
-        except Exception as e:
-            logger.error(f"❌ 双通道提取触发失败: {e}", exc_info=True)
+            logger.info(f"✅ [双通道提取] 已加入后台任务队列")
         
         # ❌ 已移除: 自动识别角色和关系(第1078-1100行)
         # 现在由双通道提取系统自动完成
@@ -1027,6 +1016,33 @@ async def save_chapter_content(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"保存章节内容失败: {str(e)}"
         )
+
+
+async def _trigger_extraction_background(
+    chapter_id: str,
+    work_id: str,
+    user_id: int
+):
+    """后台触发双通道提取（避免阻塞接口）"""
+    try:
+        from app.services.knowledge_graph.extraction_trigger import trigger_single_extraction_debounced
+        
+        task_id = await trigger_single_extraction_debounced(
+            chapter_id=chapter_id,
+            work_id=work_id,
+            user_id=user_id,
+            priority="low",
+            trigger_source="user_edit",
+            debounce_seconds=300  # 5分钟防抖
+        )
+        
+        if task_id:
+            logger.info(f"✅ [双通道提取] 后台触发成功: task_id={task_id}")
+        else:
+            logger.info(f"⏱️  [双通道提取] 防抖跳过")
+            
+    except Exception as e:
+        logger.error(f"❌ 后台触发双通道提取失败: {e}", exc_info=True)
 
 
 async def index_chapter_background(

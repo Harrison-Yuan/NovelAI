@@ -664,7 +664,10 @@ async def sse_event_generator(
         async for event in graph.astream(
             initial_state,
             context=AgentContext(db=db, user=user, session_id=session_id),
-            config={"configurable": {"thread_id": session_id}}
+            config={
+                "configurable": {"thread_id": session_id},
+                "recursion_limit": 100  # 增加递归限制，防止复杂任务超限
+            }
         ):
             # 检查并转发内容流事件
             while not content_queue.empty():
@@ -813,6 +816,10 @@ async def sse_event_generator(
                     logger.info(f"Sent tool_complete: {tool_name}, status={status}")
                     
                     # 更新任务状态 - 标记刚完成的任务，并更新整个任务列表
+                    # 初始化变量（避免作用域问题）
+                    current_task_index = 0
+                    completed_task_index = 0
+                    
                     if "tasks" in node_output and node_output.get("tasks"):
                         current_task_index = node_output.get("current_task_index", 0)
                         tasks = node_output["tasks"]
@@ -868,92 +875,6 @@ async def sse_event_generator(
         yield sse_event("error", error=str(e))
 
 
-# 保留旧代码以防需要回滚
-async def sse_event_generator_old(
-    user_input: str,
-    session_id: str,
-    user_id: str,  # 6位UUID字符串
-    novel_context: dict,
-    db: Session
-):
-    """旧的 SSE 事件生成器（已废弃）"""
-    try:
-        # 创建初始状态
-        initial_state = create_initial_state(
-            user_input=user_input,
-            user_id=user_id,
-            session_id=session_id,
-            context=novel_context,
-            max_iterations=10
-        )
-        
-        graph = get_agent_graph()
-        
-        async for event in graph.astream(
-            initial_state,
-            config={"configurable": {"thread_id": session_id}}
-        ):
-            node_name = list(event.keys())[0]
-            node_output = event[node_name]
-            
-            if not isinstance(node_output, dict):
-                continue
-            
-            # 5. 状态更新
-            if "intent" in node_output and node_output.get("intent"):
-                intent = node_output["intent"]
-                if isinstance(intent, dict):
-                    event_data = {
-                        "type": "status",
-                        "status": "analyzing",
-                        "message": f"意图类型: {intent.get('type', 'unknown')}",
-                        "data": {"intent": intent},
-                        "timestamp": isoformat()
-                    }
-                    yield f"data: {json.dumps(event_data)}\n\n"
-            
-            if "plan" in node_output and node_output.get("plan"):
-                plan = node_output["plan"]
-                if isinstance(plan, (list, dict)):
-                    plan_len = len(plan) if isinstance(plan, list) else 0
-                    event_data = {
-                        "type": "status",
-                        "status": "planning",
-                        "message": f"已规划 {plan_len} 个任务",
-                        "data": {"tasks": plan_len},
-                        "timestamp": isoformat()
-                    }
-                    yield f"data: {json.dumps(event_data)}\n\n"
-        
-        # 发送完成事件
-        event_data = {
-            "type": "complete",
-            "summary": {"message": "任务完成", "session_id": session_id},
-            "timestamp": isoformat()
-        }
-        yield f"data: {json.dumps(event_data)}\n\n"
-        
-        logger.info(f"SSE stream completed: session={session_id}")
-        
-    except Exception as e:
-        # 忽略序列化错误（这是 LangGraph 内部的问题）
-        if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
-            logger.warning(f"Ignoring serialization error: {e}")
-            # 仍然发送完成事件
-            event_data = {
-                "type": "complete",
-                "summary": {"message": "任务完成", "session_id": session_id},
-                "timestamp": isoformat()
-            }
-            yield f"data: {json.dumps(event_data)}\n\n"
-        else:
-            logger.error(f"SSE stream error: {e}", exc_info=True)
-            error_data = {
-                "type": "error",
-                "error": str(e),
-                "timestamp": isoformat()
-            }
-            yield f"data: {json.dumps(error_data)}\n\n"
     
     finally:
         # 清理 context store

@@ -119,20 +119,40 @@ def list_works(
         # 分页查询
         works = query.offset(skip).limit(limit).all()
         
+        # ✅ 性能优化：批量查询所有作品的卷和章节，避免 N+1 查询
+        work_ids = [work.id for work in works]
+        
+        # 批量查询所有卷
+        all_volumes = db.query(Volume).filter(
+            Volume.work_id.in_(work_ids),
+            Volume.user_id == current_user.id
+        ).order_by(Volume.work_id, Volume.order).all()
+        
+        # 批量查询所有章节
+        all_chapters = db.query(Chapter).filter(
+            Chapter.work_id.in_(work_ids),
+            Chapter.user_id == current_user.id
+        ).order_by(Chapter.work_id, Chapter.order).all()
+        
+        # 构建索引：work_id -> volumes/chapters
+        volumes_by_work = {}
+        for v in all_volumes:
+            if v.work_id not in volumes_by_work:
+                volumes_by_work[v.work_id] = []
+            volumes_by_work[v.work_id].append(v)
+        
+        chapters_by_work = {}
+        for c in all_chapters:
+            if c.work_id not in chapters_by_work:
+                chapters_by_work[c.work_id] = []
+            chapters_by_work[c.work_id].append(c)
+        
         # 构建响应数据
         works_data = []
         for work in works:
-            # 获取该作品的卷
-            volumes = db.query(Volume).filter(
-                Volume.work_id == work.id,
-                Volume.user_id == current_user.id
-            ).order_by(Volume.order).all()
-            
-            # 获取该作品的章节
-            chapters = db.query(Chapter).filter(
-                Chapter.work_id == work.id,
-                Chapter.user_id == current_user.id
-            ).order_by(Chapter.order).all()
+            # 从索引中获取卷和章节
+            volumes = volumes_by_work.get(work.id, [])
+            chapters = chapters_by_work.get(work.id, [])
             
             # 转换为响应格式
             volume_responses = [

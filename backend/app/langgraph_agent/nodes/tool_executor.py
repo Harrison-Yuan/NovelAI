@@ -180,14 +180,15 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
     user = runtime.context.user
     session_id = runtime.context.session_id
     
-    # 🔥 Cursor 风格：推送执行状态（仅第一次）
-    if current_index == 0:
-        await push_status("executing")
-    
+    # 获取状态变量（必须在使用前定义）
     tasks = state.get("tasks", [])
     current_index = state.get("current_task_index", 0)
     tool_results = state.get("tool_results", [])
     context = state.get("context", {})
+    
+    # 🔥 Cursor 风格：推送执行状态（仅第一次）
+    if current_index == 0:
+        await push_status("executing")
     
     try:
         # 检查是否有任务要执行

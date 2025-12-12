@@ -18,7 +18,8 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
     const eventSourceRef = useRef<EventSource | null>(null);
 
     useEffect(() => {
-        // 重置状态
+        // 🔥 只在首次加载时重置状态，不在错误重连时重置
+        // 这样可以保留已经输出的内容
         dispatch({ type: 'RESET' });
 
         // 创建 EventSource
@@ -26,7 +27,7 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
         eventSourceRef.current = eventSource;
 
         // 监听所有事件类型
-        const eventTypes = ['status', 'thought', 'tool_start', 'tool_result', 'content'];
+        const eventTypes = ['status', 'thought', 'planning', 'tool_start', 'tool_result', 'content'];
 
         eventTypes.forEach((eventType) => {
             eventSource.addEventListener(eventType, (event) => {
@@ -43,6 +44,8 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
         // 监听错误
         eventSource.onerror = (error) => {
             console.error('SSE error:', error);
+            // ✅ 错误时不清空状态，只关闭连接
+            // 用户可以看到错误前的所有输出
             onError?.(new Error('SSE connection failed'));
             eventSource.close();
         };
