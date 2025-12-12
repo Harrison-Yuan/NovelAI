@@ -15,7 +15,7 @@ from app.core.logging_config import get_logger
 # 导入其他工具（内部使用，不暴露给 Agent）
 from app.novel_tools.chapter_tools import get_chapter_tree_tool
 from app.novel_tools.chapter_query_tool import query_chapter_content
-from app.novel_tools.graph_query_tool import query_entities, query_events, query_graph_conflicts
+from app.novel_tools.graph_query_tool import query_entities, query_events, query_conflicts
 
 logger = get_logger(__name__)
 
@@ -250,7 +250,7 @@ async def get_chapter_detail(
             task_names.append("events")
         
         if include_conflicts:
-            tasks.append(query_graph_conflicts(
+            tasks.append(query_conflicts(
                 work_id=work_id,
                 chapter_id=chapter.id
             ))
