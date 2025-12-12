@@ -6,6 +6,7 @@
 import asyncio
 from typing import Optional
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field, validator
 
 from app.tools.decorators import tool
 from app.tools.base import ToolResult
@@ -20,6 +21,83 @@ from app.novel_tools.graph_query_tool import query_entities, query_events, query
 logger = get_logger(__name__)
 
 
+class GetChapterDetailInput(BaseModel):
+    """章节详情查询参数 Schema"""
+    
+    work_id: str = Field(
+        ..., 
+        description="作品ID",
+        min_length=1
+    )
+    
+    chapter_order: Optional[int] = Field(
+        None,
+        description="第几章（如 2 表示第二章，与 chapter_id 二选一）",
+        ge=1,
+        example=2
+    )
+    
+    chapter_id: Optional[str] = Field(
+        None,
+        description="章节ID（与 chapter_order 二选一）",
+        min_length=1
+    )
+    
+    include_content: bool = Field(
+        True,
+        description="是否包含内容摘要"
+    )
+    
+    include_entities: bool = Field(
+        True,
+        description="是否包含人物信息"
+    )
+    
+    include_events: bool = Field(
+        True,
+        description="是否包含事件序列"
+    )
+    
+    include_conflicts: bool = Field(
+        True,
+        description="是否包含矛盾信息"
+    )
+    
+    @validator('chapter_id')
+    def validate_chapter_reference(cls, v, values):
+        """验证必须提供 chapter_order 或 chapter_id 之一"""
+        chapter_order = values.get('chapter_order')
+        
+        # 如果两个都没提供，抛出错误
+        if not chapter_order and not v:
+            raise ValueError('必须提供 chapter_order 或 chapter_id 之一')
+        
+        # 如果两个都提供了，优先使用 chapter_id
+        if chapter_order and v:
+            logger.warning(f"同时提供了 chapter_order 和 chapter_id，将使用 chapter_id: {v}")
+        
+        return v
+    
+    class Config:
+        schema_extra = {
+            "examples": [
+                {
+                    "work_id": "abc123",
+                    "chapter_order": 2,
+                    "include_content": True,
+                    "include_entities": True,
+                    "include_events": True,
+                    "include_conflicts": True
+                },
+                {
+                    "work_id": "abc123",
+                    "chapter_id": "ch_xyz",
+                    "include_content": True
+                }
+            ]
+        }
+
+
 @tool(
     name="get_chapter_detail",
     description="""一站式获取章节详细信息（推荐用于"第X章讲了什么"类查询）
@@ -28,6 +106,7 @@ logger = get_logger(__name__)
 - 一次调用获取所有信息（vs 传统需要5个工具调用）
 - 支持按章节顺序查询（"第2章"）
 - 自动整合多个数据源
+- Pydantic 参数验证，确保输入正确
 
 **包含信息**：
 - 📖 章节基本信息（标题、字数、状态等）
@@ -47,53 +126,9 @@ logger = get_logger(__name__)
 
 **示例**：
 - get_chapter_detail(work_id="abc", chapter_order=2)
-- get_chapter_detail(work_id="abc", chapter_id="ch123")
+- get_chapter_detail(work_id="abc", chapter_id="ch123", include_content=True, include_entities=False)
 """,
-    category="chapter",
-    parameters=[
-        {
-            "name": "work_id",
-            "type": "string",
-            "description": "作品ID",
-            "required": True
-        },
-        {
-            "name": "chapter_order",
-            "type": "integer",
-            "description": "第几章（如 2 表示第二章，与 chapter_id 二选一）",
-            "required": False
-        },
-        {
-            "name": "chapter_id",
-            "type": "string",
-            "description": "章节ID（与 chapter_order 二选一）",
-            "required": False
-        },
-        {
-            "name": "include_content",
-            "type": "boolean",
-            "description": "是否包含内容摘要（默认 true）",
-            "required": False
-        },
-        {
-            "name": "include_entities",
-            "type": "boolean",
-            "description": "是否包含人物信息（默认 true）",
-            "required": False
-        },
-        {
-            "name": "include_events",
-            "type": "boolean",
-            "description": "是否包含事件序列（默认 true）",
-            "required": False
-        },
-        {
-            "name": "include_conflicts",
-            "type": "boolean",
-            "description": "是否包含矛盾信息（默认 true）",
-            "required": False
-        }
-    ]
+    category="chapter"
 )
 async def get_chapter_detail(
     work_id: str,
@@ -110,29 +145,40 @@ async def get_chapter_detail(
     """
     一站式获取章节详细信息
     
-    Args:
-        work_id: 作品ID
-        chapter_order: 第几章（可选）
-        chapter_id: 章节ID（可选）
-        include_content: 是否包含内容摘要
-        include_entities: 是否包含人物信息
-        include_events: 是否包含事件序列
-        include_conflicts: 是否包含矛盾信息
-        db: 数据库会话
-        user: 用户信息
-    
-    Returns:
-        ToolResult 包含格式化的章节详细信息
+    参数会通过 GetChapterDetailInput 进行 Pydantic 验证
     """
     try:
+        # Pydantic 验证
+        try:
+            input_data = GetChapterDetailInput(
+                work_id=work_id,
+                chapter_order=chapter_order,
+                chapter_id=chapter_id,
+                include_content=include_content,
+                include_entities=include_entities,
+                include_events=include_events,
+                include_conflicts=include_conflicts
+            )
+        except Exception as e:
+            return ToolResult(
+                success=False,
+                error=f"参数验证失败: {str(e)}"
+            )
+        
         if not db or not user:
             return ToolResult(
                 success=False,
                 error="缺少数据库会话或用户信息"
             )
         
-        # 确保 work_id 是字符串类型
-        work_id = str(work_id)
+        # 使用验证后的数据
+        work_id = input_data.work_id
+        chapter_order = input_data.chapter_order
+        chapter_id = input_data.chapter_id
+        include_content = input_data.include_content
+        include_entities = input_data.include_entities
+        include_events = input_data.include_events
+        include_conflicts = input_data.include_conflicts
         
         logger.info(f"获取章节详细信息: work_id={work_id}, chapter_order={chapter_order}, chapter_id={chapter_id}")
         
