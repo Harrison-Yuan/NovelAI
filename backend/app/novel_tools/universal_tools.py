@@ -47,13 +47,14 @@ logger = get_logger(__name__)
 )
 async def get_resource_list(
     resource_type: Literal[
-        "characters", "character_detail", "materials", "material_detail",
+        "chapters", "characters", "character_detail", "materials", "material_detail",
         "worldbuilding", "search"
     ],
     work_id: Optional[str] = None,
     resource_id: Optional[str] = None,
     query: Optional[str] = None,
     filters: Optional[Dict[str, Any]] = None,
+    flatten: bool = False,
     db: Session = None,
     user: User = None,
     **kwargs
@@ -65,7 +66,7 @@ async def get_resource_list(
         
         # 路由到具体的查询函数
         if resource_type == "chapters":
-            return await _query_chapters(db, user, work_id)
+            return await _query_chapters(db, user, work_id, flatten=flatten)
         elif resource_type == "chapter_content":
             return await _query_chapter_content(db, user, work_id, resource_id)
         elif resource_type == "chapter_characters":
@@ -221,11 +222,55 @@ async def generate_resource_tool(
 
 # ==================== 查询实现函数 ====================
 
-async def _query_chapters(db: Session, user: User, work_id: str) -> ToolResult:
+async def _query_chapters(db: Session, user: User, work_id: str, flatten: bool = False) -> ToolResult:
     """查询章节树"""
     # 复用现有的 get_chapter_tree_tool 逻辑
     from app.novel_tools.chapter_tools import get_chapter_tree_tool
-    return await get_chapter_tree_tool(work_id=work_id, db=db, user=user)
+    result = await get_chapter_tree_tool(work_id=work_id, db=db, user=user)
+    
+    # 如果需要扁平化
+    if flatten and result.success:
+        tree_data = result.data
+        flat_chapters = []
+        chapter_index = 0
+        
+        for volume in tree_data.get("volumes", []):
+            for chapter in volume.get("chapters", []):
+                chapter_index += 1
+                flat_chapters.append({
+                    "chapter_id": chapter["chapter_id"],
+                    "title": chapter["title"],
+                    "order": chapter_index,  # 全书顺序
+                    "order_in_volume": chapter["order"],  # 卷内顺序
+                    "volume_id": volume["volume_id"],
+                    "volume_title": volume["title"],
+                    "word_count": chapter["word_count"],
+                    "has_content": chapter["has_content"]
+                })
+        
+        # 生成扁平化的摘要
+        summary_lines = [f"📚 作品：{tree_data['work_title']}"]
+        summary_lines.append(f"📖 共 {len(flat_chapters)} 个章节")
+        summary_lines.append("")
+        
+        for ch in flat_chapters:
+            status = "✓" if ch["has_content"] else "○"
+            summary_lines.append(
+                f"{status} 第 {ch['order']} 章: {ch['title']} "
+                f"({ch['volume_title']}) - {ch['word_count']} 字"
+            )
+        
+        return ToolResult(
+            success=True,
+            data={
+                "chapters": flat_chapters,
+                "total": len(flat_chapters),
+                "work_title": tree_data["work_title"]
+            },
+            message="\n".join(summary_lines)
+        )
+    
+    return result
 
 
 async def _query_chapter_content(db: Session, user: User, work_id: str, chapter_id: str) -> ToolResult:
