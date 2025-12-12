@@ -21,7 +21,7 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
   if (tasks.length === 0) {
     return null
   }
-  
+
   const getStatusIcon = (status: Task['status']) => {
     switch (status) {
       case 'completed': return '✓'
@@ -30,7 +30,7 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
       default: return '○'
     }
   }
-  
+
   const getStatusColor = (status: Task['status']) => {
     switch (status) {
       case 'completed': return 'text-green-600 dark:text-green-400'
@@ -39,35 +39,37 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
       default: return 'text-gray-400 dark:text-gray-500'
     }
   }
-  
+
   return (
     <div className={cn(
-      'border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 px-4 py-3',
+      'rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-3 mb-2',
       className
     )}>
-      <div className="max-w-4xl mx-auto">
-        <div className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
-          任务规划
-        </div>
-        <div className="space-y-1.5">
-          {tasks.map((task, index) => (
-            <div
-              key={task.id}
-              className={cn(
-                'flex items-start gap-2 text-sm transition-all',
-                task.status === 'running' && 'font-medium'
+      task.status === 'running' && 'font-medium'
               )}
             >
-              <span className={cn('flex-shrink-0 mt-0.5', getStatusColor(task.status))}>
-                {getStatusIcon(task.status)}
-              </span>
-              <span className="flex-1 text-gray-700 dark:text-gray-300">
-                {index + 1}. {task.description}
-              </span>
-            </div>
-          ))}
-        </div>
+      <span className={cn('flex-shrink-0 mt-0.5', getStatusColor(task.status))}>
+        {getStatusIcon(task.status)}
+      </span>
+      <div className="space-y-2">
+        {tasks.map((task, index) => (
+          <div
+            key={task.id}
+            className={cn(
+              'flex items-start gap-2 text-sm',
+              task.status === 'running' && 'font-medium'
+            )}
+          >
+            <span className={cn('flex-shrink-0 mt-0.5', getStatusColor(task.status))}>
+              {getStatusIcon(task.status)}
+            </span>
+            <span className="flex-1 text-gray-700 dark:text-gray-300">
+              {index + 1}. {task.description}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   )
 }
+```

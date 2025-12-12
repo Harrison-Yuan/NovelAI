@@ -249,14 +249,17 @@ export function ChatPanel() {
                 </div>
               </div>
             )}
+            {/* 任务列表 - 显示在消息流中 */}
+            {tasks.length > 0 && (
+              <div className="px-4">
+                <TaskList tasks={tasks} />
+              </div>
+            )}
 
             <div ref={messagesEndRef} />
           </div>
         )}
       </div>
-
-      {/* 任务列表 - 固定在输入框上方 */}
-      <TaskList tasks={tasks} />
 
       {/* 输入框 - Cursor 风格 */}
       <div className="border-t bg-background p-3">
