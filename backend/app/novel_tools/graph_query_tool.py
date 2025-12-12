@@ -303,6 +303,7 @@ async def query_conflicts(
     work_id: str,
     conflict_type: Optional[str] = None,
     participant: Optional[str] = None,
+    chapter_id: Optional[str] = None,
     limit: int = 10
 ) -> str:
     """
@@ -312,6 +313,7 @@ async def query_conflicts(
         work_id: 作品ID
         conflict_type: 矛盾类型
         participant: 参与者名称
+        chapter_id: 章节ID（可选，用于过滤特定章节的矛盾）
         limit: 返回数量限制
     
     Returns:
@@ -320,18 +322,20 @@ async def query_conflicts(
     try:
         kuzu_client = await get_kuzu_client(work_id)
         
+        # 构建查询条件
+        conditions = []
+        if chapter_id:
+            conditions.append(f"c.chapter_id = '{chapter_id}'")
+        if conflict_type:
+            conditions.append(f"c.type = '{conflict_type}'")
+        
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        
         if participant:
             # 查询特定人物相关的矛盾
             query = f"""
             MATCH (p:Person {{name: '{participant}'}})-[:InvolvedIn]->(c:Conflict)
-            RETURN c.name AS conflict_name, c.type AS conflict_type, c.description AS description,
-                   c.status AS status, c.chapter_id AS chapter_id
-            LIMIT {limit}
-            """
-        elif conflict_type:
-            # 查询特定类型的矛盾
-            query = f"""
-            MATCH (c:Conflict {{type: '{conflict_type}'}})
+            {where_clause}
             RETURN c.name AS conflict_name, c.type AS conflict_type, c.description AS description,
                    c.status AS status, c.chapter_id AS chapter_id
             LIMIT {limit}
@@ -340,6 +344,7 @@ async def query_conflicts(
             # 查询所有矛盾
             query = f"""
             MATCH (c:Conflict)
+            {where_clause}
             RETURN c.name AS conflict_name, c.type AS conflict_type, c.description AS description,
                    c.status AS status, c.chapter_id AS chapter_id
             LIMIT {limit}

@@ -249,6 +249,13 @@ async def get_chapter_detail(
             ))
             task_names.append("events")
         
+        if include_conflicts:
+            tasks.append(query_conflicts(
+                work_id=work_id,
+                chapter_id=chapter.id
+            ))
+            task_names.append("conflicts")
+        
         # 并行执行
         results = {}
         if tasks:
@@ -299,6 +306,13 @@ async def get_chapter_detail(
             output_lines.append(results["events"])
             output_lines.append("")
         
+        # 矛盾冲突
+        if include_conflicts and results.get("conflicts"):
+            output_lines.append("## ⚔️ 矛盾冲突")
+            output_lines.append("")
+            output_lines.append(results["conflicts"])
+            output_lines.append("")
+        
         formatted_output = "\n".join(output_lines)
         
         logger.info(f"✅ 章节详细信息获取成功: {chapter.title}")
@@ -314,7 +328,8 @@ async def get_chapter_detail(
                 "order": chapter.order,
                 "content_summary": results.get("content"),
                 "entities": results.get("entities"),
-                "events": results.get("events")
+                "events": results.get("events"),
+                "conflicts": results.get("conflicts")
             },
             message=formatted_output
         )
