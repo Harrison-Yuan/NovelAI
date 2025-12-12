@@ -26,10 +26,13 @@ from app.novel_tools.web_search_tool import (
     web_search_tool
 )
 
-# === 章节查询工具（2个）- 章节内容和矛盾查询 ===
+# === 章节查询工具（3个）- 章节内容、矛盾查询、详细信息 ===
 from app.novel_tools.chapter_query_tool import (
     query_chapter_content,
     query_conflicts
+)
+from app.novel_tools.chapter_detail_tool import (
+    get_chapter_detail  # 新增：一站式章节详情
 )
 
 # === 图查询工具（4个）- KuzuDB 实体和关系查询 ===
@@ -67,9 +70,10 @@ def register_novel_tools():
         # manage_tasks_tool,               # 📋 任务管理（Cursor的todo_write）
         web_search_tool,                 # 🔍 网络搜索（获取最新信息）
         
-        # 章节查询层（2个）- 章节内容和矛盾查询
+        # 章节查询层（3个）- 章节内容、矛盾查询、详细信息
         query_chapter_content,           # 📚 查询章节内容（语义搜索）
         query_conflicts,                 # ⚔️ 查询矛盾信息（语义搜索）
+        get_chapter_detail,              # 📖 获取章节详细信息（一站式）
         
         # 图查询层（4个）- KuzuDB 实体和关系查询
         query_entities,                  # 👥 查询实体（人物/地点/物品）
