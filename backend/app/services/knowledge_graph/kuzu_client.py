@@ -1226,16 +1226,47 @@ class KuzuGraphClient:
         logger.info("✅ Kuzu数据库连接已关闭")
 
 
-# 全局单例
-_kuzu_client: Optional[KuzuGraphClient] = None
+# ==================== 全局客户端管理（多实例） ====================
+
+_kuzu_clients: Dict[str, KuzuGraphClient] = {}
 
 
-async def get_kuzu_client() -> KuzuGraphClient:
-    """获取Kuzu客户端单例"""
-    global _kuzu_client
+async def get_kuzu_client(work_id: str) -> KuzuGraphClient:
+    """
+    获取特定作品的 Kuzu 客户端（多实例模式）
     
-    if _kuzu_client is None:
-        _kuzu_client = KuzuGraphClient()
-        await _kuzu_client.initialize()
+    每个作品使用独立的 KuzuDB 实例，确保数据隔离
     
-    return _kuzu_client
+    Args:
+        work_id: 作品ID
+        
+    Returns:
+        该作品的 KuzuGraphClient 实例
+    """
+    global _kuzu_clients
+    
+    if work_id not in _kuzu_clients:
+        # 为该作品创建独立的数据库路径
+        db_path = os.path.join(os.getcwd(), "data", "kuzu_novel_graph", work_id)
+        
+        logger.info(f"📊 为作品 {work_id} 创建独立的 KuzuDB 实例")
+        
+        _kuzu_clients[work_id] = KuzuGraphClient(db_path)
+        await _kuzu_clients[work_id].initialize()
+    
+    return _kuzu_clients[work_id]
+
+
+async def cleanup_kuzu_client(work_id: str):
+    """
+    清理特定作品的 Kuzu 客户端
+    
+    Args:
+        work_id: 作品ID
+    """
+    global _kuzu_clients
+    
+    if work_id in _kuzu_clients:
+        # Kuzu 会自动关闭连接
+        del _kuzu_clients[work_id]
+        logger.info(f"🗑️ 已清理作品 {work_id} 的 KuzuDB 实例")
