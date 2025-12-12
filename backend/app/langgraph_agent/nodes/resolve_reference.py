@@ -38,34 +38,51 @@ async def resolve_reference_node(state: AgentState) -> Dict[str, Any]:
         logger.info("✅ 无依赖任务，跳过")
         return {"thoughts": thoughts}
     
+    # 从 context 获取 db
+    from app.langgraph_agent.context import get_context
+    ctx = get_context()
+    db = ctx.db if ctx else None
+    
+    if not db:
+        logger.error("无法获取数据库连接，跳过依赖任务执行。")
+        thoughts.append("❌ 无法获取数据库连接，依赖任务未执行。")
+        return {
+            "resolved_params": resolved_params,
+            "thoughts": thoughts
+        }
+        
     # 执行每个依赖任务
     for task in dependency_tasks:
-        tool_name = task.get("tool_name")
-        tool_args = task.get("tool_args", {})
-        resolves = task.get("resolves")
+        task_name = task.get("tool_name")
+        task_args = task.get("tool_args", {})
+        resolves = task.get("resolves") # This is the output key for some tasks
         
-        logger.info(f"执行依赖任务: {tool_name}({tool_args})")
+        logger.info(f"执行依赖任务: {task_name}({task_args})")
         
         try:
+            result = None
             # 根据工具名称调用对应的工具
-            if tool_name == "get_chapter_id_by_order":
-                result = await get_chapter_id_by_order.ainvoke(tool_args)
+            if task_name == "get_chapter_id_by_order":
+                # from app.novel_tools.reference_tools import get_chapter_id_by_order # Already imported
+                result = get_chapter_id_by_order(db=db, **task_args)
                 if result:
                     resolved_params[resolves] = result
                     thoughts.append(f"✅ 解析 {resolves}: {result}")
                 else:
                     thoughts.append(f"❌ 无法解析 {resolves}")
                     
-            elif tool_name == "get_entity_id_by_name":
-                result = await get_entity_id_by_name.ainvoke(tool_args)
+            elif task_name == "get_entity_id_by_name":
+                # from app.novel_tools.reference_tools import get_entity_id_by_name # Already imported
+                result = get_entity_id_by_name(db=db, **task_args)
                 if result:
                     resolved_params[resolves] = result
                     thoughts.append(f"✅ 解析 {resolves}: {result}")
                 else:
                     thoughts.append(f"❌ 无法解析 {resolves}")
                     
-            elif tool_name == "get_current_work_context":
-                result = await get_current_work_context.ainvoke(tool_args)
+            elif task_name == "get_current_work_context":
+                # from app.novel_tools.reference_tools import get_current_work_context # Already imported
+                result = get_current_work_context(db=db, **task_args)
                 if result:
                     resolved_params["work_id"] = result.get("work_id")
                     resolved_params["work_name"] = result.get("work_name")
