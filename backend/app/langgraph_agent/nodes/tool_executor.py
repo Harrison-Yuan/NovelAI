@@ -297,7 +297,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         
         # 🔥 修复：从 StructuredTool 获取原始函数签名，只注入它需要的参数
         import inspect
-        tool_obj = registry.get_tool(tool_name)
+        tool_obj = registry.get(tool_name)  # 修复：使用 get() 而不是 get_tool()
         if tool_obj:
             # StructuredTool 有 func 属性指向原始函数
             tool_func = getattr(tool_obj, 'func', None) or tool_obj
