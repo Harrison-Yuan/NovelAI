@@ -124,6 +124,15 @@ class AgentState(TypedDict, total=False):
     clarification_question: Optional[str]  # 澄清问题（认知架构新增）
     error: Optional[str]
     
+    # ==================== 迭代控制（Cursor 模式）====================
+    step_count: int  # 当前步数（每次工具调用 +1）
+    max_steps: int  # 最大步数预算（默认15）
+    consecutive_errors: int  # 连续错误次数
+    max_consecutive_errors: int  # 最大连续错误次数（默认3）
+    step_budget_exhausted: bool  # 步数预算是否耗尽
+    completion_reason: Optional[str]  # 完成原因（all_tasks_completed, partial_success, max_steps, max_errors）
+    last_tool_result_hash: Optional[str]  # 上次工具结果的哈希（用于收敛检测）
+    
     # ==================== 反思 ====================
     reflection: Optional[str]
     improvements: List[str]
@@ -212,6 +221,15 @@ def create_initial_state(
         needs_clarification=False,
         clarification_question=None,
         error=None,
+        
+        # 迭代控制（Cursor 模式）
+        step_count=0,
+        max_steps=15,  # 默认最多15步
+        consecutive_errors=0,
+        max_consecutive_errors=3,  # 默认最多连续3次错误
+        step_budget_exhausted=False,
+        completion_reason=None,
+        last_tool_result_hash=None,
         
         # 反思
         reflection=None,

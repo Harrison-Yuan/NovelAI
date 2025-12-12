@@ -76,5 +76,59 @@ async def review_tool_result_node(state: AgentState) -> Dict[str, Any]:
             "review_reason": "结果为空"
         }
     
+    # ==================== Cursor 模式：连续错误检测 ====================
+    # 此时 last_result 已经确定存在且是成功的，所以这里不需要重新获取
+    # tool_results = state.get("tool_results", []) # 已经获取
+    # last_result = tool_results[-1] if tool_results else None # 已经获取
+    
+    consecutive_errors = state.get("consecutive_errors", 0)
+    max_consecutive_errors = state.get("max_consecutive_errors", 3)
+    
+    if last_result and not last_result.get("success"): # 这里的逻辑是针对失败的，但我们已经处理了失败的情况
+        # 工具执行失败，增加错误计数
+        consecutive_errors += 1
+        logger.warning(f"⚠️ 工具执行失败，连续错误次数: {consecutive_errors}/{max_consecutive_errors}")
+        
+        if consecutive_errors >= max_consecutive_errors:
+            # 达到最大连续错误次数，强制停止
+            logger.error(f"❌ 连续失败 {consecutive_errors} 次，强制停止迭代")
+            return {
+                "consecutive_errors": consecutive_errors,
+                "should_continue": False,
+                "step_budget_exhausted": True,
+                "completion_reason": "max_consecutive_errors",
+                "error": f"连续失败 {consecutive_errors} 次，请检查工具参数或人工介入",
+                "review_passed": False,
+                "review_action": "fail"
+            }
+    else:
+        # 工具执行成功，重置错误计数
+        consecutive_errors = 0
+    
+    # ==================== 步数跟踪 ====================
+    step_count = state.get("step_count", 0) + 1
+    max_steps = state.get("max_steps", 15)
+    
+    logger.info(f"📊 当前步数: {step_count}/{max_steps}")
+    
+    if step_count >= max_steps:
+        # 达到最大步数限制
+        logger.warning(f"⚠️ 达到最大步数限制 {max_steps}，停止迭代")
+        return {
+            "step_count": step_count,
+            "consecutive_errors": consecutive_errors,
+            "should_continue": False,
+            "step_budget_exhausted": True,
+            "completion_reason": "max_steps_reached",
+            "review_passed": True,  # 虽然达到限制，但不算失败
+            "review_action": "continue"
+        }
+    
+    # 返回更新后的状态
     logger.info("✅ 审查通过")
-    return {"review_passed": True}
+    return {
+        "step_count": step_count,
+        "consecutive_errors": consecutive_errors,
+        "review_passed": True,
+        "review_action": "continue"
+    }
