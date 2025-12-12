@@ -38,10 +38,10 @@ async def resolve_reference_node(state: AgentState) -> Dict[str, Any]:
         logger.info("✅ 无依赖任务，跳过")
         return {"thoughts": thoughts}
     
-    # 从 context 获取 db
-    from app.langgraph_agent.context import get_context
-    ctx = get_context()
-    db = ctx.db if ctx else None
+    # 从 runtime context 获取 db
+    from langgraph.types import StreamWriter
+    runtime: StreamWriter = state["__pregel_context__"]
+    db = runtime.context.db if runtime and runtime.context else None
     
     if not db:
         logger.error("无法获取数据库连接，跳过依赖任务执行。")
