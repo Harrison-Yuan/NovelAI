@@ -69,6 +69,20 @@ frontend/.env.production
 *.sqlite3
 sqlite_db.db
 
+# Backend 数据库文件（明确排除）
+backend/data/*.db
+backend/data/**/*.db
+backend/data/*.sqlite
+backend/data/**/*.sqlite
+backend/data/*.sqlite3
+backend/data/**/*.sqlite3
+backend/data/novel.db
+backend/data/faiss/
+backend/data/cursor_index/
+backend/data/character_index/
+backend/data/relationship_index/
+backend/data/indexer/
+
 # Logs
 logs/
 *.log
