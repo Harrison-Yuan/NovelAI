@@ -210,7 +210,7 @@ CODE_INTERPRETER = ToolMetadata(
 
 
 # ==================== 工具注册表 ====================
-
+# 工具注册表（元数据）
 TOOL_REGISTRY: Dict[str, ToolMetadata] = {
     # 通用层
     "get_resource_list": GET_RESOURCE_LIST,
@@ -227,8 +227,31 @@ TOOL_REGISTRY: Dict[str, ToolMetadata] = {
     "query_chapter_content": QUERY_CHAPTER_CONTENT,
     "query_conflicts": QUERY_CONFLICTS,
     
+    # 参数解析层（🔥 新增）
+    "get_chapter_id_by_order": ToolMetadata(
+        name="get_chapter_id_by_order",
+        display_name="解析章节引用",
+        description="根据章节引用（如'第一章'）获取 chapter_id",
+        category="参数解析层",
+        examples=["get_chapter_id_by_order(chapter_reference='第一章', work_id='abc123')"]
+    ),
+    "get_entity_id_by_name": ToolMetadata(
+        name="get_entity_id_by_name",
+        display_name="解析实体名称",
+        description="根据实体名称获取 entity_id",
+        category="参数解析层",
+        examples=["get_entity_id_by_name(entity_name='张三', work_id='abc123')"]
+    ),
+    "get_current_work_context": ToolMetadata(
+        name="get_current_work_context",
+        display_name="获取当前作品上下文",
+        description="获取当前作品的 work_id 和基本信息",
+        category="参数解析层",
+        examples=["get_current_work_context()"]
+    ),
+    
     # 辅助层
-    "manage_tasks": MANAGE_TASKS,
+    # "manage_tasks": MANAGE_TASKS,  # 🔥 已禁用
     "web_search": WEB_SEARCH,
     "code_interpreter": CODE_INTERPRETER,
 }
@@ -253,7 +276,7 @@ def generate_tool_description_for_prompt() -> str:
     """为 System Prompt 生成工具说明"""
     lines = []
     
-    categories = ["通用层", "图查询层", "章节查询层", "辅助层"]
+    categories = ["通用层", "图查询层", "章节查询层", "参数解析层", "辅助层"]
     
     for category in categories:
         tools = get_tools_by_category(category)

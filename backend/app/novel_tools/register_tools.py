@@ -64,7 +64,7 @@ def register_novel_tools():
         generate_resource_tool,           # 🎨 生成任何内容（章节/角色/大纲/情节）
         
         # Cursor辅助层（2个）- 任务管理和网络搜索
-        manage_tasks_tool,               # 📋 任务管理（Cursor的todo_write）
+        # manage_tasks_tool,               # 📋 任务管理（Cursor的todo_write）
         web_search_tool,                 # 🔍 网络搜索（获取最新信息）
         
         # 章节查询层（2个）- 章节内容和矛盾查询

@@ -1,14 +1,15 @@
 """
-任务规划节点
-根据意图规划具体的执行任务
+任务规划节点 - Cursor 风格的 Agent 规划器
 """
 
 from typing import Dict, Any, List
+import json
+import re
 from app.langgraph_agent.state import AgentState, Task
-from app.tools.registry import get_tool_registry
-from app.llm.factory import get_llm_provider
-from app.llm.base import Message
 from app.core.logging_config import get_logger
+from app.llm.factory import get_llm_provider
+from app.novel_tools.tool_registry import generate_tool_description_for_prompt
+from app.langgraph_agent.sse_helper import push_status, push_thought
 
 logger = get_logger(__name__)
 
@@ -17,17 +18,17 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
     """
     任务规划节点
     
-    根据用户意图规划需要执行的任务：
-    - 如果是简单对话，不需要工具
-    - 如果是编辑/生成/分析，规划具体的工具调用
-    - 如果是复杂任务，分解为多个子任务
+    基于用户意图和上下文，规划具体的执行任务
     
-    Args:
-        state: 当前状态
-        
-    Returns:
-        更新后的状态
+    核心职责：
+    1. 理解用户意图
+    2. 规划任务序列
+    3. 选择合适工具
+    4. 确保任务连贯
     """
+    # 🔥 Cursor 风格：推送状态
+    await push_status("planning")
+    
     logger.info("📋 开始规划任务...")
     
     intent = state.get("intent", "chat")
@@ -722,29 +723,40 @@ semantic_search(query="主角能力的提升", scope={{}})
             
             # 转换为 Task 对象，并记录推理链
             # 注意: 这里的 tasks 列表将用于后续的 insert_manage_tasks_calls
-            # 初始的 tasks 列表应该包含 LLM 规划出的原始任务
+            # 转换为 Task 对象，并记录推理链
             initial_tasks = []
             for i, task_data in enumerate(tasks_data):
                 task = Task(
                     task_id=str(i + 1),
                     description=task_data.get("description", ""),
-                    tool_name=task_data.get("tool_name"),
+                    tool_name=task_data.get("tool_name", ""),
                     tool_args=task_data.get("tool_args", {}),
-                    status="pending"
+                    status="pending",
+                    dependencies=task_data.get("dependencies", [])
                 )
-                initial_tasks.append(task) # 存储 Task 对象，而不是 dict
+                initial_tasks.append(task)
             
-            logger.info(f"✅ LLM 规划了 {len(initial_tasks)} 个任务")
+            # 🔥 Cursor 风格：推送任务规划
+            from app.langgraph_agent.sse_helper import push_planning
+            await push_planning(
+                tasks=initial_tasks,
+                reasoning=result.get("reasoning")  # LLM 的推理过程
+            )
             
-            # 智能插入manage_tasks调用(如果是复杂任务)
-            from app.langgraph_agent.utils.task_helpers import insert_manage_tasks_calls
-            work_id = context.get("work_id")
+            logger.info(f"✅ 成功规划 {len(initial_tasks)} 个任务")
+            for i, task in enumerate(initial_tasks):
+                logger.info(f"  {i+1}. {task.description} (工具: {task.tool_name})")
+            # 🔥 禁用 manage_tasks 自动插入（简化架构）
+            # from app.langgraph_agent.utils.task_helpers import insert_manage_tasks_calls
+            # work_id = state.get("context", {}).get("work_id")
+            # final_tasks = insert_manage_tasks_calls(initial_tasks, user_input, work_id)
             
-            # insert_manage_tasks_calls 期望 Task 对象列表
-            final_tasks = insert_manage_tasks_calls(initial_tasks, user_input, work_id)
+            # 直接使用原始任务列表
+            final_tasks = initial_tasks
             
-            if len(final_tasks) > len(initial_tasks):
-                logger.info(f"📋 已插入manage_tasks调用,总任务数: {len(final_tasks)}")
+            # 准备返回的任务列表（转为字典格式）
+            tasks_for_output = []
+            reasoning_chain = state.get("reasoning_chain", [])
             
             # 将最终的 Task 对象列表转换为 dict 列表，并记录推理链
             tasks_for_output = []
@@ -826,25 +838,40 @@ def validate_and_fix_tool_names(tasks: List[Dict[str, Any]]) -> List[Dict[str, A
         
         # 检查工具名是否有效
         if tool_name not in valid_tools:
-            # 特殊处理：query_resource 自动修正
+            # 🔥 自动修正 query_resource
             if tool_name == "query_resource":
                 tool_args = task.get("tool_args", {})
                 
                 # 根据参数判断应该使用哪个工具
                 if "resource_type" in tool_args:
-                    # 如果有 resource_type，说明是获取列表
+                    # 如果有 resource_type，使用 get_resource_list
                     task["tool_name"] = "get_resource_list"
                     logger.warning(
                         f"⚠️ 自动修正工具名: query_resource → get_resource_list "
                         f"(任务: {task.get('description', 'N/A')})"
                     )
                 elif "query" in tool_args:
-                    # 如果有 query，说明是查询章节内容
-                    task["tool_name"] = "query_chapter_content"
-                    logger.warning(
-                        f"⚠️ 自动修正工具名: query_resource → query_chapter_content "
-                        f"(任务: {task.get('description', 'N/A')})"
-                    )
+                    # 如果有 query，可能是查询章节内容或实体
+                    description = task.get("description", "").lower()
+                    if "章节" in description or "内容" in description:
+                        task["tool_name"] = "query_chapter_content"
+                        logger.warning(
+                            f"⚠️ 自动修正工具名: query_resource → query_chapter_content "
+                            f"(任务: {task.get('description', 'N/A')})"
+                        )
+                    elif "实体" in description or "人物" in description or "地点" in description:
+                        task["tool_name"] = "query_entities"
+                        logger.warning(
+                            f"⚠️ 自动修正工具名: query_resource → query_entities "
+                            f"(任务: {task.get('description', 'N/A')})"
+                        )
+                    else:
+                        # 默认使用 get_resource_list
+                        task["tool_name"] = "get_resource_list"
+                        logger.warning(
+                            f"⚠️ 自动修正工具名: query_resource → get_resource_list (默认) "
+                            f"(任务: {task.get('description', 'N/A')})"
+                        )
                 else:
                     # 默认使用 get_resource_list
                     task["tool_name"] = "get_resource_list"

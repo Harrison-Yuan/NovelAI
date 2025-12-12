@@ -37,6 +37,15 @@ async def review_tool_result_node(state: AgentState) -> Dict[str, Any]:
         error = last_result.get("error", "")
         error_lower = error.lower()
         
+        # 🔥 关键修复：检测工具不存在错误
+        if "tool not found" in error_lower or "工具不存在" in error_lower:
+            logger.error(f"❌ 严重错误：调用了不存在的工具")
+            return {
+                "review_passed": False,
+                "review_action": "fail",  # 🔥 工具不存在应该直接失败
+                "review_reason": f"工具不存在：{error}"
+            }
+        
         # Orient: 分析错误类型
         if "not found" in error_lower or "不存在" in error_lower:
             return {
@@ -51,6 +60,7 @@ async def review_tool_result_node(state: AgentState) -> Dict[str, Any]:
                 "review_reason": "参数错误"
             }
         else:
+            # 🔥 其他未知错误也应该失败
             return {
                 "review_passed": False,
                 "review_action": "fail",

@@ -1,0 +1,260 @@
+"""
+SSE 事件推送辅助模块
+
+基于 Cursor 的"流式结构化"思想
+"""
+
+from typing import Dict, Any, Optional
+from datetime import datetime
+import json
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+# ==================== 工具显示名称映射 ====================
+
+TOOL_DISPLAY_NAMES = {
+    # 通用层
+    "get_resource_list": "获取资源列表",
+    "modify_resource": "修改资源",
+    "generate_resource": "生成内容",
+    
+    # 图查询层
+    "query_entities": "查询实体信息",
+    "query_relationships": "查询关系网络",
+    "query_events": "查询事件",
+    "query_graph_conflicts": "查询矛盾",
+    
+    # 章节查询层
+    "query_chapter_content": "查询章节内容",
+    "query_conflicts": "查询矛盾信息",
+    
+    # 参数解析层
+    "get_chapter_id_by_order": "解析章节引用",
+    "get_entity_id_by_name": "解析实体名称",
+    "get_current_work_context": "获取作品上下文",
+    
+    # 辅助层
+    "web_search": "网络搜索",
+    "code_interpreter": "代码解释器",
+}
+
+
+# ==================== 阶段显示名称映射 ====================
+
+PHASE_DISPLAY_NAMES = {
+    "analyzing": "正在分析您的请求",
+    "planning": "正在规划任务",
+    "executing": "正在执行工具",
+    "reviewing": "正在审查结果",
+    "generating": "正在生成回答",
+}
+
+
+# ==================== 结果摘要生成 ====================
+
+def get_result_summary(result: Any) -> str:
+    """
+    生成工具结果的用户友好摘要
+    
+    Args:
+        result: 工具执行结果
+        
+    Returns:
+        摘要字符串
+    """
+    if not hasattr(result, 'success'):
+        return "完成"
+    
+    if not result.success:
+        error = result.error or "未知错误"
+        return f"失败：{error[:50]}"  # 限制错误长度
+    
+    # 根据数据类型生成摘要
+    data = result.data
+    
+    if data is None:
+        return "完成"
+    
+    if isinstance(data, list):
+        count = len(data)
+        if count == 0:
+            return "未找到结果"
+        elif count == 1:
+            return "找到 1 个结果"
+        else:
+            return f"找到 {count} 个结果"
+    
+    if isinstance(data, dict):
+        # 检查常见的结果字段
+        if "count" in data:
+            return f"找到 {data['count']} 个结果"
+        elif "total" in data:
+            return f"共 {data['total']} 项"
+        elif "chapter_id" in data:
+            return f"chapter_id: {data['chapter_id']}"
+        elif "entity_id" in data:
+            return f"entity_id: {data['entity_id']}"
+        else:
+            return "获取成功"
+    
+    if isinstance(data, str):
+        # 限制字符串长度
+        if len(data) > 50:
+            return f"{data[:50]}..."
+        return data
+    
+    return "完成"
+
+
+# ==================== SSE 事件格式化 ====================
+
+def format_sse_event(event_type: str, data: Dict[str, Any]) -> str:
+    """
+    格式化 SSE 事件
+    
+    Args:
+        event_type: 事件类型（status, thought, tool_start, tool_result, content）
+        data: 事件数据
+        
+    Returns:
+        SSE 格式的字符串
+    """
+    try:
+        event_data = {
+            "type": event_type,
+            "timestamp": datetime.now().isoformat(),
+            **data
+        }
+        
+        # 序列化为 JSON
+        json_str = json.dumps(event_data, ensure_ascii=False)
+        
+        # 格式化为 SSE
+        return f"event: {event_type}\ndata: {json_str}\n\n"
+    
+    except Exception as e:
+        logger.error(f"Failed to format SSE event: {e}")
+        # 返回错误事件
+        error_data = {
+            "type": "error",
+            "timestamp": datetime.now().isoformat(),
+            "error": f"Event formatting failed: {str(e)}"
+        }
+        return f"event: error\ndata: {json.dumps(error_data)}\n\n"
+
+
+# ==================== SSE 推送辅助函数 ====================
+
+# 全局队列（用于存储待推送的事件）
+_sse_queue = None
+
+
+def set_sse_queue(queue):
+    """设置 SSE 事件队列"""
+    global _sse_queue
+    _sse_queue = queue
+
+
+async def push_sse_event(event_type: str, data: Dict[str, Any]):
+    """
+    推送 SSE 事件到队列
+    
+    Args:
+        event_type: 事件类型
+        data: 事件数据
+    """
+    global _sse_queue
+    
+    if _sse_queue is None:
+        logger.warning("SSE queue not initialized, skipping event push")
+        return
+    
+    try:
+        event_str = format_sse_event(event_type, data)
+        await _sse_queue.put(event_str)
+        logger.debug(f"Pushed SSE event: {event_type}")
+    except Exception as e:
+        logger.error(f"Failed to push SSE event: {e}")
+
+
+# ==================== 便捷推送函数 ====================
+
+async def push_status(phase: str, message: Optional[str] = None):
+    """推送状态事件"""
+    await push_sse_event("status", {
+        "phase": phase,
+        "message": message or PHASE_DISPLAY_NAMES.get(phase, phase)
+    })
+
+
+async def push_thought(content: str):
+    """推送思考事件"""
+    await push_sse_event("thought", {
+        "delta": content
+    })
+
+
+async def push_planning(tasks: list, reasoning: Optional[str] = None):
+    """
+    推送任务规划事件
+    
+    Args:
+        tasks: 任务列表（Task 对象列表）
+        reasoning: LLM 的推理过程（可选）
+    """
+    tasks_data = []
+    for task in tasks:
+        task_dict = {
+            "id": task.get("task_id") if isinstance(task, dict) else task.task_id,
+            "description": task.get("description") if isinstance(task, dict) else task.description,
+            "tool_name": task.get("tool_name") if isinstance(task, dict) else task.tool_name,
+            "status": "pending",
+            "depends_on": task.get("dependencies", []) if isinstance(task, dict) else getattr(task, "dependencies", [])
+        }
+        tasks_data.append(task_dict)
+    
+    data = {"tasks": tasks_data}
+    if reasoning:
+        data["reasoning"] = reasoning
+    
+    await push_sse_event("planning", data)
+
+
+async def push_tool_start(tool_call_id: str, tool_name: str, args: Dict[str, Any]):
+    """推送工具开始事件"""
+    await push_sse_event("tool_start", {
+        "tool_call_id": tool_call_id,
+        "tool_name": tool_name,
+        "tool_display": TOOL_DISPLAY_NAMES.get(tool_name, tool_name),
+        "args": args
+    })
+
+
+async def push_tool_result(
+    tool_call_id: str,
+    status: str,
+    result_summary: str,
+    duration_ms: Optional[int] = None
+):
+    """推送工具结果事件"""
+    data = {
+        "tool_call_id": tool_call_id,
+        "status": status,
+        "result_summary": result_summary
+    }
+    
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
+    
+    await push_sse_event("tool_result", data)
+
+
+async def push_content(delta: str, index: Optional[int] = None):
+    """推送内容事件"""
+    data = {"delta": delta}
+    if index is not None:
+        data["index"] = index
+    
+    await push_sse_event("content", data)

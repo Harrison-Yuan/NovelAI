@@ -4,6 +4,7 @@
 """
 
 from typing import Dict, Any, Optional
+import time
 from app.langgraph_agent.state import AgentState
 from app.langgraph_agent.context import AgentContext
 from app.tools.registry import get_tool_registry
@@ -12,6 +13,12 @@ from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from langgraph.runtime import Runtime
 from app.langgraph_agent.validators import validator_registry, ValidationResult
+from app.langgraph_agent.sse_helper import (
+    push_status,
+    push_tool_start,
+    push_tool_result,
+    get_result_summary
+)
 
 logger = get_logger(__name__)
 
@@ -173,6 +180,10 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
     user = runtime.context.user
     session_id = runtime.context.session_id
     
+    # 🔥 Cursor 风格：推送执行状态（仅第一次）
+    if current_index == 0:
+        await push_status("executing")
+    
     tasks = state.get("tasks", [])
     current_index = state.get("current_task_index", 0)
     tool_results = state.get("tool_results", [])
@@ -191,6 +202,13 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         current_task = tasks[current_index]
         tool_name = current_task.get("tool_name")
         tool_args = current_task.get("tool_args", {}).copy()  # 复制避免修改原始数据
+        
+        # 🔥 Cursor 风格：推送工具开始
+        await push_tool_start(
+            tool_call_id=current_task.get("task_id", str(current_index)),
+            tool_name=tool_name,
+            args=tool_args
+        )
         
         # 🔥 动态注入 resolved_params（Cursor 架构）
         resolved_params = state.get("resolved_params", {})
@@ -285,6 +303,11 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             tool_args["user"] = user
             logger.debug(f"Injected user from runtime context")
         
+        # 🔥 注入 session_id（manage_tasks 等工具需要）
+        if "session_id" not in tool_args:
+            tool_args["session_id"] = session_id
+            logger.debug(f"Injected session_id from runtime context: {session_id}")
+        
         # 准备工具调用状态（开始执行）
         tool_call_start = {
             "tool": tool_name,
@@ -293,8 +316,18 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             "task_description": current_task.get("description", "")
         }
         
-        # 执行工具
+        # 执行工具（记录执行时间）
+        start_time = time.time()
         result = await registry.execute(tool_name, tool_args)
+        duration_ms = int((time.time() - start_time) * 1000)
+        
+        # 🔥 Cursor 风格：推送工具结果
+        await push_tool_result(
+            tool_call_id=current_task.get("task_id", str(current_index)),
+            status="success" if result.success else "failed",
+            result_summary=get_result_summary(result),
+            duration_ms=duration_ms
+        )
         
         # 记录结果（不存储 data，避免序列化问题）
         tool_result = {
@@ -475,13 +508,38 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                     deleted_vols = len(result.data.get("deleted_volumes", []))
                     deleted_chs = len(result.data.get("deleted_chapters", []))
                     observation = f"成功删除 {deleted_vols} 个卷，{deleted_chs} 个章节"
-        else:
-            # 失败：详细日志，包含任务描述和错误信息
+        # 如果执行失败，尝试自我纠正
+        if not result.success:
             logger.error(f"❌ {tool_name} - 失败")
-            logger.error(f"   任务: {current_task.get('description', '')}")
+            logger.error(f"   任务: {current_task.get('description')}")
             logger.error(f"   错误: {result.error}")
             
-            # 优先级 3: 尝试自我纠正
+            # 🔥 关键修复：检查是否是工具不存在错误
+            error_lower = result.error.lower() if result.error else ""
+            if "tool not found" in error_lower or "工具不存在" in error_lower:
+                logger.error(f"❌ 严重错误：工具不存在，无法修正")
+                # 直接标记为失败，不尝试修正
+                tasks[current_index]["status"] = "failed"
+                tasks[current_index]["error"] = result.error
+                
+                # tool_result 已经在前面 append 了，这里只需要更新它的值
+                # 或者如果需要一个新的 tool_result，则重新创建并替换
+                # 考虑到 tool_results[-1] 已经是当前任务的 tool_result，直接修改即可
+                tool_results[-1].update({
+                    "success": False,
+                    "error": result.error,
+                    "data": None,
+                })
+                
+                # 直接返回，不继续执行
+                return {
+                    "tasks": tasks,
+                    "current_task_index": current_index + 1,
+                    "tool_results": tool_results,
+                    "error": f"工具不存在: {result.error}" # 添加错误信息到返回
+                }
+            
+            # 尝试自我纠正（仅对其他类型的错误）
             correction = await self_correct(
                 task=current_task,
                 error=result.error,

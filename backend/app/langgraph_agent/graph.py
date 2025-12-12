@@ -108,11 +108,19 @@ def create_agent_graph():
     
     # 3.5. Review 节点 -> 条件分支（Decide 阶段）
     def should_retry_or_continue(state: AgentState) -> str:
+        """决定是否需要重试、停止或继续（OODA 的 Decide 阶段）"""
         if not state.get("review_passed", True):
             action = state.get("review_action")
-            if action in ["retry_with_search", "fix_parameters"]:
-                return "replan"
-        return "continue"
+            
+            # 🔥 关键修复：前置任务失败应该停止执行
+            if action == "fail":
+                logger.warning(f"⚠️ 前置任务失败，停止执行后续任务")
+                # 不直接跳转，而是通过 review_results 设置停止标志
+                return "continue"
+            elif action in ["retry_with_search", "fix_parameters", "expand_search"]:
+                return "replan"  # 重新规划
+        
+        return "continue"  # 继续执行
     
     workflow.add_conditional_edges(
         "review_tool_result",

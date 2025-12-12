@@ -5,26 +5,14 @@
 
 from typing import Dict, Any
 from app.langgraph_agent.state import AgentState
-from app.llm.factory import get_llm_provider
-from app.llm.base import Message
 from app.core.logging_config import get_logger
+from app.langgraph_agent.sse_helper import push_status, push_thought
 
 logger = get_logger(__name__)
 
 
 async def analyze_intent_node(state: AgentState) -> Dict[str, Any]:
     """
-    分析用户意图节点
-    
-    识别用户请求的类型：
-    - 直接对话/咨询
-    - 编辑操作
-    - 内容生成
-    - 内容分析
-    - 复杂任务（需要多步骤）
-    
-    Args:
-        state: 当前状态
         
     Returns:
         更新后的状态

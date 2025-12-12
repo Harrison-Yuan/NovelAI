@@ -14,19 +14,26 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
     """
     结果审查节点
     
-    审查工具执行结果：
-    - 检查是否所有任务都已完成
-    - 检查是否有失败的任务
-    - 决定是否需要继续执行或结束
-    - 准备编辑操作（如果有）
+    审查所有任务执行结果
     
-    Args:
-        state: 当前状态
-        
-    Returns:
-        更新后的状态
+    决定是否需要动态规划或继续执行
     """
-    logger.info("🔍 开始审查执行结果...")
+    logger.info("📊 审查任务执行结果...")
+    
+    # 🔥 关键修复：检查前置任务是否失败
+    if not state.get("review_passed", True):
+        action = state.get("review_action")
+        if action == "fail":
+            reason = state.get("review_reason", "前置任务执行失败")
+            logger.error(f"❌ 前置任务失败: {reason}")
+            logger.info("⏹️ 停止执行后续任务")
+            
+            # 设置停止标志，不继续执行
+            return {
+                "should_continue": False,
+                "needs_replan": False,
+                "final_answer": f"执行失败：{reason}"
+            }
     
     tasks = state.get("tasks", [])
     current_index = state.get("current_task_index", 0)
