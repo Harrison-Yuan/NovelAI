@@ -14,8 +14,6 @@ from app.core.logging_config import get_logger
 
 # 导入其他工具
 from app.novel_tools.chapter_tools import get_chapter_tree_tool
-from app.novel_tools.chapter_query_tool import query_chapter_content
-from app.novel_tools.graph_query_tool import query_entities, query_events, query_graph_conflicts
 
 logger = get_logger(__name__)
 
@@ -221,50 +219,11 @@ async def get_chapter_detail(
         if chapter.volume_id:
             volume = db.query(Volume).filter(Volume.id == chapter.volume_id).first()
         
-        # Step 3: 并行获取详细信息
-        tasks = []
-        task_names = []
+        # Step 3: 获取章节内容
+        # 注意：由于我们移除了细粒度工具，这里只返回基本信息
+        # 用户可以通过 LLM 从章节内容中提取需要的信息
         
-        if include_content:
-            tasks.append(query_chapter_content(
-                query=f"{chapter.title}的主要内容、核心情节、关键人物和矛盾",
-                work_id=work_id,
-                chapter_id=chapter.id,
-                top_k=1
-            ))
-            task_names.append("content")
-        
-        if include_entities:
-            tasks.append(query_entities(
-                work_id=work_id,
-                chapter_id=chapter.id
-            ))
-            task_names.append("entities")
-        
-        if include_events:
-            tasks.append(query_events(
-                work_id=work_id,
-                chapter_id=chapter.id
-            ))
-            task_names.append("events")
-        
-        if include_conflicts:
-            tasks.append(query_graph_conflicts(
-                work_id=work_id,
-                chapter_id=chapter.id
-            ))
-            task_names.append("conflicts")
-        
-        # 并行执行
-        results = {}
-        if tasks:
-            task_results = await asyncio.gather(*tasks, return_exceptions=True)
-            for name, result in zip(task_names, task_results):
-                if isinstance(result, Exception):
-                    logger.warning(f"获取 {name} 失败: {result}")
-                    results[name] = None
-                else:
-                    results[name] = result
+        content = chapter.content or ""
         
         # Step 4: 格式化输出
         output_lines = []
@@ -284,33 +243,34 @@ async def get_chapter_detail(
             output_lines.append(f"- **创建时间**: {chapter.created_at.strftime('%Y-%m-%d %H:%M')}")
         output_lines.append("")
         
-        # 内容摘要
-        if include_content and results.get("content"):
-            output_lines.append("## 📝 内容摘要")
+        # 章节内容
+        if content:
+            output_lines.append("## 📝 章节内容")
             output_lines.append("")
-            output_lines.append(results["content"])
+            # 显示内容预览（前500字）
+            preview_length = 500
+            if len(content) > preview_length:
+                preview = content[:preview_length] + "..."
+                output_lines.append(preview)
+                output_lines.append("")
+                output_lines.append(f"*（内容较长，已截取前{preview_length}字作为预览）*")
+            else:
+                output_lines.append(content)
+            output_lines.append("")
+        else:
+            output_lines.append("## ⚠️ 章节内容")
+            output_lines.append("")
+            output_lines.append("该章节暂无内容")
             output_lines.append("")
         
-        # 出现人物
-        if include_entities and results.get("entities"):
-            output_lines.append("## 👥 出现人物")
-            output_lines.append("")
-            output_lines.append(results["entities"])
-            output_lines.append("")
-        
-        # 主要事件
-        if include_events and results.get("events"):
-            output_lines.append("## ⚡ 主要事件")
-            output_lines.append("")
-            output_lines.append(results["events"])
-            output_lines.append("")
-        
-        # 矛盾冲突
-        if include_conflicts and results.get("conflicts"):
-            output_lines.append("## ⚔️ 矛盾冲突")
-            output_lines.append("")
-            output_lines.append(results["conflicts"])
-            output_lines.append("")
+        # 提示信息
+        output_lines.append("---")
+        output_lines.append("")
+        output_lines.append("💡 **提示**: 您可以从上述内容中提取：")
+        output_lines.append("- 出现的人物")
+        output_lines.append("- 主要事件")
+        output_lines.append("- 矛盾冲突")
+        output_lines.append("- 情节发展")
         
         formatted_output = "\n".join(output_lines)
         
@@ -321,14 +281,11 @@ async def get_chapter_detail(
             data={
                 "chapter_id": chapter.id,
                 "title": chapter.title,
+                "content": content,
                 "word_count": chapter.word_count,
                 "volume_id": chapter.volume_id,
                 "volume_title": volume.title if volume else None,
                 "order": chapter.order,
-                "content_summary": results.get("content"),
-                "entities": results.get("entities"),
-                "events": results.get("events"),
-                "conflicts": results.get("conflicts")
             },
             message=formatted_output
         )
