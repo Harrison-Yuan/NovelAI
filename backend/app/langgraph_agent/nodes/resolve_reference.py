@@ -91,7 +91,7 @@ async def resolve_reference_node(state: AgentState, *, runtime) -> Dict[str, Any
                     
         except Exception as e:
             logger.error(f"执行依赖任务失败: {e}")
-            thoughts.append(f"❌ 执行 {tool_name} 失败: {str(e)}")
+            thoughts.append(f"❌ 执行 {task_name} 失败: {str(e)}")
     
     logger.info(f"✅ 依赖任务执行完成，解析参数: {resolved_params}")
     
