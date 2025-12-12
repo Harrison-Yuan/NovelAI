@@ -295,29 +295,39 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         if "user_id" not in tool_args and context.get("user_id"):
             tool_args["user_id"] = context["user_id"]
         
-        # 🔥 修复：从 StructuredTool 获取原始函数签名，只注入它需要的参数
+        # 🔥 修复：从 Tool 对象获取原始函数签名，只注入它需要的参数
         import inspect
-        tool_obj = registry.get(tool_name)  # 修复：使用 get() 而不是 get_tool()
+        tool_obj = registry.get(tool_name)
         if tool_obj:
-            # StructuredTool 有 func 属性指向原始函数
-            tool_func = getattr(tool_obj, 'func', None) or tool_obj
-            sig = inspect.signature(tool_func)
-            params = sig.parameters
-            
-            # 只在工具需要时注入 db
-            if "db" in params and "db" not in tool_args:
-                tool_args["db"] = db
-                logger.debug(f"Injected db from runtime context")
-            
-            # 只在工具需要时注入 user
-            if "user" in params and "user" not in tool_args:
-                tool_args["user"] = user
-                logger.debug(f"Injected user from runtime context")
-            
-            # 只在工具需要时注入 session_id
-            if "session_id" in params and "session_id" not in tool_args:
-                tool_args["session_id"] = session_id
-                logger.debug(f"Injected session_id from runtime context: {session_id}")
+            # Tool 对象有 function 属性指向原始函数
+            tool_func = getattr(tool_obj, 'function', None) or getattr(tool_obj, 'func', None) or tool_obj
+            try:
+                sig = inspect.signature(tool_func)
+                params = sig.parameters
+                
+                # 只在工具需要时注入 db
+                if "db" in params and "db" not in tool_args:
+                    tool_args["db"] = db
+                    logger.debug(f"Injected db from runtime context")
+                
+                # 只在工具需要时注入 user
+                if "user" in params and "user" not in tool_args:
+                    tool_args["user"] = user
+                    logger.debug(f"Injected user from runtime context")
+                
+                # 只在工具需要时注入 session_id
+                if "session_id" in params and "session_id" not in tool_args:
+                    tool_args["session_id"] = session_id
+                    logger.debug(f"Injected session_id from runtime context: {session_id}")
+            except Exception as e:
+                logger.warning(f"无法检查工具签名: {e}，将注入所有参数")
+                # 如果无法检查签名，注入所有参数（向后兼容）
+                if "db" not in tool_args:
+                    tool_args["db"] = db
+                if "user" not in tool_args:
+                    tool_args["user"] = user
+                if "session_id" not in tool_args:
+                    tool_args["session_id"] = session_id
         
         # 准备工具调用状态（开始执行）
         tool_call_start = {
