@@ -754,10 +754,24 @@ semantic_search(query="主角能力的提升", scope={{}})
                 logger.info(f"   工具: {task.get('tool_name')}")
                 logger.info(f"   参数: {task.get('tool_args')}")
             
+            # 🔥 关键修复：如果是 replan，保留已完成的任务
+            existing_tasks = state.get("tasks", [])
+            completed_tasks = [t for t in existing_tasks if t.get("status") == "completed"]
+            
+            if completed_tasks:
+                logger.info(f"📌 保留 {len(completed_tasks)} 个已完成的任务")
+                # 合并：已完成的任务 + 新规划的任务
+                final_tasks = completed_tasks + tasks_for_output
+                # current_task_index 应该指向第一个新任务
+                next_index = len(completed_tasks)
+            else:
+                final_tasks = tasks_for_output
+                next_index = 0
+            
             # 生成任务列表输出
             return {
-                "tasks": tasks_for_output,
-                "current_task_index": 0,
+                "tasks": final_tasks,
+                "current_task_index": next_index,
                 "reasoning_chain": reasoning_chain,  # 新增：返回推理链
                 "output_chunks": planning_chunks,  # 用于 SSE 推送规划过程
                 "thinking": f"规划了 {len(tasks_for_output)} 个任务来完成用户请求"
