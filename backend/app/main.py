@@ -294,6 +294,14 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"⚠️ 世界观索引服务初始化失败: {e}")
         
+        # 注册小说工具
+        try:
+            from app.novel_tools.register_tools import register_novel_tools
+            tool_count = register_novel_tools()
+            logger.info(f"✅ 已注册 {tool_count} 个小说工具")
+        except Exception as e:
+            logger.error(f"❌ 工具注册失败: {e}", exc_info=True)
+        
         logger.info("应用启动完成")
     
     # 添加应用关闭事件
