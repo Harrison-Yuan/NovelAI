@@ -660,6 +660,11 @@ async def sse_event_generator(
         content_queue = asyncio.Queue()
         set_content_stream_queue(content_queue)
         
+        # 创建 SSE 事件队列
+        from app.langgraph_agent.sse_helper import set_sse_queue
+        sse_queue = asyncio.Queue()
+        set_sse_queue(sse_queue)
+        
         # 流式执行图（通过 context 参数传递 db 和 user）
         async for event in graph.astream(
             initial_state,
