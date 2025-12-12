@@ -16,7 +16,7 @@ from app.novel_tools.reference_tools import (
 logger = get_logger(__name__)
 
 
-async def resolve_reference_node(state: AgentState) -> Dict[str, Any]:
+async def resolve_reference_node(state: AgentState, *, runtime) -> Dict[str, Any]:
     """
     指代消解节点
     
@@ -24,6 +24,7 @@ async def resolve_reference_node(state: AgentState) -> Dict[str, Any]:
     
     Args:
         state: Agent 状态
+        runtime: LangGraph runtime context
         
     Returns:
         更新的状态字段
@@ -39,9 +40,7 @@ async def resolve_reference_node(state: AgentState) -> Dict[str, Any]:
         return {"thoughts": thoughts}
     
     # 从 runtime context 获取 db
-    from langgraph.types import StreamWriter
-    runtime: StreamWriter = state["__pregel_context__"]
-    db = runtime.context.db if runtime and runtime.context else None
+    db = runtime.context.db if runtime and hasattr(runtime, 'context') else None
     
     if not db:
         logger.error("无法获取数据库连接，跳过依赖任务执行。")
