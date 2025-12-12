@@ -634,9 +634,15 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 }
                 observation = f"执行失败: {result.error}"
         
-        # 更新对应的推理步骤
+        # 🔥 关键修复：标记任务为已完成
+        tasks[current_index]["status"] = "completed"
+        tasks[current_index]["result"] = result.data
+        
+        logger.info(f"✅ 任务 {current_index + 1} 执行成功")
+        
+        # 更新 reasoning_chain
         for step in reasoning_chain:
-            if step.get("action") == tool_name and step.get("status") == "pending":
+            if step.get("step") == current_index + 1:
                 step["observation"] = observation
                 step["status"] = "success" if result.success else "failed"
                 break
