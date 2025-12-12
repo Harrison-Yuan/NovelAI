@@ -295,10 +295,12 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         if "user_id" not in tool_args and context.get("user_id"):
             tool_args["user_id"] = context["user_id"]
         
-        # 🔥 修复：使用 inspect 检查工具函数签名，只注入它需要的参数
+        # 🔥 修复：从 StructuredTool 获取原始函数签名，只注入它需要的参数
         import inspect
-        tool_func = registry.get_tool(tool_name)
-        if tool_func:
+        tool_obj = registry.get_tool(tool_name)
+        if tool_obj:
+            # StructuredTool 有 func 属性指向原始函数
+            tool_func = getattr(tool_obj, 'func', None) or tool_obj
             sig = inspect.signature(tool_func)
             params = sig.parameters
             
