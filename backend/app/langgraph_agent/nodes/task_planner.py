@@ -37,28 +37,18 @@ async def plan_tasks_node(state: AgentState) -> Dict[str, Any]:
     context = state.get("context", {})
     
     try:
-        # 🔥 移除早期返回逻辑 - 所有请求都应该尝试规划任务
-        # 即使是"chat"意图，也可能需要查询工具来回答问题
-        # 例如："第一章讲了什么" 应该调用 query_chapter_content
         
-        # ❌ 已删除：简单对话直接返回
-        # if intent == "chat":
-        #     logger.info("💬 识别为简单对话，直接响应")
-        #     return {
-        #         "tasks": [],
-        #         "current_task_index": 0,
-        #         "thinking": "用户只是想聊天，不需要调用工具"
-        #     }
+        # ✅ 从实际注册的工具生成描述（而不是从元数据）
+        from app.tools.registry import get_tool_registry
         
-        # 大纲查询 - 不使用快速路径，让 LLM 规划
-        # 因为可能需要多步骤：先找大纲ID，再获取详情
-        # if intent == "outline":
-        #     pass  # 继续使用 LLM 规划
+        registry = get_tool_registry()
+        tools = registry.list_tools()
         
-        # ✅ 使用 tool_registry 动态生成工具说明
-        from app.novel_tools.tool_registry import generate_tool_description_for_prompt
-        
-        tools_text = generate_tool_description_for_prompt()
+        # 生成工具描述
+        tools_text = "# 可用工具\n\n"
+        for tool in tools:
+            tools_text += f"## {tool.name}\n"
+            tools_text += f"{tool.description}\n\n"
         
         # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
         model = context.get('model')  # None 会使用默认模型
