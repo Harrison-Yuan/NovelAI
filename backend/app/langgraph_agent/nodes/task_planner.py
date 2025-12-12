@@ -205,6 +205,34 @@ query_graph_conflicts: 查询矛盾（图数据库）
 └─ 何时用: 查询矛盾状态、冲突关系、矛盾发展
 ```
 
+## 🎯 工具使用最佳实践
+
+### 章节查询 - 统一使用 get_chapter_detail
+
+**所有章节相关查询都使用 get_chapter_detail**：
+
+✅ **推荐**：
+- "第X章讲了什么" → `get_chapter_detail(chapter_order=X)`
+- "第X章有哪些人物" → `get_chapter_detail(chapter_order=X, include_events=False, include_conflicts=False)`
+- "第X章的矛盾" → `get_chapter_detail(chapter_order=X, include_entities=False, include_events=False)`
+- "第X章的事件" → `get_chapter_detail(chapter_order=X, include_entities=False, include_conflicts=False)`
+
+**一次调用获取所有信息，然后从结果中提取用户需要的部分**
+
+### 人物关系查询 - 使用 query_relationships
+
+✅ **推荐**：
+- "罗峰和谁有关系" → `query_relationships(person_name='罗峰')`
+- "主角的人际网络" → `query_relationships(person_name='主角')`
+
+**注意**：query_relationships 用于跨章节的关系查询
+
+### 资源列表 - 使用 get_resource_list
+
+✅ **推荐**：
+- "有多少章" → `get_resource_list(resource_type='chapters')`
+- "有哪些角色" → `get_resource_list(resource_type='characters')`
+
 ## 📊 数据源选择策略 (KuzuDB vs FAISS)
 
 ### 决策树
