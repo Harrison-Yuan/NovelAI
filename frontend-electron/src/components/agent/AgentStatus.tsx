@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { AgentState, ToolCall } from '@/types/agent';
-import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock, Wrench } from 'lucide-react';
 
 interface AgentStatusProps {
     state: AgentState;
@@ -126,7 +126,6 @@ interface ToolCallCardProps {
 }
 
 const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
-    const [argsExpanded, setArgsExpanded] = React.useState(false);
 
     // 状态图标
     const statusIcon = {
@@ -145,48 +144,40 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
     }[tool.status];
 
     return (
-        <div className={`border rounded-lg overflow-hidden ${statusColor}`}>
-            <div className="p-3">
-                <div className="flex items-center gap-2">
-                    {statusIcon}
-                    <span className="font-medium text-sm">{tool.display}</span>
-                    {tool.duration_ms && (
-                        <span className="text-xs text-gray-500 ml-auto">
-                            {(tool.duration_ms / 1000).toFixed(1)}s
-                        </span>
-                    )}
-                </div>
-
-                {/* 结果摘要 */}
-                {tool.result_summary && (
-                    <div className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                        {tool.result_summary}
-                    </div>
-                )}
-
-                {/* 参数（可折叠） */}
-                {Object.keys(tool.args).length > 0 && (
-                    <div className="mt-2">
-                        <button
-                            onClick={() => setArgsExpanded(!argsExpanded)}
-                            className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 flex items-center gap-1"
-                        >
-                            {argsExpanded ? (
-                                <ChevronDown className="w-3 h-3" />
-                            ) : (
-                                <ChevronRight className="w-3 h-3" />
-                            )}
-                            参数
-                        </button>
-
-                        {argsExpanded && (
-                            <pre className="mt-1 text-xs text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-900 p-2 rounded overflow-x-auto">
-                                {JSON.stringify(tool.args, null, 2)}
-                            </pre>
-                        )}
-                    </div>
-                )}
+        <div className={`flex items-center gap-2 px-3 py-2 rounded-md border ${statusColor} max-h-10`}>
+            {/* 状态图标 */}
+            <div className="flex-shrink-0">
+                {statusIcon}
             </div>
+
+            {/* 工具图标 */}
+            <Wrench className="w-4 h-4 text-gray-500 flex-shrink-0" />
+
+            {/* 工具名称 */}
+            <span className="text-sm font-medium text-gray-900 dark:text-gray-100 flex-shrink-0">
+                {tool.display}
+            </span>
+
+            {/* 持续时间 */}
+            {tool.duration_ms && (
+                <span className="text-xs text-gray-500 flex-shrink-0">
+                    {(tool.duration_ms / 1000).toFixed(1)}s
+                </span>
+            )}
+
+            {/* 结果摘要（仅成功时显示）*/}
+            {tool.status === 'success' && tool.result_summary && (
+                <div className="flex-1 min-w-0 text-sm text-gray-600 dark:text-gray-400 truncate">
+                    {tool.result_summary}
+                </div>
+            )}
+
+            {/* 错误信息（仅失败时显示）*/}
+            {tool.status === 'failed' && tool.error && (
+                <div className="flex-1 min-w-0 text-sm text-red-600 dark:text-red-400 truncate">
+                    {tool.error}
+                </div>
+            )}
         </div>
     );
 };
