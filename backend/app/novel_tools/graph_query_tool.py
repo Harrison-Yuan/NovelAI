@@ -54,7 +54,7 @@ async def query_entities(
            - 关系：2个
     """
     try:
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         # 构建查询
         if entity_type == "Person":
@@ -175,7 +175,7 @@ async def query_relationships(
            - 章节：第1章
     """
     try:
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         if person_name:
             # 查询特定人物的关系
@@ -249,7 +249,7 @@ async def query_events(
            - 章节：第1章
     """
     try:
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         if participant:
             # 查询特定人物参与的事件
@@ -320,7 +320,7 @@ async def query_conflicts(
         格式化的矛盾信息
     """
     try:
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         # 构建查询条件
         conditions = []
