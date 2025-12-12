@@ -34,59 +34,23 @@ async def retrieve_cognee_memory_node(state: AgentState) -> Dict[str, Any]:
     user_input = state.get("user_input")
     thoughts = state.get("thoughts", [])
     
+    # Initialize cognee_context and context (if it's expected to be updated)
     cognee_context = {
-        "preferences": [],
-        "relevant_conversations": [],
-        "relevant_decisions": []
+        "retrieved": False,
+        "count": 0,
+        "snippets": []
     }
+    context = state.get("context", {}) # Assuming context might exist in state or needs to be initialized
     
     try:
-        cognee_client = CogneeClient()
+        # 直接使用导入的 cognee_client 模块
+        # from app.services import cognee_client  # Already imported at top
         
-        # 并行检索多种记忆
-        preferences_task = cognee_client.search_memory(
-            user_id=user_id,
-            query="用户偏好",
-            memory_type="user_preference",
-            top_k=5
-        )
+        # 构建查询
+        query_text = user_input
         
-        conversations_task = None
-        decisions_task = None
-        
+        # 如果有作品上下文，添加到查询中
         if work_id:
-            conversations_task = cognee_client.search_memory(
-                user_id=user_id,
-                work_id=work_id,
-                query=user_input,
-                memory_type="conversation_summary",
-                top_k=3
-            )
-            
-            decisions_task = cognee_client.search_memory(
-                user_id=user_id,
-                work_id=work_id,
-                query=user_input,
-                memory_type="decision",
-                top_k=3
-            )
-        
-        # 等待所有任务完成
-        results = await asyncio.gather(
-            preferences_task,
-            conversations_task if conversations_task else asyncio.sleep(0),
-            decisions_task if decisions_task else asyncio.sleep(0),
-            return_exceptions=True
-        )
-        
-        # 处理结果
-        if not isinstance(results[0], Exception):
-            cognee_context["preferences"] = results[0] or []
-        
-        if conversations_task and not isinstance(results[1], Exception):
-            cognee_context["relevant_conversations"] = results[1] or []
-        
-        if decisions_task and not isinstance(results[2], Exception):
             cognee_context["relevant_decisions"] = results[2] or []
         
         # 记录检索结果
