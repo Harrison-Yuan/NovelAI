@@ -271,6 +271,9 @@ class DualChannelExtractor:
                     f"物品+{len(item_concept_result.get('items', []))}, "
                     f"概念+{len(item_concept_result.get('concepts', []))}"
                 )
+                
+                # 💾 导出物品和概念提取结果
+                await self._export_stage_result(chapter_id, "步骤3B_物品概念提取", item_concept_result)
             except Exception as e:
                 logger.warning(f"   ⚠️  物品和概念提取失败: {e}")
             
