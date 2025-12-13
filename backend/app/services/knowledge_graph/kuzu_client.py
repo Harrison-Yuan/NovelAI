@@ -192,7 +192,22 @@ class KuzuGraphClient:
             )
             """,
             
-            # 6. 矛盾节点(多种类型)
+            # ✅ 6. 人物状态快照（O-E-C-S 模型核心）
+            """
+            CREATE NODE TABLE IF NOT EXISTS PersonState(
+                id STRING,
+                person_name STRING,
+                chapter_id STRING,
+                level STRING,
+                personality STRING,
+                abilities STRING,
+                changes STRING,
+                importance INT64,
+                PRIMARY KEY(id)
+            )
+            """,
+            
+            # 7. 矛盾节点(多种类型)
             """
             CREATE NODE TABLE IF NOT EXISTS Conflict(
                 id STRING,
@@ -206,7 +221,7 @@ class KuzuGraphClient:
             )
             """,
             
-            # 7. 实体别名表(用于去重)
+            # 8. 实体别名表(用于去重)
             """
             CREATE NODE TABLE IF NOT EXISTS EntityAlias(
                 alias STRING,
@@ -318,10 +333,27 @@ class KuzuGraphClient:
             """,
             
             # 12. 事件发生地点（舞台模型核心）
-            """
             CREATE REL TABLE IF NOT EXISTS HAPPENED_AT(
                 FROM Event TO Location,
                 chapter_id STRING
+            )
+            """,
+            
+            # ✅ 13. 人物状态关系（O-E-C-S 模型核心）
+            """
+            CREATE REL TABLE IF NOT EXISTS HasState(
+                FROM Person TO PersonState,
+                chapter_id STRING,
+                is_current BOOLEAN
+            )
+            """,
+            
+            # ✅ 14. 状态影响事件（O-E-C-S 模型核心）
+            """
+            CREATE REL TABLE IF NOT EXISTS StateAffects(
+                FROM PersonState TO Event,
+                influence_type STRING,
+                description STRING
             )
             """
 
@@ -332,17 +364,17 @@ class KuzuGraphClient:
             try:
                 # ✅ 修复：使用异步执行，避免阻塞事件循环
                 await self._execute_async(query)
-                logger.info(f"   ✅ 节点表 {i}/7 创建成功")
+                logger.info(f"   ✅ 节点表 {i}/8 创建成功")  # 更新为 8 个表
             except Exception as e:
-                logger.warning(f"   ⚠️  节点表 {i}/7 已存在或创建失败: {e}")
+                logger.warning(f"   ⚠️  节点表 {i}/8 已存在或创建失败: {e}")
         
         # 执行关系表创建
         for i, query in enumerate(rel_tables, 1):
             try:
                 await self._execute_async(query)
-                logger.info(f"   ✅ 关系表 {i}/12 创建成功")
+                logger.info(f"   ✅ 关系表 {i}/14 创建成功")  # 更新为 14 个表
             except Exception as e:
-                logger.warning(f"   ⚠️  关系表 {i}/12 已存在或创建失败: {e}")
+                logger.warning(f"   ⚠️  关系表 {i}/14 已存在或创建失败: {e}")
         
         logger.info("✅ Schema创建完成")
     
@@ -786,20 +818,23 @@ class KuzuGraphClient:
         chapter_id: str
     ) -> bool:
         """
-        添加 Person-Location 关系（自动实现 Close-Open 策略）
+        添加 Person-Location 关系 (自动实现 Close-Open 策略)
         
-        Close-Open 策略：
+        Close-Open 策略:
         1. 查询该人物当前的 LocatedAt 关系
         2. 如果存在且 end_chapter 为 NULL，则设置 end_chapter = chapter_id
-        3. 创建新的 LocatedAt 关系
+        3. 创建新的 LocatedAt 关系，start_chapter = chapter_id
         
         Args:
             person_name: 人物名称
             location_name: 地点名称
             chapter_id: 章节ID
+            
+        Returns:
+            bool: 是否成功
         """
         try:
-            # 1. 关闭旧位置（Close）
+            # 1. 关闭旧位置 (Close)
             close_query = """
             MATCH (p:Person {name: $person_name})-[r:LocatedAt]->(:Location)
             WHERE r.end_chapter IS NULL
