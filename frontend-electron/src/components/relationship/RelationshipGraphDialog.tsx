@@ -55,9 +55,11 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             edgeStrength: 200,
             gravity: 10,
             damping: 0.9,
-            maxIteration: 1000,
-            minMovement: 0.5,
+            maxIteration: 300,  // ✅ 优化：减少迭代次数 1000 → 300
+            minMovement: 1,     // ✅ 优化：提高阈值 0.5 → 1
             distanceThresholdMode: 'mean',
+            enableWorker: true, // ✅ 优化：在 WebWorker 中计算
+            animation: false,   // ✅ 优化：禁用动画提升性能
         }
     },
     dagre: {
@@ -68,6 +70,7 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             align: 'UL',
             nodesep: 50,
             ranksep: 100,
+            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     circular: {
@@ -79,6 +82,7 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             endAngle: Math.PI * 2,
             divisions: 1,
             ordering: 'topology',
+            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     grid: {
@@ -89,6 +93,7 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             cols: undefined,  // 自动计算
             sortBy: 'degree',
             nodeSpacing: 50,
+            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     concentric: {
@@ -98,6 +103,7 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             minNodeSpacing: 50,
             preventOverlap: true,
             sortBy: 'degree',
+            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     }
 }
@@ -108,6 +114,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [currentLayout, setCurrentLayout] = useState<LayoutType>('force')
+    const [legendCollapsed, setLegendCollapsed] = useState(true)  // 图例默认收起
 
 
     useEffect(() => {
@@ -187,73 +194,15 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     }))
                 }
 
-                // 为节点添加初始位置，事件节点按时间顺序水平排列
-                const eventNodes = g6Data.nodes.filter(n => n.data.type === 'event')
-                const otherNodes = g6Data.nodes.filter(n => n.data.type !== 'event')
-
-                // 按 chronological_order 排序事件节点
-                eventNodes.sort((a, b) => {
-                    const orderA = parseInt(a.id.split('_').pop() || '0')
-                    const orderB = parseInt(b.id.split('_').pop() || '0')
-                    return orderA - orderB
-                })
-
-                const nodesWithPosition: any[] = []
-
-                // 事件节点：水平排列在底部
-                const eventSpacing = 250  // 事件间距
-                const eventY = 600        // 事件 Y 坐标（底部）
-                const eventStartX = 200   // 起始 X 坐标
-
-                eventNodes.forEach((node, index) => {
-                    const x = eventStartX + index * eventSpacing
-                    const y = eventY
-                    nodesWithPosition.push({
-                        id: node.id,
-                        data: node.data,
-                        style: {
-                            x,
-                            y
-                        }
-                    })
-                })
-
-                // 其他节点：网格布局在上方
-                const cols = Math.ceil(Math.sqrt(otherNodes.length))
-                const spacing = 200
-                const startY = 100  // 从顶部开始
-
-                otherNodes.forEach((node, index) => {
-                    const row = Math.floor(index / cols)
-                    const col = index % cols
-                    const x = 200 + col * spacing
-                    const y = startY + row * spacing
-                    nodesWithPosition.push({
-                        id: node.id,
-                        data: node.data,
-                        style: {
-                            x,
-                            y
-                        }
-                    })
-                })
-
+                // ✅ 优化：直接使用转换后的数据，无需额外处理
                 console.log('🎨 G6 数据:', {
-                    nodes: nodesWithPosition.length,
+                    nodes: g6Data.nodes.length,
                     edges: g6Data.edges.length,
                     combos: g6Data.combos.length,
-                    eventNodes: eventNodes.length,
-                    otherNodes: otherNodes.length
                 })
-                console.log('🎨 事件节点（时间轴）:', eventNodes.map(n => ({
-                    id: n.id,
-                    name: n.data.label,
-                    x: nodesWithPosition.find(p => p.id === n.id)?.style?.x
-                })))
-                console.log('🎨 G6 边:', g6Data.edges)
-                console.log('🎨 G6 Combos:', g6Data.combos)
 
                 // 销毁旧的图实例（如果存在）
+
                 if (graphRef.current) {
                     console.log('🗑️  销毁旧的图实例')
                     graphRef.current.destroy()
@@ -368,7 +317,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 graphRef.current = null
             }
         }
-    }, [workId, currentLayout])  // 添加 currentLayout 依赖
+    }, [workId])  // ✅ 优化：只依赖 workId，避免布局切换时重新加载数据
+
 
     // 切换布局
     const handleLayoutChange = async (newLayout: LayoutType) => {
@@ -426,8 +376,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                         key={layout}
                                         onClick={() => handleLayoutChange(layout)}
                                         className={`px-3 py-1 text-xs rounded transition-colors ${currentLayout === layout
-                                                ? 'bg-blue-500 text-white'
-                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                            ? 'bg-blue-500 text-white'
+                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                                             }`}
                                         disabled={loading}
                                     >
@@ -469,59 +419,73 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     <div ref={containerRef} className="w-full h-full" />
                 </div>
 
-                {/* 图例 */}
-                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg p-4 text-sm">
-                    <div className="font-semibold mb-3 text-gray-700">图例</div>
+                {/* 图例 - 可折叠 */}
+                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg text-sm">
+                    {/* 图例标题 - 可点击折叠 */}
+                    <button
+                        onClick={() => setLegendCollapsed(!legendCollapsed)}
+                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 rounded-t-lg transition-colors"
+                    >
+                        <span className="font-semibold text-gray-700">图例</span>
+                        <span className="text-gray-400">
+                            {legendCollapsed ? '▼' : '▲'}
+                        </span>
+                    </button>
 
-                    {/* 节点类型 - 视觉编码 */}
-                    <div className="space-y-2 mb-4">
-                        <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
+                    {/* 图例内容 - 可折叠 */}
+                    {!legendCollapsed && (
+                        <div className="px-4 pb-4 border-t">
+                            {/* 节点类型 - 视觉编码 */}
+                            <div className="space-y-2 mt-3 mb-4">
+                                <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
 
-                        {/* Person - 圆形 */}
-                        <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
-                            <span className="text-gray-700">人物 (Person)</span>
-                            <span className="text-xs text-gray-400">40px 圆形</span>
-                        </div>
+                                {/* Person - 圆形 */}
+                                <div className="flex items-center gap-2">
+                                    <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
+                                    <span className="text-gray-700">人物 (Person)</span>
+                                    <span className="text-xs text-gray-400">40px 圆形</span>
+                                </div>
 
-                        {/* Location - 矩形 */}
-                        <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
-                            <span className="text-gray-700">地点 (Location)</span>
-                            <span className="text-xs text-gray-400">30px 矩形</span>
-                        </div>
+                                {/* Location - 矩形 */}
+                                <div className="flex items-center gap-2">
+                                    <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
+                                    <span className="text-gray-700">地点 (Location)</span>
+                                    <span className="text-xs text-gray-400">30px 矩形</span>
+                                </div>
 
-                        {/* Event - 菱形 */}
-                        <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
-                            <span className="text-gray-700">事件 (Event)</span>
-                            <span className="text-xs text-gray-400">20px 菱形</span>
-                        </div>
-                    </div>
+                                {/* Event - 菱形 */}
+                                <div className="flex items-center gap-2">
+                                    <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
+                                    <span className="text-gray-700">事件 (Event)</span>
+                                    <span className="text-xs text-gray-400">20px 菱形</span>
+                                </div>
+                            </div>
 
-                    {/* 关系类型 */}
-                    <div className="space-y-2 border-t pt-3">
-                        <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
-                        <div className="flex items-center gap-2">
-                            <div className="w-8 h-0.5 bg-blue-300"></div>
-                            <span className="text-gray-700">人物关系</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <div className="w-8 h-0.5 bg-green-300"></div>
-                            <span className="text-gray-700">地点关系</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <div className="w-8 h-0.5 bg-orange-300"></div>
-                            <span className="text-gray-700">事件关系</span>
-                        </div>
-                    </div>
+                            {/* 关系类型 */}
+                            <div className="space-y-2 border-t pt-3">
+                                <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
+                                <div className="flex items-center gap-2">
+                                    <div className="w-8 h-0.5 bg-blue-300"></div>
+                                    <span className="text-gray-700">人物关系</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <div className="w-8 h-0.5 bg-green-300"></div>
+                                    <span className="text-gray-700">地点关系</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <div className="w-8 h-0.5 bg-orange-300"></div>
+                                    <span className="text-gray-700">事件关系</span>
+                                </div>
+                            </div>
 
-                    {/* 操作提示 */}
-                    <div className="mt-4 pt-3 border-t text-xs text-gray-500">
-                        <div>• 拖拽画布移动</div>
-                        <div>• 滚轮缩放</div>
-                        <div>• 拖拽节点调整位置</div>
-                    </div>
+                            {/* 操作提示 */}
+                            <div className="mt-4 pt-3 border-t text-xs text-gray-500">
+                                <div>• 拖拽画布移动</div>
+                                <div>• 滚轮缩放</div>
+                                <div>• 拖拽节点调整位置</div>
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>
