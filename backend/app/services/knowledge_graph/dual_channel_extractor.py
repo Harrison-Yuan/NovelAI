@@ -589,9 +589,10 @@ class DualChannelExtractor:
             return []
     
     async def _write_to_kuzu(self, result: Dict[str, Any], chapter_id: str, work_id: str):
-        """写入Kuzu图数据库和SQLite数据库"""
+        """写入Kuzu图数据库和SQLite数据库（并发优化）"""
         try:
             from app.services.knowledge_graph.sqlite_dao import SettingsDAO, ForeshadowingDAO
+            import asyncio # Added for asyncio.gather
             
             entities = result.get("entities", {})
             relationships = result.get("relationships", [])
@@ -602,102 +603,125 @@ class DualChannelExtractor:
             
             # ==================== Kuzu: 实体、关系、事件、矛盾 ====================
             
-            # 1. 写入实体节点
+            # ✅ 并发写入所有实体节点
+            entity_tasks = []
+            
+            # 1. 人物实体
             for person in entities.get("persons", []):
-                await self.kuzu_client.merge_person(
-                    name=person["name"],
-                    gender=person.get("gender", "未知"),
-                    description=person.get("desc", ""),
-                    chapter_id=chapter_id
+                entity_tasks.append(
+                    self.kuzu_client.merge_person(
+                        name=person["name"],
+                        gender=person.get("gender", "未知"),
+                        description=person.get("desc", ""),
+                        chapter_id=chapter_id
+                    )
                 )
             
+            # 2. 地点实体
             for location in entities.get("locations", []):
-                await self.kuzu_client.merge_location(
-                    name=location["name"],
-                    location_type=location.get("type", ""),
-                    description=""
+                entity_tasks.append(
+                    self.kuzu_client.merge_location(
+                        name=location["name"],
+                        location_type=location.get("type", ""),
+                        description=""
+                    )
                 )
             
+            # 3. 物品实体
             for item in entities.get("items", []):
-                await self.kuzu_client.merge_item(
-                    name=item["name"],
-                    item_type=item.get("type", ""),
-                    description=""
+                entity_tasks.append(
+                    self.kuzu_client.merge_item(
+                        name=item["name"],
+                        item_type=item.get("type", ""),
+                        description=""
+                    )
                 )
             
-            # 2. 写入关系边
+            # 并发执行所有实体写入
+            if entity_tasks:
+                logger.info(f"   💾 并发写入 {len(entity_tasks)} 个实体...")
+                await asyncio.gather(*entity_tasks, return_exceptions=True)
+            
+            # ✅ 并发写入所有关系
+            relationship_tasks = []
             for rel in relationships:
-                await self.kuzu_client.update_relationship(
-                    from_person=rel["source"],
-                    to_person=rel["target"],
-                    rel_type=rel["relation_type"],
-                    summary=rel.get("description", ""),
-                    chapter_id=chapter_id,
-                    is_new=rel.get("is_new", False),
-                    is_changed=rel.get("is_changed", False),
-                    old_type=rel.get("old_type"),
-                    intensity=rel.get("intensity", 5)
+                relationship_tasks.append(
+                    self.kuzu_client.update_relationship(
+                        from_person=rel["source"],
+                        to_person=rel["target"],
+                        rel_type=rel["relation_type"],
+                        summary=rel.get("description", ""),
+                        chapter_id=chapter_id,
+                        is_new=rel.get("is_new", False),
+                        is_changed=rel.get("is_changed", False),
+                        old_type=rel.get("old_type"),
+                        intensity=rel.get("intensity", 5)
+                    )
                 )
-                logger.info(f"   ✅ 写入关系: {rel['source']} -> {rel['target']} ({rel['relation_type']})")
-            # 3. 写入事件节点和关系（事件星型拓扑的核心）
-            for event in events:
-                event_name = event.get("event_name", "未命名事件")
-                event_description = event.get("description", "")
-                logger.info(f"   🔄 处理事件: {event_name[:20]}...")
-                
-                event_id = str(uuid.uuid4())
-                
-                # 创建事件节点
-                await self.kuzu_client.create_event(
-                    event_id=event_id,
-                    summary=event_description or event_name,
-                    chapter_id=chapter_id,
-                    chronological_order=event.get("temporal_order", 0),
-                    importance=event.get("importance", 5) if isinstance(event.get("importance"), int) else 5
-                )
-
-                
-                # 添加参与者关系 (Person -> Event: PARTICIPATED)
-                participants = event.get("participants", [])
-                for participant in participants:
-                    # 支持字符串格式（新）和字典格式（旧）
-                    if isinstance(participant, str):
-                        person_name = participant
-                        role = "participant"
-                    elif isinstance(participant, dict):
-                        person_name = participant.get("person")
-                        role = participant.get("role", "witness")
-                    else:
-                        continue
+            
+            if relationship_tasks:
+                logger.info(f"   💾 并发写入 {len(relationship_tasks)} 个关系...")
+                await asyncio.gather(*relationship_tasks, return_exceptions=True)
+            
+            # ✅ 并发写入所有事件（包括参与者和地点）
+            async def _write_single_event(event):
+                """写入单个事件及其关系"""
+                try:
+                    event_name = event.get("event_name", "未命名事件")
+                    event_description = event.get("description", "")
+                    event_id = str(uuid.uuid4())
                     
-                    if person_name:
-                        try:
-                            await self.kuzu_client.add_event_participant(
-                                event_id=event_id,
-                                person_name=person_name,
-                                role=role
-                            )
-                            logger.debug(f"      ✅ 添加参与者: {person_name} -> {event_name[:20]}...")
-                        except Exception as e:
-                            logger.warning(f"   ⚠️  添加事件参与者失败: {person_name} -> {event_id}, 错误: {e}")
-                
-                # 添加地点关系 (Event -> Location: HAPPENED_AT)
-                location_name = event.get("location")
-                if location_name:
-                    try:
-                        # 确保地点节点存在（使用merge_location）
-                        await self.kuzu_client.merge_location(
-                            name=location_name,
-                            location_type="未知",
-                            description=""
-                        )
+                    # 创建事件节点
+                    await self.kuzu_client.create_event(
+                        event_id=event_id,
+                        summary=event_description or event_name,
+                        chapter_id=chapter_id,
+                        chronological_order=event.get("temporal_order", 0),
+                        importance=event.get("importance", 5) if isinstance(event.get("importance"), int) else 5
+                    )
+                    
+                    # 并发添加参与者和地点
+                    sub_tasks = []
+                    
+                    # 添加参与者
+                    participants = event.get("participants", [])
+                    for participant in participants:
+                        if isinstance(participant, str):
+                            person_name = participant
+                            role = "participant"
+                        elif isinstance(participant, dict):
+                            person_name = participant.get("person")
+                            role = participant.get("role", "witness")
+                        else:
+                            continue
                         
-                        await self.kuzu_client.add_event_location(
-                            event_id=event_id,
-                            location_name=location_name,
-                            chapter_id=chapter_id
+                        if person_name:
+                            sub_tasks.append(
+                                self.kuzu_client.add_event_participant(
+                                    event_id=event_id,
+                                    person_name=person_name,
+                                    role=role
+                                )
+                            )
+                    
+                    # 添加地点
+                    location_name = event.get("location")
+                    if location_name:
+                        # 先确保地点存在
+                        sub_tasks.append(
+                            self.kuzu_client.merge_location(
+                                name=location_name,
+                                location_type="未知",
+                                description=""
+                            )
                         )
-                        logger.info(f"   🔗 事件地点: {event_name[:20]}... -> {location_name}")
+                        sub_tasks.append(
+                            self.kuzu_client.add_event_location(
+                                event_id=event_id,
+                                location_name=location_name,
+                                chapter_id=chapter_id
+                            )
+                        )
                         
                         # 舞台模型：为每个参与者建立 Person -> Location 关系
                         for participant in participants:
@@ -709,49 +733,52 @@ class DualChannelExtractor:
                                 continue
                                 
                             if person_name:
-                                try:
-                                    success = await self.kuzu_client.add_person_location(
+                                sub_tasks.append(
+                                    self.kuzu_client.add_person_location(
                                         person_name=person_name,
                                         location_name=location_name,
                                         chapter_id=chapter_id
                                     )
-                                    if success:
-                                        logger.debug(f"      ✅ 舞台关系: {person_name} -> {location_name}")
-                                except Exception as e:
-                                    logger.warning(f"      ⚠️  建立舞台关系失败: {person_name} -> {location_name}, {e}")
-
-                    except Exception as e:
-                        logger.warning(f"   ⚠️  添加事件地点关系失败: {event_id} -> {location_name}, 错误: {e}")
-
+                                )
+                    
+                    # 并发执行所有子任务
+                    if sub_tasks:
+                        await asyncio.gather(*sub_tasks, return_exceptions=True)
+                    
+                except Exception as e:
+                    logger.warning(f"   ⚠️  写入事件失败: {event.get('event_name', '未知')}, {e}")
             
-            # 4. 写入矛盾节点和关系
+            # 并发写入所有事件
+            if events:
+                logger.info(f"   💾 并发写入 {len(events)} 个事件...")
+                await asyncio.gather(*[_write_single_event(event) for event in events], return_exceptions=True)
+            
+            # ✅ 并发写入矛盾
+            conflict_tasks = []
             for conflict in conflicts:
                 if conflict.get("is_new", True):
                     conflict_id = str(uuid.uuid4())
                     conflict_name = f"{conflict.get('conflict_type', '未知冲突')}_{conflict_id[:8]}"
-                    await self.kuzu_client.create_conflict(
-                        conflict_id=conflict_id,
-                        name=conflict_name,
-                        conflict_type=conflict.get("conflict_type", "其他"),
-                        description=conflict.get("description", ""),
-                        start_chapter=chapter_id,
-                        current_status=conflict.get("status", "萌芽"),
-                        importance=conflict.get("importance", 5)
-                    )
-                    
-                    # 添加涉及的人物
-                    for person_name in conflict.get("parties", []):
-                        await self.kuzu_client.add_conflict_person(
+                    conflict_tasks.append(
+                        self.kuzu_client.create_conflict(
                             conflict_id=conflict_id,
-                            person_name=person_name,
-                            role="涉及方",
-                            stance=""
+                            name=conflict_name,
+                            conflict_type=conflict.get("conflict_type", "其他"),
+                            description=conflict.get("description", ""),
+                            start_chapter=chapter_id,
+                            current_status=conflict.get("status", "萌芽"),
+                            importance=conflict.get("importance", 5)
                         )
+                    )
+            
+            if conflict_tasks:
+                logger.info(f"   💾 并发写入 {len(conflict_tasks)} 个矛盾...")
+                await asyncio.gather(*conflict_tasks, return_exceptions=True)
+            
             
             # ==================== SQLite: 设定、伏笔 ====================
             
             # 5. 写入设定
-            for setting in settings:
                 if setting.get("is_first_appearance", False):
                     await SettingsDAO.create_setting(
                         work_id=work_id,
