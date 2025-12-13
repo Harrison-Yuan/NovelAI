@@ -1386,7 +1386,7 @@ class DualChannelExtractor:
             logger.warning(f"   ⚠️  导出结果失败: {e}")
     
     async def _cleanup_old_extraction_results(self, chapter_id: str):
-        """清理该章节的旧提取结果文件（异步）"""
+        """清理所有旧提取结果文件，只保留当前章节（异步）"""
         try:
             import asyncio
             loop = asyncio.get_running_loop()
@@ -1396,13 +1396,13 @@ class DualChannelExtractor:
                 if not os.path.exists(export_dir):
                     return 0
                 
-                # 查找该章节的所有旧文件
+                # ✅ 清理所有 JSON 文件（不只是当前章节）
                 old_files = []
                 for filename in os.listdir(export_dir):
-                    if filename.startswith(chapter_id[:8]) and filename.endswith(".json"):
+                    if filename.endswith(".json"):
                         old_files.append(os.path.join(export_dir, filename))
                 
-                # 删除旧文件
+                # 删除所有旧文件
                 for filepath in old_files:
                     try:
                         os.remove(filepath)
@@ -1415,7 +1415,7 @@ class DualChannelExtractor:
             # ✅ 在线程池中执行文件清理
             count = await loop.run_in_executor(None, _cleanup)
             if count > 0:
-                logger.info(f"   🧹 清理了 {count} 个旧提取结果文件")
+                logger.info(f"   🧹 清理了 {count} 个旧提取结果文件，只保留当前章节")
         except Exception as e:
             logger.warning(f"   ⚠️  清理旧结果失败: {e}")
 
