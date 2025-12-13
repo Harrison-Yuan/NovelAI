@@ -34,12 +34,18 @@ async def trigger_chapter_extraction_endpoint(
     - **chapter_id**: 章节ID
     """
     try:
-        # 验证章节存在且属于当前用户
-        chapter = db.query(Chapter).filter(
-            Chapter.id == chapter_id,
-            Chapter.work_id == work_id,
-            Chapter.user_id == current_user.id
-        ).first()
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # ✅ 在线程池中执行同步数据库查询
+        def _query_chapter():
+            return db.query(Chapter).filter(
+                Chapter.id == chapter_id,
+                Chapter.work_id == work_id,
+                Chapter.user_id == current_user.id
+            ).first()
+        
+        chapter = await loop.run_in_executor(None, _query_chapter)
         
         if not chapter:
             raise HTTPException(
@@ -88,11 +94,17 @@ async def trigger_batch_extraction_endpoint(
     - **chapter_ids**: 章节ID列表
     """
     try:
-        # 验证作品存在
-        work = db.query(Work).filter(
-            Work.id == work_id,
-            Work.user_id == current_user.id
-        ).first()
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # ✅ 在线程池中执行同步数据库查询
+        def _query_work():
+            return db.query(Work).filter(
+                Work.id == work_id,
+                Work.user_id == current_user.id
+            ).first()
+        
+        work = await loop.run_in_executor(None, _query_work)
         
         if not work:
             raise HTTPException(

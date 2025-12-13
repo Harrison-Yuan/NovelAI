@@ -43,7 +43,7 @@ class KuzuCharacterMentionDetector:
         try:
             # 获取Kuzu客户端
             if not self.kuzu_client:
-                self.kuzu_client = await get_kuzu_client()
+                self.kuzu_client = await get_kuzu_client(work_id)
             
             # 从Kuzu查询该章节提及的所有角色
             mentioned_persons = await self._query_mentioned_persons(chapter_id)
@@ -97,7 +97,7 @@ class KuzuCharacterMentionDetector:
             RETURN p.name AS name
             """
             
-            result1 = self.kuzu_client.conn.execute(query1, {"chapter_id": chapter_id})
+            result1 = await self.kuzu_client.execute_query(query1, {"chapter_id": chapter_id})
             while result1.has_next():
                 row = result1.get_next()
                 mentioned_persons.add(row[0])
@@ -109,7 +109,7 @@ class KuzuCharacterMentionDetector:
             RETURN DISTINCT p.name AS name
             """
             
-            result2 = self.kuzu_client.conn.execute(query2, {"chapter_id": chapter_id})
+            result2 = await self.kuzu_client.execute_query(query2, {"chapter_id": chapter_id})
             while result2.has_next():
                 row = result2.get_next()
                 mentioned_persons.add(row[0])
@@ -125,7 +125,7 @@ class KuzuCharacterMentionDetector:
             RETURN DISTINCT p2.name AS name
             """
             
-            result3 = self.kuzu_client.conn.execute(query3, {"chapter_id": chapter_id})
+            result3 = await self.kuzu_client.execute_query(query3, {"chapter_id": chapter_id})
             while result3.has_next():
                 row = result3.get_next()
                 mentioned_persons.add(row[0])

@@ -5,7 +5,9 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { TaskList } from './TaskList'
 import { MessageCard } from './MessageCard'
+import { SessionSelector } from './SessionSelector'
 import type { ChatMessage } from '@/types/chat.types'
+import { getChatHistory } from '@/api/chat.api'
 import {
   Send,
   X,
@@ -30,6 +32,7 @@ export function ChatPanel() {
   const { currentNovel, currentChapter, loadVolumesAndChapters, updateChapterContent } = useNovelStore()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [sessionRefreshTrigger, setSessionRefreshTrigger] = useState(0)
 
   // 为历史消息添加折叠状态控制
   const handleToggleThinking = (messageId: string) => {
@@ -105,6 +108,32 @@ export function ChatPanel() {
     }
   }, [currentSessionId, createSession])
 
+  // 加载对话历史
+  useEffect(() => {
+    const loadHistory = async () => {
+      if (!currentNovel?.id) return
+
+      try {
+        const response = await getChatHistory(String(currentNovel.id), currentSessionId || undefined, 20)
+        if (response.success && response.data.messages.length > 0) {
+          // 转换历史消息为 ChatMessage 格式
+          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
+            id: `history_${index}_${Date.now()}`,
+            role: msg.role,
+            content: msg.content,
+            timestamp: msg.timestamp,
+            isStreaming: false
+          }))
+          setMessages(historyMessages)
+        }
+      } catch (error) {
+        console.error('加载对话历史失败:', error)
+      }
+    }
+
+    loadHistory()
+  }, [currentNovel?.id])
+
   // 自动调整 textarea 高度
   useEffect(() => {
     if (textareaRef.current) {
@@ -142,36 +171,90 @@ export function ChatPanel() {
     }
   }
 
+  const handleNewSession = () => {
+    // 清空当前消息
+    setMessages([])
+    // 创建新会话
+    createSession()
+    // 触发会话列表刷新
+    setSessionRefreshTrigger(prev => prev + 1)
+    console.log('🆕 新建会话，触发列表刷新')
+  }
+
+  const handleSessionChange = async (sessionId: string | null) => {
+    console.log('🔄 切换会话:', sessionId)
+
+    // 清空当前消息
+    setMessages([])
+
+    // 注意：currentSessionId 会在用户发送消息时自动更新
+
+    // 如果选择了会话，加载该会话的历史
+    if (sessionId && currentNovel?.id) {
+      try {
+        const response = await getChatHistory(String(currentNovel.id), sessionId, 50)
+        if (response.success && response.data.messages.length > 0) {
+          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
+            id: `history_${index}_${Date.now()}`,
+            role: msg.role,
+            content: msg.content,
+            timestamp: msg.timestamp,
+            isStreaming: false
+          }))
+          setMessages(historyMessages)
+          console.log('✅ 加载会话历史:', historyMessages.length, '条消息')
+        }
+      } catch (error) {
+        console.error('加载会话历史失败:', error)
+      }
+    }
+  }
+
   return (
     <div className="w-80 bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
-      <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
-            <Sparkles className="h-4 w-4 text-white" />
+      <div className="flex flex-col border-b bg-muted/30">
+        <div className="flex items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
+              <Sparkles className="h-4 w-4 text-white" />
+            </div>
+            <span className="text-sm font-semibold">妙笔生花</span>
           </div>
-          <span className="text-sm font-semibold">妙笔生花</span>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              title="新对话"
+              onClick={handleNewSession}
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={toggleChatPanel}
+              title="关闭助手"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            title="新对话"
-            onClick={() => createSession()}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={toggleChatPanel}
-            title="关闭助手"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+
+        {/* 会话选择器 */}
+        {currentNovel?.id && (
+          <div className="px-4 pb-3">
+            <SessionSelector
+              workId={String(currentNovel.id)}
+              currentSessionId={currentSessionId}
+              onSessionChange={handleSessionChange}
+              onNewSession={handleNewSession}
+              refreshTrigger={sessionRefreshTrigger}
+            />
+          </div>
+        )}
       </div>
 
       {/* 消息列表 - Cursor 风格 */}
@@ -235,6 +318,13 @@ export function ChatPanel() {
               />
             )}
 
+            {/* 任务列表 - 显示在当前消息之后 */}
+            {tasks.length > 0 && (
+              <div className="px-4">
+                <TaskList tasks={tasks} />
+              </div>
+            )}
+
             {/* 章节内容生成进度 */}
             {streamingChapter && (
               <div className="px-4 py-3">
@@ -247,12 +337,6 @@ export function ChatPanel() {
                     </span>
                   </div>
                 </div>
-              </div>
-            )}
-            {/* 任务列表 - 显示在消息流中 */}
-            {tasks.length > 0 && (
-              <div className="px-4">
-                <TaskList tasks={tasks} />
               </div>
             )}
 

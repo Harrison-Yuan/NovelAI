@@ -75,7 +75,7 @@ async def query_entities(
                 LIMIT {limit}
                 """
             
-            results = kuzu_client.execute_query(query)
+            results = await kuzu_client.execute_query(query)
             return _format_person_results(results)
         
         elif entity_type == "Location":
@@ -96,7 +96,7 @@ async def query_entities(
                 LIMIT {limit}
                 """
             
-            results = kuzu_client.execute_query(query)
+            results = await kuzu_client.execute_query(query)
             return _format_location_results(results)
         
         elif entity_type == "Item":
@@ -117,7 +117,7 @@ async def query_entities(
                 LIMIT {limit}
                 """
             
-            results = kuzu_client.execute_query(query)
+            results = await kuzu_client.execute_query(query)
             return _format_item_results(results)
         
         else:
@@ -128,7 +128,7 @@ async def query_entities(
             RETURN labels(n)[0] AS type, n.name AS name, n.description AS description
             LIMIT {limit}
             """
-            results = kuzu_client.execute_query(query)
+            results = await kuzu_client.execute_query(query)
             return _format_generic_results(results)
         
     except Exception as e:
@@ -202,7 +202,7 @@ async def query_relationships(
             LIMIT {limit}
             """
         
-        results = kuzu_client.execute_query(query)
+        results = await kuzu_client.execute_query(query)
         return _format_relationship_results(results, person_name)
         
     except Exception as e:
@@ -253,17 +253,20 @@ async def query_events(
         
         if participant:
             # 查询特定人物参与的事件
+            # 查询特定人物参与的事件
             query = f"""
             MATCH (p:Person {{name: '{participant}'}})-[:ParticipateIn]->(e:Event)
-            RETURN e.name AS event_name, e.type AS event_type, e.description AS description,
+            RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
                    e.chapter_id AS chapter_id
             LIMIT {limit}
             """
         elif event_type:
-            # 查询特定类型的事件
+            # 查询特定类型的事件 (注意: Event 节点暂时没有 type 字段, 使用 time_indicator 代替或暂时忽略)
+            # Schema: time_indicator STRING
             query = f"""
-            MATCH (e:Event {{type: '{event_type}'}})
-            RETURN e.name AS event_name, e.type AS event_type, e.description AS description,
+            MATCH (e:Event)
+            WHERE e.time_indicator = '{event_type}'
+            RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
                    e.chapter_id AS chapter_id
             LIMIT {limit}
             """
@@ -271,7 +274,7 @@ async def query_events(
             # 查询特定章节的事件
             query = f"""
             MATCH (e:Event {{chapter_id: '{chapter_id}'}})
-            RETURN e.name AS event_name, e.type AS event_type, e.description AS description,
+            RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
                    e.chapter_id AS chapter_id
             LIMIT {limit}
             """
@@ -279,12 +282,12 @@ async def query_events(
             # 查询所有事件
             query = f"""
             MATCH (e:Event)
-            RETURN e.name AS event_name, e.type AS event_type, e.description AS description,
+            RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
                    e.chapter_id AS chapter_id
             LIMIT {limit}
             """
         
-        results = kuzu_client.execute_query(query)
+        results = await kuzu_client.execute_query(query)
         return _format_event_results(results, participant)
         
     except Exception as e:
@@ -325,7 +328,7 @@ async def query_conflicts(
         # 构建查询条件
         conditions = []
         if chapter_id:
-            conditions.append(f"c.chapter_id = '{chapter_id}'")
+            conditions.append(f"c.start_chapter = '{chapter_id}'")
         if conflict_type:
             conditions.append(f"c.type = '{conflict_type}'")
         
@@ -337,7 +340,7 @@ async def query_conflicts(
             MATCH (p:Person {{name: '{participant}'}})-[:InvolvedIn]->(c:Conflict)
             {where_clause}
             RETURN c.name AS conflict_name, c.type AS conflict_type, c.description AS description,
-                   c.status AS status, c.chapter_id AS chapter_id
+                   c.current_status AS status, c.start_chapter AS chapter_id
             LIMIT {limit}
             """
         else:
@@ -346,11 +349,11 @@ async def query_conflicts(
             MATCH (c:Conflict)
             {where_clause}
             RETURN c.name AS conflict_name, c.type AS conflict_type, c.description AS description,
-                   c.status AS status, c.chapter_id AS chapter_id
+                   c.current_status AS status, c.start_chapter AS chapter_id
             LIMIT {limit}
             """
         
-        results = kuzu_client.execute_query(query)
+        results = await kuzu_client.execute_query(query)
         return _format_conflict_results(results, participant)
         
     except Exception as e:

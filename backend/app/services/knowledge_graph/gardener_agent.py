@@ -28,25 +28,24 @@ class GardenerAgent:
     """
     
     def __init__(self):
-        self.kuzu_client = None
+        pass
     
     async def initialize(self):
         """初始化园丁 Agent"""
-        self.kuzu_client = await get_kuzu_client()
-        logger.info("🌱 园丁 Agent 初始化完成")
+        pass
     
-    async def run_maintenance(self, trigger_chapter_id: str) -> Dict[str, Any]:
+    async def run_maintenance(self, work_id: str, trigger_chapter_id: str) -> Dict[str, Any]:
         """
         运行完整的维护流程
         
         Args:
+            work_id: 作品ID
             trigger_chapter_id: 触发维护的章节ID
             
         Returns:
             维护报告
         """
-        if not self.kuzu_client:
-            await self.initialize()
+        kuzu_client = await get_kuzu_client(work_id)
         
         report = {
             "trigger_chapter": trigger_chapter_id,
@@ -65,14 +64,14 @@ class GardenerAgent:
         # 1. 冲突消解
         logger.info("\n📍 步骤 1: 冲突消解")
         logger.info("-" * 80)
-        conflict_count = await self._resolve_conflicts(trigger_chapter_id)
+        conflict_count = await self._resolve_conflicts(kuzu_client, trigger_chapter_id)
         report["actions"]["conflicts_resolved"] = conflict_count
         report["details"].append(f"解决了 {conflict_count} 个时空冲突")
         
         # 2. 修剪清理
         logger.info("\n📍 步骤 2: 修剪清理")
         logger.info("-" * 80)
-        orphan_count = await self._prune_graph()
+        orphan_count = await self._prune_graph(kuzu_client)
         report["actions"]["orphans_deleted"] = orphan_count
         report["details"].append(f"删除了 {orphan_count} 个孤岛节点")
         
@@ -84,7 +83,7 @@ class GardenerAgent:
         
         return report
     
-    async def _resolve_conflicts(self, chapter_id: str) -> int:
+    async def _resolve_conflicts(self, kuzu_client, chapter_id: str) -> int:
         """
         消解时空冲突
         
@@ -94,7 +93,7 @@ class GardenerAgent:
         Returns:
             解决的冲突数量
         """
-        conflicts = await self.kuzu_client.detect_temporal_conflicts(chapter_id)
+        conflicts = await kuzu_client.detect_temporal_conflicts(chapter_id)
         resolved_count = 0
         
         if not conflicts:
@@ -116,7 +115,7 @@ class GardenerAgent:
         
         return resolved_count
     
-    async def _prune_graph(self) -> int:
+    async def _prune_graph(self, kuzu_client) -> int:
         """
         修剪图（删除孤岛节点）
         
@@ -130,21 +129,21 @@ class GardenerAgent:
         # 删除孤立人物
         if orphans["persons"]:
             logger.info(f"   发现 {len(orphans['persons'])} 个孤立人物节点")
-            deleted = await self.kuzu_client.delete_orphan_nodes("Person", orphans["persons"])
+            deleted = await kuzu_client.delete_orphan_nodes("Person", orphans["persons"])
             total_deleted += deleted
             logger.info(f"   🗑️  删除 {deleted} 个孤立人物")
         
         # 删除孤立地点
         if orphans["locations"]:
             logger.info(f"   发现 {len(orphans['locations'])} 个孤立地点节点")
-            deleted = await self.kuzu_client.delete_orphan_nodes("Location", orphans["locations"])
+            deleted = await kuzu_client.delete_orphan_nodes("Location", orphans["locations"])
             total_deleted += deleted
             logger.info(f"   🗑️  删除 {deleted} 个孤立地点")
         
         # 删除孤立物品
         if orphans["items"]:
             logger.info(f"   发现 {len(orphans['items'])} 个孤立物品节点")
-            deleted = await self.kuzu_client.delete_orphan_nodes("Item", orphans["items"])
+            deleted = await kuzu_client.delete_orphan_nodes("Item", orphans["items"])
             total_deleted += deleted
             logger.info(f"   🗑️  删除 {deleted} 个孤立物品")
         
@@ -153,7 +152,7 @@ class GardenerAgent:
         
         return total_deleted
     
-    async def get_data_quality_report(self) -> Dict[str, Any]:
+    async def get_data_quality_report(self, work_id: str) -> Dict[str, Any]:
         """
         获取数据质量报告
         
@@ -167,7 +166,7 @@ class GardenerAgent:
         orphans = await self.kuzu_client.detect_orphan_nodes()
         
         # 检测时空冲突
-        conflicts = await self.kuzu_client.detect_temporal_conflicts()
+        conflicts = await kuzu_client.detect_temporal_conflicts()
         
         report = {
             "timestamp": datetime.now().isoformat(),

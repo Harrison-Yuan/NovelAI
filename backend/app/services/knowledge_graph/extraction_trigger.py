@@ -160,11 +160,17 @@ async def _extract_chapter_task(
     
     db = SessionLocal()
     try:
-        # 获取章节
-        chapter = db.query(Chapter).filter(
-            Chapter.id == chapter_id,
-            Chapter.user_id == user_id
-        ).first()
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # ✅ 在线程池中执行同步数据库查询
+        def _query_chapter():
+            return db.query(Chapter).filter(
+                Chapter.id == chapter_id,
+                Chapter.user_id == user_id
+            ).first()
+        
+        chapter = await loop.run_in_executor(None, _query_chapter)
         
         if not chapter:
             raise Exception(f"章节不存在: {chapter_id}")
@@ -203,21 +209,32 @@ async def _extract_chapter_task(
 async def _batch_extract_task(
     task: BackgroundTask,
     work_id: str,
-    chapter_ids: List[str],
-    user_id: int
+    chapter_ids: List[str]
 ):
     """
     批量章节提取任务
     
     策略: 左通道串行,右通道并发,左右通道并行
     """
+    user_id = task.user_id
+    
     db = SessionLocal()
     try:
-        # 获取所有章节并排序
-        chapters = db.query(Chapter).filter(
-            Chapter.id.in_(chapter_ids),
-            Chapter.user_id == user_id
-        ).order_by(Chapter.order).all()
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # ✅ 在线程池中执行同步数据库查询
+        def _query_chapters():
+            return db.query(Chapter).filter(
+                Chapter.id.in_(chapter_ids),
+                Chapter.work_id == work_id,
+                Chapter.user_id == user_id
+            ).order_by(Chapter.order).all()
+        
+        chapters = await loop.run_in_executor(None, _query_chapters)
+        
+        if not chapters:
+            raise Exception(f"未找到有效章节")
         
         total = len(chapters)
         await task_manager.update_progress(

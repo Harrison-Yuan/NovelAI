@@ -13,10 +13,10 @@ interface MessageCardProps {
   onTogglePlanning?: () => void
 }
 
-export function MessageCard({ 
-  message, 
-  onToggleThinking, 
-  onTogglePlanning 
+export function MessageCard({
+  message,
+  onToggleThinking,
+  onTogglePlanning
 }: MessageCardProps) {
   const {
     content,
@@ -33,15 +33,6 @@ export function MessageCard({
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
-        {/* 阶段展示 */}
-        {phases.map((phase, index) => (
-          <PhaseCard 
-            key={phase.id || `phase-${index}`} 
-            phase={phase} 
-            isActive={isStreaming && index === phases.length - 1}
-          />
-        ))}
-        
         {/* 意图分析思考过程 */}
         {thinkingProcess && (
           <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
@@ -62,7 +53,7 @@ export function MessageCard({
                 <ChevronDown className="w-4 h-4" />
               )}
             </button>
-            
+
             {!isThinkingCollapsed && (
               <div className="px-3 py-2 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700">
                 <pre className="text-xs text-gray-600 dark:text-gray-400 font-mono whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
@@ -75,7 +66,7 @@ export function MessageCard({
             )}
           </div>
         )}
-        
+
         {/* 任务规划思考过程 */}
         {planningProcess && (
           <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
@@ -96,7 +87,7 @@ export function MessageCard({
                 <ChevronDown className="w-4 h-4" />
               )}
             </button>
-            
+
             {!isPlanningCollapsed && (
               <div className="px-3 py-2 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700">
                 <pre className="text-xs text-gray-600 dark:text-gray-400 font-mono whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
@@ -109,10 +100,10 @@ export function MessageCard({
             )}
           </div>
         )}
-        
+
         {/* 工具执行列表 - 按顺序展示 */}
         {toolExecutions.map((tool, index) => (
-          <div 
+          <div
             key={`${tool.tool_name}-${tool.step}-${index}`}
             className="flex items-start gap-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800"
           >
@@ -121,7 +112,7 @@ export function MessageCard({
               {tool.status === 'failed' && <span className="text-red-600">❌</span>}
               {tool.status === 'failed_then_corrected' && <span className="text-yellow-600">⚠️→✅</span>}
             </div>
-            
+
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 text-sm font-medium text-blue-700 dark:text-blue-300">
                 <span>🔧</span>
@@ -132,13 +123,13 @@ export function MessageCard({
                   </span>
                 )}
               </div>
-              
+
               {tool.observation && (
                 <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
                   {tool.observation}
                 </div>
               )}
-              
+
               {tool.summary && (
                 <div className="mt-2 p-2 bg-white dark:bg-gray-800 rounded text-xs">
                   <pre className="whitespace-pre-wrap break-words">
@@ -146,7 +137,7 @@ export function MessageCard({
                   </pre>
                 </div>
               )}
-              
+
               {tool.correction && (
                 <div className="mt-2 p-2 bg-yellow-50 dark:bg-yellow-900/20 rounded text-xs border border-yellow-200 dark:border-yellow-800">
                   <div className="font-medium text-yellow-700 dark:text-yellow-300 mb-1">自动纠正：</div>
@@ -162,7 +153,7 @@ export function MessageCard({
             </div>
           </div>
         ))}
-        
+
         {/* 最终总结 */}
         {content && (
           <div className="pt-3 border-t border-gray-100 dark:border-gray-800">
@@ -174,7 +165,16 @@ export function MessageCard({
             </div>
           </div>
         )}
-        
+
+        {/* 阶段展示 - 移到内容之后，这样加载状态就在消息下方 */}
+        {phases.map((phase, index) => (
+          <PhaseCard
+            key={phase.id || `phase-${index}`}
+            phase={phase}
+            isActive={isStreaming && index === phases.length - 1}
+          />
+        ))}
+
         {/* 时间戳 */}
         <div className="text-[10px] text-muted-foreground/60">
           {new Date(timestamp).toLocaleTimeString()}

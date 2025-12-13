@@ -44,8 +44,9 @@ class BGEM3EmbeddingService:
             logger.info(f"加载BGE-M3 ONNX模型 (INT8量化): {self.model_path}")
             
             # 检查模型是否存在
-            if not os.path.exists(self.model_path):
-                logger.warning(f"模型路径不存在: {self.model_path}")
+            onnx_file = os.path.join(self.model_path, "model_quantized.onnx")
+            if not os.path.exists(self.model_path) or not os.path.exists(onnx_file):
+                logger.warning(f"模型文件不完整或不存在: {self.model_path}")
                 logger.info("尝试从HuggingFace下载INT8量化ONNX模型...")
                 self._download_and_convert_model()
             
@@ -62,7 +63,6 @@ class BGEM3EmbeddingService:
             
             self._model_loaded = True
             logger.info(f"✅ BGE-M3 INT8量化模型加载成功，维度: {self.dimension}")
-            logger.info(f"💡 INT8量化优势: 模型大小 570MB (vs 2.27GB FP32)，推理速度提升2-4倍")
             
         except Exception as e:
             logger.error(f"❌ 加载BGE-M3 INT8模型失败: {e}")
@@ -77,8 +77,6 @@ class BGEM3EmbeddingService:
             # 使用 AlpEge 的 INT8 量化 ONNX 版本
             onnx_model_id = "AlpEge/bge-m3-onnx-int8"
             logger.info(f"📦 从HuggingFace下载INT8量化ONNX模型: {onnx_model_id}")
-            logger.info("💡 INT8量化版本: 模型大小 570MB (vs 2.27GB FP32)")
-            logger.info("💡 性能优势: 推理速度提升2-4倍，精度损失<1%")
             
             # 创建目标目录
             os.makedirs(self.model_path, exist_ok=True)
@@ -100,7 +98,6 @@ class BGEM3EmbeddingService:
             logger.info(f"📁 模型文件: model_quantized.onnx (570MB INT8)")
             
         except Exception as e:
-            logger.error(f"❌ 下载INT8量化ONNX模型失败: {e}")
             logger.error(f"💡 提示: 如果网络问题，可以手动下载 AlpEge/bge-m3-onnx-int8 到 {self.model_path}")
             raise
     
@@ -204,17 +201,27 @@ class BGEM3EmbeddingService:
                 signal.alarm(30)
             
             try:
-                # ONNX 推理
-                with torch.no_grad():  # 禁用梯度计算，节省内存
-                    outputs = self.model(**inputs)
+                # ONNX 推理 - 直接使用底层 ONNX Runtime 会话，绕过 optimum 的 forward 检查
+                # optimum 可能会因为找不到 last_hidden_state 而报错
+                ort_session = self.model.model
+                
+                # 准备输入 (转为 numpy)
+                ort_inputs = {k: v.cpu().numpy() for k, v in inputs.items()}
+                
+                # 推理
+                ort_outputs = ort_session.run(None, ort_inputs)
+                
+                # 获取输出 (假定第一个输出是 token embeddings)
+                token_embeddings = torch.from_numpy(ort_outputs[0])
+                
             finally:
                 # 取消超时
                 if platform.system() != 'Windows':
                     signal.alarm(0)
                     signal.signal(signal.SIGALRM, old_handler)
             
-            # 平均池化
-            embeddings = self._mean_pooling(outputs, inputs['attention_mask'])
+            # 平均池化 (直接传入 tensor)
+            embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
             
             # 归一化
             embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
@@ -267,10 +274,16 @@ class BGEM3EmbeddingService:
             )
             
             # 批量ONNX推理
-            outputs = self.model(**inputs)
+            ort_session = self.model.model
+            ort_inputs = {k: v.cpu().numpy() for k, v in inputs.items()}
+            ort_outputs = ort_session.run(None, ort_inputs)
+            
+            # 转为 tensor
+            import torch
+            token_embeddings = torch.from_numpy(ort_outputs[0])
             
             # 平均池化
-            embeddings = self._mean_pooling(outputs, inputs['attention_mask'])
+            embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
             
             # 归一化
             import torch

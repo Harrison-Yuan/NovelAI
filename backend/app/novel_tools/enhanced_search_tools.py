@@ -133,22 +133,12 @@ async def semantic_search_tool(
                 error="作品不存在或无权访问"
             )
         
-        # 使用现有的Faiss混合搜索
-        from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-        cursor_indexer = await get_cursor_like_indexer()
+        # 全局索引已移除，建议使用双通道索引的 FAISS 搜索
+        logger.warning("semantic_search 依赖的全局索引已移除")
         
-        # 🔥 新增: 记录用户查询 (学习查询模式)
-        try:
-            await cursor_indexer.on_user_query(user.id, query)
-        except Exception as e:
-            logger.warning(f"记录用户查询失败: {e}")
-        
-        # 执行混合搜索 (BM25 + 向量)
-        raw_results = await cursor_indexer.search_local(
-            query=query,
-            work_id=work_id,
-            user_id=user.id,
-            limit=limit * 2  # 多获取一些,用于scope过滤
+        return ToolResult(
+            success=False,
+            error="全局索引已移除，此功能暂时不可用。请使用双通道索引的语义搜索功能。"
         )
         
         # 应用scope过滤

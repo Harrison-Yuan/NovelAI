@@ -15,7 +15,7 @@ from app.streaming.websocket_manager import connection_manager
 from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
-from app.langgraph_agent.memory_store import append_message, get_history
+from app.langgraph_agent.memory_store import append_message, get_history, get_sessions
 from app.services.cognee_client import (
     add_memory_entry,
     search_relevant_memories,
@@ -30,6 +30,84 @@ from app.core.timezone import isoformat
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+@router.get("/chat/history")
+async def get_chat_history(
+    work_id: str = Query(..., description="作品ID"),
+    session_id: str = Query(None, description="会话ID（可选）"),
+    limit: int = Query(20, description="返回消息数量"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取对话历史
+    
+    Args:
+        work_id: 作品ID
+        session_id: 会话ID（可选，如果不提供则返回该作品的所有历史）
+        limit: 返回的消息数量（默认20条）
+        
+    Returns:
+        历史消息列表
+    """
+    try:
+        user_id = str(current_user.id)
+        logger.info(
+            f"📜 获取对话历史: user_id={user_id}, work_id={work_id}, "
+            f"session_id={session_id}, limit={limit}"
+        )
+        history = await get_history(
+            user_id, 
+            work_id, 
+            session_id=session_id,
+            limit=limit
+        )
+        logger.info(f"✅ 获取到 {len(history)} 条历史消息")
+        
+        return {
+            "success": True,
+            "data": {
+                "messages": history,
+                "total": len(history),
+                "session_id": session_id
+            }
+        }
+    except Exception as e:
+        logger.error(f"获取对话历史失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/chat/sessions")
+async def get_chat_sessions(
+    work_id: str = Query(..., description="作品ID"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取作品的所有对话会话列表
+    
+    Args:
+        work_id: 作品ID
+        
+    Returns:
+        会话列表，包含每个会话的元数据
+    """
+    try:
+        user_id = str(current_user.id)
+        logger.info(f"📋 获取会话列表: user_id={user_id}, work_id={work_id}")
+        
+        sessions = await get_sessions(user_id, work_id)
+        logger.info(f"✅ 获取到 {len(sessions)} 个会话")
+        
+        return {
+            "success": True,
+            "data": {
+                "sessions": sessions,
+                "total": len(sessions)
+            }
+        }
+    except Exception as e:
+        logger.error(f"获取会话列表失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 def sanitize_for_json(data: Any) -> Any:
@@ -337,7 +415,12 @@ async def handle_agent_message(
         logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
         
         # 保存用户消息到对话历史（按作品隔离，短期记忆）
-        append_message(user_id, work_id, "user", user_input)
+        logger.info(f"💾 准备保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
+        try:
+            await append_message(user_id, work_id, "user", user_input, session_id=session_id)
+            logger.info(f"✅ 用户消息已保存到数据库")
+        except Exception as save_error:
+            logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
 
         # 将用户输入写入 Cognee 作为长期记忆（世界观/人物/时间线线索）
         try:
@@ -399,7 +482,7 @@ async def handle_agent_message(
         context_store.set(session_id, db, user)
         
         # 获取对话历史（按作品隔离，最近10条）
-        conversation_history = get_history(user_id, work_id, limit=10)
+        conversation_history = await get_history(user_id, work_id, limit=10)
         
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
@@ -432,7 +515,7 @@ async def handle_agent_message(
         
         # 保存 AI 回复到对话历史（按作品隔离）
         if final_output:
-            append_message(user_id, work_id, "assistant", final_output)
+            await append_message(user_id, work_id, "assistant", final_output, session_id=session_id)
 
             # 将 AI 回复写入 Cognee，作为可检索的世界观/剧情信息
             try:
@@ -624,6 +707,22 @@ async def sse_event_generator(
         # 创建一个轻量级用户对象用于 AgentContext
         user = TokenUser(id=user_id, email=None, name=None)
         
+        # 💾 保存用户消息到对话历史（后台执行，不阻塞响应）
+        work_id = context_data.get('work_id', '')
+        if work_id:
+            async def save_message():
+                try:
+                    logger.info(f"💾 后台保存用户消息: user_id={user_id}, work_id={work_id}")
+                    await append_message(user_id, work_id, "user", user_input, session_id=session_id)
+                    logger.info(f"✅ 用户消息已保存到数据库")
+                except Exception as save_error:
+                    logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
+            
+            # 创建后台任务，不等待完成
+            asyncio.create_task(save_message())
+        else:
+            logger.warning(f"⚠️  未提供 work_id，跳过保存消息")
+        
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
@@ -636,17 +735,12 @@ async def sse_event_generator(
         # 获取 Agent 图
         graph = get_agent_graph()
         
-        # Cursor 策略 - 项目打开时检查和预热索引
-        try:
-            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-            cursor_indexer = await get_cursor_like_indexer()
-            await cursor_indexer.on_conversation_start(user_id, novel_context.work_id)
-            logger.info(f"✅ Cursor 项目打开策略已执行: {novel_context.work_id}")
-        except Exception as e:
-            logger.warning(f"Cursor 项目打开策略失败: {e}")
+        # 全局索引已移除，不再需要项目打开策略
+        # 双通道索引会在需要时自动初始化
         
         # 发送 session_start 事件
         yield sse_event("session_start", session_id=session_id, user_input=user_input)
+        
         
         # 跟踪当前阶段
         current_phase = None
@@ -861,17 +955,13 @@ async def sse_event_generator(
         if current_phase:
             yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
         
-        # Cursor-like 索引 - 对话结束时批量处理
-        try:
-            from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-            cursor_indexer = await get_cursor_like_indexer()
-            await cursor_indexer.on_conversation_end(user_id, novel_context.work_id)
-        except Exception as e:
-            logger.warning(f"智能索引批量处理失败: {e}")
+        # 全局索引已移除，不再需要批量处理
+        # 双通道索引在章节提取时已完成索引
         
         # 发送 session_end 事件
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
         yield sse_event("session_end", total_duration_ms=int(total_duration))
+        
         
         logger.info(f"SSE stream completed: session={session_id}")
     

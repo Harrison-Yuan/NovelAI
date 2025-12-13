@@ -253,7 +253,7 @@ async def adjust_chapter_with_outline(
         调整结果
     """
     try:
-        logger.info(f"🔧 自动调整章节 {chapter_id}")
+        logger.debug(f"自动调整章节 {chapter_id}")
         
         # 1. 检测冲突
         conflict_result = await check_outline_conflicts_after_creation(

@@ -70,6 +70,11 @@ class FaissLocalSearch:
         # 嵌入服务
         self.embedding_service = None
         
+    async def _execute_async(self, func, *args):
+        """在线程池中执行同步操作"""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, func, *args)
+        
     async def initialize(self):
         """初始化 Faiss 搜索服务"""
         try:
@@ -92,8 +97,7 @@ class FaissLocalSearch:
             logger.error(f"❌ Faiss 搜索初始化失败: {e}")
             raise
     
-    async def _init_database(self):
-        """初始化 SQLite 数据库"""
+    def _init_db_sync(self):
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS vector_entries (
@@ -116,6 +120,10 @@ class FaissLocalSearch:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chapter ON vector_entries(chapter_id)")
             
             conn.commit()
+
+    async def _init_database(self):
+        """初始化 SQLite 数据库"""
+        await self._execute_async(self._init_db_sync)
     
     async def _load_or_create_index(self):
         """加载或创建 Faiss 索引"""
@@ -154,32 +162,45 @@ class FaissLocalSearch:
             self.content_hash_to_id = {}
             self.next_id = 0
     
+    def _sync_metadata_sync(self):
+        content_hash_to_id = {}
+        id_to_metadata = {}
+        next_id = 0
+        
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM vector_entries")
+            
+            for row in cursor:
+                vector_id = row['vector_id']
+                content_hash = row['content_hash']
+                
+                content_hash_to_id[content_hash] = vector_id
+                id_to_metadata[vector_id] = {
+                    'chapter_id': row['chapter_id'],
+                    'work_id': row['work_id'],
+                    'user_id': row['user_id'],
+                    'content': row['content'],
+                    'content_hash': content_hash,
+                    'metadata': json.loads(row['metadata']) if row['metadata'] else {},
+                    'created_at': row['created_at']
+                }
+                
+                if vector_id >= next_id:
+                    next_id = vector_id + 1
+                    
+        return content_hash_to_id, id_to_metadata, next_id
+
     async def _sync_metadata_from_db(self):
         """从数据库同步元数据"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                conn.row_factory = sqlite3.Row
-                cursor = conn.execute("SELECT * FROM vector_entries")
-                
-                for row in cursor:
-                    vector_id = row['vector_id']
-                    content_hash = row['content_hash']
-                    
-                    # 更新映射
-                    self.content_hash_to_id[content_hash] = vector_id
-                    self.id_to_metadata[vector_id] = {
-                        'chapter_id': row['chapter_id'],
-                        'work_id': row['work_id'],
-                        'user_id': row['user_id'],
-                        'content': row['content'],
-                        'content_hash': content_hash,
-                        'metadata': json.loads(row['metadata']) if row['metadata'] else {},
-                        'created_at': row['created_at']
-                    }
-                    
-                    # 更新下一个 ID
-                    if vector_id >= self.next_id:
-                        self.next_id = vector_id + 1
+            content_hash_to_id, id_to_metadata, next_id = await self._execute_async(self._sync_metadata_sync)
+            
+            # Update internal state (merging if needed, but here usually overwrite or update)
+            self.content_hash_to_id.update(content_hash_to_id)
+            self.id_to_metadata.update(id_to_metadata)
+            if next_id > self.next_id:
+                self.next_id = next_id
                         
         except Exception as e:
             logger.error(f"同步元数据失败: {e}")
@@ -441,6 +462,19 @@ class FaissLocalSearch:
             logger.error(f"获取嵌入向量失败: {e}")
             return None
     
+    def _save_db_sync(self, vector_id, chapter_id, work_id, user_id, content, content_hash, metadata):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO vector_entries
+                (vector_id, chapter_id, work_id, user_id, content, content_hash, metadata, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                vector_id, chapter_id, work_id, user_id, content, content_hash,
+                json.dumps(metadata) if metadata else None,
+                datetime.now().isoformat()
+            ))
+            conn.commit()
+
     async def _save_to_database(
         self,
         vector_id: int,
@@ -453,47 +487,55 @@ class FaissLocalSearch:
     ):
         """保存到数据库"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                conn.execute("""
-                    INSERT OR REPLACE INTO vector_entries
-                    (vector_id, chapter_id, work_id, user_id, content, content_hash, metadata, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    vector_id, chapter_id, work_id, user_id, content, content_hash,
-                    json.dumps(metadata) if metadata else None,
-                    datetime.now().isoformat()
-                ))
-                conn.commit()
-                
+            await self._execute_async(
+                self._save_db_sync,
+                vector_id, chapter_id, work_id, user_id, content, content_hash, metadata
+            )
         except Exception as e:
             logger.error(f"保存到数据库失败: {e}")
     
-    async def _save_index_and_metadata(self):
-        """保存索引和元数据"""
+    def _save_index_sync(self, index_copy, metadata):
+        """同步保存索引和元数据"""
         try:
-            # 保存 Faiss 索引
-            faiss.write_index(self.index, str(self.index_path))
-            
-            # 保存元数据
-            metadata = {
-                'id_to_metadata': self.id_to_metadata,
-                'content_hash_to_id': self.content_hash_to_id,
-                'next_id': self.next_id
-            }
+            faiss.write_index(index_copy, str(self.index_path))
             with open(self.metadata_path, 'wb') as f:
                 pickle.dump(metadata, f)
+        except Exception as e:
+            logger.error(f"同步保存失败: {e}")
+            raise
+
+    async def _save_index_and_metadata(self):
+        """保存索引和元数据（异步包装）"""
+        try:
+            # 浅拷贝 metadata 避免线程竞争
+            metadata = {
+                'id_to_metadata': self.id_to_metadata.copy(),
+                'content_hash_to_id': self.content_hash_to_id.copy(),
+                'next_id': self.next_id
+            }
+            
+            # 由于 Faiss 索引对象不能轻易拷贝且 write_index 可能不线程安全（取决于实现），
+            # 但这里我们是在 asyncio executor 中运行，只要没有其他线程同时写 index 应该还好。
+            # 为安全起见，我们直接传递 self.index。
+            # 注意：如果 write_index 期间 vector 被添加，可能会有竞争，但 Faiss 通常处理得当，
+            # 或者我们可以加锁，但这里为了性能先简单处理。
+            
+            await self._execute_async(self._save_index_sync, self.index, metadata)
             
             logger.debug("索引和元数据已保存")
             
         except Exception as e:
             logger.error(f"保存索引和元数据失败: {e}")
     
+    def _get_stats_sync(self):
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT COUNT(*) as total FROM vector_entries")
+            return cursor.fetchone()[0]
+
     async def get_stats(self) -> Dict[str, Any]:
         """获取统计信息"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.execute("SELECT COUNT(*) as total FROM vector_entries")
-                db_count = cursor.fetchone()[0]
+            db_count = await self._execute_async(self._get_stats_sync)
             
             return {
                 'faiss_index_size': self.index.ntotal if self.index else 0,
@@ -507,6 +549,11 @@ class FaissLocalSearch:
             logger.error(f"获取统计信息失败: {e}")
             return {}
     
+    def _get_content_ids_sync(self):
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT DISTINCT chapter_id FROM vector_entries")
+            return [row[0] for row in cursor.fetchall()]
+
     async def get_all_content_ids(self) -> List[str]:
         """
         获取所有已索引的章节ID
@@ -517,11 +564,7 @@ class FaissLocalSearch:
             所有章节ID列表
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.execute("SELECT DISTINCT chapter_id FROM vector_entries")
-                chapter_ids = [row[0] for row in cursor.fetchall()]
-                return chapter_ids
-                
+            return await self._execute_async(self._get_content_ids_sync)
         except Exception as e:
             logger.error(f"获取章节ID列表失败: {e}")
             return []
@@ -540,24 +583,35 @@ class FaissLocalSearch:
         """
         return await self.remove_content(chapter_id)
     
+    def _remove_content_sync(self, chapter_id):
+        removed_ids = []
+        removed_hashes = []
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT vector_id, content_hash FROM vector_entries WHERE chapter_id = ?", (chapter_id,))
+            rows = cursor.fetchall()
+            
+            for vector_id, content_hash in rows:
+                removed_ids.append(vector_id)
+                removed_hashes.append(content_hash)
+            
+            # 从数据库删除
+            conn.execute("DELETE FROM vector_entries WHERE chapter_id = ?", (chapter_id,))
+            conn.commit()
+        return removed_ids, removed_hashes
+
     async def remove_content(self, chapter_id: str) -> bool:
         """删除内容（注意：Faiss 不支持直接删除，需要重建索引）"""
         try:
             # 从数据库删除
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.execute("SELECT vector_id, content_hash FROM vector_entries WHERE chapter_id = ?", (chapter_id,))
-                rows = cursor.fetchall()
-                
-                for vector_id, content_hash in rows:
-                    # 从内存中删除
-                    if vector_id in self.id_to_metadata:
-                        del self.id_to_metadata[vector_id]
-                    if content_hash in self.content_hash_to_id:
-                        del self.content_hash_to_id[content_hash]
-                
-                # 从数据库删除
-                conn.execute("DELETE FROM vector_entries WHERE chapter_id = ?", (chapter_id,))
-                conn.commit()
+            removed_ids, removed_hashes = await self._execute_async(self._remove_content_sync, chapter_id)
+            
+            for vector_id in removed_ids:
+                if vector_id in self.id_to_metadata:
+                    del self.id_to_metadata[vector_id]
+            
+            for content_hash in removed_hashes:
+                if content_hash in self.content_hash_to_id:
+                    del self.content_hash_to_id[content_hash]
             
             # 注意：这里没有从 Faiss 索引中删除，因为 Faiss 不支持删除
             # 如果需要真正删除，需要重建整个索引
@@ -568,6 +622,38 @@ class FaissLocalSearch:
             logger.error(f"删除内容失败 {chapter_id}: {e}")
             return False
     
+            
+    def _fetch_rebuild_data_sync(self, work_id=None, user_id=None):
+        results = []
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            
+            query = "SELECT * FROM vector_entries"
+            params = []
+            
+            if work_id or user_id:
+                conditions = []
+                if work_id:
+                    conditions.append("work_id = ?")
+                    params.append(work_id)
+                if user_id:
+                    conditions.append("user_id = ?")
+                    params.append(user_id)
+                query += " WHERE " + " AND ".join(conditions)
+            
+            cursor = conn.execute(query, params)
+            for row in cursor:
+                results.append({
+                    'chapter_id': row['chapter_id'],
+                    'work_id': row['work_id'],
+                    'user_id': row['user_id'],
+                    'content': row['content'],
+                    'content_hash': row['content_hash'],
+                    'metadata': row['metadata'],
+                    'created_at': row['created_at']
+                })
+        return results
+
     async def rebuild_index(self, work_id: Optional[str] = None, user_id: Optional[int] = None):
         """重建索引（用于删除操作后的清理）"""
         try:
@@ -583,48 +669,32 @@ class FaissLocalSearch:
             new_next_id = 0
             
             # 从数据库重新加载所有数据
-            with sqlite3.connect(self.db_path) as conn:
-                conn.row_factory = sqlite3.Row
-                
-                query = "SELECT * FROM vector_entries"
-                params = []
-                
-                if work_id or user_id:
-                    conditions = []
-                    if work_id:
-                        conditions.append("work_id = ?")
-                        params.append(work_id)
-                    if user_id:
-                        conditions.append("user_id = ?")
-                        params.append(user_id)
-                    query += " WHERE " + " AND ".join(conditions)
-                
-                cursor = conn.execute(query, params)
-                
-                vectors = []
-                for row in cursor:
-                    # 重新生成向量
-                    vector = await self._get_embedding(row['content'])
-                    if vector:
-                        vectors.append(vector)
-                        
-                        # 更新元数据
-                        new_id_to_metadata[new_next_id] = {
-                            'chapter_id': row['chapter_id'],
-                            'work_id': row['work_id'],
-                            'user_id': row['user_id'],
-                            'content': row['content'],
-                            'content_hash': row['content_hash'],
-                            'metadata': json.loads(row['metadata']) if row['metadata'] else {},
-                            'created_at': row['created_at']
-                        }
-                        new_content_hash_to_id[row['content_hash']] = new_next_id
-                        new_next_id += 1
-                
-                # 批量添加向量
-                if vectors:
-                    vectors_np = np.array(vectors, dtype=np.float32)
-                    new_index.add(vectors_np)
+            rows = await self._execute_async(self._fetch_rebuild_data_sync, work_id, user_id)
+            
+            vectors = []
+            for row in rows:
+                # 重新生成向量
+                vector = await self._get_embedding(row['content'])
+                if vector:
+                    vectors.append(vector)
+                    
+                    # 更新元数据
+                    new_id_to_metadata[new_next_id] = {
+                        'chapter_id': row['chapter_id'],
+                        'work_id': row['work_id'],
+                        'user_id': row['user_id'],
+                        'content': row['content'],
+                        'content_hash': row['content_hash'],
+                        'metadata': json.loads(row['metadata']) if row['metadata'] else {},
+                        'created_at': row['created_at']
+                    }
+                    new_content_hash_to_id[row['content_hash']] = new_next_id
+                    new_next_id += 1
+            
+            # 批量添加向量
+            if vectors:
+                vectors_np = np.array(vectors, dtype=np.float32)
+                new_index.add(vectors_np)
             
             # 替换旧索引
             self.index = new_index

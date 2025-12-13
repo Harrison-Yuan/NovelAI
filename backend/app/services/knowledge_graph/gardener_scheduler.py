@@ -33,12 +33,13 @@ class GardenerScheduler:
         
         logger.info(f"🌱 园丁调度器初始化: 每 {trigger_interval} 章触发一次维护")
     
-    async def on_chapter_processed(self, chapter_id: str):
+    async def on_chapter_processed(self, chapter_id: str, work_id: str):
         """
         章节处理完成时调用
         
         Args:
             chapter_id: 处理完成的章节ID
+            work_id: 作品ID
         """
         self.chapter_counter += 1
         
@@ -48,22 +49,23 @@ class GardenerScheduler:
             logger.info(f"🌱 触发园丁维护 (已处理 {self.chapter_counter} 章)")
             
             # 异步执行维护任务（不阻塞主流程）
-            asyncio.create_task(self._run_maintenance_async(chapter_id))
+            asyncio.create_task(self._run_maintenance_async(chapter_id, work_id))
             
             # 重置计数器
             self.chapter_counter = 0
             self.last_trigger_chapter = chapter_id
     
-    async def _run_maintenance_async(self, chapter_id: str):
+    async def _run_maintenance_async(self, chapter_id: str, work_id: str):
         """
         异步执行维护任务
         
         Args:
             chapter_id: 触发维护的章节ID
+            work_id: 作品ID
         """
         try:
             gardener = await get_gardener_agent()
-            report = await gardener.run_maintenance(chapter_id)
+            report = await gardener.run_maintenance(work_id, chapter_id)
             
             logger.info(f"✅ 园丁维护完成")
             logger.debug(f"   维护报告: {report}")
@@ -71,12 +73,13 @@ class GardenerScheduler:
         except Exception as e:
             logger.error(f"❌ 园丁维护失败: {e}", exc_info=True)
     
-    async def trigger_manual_maintenance(self, chapter_id: str):
+    async def trigger_manual_maintenance(self, chapter_id: str, work_id: str):
         """
         手动触发维护任务
         
         Args:
             chapter_id: 当前章节ID
+            work_id: 作品ID
             
         Returns:
             维护报告
@@ -84,7 +87,7 @@ class GardenerScheduler:
         logger.info(f"🌱 手动触发园丁维护 (章节: {chapter_id})")
         
         gardener = await get_gardener_agent()
-        report = await gardener.run_maintenance(chapter_id)
+        report = await gardener.run_maintenance(work_id, chapter_id)
         
         self.last_trigger_chapter = chapter_id
         

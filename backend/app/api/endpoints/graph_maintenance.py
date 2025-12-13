@@ -20,6 +20,7 @@ router = APIRouter(prefix="/graph/maintenance", tags=["图维护"])
 @router.post("/trigger-gardener")
 async def trigger_gardener(
     chapter_id: str,
+    work_id: str,
     background_tasks: BackgroundTasks
 ) -> Dict[str, Any]:
     """
@@ -38,7 +39,8 @@ async def trigger_gardener(
         # 在后台执行维护任务
         background_tasks.add_task(
             scheduler.trigger_manual_maintenance,
-            chapter_id
+            chapter_id,
+            work_id
         )
         
         return {
@@ -53,7 +55,7 @@ async def trigger_gardener(
 
 
 @router.get("/data-quality-report")
-async def get_data_quality_report() -> Dict[str, Any]:
+async def get_data_quality_report(work_id: str) -> Dict[str, Any]:
     """
     获取数据质量报告
     
@@ -65,7 +67,7 @@ async def get_data_quality_report() -> Dict[str, Any]:
     """
     try:
         gardener = await get_gardener_agent()
-        report = await gardener.get_data_quality_report()
+        report = await gardener.get_data_quality_report(work_id)
         
         return {
             "success": True,
@@ -103,6 +105,7 @@ async def get_scheduler_status() -> Dict[str, Any]:
 async def merge_entities(
     source_name: str,
     target_name: str,
+    work_id: str,
     entity_type: str = "Person"
 ) -> Dict[str, Any]:
     """
@@ -111,13 +114,14 @@ async def merge_entities(
     Args:
         source_name: 源实体名称（将被删除）
         target_name: 目标实体名称（保留）
+        work_id: 作品ID
         entity_type: 实体类型（Person/Location/Item）
         
     Returns:
         合并结果
     """
     try:
-        kuzu_client = await get_kuzu_client()
+        kuzu_client = await get_kuzu_client(work_id)
         
         if entity_type == "Person":
             success = await kuzu_client.merge_persons(source_name, target_name)
@@ -147,6 +151,7 @@ async def merge_entities(
 async def add_alias(
     alias: str,
     canonical_name: str,
+    work_id: str,
     entity_type: str = "Person",
     chapter_id: str = "manual"
 ) -> Dict[str, Any]:
@@ -156,6 +161,7 @@ async def add_alias(
     Args:
         alias: 别名
         canonical_name: 规范名称
+        work_id: 作品ID
         entity_type: 实体类型
         chapter_id: 章节ID
         
@@ -163,7 +169,7 @@ async def add_alias(
         添加结果
     """
     try:
-        kuzu_client = await get_kuzu_client()
+        kuzu_client = await get_kuzu_client(work_id)
         success = await kuzu_client.add_alias(
             alias=alias,
             canonical_name=canonical_name,
@@ -190,6 +196,7 @@ async def add_alias(
 @router.get("/resolve-alias")
 async def resolve_alias(
     name: str,
+    work_id: str,
     entity_type: str = "Person"
 ) -> Dict[str, Any]:
     """
@@ -197,13 +204,14 @@ async def resolve_alias(
     
     Args:
         name: 待解析的名称
+        work_id: 作品ID
         entity_type: 实体类型
         
     Returns:
         规范名称
     """
     try:
-        kuzu_client = await get_kuzu_client()
+        kuzu_client = await get_kuzu_client(work_id)
         canonical_name = await kuzu_client.resolve_alias(name, entity_type)
         
         return {
@@ -221,15 +229,18 @@ async def resolve_alias(
 
 
 @router.delete("/orphan-nodes")
-async def delete_orphan_nodes() -> Dict[str, Any]:
+async def delete_orphan_nodes(work_id: str) -> Dict[str, Any]:
     """
     删除所有孤岛节点
+    
+    Args:
+        work_id: 作品ID
     
     Returns:
         删除结果
     """
     try:
-        kuzu_client = await get_kuzu_client()
+        kuzu_client = await get_kuzu_client(work_id)
         
         # 检测孤岛节点
         orphans = await kuzu_client.detect_orphan_nodes()

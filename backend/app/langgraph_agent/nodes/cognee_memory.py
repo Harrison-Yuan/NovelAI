@@ -27,40 +27,27 @@ async def retrieve_cognee_memory_node(state: AgentState) -> Dict[str, Any]:
     Returns:
         更新的状态字段
     """
-    logger.info("🧠 开始从 Cognee 检索记忆")
+    logger.debug("开始从 Cognee 检索记忆")
     
     user_id = state.get("user_id")
     work_id = state.get("current_work_id")
     user_input = state.get("user_input")
     thoughts = state.get("thoughts", [])
     
-    # Initialize cognee_context and context (if it's expected to be updated)
+    # Initialize empty cognee_context (Cognee integration not yet implemented)
     cognee_context = {
         "retrieved": False,
         "count": 0,
-        "snippets": []
+        "snippets": [],
+        "preferences": [],
+        "relevant_conversations": [],
+        "relevant_decisions": []
     }
-    context = state.get("context", {}) # Assuming context might exist in state or needs to be initialized
     
     try:
-        # 直接使用导入的 cognee_client 模块
-        # from app.services import cognee_client  # Already imported at top
-        
-        # 构建查询
-        query_text = user_input
-        
-        # 如果有作品上下文，添加到查询中
-        if work_id:
-            cognee_context["relevant_decisions"] = results[2] or []
-        
-        # 记录检索结果
-        thoughts.append(
-            f"Cognee 检索: {len(cognee_context['preferences'])} 偏好, "
-            f"{len(cognee_context['relevant_conversations'])} 对话, "
-            f"{len(cognee_context['relevant_decisions'])} 决策"
-        )
-        
-        logger.info(f"✅ Cognee 检索完成")
+        # TODO: Implement actual Cognee memory retrieval
+        # For now, return empty context
+        logger.debug("Cognee 检索完成（暂未实现）")
         
     except Exception as e:
         logger.error(f"Cognee 检索失败: {e}")
@@ -84,7 +71,7 @@ async def store_cognee_memory_node(state: AgentState) -> Dict[str, Any]:
     Returns:
         更新的状态字段
     """
-    logger.info("💾 开始存储对话到 Cognee")
+    logger.debug("开始存储对话到 Cognee")
     
     user_id = state.get("user_id")
     work_id = state.get("current_work_id")

@@ -26,9 +26,11 @@ async def get_graph_relationships(
     包含：Person（人物）、Location（地点）、Event（事件）节点
     以及它们之间的各种关系
     """
+    logger.info(f"📊 收到关系图谱请求: work_id={work_id}, user_id={current_user.id}")
+    
     try:
         # 获取 KùzuDB 客户端
-        kuzu_client = await get_kuzu_client()
+        kuzu_client = await get_kuzu_client(work_id)
         
         nodes = []
         edges = []
@@ -41,19 +43,20 @@ async def get_graph_relationships(
             RETURN DISTINCT p.name, p.gender, p.description
             """
             
-            persons_result = kuzu_client.conn.execute(persons_query)
+            persons_result = await kuzu_client.execute_query(persons_query)
             
-            while persons_result.has_next():
-                row = persons_result.get_next()
-                node_id = f"person_{row[0]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in persons_result:
+                name = row_dict.get('p.name')
+                node_id = f"person_{name}"
                 
                 if node_id not in node_ids:
                     nodes.append({
                         'id': node_id,
-                        'name': row[0],
+                        'name': name,
                         'type': 'person',
-                        'gender': row[1] or '未知',
-                        'description': row[2] or ''
+                        'gender': row_dict.get('p.gender') or '未知',
+                        'description': row_dict.get('p.description') or ''
                     })
                     node_ids.add(node_id)
         except Exception as e:
@@ -66,19 +69,20 @@ async def get_graph_relationships(
             RETURN DISTINCT l.name, l.type, l.description
             """
             
-            locations_result = kuzu_client.conn.execute(locations_query)
+            locations_result = await kuzu_client.execute_query(locations_query)
             
-            while locations_result.has_next():
-                row = locations_result.get_next()
-                node_id = f"location_{row[0]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in locations_result:
+                name = row_dict.get('l.name')
+                node_id = f"location_{name}"
                 
                 if node_id not in node_ids:
                     nodes.append({
                         'id': node_id,
-                        'name': row[0],
+                        'name': name,
                         'type': 'location',
-                        'location_type': row[1] or '未知',
-                        'description': row[2] or ''
+                        'location_type': row_dict.get('l.type') or '未知',
+                        'description': row_dict.get('l.description') or ''
                     })
                     node_ids.add(node_id)
         except Exception as e:
@@ -92,21 +96,23 @@ async def get_graph_relationships(
             LIMIT 50
             """
             
-            events_result = kuzu_client.conn.execute(events_query)
+            events_result = await kuzu_client.execute_query(events_query)
             
-            while events_result.has_next():
-                row = events_result.get_next()
-                node_id = f"event_{row[0]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in events_result:
+                event_id = row_dict.get('e.id')
+                summary = row_dict.get('e.summary') or ''
+                node_id = f"event_{event_id}"
                 
                 if node_id not in node_ids:
                     nodes.append({
                         'id': node_id,
-                        'name': row[1][:30] + '...' if len(row[1]) > 30 else row[1],
+                        'name': summary[:30] + '...' if len(summary) > 30 else summary,
                         'type': 'event',
-                        'summary': row[1] or '',
-                        'chapter_id': row[2] or '',
-                        'importance': row[3] or 5,
-                        'location_text': row[4] or ''  # 新增：普通地点文本
+                        'summary': summary,
+                        'chapter_id': row_dict.get('e.chapter_id') or '',
+                        'importance': row_dict.get('e.importance') or 5,
+                        'location_text': row_dict.get('e.location_text') or ''
                     })
                     node_ids.add(node_id)
         except Exception as e:
@@ -120,25 +126,28 @@ async def get_graph_relationships(
             RETURN DISTINCT a.name, b.name, r.type, r.summary, r.intensity
             """
             
-            interact_result = kuzu_client.conn.execute(interact_query)
+            interact_result = await kuzu_client.execute_query(interact_query)
             
             edge_index = 0  # 添加边索引
-            while interact_result.has_next():
-                row = interact_result.get_next()
-                source_id = f"person_{row[0]}"
-                target_id = f"person_{row[1]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in interact_result:
+                source_name = row_dict.get('a.name')
+                target_name = row_dict.get('b.name')
+                source_id = f"person_{source_name}"
+                target_id = f"person_{target_name}"
                 
                 if source_id in node_ids and target_id in node_ids:
                     edge_index += 1
+                    rel_type = row_dict.get('r.type') or "Unknown"
                     edges.append({
-                        "id": f"{source_id}-{target_id}-{row[2]}-{edge_index}",  # 添加索引确保唯一性
+                        "id": f"{source_id}-{target_id}-{rel_type}-{edge_index}",
                         "source": source_id,
                         "target": target_id,
                         "type": "interact",
-                        "relationship_type": row[2] or "Unknown",
-                        "relationship_label": row[2] or "关系",
-                        "summary": row[3] or "",
-                        "strength": row[4] or 5
+                        "relationship_type": rel_type,
+                        "relationship_label": rel_type or "关系",
+                        "summary": row_dict.get('r.summary') or "",
+                        "strength": row_dict.get('r.intensity') or 5
                     })
         except Exception as e:
             logger.warning(f"查询人物关系失败: {e}")
@@ -151,13 +160,15 @@ async def get_graph_relationships(
             RETURN DISTINCT p.name, l.name
             """
             
-            located_result = kuzu_client.conn.execute(located_query)
+            located_result = await kuzu_client.execute_query(located_query)
             
             edge_index = 0
-            while located_result.has_next():
-                row = located_result.get_next()
-                source_id = f"person_{row[0]}"
-                target_id = f"location_{row[1]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in located_result:
+                person_name = row_dict.get('p.name')
+                location_name = row_dict.get('l.name')
+                source_id = f"person_{person_name}"
+                target_id = f"location_{location_name}"
                 
                 if source_id in node_ids and target_id in node_ids:
                     edge_index += 1
@@ -182,13 +193,15 @@ async def get_graph_relationships(
             LIMIT 100
             """
             
-            participated_result = kuzu_client.conn.execute(participated_query)
+            participated_result = await kuzu_client.execute_query(participated_query)
             
             edge_index = 0
-            while participated_result.has_next():
-                row = participated_result.get_next()
-                source_id = f"person_{row[0]}"
-                target_id = f"event_{row[1]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in participated_result:
+                person_name = row_dict.get('p.name')
+                event_id = row_dict.get('e.id')
+                source_id = f"person_{person_name}"
+                target_id = f"event_{event_id}"
                 
                 if source_id in node_ids and target_id in node_ids:
                     edge_index += 1
@@ -198,7 +211,7 @@ async def get_graph_relationships(
                         'target': target_id,
                         'type': 'participated',
                         'relationship_type': 'other',
-                        'relationship_label': row[2] or '参与',
+                        'relationship_label': row_dict.get('r.role') or '参与',
                         'description': '',
                         'strength': 4,
                     })
@@ -213,13 +226,15 @@ async def get_graph_relationships(
             LIMIT 100
             """
             
-            happened_at_result = kuzu_client.conn.execute(happened_at_query)
+            happened_at_result = await kuzu_client.execute_query(happened_at_query)
             
             edge_index = 0
-            while happened_at_result.has_next():
-                row = happened_at_result.get_next()
-                source_id = f"event_{row[0]}"
-                target_id = f"location_{row[1]}"
+            # execute_query 现在返回 List[Dict]
+            for row_dict in happened_at_result:
+                event_id = row_dict.get('e.id')
+                location_name = row_dict.get('l.name')
+                source_id = f"event_{event_id}"
+                target_id = f"location_{location_name}"
                 
                 if source_id in node_ids and target_id in node_ids:
                     edge_index += 1

@@ -95,8 +95,5 @@ def register_novel_tools():
         logger.info(f"📋 {category}: {', '.join(tools)}")
     
     logger.info(f"")
-    logger.info(f"✨ 工具数量：{registered_count} 个（从16个精简到10个）")
-    logger.info(f"✨ 核心理念：一个工具解决一类问题")
-    logger.info(f"✨ 章节查询：统一使用 get_chapter_detail")
-    logger.info(f"✨ 已移除：5个冗余工具（query_chapter_content, query_entities, query_events, query_conflicts, query_graph_conflicts）")
+    # 移除描述性日志，保持简洁
     return registered_count

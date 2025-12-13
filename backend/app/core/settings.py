@@ -140,6 +140,8 @@ settings = get_settings()
 # 直接使用原始环境变量名
 # 环境相关常量
 ENV = settings.get("ENV", "development", str)
+if ENV == "dev":
+    ENV = "development"
 DEBUG = settings.get("AINOVEL_DEBUG", ENV == "development", bool)
 
 # 项目基本信息

@@ -181,7 +181,7 @@ async def create_chapter_with_quality_assurance(
         # ==================== 6. 保存最终内容 ====================
         
         if fix_result.iterations > 0:
-            logger.info(f"📝 更新章节内容...")
+            logger.debug(f"更新章节内容...")
             
             chapter.content = fix_result.final_content
             chapter.word_count = len(fix_result.final_content)

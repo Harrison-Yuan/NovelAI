@@ -281,7 +281,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 
                 if missing_context:
                     logger.warning(f"⚠️ 缺少必要上下文: {', '.join(missing_context)}")
-                    logger.info("💡 建议: 在生成前先检索相关设定以提高质量")
+                    logger.debug("建议: 在生成前先检索相关设定以提高质量")
                     # 注意: 这里只是警告,不强制中断,因为有些场景可能不需要所有上下文
         
         # 添加上下文信息到工具参数
@@ -447,7 +447,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 
                 # 如果是严重错误,尝试自我纠正
                 if validation_result.is_critical():
-                    logger.info("🔧 尝试自我纠正...")
+                    logger.debug("尝试自我纠正...")
                     correction = await self_correct(
                         task=current_task,
                         error=validation_result.reason,

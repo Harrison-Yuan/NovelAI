@@ -664,8 +664,8 @@ semantic_search(query="主角能力的提升", scope={{}})
         full_response = "".join(planning_chunks)
         
         # 🔥 调试日志
-        logger.info(f"🔥 [DEBUG] LLM 原始响应长度: {len(full_response)}")
-        logger.info(f"🔥 [DEBUG] LLM 响应前200字符: {full_response[:200]}")
+        logger.debug(f"LLM 原始响应长度: {len(full_response)}")
+        logger.debug(f"LLM 响应前200字符: {full_response[:200]}")
         
         try:
             # 尝试提取 JSON（可能被包裹在 markdown 代码块中）
@@ -697,9 +697,9 @@ semantic_search(query="主角能力的提升", scope={{}})
             tasks_data = result.get("tasks", [])
             
             # 🔥 调试日志
-            logger.info(f"🔥 [DEBUG] 原始任务数量: {len(tasks_data)}")
+            logger.debug(f"原始任务数量: {len(tasks_data)}")
             if tasks_data:
-                logger.info(f"🔥 [DEBUG] 第一个任务: {tasks_data[0]}")
+                logger.debug(f"第一个任务: {tasks_data[0]}")
             
             # 验证和修正工具名称
             tasks_data = validate_and_fix_tool_names(tasks_data)

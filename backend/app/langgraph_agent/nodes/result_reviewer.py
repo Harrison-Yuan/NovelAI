@@ -48,7 +48,7 @@ async def review_results_node(state: AgentState) -> Dict[str, Any]:
         failed_tasks = sum(1 for t in tasks if t.get("status") == "failed")
         pending_tasks = sum(1 for t in tasks if t.get("status") == "pending")
         
-        logger.info(f"📊 任务状态: 总计={total_tasks}, 完成={completed_tasks}, 失败={failed_tasks}, 待处理={pending_tasks}")
+        logger.debug(f"任务状态: 总计={total_tasks}, 完成={completed_tasks}, 失败={failed_tasks}, 待处理={pending_tasks}")
         
         # 优先级 2: 失败时自动触发重新规划
         if failed_tasks > 0:

@@ -40,6 +40,24 @@ if ! command -v uv &> /dev/null; then
 fi
 echo -e "${GREEN}  ✅ uv: $(uv --version)${NC}"
 
+echo -e "${GREEN}  ✅ uv: $(uv --version)${NC}"
+
+# 限制线程数（使用一半核心）
+if [[ "$OSTYPE" == "darwin"* ]]; then
+    CORES=$(sysctl -n hw.ncpu)
+else
+    CORES=$(nproc)
+fi
+THREAD_LIMIT=$((CORES / 2))
+if [ "$THREAD_LIMIT" -lt 1 ]; then
+    THREAD_LIMIT=1
+fi
+export OMP_NUM_THREADS=$THREAD_LIMIT
+export MKL_NUM_THREADS=$THREAD_LIMIT
+export OPENBLAS_NUM_THREADS=$THREAD_LIMIT
+export ENV=development  # Disable Cognee telemetry
+echo -e "${BLUE}⚙️  线程限制: OMP_NUM_THREADS=$THREAD_LIMIT${NC}"
+
 echo ""
 
 # ============================================
@@ -123,6 +141,9 @@ echo -e "${GREEN}  后端服务:${NC}"
 echo "    • API 地址:    http://localhost:8888"
 echo "    • API 文档:    http://localhost:8888/docs"
 echo "    • 健康检查:    http://localhost:8888/health"
+echo -e "${GREEN}  认证服务:${NC}"
+echo "    • API 地址:    http://localhost:8887"
+echo "    • API 文档:    http://localhost:8887/docs"
 echo ""
 echo -e "${BLUE}💡 前端开发:${NC}"
 echo "    cd ../frontend-electron && npm run dev"
@@ -154,6 +175,39 @@ else
   echo ""
 fi
 
+# ============================================
+# 启动认证服务 (Auth Service)
+# ============================================
+AUTH_PORT=8887
+AUTH_SERVICE_DIR="$PROJECT_ROOT/auth-service"
+
+echo -e "${BLUE}🚀 检查认证服务端口...${NC}"
+if [ -f "$KILL_PORT_SCRIPT" ]; then
+  "$KILL_PORT_SCRIPT" ${AUTH_PORT}
+fi
+
+if [ -d "$AUTH_SERVICE_DIR" ]; then
+    echo -e "${GREEN}🚀 启动认证服务 (后台)...${NC}"
+    mkdir -p "$AUTH_SERVICE_DIR/logs"
+    
+    # 在后台启动认证服务
+    (cd "$AUTH_SERVICE_DIR" && ENV=development AINOVEL_DATABASE_TYPE=sqlite uv run uvicorn app.main:app --host 0.0.0.0 --port $AUTH_PORT) > "$AUTH_SERVICE_DIR/logs/embedded.log" 2>&1 &
+    AUTH_PID=$!
+    
+    echo -e "${GREEN}  ✅ Auth Service 已启动 (PID: $AUTH_PID)${NC}"
+    
+    # 确保退出时清理所有子进程
+    trap "kill $AUTH_PID 2>/dev/null; exit" INT TERM EXIT
+else
+    echo -e "${YELLOW}⚠️  未找到 auth-service 目录 ($AUTH_SERVICE_DIR)${NC}"
+fi
+
+echo ""
+
+
 # 启动后端服务
 echo -e "${GREEN}🚀 启动后端服务...${NC}"
+echo -e "${BLUE}💡 单进程模式 + 热重载${NC}"
+echo -e "${BLUE}💾 对话历史已持久化到 SQLite${NC}"
+echo ""
 uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload

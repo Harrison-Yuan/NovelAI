@@ -36,45 +36,26 @@ async def search_chapters(
     """
     搜索章节（使用混合搜索：Faiss + BM25）
     
+    ⚠️ 此功能已移除，请使用双通道索引的 FAISS 搜索
+    
     - **query**: 搜索查询
     - **work_id**: 作品ID
     - **max_results**: 最大结果数（默认5）
     - **include_content**: 是否包含详细内容（默认False）
     """
     try:
-        # 使用 Cursor 风格索引器进行搜索
-        from app.services.search.cursor_like_indexer import get_cursor_like_indexer
-        
-        cursor_indexer = await get_cursor_like_indexer()
-        results = await cursor_indexer.search_local(
-            query=request.query,
-            work_id=request.work_id,
-            user_id=current_user.id,
-            limit=request.max_results
-        )
-        
-        # 格式化结果
-        formatted_results = []
-        for result in results:
-            item = {
-                "chapter_id": result.get("chapter_id"),
-                "title": result.get("title"),
-                "score": result.get("score", 0.0)
-            }
-            
-            if request.include_content:
-                item["content"] = result.get("content", "")
-                item["metadata"] = result.get("metadata", {})
-            
-            formatted_results.append(item)
+        # 全局索引已移除，建议使用双通道索引
+        logger.warning("search_chapters API 已废弃，全局索引已移除")
         
         return {
-            "success": True,
-            "message": "搜索成功",
+            "success": False,
+            "message": "此搜索功能已移除，请使用双通道索引的 FAISS 搜索",
             "data": {
                 "query": request.query,
-                "results": formatted_results,
-                "results_count": len(formatted_results)
+                "results": [],
+                "results_count": 0,
+                "deprecated": True,
+                "alternative": "使用 /api/knowledge-graph/search 进行语义搜索"
             }
         }
         

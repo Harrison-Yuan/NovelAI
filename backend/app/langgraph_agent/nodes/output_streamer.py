@@ -66,7 +66,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
         else:
             # 有任务执行，总结结果
-            logger.info("📊 总结任务执行结果")
+            logger.debug("总结任务执行结果")
             
             # 统计执行情况
             completed = sum(1 for t in tasks if t.get("status") == "completed")

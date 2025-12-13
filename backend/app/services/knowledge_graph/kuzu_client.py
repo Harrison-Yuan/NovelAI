@@ -39,7 +39,7 @@ class KuzuGraphClient:
         self.db: Optional[kuzu.Database] = None
         self.conn: Optional[kuzu.Connection] = None
         
-        logger.info(f"📊 Kuzu图数据库路径: {self.db_path}")
+        logger.debug(f"Kuzu图数据库路径: {self.db_path}")
     
     async def initialize(self):
         """初始化数据库连接和Schema"""
@@ -48,20 +48,87 @@ class KuzuGraphClient:
             parent_dir = os.path.dirname(self.db_path)
             os.makedirs(parent_dir, exist_ok=True)
             
-            # 创建数据库连接(Kuzu会自己创建数据库目录)
-            self.db = kuzu.Database(self.db_path)
-            self.conn = kuzu.Connection(self.db)
+            # 使用 run_in_executor 初始化数据库连接（因为是阻塞操作）
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            logger.info("✅ Kuzu数据库连接成功")
+            await loop.run_in_executor(None, self._init_db_sync)
             
-            # 初始化Schema
+            # 初始化 Schema
             await self._create_schema()
             
             logger.info("✅ Kuzu图数据库初始化完成")
             
         except Exception as e:
-            logger.error(f"❌ Kuzu数据库初始化失败: {e}", exc_info=True)
+            logger.error(f"❌ Kuzu数据库初始化失败: {e}")
             raise
+
+    def _init_db_sync(self):
+        """同步初始化数据库连接（在线程池中运行）"""
+        if self.db is None:
+            self.db = kuzu.Database(self.db_path)
+        if self.conn is None:
+            self.conn = kuzu.Connection(self.db)
+
+    async def _execute_async(self, query: str, parameters: Dict[str, Any] = None) -> Any:
+        """
+        异步执行 Kuzu 查询（在线程池中运行阻塞操作）
+        
+        Args:
+            query: Cypher 查询语句
+            parameters: 查询参数
+            
+        Returns:
+            查询结果
+        """
+        if not self.conn:
+            await self.initialize()
+            
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # 定义同步执行函数
+        def _execute():
+            if parameters:
+                return self.conn.execute(query, parameters)
+            else:
+                return self.conn.execute(query)
+                
+        # 在执行器中运行
+        return await loop.run_in_executor(None, _execute)
+
+    async def execute_query(self, query: str, parameters: Dict[str, Any] = None) -> Any:
+        """
+        执行查询（公开接口）
+        
+        Args:
+            query: Cypher 查询语句
+            parameters: 查询参数
+            
+        Returns:
+            查询结果（List[Dict]）
+        """
+        result = await self._execute_async(query, parameters)
+        
+        # ⚠️ 关键修复：将结果迭代移到线程池中执行，避免阻塞事件循环
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        def _iterate_results():
+            """在线程池中迭代结果（避免阻塞）"""
+            columns = result.get_column_names()
+            rows = []
+            
+            while result.has_next():
+                row = result.get_next()
+                row_dict = dict(zip(columns, row))
+                rows.append(row_dict)
+                
+            return rows
+        
+        # 在线程池中执行迭代
+        rows = await loop.run_in_executor(None, _iterate_results)
+        return rows
     
     async def _create_schema(self):
         """创建图数据库Schema"""
@@ -263,7 +330,8 @@ class KuzuGraphClient:
         # 执行节点表创建
         for i, query in enumerate(node_tables, 1):
             try:
-                self.conn.execute(query)
+                # ✅ 修复：使用异步执行，避免阻塞事件循环
+                await self._execute_async(query)
                 logger.info(f"   ✅ 节点表 {i}/7 创建成功")
             except Exception as e:
                 logger.warning(f"   ⚠️  节点表 {i}/7 已存在或创建失败: {e}")
@@ -271,7 +339,7 @@ class KuzuGraphClient:
         # 执行关系表创建
         for i, query in enumerate(rel_tables, 1):
             try:
-                self.conn.execute(query)
+                await self._execute_async(query)
                 logger.info(f"   ✅ 关系表 {i}/12 创建成功")
             except Exception as e:
                 logger.warning(f"   ⚠️  关系表 {i}/12 已存在或创建失败: {e}")
@@ -311,7 +379,7 @@ class KuzuGraphClient:
             RETURN p
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "name": name,
                 "gender": gender,
                 "description": description,
@@ -343,7 +411,7 @@ class KuzuGraphClient:
             RETURN l
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "name": name,
                 "type": location_type,
                 "description": description
@@ -374,7 +442,7 @@ class KuzuGraphClient:
             RETURN i
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "name": name,
                 "type": item_type,
                 "description": description
@@ -416,7 +484,7 @@ class KuzuGraphClient:
             RETURN e
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "id": event_id,
                 "summary": summary,
                 "location_text": location_text,
@@ -476,7 +544,7 @@ class KuzuGraphClient:
                 RETURN r
                 """
                 
-                self.conn.execute(close_query, {
+                await self._execute_async(close_query, {
                     "from": from_person,
                     "to": to_person,
                     "old_type": old_type,
@@ -498,7 +566,8 @@ class KuzuGraphClient:
                 RETURN r
                 """
                 
-                self.conn.execute(create_query, {
+                # ✅ 修复：使用异步执行
+                await self._execute_async(create_query, {
                     "from": from_person,
                     "to": to_person,
                     "type": rel_type,
@@ -523,7 +592,8 @@ class KuzuGraphClient:
                 RETURN r
                 """
                 
-                self.conn.execute(create_query, {
+                # ✅ 修复：使用异步执行
+                await self._execute_async(create_query, {
                     "from": from_person,
                     "to": to_person,
                     "type": rel_type,
@@ -564,20 +634,26 @@ class KuzuGraphClient:
                    r.intensity AS intensity
             """
             
-            result = self.conn.execute(query, {"chapter_id": chapter_id})
+            result = await self._execute_async(query, {"chapter_id": chapter_id})
             
-            # 转换为字典列表
-            rows = []
-            while result.has_next():
-                row = result.get_next()
-                rows.append({
-                    "from_person": row[0],
-                    "relationship_type": row[1],
-                    "to_person": row[2],
-                    "summary": row[3],
-                    "intensity": row[4]
-                })
+            # ✅ 修复：将结果迭代移到线程池
+            import asyncio
+            loop = asyncio.get_running_loop()
             
+            def _iterate():
+                rows = []
+                while result.has_next():
+                    row = result.get_next()
+                    rows.append({
+                        "from_person": row[0],
+                        "relationship_type": row[1],
+                        "to_person": row[2],
+                        "summary": row[3],
+                        "intensity": row[4]
+                    })
+                return rows
+            
+            rows = await loop.run_in_executor(None, _iterate)
             return rows
             
         except Exception as e:
@@ -625,7 +701,7 @@ class KuzuGraphClient:
             RETURN c
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "id": conflict_id,
                 "name": name,
                 "type": conflict_type,
@@ -660,7 +736,7 @@ class KuzuGraphClient:
             RETURN r
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "conflict_id": conflict_id,
                 "person_name": person_name,
                 "role": role,
@@ -690,7 +766,7 @@ class KuzuGraphClient:
             RETURN r
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "cause_id": cause_conflict_id,
                 "effect_id": effect_conflict_id,
                 "causality_type": causality_type
@@ -731,14 +807,21 @@ class KuzuGraphClient:
             RETURN count(r) AS closed_count
             """
             
-            result = self.conn.execute(close_query, {
+            result = await self._execute_async(close_query, {
                 "person_name": person_name,
                 "chapter_id": chapter_id
             })
             
-            closed_count = 0
-            if result.has_next():
-                closed_count = result.get_next()[0]
+            # ✅ 修复：将结果读取移到线程池
+            import asyncio
+            loop = asyncio.get_running_loop()
+            
+            def _get_count():
+                if result.has_next():
+                    return result.get_next()[0]
+                return 0
+            
+            closed_count = await loop.run_in_executor(None, _get_count)
             
             if closed_count > 0:
                 logger.debug(f"   🔄 Close-Open: 关闭 {person_name} 的 {closed_count} 个旧位置")
@@ -753,7 +836,8 @@ class KuzuGraphClient:
             RETURN r
             """
             
-            self.conn.execute(create_query, {
+            # ✅ 修复：使用异步执行
+            await self._execute_async(create_query, {
                 "person_name": person_name,
                 "location_name": location_name,
                 "chapter_id": chapter_id
@@ -789,7 +873,8 @@ class KuzuGraphClient:
             RETURN r
             """
             
-            self.conn.execute(query, {
+            # ✅ 修复：使用异步执行
+            await self._execute_async(query, {
                 "event_id": event_id,
                 "location_name": location_name,
                 "chapter_id": chapter_id
@@ -822,7 +907,8 @@ class KuzuGraphClient:
             CREATE (p)-[r:PARTICIPATED {role: $role}]->(e)
             """
             
-            self.conn.execute(query, {
+            # ✅ 修复：使用异步执行
+            await self._execute_async(query, {
                 "person_name": person_name,
                 "event_id": event_id,
                 "role": role
@@ -864,7 +950,7 @@ class KuzuGraphClient:
             RETURN a
             """
             
-            self.conn.execute(query, {
+            await self._execute_async(query, {
                 "alias": alias,
                 "canonical_name": canonical_name,
                 "entity_type": entity_type,
@@ -895,7 +981,7 @@ class KuzuGraphClient:
             RETURN a.canonical_name
             """
             
-            result = self.conn.execute(query, {
+            result = await self._execute_async(query, {
                 "name": name,
                 "entity_type": entity_type
             })
@@ -926,15 +1012,22 @@ class KuzuGraphClient:
             RETURN a.alias
             """
             
-            result = self.conn.execute(query, {
+            result = await self._execute_async(query, {
                 "canonical_name": canonical_name,
                 "entity_type": entity_type
             })
             
-            aliases = []
-            while result.has_next():
-                aliases.append(result.get_next()[0])
+            # ✅ 修复：将结果迭代移到线程池
+            import asyncio
+            loop = asyncio.get_running_loop()
             
+            def _iterate():
+                aliases = []
+                while result.has_next():
+                    aliases.append(result.get_next()[0])
+                return aliases
+            
+            aliases = await loop.run_in_executor(None, _iterate)
             return aliases
             
         except Exception as e:
@@ -968,14 +1061,24 @@ class KuzuGraphClient:
             RETURN person, locations
             """
             
-            result = self.conn.execute(query)
-            while result.has_next():
-                row = result.get_next()
-                conflicts.append({
-                    "person_name": row[0],
-                    "conflict_type": "location",
-                    "details": f"同时位于: {', '.join(row[1])}"
-                })
+            result = await self._execute_async(query)
+            
+            # ✅ 修复：将结果迭代移到线程池
+            import asyncio
+            loop = asyncio.get_running_loop()
+            
+            def _iterate():
+                temp_conflicts = []
+                while result.has_next():
+                    row = result.get_next()
+                    temp_conflicts.append({
+                        "person_name": row[0],
+                        "conflict_type": "location",
+                        "details": f"同时位于: {', '.join(row[1])}"
+                    })
+                return temp_conflicts
+            
+            conflicts.extend(await loop.run_in_executor(None, _iterate))
             
             logger.debug(f"   检测到 {len(conflicts)} 个时空冲突")
             return conflicts
@@ -1007,9 +1110,19 @@ class KuzuGraphClient:
             RETURN p.name
             """
             
-            result = self.conn.execute(query)
-            while result.has_next():
-                orphans["persons"].append(result.get_next()[0])
+            result = await self._execute_async(query)
+            
+            # ✅ 修复：将结果迭代移到线程池
+            import asyncio
+            loop = asyncio.get_running_loop()
+            
+            def _iterate_persons():
+                persons = []
+                while result.has_next():
+                    persons.append(result.get_next()[0])
+                return persons
+            
+            orphans["persons"] = await loop.run_in_executor(None, _iterate_persons)
             
             # 检测孤立地点
             query = """
@@ -1020,9 +1133,16 @@ class KuzuGraphClient:
             RETURN l.name
             """
             
-            result = self.conn.execute(query)
-            while result.has_next():
-                orphans["locations"].append(result.get_next()[0])
+            result = await self._execute_async(query)
+            
+            # ✅ 修复：将结果迭代移到线程池
+            def _iterate_locations():
+                locations = []
+                while result.has_next():
+                    locations.append(result.get_next()[0])
+                return locations
+            
+            orphans["locations"] = await loop.run_in_executor(None, _iterate_locations)
             
             # 检测孤立物品
             query = """
@@ -1033,9 +1153,16 @@ class KuzuGraphClient:
             RETURN i.name
             """
             
-            result = self.conn.execute(query)
-            while result.has_next():
-                orphans["items"].append(result.get_next()[0])
+            result = await self._execute_async(query)
+            
+            # ✅ 修复：将结果迭代移到线程池
+            def _iterate_items():
+                items = []
+                while result.has_next():
+                    items.append(result.get_next()[0])
+                return items
+            
+            orphans["items"] = await loop.run_in_executor(None, _iterate_items)
             
             total = sum(len(v) for v in orphans.values())
             logger.debug(f"   检测到 {total} 个孤岛节点")
@@ -1096,7 +1223,9 @@ class KuzuGraphClient:
             
             # 简化方案：直接删除源节点（级联删除关系）
             # 然后添加别名记录
-            self.conn.execute(delete_query, {"source_name": source_name})
+            # 简化方案：直接删除源节点（级联删除关系）
+            # 然后添加别名记录
+            await self._execute_async(delete_query, {"source_name": source_name})
             
             # 添加别名记录
             await self.add_alias(
@@ -1128,7 +1257,7 @@ class KuzuGraphClient:
         try:
             for name in names:
                 query = f"MATCH (n:{node_type} {{name: $name}}) DELETE n"
-                self.conn.execute(query, {"name": name})
+                await self._execute_async(query, {"name": name})
                 count += 1
                 logger.debug(f"   🗑️  删除孤岛节点: {node_type}.{name}")
             
@@ -1156,7 +1285,7 @@ class KuzuGraphClient:
             WHERE e.chapter_id = $chapter_id
             DETACH DELETE e
             """
-            result = self.conn.execute(delete_events, {"chapter_id": chapter_id})
+            result = await self._execute_async(delete_events, {"chapter_id": chapter_id})
             logger.info(f"   ✅ 删除 Event 节点及相关关系")
             
             # 2. 删除该章节的人物关系（Interact）
@@ -1165,7 +1294,7 @@ class KuzuGraphClient:
             WHERE r.start_chapter = $chapter_id
             DELETE r
             """
-            result = self.conn.execute(delete_interact, {"chapter_id": chapter_id})
+            result = await self._execute_async(delete_interact, {"chapter_id": chapter_id})
             logger.info(f"   ✅ 删除 Interact 关系")
             
             # 3. 删除该章节的 Conflict 节点及相关关系
@@ -1174,7 +1303,7 @@ class KuzuGraphClient:
             WHERE c.start_chapter = $chapter_id
             DETACH DELETE c
             """
-            result = self.conn.execute(delete_conflicts, {"chapter_id": chapter_id})
+            result = await self._execute_async(delete_conflicts, {"chapter_id": chapter_id})
             logger.info(f"   ✅ 删除 Conflict 节点及相关关系")
             
             # 4. 删除孤立的 Person 节点（没有任何关系的）
@@ -1185,7 +1314,7 @@ class KuzuGraphClient:
             }
             DELETE p
             """
-            result = self.conn.execute(delete_orphan_persons)
+            result = await self._execute_async(delete_orphan_persons)
             logger.info(f"   ✅ 清理孤立 Person 节点")
             
             # 5. 删除孤立的 Location 节点
@@ -1196,7 +1325,7 @@ class KuzuGraphClient:
             }
             DELETE l
             """
-            result = self.conn.execute(delete_orphan_locations)
+            result = await self._execute_async(delete_orphan_locations)
             logger.info(f"   ✅ 清理孤立 Location 节点")
             
             # 6. 删除孤立的 Item 节点
@@ -1207,7 +1336,7 @@ class KuzuGraphClient:
             }
             DELETE i
             """
-            result = self.conn.execute(delete_orphan_items)
+            result = await self._execute_async(delete_orphan_items)
             logger.info(f"   ✅ 清理孤立 Item 节点")
             
             logger.info(f"✅ 章节 {chapter_id} 的数据删除完成")
@@ -1249,7 +1378,7 @@ async def get_kuzu_client(work_id: str) -> KuzuGraphClient:
         # 为该作品创建独立的数据库路径
         db_path = os.path.join(os.getcwd(), "data", "kuzu_novel_graph", work_id)
         
-        logger.info(f"📊 为作品 {work_id} 创建独立的 KuzuDB 实例")
+        logger.debug(f"为作品 {work_id} 创建独立的 KuzuDB 实例")
         
         _kuzu_clients[work_id] = KuzuGraphClient(db_path)
         await _kuzu_clients[work_id].initialize()

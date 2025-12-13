@@ -49,11 +49,11 @@ class DualChannelExtractor:
         self.llm_service = None
         self.qwen_service = None  # 新增：Qwen 模型服务
     
-    async def initialize(self):
+    async def initialize(self, work_id: str):
         """初始化提取器"""
         try:
             # 初始化Kuzu客户端
-            self.kuzu_client = await get_kuzu_client()
+            self.kuzu_client = await get_kuzu_client(work_id)
             
             # 初始化FAISS存储
             self.faiss_store = await get_faiss_store()
@@ -61,9 +61,15 @@ class DualChannelExtractor:
             # 初始化章节内容存储
             self.chapter_store = await get_chapter_store()
             
-            # 初始化LLM服务
-            db = SessionLocal()
-            self.llm_service = DeepSeekService(db)
+            # ✅ 在线程池中创建数据库连接和LLM服务
+            import asyncio
+            loop = asyncio.get_running_loop()
+            
+            def _create_llm_service():
+                db = SessionLocal()
+                return DeepSeekService(db)
+            
+            self.llm_service = await loop.run_in_executor(None, _create_llm_service)
             
             # 初始化 Qwen 服务
             from app.services.qwen_service import get_qwen_service
@@ -108,7 +114,7 @@ class DualChannelExtractor:
             
             # 确保提取器已初始化
             if not self.kuzu_client or not self.faiss_store:
-                await self.initialize()
+                await self.initialize(work_id)
             
             # 左右通道并行执行
             if progress_callback:
@@ -168,7 +174,7 @@ class DualChannelExtractor:
             logger.debug(f"   章节文本长度: {len(chapter_text)} 字符")
             
             # 🗑️ 清理该章节的旧提取结果
-            self._cleanup_old_extraction_results(chapter_id)
+            await self._cleanup_old_extraction_results(chapter_id)
             
             # ========== 第一阶段：文本切割 ==========
             if progress_callback:
@@ -179,7 +185,7 @@ class DualChannelExtractor:
             logger.info(f"   ✅ 文本切割完成: {len(chunks)} 个片段")
             
             # 💾 步骤1: 导出文本切割结果
-            self._export_stage_result(chapter_id, "步骤1_文本切割", {
+            await self._export_stage_result(chapter_id, "步骤1_文本切割", {
                 "chunk_count": len(chunks),
                 "chunks": [{"index": i+1, "text": chunk, "length": len(chunk)} for i, chunk in enumerate(chunks)]
             })
@@ -205,7 +211,7 @@ class DualChannelExtractor:
                 all_chunk_entities = [first_chunk_entities]
             
             # 💾 步骤2: 导出每个片段的实体提取结果
-            self._export_stage_result(chapter_id, "步骤2_片段实体提取", {
+            await self._export_stage_result(chapter_id, "步骤2_片段实体提取", {
                 "chunk_count": len(all_chunk_entities),
                 "chunks": [{"chunk_index": i+1, "entities": entities} for i, entities in enumerate(all_chunk_entities)]
             })
@@ -228,7 +234,7 @@ class DualChannelExtractor:
             logger.info(f"   📋 提取的概念: {[c.get('name', '?') for c in all_entities.get('concepts', [])]}")
             
             # 💾 步骤3: 导出合并后的实体
-            self._export_stage_result(chapter_id, "步骤3_实体合并", all_entities)
+            await self._export_stage_result(chapter_id, "步骤3_实体合并", all_entities)
             
             # ========== 第三阶段：关系提取 ==========
             if progress_callback:
@@ -280,7 +286,7 @@ class DualChannelExtractor:
                 logger.info(f"      - {evt.get('event_name', '?')} (时序:{evt.get('temporal_order', '?')}, {evt.get('time_indicator', '?')})")
             
             # 💾 步骤4: 导出关系提取结果
-            self._export_stage_result(chapter_id, "步骤4_关系提取", relationships_result)
+            await self._export_stage_result(chapter_id, "步骤4_关系提取", relationships_result)
             
             # ========== 合并最终结果 ==========
             result = {
@@ -325,7 +331,7 @@ class DualChannelExtractor:
                 logger.info(f"   ✅ 数据写入成功")
                 
                 # 💾 步骤5: 导出最终结果
-                self._export_stage_result(chapter_id, "步骤5_最终结果", result)
+                await self._export_stage_result(chapter_id, "步骤5_最终结果", result)
             except Exception as write_error:
                 logger.error(f"   ❌ 数据写入失败: {write_error}", exc_info=True)
                 raise
@@ -1075,43 +1081,59 @@ class DualChannelExtractor:
 
     
 
-    def _export_stage_result(self, chapter_id: str, stage_name: str, data: Dict[str, Any]):
-        """导出阶段结果到JSON文件"""
+    async def _export_stage_result(self, chapter_id: str, stage_name: str, data: Dict[str, Any]):
+        """导出阶段结果到JSON文件（异步）"""
         try:
-            export_dir = os.path.join(os.getcwd(), "extraction_results")
-            os.makedirs(export_dir, exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"{chapter_id[:8]}_{stage_name}_{timestamp}.json"
-            filepath = os.path.join(export_dir, filename)
-            with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            import asyncio
+            loop = asyncio.get_running_loop()
+            
+            def _export():
+                export_dir = os.path.join(os.getcwd(), "extraction_results")
+                os.makedirs(export_dir, exist_ok=True)
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"{chapter_id[:8]}_{stage_name}_{timestamp}.json"
+                filepath = os.path.join(export_dir, filename)
+                with open(filepath, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                return filename
+            
+            # ✅ 在线程池中执行文件写入
+            filename = await loop.run_in_executor(None, _export)
             logger.info(f"   💾 已导出: {filename}")
         except Exception as e:
             logger.warning(f"   ⚠️  导出结果失败: {e}")
     
-    def _cleanup_old_extraction_results(self, chapter_id: str):
-        """清理该章节的旧提取结果文件"""
+    async def _cleanup_old_extraction_results(self, chapter_id: str):
+        """清理该章节的旧提取结果文件（异步）"""
         try:
-            export_dir = os.path.join(os.getcwd(), "extraction_results")
-            if not os.path.exists(export_dir):
-                return
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            # 查找该章节的所有旧文件
-            old_files = []
-            for filename in os.listdir(export_dir):
-                if filename.startswith(chapter_id[:8]) and filename.endswith(".json"):
-                    old_files.append(os.path.join(export_dir, filename))
+            def _cleanup():
+                export_dir = os.path.join(os.getcwd(), "extraction_results")
+                if not os.path.exists(export_dir):
+                    return 0
+                
+                # 查找该章节的所有旧文件
+                old_files = []
+                for filename in os.listdir(export_dir):
+                    if filename.startswith(chapter_id[:8]) and filename.endswith(".json"):
+                        old_files.append(os.path.join(export_dir, filename))
+                
+                # 删除旧文件
+                for filepath in old_files:
+                    try:
+                        os.remove(filepath)
+                        logger.debug(f"   🗑️  删除旧结果: {os.path.basename(filepath)}")
+                    except Exception as e:
+                        logger.warning(f"   ⚠️  删除文件失败: {filepath}, {e}")
+                
+                return len(old_files)
             
-            # 删除旧文件
-            for filepath in old_files:
-                try:
-                    os.remove(filepath)
-                    logger.debug(f"   🗑️  删除旧结果: {os.path.basename(filepath)}")
-                except Exception as e:
-                    logger.warning(f"   ⚠️  删除文件失败: {filepath}, {e}")
-            
-            if old_files:
-                logger.info(f"   🧹 清理了 {len(old_files)} 个旧提取结果文件")
+            # ✅ 在线程池中执行文件清理
+            count = await loop.run_in_executor(None, _cleanup)
+            if count > 0:
+                logger.info(f"   🧹 清理了 {count} 个旧提取结果文件")
         except Exception as e:
             logger.warning(f"   ⚠️  清理旧结果失败: {e}")
 

@@ -264,35 +264,8 @@ def create_app() -> FastAPI:
             logger.warning(f"⚠️ Cognee 配置验证失败: {e}")
         
         
-        # 初始化角色索引服务
-        try:
-            from app.services.search.character_index_service import get_character_index_service
-            character_index = get_character_index_service()
-            await character_index.initialize()
-            logger.info("✅ 角色索引服务已初始化")
-        except Exception as e:
-            logger.warning(f"⚠️ 角色索引服务初始化失败: {e}")
-        
-        
-        # 初始化角色关系网索引服务（已删除 - 改用 KuzuDB 直接查询）
-        # try:
-        #     from app.services.search.character_relationship_index_service import get_relationship_index_service
-        #     relationship_index = get_relationship_index_service()
-        #     await relationship_index.initialize()
-        #     logger.info("✅ 角色关系网索引服务已初始化")
-        # except Exception as e:
-        #     logger.warning(f"⚠️ 角色关系网索引服务初始化失败: {e}")
-        
-        # 初始化设定（世界观）索引服务
-        try:
-            from app.services.search.worldbuilding_index_service import get_worldbuilding_index_service
-            worldbuilding_index = await get_worldbuilding_index_service()
-            if worldbuilding_index:
-                logger.info("✅ 世界观索引服务已初始化")
-            else:
-                logger.warning("⚠️ 世界观索引服务初始化失败")
-        except Exception as e:
-            logger.warning(f"⚠️ 世界观索引服务初始化失败: {e}")
+        # 全局索引服务已移除，只保留双通道索引
+        # 双通道索引会在需要时自动初始化
         
         # 注册小说工具
         try:

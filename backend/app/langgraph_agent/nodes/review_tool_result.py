@@ -109,7 +109,7 @@ async def review_tool_result_node(state: AgentState) -> Dict[str, Any]:
     step_count = state.get("step_count", 0) + 1
     max_steps = state.get("max_steps", 15)
     
-    logger.info(f"📊 当前步数: {step_count}/{max_steps}")
+    logger.debug(f"当前步数: {step_count}/{max_steps}")
     
     if step_count >= max_steps:
         # 达到最大步数限制
