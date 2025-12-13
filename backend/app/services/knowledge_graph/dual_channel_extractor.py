@@ -510,10 +510,11 @@ class DualChannelExtractor:
         return chunks
     
     async def _batch_generate_tags(self, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """批量生成文风标签"""
-        tagged_chunks = []
-        
-        for chunk in chunks:
+        """批量生成文风标签（并发执行）"""
+        import asyncio
+
+        async def _generate_single_tag(chunk: Dict[str, Any]) -> Dict[str, Any]:
+            """为单个chunk生成标签"""
             try:
                 # 构建Prompt
                 prompt = build_style_tagging_prompt(
@@ -534,17 +535,15 @@ class DualChannelExtractor:
                 tags = self._parse_json_response(response)
                 
                 # 合并
-                tagged_chunk = {
+                return {
                     **chunk,
                     **tags
                 }
                 
-                tagged_chunks.append(tagged_chunk)
-                
             except Exception as e:
                 logger.warning(f"   ⚠️  标签生成失败: {e}")
                 # 使用默认标签
-                tagged_chunks.append({
+                return {
                     **chunk,
                     "chunk_type": "narration",
                     "emotion": "neutral",
@@ -553,9 +552,14 @@ class DualChannelExtractor:
                     "style_features": [],
                     "is_highlight": False,
                     "quality_score": 5
-                })
+                }
         
-        return tagged_chunks
+        # ✅ 并发生成所有标签，避免串行阻塞
+        logger.info(f"   🎨 并发生成 {len(chunks)} 个文风标签...")
+        tagged_chunks = await asyncio.gather(*[_generate_single_tag(chunk) for chunk in chunks])
+        
+        return list(tagged_chunks)
+    
     
     async def _batch_generate_embeddings(self, chunks: List[Dict[str, Any]]) -> List[List[float]]:
         """批量生成向量（使用BGE-M3本地模型）"""
