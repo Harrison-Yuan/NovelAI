@@ -8,7 +8,7 @@ from typing import List
 from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Character, CharacterRelationship
 from app.schemas.base import ApiResponse
-from app.services.search.character_index_service import get_character_index_service
+# from app.services.search.character_index_service import get_character_index_service # This line is removed
 # from app.services.search.character_relationship_index_service import get_relationship_index_service  # 服务已删除
 from app.core.logging_config import get_logger
 import asyncio

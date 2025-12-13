@@ -18,7 +18,7 @@ from app.schemas.character import (
 from app.models import User, Character, CharacterCategory, ChapterCharacter, Chapter
 from app.middlewares.resource_ownership import validate_resource_ownership
 from app.utils import generate_hash_id
-from app.services.search.character_index_service import get_character_index_service
+# character_index_service 已删除，改用双通道索引
 
 router = APIRouter()
 
