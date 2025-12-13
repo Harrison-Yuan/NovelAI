@@ -58,7 +58,6 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             maxIteration: 300,  // ✅ 优化：减少迭代次数 1000 → 300
             minMovement: 1,     // ✅ 优化：提高阈值 0.5 → 1
             distanceThresholdMode: 'mean',
-            enableWorker: true, // ✅ 优化：在 WebWorker 中计算
             animation: false,   // ✅ 优化：禁用动画提升性能
         }
     },
@@ -70,7 +69,6 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             align: 'UL',
             nodesep: 50,
             ranksep: 100,
-            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     circular: {
@@ -82,7 +80,6 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             endAngle: Math.PI * 2,
             divisions: 1,
             ordering: 'topology',
-            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     grid: {
@@ -93,7 +90,6 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             cols: undefined,  // 自动计算
             sortBy: 'degree',
             nodeSpacing: 50,
-            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     },
     concentric: {
@@ -103,7 +99,6 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
             minNodeSpacing: 50,
             preventOverlap: true,
             sortBy: 'degree',
-            enableWorker: true, // ✅ 优化：启用 WebWorker
         }
     }
 }
