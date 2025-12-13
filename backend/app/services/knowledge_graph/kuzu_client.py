@@ -333,6 +333,7 @@ class KuzuGraphClient:
             """,
             
             # 12. 事件发生地点（舞台模型核心）
+            """
             CREATE REL TABLE IF NOT EXISTS HAPPENED_AT(
                 FROM Event TO Location,
                 chapter_id STRING
