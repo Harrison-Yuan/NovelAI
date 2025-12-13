@@ -81,7 +81,7 @@ async def resolve_reference_node(state: AgentState, *, runtime) -> Dict[str, Any
                     
             elif task_name == "get_current_work_context":
                 # from app.novel_tools.reference_tools import get_current_work_context # Already imported
-                result = get_current_work_context(db=db, **task_args)
+                result = await get_current_work_context(db=db, **task_args)
                 if result:
                     resolved_params["work_id"] = result.get("work_id")
                     resolved_params["work_name"] = result.get("work_name")
