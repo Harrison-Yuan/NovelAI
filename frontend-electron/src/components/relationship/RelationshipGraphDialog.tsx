@@ -254,14 +254,17 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 return colors.stroke
                             },
                             lineWidth: 2,
+                            // ✅ 简化标签显示，避免重叠
                             labelText: (d: any) => {
-                                const label = d.data.label
-                                const locationText = d.data.location_text
-                                // 如果是事件且有普通地点文本，显示在节点下方
-                                if (d.data.type === 'event' && locationText) {
-                                    return `${label}\n📍${locationText}`
+                                // 事件节点不显示标签（通过 Tooltip 显示）
+                                if (d.data.type === 'event') {
+                                    return ''
                                 }
-                                return label
+                                // PersonState 只显示简短标签
+                                if (d.data.type === 'person_state') {
+                                    return d.data.person_name || d.data.label
+                                }
+                                return d.data.label
                             },
                             labelFill: '#000',
                             labelFontSize: 12,
@@ -307,6 +310,67 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                             labelBackgroundOpacity: 0.9,
                         },
                     },
+
+                    // ✅ 添加 Tooltip 插件
+                    plugins: [
+                        {
+                            type: 'tooltip',
+                            enable: true,
+                            getContent: (evt: any, items: any) => {
+                                if (!items || items.length === 0) return ''
+
+                                const item = items[0]
+                                const model = item.model || item
+                                const data = model.data || model
+
+                                // 事件节点 Tooltip
+                                if (data.type === 'event') {
+                                    return `
+                                        <div style="padding: 12px; max-width: 300px;">
+                                            <div style="font-weight: bold; margin-bottom: 8px; color: #F97316;">
+                                                📌 ${data.name || data.label}
+                                            </div>
+                                            <div style="font-size: 12px; color: #666; line-height: 1.5;">
+                                                ${data.summary || '无详情'}
+                                            </div>
+                                            ${data.chapter_id ? `<div style="font-size: 11px; color: #999; margin-top: 8px;">章节: ${data.chapter_id}</div>` : ''}
+                                        </div>
+                                    `
+                                }
+
+                                // PersonState 节点 Tooltip
+                                if (data.type === 'person_state') {
+                                    return `
+                                        <div style="padding: 12px; max-width: 300px;">
+                                            <div style="font-weight: bold; margin-bottom: 8px; color: #9333EA;">
+                                                👤 ${data.person_name}
+                                            </div>
+                                            <div style="font-size: 12px; line-height: 1.6;">
+                                                <div><strong>等级:</strong> ${data.level || '未知'}</div>
+                                                <div><strong>性格:</strong> ${data.personality || '未知'}</div>
+                                                ${data.abilities ? `<div><strong>能力:</strong> ${data.abilities}</div>` : ''}
+                                                ${data.changes ? `<div style="margin-top: 6px; color: #666;"><strong>变化:</strong> ${data.changes}</div>` : ''}
+                                            </div>
+                                        </div>
+                                    `
+                                }
+
+                                // 人物节点 Tooltip
+                                if (data.type === 'person') {
+                                    return `
+                                        <div style="padding: 12px;">
+                                            <div style="font-weight: bold; color: #3B82F6;">
+                                                ${data.name || data.label}
+                                            </div>
+                                            ${data.description ? `<div style="font-size: 12px; color: #666; margin-top: 4px;">${data.description}</div>` : ''}
+                                        </div>
+                                    `
+                                }
+
+                                return ''
+                            },
+                        },
+                    ],
 
                     // 交互行为
                     behaviors: [
