@@ -39,11 +39,76 @@ const NODE_SIZES: Record<string, number> = {
     event: 20      // 事件最小（连接枢纽）
 }
 
+// 布局类型定义
+type LayoutType = 'force' | 'dagre' | 'circular' | 'grid' | 'concentric'
+
+// 布局配置
+const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
+    force: {
+        name: '力导向布局',
+        config: {
+            type: 'force',
+            preventOverlap: true,
+            nodeSpacing: 100,
+            linkDistance: 150,
+            nodeStrength: 1000,
+            edgeStrength: 200,
+            gravity: 10,
+            damping: 0.9,
+            maxIteration: 1000,
+            minMovement: 0.5,
+            distanceThresholdMode: 'mean',
+        }
+    },
+    dagre: {
+        name: '层次布局',
+        config: {
+            type: 'dagre',
+            rankdir: 'TB',  // TB: 从上到下, LR: 从左到右
+            align: 'UL',
+            nodesep: 50,
+            ranksep: 100,
+        }
+    },
+    circular: {
+        name: '环形布局',
+        config: {
+            type: 'circular',
+            radius: 300,
+            startAngle: 0,
+            endAngle: Math.PI * 2,
+            divisions: 1,
+            ordering: 'topology',
+        }
+    },
+    grid: {
+        name: '网格布局',
+        config: {
+            type: 'grid',
+            rows: undefined,  // 自动计算
+            cols: undefined,  // 自动计算
+            sortBy: 'degree',
+            nodeSpacing: 50,
+        }
+    },
+    concentric: {
+        name: '同心圆布局',
+        config: {
+            type: 'concentric',
+            minNodeSpacing: 50,
+            preventOverlap: true,
+            sortBy: 'degree',
+        }
+    }
+}
+
 export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDialogProps) {
     const containerRef = useRef<HTMLDivElement>(null)
     const graphRef = useRef<Graph | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [currentLayout, setCurrentLayout] = useState<LayoutType>('force')
+
 
     useEffect(() => {
         if (!containerRef.current) return
@@ -206,30 +271,18 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                 console.log('🎨 开始创建 G6 图实例...')
 
-                // 创建 G6 图实例 - 使用力导向布局
+                // 创建 G6 图实例 - 使用当前选择的布局
                 const graph = new Graph({
                     container: containerRef.current!,
                     width: containerRef.current!.offsetWidth,
                     height: containerRef.current!.offsetHeight,
                     data: {
-                        nodes: g6Data.nodes,  // 使用原始节点（不带位置）
+                        nodes: g6Data.nodes,
                         edges: g6Data.edges
                     },
 
-                    // ✅ 力导向布局 - 自动优化节点位置
-                    layout: {
-                        type: 'force',  // 力导向布局
-                        preventOverlap: true,  // 防止节点重叠
-                        nodeSpacing: 100,  // 节点间距
-                        linkDistance: 150,  // 边的理想长度
-                        nodeStrength: 1000,  // 节点斥力
-                        edgeStrength: 200,  // 边的引力
-                        gravity: 10,  // 重力（向中心聚拢）
-                        damping: 0.9,  // 阻尼系数
-                        maxIteration: 1000,  // 最大迭代次数
-                        minMovement: 0.5,  // 最小移动阈值
-                        distanceThresholdMode: 'mean',  // 距离阈值模式
-                    },
+                    // 使用当前选择的布局配置
+                    layout: LAYOUT_CONFIGS[currentLayout].config,
 
                     // 节点样式 - 视觉编码（形状+颜色+大小）
                     node: {
@@ -315,7 +368,24 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 graphRef.current = null
             }
         }
-    }, [workId])
+    }, [workId, currentLayout])  // 添加 currentLayout 依赖
+
+    // 切换布局
+    const handleLayoutChange = async (newLayout: LayoutType) => {
+        if (!graphRef.current || newLayout === currentLayout) return
+
+        setCurrentLayout(newLayout)
+
+        // 使用 G6 的 layout API 切换布局
+        try {
+            console.log(`🔄 切换布局: ${LAYOUT_CONFIGS[newLayout].name}`)
+            await graphRef.current.layout(LAYOUT_CONFIGS[newLayout].config)
+            console.log('✅ 布局切换完成')
+        } catch (err) {
+            console.error('布局切换失败:', err)
+        }
+    }
+
 
     // 窗口大小变化时调整图谱大小
     useEffect(() => {
@@ -344,7 +414,30 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
             <div className="relative bg-white rounded-lg shadow-2xl w-[90vw] h-[85vh] max-w-7xl flex flex-col">
                 {/* 头部 */}
                 <div className="flex-none flex items-center justify-between px-6 py-4 border-b border-gray-200">
-                    <h2 className="text-lg font-semibold text-gray-900">关系图谱</h2>
+                    <div className="flex items-center gap-4">
+                        <h2 className="text-lg font-semibold text-gray-900">关系图谱</h2>
+
+                        {/* 布局切换按钮组 */}
+                        <div className="flex items-center gap-2 border-l pl-4">
+                            <span className="text-sm text-gray-500">布局:</span>
+                            <div className="flex gap-1">
+                                {(Object.keys(LAYOUT_CONFIGS) as LayoutType[]).map((layout) => (
+                                    <button
+                                        key={layout}
+                                        onClick={() => handleLayoutChange(layout)}
+                                        className={`px-3 py-1 text-xs rounded transition-colors ${currentLayout === layout
+                                                ? 'bg-blue-500 text-white'
+                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                            }`}
+                                        disabled={loading}
+                                    >
+                                        {LAYOUT_CONFIGS[layout].name}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
                     <Button
                         size="sm"
                         variant="ghost"
