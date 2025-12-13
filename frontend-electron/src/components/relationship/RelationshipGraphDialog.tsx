@@ -269,11 +269,35 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                         },
                     },
 
-                    // 边样式 - 简洁统一
+                    // 边样式 - 区分不同类型
                     edge: {
                         style: {
-                            stroke: '#99ADD1',
-                            lineWidth: 2,
+                            stroke: (d: any) => {
+                                // ✅ 因果链使用深红色
+                                if (d.data.type === 'causality') {
+                                    return RELATIONSHIP_COLORS.causality
+                                }
+                                // ✅ HasState 使用紫色虚线
+                                if (d.data.type === 'has_state') {
+                                    return NODE_COLORS.person_state.stroke
+                                }
+                                // 其他关系使用默认颜色
+                                return '#99ADD1'
+                            },
+                            lineWidth: (d: any) => {
+                                // ✅ 因果链更粗
+                                if (d.data.type === 'causality') {
+                                    return 3
+                                }
+                                return 2
+                            },
+                            lineDash: (d: any) => {
+                                // ✅ HasState 使用虚线
+                                if (d.data.type === 'has_state') {
+                                    return [5, 5]
+                                }
+                                return undefined
+                            },
                             endArrow: true,
                             labelText: (d: any) => d.data.label,
                             labelFill: '#666',
@@ -295,6 +319,58 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 console.log('🎨 图实例创建完成，开始渲染...')
                 await graph.render()
                 console.log('✅ 图渲染完成')
+
+                // ✅ 添加节点点击事件
+                graph.on('node:click', (event: any) => {
+                    const nodeData = event.itemId ? graph.getNodeData(event.itemId) : null
+                    if (!nodeData) return
+
+                    console.log('🖱️ 点击节点:', nodeData)
+
+                    // ✅ PersonState 节点显示详情
+                    if (nodeData.type === 'person_state') {
+                        const details = [
+                            `人物: ${nodeData.person_name}`,
+                            `等级: ${nodeData.level || '未知'}`,
+                            `性格: ${nodeData.personality || '未知'}`,
+                            `能力: ${nodeData.abilities || '未知'}`,
+                            `变化: ${nodeData.changes || '无'}`,
+                            `章节: ${nodeData.chapter_id || '未知'}`
+                        ].join('\n')
+
+                        alert(`人物状态详情\n\n${details}`)
+                    }
+                    // 其他节点类型也可以显示详情
+                    else if (nodeData.type === 'event') {
+                        alert(`事件详情\n\n${nodeData.summary || nodeData.name}`)
+                    }
+                })
+
+                // ✅ 添加边点击事件
+                graph.on('edge:click', (event: any) => {
+                    const edgeData = event.itemId ? graph.getEdgeData(event.itemId) : null
+                    if (!edgeData) return
+
+                    console.log('🖱️ 点击边:', edgeData)
+
+                    // ✅ 因果链显示详情
+                    if (edgeData.type === 'causality') {
+                        const sourceNode = graph.getNodeData(edgeData.source)
+                        const targetNode = graph.getNodeData(edgeData.target)
+
+                        const details = [
+                            `因果关系: ${edgeData.relationship_label}`,
+                            ``,
+                            `源事件: ${sourceNode?.name || '未知'}`,
+                            `目标事件: ${targetNode?.name || '未知'}`,
+                            ``,
+                            `描述: ${edgeData.description || '无'}`
+                        ].join('\n')
+
+                        alert(`因果链详情\n\n${details}`)
+                    }
+                })
+
 
                 graphRef.current = graph
                 setLoading(false)
