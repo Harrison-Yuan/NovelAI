@@ -778,40 +778,55 @@ class DualChannelExtractor:
             
             # ==================== SQLite: 设定、伏笔 ====================
             
+            # ✅ 并发写入设定和伏笔
+            sqlite_tasks = []
+            
             # 5. 写入设定
+            for setting in settings:
                 if setting.get("is_first_appearance", False):
-                    await SettingsDAO.create_setting(
-                        work_id=work_id,
-                        name=setting["name"],
-                        category=setting["category"],
-                        subcategory=setting.get("subcategory", ""),
-                        description=setting.get("description", ""),
-                        level=setting.get("level", ""),
-                        chapter_id=chapter_id
+                    sqlite_tasks.append(
+                        SettingsDAO.create_setting(
+                            work_id=work_id,
+                            name=setting["name"],
+                            category=setting["category"],
+                            subcategory=setting.get("subcategory", ""),
+                            description=setting.get("description", ""),
+                            level=setting.get("level", ""),
+                            chapter_id=chapter_id
+                        )
                     )
             
-            # 6. 写入伏笔
-            # 埋下的伏笔
+            # 6. 埋下的伏笔
             for planted in foreshadowing.get("planted", []):
-                await ForeshadowingDAO.plant_foreshadowing(
-                    work_id=work_id,
-                    name=planted["name"],
-                    chapter_id=chapter_id,
-                    content=planted["content"],
-                    foreshadowing_type=planted.get("type", ""),
-                    importance=planted.get("importance", "中"),
-                    expected_impact=planted.get("expected_impact", "")
+                sqlite_tasks.append(
+                    ForeshadowingDAO.plant_foreshadowing(
+                        work_id=work_id,
+                        name=planted["name"],
+                        chapter_id=chapter_id,
+                        content=planted["content"],
+                        foreshadowing_type=planted.get("type", ""),
+                        importance=planted.get("importance", "中"),
+                        expected_impact=planted.get("expected_impact", "")
+                    )
                 )
             
-            # 回收的伏笔
+            # 7. 回收的伏笔
             for collected in foreshadowing.get("collected", []):
-                await ForeshadowingDAO.collect_foreshadowing(
-                    work_id=work_id,
-                    foreshadowing_name=collected["name"],
-                    chapter_id=chapter_id,
-                    content=collected["content"],
-                    payoff_type=collected.get("payoff_type", "完全回收")
+                sqlite_tasks.append(
+                    ForeshadowingDAO.collect_foreshadowing(
+                        work_id=work_id,
+                        foreshadowing_name=collected["name"],
+                        chapter_id=chapter_id,
+                        content=collected["content"],
+                        payoff_type=collected.get("payoff_type", "完全回收")
+                    )
                 )
+            
+            # 并发执行所有 SQLite 写入
+            if sqlite_tasks:
+                logger.info(f"   💾 并发写入 {len(sqlite_tasks)} 个设定/伏笔...")
+                await asyncio.gather(*sqlite_tasks, return_exceptions=True)
+            
             
             logger.debug(f"   ✅ 数据写入完成")
             

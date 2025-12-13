@@ -72,7 +72,7 @@ class FAISSStyleStore:
         embeddings: List[List[float]]
     ) -> int:
         """
-        添加文本切片和向量
+        添加文本切片和向量（异步优化）
         
         Args:
             chunks: 文本切片列表,每个包含text, chunk_type, tags等
@@ -85,24 +85,35 @@ class FAISSStyleStore:
             return 0
         
         try:
-            # 转换为numpy数组
-            vectors = np.array(embeddings, dtype='float32')
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            # 添加到索引
-            self.index.add(vectors)
+            def _add_to_index():
+                """在线程池中执行 FAISS 添加操作"""
+                # 转换为numpy数组
+                vectors = np.array(embeddings, dtype='float32')
+                
+                # 添加到索引（CPU 密集型）
+                self.index.add(vectors)
+                
+                # 添加元数据
+                self.metadata.extend(chunks)
+                
+                return len(chunks)
             
-            # 添加元数据
-            self.metadata.extend(chunks)
+            # ✅ 在线程池中执行 FAISS 操作
+            count = await loop.run_in_executor(None, _add_to_index)
             
-            # 保存
+            # 保存（也在线程池中）
             await self._save()
             
-            logger.info(f"✅ 添加 {len(chunks)} 个文风切片到FAISS")
-            return len(chunks)
+            logger.info(f"✅ 添加 {count} 个文风切片到FAISS")
+            return count
             
         except Exception as e:
             logger.error(f"❌ 添加文风切片失败: {e}")
             return 0
+    
     
     async def search(
         self,
@@ -165,18 +176,29 @@ class FAISSStyleStore:
             return []
     
     async def _save(self):
-        """保存索引和元数据"""
+        """保存索引和元数据（异步优化）"""
         try:
-            index_file = os.path.join(self.index_path, "style.index")
-            metadata_file = os.path.join(self.index_path, "metadata.json")
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            faiss.write_index(self.index, index_file)
+            def _save_sync():
+                """在线程池中执行文件写入"""
+                index_file = os.path.join(self.index_path, "style.index")
+                metadata_file = os.path.join(self.index_path, "metadata.json")
+                
+                # FAISS 索引写入（I/O 密集型）
+                faiss.write_index(self.index, index_file)
+                
+                # JSON 元数据写入（I/O 密集型）
+                with open(metadata_file, 'w', encoding='utf-8') as f:
+                    json.dump(self.metadata, f, ensure_ascii=False, indent=2)
             
-            with open(metadata_file, 'w', encoding='utf-8') as f:
-                json.dump(self.metadata, f, ensure_ascii=False, indent=2)
+            # ✅ 在线程池中执行文件写入
+            await loop.run_in_executor(None, _save_sync)
             
         except Exception as e:
             logger.error(f"❌ 保存FAISS索引失败: {e}")
+    
     
     async def get_stats(self) -> Dict[str, Any]:
         """获取统计信息"""
