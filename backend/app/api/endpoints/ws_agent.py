@@ -422,20 +422,22 @@ async def handle_agent_message(
         except Exception as save_error:
             logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
 
-        # 将用户输入写入 Cognee 作为长期记忆（世界观/人物/时间线线索）
+        # 将用户输入写入 Cognee，作为可检索的世界观/剧情信息
         try:
-            await add_memory_entry(
+            from app.services.async_task_service import get_async_task_service
+            task_service = get_async_task_service()
+            
+            # 改为后台任务，不阻塞主流程
+            task_service.add_cognee_task(
                 user_id=user_id,
                 work_id=work_id,
                 text=user_input,
                 kind="conversation_user_input",
-                metadata={
-                    "session_id": session_id,
-                },
+                metadata={"session_id": session_id}
             )
+            logger.info("✅ 用户输入已提交到 Cognee 任务队列")
         except Exception as e:
-            # Cognee 集成失败时仅记录日志，不阻断主流程
-            logger.warning(f"Failed to add user message to Cognee: {e}")
+            logger.warning(f"提交 Cognee 任务失败: {e}")
         
         # 发送处理中状态
         await connection_manager.send_status(
@@ -519,17 +521,20 @@ async def handle_agent_message(
 
             # 将 AI 回复写入 Cognee，作为可检索的世界观/剧情信息
             try:
-                await add_memory_entry(
+                from app.services.async_task_service import get_async_task_service
+                task_service = get_async_task_service()
+                
+                # 改为后台任务，不阻塞主流程
+                task_service.add_cognee_task(
                     user_id=user_id,
                     work_id=work_id,
                     text=final_output,
                     kind="conversation_assistant_output",
-                    metadata={
-                        "session_id": session_id,
-                    },
+                    metadata={"session_id": session_id}
                 )
+                logger.info("✅ AI 回复已提交到 Cognee 任务队列")
             except Exception as e:
-                logger.warning(f"Failed to add assistant reply to Cognee: {e}")
+                logger.warning(f"提交 Cognee 任务失败: {e}")
         
         # 发送完成消息
         await connection_manager.send_complete(

@@ -263,6 +263,14 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"⚠️ Cognee 配置验证失败: {e}")
         
+        # 启动异步任务服务
+        try:
+            from app.services.async_task_service import get_async_task_service
+            task_service = get_async_task_service()
+            await task_service.start()
+            logger.info("✅ 异步任务服务已启动")
+        except Exception as e:
+            logger.warning(f"⚠️ 异步任务服务启动失败: {e}")
         
         # 全局索引服务已移除，只保留双通道索引
         # 双通道索引会在需要时自动初始化
@@ -281,14 +289,17 @@ def create_app() -> FastAPI:
     @app.on_event("shutdown")
     async def shutdown_event():
         """应用关闭时执行的操作"""
-        logger.info("应用关闭中...")
+        """应用关闭时执行"""
+        logger.info("应用正在关闭...")
         
         # 停止异步任务服务
-        from app.services.async_task_service import get_async_task_service
-        async_task_service = get_async_task_service()
-        await async_task_service.stop()
-        logger.info("异步任务服务已停止")
-        
+        try:
+            from app.services.async_task_service import get_async_task_service
+            task_service = get_async_task_service()
+            await task_service.stop()
+            logger.info("✅ 异步任务服务已停止")
+        except Exception as e:
+            logger.error(f"停止异步任务服务失败: {e}")
         
         # 清理HTTP客户端连接池
         from app.core.http_client import cleanup_http_manager
