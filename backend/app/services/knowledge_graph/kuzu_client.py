@@ -823,7 +823,8 @@ class KuzuGraphClient:
         Close-Open 策略:
         1. 查询该人物当前的 LocatedAt 关系
         2. 如果存在且 end_chapter 为 NULL，则设置 end_chapter = chapter_id
-        3. 创建新的 LocatedAt 关系，start_chapter = chapter_id
+        3. 创建新的 LocatedAt 关系, start_chapter = chapter_id
+
         
         Args:
             person_name: 人物名称
