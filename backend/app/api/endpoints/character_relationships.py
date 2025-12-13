@@ -185,74 +185,9 @@ async def update_character_relationship(
         db.commit()
         db.refresh(db_relationship)
         
-        # 异步更新关系索引
-        try:
-            source_char = db.query(Character).filter(Character.id == db_relationship.source_character_id).first()
-            target_char = db.query(Character).filter(Character.id == db_relationship.target_character_id).first()
-            
-            # relationship_index = get_relationship_index_service()  # 服务已删除
-            # # asyncio.create_task(relationship_index.index_relationship(  # 服务已删除
-            #     relationship_id=db_relationship.id,
-            #     work_id=db_relationship.work_id,
-            #     user_id=current_user.id,
-            #     relationship_data={
-            #         'source_character_id': db_relationship.source_character_id,
-            #         'target_character_id': db_relationship.target_character_id,
-            #         'source_character_name': source_char.name if source_char else '',
-            #         'target_character_name': target_char.name if target_char else '',
-            #         'relationship_type': db_relationship.relationship_type,
-            #         'relationship_label': db_relationship.relationship_label,
-            #         'description': db_relationship.description,
-            #         'strength': db_relationship.strength,
-            #         'is_bidirectional': db_relationship.is_bidirectional
-            #     }
-            # ))
-            
-            # 更新相关角色的索引
-            character_index = get_character_index_service()
-            for char in [source_char, target_char]:
-                if not char:
-                    continue
-                char_relationships = db.query(CharacterRelationship).filter(
-                    (CharacterRelationship.source_character_id == char.id) |
-                    (CharacterRelationship.target_character_id == char.id),
-                    CharacterRelationship.user_id == current_user.id
-                ).all()
-                
-                rel_data = []
-                for rel in char_relationships:
-                    src = db.query(Character).filter(Character.id == rel.source_character_id).first()
-                    tgt = db.query(Character).filter(Character.id == rel.target_character_id).first()
-                    rel_data.append({
-                        'id': rel.id,
-                        'source_character_id': rel.source_character_id,
-                        'target_character_id': rel.target_character_id,
-                        'source_character_name': src.name if src else '',
-                        'target_character_name': tgt.name if tgt else '',
-                        'relationship_type': rel.relationship_type,
-                        'relationship_label': rel.relationship_label,
-                        'description': rel.description,
-                        'strength': rel.strength,
-                        'is_bidirectional': rel.is_bidirectional
-                    })
-                
-                asyncio.create_task(character_index.index_character(
-                    character_id=char.id,
-                    work_id=char.work_id or '',
-                    user_id=current_user.id,
-                    character_data={
-                        'name': char.name,
-                        'background': char.description,
-                        'personality': char.personality,
-                        'appearance': char.appearance,
-                        'relationship': char.character_relationship,
-                        'status': char.character_status,
-                        'other': char.other
-                    },
-                    relationships=rel_data
-                ))
-        except Exception as e:
-            logger.warning(f"更新索引失败: {e}")
+        # 全局索引已移除，关系索引改用 Kuzu 图数据库
+        # 双通道索引会自动处理角色关系
+        logger.info(f"关系已更新: {relationship_id}")
         
         return ApiResponse(
             success=True,
@@ -292,61 +227,9 @@ async def delete_character_relationship(
         db.delete(db_relationship)
         db.commit()
         
-        # 异步删除关系索引
-        try:
-            # relationship_index = get_relationship_index_service()  # 服务已删除
-            # asyncio.create_task(relationship_index.delete_relationship(  # 服务已删除
-            #     relationship_id=relationship_id,
-            #     user_id=current_user.id
-            # ))
-            
-            # 更新相关角色的索引（移除已删除的关系）
-            character_index = get_character_index_service()
-            for char_id in [source_char_id, target_char_id]:
-                char = db.query(Character).filter(Character.id == char_id).first()
-                if not char:
-                    continue
-                    
-                char_relationships = db.query(CharacterRelationship).filter(
-                    (CharacterRelationship.source_character_id == char.id) |
-                    (CharacterRelationship.target_character_id == char.id),
-                    CharacterRelationship.user_id == current_user.id
-                ).all()
-                
-                rel_data = []
-                for rel in char_relationships:
-                    src = db.query(Character).filter(Character.id == rel.source_character_id).first()
-                    tgt = db.query(Character).filter(Character.id == rel.target_character_id).first()
-                    rel_data.append({
-                        'id': rel.id,
-                        'source_character_id': rel.source_character_id,
-                        'target_character_id': rel.target_character_id,
-                        'source_character_name': src.name if src else '',
-                        'target_character_name': tgt.name if tgt else '',
-                        'relationship_type': rel.relationship_type,
-                        'relationship_label': rel.relationship_label,
-                        'description': rel.description,
-                        'strength': rel.strength,
-                        'is_bidirectional': rel.is_bidirectional
-                    })
-                
-                asyncio.create_task(character_index.index_character(
-                    character_id=char.id,
-                    work_id=char.work_id or '',
-                    user_id=current_user.id,
-                    character_data={
-                        'name': char.name,
-                        'background': char.description,
-                        'personality': char.personality,
-                        'appearance': char.appearance,
-                        'relationship': char.character_relationship,
-                        'status': char.character_status,
-                        'other': char.other
-                    },
-                    relationships=rel_data
-                ))
-        except Exception as e:
-            logger.warning(f"更新索引失败: {e}")
+        # 全局索引已移除，关系索引改用 Kuzu 图数据库
+        # 双通道索引会自动处理角色关系
+        logger.info(f"关系已删除: {relationship_id}")
         
         return ApiResponse(
             success=True,

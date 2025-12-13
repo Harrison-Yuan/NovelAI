@@ -401,27 +401,10 @@ async def delete_character(
         
         logger.info(f"删除角色 {character_name} (ID: {character_id}) 成功")
         
-        # 4. 异步清理索引
-        try:
-            import asyncio
-            from app.services.search.character_index_service import get_character_index_service
-            # from app.services.search.character_relationship_index_service import get_relationship_index_service  # 服务已删除
-            
-            # 使用统一索引协调器删除角色索引
-            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
-            # coordinator = await get_unified_index_coordinator()  # 服务已删除
-            # await coordinator.on_character_deleted(  # 服务已删除
-            #     character.work_id or '',
-            #     character_id,
-            #     current_user.id
-            # )
-            logger.info(f"👤 [角色] 角色删除索引已触发: {character_id}")
-            
-           
-            
-            
-        except Exception as e:
-            logger.warning(f"索引清理失败: {e}")
+        # 全局索引已移除，角色索引改用 Kuzu 图数据库
+        # 双通道索引会在章节提取时自动处理角色信息
+        logger.info(f"角色已删除: {character_id}")
+        
         
         return ApiResponse(
             success=True,
