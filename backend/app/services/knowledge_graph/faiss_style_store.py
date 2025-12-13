@@ -111,7 +111,10 @@ class FAISSStyleStore:
             return count
             
         except Exception as e:
-            logger.error(f"❌ 添加文风切片失败: {e}")
+            logger.error(f"❌ 添加文风切片失败: {e}", exc_info=True)
+            logger.error(f"   chunks数量: {len(chunks)}, embeddings数量: {len(embeddings)}")
+            if embeddings:
+                logger.error(f"   embedding维度: {len(embeddings[0])}, 预期维度: {self.dimension}")
             return 0
     
     
