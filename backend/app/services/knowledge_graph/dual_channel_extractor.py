@@ -907,7 +907,108 @@ class DualChannelExtractor:
                 logger.info(f"   💾 并发写入 {len(conflict_tasks)} 个矛盾...")
                 await asyncio.gather(*conflict_tasks, return_exceptions=True)
             
+            # ========== ✅ 新增：人物状态写入 ==========
+            person_states = result.get("person_states", [])
+            if person_states:
+                logger.info(f"   💾 写入 {len(person_states)} 个人物状态...")
+                state_tasks = []
+                
+                for state in person_states:
+                    try:
+                        person_name = state.get("person_name")
+                        if not person_name:
+                            continue
+                        
+                        state_id = f"state_{person_name}_{chapter_id}"
+                        
+                        # 创建 PersonState 节点
+                        create_state_query = """
+                        MERGE (ps:PersonState {id: $state_id})
+                        SET ps.person_name = $person_name,
+                            ps.chapter_id = $chapter_id,
+                            ps.level = $level,
+                            ps.personality = $personality,
+                            ps.abilities = $abilities,
+                            ps.changes = $changes,
+                            ps.importance = $importance
+                        """
+                        
+                        state_tasks.append(
+                            self.kuzu_client.execute_query(create_state_query, {
+                                "state_id": state_id,
+                                "person_name": person_name,
+                                "chapter_id": chapter_id,
+                                "level": state.get("level", ""),
+                                "personality": state.get("personality", ""),
+                                "abilities": json.dumps(state.get("abilities", [])),
+                                "changes": state.get("changes", ""),
+                                "importance": 5
+                            })
+                        )
+                        
+                        # 创建 Person -> PersonState 关系
+                        create_has_state_query = """
+                        MATCH (p:Person {name: $person_name})
+                        MATCH (ps:PersonState {id: $state_id})
+                        MERGE (p)-[r:HasState]->(ps)
+                        SET r.chapter_id = $chapter_id,
+                            r.is_current = true
+                        """
+                        
+                        state_tasks.append(
+                            self.kuzu_client.execute_query(create_has_state_query, {
+                                "person_name": person_name,
+                                "state_id": state_id,
+                                "chapter_id": chapter_id
+                            })
+                        )
+                    except Exception as e:
+                        logger.warning(f"   ⚠️  写入人物状态失败: {person_name}, {e}")
+                
+                if state_tasks:
+                    await asyncio.gather(*state_tasks, return_exceptions=True)
+                    logger.info(f"   ✅ 人物状态写入完成")
             
+            # ========== ✅ 新增：因果链写入 ==========
+            causality_chain = result.get("causality_chain", [])
+            if causality_chain:
+                logger.info(f"   💾 写入 {len(causality_chain)} 条因果链...")
+                causality_tasks = []
+                
+                for causal in causality_chain:
+                    try:
+                        from_event = causal.get("from_event")
+                        to_event = causal.get("to_event")
+                        
+                        if not from_event or not to_event:
+                            continue
+                        
+                        # 注意：这里需要通过事件名称找到事件ID
+                        # 简化处理：直接使用事件名称作为查询条件
+                        create_causal_query = """
+                        MATCH (e1:Event)
+                        WHERE e1.summary CONTAINS $from_event
+                        MATCH (e2:Event)
+                        WHERE e2.summary CONTAINS $to_event
+                        MERGE (e1)-[r:CAUSED]->(e2)
+                        SET r.causality_type = $causality_type
+                        """
+                        
+                        causality_tasks.append(
+                            self.kuzu_client.execute_query(create_causal_query, {
+                                "from_event": from_event,
+                                "to_event": to_event,
+                                "causality_type": causal.get("causality_type", "导致")
+                            })
+                        )
+                    except Exception as e:
+                        logger.warning(f"   ⚠️  写入因果链失败: {from_event} -> {to_event}, {e}")
+                
+                if causality_tasks:
+                    await asyncio.gather(*causality_tasks, return_exceptions=True)
+                    logger.info(f"   ✅ 因果链写入完成")
+            
+
             # ==================== SQLite: 设定、伏笔 ====================
             
             # ✅ 并发写入设定和伏笔
