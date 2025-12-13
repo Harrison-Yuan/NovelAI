@@ -178,63 +178,46 @@ class BGEM3EmbeddingService:
                 logger.warning(f"文本过长 ({len(text)} 字符)，截断到 10000 字符")
                 text = text[:10000]
             
-            # Tokenize
-            inputs = self.tokenizer(
-                text,
-                padding=True,
-                truncation=True,
-                max_length=self.max_length,
-                return_tensors="pt"
-            )
+            # ✅ 在线程池中执行 CPU 密集型推理，避免阻塞事件循环
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            # ONNX 推理（添加超时保护）
-            import torch
-            import signal
-            
-            def timeout_handler(signum, frame):
-                raise TimeoutError("ONNX 推理超时")
-            
-            # 设置 30 秒超时（仅 Unix 系统）
-            import platform
-            if platform.system() != 'Windows':
-                old_handler = signal.signal(signal.SIGALRM, timeout_handler)
-                signal.alarm(30)
-            
-            try:
-                # ONNX 推理 - 直接使用底层 ONNX Runtime 会话，绕过 optimum 的 forward 检查
-                # optimum 可能会因为找不到 last_hidden_state 而报错
+            def _run_inference():
+                """在线程池中执行的推理函数"""
+                import torch
+                
+                # Tokenize
+                inputs = self.tokenizer(
+                    text,
+                    padding=True,
+                    truncation=True,
+                    max_length=self.max_length,
+                    return_tensors="pt"
+                )
+                
+                # ONNX 推理
                 ort_session = self.model.model
-                
-                # 准备输入 (转为 numpy)
                 ort_inputs = {k: v.cpu().numpy() for k, v in inputs.items()}
-                
-                # 推理
                 ort_outputs = ort_session.run(None, ort_inputs)
                 
-                # 获取输出 (假定第一个输出是 token embeddings)
+                # 获取输出
                 token_embeddings = torch.from_numpy(ort_outputs[0])
                 
-            finally:
-                # 取消超时
-                if platform.system() != 'Windows':
-                    signal.alarm(0)
-                    signal.signal(signal.SIGALRM, old_handler)
+                # 平均池化
+                embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
+                
+                # 归一化
+                embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
+                
+                # 转换为列表
+                return embeddings[0].tolist()
             
-            # 平均池化 (直接传入 tensor)
-            embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
-            
-            # 归一化
-            embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
-            
-            # 转换为列表
-            embedding_list = embeddings[0].tolist()
+            # 在线程池中执行
+            embedding_list = await loop.run_in_executor(None, _run_inference)
             
             logger.debug(f"生成向量成功，维度: {len(embedding_list)}")
             return embedding_list
             
-        except TimeoutError as e:
-            logger.error(f"ONNX 推理超时: {e}")
-            return None
         except Exception as e:
             logger.error(f"生成向量失败: {type(e).__name__}: {e}")
             import traceback
@@ -264,33 +247,42 @@ class BGEM3EmbeddingService:
             if not self._model_loaded:
                 self._load_model()
             
-            # 批量tokenize
-            inputs = self.tokenizer(
-                texts,
-                padding=True,
-                truncation=True,
-                max_length=self.max_length,
-                return_tensors="pt"
-            )
+            # ✅ 在线程池中执行 CPU 密集型批量推理，避免阻塞事件循环
+            import asyncio
+            loop = asyncio.get_running_loop()
             
-            # 批量ONNX推理
-            ort_session = self.model.model
-            ort_inputs = {k: v.cpu().numpy() for k, v in inputs.items()}
-            ort_outputs = ort_session.run(None, ort_inputs)
+            def _run_batch_inference():
+                """在线程池中执行的批量推理函数"""
+                import torch
+                
+                # 批量tokenize
+                inputs = self.tokenizer(
+                    texts,
+                    padding=True,
+                    truncation=True,
+                    max_length=self.max_length,
+                    return_tensors="pt"
+                )
+                
+                # 批量ONNX推理
+                ort_session = self.model.model
+                ort_inputs = {k: v.cpu().numpy() for k, v in inputs.items()}
+                ort_outputs = ort_session.run(None, ort_inputs)
+                
+                # 转为 tensor
+                token_embeddings = torch.from_numpy(ort_outputs[0])
+                
+                # 平均池化
+                embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
+                
+                # 归一化
+                embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
+                
+                # 转换为列表
+                return [emb.tolist() for emb in embeddings]
             
-            # 转为 tensor
-            import torch
-            token_embeddings = torch.from_numpy(ort_outputs[0])
-            
-            # 平均池化
-            embeddings = self._mean_pooling(token_embeddings, inputs['attention_mask'])
-            
-            # 归一化
-            import torch
-            embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
-            
-            # 转换为列表
-            embeddings_list = [emb.tolist() for emb in embeddings]
+            # 在线程池中执行
+            embeddings_list = await loop.run_in_executor(None, _run_batch_inference)
             
             logger.info(f"批量生成 {len(embeddings_list)} 个向量")
             return embeddings_list
