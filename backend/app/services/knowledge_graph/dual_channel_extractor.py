@@ -353,7 +353,12 @@ class DualChannelExtractor:
                 relationship_response = await self.llm_service.call_deepseek_async(
                     messages=[{"role": "user", "content": relationship_prompt}],
                     temperature=0.3,
-            )
+                    max_tokens=2048
+                )
+            
+            relationships_result = self._parse_json_response(relationship_response)
+            
+            logger.info(f"   ✅ 人物关系提取完成: {len(relationships_result.get('relationships', []))} 条")
             
             # 🔍 详细日志：打印提取的关系和事件
             logger.info(f"   📋 提取的关系: {len(relationships_result.get('relationships', []))} 条")
@@ -367,11 +372,56 @@ class DualChannelExtractor:
             # 💾 步骤4: 导出关系提取结果
             await self._export_stage_result(chapter_id, "步骤4_关系提取", relationships_result)
             
+            # ========== ✅ 第四阶段：人物状态提取 ==========
+            if progress_callback:
+                await progress_callback(70, "第四阶段: 人物状态提取...")
+            
+            logger.info(f"   👤 第四阶段: 人物状态提取...")
+            
+            person_states = []
+            if persons_names:
+                try:
+                    state_prompt = build_person_state_extraction_prompt(
+                        content=chapter_text,
+                        persons=persons_names,
+                        chapter_id=chapter_id
+                    )
+                    
+                    async with self.api_semaphore:
+                        state_response = await self.llm_service.call_deepseek_async(
+                            messages=[{"role": "user", "content": state_prompt}],
+                            temperature=0.3,
+                            max_tokens=3072
+                        )
+                    
+                    state_result = self._parse_json_response(state_response)
+                    person_states = state_result.get('person_states', [])
+                    
+                    logger.info(f"   ✅ 人物状态提取完成: {len(person_states)} 个状态快照")
+                    
+                    # 🔍 详细日志
+                    for state in person_states[:3]:
+                        logger.info(
+                            f"      - {state.get('person_name', '?')}: "
+                            f"{state.get('level', '?')}, "
+                            f"{state.get('personality', '?')}"
+                        )
+                except Exception as e:
+                    logger.warning(f"   ⚠️  人物状态提取失败: {e}")
+                    person_states = []
+            else:
+                logger.info(f"   ⏭️  无人物，跳过状态提取")
+            
+            # 💾 步骤5: 导出人物状态提取结果
+            await self._export_stage_result(chapter_id, "步骤5_人物状态提取", {"person_states": person_states})
+            
             # ========== 合并最终结果 ==========
             result = {
                 "entities": all_entities,
                 "relationships": relationships_result.get("relationships", []),
-                "events": relationships_result.get("events", []),
+                "events": events,  # ✅ 使用增强版事件
+                "causality_chain": causality_chain,  # ✅ 新增因果链
+                "person_states": person_states,  # ✅ 新增人物状态
                 "conflicts": relationships_result.get("conflicts", []),
                 "settings": relationships_result.get("settings", []),
                 "foreshadowing": relationships_result.get("foreshadowing", {
