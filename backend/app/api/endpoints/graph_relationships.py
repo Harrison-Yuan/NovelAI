@@ -246,11 +246,110 @@ async def get_graph_relationships(
                         'relationship_type': 'other',
                         'relationship_label': '发生在',
                         'description': '',
-                        'strength': 4,
+                    'strength': 4,
                     })
         except Exception as e:
             logger.warning(f"查询事件-地点关系失败: {e}")
         
+        # ==================== ✅ 8. 查询人物状态节点（O-E-C-S）====================
+        try:
+            person_states_query = """
+            MATCH (ps:PersonState)
+            RETURN DISTINCT ps.id, ps.person_name, ps.chapter_id, ps.level, 
+                   ps.personality, ps.abilities, ps.changes
+            LIMIT 100
+            """
+            
+            person_states_result = await kuzu_client.execute_query(person_states_query)
+            
+            for row_dict in person_states_result:
+                state_id = row_dict.get('ps.id')
+                person_name = row_dict.get('ps.person_name')
+                node_id = f"state_{state_id}"
+                
+                if node_id not in node_ids:
+                    nodes.append({
+                        'id': node_id,
+                        'name': f"{person_name}({row_dict.get('ps.level') or ''})",
+                        'type': 'person_state',
+                        'person_name': person_name,
+                        'chapter_id': row_dict.get('ps.chapter_id') or '',
+                        'level': row_dict.get('ps.level') or '',
+                        'personality': row_dict.get('ps.personality') or '',
+                        'abilities': row_dict.get('ps.abilities') or '',
+                        'changes': row_dict.get('ps.changes') or ''
+                    })
+                    node_ids.add(node_id)
+        except Exception as e:
+            logger.warning(f"查询人物状态节点失败: {e}")
+        
+        # ==================== ✅ 9. 查询因果链（O-E-C-S）====================
+        try:
+            causality_query = """
+            MATCH (e1:Event)-[r:CAUSED]->(e2:Event)
+            RETURN DISTINCT e1.id, e2.id, r.causality_type
+            LIMIT 100
+            """
+            
+            causality_result = await kuzu_client.execute_query(causality_query)
+            
+            edge_index = 0
+            for row_dict in causality_result:
+                event1_id = row_dict.get('e1.id')
+                event2_id = row_dict.get('e2.id')
+                source_id = f"event_{event1_id}"
+                target_id = f"event_{event2_id}"
+                
+                if source_id in node_ids and target_id in node_ids:
+                    edge_index += 1
+                    causality_type = row_dict.get('r.causality_type') or '导致'
+                    edges.append({
+                        'id': f"{source_id}-{target_id}-caused-{edge_index}",
+                        'source': source_id,
+                        'target': target_id,
+                        'type': 'causality',
+                        'relationship_type': 'causality',
+                        'relationship_label': causality_type,
+                        'description': f'因果关系: {causality_type}',
+                        'strength': 8,  # 因果链权重较高
+                    })
+        except Exception as e:
+            logger.warning(f"查询因果链失败: {e}")
+        
+        # ==================== ✅ 10. 查询人物-状态关系（HasState）====================
+        try:
+            has_state_query = """
+            MATCH (p:Person)-[r:HasState]->(ps:PersonState)
+            WHERE r.is_current = true
+            RETURN DISTINCT p.name, ps.id
+            LIMIT 100
+            """
+            
+            has_state_result = await kuzu_client.execute_query(has_state_query)
+            
+            edge_index = 0
+            for row_dict in has_state_result:
+                person_name = row_dict.get('p.name')
+                state_id = row_dict.get('ps.id')
+                source_id = f"person_{person_name}"
+                target_id = f"state_{state_id}"
+                
+                if source_id in node_ids and target_id in node_ids:
+                    edge_index += 1
+                    edges.append({
+                        'id': f"{source_id}-{target_id}-has_state-{edge_index}",
+                        'source': source_id,
+                        'target': target_id,
+                        'type': 'has_state',
+                        'relationship_type': 'other',
+                        'relationship_label': '当前状态',
+                        'description': '',
+                        'strength': 6,
+                    })
+        except Exception as e:
+            logger.warning(f"查询人物-状态关系失败: {e}")
+        
+
         logger.info(f"📊 KùzuDB 查询结果: {len(nodes)} 个节点, {len(edges)} 条边")
         logger.info(f"   节点类型统计: Person={sum(1 for n in nodes if n['type']=='person')}, "
                    f"Location={sum(1 for n in nodes if n['type']=='location')}, "
