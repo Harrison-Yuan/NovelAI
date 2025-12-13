@@ -316,7 +316,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                         {
                             type: 'tooltip',
                             enable: true,
-                            getContent: (evt: any, items: any) => {
+                            getContent: (_evt: any, items: any) => {
                                 if (!items || items.length === 0) return ''
 
                                 const item = items[0]
