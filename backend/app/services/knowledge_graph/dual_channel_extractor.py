@@ -48,6 +48,11 @@ class DualChannelExtractor:
         self.chapter_store = None  # 章节内容存储
         self.llm_service = None
         self.qwen_service = None  # 新增：Qwen 模型服务
+        
+        # ✅ 添加并发限制，避免占用过多资源导致 Agent 对话阻塞
+        # 限制同时进行的 DeepSeek API 调用数量
+        self.api_semaphore = None  # 延迟初始化（在 async 上下文中）
+        self.max_concurrent_api_calls = 3  # 最多 3 个并发 API 调用
     
     async def initialize(self, work_id: str):
         """初始化提取器"""
@@ -74,6 +79,10 @@ class DualChannelExtractor:
             # 初始化 Qwen 服务
             from app.services.qwen_service import get_qwen_service
             self.qwen_service = await get_qwen_service()
+            
+            # ✅ 初始化 API 并发限制信号量
+            self.api_semaphore = asyncio.Semaphore(self.max_concurrent_api_calls)
+            logger.info(f"✅ API 并发限制: {self.max_concurrent_api_calls} 个")
             
             logger.info("✅ 双通道提取器初始化完成")
             
@@ -260,15 +269,18 @@ class DualChannelExtractor:
                 entities_summary=entities_summary
             )
             
-            # 调用 DeepSeek 提取关系
-            response = await self.llm_service.call_deepseek_async(
-                messages=[{"role": "user", "content": relationship_prompt}],
-                temperature=0.3,
-                max_tokens=4000
-            )
+            # ✅ 使用信号量限制并发，避免阻塞 Agent 对话
+            async with self.api_semaphore:
+                # 调用 DeepSeek 提取关系
+                response = await self.llm_service.call_deepseek_async(
+                    messages=[{"role": "user", "content": relationship_prompt}],
+                    temperature=0.3,
+                    max_tokens=4000
+                )
             
             # 解析关系提取结果
             relationships_result = self._parse_json_response(response)
+            
             
             logger.info(
                 f"   ✅ 关系提取完成: "
@@ -524,15 +536,18 @@ class DualChannelExtractor:
                     end_pos=chunk["end_pos"]
                 )
                 
-                # 调用LLM
-                response = await self.llm_service.call_deepseek_async(
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,
-                    max_tokens=500
-                )
+                # ✅ 使用信号量限制并发，避免阻塞 Agent 对话
+                async with self.api_semaphore:
+                    # 调用LLM
+                    response = await self.llm_service.call_deepseek_async(
+                        messages=[{"role": "user", "content": prompt}],
+                        temperature=0.3,
+                        max_tokens=500
+                    )
                 
                 # 解析标签
                 tags = self._parse_json_response(response)
+                
                 
                 # 合并
                 return {
@@ -1188,11 +1203,15 @@ class DualChannelExtractor:
         try:
             logger.debug(f"   提取片段 {chunk_index} 的实体...")
             entity_prompt = build_entity_extraction_prompt(chunk_text)
-            response = await self.llm_service.call_deepseek_async(
-                messages=[{"role": "user", "content": entity_prompt}],
-                temperature=0.3,
-                max_tokens=2000
-            )
+            
+            # ✅ 使用信号量限制并发，避免阻塞 Agent 对话
+            async with self.api_semaphore:
+                response = await self.llm_service.call_deepseek_async(
+                    messages=[{"role": "user", "content": entity_prompt}],
+                    temperature=0.3,
+                    max_tokens=2000
+                )
+            
             result_dict = self._parse_json_response(response)
             logger.debug(f"   ✅ 片段 {chunk_index} 实体提取完成")
             
