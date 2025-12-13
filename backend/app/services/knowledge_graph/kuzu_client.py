@@ -822,7 +822,7 @@ class KuzuGraphClient:
         
         Close-Open 策略:
         1. 查询该人物当前的 LocatedAt 关系
-        2. 如果存在且 end_chapter 为 NULL，则设置 end_chapter = chapter_id
+        2. 如果存在且 end_chapter 为 NULL,则设置 end_chapter = chapter_id
         3. 创建新的 LocatedAt 关系, start_chapter = chapter_id
 
         
@@ -893,7 +893,7 @@ class KuzuGraphClient:
         chapter_id: str
     ) -> bool:
         """
-        添加 Event-Location 关系（舞台模型核心）
+        添加 Event-Location 关系(舞台模型核心)
         
         Args:
             event_id: 事件ID
@@ -930,12 +930,12 @@ class KuzuGraphClient:
         role: str = "参与者"
     ) -> bool:
         """
-        添加 Person-Event 关系（PARTICIPATED）
+        添加 Person-Event 关系(PARTICIPATED)
         
         Args:
             event_id: 事件ID
             person_name: 人物名称
-            role: 角色（如：主角、配角、参与者等）
+            role: 角色(如:主角,配角,参与者等)
         """
         try:
             query = """
@@ -972,7 +972,7 @@ class KuzuGraphClient:
         Args:
             alias: 别名
             canonical_name: 规范名称
-            entity_type: 实体类型（Person/Location/Item）
+            entity_type: 实体类型(Person/Location/Item)
             chapter_id: 创建章节
         """
         try:
@@ -1002,14 +1002,14 @@ class KuzuGraphClient:
     
     async def resolve_alias(self, name: str, entity_type: str = "Person") -> str:
         """
-        解析别名，返回规范名称
+        解析别名,返回规范名称
         
         Args:
             name: 待解析的名称
             entity_type: 实体类型
             
         Returns:
-            规范名称（如果没有别名则返回原名称）
+            规范名称(如果没有别名则返回原名称)
         """
         try:
             query = """
@@ -1077,12 +1077,12 @@ class KuzuGraphClient:
         检测时空冲突
         
         Args:
-            chapter_id: 可选，检测特定章节的冲突
+            chapter_id: 可选,检测特定章节的冲突
             
         Returns:
-            冲突列表，每个冲突包含：
+            冲突列表,每个冲突包含:
             - person_name: 人物名称
-            - conflict_type: 冲突类型（location）
+            - conflict_type: 冲突类型(location)
             - details: 冲突详情
         """
         conflicts = []
@@ -1125,7 +1125,7 @@ class KuzuGraphClient:
     
     async def detect_orphan_nodes(self) -> Dict[str, List[str]]:
         """
-        检测孤岛节点（没有任何关系的节点）
+        检测孤岛节点(没有任何关系的节点)
         
         Returns:
             {
@@ -1210,11 +1210,11 @@ class KuzuGraphClient:
     
     async def merge_persons(self, source_name: str, target_name: str) -> bool:
         """
-        合并人物节点（将 source 合并到 target）
+        合并人物节点(将 source 合并到 target)
         
         Args:
-            source_name: 源人物名称（将被删除）
-            target_name: 目标人物名称（保留）
+            source_name: 源人物名称(将被删除)
+            target_name: 目标人物名称(保留)
             
         Returns:
             是否成功
@@ -1283,7 +1283,7 @@ class KuzuGraphClient:
         删除孤岛节点
         
         Args:
-            node_type: 节点类型（Person/Location/Item）
+            node_type: 节点类型(Person/Location/Item)
             names: 节点名称列表
             
         Returns:
@@ -1398,9 +1398,9 @@ _kuzu_clients: Dict[str, KuzuGraphClient] = {}
 
 async def get_kuzu_client(work_id: str) -> KuzuGraphClient:
     """
-    获取特定作品的 Kuzu 客户端（多实例模式）
+    获取特定作品的 Kuzu 客户端(多实例模式)
     
-    每个作品使用独立的 KuzuDB 实例，确保数据隔离
+    每个作品使用独立的 KuzuDB 实例,确保数据隔离
     
     Args:
         work_id: 作品ID
