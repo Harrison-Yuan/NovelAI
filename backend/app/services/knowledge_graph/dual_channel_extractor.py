@@ -76,10 +76,6 @@ class DualChannelExtractor:
             
             self.llm_service = await loop.run_in_executor(None, _create_llm_service)
             
-            # 初始化 Qwen 服务
-            from app.services.qwen_service import get_qwen_service
-            self.qwen_service = await get_qwen_service()
-            
             # ✅ 初始化 API 并发限制信号量
             self.api_semaphore = asyncio.Semaphore(self.max_concurrent_api_calls)
             logger.info(f"✅ API 并发限制: {self.max_concurrent_api_calls} 个")
@@ -1383,28 +1379,26 @@ class DualChannelExtractor:
             logger.error(f"   ❌ 格式化矛盾失败: {e}")
             return ""
     
-    async def _generate_embedding(self, text: str) -> Optional[List[float]]:
-        """
-        生成文本向量
-        
-        Args:
-            text: 文本
-            
-        Returns:
-            向量
-        """
+    async def _batch_generate_embeddings(self, chunks: List[Dict[str, Any]]) -> List[List[float]]:
+        """批量生成向量（使用 OpenAI text-embedding-3-small）"""
         try:
-            from app.services.search.embedding_service import get_embedding_service
+            # 提取文本
+            texts = [chunk["text"] for chunk in chunks]
             
-            embedding_service = await get_embedding_service()
-            embedding = await embedding_service.get_embedding(text, content_type="chapter")
+            # ✅ 使用 OpenAI 向量模型（替代本地 BGE-M3）
+            from app.services.openai_embedding_service import get_openai_embedding_service
+            embedding_service = await get_openai_embedding_service()
             
-            return embedding
+            logger.info(f"   🎨 使用 OpenAI 生成 {len(texts)} 个向量...")
+            embeddings = await embedding_service.get_embeddings_batch(texts, content_type="chapter")
+            
+            logger.info(f"   ✅ 向量生成完成: {len(embeddings)} 个")
+            return embeddings
             
         except Exception as e:
-            logger.error(f"   ❌ 生成向量失败: {e}")
-            return None
-
+            logger.error(f"   ❌ Embedding生成失败: {e}")
+            return []
+    
 
 # ==================== 单例工厂函数 ====================
 _extractor_instance = None
