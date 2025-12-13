@@ -206,19 +206,29 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                 console.log('🎨 开始创建 G6 图实例...')
 
-                // 创建 G6 图实例 - 使用固定位置（禁用布局）
+                // 创建 G6 图实例 - 使用力导向布局
                 const graph = new Graph({
                     container: containerRef.current!,
                     width: containerRef.current!.offsetWidth,
                     height: containerRef.current!.offsetHeight,
                     data: {
-                        nodes: nodesWithPosition,
+                        nodes: g6Data.nodes,  // 使用原始节点（不带位置）
                         edges: g6Data.edges
                     },
 
-                    // 禁用自动布局，使用节点的初始位置
+                    // ✅ 力导向布局 - 自动优化节点位置
                     layout: {
-                        type: 'preset',  // 使用预设位置
+                        type: 'force',  // 力导向布局
+                        preventOverlap: true,  // 防止节点重叠
+                        nodeSpacing: 100,  // 节点间距
+                        linkDistance: 150,  // 边的理想长度
+                        nodeStrength: 1000,  // 节点斥力
+                        edgeStrength: 200,  // 边的引力
+                        gravity: 10,  // 重力（向中心聚拢）
+                        damping: 0.9,  // 阻尼系数
+                        maxIteration: 1000,  // 最大迭代次数
+                        minMovement: 0.5,  // 最小移动阈值
+                        distanceThresholdMode: 'mean',  // 距离阈值模式
                     },
 
                     // 节点样式 - 视觉编码（形状+颜色+大小）
