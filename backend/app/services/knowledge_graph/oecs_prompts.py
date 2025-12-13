@@ -9,6 +9,7 @@ O-E-C-S 模型提取 Prompt 模板
 4. 前因后果提取
 """
 
+from typing import List
 
 def build_enhanced_event_extraction_prompt(content: str, entities_summary: str, chapter_id: str) -> str:
     """构建增强版事件提取 Prompt (包含因果分析)"""
