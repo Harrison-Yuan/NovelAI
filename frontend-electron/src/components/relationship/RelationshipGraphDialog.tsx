@@ -17,6 +17,7 @@ const RELATIONSHIP_COLORS: Record<string, string> = {
     enemy: '#ef4444',     // 红色 - 敌人
     mentor: '#f59e0b',    // 橙色 - 师徒
     lover: '#ec4899',     // 粉色 - 爱情
+    causality: '#dc2626', // ✅ 深红色 - 因果链（O-E-C-S）
     other: '#6b7280'      // 灰色 - 其他
 }
 
@@ -24,19 +25,22 @@ const RELATIONSHIP_COLORS: Record<string, string> = {
 const NODE_COLORS: Record<string, { fill: string, stroke: string }> = {
     person: { fill: '#EBF5FF', stroke: '#3B82F6' },      // 蓝色 - 人物
     location: { fill: '#F0FDF4', stroke: '#22C55E' },    // 绿色 - 地点
-    event: { fill: '#FFF7ED', stroke: '#F97316' }        // 橙色 - 事件
+    event: { fill: '#FFF7ED', stroke: '#F97316' },       // 橙色 - 事件
+    person_state: { fill: '#F3E8FF', stroke: '#9333EA' } // ✅ 紫色 - 人物状态（O-E-C-S）
 }
 
 const NODE_SHAPES: Record<string, string> = {
-    person: 'circle',    // 圆形 - 主体
-    location: 'rect',    // 矩形 - 容器
-    event: 'diamond'     // 菱形 - 关键点
+    person: 'circle',       // 圆形 - 主体
+    location: 'rect',       // 矩形 - 容器
+    event: 'diamond',       // 菱形 - 关键点
+    person_state: 'rect'    // ✅ 圆角矩形 - 状态快照（O-E-C-S）
 }
 
 const NODE_SIZES: Record<string, number> = {
-    person: 40,    // 人物最大
-    location: 30,  // 地点中等
-    event: 20      // 事件最小（连接枢纽）
+    person: 40,        // 人物最大
+    location: 30,      // 地点中等
+    event: 20,         // 事件最小（连接枢纽）
+    person_state: 35   // ✅ 人物状态（O-E-C-S）
 }
 
 // 布局类型定义
