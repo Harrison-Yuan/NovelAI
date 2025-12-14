@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Graph } from '@antv/g6'
-import { getGraphRelationships } from '@/api/graph-relationship.api'
-import type { GraphNode, GraphEdge } from '@/api/graph-relationship.api'
+import { getGraphRelationships, getChaptersWithGraph } from '@/api/graph-relationship.api'
+import type { GraphNode, GraphEdge, Chapter } from '@/api/graph-relationship.api'
+import { TimelineSlider } from './TimelineSlider'
 
 interface RelationshipGraphDialogProps {
     workId: string
@@ -112,17 +113,40 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     const [currentLayout, setCurrentLayout] = useState<LayoutType>('force')
     const [legendCollapsed, setLegendCollapsed] = useState(true)  // 图例默认收起
 
+    // ✅ 时间轴相关状态
+    const [chapters, setChapters] = useState<Chapter[]>([])
+    const [selectedChapter, setSelectedChapter] = useState<string>('')
+    const [graphLoading, setGraphLoading] = useState(false)
 
+    // ✅ 加载章节列表
     useEffect(() => {
-        if (!containerRef.current) return
+        const loadChapters = async () => {
+            try {
+                const data = await getChaptersWithGraph(workId)
+                setChapters(data.chapters || [])
+                // 默认选中第一章
+                if (data.chapters && data.chapters.length > 0) {
+                    setSelectedChapter(data.chapters[0].chapter_id)
+                }
+            } catch (err) {
+                console.error('加载章节列表失败:', err)
+            }
+        }
+        loadChapters()
+    }, [workId])
+
+    // ✅ 加载图谱数据（支持章节筛选）
+    useEffect(() => {
+        if (!containerRef.current || !selectedChapter) return
 
         const loadData = async () => {
             try {
                 setLoading(true)
+                setGraphLoading(true)
                 setError(null)
 
-                // 从 KùzuDB 加载关系图谱数据
-                const graphData = await getGraphRelationships(workId)
+                // 从 KùzuDB 加载关系图谱数据（按章节筛选）
+                const graphData = await getGraphRelationships(workId, selectedChapter)
 
                 const nodes: GraphNode[] = graphData.nodes || []
                 const edges: GraphEdge[] = graphData.edges || []
@@ -548,6 +572,18 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                         <X className="w-5 h-5" />
                     </Button>
                 </div>
+
+                {/* ✅ 时间轴 */}
+                {chapters.length > 0 && (
+                    <TimelineSlider
+                        chapters={chapters}
+                        selectedChapter={selectedChapter}
+                        onChapterChange={(chapterId) => {
+                            setSelectedChapter(chapterId)
+                        }}
+                        loading={graphLoading}
+                    />
+                )}
 
                 {/* 图谱内容 */}
                 <div className="flex-1 overflow-hidden relative">
