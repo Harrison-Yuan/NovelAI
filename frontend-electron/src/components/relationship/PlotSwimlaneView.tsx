@@ -30,6 +30,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
     const graphRef = useRef<Graph | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [selectedEvent, setSelectedEvent] = useState<EventNode | null>(null)
 
     useEffect(() => {
         if (!containerRef.current || !selectedChapter) return
@@ -221,10 +222,84 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
 
         graph.render()
         graphRef.current = graph
+
+        // 添加节点点击事件
+        graph.on('node:click', (evt: any) => {
+            const node = evt.item
+            const model = node.getModel()
+            setSelectedEvent(model.data)
+        })
+
+        // 点击画布清除选中
+        graph.on('canvas:click', () => {
+            setSelectedEvent(null)
+        })
     }
 
     return (
         <div className="relative w-full h-full bg-gray-50">
+            {/* 事件详情面板 */}
+            {selectedEvent && (
+                <div className="absolute top-4 right-4 w-80 bg-white rounded-lg shadow-lg p-4 z-20 border border-gray-200">
+                    <div className="flex items-start justify-between mb-3">
+                        <h3 className="text-lg font-semibold text-gray-900">事件详情</h3>
+                        <button
+                            onClick={() => setSelectedEvent(null)}
+                            className="text-gray-400 hover:text-gray-600"
+                        >
+                            ✕
+                        </button>
+                    </div>
+
+                    <div className="space-y-3">
+                        {/* 事件摘要 */}
+                        <div>
+                            <label className="text-xs font-medium text-gray-500 uppercase">摘要</label>
+                            <p className="mt-1 text-sm text-gray-900">{selectedEvent.summary}</p>
+                        </div>
+
+                        {/* 冲突类型 */}
+                        {selectedEvent.conflict && (
+                            <div>
+                                <label className="text-xs font-medium text-gray-500 uppercase">冲突类型</label>
+                                <div className="mt-1 flex items-center gap-2">
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium" style={{
+                                        backgroundColor: getNodeColor(selectedEvent) + '20',
+                                        color: getNodeColor(selectedEvent)
+                                    }}>
+                                        {selectedEvent.conflict}
+                                    </span>
+                                    <span className="text-xs text-gray-500">
+                                        强度: {selectedEvent.conflict_intensity}/10
+                                    </span>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 前置条件 */}
+                        {selectedEvent.preconditions.length > 0 && (
+                            <div>
+                                <label className="text-xs font-medium text-gray-500 uppercase">前置条件</label>
+                                <ul className="mt-1 space-y-1">
+                                    {selectedEvent.preconditions.map((preId, index) => (
+                                        <li key={index} className="text-sm text-gray-600 flex items-center gap-1">
+                                            <span className="text-gray-400">→</span>
+                                            {preId}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+
+                        {/* 事件ID */}
+                        <div>
+                            <label className="text-xs font-medium text-gray-500 uppercase">事件ID</label>
+                            <p className="mt-1 text-xs text-gray-400 font-mono">{selectedEvent.id}</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {loading && (
                 <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-75 z-10">
                     <div className="text-center">
