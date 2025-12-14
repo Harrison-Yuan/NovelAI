@@ -36,11 +36,15 @@ async def get_graph_relationships(
         edges = []
         node_ids: Set[str] = set()  # 用于去重
         
-        # ==================== 1. 查询人物节点 ====================
+        # ==================== 1. 查询人物节点（✅ 关联 PersonState）====================
         try:
+            # ✅ 查询人物及其最新状态
             persons_query = """
             MATCH (p:Person)
-            RETURN DISTINCT p.name, p.gender, p.description
+            OPTIONAL MATCH (p)-[hs:HasState]->(ps:PersonState)
+            WHERE hs.is_current = true
+            RETURN DISTINCT p.name, p.gender, p.description,
+                   ps.level, ps.personality, ps.abilities, ps.changes, ps.chapter_id
             """
             
             persons_result = await kuzu_client.execute_query(persons_query)
@@ -51,13 +55,26 @@ async def get_graph_relationships(
                 node_id = f"person_{name}"
                 
                 if node_id not in node_ids:
-                    nodes.append({
+                    # ✅ 将 PersonState 信息附加到人物节点
+                    node_data = {
                         'id': node_id,
                         'name': name,
                         'type': 'person',
                         'gender': row_dict.get('p.gender') or '未知',
                         'description': row_dict.get('p.description') or ''
-                    })
+                    }
+                    
+                    # ✅ 添加状态信息（如果存在）
+                    if row_dict.get('ps.level'):
+                        node_data['state'] = {
+                            'level': row_dict.get('ps.level') or '',
+                            'personality': row_dict.get('ps.personality') or '',
+                            'abilities': row_dict.get('ps.abilities') or '',
+                            'changes': row_dict.get('ps.changes') or '',
+                            'chapter_id': row_dict.get('ps.chapter_id') or ''
+                        }
+                    
+                    nodes.append(node_data)
                     node_ids.add(node_id)
         except Exception as e:
             logger.warning(f"查询人物节点失败: {e}")
@@ -251,37 +268,8 @@ async def get_graph_relationships(
         except Exception as e:
             logger.warning(f"查询事件-地点关系失败: {e}")
         
-        # ==================== ✅ 8. 查询人物状态节点（O-E-C-S）====================
-        try:
-            person_states_query = """
-            MATCH (ps:PersonState)
-            RETURN DISTINCT ps.id, ps.person_name, ps.chapter_id, ps.level, 
-                   ps.personality, ps.abilities, ps.changes
-            LIMIT 100
-            """
-            
-            person_states_result = await kuzu_client.execute_query(person_states_query)
-            
-            for row_dict in person_states_result:
-                state_id = row_dict.get('ps.id')
-                person_name = row_dict.get('ps.person_name')
-                node_id = f"state_{state_id}"
-                
-                if node_id not in node_ids:
-                    nodes.append({
-                        'id': node_id,
-                        'name': f"{person_name}({row_dict.get('ps.level') or ''})",
-                        'type': 'person_state',
-                        'person_name': person_name,
-                        'chapter_id': row_dict.get('ps.chapter_id') or '',
-                        'level': row_dict.get('ps.level') or '',
-                        'personality': row_dict.get('ps.personality') or '',
-                        'abilities': row_dict.get('ps.abilities') or '',
-                        'changes': row_dict.get('ps.changes') or ''
-                    })
-                    node_ids.add(node_id)
-        except Exception as e:
-            logger.warning(f"查询人物状态节点失败: {e}")
+        # ==================== ✅ 8. PersonState 已整合到人物节点，不再单独查询 ====================
+        # PersonState 信息现在作为人物节点的 state 字段返回
         
         # ==================== ✅ 9. 查询因果链（O-E-C-S）====================
         try:
@@ -316,39 +304,8 @@ async def get_graph_relationships(
         except Exception as e:
             logger.warning(f"查询因果链失败: {e}")
         
-        # ==================== ✅ 10. 查询人物-状态关系（HasState）====================
-        try:
-            has_state_query = """
-            MATCH (p:Person)-[r:HasState]->(ps:PersonState)
-            WHERE r.is_current = true
-            RETURN DISTINCT p.name, ps.id
-            LIMIT 100
-            """
-            
-            has_state_result = await kuzu_client.execute_query(has_state_query)
-            
-            edge_index = 0
-            for row_dict in has_state_result:
-                person_name = row_dict.get('p.name')
-                state_id = row_dict.get('ps.id')
-                source_id = f"person_{person_name}"
-                target_id = f"state_{state_id}"
-                
-                if source_id in node_ids and target_id in node_ids:
-                    edge_index += 1
-                    edges.append({
-                        'id': f"{source_id}-{target_id}-has_state-{edge_index}",
-                        'source': source_id,
-                        'target': target_id,
-                        'type': 'has_state',
-                        'relationship_type': 'other',
-                        'relationship_label': '当前状态',
-                        'description': '',
-                        'strength': 6,
-                    })
-        except Exception as e:
-            logger.warning(f"查询人物-状态关系失败: {e}")
-        
+        # ==================== ✅ 10. 查询人物-状态关系（HasState）已整合到人物节点，不再单独查询 ====================
+        # HasState 关系信息现在作为人物节点的 state 字段返回
 
         logger.info(f"📊 KùzuDB 查询结果: {len(nodes)} 个节点, {len(edges)} 条边")
         logger.info(f"   节点类型统计: Person={sum(1 for n in nodes if n['type']=='person')}, "

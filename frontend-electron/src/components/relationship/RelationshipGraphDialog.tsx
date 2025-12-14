@@ -357,12 +357,25 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                                 // 人物节点 Tooltip
                                 if (data.type === 'person') {
-                                    return `
-                                        <div style="padding: 12px;">
-                                            <div style="font-weight: bold; color: #3B82F6;">
-                                                ${data.name || data.label}
+                                    const stateInfo = data.state ? `
+                                        <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
+                                            <div style="font-weight: bold; color: #9333EA; margin-bottom: 4px;">📊 当前状态</div>
+                                            <div style="font-size: 12px; line-height: 1.6;">
+                                                ${data.state.level ? `<div><strong>等级:</strong> ${data.state.level}</div>` : ''}
+                                                ${data.state.personality ? `<div><strong>性格:</strong> ${data.state.personality}</div>` : ''}
+                                                ${data.state.abilities ? `<div><strong>能力:</strong> ${data.state.abilities}</div>` : ''}
+                                                ${data.state.changes ? `<div style="margin-top: 4px; color: #666;"><strong>变化:</strong> ${data.state.changes}</div>` : ''}
                                             </div>
-                                            ${data.description ? `<div style="font-size: 12px; color: #666; margin-top: 4px;">${data.description}</div>` : ''}
+                                        </div>
+                                    ` : ''
+
+                                    return `
+                                        <div style="padding: 12px; max-width: 300px;">
+                                            <div style="font-weight: bold; color: #3B82F6; margin-bottom: 4px;">
+                                                👤 ${data.name || data.label}
+                                            </div>
+                                            ${data.description ? `<div style="font-size: 12px; color: #666;">${data.description}</div>` : ''}
+                                            ${stateInfo}
                                         </div>
                                     `
                                 }
