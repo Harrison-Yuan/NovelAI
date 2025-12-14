@@ -151,6 +151,9 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
         // 等待章节列表加载完成且有选中章节
         if (!worldContainerRef.current || !selectedChapter || !isInitialized) return
 
+        // ✅ 只在世界观视图时渲染
+        if (viewType !== 'world') return
+
         const loadData = async () => {
             try {
                 setLoading(true)
@@ -506,7 +509,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 worldGraphRef.current = null
             }
         }
-    }, [workId, selectedChapter, isInitialized])  // ✅ 依赖 selectedChapter，章节切换时重新加载
+    }, [workId, selectedChapter, isInitialized, viewType])  // ✅ 添加 viewType 依赖
+    // ✅ 依赖 selectedChapter，章节切换时重新加载
 
 
     // 切换布局
