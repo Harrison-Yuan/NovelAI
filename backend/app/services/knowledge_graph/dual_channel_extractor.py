@@ -344,7 +344,7 @@ class DualChannelExtractor:
                 "conflicts": [],  # ✅ 综合提取不包含 conflicts
                 "settings": [],  # ✅ 综合提取不包含 settings
                 "foreshadowing": {},  # ✅ 综合提取不包含 foreshadowing
-                "story_arcs": relationships_result.get("story_arcs", [])
+                "story_arcs": []  # ✅ 综合提取不包含 story_arcs
             }
             
             # ========== 后续处理 ==========
