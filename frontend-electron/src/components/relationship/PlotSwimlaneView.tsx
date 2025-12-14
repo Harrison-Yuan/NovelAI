@@ -301,7 +301,10 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         // 转换 Combo 数据
         const g6Combos = combos.map(combo => ({
             id: combo.id,
-            data: combo
+            data: combo,
+            style: {  // ✅ 添加 style 属性
+                collapsed: false  // 默认展开
+            }
         }))
 
         // 🔍 调试日志
@@ -331,6 +334,26 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         // 点击画布清除选中
         graph.on('canvas:click', () => {
             setSelectedEvent(null)
+        })
+
+        // ✅ Combo 双击折叠/展开
+        graph.on('combo:dblclick', (evt: any) => {
+            const comboId = evt.itemId
+            const comboData = graph.getComboData(comboId)
+
+            console.log('👆 双击 Combo:', comboId, '当前状态:', comboData.style?.collapsed)
+
+            // 切换折叠状态
+            const isCollapsed = comboData.style?.collapsed || false
+
+            graph.updateComboData([{
+                id: comboId,
+                data: comboData.data,
+                style: {
+                    ...comboData.style,
+                    collapsed: !isCollapsed  // ✅ 在 style 中设置
+                }
+            }])
         })
     }
 
