@@ -175,14 +175,21 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
             }
         })
 
+
         // ✅ 使用 setData 和 render 方法（G6 5.x）
-        graph.setData({
-            nodes,
-            edges: edges.map(e => ({
+        // 只渲染事件节点之间的边
+        const eventIds = new Set(nodes.map(n => n.id))
+        const filteredEdges = edges
+            .filter(e => eventIds.has(e.source) && eventIds.has(e.target))
+            .map(e => ({
                 id: `${e.source}-${e.target}`,
                 source: e.source,
                 target: e.target
             }))
+
+        graph.setData({
+            nodes,
+            edges: filteredEdges
         })
 
         graph.render()
