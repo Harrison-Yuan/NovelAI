@@ -103,46 +103,54 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
             container: containerRef.current,
             width,
             height,
-            // ✅ G6 5.x 不再使用 modes，改用 behaviors
+            // ✅ 添加交互行为
+            behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element'],
+            // 节点配置
             node: {
                 style: {
-                    size: 30,
-                    fill: '#5B8FF9',
+                    size: 40,
+                    fill: '#F97316',
                     stroke: '#fff',
                     lineWidth: 2
-                },
-                labelText: (d: any) => d.label || d.id,
-                labelPlacement: 'top',
-                labelFontSize: 12
+                }
             },
+            // 边配置
             edge: {
                 style: {
                     stroke: '#e2e2e2',
-                    lineWidth: 1
+                    lineWidth: 2
                 }
             }
         })
 
-        // 构建节点数据（使用自定义布局）
+        // ✅ 优化布局：按时间顺序水平排列，垂直分散
+        const nodeSpacing = 180  // 节点水平间距
+        const startX = 100       // 起始 X 坐标
+        const startY = 150       // 起始 Y 坐标
+        const verticalSpacing = 80  // 垂直间距
+
         const nodes = events.map((event, index) => {
-            // 简单布局：按时间顺序水平排列
-            const x = 150 + index * 150
-            const y = 200 // 暂时固定 Y 坐标
+            // 计算位置：水平排列，垂直错开避免重叠
+            const x = startX + (index % 5) * nodeSpacing  // 每行最多 5 个
+            const y = startY + Math.floor(index / 5) * verticalSpacing
 
             return {
                 id: event.id,
                 data: {
-                    label: event.summary?.substring(0, 10) + '...' || event.name,
-                    x,
-                    y
+                    label: event.summary?.substring(0, 15) || event.name,
+                    type: 'event',
+                    ...event
                 },
                 style: {
+                    x,
+                    y,
                     fill: '#F97316',
                     stroke: '#fff',
-                    size: 30
+                    size: 40
                 }
             }
         })
+
 
         // 渲染泳道背景
         swimlanes.forEach((lane, index) => {
