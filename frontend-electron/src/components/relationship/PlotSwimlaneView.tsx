@@ -341,19 +341,22 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             const comboId = evt.itemId
             const comboData = graph.getComboData(comboId)
 
-            console.log('👆 双击 Combo:', comboId, '当前状态:', comboData.style?.collapsed)
+            console.log('👆 双击 Combo:', comboId, '当前数据:', comboData)
 
             // 切换折叠状态
             const isCollapsed = comboData.style?.collapsed || false
 
+            // ✅ 确保包含所有必需字段
             graph.updateComboData([{
-                id: comboId,
-                data: comboData.data,
+                id: comboId,  // ✅ 必须有 id
+                data: comboData.data || {},  // ✅ 保留 data
                 style: {
                     ...comboData.style,
-                    collapsed: !isCollapsed  // ✅ 在 style 中设置
+                    collapsed: !isCollapsed
                 }
             }])
+
+            console.log('✅ 已更新为:', !isCollapsed ? '折叠' : '展开')
         })
     }
 
