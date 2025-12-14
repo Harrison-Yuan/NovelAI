@@ -3,8 +3,8 @@ KùzuDB 关系图谱 API 端点
 从图数据库查询关系数据并返回给前端
 """
 
-from fastapi import APIRouter, Depends, HTTPException
-from typing import List, Dict, Any, Set
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import List, Dict, Any, Set, Optional
 from app.api.deps import get_current_user, TokenUser
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.schemas.base import ApiResponse
@@ -14,9 +14,79 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+@router.get("/works/{work_id}/chapters-with-graph", response_model=ApiResponse)
+async def get_chapters_with_graph(
+    work_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取有图谱数据的章节列表
+    
+    返回所有包含节点数据的章节，用于时间轴显示
+    """
+    logger.info(f"📊 收到章节列表请求: work_id={work_id}, user_id={current_user.id}")
+    
+    try:
+        # 获取 KùzuDB 客户端
+        kuzu_client = await get_kuzu_client(work_id)
+        
+        # 查询所有有事件节点的章节
+        chapters_query = """
+        MATCH (e:Event)
+        RETURN DISTINCT e.chapter_id
+        ORDER BY e.chapter_id
+        """
+        
+        chapters_result = await kuzu_client.execute_query(chapters_query)
+        
+        chapters = []
+        for row_dict in chapters_result:
+            chapter_id = row_dict.get('e.chapter_id')
+            if not chapter_id:
+                continue
+            
+            # 统计该章节的节点和边数量
+            stats_query = """
+            MATCH (n)
+            WHERE (n:Person OR n:Location OR n:Event)
+              AND ((n:Event AND n.chapter_id = $chapter_id)
+                   OR (n:Person)-[:PARTICIPATED]->(:Event {chapter_id: $chapter_id})
+                   OR (n:Location)<-[:HAPPENED_AT]-(:Event {chapter_id: $chapter_id}))
+            RETURN COUNT(DISTINCT n) as node_count
+            """
+            
+            stats_result = await kuzu_client.execute_query(stats_query, {'chapter_id': chapter_id})
+            node_count = stats_result[0].get('node_count', 0) if stats_result else 0
+            
+            chapters.append({
+                'chapter_id': chapter_id,
+                'title': f"第{chapter_id.replace('chapter_', '')}章",  # 简化标题
+                'node_count': node_count
+            })
+        
+        logger.info(f"✅ 找到 {len(chapters)} 个有图谱数据的章节")
+        
+        return ApiResponse(
+            success=True,
+            message="获取章节列表成功",
+            data={
+                "chapters": chapters,
+                "total": len(chapters)
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"❌ 获取章节列表失败: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"获取章节列表失败: {str(e)}"
+        )
+
+
 @router.get("/works/{work_id}/graph-relationships", response_model=ApiResponse)
 async def get_graph_relationships(
     work_id: str,
+    chapter_id: Optional[str] = Query(None, description="筛选特定章节的图谱数据"),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
@@ -25,8 +95,12 @@ async def get_graph_relationships(
     返回格式兼容前端 G6 图谱组件
     包含：Person（人物）、Location（地点）、Event（事件）节点
     以及它们之间的各种关系
+    
+    Args:
+        work_id: 作品 ID
+        chapter_id: 可选，筛选特定章节的图谱数据
     """
-    logger.info(f"📊 收到关系图谱请求: work_id={work_id}, user_id={current_user.id}")
+    logger.info(f"📊 收到关系图谱请求: work_id={work_id}, chapter_id={chapter_id}, user_id={current_user.id}")
     
     try:
         # 获取 KùzuDB 客户端
@@ -107,13 +181,23 @@ async def get_graph_relationships(
         
         # ==================== 3. 查询事件节点 ====================
         try:
-            events_query = """
-            MATCH (e:Event)
-            RETURN DISTINCT e.id, e.summary, e.chapter_id, e.importance, e.location_text
-            LIMIT 50
-            """
-            
-            events_result = await kuzu_client.execute_query(events_query)
+            # ✅ 添加章节筛选
+            if chapter_id:
+                events_query = """
+                MATCH (e:Event)
+                WHERE e.chapter_id = $chapter_id
+                RETURN DISTINCT e.id, e.summary, e.chapter_id, e.importance, e.location_text
+                LIMIT 100
+                """
+                events_result = await kuzu_client.execute_query(events_query, {'chapter_id': chapter_id})
+            else:
+                events_query = """
+                MATCH (e:Event)
+                RETURN DISTINCT e.id, e.summary, e.chapter_id, e.importance, e.location_text
+                LIMIT 100
+                """
+                events_result = await kuzu_client.execute_query(events_query)
+
             
             # execute_query 现在返回 List[Dict]
             for row_dict in events_result:
