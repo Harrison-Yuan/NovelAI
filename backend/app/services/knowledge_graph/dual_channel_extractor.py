@@ -174,84 +174,59 @@ class DualChannelExtractor:
         progress_callback: Optional[Callable] = None
     ) -> Dict[str, Any]:
         """
-        左通道: 三阶段提取（基于文本切割）
-        1. 文本切割（Python）
-        2. 实体提取（DeepSeek，1+2策略）
-        3. 关系提取（DeepSeek）
+        左通道: 简化三步提取（不切割文本）
+        1. 实体提取（全文）
+        2. 事件+因果+冲突提取
+        3. 关系+状态提取
         """
         try:
-            logger.info(f"   📊 左通道: 三阶段提取...")
+            logger.info(f"   📊 左通道: 简化三步提取...")
             logger.debug(f"   章节文本长度: {len(chapter_text)} 字符")
             
             # 🗑️ 清理该章节的旧提取结果
             await self._cleanup_old_extraction_results(chapter_id)
             
-            # ========== 第一阶段：文本切割 ==========
+            # ========== 步骤1: 实体提取（全文）==========
             if progress_callback:
-                await progress_callback(20, "第一阶段: 文本切割...")
+                await progress_callback(20, "步骤1: 实体提取...")
             
-            logger.info(f"   ✂️  第一阶段: 文本切割...")
-            chunks = split_into_chunks(chapter_text, num_chunks=3, context_overlap=200)
-            logger.info(f"   ✅ 文本切割完成: {len(chunks)} 个片段")
+            logger.info(f"   👥 步骤1: 实体提取（全文）...")
             
-            # 💾 步骤1: 导出文本切割结果
-            await self._export_stage_result(chapter_id, "步骤1_文本切割", {
-                "chunk_count": len(chunks),
-                "chunks": [{"index": i+1, "text": chunk, "length": len(chunk)} for i, chunk in enumerate(chunks)]
-            })
+            from .simplified_extraction_prompts import build_entity_extraction_prompt
             
-            # ========== 第二阶段：实体提取（1+2策略）==========
-            if progress_callback:
-                await progress_callback(40, "第二阶段: 实体提取...")
+            entity_prompt = build_entity_extraction_prompt(chapter_text)
             
-            logger.info(f"   👥 第二阶段: 实体提取（1+2策略）...")
+            async with self.api_semaphore:
+                entity_response = await self.llm_service.call_deepseek_async(
+                    messages=[{"role": "user", "content": entity_prompt}],
+                    temperature=0.3,
+                    max_tokens=3072
+                )
             
-            # 第一个片段串行提取（建立缓存）
-            first_chunk_entities = await self._extract_entities_from_chunk(chunks[0], 1)
-            
-            # 剩余片段并行提取（利用缓存）
-            if len(chunks) > 1:
-                tasks = [
-                    self._extract_entities_from_chunk(chunk, i+2)
-                    for i, chunk in enumerate(chunks[1:])
-                ]
-                remaining_entities = await asyncio.gather(*tasks)
-                all_chunk_entities = [first_chunk_entities] + list(remaining_entities)
-            else:
-                all_chunk_entities = [first_chunk_entities]
-            
-            # 💾 步骤2: 导出每个片段的实体提取结果
-            await self._export_stage_result(chapter_id, "步骤2_片段实体提取", {
-                "chunk_count": len(all_chunk_entities),
-                "chunks": [{"chunk_index": i+1, "entities": entities} for i, entities in enumerate(all_chunk_entities)]
-            })
-            
-            # 合并所有片段的实体
-            all_entities = merge_entities(all_chunk_entities)
+            all_entities = self._parse_json_response(entity_response)
             
             logger.info(
                 f"   ✅ 实体提取完成: "
-                f"人物={len(all_entities['persons'])}, "
-                f"地点={len(all_entities['locations'])}, "
-                f"物品={len(all_entities['items'])}, "
-                f"概念={len(all_entities['concepts'])}"
+                f"人物={len(all_entities.get('persons', []))}, "
+                f"地点={len(all_entities.get('locations', []))}, "
+                f"物品={len(all_entities.get('items', []))}, "
+                f"概念={len(all_entities.get('concepts', []))}"
             )
             
-            # 🔍 详细日志：打印提取的实体
+            # 🔍 详细日志
             logger.info(f"   📋 提取的人物: {[p.get('name', '?') for p in all_entities.get('persons', [])]}")
             logger.info(f"   📋 提取的地点: {[l.get('name', '?') for l in all_entities.get('locations', [])]}")
-            logger.info(f"   �� 提取的物品: {[i.get('name', '?') for i in all_entities.get('items', [])]}")
             logger.info(f"   📋 提取的物品: {[i.get('name', '?') for i in all_entities.get('items', [])]}")
             logger.info(f"   📋 提取的概念: {[c.get('name', '?') for c in all_entities.get('concepts', [])]}")
             
-            # 💾 步骤3: 导出合并后的实体
-            await self._export_stage_result(chapter_id, "步骤3_实体合并", all_entities)
+            # 💾 导出实体提取结果
+            await self._export_stage_result(chapter_id, "步骤1_实体提取", all_entities)
             
-            # ========== 第三阶段：综合提取（合并 4 个步骤）==========
+            # ========== 步骤2: 事件+因果+冲突提取 ==========
             if progress_callback:
-                await progress_callback(60, "第三阶段: 综合提取...")
+                await progress_callback(50, "步骤2: 事件+因果+冲突提取...")
             
-            logger.info(f"   🎯 第三阶段: 综合提取（物品、概念、事件、关系、状态）...")
+            logger.info(f"   🔗 步骤2: 事件+因果+冲突提取...")
             
             # 准备实体摘要
             persons_names = [p.get('name', '?') for p in all_entities.get('persons', [])]
@@ -265,59 +240,43 @@ class DualChannelExtractor:
 物品: {', '.join(items_names) if items_names else '无'}
 概念: {', '.join(concepts_names) if concepts_names else '无'}"""
             
-            # ✅ 使用综合提取 Prompt
-            from .comprehensive_extraction_prompt import build_comprehensive_extraction_prompt
+            from .simplified_extraction_prompts import build_event_causality_conflict_extraction_prompt
             
-            comprehensive_prompt = build_comprehensive_extraction_prompt(
+            event_prompt = build_event_causality_conflict_extraction_prompt(
                 content=chapter_text,
                 entities_summary=entities_summary,
-                persons_names=persons_names,
                 chapter_id=chapter_id
             )
             
-            # ✅ 单次 API 调用（合并 4 个步骤）
             async with self.api_semaphore:
-                comprehensive_response = await self.llm_service.call_deepseek_async(
-                    messages=[{"role": "user", "content": comprehensive_prompt}],
+                event_response = await self.llm_service.call_deepseek_async(
+                    messages=[{"role": "user", "content": event_prompt}],
                     temperature=0.3,
-                    max_tokens=8192  # ✅ 增加 token 限制（合并后需要更多输出）
+                    max_tokens=5120  # 增加以容纳事件+因果+冲突
                 )
             
-            # 解析综合提取结果
-            comprehensive_result = self._parse_json_response(comprehensive_response)
+            event_result = self._parse_json_response(event_response)
             
-            # 提取各部分数据
-            items = comprehensive_result.get('items', [])
-            concepts = comprehensive_result.get('concepts', [])
-            events = comprehensive_result.get('events', [])
-            causality_chain = comprehensive_result.get('causality_chain', [])
-            relationships = comprehensive_result.get('relationships', [])
-            person_states = comprehensive_result.get('person_states', [])
-            
-            # 合并物品和概念到已有实体中
-            all_entities['items'].extend(items)
-            all_entities['concepts'].extend(concepts)
+            events = event_result.get('events', [])
+            causality_chain = event_result.get('causality_chain', [])
+            conflicts = event_result.get('conflicts', [])
             
             logger.info(
-                f"   ✅ 综合提取完成: "
-                f"物品={len(items)}, "
-                f"概念={len(concepts)}, "
+                f"   ✅ 事件+因果+冲突提取完成: "
                 f"事件={len(events)}, "
                 f"因果链={len(causality_chain)}, "
-                f"关系={len(relationships)}, "
-                f"状态={len(person_states)}"
+                f"冲突={len(conflicts)}"
             )
             
-            # 🔍 详细日志：打印提取的事件
+            # 🔍 详细日志
             logger.info(f"   📋 提取的事件: {len(events)} 个")
-            for evt in events[:5]:  # 只打印前5个
+            for evt in events[:5]:
                 logger.info(
                     f"      - {evt.get('event_name', '?')} "
                     f"(时序:{evt.get('temporal_order', '?')}, "
                     f"冲突:{evt.get('conflict_type', '?')})"
                 )
             
-            # 🔍 详细日志：打印因果链
             logger.info(f"   📋 因果链: {len(causality_chain)} 条")
             for causal in causality_chain[:5]:
                 logger.info(
@@ -326,25 +285,80 @@ class DualChannelExtractor:
                     f"{causal.get('to_event', '?')}"
                 )
             
-            # 🔍 详细日志：打印关系
+            logger.info(f"   📋 矛盾冲突: {len(conflicts)} 个")
+            for conflict in conflicts[:3]:
+                logger.info(
+                    f"      - {conflict.get('conflict_type', '?')}: "
+                    f"{conflict.get('description', '?')[:30]}"
+                )
+            
+            # 💾 导出事件+因果+冲突提取结果
+            await self._export_stage_result(chapter_id, "步骤2_事件因果冲突", event_result)
+            
+            # ========== 步骤3: 关系+状态提取 ==========
+            if progress_callback:
+                await progress_callback(75, "步骤3: 关系+状态提取...")
+            
+            logger.info(f"   👤 步骤3: 关系+状态提取...")
+            
+            # 准备事件摘要
+            events_summary = f"已提取事件: {', '.join([e.get('event_name', '?') for e in events[:10]])}"
+            
+            from .simplified_extraction_prompts import build_relationship_state_extraction_prompt
+            
+            relationship_prompt = build_relationship_state_extraction_prompt(
+                content=chapter_text,
+                entities_summary=entities_summary,
+                events_summary=events_summary,
+                persons_names=persons_names,
+                chapter_id=chapter_id
+            )
+            
+            async with self.api_semaphore:
+                relationship_response = await self.llm_service.call_deepseek_async(
+                    messages=[{"role": "user", "content": relationship_prompt}],
+                    temperature=0.3,
+                    max_tokens=3072
+                )
+            
+            relationship_result = self._parse_json_response(relationship_response)
+            
+            relationships = relationship_result.get('relationships', [])
+            person_states = relationship_result.get('person_states', [])
+            
+            logger.info(
+                f"   ✅ 关系+状态提取完成: "
+                f"关系={len(relationships)}, "
+                f"状态={len(person_states)}"
+            )
+            
+            # 🔍 详细日志
             logger.info(f"   📋 提取的关系: {len(relationships)} 条")
             for rel in relationships[:5]:
                 logger.info(f"      - {rel.get('source', '?')} -> {rel.get('target', '?')}: {rel.get('relation_type', '?')}")
             
-            # 💾 步骤3: 导出综合提取结果
-            await self._export_stage_result(chapter_id, "步骤3_综合提取", comprehensive_result)
+            logger.info(f"   📋 人物状态: {len(person_states)} 个")
+            for state in person_states[:3]:
+                logger.info(
+                    f"      - {state.get('person_name', '?')}: "
+                    f"{state.get('level', '?')}, "
+                    f"{state.get('personality', '?')}"
+                )
+            
+            # 💾 导出关系+状态提取结果
+            await self._export_stage_result(chapter_id, "步骤3_关系状态", relationship_result)
             
             # ========== 合并最终结果 ==========
             result = {
                 "entities": all_entities,
-                "relationships": relationships,  # ✅ 使用综合提取的关系
-                "events": events,  # ✅ 使用综合提取的事件
-                "causality_chain": causality_chain,  # ✅ 使用综合提取的因果链
-                "person_states": person_states,  # ✅ 使用综合提取的状态
-                "conflicts": [],  # ✅ 综合提取不包含 conflicts
-                "settings": [],  # ✅ 综合提取不包含 settings
-                "foreshadowing": {},  # ✅ 综合提取不包含 foreshadowing
-                "story_arcs": []  # ✅ 综合提取不包含 story_arcs
+                "events": events,
+                "causality_chain": causality_chain,
+                "conflicts": conflicts,  # ✅ 包含冲突
+                "relationships": relationships,
+                "person_states": person_states,
+                "settings": [],
+                "foreshadowing": {},
+                "story_arcs": []
             }
             
             # ========== 后续处理 ==========
