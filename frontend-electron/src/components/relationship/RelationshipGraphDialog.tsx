@@ -339,14 +339,31 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                     // ✅ 调试：查看 data 结构
                                     console.log('👤 人物节点数据:', data)
 
+                                    // ✅ 解析 JSON 字符串字段
+                                    const parseJsonField = (field: any): string => {
+                                        if (!field) return ''
+                                        if (typeof field === 'string') {
+                                            try {
+                                                const parsed = JSON.parse(field)
+                                                if (Array.isArray(parsed)) {
+                                                    return parsed.join('、')
+                                                }
+                                                return parsed
+                                            } catch {
+                                                return field
+                                            }
+                                        }
+                                        return String(field)
+                                    }
+
                                     const stateInfo = data.state ? `
                                         <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
                                             <div style="font-weight: bold; color: #9333EA; margin-bottom: 4px;">📊 当前状态</div>
                                             <div style="font-size: 12px; line-height: 1.6;">
-                                                ${data.state.level ? `<div><strong>等级:</strong> ${data.state.level}</div>` : ''}
-                                                ${data.state.personality ? `<div><strong>性格:</strong> ${data.state.personality}</div>` : ''}
-                                                ${data.state.abilities ? `<div><strong>能力:</strong> ${data.state.abilities}</div>` : ''}
-                                                ${data.state.changes ? `<div style="margin-top: 4px; color: #666;"><strong>变化:</strong> ${data.state.changes}</div>` : ''}
+                                                ${data.state.level ? `<div><strong>等级:</strong> ${parseJsonField(data.state.level)}</div>` : ''}
+                                                ${data.state.personality ? `<div><strong>性格:</strong> ${parseJsonField(data.state.personality)}</div>` : ''}
+                                                ${data.state.abilities ? `<div><strong>能力:</strong> ${parseJsonField(data.state.abilities)}</div>` : ''}
+                                                ${data.state.changes ? `<div style="margin-top: 4px; color: #666;"><strong>变化:</strong> ${parseJsonField(data.state.changes)}</div>` : ''}
                                             </div>
                                         </div>
                                     ` : ''
