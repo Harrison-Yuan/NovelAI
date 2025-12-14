@@ -322,20 +322,6 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         graph.on('canvas:click', () => {
             setSelectedEvent(null)
         })
-
-        // Combo 折叠/展开
-        graph.on('combo:click', (evt: any) => {
-            const comboId = evt.itemId
-            const comboData = graph.getComboData(comboId)
-
-            if (comboData.data?.collapsed) {
-                graph.expandCombo(comboId)
-                graph.updateComboData([{ id: comboId, data: { ...comboData.data, collapsed: false } }])
-            } else {
-                graph.collapseCombo(comboId)
-                graph.updateComboData([{ id: comboId, data: { ...comboData.data, collapsed: true } }])
-            }
-        })
     }
 
     return (
