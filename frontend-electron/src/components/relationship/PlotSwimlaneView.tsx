@@ -23,6 +23,8 @@ interface CausalityEdge {
     source: string
     target: string
     type: string
+    label?: string  // 边的标签
+    description?: string  // 关系描述
 }
 
 export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewProps) {
@@ -105,12 +107,17 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         }))
 
         // 构建边数据
-        const causalityEdges: CausalityEdge[] = finalEdges.map(edge => ({
-            id: `${edge.source}-${edge.target}`,
-            source: edge.source,
-            target: edge.target,
-            type: 'causality'
-        }))
+        const causalityEdges: CausalityEdge[] = finalEdges.map(edge => {
+            const relType = edge.relationship_type || edge.type || 'unknown'
+            return {
+                id: `${edge.source}-${edge.target}`,
+                source: edge.source,
+                target: edge.target,
+                type: relType,
+                label: getEdgeLabel(relType),
+                description: edge.description || ''
+            }
+        })
 
         return { nodes, edges: causalityEdges }
     }
@@ -122,11 +129,25 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             edges.push({
                 source: events[i].id,
                 target: events[i + 1].id,
-                relationship_type: 'inferred_causality',
-                type: 'inferred_causality'
+                relationship_type: 'sequence',
+                type: 'sequence',
+                description: '顺序发生'
             })
         }
         return edges
+    }
+
+    // 获取边标签
+    const getEdgeLabel = (type: string): string => {
+        const labelMap: Record<string, string> = {
+            'caused_by': '导致',
+            'led_to': '引发',
+            'triggered': '触发',
+            'precede': '先于',
+            'sequence': '→',
+            'inferred_causality': '→'
+        }
+        return labelMap[type] || '→'
     }
 
     // 获取前置条件
@@ -198,7 +219,14 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                     endArrow: {
                         path: 'M 0,0 L 8,4 L 8,-4 Z',
                         fill: '#94a3b8'
-                    }
+                    },
+                    labelText: (d: any) => d.data?.label || '',
+                    labelFontSize: 10,
+                    labelFill: '#64748b',
+                    labelBackground: true,
+                    labelBackgroundFill: '#ffffff',
+                    labelBackgroundOpacity: 0.8,
+                    labelPadding: [2, 4]
                 }
             }
         })
