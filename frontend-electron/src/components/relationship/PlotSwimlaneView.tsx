@@ -214,52 +214,52 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             container: containerRef.current,
             width,
             height,
+            autoFit: 'view',
             behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element', 'collapse-expand-combo'],
             layout: {
-                type: 'dagre',
-                rankdir: 'LR',              // ✅ 从左到右
-                align: 'UL',                // ✅ 主线靠上
-                nodesep: 80,
+                type: 'antv-dagre',     // ✅ 使用 antv-dagre
+                rankdir: 'LR',
                 ranksep: 150,
-                controlPoints: true,
-                sortByCombo: true           // ✅ 按 Combo 排序
+                nodesep: 80,
+                sortByCombo: true
             },
             node: {
-                type: 'rect',               // ✅ 矩形卡片
-                style: (model: any) => ({
-                    width: 120,
-                    height: 60,
-                    fill: getNodeColor(model.data),
-                    stroke: getConflictColor(model.data),
-                    lineWidth: 3,
-                    radius: 6,
-                    labelText: model.data?.label || model.id,
+                type: 'rect',
+                style: {
+                    size: [120, 60],
+                    radius: 8,
+                    labelText: (d: any) => d.data?.label || d.id,
                     labelFontSize: 11,
                     labelFill: '#fff',
                     labelFontWeight: 500,
                     labelMaxWidth: 110,
                     labelWordWrap: true,
-                    labelLineHeight: 14
-                })
+                    labelLineHeight: 14,
+                    labelBackground: true,
+                    fill: (d: any) => getNodeColor(d.data),
+                    stroke: (d: any) => getConflictColor(d.data),
+                    lineWidth: 3
+                },
+                palette: {
+                    field: (d: any) => d.comboId,  // ✅ 按 Combo 自动着色
+                    color: ['#5B8FF9', '#5AD8A6', '#5D7092', '#F6BD16', '#E86452']
+                }
             },
             edge: {
-                type: 'polyline',
-                style: (model: any) => ({
+                type: 'cubic-horizontal',  // ✅ 使用 cubic 曲线
+                style: {
                     stroke: '#94a3b8',
-                    lineWidth: model.data?.type === 'CAUSED' ? 2 : 1,
-                    lineDash: model.data?.type === 'sequence' ? [5, 5] : undefined,
-                    endArrow: {
-                        path: 'M 0,0 L 8,4 L 8,-4 Z',
-                        fill: '#94a3b8'
-                    },
-                    labelText: model.data?.label || '',
+                    lineWidth: (d: any) => d.data?.type === 'CAUSED' ? 2 : 1,
+                    lineDash: (d: any) => d.data?.type === 'sequence' ? [5, 5] : undefined,
+                    endArrow: true,
+                    labelText: (d: any) => d.data?.label || '',
                     labelFontSize: 10,
                     labelFill: '#64748b',
                     labelBackground: true,
                     labelBackgroundFill: '#ffffff',
                     labelBackgroundOpacity: 0.9,
                     labelPadding: [2, 4]
-                })
+                }
             },
             combo: {
                 type: 'rect',
