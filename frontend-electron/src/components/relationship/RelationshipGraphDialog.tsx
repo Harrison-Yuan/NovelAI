@@ -480,11 +480,13 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                 graphRef.current = graph
                 setLoading(false)
+                setGraphLoading(false)  // ✅ 重置加载状态
 
             } catch (err) {
                 console.error('加载关系图谱失败:', err)
                 setError('加载失败，请重试')
                 setLoading(false)
+                setGraphLoading(false)  // ✅ 重置加载状态
             }
         }
 
