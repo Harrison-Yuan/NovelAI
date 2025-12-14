@@ -5,6 +5,7 @@ import { Graph } from '@antv/g6'
 import { getGraphRelationships, getChaptersWithGraph } from '@/api/graph-relationship.api'
 import type { GraphNode, GraphEdge, Chapter } from '@/api/graph-relationship.api'
 import { TimelineSlider } from './TimelineSlider'
+import { PlotSwimlaneView } from './PlotSwimlaneView'
 
 interface RelationshipGraphDialogProps {
     workId: string
@@ -560,8 +561,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 <button
                                     onClick={() => setViewType('world')}
                                     className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'world'
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                                         }`}
                                 >
                                     <span>🌍</span>
@@ -570,8 +571,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 <button
                                     onClick={() => setViewType('plot')}
                                     className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'plot'
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                                         }`}
                                 >
                                     <span>📖</span>
@@ -606,8 +607,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                             <button
                                 onClick={() => setShowLegend(!showLegend)}
                                 className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${showLegend
-                                        ? 'bg-blue-500 text-white'
-                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    ? 'bg-blue-500 text-white'
+                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                                     }`}
                             >
                                 <span>{showLegend ? '✅' : '❌'}</span>
