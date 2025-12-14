@@ -626,95 +626,115 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     />
                 )}
 
-                {/* 图谱内容 */}
+                {/* ✅ 图谱容器 - 支持视图切换 */}
                 <div className="flex-1 overflow-hidden relative">
-                    {loading && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
-                            <div className="text-center">
-                                <div className="text-sm text-gray-500">加载中...</div>
-                            </div>
-                        </div>
+                    {/* 世界观图谱 */}
+                    {viewType === 'world' && (
+                        <>
+                            {loading && (
+                                <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
+                                    <div className="text-center">
+                                        <div className="text-sm text-gray-500">加载中...</div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {error && (
+                                <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
+                                    <div className="text-center">
+                                        <div className="text-sm text-gray-500">{error}</div>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div ref={containerRef} className="w-full h-full" />
+                        </>
                     )}
 
-                    {error && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
-                            <div className="text-center">
-                                <div className="text-sm text-gray-500">{error}</div>
-                            </div>
-                        </div>
-                    )}
-
-                    <div ref={containerRef} className="w-full h-full" />
-                </div>
-
-                {/* 图例 - 可折叠 */}
-                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg text-sm">
-                    {/* 图例标题 - 可点击折叠 */}
-                    <button
-                        onClick={() => setLegendCollapsed(!legendCollapsed)}
-                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 rounded-t-lg transition-colors"
-                    >
-                        <span className="font-semibold text-gray-700">图例</span>
-                        <span className="text-gray-400">
-                            {legendCollapsed ? '▼' : '▲'}
-                        </span>
-                    </button>
-
-                    {/* 图例内容 - 可折叠 */}
-                    {!legendCollapsed && (
-                        <div className="px-4 pb-4 border-t">
-                            {/* 节点类型 - 视觉编码 */}
-                            <div className="space-y-2 mt-3 mb-4">
-                                <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
-
-                                {/* Person - 圆形 */}
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
-                                    <span className="text-gray-700">人物 (Person)</span>
-                                    <span className="text-xs text-gray-400">40px 圆形</span>
-                                </div>
-
-                                {/* Location - 矩形 */}
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
-                                    <span className="text-gray-700">地点 (Location)</span>
-                                    <span className="text-xs text-gray-400">30px 矩形</span>
-                                </div>
-
-                                {/* Event - 菱形 */}
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
-                                    <span className="text-gray-700">事件 (Event)</span>
-                                    <span className="text-xs text-gray-400">20px 菱形</span>
-                                </div>
-                            </div>
-
-                            {/* 关系类型 */}
-                            <div className="space-y-2 border-t pt-3">
-                                <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
-                                <div className="flex items-center gap-2">
-                                    <div className="w-8 h-0.5 bg-blue-300"></div>
-                                    <span className="text-gray-700">人物关系</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <div className="w-8 h-0.5 bg-green-300"></div>
-                                    <span className="text-gray-700">地点关系</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <div className="w-8 h-0.5 bg-orange-300"></div>
-                                    <span className="text-gray-700">事件关系</span>
-                                </div>
-                            </div>
-
-                            {/* 操作提示 */}
-                            <div className="mt-4 pt-3 border-t text-xs text-gray-500">
-                                <div>• 拖拽画布移动</div>
-                                <div>• 滚轮缩放</div>
-                                <div>• 拖拽节点调整位置</div>
-                            </div>
-                        </div>
+                    {/* 剧情视图 */}
+                    {viewType === 'plot' && (
+                        <PlotSwimlaneView
+                            workId={workId}
+                            selectedChapter={selectedChapter}
+                        />
                     )}
                 </div>
+
+                {/* 图例 - 仅世界观图谱显示 */}
+                {viewType === 'world' && (
+
+                    <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg text-sm">
+                        {/* 图例标题 - 可点击折叠 */}
+                        <button
+                            onClick={() => setLegendCollapsed(!legendCollapsed)}
+                            className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 rounded-t-lg transition-colors"
+                        >
+                            <span className="font-semibold text-gray-700">图例</span>
+                            <span className="text-gray-400">
+                                {legendCollapsed ? '▼' : '▲'}
+                            </span>
+                        </button>
+
+                        {/* 图例内容 - 可折叠 */}
+                        {!legendCollapsed && (
+                            <div className="px-4 pb-4 border-t">
+                                {/* 节点类型 - 视觉编码 */}
+                                <div className="space-y-2 mt-3 mb-4">
+                                    <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
+
+                                    {/* Person - 圆形 */}
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
+                                        <span className="text-gray-700">人物 (Person)</span>
+                                        <span className="text-xs text-gray-400">40px 圆形</span>
+                                    </div>
+
+                                    {/* Location - 矩形 */}
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
+                                        <span className="text-gray-700">地点 (Location)</span>
+                                        <span className="text-xs text-gray-400">30px 矩形</span>
+                                    </div>
+
+                                    {/* Event - 菱形 */}
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
+                                        <span className="text-gray-700">事件 (Event)</span>
+                                        <span className="text-xs text-gray-400">20px 菱形</span>
+                                    </div>
+                                </div>
+
+                                {/* 关系类型 */}
+                                <div className="space-y-2 border-t pt-3">
+                                    <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-8 h-0.5 bg-blue-300"></div>
+                                        <span className="text-gray-700">人物关系</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-8 h-0.5 bg-green-300"></div>
+                                        <span className="text-gray-700">地点关系</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-8 h-0.5 bg-orange-300"></div>
+                                        <span className="text-gray-700">事件关系</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-8 h-0.5 bg-purple-300"></div>
+                                        <span className="text-gray-700">因果关系</span>
+                                    </div>
+                                </div>
+
+                                {/* 操作提示 */}
+                                <div className="mt-4 pt-3 border-t text-xs text-gray-500">
+                                    <div>• 拖拽画布移动</div>
+                                    <div>• 滚轮缩放</div>
+                                    <div>• 拖拽节点调整位置</div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         </div>
     )
