@@ -45,14 +45,11 @@ async def get_chapters_with_graph(
             if not chapter_id:
                 continue
             
-            # 统计该章节的节点和边数量
+            # 简化统计：只统计该章节的事件数量
             stats_query = """
-            MATCH (n)
-            WHERE (n:Person OR n:Location OR n:Event)
-              AND ((n:Event AND n.chapter_id = $chapter_id)
-                   OR (n:Person)-[:PARTICIPATED]->(:Event {chapter_id: $chapter_id})
-                   OR (n:Location)<-[:HAPPENED_AT]-(:Event {chapter_id: $chapter_id}))
-            RETURN COUNT(DISTINCT n) as node_count
+            MATCH (e:Event)
+            WHERE e.chapter_id = $chapter_id
+            RETURN COUNT(e) as node_count
             """
             
             stats_result = await kuzu_client.execute_query(stats_query, {'chapter_id': chapter_id})
