@@ -164,9 +164,11 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                         return {
                             id: node.id,
                             data: {
+                                // ✅ 传递所有原始字段
+                                ...node,  // 包含 name, description, state 等所有字段
                                 label: node.name,
                                 type: node.type,
-                                location_text: node.location_text || '',  // 添加 location_text
+                                location_text: node.location_text || '',
                                 ...colors
                             }
                         }
