@@ -22,26 +22,13 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
 
-    // ✅ 添加渲染标志，避免 React StrictMode 双重渲染
-    const isRenderingRef = useRef(false)
-
     useEffect(() => {
         if (!containerRef.current || !selectedChapter) return
 
-        // ✅ 如果正在渲染，跳过
-        if (isRenderingRef.current) return
-
         const loadAndRender = async () => {
             try {
-                isRenderingRef.current = true
                 setLoading(true)
                 setError(null)
-
-                // ✅ 先销毁旧的 Graph 实例，避免重复渲染
-                if (graphRef.current) {
-                    graphRef.current.destroy()
-                    graphRef.current = null
-                }
 
                 // 加载图谱数据
                 const graphData = await getGraphRelationships(workId, selectedChapter)
@@ -53,6 +40,12 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 // 构建泳道数据
                 const swimlanes = buildSwimlanes(persons, events)
 
+                // ✅ 销毁旧的 Graph 实例（在渲染前，与世界观视图一致）
+                if (graphRef.current) {
+                    graphRef.current.destroy()
+                    graphRef.current = null
+                }
+
                 // 渲染泳道图
                 renderSwimlane(swimlanes, events, graphData.edges)
 
@@ -61,8 +54,6 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 console.error('加载剧情视图失败:', err)
                 setError('加载失败，请重试')
                 setLoading(false)
-            } finally {
-                isRenderingRef.current = false
             }
         }
 
@@ -73,7 +64,6 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 graphRef.current.destroy()
                 graphRef.current = null
             }
-            isRenderingRef.current = false
         }
     }, [workId, selectedChapter])
 
