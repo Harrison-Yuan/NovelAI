@@ -117,19 +117,24 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     const [chapters, setChapters] = useState<Chapter[]>([])
     const [selectedChapter, setSelectedChapter] = useState<string>('')
     const [graphLoading, setGraphLoading] = useState(false)
+    const [isInitialized, setIsInitialized] = useState(false)
 
     // ✅ 加载章节列表
     useEffect(() => {
         const loadChapters = async () => {
             try {
                 const data = await getChaptersWithGraph(workId)
-                setChapters(data.chapters || [])
-                // 默认选中第一章
-                if (data.chapters && data.chapters.length > 0) {
-                    setSelectedChapter(data.chapters[0].chapter_id)
+                const chapterList = data.chapters || []
+                setChapters(chapterList)
+
+                // ✅ 默认选中第一章
+                if (chapterList.length > 0) {
+                    setSelectedChapter(chapterList[0].chapter_id)
+                    setIsInitialized(true)
                 }
             } catch (err) {
                 console.error('加载章节列表失败:', err)
+                setIsInitialized(true) // 即使失败也标记为已初始化
             }
         }
         loadChapters()
@@ -137,7 +142,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
     // ✅ 加载图谱数据（支持章节筛选）
     useEffect(() => {
-        if (!containerRef.current || !selectedChapter) return
+        // 等待章节列表加载完成且有选中章节
+        if (!containerRef.current || !selectedChapter || !isInitialized) return
 
         const loadData = async () => {
             try {
@@ -492,7 +498,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 graphRef.current = null
             }
         }
-    }, [workId])  // ✅ 优化：只依赖 workId，避免布局切换时重新加载数据
+    }, [workId, selectedChapter, isInitialized])  // ✅ 依赖 selectedChapter，章节切换时重新加载
 
 
     // 切换布局
