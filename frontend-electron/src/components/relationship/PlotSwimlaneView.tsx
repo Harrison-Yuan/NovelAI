@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+```typescript
+import React, { useEffect, useRef, useState } from 'react'
 import { Graph } from '@antv/g6'
-import { getGraphRelationships } from '@/api/graph-relationship.api'
-import type { GraphNode, GraphEdge } from '@/api/graph-relationship.api'
+import { getGraphRelationships } from '../../api/graph-relationship.api'
+import type { GraphNode, GraphEdge } from '../../api/graph-relationship.api'
 
-interface PlotSwimlaneViewProps {
+interface PlotCausalityViewProps {
     workId: string
     selectedChapter: string
 }
@@ -161,7 +162,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
         // 渲染泳道背景
         swimlanes.forEach((lane, index) => {
             const laneShape = {
-                id: `lane-${lane.id}`,
+                id: `lane - ${ lane.id } `,
                 type: 'rect',
                 x: 0,
                 y: lane.y,
@@ -176,7 +177,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
 
             // 添加泳道标签
             const labelShape = {
-                id: `label-${lane.id}`,
+                id: `label - ${ lane.id } `,
                 type: 'text',
                 x: 20,
                 y: lane.y + 50,
@@ -196,7 +197,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
         const filteredEdges = edges
             .filter(e => eventIds.has(e.source) && eventIds.has(e.target))
             .map(e => ({
-                id: `${e.source}-${e.target}`,
+                id: `${ e.source } -${ e.target } `,
                 source: e.source,
                 target: e.target
             }))
