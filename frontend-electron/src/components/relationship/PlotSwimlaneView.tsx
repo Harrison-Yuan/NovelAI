@@ -30,11 +30,17 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 setLoading(true)
                 setError(null)
 
+                // ✅ 先销毁旧的 Graph 实例，避免重复渲染
+                if (graphRef.current) {
+                    graphRef.current.destroy()
+                    graphRef.current = null
+                }
+
                 // 加载图谱数据
                 const graphData = await getGraphRelationships(workId, selectedChapter)
 
                 // 提取事件和人物
-                const events = graphData.nodes.filter(n => n.type === 'event')
+                const events = graphData.nodes.filter((n: GraphNode) => n.type === 'event')
                 const persons = extractPersons(events)
 
                 // 构建泳道数据
