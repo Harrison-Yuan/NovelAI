@@ -222,11 +222,20 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             autoFit: 'view',
             behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element', 'collapse-expand-combo'],
             layout: {
-                type: 'antv-dagre',     // ✅ 使用 antv-dagre
-                rankdir: 'LR',
-                ranksep: 150,
-                nodesep: 80,
-                sortByCombo: true
+                type: 'comboCombined',  // ✅ 使用支持 Combo 的布局
+                comboPadding: 10,
+                outerLayout: {
+                    type: 'dagre',
+                    rankdir: 'LR',
+                    ranksep: 150,
+                    nodesep: 80
+                },
+                innerLayout: {
+                    type: 'dagre',
+                    rankdir: 'LR',
+                    ranksep: 50,
+                    nodesep: 30
+                }
             },
             node: {
                 type: 'rect',
