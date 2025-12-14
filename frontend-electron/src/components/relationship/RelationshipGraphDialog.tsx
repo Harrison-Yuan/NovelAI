@@ -113,6 +113,9 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     const [currentLayout, setCurrentLayout] = useState<LayoutType>('force')
     const [legendCollapsed, setLegendCollapsed] = useState(true)  // 图例默认收起
 
+    // ✅ 视图类型状态
+    const [viewType, setViewType] = useState<'world' | 'plot'>('world')
+
     // ✅ 时间轴相关状态
     const [chapters, setChapters] = useState<Chapter[]>([])
     const [selectedChapter, setSelectedChapter] = useState<string>('')
@@ -550,24 +553,66 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     <div className="flex items-center gap-4">
                         <h2 className="text-lg font-semibold text-gray-900">关系图谱</h2>
 
-                        {/* 布局切换按钮组 */}
+                        {/* ✅ 视图切换按钮组 */}
                         <div className="flex items-center gap-2 border-l pl-4">
-                            <span className="text-sm text-gray-500">布局:</span>
+                            <span className="text-sm text-gray-500">视图:</span>
                             <div className="flex gap-1">
-                                {(Object.keys(LAYOUT_CONFIGS) as LayoutType[]).map((layout) => (
-                                    <button
-                                        key={layout}
-                                        onClick={() => handleLayoutChange(layout)}
-                                        className={`px-3 py-1 text-xs rounded transition-colors ${currentLayout === layout
+                                <button
+                                    onClick={() => setViewType('world')}
+                                    className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'world'
                                             ? 'bg-blue-500 text-white'
                                             : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                            }`}
-                                        disabled={loading}
-                                    >
-                                        {LAYOUT_CONFIGS[layout].name}
-                                    </button>
-                                ))}
+                                        }`}
+                                >
+                                    <span>🌍</span>
+                                    <span>世界观</span>
+                                </button>
+                                <button
+                                    onClick={() => setViewType('plot')}
+                                    className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'plot'
+                                            ? 'bg-blue-500 text-white'
+                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        }`}
+                                >
+                                    <span>📖</span>
+                                    <span>剧情</span>
+                                </button>
                             </div>
+                        </div>
+
+                        {/* 布局切换按钮组（仅世界观显示） */}
+                        {viewType === 'world' && (
+                            <div className="flex items-center gap-2 border-l pl-4">
+                                <span className="text-sm text-gray-500">布局:</span>
+                                <div className="flex gap-1">
+                                    {(Object.keys(LAYOUT_CONFIGS) as LayoutType[]).map((layout) => (
+                                        <button
+                                            key={layout}
+                                            onClick={() => handleLayoutChange(layout)}
+                                            className={`px-3 py-1 text-xs rounded transition-colors ${currentLayout === layout
+                                                ? 'bg-blue-500 text-white'
+                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                                }`}
+                                            disabled={loading}
+                                        >
+                                            {LAYOUT_CONFIGS[layout].name}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {/* ✅ 2. 添加切换按钮 */}
+                        <div className="flex items-center gap-2 border-l pl-4">
+                            <button
+                                onClick={() => setShowLegend(!showLegend)}
+                                className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${showLegend
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    }`}
+                            >
+                                <span>{showLegend ? '✅' : '❌'}</span>
+                                <span>图例</span>
+                            </button>
                         </div>
                     </div>
 
