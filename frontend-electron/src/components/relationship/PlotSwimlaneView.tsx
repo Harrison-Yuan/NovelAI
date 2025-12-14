@@ -22,11 +22,18 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
 
+    // ✅ 添加渲染标志，避免 React StrictMode 双重渲染
+    const isRenderingRef = useRef(false)
+
     useEffect(() => {
         if (!containerRef.current || !selectedChapter) return
 
+        // ✅ 如果正在渲染，跳过
+        if (isRenderingRef.current) return
+
         const loadAndRender = async () => {
             try {
+                isRenderingRef.current = true
                 setLoading(true)
                 setError(null)
 
@@ -54,6 +61,8 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 console.error('加载剧情视图失败:', err)
                 setError('加载失败，请重试')
                 setLoading(false)
+            } finally {
+                isRenderingRef.current = false
             }
         }
 
@@ -64,6 +73,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
                 graphRef.current.destroy()
                 graphRef.current = null
             }
+            isRenderingRef.current = false
         }
     }, [workId, selectedChapter])
 
