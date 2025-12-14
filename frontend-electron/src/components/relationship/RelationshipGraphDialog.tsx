@@ -107,8 +107,10 @@ const LAYOUT_CONFIGS: Record<LayoutType, { name: string; config: any }> = {
 }
 
 export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDialogProps) {
-    const containerRef = useRef<HTMLDivElement>(null)
-    const graphRef = useRef<Graph | null>(null)
+    // ✅ 世界观视图独立的 ref
+    const worldContainerRef = useRef<HTMLDivElement>(null)
+    const worldGraphRef = useRef<Graph | null>(null)
+
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [currentLayout, setCurrentLayout] = useState<LayoutType>('force')
@@ -147,7 +149,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     // ✅ 加载图谱数据（支持章节筛选）
     useEffect(() => {
         // 等待章节列表加载完成且有选中章节
-        if (!containerRef.current || !selectedChapter || !isInitialized) return
+        if (!worldContainerRef.current || !selectedChapter || !isInitialized) return
 
         const loadData = async () => {
             try {
@@ -235,28 +237,28 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                 // 销毁旧的图实例（如果存在）
 
-                if (graphRef.current) {
+                if (worldGraphRef.current) {
                     console.log('🗑️  销毁旧的图实例')
-                    graphRef.current.destroy()
-                    graphRef.current = null
+                    worldGraphRef.current.destroy()
+                    worldGraphRef.current = null
                 }
 
                 // 确保容器存在且已清空
-                if (!containerRef.current) {
+                if (!worldContainerRef.current) {
                     console.error('❌ 容器不存在')
                     return
                 }
 
                 // 清空容器内容，防止重复渲染
-                containerRef.current.innerHTML = ''
+                worldContainerRef.current.innerHTML = ''
 
                 console.log('🎨 开始创建 G6 图实例...')
 
                 // 创建 G6 图实例 - 使用当前选择的布局
                 const graph = new Graph({
-                    container: containerRef.current!,
-                    width: containerRef.current!.offsetWidth,
-                    height: containerRef.current!.offsetHeight,
+                    container: worldContainerRef.current!,
+                    width: worldContainerRef.current!.offsetWidth,
+                    height: worldContainerRef.current!.offsetHeight,
                     data: {
                         nodes: g6Data.nodes,
                         edges: g6Data.edges
@@ -482,7 +484,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 })
 
 
-                graphRef.current = graph
+                worldGraphRef.current = graph
                 setLoading(false)
                 setGraphLoading(false)  // ✅ 重置加载状态
 
@@ -499,9 +501,9 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
         // 清理函数
         return () => {
             console.log('🧹 组件卸载，清理图实例')
-            if (graphRef.current) {
-                graphRef.current.destroy()
-                graphRef.current = null
+            if (worldGraphRef.current) {
+                worldGraphRef.current.destroy()
+                worldGraphRef.current = null
             }
         }
     }, [workId, selectedChapter, isInitialized])  // ✅ 依赖 selectedChapter，章节切换时重新加载
@@ -509,14 +511,14 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
     // 切换布局
     const handleLayoutChange = async (newLayout: LayoutType) => {
-        if (!graphRef.current || newLayout === currentLayout) return
+        if (!worldGraphRef.current || newLayout === currentLayout) return
 
         setCurrentLayout(newLayout)
 
         // 使用 G6 的 layout API 切换布局
         try {
             console.log(`🔄 切换布局: ${LAYOUT_CONFIGS[newLayout].name}`)
-            await graphRef.current.layout(LAYOUT_CONFIGS[newLayout].config)
+            await worldGraphRef.current.layout(LAYOUT_CONFIGS[newLayout].config)
             console.log('✅ 布局切换完成')
         } catch (err) {
             console.error('布局切换失败:', err)
@@ -527,10 +529,10 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
     // 窗口大小变化时调整图谱大小
     useEffect(() => {
         const handleResize = () => {
-            if (graphRef.current && containerRef.current) {
-                graphRef.current.resize(
-                    containerRef.current.offsetWidth,
-                    containerRef.current.offsetHeight
+            if (worldGraphRef.current && worldContainerRef.current) {
+                worldGraphRef.current.resize(
+                    worldContainerRef.current.offsetWidth,
+                    worldContainerRef.current.offsetHeight
                 )
             }
         }
@@ -647,7 +649,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 </div>
                             )}
 
-                            <div ref={containerRef} className="w-full h-full" />
+                            <div ref={worldContainerRef} className="w-full h-full" />
                         </>
                     )}
 
