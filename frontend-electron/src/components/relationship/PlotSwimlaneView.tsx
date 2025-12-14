@@ -286,7 +286,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         // 转换节点数据
         const g6Nodes = nodes.map(node => ({
             id: node.id,
-            comboId: node.comboId,
+            comboId: node.comboId,  // ✅ 关键：关联到 Combo
             data: node
         }))
 
@@ -303,6 +303,11 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             id: combo.id,
             data: combo
         }))
+
+        // 🔍 调试日志
+        console.log('📦 Combo 数据:', g6Combos)
+        console.log('📦 节点数据（前3个）:', g6Nodes.slice(0, 3))
+        console.log('📦 节点的 comboId:', g6Nodes.map(n => ({ id: n.id, comboId: n.comboId })))
 
         // 设置数据并渲染
         graph.setData({
