@@ -180,12 +180,12 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                     size: getNodeSize(model.data),
                     fill: getNodeColor(model.data),
                     stroke: '#fff',
-                    lineWidth: 3
-                }),
-                labelText: (d: any) => d.data?.summary?.substring(0, 12) || d.id,
-                labelPlacement: 'bottom',
-                labelFontSize: 12,
-                labelFill: '#374151'
+                    lineWidth: 3,
+                    labelText: model.data?.summary?.substring(0, 12) || model.id,
+                    labelPlacement: 'bottom',
+                    labelFontSize: 12,
+                    labelFill: '#374151'
+                })
             },
             edge: {
                 type: 'polyline',
@@ -225,9 +225,11 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
 
         // 添加节点点击事件
         graph.on('node:click', (evt: any) => {
-            const node = evt.item
-            const model = node.getModel()
-            setSelectedEvent(model.data)
+            const nodeId = evt.itemId
+            const nodeData = graph.getNodeData(nodeId)
+            if (nodeData && nodeData.data) {
+                setSelectedEvent(nodeData.data as EventNode)
+            }
         })
 
         // 点击画布清除选中
