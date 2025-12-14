@@ -25,22 +25,19 @@ const RELATIONSHIP_COLORS: Record<string, string> = {
 const NODE_COLORS: Record<string, { fill: string, stroke: string }> = {
     person: { fill: '#EBF5FF', stroke: '#3B82F6' },      // 蓝色 - 人物
     location: { fill: '#F0FDF4', stroke: '#22C55E' },    // 绿色 - 地点
-    event: { fill: '#FFF7ED', stroke: '#F97316' },       // 橙色 - 事件
-    person_state: { fill: '#F3E8FF', stroke: '#9333EA' } // ✅ 紫色 - 人物状态（O-E-C-S）
+    event: { fill: '#FFF7ED', stroke: '#F97316' }        // 橙色 - 事件
 }
 
 const NODE_SHAPES: Record<string, string> = {
     person: 'circle',       // 圆形 - 主体
     location: 'rect',       // 矩形 - 容器
-    event: 'diamond',       // 菱形 - 关键点
-    person_state: 'rect'    // ✅ 圆角矩形 - 状态快照（O-E-C-S）
+    event: 'diamond'        // 菱形 - 关键点
 }
 
 const NODE_SIZES: Record<string, number> = {
     person: 40,        // 人物最大
     location: 30,      // 地点中等
-    event: 20,         // 事件最小（连接枢纽）
-    person_state: 35   // ✅ 人物状态（O-E-C-S）
+    event: 20          // 事件最小（连接枢纽）
 }
 
 // 布局类型定义
@@ -260,10 +257,6 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 if (d.data.type === 'event') {
                                     return ''
                                 }
-                                // PersonState 只显示简短标签
-                                if (d.data.type === 'person_state') {
-                                    return d.data.person_name || d.data.label
-                                }
                                 return d.data.label
                             },
                             labelFill: '#000',
@@ -338,22 +331,6 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                     `
                                 }
 
-                                // PersonState 节点 Tooltip
-                                if (data.type === 'person_state') {
-                                    return `
-                                        <div style="padding: 12px; max-width: 300px;">
-                                            <div style="font-weight: bold; margin-bottom: 8px; color: #9333EA;">
-                                                👤 ${data.person_name}
-                                            </div>
-                                            <div style="font-size: 12px; line-height: 1.6;">
-                                                <div><strong>等级:</strong> ${data.level || '未知'}</div>
-                                                <div><strong>性格:</strong> ${data.personality || '未知'}</div>
-                                                ${data.abilities ? `<div><strong>能力:</strong> ${data.abilities}</div>` : ''}
-                                                ${data.changes ? `<div style="margin-top: 6px; color: #666;"><strong>变化:</strong> ${data.changes}</div>` : ''}
-                                            </div>
-                                        </div>
-                                    `
-                                }
 
                                 // 人物节点 Tooltip
                                 if (data.type === 'person') {
