@@ -334,6 +334,9 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                                 // 人物节点 Tooltip
                                 if (data.type === 'person') {
+                                    // ✅ 调试：查看 data 结构
+                                    console.log('👤 人物节点数据:', data)
+
                                     const stateInfo = data.state ? `
                                         <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
                                             <div style="font-weight: bold; color: #9333EA; margin-bottom: 4px;">📊 当前状态</div>
