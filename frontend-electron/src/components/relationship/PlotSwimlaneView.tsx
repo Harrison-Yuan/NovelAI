@@ -181,10 +181,13 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                     fill: getNodeColor(model.data),
                     stroke: '#fff',
                     lineWidth: 3,
-                    labelText: model.data?.summary?.substring(0, 12) || model.id,
+                    labelText: model.data?.summary?.substring(0, 30) || model.id,
                     labelPlacement: 'bottom',
-                    labelFontSize: 12,
-                    labelFill: '#374151'
+                    labelFontSize: 11,
+                    labelFill: '#374151',
+                    labelMaxWidth: 120,
+                    labelWordWrap: true,
+                    labelLineHeight: 16
                 })
             },
             edge: {
