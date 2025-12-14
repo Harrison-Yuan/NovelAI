@@ -602,19 +602,6 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 </div>
                             </div>
                         )}
-                        {/* ✅ 2. 添加切换按钮 */}
-                        <div className="flex items-center gap-2 border-l pl-4">
-                            <button
-                                onClick={() => setShowLegend(!showLegend)}
-                                className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${showLegend
-                                    ? 'bg-blue-500 text-white'
-                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                    }`}
-                            >
-                                <span>{showLegend ? '✅' : '❌'}</span>
-                                <span>图例</span>
-                            </button>
-                        </div>
                     </div>
 
                     <Button
