@@ -46,10 +46,27 @@ export interface GraphCombo {
     label: string
 }
 
+export interface Chapter {
+    chapter_id: string
+    title: string
+    node_count: number
+}
+
+/**
+ * 获取有图谱数据的章节列表
+ */
+export const getChaptersWithGraph = async (workId: string) => {
+    const response = await apiClient.get(`/api/works/${workId}/chapters-with-graph`)
+    return response.data?.data || { chapters: [], total: 0 }
+}
+
 /**
  * 从 KùzuDB 获取作品的关系图谱数据
+ * @param workId 作品 ID
+ * @param chapterId 可选，筛选特定章节的图谱数据
  */
-export const getGraphRelationships = async (workId: string) => {
-    const response = await apiClient.get(`/api/works/${workId}/graph-relationships`)
+export const getGraphRelationships = async (workId: string, chapterId?: string) => {
+    const params = chapterId ? { chapter_id: chapterId } : {}
+    const response = await apiClient.get(`/api/works/${workId}/graph-relationships`, { params })
     return response.data?.data || { nodes: [], edges: [], combos: [], total_nodes: 0, total_edges: 0 }
 }

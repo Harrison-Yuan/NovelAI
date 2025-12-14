@@ -1,0 +1,130 @@
+.timeline-slider-container {
+    padding: 16px 24px;
+    background: #fff;
+    border-bottom: 1px solid #e8e8e8;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.timeline-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.timeline-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #262626;
+}
+
+.timeline-icon {
+    font-size: 20px;
+}
+
+.timeline-info {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.current-chapter {
+    font-size: 15px;
+    font-weight: 500;
+    color: #1890ff;
+}
+
+.node-count {
+    font-size: 13px;
+    color: #8c8c8c;
+    padding: 2px 8px;
+    background: #f0f0f0;
+    border-radius: 4px;
+}
+
+.timeline-slider {
+    padding: 0 8px;
+}
+
+.timeline-slider .ant-slider {
+    margin: 8px 0;
+}
+
+.timeline-slider .ant-slider-rail {
+    background: #e8e8e8;
+    height: 6px;
+}
+
+.timeline-slider .ant-slider-track {
+    background: linear-gradient(90deg, #1890ff 0%, #40a9ff 100%);
+    height: 6px;
+}
+
+.timeline-slider .ant-slider-handle {
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    background: #fff;
+    border: 3px solid #1890ff;
+    box-shadow: 0 2px 8px rgba(24, 144, 255, 0.3);
+}
+
+.timeline-slider .ant-slider-handle:hover,
+.timeline-slider .ant-slider-handle:focus {
+    border-color: #40a9ff;
+    box-shadow: 0 2px 12px rgba(24, 144, 255, 0.5);
+}
+
+.timeline-slider .ant-slider-mark-text {
+    font-size: 12px;
+    color: #8c8c8c;
+}
+
+.timeline-slider .ant-slider-mark-text-active {
+    color: #1890ff;
+    font-weight: 500;
+}
+
+.timeline-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 8px;
+    background: #f0f7ff;
+    border-radius: 4px;
+    color: #1890ff;
+    font-size: 13px;
+}
+
+.loading-spinner {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* 禁用状态 */
+.timeline-slider .ant-slider-disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.timeline-slider .ant-slider-disabled .ant-slider-track {
+    background: #d9d9d9 !important;
+}
+
+.timeline-slider .ant-slider-disabled .ant-slider-handle {
+    border-color: #d9d9d9 !important;
+    box-shadow: none !important;
+}
