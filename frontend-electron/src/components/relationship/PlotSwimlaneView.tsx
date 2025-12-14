@@ -102,6 +102,11 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
             eventsByChapter[chapterId].push(event)
         })
 
+        // 🔍 调试日志
+        console.log('📊 事件按章节分组:', eventsByChapter)
+        console.log('📊 章节数量:', Object.keys(eventsByChapter).length)
+        console.log('📊 第一个事件:', events[0])
+
         // 创建 Combo（章节）
         const combos: ChapterCombo[] = Object.keys(eventsByChapter).map(chapterId => ({
             id: `combo-${chapterId}`,
