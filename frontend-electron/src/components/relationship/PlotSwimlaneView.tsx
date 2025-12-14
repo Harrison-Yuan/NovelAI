@@ -332,29 +332,6 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         graph.on('canvas:click', () => {
             setSelectedEvent(null)
         })
-
-        // ✅ Combo 双击折叠/展开
-        graph.on('combo:dblclick', (evt: any) => {
-            const comboId = evt.itemId
-            const comboData = graph.getComboData(comboId)
-
-            console.log('👆 双击 Combo:', comboId, '当前数据:', comboData)
-
-            // 切换折叠状态
-            const isCollapsed = comboData.style?.collapsed || false
-
-            graph.updateComboData([{
-                id: comboId,
-                data: comboData.data,  // ✅ 保留原有 data
-                style: {
-                    ...comboData.style,
-                    collapsed: !isCollapsed  // 切换状态
-                }
-            }])
-
-            // 重新布局
-            graph.layout()
-        })
     }
 
     return (
