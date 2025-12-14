@@ -39,27 +39,55 @@ async def get_chapters_with_graph(
         
         chapters_result = await kuzu_client.execute_query(chapters_query)
         
-        chapters = []
-        for row_dict in chapters_result:
-            chapter_id = row_dict.get('e.chapter_id')
-            if not chapter_id:
-                continue
+        # ✅ 从 SQLite 查询章节信息
+        from app.db.session import SessionLocal
+        from app.models import Chapter
+        
+        db = SessionLocal()
+        try:
+            chapters = []
+            for row_dict in chapters_result:
+                chapter_id = row_dict.get('e.chapter_id')
+                if not chapter_id:
+                    continue
+                
+                # 查询 SQLite 获取章节标题和序号
+                chapter = db.query(Chapter).filter(
+                    Chapter.id == chapter_id,
+                    Chapter.work_id == work_id
+                ).first()
+                
+                if not chapter:
+                    # 如果找不到章节，使用默认标题
+                    title = f"第{chapter_id.replace('chapter_', '')}章"
+                    order = int(chapter_id.replace('chapter_', '0'))
+                else:
+                    # 使用真实的章节标题和序号
+                    title = f"第{chapter.order}章 {chapter.title}" if chapter.title else f"第{chapter.order}章"
+                    order = chapter.order
+                
+                # 简化统计：只统计该章节的事件数量
+                stats_query = """
+                MATCH (e:Event)
+                WHERE e.chapter_id = $chapter_id
+                RETURN COUNT(e) as node_count
+                """
+                
+                stats_result = await kuzu_client.execute_query(stats_query, {'chapter_id': chapter_id})
+                node_count = stats_result[0].get('node_count', 0) if stats_result else 0
+                
+                chapters.append({
+                    'chapter_id': chapter_id,
+                    'title': title,
+                    'order': order,
+                    'node_count': node_count
+                })
             
-            # 简化统计：只统计该章节的事件数量
-            stats_query = """
-            MATCH (e:Event)
-            WHERE e.chapter_id = $chapter_id
-            RETURN COUNT(e) as node_count
-            """
+            # 按序号排序
+            chapters.sort(key=lambda x: x['order'])
             
-            stats_result = await kuzu_client.execute_query(stats_query, {'chapter_id': chapter_id})
-            node_count = stats_result[0].get('node_count', 0) if stats_result else 0
-            
-            chapters.append({
-                'chapter_id': chapter_id,
-                'title': f"第{chapter_id.replace('chapter_', '')}章",  # 简化标题
-                'node_count': node_count
-            })
+        finally:
+            db.close()
         
         logger.info(f"✅ 找到 {len(chapters)} 个有图谱数据的章节")
         
