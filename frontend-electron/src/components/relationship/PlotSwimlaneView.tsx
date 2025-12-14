@@ -64,7 +64,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
     // 提取参与事件的人物
     const extractPersons = (events: GraphNode[]): string[] => {
         const personsSet = new Set<string>()
-        events.forEach(event => {
+        events.forEach((event: GraphNode) => {
             // 从事件的参与者中提取人物
             // 注意：需要从边关系中获取参与者信息
             if (event.name) {
@@ -84,7 +84,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
             id: person,
             name: person,
             y: startY + index * (laneHeight + laneGap),
-            events: events.filter(e => {
+            events: events.filter((_e: GraphNode) => {
                 // TODO: 需要从边关系中判断事件是否与该人物相关
                 return true
             })
@@ -98,32 +98,24 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
         const width = containerRef.current.offsetWidth
         const height = containerRef.current.offsetHeight
 
-        // 创建 G6 图实例
+        // 创建 G6 图实例（G6 5.x 配置）
         const graph = new Graph({
             container: containerRef.current,
             width,
             height,
-            modes: {
-                default: ['drag-canvas', 'zoom-canvas', 'drag-node']
-            },
-            defaultNode: {
-                type: 'circle',
-                size: 30,
+            // ✅ G6 5.x 不再使用 modes，改用 behaviors
+            node: {
                 style: {
+                    size: 30,
                     fill: '#5B8FF9',
                     stroke: '#fff',
                     lineWidth: 2
                 },
-                labelCfg: {
-                    position: 'top',
-                    style: {
-                        fontSize: 12,
-                        fill: '#000'
-                    }
-                }
+                labelText: (d: any) => d.label || d.id,
+                labelPlacement: 'top',
+                labelFontSize: 12
             },
-            defaultEdge: {
-                type: 'line',
+            edge: {
                 style: {
                     stroke: '#e2e2e2',
                     lineWidth: 1
@@ -139,14 +131,15 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
 
             return {
                 id: event.id,
-                label: event.summary?.substring(0, 10) + '...' || event.name,
-                x,
-                y,
-                type: 'circle',
-                size: 30,
+                data: {
+                    label: event.summary?.substring(0, 10) + '...' || event.name,
+                    x,
+                    y
+                },
                 style: {
                     fill: '#F97316',
-                    stroke: '#fff'
+                    stroke: '#fff',
+                    size: 30
                 }
             }
         })
@@ -182,19 +175,20 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewPr
             }
         })
 
-        // 设置数据并渲染
-        graph.data({
+        // ✅ 使用 setData 和 render 方法（G6 5.x）
+        graph.setData({
             nodes,
             edges: edges.map(e => ({
+                id: `${e.source}-${e.target}`,
                 source: e.source,
-                target: e.target,
-                type: 'line'
+                target: e.target
             }))
         })
 
         graph.render()
         graphRef.current = graph
     }
+
 
     return (
         <div className="relative w-full h-full">
