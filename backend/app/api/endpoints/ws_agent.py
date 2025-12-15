@@ -16,10 +16,11 @@ from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.langgraph_agent.memory_store import append_message, get_history, get_sessions
-from app.services.cognee_client import (
-    add_memory_entry,
-    search_relevant_memories,
-)
+# Cognee已移除，使用LangGraph原生记忆管理
+# from app.services.cognee_client import (
+#     add_memory_entry,
+# #     search_relevant_memories,
+# )
 from app.api.deps import get_db, get_current_user, TokenUser
 from app.novel_tools.register_tools import register_novel_tools
 from app.core.logging_config import get_logger
@@ -566,7 +567,7 @@ async def handle_agent_message(
     finally:
         # 清理 context store
         context_store.remove(session_id)
-        logger.debug(f"Cleaned up context for session: {session_id}")
+        # 清理上下文
 
 
 async def process_graph_event(
@@ -791,11 +792,18 @@ async def sse_event_generator(
                 except asyncio.QueueEmpty:
                     break
             
+            # 检查并转发SSE队列事件（来自新节点架构）
+            while not sse_queue.empty():
+                try:
+                    sse_event_str = sse_queue.get_nowait()
+                    # SSE事件已经是格式化的字符串，直接yield
+                    yield sse_event_str
+                except asyncio.QueueEmpty:
+                    break
+            
             # 处理每个节点的输出
             node_name = list(event.keys())[0]
             node_output = event[node_name]
-            
-            logger.debug(f"SSE event from node: {node_name}, output type: {type(node_output)}")
             
             # 确保 node_output 是字典类型
             if not isinstance(node_output, dict):
@@ -850,15 +858,12 @@ async def sse_event_generator(
                 if node_name == "analyze_intent":
                     event_type = "thinking_chunk"
                     category = "internal_analysis"
-                    logger.debug(f"  → 意图分析思考块")
                 elif node_name == "plan_tasks":
                     event_type = "planning_chunk"
                     category = "internal_analysis"
-                    logger.debug(f"  → 任务规划思考块")
                 elif node_name == "stream_output":
                     event_type = "final_summary_chunk"
                     category = "user_facing"
-                    logger.debug(f"  → 最终总结块")
                 else:
                     event_type = "text_chunk"
                     category = "internal_analysis"

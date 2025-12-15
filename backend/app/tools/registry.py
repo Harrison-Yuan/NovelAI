@@ -29,7 +29,7 @@ class ToolRegistry:
         if tool.name not in self._categories[tool.category]:
             self._categories[tool.category].append(tool.name)
         
-        logger.debug(f"Registered tool: {tool.name} (category: {tool.category})")
+        # 工具注册成功
     
     def get(self, tool_name: str) -> Optional[Tool]:
         """获取工具"""

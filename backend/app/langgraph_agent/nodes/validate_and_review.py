@@ -347,6 +347,10 @@ async def validate_and_review_node(state: AgentState) -> Dict[str, Any]:
     """
     logger.info("🔍 开始验证和审查...")
     
+    # 推送状态到前端
+    from app.langgraph_agent.sse_helper import push_status
+    await push_status("reviewing", "验证结果...")
+    
     processor = ValidationAndReview()
     tool_results = state.get("tool_results", [])
     

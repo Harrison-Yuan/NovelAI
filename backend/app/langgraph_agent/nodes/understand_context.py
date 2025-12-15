@@ -270,24 +270,27 @@ class ContextUnderstanding:
         return resolved_params, thoughts
 
 
-async def understand_context_node(state: AgentState, *, runtime) -> Dict[str, Any]:
+async def understand_context_node(state: AgentState) -> Dict[str, Any]:
     """
     统一上下文理解节点
     
     整合功能:
-    1. 检查作品上下文
-    2. 提取槽位信息
-    3. 分析参数依赖
-    4. 执行指代消解
+    1. 检查工作上下文 (原 check_context)
+    2. 提取槽位 (原 fill_slots)
+    3. 分析依赖 (原 resolve_dependencies)
+    4. 解析指代 (原 resolve_reference)
     
     Args:
         state: Agent 状态
-        runtime: LangGraph runtime context
         
     Returns:
         更新的状态字段
     """
-    logger.info("🔍 开始上下文理解")
+    logger.info("🔍 开始统一上下文理解...")
+    
+    # 推送状态到前端
+    from app.langgraph_agent.sse_helper import push_status
+    await push_status("analyzing", "理解上下文...")
     
     processor = ContextUnderstanding()
     all_thoughts = state.get("thoughts", [])

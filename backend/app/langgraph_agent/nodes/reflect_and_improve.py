@@ -314,6 +314,10 @@ async def reflect_and_improve_node(state: AgentState) -> Dict[str, Any]:
     """
     logger.info("🤔 开始深度反思和改进...")
     
+    # 推送状态到前端
+    from app.langgraph_agent.sse_helper import push_status
+    await push_status("reviewing", "反思和改进...")
+    
     processor = ReflectionAndImprovement()
     
     try:

@@ -1,12 +1,14 @@
 """
 语义搜索工具
 
-基于Cognee实现的语义搜索功能,用于理解创作意图并查找相关内容
+⚠️ 已禁用: 此工具依赖Cognee，Cognee已被移除
+使用LangGraph原生记忆管理和知识图谱查询替代
 """
 
 from typing import Dict, List, Any, Optional
 from app.core.logging_config import get_logger
-from app.services.cognee_client import search_memory
+# Cognee已移除
+# from app.services.cognee_client import search_memory
 
 logger = get_logger(__name__)
 

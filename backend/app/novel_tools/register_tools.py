@@ -82,7 +82,7 @@ def register_novel_tools():
         if tool:
             registry.register(tool)
             registered_count += 1
-            logger.debug(f"✅ Registered: {tool.name}")
+            # 工具注册成功
     
     # ✅ 使用 tool_registry 动态生成日志
     from app.novel_tools.tool_registry import generate_tool_list_for_logging

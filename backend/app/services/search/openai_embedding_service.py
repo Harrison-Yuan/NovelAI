@@ -33,7 +33,7 @@ class OpenAIEmbeddingService:
         """获取文本向量
         
         使用 OpenAI Embeddings API
-        模型: text-embedding-3-large (3072维)
+        模型: text-embedding-3-small (1536维)
         
         Args:
             text: 原始文本

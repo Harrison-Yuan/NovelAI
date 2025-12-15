@@ -145,6 +145,18 @@ export function ChatPanel() {
   const handleSend = async () => {
     if (!currentInput.trim() || isStreaming) return
 
+    // 检查是否选择了作品
+    if (!currentNovel?.id) {
+      // 添加系统提示消息
+      setMessages(prev => [...prev, {
+        id: `system_${Date.now()}`,
+        role: 'assistant',
+        content: '💡 请先在左侧选择一部作品，然后我才能帮助您进行创作。',
+        timestamp: new Date().toISOString()
+      }])
+      return
+    }
+
     const userMessage = currentInput
     setCurrentInput('')
 
@@ -158,7 +170,7 @@ export function ChatPanel() {
 
     // 发送到 Agent，包含模型选择
     await send(userMessage, {
-      work_id: currentNovel?.id,
+      work_id: currentNovel.id,
       current_chapter: currentChapter?.id,
       model: selectedModel
     })

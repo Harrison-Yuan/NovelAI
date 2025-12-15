@@ -48,7 +48,6 @@ class MinimalCheckpointer(MemorySaver):
         
         # 过滤已知的不可序列化类型
         if any(name in type_name for name in ['Session', 'User', 'Model', 'Engine', 'Connection']):
-            logger.debug(f"Filtering out {type_name} object")
             return None
         
         # 处理字典
@@ -57,7 +56,6 @@ class MinimalCheckpointer(MemorySaver):
             for k, v in value.items():
                 # 跳过已知的不可序列化键
                 if k in ['db', 'user', 'session', 'engine', 'connection']:
-                    logger.debug(f"Skipping non-serializable key: {k}")
                     continue
                 cleaned[k] = self._clean_value(v)
             return cleaned
@@ -83,7 +81,6 @@ class MinimalCheckpointer(MemorySaver):
                 json.dumps(value)
                 return value
             except (TypeError, ValueError):
-                logger.debug(f"Cannot serialize {type_name}, converting to string")
                 return str(value)
     
     def _clean_channel_values(self, channel_values: Dict[str, Any]) -> Dict[str, Any]:
@@ -122,9 +119,6 @@ class MinimalCheckpointer(MemorySaver):
         """
         try:
             # 深度清理整个 checkpoint
-            logger.debug(f"Cleaning checkpoint with keys: {checkpoint.keys()}")
-            
-            # 清理所有字段
             cleaned_checkpoint = {}
             for key, value in checkpoint.items():
                 if key in ['v', 'ts', 'id']:
@@ -132,15 +126,12 @@ class MinimalCheckpointer(MemorySaver):
                     cleaned_checkpoint[key] = value
                 elif key == 'channel_values':
                     # 清理状态数据
-                    logger.debug("Cleaning channel_values")
                     cleaned_checkpoint[key] = self._clean_channel_values(value)
                 elif key in ['channel_versions', 'versions_seen', 'pending_sends']:
                     # 这些字段也需要清理（可能包含引用）
-                    logger.debug(f"Cleaning {key}")
                     cleaned_checkpoint[key] = self._clean_value(value)
                 else:
                     # 其他字段也清理
-                    logger.debug(f"Cleaning unknown field: {key}")
                     cleaned_checkpoint[key] = self._clean_value(value)
             
             # 清理 metadata
@@ -151,7 +142,6 @@ class MinimalCheckpointer(MemorySaver):
             try:
                 # 测试是否可以 JSON 序列化
                 json.dumps(cleaned_checkpoint)
-                logger.debug("✅ Checkpoint is JSON serializable")
             except (TypeError, ValueError) as e:
                 logger.error(f"❌ Checkpoint is not JSON serializable: {e}")
                 # 如果还是不能序列化，使用更激进的清理
@@ -170,8 +160,6 @@ class MinimalCheckpointer(MemorySaver):
             # 存储到 self.storage（MemorySaver 的内部存储）
             key = (thread_id, checkpoint_ns, checkpoint_id)
             self.storage[key] = (cleaned_checkpoint, cleaned_metadata)
-            
-            logger.debug(f"✅ Checkpoint saved: {key}")
             
             # 返回配置
             return {
@@ -226,7 +214,6 @@ class MinimalCheckpointer(MemorySaver):
             
             # 调用父类方法（这个方法不涉及 msgpack 序列化）
             super().put_writes(config, cleaned_writes, task_id)
-            logger.debug(f"✅ Writes saved for task {task_id}")
         except Exception as e:
             logger.error(f"Failed to save writes: {e}")
             logger.debug(f"Writes format: {[type(w) for w in writes]}")

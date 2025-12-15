@@ -13,15 +13,24 @@ def should_execute_tools(state: AgentState) -> Literal["execute", "respond"]:
     如果有任务需要执行，返回 "execute"
     否则返回 "respond"（直接响应）
     """
+    from app.core.logging_config import get_logger
+    logger = get_logger(__name__)
+    
     tasks = state.get("tasks", [])
     current_index = state.get("current_task_index", 0)
+    
+    logger.info(f"🔀 路由判断: tasks数量={len(tasks)}, current_index={current_index}")
+    if tasks:
+        logger.debug(f"   任务列表: {[t.get('description', t.get('tool_name', '?')) if isinstance(t, dict) else str(t) for t in tasks[:3]]}")
     
     # 检查是否还有待处理的任务
     if tasks and current_index < len(tasks):
         # 有任务要执行
+        logger.info(f"   → 路由到: execute (执行工具)")
         return "execute"
     else:
         # 没有任务或已全部完成，直接响应
+        logger.info(f"   → 路由到: respond (直接响应)")
         return "respond"
 
 

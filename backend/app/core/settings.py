@@ -313,7 +313,7 @@ DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)  # 是否启用 
 # OpenAI Embedding 配置
 OPENAI_EMBEDDING_API_KEY = settings.get("OPENAI_API_KEY", "", str)  # 复用 OPENAI_API_KEY
 OPENAI_EMBEDDING_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
-OPENAI_EMBEDDING_MODEL = settings.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-large", str)
+OPENAI_EMBEDDING_MODEL = settings.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small", str)
 OPENAI_EMBEDDING_ENABLED = settings.get("OPENAI_EMBEDDING_ENABLED", False, bool)
 
 # BGE-M3 本地向量模型配置

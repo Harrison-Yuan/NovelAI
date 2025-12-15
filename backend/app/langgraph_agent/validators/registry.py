@@ -47,7 +47,7 @@ class ValidatorRegistry:
             validator: 验证器实例
         """
         self._validators[tool_name] = validator
-        logger.debug(f"注册验证器: {tool_name} -> {validator.__class__.__name__}")
+        # 验证器注册成功
     
     async def validate(
         self,
@@ -74,7 +74,7 @@ class ValidatorRegistry:
             验证结果
         """
         
-        logger.debug(f"🔍 开始验证: {tool_name}")
+        # 开始验证
         
         try:
             # 1. 通用验证
@@ -92,11 +92,11 @@ class ValidatorRegistry:
                     logger.warning(f"⚠️  {tool_name}验证失败: {specific_result.reason}")
                     return specific_result
                 
-                logger.debug(f"✅ {tool_name}验证通过")
+                # 验证通过
                 return specific_result
             else:
                 # 无特定验证器,通用验证通过即可
-                logger.debug(f"ℹ️  {tool_name}无特定验证器,使用通用验证")
+                # 使用通用验证
                 return generic_result
                 
         except Exception as e:

@@ -174,7 +174,7 @@ async def push_sse_event(event_type: str, data: Dict[str, Any]):
     try:
         event_str = format_sse_event(event_type, data)
         await _sse_queue.put(event_str)
-        logger.debug(f"Pushed SSE event: {event_type}")
+        # 移除冗长的debug日志，前端可以看到流式输出
     except Exception as e:
         logger.error(f"Failed to push SSE event: {e}")
 
@@ -206,13 +206,27 @@ async def push_planning(tasks: list, reasoning: Optional[str] = None):
     """
     tasks_data = []
     for task in tasks:
-        task_dict = {
-            "id": task.get("task_id") if isinstance(task, dict) else task.task_id,
-            "description": task.get("description") if isinstance(task, dict) else task.description,
-            "tool_name": task.get("tool_name") if isinstance(task, dict) else task.tool_name,
-            "status": "pending",
-            "depends_on": task.get("dependencies", []) if isinstance(task, dict) else getattr(task, "dependencies", [])
-        }
+        if isinstance(task, str):
+            # 如果是字符串，跳过或创建简单格式
+            continue
+        elif isinstance(task, dict):
+            # 字典格式
+            task_dict = {
+                "id": task.get("task_id") or task.get("id", "unknown"),
+                "description": task.get("description", ""),
+                "tool_name": task.get("tool_name", ""),
+                "status": task.get("status", "pending"),
+                "depends_on": task.get("dependencies", [])
+            }
+        else:
+            # Task对象
+            task_dict = {
+                "id": getattr(task, "task_id", "unknown"),
+                "description": getattr(task, "description", ""),
+                "tool_name": getattr(task, "tool_name", ""),
+                "status": getattr(task, "status", "pending"),
+                "depends_on": getattr(task, "dependencies", [])
+            }
         tasks_data.append(task_dict)
     
     data = {"tasks": tasks_data}

@@ -15,11 +15,7 @@ from app.langgraph_agent.nodes import (
     stream_output_node,
     reflect_and_improve_node
 )
-# 记忆节点
-from app.langgraph_agent.nodes.cognee_memory import (
-    retrieve_cognee_memory_node,
-    store_cognee_memory_node
-)
+# Cognee已移除，使用LangGraph原生记忆管理
 from app.langgraph_agent.edges import should_execute_tools, should_continue
 from app.core.logging_config import get_logger
 
@@ -45,26 +41,20 @@ def create_agent_graph():
     )
     
     # 添加节点
-    # ✅ 阶段1+2+3+4重构：6个核心节点（从12个减少到6个）
+    # ✅ 简化架构：5个核心节点（移除Cognee）
     workflow.add_node("understand_context", understand_context_node)
-    workflow.add_node("retrieve_cognee_memory", retrieve_cognee_memory_node)
     workflow.add_node("analyze_and_plan", analyze_and_plan_node)
     workflow.add_node("execute_tools", execute_tools_node)
     workflow.add_node("validate_and_review", validate_and_review_node)
     workflow.add_node("stream_output", stream_output_node)
-    workflow.add_node("store_cognee_memory", store_cognee_memory_node)
     workflow.add_node("reflect_and_improve", reflect_and_improve_node)
     
-    # 设置入口点（✅ 阶段1+2+3+4重构: 从统一上下文理解开始）
+    # 设置入口点
     workflow.set_entry_point("understand_context")
     
-    # 添加边
-    # ✅ 阶段1+2+3+4重构: 简化清晰的流程
-    # 1. 统一上下文理解 -> Cognee 检索
-    workflow.add_edge("understand_context", "retrieve_cognee_memory")
-    
-    # 2. Cognee 检索 -> 分析和规划
-    workflow.add_edge("retrieve_cognee_memory", "analyze_and_plan")
+    # 添加边 - 简化流程（移除Cognee）
+    # 1. 统一上下文理解 → 分析和规划
+    workflow.add_edge("understand_context", "analyze_and_plan")
     
     # 3. 分析和规划 -> 条件分支
     workflow.add_conditional_edges(
@@ -128,13 +118,10 @@ def create_agent_graph():
         }
     )
     
-    # 6. 输出流 -> Cognee 存储
-    workflow.add_edge("stream_output", "store_cognee_memory")
+    # 6. 输出流 → 反思和改进（移除Cognee存储）
+    workflow.add_edge("stream_output", "reflect_and_improve")
     
-    # 7. Cognee 存储 -> 反思和改进
-    workflow.add_edge("store_cognee_memory", "reflect_and_improve")
-    
-    # 8. 反思和改进 -> 结束
+    # 7. 反思和改进 → 结束
     workflow.add_edge("reflect_and_improve", END)
     
     # 编译状态图（使用 MinimalCheckpointer）

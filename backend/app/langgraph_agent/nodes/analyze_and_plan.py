@@ -23,9 +23,328 @@ class AnalysisAndPlanning:
     """分析和规划处理器"""
     
     @staticmethod
+    async def unified_analyze_and_plan(
+        user_input: str,
+        context: Dict[str, Any],
+        available_tools: List[str]
+    ) -> Dict[str, Any]:
+        """
+        统一的端到端分析和规划（方案B）
+        
+        将意图分析、需求分析、任务规划合并为一次LLM调用
+        
+        Args:
+            user_input: 用户输入
+            context: 上下文信息
+            available_tools: 可用工具列表
+            
+        Returns:
+            {
+                "understanding": {
+                    "user_goal": "用户目标",
+                    "intent_category": "意图分类",
+                    "key_requirements": ["需求列表"],
+                    "constraints": ["约束列表"]
+                },
+                "strategy": {
+                    "approach": "执行策略",
+                    "required_tools": ["工具列表"],
+                    "execution_order": "执行顺序",
+                    "reasoning": "策略理由"
+                },
+                "tasks": [任务列表],
+                "reasoning": "完整推理过程"
+            }
+        """
+        logger.info("🎯 端到端分析和规划...")
+        
+        # 推送分析状态
+        await push_status("analyzing", "正在分析用户意图和需求...")
+        
+        try:
+            model = context.get('model')
+            llm = get_llm_provider(model)
+            
+            # 构建工具描述（包含参数schema）
+            tools_desc = []
+            for tool in available_tools:
+                # available_tools现在是Tool对象列表
+                if hasattr(tool, 'name') and hasattr(tool, 'description'):
+                    # 构建详细的工具描述
+                    tool_info = f"### {tool.name}\n"
+                    tool_info += f"**描述**: {tool.description}\n"
+                    
+                    # 添加参数信息
+                    if hasattr(tool, 'args_schema') and tool.args_schema:
+                        tool_info += "**参数**:\n"
+                        # 获取参数schema
+                        schema = tool.args_schema
+                        if hasattr(schema, 'schema'):
+                            properties = schema.schema().get('properties', {})
+                            required = schema.schema().get('required', [])
+                            
+                            for param_name, param_info in properties.items():
+                                is_required = param_name in required
+                                param_type = param_info.get('type', 'any')
+                                param_desc = param_info.get('description', '无描述')
+                                required_mark = " (必需)" if is_required else " (可选)"
+                                tool_info += f"  - `{param_name}` ({param_type}){required_mark}: {param_desc}\n"
+                    
+                    tools_desc.append(tool_info)
+                    
+                elif isinstance(tool, str):
+                    # 如果是字符串，尝试从registry获取
+                    from app.tools.registry import get_tool_registry
+                    registry = get_tool_registry()
+                    tool_obj = registry.get(tool)
+                    if tool_obj:
+                        tools_desc.append(f"### {tool}\n**描述**: {tool_obj.description}\n")
+            
+            tools_text = "\n".join(tools_desc)
+
+            
+            system_prompt = f"""你是一个智能任务规划助手。你需要理解用户需求并规划具体的执行任务。
+
+## 📋 分析流程
+
+请按以下三个阶段进行思考，并在最后输出JSON格式的结果：
+
+### 阶段1: 理解用户意图
+- 用户想要做什么？（核心目标）
+- 这是什么类型的请求？（信息获取/内容生成/结构管理）
+- 有哪些明确的需求？
+- 有哪些隐含的需求？
+- 有什么约束条件？
+
+### 阶段2: 制定执行策略
+- 需要使用哪些工具？
+- 工具的执行顺序是什么？（顺序/并行）
+- 为什么选择这个策略？
+- 有什么潜在风险？
+
+### 阶段3: 规划具体任务
+- 每个任务具体做什么？
+- 需要什么参数？
+- 任务之间的依赖关系？
+- 如何确保成功？
+
+## 🛠️ 可用工具
+
+{tools_text}
+
+## 📤 输出格式
+
+请在思考完成后，输出以下JSON格式：
+
+```json
+{{
+  "understanding": {{
+    "user_goal": "用户的核心目标",
+    "intent_category": "信息获取/内容生成/结构管理",
+    "key_requirements": ["需求1", "需求2"],
+    "constraints": ["约束1", "约束2"]
+  }},
+  "strategy": {{
+    "approach": "执行策略的简要描述",
+    "required_tools": ["tool1", "tool2"],
+    "execution_order": "顺序/并行",
+    "reasoning": "为什么选择这个策略"
+  }},
+  "tasks": [
+    {{
+      "description": "任务描述",
+      "tool_name": "工具名称",
+      "tool_args": {{
+        "参数名": "参数值"
+      }},
+      "dependencies": []
+    }}
+  ],
+  "reasoning": "完整的推理过程（包含三个阶段的思考）"
+}}
+```
+
+## ⚠️ 重要规则
+
+1. **参数完整性**: 确保所有工具参数都正确设置
+2. **work_id必传**: 如果上下文中有work_id，必须传递给需要的工具
+3. **依赖关系**: 如果任务B需要任务A的结果，在dependencies中标注任务A的索引（从0开始）
+4. **简洁高效**: 避免不必要的任务，直接达成目标
+
+## 🔗 依赖关系说明
+
+**dependencies数组**用于标注任务之间的依赖关系：
+
+- **空数组 `[]`**: 该任务不依赖其他任务，可以立即执行
+- **包含索引 `[0]`**: 该任务依赖第0个任务（tasks数组的第一个任务）
+- **多个依赖 `[0, 1]`**: 该任务依赖第0和第1个任务
+
+**示例1 - 工具结果依赖（顺序执行）**:
+```json
+{{
+  "tasks": [
+    {{
+      "description": "查询章节列表获取chapter_id",
+      "tool_name": "list_chapters",
+      "tool_args": {{"work_id": "xxx"}},
+      "dependencies": []  // 第一个任务，无依赖
+    }},
+    {{
+      "description": "使用chapter_id读取章节内容",
+      "tool_name": "get_chapter_content",
+      "tool_args": {{
+        "work_id": "xxx",
+        "chapter_id": "需要从任务0的结果中获取"
+      }},
+      "dependencies": [0]  // 依赖任务0，因为需要它返回的chapter_id
+    }}
+  ]
+}}
+```
+**说明**: 任务1的工具需要任务0的工具返回的数据，所以`dependencies: [0]`
+
+
+**示例2 - 并行执行**:
+```json
+{{
+  "tasks": [
+    {{
+      "description": "查询人物信息",
+      "tool_name": "query_characters",
+      "dependencies": []  // 可并行
+    }},
+    {{
+      "description": "查询事件信息",
+      "tool_name": "query_events",
+      "dependencies": []  // 可并行
+    }}
+  ]
+}}
+```
+
+**示例3 - 复杂依赖**:
+```json
+{{
+  "tasks": [
+    {{
+      "description": "获取章节ID",
+      "tool_name": "list_chapters",
+      "dependencies": []
+    }},
+    {{
+      "description": "读取章节内容",
+      "tool_name": "get_chapter_content",
+      "dependencies": [0]
+    }},
+    {{
+      "description": "分析章节内容",
+      "tool_name": "analyze_content",
+      "dependencies": [1]  // 依赖任务1
+    }}
+  ]
+}}
+```
+"""
+            
+            user_prompt = f"""用户请求: {user_input}
+
+当前上下文:
+- 作品ID: {context.get('work_id', '无')}
+- 用户ID: {context.get('user_id', '无')}
+- 当前章节: {context.get('current_chapter', '无')}
+- 选中文本: {context.get('selected_text', '无')[:100] if context.get('selected_text') else '无'}
+
+请按照三个阶段进行分析，然后输出JSON格式的规划结果。"""
+            
+            messages = [
+                Message(role="system", content=system_prompt),
+                Message(role="user", content=user_prompt)
+            ]
+            
+            # 推送规划状态
+            await push_status("planning", "正在规划任务...")
+            
+            # 流式推送思考过程
+            full_response = ""
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=3000):
+                full_response += chunk
+                await push_thought(chunk)
+            
+            # 解析JSON响应
+            content = full_response.strip()
+            
+            # 移除markdown代码块
+            if content.startswith("```"):
+                content = re.sub(r'^```(?:json)?\s*', '', content)
+                content = re.sub(r'\s*```$', '', content)
+            
+            logger.debug(f"准备解析的内容: {content[:500]}...")  # 只打印前500字符
+            
+            try:
+                result = json.loads(content)
+            except json.JSONDecodeError as e:
+                logger.error(f"JSON解析失败: {e}")
+                logger.error(f"LLM返回的完整内容: {full_response}")
+                
+                # 尝试提取JSON（可能LLM在JSON前后有额外文本）
+                json_match = re.search(r'\{[\s\S]*\}', content)
+                if json_match:
+                    try:
+                        result = json.loads(json_match.group())
+                        logger.info("成功从文本中提取JSON")
+                    except:
+                        raise ValueError(f"无法解析LLM响应为JSON: {e}")
+                else:
+                    raise ValueError(f"LLM响应中找不到JSON格式: {e}")
+            
+            # 验证必需字段
+            if "understanding" not in result or "strategy" not in result or "tasks" not in result:
+                logger.error(f"响应缺少必需字段。实际字段: {list(result.keys())}")
+                raise ValueError(f"响应缺少必需字段: {list(result.keys())}")
+            
+            logger.info(f"✅ 端到端规划完成")
+            logger.info(f"   目标: {result['understanding'].get('user_goal')}")
+            logger.info(f"   策略: {result['strategy'].get('approach')}")
+            logger.info(f"   任务数: {len(result.get('tasks', []))}")
+            
+            # 不在这里推送规划结果，因为tasks还是原始字典格式
+            # 主节点函数会在转换为Task对象后推送
+            # await push_planning({
+            #     "tasks": result.get('tasks', []),
+            #     "strategy": result['strategy'].get('approach', ''),
+            #     "reasoning": result.get('reasoning', '')
+            # })
+
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"端到端规划失败: {e}")
+            # 返回默认结构
+            return {
+                "understanding": {
+                    "user_goal": user_input,
+                    "intent_category": "未知",
+                    "key_requirements": [user_input],
+                    "constraints": []
+                },
+                "strategy": {
+                    "approach": "默认策略",
+                    "required_tools": [],
+                    "execution_order": "顺序",
+                    "reasoning": f"规划失败: {str(e)}"
+                },
+                "tasks": [],
+                "reasoning": f"规划失败: {str(e)}",
+                "error": str(e)
+            }
+    
+    @staticmethod
     async def analyze_intent(user_input: str, context: Dict[str, Any]) -> Dict[str, Any]:
         """
         分析用户意图（保留完整规则）
+        
+        ⚠️ DEPRECATED: 建议使用 unified_analyze_and_plan()
         
         Returns:
             intent: 意图类型
@@ -88,10 +407,14 @@ class AnalysisAndPlanning:
             ]
             
             chunks = []
+            full_response = ""
+            
+            # 流式推送思考过程到前端
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=200):
                 chunks.append(chunk)
-            
-            full_response = "".join(chunks)
+                full_response += chunk
+                # 推送每个chunk到前端显示思考过程
+                await push_thought(chunk)
             
             try:
                 result = json.loads(full_response.strip())
@@ -181,10 +504,13 @@ class AnalysisAndPlanning:
             ]
             
             chunks = []
+            full_response = ""
+            
+            # 流式推送需求分析思考过程
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=300):
                 chunks.append(chunk)
-            
-            full_response = "".join(chunks)
+                full_response += chunk
+                await push_thought(chunk)
             
             try:
                 # 提取 JSON（可能被包裹在 markdown 代码块中）
@@ -552,10 +878,13 @@ query_relationships: 查询人物关系
             ]
             
             chunks = []
+            full_response = ""
+            
+            # 流式推送任务规划思考过程
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=2000):
                 chunks.append(chunk)
-            
-            full_response = "".join(chunks)
+                full_response += chunk
+                await push_thought(chunk)
             
             logger.debug(f"LLM 原始响应长度: {len(full_response)}")
             
@@ -663,12 +992,9 @@ query_relationships: 查询人物关系
 
 async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     """
-    分析和规划节点（完整版）
+    分析和规划节点（端到端版本）
     
-    整合功能:
-    1. 意图分析（保留完整规则）
-    2. 需求分析（新增）
-    3. 任务规划（保留完整提示词）
+    使用统一的LLM调用完成意图分析、需求分析和任务规划
     
     Args:
         state: Agent 状态
@@ -676,78 +1002,118 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     Returns:
         更新的状态字段
     """
-    logger.info("🎯 开始分析和规划...")
+    logger.info("🎯 开始端到端分析和规划...")
     
-    await push_status("analyzing")
+    # 状态推送由unified_analyze_and_plan内部处理
     
     processor = AnalysisAndPlanning()
     user_input = state.get("user_input", "")
     context = state.get("context", {})
     
-    # 🔍 诊断信息 - 检查work_id
-    work_id = context.get("work_id")
-    logger.info(f"📋 诊断信息:")
-    logger.info(f"   - Context keys: {list(context.keys())}")
-    logger.info(f"   - Work_id: {work_id}")
-    logger.info(f"   - Work_id type: {type(work_id) if work_id else 'None'}")
-    
-    if not work_id:
-        logger.warning("⚠️ Work_id 缺失！")
-        logger.warning(f"   - 完整 context: {context}")
-        logger.warning("   - 这可能导致工具执行失败")
-    
-    all_chunks = []
-    
     try:
-        # 1. 意图分析（保留完整规则）
-        intent_result = await processor.analyze_intent(user_input, context)
-        intent = intent_result["intent"]
-        all_chunks.extend(intent_result.get("chunks", []))
+        # 获取可用工具列表
+        from app.tools.registry import get_tool_registry
+        registry = get_tool_registry()
+        available_tools = registry.list_tools()  # 已经是列表了
         
-        logger.info(f"✅ 意图: {intent} (置信度: {intent_result['confidence']})")
-        
-        # 2. 需求分析（新增）
-        await push_status("analyzing_requirements")
-        requirements_result = await processor.analyze_requirements(
-            user_input, intent, context
+        # 使用统一的端到端规划
+        result = await processor.unified_analyze_and_plan(
+            user_input=user_input,
+            context=context,
+            available_tools=available_tools
         )
-        all_chunks.extend(requirements_result.get("chunks", []))
         
-        logger.info(f"✅ 需求分析完成")
-        logger.info(f"   显式需求: {requirements_result.get('explicit_requirements', [])}")
-        logger.info(f"   隐式需求: {requirements_result.get('implicit_requirements', [])}")
+        # 提取结果
+        understanding = result.get("understanding", {})
+        strategy = result.get("strategy", {})
+        tasks_data = result.get("tasks", [])
         
-        # 3. 任务规划（保留完整提示词）
-        await push_status("planning")
-        planning_result = await processor.plan_tasks(
-            user_input, intent, requirements_result, context, state
-        )
-        all_chunks.extend(planning_result.get("chunks", []))
+        # 转换任务格式
+        tasks = []
+        reasoning_chain = state.get("reasoning_chain", [])
         
-        logger.info(f"✅ 分析和规划完成")
+        for i, task_data in enumerate(tasks_data):
+            task = Task(
+                task_id=str(i + 1),
+                description=task_data.get("description", ""),
+                tool_name=task_data.get("tool_name", ""),
+                tool_args=task_data.get("tool_args", {}),
+                status="pending",
+                dependencies=task_data.get("dependencies", [])
+            )
+            tasks.append(task)
+            
+            # 记录推理步骤
+            if task.tool_name:
+                from datetime import datetime
+                reasoning_step = {
+                    "step": len(reasoning_chain) + 1,
+                    "thought": task.description or f"执行任务: {task.tool_name}",
+                    "action": task.tool_name,
+                    "action_input": task.tool_args,
+                    "observation": None,
+                    "status": "pending",
+                    "timestamp": datetime.now().isoformat()
+                }
+                reasoning_chain.append(reasoning_step)
+        
+        logger.info(f"✅ 端到端规划完成")
+        logger.info(f"   目标: {understanding.get('user_goal')}")
+        logger.info(f"   策略: {strategy.get('approach')}")
+        logger.info(f"   任务数: {len(tasks)}")
+        
+        # 推送规划结果
+        await push_planning({
+            "tasks": [t.dict() for t in tasks],
+            "strategy": strategy.get("approach", ""),
+            "reasoning": result.get("reasoning", "")
+        })
         
         return {
-            "intent": intent,
-            "intent_confidence": intent_result["confidence"],
-            "llm_response": intent_result["reasoning"],
-            "requirements": requirements_result,
-            "tasks": planning_result["tasks"],
-            "current_task_index": planning_result["current_task_index"],
-            "reasoning_chain": planning_result.get("reasoning_chain", []),
-            "output_chunks": all_chunks,
-            "thinking": f"意图: {intent}, 规划了 {len(planning_result.get('tasks', []))} 个任务"
+            # 新字段
+            "understanding": understanding,
+            "strategy": strategy,
+            # 兼容旧字段
+            "intent": understanding.get("intent_category", "unknown"),
+            "intent_confidence": 0.9,  # 端到端规划默认高置信度
+            "llm_response": result.get("reasoning", ""),
+            "requirements": {
+                "explicit_requirements": understanding.get("key_requirements", []),
+                "implicit_requirements": [],
+                "success_criteria": [],
+                "constraints": understanding.get("constraints", [])
+            },
+            # 任务相关
+            "tasks": [t.dict() for t in tasks],
+            "current_task_index": 0,
+            "reasoning_chain": reasoning_chain,
+            "thinking": f"目标: {understanding.get('user_goal')}, 规划了 {len(tasks)} 个任务"
         }
     
     except Exception as e:
-        logger.error(f"❌ 分析和规划失败: {e}")
+        logger.error(f"❌ 端到端规划失败: {e}")
+        import traceback
+        traceback.print_exc()
+        
         return {
+            "understanding": {
+                "user_goal": user_input,
+                "intent_category": "unknown",
+                "key_requirements": [],
+                "constraints": []
+            },
+            "strategy": {
+                "approach": "默认策略",
+                "required_tools": [],
+                "execution_order": "顺序",
+                "reasoning": f"规划失败: {str(e)}"
+            },
             "intent": "chat",
             "intent_confidence": 0.3,
-            "llm_response": f"分析失败: {str(e)}",
+            "llm_response": f"规划失败: {str(e)}",
             "requirements": {},
             "tasks": [],
             "current_task_index": 0,
             "reasoning_chain": state.get("reasoning_chain", []),
-            "error": f"分析和规划失败: {str(e)}",
-            "output_chunks": all_chunks
+            "error": f"端到端规划失败: {str(e)}"
         }

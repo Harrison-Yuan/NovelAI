@@ -18,6 +18,7 @@ import numpy as np
 import faiss
 
 from app.core.logging_config import get_logger
+from app.services.search.embedding_service import get_embedding_service
 
 logger = get_logger(__name__)
 
@@ -38,9 +39,13 @@ class FAISSStyleStore:
         self.index_path = index_path
         self.index: Optional[faiss.Index] = None
         self.metadata: List[Dict[str, Any]] = []
-        self.dimension = 3072  # OpenAI text-embedding-3-large 维度
+        
+        # 从embedding service获取维度，避免硬编码
+        embedding_service = get_embedding_service()
+        self.dimension = embedding_service.dimension
         
         logger.info(f"🎨 FAISS文风存储路径: {self.index_path}")
+        logger.info(f"📐 向量维度: {self.dimension}")
     
     async def initialize(self):
         """初始化FAISS索引"""

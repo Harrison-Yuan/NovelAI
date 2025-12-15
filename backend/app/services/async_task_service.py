@@ -57,8 +57,9 @@ class AsyncTaskService:
                 await self._save_deepseek_call(task)
             elif task_type == "update_session_context":
                 await self._update_session_context(task)
-            elif task_type == "cognee_memory":
-                await self._add_cognee_memory(task)
+            # Cognee已移除
+            # elif task_type == "cognee_memory":
+            #     await self._add_cognee_memory(task)
             elif task_type == "generic_async":
                 await self._execute_generic_task(task)
             else:
@@ -168,52 +169,14 @@ class AsyncTaskService:
         }
         asyncio.create_task(self.add_task(task))
     
-    async def _add_cognee_memory(self, task: Dict[str, Any]):
-        """异步添加 Cognee 记忆"""
-        from app.services.cognee_client import add_memory_entry
-        
-        try:
-            await add_memory_entry(
-                user_id=task["user_id"],
-                work_id=task["work_id"],
-                text=task["text"],
-                kind=task.get("kind", "conversation"),
-                metadata=task.get("metadata", {})
-            )
-            logger.info(f"✅ Cognee 记忆添加成功: user={task['user_id']}, work={task['work_id']}")
-        except Exception as e:
-            logger.error(f"❌ Cognee 记忆添加失败: {e}")
+    # Cognee已移除，使用LangGraph原生记忆管理
+    # async def _add_cognee_memory(self, task: Dict[str, Any]):
+    #     """异步添加 Cognee 记忆"""
+    #     pass
     
-    async def _execute_generic_task(self, task: Dict[str, Any]):
-        """执行通用异步任务"""
-        func = task.get("func")
-        args = task.get("args", [])
-        kwargs = task.get("kwargs", {})
-        
-        if not func:
-            logger.error("通用任务缺少 func 参数")
-            return
-        
-        try:
-            if asyncio.iscoroutinefunction(func):
-                await func(*args, **kwargs)
-            else:
-                func(*args, **kwargs)
-            logger.info(f"✅ 通用任务执行成功: {func.__name__}")
-        except Exception as e:
-            logger.error(f"❌ 通用任务执行失败: {func.__name__}, {e}")
-    
-    def add_cognee_task(self, user_id: str, work_id: str, text: str, kind: str = "conversation", metadata: dict = None):
-        """添加 Cognee 记忆任务"""
-        task = {
-            "type": "cognee_memory",
-            "user_id": user_id,
-            "work_id": work_id,
-            "text": text,
-            "kind": kind,
-            "metadata": metadata or {}
-        }
-        asyncio.create_task(self.add_task(task))
+    # def add_cognee_task(self, user_id: str, work_id: str, text: str, kind: str = "conversation", metadata: dict = None):
+    #     """添加 Cognee 记忆任务"""
+    #     pass
     
     def add_generic_task(self, func: Callable, *args, **kwargs):
         """添加通用异步任务"""

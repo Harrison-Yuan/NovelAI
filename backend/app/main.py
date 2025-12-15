@@ -253,16 +253,15 @@ def create_app() -> FastAPI:
     # ❌ 已移除: 统一抽象索引中枢初始化(第250-258行)
     # 现在使用双通道提取系统替代
     
-    # ✅ Cognee 配置验证（懒加载，首次使用时自动初始化）数据库）
-        try:
-            from app.services.cognee_client import validate_cognee_config
-            
-            # 只验证配置，不进行健康检查（懒加载策略）
-            is_valid = validate_cognee_config()
-            if not is_valid:
-                logger.warning("⚠️ Cognee 配置无效，记忆功能将不可用")
-        except Exception as e:
-            logger.warning(f"⚠️ Cognee 配置验证失败: {e}")
+    # Cognee已移除，使用LangGraph原生记忆管理
+    # try:
+    #     from app.services.cognee_client import validate_cognee_config
+    #     is_valid = validate_cognee_config()
+    #     if not is_valid:
+    #         logger.warning("⚠️ Cognee 配置无效，记忆功能将不可用")
+    # except Exception as e:
+    #     logger.warning(f"⚠️ Cognee 配置验证失败: {e}")
+
         
         # 启动异步任务服务
         try:
