@@ -91,6 +91,72 @@ class DualChannelExtractor:
             logger.error(f"❌ 双通道提取器初始化失败: {e}", exc_info=True)
             raise
     
+    def _split_long_text(self, text: str, max_length: int = 4000, overlap: int = 200) -> List[Dict[str, Any]]:
+        """
+        将超长文本分割成多个部分，带上下文重叠
+        
+        Args:
+            text: 原始文本
+            max_length: 每部分的最大长度（默认4000字）
+            overlap: 上下文重叠长度（默认200字）
+            
+        Returns:
+            分割后的文本列表，每个包含 {text, start, end, is_first, is_last, part_index, total_parts}
+        """
+        if len(text) <= max_length:
+            return [{
+                'text': text,
+                'start': 0,
+                'end': len(text),
+                'is_first': True,
+                'is_last': True,
+                'part_index': 0,
+                'total_parts': 1
+            }]
+        
+        chunks = []
+        start = 0
+        part_index = 0
+        
+        while start < len(text):
+            # 计算结束位置
+            end = min(start + max_length, len(text))
+            
+            # 如果不是最后一部分，尝试在句号处断开
+            if end < len(text):
+                # 向后查找最近的句号
+                for i in range(end, max(start + max_length // 2, end - 100), -1):
+                    if text[i] in ['。', '！', '？', '\n\n']:
+                        end = i + 1
+                        break
+            
+            # 提取文本片段
+            chunk_text = text[start:end]
+            
+            chunks.append({
+                'text': chunk_text,
+                'start': start,
+                'end': end,
+                'is_first': (start == 0),
+                'is_last': (end >= len(text)),
+                'part_index': part_index,
+                'total_parts': 0  # 稍后更新
+            })
+            
+            # 下一个起点：当前结束位置 - 重叠长度
+            start = end - overlap if end < len(text) else end
+            part_index += 1
+        
+        # 更新 total_parts
+        total_parts = len(chunks)
+        for chunk in chunks:
+            chunk['total_parts'] = total_parts
+        
+        logger.info(f"   📄 文本长度 {len(text)} 字，分割为 {total_parts} 部分（重叠 {overlap} 字）")
+        
+        return chunks
+    
+
     async def extract_chapter(
         self,
         chapter_id: str,
@@ -125,6 +191,10 @@ class DualChannelExtractor:
             # 确保提取器已初始化
             if not self.kuzu_client or not self.faiss_store:
                 await self.initialize(work_id)
+            
+            # ✅ 清理该章节的旧数据（包括 Location 节点）
+            logger.info(f"🗑️ 清理章节 {chapter_id} 的旧数据...")
+            await self.kuzu_client.clear_chapter_data(chapter_id)
             
             # 左右通道并行执行
             if progress_callback:
@@ -228,38 +298,105 @@ class DualChannelExtractor:
             
             logger.info(f"   🔗 步骤2: 事件+因果+冲突提取...")
             
-            # 准备实体摘要
+            # 准备实体摘要（地点不再作为独立实体）
             persons_names = [p.get('name', '?') for p in all_entities.get('persons', [])]
-            locations_names = [l.get('name', '?') for l in all_entities.get('locations', [])]
             items_names = [i.get('name', '?') for i in all_entities.get('items', [])]
             concepts_names = [c.get('name', '?') for c in all_entities.get('concepts', [])]
             
             entities_summary = f"""已提取实体:
 人物: {', '.join(persons_names) if persons_names else '无'}
-地点: {', '.join(locations_names) if locations_names else '无'}
 物品: {', '.join(items_names) if items_names else '无'}
 概念: {', '.join(concepts_names) if concepts_names else '无'}"""
             
             from .simplified_extraction_prompts import build_event_causality_conflict_extraction_prompt
             
-            event_prompt = build_event_causality_conflict_extraction_prompt(
-                content=chapter_text,
-                entities_summary=entities_summary,
-                chapter_id=chapter_id
-            )
+            # ✅ 检查文本长度，决定是否分割
+            text_chunks = self._split_long_text(chapter_text, max_length=4000, overlap=200)
             
-            async with self.api_semaphore:
-                event_response = await self.llm_service.call_deepseek_async(
-                    messages=[{"role": "user", "content": event_prompt}],
-                    temperature=0.3,
-                    max_tokens=5120  # 增加以容纳事件+因果+冲突
+            all_events = []
+            all_causality_chain = []
+            all_conflicts = []
+            
+            # 对每个文本块进行提取
+            for chunk in text_chunks:
+                chunk_info = f"[{chunk['part_index']+1}/{chunk['total_parts']}]" if chunk['total_parts'] > 1 else ""
+                logger.info(f"   📝 提取事件 {chunk_info}...")
+                
+                event_prompt = build_event_causality_conflict_extraction_prompt(
+                    content=chunk['text'],
+                    entities_summary=entities_summary,
+                    chapter_id=chapter_id
                 )
+                
+                async with self.api_semaphore:
+                    event_response = await self.llm_service.call_deepseek_async(
+                        messages=[{"role": "user", "content": event_prompt}],
+                        temperature=0.3,
+                        max_tokens=5120  # 增加以容纳事件+因果+冲突
+                    )
+                
+                event_result = self._parse_json_response(event_response)
+                
+                # 收集结果
+                chunk_events = event_result.get('events', [])
+                chunk_causality = event_result.get('causality_chain', [])
+                chunk_conflicts = event_result.get('conflicts', [])
+                
+                # 为事件添加部分索引（用于去重）
+                for event in chunk_events:
+                    event['_chunk_index'] = chunk['part_index']
+                
+                all_events.extend(chunk_events)
+                all_causality_chain.extend(chunk_causality)
+                all_conflicts.extend(chunk_conflicts)
+                
+                logger.info(f"   ✅ 块 {chunk_info}: 事件={len(chunk_events)}, 因果={len(chunk_causality)}, 冲突={len(chunk_conflicts)}")
             
-            event_result = self._parse_json_response(event_response)
+            # ✅ 合并去重（如果有多个块）
+            if len(text_chunks) > 1:
+                logger.info(f"   🔄 合并 {len(text_chunks)} 个块的提取结果...")
+                
+                # 事件去重：基于事件名称
+                events_dict = {}
+                for event in all_events:
+                    event_name = event.get('event_name', '')
+                    if event_name not in events_dict:
+                        events_dict[event_name] = event
+                    # 如果重复，保留来自后面块的（可能更完整）
+                    elif event.get('_chunk_index', 0) > events_dict[event_name].get('_chunk_index', 0):
+                        events_dict[event_name] = event
+                
+                events = list(events_dict.values())
+                
+                # 因果链去重：基于 from_event + to_event
+                causality_dict = {}
+                for causality in all_causality_chain:
+                    key = f"{causality.get('from_event', '')}->{causality.get('to_event', '')}"
+                    if key not in causality_dict:
+                        causality_dict[key] = causality
+                
+                causality_chain = list(causality_dict.values())
+                
+                # 冲突去重：基于冲突类型 + 参与方
+                conflicts_dict = {}
+                for conflict in all_conflicts:
+                    parties = tuple(sorted(conflict.get('parties', [])))
+                    key = f"{conflict.get('conflict_type', '')}-{parties}"
+                    if key not in conflicts_dict:
+                        conflicts_dict[key] = conflict
+                
+                conflicts = list(conflicts_dict.values())
+                
+                logger.info(f"   ✅ 合并后: 事件={len(events)}, 因果={len(causality_chain)}, 冲突={len(conflicts)}")
+            else:
+                events = all_events
+                causality_chain = all_causality_chain
+                conflicts = all_conflicts
             
-            events = event_result.get('events', [])
-            causality_chain = event_result.get('causality_chain', [])
-            conflicts = event_result.get('conflicts', [])
+            # 清理临时字段
+            for event in events:
+                event.pop('_chunk_index', None)
+
             
             logger.info(
                 f"   ✅ 事件+因果+冲突提取完成: "
@@ -306,25 +443,65 @@ class DualChannelExtractor:
             
             from .simplified_extraction_prompts import build_relationship_state_extraction_prompt
             
-            relationship_prompt = build_relationship_state_extraction_prompt(
-                content=chapter_text,
-                entities_summary=entities_summary,
-                events_summary=events_summary,
-                persons_names=persons_names,
-                chapter_id=chapter_id
-            )
+            # ✅ 使用相同的文本块进行关系+状态提取
+            all_relationships = []
+            all_person_states = []
             
-            async with self.api_semaphore:
-                relationship_response = await self.llm_service.call_deepseek_async(
-                    messages=[{"role": "user", "content": relationship_prompt}],
-                    temperature=0.3,
-                    max_tokens=3072
+            for chunk in text_chunks:
+                chunk_info = f"[{chunk['part_index']+1}/{chunk['total_parts']}]" if chunk['total_parts'] > 1 else ""
+                logger.info(f"   📝 提取关系+状态 {chunk_info}...")
+                
+                relationship_prompt = build_relationship_state_extraction_prompt(
+                    content=chunk['text'],
+                    entities_summary=entities_summary,
+                    events_summary=events_summary,
+                    persons_names=persons_names,
+                    chapter_id=chapter_id
                 )
+                
+                async with self.api_semaphore:
+                    relationship_response = await self.llm_service.call_deepseek_async(
+                        messages=[{"role": "user", "content": relationship_prompt}],
+                        temperature=0.3,
+                        max_tokens=3072
+                    )
+                
+                relationship_result = self._parse_json_response(relationship_response)
+                
+                chunk_relationships = relationship_result.get('relationships', [])
+                chunk_states = relationship_result.get('person_states', [])
+                
+                all_relationships.extend(chunk_relationships)
+                all_person_states.extend(chunk_states)
+                
+                logger.info(f"   ✅ 块 {chunk_info}: 关系={len(chunk_relationships)}, 状态={len(chunk_states)}")
             
-            relationship_result = self._parse_json_response(relationship_response)
-            
-            relationships = relationship_result.get('relationships', [])
-            person_states = relationship_result.get('person_states', [])
+            # ✅ 合并去重（如果有多个块）
+            if len(text_chunks) > 1:
+                logger.info(f"   🔄 合并 {len(text_chunks)} 个块的关系+状态...")
+                
+                # 关系去重：基于 source + target + relation_type
+                relationships_dict = {}
+                for rel in all_relationships:
+                    key = f"{rel.get('source', '')}-{rel.get('relation_type', '')}-{rel.get('target', '')}"
+                    if key not in relationships_dict:
+                        relationships_dict[key] = rel
+                
+                relationships = list(relationships_dict.values())
+                
+                # 人物状态去重：基于 person_name（保留最后一个，因为可能更完整）
+                states_dict = {}
+                for state in all_person_states:
+                    person_name = state.get('person_name', '')
+                    states_dict[person_name] = state  # 后面的覆盖前面的
+                
+                person_states = list(states_dict.values())
+                
+                logger.info(f"   ✅ 合并后: 关系={len(relationships)}, 状态={len(person_states)}")
+            else:
+                relationships = all_relationships
+                person_states = all_person_states
+
             
             logger.info(
                 f"   ✅ 关系+状态提取完成: "
@@ -624,17 +801,17 @@ class DualChannelExtractor:
     
     
     async def _batch_generate_embeddings(self, chunks: List[Dict[str, Any]]) -> List[List[float]]:
-        """批量生成向量（使用BGE-M3本地模型）"""
+        """批量生成向量（使用 OpenAI Embedding）"""
         try:
             from app.services.search.embedding_service import get_embedding_service
             
-            # 获取统一embedding服务（默认使用BGE-M3）
+            # 获取统一embedding服务（使用 OpenAI）
             embedding_service = await get_embedding_service()
             
             # 提取文本
             texts = [chunk["text"] for chunk in chunks]
             
-            logger.info(f"   使用BGE-M3生成 {len(texts)} 个向量...")
+            logger.info(f"   🔢 生成 {len(texts)} 个向量...")
             
             # 批量生成向量
             embeddings = await embedding_service.get_embeddings_batch(texts, content_type="chapter")
@@ -679,17 +856,7 @@ class DualChannelExtractor:
                     )
                 )
             
-            # 2. 地点实体
-            for location in entities.get("locations", []):
-                entity_tasks.append(
-                    self.kuzu_client.merge_location(
-                        name=location["name"],
-                        location_type=location.get("type", ""),
-                        description=""
-                    )
-                )
-            
-            # 3. 物品实体
+            # 2. 物品实体（地点不再作为独立实体）
             for item in entities.get("items", []):
                 entity_tasks.append(
                     self.kuzu_client.merge_item(
@@ -726,12 +893,17 @@ class DualChannelExtractor:
                 await asyncio.gather(*relationship_tasks, return_exceptions=True)
             
             # ✅ 并发写入所有事件（包括参与者和地点）
+            event_name_to_id = {}  # 建立事件名称到ID的映射
+            
             async def _write_single_event(event):
                 """写入单个事件及其关系"""
                 try:
                     event_name = event.get("event_name", "未命名事件")
                     event_description = event.get("description", "")
                     event_id = str(uuid.uuid4())
+                    
+                    # ✅ 保存事件名称到ID的映射
+                    event_name_to_id[event_name] = event_id
                     
                     # 创建事件节点
                     await self.kuzu_client.create_event(
@@ -752,7 +924,7 @@ class DualChannelExtractor:
                             person_name = participant
                             role = "participant"
                         elif isinstance(participant, dict):
-                            person_name = participant.get("person")
+                            person_name = participant.get("name")  # ✅ 修复：改为 "name" 字段
                             role = participant.get("role", "witness")
                         else:
                             continue
@@ -766,54 +938,27 @@ class DualChannelExtractor:
                                 )
                             )
                     
-                    # 添加地点
-                    location_name = event.get("location")
-                    if location_name:
-                        # 先确保地点存在
-                        sub_tasks.append(
-                            self.kuzu_client.merge_location(
-                                name=location_name,
-                                location_type="未知",
-                                description=""
-                            )
-                        )
-                        sub_tasks.append(
-                            self.kuzu_client.add_event_location(
-                                event_id=event_id,
-                                location_name=location_name,
-                                chapter_id=chapter_id
-                            )
-                        )
-                        
-                        # 舞台模型：为每个参与者建立 Person -> Location 关系
-                        for participant in participants:
-                            if isinstance(participant, str):
-                                person_name = participant
-                            elif isinstance(participant, dict):
-                                person_name = participant.get("person")
-                            else:
-                                continue
-                                
-                            if person_name:
-                                sub_tasks.append(
-                                    self.kuzu_client.add_person_location(
-                                        person_name=person_name,
-                                        location_name=location_name,
-                                        chapter_id=chapter_id
-                                    )
-                                )
+                    # 添加地点（地点只作为事件属性，不再创建独立节点）
+                    # location_name = event.get("location")
+                    # 地点信息已经保存在事件的location字段中，不需要额外处理
+
                     
                     # 并发执行所有子任务
                     if sub_tasks:
                         await asyncio.gather(*sub_tasks, return_exceptions=True)
                     
+                    return event_id  # ✅ 返回事件ID
+                    
                 except Exception as e:
                     logger.warning(f"   ⚠️  写入事件失败: {event.get('event_name', '未知')}, {e}")
+                    return None
             
             # 并发写入所有事件
             if events:
                 logger.info(f"   💾 并发写入 {len(events)} 个事件...")
                 await asyncio.gather(*[_write_single_event(event) for event in events], return_exceptions=True)
+                logger.info(f"   ✅ 事件写入完成，建立了 {len(event_name_to_id)} 个事件映射")
+
             
             # ✅ 并发写入矛盾
             conflict_tasks = []
@@ -907,32 +1052,40 @@ class DualChannelExtractor:
                 
                 for causal in causality_chain:
                     try:
-                        from_event = causal.get("from_event")
-                        to_event = causal.get("to_event")
+                        from_event_name = causal.get("from_event")
+                        to_event_name = causal.get("to_event")
                         
-                        if not from_event or not to_event:
+                        if not from_event_name or not to_event_name:
                             continue
                         
-                        # 注意：这里需要通过事件名称找到事件ID
-                        # 简化处理：直接使用事件名称作为查询条件
+                        # ✅ 使用事件名称到ID的映射
+                        from_event_id = event_name_to_id.get(from_event_name)
+                        to_event_id = event_name_to_id.get(to_event_name)
+                        
+                        if not from_event_id or not to_event_id:
+                            logger.warning(f"   ⚠️  找不到事件ID: {from_event_name} -> {to_event_name}")
+                            continue
+                        
+                        # ✅ 使用精确的事件ID匹配
                         create_causal_query = """
-                        MATCH (e1:Event)
-                        WHERE e1.summary CONTAINS $from_event
-                        MATCH (e2:Event)
-                        WHERE e2.summary CONTAINS $to_event
+                        MATCH (e1:Event {id: $from_event_id})
+                        MATCH (e2:Event {id: $to_event_id})
                         MERGE (e1)-[r:CAUSED]->(e2)
                         SET r.causality_type = $causality_type
                         """
                         
                         causality_tasks.append(
                             self.kuzu_client.execute_query(create_causal_query, {
-                                "from_event": from_event,
-                                "to_event": to_event,
+                                "from_event_id": from_event_id,
+                                "to_event_id": to_event_id,
                                 "causality_type": causal.get("causality_type", "导致")
                             })
                         )
+                        
+                        logger.debug(f"   🔗 因果链: {from_event_name} -> {to_event_name}")
+                        
                     except Exception as e:
-                        logger.warning(f"   ⚠️  写入因果链失败: {from_event} -> {to_event}, {e}")
+                        logger.warning(f"   ⚠️  写入因果链失败: {from_event_name} -> {to_event_name}, {e}")
                 
                 if causality_tasks:
                     await asyncio.gather(*causality_tasks, return_exceptions=True)

@@ -1,5 +1,5 @@
 """
-简化三步提取 Prompt 模块
+三步提取 Prompt 模块
 
 架构：
 1. 实体提取（全文，不切割）
@@ -14,7 +14,7 @@ def build_entity_extraction_prompt(content: str) -> str:
     """
     步骤1: 实体提取（全文）
     
-    提取：人物、地点、物品、概念
+    提取：人物、物品、概念（地点不作为独立实体，而是作为事件的属性）
     """
     return f"""你是一个专业的小说实体提取助手。请从章节中提取对理解故事情节有意义的实体。
 
@@ -23,13 +23,15 @@ def build_entity_extraction_prompt(content: str) -> str:
 
 ## 提取原则
 **只提取对故事发展、人物关系、事件描述有重要作用的实体**
-- 避免提取场景装饰性物品（如：玻璃、路灯）
+- 聚焦于人物、关键道具和世界观概念
+- 地点不作为独立实体提取，将在事件中作为属性描述
+- 避免提取装饰性物品（如：玻璃、路灯）
 - 避免提取通用概念（如：汽车、电能）
-- 聚焦于推动情节、建立关系的关键元素
 
 ## 提取要求
 
-### 1. 人物（Person）⭐ 重点
+### 1. 人物（Person）⭐ 核心
+
 - name: 角色名称（必须是具体名字或重要称谓）
 - gender: 性别（男/女/未知）
 - desc: 角色在故事中的身份、关系或重要特征（20字内）
@@ -40,16 +42,8 @@ def build_entity_extraction_prompt(content: str) -> str:
 ✅ 推动情节的关键角色
 ❌ 路人甲、群众等无名配角
 
-### 2. 地点（Location）⭐ 重点
-- name: 地点名称
-- type: 类型（城市/建筑/地区）
+### 2. 物品（Item）
 
-**提取标准**：
-✅ 故事主要发生地
-✅ 重要事件发生地
-❌ 路过的街道等过场地点
-
-### 3. 物品（Item）
 - name: 物品名称
 - type: 类型（武器/宝物/道具/系统/金手指/其他）
 - importance: 重要性（高/中/低）
@@ -60,7 +54,8 @@ def build_entity_extraction_prompt(content: str) -> str:
 ✅ 推动情节的重要物品
 ❌ 日常用品、环境装饰
 
-### 4. 概念（Concept）
+### 3. 概念（Concept）
+
 - name: 概念名称
 - category: 类别（势力/规则/等级体系/世界观/其他）
 - description: 描述（50字内）
@@ -82,10 +77,6 @@ def build_entity_extraction_prompt(content: str) -> str:
     {{"name": "萧炎", "gender": "男", "desc": "主角，萧家少爷"}},
     {{"name": "纳兰嫣然", "gender": "女", "desc": "云岚宗弟子，萧炎前未婚妻"}}
   ],
-  "locations": [
-    {{"name": "萧家", "type": "建筑"}},
-    {{"name": "云岚宗", "type": "建筑"}}
-  ],
   "items": [
     {{"name": "玄重尺", "type": "武器", "importance": "高"}},
     {{"name": "纳戒", "type": "道具", "importance": "高"}}
@@ -100,7 +91,7 @@ def build_entity_extraction_prompt(content: str) -> str:
 ## 重要提示
 1. **宁缺毋滥**：不确定是否重要的实体，不要提取
 2. **聚焦情节**：只提取对理解故事有帮助的实体
-3. **避免冗余**：同类实体只保留最重要的
+3. **地点处理**：地点不在此处提取，将在事件中作为location属性描述
 4. 如果某类实体不存在，返回空数组 []
 5. 只输出 JSON，不要添加任何解释
 
@@ -134,7 +125,7 @@ def build_event_causality_conflict_extraction_prompt(
 **基础信息**：
 - event_name: 事件名称（简短，10字内）
 - description: 事件描述（30字内）
-- location: 发生地点（必须是已提取的地点实体）
+- location: 发生地点（具体地点名称，如："萧家"、"云岚宗"、"迦南学院"）
 - importance: 重要性（高/中/低）
 - temporal_order: 时间顺序（整数，1表示最早）
 - time_indicator: 时间指示词（如："早上"、"三天后"、"回忆"）
@@ -159,7 +150,7 @@ def build_event_causality_conflict_extraction_prompt(
 ✅ 推动情节发展的事件
 ✅ 有明确的因果关系
 ✅ 参与者角色清晰
-✅ 必须有明确地点
+✅ 地点描述具体（如："萧家大厅"、"云岚宗山门"）
 ❌ 日常琐事
 
 ### 2. 因果链（Causality Chain）

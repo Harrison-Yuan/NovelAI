@@ -118,8 +118,8 @@ async def get_graph_relationships(
     从 KùzuDB 获取作品的关系图谱数据
     
     返回格式兼容前端 G6 图谱组件
-    包含：Person（人物）、Location（地点）、Event（事件）节点
-    以及它们之间的各种关系
+    包含：Person（人物）、Event（事件）节点
+    以及它们之间的各种关系（地点作为事件属性，不再是独立节点）
     
     Args:
         work_id: 作品 ID
@@ -178,31 +178,8 @@ async def get_graph_relationships(
         except Exception as e:
             logger.warning(f"查询人物节点失败: {e}")
         
-        # ==================== 2. 查询地点节点 ====================
-        try:
-            locations_query = """
-            MATCH (l:Location)
-            RETURN DISTINCT l.name, l.type, l.description
-            """
-            
-            locations_result = await kuzu_client.execute_query(locations_query)
-            
-            # execute_query 现在返回 List[Dict]
-            for row_dict in locations_result:
-                name = row_dict.get('l.name')
-                node_id = f"location_{name}"
-                
-                if node_id not in node_ids:
-                    nodes.append({
-                        'id': node_id,
-                        'name': name,
-                        'type': 'location',
-                        'location_type': row_dict.get('l.type') or '未知',
-                        'description': row_dict.get('l.description') or ''
-                    })
-                    node_ids.add(node_id)
-        except Exception as e:
-            logger.warning(f"查询地点节点失败: {e}")
+        # ==================== 2. 地点节点 - 已移除 ====================
+        # 地点不再作为独立节点，而是作为事件的 location_text 属性
         
         # ==================== 3. 查询事件节点 ====================
         try:
@@ -278,38 +255,8 @@ async def get_graph_relationships(
         except Exception as e:
             logger.warning(f"查询人物关系失败: {e}")
         
-        # ==================== 5. 查询人物-地点关系 ====================
-        try:
-            located_query = """
-            MATCH (p:Person)-[r:LocatedAt]->(l:Location)
-            WHERE r.end_chapter IS NULL OR r.end_chapter = ''
-            RETURN DISTINCT p.name, l.name
-            """
-            
-            located_result = await kuzu_client.execute_query(located_query)
-            
-            edge_index = 0
-            # execute_query 现在返回 List[Dict]
-            for row_dict in located_result:
-                person_name = row_dict.get('p.name')
-                location_name = row_dict.get('l.name')
-                source_id = f"person_{person_name}"
-                target_id = f"location_{location_name}"
-                
-                if source_id in node_ids and target_id in node_ids:
-                    edge_index += 1
-                    edges.append({
-                        'id': f"{source_id}-{target_id}-located-{edge_index}",
-                        'source': source_id,
-                        'target': target_id,
-                        'type': 'located_at',
-                        'relationship_type': 'other',
-                        'relationship_label': '位于',
-                        'description': '',
-                        'strength': 3,
-                    })
-        except Exception as e:
-            logger.warning(f"查询人物-地点关系失败: {e}")
+        # ==================== 5. 人物-地点关系 - 已移除 ====================
+        # 地点不再作为独立节点，因此不再有人物-地点关系
         
         # ==================== 6. 查询人物-事件关系 ====================
         try:
@@ -344,38 +291,8 @@ async def get_graph_relationships(
         except Exception as e:
             logger.warning(f"查询人物-事件关系失败: {e}")
         
-        # ==================== 7. 查询事件-地点关系（HAPPENED_AT）====================
-        try:
-            happened_at_query = """
-            MATCH (e:Event)-[r:HAPPENED_AT]->(l:Location)
-            RETURN DISTINCT e.id, l.name
-            LIMIT 100
-            """
-            
-            happened_at_result = await kuzu_client.execute_query(happened_at_query)
-            
-            edge_index = 0
-            # execute_query 现在返回 List[Dict]
-            for row_dict in happened_at_result:
-                event_id = row_dict.get('e.id')
-                location_name = row_dict.get('l.name')
-                source_id = f"event_{event_id}"
-                target_id = f"location_{location_name}"
-                
-                if source_id in node_ids and target_id in node_ids:
-                    edge_index += 1
-                    edges.append({
-                        'id': f"{source_id}-{target_id}-happened_at-{edge_index}",
-                        'source': source_id,
-                        'target': target_id,
-                        'type': 'happened_at',
-                        'relationship_type': 'other',
-                        'relationship_label': '发生在',
-                        'description': '',
-                    'strength': 4,
-                    })
-        except Exception as e:
-            logger.warning(f"查询事件-地点关系失败: {e}")
+        # ==================== 7. 事件-地点关系 - 已移除 ====================
+        # 地点信息现在保存在事件的 location_text 属性中
         
         # ==================== ✅ 8. PersonState 已整合到人物节点，不再单独查询 ====================
         # PersonState 信息现在作为人物节点的 state 字段返回

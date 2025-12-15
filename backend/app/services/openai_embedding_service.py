@@ -25,7 +25,11 @@ class OpenAIEmbeddingService:
             model: 模型名称，默认 text-embedding-3-small
         """
         self.model = model
-        self.dimension = 1536  # text-embedding-3-small 的维度
+        # 根据模型动态设置维度
+        if "3-large" in model:
+            self.dimension = 3072  # text-embedding-3-large 的维度
+        else:
+            self.dimension = 1536  # text-embedding-3-small 的维度
         
         # 创建 OpenAI 客户端
         client_kwargs = {"api_key": api_key}
@@ -122,7 +126,7 @@ async def get_openai_embedding_service() -> OpenAIEmbeddingService:
             raise ValueError("OPENAI_API_KEY 未配置")
         
         base_url = os.getenv("OPENAI_BASE_URL")  # 可选
-        model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+        model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
         
         _openai_embedding_service = OpenAIEmbeddingService(
             api_key=api_key,

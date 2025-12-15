@@ -38,7 +38,7 @@ class FAISSStyleStore:
         self.index_path = index_path
         self.index: Optional[faiss.Index] = None
         self.metadata: List[Dict[str, Any]] = []
-        self.dimension = 1536  # OpenAI text-embedding-3-small 维度
+        self.dimension = 3072  # OpenAI text-embedding-3-large 维度
         
         logger.info(f"🎨 FAISS文风存储路径: {self.index_path}")
     

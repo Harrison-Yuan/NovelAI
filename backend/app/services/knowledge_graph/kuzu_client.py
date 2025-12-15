@@ -693,6 +693,86 @@ class KuzuGraphClient:
             logger.error(f"❌ 查询当前状态失败: {e}")
             return []
     
+    async def clear_chapter_data(self, chapter_id: str) -> bool:
+        """
+        清理指定章节的所有数据（用于重新提取）
+        
+        删除该章节的：
+        1. Event 节点及其所有关系
+        2. PersonState 节点及其关系
+        3. Conflict 节点及其关系
+        4. 该章节相关的 Location 节点（如果没有其他章节引用）
+        
+        注意：不删除 Person、Item、Concept 节点，因为它们可能在多个章节中出现
+        
+        Args:
+            chapter_id: 章节ID
+            
+        Returns:
+            是否成功
+        """
+        try:
+            logger.info(f"🗑️ 开始清理章节数据: {chapter_id}")
+            
+            # 1. 删除该章节的所有 Event 节点及其关系
+            delete_events_query = """
+            MATCH (e:Event {chapter_id: $chapter_id})
+            DETACH DELETE e
+            """
+            await self._execute_async(delete_events_query, {"chapter_id": chapter_id})
+            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Event 节点")
+            
+            # 2. 删除该章节的所有 PersonState 节点及其关系
+            delete_states_query = """
+            MATCH (ps:PersonState {chapter_id: $chapter_id})
+            DETACH DELETE ps
+            """
+            await self._execute_async(delete_states_query, {"chapter_id": chapter_id})
+            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 PersonState 节点")
+            
+            # 3. 删除该章节的所有 Conflict 节点及其关系
+            delete_conflicts_query = """
+            MATCH (c:Conflict {start_chapter: $chapter_id})
+            DETACH DELETE c
+            """
+            await self._execute_async(delete_conflicts_query, {"chapter_id": chapter_id})
+            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Conflict 节点")
+            
+            # 4. 删除该章节开始的 Interact 关系
+            delete_interact_query = """
+            MATCH ()-[r:Interact {start_chapter: $chapter_id}]->()
+            DELETE r
+            """
+            await self._execute_async(delete_interact_query, {"chapter_id": chapter_id})
+            logger.debug(f"   ✅ 已删除章节 {chapter_id} 开始的 Interact 关系")
+            
+            # 5. 删除该章节相关的 Location 节点（如果存在）
+            # 注意：只删除仅被该章节引用的 Location 节点
+            delete_locations_query = """
+            MATCH (l:Location)
+            WHERE NOT EXISTS {
+                MATCH (e:Event)-[:HAPPENED_AT]->(l)
+                WHERE e.chapter_id <> $chapter_id
+            }
+            AND EXISTS {
+                MATCH (e:Event {chapter_id: $chapter_id})-[:HAPPENED_AT]->(l)
+            }
+            DETACH DELETE l
+            """
+            try:
+                await self._execute_async(delete_locations_query, {"chapter_id": chapter_id})
+                logger.debug(f"   ✅ 已删除章节 {chapter_id} 独有的 Location 节点")
+            except Exception as e:
+                # Location 节点可能不存在，忽略错误
+                logger.debug(f"   ⚠️  删除 Location 节点失败（可能不存在）: {e}")
+            
+            logger.info(f"✅ 章节数据清理完成: {chapter_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 清理章节数据失败: {chapter_id}, 错误: {e}", exc_info=True)
+            return False
+    
     # ==================== 矛盾体系操作 ====================
     
     async def create_conflict(

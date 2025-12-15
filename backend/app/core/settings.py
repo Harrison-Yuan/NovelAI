@@ -317,6 +317,6 @@ OPENAI_EMBEDDING_MODEL = settings.get("OPENAI_EMBEDDING_MODEL", "text-embedding-
 OPENAI_EMBEDDING_ENABLED = settings.get("OPENAI_EMBEDDING_ENABLED", False, bool)
 
 # BGE-M3 本地向量模型配置
-EMBEDDING_PROVIDER = settings.get("EMBEDDING_PROVIDER", "bge-m3", str)  # "openai" or "bge-m3"
+EMBEDDING_PROVIDER = settings.get("EMBEDDING_PROVIDER", "openai", str)  # "openai" or "bge-m3"
 BGE_M3_MODEL_PATH = settings.get("BGE_M3_MODEL_PATH", "./models/bge-m3-onnx", str)
 BGE_M3_DIMENSION = 1024  # BGE-M3 向量维度
