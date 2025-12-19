@@ -235,21 +235,8 @@ async def update_chapter(
         pm = get_project_manager()
         pm.update_chapter(chapter_path, request.content)
         
-        # 触发索引更新（使用 NST）
-        try:
-            from app.services.core.unified_abstract_index import get_unified_abstract_index
-            
-            unified_index = await get_unified_abstract_index(db=db)
-            
-            # 读取更新后的章节
-            chapter_data = pm.read_chapter(chapter_path)
-            metadata = chapter_data['metadata']
-            
-            # 索引章节（需要从路径推断 work_id 和 user_id）
-            # TODO: 从项目配置中获取这些信息
-            
-        except Exception as e:
-            logger.warning(f"索引更新失败: {e}")
+        # ❌ 已移除：旧的NST索引系统
+        # 现在使用新的全局索引系统（GlobalIndexBuilder）
         
         return {
             "success": True,

@@ -111,7 +111,6 @@ async def create_character(
                 })
             
             # 使用统一索引协调器
-            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
             # coordinator = await get_unified_index_coordinator()  # 服务已删除
             # await coordinator.on_character_created(db, character.work_id or '', character.id)  # 服务已删除
             logger.info(f"👤 [角色] 角色创建索引已触发: {character.id}")
@@ -1268,7 +1267,6 @@ async def update_character_field(
                 })
             
             # 使用统一索引协调器
-            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
             # coordinator = await get_unified_index_coordinator()  # 服务已删除
             # await coordinator.on_character_updated(db, character.work_id or '', character.id)  # 服务已删除
             logger.info(f"👤 [角色] 角色更新索引已触发: {character.id}")

@@ -993,6 +993,15 @@ async def save_chapter_content(
                 user_id=current_user.id
             )
             logger.info(f"✅ [双通道提取] 已加入后台任务队列")
+            
+            # 🆕 触发摘要索引
+            background_tasks.add_task(
+                _trigger_summary_index_background,
+                chapter_id=chapter.id,
+                work_id=chapter.work_id,
+                user_id=current_user.id
+            )
+            logger.info(f"✅ [摘要索引] 已加入后台任务队列")
         
         # ❌ 已移除: 自动识别角色和关系(第1078-1100行)
         # 现在由双通道提取系统自动完成
@@ -1023,60 +1032,57 @@ async def _trigger_extraction_background(
     work_id: str,
     user_id: int
 ):
-    """后台触发双通道提取（避免阻塞接口）"""
+    """后台触发全局索引提取（测试）"""
     try:
-        from app.services.knowledge_graph.extraction_trigger import trigger_single_extraction_debounced
-        
-        task_id = await trigger_single_extraction_debounced(
-            chapter_id=chapter_id,
-            work_id=work_id,
-            user_id=user_id,
-            priority="low",
-            trigger_source="user_edit",
-            debounce_seconds=300  # 5分钟防抖
-        )
-        
-        if task_id:
-            logger.info(f"✅ [双通道提取] 后台触发成功: task_id={task_id}")
-        else:
-            logger.info(f"⏱️  [双通道提取] 防抖跳过")
-            
-    except Exception as e:
-        logger.error(f"❌ 后台触发双通道提取失败: {e}", exc_info=True)
-
-
-async def index_chapter_background(
-    chapter_id: str,
-    work_id: str,
-    user_id: int,
-    title: str,
-    content: str,
-    word_count: int
-):
-    """后台索引任务（带错误处理，使用 NST）"""
-    try:
-        from app.services.core.unified_abstract_index import get_unified_abstract_index
+        # ✅ 使用全局索引的单章提取
+        from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
         from app.db.session import SessionLocal
         
-        # 创建数据库会话用于 LLM provider
+        logger.info(f"🚀 [全局索引] 开始提取章节: {chapter_id}")
+        
+        # 创建独立的数据库会话
         db = SessionLocal()
         try:
-            unified_index = await get_unified_abstract_index(db=db)
-            result = await unified_index.index_chapter(
-                chapter_id=chapter_id,
-                work_id=work_id,
-                user_id=user_id,
-                title=title,
-                content=content,
-                word_count=word_count
+            # 获取章节内容
+            chapter = db.query(Chapter).filter(Chapter.id == chapter_id).first()
+            if not chapter or not chapter.content:
+                logger.warning(f"⚠️  [全局索引] 章节不存在或内容为空: {chapter_id}")
+                return
+            
+            # 创建提取器
+            extractor = UnifiedIndexExtractor(work_id, max_concurrency=1)
+            await extractor.initialize()
+            
+            # 提取 L1
+            await extractor.extract_chapter_l1(
+                chapter_id=chapter.id,
+                chapter_text=chapter.content,
+                chapter_title=chapter.title or "",
+                chapter_order=chapter.order or 0  # ✅ 修复：使用 order 而不是 chapter_number
             )
-            logger.info(f"✅ 章节索引完成: {chapter_id}, 结果: {result.get('success')}")
+            
+            logger.info(f"✅ [全局索引] 提取完成: {chapter_id}")
+            
         finally:
             db.close()
+            
     except Exception as e:
-        # 索引失败不影响章节保存，只记录错误
-        logger.error(f"❌ 索引章节失败 {chapter_id}: {e}")
-        # 不抛出异常，避免影响后续任务
+        logger.error(f"❌ [全局索引] 提取失败: {e}", exc_info=True)
+
+
+async def _trigger_summary_index_background(
+    chapter_id: str,
+    work_id: str,
+    user_id: int
+):
+    """后台触发摘要索引（已合并到全局索引，暂时保留空函数）"""
+    # 摘要索引已经在 _trigger_extraction_background 中完成
+    # 全局索引同时提取图数据和摘要数据
+    logger.info(f"ℹ️  [摘要索引] 已合并到全局索引提取中")
+
+
+
+
 
 @router.delete("/works/{work_id}/chapters/{chapter_id}", response_model=ApiResponse)
 def delete_chapter(

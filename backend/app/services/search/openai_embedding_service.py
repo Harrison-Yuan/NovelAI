@@ -28,6 +28,17 @@ class OpenAIEmbeddingService:
         }
         # 文本压缩器（text-embedding-3-large 最大8191 tokens，留余量使用8000）
         self.compressor = get_text_compressor(max_tokens=8000)
+        
+        # 根据模型设置向量维度
+        if "text-embedding-3-large" in self.model:
+            self.dimension = 3072
+        elif "text-embedding-3-small" in self.model:
+            self.dimension = 1536
+        elif "text-embedding-ada-002" in self.model:
+            self.dimension = 1536
+        else:
+            self.dimension = 1536  # 默认维度
+
     
     async def get_embedding(self, text: str, content_type: str = "general") -> Optional[List[float]]:
         """获取文本向量

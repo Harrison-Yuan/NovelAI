@@ -26,40 +26,37 @@ logger = get_logger(__name__)
 class FAISSStyleStore:
     """FAISS文风向量存储"""
     
-    def __init__(self, index_path: str = None):
-        """
-        初始化FAISS存储
-        
-        Args:
-            index_path: 索引路径,默认为 ./data/faiss_style
-        """
-        if index_path is None:
-            index_path = os.path.join(os.getcwd(), "data", "faiss_style")
-        
-        self.index_path = index_path
+    def __init__(self, work_id: str):
+        """初始化FAISS文风存储"""
+        self.work_id = work_id
+        self.index_path = os.path.join(
+            os.path.dirname(__file__),
+            f"../../data/faiss_indexes/style_{work_id}.index"
+        )
+        self.metadata_path = self.index_path.replace(".index", "_metadata.json")
         self.index: Optional[faiss.Index] = None
         self.metadata: List[Dict[str, Any]] = []
-        
-        # 从embedding service获取维度，避免硬编码
-        embedding_service = get_embedding_service()
-        self.dimension = embedding_service.dimension
+        self.dimension = None  # 延迟初始化
         
         logger.info(f"🎨 FAISS文风存储路径: {self.index_path}")
-        logger.info(f"📐 向量维度: {self.dimension}")
     
     async def initialize(self):
-        """初始化FAISS索引"""
+        """异步初始化（获取embedding维度并加载索引）"""
+        # 从embedding service获取维度
+        embedding_service = await get_embedding_service()
+        self.dimension = embedding_service.dimension
+        logger.info(f"📐 向量维度: {self.dimension}")
+        
+        # 加载或创建索引
         try:
             # 确保目录存在
-            os.makedirs(self.index_path, exist_ok=True)
+            index_dir = os.path.dirname(self.index_path)
+            os.makedirs(index_dir, exist_ok=True)
             
-            index_file = os.path.join(self.index_path, "style.index")
-            metadata_file = os.path.join(self.index_path, "metadata.json")
-            
-            if os.path.exists(index_file) and os.path.exists(metadata_file):
+            if os.path.exists(self.index_path) and os.path.exists(self.metadata_path):
                 # 加载现有索引
-                self.index = faiss.read_index(index_file)
-                with open(metadata_file, 'r', encoding='utf-8') as f:
+                self.index = faiss.read_index(self.index_path)
+                with open(self.metadata_path, 'r', encoding='utf-8') as f:
                     self.metadata = json.load(f)
                 logger.info(f"✅ 加载FAISS索引: {self.index.ntotal} 个向量")
             else:
@@ -191,14 +188,11 @@ class FAISSStyleStore:
             
             def _save_sync():
                 """在线程池中执行文件写入"""
-                index_file = os.path.join(self.index_path, "style.index")
-                metadata_file = os.path.join(self.index_path, "metadata.json")
-                
                 # FAISS 索引写入（I/O 密集型）
-                faiss.write_index(self.index, index_file)
+                faiss.write_index(self.index, self.index_path)
                 
                 # JSON 元数据写入（I/O 密集型）
-                with open(metadata_file, 'w', encoding='utf-8') as f:
+                with open(self.metadata_path, 'w', encoding='utf-8') as f:
                     json.dump(self.metadata, f, ensure_ascii=False, indent=2)
             
             # ✅ 在线程池中执行文件写入
@@ -221,12 +215,12 @@ class FAISSStyleStore:
 _faiss_store: Optional[FAISSStyleStore] = None
 
 
-async def get_faiss_store() -> FAISSStyleStore:
+async def get_faiss_store(work_id: str) -> FAISSStyleStore:
     """获取FAISS存储单例"""
     global _faiss_store
     
     if _faiss_store is None:
-        _faiss_store = FAISSStyleStore()
+        _faiss_store = FAISSStyleStore(work_id)
         await _faiss_store.initialize()
     
     return _faiss_store

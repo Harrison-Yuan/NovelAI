@@ -71,7 +71,7 @@ class DeepSeekService:
         self, 
         user_input: str, 
         system_prompt: str,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,  # ✅ 提升到 8192
         temperature: float = 0.7
     ) -> Tuple[str, int, float]:
         """
@@ -157,7 +157,7 @@ class DeepSeekService:
         self, 
         user_input: str, 
         system_prompt: str,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,  # ✅ 提升到 8192
         temperature: float = 0.7
     ):
         """
@@ -268,7 +268,7 @@ class DeepSeekService:
         user_input: str, 
         system_prompt: str,
         request_id: str,
-        max_tokens: int = 2048,
+        max_tokens: int = 8192,  # ✅ 提升到 8192
         temperature: float = 0.7
     ):
         """
@@ -1360,7 +1360,7 @@ class DeepSeekService:
         self,
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
-        max_tokens: int = 2048
+        max_tokens: int = 8192  # ✅ 提升到 8192
     ) -> str:
         """
         简化的异步DeepSeek API调用方法

@@ -8,8 +8,6 @@ from typing import List
 from app.api.deps import get_db, get_current_user, TokenUser
 from app.models import User, Character, CharacterRelationship
 from app.schemas.base import ApiResponse
-# from app.services.search.character_index_service import get_character_index_service # This line is removed
-# from app.services.search.character_relationship_index_service import get_relationship_index_service  # 服务已删除
 from app.core.logging_config import get_logger
 import asyncio
 
@@ -133,7 +131,6 @@ async def create_character_relationship(
         
         # 使用统一索引协调器
         try:
-            # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
             # coordinator = await get_unified_index_coordinator()  # 服务已删除
             # await coordinator.on_relationship_created(  # 服务已删除
             #     db,

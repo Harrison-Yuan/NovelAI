@@ -178,6 +178,9 @@ class KuzuGraphClient:
                 temporal_order INT64,
                 time_indicator STRING,
                 importance INT64,
+                tags STRING[],
+                conflict_type STRING,
+                conflict_intensity INT64,
                 PRIMARY KEY(id)
             )
             """,
@@ -356,6 +359,14 @@ class KuzuGraphClient:
                 influence_type STRING,
                 description STRING
             )
+            """,
+            
+            # ✅ 15. 事件涉及冲突（剧情视图核心）
+            """
+            CREATE REL TABLE IF NOT EXISTS INVOLVES(
+                FROM Event TO Conflict,
+                intensity INT64
+            )
             """
 
         ]
@@ -488,6 +499,38 @@ class KuzuGraphClient:
             logger.error(f"❌ 合并物品节点失败: {name}, 错误: {e}")
             return False
     
+    async def merge_concept(
+        self,
+        name: str,
+        category: str = "",
+        description: str = ""
+    ) -> bool:
+        """合并概念节点"""
+        try:
+            query = """
+            MERGE (c:Concept {name: $name})
+            ON CREATE SET 
+                c.category = $category,
+                c.description = $description
+            ON MATCH SET
+                c.description = $description
+            RETURN c
+            """
+            
+            await self._execute_async(query, {
+                "name": name,
+                "category": category,
+                "description": description
+            })
+            
+            logger.debug(f"   ✅ 概念节点: {name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 合并概念节点失败: {name}, 错误: {e}")
+            return False
+
+    
     async def create_event(
         self,
         event_id: str,
@@ -498,6 +541,9 @@ class KuzuGraphClient:
         temporal_order: int = 0,
         time_indicator: str = "",
         importance: int = 5,
+        tags: Optional[List[str]] = None,
+        conflict_type: Optional[str] = None,
+        conflict_intensity: Optional[int] = None,
         story_arc: Optional[str] = None,
         sequence_in_arc: Optional[int] = None
     ) -> bool:
@@ -512,7 +558,10 @@ class KuzuGraphClient:
                 chronological_order: $chronological_order,
                 temporal_order: $temporal_order,
                 time_indicator: $time_indicator,
-                importance: $importance
+                importance: $importance,
+                tags: $tags,
+                conflict_type: $conflict_type,
+                conflict_intensity: $conflict_intensity
             })
             RETURN e
             """
@@ -525,7 +574,10 @@ class KuzuGraphClient:
                 "chronological_order": chronological_order,
                 "temporal_order": temporal_order,
                 "time_indicator": time_indicator,
-                "importance": importance
+                "importance": importance,
+                "tags": tags or [],
+                "conflict_type": conflict_type or "",
+                "conflict_intensity": conflict_intensity or 0
             })
             
             logger.debug(f"   ✅ 事件节点: {summary[:30]}...")
@@ -1033,10 +1085,115 @@ class KuzuGraphClient:
             
             logger.debug(f"   ✅ Person-Event: {person_name} -> {event_id}")
             return True
-            
         except Exception as e:
             logger.error(f"❌ 添加 Person-Event 关系失败: {e}")
             return False
+    
+    async def add_person_relationship(
+        self,
+        source_name: str,
+        target_name: str,
+        relation_type: str = "互动",
+        strength: int = 5
+    ) -> bool:
+        """
+        添加人物关系 (Person-Person Interact)
+        
+        Args:
+            source_name: 源人物名称
+            target_name: 目标人物名称
+            relation_type: 关系类型
+            strength: 关系强度（1-10）
+        """
+        try:
+            query = """
+            MATCH (p1:Person {name: $source_name}), (p2:Person {name: $target_name})
+            MERGE (p1)-[r:Interact]->(p2)
+            ON CREATE SET r.type = $relation_type, r.intensity = $intensity, r.summary = $summary
+            ON MATCH SET r.intensity = $intensity
+            """
+            
+            await self._execute_async(query, {
+                "source_name": source_name,
+                "target_name": target_name,
+                "relation_type": relation_type,
+                "intensity": strength,
+                "summary": f"{source_name}与{target_name}的互动"
+            })
+            
+            logger.debug(f"   ✅ Person-Person: {source_name} <-> {target_name} ({relation_type}, 强度{strength})")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加人物关系失败: {e}")
+            return False
+    
+    async def add_event_causality(
+        self,
+        from_event_id: str,
+        to_event_id: str,
+        causality_type: str = "导致"
+    ) -> bool:
+        """
+        添加事件因果关系 (Event-Event CAUSED)
+        
+        Args:
+            from_event_id: 原因事件ID
+            to_event_id: 结果事件ID
+            causality_type: 因果类型
+        """
+        try:
+            query = """
+            MATCH (e1:Event {id: $from_event_id}), (e2:Event {id: $to_event_id})
+            CREATE (e1)-[r:CAUSED {causality_type: $causality_type}]->(e2)
+            """
+            
+            await self._execute_async(query, {
+                "from_event_id": from_event_id,
+                "to_event_id": to_event_id,
+                "causality_type": causality_type
+            })
+            
+            logger.debug(f"   ✅ Event-Causality: {from_event_id} → {to_event_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加事件因果关系失败: {e}")
+            return False
+    
+    async def link_event_to_conflict(
+        self,
+        event_id: str,
+        conflict_id: str,
+        intensity: int = 5
+    ) -> bool:
+        """
+        创建Event-Conflict关系(INVOLVES)
+        
+        Args:
+            event_id: 事件ID
+            conflict_id: 冲突ID
+            intensity: 冲突强度(1-10)
+        """
+        try:
+            query = """
+            MATCH (e:Event {id: $event_id}), (c:Conflict {id: $conflict_id})
+            CREATE (e)-[r:INVOLVES {intensity: $intensity}]->(c)
+            """
+            
+            await self._execute_async(query, {
+                "event_id": event_id,
+                "conflict_id": conflict_id,
+                "intensity": intensity
+            })
+            
+            logger.debug(f"   ✅ Event-Conflict: {event_id} -> {conflict_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ 添加Event-Conflict关系失败: {e}")
+            return False
+
 
     # ==================== 别名管理 ====================
     

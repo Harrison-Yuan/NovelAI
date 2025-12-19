@@ -69,7 +69,7 @@ export function HomePage() {
   // 处理删除作品
   const handleDeleteWork = async (workId: string, workTitle: string, e: React.MouseEvent) => {
     e.stopPropagation() // 阻止触发作品点击
-    
+
     if (!confirm(`确定要删除作品《${workTitle}》吗？此操作不可恢复。`)) {
       return
     }
@@ -77,7 +77,7 @@ export function HomePage() {
     try {
       setDeletingId(workId)
       await novelApi.deleteWork(workId)
-      
+
 
       const works = await novelApi.getWorks()
       setWorks(works)
@@ -99,9 +99,9 @@ export function HomePage() {
   // 封面上传成功回调
   const handleCoverUploadSuccess = (coverUrl: string) => {
     // 更新本地作品列表中的封面URL
-    setWorks(prevWorks => 
-      prevWorks.map(work => 
-        work.id === selectedWorkForCover?.id 
+    setWorks(prevWorks =>
+      prevWorks.map(work =>
+        work.id === selectedWorkForCover?.id
           ? { ...work, coverImage: coverUrl }
           : work
       )
@@ -111,33 +111,33 @@ export function HomePage() {
   // 导入成功回调（接收 task_id 和 work_name）
   const handleImportSuccess = async (taskId: string, workName?: string) => {
     setImportDialogOpen(false)
-    
+
     // 开始监听任务进度
     startTaskProgress(taskId, workName)
   }
-  
+
   // 开始监听任务进度（SSE）
   const startTaskProgress = (taskId: string, workName?: string) => {
     const token = localStorage.getItem('token')
     if (!token) return
-    
+
     // EventSource 不支持自定义头，需要通过 URL 参数传递 token
     const eventSource = new EventSource(
       `${apiClient.defaults.baseURL}/api/import/import-progress-stream/${taskId}?token=${token}`
     )
-    
+
     eventSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
-        
+
         setImportTasks(prev => {
           const newMap = new Map(prev)
-          const existing = newMap.get(taskId) || { 
-            task_id: taskId, 
-            work_name: workName || '导入中...', 
-            progress: 0, 
-            message: '', 
-            status: 'pending' 
+          const existing = newMap.get(taskId) || {
+            task_id: taskId,
+            work_name: workName || '导入中...',
+            progress: 0,
+            message: '',
+            status: 'pending'
           }
           newMap.set(taskId, {
             ...existing,
@@ -147,12 +147,12 @@ export function HomePage() {
           })
           return newMap
         })
-        
+
         // 任务完成，关闭连接并刷新列表
         if (data.status === 'completed') {
           eventSource.close()
           eventSourcesRef.current.delete(taskId)
-          
+
           // 延迟移除任务显示
           setTimeout(() => {
             setImportTasks(prev => {
@@ -164,13 +164,13 @@ export function HomePage() {
             novelApi.getWorks().then(setWorks)
           }, 2000)
         }
-        
+
         // 任务失败
         if (data.status === 'failed') {
           eventSource.close()
           eventSourcesRef.current.delete(taskId)
           console.error('导入失败:', data.message)
-          
+
           // 显示错误信息，3秒后移除任务卡片
           setTimeout(() => {
             setImportTasks(prev => {
@@ -184,15 +184,15 @@ export function HomePage() {
         console.error('解析进度数据失败:', err)
       }
     }
-    
+
     eventSource.onerror = () => {
       eventSource.close()
       eventSourcesRef.current.delete(taskId)
     }
-    
+
     eventSourcesRef.current.set(taskId, eventSource)
   }
-  
+
   // 组件卸载时关闭所有 EventSource
   useEffect(() => {
     return () => {
@@ -274,7 +274,7 @@ export function HomePage() {
         <div className="px-6 py-4 border-b border-gray-200 flex-shrink-0">
           <h1 className="text-2xl font-semibold text-gray-900">我的作品</h1>
         </div>
-        
+
         {/* 错误信息 */}
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center space-y-4 max-w-md px-6">
@@ -361,7 +361,7 @@ export function HomePage() {
             const textColor = isError ? 'text-red-800' : 'text-green-800'
             const iconColor = isError ? 'text-red-600' : 'text-green-600'
             const progressColor = isError ? 'bg-red-500' : 'bg-green-500'
-            
+
             return (
               <div key={task.task_id} className="group">
                 <div className={`relative bg-gradient-to-br ${bgColor} rounded-lg overflow-hidden shadow-sm h-48 flex flex-col`}>
@@ -380,24 +380,24 @@ export function HomePage() {
                       </div>
                     </div>
                   </div>
-                
-                {/* 进度条 */}
-                <div className="bg-white px-3 py-2">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs text-gray-600">{isError ? '导入失败' : '处理进度'}</span>
-                    <span className={`text-xs font-medium ${iconColor}`}>{isError ? '❌' : `${task.progress}%`}</span>
-                  </div>
-                  {!isError && (
-                    <div className="w-full bg-gray-200 rounded-full h-2">
-                      <div 
-                        className={`${progressColor} h-2 rounded-full transition-all duration-300`}
-                        style={{ width: `${task.progress}%` }}
-                      />
+
+                  {/* 进度条 */}
+                  <div className="bg-white px-3 py-2">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs text-gray-600">{isError ? '导入失败' : '处理进度'}</span>
+                      <span className={`text-xs font-medium ${iconColor}`}>{isError ? '❌' : `${task.progress}%`}</span>
                     </div>
-                  )}
+                    {!isError && (
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div
+                          className={`${progressColor} h-2 rounded-full transition-all duration-300`}
+                          style={{ width: `${task.progress}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
             )
           })}
 
@@ -456,7 +456,7 @@ export function HomePage() {
                     >
                       <ImagePlus className="w-4 h-4 text-white" />
                     </button>
-                    
+
                     {/* 删除按钮 */}
                     <button
                       onClick={(e) => handleDeleteWork(work.id, work.work_name, e)}
@@ -490,14 +490,14 @@ export function HomePage() {
 
       {/* 新增作品弹窗 */}
       <CreateWorkDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
-      
+
       {/* 导入作品弹窗 */}
-      <ImportNovelDialog 
-        open={importDialogOpen} 
+      <ImportNovelDialog
+        open={importDialogOpen}
         onOpenChange={setImportDialogOpen}
         onImportSuccess={handleImportSuccess}
       />
-      
+
       {/* 封面上传弹窗 */}
       {selectedWorkForCover && (
         <UploadCoverDialog

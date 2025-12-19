@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Request, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request, Body, BackgroundTasks
 from sqlalchemy.orm import Session
 import json
 import asyncio
@@ -47,7 +47,6 @@ async def _trigger_work_index(db: Session, work_id: str, user_id: str):  # 6位U
     """
     try:
         from app.db.session import SessionLocal
-        # from app.services.search.unified_index_coordinator import get_unified_index_coordinator  # 服务已删除
         
         logger.info(f"📚 [场景1] 触发作品索引: work_id={work_id}")
         
@@ -1230,7 +1229,7 @@ def get_character_detail(
         )
 
 @router.get("/{work_id}", response_model=WorkDetailResponse)
-def get_work(
+async def get_work(
     work: Work = Depends(validate_work_ownership),
     db: Session = Depends(get_db)
 ):

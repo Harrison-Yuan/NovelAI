@@ -66,7 +66,7 @@ class DualChannelExtractor:
             self.kuzu_client = await get_kuzu_client(work_id)
             
             # 初始化FAISS存储
-            self.faiss_store = await get_faiss_store()
+            self.faiss_store = await get_faiss_store(work_id)
             
             # 初始化章节内容存储
             self.chapter_store = await get_chapter_store()
@@ -911,7 +911,10 @@ class DualChannelExtractor:
                         summary=event_description or event_name,
                         chapter_id=chapter_id,
                         chronological_order=event.get("temporal_order", 0),
-                        importance=event.get("importance", 5) if isinstance(event.get("importance"), int) else 5
+                        importance=event.get("importance", 5) if isinstance(event.get("importance"), int) else 5,
+                        tags=event.get("tags", []),
+                        conflict_type=event.get("conflict_type", ""),
+                        conflict_intensity=event.get("conflict_intensity", 0)
                     )
                     
                     # 并发添加参与者和地点
@@ -960,17 +963,23 @@ class DualChannelExtractor:
                 logger.info(f"   ✅ 事件写入完成，建立了 {len(event_name_to_id)} 个事件映射")
 
             
-            # ✅ 并发写入矛盾
+            # ✅ 并发写入矛盾（并保存ID映射）
+            conflict_type_to_id = {}  # 冲突类型到ID的映射
             conflict_tasks = []
             for conflict in conflicts:
                 if conflict.get("is_new", True):
                     conflict_id = str(uuid.uuid4())
-                    conflict_name = f"{conflict.get('conflict_type', '未知冲突')}_{conflict_id[:8]}"
+                    conflict_type = conflict.get("conflict_type", "未知冲突")
+                    conflict_name = f"{conflict_type}_{conflict_id[:8]}"
+                    
+                    # 保存冲突类型到ID的映射
+                    conflict_type_to_id[conflict_type] = conflict_id
+                    
                     conflict_tasks.append(
                         self.kuzu_client.create_conflict(
                             conflict_id=conflict_id,
                             name=conflict_name,
-                            conflict_type=conflict.get("conflict_type", "其他"),
+                            conflict_type=conflict_type,
                             description=conflict.get("description", ""),
                             start_chapter=chapter_id,
                             current_status=conflict.get("status", "萌芽"),
@@ -982,6 +991,29 @@ class DualChannelExtractor:
                 logger.info(f"   💾 并发写入 {len(conflict_tasks)} 个矛盾...")
                 await asyncio.gather(*conflict_tasks, return_exceptions=True)
             
+            # ✅ 新增：创建Event-Conflict关系
+            if conflict_type_to_id and events:
+                logger.info(f"   🔗 创建Event-Conflict关系...")
+                link_tasks = []
+                for event in events:
+                    event_conflict_type = event.get("conflict_type", "")
+                    if event_conflict_type and event_conflict_type in conflict_type_to_id:
+                        event_id = event_name_to_id.get(event.get("event_name"))
+                        conflict_id = conflict_type_to_id[event_conflict_type]
+                        if event_id and conflict_id:
+                            link_tasks.append(
+                                self.kuzu_client.link_event_to_conflict(
+                                    event_id=event_id,
+                                    conflict_id=conflict_id,
+                                    intensity=event.get("conflict_intensity", 5)
+                                )
+                            )
+                
+                if link_tasks:
+                    await asyncio.gather(*link_tasks, return_exceptions=True)
+                    logger.info(f"   ✅ Event-Conflict关系创建完成: {len(link_tasks)}个")
+            
+
             # ========== ✅ 新增：人物状态写入 ==========
             person_states = result.get("person_states", [])
             if person_states:
