@@ -5,39 +5,86 @@
 1. 事件骨架（因果链）
 2. 状态变更（Diff Log）
 3. 伏笔追踪
-4. 坐标锚点（chunk_id）
+4. 坐标锚点（chunk_id + hash）
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, List, Tuple
+import hashlib
 
 
-def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> str:
+def normalize_and_split(text: str) -> List[str]:
     """
-    构建优化的统一提取 Prompt
+    标准化并分段
+    
+    使用双换行分段，更稳定可靠
+    
+    Args:
+        text: 原始文本
+        
+    Returns:
+        段落列表
+    """
+    # 1. 统一换行符
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    
+    # 2. 按双换行分段
+    paragraphs = []
+    for p in text.split('\n\n'):
+        p = p.strip()
+        if p:
+            paragraphs.append(p)
+    
+    return paragraphs
+
+
+def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tuple[str, List[Dict]]:
+    """
+    构建优化的统一提取 Prompt（带段落哈希）
     
     核心理念：重骨架、轻血肉
     - 只提取导航数据，不提取渲染数据
     - 聚焦逻辑流转、状态变更、伏笔追踪
-    - 每个数据项必须包含chunk_id（原文坐标）
+    - 每个数据项必须包含chunk_id和chunk_hash（原文坐标）
     
     Args:
         chapter_text: 章节正文
         chapter_title: 章节标题
         
     Returns:
-        优化后的提取 Prompt（~800 tokens）
+        (prompt, chunk_map): Prompt文本和段落映射表
     """
     
-    # 将章节文本分段，便于chunk_id定位
-    paragraphs = chapter_text.split('\n')
-    numbered_text = '\n'.join([f"[{i}] {p}" for i, p in enumerate(paragraphs) if p.strip()])
+    # 1. 标准化并分段
+    paragraphs = normalize_and_split(chapter_text)
+    
+    # 2. 生成chunk_map（段落映射表）
+    chunk_map = []
+    numbered_lines = []
+    
+    for i, para in enumerate(paragraphs):
+        # 计算8位哈希（足够唯一，节省Token）
+        para_hash = hashlib.md5(para.encode()).hexdigest()[:8]
+        
+        # 保存映射
+        chunk_map.append({
+            "index": i,
+            "hash": para_hash,
+            "preview": para[:50],  # 用于模糊匹配
+            "length": len(para)
+        })
+        
+        # 构建编号文本（格式：[编号|哈希] 内容）
+        numbered_lines.append(f"[{i}|{para_hash}] {para}")
+    
+    # 3. 构建带编号的文本
+    numbered_text = '\n\n'.join(numbered_lines)
     
     return f"""你是小说分析助手。提取章节的核心骨架数据（用于导航定位，非详细描写）。
 
 ## 章节内容
 标题：{chapter_title}
 
-正文（已编号段落）：
+正文（格式：[段落编号|段落哈希] 段落内容）：
 {numbered_text}
 
 ## 提取要求
@@ -59,7 +106,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - caused_by: 前置事件ID（因果关系，如果是第一个事件则为null）
 - participants: 参与者列表（所有关键角色名字）
 - importance: 重要性（6-10，必须>=6）
-- chunk_ids: 原文段落号列表
+- chunk_ids: 原文段落号列表（从[0], [1], [2]...中选择）
 
 **提取标准（严格）**：
 ✅ **必须提取**：
@@ -94,6 +141,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - 聚焦情节推动，不限于主角
 - 确保每个事件都有明确的 `caused_by` 关系（除第一个事件外）
 - 包含所有参与该事件的关键角色
+- **chunk_ids必须准确**：从段落标记中选择正确的编号
 
 ### 2. 状态变更（只记录变化）
 
@@ -205,14 +253,15 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 
 ## 重要提示
 
-1. **chunk_ids必须准确**：使用段落编号[0], [1], [2]...
-2. **聚焦情节推动**：只提取推动故事发展的事件，删除背景讲述
-3. **因果链完整**：每个事件（除第一个）都必须有 `caused_by`
-4. **包含所有关键角色**：participants要列出所有参与该事件的重要角色
-5. **严格JSON**：不要添加注释或解释
+1. **chunk_ids必须准确**：从段落标记[编号|哈希]中准确选择编号
+2. **不要过度提取**：只提取核心事件，不要提取每个细节
+3. **聚焦情节推动**：只提取推动故事发展的事件，删除背景讲述
+4. **因果链完整**：每个事件（除第一个）都必须有 `caused_by`
+5. **包含所有关键角色**：participants要列出所有参与该事件的重要角色
+6. **严格JSON**：不要添加注释或解释
 
 请输出JSON：
-"""
+""", chunk_map
 
 
 def build_unified_extraction_prompt_legacy(chapter_text: str, chapter_title: str) -> str:

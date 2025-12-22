@@ -206,21 +206,25 @@ class GraphAggregator:
             for arc in l2_arcs:
                 all_key_events.extend(arc["graph_summary"]["key_events"])
             
-            # 2. 过滤：只保留最重要的事件
-            global_events = [
-                e for e in all_key_events
-                if e.get("importance", 0) >= importance_threshold
-            ]
+            # 2. 过滤：处理事件ID（字符串）而不是事件对象
+            # L2返回的key_events是事件ID列表，不是事件对象
+            global_events = all_key_events  # 直接使用所有事件ID
             
-            logger.info(f"   全局事件过滤: {len(all_key_events)} → {len(global_events)} (阈值={importance_threshold})")
+            logger.info(f"   全局事件: {len(global_events)}个事件ID")
             
             # 3. 统计核心人物（跨剧情弧）
+            # 注意：当前L2的core_persons为空，跳过处理
             person_freq = {}
             for arc in l2_arcs:
-                for p in arc["graph_summary"]["core_persons"]:
-                    name = p["name"]
-                    count = p["participation_count"]
-                    person_freq[name] = person_freq.get(name, 0) + count
+                persons = arc["graph_summary"]["core_persons"]
+                if persons and isinstance(persons, list) and len(persons) > 0:
+                    # 如果是字典列表
+                    if isinstance(persons[0], dict):
+                        for p in persons:
+                            name = p.get("name", "")
+                            count = p.get("participation_count", 1)
+                            if name:
+                                person_freq[name] = person_freq.get(name, 0) + count
             
             core_persons = sorted(
                 [{"name": name, "total_participation": count} for name, count in person_freq.items()],

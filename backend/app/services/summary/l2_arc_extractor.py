@@ -95,13 +95,19 @@ class L2ArcExtractor:
     
     async def _prepare_material(self, l1_data: List[Dict], chapter_ids: List[str]) -> Dict:
         """准备提取材料（增强版：包含KuzuDB数据）"""
-        # 1. 收集L1摘要
-        summaries = [l1.get('core_conflict', '') for l1 in l1_data]
+        # 1. 收集L1摘要（修复：使用正确的嵌套结构）
+        summaries = []
+        for l1 in l1_data:
+            summary_data = l1.get('summary_data', {})
+            summary = summary_data.get('summary', {})
+            core_conflict = summary.get('core_conflict', '')
+            summaries.append(core_conflict)
         
         # 2. 收集所有事件
         all_events = []
         for l1 in l1_data:
-            events_str = l1.get('key_events_summary', '[]')
+            summary_data = l1.get('summary_data', {})
+            events_str = summary_data.get('key_events_summary', '[]')
             try:
                 events = json.loads(events_str) if isinstance(events_str, str) else events_str
                 all_events.extend(events)
@@ -126,7 +132,7 @@ class L2ArcExtractor:
             "causality_count": len(causality)
         }
         
-        logger.info(f"   准备材料: {len(events_from_graph)}个事件, {len(relationships)}个关系, {len(causality)}个因果")
+        logger.info(f"   准备材料: {len(summaries)}个摘要, {len(events_from_graph)}个事件, {len(relationships)}个关系, {len(causality)}个因果")
         return material
     
     async def _query_events(self, chapter_ids: List[str]) -> List[Dict]:

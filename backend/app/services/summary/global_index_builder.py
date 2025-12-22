@@ -150,55 +150,78 @@ class GlobalIndexBuilder:
         chapters: List[Dict],
         arc_size: int
     ) -> List[Dict]:
-        """构建 L2 层（剧情弧）- 使用LLM智能提取"""
+        """构建 L2 层（剧情弧）- 并发LLM提取"""
         
-        l2_arcs = []
+        # 准备所有剧情弧任务
+        tasks = []
+        arc_configs = []
         
         for i in range(0, len(chapters), arc_size):
             chunk = chapters[i:i+arc_size]
             chunk_ids = [ch["id"] for ch in chunk]
             arc_id = f"arc_{i//arc_size + 1:03d}"
             
-            logger.info(f"  构建剧情弧: {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']})")
+            arc_configs.append({
+                "arc_id": arc_id,
+                "chunk_ids": chunk_ids,
+                "chunk": chunk
+            })
             
-            try:
-                # ✅ 使用LLM提取器（替代硬编码聚合）
-                arc_data = await self.l2_extractor.extract_arc_summary(
+            logger.info(f"  准备剧情弧: {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']})")
+            
+            # 创建异步任务
+            tasks.append(
+                self.l2_extractor.extract_arc_summary(
                     chapter_ids=chunk_ids,
                     arc_id=arc_id
                 )
+            )
+        
+        # 并发执行所有L2提取
+        logger.info(f"\n🚀 并发提取 {len(tasks)} 个剧情弧...")
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # 处理结果
+        l2_arcs = []
+        for i, (result, config) in enumerate(zip(results, arc_configs)):
+            arc_id = config["arc_id"]
+            chunk_ids = config["chunk_ids"]
+            
+            if isinstance(result, Exception):
+                logger.error(f"❌ 剧情弧 {arc_id} 提取失败: {result}")
+                continue
+            
+            try:
+                arc_data = result
                 
                 # 保存L2数据到数据库
-                # 注意：需要适配L2存储格式
                 l2_arc_for_storage = {
                     "arc_id": arc_id,
                     "chapter_range": (chunk_ids[0], chunk_ids[-1]),
-                    "chapter_count": len(chunk),
+                    "chapter_count": len(chunk_ids),
                     "graph_summary": {
-                        "key_events": [],  # 暂时为空，后续可以从core_events填充
-                        "core_persons": [],
+                        "key_events": arc_data.get("core_events", []),
+                        "core_persons": arc_data.get("core_persons", []),
                         "relationships": arc_data.get("core_relationships", []),
                         "causality_chain": arc_data.get("key_causality", [])
                     },
                     "text_summary": {
-                        "arc_conflict": arc_data["arc_summary"].get("arc_conflict", ""),
+                        "arc_conflict": arc_data.get("arc_summary", {}).get("arc_conflict", ""),
                         "key_events": arc_data.get("core_events", []),
-                        "state_updates": [],
-                        "keywords": []
+                        "state_updates": arc_data.get("arc_summary", {}).get("state_updates", []),
+                        "keywords": arc_data.get("arc_summary", {}).get("keywords", [])
                     }
                 }
                 
                 self.l2_store.save_l2(l2_arc_for_storage)
-                
-                # 为L3聚合准备数据（使用存储格式）
                 l2_arcs.append(l2_arc_for_storage)
                 
                 logger.info(f"    ✅ {arc_id}: {len(arc_data.get('core_events', []))}个核心事件")
                 
             except Exception as e:
-                logger.error(f"❌ 剧情弧 {arc_id} 构建失败: {e}", exc_info=True)
+                logger.error(f"❌ 剧情弧 {arc_id} 保存失败: {e}", exc_info=True)
         
-        logger.info(f"✅ L2 层完成: {len(l2_arcs)} 个剧情弧")
+        logger.info(f"✅ L2 层完成: {len(l2_arcs)}/{len(tasks)} 个剧情弧")
         
         return l2_arcs
     

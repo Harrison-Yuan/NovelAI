@@ -72,10 +72,14 @@ class UnifiedIndexExtractor:
             if not self.kuzu_client or not self.llm_service:
                 await self.initialize()
             
-            # 1. 构建统一 Prompt
-            prompt = build_unified_extraction_prompt(chapter_text, chapter_title)
+            # 1. 构建统一 Prompt（新版：返回prompt和chunk_map）
+            prompt, chunk_map = build_unified_extraction_prompt(chapter_text, chapter_title)
             
-            # 2. 调用 LLM（唯一一次调用）
+            # 2. 计算文本哈希（用于缓存验证）
+            import hashlib
+            text_hash = hashlib.md5(chapter_text.encode()).hexdigest()
+            
+            # 3. 调用 LLM（唯一一次调用）
             async with self.api_semaphore:
                 response = await self.llm_service.call_deepseek_async(
                     messages=[{"role": "user", "content": prompt}],
@@ -83,7 +87,7 @@ class UnifiedIndexExtractor:
                     # max_tokens 使用 DeepSeek 服务的默认值 8192
                 )
             
-            # 3. 解析 JSON
+            # 4. 解析 JSON
             result = self._parse_json_response(response)
             
             # 验证新的简化结构
@@ -102,7 +106,7 @@ class UnifiedIndexExtractor:
                     else:
                         result[key] = []
             
-            # 4. 添加元数据
+            # 5. 添加元数据
             l1_data = {
                 "chapter_id": chapter_id,
                 "chapter_order": chapter_order,
@@ -111,16 +115,18 @@ class UnifiedIndexExtractor:
                 "state_changes": result.get("state_changes", []),
                 "open_loops": result.get("open_loops", []),
                 "summary": result.get("summary", {}),
+                "chunk_map": chunk_map,  # ← 保存chunk_map
+                "text_hash": text_hash,  # ← 保存text_hash
                 "extracted_at": datetime.now().isoformat()
             }
             
-            # 5. 写入 KuzuDB（骨架数据）
+            # 7. 写入 KuzuDB（骨架数据）
             await self._write_skeleton_to_kuzu(chapter_id, chapter_order, result)
             
-            # 6. 保存 L1 数据到 SQLite
+            # 8. 保存 L1 数据到 SQLite
             self.l1_store.save_l1(l1_data)
             
-            # 7. 保存提取结果为 JSON（用于测试和查阅）
+            # 9. 保存提取结果为 JSON（用于测试和查阅）
             self._save_extraction_result(l1_data)
             
             logger.info(f"✅ L1 提取完成: {chapter_id}")
@@ -130,6 +136,7 @@ class UnifiedIndexExtractor:
         except Exception as e:
             logger.error(f"❌ L1 提取失败: {chapter_id}, 错误: {e}", exc_info=True)
             raise
+    
     
     def _save_extraction_result(self, l1_data: Dict):
         """保存提取结果为 JSON 文件（用于测试）"""

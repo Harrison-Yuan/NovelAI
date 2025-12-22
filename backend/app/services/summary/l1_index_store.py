@@ -53,6 +53,10 @@ class L1IndexStore:
                 event_count INTEGER,
                 relationship_count INTEGER,
                 
+                -- Chunk定位数据（新增）
+                chunk_map TEXT,
+                text_hash TEXT,
+                
                 -- 元数据
                 extracted_at TIMESTAMP,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -107,8 +111,9 @@ class L1IndexStore:
                     core_conflict, plot_flow, key_events_summary, state_updates,
                     cliffhanger, keywords,
                     entity_count, event_count, relationship_count,
+                    chunk_map, text_hash,
                     extracted_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 l1_data["chapter_id"],
                 l1_data["chapter_order"],
@@ -122,6 +127,8 @@ class L1IndexStore:
                 entity_count,
                 event_count,
                 relationship_count,
+                json.dumps(l1_data.get("chunk_map", []), ensure_ascii=False),
+                l1_data.get("text_hash", ""),
                 l1_data.get("extracted_at")
             ))
             
@@ -168,7 +175,9 @@ class L1IndexStore:
                 "entity_count": row["entity_count"],
                 "event_count": row["event_count"],
                 "relationship_count": row["relationship_count"]
-            }
+            },
+            "chunk_map": json.loads(row["chunk_map"]) if "chunk_map" in row.keys() and row["chunk_map"] else [],
+            "text_hash": row["text_hash"] if "text_hash" in row.keys() and row["text_hash"] else ""
         }
     
     def get_l1_batch(self, chapter_ids: List[str]) -> List[Dict]:

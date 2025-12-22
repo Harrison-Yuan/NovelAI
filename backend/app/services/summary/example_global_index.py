@@ -247,10 +247,211 @@ async def test_20_chapters(work_id: str = "yfvuqj"):
         return None
 
 
-if __name__ == "__main__":
-    # 运行20章测试
-    asyncio.run(test_20_chapters("yfvuqj"))
+async def test_100_chapters(work_id: str):
+    """
+    测试前100章的全局索引构建
     
-    # 其他示例（注释掉）
+    测试L1、L2、L3三层索引提取效果
+    使用项目实际代码，确保测试和生产环境一致
+    """
+    print("=" * 80)
+    print("🧪 测试：前100章全局索引构建")
+    print("=" * 80)
+    print(f"Work ID: {work_id}")
+    print(f"目标: 测试L1、L2、L3三层索引提取效果")
+    print("=" * 80)
+    print()
+    
+    # 1. 加载章节
+    print("📖 步骤1: 加载章节数据...")
+    from app.db.session import SessionLocal
+    db = SessionLocal()
+    
+    try:
+        chapters = await get_chapters_by_work_id(work_id)
+        
+        if not chapters:
+            print("❌ 错误: 没有找到章节")
+            return
+        
+        # 只取前100章
+        chapters = chapters[:100]
+        print(f"✅ 加载成功: {len(chapters)} 章")
+        print(f"   章节范围: {chapters[0]['title']} ~ {chapters[-1]['title']}")
+        print()
+        
+        # 2. 初始化构建器
+        print("🔧 步骤2: 初始化全局索引构建器...")
+        builder = GlobalIndexBuilder(
+            work_id=work_id,
+            max_concurrency=20  # 降低并发，避免API限流
+        )
+        print(f"✅ 构建器初始化完成 (并发数: 20)")
+        print()
+        
+        # 3. 构建索引
+        print("🚀 步骤3: 开始构建全局索引...")
+        print("-" * 80)
+        
+        import time
+        start_time = time.time()
+        
+        stats = await builder.build_complete_index(
+            chapters=chapters,
+            arc_size=10  # 每10章为一个剧情弧
+        )
+        
+        duration = time.time() - start_time
+        print("-" * 80)
+        print()
+        
+        # 4. 输出统计
+        print("=" * 80)
+        print("📊 构建统计")
+        print("=" * 80)
+        print(f"✅ 索引构建成功!")
+        print()
+        print(f"📈 数量统计:")
+        print(f"   L1 章节索引: {stats['l1_count']}/{stats['total_chapters']}")
+        print(f"   L2 剧情弧: {stats['l2_count']}")
+        print(f"   L3 全局大纲: {'已创建' if stats.get('l3_created') else '未创建'}")
+        print()
+        print(f"⏱️  性能统计:")
+        print(f"   总耗时: {duration:.2f}秒 ({duration/60:.2f}分钟)")
+        print(f"   平均速度: {duration/len(chapters):.2f}秒/章")
+        print()
+        
+        # 5. L1样本
+        print("=" * 80)
+        print("📝 L1层样本（前3章）")
+        print("=" * 80)
+        
+        from app.services.summary.l1_index_store import L1IndexStore
+        l1_store = L1IndexStore(work_id)
+        
+        for i, chapter in enumerate(chapters[:3]):
+            l1_data = l1_store.get_l1(chapter['id'])
+            if l1_data:
+                print(f"\n第{i+1}章: {chapter['title']}")
+                summary = l1_data['summary_data']['summary']
+                print(f"  核心冲突: {summary['core_conflict']}")
+                print(f"  剧情流程: {summary['plot_flow'][:100]}...")
+                keywords = summary.get('keywords', [])
+                if keywords:
+                    print(f"  关键词: {', '.join(keywords[:5])}")
+                
+                # Chunk Map信息
+                chunk_map = l1_data.get('chunk_map', [])
+                if chunk_map:
+                    print(f"  ✅ Chunk Map: {len(chunk_map)}个段落")
+                    print(f"     [{chunk_map[0]['index']}|{chunk_map[0]['hash']}] {chunk_map[0]['preview'][:30]}...")
+                else:
+                    print(f"  ⚠️  Chunk Map: 未生成")
+        
+        # 6. L2样本
+        print()
+        print("=" * 80)
+        print("📝 L2层样本（前2个剧情弧）")
+        print("=" * 80)
+        
+        from app.services.summary.l2_arc_store import L2ArcStore
+        l2_store = L2ArcStore(work_id)
+        
+        all_arcs = l2_store.get_all_arc_ids()
+        for i, arc_id in enumerate(all_arcs[:2]):
+            l2_data = l2_store.get_arc(arc_id)
+            if l2_data:
+                print(f"\n剧情弧{i+1}: {arc_id}")
+                print(f"  章节范围: 第{l2_data['start_chapter']}-{l2_data['end_chapter']}章")
+                
+                graph_summary = l2_data.get('graph_summary', {})
+                core_events = graph_summary.get('core_events', [])
+                if core_events:
+                    print(f"  核心事件: {len(core_events)}个")
+                
+                text_summary = l2_data.get('text_summary', {})
+                arc_summary = text_summary.get('arc_summary', '')
+                if arc_summary:
+                    print(f"  摘要: {arc_summary[:100]}...")
+        
+        # 7. L3
+        print()
+        print("=" * 80)
+        print("📝 L3层（全局大纲）")
+        print("=" * 80)
+        
+        from app.services.summary.l3_global_store import L3GlobalStore
+        l3_store = L3GlobalStore(work_id)
+        
+        l3_data = l3_store.get_global_outline()
+        if l3_data:
+            print(f"\n✅ 全局大纲已生成")
+            print(f"  总章节数: {l3_data.get('total_chapters', 0)}")
+            print(f"  总剧情弧数: {l3_data.get('total_arcs', 0)}")
+            
+            outline = l3_data.get('outline', {})
+            main_plot = outline.get('main_plot_line', '')
+            if main_plot:
+                print(f"  主线剧情: {main_plot[:150]}...")
+        else:
+            print("⚠️  L3全局大纲未生成")
+        
+        # 8. 导出结果
+        print()
+        print("=" * 80)
+        print("💾 导出测试结果")
+        print("=" * 80)
+        
+        import json
+        from pathlib import Path
+        from datetime import datetime
+        
+        output_dir = Path("test_results")
+        output_dir.mkdir(exist_ok=True)
+        
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_file = output_dir / f"test_100chapters_{timestamp}.json"
+        
+        test_results = {
+            "test_info": {
+                "work_id": work_id,
+                "chapter_count": len(chapters),
+                "timestamp": timestamp,
+                "duration_seconds": duration
+            },
+            "stats": stats,
+            "l1_sample_count": min(10, len(chapters)),
+            "l2_sample_count": min(5, len(all_arcs)),
+            "l3_generated": bool(l3_data)
+        }
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(test_results, f, ensure_ascii=False, indent=2)
+        
+        print(f"✅ 结果已导出: {output_file}")
+        print()
+        
+        # 9. 总结
+        print("=" * 80)
+        print("✅ 测试完成")
+        print("=" * 80)
+        print(f"   ✅ L1层: {stats['l1_count']}/{len(chapters)}章")
+        print(f"   ✅ L2层: {stats['l2_count']}个剧情弧")
+        print(f"   {'✅' if stats.get('l3_created') else '⚠️ '} L3层: {'已生成' if stats.get('l3_created') else '未生成'}")
+        print(f"   ⏱️  耗时: {duration/60:.2f}分钟")
+        print(f"   💾 结果: {output_file}")
+        print("=" * 80)
+        
+        return test_results
+        
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    # 运行100章测试
+    asyncio.run(test_100_chapters("yfvuqj"))
+    
+    # 其他测试（注释掉）
+    # asyncio.run(test_20_chapters("yfvuqj"))
     # asyncio.run(example_build_complete_index("yfvuqj"))
-    # asyncio.run(example_query_index("yfvuqj"))
