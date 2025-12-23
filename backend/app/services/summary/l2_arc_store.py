@@ -1,187 +1,172 @@
 """
-L2 剧情弧索引存储
-
-存储剧情弧的图数据摘要和文本摘要
+L2剧情弧存储服务
+保存L2剧情弧到 ~/.novelai/works/{work_id}/l2_arcs/
+使用分组目录：0-99, 100-199, 200-299...
 """
 
-import sqlite3
 import json
-from typing import Dict, List, Optional
 from pathlib import Path
+from typing import Dict, List, Optional
+import logging
 
-from app.core.logging_config import get_logger
-
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class L2ArcStore:
-    """L2 剧情弧索引存储"""
+    """L2剧情弧存储（使用分组目录）"""
     
     def __init__(self, work_id: str):
         self.work_id = work_id
-        self.db_path = self._get_db_path(work_id)
-        self._init_db()
+        
+        # 使用用户主目录的 .novelai 文件夹
+        home = Path.home()
+        self.base_dir = home / ".novelai" / "works" / work_id
+        self.l2_dir = self.base_dir / "l2_arcs"
+        
+        # 创建基础目录
+        self.l2_dir.mkdir(parents=True, exist_ok=True)
+        
+        logger.info(f"✅ L2剧情弧存储初始化: {self.l2_dir}")
     
-    def _get_db_path(self, work_id: str) -> str:
-        """获取数据库路径"""
-        base_dir = Path("data/global_index")
-        base_dir.mkdir(parents=True, exist_ok=True)
-        return str(base_dir / f"{work_id}_l2.db")
-    
-    def _init_db(self):
-        """初始化数据库"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        
-        # 创建 L2 表
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS story_arcs_l2 (
-                arc_id TEXT PRIMARY KEY,
-                chapter_range_start TEXT,
-                chapter_range_end TEXT,
-                chapter_count INTEGER,
-                
-                -- 图数据（JSON）
-                graph_key_events TEXT,
-                graph_core_persons TEXT,
-                graph_relationships TEXT,
-                graph_causality_chain TEXT,
-                
-                -- 图数据统计
-                key_event_count INTEGER,
-                core_person_count INTEGER,
-                relationship_count INTEGER,
-                
-                -- 摘要数据（JSON）
-                arc_conflict TEXT,
-                key_events TEXT,
-                state_updates TEXT,
-                keywords TEXT,
-                
-                -- 元数据
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        
-        # 创建索引
-        cursor.execute("""
-            CREATE INDEX IF NOT EXISTS idx_arc_chapter_range 
-            ON story_arcs_l2(chapter_range_start, chapter_range_end)
-        """)
-        
-        conn.commit()
-        conn.close()
-        
-        logger.info(f"✅ L2 数据库初始化完成: {self.db_path}")
-    
-    def save_l2(self, l2_data: Dict):
+    def _get_group_dir(self, start_chapter: int) -> Path:
         """
-        保存 L2 数据
+        获取剧情弧的分组目录
         
         Args:
-            l2_data: L2 数据，包含 graph_summary 和 text_summary
+            start_chapter: 起始章节号
+            
+        Returns:
+            分组目录路径（如 0-99, 100-199）
+        """
+        group_start = (start_chapter // 100) * 100
+        group_end = group_start + 99
+        group_name = f"{group_start}-{group_end}"
+        
+        group_dir = self.l2_dir / group_name
+        group_dir.mkdir(parents=True, exist_ok=True)
+        
+        return group_dir
+    
+    def save_arc(self, l2_arc: Dict) -> None:
+        """
+        保存L2剧情弧（使用分组目录）
+        
+        Args:
+            l2_arc: L2剧情弧数据
         """
         try:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            arc_id = l2_arc['arc_id']
+            start_chapter = l2_arc['metadata']['start_chapter']
             
-            graph_summary = l2_data["graph_summary"]
-            text_summary = l2_data["text_summary"]
+            # 获取分组目录
+            group_dir = self._get_group_dir(start_chapter)
             
-            cursor.execute("""
-                INSERT OR REPLACE INTO story_arcs_l2 (
-                    arc_id, chapter_range_start, chapter_range_end, chapter_count,
-                    graph_key_events, graph_core_persons, graph_relationships, graph_causality_chain,
-                    key_event_count, core_person_count, relationship_count,
-                    arc_conflict, key_events, state_updates, keywords
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                l2_data["arc_id"],
-                l2_data["chapter_range"][0],
-                l2_data["chapter_range"][1],
-                l2_data["chapter_count"],
-                json.dumps(graph_summary.get("key_events", []), ensure_ascii=False),
-                json.dumps(graph_summary.get("core_persons", []), ensure_ascii=False),
-                json.dumps(graph_summary.get("relationships", []), ensure_ascii=False),
-                json.dumps(graph_summary.get("causality_chain", []), ensure_ascii=False),
-                len(graph_summary.get("key_events", [])),
-                len(graph_summary.get("core_persons", [])),
-                len(graph_summary.get("relationships", [])),
-                text_summary["arc_conflict"],
-                json.dumps(text_summary["key_events"], ensure_ascii=False),
-                json.dumps(text_summary["state_updates"], ensure_ascii=False),
-                json.dumps(text_summary["keywords"], ensure_ascii=False)
-            ))
+            # 保存文件
+            filepath = group_dir / f"{arc_id}.json"
             
-            conn.commit()
-            conn.close()
+            with open(filepath, 'w', encoding='utf-8') as f:
+                json.dump(l2_arc, f, ensure_ascii=False, indent=2)
             
-            logger.info(f"✅ L2 数据保存成功: {l2_data['arc_id']}")
+            logger.info(f"💾 L2剧情弧已保存: {filepath}")
             
         except Exception as e:
-            logger.error(f"❌ L2 数据保存失败: {e}", exc_info=True)
+            logger.error(f"❌ 保存L2剧情弧失败: {e}", exc_info=True)
             raise
     
-    def get_l2(self, arc_id: str) -> Optional[Dict]:
-        """获取 L2 数据"""
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
+    def get_arc(self, arc_id: str) -> Optional[Dict]:
+        """
+        获取L2剧情弧
         
-        cursor.execute("""
-            SELECT * FROM story_arcs_l2 WHERE arc_id = ?
-        """, (arc_id,))
-        
-        row = cursor.fetchone()
-        conn.close()
-        
-        if not row:
+        Args:
+            arc_id: 剧情弧ID
+            
+        Returns:
+            L2剧情弧数据，如果不存在返回None
+        """
+        try:
+            # 遍历所有分组目录查找
+            for group_dir in self.l2_dir.glob("*-*"):
+                if not group_dir.is_dir():
+                    continue
+                
+                filepath = group_dir / f"{arc_id}.json"
+                if filepath.exists():
+                    with open(filepath, 'r', encoding='utf-8') as f:
+                        return json.load(f)
+            
             return None
-        
-        return {
-            "arc_id": row["arc_id"],
-            "chapter_range": (row["chapter_range_start"], row["chapter_range_end"]),
-            "chapter_count": row["chapter_count"],
-            "graph_summary": {
-                "key_events": json.loads(row["graph_key_events"]),
-                "core_persons": json.loads(row["graph_core_persons"]),
-                "relationships": json.loads(row["graph_relationships"]),
-                "causality_chain": json.loads(row["graph_causality_chain"])
-            },
-            "text_summary": {
-                "arc_conflict": row["arc_conflict"],
-                "key_events": json.loads(row["key_events"]),
-                "state_updates": json.loads(row["state_updates"]),
-                "keywords": json.loads(row["keywords"])
-            },
-            "statistics": {
-                "key_event_count": row["key_event_count"],
-                "core_person_count": row["core_person_count"],
-                "relationship_count": row["relationship_count"]
-            }
-        }
+                
+        except Exception as e:
+            logger.error(f"❌ 读取L2剧情弧失败: {e}", exc_info=True)
+            return None
     
-    def get_all_arc_ids(self) -> List[str]:
-        """获取所有剧情弧ID"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+    def get_all_arcs(self) -> List[Dict]:
+        """
+        获取所有L2剧情弧（按起始章节排序）
         
-        cursor.execute("""
-            SELECT arc_id FROM story_arcs_l2 ORDER BY chapter_range_start
-        """)
-        
-        rows = cursor.fetchall()
-        conn.close()
-        
-        return [row[0] for row in rows]
+        Returns:
+            L2剧情弧列表
+        """
+        try:
+            arcs = []
+            
+            # 遍历所有分组目录
+            for group_dir in sorted(self.l2_dir.glob("*-*")):
+                if not group_dir.is_dir():
+                    continue
+                
+                # 读取该分组下的所有JSON文件
+                for filepath in sorted(group_dir.glob("arc_*.json")):
+                    with open(filepath, 'r', encoding='utf-8') as f:
+                        arc = json.load(f)
+                        arcs.append(arc)
+            
+            # 按起始章节排序
+            arcs.sort(key=lambda x: x['metadata']['start_chapter'])
+            
+            logger.info(f"📚 读取了{len(arcs)}个L2剧情弧")
+            
+            return arcs
+            
+        except Exception as e:
+            logger.error(f"❌ 读取L2剧情弧列表失败: {e}", exc_info=True)
+            return []
     
-    def get_indexed_count(self) -> int:
-        """获取已索引的剧情弧数"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+    def delete_arc(self, arc_id: str) -> bool:
+        """
+        删除L2剧情弧
         
-        cursor.execute("SELECT COUNT(*) FROM story_arcs_l2")
-        count = cursor.fetchone()[0]
-        
-        conn.close()
-        return count
+        Args:
+            arc_id: 剧情弧ID
+            
+        Returns:
+            是否删除成功
+        """
+        try:
+            # 遍历所有分组目录查找并删除
+            for group_dir in self.l2_dir.glob("*-*"):
+                if not group_dir.is_dir():
+                    continue
+                
+                filepath = group_dir / f"{arc_id}.json"
+                if filepath.exists():
+                    filepath.unlink()
+                    logger.info(f"🗑️  L2剧情弧已删除: {arc_id}")
+                    return True
+            
+            return False
+            
+        except Exception as e:
+            logger.error(f"❌ 删除L2剧情弧失败: {e}", exc_info=True)
+            return False
+    
+    def clear_all(self) -> None:
+        """清空所有L2剧情弧"""
+        try:
+            import shutil
+            if self.l2_dir.exists():
+                shutil.rmtree(self.l2_dir)
+                self.l2_dir.mkdir(parents=True, exist_ok=True)
+                logger.info(f"🗑️  已清空所有L2剧情弧")
+        except Exception as e:
+            logger.error(f"❌ 清空L2剧情弧失败: {e}", exc_info=True)

@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, chapters, characters, character_relationships,
     worldbuilding, outline_extraction, novel_import, auto_detection,  # index_management 已删除
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, agent_query  # ✅ 添加 agent_query
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, agent_query, project  # ✅ 添加 project
 )
 
 
@@ -45,3 +45,4 @@ api_router.include_router(graph_maintenance.router, tags=["graph-maintenance"]) 
 # api_router.include_router(summary_index.router)  # 已删除：旧的分层摘要索引
 api_router.include_router(global_index.router)  # ✅ 全局索引（RAPTOR）
 api_router.include_router(agent_query.router)  # ✅ Agent 查询接口
+api_router.include_router(project.router, prefix="/project", tags=["project"])  # ✅ 项目管理

@@ -1,0 +1,26 @@
+{
+    "editor": {
+        "theme": "dark",
+        "font_size": 14,
+        "font_family": "Monaco",
+        "auto_save_interval": 5,
+        "show_line_numbers": true,
+        "word_wrap": true
+    },
+    "ai_assistant": {
+        "model": "deepseek",
+        "temperature": 0.7,
+        "max_tokens": 2000,
+        "context_window": 10
+    },
+    "index": {
+        "auto_build": true,
+        "cache_max_memory_mb": 30,
+        "enable_memory_monitor": true
+    },
+    "export": {
+        "default_format": "txt",
+        "include_metadata": true,
+        "chapter_separator": "\n\n---\n\n"
+    }
+}

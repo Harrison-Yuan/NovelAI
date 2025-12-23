@@ -284,3 +284,25 @@ ipcMain.handle('file:list', async (event, { dirPath }) => {
   }
 })
 
+// 打开文件夹选择对话框
+ipcMain.handle('dialog:openDirectory', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openDirectory'],
+      title: '选择项目目录',
+      buttonLabel: '打开'
+    })
+    
+    return {
+      canceled: result.canceled,
+      filePaths: result.filePaths
+    }
+  } catch (error) {
+    return {
+      canceled: true,
+      filePaths: [],
+      error: error.message
+    }
+  }
+})
+

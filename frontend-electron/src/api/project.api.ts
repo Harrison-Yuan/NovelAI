@@ -1,0 +1,61 @@
+/**
+ * 项目相关 API
+ */
+
+import { apiClient } from './client'
+
+export const projectApi = {
+    /**
+     * 获取当前项目的章节列表（从本地文件系统读取）
+     */
+    getChapters: async () => {
+        const response = await apiClient.get('/api/project/chapters')
+        return response.data
+    },
+
+    /**
+     * 保存章节内容到本地文件
+     */
+    saveChapter: async (chapterId: string, content: string) => {
+        const response = await apiClient.post('/api/project/chapters/save', {
+            chapter_id: chapterId,
+            content: content
+        })
+        return response.data
+    },
+
+    /**
+     * 删除章节文件
+     */
+    deleteChapter: async (chapterId: string) => {
+        const response = await apiClient.delete(`/api/project/chapters/${chapterId}`)
+        return response.data
+    },
+
+    /**
+     * 重命名章节
+     */
+    renameChapter: async (chapterId: string, title: string) => {
+        const response = await apiClient.put('/api/project/chapters/rename', {
+            chapter_id: chapterId,
+            title: title
+        })
+        return response.data
+    },
+
+    /**
+     * 获取当前打开的项目信息
+     */
+    getCurrentProject: async () => {
+        const response = await apiClient.get('/api/project/current')
+        return response.data
+    },
+
+    /**
+     * 关闭当前项目
+     */
+    closeProject: async () => {
+        const response = await apiClient.post('/api/project/close')
+        return response.data
+    }
+}

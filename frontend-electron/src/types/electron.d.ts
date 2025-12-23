@@ -8,6 +8,11 @@ export interface ElectronAPI {
     message?: string
     error?: string
   }>
+  openDirectory: () => Promise<{
+    canceled: boolean
+    filePaths: string[]
+    error?: string
+  }>
   platform: string
   versions: {
     node: string

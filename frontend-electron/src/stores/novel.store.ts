@@ -160,7 +160,20 @@ export const useNovelStore = create<NovelState>()(
           if (!currentNovel) return
 
           try {
-            // 只获取单个章节的最新内容
+            // 检查是否是本地项目（没有卷或卷为空数组）
+            const isLocalProject = !currentNovel.volumes || currentNovel.volumes.length === 0
+
+            if (isLocalProject) {
+              // 本地项目模式：直接从内存中获取章节
+              const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
+              if (chapter) {
+                console.log('📖 本地项目：从内存加载章节', chapter.title)
+                set({ currentChapter: chapter })
+              }
+              return
+            }
+
+            // 服务器模式：只获取单个章节的最新内容
             const rawChapter = await novelApi.getChapter(currentNovel.id, chapterId)
 
             console.log('refreshChapter - rawChapter:', rawChapter)
@@ -278,9 +291,20 @@ export const useNovelStore = create<NovelState>()(
             }
           })
 
-          // 2. 异步调用 API 删除服务器数据
+          // 2. 异步调用 API 删除数据
           try {
-            await novelApi.deleteChapter(String(state.currentNovel.id), chapterId)
+            // 检查是否是本地项目
+            const isLocalProject = !state.currentNovel.volumes || state.currentNovel.volumes.length === 0
+
+            if (isLocalProject) {
+              // 本地项目：删除本地文件
+              const { projectApi } = await import('@/api/project.api')
+              await projectApi.deleteChapter(chapterId)
+              console.log('📖 本地项目：章节已删除', chapterId)
+            } else {
+              // 服务器项目：调用服务器 API
+              await novelApi.deleteChapter(String(state.currentNovel.id), chapterId)
+            }
           } catch (error) {
             console.error('删除章节失败:', error)
             alert('删除章节失败，请重试')
@@ -321,14 +345,49 @@ export const useNovelStore = create<NovelState>()(
               }
             })
 
-            // 调用API更新服务器
-            const chapter = state.currentNovel.chapters.find(ch => ch.id === chapterId)
-            if (chapter) {
-              await novelApi.updateChapterWithVolume(
-                String(state.currentNovel.id),
-                chapterId,
-                { title }
-              )
+            // 调用API更新数据
+            const isLocalProject = !state.currentNovel.volumes || state.currentNovel.volumes.length === 0
+
+            if (isLocalProject) {
+              // 本地项目：更新本地文件（会重命名文件）
+              const { projectApi } = await import('@/api/project.api')
+              const response = await projectApi.renameChapter(chapterId, title)
+
+              // 如果返回了新的章节 ID，需要更新 store
+              if (response.new_chapter_id && response.new_chapter_id !== chapterId) {
+                const newChapterId = response.new_chapter_id
+
+                // 更新章节列表中的 ID
+                set((s) => {
+                  if (!s.currentNovel) return s
+                  return {
+                    currentNovel: {
+                      ...s.currentNovel,
+                      chapters: s.currentNovel.chapters.map((ch) =>
+                        ch.id === chapterId ? { ...ch, id: newChapterId } : ch
+                      ),
+                    },
+                    // 如果当前章节是被重命名的章节，也更新它的 ID
+                    currentChapter: s.currentChapter?.id === chapterId
+                      ? { ...s.currentChapter, id: newChapterId }
+                      : s.currentChapter,
+                  }
+                })
+
+                console.log('📖 本地项目：章节已重命名', chapterId, '->', newChapterId, title)
+              } else {
+                console.log('📖 本地项目：章节已重命名', title)
+              }
+            } else {
+              // 服务器项目：调用服务器 API
+              const chapter = state.currentNovel.chapters.find(ch => ch.id === chapterId)
+              if (chapter) {
+                await novelApi.updateChapterWithVolume(
+                  String(state.currentNovel.id),
+                  chapterId,
+                  { title }
+                )
+              }
             }
           } catch (error) {
             console.error('重命名章节失败:', error)

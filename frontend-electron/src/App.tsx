@@ -66,22 +66,36 @@ function App() {
           updateChapterContent(currentChapter.id, content)
         }
 
-        // 保存到后端
-        const response = await novelApi.saveChapterContent(
-          currentNovel.id,
-          currentChapter.id,
-          content
-        )
+        // 检查是否是本地项目
+        const isLocalProject = !currentNovel.volumes || currentNovel.volumes.length === 0
 
-        // 刷新章节获取 mentionedCharacters
-        const updatedChapterData = await novelApi.getChapter(currentNovel.id, currentChapter.id)
+        let backendWordCount = 0
+        let updatedChapterData: any = null
+
+        if (isLocalProject) {
+          // 本地项目：保存到本地文件
+          const { projectApi } = await import('@/api/project.api')
+          const response = await projectApi.saveChapter(currentChapter.id, content)
+          backendWordCount = response.word_count || 0
+          console.log('📖 本地项目：章节已保存', currentChapter.id, backendWordCount, '字')
+        } else {
+          // 服务器项目：保存到服务器
+          const response = await novelApi.saveChapterContent(
+            currentNovel.id,
+            currentChapter.id,
+            content
+          )
+          backendWordCount = (response as any).word_count || response.wordCount || 0
+
+          // 刷新章节获取 mentionedCharacters
+          updatedChapterData = await novelApi.getChapter(currentNovel.id, currentChapter.id)
+        }
 
         // 更新本地 store（不更新 content）
-        const backendWordCount = (response as any).word_count || response.wordCount || 0
         const updatedChapter = {
           ...currentChapter,
           wordCount: backendWordCount,
-          mentionedCharacters: updatedChapterData.mentionedCharacters,
+          mentionedCharacters: updatedChapterData?.mentionedCharacters || currentChapter.mentionedCharacters || [],
           content: currentChapter.content
         }
         const updatedChapters = currentNovel.chapters.map(ch =>

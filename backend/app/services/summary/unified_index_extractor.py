@@ -15,7 +15,11 @@ from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.deepseek_service import DeepSeekService
 from app.db.session import SessionLocal
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
-from app.services.summary.l1_index_store import L1IndexStore
+from app.services.summary.index_store import IndexStore
+from app.services.summary.extraction_models import L1ExtractionResult
+from pydantic import ValidationError
+from app.services.summary.extraction_models import L1ExtractionResult
+from pydantic import ValidationError
 
 logger = get_logger(__name__)
 
@@ -27,7 +31,7 @@ class UnifiedIndexExtractor:
         self.work_id = work_id
         self.kuzu_client = None
         self.llm_service = None
-        self.l1_store = L1IndexStore(work_id)  # ✅ 添加 L1 存储
+        self.index_store = IndexStore(work_id)  # ✅ 添加 L1 存储
         self.api_semaphore = asyncio.Semaphore(max_concurrency)
         
     async def initialize(self):
@@ -41,6 +45,95 @@ class UnifiedIndexExtractor:
         
         logger.info(f"✅ 统一索引提取器初始化完成: work_id={self.work_id}")
     
+    async def _extract_l1_raw(
+        self,
+        chapter_id: str,
+        chapter_text: str,
+        chapter_title: str,
+        chapter_order: int
+    ) -> Dict:
+        """
+        核心L1提取逻辑（只调用LLM，不保存）
+        
+        Returns:
+            原始L1数据（未保存）
+        """
+        logger.info(f"📖 开始提取 L1: {chapter_id} ({chapter_title})")
+        
+        # 确保初始化
+        if not self.kuzu_client or not self.llm_service:
+            await self.initialize()
+        
+        # 1. 构建Prompt
+        prompt, chunk_map = build_unified_extraction_prompt(chapter_text, chapter_title)
+        
+        # 2. 计算文本哈希
+        import hashlib
+        text_hash = hashlib.md5(chapter_text.encode()).hexdigest()
+        
+        # 3. 调用LLM（唯一一次调用）
+        async with self.api_semaphore:
+            response = await self.llm_service.call_deepseek_async(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3
+            )
+        
+        # 4. 使用Pydantic验证和补全
+        try:
+            # 尝试解析为Pydantic模型
+            validated_result = L1ExtractionResult.model_validate_json(response)
+            
+            logger.info(f"✅ Pydantic验证成功: {chapter_id}")
+            logger.info(f"   - Events: {len(validated_result.events)}")
+            logger.info(f"   - Entities: {len(validated_result.entities)}")
+            logger.info(f"   - Relations: {len(validated_result.relations)}")
+            
+            # 转换为dict
+            result = validated_result.model_dump()
+            
+        except ValidationError as e:
+            logger.warning(f"⚠️  Pydantic验证失败，尝试手动解析: {e}")
+            
+            # 降级：手动解析JSON
+            result = self._parse_json_response(response)
+            
+            if not result:
+                logger.error(f"❌ 提取结果为空: {chapter_id}")
+                raise ValueError("提取结果为空")
+            
+            # 手动补全缺失字段
+            if "events" not in result or not result["events"]:
+                raise ValueError("events字段缺失或为空")
+            
+            if "summary" not in result:
+                result["summary"] = {"core_conflict": "", "plot_flow": "", "keywords": []}
+            
+            if "entities" not in result:
+                result["entities"] = []
+            
+            if "relations" not in result:
+                result["relations"] = []
+            
+            if "state_changes" not in result:
+                result["state_changes"] = []
+            
+            if "open_loops" not in result:
+                result["open_loops"] = []
+        
+        # 5. 返回原始数据
+        return {
+            "chapter_id": chapter_id,
+            "chapter_order": chapter_order,
+            "chapter_title": chapter_title,
+            "events": result.get("events", []),
+            "state_changes": result.get("state_changes", []),
+            "open_loops": result.get("open_loops", []),
+            "summary": result.get("summary", {}),
+            "chunk_map": chunk_map,
+            "text_hash": text_hash,
+            "extracted_at": datetime.now().isoformat()
+        }
+    
     async def extract_chapter_l1(
         self,
         chapter_id: str,
@@ -49,7 +142,12 @@ class UnifiedIndexExtractor:
         chapter_order: int
     ) -> Dict:
         """
-        提取 L1 层数据（一次LLM调用）
+        提取L1层数据（原子单元格式）
+        
+        一次LLM调用，返回原子单元格式：
+        - tree_data: 索引树层（包含events）
+        - graph_data: 知识图谱层（包含entities/relations/open_loops）
+        - chunk_map: 原文层
         
         Args:
             chapter_id: 章节ID
@@ -58,112 +156,204 @@ class UnifiedIndexExtractor:
             chapter_order: 章节顺序
             
         Returns:
-            {
-                "chapter_id": "ch_001",
-                "chapter_order": 1,
-                "graph_data": {...},      # 写入 KuzuDB
-                "summary_data": {...}     # 写入 SQLite
-            }
+            原子单元格式的数据
         """
         try:
-            logger.info(f"📖 开始提取 L1: {chapter_id} ({chapter_title})")
+            # 1. 调用核心提取逻辑（一次LLM调用）
+            l1_data = await self._extract_l1_raw(
+                chapter_id, chapter_text, chapter_title, chapter_order
+            )
             
-            # 确保初始化
-            if not self.kuzu_client or not self.llm_service:
-                await self.initialize()
+            # 2. Python构造tree_data（索引树层）
+            events = l1_data.get('events', [])
+            summary = l1_data.get('summary', {})
             
-            # 1. 构建统一 Prompt（新版：返回prompt和chunk_map）
-            prompt, chunk_map = build_unified_extraction_prompt(chapter_text, chapter_title)
-            
-            # 2. 计算文本哈希（用于缓存验证）
-            import hashlib
-            text_hash = hashlib.md5(chapter_text.encode()).hexdigest()
-            
-            # 3. 调用 LLM（唯一一次调用）
-            async with self.api_semaphore:
-                response = await self.llm_service.call_deepseek_async(
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3
-                    # max_tokens 使用 DeepSeek 服务的默认值 8192
-                )
-            
-            # 4. 解析 JSON
-            result = self._parse_json_response(response)
-            
-            # 验证新的简化结构
-            if not result:
-                logger.error(f"❌ 提取结果为空: {chapter_id}")
-                raise ValueError("提取结果为空")
-            
-            # 新结构：扁平化的events, state_changes, open_loops, summary
-            required_keys = ["events", "state_changes", "open_loops", "summary"]
-            missing_keys = [k for k in required_keys if k not in result]
-            if missing_keys:
-                logger.warning(f"⚠️  缺少字段: {missing_keys}，使用默认值")
-                for key in missing_keys:
-                    if key == "summary":
-                        result[key] = {"core_conflict": "", "plot_flow": "", "keywords": []}
-                    else:
-                        result[key] = []
-            
-            # 5. 添加元数据
-            l1_data = {
-                "chapter_id": chapter_id,
-                "chapter_order": chapter_order,
-                "chapter_title": chapter_title,
-                "events": result.get("events", []),
-                "state_changes": result.get("state_changes", []),
-                "open_loops": result.get("open_loops", []),
-                "summary": result.get("summary", {}),
-                "chunk_map": chunk_map,  # ← 保存chunk_map
-                "text_hash": text_hash,  # ← 保存text_hash
-                "extracted_at": datetime.now().isoformat()
+            tree_data = {
+                "one_line_summary": summary.get('core_conflict', ''),
+                "detailed_summary": summary.get('plot_flow', ''),
+                "keywords": summary.get('keywords', []),
+                "events": events,  # 完整的events（包含因果链）
+                "event_count": len(events),
+                "climax_count": len([e for e in events if e.get('type') == 'Climax'])
             }
             
-            # 7. 写入 KuzuDB（骨架数据）
-            await self._write_skeleton_to_kuzu(chapter_id, chapter_order, result)
+            # 3. 优先使用Pydantic返回的entities/relations
+            # 如果LLM返回了，就用LLM的；否则Python自动构造
+            entities = l1_data.get('entities', [])
+            relations = l1_data.get('relations', [])
             
-            # 8. 保存 L1 数据到 SQLite
-            self.l1_store.save_l1(l1_data)
+            if not entities:
+                logger.info("   ⚠️  LLM未返回entities，Python自动构造")
+                entities = self._auto_construct_entities(events)
             
-            # 9. 保存提取结果为 JSON（用于测试和查阅）
-            self._save_extraction_result(l1_data)
+            if not relations:
+                logger.info("   ⚠️  LLM未返回relations，Python自动构造")
+                relations = self._auto_construct_relations(events)
             
-            logger.info(f"✅ L1 提取完成: {chapter_id}")
+            # 4. Python构造graph_data（知识图谱层）
+            graph_data = {
+                "entities": entities,
+                "relations": relations,
+                "state_changes": l1_data.get('state_changes', []),
+                "open_loops": l1_data.get('open_loops', [])
+            }
             
-            return l1_data
+            # 5. 构建原子单元
+            atomic_unit = {
+                "unit_id": f"chapter_{chapter_order:04d}",
+                "metadata": {
+                    "chapter_num": chapter_order,
+                    "chapter_id": chapter_id,
+                    "chapter_title": chapter_title,
+                    "word_count": len(l1_data.get('chunk_map', {})) * 100
+                },
+                
+                # 索引树层（包含events）
+                "tree_data": tree_data,
+                
+                # 知识图谱层（包含open_loops）
+                "graph_data": graph_data,
+                
+                # 原文层（只保留chunk_map）
+                "chunk_map": l1_data.get('chunk_map', {})
+            }
+            
+            # 6. 保存原子单元到 ~/.novelai
+            self.index_store.save_l1(atomic_unit)
+            
+            # 7. 写入KuzuDB（骨架数据，用于查询）
+            await self._write_skeleton_to_kuzu(
+                chapter_id, 
+                chapter_order, 
+                {
+                    "events": l1_data["events"],
+                    "state_changes": l1_data["state_changes"],
+                    "open_loops": l1_data["open_loops"],
+                    "summary": l1_data["summary"]
+                }
+            )
+            
+            logger.info(f"✅ L1提取完成: {chapter_id} (events:{len(events)}, entities:{len(entities)}, relations:{len(relations)})")
+            
+            return atomic_unit
             
         except Exception as e:
             logger.error(f"❌ L1 提取失败: {chapter_id}, 错误: {e}", exc_info=True)
             raise
     
+    def _auto_construct_entities(self, events: List[Dict]) -> List[Dict]:
+        """从events自动构造entities"""
+        entities_dict = {}
+        
+        for event in events:
+            for participant in event.get('participants', []):
+                if participant not in entities_dict:
+                    entities_dict[participant] = {
+                        "name": participant,
+                        "type": "Person",  # 默认为Person
+                        "role": "配角",  # 默认为配角
+                        "importance": 5,  # 默认重要性
+                        "first_mention_event": event['id'],
+                        "event_count": 0
+                    }
+                
+                # 统计出现次数
+                entities_dict[participant]['event_count'] += 1
+        
+        # 根据出现次数调整重要性
+        for entity in entities_dict.values():
+            entity['importance'] = min(10, 5 + entity['event_count'])
+            # 出现最多的设为主角
+            if entity['event_count'] == max(e['event_count'] for e in entities_dict.values()):
+                entity['role'] = "主角"
+        
+        return list(entities_dict.values())
     
-    def _save_extraction_result(self, l1_data: Dict):
-        """保存提取结果为 JSON 文件（用于测试）"""
-        try:
-            from pathlib import Path
-            import json
-            from datetime import datetime
+    def _auto_construct_relations(self, events: List[Dict]) -> List[Dict]:
+        """从events自动构造relations（去重 + 合并事件ID）"""
+        relations_dict = {}  # key: (source, target, relation_type)
+        
+        for event in events:
+            participants = event.get('participants', [])
             
-            # 创建输出目录
-            output_dir = Path("extraction_results") / self.work_id
-            output_dir.mkdir(parents=True, exist_ok=True)
-            
-            # 生成文件名（包含时间戳）
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            chapter_id = l1_data["chapter_id"]
-            filename = f"{chapter_id}_{timestamp}.json"
-            filepath = output_dir / filename
-            
-            # 保存 JSON
-            with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(l1_data, f, ensure_ascii=False, indent=2)
-            
-            logger.info(f"   💾 提取结果已保存: {filepath}")
-            
-        except Exception as e:
-            logger.warning(f"   ⚠️  保存提取结果失败: {e}")
-            # 不抛出异常，避免影响主流程
+            if len(participants) >= 2:
+                # 建立第一个participant和其他participants的关系
+                source = participants[0]
+                for target in participants[1:]:
+                    relation_type = self._infer_relation_type(event)
+                    sentiment = self._infer_sentiment(event, relation_type)
+                    
+                    # 使用 (source, target, relation_type) 作为唯一key
+                    key = (source, target, relation_type)
+                    
+                    if key not in relations_dict:
+                        # 首次出现，创建关系
+                        relations_dict[key] = {
+                            "source": source,
+                            "target": target,
+                            "relation_type": relation_type,
+                            "event_ids": [],  # 记录所有相关事件
+                            "sentiment": 0.0,
+                            "frequency": 0  # 互动频率
+                        }
+                    
+                    # 累加事件ID和频率
+                    relations_dict[key]["event_ids"].append(event['id'])
+                    relations_dict[key]["frequency"] += 1
+                    
+                    # 更新情感（累加后取平均）
+                    current_sentiment = relations_dict[key]["sentiment"]
+                    current_freq = relations_dict[key]["frequency"]
+                    relations_dict[key]["sentiment"] = (
+                        (current_sentiment * (current_freq - 1) + sentiment) / current_freq
+                    )
+        
+        return list(relations_dict.values())
+    
+    def _infer_relation_type(self, event: Dict) -> str:
+        """从event推导关系类型"""
+        summary = event.get('summary', '')
+        event_type = event.get('type', '')
+        
+        # 基于关键词推导
+        if any(word in summary for word in ['杀', '击败', '战斗', '对抗']):
+            return '战斗'
+        elif any(word in summary for word in ['帮助', '救', '支援', '协助']):
+            return '帮助'
+        elif any(word in summary for word in ['对话', '交谈', '讨论', '说', '谈论']):
+            return '对话'
+        elif any(word in summary for word in ['遇到', '见面', '相遇', '初遇']):
+            return '相遇'
+        elif any(word in summary for word in ['爱', '喜欢', '暗恋', '表白']):
+            return '爱慕'
+        elif any(word in summary for word in ['教', '指导', '传授']):
+            return '指导'
+        elif any(word in summary for word in ['对峙', '冲突']):
+            return '冲突'
+        else:
+            # 根据事件类型推断
+            if event_type == 'Climax':
+                return '冲突'
+            else:
+                return '互动'
+    
+    def _infer_sentiment(self, event: Dict, relation_type: str) -> float:
+        """推导情感倾向"""
+        summary = event.get('summary', '')
+        
+        # 基于关系类型
+        if relation_type in ['FIGHTS', 'CONFLICTS_WITH']:
+            return -0.6
+        elif relation_type in ['HELPS', 'TEACHES']:
+            return 0.8
+        elif relation_type == 'LOVES':
+            return 0.9
+        elif relation_type == 'TALKS_TO':
+            return 0.5
+        else:
+            return 0.0
+    
+    
     
     def _parse_json_response(self, response: str) -> Dict:
         """解析 JSON 响应"""

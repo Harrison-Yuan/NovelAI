@@ -1,0 +1,256 @@
+"""
+项目上下文管理器
+管理当前打开的项目，提供全局访问
+"""
+
+import json
+from pathlib import Path
+from typing import Optional, Dict
+from datetime import datetime
+
+from app.core.logging_config import get_logger
+from app.services.summary.index_query_tool import get_index_query_tool
+
+logger = get_logger(__name__)
+
+
+class ProjectContext:
+    """项目上下文（单例）"""
+    
+    _instance = None
+    _current_project_path: Optional[Path] = None
+    _project_config: Optional[Dict] = None
+    
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+    
+    def open_project(self, project_path: str) -> bool:
+        """
+        打开项目
+        
+        Args:
+            project_path: 项目路径
+            
+        Returns:
+            是否成功
+        """
+        try:
+            project_path = Path(project_path)
+            
+            # 检查目录是否存在
+            if not project_path.exists():
+                logger.error(f"❌ 项目目录不存在: {project_path}")
+                return False
+            
+            if not project_path.is_dir():
+                logger.error(f"❌ 路径不是目录: {project_path}")
+                return False
+            
+            # 验证项目
+            validation_result = self._validate_project(project_path)
+            if not validation_result:
+                logger.error(f"❌ 无效的NovelAI项目: {project_path}")
+                logger.error(f"   提示: 项目目录必须包含 .novelai/project.json 文件")
+                logger.error(f"   请确保选择的是正确的项目目录，而不是父目录")
+                return False
+            
+            # 加载配置
+            config = self._load_config(project_path)
+            if not config:
+                logger.error(f"❌ 无法加载项目配置: {project_path}")
+                return False
+            
+            # 设置当前项目
+            self._current_project_path = project_path
+            self._project_config = config
+            
+            logger.info(f"📂 项目已打开: {config['work_name']}")
+            logger.info(f"   路径: {project_path}")
+            logger.info(f"   work_id: {config['work_id']}")
+            
+            return True
+        
+        except Exception as e:
+            logger.error(f"❌ 打开项目失败: {e}", exc_info=True)
+            return False
+    
+    def close_project(self):
+        """关闭当前项目"""
+        if self._current_project_path:
+            logger.info(f"📂 关闭项目: {self._project_config['work_name']}")
+            self._current_project_path = None
+            self._project_config = None
+    
+    def get_project_path(self) -> Optional[Path]:
+        """获取当前项目路径"""
+        return self._current_project_path
+    
+    def get_work_id(self) -> Optional[str]:
+        """获取当前work_id"""
+        if not self._project_config:
+            return None
+        return self._project_config.get('work_id')
+    
+    def get_work_name(self) -> Optional[str]:
+        """获取当前作品名称"""
+        if not self._project_config:
+            return None
+        return self._project_config.get('work_name')
+    
+    def get_config(self) -> Optional[Dict]:
+        """获取项目配置"""
+        return self._project_config
+    
+    def is_project_open(self) -> bool:
+        """是否有打开的项目"""
+        return self._current_project_path is not None
+    
+    def get_index_query_tool(self):
+        """获取索引查询工具（自动使用当前项目）"""
+        work_id = self.get_work_id()
+        if not work_id:
+            raise ValueError("未打开项目")
+        
+        return get_index_query_tool(work_id)
+    
+    def get_chapters_dir(self) -> Optional[Path]:
+        """获取章节目录"""
+        if not self._current_project_path:
+            return None
+        return self._current_project_path / "chapters"
+    
+    def get_chat_history_dir(self) -> Optional[Path]:
+        """获取对话历史目录"""
+        if not self._current_project_path:
+            return None
+        return self._current_project_path / ".novelai" / "chat_history"
+    
+    def get_tasks_dir(self) -> Optional[Path]:
+        """获取任务目录"""
+        if not self._current_project_path:
+            return None
+        return self._current_project_path / ".novelai" / "tasks"
+    
+    def save_chat_message(self, session_id: str, message: Dict):
+        """
+        保存对话消息（按会话ID）
+        
+        Args:
+            session_id: 会话ID
+            message: 消息内容
+        """
+        if not self.is_project_open():
+            return
+        
+        chat_dir = self.get_chat_history_dir()
+        if not chat_dir:
+            return
+        
+        # 按会话ID保存
+        session_file = chat_dir / f"{session_id}.json"
+        
+        # 读取已有消息
+        session_data = {
+            "session_id": session_id,
+            "created_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
+            "messages": []
+        }
+        
+        if session_file.exists():
+            with open(session_file, 'r', encoding='utf-8') as f:
+                session_data = json.load(f)
+        
+        # 添加新消息
+        session_data["messages"].append({
+            **message,
+            "timestamp": datetime.now().isoformat()
+        })
+        session_data["updated_at"] = datetime.now().isoformat()
+        
+        # 保存
+        with open(session_file, 'w', encoding='utf-8') as f:
+            json.dump(session_data, f, ensure_ascii=False, indent=2)
+    
+    def get_chat_history(self, session_id: str) -> Dict:
+        """
+        获取对话历史（按会话ID）
+        
+        Args:
+            session_id: 会话ID
+            
+        Returns:
+            会话数据（包含messages列表）
+        """
+        if not self.is_project_open():
+            return {"session_id": session_id, "messages": []}
+        
+        chat_dir = self.get_chat_history_dir()
+        if not chat_dir:
+            return {"session_id": session_id, "messages": []}
+        
+        session_file = chat_dir / f"{session_id}.json"
+        
+        if not session_file.exists():
+            return {"session_id": session_id, "messages": []}
+        
+        try:
+            with open(session_file, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"❌ 读取对话历史失败: {e}")
+            return {"session_id": session_id, "messages": []}
+    
+    def list_chat_sessions(self) -> list:
+        """
+        列出所有会话
+        
+        Returns:
+            会话列表（包含session_id, created_at, updated_at, message_count）
+        """
+        if not self.is_project_open():
+            return []
+        
+        chat_dir = self.get_chat_history_dir()
+        if not chat_dir or not chat_dir.exists():
+            return []
+        
+        sessions = []
+        for session_file in chat_dir.glob("*.json"):
+            try:
+                with open(session_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    sessions.append({
+                        "session_id": data.get("session_id", session_file.stem),
+                        "created_at": data.get("created_at", ""),
+                        "updated_at": data.get("updated_at", ""),
+                        "message_count": len(data.get("messages", []))
+                    })
+            except Exception as e:
+                logger.error(f"❌ 读取会话失败: {session_file}, {e}")
+        
+        # 按更新时间倒序排列
+        sessions.sort(key=lambda x: x["updated_at"], reverse=True)
+        return sessions
+    
+    def _validate_project(self, project_path: Path) -> bool:
+        """验证项目"""
+        config_path = project_path / ".novelai" / "project.json"
+        return config_path.exists()
+    
+    def _load_config(self, project_path: Path) -> Optional[Dict]:
+        """加载配置"""
+        config_path = project_path / ".novelai" / "project.json"
+        
+        try:
+            with open(config_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"❌ 加载配置失败: {e}")
+            return None
+
+
+# 全局单例
+project_context = ProjectContext()

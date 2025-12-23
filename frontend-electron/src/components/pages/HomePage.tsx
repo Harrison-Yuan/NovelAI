@@ -3,7 +3,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Novel } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
 import { apiClient } from '@/api/client'
-import { BookOpen, Trash2, Plus, ImagePlus, Upload, Loader2 } from 'lucide-react'
+import { BookOpen, Trash2, Plus, ImagePlus, Upload, Loader2, FolderOpen } from 'lucide-react'
 import { CreateWorkDialog } from '@/components/dialogs/CreateWorkDialog'
 import { UploadCoverDialog } from '@/components/dialogs/UploadCoverDialog'
 import { ImportNovelDialog } from '@/components/dialogs/ImportNovelDialog'
@@ -114,6 +114,53 @@ export function HomePage() {
 
     // 开始监听任务进度
     startTaskProgress(taskId, workName)
+  }
+
+  // 打开项目
+  const handleOpenProject = async () => {
+    try {
+      // 调用Electron的文件夹选择对话框
+      const result = await window.electronAPI.openDirectory()
+
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return
+      }
+
+      const projectPath = result.filePaths[0]
+
+      // 调用后端API打开项目
+      const response = await apiClient.post('/api/project/open', {
+        project_path: projectPath
+      })
+
+      if (response.data.success) {
+        // 打开成功，直接跳转到编辑页面
+        const project = response.data.project
+
+        // 构造 Novel 对象
+        const novel: Novel = {
+          id: project.work_id,
+          work_name: project.work_name,
+          novel_genre: '',
+          status: project.metadata?.status || 'draft',
+          total_words: project.metadata?.word_count || 0,
+          cover_image: undefined,
+          chapters: [],
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        }
+
+        // 设置当前作品
+        setCurrentNovel(novel)
+
+        // 加载作品的卷和章节数据
+        const { loadVolumesAndChapters } = useNovelStore.getState()
+        await loadVolumesAndChapters(project.work_id)
+      }
+    } catch (error: any) {
+      console.error('打开项目失败:', error)
+      alert(error.response?.data?.detail || '打开项目失败')
+    }
   }
 
   // 开始监听任务进度（SSE）
@@ -243,6 +290,22 @@ export function HomePage() {
                   <p className="text-xs text-gray-500 mt-1">上传 txt 文件导入</p>
                 </div>
               </div>
+
+              {/* 打开项目卡片 */}
+              <div
+                onClick={handleOpenProject}
+                className="group cursor-pointer"
+              >
+                <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+                  <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center group-hover:bg-purple-200 transition-colors">
+                    <FolderOpen className="w-8 h-8 text-purple-500" />
+                  </div>
+                  <div className="text-center">
+                    <p className="font-semibold text-gray-700 group-hover:text-purple-600 transition-colors">打开项目</p>
+                    <p className="text-xs text-gray-500 mt-1">打开本地项目目录</p>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -349,6 +412,22 @@ export function HomePage() {
               <div className="text-center">
                 <p className="font-semibold text-gray-700 group-hover:text-green-600 transition-colors">导入作品</p>
                 <p className="text-xs text-gray-500 mt-1">上传 txt 文件导入</p>
+              </div>
+            </div>
+          </div>
+
+          {/* 打开项目卡片 - 第三个位置 */}
+          <div
+            onClick={handleOpenProject}
+            className="group cursor-pointer"
+          >
+            <div className="bg-white border-2 border-dashed border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50/50 transition-all duration-200 h-48 flex flex-col items-center justify-center space-y-3">
+              <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center group-hover:bg-purple-200 transition-colors">
+                <FolderOpen className="w-8 h-8 text-purple-500" />
+              </div>
+              <div className="text-center">
+                <p className="font-semibold text-gray-700 group-hover:text-purple-600 transition-colors">打开项目</p>
+                <p className="text-xs text-gray-500 mt-1">打开本地项目目录</p>
               </div>
             </div>
           </div>

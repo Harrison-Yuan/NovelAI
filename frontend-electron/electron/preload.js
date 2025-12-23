@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 打开编辑器窗口
   openEditor: (workId, workTitle) => ipcRenderer.invoke('open-editor', { workId, workTitle }),
   
+  // 打开文件夹选择对话框
+  openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
+  
   // 平台信息
   platform: process.platform,
   

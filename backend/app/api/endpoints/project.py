@@ -1,0 +1,559 @@
+"""
+项目管理 API 端点
+"""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional
+
+from app.services.project.project_manager import ProjectManager
+from app.services.project.project_context import project_context
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+router = APIRouter()
+
+
+class OpenProjectRequest(BaseModel):
+    """打开项目请求"""
+    project_path: str
+
+
+class ChatMessageRequest(BaseModel):
+    """对话消息请求"""
+    session_id: str
+    role: str
+    content: str
+
+
+@router.post("/open")
+async def open_project(request: OpenProjectRequest):
+    """
+    打开项目
+    
+    Args:
+        request: 包含项目路径
+        
+    Returns:
+        项目配置信息
+    """
+    try:
+        from pathlib import Path
+        
+        # 打开项目
+        success = project_context.open_project(request.project_path)
+        
+        if not success:
+            # 提供更详细的错误信息
+            project_path = Path(request.project_path)
+            
+            if not project_path.exists():
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"项目目录不存在: {request.project_path}"
+                )
+            
+            if not project_path.is_dir():
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"路径不是目录: {request.project_path}"
+                )
+            
+            # 检查是否缺少 project.json
+            config_path = project_path / ".novelai" / "project.json"
+            if not config_path.exists():
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"无效的NovelAI项目: 缺少 .novelai/project.json 文件。请确保选择的是正确的项目目录。"
+                )
+            
+            raise HTTPException(status_code=400, detail="无效的NovelAI项目")
+        
+        # 获取项目配置
+        config = project_context.get_config()
+        
+        return {
+            "success": True,
+            "project": {
+                "path": request.project_path,
+                "work_id": config.get("work_id"),
+                "work_name": config.get("work_name"),
+                "author": config.get("author"),
+                "metadata": config.get("metadata")
+            }
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"打开项目失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+@router.get("/current")
+async def get_current_project():
+    """
+    获取当前打开的项目
+    
+    Returns:
+        当前项目信息
+    """
+    try:
+        if not project_context.is_project_open():
+            return {
+                "success": True,
+                "project": None
+            }
+        
+        config = project_context.get_config()
+        
+        return {
+            "success": True,
+            "project": {
+                "path": str(project_context.get_project_path()),
+                "work_id": config.get("work_id"),
+                "work_name": config.get("work_name"),
+                "author": config.get("author"),
+                "metadata": config.get("metadata")
+            }
+        }
+    
+    except Exception as e:
+        logger.error(f"获取当前项目失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/chapters")
+async def get_project_chapters():
+    """
+    获取当前项目的章节列表（从本地文件系统读取）
+    
+    Returns:
+        章节列表
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        chapters_dir = project_path / "chapters"
+        if not chapters_dir.exists():
+            return {
+                "success": True,
+                "chapters": []
+            }
+        
+        # 读取所有章节文件
+        chapters = []
+        for chapter_file in sorted(chapters_dir.glob("chapter_*.md")):
+            try:
+                # 从文件名提取章节序号和标题
+                filename = chapter_file.stem  # chapter_001 或 chapter_001_标题
+                parts = filename.split("_", 2)  # 最多分割成3部分：['chapter', '001', '标题']
+                
+                if len(parts) >= 2:
+                    order = int(parts[1])
+                else:
+                    continue
+                
+                # 读取文件内容
+                with open(chapter_file, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                
+                # 提取标题（第一行的 # 标题）
+                lines = content.split('\n')
+                title = "未命名章节"
+                actual_content = content
+                
+                if lines and lines[0].startswith('# '):
+                    title = lines[0][2:].strip()
+                    # 内容从第3行开始（跳过标题和空行）
+                    actual_content = '\n'.join(lines[2:]) if len(lines) > 2 else ''
+                
+                # 计算字数
+                word_count = len(actual_content.strip())
+                
+                # 使用完整的文件名（不含扩展名）作为章节 ID
+                chapter_id = filename
+                
+                chapters.append({
+                    "id": chapter_id,
+                    "title": title,
+                    "order": order,
+                    "word_count": word_count,
+                    "content": actual_content,
+                    "created_at": None,
+                    "updated_at": None,
+                    "volume_id": None
+                })
+            
+            except Exception as e:
+                logger.error(f"读取章节文件失败: {chapter_file}, {e}")
+                continue
+        
+        return {
+            "success": True,
+            "chapters": chapters
+        }
+    
+    except Exception as e:
+        logger.error(f"获取章节列表失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+class SaveChapterRequest(BaseModel):
+    """保存章节请求"""
+    chapter_id: str
+    content: str
+
+
+class RenameChapterRequest(BaseModel):
+    """重命名章节请求"""
+    chapter_id: str
+    title: str
+
+
+@router.post("/chapters/save")
+async def save_chapter_content(request: SaveChapterRequest):
+    """
+    保存章节内容到本地文件
+    
+    Args:
+        request: 包含章节ID和内容
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        chapters_dir = project_path / "chapters"
+        chapters_dir.mkdir(parents=True, exist_ok=True)
+        
+        # 构造文件路径
+        chapter_file = chapters_dir / f"{request.chapter_id}.md"
+        
+        # 读取现有文件以获取标题
+        title = "未命名章节"
+        if chapter_file.exists():
+            with open(chapter_file, 'r', encoding='utf-8') as f:
+                lines = f.read().split('\n')
+                if lines and lines[0].startswith('# '):
+                    title = lines[0][2:].strip()
+        
+        # 写入文件（保留标题）
+        with open(chapter_file, 'w', encoding='utf-8') as f:
+            f.write(f"# {title}\n\n")
+            f.write(request.content)
+        
+        # 计算字数
+        word_count = len(request.content.strip())
+        
+        logger.info(f"✅ 章节已保存: {request.chapter_id}, 字数: {word_count}")
+        
+        return {
+            "success": True,
+            "word_count": word_count,
+            "message": "章节已保存"
+        }
+    
+    except Exception as e:
+        logger.error(f"保存章节失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/chapters/{chapter_id}")
+async def delete_chapter(chapter_id: str):
+    """
+    删除章节文件
+    
+    Args:
+        chapter_id: 章节ID
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        chapter_file = project_path / "chapters" / f"{chapter_id}.md"
+        
+        if not chapter_file.exists():
+            raise HTTPException(status_code=404, detail="章节文件不存在")
+        
+        # 删除文件
+        chapter_file.unlink()
+        
+        logger.info(f"✅ 章节已删除: {chapter_id}")
+        
+        return {
+            "success": True,
+            "message": "章节已删除"
+        }
+    
+    except Exception as e:
+        logger.error(f"删除章节失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/chapters/rename")
+async def rename_chapter(request: RenameChapterRequest):
+    """
+    重命名章节
+    
+    Args:
+        request: 包含章节ID和新标题
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        chapters_dir = project_path / "chapters"
+        old_file = chapters_dir / f"{request.chapter_id}.md"
+        
+        if not old_file.exists():
+            raise HTTPException(status_code=404, detail="章节文件不存在")
+        
+        # 从章节ID提取序号（chapter_001 -> 001）
+        parts = request.chapter_id.split("_")
+        if len(parts) >= 2:
+            order = parts[1]
+        else:
+            raise HTTPException(status_code=400, detail="无效的章节ID格式")
+        
+        # 清理标题，移除文件名中不允许的字符
+        safe_title = request.title.replace("/", "_").replace("\\", "_").replace(":", "_").replace("*", "_").replace("?", "_").replace('"', "_").replace("<", "_").replace(">", "_").replace("|", "_")
+        
+        # 新文件名：chapter_序号_标题.md
+        new_filename = f"chapter_{order}_{safe_title}.md"
+        new_file = chapters_dir / new_filename
+        
+        # 读取现有内容
+        with open(old_file, 'r', encoding='utf-8') as f:
+            lines = f.read().split('\n')
+        
+        # 更新标题（第一行）
+        if lines and lines[0].startswith('# '):
+            lines[0] = f"# {request.title}"
+        else:
+            # 如果没有标题行，添加一个
+            lines.insert(0, f"# {request.title}")
+            lines.insert(1, "")
+        
+        # 写入新文件
+        with open(new_file, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+        
+        # 删除旧文件（如果文件名不同）
+        if old_file != new_file:
+            old_file.unlink()
+        
+        new_chapter_id = f"chapter_{order}_{safe_title}"
+        
+        logger.info(f"✅ 章节已重命名: {request.chapter_id} -> {new_chapter_id} ({request.title})")
+        
+        return {
+            "success": True,
+            "new_chapter_id": new_chapter_id,
+            "message": "章节已重命名"
+        }
+    
+    except Exception as e:
+        logger.error(f"重命名章节失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/close")
+async def close_project():
+    """
+    关闭当前项目
+    
+    Returns:
+        操作结果
+    """
+    try:
+        project_context.close_project()
+        
+        return {
+            "success": True,
+            "message": "项目已关闭"
+        }
+    
+    except Exception as e:
+        logger.error(f"关闭项目失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chat/message")
+async def save_chat_message(request: ChatMessageRequest):
+    """
+    保存对话消息
+    
+    Args:
+        request: 对话消息
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_context.save_chat_message(
+            session_id=request.session_id,
+            message={
+                "role": request.role,
+                "content": request.content
+            }
+        )
+        
+        return {
+            "success": True,
+            "message": "消息已保存"
+        }
+    
+    except Exception as e:
+        logger.error(f"保存消息失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/chat/history/{session_id}")
+async def get_chat_history(session_id: str):
+    """
+    获取对话历史
+    
+    Args:
+        session_id: 会话ID
+        
+    Returns:
+        会话数据
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        history = project_context.get_chat_history(session_id)
+        
+        return {
+            "success": True,
+            "data": history
+        }
+    
+    except Exception as e:
+        logger.error(f"获取对话历史失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/chat/sessions")
+async def list_chat_sessions():
+    """
+    列出所有会话
+    
+    Returns:
+        会话列表
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        sessions = project_context.list_chat_sessions()
+        
+        return {
+            "success": True,
+            "data": sessions
+        }
+    
+    except Exception as e:
+        logger.error(f"列出会话失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+from fastapi import UploadFile, File, Form
+from pathlib import Path
+import tempfile
+import os
+
+
+@router.post("/import-txt")
+async def import_txt_file(
+    file: UploadFile = File(...),
+    work_name: str = Form(...),
+    author: str = Form(default="")
+):
+    """
+    导入TXT文件并创建本地项目
+    
+    Args:
+        file: TXT文件
+        work_name: 作品名称
+        author: 作者
+        
+    Returns:
+        项目信息
+    """
+    try:
+        # 1. 保存临时文件
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.txt') as tmp_file:
+            content = await file.read()
+            tmp_file.write(content)
+            tmp_path = tmp_file.name
+        
+        try:
+            # 2. 确定项目路径
+            projects_root = Path.home() / "Documents" / "NovelAI"
+            projects_root.mkdir(parents=True, exist_ok=True)
+            
+            project_path = projects_root / work_name
+            
+            # 3. 导入TXT并创建项目
+            success = ProjectManager.import_from_txt(
+                txt_path=tmp_path,
+                target_path=str(project_path),
+                work_name=work_name,
+                author=author
+            )
+            
+            if not success:
+                raise HTTPException(status_code=500, detail="导入失败")
+            
+            # 4. 打开项目
+            project_context.open_project(str(project_path))
+            
+            # 5. 返回项目信息
+            config = project_context.get_config()
+            
+            return {
+                "success": True,
+                "project_path": str(project_path),
+                "work_id": config.get("work_id"),
+                "work_name": config.get("work_name"),
+                "message": f"成功导入作品《{work_name}》"
+            }
+        
+        finally:
+            # 清理临时文件
+            os.unlink(tmp_path)
+    
+    except Exception as e:
+        logger.error(f"导入TXT失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

@@ -1,0 +1,404 @@
+"""
+项目管理器
+负责项目的创建、打开、导入、导出
+"""
+
+import json
+import shutil
+from pathlib import Path
+from typing import Optional, Dict, List
+from datetime import datetime
+
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+class ProjectManager:
+    """项目管理器"""
+    
+    # 项目模板目录
+    TEMPLATE_DIR = Path(__file__).parent / "templates"
+    
+    # 标准目录结构
+    STANDARD_DIRS = [
+        ".novelai",
+        ".novelai/indexes",
+        ".novelai/indexes/l1_atomic_units",
+        ".novelai/indexes/l2_arcs",
+        ".novelai/indexes/l3_sections",
+        ".novelai/cache",
+        ".novelai/chat_history",
+        ".novelai/tasks",
+        ".novelai/tasks/active",
+        ".novelai/tasks/completed",
+        ".novelai/tasks/archived",
+        ".novelai/backups",
+        "chapters",
+        "characters",
+        "worldbuilding",
+        "outline",
+        "outline/arc_outlines",
+        "outline/chapter_outlines",
+        "assets",
+        "assets/images",
+        "assets/maps",
+        "assets/references",
+        "exports",
+        "exports/epub",
+        "exports/pdf",
+        "exports/txt"
+    ]
+    
+    @staticmethod
+    def create_project(
+        project_path: str,
+        work_id: str,
+        work_name: str,
+        author: str = "",
+        force: bool = False
+    ) -> bool:
+        """
+        创建新项目
+        
+        Args:
+            project_path: 项目路径
+            work_id: 作品ID
+            work_name: 作品名称
+            author: 作者
+            force: 是否强制创建(覆盖已存在的)
+            
+        Returns:
+            是否成功
+        """
+        try:
+            project_path = Path(project_path)
+            
+            # 检查目录是否已存在
+            if project_path.exists() and not force:
+                if ProjectManager.is_novelai_project(project_path):
+                    logger.warning(f"⚠️  项目已存在: {project_path}")
+                    return False
+            
+            # 创建标准目录结构
+            logger.info(f"📁 创建项目目录结构...")
+            for dir_name in ProjectManager.STANDARD_DIRS:
+                (project_path / dir_name).mkdir(parents=True, exist_ok=True)
+            
+            # 创建项目配置
+            logger.info(f"📝 创建项目配置...")
+            ProjectManager._create_project_config(
+                project_path, work_id, work_name, author
+            )
+            
+            # 创建用户设置
+            ProjectManager._create_settings(project_path)
+            
+            # 创建README
+            ProjectManager._create_readme(project_path, work_name)
+            
+            # 创建.gitignore
+            ProjectManager._create_gitignore(project_path)
+            
+            logger.info(f"✅ 项目创建成功: {project_path}")
+            return True
+        
+        except Exception as e:
+            logger.error(f"❌ 项目创建失败: {e}", exc_info=True)
+            return False
+    
+    @staticmethod
+    def is_novelai_project(project_path: Path) -> bool:
+        """检查是否是NovelAI项目"""
+        config_path = project_path / ".novelai" / "project.json"
+        return config_path.exists()
+    
+    @staticmethod
+    def get_project_config(project_path: Path) -> Optional[Dict]:
+        """获取项目配置"""
+        config_path = project_path / ".novelai" / "project.json"
+        
+        if not config_path.exists():
+            return None
+        
+        try:
+            with open(config_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"❌ 读取项目配置失败: {e}")
+            return None
+    
+    @staticmethod
+    def _create_project_config(
+        project_path: Path,
+        work_id: str,
+        work_name: str,
+        author: str
+    ):
+        """创建项目配置"""
+        config = {
+            "project_version": "1.0",
+            "work_id": work_id,
+            "work_name": work_name,
+            "author": author,
+            "created_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
+            
+            "metadata": {
+                "genre": "",
+                "tags": [],
+                "status": "创作中",
+                "word_count": 0,
+                "chapter_count": 0
+            },
+            
+            "structure": {
+                "chapters_dir": "chapters",
+                "characters_dir": "characters",
+                "worldbuilding_dir": "worldbuilding",
+                "outline_dir": "outline",
+                "assets_dir": "assets"
+            },
+            
+            "settings": {
+                "auto_save": True,
+                "auto_backup": True,
+                "backup_interval_minutes": 30,
+                "index_auto_build": True
+            }
+        }
+        
+        config_path = project_path / ".novelai" / "project.json"
+        with open(config_path, 'w', encoding='utf-8') as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+    
+    @staticmethod
+    def _create_settings(project_path: Path):
+        """创建用户设置"""
+        settings = {
+            "editor": {
+                "theme": "dark",
+                "font_size": 14,
+                "font_family": "Monaco",
+                "auto_save_interval": 5,
+                "show_line_numbers": True,
+                "word_wrap": True
+            },
+            
+            "ai_assistant": {
+                "model": "deepseek",
+                "temperature": 0.7,
+                "max_tokens": 2000,
+                "context_window": 10
+            },
+            
+            "index": {
+                "auto_build": True,
+                "cache_max_memory_mb": 30,
+                "enable_memory_monitor": True
+            },
+            
+            "export": {
+                "default_format": "txt",
+                "include_metadata": True,
+                "chapter_separator": "\n\n---\n\n"
+            }
+        }
+        
+        settings_path = project_path / ".novelai" / "settings.json"
+        with open(settings_path, 'w', encoding='utf-8') as f:
+            json.dump(settings, f, ensure_ascii=False, indent=2)
+    
+    @staticmethod
+    @staticmethod
+    def _create_readme(project_path: Path, work_name: str):
+        """创建README"""
+        readme_content = (
+            f"# {work_name}\n\n"
+            "## 项目说明\n\n"
+            "这是一个NovelAI项目，包含小说的所有内容和设定。\n\n"
+            "## 目录结构\n\n"
+            "- `chapters/` - 章节文件\n"
+            "- `characters/` - 人物设定\n"
+            "- `worldbuilding/` - 世界观设定\n"
+            "- `outline/` - 大纲\n"
+            "- `assets/` - 资源文件\n"
+            "- `.novelai/` - 项目配置和索引数据(隐藏)\n\n"
+            "## 使用方法\n\n"
+            "1. 使用NovelAI打开此项目目录\n"
+            "2. 开始创作或编辑章节\n"
+            "3. 使用AI助手进行对话和查询\n\n"
+            "## 注意事项\n\n"
+            "- 不要手动修改`.novelai/`目录下的文件\n"
+            "- 定期备份项目\n"
+            "- 可以使用Git进行版本控制\n"
+        )
+        
+        readme_path = project_path / "README.md"
+        with open(readme_path, 'w', encoding='utf-8') as f:
+            f.write(readme_content)
+    @staticmethod
+    def _create_gitignore(project_path: Path):
+        """创建.gitignore"""
+        gitignore_content = """# NovelAI缓存
+.novelai/cache/
+.novelai/backups/
+
+# 临时文件
+*.tmp
+*.bak
+*~
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 导出文件(可选)
+exports/
+"""
+        
+        gitignore_path = project_path / ".gitignore"
+        with open(gitignore_path, 'w', encoding='utf-8') as f:
+            f.write(gitignore_content)
+    
+    @staticmethod
+    def _update_project_metadata(project_path: Path, metadata: Dict):
+        """更新项目元数据"""
+        config = ProjectManager.get_project_config(project_path)
+        if not config:
+            return
+        
+        config['metadata'].update(metadata)
+        config['updated_at'] = datetime.now().isoformat()
+        
+        config_path = project_path / ".novelai" / "project.json"
+        with open(config_path, 'w', encoding='utf-8') as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def import_from_txt(
+        txt_path: str,
+        target_path: str,
+        work_name: str,
+        author: str = "",
+        target_chapter_length: int = 3000,
+        min_chapter_length: int = 1000,
+        auto_extract_characters: bool = False,
+        auto_extract_conflicts: bool = False
+    ) -> bool:
+        """
+        从TXT文件导入项目(使用完整的原始拆分逻辑)
+        
+        Args:
+            txt_path: TXT文件路径
+            target_path: 目标项目路径
+            work_name: 作品名称
+            author: 作者
+            target_chapter_length: 目标章节长度
+            min_chapter_length: 最小章节长度
+            auto_extract_characters: 是否自动提取角色
+            auto_extract_conflicts: 是否自动识别矛盾
+            
+        Returns:
+            是否成功
+        """
+        try:
+            import uuid
+            from app.services.project.novel_splitter_adapter import split_novel_content
+            
+            logger.info(f"📥 开始从TXT导入: {txt_path}")
+            
+            # 1. 读取TXT文件（自动检测编码）
+            import chardet
+            
+            # 先读取原始字节
+            with open(txt_path, 'rb') as f:
+                raw_data = f.read()
+            
+            # 检测编码
+            detected = chardet.detect(raw_data)
+            detected_encoding = detected['encoding'] or 'utf-8'
+            confidence = detected['confidence']
+            
+            logger.info(f"📄 文件编码检测: {detected_encoding} (置信度: {confidence:.2%})")
+            
+            # 如果检测到GB2312，优先尝试GBK（GBK是GB2312的超集，兼容性更好）
+            if detected_encoding and 'GB2312' in detected_encoding.upper():
+                encoding_list = ['gbk', 'gb18030', 'gb2312', 'utf-8', 'big5']
+                logger.info("   检测到GB2312，优先尝试GBK编码")
+            elif detected_encoding:
+                encoding_list = [detected_encoding, 'gbk', 'utf-8', 'gb2312', 'big5']
+            else:
+                encoding_list = ['utf-8', 'gbk', 'gb2312', 'big5']
+            
+            # 尝试解码
+            content = None
+            used_encoding = None
+            
+            for enc in encoding_list:
+                try:
+                    content = raw_data.decode(enc)
+                    used_encoding = enc
+                    logger.info(f"✅ 成功使用 {enc} 编码读取文件")
+                    break
+                except (UnicodeDecodeError, LookupError):
+                    continue
+            
+            # 如果所有编码都失败，最后尝试latin1（不会失败但可能乱码）
+            if content is None:
+                logger.warning("⚠️  所有常见编码均失败，使用latin1（可能乱码）")
+                content = raw_data.decode('latin1', errors='replace')
+                used_encoding = 'latin1' 
+            
+            # 2. 生成work_id
+            work_id = str(uuid.uuid4())[:8]
+            
+            # 3. 创建项目结构（如果已存在则覆盖）
+            target_path = Path(target_path)
+            if not ProjectManager.create_project(
+                str(target_path),
+                work_id,
+                work_name,
+                author,
+                force=True  # 导入时自动覆盖已存在的项目
+            ):
+                return False
+            
+            # 4. 使用完整的原始拆分逻辑
+
+            
+            chapters = split_novel_content(
+                content=content,
+                target_chapter_length=target_chapter_length,
+                min_chapter_length=min_chapter_length,
+                auto_extract_characters=auto_extract_characters,
+                auto_extract_conflicts=auto_extract_conflicts
+            )
+            
+            # 5. 保存章节文件
+            logger.info(f"💾 保存{len(chapters)}章...")
+            
+            for i, chapter in enumerate(chapters, 1):
+                chapter_file = target_path / "chapters" / f"chapter_{i:03d}.md"
+                
+                with open(chapter_file, 'w', encoding='utf-8') as f:
+                    f.write(f"# {chapter['title']}\n\n")
+                    f.write(chapter['content'])
+            
+            # 6. 更新项目元数据
+            ProjectManager._update_project_metadata(target_path, {
+                "chapter_count": len(chapters),
+                "word_count": len(content)
+            })
+            
+            logger.info(f"✅ TXT导入成功: {target_path}")
+            logger.info(f"   - 章节数: {len(chapters)}")
+            logger.info(f"   - 总字数: {len(content)}")
+            logger.info(f"   - 平均章节长度: {len(content) // len(chapters) if chapters else 0}字")
+            
+            return True
+        
+        except Exception as e:
+            logger.error(f"❌ TXT导入失败: {e}", exc_info=True)
+            return False
+

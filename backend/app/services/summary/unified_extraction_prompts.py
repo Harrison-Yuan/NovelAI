@@ -10,6 +10,7 @@
 
 from typing import Dict, Any, List, Tuple
 import hashlib
+from app.services.summary.extraction_models import get_all_relation_types
 
 
 def normalize_and_split(text: str) -> List[str]:
@@ -107,6 +108,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - participants: 参与者列表（所有关键角色名字）
 - importance: 重要性（6-10，必须>=6）
 - chunk_ids: 原文段落号列表（从[0], [1], [2]...中选择）
+- chunk_hashes: 对应的哈希列表（从段落标记中复制，如[0|a1b2c3d4]则复制"a1b2c3d4"）
 
 **提取标准（严格）**：
 ✅ **必须提取**：
@@ -152,6 +154,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - new: 新值
 - reason: 变化原因（10字内）
 - chunk_ids: 原文段落号
+- chunk_hashes: 对应的哈希列表
 
 **提取标准**：
 ✅ 等级提升、装备获得
@@ -167,6 +170,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - desc: 描述（20字内）
 - status: 状态（Active进行中/Resolved已解决）
 - chunk_ids: 原文段落号
+- chunk_hashes: 对应的哈希列表
 
 **提取标准**：
 ✅ 未解决的冲突
@@ -181,9 +185,31 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - plot_flow: 剧情流程（100字内，强调因果逻辑）
 - keywords: 关键词（5个）
 
+### 3. 实体数据（必须提取！）
+
+**entities**: 实体列表（从events的participants中提取）
+- name: 实体名称（从events的participants中提取）
+- type: 类型（Person/Location/Item/Organization）
+- role: 角色定位（主角/配角/反派/路人）
+- importance: 重要性（1-10）
+- first_mention_event: 首次出现的事件ID
+
+**重要**：必须从events的participants中提取所有人物作为entities！
+
+### 4. 关系数据（必须提取！）
+
+**relations**: 关系列表（从events中推导人物互动）
+- source: 源实体（必须是entities中的name）
+- target: 目标实体（必须是entities中的name）
+- relation_type: 关系类型（TALKS_TO/FIGHTS/HELPS/LOVES/MEETS/TEACHES/FOLLOWS/CONFLICTS_WITH）
+- event_id: 关联的事件ID
+- sentiment: 情感倾向（-1.0到1.0）
+
+**重要**：必须从events中推导人物关系！如果一个event有多个participants，就建立他们之间的关系！
+
 ## 输出格式
 
-严格JSON，不要任何解释或额外文字。
+严格JSON，平铺结构，不要嵌套过深：
 
 ```json
 {{
@@ -195,34 +221,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
       "caused_by": null,
       "participants": ["罗峰"],
       "importance": 8,
-      "chunk_ids": [10, 11]
-    }},
-    {{
-      "id": "evt_002",
-      "summary": "罗峰发现武者潜力",
-      "type": "Climax",
-      "caused_by": "evt_001",
-      "participants": ["罗峰", "江年", "严罗"],
-      "importance": 9,
-      "chunk_ids": [25, 26, 27]
-    }},
-    {{
-      "id": "evt_003",
-      "summary": "江年劝说罗峰加入武馆",
-      "type": "Setup",
-      "caused_by": "evt_002",
-      "participants": ["江年", "罗峰"],
-      "importance": 8,
-      "chunk_ids": [35, 36]
-    }},
-    {{
-      "id": "evt_004",
-      "summary": "罗峰决定参加武者考核",
-      "type": "Climax",
-      "caused_by": "evt_003",
-      "participants": ["罗峰"],
-      "importance": 9,
-      "chunk_ids": [45, 46]
+      "chunk_ids": [10, 11],
+      "chunk_hashes": ["a1b2c3d4", "e5f6g7h8"]
     }}
   ],
   "state_changes": [
@@ -232,7 +232,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
       "old": "高中生",
       "new": "准武者",
       "reason": "决定参加考核",
-      "chunk_ids": [46]
+      "chunk_ids": [46],
+      "chunk_hashes": ["c9d0e1f2"]
     }}
   ],
   "open_loops": [
@@ -240,25 +241,87 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
       "id": "loop_001",
       "desc": "武者考核结果未知",
       "status": "Active",
-      "chunk_ids": [47]
+      "chunk_ids": [47],
+      "chunk_hashes": ["g3h4i5j6"]
     }}
   ],
   "summary": {{
     "core_conflict": "罗峰在高考失利后寻求武者之路",
-    "plot_flow": "高考失利→发现武者潜力→江年劝说→决定参加考核",
-    "keywords": ["罗峰", "高考", "武者潜力", "江年", "考核"]
-  }}
+    "plot_flow": "高考失利→与好友交流→遇到对手→决定参加考核",
+    "keywords": ["罗峰", "高考失利", "武者考核", "张昊白", "决心"]
+  }},
+  "entities": [
+    {{
+      "name": "罗峰",
+      "type": "Person",
+      "role": "主角",
+      "importance": 10,
+      "first_mention_event": "evt_001"
+    }},
+    {{
+      "name": "魏文",
+      "type": "Person",
+      "role": "配角",
+      "importance": 7,
+      "first_mention_event": "evt_002"
+    }},
+    {{
+      "name": "张昊白",
+      "type": "Person",
+      "role": "反派",
+      "importance": 6,
+      "first_mention_event": "evt_003"
+    }}
+  ],
+  "relations": [
+    {{
+      "source": "罗峰",
+      "target": "魏文",
+      "type": "对话",
+      "event_id": "evt_002",
+      "sentiment": 0.8
+    }},
+    {{
+      "source": "罗峰",
+      "target": "张昊白",
+      "type": "冲突",
+      "event_id": "evt_003",
+      "sentiment": -0.6
+    }}
+  ]
 }}
 ```
 
+## 提取标准
+
+### entities（实体）
+- 提取所有重要人物、地点、物品、组织
+- type: Person（人物）、Location（地点）、Item（物品）、Organization（组织）
+- role: 主角、配角、反派、路人
+- importance: 1-10，基于出现频率和重要性
+- first_mention_event: 首次出现的事件ID
+
+### relations（关系）
+- 从events中提取人物之间的互动关系
+- relation_type类型：
+  - TALKS_TO: 对话、交谈
+  - FIGHTS: 战斗、对抗
+  - HELPS: 帮助、支援
+  - LOVES: 爱情、喜欢
+  - MEETS: 初次相遇
+  - TEACHES: 教导、指导
+  - FOLLOWS: 跟随、追随
+  - CONFLICTS_WITH: 冲突
+- sentiment: -1.0到1.0，负数表示敌对，正数表示友好
+- event_id: 必须关联到具体的事件
+
 ## 重要提示
 
-1. **chunk_ids必须准确**：从段落标记[编号|哈希]中准确选择编号
-2. **不要过度提取**：只提取核心事件，不要提取每个细节
-3. **聚焦情节推动**：只提取推动故事发展的事件，删除背景讲述
-4. **因果链完整**：每个事件（除第一个）都必须有 `caused_by`
-5. **包含所有关键角色**：participants要列出所有参与该事件的重要角色
-6. **严格JSON**：不要添加注释或解释
+1. **平铺结构**：不要嵌套过深，方便LLM生成
+2. **entities和relations是新增的**：基于events提取
+3. **chunk_ids和chunk_hashes必须准确**
+4. **relations必须关联event_id**
+5. **严格JSON格式**，不要添加注释
 
 请输出JSON：
 """, chunk_map

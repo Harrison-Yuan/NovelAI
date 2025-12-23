@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Upload, FileText, AlertCircle, CheckCircle } from 'lucide-react'
-import { novelImportApi } from '../../api/novel-import.api'
+import { apiClient } from '@/api/client'
 
 interface ImportNovelDialogProps {
   open: boolean
@@ -77,25 +77,36 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
       setError('')
       setImportResult(null)
 
-      // 使用 API 模块进行调用
-      const result = await novelImportApi.importFile(file, workName.trim(), options) as any
+      // 调用新的本地文件系统API
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('work_name', workName.trim())
+      formData.append('author', '') // 可以后续添加作者输入框
 
-      if (!result?.task_id) {
-        throw new Error('导入接口未返回任务ID，无法跟踪进度')
-      }
+      const response = await apiClient.post('/api/project/import-txt', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data'
+        }
+      })
 
-      // 后台任务模式：立即返回 task_id
-      setImportResult({ task_id: result.task_id, work_name: workName.trim() })
-      
-      // 通知父组件上传成功（传递 task_id 和 work_name）
-      if (onImportSuccess) {
-        onImportSuccess(result.task_id, workName.trim())
+      if (response.data.success) {
+        // 导入成功
+        setImportResult({
+          success: true,
+          work_name: response.data.work_name,
+          work_id: response.data.work_id,
+          project_path: response.data.project_path
+        })
+        
+        // 通知父组件导入成功
+        if (onImportSuccess) {
+          onImportSuccess(response.data.work_id, response.data.work_name)
+        }
       }
 
     } catch (err: any) {
       console.error('导入失败:', err)
-      // 提取后端返回的详细错误信息
-      const errorMsg = err.backendMessage || err.response?.data?.detail || err.message || '导入失败，请重试'
+      const errorMsg = err.response?.data?.detail || err.message || '导入失败，请重试'
       setError(errorMsg)
     } finally {
       setImporting(false)
@@ -267,53 +278,6 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                   placeholder="输入作品名称"
                   disabled={importing}
                 />
-              </div>
-
-              {/* 导入选项 */}
-              <div className="space-y-3">
-                <label className="text-sm font-medium">导入选项</label>
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span>目标章节长度</span>
-                    <Input
-                      type="number"
-                      value={options.target_chapter_length}
-                      onChange={(e) => setOptions(prev => ({ ...prev, target_chapter_length: parseInt(e.target.value) || 3000 }))}
-                      className="w-20 h-8"
-                      min="1000"
-                      max="10000"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>最小章节长度</span>
-                    <Input
-                      type="number"
-                      value={options.min_chapter_length}
-                      onChange={(e) => setOptions(prev => ({ ...prev, min_chapter_length: parseInt(e.target.value) || 1000 }))}
-                      className="w-20 h-8"
-                      min="500"
-                      max="5000"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>自动提取角色</span>
-                    <input
-                      type="checkbox"
-                      checked={options.auto_extract_characters}
-                      onChange={(e) => setOptions(prev => ({ ...prev, auto_extract_characters: e.target.checked }))}
-                      className="rounded"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>自动识别矛盾</span>
-                    <input
-                      type="checkbox"
-                      checked={options.auto_extract_conflicts}
-                      onChange={(e) => setOptions(prev => ({ ...prev, auto_extract_conflicts: e.target.checked }))}
-                      className="rounded"
-                    />
-                  </div>
-                </div>
               </div>
 
               {/* 错误信息 */}
