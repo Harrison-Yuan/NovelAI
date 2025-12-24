@@ -23,7 +23,8 @@ export function NovelEditor() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLoadingChapterRef = useRef(false)  // 标记是否正在加载章节
   const lastCharacterIdsRef = useRef<string>('')  // 记录上次的角色ID列表
-  
+  const scrollContainerRef = useRef<HTMLDivElement>(null)  // 滚动容器引用
+
   // Tooltip 状态
   const [tooltip, setTooltip] = useState<{
     characterId: string
@@ -63,10 +64,10 @@ export function NovelEditor() {
       // 获取 Markdown 格式内容
       const content = editor.storage.markdown.getMarkdown()
       if (!currentChapter) return
-      
+
       // 更新本地内容
       updateChapterContent(currentChapter.id, content)
-      
+
       // 跳过保存的情况：
       // 1. 正在加载章节
       // 2. 程序操作（如角色高亮）
@@ -74,12 +75,12 @@ export function NovelEditor() {
       if (isLoadingChapterRef.current || transaction.getMeta('preventSave') || !transaction.docChanged) {
         return
       }
-      
+
       // 清除之前的定时器
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current)
       }
-      
+
       // 3秒后自动保存
       saveTimerRef.current = setTimeout(() => {
         setIsEditing(true)
@@ -117,10 +118,10 @@ export function NovelEditor() {
           clearTimeout(tooltipCloseTimerRef.current)
           tooltipCloseTimerRef.current = null
         }
-        
+
         const characterId = target.getAttribute('data-character-id')
         const characterName = target.getAttribute('data-character-name')
-        
+
         if (characterId && characterName) {
           const rect = target.getBoundingClientRect()
           setTooltip({
@@ -158,39 +159,35 @@ export function NovelEditor() {
     if (editor && currentChapter) {
       const currentMarkdown = editor.storage.markdown.getMarkdown()
       const newMarkdown = currentChapter.content || ''
-      
+
       // 只有内容真正不同时才更新
       if (currentMarkdown !== newMarkdown) {
         // 标记正在加载章节
         isLoadingChapterRef.current = true
-        
+
         // 清除保存定时器
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current)
           saveTimerRef.current = null
         }
-        
+
         // 更新内容
-        const { from, to } = editor.state.selection
         editor.commands.setContent(newMarkdown)
-        
+
         // 重新应用角色高亮
         setTimeout(() => {
           updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
           // 加载完成，重置标志
           isLoadingChapterRef.current = false
-        }, 100)
-        
-        // 恢复光标位置
-        if (newMarkdown.length > currentMarkdown.length) {
-          editor.commands.focus('end')
-        } else {
-          try {
-            editor.commands.setTextSelection({ from, to })
-          } catch {
-            editor.commands.focus('end')
+
+          // ⭐ 内容更新后滚动到顶部（确保在内容渲染后执行）
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollTop = 0
           }
-        }
+        }, 100)
+
+        // ⭐ 移除光标恢复逻辑，避免导致滚动到底部
+        // 章节切换时不需要恢复光标位置
       }
     }
   }, [editor, currentChapter?.content, currentChapter?.id])
@@ -203,11 +200,11 @@ export function NovelEditor() {
         .map(c => c.id)
         .sort()
         .join(',')
-      
+
       // 只有角色列表真正变化时才更新高亮
       if (currentCharacterIds !== lastCharacterIdsRef.current) {
         lastCharacterIdsRef.current = currentCharacterIds
-        
+
         // 应用动态角色高亮（先清除旧的，再应用新的）
         setTimeout(() => {
           updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
@@ -221,7 +218,7 @@ export function NovelEditor() {
     if (currentChapter) {
       setEditingTitle(currentChapter.title)
       lastSavedTitleRef.current = currentChapter.title
-      
+
       // 清除所有定时器
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current)
@@ -231,12 +228,17 @@ export function NovelEditor() {
         clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
-      
+
       // 重置角色ID记录，确保新章节能正确应用高亮
       lastCharacterIdsRef.current = ''
-      
+
       // 重置编辑状态，避免切换章节时触发保存
       setIsEditing(false)
+
+      // ⭐ 滚动到顶部
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0
+      }
     }
   }, [currentChapter?.id])
 
@@ -278,8 +280,8 @@ export function NovelEditor() {
   return (
     <div className="flex flex-col h-full bg-[#f5f5f5]">
       {/* 编辑区域 */}
-      <div className="flex-1 overflow-auto">
-        <div 
+      <div ref={scrollContainerRef} className="flex-1 overflow-auto">
+        <div
           className="mx-auto px-8 py-12"
           style={{ maxWidth: `${maxWidth}%` }}
         >
@@ -306,7 +308,7 @@ export function NovelEditor() {
                     renameChapter(currentChapter.id, editingTitle.trim())
                     lastSavedTitleRef.current = editingTitle.trim()
                   }
-                  ;(e.target as HTMLInputElement).blur()
+                  ; (e.target as HTMLInputElement).blur()
                 } else if (e.key === 'Escape') {
                   // 取消编辑，恢复上次保存的标题
                   if (debounceTimerRef.current) {
@@ -314,7 +316,7 @@ export function NovelEditor() {
                     debounceTimerRef.current = null
                   }
                   setEditingTitle(lastSavedTitleRef.current)
-                  ;(e.target as HTMLInputElement).blur()
+                    ; (e.target as HTMLInputElement).blur()
                 }
               }}
               onBlur={() => {
@@ -359,8 +361,8 @@ export function NovelEditor() {
               lineHeight: `${lineHeight}`,
             }}
           >
-            <EditorContent 
-              editor={editor} 
+            <EditorContent
+              editor={editor}
               className="novel-editor-content"
             />
           </div>

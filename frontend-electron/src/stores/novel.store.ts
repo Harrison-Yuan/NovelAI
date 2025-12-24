@@ -167,7 +167,6 @@ export const useNovelStore = create<NovelState>()(
               // 本地项目模式：直接从内存中获取章节
               const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
               if (chapter) {
-                console.log('📖 本地项目：从内存加载章节', chapter.title)
                 set({ currentChapter: chapter })
               }
               return
