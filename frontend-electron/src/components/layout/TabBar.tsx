@@ -13,13 +13,6 @@ const TAB_CONFIG = [
     targetView: 'dashboard',  // 点击时跳转的视图
   },
   {
-    id: 'list',
-    title: '作品列表',
-    closable: true,
-    views: ['list'],
-    targetView: 'list',
-  },
-  {
     id: 'templates',
     title: '模版中心',
     closable: true,
@@ -29,7 +22,7 @@ const TAB_CONFIG = [
 ]
 
 export function TabBar() {
-  const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, loadVolumesAndChapters, currentTemplateId, importedTemplates } = useNovelStore()
+  const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, currentTemplateId, importedTemplates } = useNovelStore()
   const [openedTabs, setOpenedTabs] = useState<Set<string>>(new Set())
   const [openedTemplates, setOpenedTemplates] = useState<Set<string>>(new Set())
 
@@ -40,7 +33,7 @@ export function TabBar() {
         setOpenedTabs(prev => new Set(prev).add(config.id))
       }
     })
-    
+
     // 模版详情页：记录打开的模版
     if (currentView === 'outline-detail' && currentTemplateId && !openedTemplates.has(currentTemplateId)) {
       setOpenedTemplates(prev => new Set(prev).add(currentTemplateId))
@@ -111,7 +104,8 @@ export function TabBar() {
       const novel = openedNovels.find(n => n.id === tabId)
       if (novel) {
         setCurrentNovel(novel)
-        await loadVolumesAndChapters(novel.id)
+        // 本地项目：章节已在内存中，无需加载
+        console.log('📖 本地项目：章节已在内存中')
       }
     }
   }
@@ -119,7 +113,7 @@ export function TabBar() {
   // 关闭标签
   const handleCloseTab = (tabId: string, e: React.MouseEvent) => {
     e.stopPropagation()
-    
+
     // 检查是否是配置的标签
     const config = TAB_CONFIG.find(c => c.id === tabId)
     if (config && config.closable) {
@@ -146,17 +140,17 @@ export function TabBar() {
 
   return (
     <>
-      <div 
+      <div
         className="h-10 bg-[#e5e5e5] border-b border-gray-300 flex items-center justify-between"
-        style={{ 
+        style={{
           WebkitAppRegion: 'drag',
           paddingLeft: '70px'
         } as any}
       >
         {/* 标签列表容器 - 支持横向滚动 */}
-        <div 
+        <div
           className="flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide px-2"
-          style={{ 
+          style={{
             WebkitAppRegion: 'no-drag',
             scrollbarWidth: 'none', // Firefox
             msOverflowStyle: 'none', // IE/Edge
@@ -167,11 +161,11 @@ export function TabBar() {
               const isActive = activeTabId === tab.id
               // 根据标签数量动态计算宽度
               const tabCount = tabs.length
-              const maxWidth = tabCount <= 3 ? '200px' : 
-                              tabCount <= 5 ? '160px' : 
-                              tabCount <= 8 ? '120px' : '100px'
+              const maxWidth = tabCount <= 3 ? '200px' :
+                tabCount <= 5 ? '160px' :
+                  tabCount <= 8 ? '120px' : '100px'
               const minWidth = '80px'
-              
+
               return (
                 <div
                   key={tab.id}
@@ -179,12 +173,12 @@ export function TabBar() {
                   className={`
                     flex items-center gap-1.5 px-3 h-7 rounded-md cursor-pointer text-xs
                     flex-shrink-0 transition-all duration-150
-                    ${isActive 
-                      ? 'bg-white text-gray-900 shadow-sm' 
+                    ${isActive
+                      ? 'bg-white text-gray-900 shadow-sm'
                       : 'bg-transparent text-gray-600 hover:bg-gray-200'
                     }
                   `}
-                  style={{ 
+                  style={{
                     WebkitAppRegion: 'no-drag',
                     maxWidth,
                     minWidth,
@@ -194,15 +188,15 @@ export function TabBar() {
                   {tab.id === 'dashboard' && (
                     <Sparkles className="w-3.5 h-3.5 flex-shrink-0" />
                   )}
-                  
+
                   {/* 标题 - 文本截断 */}
-                  <span 
+                  <span
                     className="font-medium truncate flex-1"
                     title={tab.title} // 悬停显示完整标题
                   >
                     {tab.title}
                   </span>
-                  
+
                   {/* 关闭按钮 */}
                   {tab.closable && (
                     <button

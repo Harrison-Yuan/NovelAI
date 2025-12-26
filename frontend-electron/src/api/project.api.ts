@@ -44,6 +44,16 @@ export const projectApi = {
     },
 
     /**
+     * 创建新章节
+     */
+    createChapter: async (title: string) => {
+        const response = await apiClient.post('/api/project/chapters/create', {
+            title: title
+        })
+        return response.data
+    },
+
+    /**
      * 获取当前打开的项目信息
      */
     getCurrentProject: async () => {
@@ -56,6 +66,35 @@ export const projectApi = {
      */
     closeProject: async () => {
         const response = await apiClient.post('/api/project/close')
+        return response.data
+    },
+
+    /**
+     * 创建新卷
+     */
+    createVolume: async (title: string) => {
+        const response = await apiClient.post('/api/project/volumes/create', {
+            title: title
+        })
+        return response.data
+    },
+
+    /**
+     * 删除卷
+     */
+    deleteVolume: async (volumeId: string) => {
+        const response = await apiClient.delete(`/api/project/volumes/${volumeId}`)
+        return response.data
+    },
+
+    /**
+     * 重命名卷
+     */
+    renameVolume: async (volumeId: string, title: string) => {
+        const response = await apiClient.put('/api/project/volumes/rename', {
+            volume_id: volumeId,
+            title: title
+        })
         return response.data
     }
 }

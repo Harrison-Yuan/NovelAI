@@ -430,7 +430,7 @@ class KuzuGraphClient:
                 "chapter_id": chapter_id or ""
             })
             
-            logger.debug(f"   ✅ 人物节点: {name}")
+            # logger.debug(f"   ✅ 人物节点: {name}")
             return True
             
         except Exception as e:
@@ -461,7 +461,7 @@ class KuzuGraphClient:
                 "description": description
             })
             
-            logger.debug(f"   ✅ 地点节点: {name}")
+            # logger.debug(f"   ✅ 地点节点: {name}")
             return True
             
         except Exception as e:
@@ -492,7 +492,7 @@ class KuzuGraphClient:
                 "description": description
             })
             
-            logger.debug(f"   ✅ 物品节点: {name}")
+            # logger.debug(f"   ✅ 物品节点: {name}")
             return True
             
         except Exception as e:
@@ -523,7 +523,7 @@ class KuzuGraphClient:
                 "description": description
             })
             
-            logger.debug(f"   ✅ 概念节点: {name}")
+            # logger.debug(f"   ✅ 概念节点: {name}")
             return True
             
         except Exception as e:
@@ -549,20 +549,31 @@ class KuzuGraphClient:
     ) -> bool:
         """创建事件节点"""
         try:
+            # 使用 MERGE 代替 CREATE，避免主键冲突
             query = """
-            CREATE (e:Event {
-                id: $id,
-                summary: $summary,
-                location_text: $location_text,
-                chapter_id: $chapter_id,
-                chronological_order: $chronological_order,
-                temporal_order: $temporal_order,
-                time_indicator: $time_indicator,
-                importance: $importance,
-                tags: $tags,
-                conflict_type: $conflict_type,
-                conflict_intensity: $conflict_intensity
-            })
+            MERGE (e:Event {id: $id})
+            ON CREATE SET
+                e.summary = $summary,
+                e.location_text = $location_text,
+                e.chapter_id = $chapter_id,
+                e.chronological_order = $chronological_order,
+                e.temporal_order = $temporal_order,
+                e.time_indicator = $time_indicator,
+                e.importance = $importance,
+                e.tags = $tags,
+                e.conflict_type = $conflict_type,
+                e.conflict_intensity = $conflict_intensity
+            ON MATCH SET
+                e.summary = $summary,
+                e.location_text = $location_text,
+                e.chapter_id = $chapter_id,
+                e.chronological_order = $chronological_order,
+                e.temporal_order = $temporal_order,
+                e.time_indicator = $time_indicator,
+                e.importance = $importance,
+                e.tags = $tags,
+                e.conflict_type = $conflict_type,
+                e.conflict_intensity = $conflict_intensity
             RETURN e
             """
             
@@ -580,7 +591,7 @@ class KuzuGraphClient:
                 "conflict_intensity": conflict_intensity or 0
             })
             
-            logger.debug(f"   ✅ 事件节点: {summary[:30]}...")
+            # logger.debug(f"   ✅ 事件节点: {summary[:30]}...")
             return True
             
         except Exception as e:
@@ -661,7 +672,7 @@ class KuzuGraphClient:
                     "intensity": intensity
                 })
                 
-                logger.debug(f"   ✅ 创建新关系: {from_person}-[{rel_type}]->{to_person}")
+                # logger.debug(f"   ✅ 创建新关系: {from_person}-[{rel_type}]->{to_person}")
             
             elif is_new:
                 # 新关系: 直接创建
@@ -687,7 +698,7 @@ class KuzuGraphClient:
                     "intensity": intensity
                 })
                 
-                logger.debug(f"   ✅ 新关系: {from_person}-[{rel_type}]->{to_person}")
+                # logger.debug(f"   ✅ 新关系: {from_person}-[{rel_type}]->{to_person}")
             
             return True
             
@@ -772,7 +783,7 @@ class KuzuGraphClient:
             DETACH DELETE e
             """
             await self._execute_async(delete_events_query, {"chapter_id": chapter_id})
-            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Event 节点")
+            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Event 节点")
             
             # 2. 删除该章节的所有 PersonState 节点及其关系
             delete_states_query = """
@@ -780,7 +791,7 @@ class KuzuGraphClient:
             DETACH DELETE ps
             """
             await self._execute_async(delete_states_query, {"chapter_id": chapter_id})
-            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 PersonState 节点")
+            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 PersonState 节点")
             
             # 3. 删除该章节的所有 Conflict 节点及其关系
             delete_conflicts_query = """
@@ -788,7 +799,7 @@ class KuzuGraphClient:
             DETACH DELETE c
             """
             await self._execute_async(delete_conflicts_query, {"chapter_id": chapter_id})
-            logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Conflict 节点")
+            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Conflict 节点")
             
             # 4. 删除该章节开始的 Interact 关系
             delete_interact_query = """
@@ -796,7 +807,7 @@ class KuzuGraphClient:
             DELETE r
             """
             await self._execute_async(delete_interact_query, {"chapter_id": chapter_id})
-            logger.debug(f"   ✅ 已删除章节 {chapter_id} 开始的 Interact 关系")
+            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 开始的 Interact 关系")
             
             # 5. 删除该章节相关的 Location 节点（如果存在）
             # 注意：只删除仅被该章节引用的 Location 节点
@@ -813,7 +824,7 @@ class KuzuGraphClient:
             """
             try:
                 await self._execute_async(delete_locations_query, {"chapter_id": chapter_id})
-                logger.debug(f"   ✅ 已删除章节 {chapter_id} 独有的 Location 节点")
+                # logger.debug(f"   ✅ 已删除章节 {chapter_id} 独有的 Location 节点")
             except Exception as e:
                 # Location 节点可能不存在，忽略错误
                 logger.debug(f"   ⚠️  删除 Location 节点失败（可能不存在）: {e}")
@@ -876,7 +887,7 @@ class KuzuGraphClient:
                 "importance": importance
             })
             
-            logger.debug(f"   ✅ 矛盾节点: {name} ({conflict_type})")
+            # logger.debug(f"   ✅ 矛盾节点: {name} ({conflict_type})")
             return True
             
         except Exception as e:
@@ -908,7 +919,7 @@ class KuzuGraphClient:
                 "stance": stance
             })
             
-            logger.debug(f"   ✅ 矛盾涉及人物: {person_name} ({role})")
+            # logger.debug(f"   ✅ 矛盾涉及人物: {person_name} ({role})")
             return True
             
         except Exception as e:
@@ -937,7 +948,7 @@ class KuzuGraphClient:
                 "causality_type": causality_type
             })
             
-            logger.debug(f"   ✅ 矛盾因果: {causality_type}")
+            # logger.debug(f"   ✅ 矛盾因果: {causality_type}")
             return True
             
         except Exception as e:
@@ -1012,7 +1023,7 @@ class KuzuGraphClient:
                 "chapter_id": chapter_id
             })
             
-            logger.debug(f"   ✅ Person-Location: {person_name} -> {location_name}")
+            # logger.debug(f"   ✅ Person-Location: {person_name} -> {location_name}")
             return True
             
         except Exception as e:
@@ -1049,7 +1060,7 @@ class KuzuGraphClient:
                 "chapter_id": chapter_id
             })
             
-            logger.debug(f"   ✅ Event-Location: {event_id} -> {location_name}")
+            # logger.debug(f"   ✅ Event-Location: {event_id} -> {location_name}")
             return True
             
         except Exception as e:
@@ -1083,7 +1094,7 @@ class KuzuGraphClient:
                 "role": role
             })
             
-            logger.debug(f"   ✅ Person-Event: {person_name} -> {event_id}")
+            # logger.debug(f"   ✅ Person-Event: {person_name} -> {event_id}")
             return True
         except Exception as e:
             logger.error(f"❌ 添加 Person-Event 关系失败: {e}")
@@ -1121,7 +1132,7 @@ class KuzuGraphClient:
                 "summary": f"{source_name}与{target_name}的互动"
             })
             
-            logger.debug(f"   ✅ Person-Person: {source_name} <-> {target_name} ({relation_type}, 强度{strength})")
+            # logger.debug(f"   ✅ Person-Person: {source_name} <-> {target_name} ({relation_type}, 强度{strength})")
             return True
             
         except Exception as e:
@@ -1154,7 +1165,7 @@ class KuzuGraphClient:
                 "causality_type": causality_type
             })
             
-            logger.debug(f"   ✅ Event-Causality: {from_event_id} → {to_event_id}")
+            # logger.debug(f"   ✅ Event-Causality: {from_event_id} → {to_event_id}")
             return True
             
         except Exception as e:
@@ -1187,7 +1198,7 @@ class KuzuGraphClient:
                 "intensity": intensity
             })
             
-            logger.debug(f"   ✅ Event-Conflict: {event_id} -> {conflict_id}")
+            # logger.debug(f"   ✅ Event-Conflict: {event_id} -> {conflict_id}")
             return True
             
         except Exception as e:
@@ -1231,7 +1242,7 @@ class KuzuGraphClient:
                 "chapter_id": chapter_id
             })
             
-            logger.debug(f"   ✅ 添加别名: {alias} -> {canonical_name}")
+            # logger.debug(f"   ✅ 添加别名: {alias} -> {canonical_name}")
             return True
             
         except Exception as e:

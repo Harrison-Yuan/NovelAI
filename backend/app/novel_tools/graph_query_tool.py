@@ -7,9 +7,9 @@ KuzuDB 图查询工具
 from typing import Optional, List, Dict, Any
 from app.tools.decorators import tool
 from app.tools.base import ToolResult
-from app.novel_tools.tool_registry import get_tool_metadata
 from app.core.logging_config import get_logger
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+from app.novel_tools.tools_center import get_tool_metadata
 
 logger = get_logger(__name__)
 

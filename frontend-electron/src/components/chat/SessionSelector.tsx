@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getChatSessions, type ChatSession } from '@/api/chat.api'
+import { useNovelStore } from '@/stores/novel.store'
+import apiClient from '@/api/client'
 import { ChevronDown, MessageSquare, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface SessionSelectorProps {
-    workId: string
     currentSessionId: string | null
     onSessionChange: (sessionId: string | null) => void
     onNewSession: () => void
@@ -12,7 +13,6 @@ interface SessionSelectorProps {
 }
 
 export function SessionSelector({
-    workId,
     currentSessionId,
     onSessionChange,
     onNewSession,
@@ -24,15 +24,13 @@ export function SessionSelector({
 
     // 加载会话列表
     const loadSessions = useCallback(async () => {
-        if (!workId) {
-            console.log('⚠️ workId 为空，跳过加载会话列表')
-            return
-        }
-
-        console.log('📡 开始加载会话列表, workId:', workId)
+        console.log('📡 开始加载会话列表（本地）')
         setLoading(true)
         try {
-            const response = await getChatSessions(workId)
+            // 首先确保后端项目已打开
+            await ensureProjectOpen()
+
+            const response = await getChatSessions()
             console.log('📥 API 响应:', response)
 
             if (response.success) {
@@ -47,7 +45,33 @@ export function SessionSelector({
         } finally {
             setLoading(false)
         }
-    }, [workId])
+    }, [])
+
+    // 确保后端项目已打开
+    const ensureProjectOpen = async () => {
+        const { currentNovel, lastOpenedProjectPath } = useNovelStore.getState()
+
+        // 如果没有当前项目，跳过
+        if (!currentNovel && !lastOpenedProjectPath) {
+            return
+        }
+
+        try {
+            // 检查后端项目状态
+            const currentResponse = await apiClient.get('/api/project/current')
+
+            // 如果后端项目未打开，但前端有项目，重新打开
+            if (!currentResponse.data.project && lastOpenedProjectPath) {
+                console.log('🔄 后端项目未打开，自动重新打开:', lastOpenedProjectPath)
+                await apiClient.post('/api/project/open', {
+                    project_path: lastOpenedProjectPath
+                })
+                console.log('✅ 项目已重新打开')
+            }
+        } catch (error) {
+            console.error('❌ 检查/打开项目失败:', error)
+        }
+    }
 
     // 初始加载
     useEffect(() => {
@@ -97,11 +121,11 @@ export function SessionSelector({
                     <div className="flex-1 min-w-0">
                         {currentSession ? (
                             <div className="flex flex-col">
-                                <span className="text-xs text-muted-foreground truncate">
-                                    {formatTime(currentSession.updated_at)}
+                                <span className="text-sm font-medium truncate">
+                                    {currentSession.title || "新对话"}
                                 </span>
                                 <span className="text-xs text-muted-foreground">
-                                    {currentSession.message_count} 条消息
+                                    {formatTime(currentSession.updated_at)} · {currentSession.message_count} 条消息
                                 </span>
                             </div>
                         ) : (
@@ -154,11 +178,11 @@ export function SessionSelector({
                                 )}
                             >
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-xs text-muted-foreground truncate">
-                                        {formatTime(session.updated_at)}
+                                    <div className="text-sm font-medium truncate">
+                                        {session.title || "新对话"}
                                     </div>
                                     <div className="text-xs text-muted-foreground">
-                                        {session.message_count} 条消息
+                                        {formatTime(session.updated_at)} · {session.message_count} 条消息
                                     </div>
                                 </div>
                                 {session.session_id === currentSessionId && (

@@ -576,8 +576,30 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 
                 # 重新执行工具（注入 db 和 user 到 parameters）
                 corrected_args = correction["tool_args"].copy()
-                corrected_args["db"] = db
-                corrected_args["user"] = user
+                
+                # 🔥 修复：检查工具签名并只注入需要的参数
+                tool_obj = registry.get(correction["tool_name"])
+                if tool_obj:
+                    import inspect
+                    tool_func = getattr(tool_obj, 'function', None) or getattr(tool_obj, 'func', None) or tool_obj
+                    try:
+                        sig = inspect.signature(tool_func)
+                        params = sig.parameters
+                        
+                        # 只在工具需要时注入
+                        if "db" in params and "db" not in corrected_args:
+                            corrected_args["db"] = db
+                        if "user" in params and "user" not in corrected_args:
+                            corrected_args["user"] = user
+                        if "session_id" in params and "session_id" not in corrected_args:
+                            corrected_args["session_id"] = session_id
+                    except Exception as e:
+                        logger.warning(f"无法检查工具签名: {e}，注入所有参数")
+                        corrected_args["db"] = db
+                        corrected_args["user"] = user
+                        corrected_args["session_id"] = session_id
+                
+                logger.info(f"   最终参数: {corrected_args}")
                 
                 corrected_result = await registry.execute(
                     tool_name=correction["tool_name"],

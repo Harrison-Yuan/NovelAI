@@ -17,12 +17,9 @@ from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.langgraph_agent.memory_store import append_message, get_history, get_sessions
 # Cognee已移除，使用LangGraph原生记忆管理
-# from app.services.cognee_client import (
-#     add_memory_entry,
-# #     search_relevant_memories,
-# )
+
 from app.api.deps import get_db, get_current_user, TokenUser
-from app.novel_tools.register_tools import register_novel_tools
+from app.novel_tools.tools_center import register_all_tools
 from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
@@ -234,7 +231,7 @@ def ensure_tools_registered():
     """确保工具已注册"""
     global _tools_registered
     if not _tools_registered:
-        register_novel_tools()
+        register_all_tools()
         _tools_registered = True
         logger.info("Novel tools registered")
 

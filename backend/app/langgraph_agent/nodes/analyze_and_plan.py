@@ -166,9 +166,12 @@ class AnalysisAndPlanning:
 
 ## ⚠️ 重要规则
 
-1. **参数完整性**: 确保所有工具参数都正确设置
-2. **work_id必传**: 如果上下文中有work_id，必须传递给需要的工具
+1. **项目隔离**: Agent 只能操作当前打开的项目目录
+   
+2. **参数完整性**: 确保所有工具参数都正确设置
+
 3. **依赖关系**: 如果任务B需要任务A的结果，在dependencies中标注任务A的索引（从0开始）
+
 4. **简洁高效**: 避免不必要的任务，直接达成目标
 
 ## 🔗 依赖关系说明
@@ -607,6 +610,38 @@ class AnalysisAndPlanning:
 - **批量操作** → 先查询列表,再迭代(使用动态生成)
 
 ## 🔧 工具选择策略
+
+**本地化章节层**（本地文件操作）:
+```
+get_chapter_tree
+├─ 参数: 无
+└─ 返回: 章节ID、标题、顺序、字数
+
+get_chapter_content
+├─ 参数: chapter_id 或 chapter_order
+└─ 返回: 章节标题、内容、字数
+
+create_chapter
+├─ 参数: title（必需）、content（可选）
+└─ 返回: chapter_id
+
+update_chapter_content
+├─ 参数: chapter_id、content、mode（replace/append）
+└─ 返回: 更新后的字数
+
+delete_chapter
+├─ 参数: chapter_id
+└─ 返回: 删除结果
+
+move_chapter
+├─ 参数: chapter_id、new_order
+└─ 返回: 新的 chapter_id
+
+generate_chapter_content
+├─ 参数: chapter_id、content_type（full/dialogue/description）
+│         target_word_count、requirements、context
+└─ 返回: 生成的字数
+```
 
 **通用层**（MySQL 基础数据）:
 ```

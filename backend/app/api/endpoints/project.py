@@ -73,6 +73,12 @@ async def open_project(request: OpenProjectRequest):
         # 获取项目配置
         config = project_context.get_config()
         
+        # 验证项目状态
+        if not project_context.is_project_open():
+            logger.error(f"⚠️ 警告：项目打开成功但状态检查失败")
+        else:
+            logger.info(f"✅ 项目状态已确认：{config['work_name']}")
+        
         return {
             "success": True,
             "project": {
@@ -80,7 +86,8 @@ async def open_project(request: OpenProjectRequest):
                 "work_id": config.get("work_id"),
                 "work_name": config.get("work_name"),
                 "author": config.get("author"),
-                "metadata": config.get("metadata")
+                "metadata": config.get("metadata"),
+                "volumes": config.get("volumes", [])  # 返回卷信息
             }
         }
     
@@ -310,6 +317,78 @@ async def delete_chapter(chapter_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class CreateChapterRequest(BaseModel):
+    """创建章节请求"""
+    title: str
+
+
+@router.post("/chapters/create")
+async def create_chapter(request: CreateChapterRequest):
+    """
+    创建新章节
+    
+    Args:
+        request: 包含章节标题
+        
+    Returns:
+        新创建的章节信息
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        chapters_dir = project_path / "chapters"
+        chapters_dir.mkdir(exist_ok=True)
+        
+        # 获取现有章节数量，生成新的序号
+        existing_chapters = list(chapters_dir.glob("chapter_*.md"))
+        next_order = len(existing_chapters) + 1
+        
+        # 生成章节 ID（格式：chapter_序号_标题）
+        import re
+        # 清理标题中的非法字符
+        safe_title = re.sub(r'[<>:"/\\|?*]', '_', request.title)
+        chapter_id = f"chapter_{next_order:03d}_{safe_title}"
+        
+        # 创建章节文件
+        chapter_file = chapters_dir / f"{chapter_id}.md"
+        
+        # 如果文件已存在，添加时间戳避免冲突
+        if chapter_file.exists():
+            import time
+            timestamp = int(time.time())
+            chapter_id = f"chapter_{next_order:03d}_{safe_title}_{timestamp}"
+            chapter_file = chapters_dir / f"{chapter_id}.md"
+        
+        # 写入初始内容
+        with open(chapter_file, 'w', encoding='utf-8') as f:
+            f.write(f"# {request.title}\n\n")
+        
+        logger.info(f"✅ 章节已创建: {chapter_id}")
+        
+        return {
+            "success": True,
+            "chapter": {
+                "id": chapter_id,
+                "title": request.title,
+                "content": "",
+                "order": next_order,
+                "word_count": 0,
+                "created_at": None,  # 由前端设置
+                "updated_at": None,  # 由前端设置
+            },
+            "message": "章节已创建"
+        }
+    
+    except Exception as e:
+        logger.error(f"创建章节失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.put("/chapters/rename")
 async def rename_chapter(request: RenameChapterRequest):
     """
@@ -451,7 +530,14 @@ async def get_chat_history(session_id: str):
     """
     try:
         if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
+            # 如果没有打开项目，返回空历史而不是错误
+            return {
+                "success": True,
+                "data": {
+                    "session_id": session_id,
+                    "messages": []
+                }
+            }
         
         history = project_context.get_chat_history(session_id)
         
@@ -475,13 +561,23 @@ async def list_chat_sessions():
     """
     try:
         if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
+            # 如果没有打开项目，返回空列表而不是错误
+            return {
+                "success": True,
+                "data": {
+                    "sessions": [],
+                    "total": 0
+                }
+            }
         
         sessions = project_context.list_chat_sessions()
         
         return {
             "success": True,
-            "data": sessions
+            "data": {
+                "sessions": sessions,
+                "total": len(sessions)
+            }
         }
     
     except Exception as e:
@@ -519,8 +615,9 @@ async def import_txt_file(
             tmp_path = tmp_file.name
         
         try:
-            # 2. 确定项目路径
-            projects_root = Path.home() / "Documents" / "NovelAI"
+            # 2. 确定项目路径（使用统一配置）
+            from app.core.paths import PROJECTS_ROOT
+            projects_root = Path(PROJECTS_ROOT)
             projects_root.mkdir(parents=True, exist_ok=True)
             
             project_path = projects_root / work_name
@@ -556,4 +653,190 @@ async def import_txt_file(
     
     except Exception as e:
         logger.error(f"导入TXT失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 卷管理 API ====================
+
+class CreateVolumeRequest(BaseModel):
+    """创建卷请求"""
+    title: str
+
+
+class RenameVolumeRequest(BaseModel):
+    """重命名卷请求"""
+    volume_id: str
+    title: str
+
+
+@router.post("/volumes/create")
+async def create_volume(request: CreateVolumeRequest):
+    """
+    创建新卷
+    
+    Args:
+        request: 包含卷标题
+        
+    Returns:
+        新创建的卷信息
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        config_file = project_path / ".novelai" / "project.json"
+        
+        # 读取配置
+        import json
+        with open(config_file, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        
+        # 获取现有卷列表
+        volumes = config.get("volumes", [])
+        
+        # 生成卷 ID
+        import uuid
+        volume_id = str(uuid.uuid4())[:6]
+        
+        # 创建新卷
+        new_volume = {
+            "id": volume_id,
+            "title": request.title,
+            "order": len(volumes) + 1,
+            "created_at": None,  # 由前端设置
+            "updated_at": None,  # 由前端设置
+        }
+        
+        # 添加到配置
+        volumes.append(new_volume)
+        config["volumes"] = volumes
+        
+        # 保存配置
+        with open(config_file, 'w', encoding='utf-8') as f:
+            json.dump(config, f, ensure_ascii=False, indent=4)
+        
+        logger.info(f"✅ 卷已创建: {volume_id} ({request.title})")
+        
+        return {
+            "success": True,
+            "volume": new_volume,
+            "message": "卷已创建"
+        }
+    
+    except Exception as e:
+        logger.error(f"创建卷失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/volumes/{volume_id}")
+async def delete_volume(volume_id: str):
+    """
+    删除卷
+    
+    Args:
+        volume_id: 卷ID
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        config_file = project_path / ".novelai" / "project.json"
+        
+        # 读取配置
+        import json
+        with open(config_file, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        
+        # 获取现有卷列表
+        volumes = config.get("volumes", [])
+        
+        # 查找并删除卷
+        original_count = len(volumes)
+        volumes = [v for v in volumes if v["id"] != volume_id]
+        
+        if len(volumes) == original_count:
+            raise HTTPException(status_code=404, detail="卷不存在")
+        
+        # 保存配置
+        config["volumes"] = volumes
+        with open(config_file, 'w', encoding='utf-8') as f:
+            json.dump(config, f, ensure_ascii=False, indent=4)
+        
+        logger.info(f"✅ 卷已删除: {volume_id}")
+        
+        return {
+            "success": True,
+            "message": "卷已删除"
+        }
+    
+    except Exception as e:
+        logger.error(f"删除卷失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/volumes/rename")
+async def rename_volume(request: RenameVolumeRequest):
+    """
+    重命名卷
+    
+    Args:
+        request: 包含卷ID和新标题
+        
+    Returns:
+        操作结果
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        config_file = project_path / ".novelai" / "project.json"
+        
+        # 读取配置
+        import json
+        with open(config_file, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        
+        # 获取现有卷列表
+        volumes = config.get("volumes", [])
+        
+        # 查找并更新卷
+        found = False
+        for volume in volumes:
+            if volume["id"] == request.volume_id:
+                volume["title"] = request.title
+                found = True
+                break
+        
+        if not found:
+            raise HTTPException(status_code=404, detail="卷不存在")
+        
+        # 保存配置
+        config["volumes"] = volumes
+        with open(config_file, 'w', encoding='utf-8') as f:
+            json.dump(config, f, ensure_ascii=False, indent=4)
+        
+        logger.info(f"✅ 卷已重命名: {request.volume_id} ({request.title})")
+        
+        return {
+            "success": True,
+            "message": "卷已重命名"
+        }
+    
+    except Exception as e:
+        logger.error(f"重命名卷失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

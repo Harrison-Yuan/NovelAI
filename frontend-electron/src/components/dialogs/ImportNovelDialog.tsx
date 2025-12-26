@@ -42,7 +42,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
       // 验证文件类型
       const allowedTypes = ['.txt']
       const fileExtension = selectedFile.name.toLowerCase().substring(selectedFile.name.lastIndexOf('.'))
-      
+
       if (!allowedTypes.includes(fileExtension)) {
         setError('仅支持 .txt 格式的文件')
         return
@@ -56,7 +56,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
 
       setFile(selectedFile)
       setError('')
-      
+
       // 如果没有设置作品名，使用文件名
       if (!workName) {
         const nameWithoutExt = selectedFile.name.substring(0, selectedFile.name.lastIndexOf('.'))
@@ -97,7 +97,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
           work_id: response.data.work_id,
           project_path: response.data.project_path
         })
-        
+
         // 通知父组件导入成功
         if (onImportSuccess) {
           onImportSuccess(response.data.work_id, response.data.work_name)
@@ -156,7 +156,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                   {importResult.task_id ? '上传成功！' : '导入成功！'}
                 </span>
               </div>
-              
+
               {/* 后台任务提示 */}
               {importResult.task_id && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
@@ -174,46 +174,46 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                   </Button>
                 </div>
               )}
-              
+
               {/* 同步导入结果 */}
               {!importResult.task_id && (
                 <>
-              {/* 编码转换提示 */}
-              {importResult.encoding_info?.converted_to_utf8 && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                  <div className="flex items-start gap-2">
-                    <div className="w-4 h-4 bg-blue-500 rounded-full flex-shrink-0 mt-0.5"></div>
-                    <div className="text-sm">
-                      <p className="text-blue-800 font-medium">编码自动转换</p>
-                      <p className="text-blue-700">
-                        文件原始编码：{importResult.encoding_info.original_encoding}，已自动转换为 UTF-8 确保正确显示
-                      </p>
+                  {/* 编码转换提示 */}
+                  {importResult.encoding_info?.converted_to_utf8 && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                      <div className="flex items-start gap-2">
+                        <div className="w-4 h-4 bg-blue-500 rounded-full flex-shrink-0 mt-0.5"></div>
+                        <div className="text-sm">
+                          <p className="text-blue-800 font-medium">编码自动转换</p>
+                          <p className="text-blue-700">
+                            文件原始编码：{importResult.encoding_info.original_encoding}，已自动转换为 UTF-8 确保正确显示
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                    <h4 className="font-medium text-green-800 mb-2">导入统计</h4>
+                    <div className="grid grid-cols-2 gap-4 text-sm">
+                      <div>
+                        <span className="text-green-700">章节数：</span>
+                        <span className="font-medium">{importResult.import_stats?.total_chapters || 0}</span>
+                      </div>
+                      <div>
+                        <span className="text-green-700">总字数：</span>
+                        <span className="font-medium">{importResult.import_stats?.total_words || 0}</span>
+                      </div>
+                      <div>
+                        <span className="text-green-700">角色数：</span>
+                        <span className="font-medium">{importResult.import_stats?.characters_found || 0}</span>
+                      </div>
+                      <div>
+                        <span className="text-green-700">矛盾数：</span>
+                        <span className="font-medium">{importResult.import_stats?.conflicts_found || 0}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
-              
-              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                <h4 className="font-medium text-green-800 mb-2">导入统计</h4>
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <span className="text-green-700">章节数：</span>
-                    <span className="font-medium">{importResult.import_stats?.total_chapters || 0}</span>
-                  </div>
-                  <div>
-                    <span className="text-green-700">总字数：</span>
-                    <span className="font-medium">{importResult.import_stats?.total_words || 0}</span>
-                  </div>
-                  <div>
-                    <span className="text-green-700">角色数：</span>
-                    <span className="font-medium">{importResult.import_stats?.characters_found || 0}</span>
-                  </div>
-                  <div>
-                    <span className="text-green-700">矛盾数：</span>
-                    <span className="font-medium">{importResult.import_stats?.conflicts_found || 0}</span>
-                  </div>
-                </div>
-              </div>
                 </>
               )}
             </div>
@@ -234,7 +234,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                     onChange={handleFileSelect}
                     className="hidden"
                   />
-                  
+
                   {file ? (
                     <div className="space-y-2">
                       <FileText className="w-8 h-8 text-blue-500 mx-auto" />

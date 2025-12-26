@@ -153,7 +153,6 @@ export function Sidebar() {
     refreshChapter,
     sidebarOpen,
     toggleSidebar,
-    isLoadingChapters,
     addVolume,
     addChapterToVolume,
     renameVolume,
@@ -347,15 +346,10 @@ export function Sidebar() {
 
       {/* 可滚动区域：卷和章节列表 */}
       <div className="flex-1 overflow-y-auto p-3">
-        {isLoadingChapters && (
-          <div className="flex items-center justify-center py-4 text-sm text-muted-foreground">
-            <Clock className="h-4 w-4 mr-2 animate-spin" />
-            正在刷新章节树...
-          </div>
-        )}
-        {!isLoadingChapters && volumes.length === 0 && unGroupedChapters.length === 0 ? (
+
+        {volumes.length === 0 && unGroupedChapters.length === 0 ? (
           <div className="text-center py-8 text-sm text-muted-foreground">暂无内容</div>
-        ) : !isLoadingChapters ? (
+        ) : (
           <div className="space-y-1">
             {volumes.map((v) => {
               const open = openVolumeIds[v.id] ?? false  // 默认收起
@@ -647,7 +641,7 @@ export function Sidebar() {
               </div>
             )}
           </div>
-        ) : null}
+        )}
       </div>
 
       {/* 右键菜单 */}

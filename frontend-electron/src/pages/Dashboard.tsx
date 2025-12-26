@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useAuthStore } from '@/stores/auth.store'
-import { BookOpen, Sparkles, User, Upload, FolderOpen } from 'lucide-react'
+import { Sparkles, User, Upload, FolderOpen } from 'lucide-react'
 import { apiClient } from '@/api/client'
 import { ImportNovelDialog } from '@/components/dialogs/ImportNovelDialog'
 
@@ -60,16 +60,28 @@ export function Dashboard() {
             total_words: chapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
             cover_image: undefined,
             chapters: chapters,
-            volumes: [], // 本地项目暂不支持卷
+            volumes: (project.volumes || []).map((v: any) => ({
+              id: v.id,
+              title: v.title,
+              order: v.order,
+              createdAt: v.created_at || new Date().toISOString(),
+              updatedAt: v.updated_at || new Date().toISOString(),
+              pending: false,
+            })),  // 支持卷
             created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
+            updated_at: new Date().toISOString(),
+            isLocal: project.is_local !== false  // 默认为 true（本地编辑器）
           }
 
+          // 保存项目路径到 store（用于下次自动打开）
+          const { setCurrentNovel, setLastOpenedProjectPath } = useNovelStore.getState()
+          setLastOpenedProjectPath(projectPath)
+
           // 设置当前作品并跳转到编辑页面
-          const { setCurrentNovel } = useNovelStore.getState()
           setCurrentNovel(novel)
 
           console.log(`✅ 本地项目已打开: ${project.work_name}，加载了 ${chapters.length} 个章节`)
+          console.log(`💾 项目路径已保存: ${projectPath}`)
         }
       }
     } catch (error: any) {
@@ -80,15 +92,6 @@ export function Dashboard() {
 
   // 导航卡片数据
   const navigationCards = [
-    {
-      id: 'works',
-      title: '小说作品',
-      description: '管理你的小说创作',
-      icon: BookOpen,
-      color: 'from-blue-500 to-blue-600',
-      hoverColor: 'hover:from-blue-600 hover:to-blue-700',
-      view: 'list' as const,
-    },
     {
       id: 'templates',
       title: '模版中心',

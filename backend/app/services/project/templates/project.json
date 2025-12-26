@@ -1,5 +1,6 @@
 {
     "project_version": "1.0",
+    "is_local": true,
     "work_id": "yfvuqj",
     "work_name": "吞噬星空",
     "author": "我吃西红柿",
@@ -16,6 +17,7 @@
         "word_count": 0,
         "chapter_count": 0
     },
+    "volumes": [],
     "structure": {
         "chapters_dir": "chapters",
         "characters_dir": "characters",

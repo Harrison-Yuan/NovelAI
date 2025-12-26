@@ -18,6 +18,7 @@ export interface ChatHistoryResponse {
 
 export interface ChatSession {
   session_id: string
+  title?: string  // 会话标题
   created_at: string
   updated_at: string
   message_count: number
@@ -32,37 +33,23 @@ export interface ChatSessionsResponse {
 }
 
 /**
- * 获取对话历史
+ * 获取对话历史（本地 API）
  */
 export async function getChatHistory(
-  workId: string,
-  sessionId?: string,
-  limit: number = 20
+  sessionId: string
 ): Promise<ChatHistoryResponse> {
   const response = await apiClient.get<ChatHistoryResponse>(
-    `/api/ws-agent/chat/history`,
-    {
-      params: {
-        work_id: workId,
-        session_id: sessionId,
-        limit
-      }
-    }
+    `/api/project/chat/history/${sessionId}`
   )
   return response.data
 }
 
 /**
- * 获取作品的所有会话列表
+ * 获取所有会话列表（本地 API）
  */
-export async function getChatSessions(
-  workId: string
-): Promise<ChatSessionsResponse> {
+export async function getChatSessions(): Promise<ChatSessionsResponse> {
   const response = await apiClient.get<ChatSessionsResponse>(
-    `/api/ws-agent/chat/sessions`,
-    {
-      params: { work_id: workId }
-    }
+    `/api/project/chat/sessions`
   )
   return response.data
 }

@@ -9,15 +9,14 @@ import asyncio
 import uuid
 from typing import Dict, List, Any, Optional
 from datetime import datetime
+from pathlib import Path
 
 from app.core.logging_config import get_logger
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.deepseek_service import DeepSeekService
 from app.db.session import SessionLocal
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
-from app.services.summary.index_store import IndexStore
-from app.services.summary.extraction_models import L1ExtractionResult
-from pydantic import ValidationError
+from app.services.summary.l1_index_store import L1IndexStore  # ✅ 使用新的存储类
 from app.services.summary.extraction_models import L1ExtractionResult
 from pydantic import ValidationError
 
@@ -27,11 +26,16 @@ logger = get_logger(__name__)
 class UnifiedIndexExtractor:
     """统一索引提取器（一次LLM调用）"""
     
-    def __init__(self, work_id: str, max_concurrency: int = 50):
-        self.work_id = work_id
+    def __init__(self, project_path: Path, max_concurrency: int = 50):
+        self.project_path = project_path
+        
+        # 从项目配置获取 work_id
+        from app.api.endpoints.global_index import _get_work_id_from_project
+        self.work_id = _get_work_id_from_project(project_path)
+        
         self.kuzu_client = None
         self.llm_service = None
-        self.index_store = IndexStore(work_id)  # ✅ 添加 L1 存储
+        self.l1_store = L1IndexStore(project_path)
         self.api_semaphore = asyncio.Semaphore(max_concurrency)
         
     async def initialize(self):
@@ -58,8 +62,6 @@ class UnifiedIndexExtractor:
         Returns:
             原始L1数据（未保存）
         """
-        logger.info(f"📖 开始提取 L1: {chapter_id} ({chapter_title})")
-        
         # 确保初始化
         if not self.kuzu_client or not self.llm_service:
             await self.initialize()
@@ -218,8 +220,8 @@ class UnifiedIndexExtractor:
                 "chunk_map": l1_data.get('chunk_map', {})
             }
             
-            # 6. 保存原子单元到 ~/.novelai
-            self.index_store.save_l1(atomic_unit)
+            # 6. 保存原子单元到项目目录
+            self.l1_store.save_l1(atomic_unit)
             
             # 7. 写入KuzuDB（骨架数据，用于查询）
             await self._write_skeleton_to_kuzu(

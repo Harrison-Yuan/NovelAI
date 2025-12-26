@@ -9,17 +9,13 @@ from app.core.logging_config import get_logger
 from app.services.knowledge_graph.faiss_chapter_store import get_chapter_store
 from app.services.search.embedding_service import get_embedding_service
 from app.tools.decorators import tool  # ✅ 导入 tool 装饰器
-from app.novel_tools.tool_registry import get_tool_metadata  # ✅ 导入元数据
 
 logger = get_logger(__name__)
 
 
-# ✅ 从 registry 获取元数据
-_metadata_chapter_content = get_tool_metadata("query_chapter_content")
-
 @tool(
-    name=_metadata_chapter_content.name,
-    description=_metadata_chapter_content.description
+    name="query_chapter_content",
+    description="查询章节内容。使用语义搜索找到与问题最相关的章节摘要。适用于：查找特定情节、了解章节内容、定位事件发生的章节等。"
 )
 async def query_chapter_content(
     query: str,
@@ -79,12 +75,9 @@ async def query_chapter_content(
         return f"❌ 查询失败: {str(e)}"
 
 
-# ✅ 从 registry 获取元数据
-_metadata_conflicts = get_tool_metadata("query_conflicts")
-
 @tool(
-    name=_metadata_conflicts.name,
-    description=_metadata_conflicts.description
+    name="query_conflicts",
+    description="查询矛盾信息。使用语义搜索找到与问题最相关的矛盾。适用于：查找特定类型的矛盾、了解矛盾发展、分析冲突等。"
 )
 async def query_conflicts(
     query: str,

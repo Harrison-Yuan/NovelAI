@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.endpoints import (
-    users, works, chapters, characters, character_relationships,
+    users, works, characters, character_relationships,
     worldbuilding, outline_extraction, novel_import, auto_detection,  # index_management 已删除
     filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, agent_query, project  # ✅ 添加 project
 )
@@ -20,7 +20,7 @@ api_router.include_router(auth_proxy.router, prefix="/users", tags=["auth-proxy"
 api_router.include_router(users.router, prefix="/users", tags=["users"])
 api_router.include_router(works_simple.router, prefix="/works-simple", tags=["works-simple"])  # 简化的作品接口（支持卷和章节）
 api_router.include_router(works.router, prefix="/works", tags=["works"])
-api_router.include_router(chapters.router, tags=["chapters"])  # 章节和卷管理
+
 api_router.include_router(materials.router, prefix="/materials", tags=["materials"])
 api_router.include_router(outlines.router, prefix="/outlines", tags=["outlines"])
 api_router.include_router(outline_import.router, prefix="/outline", tags=["outline-import"])

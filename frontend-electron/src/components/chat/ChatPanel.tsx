@@ -29,7 +29,7 @@ export function ChatPanel() {
     setSelectedModel,
   } = useChatStore()
 
-  const { currentNovel, currentChapter, loadVolumesAndChapters, updateChapterContent } = useNovelStore()
+  const { currentNovel, currentChapter, updateChapterContent } = useNovelStore()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionRefreshTrigger, setSessionRefreshTrigger] = useState(0)
@@ -70,8 +70,7 @@ export function ChatPanel() {
       // Agent 操作了章节，刷新章节树
       console.log('📚 onChapterUpdate triggered, currentNovel:', currentNovel?.id)
       if (currentNovel?.id) {
-        console.log('🔄 Loading volumes and chapters for novel:', currentNovel.id)
-        loadVolumesAndChapters(currentNovel.id)
+        console.log('📖 本地项目：章节已在内存中')
       } else {
         console.warn('⚠️ No current novel, cannot refresh chapter tree')
       }
@@ -85,10 +84,7 @@ export function ChatPanel() {
 
       if (isComplete) {
         console.log('✅ 章节内容生成完成')
-        // 刷新章节树（更新字数等信息）
-        if (currentNovel?.id) {
-          loadVolumesAndChapters(currentNovel.id)
-        }
+        // 本地项目：章节已在内存中，无需刷新
       }
     }
   })
@@ -111,10 +107,10 @@ export function ChatPanel() {
   // 加载对话历史
   useEffect(() => {
     const loadHistory = async () => {
-      if (!currentNovel?.id) return
+      if (!currentSessionId) return
 
       try {
-        const response = await getChatHistory(String(currentNovel.id), currentSessionId || undefined, 20)
+        const response = await getChatHistory(currentSessionId)
         if (response.success && response.data.messages.length > 0) {
           // 转换历史消息为 ChatMessage 格式
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
@@ -132,7 +128,7 @@ export function ChatPanel() {
     }
 
     loadHistory()
-  }, [currentNovel?.id])
+  }, [currentSessionId])
 
   // 自动调整 textarea 高度
   useEffect(() => {
@@ -199,12 +195,10 @@ export function ChatPanel() {
     // 清空当前消息
     setMessages([])
 
-    // 注意：currentSessionId 会在用户发送消息时自动更新
-
     // 如果选择了会话，加载该会话的历史
-    if (sessionId && currentNovel?.id) {
+    if (sessionId) {
       try {
-        const response = await getChatHistory(String(currentNovel.id), sessionId, 50)
+        const response = await getChatHistory(sessionId)
         if (response.success && response.data.messages.length > 0) {
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
             id: `history_${index}_${Date.now()}`,
@@ -259,7 +253,6 @@ export function ChatPanel() {
         {currentNovel?.id && (
           <div className="px-4 pb-3">
             <SessionSelector
-              workId={String(currentNovel.id)}
               currentSessionId={currentSessionId}
               onSessionChange={handleSessionChange}
               onNewSession={handleNewSession}

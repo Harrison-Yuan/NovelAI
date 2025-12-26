@@ -134,6 +134,30 @@ class DeepSeekService:
             completion_tokens = usage.get("completion_tokens", 0)
             total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
             
+            # ========== DeepSeek Prompt Cache 监测 ==========
+            # DeepSeek 返回的缓存字段
+            cache_hit_tokens = usage.get("prompt_cache_hit_tokens", 0)
+            cache_miss_tokens = usage.get("prompt_cache_miss_tokens", 0)
+            
+            # 如果有缓存数据，记录详细信息
+            if cache_hit_tokens > 0 or cache_miss_tokens > 0:
+                total_prompt_tokens = cache_hit_tokens + cache_miss_tokens
+                hit_rate = (cache_hit_tokens / total_prompt_tokens * 100) if total_prompt_tokens > 0 else 0
+                
+                # 计算成本节省
+                # 缓存命中：0.1元/百万token，未命中：1元/百万token
+                normal_cost = total_prompt_tokens * 1.0 / 1_000_000  # 正常价格
+                actual_cache_cost = (cache_hit_tokens * 0.1 + cache_miss_tokens * 1.0) / 1_000_000  # 实际价格
+                saved_cost = normal_cost - actual_cache_cost
+                
+                logger.info(
+                    f"📊 Prompt Cache 统计 | "
+                    f"命中: {cache_hit_tokens} tokens ({hit_rate:.1f}%) | "
+                    f"未命中: {cache_miss_tokens} tokens | "
+                    f"节省: ¥{saved_cost:.4f} (${saved_cost/7:.6f})"
+                )
+            # ================================================
+            
             # 计算成本
             cost = self._calculate_cost(prompt_tokens, completion_tokens)
             

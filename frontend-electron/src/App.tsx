@@ -6,7 +6,6 @@ import { EditorToolbar } from './components/layout/EditorToolbar'
 import { Sidebar } from './components/layout/Sidebar'
 import { RightToolbar } from './components/layout/RightToolbar'
 import { Dashboard } from './pages/Dashboard'
-import { HomePage } from './components/pages/HomePage'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { CharacterPanel } from './components/character/CharacterPanel'
@@ -18,7 +17,6 @@ import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { novelApi } from './api/novel.api'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 
@@ -29,12 +27,179 @@ function App() {
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
 
-  // 初始化：清理状态，确保从首页开始
+  // 初始化：尝试自动打开上次的项目
   useEffect(() => {
-    setCurrentNovel(null)
-    setCurrentChapter(null)
-    setCurrentView('dashboard')
+    const autoOpenLastProject = async () => {
+      const { lastOpenedProjectPath } = useNovelStore.getState()
+
+      if (!lastOpenedProjectPath) {
+        // 没有上次打开的项目，显示 Dashboard
+        console.log('📋 没有上次打开的项目，显示 Dashboard')
+        setCurrentView('dashboard')
+        return
+      }
+
+      try {
+        console.log(`🔄 尝试自动打开上次的项目: ${lastOpenedProjectPath}`)
+
+        // 调用后端 API 打开项目
+        const { apiClient } = await import('@/api/client')
+        const response = await apiClient.post('/api/project/open', {
+          project_path: lastOpenedProjectPath
+        })
+
+        if (response.data.success) {
+          const project = response.data.project
+
+          // 从本地文件系统读取章节列表
+          const { projectApi } = await import('@/api/project.api')
+          const chaptersData = await projectApi.getChapters()
+
+          if (chaptersData.success) {
+            // 构造章节列表
+            const chapters = chaptersData.chapters.map((ch: any) => ({
+              id: ch.id,
+              title: ch.title,
+              content: ch.content || '',
+              order: ch.order,
+              wordCount: ch.word_count || 0,
+              createdAt: ch.created_at || new Date().toISOString(),
+              updatedAt: ch.updated_at || new Date().toISOString(),
+              volumeId: ch.volume_id || null,
+              pending: false,
+            }))
+
+            // 构造 Novel 对象
+            const novel = {
+              id: project.work_id,
+              work_name: project.work_name,
+              novel_genre: '',
+              status: project.metadata?.status || 'draft',
+              total_words: chapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
+              cover_image: undefined,
+              chapters: chapters,
+              volumes: (project.volumes || []).map((v: any) => ({
+                id: v.id,
+                title: v.title,
+                order: v.order,
+                createdAt: v.created_at || new Date().toISOString(),
+                updatedAt: v.updated_at || new Date().toISOString(),
+                pending: false,
+              })),  // 支持卷
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              isLocal: project.is_local || false  // 标记是否为本地项目
+            }
+
+            // 设置当前作品并跳转到编辑页面
+            setCurrentNovel(novel)
+            console.log(`✅ 自动打开项目成功: ${project.work_name}，加载了 ${chapters.length} 个章节`)
+
+            // 延迟检查全局索引状态
+            setTimeout(() => checkAndStartGlobalIndex(), 2000)
+          }
+        }
+      } catch (error: any) {
+        console.error('❌ 自动打开项目失败:', error)
+        // 如果自动打开失败，显示 Dashboard
+        setCurrentView('dashboard')
+      }
+    }
+
+    autoOpenLastProject()
   }, [])
+
+  // 检查并启动全局索引
+  const checkAndStartGlobalIndex = async () => {
+    try {
+      const { apiClient } = await import('@/api/client')
+      const { lastOpenedProjectPath } = useNovelStore.getState()
+
+      // 如果没有项目路径，直接返回
+      if (!lastOpenedProjectPath) {
+        console.log('⚠️ 没有项目路径，跳过索引检查')
+        return
+      }
+
+      // 1. 检查索引统计
+      const statsResponse = await apiClient.get('/api/global-index/stats', {
+        params: { project_path: lastOpenedProjectPath }
+      })
+      const stats = statsResponse.data
+      const { total_chapters, l1_count } = stats
+
+      console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
+
+      // 2. 检查进度
+      const progressResponse = await apiClient.get('/api/global-index/progress', {
+        params: { project_path: lastOpenedProjectPath }
+      })
+      const progress = progressResponse.data
+
+      // 3. 如果有未完成的索引，提示用户是否继续
+      if (progress.status === 'building') {
+        const indexed = progress.progress?.l1?.indexed_chapters || 0
+        const total = progress.progress?.l1?.total_chapters || 0
+
+        const shouldResume = window.confirm(
+          `检测到未完成的索引（已索引 ${indexed}/${total} 章），是否继续？`
+        )
+
+        if (shouldResume) {
+          console.log('🔄 用户选择继续索引')
+          await apiClient.post('/api/global-index/resume', {}, {
+            params: { project_path: lastOpenedProjectPath }
+          })
+          console.log('✅ 索引续传已启动')
+        } else {
+          console.log('⏸️ 用户取消继续索引')
+        }
+      }
+      // 4. 如果有未索引的章节，提示创建/继续索引
+      else if (l1_count < total_chapters) {
+        const unindexed = total_chapters - l1_count
+
+        const shouldBuild = window.confirm(
+          `检测到 ${unindexed} 个未索引章节（共 ${total_chapters} 章）\n\n` +
+          `是否立即索引？\n\n` +
+          `全局索引可以帮助 AI 更好地理解作品内容。`
+        )
+
+        if (shouldBuild) {
+          console.log(`🚀 用户选择索引 ${unindexed} 个未索引章节`)
+          await apiClient.post('/api/global-index/build', {
+            arc_size: 10,
+            max_concurrency: 50
+          }, {
+            params: { project_path: lastOpenedProjectPath }
+          })
+          console.log('✅ 索引构建已启动')
+        } else {
+          console.log('⏸️ 用户取消索引')
+        }
+      }
+      // 5. 索引已完成
+      else {
+        console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
+      }
+
+    } catch (error) {
+      console.error('❌ 检查索引状态失败:', error)
+    }
+  }
+
+  // 监听当前作品变化，触发索引检查
+  useEffect(() => {
+    if (currentNovel && currentNovel.id) {
+      console.log('📌 检测到作品变化，准备检查索引:', currentNovel.work_name)
+      // 延迟检查，避免与项目打开冲突
+      const timer = setTimeout(() => {
+        checkAndStartGlobalIndex()
+      }, 2000)
+
+      return () => clearTimeout(timer)
+    }
+  }, [currentNovel?.id])
 
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {
@@ -66,30 +231,16 @@ function App() {
           updateChapterContent(currentChapter.id, content)
         }
 
-        // 检查是否是本地项目
-        const isLocalProject = !currentNovel.volumes || currentNovel.volumes.length === 0
+
 
         let backendWordCount = 0
         let updatedChapterData: any = null
 
-        if (isLocalProject) {
-          // 本地项目：保存到本地文件
-          const { projectApi } = await import('@/api/project.api')
-          const response = await projectApi.saveChapter(currentChapter.id, content)
-          backendWordCount = response.word_count || 0
-          console.log('📖 本地项目：章节已保存', currentChapter.id, backendWordCount, '字')
-        } else {
-          // 服务器项目：保存到服务器
-          const response = await novelApi.saveChapterContent(
-            currentNovel.id,
-            currentChapter.id,
-            content
-          )
-          backendWordCount = (response as any).word_count || response.wordCount || 0
-
-          // 刷新章节获取 mentionedCharacters
-          updatedChapterData = await novelApi.getChapter(currentNovel.id, currentChapter.id)
-        }
+        // 本地项目：保存到本地文件
+        const { projectApi } = await import('@/api/project.api')
+        const response = await projectApi.saveChapter(currentChapter.id, content)
+        backendWordCount = response.word_count || 0
+        console.log('📖 章节已保存', currentChapter.id, backendWordCount, '字')
 
         // 更新本地 store（不更新 content）
         const updatedChapter = {
@@ -139,8 +290,6 @@ function App() {
         <main className="flex-1 flex flex-col overflow-hidden">
           {currentView === 'dashboard' ? (
             <Dashboard />
-          ) : currentView === 'list' ? (
-            <HomePage />
           ) : currentView === 'outline-templates' ? (
             <OutlineTemplates />
           ) : currentView === 'outline-detail' ? (

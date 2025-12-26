@@ -40,12 +40,16 @@ def normalize_and_split(text: str) -> List[str]:
 
 def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tuple[str, List[Dict]]:
     """
-    构建优化的统一提取 Prompt（带段落哈希）
+    构建优化的统一提取 Prompt（优化缓存命中）
     
     核心理念：重骨架、轻血肉
     - 只提取导航数据，不提取渲染数据
     - 聚焦逻辑流转、状态变更、伏笔追踪
     - 每个数据项必须包含chunk_id和chunk_hash（原文坐标）
+    
+    优化策略：
+    - 固定指令在前（可被 DeepSeek 缓存，节省 90% 成本）
+    - 可变内容在后（每次不同）
     
     Args:
         chapter_text: 章节正文
@@ -80,13 +84,9 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
     # 3. 构建带编号的文本
     numbered_text = '\n\n'.join(numbered_lines)
     
-    return f"""你是小说分析助手。提取章节的核心骨架数据（用于导航定位，非详细描写）。
-
-## 章节内容
-标题：{chapter_title}
-
-正文（格式：[段落编号|段落哈希] 段落内容）：
-{numbered_text}
+    # ========== 固定部分（可缓存，约 2500 tokens）==========
+    # 注意：这部分内容在所有章节提取时都相同，会被 DeepSeek 缓存
+    FIXED_INSTRUCTION = """你是小说分析助手。提取章节的核心骨架数据（用于导航定位，非详细描写）。
 
 ## 提取要求
 
@@ -323,8 +323,22 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 4. **relations必须关联event_id**
 5. **严格JSON格式**，不要添加注释
 
-请输出JSON：
-""", chunk_map
+---
+
+## 待分析章节
+
+"""
+    
+    # ========== 可变部分（不可缓存，每次不同）==========
+    variable_content = f"""标题：{chapter_title}
+
+正文（格式：[段落编号|段落哈希] 段落内容）：
+{numbered_text}
+
+请输出JSON："""
+    
+    return FIXED_INSTRUCTION + variable_content, chunk_map
+
 
 
 def build_unified_extraction_prompt_legacy(chapter_text: str, chapter_title: str) -> str:

@@ -47,7 +47,7 @@ LOG_DIR = os.path.join(USER_DATA_DIR, "logs")
 # ==================== 项目路径 ====================
 
 # 项目根目录
-PROJECTS_ROOT = os.path.join(os.path.expanduser("~"), "Documents", "NovelAI Projects")
+PROJECTS_ROOT = os.path.join(os.path.expanduser("~"), "Documents", "NovelAI")
 
 
 def ensure_all_dirs():

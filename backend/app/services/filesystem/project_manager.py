@@ -29,14 +29,11 @@ class ProjectManager:
         初始化项目管理器
         
         Args:
-            projects_root: 项目根目录，默认为 ~/Documents/NovelAI Projects
+            projects_root: 项目根目录，默认使用统一配置
         """
         if projects_root is None:
-            projects_root = os.path.join(
-                os.path.expanduser("~"),
-                "Documents",
-                "NovelAI Projects"
-            )
+            from app.core.paths import PROJECTS_ROOT
+            projects_root = PROJECTS_ROOT
         
         self.projects_root = Path(projects_root)
         self.projects_root.mkdir(parents=True, exist_ok=True)

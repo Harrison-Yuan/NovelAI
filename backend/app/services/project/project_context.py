@@ -18,13 +18,18 @@ class ProjectContext:
     """项目上下文（单例）"""
     
     _instance = None
-    _current_project_path: Optional[Path] = None
-    _project_config: Optional[Dict] = None
     
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
+    
+    def __init__(self):
+        # 只在第一次创建时初始化
+        if not hasattr(self, '_initialized'):
+            self._current_project_path: Optional[Path] = None
+            self._project_config: Optional[Dict] = None
+            self._initialized = True
     
     def open_project(self, project_path: str) -> bool:
         """
@@ -148,10 +153,14 @@ class ProjectContext:
         if not chat_dir:
             return
         
+        # 确保目录存在
+        chat_dir.mkdir(parents=True, exist_ok=True)
+        
         # 按会话ID保存
         session_file = chat_dir / f"{session_id}.json"
         
         # 读取已有消息
+        is_new_session = not session_file.exists()
         session_data = {
             "session_id": session_id,
             "created_at": datetime.now().isoformat(),
@@ -159,7 +168,7 @@ class ProjectContext:
             "messages": []
         }
         
-        if session_file.exists():
+        if not is_new_session:
             with open(session_file, 'r', encoding='utf-8') as f:
                 session_data = json.load(f)
         
@@ -169,6 +178,12 @@ class ProjectContext:
             "timestamp": datetime.now().isoformat()
         })
         session_data["updated_at"] = datetime.now().isoformat()
+        
+        # 如果是第一条用户消息且没有标题，生成标题
+        if is_new_session and message.get("role") == "user" and not session_data.get("title"):
+            title = self._generate_simple_title(message.get("content", ""))
+            session_data["title"] = title
+            logger.info(f"📝 为新会话生成标题: {title}")
         
         # 保存
         with open(session_file, 'w', encoding='utf-8') as f:
@@ -208,7 +223,7 @@ class ProjectContext:
         列出所有会话
         
         Returns:
-            会话列表（包含session_id, created_at, updated_at, message_count）
+            会话列表（包含session_id, title, created_at, updated_at, message_count）
         """
         if not self.is_project_open():
             return []
@@ -224,6 +239,7 @@ class ProjectContext:
                     data = json.load(f)
                     sessions.append({
                         "session_id": data.get("session_id", session_file.stem),
+                        "title": data.get("title", "新对话"),  # 添加标题字段
                         "created_at": data.get("created_at", ""),
                         "updated_at": data.get("updated_at", ""),
                         "message_count": len(data.get("messages", []))
@@ -234,6 +250,29 @@ class ProjectContext:
         # 按更新时间倒序排列
         sessions.sort(key=lambda x: x["updated_at"], reverse=True)
         return sessions
+    
+    def _generate_simple_title(self, first_message: str) -> str:
+        """
+        根据第一条消息生成简单标题
+        
+        Args:
+            first_message: 第一条用户消息
+            
+        Returns:
+            生成的标题（最多20个字）
+        """
+        if not first_message:
+            return "新对话"
+        
+        # 清理消息内容
+        content = first_message.strip()
+        
+        # 如果消息很短，直接使用
+        if len(content) <= 20:
+            return content
+        
+        # 否则截取前20个字并添加省略号
+        return content[:20] + "..."
     
     def _validate_project(self, project_path: Path) -> bool:
         """验证项目"""
@@ -246,10 +285,93 @@ class ProjectContext:
         
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                config = json.load(f)
+            
+            # 向后兼容：如果配置中没有 volumes 字段，自动添加
+            if "volumes" not in config:
+                config["volumes"] = []
+                logger.info(f"📝 为旧项目添加 volumes 字段")
+                # 保存更新后的配置
+                try:
+                    with open(config_path, 'w', encoding='utf-8') as f:
+                        json.dump(config, f, ensure_ascii=False, indent=4)
+                except Exception as e:
+                    logger.warning(f"⚠️ 保存更新后的配置失败: {e}")
+            
+            return config
         except Exception as e:
             logger.error(f"❌ 加载配置失败: {e}")
             return None
+    
+    # ==================== 索引进度管理 ====================
+    
+    def get_index_progress_file(self) -> Optional[Path]:
+        """获取索引进度文件路径"""
+        if not self._current_project_path:
+            return None
+        return self._current_project_path / ".novelai" / "index_progress.json"
+    
+    def save_index_progress(self, progress: Dict) -> None:
+        """
+        保存索引进度
+        
+        Args:
+            progress: 进度数据
+        """
+        try:
+            progress_file = self.get_index_progress_file()
+            if not progress_file:
+                logger.error("项目未打开，无法保存索引进度")
+                return
+            
+            # 确保目录存在
+            progress_file.parent.mkdir(parents=True, exist_ok=True)
+            
+            # 添加时间戳
+            progress["last_updated"] = datetime.now().isoformat()
+            
+            # 保存到文件
+            with open(progress_file, 'w', encoding='utf-8') as f:
+                json.dump(progress, f, indent=2, ensure_ascii=False)
+            
+            logger.debug(f"索引进度已保存: {progress_file}")
+        
+        except Exception as e:
+            logger.error(f"保存索引进度失败: {e}", exc_info=True)
+            raise
+    
+    def load_index_progress(self) -> Optional[Dict]:
+        """
+        加载索引进度
+        
+        Returns:
+            进度数据，如果不存在返回 None
+        """
+        try:
+            progress_file = self.get_index_progress_file()
+            if not progress_file or not progress_file.exists():
+                return None
+            
+            with open(progress_file, 'r', encoding='utf-8') as f:
+                progress = json.load(f)
+            
+            logger.debug(f"索引进度已加载: {progress_file}")
+            return progress
+        
+        except Exception as e:
+            logger.error(f"加载索引进度失败: {e}", exc_info=True)
+            return None
+    
+    def clear_index_progress(self) -> None:
+        """清除索引进度文件"""
+        try:
+            progress_file = self.get_index_progress_file()
+            if progress_file and progress_file.exists():
+                progress_file.unlink()
+                logger.info(f"索引进度已清除: {progress_file}")
+        
+        except Exception as e:
+            logger.error(f"清除索引进度失败: {e}", exc_info=True)
 
 
 # 全局单例

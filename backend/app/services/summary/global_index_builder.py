@@ -7,6 +7,7 @@
 import asyncio
 from typing import List, Dict
 from datetime import datetime
+from pathlib import Path
 
 from app.core.logging_config import get_logger
 from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
@@ -26,19 +27,27 @@ logger = get_logger(__name__)
 class GlobalIndexBuilder:
     """全局索引构建器"""
     
-    def __init__(self, work_id: str, max_concurrency: int = 50):
-        self.work_id = work_id
+    def __init__(self, project_path: Path, max_concurrency: int = 50):
+        self.project_path = project_path  # 本地项目路径
         self.max_concurrency = max_concurrency
         
-        # 初始化各层存储
-        self.l1_store = L1IndexStore(work_id)
-        self.l2_store = L2ArcStore(work_id)
-        self.l3_store = L3GlobalStore(work_id)
+        # 从项目配置获取 work_id
+        from app.api.endpoints.global_index import _get_work_id_from_project
+        self.work_id = _get_work_id_from_project(project_path)
+        
+        logger.info(f"📂 项目路径: {project_path}")
+        logger.info(f"📂 work_id: {self.work_id}")
+        
+        # ========== 使用项目路径初始化存储 ==========
+        self.l1_store = L1IndexStore(project_path)
+        self.l2_store = L2ArcStore(project_path)
+        self.l3_store = L3GlobalStore(project_path)
         
         # 初始化提取器和聚合器
-        self.extractor = UnifiedIndexExtractor(work_id, max_concurrency)
-        self.graph_aggregator = GraphAggregator(work_id)
-        self.l2_extractor = L2ArcExtractor(work_id)  # 新增：L2 LLM提取器
+        self.extractor = UnifiedIndexExtractor(project_path, max_concurrency)
+        self.graph_aggregator = GraphAggregator(self.work_id)
+        self.l2_extractor = L2ArcExtractor(self.work_id)
+
     
     async def build_complete_index(
         self,
@@ -63,12 +72,64 @@ class GlobalIndexBuilder:
             await self.extractor.initialize()
             await self.graph_aggregator.initialize()
             
-            # Phase 1: 构建 L1 层（并行提取）
+            # Phase 1: 构建 L1 层（增量提取 + 缺失检测）
             logger.info(f"\n{'='*60}")
-            logger.info(f"Phase 1: L1 层提取 ({len(chapters)} 章)")
+            logger.info(f"Phase 1: L1 层提取（增量 + 缺失检测）")
             logger.info(f"{'='*60}")
             
-            l1_data = await self._build_l1_layer(chapters)
+            # 检测未索引的章节
+            unindexed_chapters = []
+            missing_chapter_info = []  # 记录缺失章节信息
+            
+            for chapter in chapters:
+                chapter_id = chapter["id"]
+                if not self.l1_store.exists(chapter_id):
+                    unindexed_chapters.append(chapter)
+                    missing_chapter_info.append({
+                        "order": chapter["order"],
+                        "id": chapter_id,
+                        "title": chapter["title"]
+                    })
+            
+            indexed_count = len(chapters) - len(unindexed_chapters)
+            
+            # 详细的索引状态报告
+            logger.info(f"\n📊 索引状态检查:")
+            logger.info(f"  - 总章节数: {len(chapters)}")
+            logger.info(f"  - 已索引: {indexed_count}")
+            logger.info(f"  - 待索引: {len(unindexed_chapters)}")
+            
+            if missing_chapter_info:
+                logger.info(f"\n🔍 缺失章节详情:")
+                
+                # 按章节顺序排序
+                missing_chapter_info.sort(key=lambda x: x["order"])
+                
+                # 显示缺失章节（最多显示前 10 个）
+                display_count = min(10, len(missing_chapter_info))
+                for i in range(display_count):
+                    info = missing_chapter_info[i]
+                    logger.info(f"  - 第 {info['order']} 章: {info['id']} ({info['title']})")
+                
+                if len(missing_chapter_info) > 10:
+                    logger.info(f"  - ... 还有 {len(missing_chapter_info) - 10} 个缺失章节")
+                
+                # 统计缺失章节分布
+                total = len(chapters)
+                early_missing = sum(1 for info in missing_chapter_info if info["order"] <= total * 0.33)
+                mid_missing = sum(1 for info in missing_chapter_info if total * 0.33 < info["order"] <= total * 0.66)
+                late_missing = sum(1 for info in missing_chapter_info if info["order"] > total * 0.66)
+                
+                logger.info(f"\n📈 缺失分布:")
+                logger.info(f"  - 前期 (1-{int(total*0.33)}章): {early_missing} 个")
+                logger.info(f"  - 中期 ({int(total*0.33)+1}-{int(total*0.66)}章): {mid_missing} 个")
+                logger.info(f"  - 后期 ({int(total*0.66)+1}-{total}章): {late_missing} 个")
+                
+                logger.info(f"\n🚀 将 {len(unindexed_chapters)} 个缺失章节加入并发队列（并发数={self.max_concurrency}）...")
+                l1_data = await self._build_l1_layer(unindexed_chapters)
+            else:
+                logger.info("\n✅ 所有章节已索引，跳过 L1 提取")
+                l1_data = []
             
             # Phase 2: 构建 L2 层（剧情弧）
             logger.info(f"\n{'='*60}")
@@ -133,15 +194,61 @@ class GlobalIndexBuilder:
         # 并发执行
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
-        # 过滤错误
+        # 过滤错误并记录详细信息
         l1_data = []
+        failed_chapters = []
+        
         for i, result in enumerate(results):
             if isinstance(result, Exception):
-                logger.error(f"❌ 章节 {chapters[i]['id']} 提取失败: {result}")
+                chapter_info = chapters[i]
+                error_type = type(result).__name__
+                error_msg = str(result)
+                
+                # 记录失败的章节
+                failed_chapters.append({
+                    "id": chapter_info['id'],
+                    "order": chapter_info['order'],
+                    "title": chapter_info['title'],
+                    "error": error_msg
+                })
+                
+                # 详细的错误日志
+                logger.error(
+                    f"❌ 章节提取失败 | "
+                    f"ID: {chapter_info['id']} | "
+                    f"顺序: 第{chapter_info['order']}章 | "
+                    f"标题: {chapter_info['title'][:30]} | "
+                    f"错误类型: {error_type} | "
+                    f"原因: {error_msg}"
+                )
+                
+                # 如果需要调试，打印堆栈跟踪
+                if logger.level <= 10:  # DEBUG level
+                    import traceback
+                    logger.debug(f"堆栈跟踪:\n{''.join(traceback.format_exception(type(result), result, result.__traceback__))}")
             else:
                 l1_data.append(result)
         
-        logger.info(f"✅ L1 层完成: {len(l1_data)}/{len(chapters)} 成功")
+        # 汇总统计
+        success_count = len(l1_data)
+        failed_count = len(failed_chapters)
+        total_count = len(chapters)
+        success_rate = (success_count / total_count * 100) if total_count > 0 else 0
+        
+        logger.info(
+            f"✅ L1 层完成 | "
+            f"成功: {success_count}/{total_count} ({success_rate:.1f}%) | "
+            f"失败: {failed_count}"
+        )
+        
+        # 如果有失败的章节，显示失败摘要
+        if failed_chapters:
+            logger.warning(f"\n⚠️  失败章节摘要:")
+            for failed in failed_chapters[:10]:  # 最多显示前10个
+                logger.warning(f"  - 第{failed['order']}章 ({failed['id']}): {failed['error'][:100]}")
+            
+            if len(failed_chapters) > 10:
+                logger.warning(f"  - ... 还有 {len(failed_chapters) - 10} 个失败章节")
         
         return l1_data
     
@@ -150,80 +257,373 @@ class GlobalIndexBuilder:
         chapters: List[Dict],
         arc_size: int
     ) -> List[Dict]:
-        """构建 L2 层（剧情弧）- 并发LLM提取"""
+        """
+        构建 L2 层（剧情弧）- 两阶段流程
         
-        # 准备所有剧情弧任务
-        tasks = []
+        阶段1：Python 合并 L1 数据，生成初始 L2
+        阶段2：并发 LLM 提取，优化 L2 数据
+        """
+        
+        logger.info(f"\n📖 开始 L2 层构建（两阶段流程）")
+        logger.info(f"  - 总章节数: {len(chapters)}")
+        logger.info(f"  - 剧情弧大小: {arc_size} 章/弧")
+        logger.info(f"  - 预计剧情弧数: {(len(chapters) + arc_size - 1) // arc_size}")
+        
+        # ========== 阶段1：Python 合并 L1 数据 ==========
+        logger.info(f"\n{'='*60}")
+        logger.info(f"阶段1：Python 合并 L1 数据")
+        logger.info(f"{'='*60}")
+        
         arc_configs = []
+        initial_l2_arcs = []
         
         for i in range(0, len(chapters), arc_size):
             chunk = chapters[i:i+arc_size]
-            chunk_ids = [ch["id"] for ch in chunk]
             arc_id = f"arc_{i//arc_size + 1:03d}"
+            chunk_ids = [ch["id"] for ch in chunk]
             
+            logger.info(f"  合并剧情弧: {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']})")
+            
+            # Python 合并 L1 数据
+            initial_l2 = self._merge_l1_to_initial_l2(chunk, arc_id, chunk_ids)
+            
+            # 保存初始 L2 到本地
+            self.l2_store.save_l2(initial_l2)
+            
+            initial_l2_arcs.append(initial_l2)
             arc_configs.append({
                 "arc_id": arc_id,
                 "chunk_ids": chunk_ids,
-                "chunk": chunk
+                "chunk": chunk,
+                "initial_l2": initial_l2
             })
-            
-            logger.info(f"  准备剧情弧: {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']})")
-            
-            # 创建异步任务
+        
+        logger.info(f"\n✅ 阶段1完成：已生成 {len(initial_l2_arcs)} 个初始 L2 剧情弧")
+        
+        # ========== 阶段2：并发 LLM 提取 ==========
+        logger.info(f"\n{'='*60}")
+        logger.info(f"阶段2：LLM 提取优化（并发数=50）")
+        logger.info(f"{'='*60}")
+        
+        # 初始化 L2 提取器
+        if not hasattr(self, 'l2_extractor') or self.l2_extractor is None:
+            self.l2_extractor = L2ArcExtractor(self.work_id)
+            await self.l2_extractor.initialize()
+        
+        # 创建并发任务
+        tasks = []
+        for config in arc_configs:
             tasks.append(
-                self.l2_extractor.extract_arc_summary(
-                    chapter_ids=chunk_ids,
-                    arc_id=arc_id
+                self.l2_extractor.extract_arc(
+                    start_chapter=config["chunk"][0]["order"],
+                    end_chapter=config["chunk"][-1]["order"],
+                    arc_id=config["arc_id"]
                 )
             )
         
-        # 并发执行所有L2提取
         logger.info(f"\n🚀 并发提取 {len(tasks)} 个剧情弧...")
+        
+        # 并发执行（最大并发50）
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
         # 处理结果
         l2_arcs = []
+        failed_arcs = []
+        
+        # 创建错误目录（使用统一配置）
+        from app.services.summary.storage_config import StorageConfig
+        error_dir = StorageConfig.get_l2_errors_dir(self.project_path)
+        
         for i, (result, config) in enumerate(zip(results, arc_configs)):
             arc_id = config["arc_id"]
-            chunk_ids = config["chunk_ids"]
             
             if isinstance(result, Exception):
-                logger.error(f"❌ 剧情弧 {arc_id} 提取失败: {result}")
-                continue
-            
-            try:
-                arc_data = result
+                error_type = type(result).__name__
+                error_msg = str(result)
                 
-                # 保存L2数据到数据库
-                l2_arc_for_storage = {
+                # 保存错误信息到文件
+                error_data = {
                     "arc_id": arc_id,
-                    "chapter_range": (chunk_ids[0], chunk_ids[-1]),
-                    "chapter_count": len(chunk_ids),
-                    "graph_summary": {
-                        "key_events": arc_data.get("core_events", []),
-                        "core_persons": arc_data.get("core_persons", []),
-                        "relationships": arc_data.get("core_relationships", []),
-                        "causality_chain": arc_data.get("key_causality", [])
+                    "chapter_range": {
+                        "start": config["chunk"][0]["order"],
+                        "end": config["chunk"][-1]["order"]
                     },
-                    "text_summary": {
-                        "arc_conflict": arc_data.get("arc_summary", {}).get("arc_conflict", ""),
-                        "key_events": arc_data.get("core_events", []),
-                        "state_updates": arc_data.get("arc_summary", {}).get("state_updates", []),
-                        "keywords": arc_data.get("arc_summary", {}).get("keywords", [])
-                    }
+                    "error_type": error_type,
+                    "error_message": error_msg,
+                    "timestamp": datetime.now().isoformat(),
+                    "initial_l2_path": str(StorageConfig.get_l2_arcs_dir(self.project_path) / f"{arc_id}.json")
                 }
                 
-                self.l2_store.save_l2(l2_arc_for_storage)
-                l2_arcs.append(l2_arc_for_storage)
+                # 保存错误文件
+                error_file = error_dir / f"{arc_id}_error.json"
+                import json
+                with open(error_file, 'w', encoding='utf-8') as f:
+                    json.dump(error_data, f, ensure_ascii=False, indent=2)
                 
-                logger.info(f"    ✅ {arc_id}: {len(arc_data.get('core_events', []))}个核心事件")
+                failed_arcs.append({
+                    "arc_id": arc_id,
+                    "error": error_msg,
+                    "error_file": str(error_file)
+                })
                 
-            except Exception as e:
-                logger.error(f"❌ 剧情弧 {arc_id} 保存失败: {e}", exc_info=True)
+                logger.error(
+                    f"❌ 剧情弧提取失败 | "
+                    f"ID: {arc_id} | "
+                    f"章节: {config['chunk'][0]['order']}-{config['chunk'][-1]['order']} | "
+                    f"错误类型: {error_type} | "
+                    f"原因: {error_msg}"
+                )
+                logger.warning(f"  ⚠️  错误信息已保存到: {error_file}")
+                
+                # 不添加到 l2_arcs，跳过失败的剧情弧
+            else:
+                l2_arcs.append(result)
+                logger.info(f"    ✅ {arc_id}: 提取完成")
         
-        logger.info(f"✅ L2 层完成: {len(l2_arcs)}/{len(tasks)} 个剧情弧")
+        # 汇总统计
+        success_count = len(l2_arcs)
+        total_count = len(arc_configs)
+        failed_count = len(failed_arcs)
+        success_rate = (success_count / total_count * 100) if total_count > 0 else 0
+        
+        logger.info(
+            f"\n✅ L2 层完成 | "
+            f"成功: {success_count}/{total_count} ({success_rate:.1f}%) | "
+            f"失败: {failed_count}"
+        )
+        
+        if failed_arcs:
+            logger.warning(f"\n⚠️  失败剧情弧摘要:")
+            for failed in failed_arcs:
+                logger.warning(f"  - {failed['arc_id']}: {failed['error'][:100]}")
+                logger.warning(f"    错误文件: {failed['error_file']}")
         
         return l2_arcs
+    
+    def _merge_l1_to_initial_l2(
+        self,
+        chunk: List[Dict],
+        arc_id: str,
+        chunk_ids: List[str]
+    ) -> Dict:
+        """
+        Python 简单合并 L1 数据为初始 L2
+        
+        优化策略：
+        1. 事件 ID 重新映射（避免冲突）
+        2. 移除 chunk_ids 和 chunk_hashes（减少数据量）
+        3. 关系去重（相同的 source + target + type）
+        4. 人物去重但记录所有出现
+        5. 保留所有事件（重要性筛选交给 LLM）
+        6. 摘要保留顺序，不做处理
+        
+        Args:
+            chunk: L1 章节列表
+            arc_id: 剧情弧 ID
+            chunk_ids: 章节 ID 列表
+            
+        Returns:
+            初始 L2 数据（优化后）
+        """
+        # 从 L1 store 读取完整的 L1 数据
+        l1_data_list = []
+        for chapter_id in chunk_ids:
+            l1_data = self.l1_store.get_l1(chapter_id)
+            if l1_data:
+                l1_data_list.append(l1_data)
+        
+        # ========== 1. 合并事件（重新映射 ID + 移除 chunk 信息）==========
+        all_events = []
+        event_id_map = {}  # 旧 ID -> 新 ID 映射
+        event_counter = 1
+        
+        for l1 in l1_data_list:
+            tree_data = l1.get("tree_data", {})
+            events = tree_data.get("events", [])
+            chapter_id = l1.get("metadata", {}).get("chapter_id")
+            chapter_order = l1.get("metadata", {}).get("chapter_num")
+            
+            for event in events:
+                # 创建新的事件 ID（避免冲突）
+                old_id = event.get("id")
+                new_id = f"{arc_id}_evt_{event_counter:03d}"
+                old_full_id = f"{chapter_id}_{old_id}"
+                event_id_map[old_full_id] = new_id
+                event_counter += 1
+                
+                # 优化事件数据：移除 chunk 信息，保留核心字段
+                optimized_event = {
+                    "id": new_id,
+                    "original_id": old_id,  # 保留原始 ID 用于反向索引
+                    "summary": event.get("summary"),
+                    "type": event.get("type"),
+                    "importance": event.get("importance"),
+                    "participants": event.get("participants", []),
+                    "caused_by": event.get("caused_by"),  # 稍后更新
+                    "chapter_id": chapter_id,
+                    "chapter_order": chapter_order
+                }
+                all_events.append(optimized_event)
+        
+        # 更新 caused_by 引用（映射到新的事件 ID）
+        for event in all_events:
+            if event["caused_by"]:
+                old_ref = f"{event['chapter_id']}_{event['caused_by']}"
+                event["caused_by"] = event_id_map.get(old_ref)
+        
+        # ========== 2. 合并人物（去重 + 记录所有出现）==========
+        persons_dict = {}
+        for l1 in l1_data_list:
+            graph_data = l1.get("graph_data", {})
+            entities = graph_data.get("entities", [])
+            chapter_id = l1.get("metadata", {}).get("chapter_id")
+            chapter_order = l1.get("metadata", {}).get("chapter_num")
+            
+            for entity in entities:
+                if entity.get("type") != "Person":
+                    continue
+                
+                name = entity.get("name")
+                if name not in persons_dict:
+                    # 首次出现，创建记录
+                    persons_dict[name] = {
+                        "name": name,
+                        "type": "Person",
+                        "role": entity.get("role"),
+                        "importance": entity.get("importance", 0),
+                        "first_chapter": chapter_order,
+                        "appearances": [chapter_order]
+                    }
+                else:
+                    # 后续出现，更新信息
+                    # 取最高重要性
+                    persons_dict[name]["importance"] = max(
+                        persons_dict[name]["importance"],
+                        entity.get("importance", 0)
+                    )
+                    # 记录出现章节
+                    if chapter_order not in persons_dict[name]["appearances"]:
+                        persons_dict[name]["appearances"].append(chapter_order)
+        
+        # 添加出现次数统计
+        for person in persons_dict.values():
+            person["total_appearances"] = len(person["appearances"])
+        
+        all_persons = list(persons_dict.values())
+        
+        # ========== 3. 合并关系（去重，不聚合）==========
+        relationships_dict = {}
+        for l1 in l1_data_list:
+            graph_data = l1.get("graph_data", {})
+            relations = graph_data.get("relations", [])
+            chapter_id = l1.get("metadata", {}).get("chapter_id")
+            chapter_order = l1.get("metadata", {}).get("chapter_num")
+            
+            for rel in relations:
+                # 使用 (source, target, relation_type) 作为唯一键
+                key = (rel.get("source"), rel.get("target"), rel.get("relation_type"))
+                
+                if key not in relationships_dict:
+                    # 首次出现，保存关系
+                    relationships_dict[key] = {
+                        "source": rel.get("source"),
+                        "target": rel.get("target"),
+                        "relation_type": rel.get("relation_type"),
+                        "sentiment": rel.get("sentiment"),
+                        "chapter_id": chapter_id,
+                        "chapter_order": chapter_order
+                    }
+                # 后续出现的相同关系，直接跳过（不聚合）
+        
+        all_relationships = list(relationships_dict.values())
+        
+        # ========== 4. 合并状态变更（去重）==========
+        state_changes_dict = {}
+        for l1 in l1_data_list:
+            graph_data = l1.get("graph_data", {})
+            state_changes = graph_data.get("state_changes", [])
+            chapter_id = l1.get("metadata", {}).get("chapter_id")
+            chapter_order = l1.get("metadata", {}).get("chapter_num")
+            
+            for sc in state_changes:
+                # 使用 (entity, attribute) 作为唯一键
+                key = (sc.get("entity"), sc.get("attribute"))
+                
+                if key not in state_changes_dict:
+                    # 首次出现，保存状态变更
+                    state_changes_dict[key] = {
+                        "entity": sc.get("entity"),
+                        "attribute": sc.get("attribute"),
+                        "old_value": sc.get("old_value"),
+                        "new_value": sc.get("new_value"),
+                        "chapter_id": chapter_id,
+                        "chapter_order": chapter_order
+                    }
+                # 后续出现的相同状态变更，直接跳过
+        
+        all_state_changes = list(state_changes_dict.values())
+        
+        # ========== 5. 合并伏笔（保留所有）==========
+        all_open_loops = []
+        for l1 in l1_data_list:
+            graph_data = l1.get("graph_data", {})
+            open_loops = graph_data.get("open_loops", [])
+            chapter_id = l1.get("metadata", {}).get("chapter_id")
+            chapter_order = l1.get("metadata", {}).get("chapter_num")
+            
+            for loop in open_loops:
+                loop_with_chapter = {
+                    "description": loop.get("description"),
+                    "importance": loop.get("importance"),
+                    "chapter_id": chapter_id,
+                    "chapter_order": chapter_order
+                }
+                all_open_loops.append(loop_with_chapter)
+        
+        # ========== 6. 收集所有摘要（保留顺序，不做处理）==========
+        all_summaries = []
+        for l1 in l1_data_list:
+            tree_data = l1.get("tree_data", {})
+            summary_data = {
+                "chapter_id": l1.get("metadata", {}).get("chapter_id"),
+                "chapter_order": l1.get("metadata", {}).get("chapter_num"),
+                "chapter_title": l1.get("metadata", {}).get("chapter_title"),
+                "one_line_summary": tree_data.get("one_line_summary"),
+                "detailed_summary": tree_data.get("detailed_summary"),
+                "keywords": tree_data.get("keywords", [])
+            }
+            all_summaries.append(summary_data)
+        
+        # 构建初始 L2（优化后的数据）
+        initial_l2 = {
+            "arc_id": arc_id,
+            "chapter_range": (chunk_ids[0], chunk_ids[-1]),  # 起止范围
+            "chapter_count": len(chunk_ids),  # 章节数量
+            
+            # 优化后的原始数据
+            "raw_data": {
+                "events": all_events,  # 已重新映射 ID，移除 chunk 信息
+                "persons": all_persons,  # 已去重，记录所有出现
+                "relationships": all_relationships,  # 已去重
+                "state_changes": all_state_changes,  # 已去重
+                "open_loops": all_open_loops,  # 保留所有
+                "summaries": all_summaries  # 保留顺序
+            },
+            
+            # 统计信息
+            "stats": {
+                "total_events": len(all_events),
+                "unique_persons": len(all_persons),
+                "unique_relationships": len(all_relationships),
+                "unique_state_changes": len(all_state_changes),
+                "total_open_loops": len(all_open_loops)
+            },
+            
+            "extracted_at": datetime.now().isoformat(),
+            "is_initial": True
+        }
+        
+        return initial_l2
     
     async def _build_l3_layer(self, l2_arcs: List[Dict]) -> Dict:
         """构建 L3 层（全局大纲）"""

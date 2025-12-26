@@ -1,172 +1,88 @@
 """
-L2剧情弧存储服务
-保存L2剧情弧到 ~/.novelai/works/{work_id}/l2_arcs/
-使用分组目录：0-99, 100-199, 200-299...
+L2 剧情弧存储（JSON 文件）
+
+保存 L2 剧情弧数据到统一存储目录
 """
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional, List
+from datetime import datetime
 import logging
+
+from app.services.summary.storage_config import StorageConfig
 
 logger = logging.getLogger(__name__)
 
 
 class L2ArcStore:
-    """L2剧情弧存储（使用分组目录）"""
+    """L2 剧情弧存储（JSON 文件）"""
     
-    def __init__(self, work_id: str):
-        self.work_id = work_id
-        
-        # 使用用户主目录的 .novelai 文件夹
-        home = Path.home()
-        self.base_dir = home / ".novelai" / "works" / work_id
-        self.l2_dir = self.base_dir / "l2_arcs"
-        
-        # 创建基础目录
-        self.l2_dir.mkdir(parents=True, exist_ok=True)
-        
-        logger.info(f"✅ L2剧情弧存储初始化: {self.l2_dir}")
-    
-    def _get_group_dir(self, start_chapter: int) -> Path:
+    def __init__(self, project_path: Path):
         """
-        获取剧情弧的分组目录
+        初始化 L2 剧情弧存储
         
         Args:
-            start_chapter: 起始章节号
-            
-        Returns:
-            分组目录路径（如 0-99, 100-199）
+            project_path: 本地项目路径
         """
-        group_start = (start_chapter // 100) * 100
-        group_end = group_start + 99
-        group_name = f"{group_start}-{group_end}"
+        self.project_path = project_path
+        self.arcs_dir = StorageConfig.get_l2_arcs_dir(project_path)
         
-        group_dir = self.l2_dir / group_name
-        group_dir.mkdir(parents=True, exist_ok=True)
-        
-        return group_dir
+        logger.info(f"✅ L2 剧情弧存储初始化: {self.arcs_dir}")
     
-    def save_arc(self, l2_arc: Dict) -> None:
-        """
-        保存L2剧情弧（使用分组目录）
-        
-        Args:
-            l2_arc: L2剧情弧数据
-        """
+    def _get_arc_file(self, arc_id: str) -> Path:
+        """获取剧情弧文件路径"""
+        return self.arcs_dir / f"{arc_id}.json"
+    
+    def save_l2(self, l2_data: Dict):
+        """保存 L2 剧情弧数据"""
         try:
-            arc_id = l2_arc['arc_id']
-            start_chapter = l2_arc['metadata']['start_chapter']
+            arc_id = l2_data.get("arc_id", "unknown")
+            filepath = self._get_arc_file(arc_id)
             
-            # 获取分组目录
-            group_dir = self._get_group_dir(start_chapter)
-            
-            # 保存文件
-            filepath = group_dir / f"{arc_id}.json"
+            # 添加时间戳
+            if "created_at" not in l2_data:
+                l2_data["created_at"] = datetime.now().isoformat()
             
             with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(l2_arc, f, ensure_ascii=False, indent=2)
+                json.dump(l2_data, f, ensure_ascii=False, indent=2)
             
-            logger.info(f"💾 L2剧情弧已保存: {filepath}")
+            logger.info(f"✅ L2 剧情弧保存成功: {arc_id}")
             
         except Exception as e:
-            logger.error(f"❌ 保存L2剧情弧失败: {e}", exc_info=True)
+            logger.error(f"❌ L2 剧情弧保存失败: {e}", exc_info=True)
             raise
     
-    def get_arc(self, arc_id: str) -> Optional[Dict]:
-        """
-        获取L2剧情弧
+    def get_l2(self, arc_id: str) -> Optional[Dict]:
+        """获取 L2 剧情弧数据"""
+        filepath = self._get_arc_file(arc_id)
         
-        Args:
-            arc_id: 剧情弧ID
-            
-        Returns:
-            L2剧情弧数据，如果不存在返回None
-        """
-        try:
-            # 遍历所有分组目录查找
-            for group_dir in self.l2_dir.glob("*-*"):
-                if not group_dir.is_dir():
-                    continue
-                
-                filepath = group_dir / f"{arc_id}.json"
-                if filepath.exists():
-                    with open(filepath, 'r', encoding='utf-8') as f:
-                        return json.load(f)
-            
+        if not filepath.exists():
             return None
-                
+        
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                return json.load(f)
         except Exception as e:
-            logger.error(f"❌ 读取L2剧情弧失败: {e}", exc_info=True)
+            logger.error(f"❌ 读取 L2 剧情弧失败: {arc_id}, 错误: {e}")
             return None
     
-    def get_all_arcs(self) -> List[Dict]:
-        """
-        获取所有L2剧情弧（按起始章节排序）
-        
-        Returns:
-            L2剧情弧列表
-        """
+    def get_all_l2(self) -> List[Dict]:
+        """获取所有 L2 剧情弧"""
         try:
             arcs = []
+            for filepath in sorted(self.arcs_dir.glob("arc_*.json")):
+                with open(filepath, 'r', encoding='utf-8') as f:
+                    arc_data = json.load(f)
+                    arcs.append(arc_data)
             
-            # 遍历所有分组目录
-            for group_dir in sorted(self.l2_dir.glob("*-*")):
-                if not group_dir.is_dir():
-                    continue
-                
-                # 读取该分组下的所有JSON文件
-                for filepath in sorted(group_dir.glob("arc_*.json")):
-                    with open(filepath, 'r', encoding='utf-8') as f:
-                        arc = json.load(f)
-                        arcs.append(arc)
-            
-            # 按起始章节排序
-            arcs.sort(key=lambda x: x['metadata']['start_chapter'])
-            
-            logger.info(f"📚 读取了{len(arcs)}个L2剧情弧")
-            
+            logger.info(f"📚 读取了 {len(arcs)} 个 L2 剧情弧")
             return arcs
             
         except Exception as e:
-            logger.error(f"❌ 读取L2剧情弧列表失败: {e}", exc_info=True)
+            logger.error(f"❌ 读取 L2 列表失败: {e}")
             return []
     
-    def delete_arc(self, arc_id: str) -> bool:
-        """
-        删除L2剧情弧
-        
-        Args:
-            arc_id: 剧情弧ID
-            
-        Returns:
-            是否删除成功
-        """
-        try:
-            # 遍历所有分组目录查找并删除
-            for group_dir in self.l2_dir.glob("*-*"):
-                if not group_dir.is_dir():
-                    continue
-                
-                filepath = group_dir / f"{arc_id}.json"
-                if filepath.exists():
-                    filepath.unlink()
-                    logger.info(f"🗑️  L2剧情弧已删除: {arc_id}")
-                    return True
-            
-            return False
-            
-        except Exception as e:
-            logger.error(f"❌ 删除L2剧情弧失败: {e}", exc_info=True)
-            return False
-    
-    def clear_all(self) -> None:
-        """清空所有L2剧情弧"""
-        try:
-            import shutil
-            if self.l2_dir.exists():
-                shutil.rmtree(self.l2_dir)
-                self.l2_dir.mkdir(parents=True, exist_ok=True)
-                logger.info(f"🗑️  已清空所有L2剧情弧")
-        except Exception as e:
-            logger.error(f"❌ 清空L2剧情弧失败: {e}", exc_info=True)
+    def get_indexed_count(self) -> int:
+        """获取已索引的剧情弧数量"""
+        return len(list(self.arcs_dir.glob("arc_*.json")))
