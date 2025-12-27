@@ -114,9 +114,16 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                 return True
         
         # 检查哈希ID参数（6位字母数字组合）
-        if param_name in {"id", "work_id", "chapter_id", "character_id", "volume_id", "category_id", "outline_id"}:
+        if param_name in {"id", "work_id", "character_id", "volume_id", "category_id", "outline_id"}:
             # 这些参数应该是6位字母数字组合
             if not re.match(r"^[a-zA-Z0-9]{6}$", param_value.strip()):
+                return True
+        
+        # chapter_id 特殊处理：允许 chapter_xxx_标题 格式
+        if param_name == "chapter_id":
+            # chapter_id 格式：chapter_数字_标题（可选）
+            # 不进行严格检查，只检查是否以 chapter_ 开头
+            if not param_value.startswith("chapter_"):
                 return True
         
         return False

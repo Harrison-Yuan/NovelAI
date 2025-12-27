@@ -17,7 +17,9 @@ export const projectApi = {
      * 获取单个章节的完整内容
      */
     getChapter: async (chapterId: string) => {
-        const response = await apiClient.get(`/api/project/chapters/${chapterId}`)
+        const response = await apiClient.get('/api/project/chapter', {
+            params: { chapter_id: chapterId }
+        })
         return response.data
     },
 

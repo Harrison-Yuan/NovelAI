@@ -488,10 +488,14 @@ export const useNovelStore = create<NovelState>()(
                   pending: false,
                 }
 
-                // 更新本地状态
+                // 更新本地状态（去重后添加）
                 set((s) => {
                   if (!s.currentNovel) return s
-                  const chapters = [...s.currentNovel.chapters, chapter].sort((a, b) => a.order - b.order)
+
+                  // 🔥 去重：先移除可能存在的同 ID 章节，再添加新章节
+                  const existingChapters = s.currentNovel.chapters.filter(ch => ch.id !== chapter.id)
+                  const chapters = [...existingChapters, chapter].sort((a, b) => a.order - b.order)
+
                   return {
                     currentNovel: {
                       ...s.currentNovel,
@@ -501,6 +505,7 @@ export const useNovelStore = create<NovelState>()(
                     currentChapter: chapter,
                   }
                 })
+
 
                 console.log('📖 本地项目：章节已创建', chapter.id)
                 return chapter

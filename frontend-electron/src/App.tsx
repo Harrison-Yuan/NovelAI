@@ -69,22 +69,29 @@ function App() {
               pending: false,
             }))
 
+            // 🔥 去重：确保没有重复的章节 ID
+            const uniqueChapters = chapters.filter((ch: any, index: number, self: any[]) =>
+              index === self.findIndex((c: any) => c.id === ch.id)
+            )
+
+            if (uniqueChapters.length < chapters.length) {
+              console.warn(`⚠️ 检测到重复章节，已去重: ${chapters.length} -> ${uniqueChapters.length}`)
+            }
+
             // 构造 Novel 对象
             const novel = {
               id: project.work_id,
               work_name: project.work_name,
               novel_genre: '',
               status: project.metadata?.status || 'draft',
-              total_words: chapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
+              total_words: uniqueChapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
               cover_image: undefined,
-              chapters: chapters,
+              chapters: uniqueChapters,
               volumes: (project.volumes || []).map((v: any) => ({
                 id: v.id,
                 title: v.title,
                 order: v.order,
                 createdAt: v.created_at || new Date().toISOString(),
-                updatedAt: v.updated_at || new Date().toISOString(),
-                pending: false,
               })),  // 支持卷
               created_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
@@ -93,7 +100,7 @@ function App() {
 
             // 设置当前作品并跳转到编辑页面
             setCurrentNovel(novel)
-            console.log(`✅ 自动打开项目成功: ${project.work_name}，加载了 ${chapters.length} 个章节`)
+            console.log(`✅ 自动打开项目成功: ${project.work_name}，加载了 ${uniqueChapters.length} 个章节`)
 
             // 延迟检查全局索引状态
             setTimeout(() => checkAndStartGlobalIndex(), 2000)

@@ -222,7 +222,6 @@ async def get_project_chapters():
                     try:
                         file_num = int(parts[1])  # chapter_001 中的 001
                         ch_num = file_num
-                        logger.debug(f"使用文件名序号: {filename} -> {file_num}")
                     except (ValueError, IndexError):
                         ch_num = 999999  # 无法提取序号，放到最后
                         logger.warning(f"无法提取序号: {filename}")
@@ -230,12 +229,25 @@ async def get_project_chapters():
                 # 使用完整的文件名（不含扩展名）作为章节 ID
                 chapter_id = filename
                 
+                # 🔥 计算准确字数（读取文件但不存储内容）
+                with open(chapter_file, 'r', encoding='utf-8') as f:
+                    full_content = f.read()
+                
+                # 提取实际内容（跳过标题和空行）
+                lines = full_content.split('\n')
+                if lines and lines[0].startswith('# '):
+                    actual_content = '\n'.join(lines[2:]) if len(lines) > 2 else ''
+                else:
+                    actual_content = full_content
+                
+                word_count = len(actual_content.strip())
+                
                 chapters.append({
                     "id": chapter_id,
                     "title": title,
                     "order": 0,  # 临时值，后面会重新分配
                     "chapter_number": ch_num,  # 用于排序
-                    "word_count": 0,  # 列表不返回字数
+                    "word_count": word_count,
                     "content": "",  # 列表不返回内容
                     "created_at": None,
                     "updated_at": None,
@@ -270,7 +282,7 @@ async def get_project_chapters():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/chapters/{chapter_id}")
+@router.get("/chapter")
 async def get_chapter(chapter_id: str):
     """
     获取单个章节的完整内容
