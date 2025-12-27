@@ -208,18 +208,25 @@ class ProjectContext:
             session_id: 会话ID
             message: 消息内容
         """
+        logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
+        
         if not self.is_project_open():
+            logger.warning(f"⚠️ 项目未打开,无法保存消息")
             return
         
         chat_dir = self.get_chat_history_dir()
         if not chat_dir:
+            logger.warning(f"⚠️ 无法获取chat_history目录")
             return
+        
+        logger.info(f"📂 chat_history目录: {chat_dir}")
         
         # 确保目录存在
         chat_dir.mkdir(parents=True, exist_ok=True)
         
         # 按会话ID保存
         session_file = chat_dir / f"{session_id}.json"
+        logger.info(f"💾 会话文件路径: {session_file}")
         
         # 读取已有消息
         is_new_session = not session_file.exists()
@@ -233,6 +240,9 @@ class ProjectContext:
         if not is_new_session:
             with open(session_file, 'r', encoding='utf-8') as f:
                 session_data = json.load(f)
+            logger.info(f"📖 读取已有会话,当前消息数: {len(session_data.get('messages', []))}")
+        else:
+            logger.info(f"🆕 创建新会话")
         
         # 添加新消息
         session_data["messages"].append({
@@ -250,6 +260,9 @@ class ProjectContext:
         # 保存
         with open(session_file, 'w', encoding='utf-8') as f:
             json.dump(session_data, f, ensure_ascii=False, indent=2)
+        
+        logger.info(f"✅ 消息已保存: {session_file}, 总消息数: {len(session_data['messages'])}")
+    
     
     def get_chat_history(self, session_id: str) -> Dict:
         """

@@ -498,7 +498,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
-      await chatApi.sendMessage(message, context, handleEvent)
+      // 从 chat store 获取当前 session_id
+      const { currentSessionId } = await import('@/stores/chat.store').then(m => m.useChatStore.getState())
+
+      // 将 session_id 添加到 context 中
+      const contextWithSession = {
+        ...context,
+        session_id: currentSessionId
+      }
+
+      await chatApi.sendMessage(message, contextWithSession, handleEvent)
     } catch (error) {
       console.error('Failed to send message:', error)
       if (options.onError) {

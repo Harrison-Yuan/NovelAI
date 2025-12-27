@@ -160,8 +160,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 setGraphLoading(true)
                 setError(null)
 
-                // 从 KùzuDB 加载关系图谱数据（按章节筛选）
-                const graphData = await getGraphRelationships(workId, selectedChapter)
+                // 从 KùzuDB 加载关系图谱数据(按章节筛选,限制数据量)
+                const graphData = await getGraphRelationships(workId, selectedChapter, 50, 100)
 
                 const nodes: GraphNode[] = graphData.nodes || []
                 const edges: GraphEdge[] = graphData.edges || []
@@ -181,6 +181,16 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     }
                 })
 
+                if (nodes.length === 0) {
+                    setError('暂无图谱数据')
+                    setLoading(false)
+                    return
+                }
+
+                // ✅ 数据量提示
+                if (nodes.length >= 50 || edges.length >= 100) {
+                    console.warn('⚠️ 数据量已达到限制,部分数据可能未显示')
+                }
                 // 检查是否有重复的节点 ID
                 const nodeIds = nodes.map(n => n.id)
                 const uniqueNodeIds = new Set(nodeIds)
@@ -314,10 +324,6 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 if (d.data.type === 'causality') {
                                     return RELATIONSHIP_COLORS.causality
                                 }
-                                // ✅ HasState 使用紫色虚线
-                                if (d.data.type === 'has_state') {
-                                    return NODE_COLORS.person_state.stroke
-                                }
                                 // 其他关系使用默认颜色
                                 return '#99ADD1'
                             },
@@ -328,13 +334,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 }
                                 return 2
                             },
-                            lineDash: (d: any) => {
-                                // ✅ HasState 使用虚线
-                                if (d.data.type === 'has_state') {
-                                    return [5, 5]
-                                }
-                                return undefined
-                            },
+                            lineDash: undefined,
                             endArrow: true,
                             labelText: (d: any) => d.data.label,
                             labelFill: '#666',
@@ -442,21 +442,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                     console.log('🖱️ 点击节点:', nodeData)
 
-                    // ✅ PersonState 节点显示详情
-                    if (nodeData.type === 'person_state') {
-                        const details = [
-                            `人物: ${nodeData.person_name}`,
-                            `等级: ${nodeData.level || '未知'}`,
-                            `性格: ${nodeData.personality || '未知'}`,
-                            `能力: ${nodeData.abilities || '未知'}`,
-                            `变化: ${nodeData.changes || '无'}`,
-                            `章节: ${nodeData.chapter_id || '未知'}`
-                        ].join('\n')
-
-                        alert(`人物状态详情\n\n${details}`)
-                    }
-                    // 其他节点类型也可以显示详情
-                    else if (nodeData.type === 'event') {
+                    // 事件节点显示详情
+                    if (nodeData.type === 'event') {
                         alert(`事件详情\n\n${nodeData.summary || nodeData.name}`)
                     }
                 })

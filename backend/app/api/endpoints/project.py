@@ -322,13 +322,29 @@ async def get_chapter(chapter_id: str):
         # 计算字数
         word_count = len(actual_content.strip())
         
+        # 🔥 检查 L1 索引状态
+        index_status = "unknown"  # unknown, indexed, not_indexed, failed
+        try:
+            from app.services.summary.storage_config import StorageConfig
+            l1_dir = StorageConfig.get_l1_index_dir(project_path)
+            l1_file = l1_dir / f"{chapter_id}.json"
+            
+            if l1_file.exists():
+                index_status = "indexed"
+            else:
+                index_status = "not_indexed"
+        except Exception as e:
+            logger.warning(f"检查索引状态失败: {e}")
+            index_status = "unknown"
+        
         return {
             "success": True,
             "chapter": {
                 "id": chapter_id,
                 "title": title,
                 "content": actual_content,
-                "word_count": word_count
+                "word_count": word_count,
+                "index_status": index_status  # 🔥 新增：索引状态
             }
         }
     

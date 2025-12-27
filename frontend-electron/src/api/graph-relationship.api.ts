@@ -34,7 +34,7 @@ export interface GraphEdge {
     id: string
     source: string
     target: string
-    type: 'interact' | 'located_at' | 'participated' | 'causality' | 'has_state'  // ✅ 新增类型
+    type: 'interact' | 'participated' | 'causality'  // ✅ 移除 located_at 和 has_state(已废弃)
     relationship_type: 'family' | 'friend' | 'enemy' | 'mentor' | 'lover' | 'causality' | 'other'  // ✅ 新增 causality
     relationship_label: string
     description: string
@@ -63,10 +63,27 @@ export const getChaptersWithGraph = async (workId: string) => {
 /**
  * 从 KùzuDB 获取作品的关系图谱数据
  * @param workId 作品 ID
- * @param chapterId 可选，筛选特定章节的图谱数据
+ * @param chapterId 可选,筛选特定章节的图谱数据
+ * @param chapterRange 可选,查询前N章的数据(如10表示前10章)
+ * @param maxNodes 最大节点数量(默认50),chapterRange时不生效
+ * @param maxEdges 最大边数量(默认100)
+ * @param sortBy 排序方式: 'importance'(重要性) 或 'chapter'(章节顺序),默认'importance'
  */
-export const getGraphRelationships = async (workId: string, chapterId?: string) => {
-    const params = chapterId ? { chapter_id: chapterId } : {}
+export const getGraphRelationships = async (
+    workId: string,
+    chapterId?: string,
+    chapterRange?: number,
+    maxNodes: number = 50,
+    maxEdges: number = 100,
+    sortBy: 'importance' | 'chapter' = 'importance'
+) => {
+    const params: any = {}
+    if (chapterId) params.chapter_id = chapterId
+    if (chapterRange) params.chapter_range = chapterRange
+    if (maxNodes) params.max_nodes = maxNodes
+    if (maxEdges) params.max_edges = maxEdges
+    if (sortBy) params.sort_by = sortBy
+
     const response = await apiClient.get(`/api/works/${workId}/graph-relationships`, { params })
     return response.data?.data || { nodes: [], edges: [], combos: [], total_nodes: 0, total_edges: 0 }
 }

@@ -14,6 +14,7 @@ export interface Chapter {
   volumeId?: string | null  // 6位UUID
   pending?: boolean  // 是否待同步
   mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
+  indexStatus?: 'indexed' | 'not_indexed' | 'failed' | 'unknown'  // L1数据提取状态
 }
 
 // 作品接口（本地项目）
@@ -151,11 +152,12 @@ export const useNovelStore = create<NovelState>()(
             if (response.success && response.chapter) {
               const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
               if (chapter) {
-                // 更新章节内容
+                // 更新章节内容和索引状态
                 const updatedChapter = {
                   ...chapter,
                   content: response.chapter.content,
-                  wordCount: response.chapter.word_count || 0
+                  wordCount: response.chapter.word_count || 0,
+                  indexStatus: response.chapter.index_status || 'unknown'  // 🔥 新增：索引状态
                 }
 
                 // 更新状态

@@ -15,7 +15,8 @@ from app.streaming.websocket_manager import connection_manager
 from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
-from app.langgraph_agent.memory_store import append_message, get_history, get_sessions
+# ✅ 使用项目本地存储替代SQLite
+from app.services.project.project_context import project_context
 # Cognee已移除，使用LangGraph原生记忆管理
 
 from app.api.deps import get_db, get_current_user, TokenUser
@@ -38,11 +39,11 @@ async def get_chat_history(
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    获取对话历史
+    获取对话历史（使用项目本地存储）
     
     Args:
         work_id: 作品ID
-        session_id: 会话ID（可选，如果不提供则返回该作品的所有历史）
+        session_id: 会话ID（可选）
         limit: 返回的消息数量（默认20条）
         
     Returns:
@@ -54,22 +55,47 @@ async def get_chat_history(
             f"📜 获取对话历史: user_id={user_id}, work_id={work_id}, "
             f"session_id={session_id}, limit={limit}"
         )
-        history = await get_history(
-            user_id, 
-            work_id, 
-            session_id=session_id,
-            limit=limit
-        )
-        logger.info(f"✅ 获取到 {len(history)} 条历史消息")
         
-        return {
-            "success": True,
-            "data": {
-                "messages": history,
-                "total": len(history),
-                "session_id": session_id
+        # ✅ 使用项目本地存储
+        if not session_id:
+            # 如果没有指定session_id,返回所有会话
+            sessions = project_context.list_chat_sessions()
+            all_messages = []
+            for sess in sessions[:5]:  # 最多返回5个会话
+                history_data = project_context.get_chat_history(sess["session_id"])
+                all_messages.extend(history_data.get("messages", []))
+            
+            # 限制数量
+            if limit and len(all_messages) > limit:
+                all_messages = all_messages[-limit:]
+            
+            return {
+                "success": True,
+                "data": {
+                    "messages": all_messages,
+                    "total": len(all_messages),
+                    "session_id": None
+                }
             }
-        }
+        else:
+            # 获取指定会话的历史
+            history_data = project_context.get_chat_history(session_id)
+            messages = history_data.get("messages", [])
+            
+            # 限制数量
+            if limit and len(messages) > limit:
+                messages = messages[-limit:]
+            
+            logger.info(f"✅ 获取到 {len(messages)} 条历史消息")
+            
+            return {
+                "success": True,
+                "data": {
+                    "messages": messages,
+                    "total": len(messages),
+                    "session_id": session_id
+                }
+            }
     except Exception as e:
         logger.error(f"获取对话历史失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -81,7 +107,7 @@ async def get_chat_sessions(
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    获取作品的所有对话会话列表
+    获取作品的所有对话会话列表（使用项目本地存储）
     
     Args:
         work_id: 作品ID
@@ -93,7 +119,8 @@ async def get_chat_sessions(
         user_id = str(current_user.id)
         logger.info(f"📋 获取会话列表: user_id={user_id}, work_id={work_id}")
         
-        sessions = await get_sessions(user_id, work_id)
+        # ✅ 使用项目本地存储
+        sessions = project_context.list_chat_sessions()
         logger.info(f"✅ 获取到 {len(sessions)} 个会话")
         
         return {
@@ -412,11 +439,17 @@ async def handle_agent_message(
         
         logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
         
-        # 保存用户消息到对话历史（按作品隔离，短期记忆）
+        # ✅ 保存用户消息到项目本地文件
         logger.info(f"💾 准备保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
         try:
-            await append_message(user_id, work_id, "user", user_input, session_id=session_id)
-            logger.info(f"✅ 用户消息已保存到数据库")
+            project_context.save_chat_message(
+                session_id=session_id,
+                message={
+                    "role": "user",
+                    "content": user_input
+                }
+            )
+            logger.info(f"✅ 用户消息已保存到项目本地")
         except Exception as save_error:
             logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
 
@@ -481,8 +514,9 @@ async def handle_agent_message(
         # 存储 db 和 user 到全局存储
         context_store.set(session_id, db, user)
         
-        # 获取对话历史（按作品隔离，最近10条）
-        conversation_history = await get_history(user_id, work_id, limit=10)
+        # ✅ 获取对话历史（从项目本地文件）
+        history_data = project_context.get_chat_history(session_id)
+        conversation_history = history_data.get("messages", [])[-10:]  # 最近10条
         
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
@@ -513,9 +547,19 @@ async def handle_agent_message(
                 if isinstance(node_output, dict) and "final_output" in node_output:
                     final_output = node_output["final_output"]
         
-        # 保存 AI 回复到对话历史（按作品隔离）
+        # ✅ 保存 AI 回复到项目本地文件
         if final_output:
-            await append_message(user_id, work_id, "assistant", final_output, session_id=session_id)
+            try:
+                project_context.save_chat_message(
+                    session_id=session_id,
+                    message={
+                        "role": "assistant",
+                        "content": final_output
+                    }
+                )
+                logger.info(f"✅ AI回复已保存到项目本地")
+            except Exception as save_error:
+                logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
 
             # 将 AI 回复写入 Cognee，作为可检索的世界观/剧情信息
             try:
@@ -710,21 +754,24 @@ async def sse_event_generator(
         # 创建一个轻量级用户对象用于 AgentContext
         user = TokenUser(id=user_id, email=None, name=None)
         
-        # 💾 保存用户消息到对话历史（后台执行，不阻塞响应）
-        work_id = context_data.get('work_id', '')
+        # ✅ 保存用户消息到项目本地文件
+        # 从当前打开的项目获取work_id(不依赖前端传递)
+        work_id = project_context.get_work_id()
         if work_id:
-            async def save_message():
-                try:
-                    logger.info(f"💾 后台保存用户消息: user_id={user_id}, work_id={work_id}")
-                    await append_message(user_id, work_id, "user", user_input, session_id=session_id)
-                    logger.info(f"✅ 用户消息已保存到数据库")
-                except Exception as save_error:
-                    logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
-            
-            # 创建后台任务，不等待完成
-            asyncio.create_task(save_message())
+            try:
+                logger.info(f"💾 保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
+                project_context.save_chat_message(
+                    session_id=session_id,
+                    message={
+                        "role": "user",
+                        "content": user_input
+                    }
+                )
+                logger.info(f"✅ 用户消息已保存到项目本地")
+            except Exception as save_error:
+                logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
         else:
-            logger.warning(f"⚠️  未提供 work_id，跳过保存消息")
+            logger.warning(f"⚠️  项目未打开，跳过保存消息")
         
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
@@ -749,6 +796,9 @@ async def sse_event_generator(
         current_phase = None
         phase_start_time = None
         
+        # ✅ 收集最终输出用于保存
+        final_output = ""
+        
         # 导入 AgentContext
         from app.langgraph_agent.context import AgentContext
         
@@ -771,6 +821,11 @@ async def sse_event_generator(
                 "recursion_limit": 100  # 增加递归限制，防止复杂任务超限
             }
         ):
+            # ✅ 收集最终输出
+            for node_output in event.values():
+                if isinstance(node_output, dict) and "final_output" in node_output:
+                    final_output = node_output["final_output"]
+            
             # 检查并转发内容流事件
             while not content_queue.empty():
                 try:
@@ -962,8 +1017,25 @@ async def sse_event_generator(
         if current_phase:
             yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
         
-        # 全局索引已移除，不再需要批量处理
+        # 全局索引已移除,不再需要批量处理
         # 双通道索引在章节提取时已完成索引
+        
+        # ✅ 保存AI回复到项目本地文件
+        # 从当前打开的项目获取work_id(不依赖前端传递)
+        work_id = project_context.get_work_id()
+        if work_id and final_output:
+            try:
+                logger.info(f"💾 保存AI回复到项目本地: session_id={session_id}, 长度={len(final_output)}")
+                project_context.save_chat_message(
+                    session_id=session_id,
+                    message={
+                        "role": "assistant",
+                        "content": final_output
+                    }
+                )
+                logger.info(f"✅ AI回复已保存")
+            except Exception as save_error:
+                logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
         
         # 发送 session_end 事件
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
@@ -975,7 +1047,6 @@ async def sse_event_generator(
     except Exception as e:
         logger.error(f"SSE stream error: {e}")
         yield sse_event("error", error=str(e))
-
 
     
     finally:

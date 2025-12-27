@@ -51,8 +51,8 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                 setLoading(true)
                 setError(null)
 
-                // 加载图谱数据
-                const graphData = await getGraphRelationships(workId, selectedChapter)
+                // 加载图谱数据(限制数据量避免卡顿)
+                const graphData = await getGraphRelationships(workId, selectedChapter, 50, 100)
 
                 // 提取事件节点
                 const events = graphData.nodes.filter((n: GraphNode) => n.type === 'event')

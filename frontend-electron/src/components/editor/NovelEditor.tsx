@@ -375,7 +375,37 @@ export function NovelEditor() {
           <span>字数: {wordCount.toLocaleString()}</span>
         </div>
         <div className="flex items-center gap-4">
-          <span>点击时间: 11</span>
+          {/* 索引状态指示器 */}
+          <div className="flex items-center gap-2">
+            <span>索引状态:</span>
+            <div className="flex items-center gap-1">
+              {/* 根据 indexStatus 动态显示不同颜色的点 */}
+              {currentChapter?.indexStatus === 'indexed' && (
+                <div
+                  className="w-2 h-2 rounded-full bg-green-500"
+                  title="已提取L1数据"
+                ></div>
+              )}
+              {currentChapter?.indexStatus === 'not_indexed' && (
+                <div
+                  className="w-2 h-2 rounded-full bg-gray-400"
+                  title="未提取"
+                ></div>
+              )}
+              {currentChapter?.indexStatus === 'failed' && (
+                <div
+                  className="w-2 h-2 rounded-full bg-red-500"
+                  title="提取失败"
+                ></div>
+              )}
+              {(!currentChapter?.indexStatus || currentChapter?.indexStatus === 'unknown') && (
+                <div
+                  className="w-2 h-2 rounded-full bg-gray-300"
+                  title="状态未知"
+                ></div>
+              )}
+            </div>
+          </div>
           <span>▲</span>
         </div>
       </div>

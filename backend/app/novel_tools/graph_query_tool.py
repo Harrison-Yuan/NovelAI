@@ -222,6 +222,7 @@ async def query_events(
     event_type: Optional[str] = None,
     participant: Optional[str] = None,
     chapter_id: Optional[str] = None,
+    chapter_range: Optional[int] = None,
     limit: int = 10
 ) -> str:
     """
@@ -232,6 +233,7 @@ async def query_events(
         event_type: 事件类型
         participant: 参与者名称
         chapter_id: 章节ID
+        chapter_range: 查询前N章的事件(如10表示前10章),会忽略limit限制
         limit: 返回数量限制
     
     Returns:
@@ -240,29 +242,57 @@ async def query_events(
     Example:
         >>> result = await query_events("work123", participant="罗峰")
         >>> print(result)
-        罗峰参与的事件：
+        罗峰参与的事件:
         
         1. 进入武馆
-           - 类型：重要事件
-           - 描述：罗峰第一次进入武馆
-           - 参与者：罗峰、教练
-           - 章节：第1章
+           - 类型:重要事件
+           - 描述:罗峰第一次进入武馆
+           - 参与者:罗峰、教练
+           - 章节:第1章
     """
     try:
         kuzu_client = await get_kuzu_client(work_id)
         
-        if participant:
-            # 查询特定人物参与的事件
+        # ✅ 如果指定了chapter_range,先获取前N章的chapter_id列表
+        if chapter_range:
+            from app.db.session import SessionLocal
+            from app.models import Chapter
+            
+            db = SessionLocal()
+            try:
+                chapters = db.query(Chapter).filter(
+                    Chapter.work_id == work_id
+                ).order_by(Chapter.order).limit(chapter_range).all()
+                
+                chapter_ids = [ch.id for ch in chapters]
+                logger.info(f"📋 查询前{chapter_range}章的事件: {chapter_ids}")
+            finally:
+                db.close()
+            
+            if not chapter_ids:
+                return f"未找到前{chapter_range}章的数据"
+            
+            # 查询这些章节的所有事件(不限制数量)
+            query = """
+            MATCH (e:Event)
+            WHERE e.chapter_id IN $chapter_ids
+            RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
+                   e.chapter_id AS chapter_id
+            ORDER BY e.chapter_id
+            """
+            results = await kuzu_client.execute_query(query, {'chapter_ids': chapter_ids})
+            return _format_event_results(results, None, chapter_range)
+        
+        elif participant:
             # 查询特定人物参与的事件
             query = f"""
-            MATCH (p:Person {{name: '{participant}'}})-[:ParticipateIn]->(e:Event)
+            MATCH (p:Person {{name: '{participant}'}})-[:PARTICIPATED]->(e:Event)
             RETURN e.summary AS event_name, e.time_indicator AS event_type, e.summary AS description,
                    e.chapter_id AS chapter_id
             LIMIT {limit}
             """
         elif event_type:
-            # 查询特定类型的事件 (注意: Event 节点暂时没有 type 字段, 使用 time_indicator 代替或暂时忽略)
-            # Schema: time_indicator STRING
+            # 查询特定类型的事件
             query = f"""
             MATCH (e:Event)
             WHERE e.time_indicator = '{event_type}'
@@ -459,22 +489,30 @@ def _format_relationship_results(results: List[Dict], person_name: Optional[str]
     return "\\n".join(lines)
 
 
-def _format_event_results(results: List[Dict], participant: Optional[str] = None) -> str:
+def _format_event_results(results: List[Dict], participant: Optional[str] = None, chapter_range: Optional[int] = None) -> str:
     """格式化事件查询结果"""
     if not results:
+        if chapter_range:
+            return f"前{chapter_range}章没有事件记录"
         return f"{participant}没有参与事件" if participant else "未找到事件记录"
     
-    title = f"{participant}参与的事件：\\n" if participant else f"找到 {len(results)} 个事件：\\n"
+    if chapter_range:
+        title = f"前{chapter_range}章的事件(共{len(results)}个):\\n"
+    elif participant:
+        title = f"{participant}参与的事件:\\n"
+    else:
+        title = f"找到 {len(results)} 个事件:\\n"
+    
     lines = [title]
     
     for i, event in enumerate(results, 1):
         lines.append(f"{i}. {event.get('event_name', '未知事件')}")
         if event.get('event_type'):
-            lines.append(f"   - 类型：{event['event_type']}")
+            lines.append(f"   - 类型:{event['event_type']}")
         if event.get('description'):
-            lines.append(f"   - 描述：{event['description'][:100]}")
+            lines.append(f"   - 描述:{event['description'][:100]}")
         if event.get('chapter_id'):
-            lines.append(f"   - 章节：{event['chapter_id']}")
+            lines.append(f"   - 章节:{event['chapter_id']}")
         lines.append("")
     
     return "\\n".join(lines)
@@ -564,7 +602,7 @@ RELATIONSHIP_QUERY_TOOL = {
 
 EVENT_QUERY_TOOL = {
     "name": "query_events",
-    "description": "查询事件。从知识图谱中查询事件信息。",
+    "description": "查询事件。从知识图谱中查询事件信息。支持按章节范围查询(如前10章)。",
     "parameters": {
         "type": "object",
         "properties": {
@@ -584,9 +622,13 @@ EVENT_QUERY_TOOL = {
                 "type": "string",
                 "description": "章节ID"
             },
+            "chapter_range": {
+                "type": "integer",
+                "description": "查询前N章的事件(如10表示前10章),会返回这些章节的所有事件,忽略limit限制"
+            },
             "limit": {
                 "type": "integer",
-                "description": "返回数量限制，默认10",
+                "description": "返回数量限制,默认10。注意:使用chapter_range时此参数无效",
                 "default": 10
             }
         },

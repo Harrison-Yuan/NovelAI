@@ -7,7 +7,7 @@ import { TaskList } from './TaskList'
 import { MessageCard } from './MessageCard'
 import { SessionSelector } from './SessionSelector'
 import type { ChatMessage } from '@/types/chat.types'
-import { getChatHistory } from '@/api/chat.api'
+import { getChatHistory, getChatSessions } from '@/api/chat.api'
 import {
   Send,
   X,
@@ -97,14 +97,56 @@ export function ChatPanel() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, isStreaming])
 
-  // 初始化会话
+  // 初始化会话 - 自动加载最后一次会话
   useEffect(() => {
-    if (!currentSessionId) {
-      createSession()
-    }
-  }, [currentSessionId, createSession])
+    const initializeSession = async () => {
+      // 如果已经有 currentSessionId,不需要初始化
+      if (currentSessionId) return
 
-  // 加载对话历史
+      // 如果没有打开项目,不初始化
+      if (!currentNovel?.id) return
+
+      try {
+        // 获取会话列表
+        const response = await getChatSessions()
+        if (response.success && response.data.sessions.length > 0) {
+          // 获取最后一次会话(已按updated_at倒序排列)
+          const lastSession = response.data.sessions[0]
+          console.log('📂 自动加载最后会话:', lastSession.session_id, lastSession.title)
+
+          // 设置为当前会话
+          const { setCurrentSession } = useChatStore.getState()
+          setCurrentSession(lastSession.session_id)
+
+          // 加载该会话的历史
+          const historyResponse = await getChatHistory(lastSession.session_id)
+          if (historyResponse.success && historyResponse.data.messages.length > 0) {
+            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
+              id: `history_${index}_${Date.now()}`,
+              role: msg.role,
+              content: msg.content,
+              timestamp: msg.timestamp,
+              isStreaming: false
+            }))
+            setMessages(historyMessages)
+            console.log('✅ 加载最后会话历史:', historyMessages.length, '条消息')
+          }
+        } else {
+          // 如果没有历史会话,创建新会话
+          console.log('🆕 没有历史会话,创建新会话')
+          createSession()
+        }
+      } catch (error) {
+        console.error('初始化会话失败:', error)
+        // 出错时创建新会话
+        createSession()
+      }
+    }
+
+    initializeSession()
+  }, [currentSessionId, currentNovel?.id, createSession])
+
+  // 加载对话历史(当手动切换会话时)
   useEffect(() => {
     const loadHistory = async () => {
       if (!currentSessionId) return
@@ -191,6 +233,12 @@ export function ChatPanel() {
 
   const handleSessionChange = async (sessionId: string | null) => {
     console.log('🔄 切换会话:', sessionId)
+
+    // ✅ 更新 store 中的 currentSessionId
+    if (sessionId) {
+      const { setCurrentSession } = useChatStore.getState()
+      setCurrentSession(sessionId)
+    }
 
     // 清空当前消息
     setMessages([])
