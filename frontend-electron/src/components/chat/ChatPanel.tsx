@@ -5,7 +5,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { TaskList } from './TaskList'
 import { MessageCard } from './MessageCard'
-import { SessionSelector } from './SessionSelector'
+import { SessionHistoryDialog } from './SessionHistoryDialog'
 import type { ChatMessage } from '@/types/chat.types'
 import { getChatHistory, getChatSessions } from '@/api/chat.api'
 import {
@@ -14,6 +14,7 @@ import {
   Plus,
   Loader2,
   Sparkles,
+  History,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import './chat-panel.css'
@@ -32,7 +33,7 @@ export function ChatPanel() {
   const { currentNovel, currentChapter, updateChapterContent } = useNovelStore()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [sessionRefreshTrigger, setSessionRefreshTrigger] = useState(0)
+  const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
 
   // 为历史消息添加折叠状态控制
   const handleToggleThinking = (messageId: string) => {
@@ -226,9 +227,6 @@ export function ChatPanel() {
     setMessages([])
     // 创建新会话
     createSession()
-    // 触发会话列表刷新
-    setSessionRefreshTrigger(prev => prev + 1)
-    console.log('🆕 新建会话，触发列表刷新')
   }
 
   const handleSessionChange = async (sessionId: string | null) => {
@@ -267,48 +265,53 @@ export function ChatPanel() {
   return (
     <div className="w-80 bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
-      <div className="flex flex-col border-b bg-muted/30">
-        <div className="flex items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2">
-            <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
-              <Sparkles className="h-4 w-4 text-white" />
-            </div>
-            <span className="text-sm font-semibold">妙笔生花</span>
+      <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
+            <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              title="新对话"
-              onClick={handleNewSession}
-            >
-              <Plus className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={toggleChatPanel}
-              title="关闭助手"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
+          <span className="text-sm font-semibold">妙笔生花</span>
         </div>
+        <div className="flex items-center gap-1">
 
-        {/* 会话选择器 */}
-        {currentNovel?.id && (
-          <div className="px-4 pb-3">
-            <SessionSelector
-              currentSessionId={currentSessionId}
-              onSessionChange={handleSessionChange}
-              onNewSession={handleNewSession}
-              refreshTrigger={sessionRefreshTrigger}
-            />
-          </div>
-        )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            title="新对话"
+            onClick={handleNewSession}
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            title="历史对话"
+            onClick={() => setSessionHistoryOpen(true)}
+          >
+            <History className="h-4 w-4" />
+          </Button>
+          {/* <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={toggleChatPanel}
+            title="关闭助手"
+          >
+            <X className="h-4 w-4" />
+          </Button> */}
+        </div>
       </div>
+
+      {/* 会话历史对话框 */}
+      <SessionHistoryDialog
+        open={sessionHistoryOpen}
+        onOpenChange={setSessionHistoryOpen}
+        currentSessionId={currentSessionId}
+        onSessionChange={handleSessionChange}
+        onNewSession={handleNewSession}
+      />
 
       {/* 消息列表 - Cursor 风格 */}
       <div className="flex-1 overflow-y-auto chat-scrollbar">
