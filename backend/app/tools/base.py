@@ -33,6 +33,11 @@ class ToolResult(BaseModel):
     data: Optional[Any] = None
     error: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
+    
+    # 🔥 新增：可提取的值（用于任务依赖）
+    # 格式：{"KEY_NAME": value}
+    # 例如：{"LAST_CHAPTER_ORDER": 1715, "TOTAL_CHAPTERS": 1715}
+    extractable_values: Optional[Dict[str, Any]] = None
 
 
 class Tool(BaseModel):

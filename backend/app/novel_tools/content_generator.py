@@ -65,7 +65,8 @@ def get_content_stream_queue():
             "description": "章节大纲或要点（可选）",
             "required": False
         }
-    ]
+    ],
+    require_extractable=True
 )
 async def generate_chapter_content_tool(
     work_id: str,
@@ -78,11 +79,13 @@ async def generate_chapter_content_tool(
     **kwargs
 ) -> ToolResult:
     """生成章节内容工具（支持流式输出）"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         if not db or not user:
             return ToolResult(
                 success=False,
-                error="缺少数据库会话或用户信息"
+                error=ErrorStandard.invalid_parameter("db/user", "缺少数据库会话或用户信息")
             )
         
         # 确保 work_id 是字符串类型
@@ -99,7 +102,7 @@ async def generate_chapter_content_tool(
         if not work:
             return ToolResult(
                 success=False,
-                error="作品不存在或无权访问"
+                error=ErrorStandard.not_found("作品", work_id)
             )
         
         # 获取章节信息
@@ -112,7 +115,7 @@ async def generate_chapter_content_tool(
         if not chapter:
             return ToolResult(
                 success=False,
-                error="章节不存在或无权访问"
+                error=ErrorStandard.not_found("章节", chapter_id)
             )
         
         # 获取卷信息
@@ -337,6 +340,15 @@ async def generate_chapter_content_tool(
         
         logger.info(f"章节内容生成并保存完成: {len(formatted_content)} 字")
         
+        # 使用统一的消息格式
+        message = ToolResultStandard.format_success_message(
+            emoji="✅",
+            action="成功生成并保存",
+            resource_type="章节",
+            resource_name=chapter.title,
+            details={"字数": f"{len(formatted_content)} 字", "状态": "已智能分段"}
+        )
+        
         # 返回结果
         return ToolResult(
             success=True,
@@ -347,9 +359,21 @@ async def generate_chapter_content_tool(
                 "word_count": len(formatted_content),
                 "target_word_count": target_word_count,
                 "saved": True,
-                "formatted": True
+                "formatted": True,
+                "work_id": work_id,
+                "work_title": work.work_name,
+                "order": chapter.order
             },
-            message=f"成功生成并保存章节《{chapter.title}》内容，共 {len(formatted_content)} 字（已智能分段）"
+            message=message,
+            extractable_values={
+                "CHAPTER_ID": chapter_id,
+                "CHAPTER_TITLE": chapter.title,
+                "CHAPTER_ORDER": chapter.order,
+                "WORD_COUNT": len(formatted_content),
+                "GENERATED_LENGTH": len(formatted_content),
+                "WORK_ID": work_id,
+                "WORK_TITLE": work.work_name
+            }
         )
         
     except Exception as e:
@@ -366,5 +390,5 @@ async def generate_chapter_content_tool(
         
         return ToolResult(
             success=False,
-            error=f"生成章节内容失败: {str(e)}"
+            error=ErrorStandard.operation_failed("生成章节内容", str(e))
         )

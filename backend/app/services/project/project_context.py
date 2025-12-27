@@ -29,7 +29,57 @@ class ProjectContext:
         if not hasattr(self, '_initialized'):
             self._current_project_path: Optional[Path] = None
             self._project_config: Optional[Dict] = None
+            self._state_file = Path.home() / ".novelai" / "project_state.json"
             self._initialized = True
+            
+            # 🔥 启动时自动恢复上次打开的项目
+            self._restore_last_project()
+    
+    def _save_state(self):
+        """保存当前项目状态到文件"""
+        try:
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            
+            state = {
+                "project_path": str(self._current_project_path) if self._current_project_path else None,
+                "work_id": self.get_work_id(),
+                "work_name": self.get_work_name(),
+                "saved_at": datetime.now().isoformat()
+            }
+            
+            with open(self._state_file, 'w', encoding='utf-8') as f:
+                json.dump(state, f, ensure_ascii=False, indent=2)
+            
+            logger.debug(f"💾 项目状态已保存: {state['work_name']}")
+        except Exception as e:
+            logger.warning(f"保存项目状态失败: {e}")
+    
+    def _restore_last_project(self):
+        """恢复上次打开的项目"""
+        try:
+            if not self._state_file.exists():
+                logger.debug("📂 没有保存的项目状态")
+                return
+            
+            with open(self._state_file, 'r', encoding='utf-8') as f:
+                state = json.load(f)
+            
+            project_path = state.get("project_path")
+            if not project_path:
+                return
+            
+            # 尝试重新打开项目
+            logger.info(f"🔄 检测到上次打开的项目，尝试恢复: {project_path}")
+            success = self.open_project(project_path)
+            
+            if success:
+                logger.info(f"✅ 项目状态已恢复: {state.get('work_name')}")
+            else:
+                logger.warning(f"⚠️ 无法恢复项目: {project_path}")
+                # 清理无效的状态文件
+                self._state_file.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"恢复项目状态失败: {e}")
     
     def open_project(self, project_path: str) -> bool:
         """
@@ -71,6 +121,9 @@ class ProjectContext:
             self._current_project_path = project_path
             self._project_config = config
             
+            # 🔥 保存状态到文件
+            self._save_state()
+            
             logger.info(f"📂 项目已打开: {config['work_name']}")
             logger.info(f"   路径: {project_path}")
             logger.info(f"   work_id: {config['work_id']}")
@@ -84,9 +137,18 @@ class ProjectContext:
     def close_project(self):
         """关闭当前项目"""
         if self._current_project_path:
-            logger.info(f"📂 关闭项目: {self._project_config['work_name']}")
+            work_name = self.get_work_name()
             self._current_project_path = None
             self._project_config = None
+            
+            # 🔥 清理持久化状态
+            try:
+                if self._state_file.exists():
+                    self._state_file.unlink()
+                logger.info(f"📂 项目已关闭: {work_name}")
+            except Exception as e:
+                logger.warning(f"清理项目状态失败: {e}")
+                logger.info(f"📂 项目已关闭: {work_name} (但状态文件清理失败)")
     
     def get_project_path(self) -> Optional[Path]:
         """获取当前项目路径"""

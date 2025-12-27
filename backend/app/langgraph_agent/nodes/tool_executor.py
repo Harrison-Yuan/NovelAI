@@ -204,6 +204,11 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         tool_name = current_task.get("tool_name")
         tool_args = current_task.get("tool_args", {}).copy()  # 复制避免修改原始数据
         
+        # 🔥 详细日志：查看 LLM 生成的原始参数
+        logger.info(f"🔍 工具 {tool_name} 的原始参数:")
+        logger.info(f"   tool_args 类型: {type(tool_args)}")
+        logger.info(f"   tool_args 内容: {tool_args}")
+        
         # 🔥 Cursor 风格：推送工具开始
         await push_tool_start(
             tool_call_id=current_task.get("task_id", str(current_index)),
@@ -219,6 +224,108 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 if param_name not in tool_args:
                     tool_args[param_name] = param_value
                     logger.info(f"✅ 自动注入参数: {param_name} = {param_value}")
+        
+        # 🔥 解析任务依赖参数（从前置任务结果中提取值）
+        dependencies = current_task.get("dependencies", [])
+        
+        # 🔥 详细日志：显示任务依赖和参数状态
+        logger.info(f"📋 任务依赖信息:")
+        logger.info(f"   dependencies: {dependencies}")
+        logger.info(f"   tool_args 是否为空: {not tool_args}")
+        logger.info(f"   tool_args 内容: {tool_args}")
+        
+        # 🔥 检查 PLACEHOLDER（即使 dependencies 为空也要检查）
+        for param_name, param_value in list(tool_args.items()):
+            if isinstance(param_value, str) and "PLACEHOLDER" in param_value:
+                logger.info(f"🔍 检测到占位符参数: {param_name}={param_value}")
+                
+                # 🔥 解析 PLACEHOLDER_XXX_FROM_TASK_N 格式
+                import re
+                import json as json_lib
+                match = re.search(r'PLACEHOLDER_(.+?)_FROM_TASK_(\d+)', param_value)
+                if match:
+                    placeholder_name = match.group(1)
+                    task_index = int(match.group(2))
+                    
+                    logger.info(f"   占位符名称: {placeholder_name}")
+                    logger.info(f"   依赖任务索引: {task_index}")
+                    
+                    # 从前置任务结果中提取值
+                    if task_index < len(tool_results):
+                        dep_result = tool_results[task_index]
+                        if dep_result.get("success"):
+                            extracted_value = None
+                            
+                            # 🔥 方式 0：优先从 extractable_values 提取（最可靠）
+                            extractable = dep_result.get("extractable_values", {})
+                            if extractable and placeholder_name in extractable:
+                                extracted_value = extractable[placeholder_name]
+                                logger.info(f"   ✅ 方式0成功: 从 extractable_values 提取 {placeholder_name}={extracted_value}")
+                            
+                            # 如果 extractable_values 中没有，回退到其他方式
+                            if extracted_value is None:
+                                dep_data = dep_result.get("data", "")
+                                
+                                # 🔥 根据占位符名称提取对应的值（多种方式）
+                                if "LAST_CHAPTER_ORDER" in placeholder_name or "TOTAL_CHAPTERS" in placeholder_name:
+                                    logger.info("   尝试提取章节总数...")
+                                    
+                                    # 方式 1: 直接从 dict 对象提取
+                                    if isinstance(dep_data, dict):
+                                        extracted_value = dep_data.get("total_chapters")
+                                        if extracted_value:
+                                            logger.info(f"   ✅ 方式1成功: 从 dict 提取 total_chapters={extracted_value}")
+                                    
+                                    # 方式 2: 解析 JSON 字符串
+                                    if not extracted_value and isinstance(dep_data, str):
+                                        try:
+                                            data_obj = json_lib.loads(dep_data)
+                                            extracted_value = data_obj.get("total_chapters")
+                                            if extracted_value:
+                                                logger.info(f"   ✅ 方式2成功: 从 JSON 字符串提取 total_chapters={extracted_value}")
+                                        except:
+                                            pass
+                                    
+                                    # 方式 3-5: 正则表达式
+                                    if not extracted_value:
+                                        for pattern, desc in [
+                                            (r'(\d+)\s*章', "'N 章'"),
+                                            (r'共\s*(\d+)\s*章', "'共 N 章'"),
+                                            (r'"total_chapters":\s*(\d+)', "JSON 键值")
+                                        ]:
+                                            match_count = re.search(pattern, str(dep_data))
+                                            if match_count:
+                                                extracted_value = int(match_count.group(1))
+                                                logger.info(f"   ✅ 正则匹配成功: {desc} = {extracted_value}")
+                                                break
+                                
+                                elif "CHAPTER_ID" in placeholder_name:
+                                    logger.info("   尝试提取章节ID...")
+                                    
+                                    # 方式 1: 从 dict 对象提取
+                                    if isinstance(dep_data, dict):
+                                        extracted_value = dep_data.get("chapter_id")
+                                        if extracted_value:
+                                            logger.info(f"   ✅ 方式1成功: 从 dict 提取 chapter_id={extracted_value}")
+                                    
+                                    # 方式 2: 正则表达式
+                                    if not extracted_value:
+                                        match_id = re.search(r'"chapter_id":\s*"([^"]+)"', str(dep_data))
+                                        if match_id:
+                                            extracted_value = match_id.group(1)
+                                            logger.info(f"   ✅ 方式2成功: 正则匹配 chapter_id={extracted_value}")
+                            
+                            # 应用提取的值
+                            if extracted_value is not None:
+                                tool_args[param_name] = extracted_value
+                                logger.info(f"✅ 成功解析占位符: {param_name}={extracted_value}")
+                            else:
+                                logger.warning(f"⚠️ 无法从任务 {task_index} 结果中提取值")
+                                logger.warning(f"   占位符: {placeholder_name}")
+                                logger.warning(f"   extractable_values: {extractable}")
+                                logger.warning(f"   结果类型: {type(dep_result.get('data'))}")
+                    else:
+                        logger.warning(f"⚠️ 依赖任务索引 {task_index} 超出范围（共 {len(tool_results)} 个结果）")
         
         if not tool_name:
             logger.warning(f"任务 {current_index + 1} 没有指定工具")
@@ -574,8 +681,23 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 logger.info(f"   修正理由: {correction.get('reasoning')}")
                 logger.info(f"   新参数: {correction.get('tool_args')}")
                 
+                # 🔥 验证参数类型
+                tool_args_raw = correction.get("tool_args", {})
+                if not isinstance(tool_args_raw, dict):
+                    logger.error(f"❌ 修正方案返回的参数格式错误: {type(tool_args_raw)}, 期望 dict")
+                    logger.error(f"   参数内容: {tool_args_raw}")
+                    # 标记任务失败
+                    tasks[current_index]["status"] = "failed"
+                    tasks[current_index]["error"] = f"修正方案参数格式错误: 期望 dict，实际 {type(tool_args_raw)}"
+                    # 继续下一个任务
+                    return {
+                        "tasks": tasks,
+                        "current_task_index": current_index + 1,
+                        "tool_results": tool_results
+                    }
+                
                 # 重新执行工具（注入 db 和 user 到 parameters）
-                corrected_args = correction["tool_args"].copy()
+                corrected_args = tool_args_raw.copy()
                 
                 # 🔥 修复：检查工具签名并只注入需要的参数
                 tool_obj = registry.get(correction["tool_name"])

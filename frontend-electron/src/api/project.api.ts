@@ -14,6 +14,14 @@ export const projectApi = {
     },
 
     /**
+     * 获取单个章节的完整内容
+     */
+    getChapter: async (chapterId: string) => {
+        const response = await apiClient.get(`/api/project/chapters/${chapterId}`)
+        return response.data
+    },
+
+    /**
      * 保存章节内容到本地文件
      */
     saveChapter: async (chapterId: string, content: string) => {

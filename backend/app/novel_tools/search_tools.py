@@ -199,7 +199,8 @@ async def search_content_tool(
             "description": "搜索关键词",
             "required": True
         }
-    ]
+    ],
+    require_extractable=True
 )
 async def search_chapters_by_keyword_tool(
     work_id: str,
@@ -209,11 +210,13 @@ async def search_chapters_by_keyword_tool(
     **kwargs
 ) -> ToolResult:
     """通过关键词搜索章节工具"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         if not db or not user:
             return ToolResult(
                 success=False,
-                error="缺少数据库会话或用户信息"
+                error=ErrorStandard.invalid_parameter("db/user", "缺少数据库会话或用户信息")
             )
         
         # 确保 work_id 是字符串类型
@@ -230,7 +233,7 @@ async def search_chapters_by_keyword_tool(
         if not work:
             return ToolResult(
                 success=False,
-                error="作品不存在或无权访问"
+                error=ErrorStandard.not_found("作品", work_id)
             )
         
         # 获取所有章节
@@ -246,9 +249,17 @@ async def search_chapters_by_keyword_tool(
                 data={
                     "keyword": keyword,
                     "results": [],
-                    "total_results": 0
+                    "total": 0,
+                    "work_id": work_id,
+                    "work_title": work.work_name
                 },
-                message=f"作品《{work.work_name}》中还没有章节"
+                message=f"作品《{work.work_name}》中还没有章节",
+                extractable_values={
+                    "MATCHED_CHAPTER_IDS": [],
+                    "TOTAL_RESULTS": 0,
+                    "WORK_ID": work_id,
+                    "WORK_TITLE": work.work_name
+                }
             )
         
         # 搜索匹配的章节
@@ -302,11 +313,23 @@ async def search_chapters_by_keyword_tool(
                 data={
                     "keyword": keyword,
                     "results": [],
-                    "total_results": 0,
-                    "suggestions": all_titles
+                    "total": 0,
+                    "suggestions": all_titles,
+                    "work_id": work_id,
+                    "work_title": work.work_name
                 },
-                message=f"未找到包含'{keyword}'的章节。\n\n现有章节：{', '.join(all_titles)}"
+                message=f"未找到包含'{keyword}'的章节。\n\n现有章节：{', '.join(all_titles)}",
+                extractable_values={
+                    "MATCHED_CHAPTER_IDS": [],
+                    "TOTAL_RESULTS": 0,
+                    "WORK_ID": work_id,
+                    "WORK_TITLE": work.work_name
+                }
             )
+        
+        # 提取章节ID列表
+        matched_ids = [ch["chapter_id"] for ch in matched_chapters]
+        first_match_id = matched_ids[0] if matched_ids else None
         
         # 构建可读的摘要
         summary_lines = [f"🔍 搜索关键词：{keyword}"]
@@ -329,14 +352,23 @@ async def search_chapters_by_keyword_tool(
                 "work_id": work_id,
                 "work_title": work.work_name,
                 "results": matched_chapters,
-                "total_results": len(matched_chapters)
+                "total": len(matched_chapters),
+                "matched_chapter_ids": matched_ids
             },
-            message=summary
+            message=summary,
+            extractable_values={
+                "MATCHED_CHAPTER_IDS": matched_ids,
+                "FIRST_MATCH_ID": first_match_id,
+                "TOTAL_RESULTS": len(matched_chapters),
+                "WORK_ID": work_id,
+                "WORK_TITLE": work.work_name
+            }
         )
         
     except Exception as e:
         logger.error(f"Search chapters by keyword failed: {e}")
         return ToolResult(
             success=False,
-            error=f"搜索章节失败: {str(e)}"
+            error=ErrorStandard.operation_failed("搜索章节", str(e))
         )
+

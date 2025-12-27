@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 from typing import Optional
 from pathlib import Path
 from pydantic import BaseModel, Field, validator
@@ -11,20 +12,58 @@ from pydantic import BaseModel, Field, validator
 from app.tools.decorators import tool
 from app.tools.base import ToolResult
 from app.core.logging_config import get_logger
-from app.core.paths import PROJECTS_ROOT
+from app.services.project.project_context import project_context
 from app.services.summary.l1_index_store import L1IndexStore
 
 logger = get_logger(__name__)
 
 
+def extract_chapter_number(title: str) -> Optional[int]:
+    """
+    从章节标题提取序号
+    
+    支持格式：
+    - 第X章
+    - 第X话
+    - Chapter X
+    - X章
+    - 序章、楔子等特殊章节返回 0
+    
+    Args:
+        title: 章节标题
+        
+    Returns:
+        章节序号，如果无法提取则返回 None
+    """
+    if not title:
+        return None
+    
+    # 特殊章节（序章、楔子等）
+    special_chapters = ['序章', '楔子', '引子', '序言', '前言', 'prologue']
+    for special in special_chapters:
+        if special in title.lower():
+            return 0
+    
+    # 正则匹配章节序号
+    patterns = [
+        r'第(\d+)章',
+        r'第(\d+)话',
+        r'Chapter\s*(\d+)',
+        r'chapter\s*(\d+)',
+        r'(\d+)章',
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, title, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    
+    return None
+
+
+
 class GetChapterDetailInput(BaseModel):
     """章节详情查询参数 Schema"""
-    
-    work_id: str = Field(
-        ...,
-        description="作品ID",
-        min_length=1
-    )
     
     chapter_order: Optional[int] = Field(
         None,
@@ -78,7 +117,6 @@ class GetChapterDetailInput(BaseModel):
         schema_extra = {
             "examples": [
                 {
-                    "work_id": "my_novel",
                     "chapter_order": 2,
                     "include_content": True,
                     "include_entities": True,
@@ -86,7 +124,6 @@ class GetChapterDetailInput(BaseModel):
                     "include_relations": True
                 },
                 {
-                    "work_id": "my_novel",
                     "chapter_id": "chapter_001",
                     "include_content": True
                 }
@@ -96,12 +133,12 @@ class GetChapterDetailInput(BaseModel):
 
 @tool(
     name="get_chapter_detail",
-    description="""一站式获取章节详细信息（推荐用于\"第X章讲了什么\"类查询）
+    description="""一站式获取章节详细信息（推荐用于"第X章讲了什么"类查询）
 
 **核心优势**：
-- 一次调用获取所有信息（vs 传统需要5个工具调用）
-- 支持按章节顺序查询（\"第2章\"）
-- 自动从本地项目目录读取数据
+- 一次调用获取所有信息
+- 支持按章节顺序查询（"第2章"）
+- 自动使用当前打开的项目
 - 使用 L1 索引（tree_data + graph_data）
 
 **包含信息**：
@@ -112,22 +149,22 @@ class GetChapterDetailInput(BaseModel):
 - 🔗 人物关系（L1 索引的 relations）
 
 **使用场景**：
-- \"第二章讲了什么\"
-- \"查看第三章的详细信息\"
-- \"第一章有哪些人物和事件\"
+- "第二章讲了什么"
+- "查看第三章的详细信息"
+- "第一章有哪些人物和事件"
 
 **查询方式**（二选一）：
 1. chapter_order: 第几章（如 2 表示第二章）
 2. chapter_id: 章节ID（如 'chapter_001'）
 
 **示例**：
-- get_chapter_detail(work_id=\"my_novel\", chapter_order=2)
-- get_chapter_detail(work_id=\"my_novel\", chapter_id=\"chapter_001\", include_content=True, include_entities=False)
+- get_chapter_detail(chapter_order=2)
+- get_chapter_detail(chapter_id="chapter_001", include_content=True, include_entities=False)
 """,
-    category="chapter"
+    category="chapter",
+    require_extractable=True  # 🔥 强制要求返回 extractable_values
 )
 async def get_chapter_detail(
-    work_id: str,
     chapter_order: Optional[int] = None,
     chapter_id: Optional[str] = None,
     include_content: bool = True,
@@ -139,16 +176,15 @@ async def get_chapter_detail(
     """
     一站式获取章节详细信息
     
-    参数会通过 GetChapterDetailInput 进行 Pydantic 验证
+    自动使用当前打开的项目，参数会通过 GetChapterDetailInput 进行 Pydantic 验证
     """
     try:
         # 使用传入的参数
-        logger.info(f"📖 get_chapter_detail 调用参数: work_id={work_id}, chapter_order={chapter_order}, chapter_id={chapter_id}")
+        logger.info(f"📖 get_chapter_detail 调用参数: chapter_order={chapter_order}, chapter_id={chapter_id}")
         
         # Pydantic 验证
         try:
             input_data = GetChapterDetailInput(
-                work_id=work_id,
                 chapter_order=chapter_order,
                 chapter_id=chapter_id,
                 include_content=include_content,
@@ -163,8 +199,15 @@ async def get_chapter_detail(
                 error=f"参数验证失败: {str(e)}"
             )
         
+        # 检查项目是否打开
+        if not project_context.is_project_open():
+            logger.error("❌ 项目未打开")
+            return ToolResult(
+                success=False,
+                error="未打开项目。请先打开一个项目，然后再查询章节信息。"
+            )
+        
         # 使用验证后的数据
-        work_id = input_data.work_id
         chapter_order = input_data.chapter_order
         chapter_id = input_data.chapter_id
         include_content = input_data.include_content
@@ -172,18 +215,29 @@ async def get_chapter_detail(
         include_events = input_data.include_events
         include_relations = input_data.include_relations
         
-        logger.info(f"✅ 参数验证通过: work_id={work_id}, chapter_order={chapter_order}, chapter_id={chapter_id}")
+        logger.info(f"✅ 参数验证通过: chapter_order={chapter_order}, chapter_id={chapter_id}")
         
-        # 获取项目路径（从 PROJECTS_ROOT）
-        project_path = Path(PROJECTS_ROOT) / work_id
-        logger.info(f"📂 项目路径: {project_path}")
+        # 检查项目是否打开（添加详细日志）
+        logger.info(f"🔍 检查项目状态...")
+        logger.info(f"   project_context 对象: {project_context}")
+        logger.info(f"   is_project_open(): {project_context.is_project_open()}")
         
-        # 检查项目是否存在
-        if not project_path.exists():
+        if not project_context.is_project_open():
+            logger.error("❌ 项目未打开")
+            logger.error(f"   当前 project_path: {project_context.get_project_path()}")
+            logger.error(f"   当前 work_id: {project_context.get_work_id()}")
             return ToolResult(
                 success=False,
-                error=f"项目不存在: {project_path}"
+                error="未打开项目。请先打开一个项目，然后再查询章节信息。"
             )
+        
+        # 获取当前打开的项目路径
+        project_path = project_context.get_project_path()
+        work_id = project_context.get_work_id()
+        work_name = project_context.get_work_name()
+        
+        logger.info(f"📂 当前项目: {work_name} (work_id={work_id})")
+        logger.info(f"📂 项目路径: {project_path}")
         
         # Step 1: 定位章节
         if chapter_order is not None:
@@ -202,6 +256,45 @@ async def get_chapter_detail(
             all_chapters = []
             for volume in config.get("volumes", []):
                 all_chapters.extend(volume.get("chapters", []))
+            
+            # 🔥 回退机制：如果 volumes 为空，直接扫描 chapters/ 目录
+            if not all_chapters:
+                logger.warning("⚠️ project.json 中 volumes 为空，尝试扫描 chapters/ 目录")
+                chapters_dir = project_path / "chapters"
+                if chapters_dir.exists():
+                    # 扫描所有 chapter_*.md 文件
+                    chapter_files = list(chapters_dir.glob("chapter_*.md"))
+                    logger.info(f"📁 发现 {len(chapter_files)} 个章节文件")
+                    
+                    # 读取所有章节的标题和序号
+                    for chapter_file in chapter_files:
+                        file_id = chapter_file.stem
+                        
+                        try:
+                            # 读取标题（只读第一行）
+                            with open(chapter_file, 'r', encoding='utf-8') as f:
+                                first_line = f.readline().strip()
+                                title = first_line[2:].strip() if first_line.startswith('# ') else file_id
+                            
+                            # 提取章节序号
+                            ch_num = extract_chapter_number(title)
+                            
+                            all_chapters.append({
+                                "id": file_id,
+                                "title": title,
+                                "chapter_number": ch_num if ch_num is not None else 999999  # 无法提取序号的放到最后
+                            })
+                        except Exception as e:
+                            logger.error(f"读取章节文件失败: {chapter_file}, {e}")
+                            continue
+                    
+                    # 按章节序号排序
+                    all_chapters.sort(key=lambda x: x["chapter_number"])
+                    
+                    # 重新分配 order
+                    for i, ch in enumerate(all_chapters, 1):
+                        ch["order"] = i
+
             
             # 找到第 N 章
             if chapter_order > len(all_chapters):
@@ -248,11 +341,18 @@ async def get_chapter_detail(
             )
         
         # Step 2: 读取章节文件（基本信息）
-        chapter_file = project_path / "chapters" / f"{chapter_id}.txt"
-        if not chapter_file.exists():
+        # 🔥 支持 .md 和 .txt 两种格式
+        chapter_file_md = project_path / "chapters" / f"{chapter_id}.md"
+        chapter_file_txt = project_path / "chapters" / f"{chapter_id}.txt"
+        
+        if chapter_file_md.exists():
+            chapter_file = chapter_file_md
+        elif chapter_file_txt.exists():
+            chapter_file = chapter_file_txt
+        else:
             return ToolResult(
                 success=False,
-                error=f"章节文件不存在: {chapter_file}"
+                error=f"章节文件不存在: {chapter_file_md} 或 {chapter_file_txt}"
             )
         
         with open(chapter_file, 'r', encoding='utf-8') as f:
@@ -286,6 +386,7 @@ async def get_chapter_detail(
         # 基本信息
         output_lines.append("## 📖 基本信息")
         output_lines.append("")
+        output_lines.append(f"- **作品**: {work_name}")
         output_lines.append(f"- **章节ID**: {chapter_id}")
         output_lines.append(f"- **章节顺序**: 第 {metadata.get('chapter_num', '?')} 章")
         output_lines.append(f"- **字数**: {word_count:,} 字")
@@ -375,6 +476,8 @@ async def get_chapter_detail(
         return ToolResult(
             success=True,
             data={
+                "work_name": work_name,
+                "work_id": work_id,
                 "chapter_id": chapter_id,
                 "title": chapter_title,
                 "word_count": word_count,
@@ -386,7 +489,16 @@ async def get_chapter_detail(
                 "entities": graph_data.get("entities", []),
                 "relations": graph_data.get("relations", [])
             },
-            message=formatted_output
+            message=formatted_output,
+            extractable_values={
+                # 🔥 标注可被后续任务提取的值
+                "CHAPTER_ID": chapter_id,
+                "CHAPTER_ORDER": metadata.get("chapter_num"),
+                "CHAPTER_TITLE": chapter_title,
+                "WORD_COUNT": word_count,
+                "WORK_ID": work_id,
+                "WORK_TITLE": work_name
+            }
         )
         
     except Exception as e:

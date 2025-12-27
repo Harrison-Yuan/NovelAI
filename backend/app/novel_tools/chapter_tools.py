@@ -38,6 +38,48 @@ class GenerateContentParams(BaseModel):
 
 # ==================== 工具函数 ====================
 
+def extract_chapter_number(title: str) -> Optional[int]:
+    """
+    从章节标题提取序号
+    
+    支持格式：
+    - 第X章
+    - 第X话
+    - Chapter X
+    - X章
+    - 序章、楔子等特殊章节返回 0
+    
+    Args:
+        title: 章节标题
+        
+    Returns:
+        章节序号，如果无法提取则返回 None
+    """
+    if not title:
+        return None
+    
+    # 特殊章节（序章、楔子等）
+    special_chapters = ['序章', '楔子', '引子', '序言', '前言', 'prologue']
+    for special in special_chapters:
+        if special in title.lower():
+            return 0
+    
+    # 正则匹配章节序号
+    patterns = [
+        r'第(\d+)章',
+        r'第(\d+)话',
+        r'Chapter\s*(\d+)',
+        r'chapter\s*(\d+)',
+        r'(\d+)章',
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, title, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    
+    return None
+
 @tool(
     name="get_chapter_tree",
     description="""获取作品的完整章节树结构（包含所有卷和章节的元数据，但不包含内容）。
@@ -61,7 +103,8 @@ class GenerateContentParams(BaseModel):
             "description": "作品ID（当前打开的项目会自动使用）",
             "required": False
         }
-    ]
+    ],
+    require_extractable=True  # 🔥 强制要求返回 extractable_values
 )
 async def get_chapter_tree_tool(
     work_id: Optional[str] = None,
@@ -141,8 +184,14 @@ async def get_chapter_tree_tool(
                 logger.error(f"读取章节文件失败: {chapter_file}, {e}")
                 continue
         
-        # 按 order 排序
-        all_chapters.sort(key=lambda x: x["order"])
+        # 按章节标题序号排序（优先），文件序号作为备选
+        for ch in all_chapters:
+            ch_num = extract_chapter_number(ch["title"])
+            # 如果能提取到章节序号，使用章节序号；否则使用文件序号
+            ch["chapter_number"] = ch_num if ch_num is not None else ch["order"]
+        
+        # 按 chapter_number 排序
+        all_chapters.sort(key=lambda x: x["chapter_number"])
         
         # 构建章节树
         tree = {
@@ -196,7 +245,16 @@ async def get_chapter_tree_tool(
         return ToolResult(
             success=True,
             data=tree,
-            message=summary
+            message=summary,
+            extractable_values={
+                # 🔥 标注可被后续任务提取的值
+                "LAST_CHAPTER_ORDER": len(all_chapters),
+                "TOTAL_CHAPTERS": len(all_chapters),
+                "FIRST_CHAPTER_ORDER": 1 if all_chapters else 0,
+                "WORK_ID": current_work_id,
+                "WORK_TITLE": work_name,
+                "TOTAL_VOLUMES": len(volumes) if volumes else 1
+            }
         )
         
     except Exception as e:
@@ -248,7 +306,8 @@ async def get_chapter_tree_tool(
             "description": "章节序号（全书第几章，从1开始）",
             "required": False
         }
-    ]
+    ],
+    require_extractable=True  # 🔥 强制要求返回 extractable_values
 )
 async def get_chapter_content_tool(
     work_id: Optional[str] = None,
@@ -257,12 +316,14 @@ async def get_chapter_content_tool(
     **kwargs
 ) -> ToolResult:
     """获取章节内容工具（本地版本）"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         # 检查项目是否打开
         if not project_context.is_project_open():
             return ToolResult(
                 success=False,
-                error="项目未打开，请先打开一个本地项目"
+                error=ErrorStandard.project_not_open()
             )
         
         chapters_dir = project_context.get_chapters_dir()
@@ -281,7 +342,7 @@ async def get_chapter_content_tool(
             if not chapter_file.exists():
                 return ToolResult(
                     success=False,
-                    error=f"未找到章节文件: {chapter_id}.md"
+                    error=ErrorStandard.not_found("章节", chapter_id)
                 )
         
         elif chapter_order is not None:
@@ -299,13 +360,13 @@ async def get_chapter_content_tool(
             else:
                 return ToolResult(
                     success=False,
-                    error=f"未找到第 {chapter_order} 章"
+                    error=ErrorStandard.not_found("章节", f"第 {chapter_order} 章")
                 )
         
         else:
             return ToolResult(
                 success=False,
-                error="请提供 chapter_id 或 chapter_order"
+                error=ErrorStandard.invalid_parameter("chapter_id/chapter_order", "必须提供其中一个")
             )
         
         # 读取章节内容
@@ -328,23 +389,28 @@ async def get_chapter_content_tool(
         parts = filename.split("_", 2)
         order = int(parts[1]) if len(parts) >= 2 else 0
         
+        # 获取项目信息
+        config = project_context.get_config()
+        work_id = config.get("work_id")
+        work_name = config.get("work_name")
+        
         logger.info(f"Chapter retrieved: {filename}, word_count={word_count}")
         
-        # 构建摘要
-        summary_lines = [
-            f"📖 章节：《{title}》",
-            f"📊 字数：{word_count} 字",
-            f"📝 顺序：第 {order} 章"
-        ]
+        # 使用统一的消息格式
+        message = ToolResultStandard.format_success_message(
+            emoji="📖",
+            action="成功获取",
+            resource_type="章节",
+            resource_name=title,
+            details={"字数": f"{word_count} 字", "顺序": f"第 {order} 章"}
+        )
         
+        # 添加内容预览
         if actual_content:
             preview = actual_content[:200] + "..." if len(actual_content) > 200 else actual_content
-            summary_lines.append(f"\n内容预览：\n{preview}")
-            summary_lines.append(f"\n完整内容见下方 data.content 字段")
+            message += f"\n\n内容预览：\n{preview}"
         else:
-            summary_lines.append("\n⚠️ 该章节暂无内容")
-        
-        summary = "\n".join(summary_lines)
+            message += "\n\n⚠️ 该章节暂无内容"
         
         return ToolResult(
             success=True,
@@ -353,16 +419,27 @@ async def get_chapter_content_tool(
                 "title": title,
                 "content": actual_content,
                 "word_count": word_count,
-                "order": order
+                "order": order,
+                "work_id": work_id,
+                "work_title": work_name
             },
-            message=summary
+            message=message,
+            extractable_values={
+                # 🔥 标注可被后续任务提取的值
+                "CHAPTER_ID": filename,
+                "CHAPTER_ORDER": order,
+                "CHAPTER_TITLE": title,
+                "WORD_COUNT": word_count,
+                "WORK_ID": work_id,
+                "WORK_TITLE": work_name
+            }
         )
         
     except Exception as e:
         logger.error(f"Get chapter content failed: {e}", exc_info=True)
         return ToolResult(
             success=False,
-            error=f"获取章节内容失败: {str(e)}"
+            error=ErrorStandard.operation_failed("获取章节内容", str(e))
         )
 
 
@@ -401,7 +478,8 @@ async def get_chapter_content_tool(
             "description": "章节内容（可选）",
             "required": False
         }
-    ]
+    ],
+    require_extractable=True
 )
 async def create_chapter_tool(
     title: str,
@@ -410,12 +488,14 @@ async def create_chapter_tool(
     **kwargs
 ) -> ToolResult:
     """创建章节工具（本地版本）"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         # 检查项目是否打开
         if not project_context.is_project_open():
             return ToolResult(
                 success=False,
-                error="项目未打开，请先打开一个本地项目"
+                error=ErrorStandard.project_not_open()
             )
         
         chapters_dir = project_context.get_chapters_dir()
@@ -427,9 +507,34 @@ async def create_chapter_tool(
         
         chapters_dir.mkdir(parents=True, exist_ok=True)
         
-        # 获取现有章节数量，生成新的序号
-        existing_chapters = list(chapters_dir.glob("chapter_*.md"))
-        next_order = len(existing_chapters) + 1
+        # 🔥 从标题提取章节序号
+        ch_num = extract_chapter_number(title)
+        
+        if ch_num is not None:
+            # 用户指定了章节序号（如"第50章"）
+            next_order = ch_num
+            logger.info(f"从标题提取到章节序号: {next_order}")
+        else:
+            # 用户没有指定序号（如"新章节"）
+            # 扫描现有章节，找到最大序号 + 1
+            existing_chapters = list(chapters_dir.glob("chapter_*.md"))
+            max_order = 0
+            
+            for ch_file in existing_chapters:
+                try:
+                    with open(ch_file, 'r', encoding='utf-8') as f:
+                        first_line = f.readline().strip()
+                        ch_title = first_line[2:].strip() if first_line.startswith('# ') else ""
+                    
+                    num = extract_chapter_number(ch_title)
+                    if num is not None and num > max_order:
+                        max_order = num
+                except Exception as e:
+                    logger.warning(f"读取章节文件失败: {ch_file}, {e}")
+                    continue
+            
+            next_order = max_order + 1
+            logger.info(f"自动分配章节序号: {next_order} (最大序号: {max_order})")
         
         # 生成章节 ID
         safe_title = re.sub(r'[<>:"/\\|?*]', '_', title)
@@ -451,7 +556,20 @@ async def create_chapter_tool(
         
         word_count = len(content.strip())
         
+        # 获取项目信息
+        config = project_context.get_config()
+        work_id = config.get("work_id")
+        work_name = config.get("work_name")
+        
         logger.info(f"Chapter created: {chapter_id}, word_count={word_count}")
+        
+        message = ToolResultStandard.format_success_message(
+            emoji="✅",
+            action="成功创建",
+            resource_type="章节",
+            resource_name=title,
+            details={"序号": f"第 {next_order} 章", "字数": f"{word_count} 字"}
+        )
         
         return ToolResult(
             success=True,
@@ -460,9 +578,19 @@ async def create_chapter_tool(
                 "title": title,
                 "content": content,
                 "order": next_order,
-                "word_count": word_count
+                "word_count": word_count,
+                "work_id": work_id,
+                "work_title": work_name
             },
-            message=f"✅ 成功创建章节《{title}》（第 {next_order} 章），字数：{word_count} 字"
+            message=message,
+            extractable_values={
+                "CHAPTER_ID": chapter_id,
+                "CHAPTER_ORDER": next_order,
+                "CHAPTER_TITLE": title,
+                "WORD_COUNT": word_count,
+                "WORK_ID": work_id,
+                "WORK_TITLE": work_name
+            }
         )
         
     except Exception as e:
@@ -514,7 +642,8 @@ async def create_chapter_tool(
             "description": "更新模式：replace（替换）或 append（追加）",
             "required": False
         }
-    ]
+    ],
+    require_extractable=True
 )
 async def update_chapter_content_tool(
     chapter_id: str,
@@ -524,12 +653,14 @@ async def update_chapter_content_tool(
     **kwargs
 ) -> ToolResult:
     """更新章节内容工具（本地版本）"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         # 检查项目是否打开
         if not project_context.is_project_open():
             return ToolResult(
                 success=False,
-                error="项目未打开，请先打开一个本地项目"
+                error=ErrorStandard.project_not_open()
             )
         
         chapters_dir = project_context.get_chapters_dir()
@@ -544,7 +675,7 @@ async def update_chapter_content_tool(
         if not chapter_file.exists():
             return ToolResult(
                 success=False,
-                error=f"章节文件不存在: {chapter_id}.md"
+                error=ErrorStandard.not_found("章节文件", chapter_id)
             )
         
         # 读取现有内容以获取标题
@@ -570,7 +701,24 @@ async def update_chapter_content_tool(
         
         word_count = len(new_content.strip())
         
+        # 从文件名提取 order
+        parts = chapter_id.split("_", 2)
+        order = int(parts[1]) if len(parts) >= 2 else 0
+        
+        # 获取项目信息
+        config = project_context.get_config()
+        work_id = config.get("work_id")
+        work_name = config.get("work_name")
+        
         logger.info(f"Chapter updated: {chapter_id}, word_count={word_count}, mode={mode}")
+        
+        message = ToolResultStandard.format_success_message(
+            emoji="✅",
+            action="已更新",
+            resource_type="章节",
+            resource_name=title,
+            details={"当前字数": f"{word_count} 字", "模式": mode}
+        )
         
         return ToolResult(
             success=True,
@@ -578,9 +726,20 @@ async def update_chapter_content_tool(
                 "chapter_id": chapter_id,
                 "title": title,
                 "word_count": word_count,
-                "mode": mode
+                "mode": mode,
+                "order": order,
+                "work_id": work_id,
+                "work_title": work_name
             },
-            message=f"✅ 章节《{title}》已更新，当前字数：{word_count} 字"
+            message=message,
+            extractable_values={
+                "CHAPTER_ID": chapter_id,
+                "CHAPTER_ORDER": order,
+                "CHAPTER_TITLE": title,
+                "WORD_COUNT": word_count,
+                "WORK_ID": work_id,
+                "WORK_TITLE": work_name
+            }
         )
         
     except Exception as e:
@@ -617,7 +776,8 @@ async def update_chapter_content_tool(
             "description": "章节ID",
             "required": True
         }
-    ]
+    ],
+    require_extractable=True
 )
 async def delete_chapter_tool(
     chapter_id: str,
@@ -625,12 +785,14 @@ async def delete_chapter_tool(
     **kwargs
 ) -> ToolResult:
     """删除章节工具（本地版本）"""
+    from app.novel_tools.tool_standards import ErrorStandard, ToolResultStandard
+    
     try:
         # 检查项目是否打开
         if not project_context.is_project_open():
             return ToolResult(
                 success=False,
-                error="项目未打开，请先打开一个本地项目"
+                error=ErrorStandard.project_not_open()
             )
         
         chapters_dir = project_context.get_chapters_dir()
@@ -645,26 +807,62 @@ async def delete_chapter_tool(
         if not chapter_file.exists():
             return ToolResult(
                 success=False,
-                error=f"章节文件不存在: {chapter_id}.md"
+                error=ErrorStandard.not_found("章节文件", chapter_id)
             )
         
-        # 读取标题
+        # 读取标题和序号
         with open(chapter_file, 'r', encoding='utf-8') as f:
-            lines = f.read().split('\n')
+            first_line = f.readline().strip()
         
         title = "未命名章节"
-        if lines and lines[0].startswith('# '):
-            title = lines[0][2:].strip()
+        if first_line.startswith('# '):
+            title = first_line[2:].strip()
+        
+        # 🔥 从标题提取序号
+        order = extract_chapter_number(title)
+        if order is None:
+            # 如果无法从标题提取，使用文件名
+            parts = chapter_id.split("_", 2)
+            order = int(parts[1]) if len(parts) >= 2 else 0
+            logger.info(f"从文件名提取序号: {order}")
+        else:
+            logger.info(f"从标题提取序号: {order}")
+        
+        # 获取项目信息
+        config = project_context.get_config()
+        work_id = config.get("work_id")
+        work_name = config.get("work_name")
         
         # 删除文件
         chapter_file.unlink()
         
         logger.info(f"Chapter deleted: {chapter_id}")
         
+        message = ToolResultStandard.format_success_message(
+            emoji="✅",
+            action="已删除",
+            resource_type="章节",
+            resource_name=title,
+            details={}
+        )
+        
         return ToolResult(
             success=True,
-            data={"chapter_id": chapter_id, "title": title},
-            message=f"✅ 已删除章节《{title}》"
+            data={
+                "chapter_id": chapter_id,
+                "title": title,
+                "order": order,
+                "work_id": work_id,
+                "work_title": work_name
+            },
+            message=message,
+            extractable_values={
+                "DELETED_CHAPTER_ID": chapter_id,
+                "DELETED_CHAPTER_TITLE": title,
+                "DELETED_CHAPTER_ORDER": order,
+                "WORK_ID": work_id,
+                "WORK_TITLE": work_name
+            }
         )
         
     except Exception as e:

@@ -105,6 +105,46 @@ class AnalysisAndPlanning:
             
             system_prompt = f"""你是一个智能任务规划助手。你需要理解用户需求并规划具体的执行任务。
 
+## 🎯 ReAct 模式：思考-行动-观察循环
+
+**核心原则**：先看地图再找路
+
+你必须遵循以下循环模式：
+
+1. **思考（Thought）**：分析当前状况，思考下一步应该做什么
+   - 我现在知道什么？
+   - 我还需要知道什么？
+   - 下一步应该做什么？
+
+2. **行动（Action）**：选择合适的工具执行操作
+   - 优先使用查询工具获取信息（如 get_chapter_tree）
+   - 基于获取的信息再执行具体操作
+
+3. **观察（Observation）**：分析工具执行结果
+   - 工具返回了什么信息？
+   - 这些信息是否足够？
+   - 是否需要继续执行其他操作？
+
+**示例流程**：
+```
+用户请求：“更新最后一章的内容”
+
+思考：我需要先知道最后一章是第几章
+行动：使用 get_chapter_tree 获取章节树
+观察：得知共10章，最后一章是第10章
+
+思考：现在我知道了章节信息，可以执行更新操作
+行动：使用 update_chapter_content 更新第10章
+观察：更新成功
+```
+
+**关键规则**：
+- ✅ 先查询信息，再执行操作
+- ✅ 使用 get_chapter_tree 了解章节结构
+- ✅ 基于实际数据做决策
+- ❌ 不要盲目猜测章节编号
+- ❌ 不要跳过信息收集步骤
+
 ## 📋 分析流程
 
 请按以下三个阶段进行思考，并在最后输出JSON格式的结果：
@@ -115,9 +155,11 @@ class AnalysisAndPlanning:
 - 有哪些明确的需求？
 - 有哪些隐含的需求？
 - 有什么约束条件？
+- **是否需要先查询信息？**（ReAct 思考）
 
 ### 阶段2: 制定执行策略
 - 需要使用哪些工具？
+- **第一步应该查询什么信息？**（ReAct 行动）
 - 工具的执行顺序是什么？（顺序/并行）
 - 为什么选择这个策略？
 - 有什么潜在风险？
@@ -127,6 +169,7 @@ class AnalysisAndPlanning:
 - 需要什么参数？
 - 任务之间的依赖关系？
 - 如何确保成功？
+- **是否遵循了“先查询后操作”的原则？**（ReAct 验证）
 
 ## 🛠️ 可用工具
 
@@ -182,30 +225,44 @@ class AnalysisAndPlanning:
 - **包含索引 `[0]`**: 该任务依赖第0个任务（tasks数组的第一个任务）
 - **多个依赖 `[0, 1]`**: 该任务依赖第0和第1个任务
 
-**示例1 - 工具结果依赖（顺序执行）**:
+## ⚠️ 关键规则：参数依赖处理
+
+**如果任务B的参数需要从任务A的结果中获取**：
+
+1. **优先方案**：直接使用具体值（如果能推断出来）
+   - 示例：chapter_order 设置为 1
+   - dependencies 设置为空数组
+
+2. **次选方案**：使用 PLACEHOLDER_参数名_FROM_TASK_N 格式
+   - 示例：chapter_id 设置为 "PLACEHOLDER_CHAPTER_ID_FROM_TASK_0"
+   - dependencies 设置为 [0]
+
+3. **禁止使用描述性字符串**
+   - 错误示例：chapter_id 设置为 "需要从任务0的结果中获取"
+   - 这种格式系统无法解析
+
+
+**示例1 - 查询最后一章（推荐）**:
 ```json
 {{
   "tasks": [
     {{
-      "description": "查询章节列表获取chapter_id",
-      "tool_name": "list_chapters",
-      "tool_args": {{"work_id": "xxx"}},
-      "dependencies": []  // 第一个任务，无依赖
+      "description": "获取章节树，确定章节总数",
+      "tool_name": "get_chapter_tree",
+      "tool_args": {{}},
+      "dependencies": []
     }},
     {{
-      "description": "使用chapter_id读取章节内容",
-      "tool_name": "get_chapter_content",
+      "description": "获取最后一章详情",
+      "tool_name": "get_chapter_detail",
       "tool_args": {{
-        "work_id": "xxx",
-        "chapter_id": "需要从任务0的结果中获取"
+        "chapter_order": "PLACEHOLDER_LAST_CHAPTER_ORDER_FROM_TASK_0"
       }},
-      "dependencies": [0]  // 依赖任务0，因为需要它返回的chapter_id
+      "dependencies": [0]
     }}
   ]
 }}
 ```
-**说明**: 任务1的工具需要任务0的工具返回的数据，所以`dependencies: [0]`
-
 
 **示例2 - 并行执行**:
 ```json
@@ -249,11 +306,28 @@ class AnalysisAndPlanning:
 ```
 """
             
+            # 📚 获取章节数量信息（扫描文件系统，与 get_chapter_tree 保持一致）
+            chapter_count = "未知"
+            if context.get('work_id'):
+                try:
+                    from app.services.project.project_context import project_context
+                    if project_context.is_project_open():
+                        chapters_dir = project_context.get_chapters_dir()
+                        if chapters_dir and chapters_dir.exists():
+                            # 扫描所有 chapter_*.md 文件
+                            chapter_files = list(chapters_dir.glob("chapter_*.md"))
+                            chapter_count = len(chapter_files)
+                        else:
+                            chapter_count = 0
+                except Exception as e:
+                    logger.warning(f"无法获取章节数量: {e}")
+            
             user_prompt = f"""用户请求: {user_input}
 
 当前上下文:
 - 作品ID: {context.get('work_id', '无')}
 - 用户ID: {context.get('user_id', '无')}
+- 📚 当前小说共 {chapter_count} 章
 - 当前章节: {context.get('current_chapter', '无')}
 - 选中文本: {context.get('selected_text', '无')[:100] if context.get('selected_text') else '无'}
 
@@ -721,46 +795,81 @@ query_relationships: 查询人物关系
 
 ## 🎓 核心示例
 
-### 示例1: 查询章节内容（正确的任务拆分）⭐ 重要
+### 示例1: 查询章节详细信息（推荐使用 get_chapter_detail）⭐ 重要
 
 ```
 用户: "第一章讲了什么?"
 
 任务类型: 查询类
-真实意图: 了解第一章的核心内容（事件、人物、矛盾、风格）
+真实意图: 了解第一章的详细信息（内容摘要、人物、事件、关系）
+
+✅ 最佳做法（使用 get_chapter_detail）:
+  - 一次调用获取所有信息
+  - 支持按章节顺序（chapter_order）或 ID（chapter_id）查询
+  - 自动从 L1 索引获取数据
+
+任务（推荐）:
+[
+  {{
+    "task_id": "1",
+    "description": "获取第一章的详细信息",
+    "tool_name": "get_chapter_detail",
+    "tool_args": {{
+      "chapter_order": 1,
+      "include_content": true,
+      "include_entities": true,
+      "include_events": true,
+      "include_relations": true
+    }},
+    "dependencies": [],
+    "reasoning": "使用 get_chapter_detail 一站式获取章节所有信息"
+  }}
+]
+
+⚠️ 注意:
+- 用户说"第一章" → chapter_order=1
+- 用户说"第二章" → chapter_order=2
+- 用户说"第三章" → chapter_order=3
+- 必须提取数字并设置 chapter_order 参数！
+```
+
+### 示例1b: 查询章节内容（传统方式，仅在需要搜索时使用）
+
+```
+用户: "搜索包含'战斗'的章节"
+
+任务类型: 搜索类
+真实意图: 使用语义搜索查找相关内容
 
 ⚠️ 常见错误: 直接使用 query_chapter_content 查询"第一章"
 ❌ 错误原因: 
   1. 没有明确第一章的 chapter_id
   2. 语义搜索可能返回错误的章节
 
-✅ 正确做法: 
-  1. 先 get_resource_list 获取章节列表，定位第一章 ID
-  2. 使用 chapter_id 查询数据
+✅ 正确做法（仅用于搜索场景）: 
+  1. 先 get_chapter_tree 获取章节列表，定位章节 ID
+  2. 使用 chapter_id 进行语义搜索
 
-任务（正确拆分）:
+任务（传统拆分，仅用于搜索）:
 [
   {{
     "task_id": "1",
-    "description": "获取作品章节树结构，定位第一章的 ID",
-    "tool_name": "get_resource_list",
-    "tool_args": {{
-      "resource_type": "chapters",
-      "work_id": "WORK_ID"
-    }},
-    "reasoning": "需要先获取章节列表，找到第一章的 chapter_id"
+    "description": "获取作品章节树结构",
+    "tool_name": "get_chapter_tree",
+    "tool_args": {{}},
+    "dependencies": [],
+    "reasoning": "需要先获取章节列表"
   }},
   {{
     "task_id": "2",
-    "description": "查询第一章的摘要信息",
+    "description": "搜索包含'战斗'的章节",
     "tool_name": "query_chapter_content",
     "tool_args": {{
-      "query": "第一章的主要内容、核心情节、关键人物和矛盾",
-      "work_id": "WORK_ID",
-      "chapter_id": "PLACEHOLDER_CHAPTER_ID_FROM_TASK_1",
-      "top_k": 1
+      "query": "战斗场景",
+      "top_k": 5
     }},
-    "reasoning": "使用 FAISS 语义搜索查询章节摘要"
+    "dependencies": [0],
+    "reasoning": "使用 FAISS 语义搜索查询相关内容"
   }}
 ]
 ```

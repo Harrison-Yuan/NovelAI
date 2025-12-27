@@ -136,6 +136,21 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         category="辅助层",
         examples=["执行数据分析代码"]
     ),
+    
+    # === 编辑器 API 层（1个）===
+    "editor_api_tool": ToolMetadata(
+        name="editor_api",
+        display_name="编辑器 API 调用",
+        description="调用编辑器 API 执行操作（创建、删除、修改章节/卷等）",
+        category="编辑器 API 层",
+        examples=[
+            "创建第50章",
+            "删除章节",
+            "保存章节内容",
+            "创建新卷"
+        ],
+        warnings=["⚠️ 直接调用后端 API，与前端使用相同逻辑"]
+    ),
 }
 
 
@@ -166,6 +181,7 @@ def register_all_tools():
         query_events,
         query_conflicts
     )
+    from app.novel_tools.editor_api_tool import editor_api_tool
     
     registry = get_tool_registry()
     
@@ -185,6 +201,7 @@ def register_all_tools():
         query_conflicts,
         web_search_tool,
         code_interpreter_tool,
+        editor_api_tool,  # 🔥 新增：通用 API 调用工具
     ]
     
     registered_count = 0

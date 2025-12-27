@@ -143,10 +143,41 @@ export const useNovelStore = create<NovelState>()(
           const { currentNovel } = get()
           if (!currentNovel) return
 
-          // 本地项目：直接从内存中获取章节
-          const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
-          if (chapter) {
-            set({ currentChapter: chapter })
+          try {
+            // 🔥 调用 API 获取章节完整内容
+            const { projectApi } = await import('@/api/project.api')
+            const response = await projectApi.getChapter(chapterId)
+
+            if (response.success && response.chapter) {
+              const chapter = currentNovel.chapters.find(ch => ch.id === chapterId)
+              if (chapter) {
+                // 更新章节内容
+                const updatedChapter = {
+                  ...chapter,
+                  content: response.chapter.content,
+                  wordCount: response.chapter.word_count || 0
+                }
+
+                // 更新状态
+                set((state) => {
+                  if (!state.currentNovel) return state
+
+                  const updatedChapters = state.currentNovel.chapters.map(ch =>
+                    ch.id === chapterId ? updatedChapter : ch
+                  )
+
+                  return {
+                    currentNovel: {
+                      ...state.currentNovel,
+                      chapters: updatedChapters
+                    },
+                    currentChapter: updatedChapter
+                  }
+                })
+              }
+            }
+          } catch (error) {
+            console.error('加载章节失败:', error)
           }
         },
 
@@ -460,7 +491,7 @@ export const useNovelStore = create<NovelState>()(
                 // 更新本地状态
                 set((s) => {
                   if (!s.currentNovel) return s
-                  const chapters = [...s.currentNovel.chapters, chapter]
+                  const chapters = [...s.currentNovel.chapters, chapter].sort((a, b) => a.order - b.order)
                   return {
                     currentNovel: {
                       ...s.currentNovel,

@@ -298,18 +298,9 @@ class ValidationAndReview:
         should_continue = False
         needs_replan = False
         
-        # 检查是否需要动态规划
-        for task in tasks:
-            if task.get("status") == "pending":
-                tool_args = task.get("tool_args", {})
-                for key, value in tool_args.items():
-                    if isinstance(value, str):
-                        if "PLACEHOLDER" in value or (any(keyword in value for keyword in ["需要", "获取", "查看", "从", "中", "的"]) and len(value) > 10):
-                            needs_replan = True
-                            logger.info(f"📌 检测到任务需要动态规划: {task.get('description')}")
-                            break
-                if needs_replan:
-                    break
+        # 🔥 移除 PLACEHOLDER 检测逻辑
+        # PLACEHOLDER 应该由 tool_executor 在执行前解析，而不是触发重新规划
+        # 如果需要重新规划，应该由失败的任务触发，而不是检测占位符
         
         # 检查是否还有待处理的任务
         if pending_tasks > 0 and new_iteration < max_iterations:
