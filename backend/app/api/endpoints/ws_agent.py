@@ -1045,7 +1045,9 @@ async def sse_event_generator(
         logger.info(f"SSE stream completed: session={session_id}")
     
     except Exception as e:
-        logger.error(f"SSE stream error: {e}")
+        logger.error(f"SSE stream error: {e}", exc_info=True)  # 添加exc_info=True输出完整堆栈
+        import traceback
+        logger.error(f"Full traceback: {traceback.format_exc()}")  # 额外输出完整traceback
         yield sse_event("error", error=str(e))
 
     

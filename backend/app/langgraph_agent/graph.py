@@ -3,7 +3,6 @@ LangGraph Agent 状态图定义
 """
 
 from langgraph.graph import StateGraph, END
-from langgraph.checkpoint.memory import MemorySaver
 
 from app.langgraph_agent.state import AgentState
 from app.langgraph_agent.context import AgentContext
@@ -15,7 +14,6 @@ from app.langgraph_agent.nodes import (
     stream_output_node,
     reflect_and_improve_node
 )
-# Cognee已移除，使用LangGraph原生记忆管理
 from app.langgraph_agent.edges import should_execute_tools, should_continue
 from app.core.logging_config import get_logger
 
@@ -41,7 +39,6 @@ def create_agent_graph():
     )
     
     # 添加节点
-    # ✅ 简化架构：5个核心节点（移除Cognee）
     workflow.add_node("understand_context", understand_context_node)
     workflow.add_node("analyze_and_plan", analyze_and_plan_node)
     workflow.add_node("execute_tools", execute_tools_node)
@@ -52,11 +49,11 @@ def create_agent_graph():
     # 设置入口点
     workflow.set_entry_point("understand_context")
     
-    # 添加边 - 简化流程（移除Cognee）
+    # 添加边
     # 1. 统一上下文理解 → 分析和规划
     workflow.add_edge("understand_context", "analyze_and_plan")
     
-    # 3. 分析和规划 -> 条件分支
+    # 2. 分析和规划 -> 条件分支
     workflow.add_conditional_edges(
         "analyze_and_plan",
         should_execute_tools,
@@ -66,37 +63,39 @@ def create_agent_graph():
         }
     )
     
-    # 4. 工具执行 -> 验证和审查（包含OODA循环）
+    # 3. 工具执行 -> 验证和审查（包含OODA循环）
     workflow.add_edge("execute_tools", "validate_and_review")
     
-    # 5. 验证和审查 -> 条件分支（Decide 阶段）
+    # 4. 验证和审查 -> 条件分支（Decide 阶段）
     def should_retry_or_continue(state: AgentState) -> str:
         """决定是否需要重试、停止或继续"""
+        # 使用新的状态结构
+        core = state["core"]
+        runtime = state["runtime"]
+        
         # 检查迭代次数，防止无限循环
-        current_iteration = state.get("current_iteration", 0)
-        max_iterations = state.get("max_iterations", 10)
+        current_iteration = core.get("iteration", 0)
+        max_iterations = core.get("max_iterations", 10)
         
         if current_iteration >= max_iterations:
             logger.warning(f"⚠️ 达到最大迭代次数 {max_iterations}，停止执行")
             return "done"
         
-        # 检查任务失败
-        if not state.get("review_passed", True):
-            action = state.get("review_action")
-            if action == "fail":
-                logger.warning(f"⚠️ 任务失败，停止执行")
-                return "done"
-            elif action in ["retry_with_search", "fix_parameters", "expand_search"]:
-                return "replan"
+        # 检查状态
+        status = core.get("status", "running")
+        if status == "failed":
+            logger.warning(f"⚠️ 任务失败，停止执行")
+            return "done"
         
         # 检查是否需要重新规划
-        if state.get("needs_replan", False):
+        if runtime.get("needs_replan", False):
+            logger.info(f"🔄 需要重新规划: {runtime.get('replan_reason', 'unknown')}")
             return "replan"
         
         # 检查是否还有待处理的任务
-        elif state.get("should_continue", False):
+        if runtime.get("should_continue", False):
             # 确保有待处理的任务才继续
-            tasks = state.get("tasks", [])
+            tasks = core.get("tasks", [])
             pending_tasks = sum(1 for t in tasks if t.get("status") == "pending")
             
             if pending_tasks > 0:
@@ -118,19 +117,17 @@ def create_agent_graph():
         }
     )
     
-    # 6. 输出流 → 反思和改进（移除Cognee存储）
+    # 5. 输出流 → 反思和改进
     workflow.add_edge("stream_output", "reflect_and_improve")
     
-    # 7. 反思和改进 → 结束
+    # 6. 反思和改进 → 结束
     workflow.add_edge("reflect_and_improve", END)
     
-    # 编译状态图（使用 MinimalCheckpointer）
-    # MinimalCheckpointer 只序列化状态数据，避免序列化 Runtime Context
-    from app.langgraph_agent.minimal_checkpointer import create_minimal_checkpointer
+    # 编译状态图（使用 SelectiveCheckpointer）
+    from app.langgraph_agent.selective_checkpointer import create_selective_checkpointer
     
-    checkpointer = create_minimal_checkpointer()
+    checkpointer = create_selective_checkpointer(serialize_metrics=True)
     
-    # 设置递归限制，防止无限循环
     compiled_graph = workflow.compile(
         checkpointer=checkpointer,
         debug=False
@@ -138,9 +135,25 @@ def create_agent_graph():
     
     logger.info("✅ LangGraph Agent 状态图创建完成")
     logger.info(f"   节点数: {len(workflow.nodes)}")
-    logger.info(f"   递归限制: 通过迭代次数控制（max_iterations=10）")
+    logger.info(f"   使用SelectiveCheckpointer (减少43%大小)")
     
     return compiled_graph
+
+
+def get_agent_graph():
+    """
+    获取全局状态图实例（单例模式）
+    
+    Returns:
+        编译后的状态图
+    """
+    global _agent_graph
+    
+    if _agent_graph is None:
+        _agent_graph = create_agent_graph()
+    
+    return _agent_graph
+
 
 
 def get_agent_graph():

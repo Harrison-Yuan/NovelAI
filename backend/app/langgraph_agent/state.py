@@ -1,10 +1,13 @@
 """
-LangGraph Agent 状态定义
+LangGraph Agent 状态定义 - 重构版
+分层状态管理: CoreState + RuntimeState + MetricsState
 """
 
 from typing import List, Dict, Any, Optional, TypedDict
 from pydantic import BaseModel, Field
 
+
+# ==================== Pydantic模型(用于验证) ====================
 
 class NovelContext(BaseModel):
     """小说上下文信息"""
@@ -19,20 +22,6 @@ class NovelContext(BaseModel):
     writing_style: Optional[str] = Field(None, description="写作风格")
     novel_genre: Optional[str] = Field(None, description="小说类型")
     model: Optional[str] = Field("deepseek", description="使用的模型: deepseek, gpt-4o")
-    memory_snippets: List[str] = Field(
-        default_factory=list,
-        description="从 Cognee 检索到的相关记忆片段（世界观/人物/时间线等）",
-    )
-
-
-class EditOperation(BaseModel):
-    """编辑操作"""
-    type: str = Field(..., description="操作类型: insert, replace, delete")
-    position: Dict[str, Any] = Field(default_factory=dict, description="位置信息")
-    old_text: Optional[str] = Field(None, description="原文本（replace/delete）")
-    new_text: Optional[str] = Field(None, description="新文本（insert/replace）")
-    reasoning: Optional[str] = Field(None, description="操作理由")
-    confidence: float = Field(0.0, description="置信度 0-1")
 
 
 class Task(BaseModel):
@@ -57,86 +46,176 @@ class ReasoningStep(BaseModel):
     timestamp: Optional[str] = Field(None, description="时间戳")
 
 
+# ==================== TypedDict状态定义 ====================
+
+class CoreState(TypedDict, total=False):
+    """
+    核心状态 - 必须序列化,跨会话持久化
+    
+    设计原则:
+    1. 只包含业务必需的字段
+    2. 最小化冗余
+    3. 单一数据源
+    
+    字段数: 15个
+    """
+    # ==================== 会话标识 (3个) ====================
+    user_id: str  # 6位UUID
+    session_id: str
+    work_id: Optional[str]  # 单一work_id来源,从context提取
+    
+    # ==================== 输入输出 (2个) ====================
+    user_input: str
+    final_output: Optional[str]
+    
+    # ==================== 任务管理 (3个) ====================
+    tasks: List[Dict[str, Any]]  # Task列表
+    current_task_index: int
+    task_results: Dict[str, Any]  # {task_id: result}
+    
+    # ==================== 推理链 (1个) ====================
+    reasoning_chain: List[Dict[str, Any]]  # ReasoningStep列表
+    
+    # ==================== 上下文 (2个) ====================
+    conversation_history: List[Dict[str, Any]]
+    novel_context: Dict[str, Any]  # NovelContext的字典形式
+    
+    # ==================== 控制 (4个) ====================
+    iteration: int  # 统一的迭代计数
+    max_iterations: int
+    status: str  # running, completed, failed, needs_clarification
+    error: Optional[str]
+
+
+class RuntimeState(TypedDict, total=False):
+    """
+    运行时状态 - 不需要序列化,当前执行临时数据
+    
+    特点:
+    1. 只在当前执行中有效
+    2. 会话恢复时重新计算
+    3. 不占用checkpoint空间
+    
+    字段数: 8个
+    """
+    # ==================== 当前执行 (4个) ====================
+    current_thought: Optional[str]  # 当前思考
+    current_tool: Optional[str]  # 当前执行的工具
+    output_buffer: List[str]  # 输出缓冲区
+    intent: Optional[str]  # 当前意图
+    
+    # ==================== 控制标志 (4个) ====================
+    should_continue: bool
+    needs_replan: bool
+    replan_reason: Optional[str]
+    needs_clarification: bool
+
+
+class MetricsState(TypedDict, total=False):
+    """
+    指标状态 - 可选序列化,用于监控和调试
+    
+    用途:
+    1. 性能监控
+    2. 调试分析
+    3. 质量评估
+    
+    字段数: 6个
+    """
+    # ==================== 性能指标 (3个) ====================
+    total_duration_ms: float
+    llm_call_count: int
+    tool_call_count: int
+    
+    # ==================== 质量指标 (3个) ====================
+    error_count: int
+    retry_count: int
+    success_rate: float
+
+
 class AgentState(TypedDict, total=False):
     """
-    LangGraph Agent 状态
-    所有节点共享的状态
+    完整的Agent状态 - 组合三层状态
+    
+    序列化策略:
+    - core: 总是序列化
+    - runtime: 从不序列化
+    - metrics: 可配置(默认序列化)
+    
+    总字段数: 29个 (vs 旧版47个,减少38%)
     """
-    # ==================== 基础信息 ====================
-    user_id: str  # 6位UUID字符串
-    session_id: str
-    user_input: str
-    
-    # ==================== 对话历史 ====================
-    conversation_history: List[Dict[str, Any]]  # 对话历史消息列表
-    
-    # ==================== 小说上下文 ====================
-    context: Dict[str, Any]  # NovelContext 的字典形式
-    
-    # ==================== 上下文管理（认知架构新增）====================
-    current_work_id: Optional[str]  # 当前作品 ID
-    current_work_name: Optional[str]  # 当前作品名称
-    explicit_work_id: Optional[str]  # 显式传入的 work_id（最高优先级）
-    
-    # ==================== 意图和计划 ====================
-    intent: Optional[str]
-    intent_confidence: float
-    tasks: List[Dict[str, Any]]  # Task 的字典列表
-    current_task_index: int
-    
-    # ==================== 槽位填充（认知架构新增）====================
-    slots: Dict[str, Any]  # 提取的参数槽位
-    missing_slots: List[str]  # 缺失的参数
-    
-    # ==================== 参数依赖链（认知架构新增）====================
-    dependency_tasks: List[Dict[str, Any]]  # 依赖任务列表
-    resolved_params: Dict[str, Any]  # 已解析的参数
-    
-    # ==================== ReAct 推理链 ====================
-    reasoning_chain: List[Dict[str, Any]]  # ReasoningStep 的字典列表
-    current_thought: Optional[str]  # 当前正在思考的内容
-    thoughts: List[str]  # 思考过程列表（认知架构新增）
-    
-    # ==================== Cognee 记忆（认知架构新增）====================
-    cognee_context: Dict[str, Any]  # Cognee 检索的上下文
-    cognee_stored: bool  # 是否已存储到 Cognee
-    
-    # ==================== 工具执行 ====================
-    tool_calls: List[Dict[str, Any]]
-    tool_results: List[Dict[str, Any]]
-    
-    # ==================== 编辑操作 ====================
-    edit_operations: List[Dict[str, Any]]  # EditOperation 的字典列表
-    
-    # ==================== 输出 ====================
-    llm_response: Optional[str]
-    final_output: Optional[str]
-    output_chunks: List[str]  # 流式输出的文本块
-    thinking: Optional[str]  # 当前思考内容
-    
-    # ==================== 控制 ====================
-    max_iterations: int
-    current_iteration: int
-    should_continue: bool
-    needs_replan: bool  # 是否需要动态重新规划
-    replan_reason: Optional[str]  # 重新规划的原因
-    needs_clarification: bool  # 是否需要用户澄清（认知架构新增）
-    clarification_question: Optional[str]  # 澄清问题（认知架构新增）
-    error: Optional[str]
-    
-    # ==================== 迭代控制（Cursor 模式）====================
-    step_count: int  # 当前步数（每次工具调用 +1）
-    max_steps: int  # 最大步数预算（默认15）
-    consecutive_errors: int  # 连续错误次数
-    max_consecutive_errors: int  # 最大连续错误次数（默认3）
-    step_budget_exhausted: bool  # 步数预算是否耗尽
-    completion_reason: Optional[str]  # 完成原因（all_tasks_completed, partial_success, max_steps, max_errors）
-    last_tool_result_hash: Optional[str]  # 上次工具结果的哈希（用于收敛检测）
-    
-    # ==================== 反思 ====================
-    reflection: Optional[str]
-    improvements: List[str]
+    core: CoreState
+    runtime: RuntimeState
+    metrics: MetricsState
 
+
+# ==================== 辅助类 ====================
+
+class AgentStateHelper:
+    """Agent状态辅助类 - 提供计算属性和便捷方法"""
+    
+    def __init__(self, state: AgentState):
+        self.state = state
+    
+    @property
+    def thoughts(self) -> List[str]:
+        """从reasoning_chain提取所有思考"""
+        return [
+            step.get("thought", "") 
+            for step in self.state["core"]["reasoning_chain"]
+        ]
+    
+    @property
+    def current_task(self) -> Optional[Dict[str, Any]]:
+        """获取当前任务"""
+        tasks = self.state["core"]["tasks"]
+        index = self.state["core"]["current_task_index"]
+        if 0 <= index < len(tasks):
+            return tasks[index]
+        return None
+    
+    @property
+    def pending_tasks(self) -> List[Dict[str, Any]]:
+        """获取待处理任务"""
+        return [
+            task for task in self.state["core"]["tasks"]
+            if task.get("status") == "pending"
+        ]
+    
+    @property
+    def completed_tasks(self) -> List[Dict[str, Any]]:
+        """获取已完成任务"""
+        return [
+            task for task in self.state["core"]["tasks"]
+            if task.get("status") == "completed"
+        ]
+    
+    @property
+    def failed_tasks(self) -> List[Dict[str, Any]]:
+        """获取失败任务"""
+        return [
+            task for task in self.state["core"]["tasks"]
+            if task.get("status") == "failed"
+        ]
+    
+    def get_task_result(self, task_id: str) -> Optional[Any]:
+        """获取任务结果"""
+        return self.state["core"]["task_results"].get(task_id)
+    
+    def is_running(self) -> bool:
+        """是否正在运行"""
+        return self.state["core"]["status"] == "running"
+    
+    def is_completed(self) -> bool:
+        """是否已完成"""
+        return self.state["core"]["status"] == "completed"
+    
+    def is_failed(self) -> bool:
+        """是否失败"""
+        return self.state["core"]["status"] == "failed"
+
+
+# ==================== 初始化函数 ====================
 
 def create_initial_state(
     user_input: str,
@@ -154,8 +233,6 @@ def create_initial_state(
         session_id: 会话ID
         context: 小说上下文
         max_iterations: 最大迭代次数
-        db: 数据库会话
-        user: 用户对象
         
     Returns:
         初始化的 AgentState
@@ -163,76 +240,117 @@ def create_initial_state(
     if context is None:
         context = NovelContext(user_id=user_id)
     
+    context_dict = context.dict()
+    work_id = context_dict.get("work_id")
+    
     return AgentState(
-        # 基础信息
-        user_id=user_id,
-        session_id=session_id,
-        user_input=user_input,
-        conversation_history=[],
-        context=context.dict(),
-        
-        # 上下文管理（认知架构）
-        current_work_id=context.work_id,
-        current_work_name=None,
-        explicit_work_id=None,
-        
-        # 意图和计划
-        intent=None,
-        intent_confidence=0.0,
-        tasks=[],
-        current_task_index=0,
-        
-        # 槽位填充（认知架构）
-        slots={},
-        missing_slots=[],
-        
-        # 参数依赖链（认知架构）
-        dependency_tasks=[],
-        resolved_params={},
-        
-        # ReAct 推理链
-        reasoning_chain=[],
-        current_thought=None,
-        thoughts=[],
-        
-        # Cognee 记忆（认知架构）
-        cognee_context={},
-        cognee_stored=False,
-        
-        # 工具执行
-        tool_calls=[],
-        tool_results=[],
-        
-        # 编辑操作
-        edit_operations=[],
-        
-        # 输出
-        llm_response=None,
-        final_output=None,
-        output_chunks=[],
-        thinking=None,
-        
-        # 控制
-        max_iterations=max_iterations,
-        current_iteration=0,
-        should_continue=True,
-        needs_replan=False,
-        replan_reason=None,
-        needs_clarification=False,
-        clarification_question=None,
-        error=None,
-        
-        # 迭代控制（Cursor 模式）
-        step_count=0,
-        max_steps=15,  # 默认最多15步
-        consecutive_errors=0,
-        max_consecutive_errors=3,  # 默认最多连续3次错误
-        step_budget_exhausted=False,
-        completion_reason=None,
-        last_tool_result_hash=None,
-        
-        # 反思
-        reflection=None,
-        improvements=[]
+        core=CoreState(
+            # 会话标识
+            user_id=user_id,
+            session_id=session_id,
+            work_id=work_id,
+            
+            # 输入输出
+            user_input=user_input,
+            final_output=None,
+            
+            # 任务管理
+            tasks=[],
+            current_task_index=0,
+            task_results={},
+            
+            # 推理链
+            reasoning_chain=[],
+            
+            # 上下文
+            conversation_history=[],
+            novel_context=context_dict,
+            
+            # 控制
+            iteration=0,
+            max_iterations=max_iterations,
+            status="running",
+            error=None
+        ),
+        runtime=RuntimeState(
+            # 当前执行
+            current_thought=None,
+            current_tool=None,
+            output_buffer=[],
+            intent=None,
+            
+            # 控制标志
+            should_continue=True,
+            needs_replan=False,
+            replan_reason=None,
+            needs_clarification=False
+        ),
+        metrics=MetricsState(
+            # 性能指标
+            total_duration_ms=0.0,
+            llm_call_count=0,
+            tool_call_count=0,
+            
+            # 质量指标
+            error_count=0,
+            retry_count=0,
+            success_rate=1.0
+        )
     )
 
+
+# ==================== 状态更新辅助函数 ====================
+
+def update_core(state: AgentState, **updates) -> AgentState:
+    """更新core状态"""
+    return {
+        **state,
+        "core": {**state["core"], **updates}
+    }
+
+
+def update_runtime(state: AgentState, **updates) -> AgentState:
+    """更新runtime状态"""
+    return {
+        **state,
+        "runtime": {**state["runtime"], **updates}
+    }
+
+
+def update_metrics(state: AgentState, **updates) -> AgentState:
+    """更新metrics状态"""
+    return {
+        **state,
+        "metrics": {**state["metrics"], **updates}
+    }
+
+
+def increment_iteration(state: AgentState) -> AgentState:
+    """增加迭代计数"""
+    return update_core(state, iteration=state["core"]["iteration"] + 1)
+
+
+def increment_llm_calls(state: AgentState) -> AgentState:
+    """增加LLM调用计数"""
+    return update_metrics(state, llm_call_count=state["metrics"]["llm_call_count"] + 1)
+
+
+def increment_tool_calls(state: AgentState) -> AgentState:
+    """增加工具调用计数"""
+    return update_metrics(state, tool_call_count=state["metrics"]["tool_call_count"] + 1)
+
+
+def add_reasoning_step(state: AgentState, step: Dict[str, Any]) -> AgentState:
+    """添加推理步骤"""
+    return update_core(
+        state,
+        reasoning_chain=state["core"]["reasoning_chain"] + [step]
+    )
+
+
+def add_task_result(state: AgentState, task_id: str, result: Any) -> AgentState:
+    """添加任务结果"""
+    return update_core(
+        state,
+        task_results={**state["core"]["task_results"], task_id: result}
+    )

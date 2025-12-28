@@ -13,7 +13,7 @@
 
 from typing import Dict, Any, List
 from datetime import datetime
-from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.state import AgentState, update_core, update_runtime, update_metrics, increment_llm_calls, increment_tool_calls
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -35,9 +35,13 @@ class ReflectionAndImprovement:
         """
         logger.info("🔍 分析成功因素...")
         
+        # 从state中提取core
+        core = state["core"]
+        runtime = state["runtime"]
+        metrics = state["metrics"]
+        
         factors = []
-        tasks = state.get("tasks", [])
-        tool_results = state.get("tool_results", [])
+        tasks = core.get("tasks", [])
         
         # 分析成功的任务
         successful_tasks = [t for t in tasks if t.get("status") == "completed"]
@@ -63,9 +67,9 @@ class ReflectionAndImprovement:
                 factors.append(f"任务分解合理：{len(successful_tasks)} 个子任务顺利完成")
         
         # 分析执行效率
-        step_count = state.get("step_count", 0)
-        if step_count < 10:
-            factors.append(f"执行效率高：仅用 {step_count} 步完成")
+        iteration = core.get("iteration", 0)
+        if iteration < 5:
+            factors.append(f"执行效率高：仅用 {iteration} 次迭代完成")
         
         logger.info(f"✅ 识别了 {len(factors)} 个成功因素")
         return factors
@@ -83,8 +87,11 @@ class ReflectionAndImprovement:
         """
         logger.info("🔍 分析失败原因...")
         
+        # 从state中提取core
+        core = state["core"]
+        
         reasons = []
-        tasks = state.get("tasks", [])
+        tasks = core.get("tasks", [])
         
         # 分析失败的任务
         failed_tasks = [t for t in tasks if t.get("status") == "failed"]
@@ -296,6 +303,12 @@ class ReflectionAndImprovement:
 
 
 async def reflect_and_improve_node(state: AgentState) -> Dict[str, Any]:
+    
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    metrics = state["metrics"]
+    
     """
     反思和改进节点（增强版）
     
@@ -360,6 +373,19 @@ async def reflect_and_improve_node(state: AgentState) -> Dict[str, Any]:
         logger.info(f"   成功因素: {len(success_factors)}个")
         logger.info(f"   失败原因: {len(failure_reasons)}个")
         logger.info(f"   改进建议: {len(recommendations)}条")
+        
+        # 🔥 推送最终答案到前端
+        final_output = core.get("final_output", "")
+        if final_output:
+            logger.info(f"📤 推送最终答案到前端: {len(final_output)} 字符")
+            from app.langgraph_agent.sse_helper import push_content
+            # 分块推送，模拟打字效果
+            chunk_size = 50
+            for i in range(0, len(final_output), chunk_size):
+                chunk = final_output[i:i+chunk_size]
+                await push_content(chunk, index=i//chunk_size)
+        else:
+            logger.warning("⚠️ 没有找到final_output，无法推送")
         
         return {
             "reflection": reflection_text,

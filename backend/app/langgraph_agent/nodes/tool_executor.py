@@ -5,7 +5,7 @@
 
 from typing import Dict, Any, Optional
 import time
-from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.state import AgentState, update_core, update_runtime, increment_tool_calls
 from app.langgraph_agent.context import AgentContext
 from app.tools.registry import get_tool_registry
 from app.core.logging_config import get_logger
@@ -175,16 +175,23 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
     """
     logger.info("🔧 开始执行工具...")
     
+    # 使用新的状态结构
+    core = state["core"]
+    runtime_state = state["runtime"]
+    metrics = state["metrics"]
+    
     # 从 runtime.context 获取 db 和 user
     db = runtime.context.db
     user = runtime.context.user
     session_id = runtime.context.session_id
     
     # 获取状态变量（必须在使用前定义）
-    tasks = state.get("tasks", [])
-    current_index = state.get("current_task_index", 0)
-    tool_results = state.get("tool_results", [])
-    context = state.get("context", {})
+    tasks = core.get("tasks", [])
+    current_index = core.get("current_task_index", 0)
+    # task_results是字典,转为列表以兼容现有代码
+    task_results_dict = core.get("task_results", {})
+    tool_results = list(task_results_dict.values()) if task_results_dict else []
+    context = core.get("novel_context", {})
     
     # 🔥 Cursor 风格：推送执行状态（仅第一次）
     if current_index == 0:
@@ -196,7 +203,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             logger.info("没有更多任务需要执行")
             return {
                 "current_task_index": current_index,
-                "tool_results": tool_results
+                "task_results": tool_results
             }
         
         # 获取当前任务
@@ -217,7 +224,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         )
         
         # 🔥 动态注入 resolved_params（Cursor 架构）
-        resolved_params = state.get("resolved_params", {})
+        resolved_params = core.get("task_results", {})
         if resolved_params:
             logger.info(f"📋 检测到已解析参数: {list(resolved_params.keys())}")
             for param_name, param_value in resolved_params.items():
@@ -332,11 +339,29 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             # 标记任务为失败并继续
             tasks[current_index]["status"] = "failed"
             tasks[current_index]["error"] = "未指定工具"
-            return {
-                "tasks": tasks,
-                "current_task_index": current_index + 1,
-                "tool_results": tool_results
-            }
+            
+            # 更新任务索引（移动到下一个任务）
+            next_index = current_index + 1
+            logger.info(f"📌 任务进度: {next_index}/{len(tasks)}")
+            
+            # 使用辅助函数更新状态
+            from app.langgraph_agent.state import update_core, increment_tool_calls
+            
+            # 将tool_results列表转回字典格式
+            task_results_dict = {}
+            for i, result in enumerate(tool_results):
+                task_id = result.get("task_id", f"task_{i}")
+                task_results_dict[task_id] = result
+            
+            updated_state = update_core(state,
+                tasks=tasks, # 更新任务列表，包含失败的任务
+                current_task_index=next_index,
+                task_results=task_results_dict
+            )
+            
+            updated_state = increment_tool_calls(updated_state)
+            
+            return updated_state
         
         logger.info(f"执行工具: {tool_name}")
         
@@ -352,7 +377,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             # 检查章节生成的上下文
             if content_type == "chapter" or tool_name == "generate_chapter_content":
                 missing_context = []
-                tool_results_list = state.get("tool_results", [])
+                tool_results_list = core.get("task_results", [])
                 
                 # 1. 检查是否有角色设定
                 has_characters = any(
@@ -524,7 +549,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                             logger.debug(f"   参数: {task.get('tool_args')}")
         
         # 更新任务状态和推理链
-        reasoning_chain = state.get("reasoning_chain", [])
+        reasoning_chain = core.get("reasoning_chain", [])
         
         if result.success:
             tasks[current_index]["status"] = "completed"
@@ -663,7 +688,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                 return {
                     "tasks": tasks,
                     "current_task_index": current_index + 1,
-                    "tool_results": tool_results,
+                    "task_results": tool_results,
                     "error": f"工具不存在: {result.error}" # 添加错误信息到返回
                 }
             
@@ -671,7 +696,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             correction = await self_correct(
                 task=current_task,
                 error=result.error,
-                context=state.get("context", {}),
+                context=core.get("novel_context", {}),
                 tool_results=tool_results
             )
             
@@ -693,7 +718,7 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                     return {
                         "tasks": tasks,
                         "current_task_index": current_index + 1,
-                        "tool_results": tool_results
+                        "task_results": tool_results
                     }
                 
                 # 重新执行工具（注入 db 和 user 到 parameters）
@@ -813,15 +838,26 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
         
         # 移到下一个任务
         next_index = current_index + 1
+        logger.info(f"📌 任务进度: {next_index}/{len(tasks)}")
         
-        return {
-            "current_task_index": next_index,
-            "tasks": tasks,
-            "tool_results": tool_results,  # 保留完整数组用于状态管理
-            "current_tool_result": [tool_result],  # 只包含当前执行的工具结果
-            "tool_calls": [tool_call_final],  # 工具调用记录
-            "thinking": f"正在执行: {tool_name}"
-        }
+        # 使用辅助函数更新状态
+        from app.langgraph_agent.state import update_core, increment_tool_calls
+        
+        # 将tool_results列表转回字典格式
+        task_results_dict = {}
+        for i, result in enumerate(tool_results):
+            task_id = result.get("task_id", f"task_{i}")
+            task_results_dict[task_id] = result
+        
+        updated_state = update_core(state,
+            tasks=tasks,
+            current_task_index=next_index,
+            task_results=task_results_dict
+        )
+        
+        updated_state = increment_tool_calls(updated_state)
+        
+        return updated_state
         
     except Exception as e:
         logger.error(f"❌ 工具执行异常: {e}")
@@ -831,10 +867,20 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             tasks[current_index]["status"] = "failed"
             tasks[current_index]["error"] = str(e)
         
-        return {
-            "tasks": tasks,
-            "current_task_index": current_index + 1,
-            "tool_results": tool_results,
-            "error": f"工具执行异常: {str(e)}"
-        }
+        # 使用辅助函数更新错误状态
+        from app.langgraph_agent.state import update_core
+        
+        # 将tool_results列表转回字典格式
+        task_results_dict = {}
+        for i, result in enumerate(tool_results):
+            task_id = result.get("task_id", f"task_{i}")
+            task_results_dict[task_id] = result
+        
+        return update_core(state,
+            tasks=tasks,
+            current_task_index=current_index + 1,
+            task_results=task_results_dict,
+            status="failed",
+            error=f"工具执行异常: {str(e)}"
+        )
 

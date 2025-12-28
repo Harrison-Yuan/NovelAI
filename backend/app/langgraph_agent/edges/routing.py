@@ -16,8 +16,11 @@ def should_execute_tools(state: AgentState) -> Literal["execute", "respond"]:
     from app.core.logging_config import get_logger
     logger = get_logger(__name__)
     
-    tasks = state.get("tasks", [])
-    current_index = state.get("current_task_index", 0)
+    # 使用新的状态结构
+    core = state["core"]
+    
+    tasks = core.get("tasks", [])
+    current_index = core.get("current_task_index", 0)
     
     logger.info(f"🔀 路由判断: tasks数量={len(tasks)}, current_index={current_index}")
     if tasks:
@@ -41,9 +44,13 @@ def should_continue(state: AgentState) -> Literal["continue", "done"]:
     如果还有更多任务要执行，返回 "continue"
     否则返回 "done"
     """
-    should_continue = state.get("should_continue", False)
-    tasks = state.get("tasks", [])
-    current_index = state.get("current_task_index", 0)
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    
+    should_continue = runtime.get("should_continue", False)
+    tasks = core.get("tasks", [])
+    current_index = core.get("current_task_index", 0)
     
     # 检查是否应该继续
     if should_continue and current_index < len(tasks):

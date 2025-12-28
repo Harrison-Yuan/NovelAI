@@ -11,7 +11,7 @@
 from typing import Dict, Any, List
 import re
 from app.core.logging_config import get_logger
-from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.state import AgentState, update_core, update_runtime, update_metrics, increment_llm_calls, increment_tool_calls
 from app.novel_tools.reference_tools import (
     get_chapter_id_by_order,
     get_entity_id_by_name,
@@ -271,6 +271,12 @@ class ContextUnderstanding:
 
 
 async def understand_context_node(state: AgentState) -> Dict[str, Any]:
+    
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    metrics = state["metrics"]
+    
     """
     统一上下文理解节点
     
@@ -308,7 +314,7 @@ async def understand_context_node(state: AgentState) -> Dict[str, Any]:
         }
     
     # 2. 提取槽位
-    user_input = state.get("user_input", "")
+    user_input = core.get("user_input", "")
     slot_result = processor.extract_slots(user_input)
     all_thoughts.extend(slot_result.get("thoughts", []))
     

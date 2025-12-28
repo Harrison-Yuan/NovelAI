@@ -10,7 +10,7 @@
 """
 
 from typing import Dict, Any, List
-from app.langgraph_agent.state import AgentState
+from app.langgraph_agent.state import AgentState, update_core, update_runtime, update_metrics, increment_llm_calls, increment_tool_calls
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -225,6 +225,9 @@ class ValidationAndReview:
         """
         logger.info("📊 审查任务执行结果...")
         
+        # 从state中提取core
+        core = state["core"]
+        
         # 检查前置任务是否失败
         if not state.get("review_passed", True):
             action = state.get("review_action")
@@ -237,10 +240,10 @@ class ValidationAndReview:
                     "final_answer": f"执行失败：{reason}"
                 }
         
-        tasks = state.get("tasks", [])
-        current_index = state.get("current_task_index", 0)
+        tasks = core.get("tasks", [])
+        current_index = core.get("current_task_index", 0)
         tool_results = state.get("tool_results", [])
-        max_iterations = state.get("max_iterations", 10)
+        max_iterations = core.get("max_iterations", 10)
         current_iteration = state.get("current_iteration", 0)
         
         # 统计任务状态
@@ -320,6 +323,12 @@ class ValidationAndReview:
 
 
 async def validate_and_review_node(state: AgentState) -> Dict[str, Any]:
+    
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    metrics = state["metrics"]
+    
     """
     验证和审查节点（完整版）
     
@@ -400,17 +409,37 @@ async def validate_and_review_node(state: AgentState) -> Dict[str, Any]:
         
         logger.info("✅ 验证和审查完成")
         
-        return {
-            **result,
-            **overall_review
-        }
+        # 使用辅助函数更新状态
+        from app.langgraph_agent.state import update_runtime
+        
+        # 提取runtime相关字段
+        should_continue = overall_review.get("should_continue", False)
+        needs_replan = overall_review.get("needs_replan", False)
+        replan_reason = overall_review.get("replan_reason")
+        
+        # 更新runtime状态
+        updated_state = update_runtime(state,
+            should_continue=should_continue,
+            needs_replan=needs_replan,
+            replan_reason=replan_reason
+        )
+        
+        return updated_state
     
     except Exception as e:
         logger.error(f"❌ 验证和审查失败: {e}")
-        return {
-            "review_passed": False,
-            "review_action": "fail",
-            "review_reason": f"验证失败: {str(e)}",
-            "should_continue": False,
-            "error": str(e)
-        }
+        
+        # 使用辅助函数更新错误状态
+        from app.langgraph_agent.state import update_runtime, update_core
+        
+        updated_state = update_runtime(state,
+            should_continue=False,
+            needs_replan=False
+        )
+        
+        updated_state = update_core(updated_state,
+            status="failed",
+            error=str(e)
+        )
+        
+        return updated_state

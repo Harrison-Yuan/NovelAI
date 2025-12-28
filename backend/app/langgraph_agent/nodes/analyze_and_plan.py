@@ -1148,17 +1148,20 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     """
     logger.info("🎯 开始端到端分析和规划...")
     
-    # 状态推送由unified_analyze_and_plan内部处理
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    metrics = state["metrics"]
     
     processor = AnalysisAndPlanning()
-    user_input = state.get("user_input", "")
-    context = state.get("context", {})
+    user_input = core.get("user_input", "")
+    context = core.get("novel_context", {})
     
     try:
         # 获取可用工具列表
         from app.tools.registry import get_tool_registry
         registry = get_tool_registry()
-        available_tools = registry.list_tools()  # 已经是列表了
+        available_tools = registry.list_tools()
         
         # 使用统一的端到端规划
         result = await processor.unified_analyze_and_plan(
@@ -1174,7 +1177,7 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         
         # 转换任务格式
         tasks = []
-        reasoning_chain = state.get("reasoning_chain", [])
+        reasoning_chain = core.get("reasoning_chain", [])
         
         for i, task_data in enumerate(tasks_data):
             task = Task(
@@ -1182,8 +1185,7 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
                 description=task_data.get("description", ""),
                 tool_name=task_data.get("tool_name", ""),
                 tool_args=task_data.get("tool_args", {}),
-                status="pending",
-                dependencies=task_data.get("dependencies", [])
+                status="pending"
             )
             tasks.append(task)
             
@@ -1213,51 +1215,44 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
             "reasoning": result.get("reasoning", "")
         })
         
-        return {
-            # 新字段
-            "understanding": understanding,
-            "strategy": strategy,
-            # 兼容旧字段
-            "intent": understanding.get("intent_category", "unknown"),
-            "intent_confidence": 0.9,  # 端到端规划默认高置信度
-            "llm_response": result.get("reasoning", ""),
-            "requirements": {
-                "explicit_requirements": understanding.get("key_requirements", []),
-                "implicit_requirements": [],
-                "success_criteria": [],
-                "constraints": understanding.get("constraints", [])
-            },
-            # 任务相关
-            "tasks": [t.dict() for t in tasks],
-            "current_task_index": 0,
-            "reasoning_chain": reasoning_chain,
-            "thinking": f"目标: {understanding.get('user_goal')}, 规划了 {len(tasks)} 个任务"
-        }
+        # 返回更新后的状态
+        from app.langgraph_agent.state import update_core, update_runtime, increment_llm_calls
+        
+        # 更新core状态
+        updated_state = update_core(state,
+            tasks=[t.dict() for t in tasks],
+            current_task_index=0,
+            reasoning_chain=reasoning_chain
+        )
+        
+        # 更新runtime状态
+        updated_state = update_runtime(updated_state,
+            intent=understanding.get("intent_category", "unknown"),
+            current_thought=f"目标: {understanding.get('user_goal')}, 规划了 {len(tasks)} 个任务"
+        )
+        
+        # 更新metrics
+        updated_state = increment_llm_calls(updated_state)
+        
+        return updated_state
     
     except Exception as e:
         logger.error(f"❌ 端到端规划失败: {e}")
         import traceback
         traceback.print_exc()
         
-        return {
-            "understanding": {
-                "user_goal": user_input,
-                "intent_category": "unknown",
-                "key_requirements": [],
-                "constraints": []
-            },
-            "strategy": {
-                "approach": "默认策略",
-                "required_tools": [],
-                "execution_order": "顺序",
-                "reasoning": f"规划失败: {str(e)}"
-            },
-            "intent": "chat",
-            "intent_confidence": 0.3,
-            "llm_response": f"规划失败: {str(e)}",
-            "requirements": {},
-            "tasks": [],
-            "current_task_index": 0,
-            "reasoning_chain": state.get("reasoning_chain", []),
-            "error": f"端到端规划失败: {str(e)}"
-        }
+        # 返回错误状态
+        from app.langgraph_agent.state import update_core, update_runtime
+        
+        updated_state = update_core(state,
+            tasks=[],
+            current_task_index=0,
+            status="failed",
+            error=f"端到端规划失败: {str(e)}"
+        )
+        
+        updated_state = update_runtime(updated_state,
+            intent="chat"
+        )
+        
+        return updated_state

@@ -29,14 +29,19 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     """
     logger.info("📤 开始生成输出...")
     
-    intent = state.get("intent", "chat")
-    user_input = state.get("user_input", "")
-    tasks = state.get("tasks", [])
-    tool_results = state.get("tool_results", [])
-    edit_operations = state.get("edit_operations", [])
-    llm_response = state.get("llm_response", "")
-    context = state.get("context", {})
-    conversation_history = state.get("conversation_history", [])
+    # 使用新的状态结构
+    core = state["core"]
+    runtime = state["runtime"]
+    metrics = state["metrics"]
+    
+    intent = runtime.get("intent", "chat")
+    user_input = core.get("user_input", "")
+    tasks = core.get("tasks", [])
+    tool_results = list(core.get("task_results", {}).values())  # 从字典转为列表
+    edit_operations = []  # 编辑操作已移除
+    llm_response = core.get("final_output", "")
+    context = core.get("novel_context", {})
+    conversation_history = core.get("conversation_history", [])
     
     try:
         # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
@@ -254,21 +259,33 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
         
         logger.info(f"✅ 输出生成完成: {len(final_output)} 字符")
         
-        return {
-            "final_output": final_output,
-            "llm_response": final_output,
-            "output_chunks": output_chunks,
-            "thinking": "正在生成最终回复..."
-        }
+        # 使用辅助函数更新状态
+        from app.langgraph_agent.state import update_core, update_runtime, increment_llm_calls
+        
+        updated_state = update_core(state,
+            final_output=final_output
+        )
+        
+        updated_state = update_runtime(updated_state,
+            output_buffer=output_chunks,
+            current_thought="正在生成最终回复..."
+        )
+        
+        updated_state = increment_llm_calls(updated_state)
+        
+        return updated_state
         
     except Exception as e:
         logger.error(f"❌ 输出生成失败: {e}")
         
-        # 生成简单的错误响应
+        # 使用辅助函数更新错误状态
+        from app.langgraph_agent.state import update_core
+        
         error_output = f"抱歉，处理您的请求时遇到了问题：{str(e)}"
         
-        return {
-            "final_output": error_output,
-            "error": f"输出生成失败: {str(e)}"
-        }
+        return update_core(state,
+            final_output=error_output,
+            status="failed",
+            error=f"输出生成失败: {str(e)}"
+        )
 
