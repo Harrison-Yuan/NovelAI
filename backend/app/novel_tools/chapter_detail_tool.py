@@ -241,60 +241,63 @@ async def get_chapter_detail(
         
         # Step 1: 定位章节
         if chapter_order is not None:
-            # 通过顺序查询：读取 project.json 获取章节列表
-            config_path = project_path / ".novelai" / "project.json"
-            if not config_path.exists():
+            # 🔥 修改：始终基于章节文件本身排序，不依赖 volumes
+            # 直接扫描 chapters/ 目录
+            chapters_dir = project_path / "chapters"
+            if not chapters_dir.exists():
                 return ToolResult(
                     success=False,
-                    error=f"项目配置文件不存在: {config_path}"
+                    error=f"章节目录不存在: {chapters_dir}"
                 )
             
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
+            # 扫描所有 chapter_*.md 文件
+            chapter_files = list(chapters_dir.glob("chapter_*.md"))
+            logger.info(f"📁 发现 {len(chapter_files)} 个章节文件")
             
-            # 从 volumes 中获取所有章节
+            if not chapter_files:
+                return ToolResult(
+                    success=False,
+                    error="章节目录为空，没有找到任何章节文件"
+                )
+            
+            # 读取所有章节并提取文件名中的序号
             all_chapters = []
-            for volume in config.get("volumes", []):
-                all_chapters.extend(volume.get("chapters", []))
+            for chapter_file in chapter_files:
+                file_id = chapter_file.stem  # 例如: chapter_001
+                
+                try:
+                    # 从文件名提取序号（chapter_001 -> 1）
+                    import re
+                    match = re.search(r'chapter_(\d+)', file_id)
+                    if match:
+                        file_num = int(match.group(1))
+                    else:
+                        # 如果文件名不符合规范，尝试从标题提取
+                        with open(chapter_file, 'r', encoding='utf-8') as f:
+                            first_line = f.readline().strip()
+                            title = first_line[2:].strip() if first_line.startswith('# ') else file_id
+                        file_num = extract_chapter_number(title) or 999999
+                    
+                    # 读取标题
+                    with open(chapter_file, 'r', encoding='utf-8') as f:
+                        first_line = f.readline().strip()
+                        title = first_line[2:].strip() if first_line.startswith('# ') else file_id
+                    
+                    all_chapters.append({
+                        "id": file_id,
+                        "title": title,
+                        "file_number": file_num  # 🔥 使用文件名序号，不是标题序号
+                    })
+                except Exception as e:
+                    logger.error(f"读取章节文件失败: {chapter_file}, {e}")
+                    continue
             
-            # 🔥 回退机制：如果 volumes 为空，直接扫描 chapters/ 目录
-            if not all_chapters:
-                logger.warning("⚠️ project.json 中 volumes 为空，尝试扫描 chapters/ 目录")
-                chapters_dir = project_path / "chapters"
-                if chapters_dir.exists():
-                    # 扫描所有 chapter_*.md 文件
-                    chapter_files = list(chapters_dir.glob("chapter_*.md"))
-                    logger.info(f"📁 发现 {len(chapter_files)} 个章节文件")
-                    
-                    # 读取所有章节的标题和序号
-                    for chapter_file in chapter_files:
-                        file_id = chapter_file.stem
-                        
-                        try:
-                            # 读取标题（只读第一行）
-                            with open(chapter_file, 'r', encoding='utf-8') as f:
-                                first_line = f.readline().strip()
-                                title = first_line[2:].strip() if first_line.startswith('# ') else file_id
-                            
-                            # 提取章节序号
-                            ch_num = extract_chapter_number(title)
-                            
-                            all_chapters.append({
-                                "id": file_id,
-                                "title": title,
-                                "chapter_number": ch_num if ch_num is not None else 999999  # 无法提取序号的放到最后
-                            })
-                        except Exception as e:
-                            logger.error(f"读取章节文件失败: {chapter_file}, {e}")
-                            continue
-                    
-                    # 按章节序号排序
-                    all_chapters.sort(key=lambda x: x["chapter_number"])
-                    
-                    # 重新分配 order
-                    for i, ch in enumerate(all_chapters, 1):
-                        ch["order"] = i
-
+            # 🔥 按文件名序号排序（chapter_001, chapter_002, ...）
+            all_chapters.sort(key=lambda x: x["file_number"])
+            
+            logger.info(f"📋 章节排序结果（前5个）:")
+            for i, ch in enumerate(all_chapters[:5], 1):
+                logger.info(f"   {i}. {ch['id']} (file_number={ch['file_number']}) - {ch['title']}")
             
             # 找到第 N 章
             if chapter_order > len(all_chapters):
@@ -364,11 +367,47 @@ async def get_chapter_detail(
         l1_store = L1IndexStore(project_path)
         l1_data = l1_store.get_l1(chapter_id)
         
+        # 🔥 兜底逻辑：如果没有索引，自动进行 L1 提取
         if not l1_data:
-            return ToolResult(
-                success=False,
-                error=f"未找到章节 {chapter_id} 的索引数据，请先运行全局索引"
-            )
+            logger.warning(f"⚠️ 未找到章节 {chapter_id} 的索引数据，开始自动提取...")
+            
+            try:
+                # 导入提取器
+                from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
+                
+                # 创建提取器实例
+                extractor = UnifiedIndexExtractor(project_path)
+                
+                # 初始化提取器
+                await extractor.initialize()
+                
+                # 提取章节标题（从文件第一行）
+                first_line = chapter_content.split('\n')[0]
+                chapter_title = first_line[2:].strip() if first_line.startswith('# ') else chapter_data.get("title", "")
+                
+                # 从文件名提取章节序号
+                import re
+                match = re.search(r'chapter_(\d+)', chapter_id)
+                chapter_order = int(match.group(1)) if match else 1
+                
+                logger.info(f"📝 开始提取章节 L1 索引: {chapter_title} (order={chapter_order})")
+                
+                # 执行 L1 提取（会自动保存到本地）
+                l1_data = await extractor.extract_chapter_l1(
+                    chapter_id=chapter_id,
+                    chapter_text=chapter_content,
+                    chapter_title=chapter_title,
+                    chapter_order=chapter_order
+                )
+                
+                logger.info(f"✅ L1 索引提取完成并已保存: {chapter_id}")
+                
+            except Exception as e:
+                logger.error(f"❌ L1 索引自动提取失败: {e}", exc_info=True)
+                return ToolResult(
+                    success=False,
+                    error=f"未找到章节 {chapter_id} 的索引数据，且自动提取失败: {str(e)}"
+                )
         
         # 提取数据
         metadata = l1_data.get("metadata", {})

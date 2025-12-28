@@ -823,8 +823,18 @@ async def sse_event_generator(
         ):
             # ✅ 收集最终输出
             for node_output in event.values():
+                # 检查是否直接包含final_output（旧方式）
                 if isinstance(node_output, dict) and "final_output" in node_output:
                     final_output = node_output["final_output"]
+                    if final_output:  # 检查是否为None
+                        logger.info(f"🔍 收集到final_output（直接）: 长度={len(final_output)}, 内容前100字={final_output[:100]}")
+                # 检查是否在core中包含final_output（新方式）
+                elif isinstance(node_output, dict) and "core" in node_output:
+                    core = node_output.get("core", {})
+                    if isinstance(core, dict) and "final_output" in core:
+                        final_output = core["final_output"]
+                        if final_output:  # 检查是否为None
+                            logger.info(f"🔍 收集到final_output（从core）: 长度={len(final_output)}, 内容前100字={final_output[:100]}")
             
             # 检查并转发内容流事件
             while not content_queue.empty():
@@ -856,6 +866,11 @@ async def sse_event_generator(
             # 处理每个节点的输出
             node_name = list(event.keys())[0]
             node_output = event[node_name]
+            
+            # 🔥 调试日志：记录节点输出
+            logger.info(f"🔍 处理节点事件: node_name={node_name}, output_type={type(node_output)}")
+            if node_name == "reflect_and_improve":
+                logger.info(f"🔍 reflect_and_improve输出: {node_output}")
             
             # 确保 node_output 是字典类型
             if not isinstance(node_output, dict):
@@ -1020,9 +1035,14 @@ async def sse_event_generator(
         # 全局索引已移除,不再需要批量处理
         # 双通道索引在章节提取时已完成索引
         
+        # 🔥 调试日志：检查final_output是否被收集
+        logger.info(f"🔍 检查final_output: 长度={len(final_output)}, 内容前100字={final_output[:100] if final_output else 'None'}")
+        
         # ✅ 保存AI回复到项目本地文件
         # 从当前打开的项目获取work_id(不依赖前端传递)
         work_id = project_context.get_work_id()
+        logger.info(f"🔍 检查保存条件: work_id={work_id}, final_output存在={bool(final_output)}")
+        
         if work_id and final_output:
             try:
                 logger.info(f"💾 保存AI回复到项目本地: session_id={session_id}, 长度={len(final_output)}")
@@ -1036,6 +1056,8 @@ async def sse_event_generator(
                 logger.info(f"✅ AI回复已保存")
             except Exception as save_error:
                 logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
+        else:
+            logger.warning(f"⚠️ AI回复未保存: work_id={work_id}, final_output长度={len(final_output) if final_output else 0}")
         
         # 发送 session_end 事件
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0

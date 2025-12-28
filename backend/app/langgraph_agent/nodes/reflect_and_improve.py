@@ -387,15 +387,26 @@ async def reflect_and_improve_node(state: AgentState) -> Dict[str, Any]:
         else:
             logger.warning("⚠️ 没有找到final_output，无法推送")
         
-        return {
-            "reflection": reflection_text,
-            "success_factors": success_factors,
-            "failure_reasons": failure_reasons,
-            "improvements": improvements,
-            "lesson": lesson,
-            "strategies": strategies,
-            "recommendations": recommendations
-        }
+        
+        # 🔥 使用辅助函数更新状态，确保LangGraph正确传递
+        from app.langgraph_agent.state import update_core
+        
+        logger.info(f"🔍 准备更新状态: final_output长度={len(final_output)}")
+        
+        updated_state = update_core(state,
+            final_output=final_output,  # 确保final_output被保存到状态中
+            reflection=reflection_text,
+            success_factors=success_factors,
+            failure_reasons=failure_reasons,
+            improvements=improvements,
+            lesson=lesson,
+            strategies=strategies,
+            recommendations=recommendations
+        )
+        
+        logger.info(f"🔍 状态已更新: final_output在core中={bool(updated_state['core'].get('final_output'))}")
+        
+        return updated_state
     
     except Exception as e:
         logger.error(f"❌ 反思失败: {e}")

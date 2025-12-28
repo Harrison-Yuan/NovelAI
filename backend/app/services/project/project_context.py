@@ -324,7 +324,19 @@ class ProjectContext:
         
         # 按更新时间倒序排列
         sessions.sort(key=lambda x: x["updated_at"], reverse=True)
-        return sessions
+        
+        # 🔥 去重：确保session_id唯一
+        seen_ids = set()
+        unique_sessions = []
+        for session in sessions:
+            session_id = session["session_id"]
+            if session_id not in seen_ids:
+                seen_ids.add(session_id)
+                unique_sessions.append(session)
+            else:
+                logger.warning(f"⚠️ 发现重复的session_id: {session_id}，已跳过")
+        
+        return unique_sessions
     
     def _generate_simple_title(self, first_message: str) -> str:
         """

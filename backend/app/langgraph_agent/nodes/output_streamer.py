@@ -101,6 +101,25 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                                 # 对于 code_interpreter，提取 output 字段
                                 if tool_name == "code_interpreter" and "output" in data:
                                     tool_output = data["output"]
+                                # 🔥 对于 get_chapter_detail，提取章节标题和详细摘要
+                                elif tool_name == "get_chapter_detail" and isinstance(data, dict):
+                                    chapter_title = data.get("title", "未知章节")
+                                    detailed_summary = data.get("detailed_summary", "")
+                                    one_line = data.get("one_line_summary", "")
+                                    
+                                    # 构建输出
+                                    output_parts = []
+                                    output_parts.append(f"**章节标题**：{chapter_title}")
+                                    output_parts.append(f"**字数统计**：{data.get('word_count', 0)}字")
+                                    
+                                    if one_line:
+                                        output_parts.append(f"**一句话概括**：{one_line}")
+                                    
+                                    if detailed_summary:
+                                        output_parts.append(f"**详细摘要**：")
+                                        output_parts.append(detailed_summary)
+                                    
+                                    tool_output = "\n".join(output_parts)
                                 # 对于 query_resource，智能提取关键信息
                                 elif tool_name == "query_resource" and isinstance(data, dict):
                                     # 提取章节角色信息
@@ -184,6 +203,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 3. ❌ 绝对不能推测或假设未执行的操作的结果
 4. ❌ 绝对不能描述失败任务的成功结果
 5. ❌ 绝对不能混淆"卷"和"章"：第一卷不是第一章！
+6. ❌ 绝对不能截断回复！必须生成完整的内容
 
 **必须遵守的规则**：
 1. ✅ 只能描述标记为"✅"的任务的实际结果
@@ -192,11 +212,14 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 4. ✅ 保持100%的诚实和准确性
 5. ✅ 使用小说上下文信息（如果提供）来生成更准确的回复
 6. ✅ 正确区分卷和章：用户问"第一章"时，必须回答第一章，不是第一卷！
+7. ✅ **必须生成完整的回复**，不能中途停止或截断
+8. ✅ 回复长度控制在500字以内，但必须完整表达
 
 **章节信息展示规则（必须严格遵守）**：
 - ✅ 必须在回复开头明确说明查询的章节完整标题
 - ✅ 格式：「章节标题」或 第X章「章节标题」
 - ✅ 让用户清楚知道查询的是哪个章节
+- ✅ **对于章节查询，必须完整展示详细摘要，不能省略或截断**
 - ❌ 不能只说"第一章"而不说章节名称
 - ❌ 不能用"第一卷"的信息回答"第一章"的问题
 
@@ -252,12 +275,23 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             # 使用流式调用
             output_chunks = []
-            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=400):
+            chunk_count = 0
+            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=1500):
                 output_chunks.append(chunk)
+                chunk_count += 1
+                # 记录前5个和后5个chunk
+                if chunk_count <= 5 or chunk_count >= len(output_chunks) - 5:
+                    logger.debug(f"Chunk {chunk_count}: '{chunk}' (len={len(chunk)})")
             
             final_output = "".join(output_chunks)
-        
-        logger.info(f"✅ 输出生成完成: {len(final_output)} 字符")
+            
+            # 🔥 添加详细日志追踪截断问题
+            logger.info(f"✅ 输出生成完成:")
+            logger.info(f"   - 总chunks数: {len(output_chunks)}")
+            logger.info(f"   - 总字符数: {len(final_output)}")
+            logger.info(f"   - 前200字符: {final_output[:200]}")
+            logger.info(f"   - 后200字符: {final_output[-200:]}")
+            logger.info(f"   - 完整输出: {final_output}")  # 🔥 记录完整输出
         
         # 使用辅助函数更新状态
         from app.langgraph_agent.state import update_core, update_runtime, increment_llm_calls
