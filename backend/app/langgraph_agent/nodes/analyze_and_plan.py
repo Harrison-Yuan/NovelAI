@@ -7,7 +7,7 @@
 3. 任务规划 (原 plan_tasks) - 保留完整提示词
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import json
 import re
 from pathlib import Path
@@ -16,42 +16,67 @@ from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.langgraph_agent.sse_helper import push_status, push_thought, push_planning
+from app.langgraph_agent.task_inference import _infer_task_type
 
 logger = get_logger(__name__)
 
 
-async def load_memory_bank_context() -> str:
-    """加载 memory-bank 上下文
+async def load_memory_bank_context(
+    task_type: Optional[str] = None,
+    work_id: Optional[str] = None,
+    session_id: Optional[str] = None
+) -> str:
+    """加载 memory-bank 上下文（使用 ContextEngine）
     
-    从 memory-bank 目录加载系统级知识文档：
-    - @data-sources.md: 数据来源规范
-    - @tool-contracts.md: 工具契约
-    - @agent-rules.md: Agent 行为规则
-    - @architecture.md: 系统架构
+    Args:
+        task_type: 任务类型（如 'chapter_writing', 'character_query'）
+        work_id: 作品ID
+        session_id: 会话ID
     
     Returns:
         str: 组合后的上下文文本
     """
     try:
-        # memory-bank 目录位置（相对于 backend 根目录）
-        # __file__ 是当前文件路径：backend/app/langgraph_agent/nodes/analyze_and_plan.py
-        # 向上3层到 backend/，然后进入 memory-bank/
+        from app.langgraph_agent.context_engine import get_context_engine
+        
+        # 使用 ContextEngine 加载上下文
+        context_engine = get_context_engine()
+        context = context_engine.load_context(
+            task_type=task_type,
+            work_id=work_id,
+            session_id=session_id,
+            layers=['core', 'domain']  # 暂时只加载核心和领域知识
+        )
+        
+        if context:
+            logger.info(f"📚 上下文加载成功: size={len(context)} bytes")
+            return context
+        else:
+            logger.warning("⚠️ 上下文为空，使用降级方案")
+            return _load_legacy_context()
+    
+    except Exception as e:
+        logger.error(f"❌ 上下文加载失败: {e}")
+        return _load_legacy_context()
+
+
+def _load_legacy_context() -> str:
+    """降级方案：使用旧的加载方式"""
+    try:
         current_file = Path(__file__)
-        backend_root = current_file.parent.parent.parent.parent  # backend/
-        memory_bank_dir = backend_root / 'memory-bank'
+        backend_root = current_file.parent.parent.parent.parent
+        memory_bank_dir = backend_root / 'memory-bank' / 'core'
         
         if not memory_bank_dir.exists():
-            logger.warning(f"⚠️ memory-bank 目录不存在: {memory_bank_dir}")
+            logger.warning(f"⚠️ memory-bank/core 目录不存在: {memory_bank_dir}")
             return ""
         
         context_parts = []
-        
-        # 按顺序加载核心文档
         docs = [
+            '@agent-rules.md',
             '@data-sources.md',
             '@tool-contracts.md',
-            '@agent-rules.md',
-            '@architecture.md'
+            '@architectural-guardrails.md'
         ]
         
         for doc_name in docs:
@@ -66,14 +91,14 @@ async def load_memory_bank_context() -> str:
         
         if context_parts:
             full_context = "\n".join(context_parts)
-            logger.info(f"📚 memory-bank 上下文加载完成，共 {len(context_parts)} 个文档")
+            logger.info(f"📚 降级方案加载完成，共 {len(context_parts)} 个文档")
             return full_context
         else:
             logger.warning("⚠️ 没有加载到任何 memory-bank 文档")
             return ""
             
     except Exception as e:
-        logger.error(f"❌ 加载 memory-bank 失败: {e}")
+        logger.error(f"❌ 降级方案加载失败: {e}")
         return ""
 
 
@@ -123,6 +148,16 @@ class AnalysisAndPlanning:
         try:
             model = context.get('model')
             llm = get_llm_provider(model)
+            
+            # 🔥 使用新的 ContextEngine 加载上下文
+            # 提取任务类型（简单推断）
+            task_type = _infer_task_type(user_input)
+            work_id = context.get('work_id')
+            
+            memory_bank_context = await load_memory_bank_context(
+                task_type=task_type,
+                work_id=work_id
+            )
             
             # 构建工具描述（包含参数schema）
             tools_desc = []
