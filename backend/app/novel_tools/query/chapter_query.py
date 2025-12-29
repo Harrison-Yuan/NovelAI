@@ -83,13 +83,13 @@ class ChapterQueryService:
             
             # 🔥 尝试自动提取 L1 索引
             try:
-                # 使用知识图谱的双通道提取器
-                from app.services.knowledge_graph.dual_channel_extractor import DualChannelExtractor
+                # 正确的导入路径
+                from app.services.summary.l1_extractor import L1Extractor
                 
                 logger.info(f"🔄 开始自动提取 L1 索引: {chapter_id}")
                 
-                # 创建提取器（不需要 work_id）
-                extractor = DualChannelExtractor()
+                # 创建提取器
+                extractor = L1Extractor(work_id=work_id)
                 
                 # 执行提取（同步调用）
                 import asyncio
