@@ -210,8 +210,8 @@ def create_app() -> FastAPI:
         
         # 初始化 Faiss 本地搜索服务
         try:
-            from app.services.search.faiss_local_search import get_faiss_search
-            faiss_search = await get_faiss_search()
+            from app.services.search.faiss_local_search import get_vector_index
+            vector_index = await get_vector_index()
             
             
         except Exception as e:

@@ -10,6 +10,7 @@
 from typing import Dict, Any, List
 import json
 import re
+from pathlib import Path
 from app.langgraph_agent.state import AgentState, Task
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
@@ -17,6 +18,64 @@ from app.llm.base import Message
 from app.langgraph_agent.sse_helper import push_status, push_thought, push_planning
 
 logger = get_logger(__name__)
+
+
+async def load_memory_bank_context() -> str:
+    """加载 memory-bank 上下文
+    
+    从 memory-bank 目录加载系统级知识文档：
+    - @data-sources.md: 数据来源规范
+    - @tool-contracts.md: 工具契约
+    - @agent-rules.md: Agent 行为规则
+    - @architecture.md: 系统架构
+    
+    Returns:
+        str: 组合后的上下文文本
+    """
+    try:
+        # memory-bank 目录位置（相对于 backend 根目录）
+        # __file__ 是当前文件路径：backend/app/langgraph_agent/nodes/analyze_and_plan.py
+        # 向上3层到 backend/，然后进入 memory-bank/
+        current_file = Path(__file__)
+        backend_root = current_file.parent.parent.parent.parent  # backend/
+        memory_bank_dir = backend_root / 'memory-bank'
+        
+        if not memory_bank_dir.exists():
+            logger.warning(f"⚠️ memory-bank 目录不存在: {memory_bank_dir}")
+            return ""
+        
+        context_parts = []
+        
+        # 按顺序加载核心文档
+        docs = [
+            '@data-sources.md',
+            '@tool-contracts.md',
+            '@agent-rules.md',
+            '@architecture.md'
+        ]
+        
+        for doc_name in docs:
+            doc_path = memory_bank_dir / doc_name
+            if doc_path.exists():
+                with open(doc_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                    context_parts.append(f"## {doc_name}\n\n{content}\n")
+                    logger.info(f"✅ 加载 memory-bank 文档: {doc_name}")
+            else:
+                logger.warning(f"⚠️ memory-bank 文档不存在: {doc_name}")
+        
+        if context_parts:
+            full_context = "\n".join(context_parts)
+            logger.info(f"📚 memory-bank 上下文加载完成，共 {len(context_parts)} 个文档")
+            return full_context
+        else:
+            logger.warning("⚠️ 没有加载到任何 memory-bank 文档")
+            return ""
+            
+    except Exception as e:
+        logger.error(f"❌ 加载 memory-bank 失败: {e}")
+        return ""
+
 
 
 class AnalysisAndPlanning:
@@ -102,8 +161,18 @@ class AnalysisAndPlanning:
             
             tools_text = "\n".join(tools_desc)
 
+            # 🔥 加载 memory-bank 上下文
+            memory_bank_context = await load_memory_bank_context()
             
             system_prompt = f"""你是一个智能任务规划助手。你需要理解用户需求并规划具体的执行任务。
+
+## 📚 系统知识库 (memory-bank)
+
+{memory_bank_context}
+
+**你必须严格遵守以上所有规则和契约！**
+
+---
 
 ## 🎯 ReAct 模式：思考-行动-观察循环
 

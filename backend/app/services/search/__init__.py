@@ -1,16 +1,16 @@
 """搜索服务模块"""
 
 from .deepseek_service import DeepSeekService
-from .faiss_local_search import FaissLocalSearch, get_faiss_search
+from .faiss_local_search import VectorIndexEngine, get_vector_index
 from .bm25_search import BM25SearchService, get_bm25_search_service
 from .hybrid_search import HybridSearchService, get_hybrid_search_service
 
 __all__ = [
-    "DeepSeekService",
-    "FaissLocalSearch",
-    "get_faiss_search",
-    "BM25SearchService",
-    "get_bm25_search_service",
+    "get_embedding",
+    "get_embeddings_batch",
+    "get_embedding_service",
+    "VectorIndexEngine",
+    "get_vector_index",
     "HybridSearchService",
     "get_hybrid_search_service",
 ]

@@ -224,9 +224,9 @@ async def generate_resource_tool(
 
 async def _query_chapters(db: Session, user: User, work_id: str, flatten: bool = False) -> ToolResult:
     """查询章节树"""
-    # 复用现有的 get_chapter_tree_tool 逻辑
-    from app.novel_tools.chapter_tools import get_chapter_tree_tool
-    result = await get_chapter_tree_tool(work_id=work_id, db=db, user=user)
+    # 复用现有的 get_chapter_tree 逻辑
+    from app.novel_tools.agent.chapter_tools import get_chapter_tree
+    result = await get_chapter_tree(work_id=work_id, db=db, user=user)
     
     # 如果需要扁平化
     if flatten and result.success:
@@ -275,8 +275,8 @@ async def _query_chapters(db: Session, user: User, work_id: str, flatten: bool =
 
 async def _query_chapter_content(db: Session, user: User, work_id: str, chapter_id: str) -> ToolResult:
     """查询章节内容"""
-    from app.novel_tools.chapter_tools import get_chapter_content_tool
-    return await get_chapter_content_tool(work_id=work_id, chapter_id=chapter_id, db=db, user=user)
+    from app.novel_tools.agent.chapter_tools import get_chapter_content
+    return await get_chapter_content(work_id=work_id, chapter_id=chapter_id, db=db, user=user)
 
 
 async def _query_outlines(db: Session, user: User, filters: Optional[Dict] = None) -> ToolResult:
@@ -471,19 +471,20 @@ async def _query_worldbuilding(db: Session, user: User, work_id: str) -> ToolRes
 async def _search_all_resources(db: Session, user: User, work_id: str, query: str) -> ToolResult:
     """全文搜索所有资源（包括章节和世界观）"""
     try:
-        # 搜索章节内容
-        from app.novel_tools.search_tools import search_content_tool
-        chapter_results = await search_content_tool(work_id=work_id, query=query, db=db, user=user)
+        # 搜索章节内容（使用新的语义搜索）
+        from app.novel_tools.agent.search_tools import search_chapters_semantic
+        chapter_results = await search_chapters_semantic(query=query, limit=5)
         
-        # 搜索世界观设定
+        # 搜索世界观设定（使用新的语义搜索）
+        # TODO: 将 worldbuilding 搜索也迁移到新架构
         from app.novel_tools.worldbuilding_search_tool import search_worldbuilding_tool
         worldbuilding_results = await search_worldbuilding_tool(
             work_id=work_id, 
             query=query, 
             db=db, 
             user=user,
-            limit=3,  # 世界观结果较少，限制为3个
-            score_threshold=0.6  # 降低阈值以获得更多结果
+            limit=3,
+            score_threshold=0.6
         )
         
         # 合并结果

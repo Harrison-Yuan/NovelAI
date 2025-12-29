@@ -89,8 +89,8 @@ async def get_work_index_status(
                 detail="作品不存在或您无权访问"
             )
         
-        from app.services.search.faiss_local_search import get_faiss_search
-        faiss_search = await get_faiss_search()
+        from app.services.search.faiss_local_search import get_vector_index
+        vector_index = await get_vector_index()
         
         # 检查作品是否有索引
         # 简单检查：查询作品的章节数和已索引章节数
@@ -102,8 +102,8 @@ async def get_work_index_status(
         
         # 检查 Faiss 索引中的章节数
         indexed_count = 0
-        if faiss_search and hasattr(faiss_search, 'id_to_metadata'):
-            for chapter_id, metadata in faiss_search.id_to_metadata.items():
+        if vector_index and hasattr(vector_index, 'id_to_metadata'):
+            for chapter_id, metadata in vector_index.id_to_metadata.items():
                 if metadata.get('work_id') == work_id:
                     indexed_count += 1
         
@@ -1391,8 +1391,8 @@ async def delete_work(
         
         # 1. 清理 Faiss 索引（异步，不阻塞删除）
         try:
-            from app.services.search.faiss_local_search import get_faiss_search
-            faiss_search = await get_faiss_search()
+            from app.services.search.faiss_local_search import get_vector_index
+            vector_index = await get_vector_index()
             
             # 获取所有章节ID
             from app.models import Chapter
@@ -1401,7 +1401,7 @@ async def delete_work(
             # 批量删除索引
             for chapter_id in chapter_ids:
                 try:
-                    await faiss_search.delete_content(chapter_id)
+                    await vector_index.delete_content(chapter_id)
                 except Exception as e:
                     logger.warning(f"删除章节索引失败 {chapter_id}: {str(e)}")
             

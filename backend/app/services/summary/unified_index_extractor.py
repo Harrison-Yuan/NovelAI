@@ -223,7 +223,18 @@ class UnifiedIndexExtractor:
             # 6. 保存原子单元到项目目录
             self.l1_store.save_l1(atomic_unit)
             
-            # 7. 写入KuzuDB（骨架数据，用于查询）
+            # 🔥 7. 自动向量化L1摘要（新增功能）
+            try:
+                await self._vectorize_l1_summary(
+                    l1_data=atomic_unit,
+                    chapter_id=chapter_id,
+                    chapter_order=chapter_order
+                )
+            except Exception as vec_error:
+                # 向量化失败不影响L1提取流程
+                logger.warning(f"⚠️  L1向量化失败（不影响提取）: {vec_error}")
+            
+            # 8. 写入KuzuDB（骨架数据，用于查询）
             await self._write_skeleton_to_kuzu(
                 chapter_id, 
                 chapter_order, 
@@ -664,3 +675,89 @@ class UnifiedIndexExtractor:
         except Exception as e:
             logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, 错误: {e}", exc_info=True)
             raise
+    
+    async def _vectorize_l1_summary(
+        self,
+        l1_data: Dict,
+        chapter_id: str,
+        chapter_order: int
+    ) -> bool:
+        """
+        L1提取后自动向量化摘要数据
+        
+        将章节摘要、关键词、主要事件向量化，支持语义搜索
+        
+        Args:
+            l1_data: L1原子单元数据
+            chapter_id: 章节ID
+            chapter_order: 章节顺序
+            
+        Returns:
+            是否成功
+        """
+        try:
+            # 1. 提取关键字段
+            metadata = l1_data.get("metadata", {})
+            tree_data = l1_data.get("tree_data", {})
+            
+            title = metadata.get("chapter_title", "")
+            one_line = tree_data.get("one_line_summary", "")
+            detailed = tree_data.get("detailed_summary", "")
+            keywords = tree_data.get("keywords", [])
+            events = tree_data.get("events", [])
+            
+            # 2. 构建向量化内容（结构化文本）
+            content_parts = [
+                f"章节标题：{title}",
+                f"一句话概括：{one_line}",
+                f"详细摘要：{detailed}",
+                f"关键词：{', '.join(keywords)}",
+            ]
+            
+            # 添加主要事件（只取前5个）
+            if events:
+                main_events = [
+                    e.get('description', '') 
+                    for e in events[:5] 
+                    if e.get('description')
+                ]
+                if main_events:
+                    content_parts.append(f"主要事件：{'; '.join(main_events)}")
+            
+            content = "\n".join(content_parts)
+            
+            # 3. 调用向量索引引擎
+            from app.services.search import get_vector_index
+            vector_index = await get_vector_index()
+            
+            if not vector_index:
+                logger.warning("⚠️  向量索引服务未初始化，跳过向量化")
+                return False
+            
+            # 4. 向量化并索引
+            success = await vector_index.add_or_update_content(
+                chapter_id=chapter_id,
+                work_id=self.work_id,
+                user_id=1,  # TODO: 从project context获取user_id
+                content=content,
+                metadata={
+                    "type": "chapter_summary",  # 标记为章节摘要类型
+                    "chapter_title": title,
+                    "chapter_order": chapter_order,
+                    "source": "l1_index",
+                    "one_line_summary": one_line,
+                    "keywords": keywords,
+                    "event_count": len(events)
+                }
+            )
+            
+            if success:
+                logger.info(f"✅ L1摘要已向量化: {chapter_id} (order={chapter_order})")
+            else:
+                logger.warning(f"⚠️  L1摘要向量化失败: {chapter_id}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"❌ L1向量化失败: {chapter_id}, 错误: {e}", exc_info=True)
+            return False

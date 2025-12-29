@@ -151,6 +151,20 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         ],
         warnings=["⚠️ 直接调用后端 API，与前端使用相同逻辑"]
     ),
+    
+    # === 语义搜索层（1个）===
+    "search_chapters_semantic": ToolMetadata(
+        name="search_chapters_semantic",
+        display_name="语义搜索章节",
+        description="根据内容语义搜索相关章节，支持模糊查询和跨章节搜索",
+        category="语义搜索层",
+        examples=[
+            "哪些章节涉及武者修炼",
+            "罗峰突破的章节",
+            "与魏文相关的章节",
+            "战斗场景的章节"
+        ]
+    ),
 }
 
 
@@ -165,35 +179,34 @@ def register_all_tools():
     # 导入所有工具函数（在函数内部，避免模块级别循环导入）
     from app.novel_tools.code_interpreter_tool import code_interpreter_tool
     from app.novel_tools.web_search_tool import web_search_tool
-    from app.novel_tools.chapter_detail_tool import get_chapter_detail
-    from app.novel_tools.chapter_tools import (
-        get_chapter_tree_tool,
-        get_chapter_content_tool,
-        create_chapter_tool,
-        update_chapter_content_tool,
-        delete_chapter_tool,
-        move_chapter_tool,
-        generate_chapter_content_tool
+    from app.novel_tools.agent.chapter_tools import (  # 🔥 新架构
+        get_chapter_detail,
+        get_chapter_tree,
+        get_chapter_content,
+        create_chapter,
+        update_chapter_content,
+        delete_chapter,
+        move_chapter
     )
-    from app.novel_tools.graph_query_tool import (
+    from app.novel_tools.agent.graph_tools import (  # 🔥 新架构
         query_entities,
         query_relationships,
         query_events,
         query_conflicts
     )
     from app.novel_tools.editor_api_tool import editor_api_tool
+    from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
     
     registry = get_tool_registry()
     
     # 工具函数列表
     tool_functions = [
-        get_chapter_tree_tool,
-        get_chapter_content_tool,
-        create_chapter_tool,
-        update_chapter_content_tool,
-        delete_chapter_tool,
-        move_chapter_tool,
-        generate_chapter_content_tool,
+        get_chapter_tree,
+        get_chapter_content,
+        create_chapter,
+        update_chapter_content,
+        delete_chapter,
+        move_chapter,
         get_chapter_detail,
         query_entities,
         query_relationships,
@@ -202,6 +215,7 @@ def register_all_tools():
         web_search_tool,
         code_interpreter_tool,
         editor_api_tool,  # 🔥 新增：通用 API 调用工具
+        search_chapters_semantic,  # 🔥 新增：语义搜索工具
     ]
     
     registered_count = 0

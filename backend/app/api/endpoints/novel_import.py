@@ -14,7 +14,7 @@ from app.api.deps import get_db, get_current_user, get_current_user_from_token_p
 from app.models import User, Work
 from app.schemas.base import ApiResponse
 from app.services.novel_import.novel_project_importer import NovelProjectImporter
-from app.services.search.faiss_local_search import get_faiss_search
+from app.services.search.faiss_local_search import get_vector_index
 from app.services.background_tasks import task_manager, BackgroundTask
 from app.core.logging_config import get_logger
 
@@ -39,10 +39,10 @@ async def _import_file_background(
         await task_manager.update_progress(task.task_id, 10, "开始导入...")
         
         # 懒加载 Faiss 搜索服务（可能比较耗时，只在后台任务中执行）
-        faiss_search = await get_faiss_search()
+        vector_index = await get_vector_index()
 
         # 创建导入器
-        importer = NovelProjectImporter(db, faiss_search)
+        importer = NovelProjectImporter(db, vector_index)
         
         # 设置进度回调
         async def progress_callback(progress: int, message: str):
@@ -134,7 +134,7 @@ async def import_novel_project(
     request: ProjectImportRequest,
     db: Session = Depends(get_db),
     current_user: TokenUser = Depends(get_current_user),
-    faiss_search = Depends(get_faiss_search)
+    vector_index = Depends(get_vector_index)
 ):
     """
     导入小说项目
@@ -153,7 +153,7 @@ async def import_novel_project(
             )
         
         # 创建导入器
-        importer = NovelProjectImporter(db, faiss_search)
+        importer = NovelProjectImporter(db, vector_index)
         
         # 执行导入
         result = await importer.import_project(

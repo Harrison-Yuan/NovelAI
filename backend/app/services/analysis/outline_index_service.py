@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 
-from app.services.search.faiss_search import FaissSearchService
+from app.services.search.faiss_local_search import VectorIndexEngine
 from app.models import Outline, Chapter, Work
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class OutlineIndexService:
     为AI创作提供大纲驱动的指引和检测
     """
     
-    def __init__(self, faiss_service: FaissSearchService):
+    def __init__(self, faiss_service: VectorIndexEngine):
         self.faiss_service = faiss_service
         self.outline_cache: Dict[str, Dict] = {}  # outline_id -> outline_data
         self.chapter_outline_mapping: Dict[str, str] = {}  # chapter_id -> outline_id
@@ -675,15 +675,15 @@ _outline_index_service: Optional[OutlineIndexService] = None
 
 
 def get_outline_index_service(
-    faiss_service: Optional[FaissSearchService] = None
+    faiss_service: Optional[VectorIndexEngine] = None
 ) -> OutlineIndexService:
     """获取大纲索引服务实例"""
     global _outline_index_service
     
     if _outline_index_service is None:
         if faiss_service is None:
-            from app.services.search.faiss_search import get_faiss_service
-            faiss_service = get_faiss_service()
+            from app.services.search.faiss_local_search import get_vector_index
+            faiss_service = await get_vector_index()
         
         _outline_index_service = OutlineIndexService(faiss_service)
     

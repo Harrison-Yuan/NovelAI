@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from app.core.logging_config import get_logger
 from app.services.search.bm25_search import get_bm25_search_service
-from app.services.search.faiss_local_search import FaissLocalSearch
+from app.services.search.faiss_local_search import VectorIndexEngine
 
 logger = get_logger(__name__)
 
@@ -50,7 +50,7 @@ class HybridSearchService:
         self.bm25_service = None
         self.faiss_service = None
     
-    async def initialize(self, faiss_service: FaissLocalSearch):
+    async def initialize(self, faiss_service: VectorIndexEngine):
         """初始化混合搜索服务"""
         try:
             # 初始化 BM25 服务
@@ -291,7 +291,7 @@ _hybrid_search_service: Optional[HybridSearchService] = None
 
 
 async def get_hybrid_search_service(
-    faiss_service: FaissLocalSearch,
+    faiss_service: VectorIndexEngine,
     bm25_weight: float = 0.4,
     vector_weight: float = 0.6
 ) -> HybridSearchService:

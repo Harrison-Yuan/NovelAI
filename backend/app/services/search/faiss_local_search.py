@@ -40,7 +40,7 @@ class VectorEntry:
     created_at: datetime
 
 
-class FaissLocalSearch:
+class VectorIndexEngine:
     """Faiss 本地向量搜索服务"""
     
     def __init__(self, data_dir: str = None):
@@ -722,23 +722,23 @@ class FaissLocalSearch:
 
 
 # 全局实例
-_faiss_search: Optional[FaissLocalSearch] = None
+_vector_index: Optional[VectorIndexEngine] = None
 
 
-async def get_faiss_search() -> Optional[FaissLocalSearch]:
+async def get_vector_index() -> Optional[VectorIndexEngine]:
     """获取 Faiss 搜索服务单例"""
-    global _faiss_search
+    global _vector_index
     
     if not FAISS_AVAILABLE:
         logger.warning("Faiss 不可用，请安装: pip install faiss-cpu")
         return None
     
-    if _faiss_search is None:
+    if _vector_index is None:
         try:
-            _faiss_search = FaissLocalSearch()
-            await _faiss_search.initialize()
+            _vector_index = VectorIndexEngine()
+            await _vector_index.initialize()
         except Exception as e:
             logger.error(f"Faiss 搜索服务初始化失败: {e}")
             return None
     
-    return _faiss_search
+    return _vector_index
