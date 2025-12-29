@@ -79,7 +79,46 @@ class ChapterQueryService:
                 l1_data, chapter_id, title, word_count, work_name, work_id
             )
         else:
-            logger.warning(f"⚠️ L1索引不存在，降级返回原文摘要: {chapter_id}")
+            logger.warning(f"⚠️ L1索引不存在，尝试自动提取: {chapter_id}")
+            
+            # 🔥 尝试自动提取 L1 索引
+            try:
+                from app.services.summary.dual_channel_extractor import DualChannelExtractor
+                
+                extractor = DualChannelExtractor(work_id=work_id)
+                
+                # 执行提取（同步调用）
+                import asyncio
+                try:
+                    loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                
+                l1_result = loop.run_until_complete(
+                    extractor.extract_chapter(
+                        chapter_id=chapter_id,
+                        chapter_order=chapter_num,
+                        content=content
+                    )
+                )
+                
+                if l1_result and l1_result.get("success"):
+                    logger.info(f"✅ L1索引自动提取成功: {chapter_id}")
+                    
+                    # 重新读取 L1 数据
+                    l1_data = self.l1_reader.read_l1(chapter_id)
+                    if l1_data:
+                        return self._build_l1_result(
+                            l1_data, chapter_id, title, word_count, work_name, work_id
+                        )
+                
+                logger.warning(f"⚠️ L1索引自动提取失败，降级返回原文摘要: {chapter_id}")
+            
+            except Exception as e:
+                logger.error(f"❌ L1索引自动提取出错: {e}", exc_info=True)
+            
+            # 降级返回原文摘要
             return self._build_raw_result(
                 content, chapter_id, title, word_count, chapter_num, work_name, work_id
             )
