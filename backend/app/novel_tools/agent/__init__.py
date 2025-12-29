@@ -19,6 +19,18 @@ from .graph_tools import (
     query_events,
     query_conflicts
 )
+from .worldbuilding_tools import (
+    search_worldbuilding,
+    get_worldbuilding_summary
+)
+from .outline_tools import (
+    get_work_outlines,
+    get_all_outlines,
+    get_outline_detail,
+    search_outline_chapters,
+    get_outline_templates,
+    get_outline_template_detail
+)
 
 __all__ = [
     'get_chapter_detail',
@@ -33,4 +45,12 @@ __all__ = [
     'query_relationships',
     'query_events',
     'query_conflicts',
+    'search_worldbuilding',
+    'get_worldbuilding_summary',
+    'get_work_outlines',
+    'get_all_outlines',
+    'get_outline_detail',
+    'search_outline_chapters',
+    'get_outline_templates',
+    'get_outline_template_detail',
 ]

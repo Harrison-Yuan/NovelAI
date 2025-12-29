@@ -194,6 +194,18 @@ def register_all_tools():
         query_events,
         query_conflicts
     )
+    from app.novel_tools.agent.worldbuilding_tools import (  # 🔥 新架构
+        search_worldbuilding,
+        get_worldbuilding_summary
+    )
+    from app.novel_tools.agent.outline_tools import (  # 🔥 新架构
+        get_work_outlines,
+        get_all_outlines,
+        get_outline_detail,
+        search_outline_chapters,
+        get_outline_templates,
+        get_outline_template_detail
+    )
     from app.novel_tools.editor_api_tool import editor_api_tool
     from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
     
@@ -212,6 +224,14 @@ def register_all_tools():
         query_relationships,
         query_events,
         query_conflicts,
+        search_worldbuilding,
+        get_worldbuilding_summary,
+        get_work_outlines,
+        get_all_outlines,
+        get_outline_detail,
+        search_outline_chapters,
+        get_outline_templates,
+        get_outline_template_detail,
         web_search_tool,
         code_interpreter_tool,
         editor_api_tool,  # 🔥 新增：通用 API 调用工具
