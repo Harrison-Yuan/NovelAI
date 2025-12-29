@@ -371,7 +371,7 @@ class VectorIndexEngine:
             return True
             
         except Exception as e:
-            logger.error(f"添加内容失败 {chapter_id}: {e}")
+            logger.error(f"添加内容失败 {chapter_id}: {e}", exc_info=True)
             return False
     
     async def search_similar(

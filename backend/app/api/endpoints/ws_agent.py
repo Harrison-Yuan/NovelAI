@@ -1032,8 +1032,6 @@ async def sse_event_generator(
         if current_phase:
             yield sse_event("phase_complete", phase=current_phase, phase_display=get_phase_display(current_phase), status="success")
         
-        # 全局索引已移除,不再需要批量处理
-        # 双通道索引在章节提取时已完成索引
         
         # 🔥 调试日志：检查final_output是否被收集
         logger.info(f"🔍 检查final_output: 长度={len(final_output)}, 内容前100字={final_output[:100] if final_output else 'None'}")

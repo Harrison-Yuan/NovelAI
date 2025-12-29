@@ -32,78 +32,66 @@ class ChapterManagementService:
         self.writer = ChapterWriter()
     
     def get_chapter_tree(self, work_id: str, work_name: str, volumes: List[Dict]) -> Dict:
-        """获取章节树结构
+        """获取章节树结构（直接按文件名排序，不读取内容）
         
         Args:
             work_id: 作品ID
             work_name: 作品名称
-            volumes: 卷列表
+            volumes: 卷列表（保留参数以兼容旧代码，但不使用）
             
         Returns:
             章节树数据
         """
-        # 读取所有章节
+        # 读取所有章节（已包含 order 字段）
         all_chapters = self.reader.list_chapters(self.project_path)
         
         if not all_chapters:
             return {
                 "work_id": work_id,
                 "work_title": work_name,
-                "total_volumes": 0,
+                "total_volumes": 1,
                 "total_chapters": 0,
-                "volumes": []
+                "volumes": [{
+                    "volume_id": None,
+                    "title": "正文",
+                    "order": 1,
+                    "chapter_count": 0,
+                    "chapters": []
+                }]
             }
         
-        # 为每个章节提取章节序号
+        # 直接按 order 排序（从文件名提取）
+        all_chapters.sort(key=lambda x: x["order"])
+        
+        # 为每个章节添加基本信息（不读取内容，提高性能）
         for ch in all_chapters:
-            # 读取章节内容以获取标题
-            content = self.reader.read_chapter(self.project_path, ch["chapter_id"])
-            if content:
-                title = self.reader.extract_title(content)
-                ch["title"] = title
-                ch["chapter_number"] = self.extract_chapter_number(title) or ch["order"]
-                ch["has_content"] = bool(content.strip())
-                ch["word_count"] = len(content.strip())
+            # 从 chapter_id 提取标题（如果有）
+            # 格式: chapter_001_标题.md -> 标题
+            parts = ch["chapter_id"].split("_", 2)
+            if len(parts) >= 3:
+                ch["title"] = parts[2]
             else:
-                ch["title"] = "未命名章节"
-                ch["chapter_number"] = ch["order"]
-                ch["has_content"] = False
-                ch["word_count"] = 0
+                ch["title"] = f"第 {ch['order']} 章"
+            
+            # 添加其他字段
+            ch["chapter_number"] = ch["order"]
+            ch["has_content"] = ch["size"] > 0
+            ch["word_count"] = ch["size"]  # 使用文件大小作为近似值
         
-        # 按 chapter_number 排序
-        all_chapters.sort(key=lambda x: x["chapter_number"])
-        
-        # 构建章节树
+        # 构建简化的章节树（不依赖 volumes）
         tree = {
             "work_id": work_id,
             "work_title": work_name,
-            "total_volumes": len(volumes) if volumes else 1,
-            "volumes": []
-        }
-        
-        # 如果有卷，按卷组织章节
-        if volumes:
-            for volume in volumes:
-                volume_chapters = [ch for ch in all_chapters if ch.get("volume_id") == volume.get("id")]
-                
-                tree["volumes"].append({
-                    "volume_id": volume.get("id"),
-                    "title": volume.get("title", "未命名卷"),
-                    "order": volume.get("order", volume.get("volume_order", 1)),
-                    "chapter_count": len(volume_chapters),
-                    "chapters": volume_chapters
-                })
-        else:
-            # 没有卷，所有章节放在默认卷中
-            tree["volumes"].append({
+            "total_volumes": 1,
+            "total_chapters": len(all_chapters),
+            "volumes": [{
                 "volume_id": None,
                 "title": "正文",
                 "order": 1,
                 "chapter_count": len(all_chapters),
                 "chapters": all_chapters
-            })
-        
-        tree["total_chapters"] = len(all_chapters)
+            }]
+        }
         
         return tree
     

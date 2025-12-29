@@ -101,7 +101,7 @@ class ChapterQueryService:
                 
                 # 调用 L1 提取方法
                 l1_result = loop.run_until_complete(
-                    extractor.extract_l1_atomic(
+                    extractor.extract_chapter_l1(
                         chapter_id=chapter_id,
                         chapter_text=content,
                         chapter_title=title,

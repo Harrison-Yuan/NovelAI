@@ -74,7 +74,7 @@ class ChapterFileReader:
             project_path: 项目路径
             
         Returns:
-            [{"chapter_id": "chapter_001", "path": Path, "size": 1234}, ...]
+            [{"chapter_id": "chapter_001", "order": 1, "path": Path, "size": 1234}, ...]
         """
         chapters_dir = project_path / "chapters"
         if not chapters_dir.exists():
@@ -83,8 +83,23 @@ class ChapterFileReader:
         
         chapters = []
         for file in sorted(chapters_dir.glob("chapter_*.md")):
+            chapter_id = file.stem  # 不带 .md 后缀
+            
+            # 从 chapter_id 中提取序号
+            # 支持格式: chapter_001, chapter_001_标题
+            order = None
+            try:
+                # 分割 chapter_id，获取数字部分
+                parts = chapter_id.split("_")
+                if len(parts) >= 2:
+                    order = int(parts[1])
+            except (ValueError, IndexError):
+                logger.warning(f"无法从章节ID提取序号: {chapter_id}")
+                order = 0  # 默认值
+            
             chapters.append({
-                "chapter_id": file.stem,  # 不带 .md 后缀
+                "chapter_id": chapter_id,
+                "order": order,
                 "path": file,
                 "size": file.stat().st_size
             })

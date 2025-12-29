@@ -38,14 +38,13 @@ def normalize_and_split(text: str) -> List[str]:
     return paragraphs
 
 
-def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tuple[str, List[Dict]]:
+def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> str:
     """
     构建优化的统一提取 Prompt（优化缓存命中）
     
     核心理念：重骨架、轻血肉
     - 只提取导航数据，不提取渲染数据
     - 聚焦逻辑流转、状态变更、伏笔追踪
-    - 每个数据项必须包含chunk_id和chunk_hash（原文坐标）
     
     优化策略：
     - 固定指令在前（可被 DeepSeek 缓存，节省 90% 成本）
@@ -56,33 +55,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
         chapter_title: 章节标题
         
     Returns:
-        (prompt, chunk_map): Prompt文本和段落映射表
+        prompt: Prompt文本
     """
-    
-    # 1. 标准化并分段
-    paragraphs = normalize_and_split(chapter_text)
-    
-    # 2. 生成chunk_map（段落映射表）
-    chunk_map = []
-    numbered_lines = []
-    
-    for i, para in enumerate(paragraphs):
-        # 计算8位哈希（足够唯一，节省Token）
-        para_hash = hashlib.md5(para.encode()).hexdigest()[:8]
-        
-        # 保存映射
-        chunk_map.append({
-            "index": i,
-            "hash": para_hash,
-            "preview": para[:50],  # 用于模糊匹配
-            "length": len(para)
-        })
-        
-        # 构建编号文本（格式：[编号|哈希] 内容）
-        numbered_lines.append(f"[{i}|{para_hash}] {para}")
-    
-    # 3. 构建带编号的文本
-    numbered_text = '\n\n'.join(numbered_lines)
     
     # ========== 固定部分（可缓存，约 2500 tokens）==========
     # 注意：这部分内容在所有章节提取时都相同，会被 DeepSeek 缓存
@@ -103,12 +77,10 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 每个事件包含：
 - id: 事件ID（evt_001）
 - summary: 10字内概括
-- type: 事件类型（Climax高潮/Setup铺垫/Daily日常）
+- type: 事件类型（Climax高潮/Setup铺垫/Resolution结局）
 - caused_by: 前置事件ID（因果关系，如果是第一个事件则为null）
 - participants: 参与者列表（所有关键角色名字）
 - importance: 重要性（6-10，必须>=6）
-- chunk_ids: 原文段落号列表（从[0], [1], [2]...中选择）
-- chunk_hashes: 对应的哈希列表（从段落标记中复制，如[0|a1b2c3d4]则复制"a1b2c3d4"）
 
 **提取标准（严格）**：
 ✅ **必须提取**：
@@ -143,7 +115,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - 聚焦情节推动，不限于主角
 - 确保每个事件都有明确的 `caused_by` 关系（除第一个事件外）
 - 包含所有参与该事件的关键角色
-- **chunk_ids必须准确**：从段落标记中选择正确的编号
 
 ### 2. 状态变更（只记录变化）
 
@@ -153,8 +124,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - old: 旧值
 - new: 新值
 - reason: 变化原因（10字内）
-- chunk_ids: 原文段落号
-- chunk_hashes: 对应的哈希列表
 
 **提取标准**：
 ✅ 等级提升、装备获得
@@ -169,8 +138,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 - id: 伏笔ID（loop_001）
 - desc: 描述（20字内）
 - status: 状态（Active进行中/Resolved已解决）
-- chunk_ids: 原文段落号
-- chunk_hashes: 对应的哈希列表
 
 **提取标准**：
 ✅ 未解决的冲突
@@ -190,9 +157,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 **entities**: 实体列表（从events的participants中提取）
 - name: 实体名称（从events的participants中提取）
 - type: 类型（Person/Location/Item/Organization）
-- role: 角色定位（主角/配角/反派/路人）
-- importance: 重要性（1-10）
-- first_mention_event: 首次出现的事件ID
 
 **重要**：必须从events的participants中提取所有人物作为entities！
 
@@ -220,9 +184,7 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
       "type": "Setup",
       "caused_by": null,
       "participants": ["罗峰"],
-      "importance": 8,
-      "chunk_ids": [10, 11],
-      "chunk_hashes": ["a1b2c3d4", "e5f6g7h8"]
+      "importance": 8
     }}
   ],
   "state_changes": [
@@ -231,18 +193,14 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
       "attr": "身份",
       "old": "高中生",
       "new": "准武者",
-      "reason": "决定参加考核",
-      "chunk_ids": [46],
-      "chunk_hashes": ["c9d0e1f2"]
+      "reason": "决定参加考核"
     }}
   ],
   "open_loops": [
     {{
       "id": "loop_001",
       "desc": "武者考核结果未知",
-      "status": "Active",
-      "chunk_ids": [47],
-      "chunk_hashes": ["g3h4i5j6"]
+      "status": "Active"
     }}
   ],
   "summary": {{
@@ -253,24 +211,15 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
   "entities": [
     {{
       "name": "罗峰",
-      "type": "Person",
-      "role": "主角",
-      "importance": 10,
-      "first_mention_event": "evt_001"
+      "type": "Person"
     }},
     {{
       "name": "魏文",
-      "type": "Person",
-      "role": "配角",
-      "importance": 7,
-      "first_mention_event": "evt_002"
+      "type": "Person"
     }},
     {{
       "name": "张昊白",
-      "type": "Person",
-      "role": "反派",
-      "importance": 6,
-      "first_mention_event": "evt_003"
+      "type": "Person"
     }}
   ],
   "relations": [
@@ -297,9 +246,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 ### entities（实体）
 - 提取所有重要人物、地点、物品、组织
 - type: Person（人物）、Location（地点）、Item（物品）、Organization（组织）
-- role: 主角、配角、反派、路人
-- importance: 1-10，基于出现频率和重要性
-- first_mention_event: 首次出现的事件ID
 
 ### relations（关系）
 - 从events中提取人物之间的互动关系
@@ -319,9 +265,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
 
 1. **平铺结构**：不要嵌套过深，方便LLM生成
 2. **entities和relations是新增的**：基于events提取
-3. **chunk_ids和chunk_hashes必须准确**
-4. **relations必须关联event_id**
-5. **严格JSON格式**，不要添加注释
+3. **relations必须关联event_id**
+4. **严格JSON格式**，不要添加注释
 
 ---
 
@@ -332,12 +277,12 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> Tu
     # ========== 可变部分（不可缓存，每次不同）==========
     variable_content = f"""标题：{chapter_title}
 
-正文（格式：[段落编号|段落哈希] 段落内容）：
-{numbered_text}
+正文：
+{chapter_text}
 
 请输出JSON："""
     
-    return FIXED_INSTRUCTION + variable_content, chunk_map
+    return FIXED_INSTRUCTION + variable_content
 
 
 

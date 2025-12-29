@@ -89,14 +89,6 @@ class Entity(BaseModel):
     """实体模型"""
     name: str = Field(..., description="人物名称")
     type: str = Field(default="人物", description="实体类型（人物/地点/组织等）")
-    role: str = Field(default="配角", description="角色定位（主角/配角/反派等）")
-    importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
-    
-    @field_validator('importance')
-    @classmethod
-    def validate_importance(cls, v):
-        """确保重要性在合法范围"""
-        return max(1, min(10, v))
 
 
 class Event(BaseModel):
@@ -107,7 +99,6 @@ class Event(BaseModel):
     participants: List[str] = Field(default_factory=list, description="参与者列表")
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
     caused_by: Optional[str] = Field(default=None, description="因果关系：由哪个事件引起")
-    chunk_ids: List[int] = Field(default_factory=list, description="对应的文本块ID")
     
     @field_validator('participants')
     @classmethod
@@ -132,7 +123,6 @@ class StateChange(BaseModel):
     old: str = Field(..., description="旧值")
     new: str = Field(..., description="新值")
     reason: str = Field(..., description="变更原因")
-    chunk_ids: List[int] = Field(default_factory=list)
 
 
 class OpenLoop(BaseModel):
@@ -186,29 +176,8 @@ class L1ExtractionResult(BaseModel):
                 if participant not in entities_dict:
                     entities_dict[participant] = {
                         "name": participant,
-                        "type": "人物",
-                        "role": "配角",
-                        "importance": 5,
-                        "event_count": 0
+                        "type": "人物"
                     }
-                
-                # 统计出现次数
-                entities_dict[participant]['event_count'] += 1
-        
-        # 根据出现次数调整重要性和角色
-        if entities_dict:
-            max_count = max(e['event_count'] for e in entities_dict.values())
-            
-            for entity_data in entities_dict.values():
-                # 调整重要性
-                entity_data['importance'] = min(10, 5 + entity_data['event_count'])
-                
-                # 出现最多的设为主角
-                if entity_data['event_count'] == max_count:
-                    entity_data['role'] = "主角"
-                
-                # 删除临时字段
-                del entity_data['event_count']
         
         return [Entity(**data) for data in entities_dict.values()]
     

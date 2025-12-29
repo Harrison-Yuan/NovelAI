@@ -67,7 +67,7 @@ class UnifiedIndexExtractor:
             await self.initialize()
         
         # 1. 构建Prompt
-        prompt, chunk_map = build_unified_extraction_prompt(chapter_text, chapter_title)
+        prompt = build_unified_extraction_prompt(chapter_text, chapter_title)
         
         # 2. 计算文本哈希
         import hashlib
@@ -131,7 +131,6 @@ class UnifiedIndexExtractor:
             "state_changes": result.get("state_changes", []),
             "open_loops": result.get("open_loops", []),
             "summary": result.get("summary", {}),
-            "chunk_map": chunk_map,
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat()
         }
@@ -161,6 +160,24 @@ class UnifiedIndexExtractor:
             原子单元格式的数据
         """
         try:
+            # 🔥 0. 缓存检查（基于 text_hash）
+            import hashlib
+            current_hash = hashlib.md5(chapter_text.encode()).hexdigest()
+            
+            # 尝试读取现有 L1
+            existing_l1 = self.l1_store.get_l1(chapter_id)
+            
+            if existing_l1:
+                # 检查 text_hash 是否匹配
+                stored_hash = existing_l1.get('metadata', {}).get('text_hash')
+                if stored_hash == current_hash:
+                    logger.info(f"✅ L1 缓存命中: {chapter_id} (hash={current_hash[:8]})")
+                    return existing_l1
+                else:
+                    logger.info(f"🔄 文本已变化，重新提取: {chapter_id}")
+                    logger.debug(f"   旧hash: {stored_hash[:8] if stored_hash else 'None'}")
+                    logger.debug(f"   新hash: {current_hash[:8]}")
+            
             # 1. 调用核心提取逻辑（一次LLM调用）
             l1_data = await self._extract_l1_raw(
                 chapter_id, chapter_text, chapter_title, chapter_order
@@ -207,7 +224,9 @@ class UnifiedIndexExtractor:
                     "chapter_num": chapter_order,
                     "chapter_id": chapter_id,
                     "chapter_title": chapter_title,
-                    "word_count": len(l1_data.get('chunk_map', {})) * 100
+                    "word_count": len(chapter_text),
+                    "text_hash": current_hash,  # 用于缓存检查
+                    "extracted_at": datetime.now().isoformat()
                 },
                 
                 # 索引树层（包含events）
@@ -215,9 +234,6 @@ class UnifiedIndexExtractor:
                 
                 # 知识图谱层（包含open_loops）
                 "graph_data": graph_data,
-                
-                # 原文层（只保留chunk_map）
-                "chunk_map": l1_data.get('chunk_map', {})
             }
             
             # 6. 保存原子单元到项目目录
@@ -263,22 +279,8 @@ class UnifiedIndexExtractor:
                 if participant not in entities_dict:
                     entities_dict[participant] = {
                         "name": participant,
-                        "type": "Person",  # 默认为Person
-                        "role": "配角",  # 默认为配角
-                        "importance": 5,  # 默认重要性
-                        "first_mention_event": event['id'],
-                        "event_count": 0
+                        "type": "Person"
                     }
-                
-                # 统计出现次数
-                entities_dict[participant]['event_count'] += 1
-        
-        # 根据出现次数调整重要性
-        for entity in entities_dict.values():
-            entity['importance'] = min(10, 5 + entity['event_count'])
-            # 出现最多的设为主角
-            if entity['event_count'] == max(e['event_count'] for e in entities_dict.values()):
-                entity['role'] = "主角"
         
         return list(entities_dict.values())
     
@@ -717,9 +719,9 @@ class UnifiedIndexExtractor:
             # 添加主要事件（只取前5个）
             if events:
                 main_events = [
-                    e.get('description', '') 
+                    e.get('summary', '')  # 使用 summary 而不是 description
                     for e in events[:5] 
-                    if e.get('description')
+                    if e.get('summary')
                 ]
                 if main_events:
                     content_parts.append(f"主要事件：{'; '.join(main_events)}")
