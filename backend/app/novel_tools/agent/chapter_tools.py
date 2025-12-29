@@ -157,7 +157,8 @@ async def get_chapter_tree(work_id: Optional[str] = None, **kwargs) -> ToolResul
         message += f"📖 共 {tree['total_volumes']} 个卷，{tree['total_chapters']} 个章节\n\n"
         
         for vol in tree["volumes"]:
-            message += f"卷 {vol['order']}: {vol['title']} ({vol['chapter_count']} 章)\n"
+            vol_order = vol.get('order', vol.get('volume_order', '?'))
+            message += f"卷 {vol_order}: {vol['title']} ({vol['chapter_count']} 章)\n"
             for ch in vol["chapters"][:10]:
                 status = "✓" if ch.get("has_content") else "○"
                 message += f"  {status} 第 {ch.get('order', '?')} 章: {ch.get('title', '未知')} ({ch.get('word_count', 0)} 字)\n"
