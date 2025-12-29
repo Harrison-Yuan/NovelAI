@@ -172,6 +172,7 @@ async def get_chapter_tree(work_id: Optional[str] = None, **kwargs) -> ToolResul
             extractable_values={
                 "LAST_CHAPTER_ORDER": tree["total_chapters"],
                 "TOTAL_CHAPTERS": tree["total_chapters"],
+                "CHAPTER_ORDER": tree["total_chapters"],  # 添加这个
                 "WORK_ID": work_id,
                 "WORK_TITLE": work_name
             }
