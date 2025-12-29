@@ -83,9 +83,13 @@ class ChapterQueryService:
             
             # 🔥 尝试自动提取 L1 索引
             try:
-                from app.services.summary.dual_channel_extractor import DualChannelExtractor
+                # 正确的导入路径
+                from app.services.summary.l1_extractor import L1Extractor
                 
-                extractor = DualChannelExtractor(work_id=work_id)
+                logger.info(f"🔄 开始自动提取 L1 索引: {chapter_id}")
+                
+                # 创建提取器
+                extractor = L1Extractor(work_id=work_id)
                 
                 # 执行提取（同步调用）
                 import asyncio
@@ -95,15 +99,16 @@ class ChapterQueryService:
                     loop = asyncio.new_event_loop()
                     asyncio.set_event_loop(loop)
                 
+                # 调用提取方法
                 l1_result = loop.run_until_complete(
-                    extractor.extract_chapter(
+                    extractor.extract_and_save(
                         chapter_id=chapter_id,
                         chapter_order=chapter_num,
                         content=content
                     )
                 )
                 
-                if l1_result and l1_result.get("success"):
+                if l1_result:
                     logger.info(f"✅ L1索引自动提取成功: {chapter_id}")
                     
                     # 重新读取 L1 数据
