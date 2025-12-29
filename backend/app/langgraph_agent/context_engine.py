@@ -166,10 +166,28 @@ class ContextEngine:
         - 最近章节
         - 活跃角色
         """
-        # TODO: 实现动态上下文生成
-        # 这里暂时返回空，后续实现 DynamicContextGenerator
-        logger.debug(f"项目上下文加载（待实现）: work_id={work_id}")
-        return ""
+        try:
+            # 使用 DynamicContextGenerator 生成项目上下文
+            from app.langgraph_agent.dynamic_context_generator import DynamicContextGenerator
+            import asyncio
+            
+            generator = DynamicContextGenerator(work_id)
+            
+            # 在同步函数中运行异步代码
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+            
+            context = loop.run_until_complete(generator.generate_full_context())
+            
+            logger.debug(f"项目上下文生成完成: work_id={work_id}, size={len(context)}")
+            return context
+        
+        except Exception as e:
+            logger.error(f"项目上下文生成失败: {e}")
+            return ""
     
     def _load_session_context(self, session_id: str) -> str:
         """加载会话上下文（L3）
