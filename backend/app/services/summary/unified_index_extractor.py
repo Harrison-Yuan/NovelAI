@@ -188,12 +188,16 @@ class UnifiedIndexExtractor:
             summary = l1_data.get('summary', {})
             
             tree_data = {
-                "one_line_summary": summary.get('core_conflict', ''),
-                "detailed_summary": summary.get('plot_flow', ''),
-                "keywords": summary.get('keywords', []),
-                "events": events,  # 完整的events（包含因果链）
+                # 📚 摘要层
+                "detailed_summary": summary.get('plot_flow', ''),  # 详细摘要（剧情流程）
+                
+                # 📊 统计信息
                 "event_count": len(events),
-                "climax_count": len([e for e in events if e.get('type') == 'Climax'])
+                "climax_count": len([e for e in events if e.get('type') == 'Climax']),
+                
+                # ⚡ 冲突和伏笔（L1 记录，L2/L3 聚合分析）
+                "conflicts": l1_data.get('conflicts', []),  # 冲突列表
+                "open_loops": l1_data.get('open_loops', [])  # 伏笔列表
             }
             
             # 3. 优先使用Pydantic返回的entities/relations
@@ -211,10 +215,17 @@ class UnifiedIndexExtractor:
             
             # 4. Python构造graph_data（知识图谱层）
             graph_data = {
+                # 事件层（移到这里）
+                "events": events,  # 事件列表（包含因果链）
+                
+                # 实体层
                 "entities": entities,
+                
+                # 关系层
                 "relations": relations,
-                "state_changes": l1_data.get('state_changes', []),
-                "open_loops": l1_data.get('open_loops', [])
+                
+                # 状态层
+                "state_changes": l1_data.get('state_changes', [])
             }
             
             # 5. 构建原子单元
@@ -279,7 +290,8 @@ class UnifiedIndexExtractor:
                 if participant not in entities_dict:
                     entities_dict[participant] = {
                         "name": participant,
-                        "type": "Person"
+                        "type": "Person",
+                        "description": ""  # 自动构造时留空
                     }
         
         return list(entities_dict.values())
@@ -701,19 +713,16 @@ class UnifiedIndexExtractor:
             # 1. 提取关键字段
             metadata = l1_data.get("metadata", {})
             tree_data = l1_data.get("tree_data", {})
+            graph_data = l1_data.get("graph_data", {})
             
             title = metadata.get("chapter_title", "")
-            one_line = tree_data.get("one_line_summary", "")
-            detailed = tree_data.get("detailed_summary", "")
-            keywords = tree_data.get("keywords", [])
-            events = tree_data.get("events", [])
+            detailed_summary = tree_data.get("detailed_summary", "")
+            events = graph_data.get("events", [])  # 从 graph_data 读取
             
             # 2. 构建向量化内容（结构化文本）
             content_parts = [
                 f"章节标题：{title}",
-                f"一句话概括：{one_line}",
-                f"详细摘要：{detailed}",
-                f"关键词：{', '.join(keywords)}",
+                f"详细摘要：{detailed_summary}",
             ]
             
             # 添加主要事件（只取前5个）
@@ -747,8 +756,6 @@ class UnifiedIndexExtractor:
                     "chapter_title": title,
                     "chapter_order": chapter_order,
                     "source": "l1_index",
-                    "one_line_summary": one_line,
-                    "keywords": keywords,
                     "event_count": len(events)
                 }
             )

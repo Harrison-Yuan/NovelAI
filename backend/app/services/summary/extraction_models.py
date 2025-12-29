@@ -87,8 +87,9 @@ class Relation(BaseModel):
 
 class Entity(BaseModel):
     """实体模型"""
-    name: str = Field(..., description="人物名称")
-    type: str = Field(default="人物", description="实体类型（人物/地点/组织等）")
+    name: str = Field(..., description="实体名称")
+    type: str = Field(default="人物", description="实体类型（Person/Item/Location/Organization）")
+    description: str = Field(default="", description="描述（20字内，身份、关系或重要特征）")
 
 
 class Event(BaseModel):
@@ -113,7 +114,6 @@ class Summary(BaseModel):
     """摘要模型"""
     core_conflict: str = Field(..., min_length=5, description="核心冲突（一句话）")
     plot_flow: str = Field(..., min_length=10, description="剧情流程（详细描述）")
-    keywords: List[str] = Field(default_factory=list, min_items=1, description="关键词列表")
 
 
 class StateChange(BaseModel):
@@ -129,7 +129,16 @@ class OpenLoop(BaseModel):
     """伏笔模型"""
     desc: str = Field(..., min_length=5, description="伏笔描述")
     status: str = Field(default="Active", description="状态：Active/Resolved")
-    related_entities: List[str] = Field(default_factory=list, description="相关实体")
+    id: Optional[str] = Field(default=None, description="伏笔ID")
+
+
+class Conflict(BaseModel):
+    """冲突模型"""
+    id: str = Field(..., description="冲突ID（如 conflict_001）")
+    type: str = Field(..., description="冲突类型：Internal/Interpersonal/Environmental")
+    desc: str = Field(..., min_length=5, description="冲突描述")
+    participants: List[str] = Field(default_factory=list, description="涉及的人物")
+    status: str = Field(default="Active", description="状态：Active/Resolved")
 
 
 class L1ExtractionResult(BaseModel):
@@ -147,6 +156,7 @@ class L1ExtractionResult(BaseModel):
     summary: Summary = Field(..., description="章节摘要")
     state_changes: List[StateChange] = Field(default_factory=list, description="状态变更")
     open_loops: List[OpenLoop] = Field(default_factory=list, description="伏笔列表")
+    conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     
     @model_validator(mode='after')
     def auto_construct_if_missing(self):

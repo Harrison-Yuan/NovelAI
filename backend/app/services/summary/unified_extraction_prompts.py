@@ -148,17 +148,47 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 ### 2. 摘要数据
 
 **summary**: 章节摘要
-- core_conflict: 核心冲突（20字内，聚焦主角）
 - plot_flow: 剧情流程（100字内，强调因果逻辑）
-- keywords: 关键词（5个）
 
-### 3. 实体数据（必须提取！）
+### 3. 冲突数据（L1 记录，L2 聚合）
 
-**entities**: 实体列表（从events的participants中提取）
-- name: 实体名称（从events的participants中提取）
-- type: 类型（Person/Location/Item/Organization）
+**conflicts**: 冲突列表
+- id: 冲突ID（conflict_001）
+- type: 冲突类型（Internal内心/Interpersonal人际/Environmental环境）
+- desc: 冲突描述（20字内）
+- participants: 涉及的人物
+- status: 状态（Active进行中/Resolved已解决）
 
-**重要**：必须从events的participants中提取所有人物作为entities！
+**提取标准**：
+✅ 内心矛盾（价值观冲突、选择困境）
+✅ 人际冲突（对抗、误解、竞争）
+✅ 环境冲突（与规则、势力、自然的对抗）
+❌ 微小的情绪波动
+❌ 已完全解决的小摩擦
+
+### 4. 实体数据（必须提取！）
+
+**entities**: 实体列表（从events的participants中提取，并补充道具、地点等）
+- name: 实体名称
+- type: 类型（Person人物/Item道具/Location地点/Organization组织）
+- description: 描述（20字内，身份、关系或重要特征）
+
+**提取标准**：
+✅ **人物（Person）**：所有在events中出现的人物
+  - description: 身份、关系（如"主角的好友"、"武馆教官"）
+✅ **道具（Item）**：重要物品、武器、宝物
+  - description: 用途、特征（如"武者考核证"、"家传宝剑"）
+✅ **地点（Location）**：重要场景、建筑
+  - description: 位置、作用（如"武者考核场地"、"主角家"）
+✅ **组织（Organization）**：势力、团体
+  - description: 性质、影响（如"极限武馆"、"政府机构"）
+
+❌ 不要提取：通用概念、装饰性物品、一次性场景
+
+**重要**：
+1. 必须从events的participants中提取所有人物
+2. 补充重要的道具、地点、组织
+3. description 必须简洁（20字内）且有信息量
 
 ### 4. 关系数据（必须提取！）
 
@@ -203,23 +233,38 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
       "status": "Active"
     }}
   ],
+  "conflicts": [
+    {{
+      "id": "conflict_001",
+      "type": "Interpersonal",
+      "desc": "罗峰与张昊白的竞争关系",
+      "participants": ["罗峰", "张昊白"],
+      "status": "Active"
+    }}
+  ],
   "summary": {{
-    "core_conflict": "罗峰在高考失利后寻求武者之路",
-    "plot_flow": "高考失利→与好友交流→遇到对手→决定参加考核",
-    "keywords": ["罗峰", "高考失利", "武者考核", "张昊白", "决心"]
+    "plot_flow": "高考失利→与好友交流→遇到对手→决定参加考核"
   }},
   "entities": [
     {{
       "name": "罗峰",
-      "type": "Person"
+      "type": "Person",
+      "description": "主角，高考失利后决心成为武者"
     }},
     {{
       "name": "魏文",
-      "type": "Person"
+      "type": "Person",
+      "description": "罗峰的好友，鼓励他参加考核"
     }},
     {{
       "name": "张昊白",
-      "type": "Person"
+      "type": "Person",
+      "description": "罗峰的对手，激发其斗志"
+    }},
+    {{
+      "name": "极限武馆",
+      "type": "Organization",
+      "description": "武者培训机构"
     }}
   ],
   "relations": [
@@ -284,237 +329,3 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
     
     return FIXED_INSTRUCTION + variable_content
 
-
-
-def build_unified_extraction_prompt_legacy(chapter_text: str, chapter_title: str) -> str:
-    """
-    旧版完整提取 Prompt（保留备用）
-    
-    包含所有详细字段，用于需要完整细节的场景
-    """
-    return f"""你是专业的小说分析助手。请从章节中提取完整的图数据和摘要信息。
-
-## 章节内容
-标题：{chapter_title}
-正文：
-{chapter_text}
-
-## 提取原则
-**只提取对故事发展、人物关系、事件描述有重要作用的内容**
-- 聚焦于人物、关键道具和世界观概念
-- 地点作为事件的属性描述
-- 避免提取装饰性物品和通用概念
-- 宁缺毋滥，不确定的不要提取
-
-## 提取要求
-
-请严格按照以下 JSON 格式输出，包含两部分：图数据 + 摘要数据。
-
-### 第一部分：图数据（用于细节查询）
-
-#### 1. 实体提取
-
-**persons**: 人物列表
-- name: 人物名（必须是具体名字或重要称谓）
-- gender: 性别（男/女/未知）
-- description: 描述（20字内，身份、关系或重要特征）
-- importance: 重要性（1-10，10最重要）
-
-**提取标准**：
-✅ 有具体名字的角色
-✅ 对主角有重要关系的角色
-✅ 推动情节的关键角色
-❌ 路人甲、群众等无名配角
-
-**items**: 物品列表
-- name: 物品名
-- type: 类型（武器/宝物/道具/系统/金手指/其他）
-- importance: 重要性（1-10）
-
-**提取标准**：
-✅ 武器、宝物等关键道具
-✅ 系统、金手指等特殊物品
-✅ 推动情节的重要物品
-❌ 日常用品、环境装饰
-
-**concepts**: 概念列表
-- name: 概念名
-- category: 类别（势力/等级体系/世界观/规则/其他）
-- description: 描述（50字内）
-- importance: 重要性（1-10）
-
-**提取标准**：
-✅ 组织、势力
-✅ 等级、称号
-✅ 世界观设定
-✅ 重要规则或制度
-❌ 日常概念、通用活动
-
-#### 2. 事件提取
-
-**events**: 事件列表
-
-**基础信息**：
-- event_name: 事件名称（简短，10字内）
-- description: 事件描述（30字内）
-- location: 发生地点（具体地点名称）
-- importance: 重要性（1-10）
-- temporal_order: 时间顺序（整数，1表示最早）
-- time_indicator: 时间指示词（如："早上"、"三天后"、"回忆"）
-
-**因果分析**：
-- precondition: 前置条件/原因（30字内）
-- consequence: 后果/影响（30字内）
-
-**参与者角色**：
-- participants: 参与者列表
-  - name: 人物名称
-  - role: 角色类型（主动方/被动方/旁观者/受益者/受害者）
-  - motivation: 动机（20字内）
-
-**冲突分析**：
-- conflict_type: 冲突类型（combat/emotion/survival/intrigue/other）
-- conflict_intensity: 冲突强度（1-10）
-- tags: 标签列表（如：["高潮", "转折", "铺垫"]）
-
-**提取标准**：
-✅ 推动情节发展的事件
-✅ 有明确的因果关系
-✅ 参与者角色清晰
-✅ 地点描述具体
-❌ 日常琐事
-
-#### 3. 关系提取
-
-**relationships**: 人物关系列表
-- source: 源人物名（必须是已提取的人物）
-- target: 目标人物名（必须是已提取的人物）
-- relation_type: 关系类型（family/friend/enemy/mentor/lover/other）
-- strength: 关系强度（1-10）
-- description: 关系描述（30字内）
-- is_new: 是否新建立（true/false）
-- is_changed: 是否发生变化（true/false）
-- change_in_chapter: 本章关系变化（如："从陌生到敌对"，如无变化则为空字符串）
-
-**提取标准**：
-✅ 主要人物之间的关系
-✅ 关系有明确变化的
-✅ 对情节有影响的关系
-❌ 路人之间的关系
-
-#### 4. 因果链
-
-**causality_chain**: 事件因果关系
-- from_event: 源事件名称（必须与events中的event_name一致）
-- to_event: 目标事件名称（必须与events中的event_name一致）
-- causality_type: 因果类型（导致/触发/影响/并行）
-- description: 因果关系描述（20字内）
-
-**判断标准**：
-1. 直接因果：A 直接导致 B
-2. 间接影响：A 影响了 B 的发生
-3. 触发：A 触发了 B
-4. 并行：A 和 B 同时发生，互相影响
-
-#### 5. 冲突
-
-**conflicts**: 矛盾冲突列表
-- conflict_type: 冲突类型（内心矛盾/情感矛盾/人际冲突/势力冲突/理念冲突/世界观冲突）
-- parties: 冲突参与方（人物或势力名称列表）
-- description: 冲突描述（30字内）
-- intensity: 冲突强度（1-10）
-- related_events: 相关事件名称列表（必须与events中的event_name一致）
-
-**冲突类型说明**：
-1. **内心矛盾**：角色内心的挣扎和选择
-2. **情感矛盾**：情感上的冲突（爱恨交织）
-3. **人际冲突**：人物之间的直接对立
-4. **势力冲突**：组织、家族之间的冲突
-5. **理念冲突**：价值观、信念的冲突
-6. **世界观冲突**：不同世界观的碰撞
-
-**提取标准**：
-✅ 明确的对抗或矛盾
-✅ 角色的内心挣扎
-✅ 势力之间的冲突
-❌ 轻微的分歧
-
-#### 6. 人物状态
-
-**person_states**: 人物状态快照（主要人物在本章的状态）
-- person_name: 人物名（必须是已提取的人物）
-- level: 实力等级/修为（如："斗之气三段"）
-- personality: 性格特征（如："隐忍、坚韧"）
-- abilities: 能力列表（如：["基础炼药术", "玄阶斗技"]）
-- mental_state: 心理状态（如："愤怒、屈辱、坚定"）
-- goals: 目标列表（如：["三年后复仇", "恢复实力"]）
-- emotions: 情感状态（如："愤怒"）
-- changes: 本章重要变化（30字内，如："实力从九段跌落至三段，性格变得隐忍"）
-- growth_direction: 成长方向（变强/变弱/心态转变/无变化）
-
-**提取标准**：
-✅ 主要角色
-✅ 在本章有重要戏份的角色
-✅ 状态有明显变化的角色
-❌ 路人角色
-
-### 第二部分：摘要数据（用于快速定位）
-
-**summary**: 章节摘要
-- core_conflict: 核心冲突（50字内）
-- plot_flow: 剧情流程（200字内，必须包含因果逻辑：起因→冲突→高潮→结果）
-
-**key_events_summary**: 关键事件摘要（列表，每个10字内）
-
-**state_updates**: 状态变更摘要（列表）
-- 格式："人物A：等级X → 等级Y"
-- 格式："人物B获得：物品Z"
-- 格式："人物A与人物B：关系变化描述"
-
-**cliffhanger**: 章节结尾悬念（30字内，如果没有则为空字符串）
-
-**keywords**: 关键词列表（用于检索，5-10个）
-
-## 输出格式示例
-
-```json
-{{
-  "graph_data": {{
-    "entities": {{
-      "persons": [...],
-      "items": [...],
-      "concepts": [...]
-    }},
-    "events": [...],
-    "relationships": [...],
-    "causality_chain": [...],
-    "conflicts": [...],
-    "person_states": [...]
-  }},
-  "summary_data": {{
-    "summary": {{
-      "core_conflict": "...",
-      "plot_flow": "..."
-    }},
-    "key_events_summary": [...],
-    "state_updates": [...],
-    "cliffhanger": "...",
-    "keywords": [...]
-  }}
-}}
-```
-
-## 重要提示
-
-1. **完整性**：图数据必须完整，包含所有重要实体、关系、事件
-2. **准确性**：importance 评分要准确（用于后续聚合过滤）
-3. **因果逻辑**：plot_flow 必须包含清晰的因果关系（起因→冲突→高潮→结果）
-4. **状态变更**：state_updates 是续写的关键，务必准确
-5. **名称一致性**：causality_chain 和 conflicts 中的事件名称必须与 events 中的 event_name 完全一致
-6. **只输出JSON**：不要添加任何解释或额外文字
-7. **宁缺毋滥**：不确定是否重要的内容，不要提取
-8. **聚焦情节**：只提取对理解故事有帮助的内容
-9. 如果某类内容不存在，返回空数组 []
-
-请输出完整的JSON：
-"""

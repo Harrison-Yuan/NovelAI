@@ -163,10 +163,9 @@ class ChapterQueryService:
             "title": title or metadata.get("chapter_title", ""),
             "word_count": word_count,
             "chapter_num": metadata.get("chapter_num"),
-            "one_line_summary": tree_data.get("one_line_summary"),
             "detailed_summary": tree_data.get("detailed_summary"),
-            "keywords": tree_data.get("keywords", []),
-            "events": tree_data.get("events", []),
+            "conflicts": tree_data.get("conflicts", []),  # 冲突列表
+            "events": graph_data.get("events", []),  # 从 graph_data 读取
             "entities": graph_data.get("entities", []),
             "relations": graph_data.get("relations", [])
         }

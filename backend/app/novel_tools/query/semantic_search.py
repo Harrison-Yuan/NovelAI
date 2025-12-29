@@ -128,7 +128,7 @@ class SemanticSearchService:
                     "chapter_id": chapter_id,
                     "chapter_num": l1_metadata.get("chapter_num"),
                     "title": l1_metadata.get("chapter_title", metadata.get("title", "")),
-                    "summary": tree_data.get("one_line_summary", ""),
+                    "summary": tree_data.get("core_conflict", ""),
                     "score": search_result.get("score", 0.0),
                     "source": "l1_index"
                 }
