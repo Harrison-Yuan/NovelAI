@@ -84,12 +84,12 @@ class ChapterManagementService:
         # 如果有卷，按卷组织章节
         if volumes:
             for volume in volumes:
-                volume_chapters = [ch for ch in all_chapters if ch.get("volume_id") == volume["id"]]
+                volume_chapters = [ch for ch in all_chapters if ch.get("volume_id") == volume.get("id")]
                 
                 tree["volumes"].append({
-                    "volume_id": volume["id"],
-                    "title": volume["title"],
-                    "order": volume["order"],
+                    "volume_id": volume.get("id"),
+                    "title": volume.get("title", "未命名卷"),
+                    "order": volume.get("order", volume.get("volume_order", 1)),
                     "chapter_count": len(volume_chapters),
                     "chapters": volume_chapters
                 })
