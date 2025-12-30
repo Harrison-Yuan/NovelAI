@@ -461,11 +461,18 @@ class AnalysisAndPlanning:
             
             logger.debug(f"准备解析的内容: {content[:500]}...")  # 只打印前500字符
             
+            # 检查内容是否为空
+            if not content or content.isspace():
+                logger.error(f"LLM返回了空内容")
+                logger.error(f"完整响应: '{full_response}'")
+                raise ValueError("LLM返回了空内容，无法解析为JSON")
+            
             try:
                 result = json.loads(content)
             except json.JSONDecodeError as e:
                 logger.error(f"JSON解析失败: {e}")
                 logger.error(f"LLM返回的完整内容: {full_response}")
+                logger.error(f"处理后的内容: {content}")
                 
                 # 尝试提取JSON（可能LLM在JSON前后有额外文本）
                 json_match = re.search(r'\{[\s\S]*\}', content)
@@ -473,7 +480,8 @@ class AnalysisAndPlanning:
                     try:
                         result = json.loads(json_match.group())
                         logger.info("成功从文本中提取JSON")
-                    except:
+                    except Exception as extract_error:
+                        logger.error(f"提取JSON也失败: {extract_error}")
                         raise ValueError(f"无法解析LLM响应为JSON: {e}")
                 else:
                     raise ValueError(f"LLM响应中找不到JSON格式: {e}")

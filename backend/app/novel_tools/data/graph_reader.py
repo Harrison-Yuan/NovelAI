@@ -16,13 +16,8 @@ class GraphReader:
     - 不包含业务逻辑
     """
     
-    def __init__(self, work_id: str):
-        """初始化
-        
-        Args:
-            work_id: 作品ID
-        """
-        self.work_id = work_id
+    def __init__(self):
+        """初始化（不再需要 work_id）"""
         self.kuzu_client = None
     
     async def initialize(self) -> bool:
@@ -32,8 +27,8 @@ class GraphReader:
             是否初始化成功
         """
         try:
-            self.kuzu_client = await get_kuzu_client(self.work_id)
-            return True
+            self.kuzu_client = await get_kuzu_client()
+            return self.kuzu_client is not None
         except Exception as e:
             logger.error(f"初始化 KuzuDB 客户端失败: {e}")
             return False

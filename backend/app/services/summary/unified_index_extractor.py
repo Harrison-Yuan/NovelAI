@@ -39,15 +39,19 @@ class UnifiedIndexExtractor:
         self.api_semaphore = asyncio.Semaphore(max_concurrency)
         
     async def initialize(self):
-        """初始化"""
-        # 初始化 Kuzu 客户端
-        self.kuzu_client = await get_kuzu_client(self.work_id)
+        """初始化（连接 Kuzu）"""
+        try:
+            self.kuzu_client = await get_kuzu_client()
+            logger.info("✅ Kuzu 客户端初始化成功")
+        except Exception as e:
+            logger.error(f"❌ Kuzu 客户端初始化失败: {e}")
+            self.kuzu_client = None
         
         # 初始化 LLM 服务
         db = SessionLocal()
         self.llm_service = DeepSeekService(db)
         
-        logger.info(f"✅ 统一索引提取器初始化完成: work_id={self.work_id}")
+        logger.info(f"✅ 统一索引提取器初始化完成")
     
     async def _extract_l1_raw(
         self,

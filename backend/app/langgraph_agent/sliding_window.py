@@ -1,0 +1,155 @@
+"""
+滑动窗口管理器
+管理对话历史的滑动窗口和语义压缩
+"""
+
+from typing import List, Dict, Tuple
+from app.services.project.project_context import project_context
+from app.langgraph_agent.context_compressor import get_context_compressor
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+class SlidingWindowManager:
+    """滑动窗口管理器（基于 JSON 文件存储）"""
+    
+    def __init__(
+        self,
+        max_window_size: int = 8,
+        compression_threshold_messages: int = 16,
+        compression_threshold_tokens: int = 60000,
+        max_context_tokens: int = 100000
+    ):
+        """
+        Args:
+            max_window_size: 最大窗口大小（保留最近N条消息）
+            compression_threshold_messages: 消息数阈值
+            compression_threshold_tokens: Token 阈值
+            max_context_tokens: 最大上下文 tokens
+        """
+        self.max_window_size = max_window_size
+        self.compression_threshold_messages = compression_threshold_messages
+        self.compression_threshold_tokens = compression_threshold_tokens
+        self.max_context_tokens = max_context_tokens
+        self.compressor = get_context_compressor()
+    
+    async def should_compress(
+        self,
+        messages: List[Dict]
+    ) -> Tuple[bool, str]:
+        """判断是否需要压缩
+        
+        Returns:
+            (是否压缩, 触发原因)
+        """
+        # 1. 消息数量触发
+        if len(messages) > self.compression_threshold_messages:
+            return True, f"消息数量超限 ({len(messages)} > {self.compression_threshold_messages})"
+        
+        # 2. Token 总量触发
+        total_tokens = sum(self._estimate_tokens(msg.get("content", "")) for msg in messages)
+        if total_tokens > self.compression_threshold_tokens:
+            return True, f"Token 总量超限 ({total_tokens} > {self.compression_threshold_tokens})"
+        
+        # 3. 容量比例触发
+        token_ratio = total_tokens / self.max_context_tokens if self.max_context_tokens > 0 else 0
+        if token_ratio > 0.6:
+            return True, f"容量比例超限 ({token_ratio:.1%} > 60%)"
+        
+        return False, ""
+    
+    def _estimate_tokens(self, text: str) -> int:
+        """估算 token 数"""
+        return len(text) // 2
+    
+    async def get_context_messages(
+        self,
+        session_id: str
+    ) -> List[Dict]:
+        """获取上下文消息（包含压缩摘要）
+        
+        Returns:
+            [
+                {"role": "summary", "content": "早期对话摘要"},
+                {"role": "user", "content": "..."},
+                {"role": "assistant", "content": "..."},
+                ...
+            ]
+        """
+        # 从 JSON 文件读取历史
+        session_data = project_context.get_chat_history(session_id)
+        all_messages = session_data.get("messages", [])
+        
+        # 分离摘要和普通消息
+        summaries = [msg for msg in all_messages if msg.get("role") == "summary"]
+        regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
+        
+        # 检查是否需要压缩
+        should_compress, reason = await self.should_compress(regular_messages)
+        
+        if should_compress:
+            logger.info(f"🗜️  触发压缩: {reason}")
+            await self.compress_session(session_id)
+            # 重新读取
+            return await self.get_context_messages(session_id)
+        
+        # 应用滑动窗口
+        recent_messages = regular_messages[-self.max_window_size:]
+        
+        # 合并摘要和最近消息
+        result = []
+        if summaries:
+            # 只使用最新的摘要
+            result.append(summaries[-1])
+        
+        result.extend(recent_messages)
+        
+        return result
+    
+    async def compress_session(self, session_id: str):
+        """压缩会话（不删除原始消息）"""
+        # 1. 读取完整历史
+        session_data = project_context.get_chat_history(session_id)
+        all_messages = session_data.get("messages", [])
+        
+        # 2. 分离摘要和普通消息
+        summaries = [msg for msg in all_messages if msg.get("role") == "summary"]
+        regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
+        
+        # 3. 计算需要压缩的消息数
+        to_compress_count = len(regular_messages) - self.max_window_size
+        
+        if to_compress_count <= 0:
+            logger.info("⏭️  无需压缩，消息数未超限")
+            return
+        
+        # 4. 获取需要压缩的消息
+        old_messages = regular_messages[:to_compress_count]
+        
+        logger.info(f"🗜️  开始压缩 {to_compress_count} 条旧消息...")
+        
+        # 5. 生成摘要
+        summary = await self.compressor.compress_messages(old_messages)
+        
+        # 6. 保存摘要（追加到同一文件）
+        project_context.save_chat_message(session_id, {
+            "role": "summary",
+            "content": summary,
+            "compressed_from": [0, to_compress_count - 1],
+            "original_count": to_compress_count
+        })
+        
+        logger.info(f"✅ 已压缩 {to_compress_count} 条消息为摘要")
+
+
+# 全局单例
+_window_manager = None
+
+def get_sliding_window_manager() -> SlidingWindowManager:
+    """获取滑动窗口管理器单例"""
+    global _window_manager
+    if _window_manager is None:
+        _window_manager = SlidingWindowManager()
+    return _window_manager
+

@@ -66,3 +66,65 @@ class L1IndexReader:
         
         index_file = self.index_dir / f"{chapter_id}.json"
         return index_file.exists()
+    
+    async def query_all_entities(
+        self,
+        entity_name: str,
+        entity_type: Optional[str] = None,
+        limit: int = 50
+    ) -> list:
+        """从所有 L1 文件中查询实体
+        
+        Args:
+            entity_name: 实体名称（模糊匹配）
+            entity_type: 实体类型
+            limit: 返回数量限制
+            
+        Returns:
+            实体列表
+        """
+        results = []
+        file_count = 0
+        
+        if not self.index_dir.exists():
+            logger.warning(f"L1 索引目录不存在: {self.index_dir}")
+            return []
+        
+        # 遍历所有 JSON 文件
+        for json_file in sorted(self.index_dir.glob("*.json")):
+            file_count += 1
+            
+            try:
+                with open(json_file, 'r', encoding='utf-8') as f:
+                    l1_data = json.load(f)
+                
+                entities = l1_data.get("entities", [])
+                
+                for entity in entities:
+                    # 名称匹配
+                    if entity_name.lower() not in entity.get("name", "").lower():
+                        continue
+                    
+                    # 类型匹配
+                    if entity_type and entity.get("type") != entity_type:
+                        continue
+                    
+                    # 添加章节信息
+                    results.append({
+                        "chapter_id": json_file.stem,
+                        **entity
+                    })
+                    
+                    if len(results) >= limit:
+                        break
+            
+            except Exception as e:
+                logger.error(f"读取 L1 文件失败 {json_file}: {e}")
+                continue
+            
+            if len(results) >= limit:
+                break
+        
+        logger.info(f"🔍 全局 L1 查询: 搜索了 {file_count} 个文件，找到 {len(results)} 个实体")
+        
+        return results

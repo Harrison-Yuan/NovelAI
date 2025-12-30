@@ -95,7 +95,9 @@ async def search_chapters_semantic(
             },
             message=message,
             extractable_values={
-                "CHAPTER_IDS": [r.get("chapter_id") for r in results],
+                "CHAPTER_ORDER": results[0].get("chapter_id") or results[0].get("chapter_num") if results else "",
+                "CHAPTER_ID": results[0].get("chapter_id") or results[0].get("id") if results else "",
+                "CHAPTER_IDS": [r.get("chapter_id") or r.get("id") for r in results if r.get("chapter_id") or r.get("id")],
                 "CHAPTER_ORDERS": [r.get("chapter_num") for r in results if r.get("chapter_num")]
             }
         )

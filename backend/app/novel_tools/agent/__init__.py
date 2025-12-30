@@ -19,6 +19,7 @@ from .graph_tools import (
     query_events,
     query_conflicts
 )
+from .l1_tools import query_chapter_l1_data
 from .worldbuilding_tools import (
     search_worldbuilding,
     get_worldbuilding_summary
@@ -45,6 +46,7 @@ __all__ = [
     'query_relationships',
     'query_events',
     'query_conflicts',
+    'query_chapter_l1_data',
     'search_worldbuilding',
     'get_worldbuilding_summary',
     'get_work_outlines',

@@ -16,14 +16,9 @@ class GraphQueryService:
     - 不直接进行IO操作
     """
     
-    def __init__(self, work_id: str):
-        """初始化
-        
-        Args:
-            work_id: 作品ID
-        """
-        self.work_id = work_id
-        self.graph_reader = GraphReader(work_id)
+    def __init__(self):
+        """初始化（不再需要 work_id）"""
+        self.graph_reader = GraphReader()
     
     async def initialize(self) -> bool:
         """初始化图数据库连接

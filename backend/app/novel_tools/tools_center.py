@@ -120,6 +120,17 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         category="图查询层",
         examples=["查询主要矛盾"]
     ),
+    "query_chapter_l1_data": ToolMetadata(
+        name="query_chapter_l1_data",
+        display_name="查询章节 L1 数据",
+        description="查询章节级的 L1 图数据（实体、事件、关系、因果、冲突、状态）",
+        category="图查询层",
+        examples=[
+            "查询第5章的所有实体",
+            "查询第5章中坐山客相关的事件",
+            "查询第10章的因果关系"
+        ]
+    ),
     
     # === 辅助层（2个）===
     "web_search_tool": ToolMetadata(
@@ -194,6 +205,7 @@ def register_all_tools():
         query_events,
         query_conflicts
     )
+    from app.novel_tools.agent.l1_tools import query_chapter_l1_data  # 🔥 L1 查询工具
     from app.novel_tools.agent.worldbuilding_tools import (  # 🔥 新架构
         search_worldbuilding,
         get_worldbuilding_summary
@@ -224,6 +236,7 @@ def register_all_tools():
         query_relationships,
         query_events,
         query_conflicts,
+        query_chapter_l1_data,
         search_worldbuilding,
         get_worldbuilding_summary,
         get_work_outlines,

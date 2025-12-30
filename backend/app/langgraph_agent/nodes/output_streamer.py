@@ -8,6 +8,8 @@ from app.langgraph_agent.state import AgentState
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
+from app.langgraph_agent.sliding_window import get_sliding_window_manager
+from app.services.project.project_context import project_context
 
 logger = get_logger(__name__)
 
@@ -270,17 +272,39 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 
 请严格按照上述任务的真实执行状态和实际数据生成回复:"""
             
-            # 构建消息列表（包含对话历史）
+            # 🔥 使用滑动窗口管理器获取上下文
+            session_id = core.get("session_id", "default")
+            window_manager = get_sliding_window_manager()
+            
+            try:
+                context_messages = await window_manager.get_context_messages(session_id)
+            except Exception as e:
+                logger.warning(f"⚠️ 获取上下文消息失败: {e}，使用传统方式")
+                context_messages = conversation_history[-8:]
+            
+            # 构建消息列表
             messages = [
                 Message(role="system", content=system_prompt)
             ]
             
-            # 添加对话历史（最近4轮）
-            for msg in conversation_history[-8:]:
+            # 添加压缩摘要（如果有）
+            summaries = [msg for msg in context_messages if msg.get("role") == "summary"]
+            if summaries:
+                summary_content = summaries[0].get("content", "")
+                messages.append(Message(
+                    role="system",
+                    content=f"## 早期对话摘要\n\n{summary_content}"
+                ))
+                logger.info(f"📝 已添加压缩摘要 ({len(summary_content)} 字符)")
+            
+            # 添加最近的对话历史
+            recent_messages = [msg for msg in context_messages if msg.get("role") != "summary"]
+            for msg in recent_messages:
                 messages.append(Message(
                     role=msg.get("role"),
                     content=msg.get("content", "")
                 ))
+            logger.info(f"💬 已添加 {len(recent_messages)} 条最近消息")
             
             # 添加当前请求
             messages.append(Message(role="user", content=user_prompt))
@@ -296,6 +320,26 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                     logger.debug(f"Chunk {chunk_count}: '{chunk}' (len={len(chunk)})")
             
             final_output = "".join(output_chunks)
+            
+            # 🔥 保存对话历史到项目（触发自动压缩）
+            try:
+                project_context.save_chat_message(session_id, {
+                    "role": "user",
+                    "content": user_input
+                })
+                project_context.save_chat_message(session_id, {
+                    "role": "assistant",
+                    "content": final_output
+                })
+                logger.info(f"💾 对话已保存到项目: session={session_id}")
+                
+                # 🔥 后台异步压缩（不阻塞响应）
+                import asyncio
+                asyncio.create_task(_check_and_compress(session_id))
+                logger.info(f"🔄 已启动后台压缩任务")
+                
+            except Exception as e:
+                logger.warning(f"⚠️ 保存对话历史失败: {e}")
             
             # 🔥 添加详细日志追踪截断问题
             logger.info(f"✅ 输出生成完成:")
@@ -335,3 +379,28 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             error=f"输出生成失败: {str(e)}"
         )
 
+
+async def _check_and_compress(session_id: str):
+    """检查并压缩会话（后台异步执行，不阻塞响应）"""
+    try:
+        window_manager = get_sliding_window_manager()
+        
+        # 读取历史
+        session_data = project_context.get_chat_history(session_id)
+        all_messages = session_data.get("messages", [])
+        
+        # 分离摘要和普通消息
+        regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
+        
+        # 检查是否需要压缩
+        should_compress, reason = await window_manager.should_compress(regular_messages)
+        
+        if should_compress:
+            logger.info(f"🗜️  后台压缩触发: {reason}")
+            await window_manager.compress_session(session_id)
+            logger.info(f"✅ 后台压缩完成，下次对话将使用压缩数据")
+        else:
+            logger.debug(f"✅ 无需压缩: {len(regular_messages)} 条消息")
+    
+    except Exception as e:
+        logger.warning(f"⚠️ 后台压缩失败: {e}", exc_info=True)

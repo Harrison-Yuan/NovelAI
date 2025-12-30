@@ -1642,33 +1642,41 @@ class KuzuGraphClient:
 
 # ==================== 全局客户端管理（多实例） ====================
 
+# 全局客户端缓存（按项目路径缓存）
 _kuzu_clients: Dict[str, KuzuGraphClient] = {}
 
 
-async def get_kuzu_client(work_id: str) -> KuzuGraphClient:
+async def get_kuzu_client() -> KuzuGraphClient:
     """
-    获取特定作品的 Kuzu 客户端(多实例模式)
+    获取当前项目的 Kuzu 客户端
     
-    每个作品使用独立的 KuzuDB 实例,确保数据隔离
+    使用项目目录下的 .novelai/kuzu_graph 作为数据库路径
     
-    Args:
-        work_id: 作品ID
-        
     Returns:
-        该作品的 KuzuGraphClient 实例
+        当前项目的 KuzuGraphClient 实例
     """
+    from app.services.project.project_context import project_context
+    
     global _kuzu_clients
     
-    if work_id not in _kuzu_clients:
-        # 为该作品创建独立的数据库路径
-        db_path = os.path.join(os.getcwd(), "data", "kuzu_novel_graph", work_id)
-        
-        logger.debug(f"为作品 {work_id} 创建独立的 KuzuDB 实例")
-        
-        _kuzu_clients[work_id] = KuzuGraphClient(db_path)
-        await _kuzu_clients[work_id].initialize()
+    # 获取项目路径
+    project_path = project_context.get_project_path()
+    if not project_path:
+        raise ValueError("未打开项目，无法初始化 Kuzu 客户端")
     
-    return _kuzu_clients[work_id]
+    # 使用项目路径作为缓存键
+    cache_key = str(project_path)
+    
+    if cache_key not in _kuzu_clients:
+        # 在项目目录下创建 Kuzu 数据库
+        db_path = project_path / ".novelai" / "kuzu_graph"
+        
+        logger.debug(f"为项目 {project_path.name} 创建 KuzuDB 实例: {db_path}")
+        
+        _kuzu_clients[cache_key] = KuzuGraphClient(str(db_path))
+        await _kuzu_clients[cache_key].initialize()
+    
+    return _kuzu_clients[cache_key]
 
 
 async def cleanup_kuzu_client(work_id: str):
