@@ -83,7 +83,12 @@ class OpenAIEmbeddingService:
             logger.error(f"OpenAI API 请求失败 [{e.response.status_code}]: {e.response.text}")
             return None
         except Exception as e:
-            logger.error(f"获取向量失败: {e}")
+            logger.error(
+                f"获取向量失败:\n"
+                f"  错误类型: {type(e).__name__}\n"
+                f"  错误信息: {str(e)}",
+                exc_info=True
+            )
             return None
     
     async def get_embeddings_batch(

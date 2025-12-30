@@ -49,7 +49,16 @@ export function Dashboard() {
             updatedAt: ch.updated_at || new Date().toISOString(),
             volumeId: ch.volume_id || null,
             pending: false,
+            indexStatus: ch.index_status || 'unknown',  // L1 提取状态
+            vectorStatus: ch.vector_status || 'unknown'  // 向量索引状态
           }))
+
+          // 调试：输出前3章的状态
+          console.log('📊 前3章状态:', chapters.slice(0, 3).map((ch: any) => ({
+            title: ch.title,
+            indexStatus: ch.indexStatus,
+            vectorStatus: ch.vectorStatus
+          })))
 
           // 构造 Novel 对象
           const novel = {
@@ -82,6 +91,12 @@ export function Dashboard() {
 
           console.log(`✅ 本地项目已打开: ${project.work_name}，加载了 ${chapters.length} 个章节`)
           console.log(`💾 项目路径已保存: ${projectPath}`)
+
+          // 延迟检查全局索引状态
+          setTimeout(() => {
+            // 从 App.tsx 导入检查函数（通过全局事件）
+            window.dispatchEvent(new CustomEvent('check-global-index'))
+          }, 2000)
         }
       }
     } catch (error: any) {

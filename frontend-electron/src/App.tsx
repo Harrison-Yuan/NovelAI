@@ -67,6 +67,8 @@ function App() {
               updatedAt: ch.updated_at || new Date().toISOString(),
               volumeId: ch.volume_id || null,
               pending: false,
+              indexStatus: ch.index_status || 'unknown',  // L1 提取状态
+              vectorStatus: ch.vector_status || 'unknown'  // 向量索引状态
             }))
 
             // 🔥 去重：确保没有重复的章节 ID
@@ -102,8 +104,10 @@ function App() {
             setCurrentNovel(novel)
             console.log(`✅ 自动打开项目成功: ${project.work_name}，加载了 ${uniqueChapters.length} 个章节`)
 
-            // 延迟检查全局索引状态
-            setTimeout(() => checkAndStartGlobalIndex(), 2000)
+            // 延迟检查全局索引状态（使用事件统一触发）
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('check-global-index'))
+            }, 2000)
           }
         }
       } catch (error: any) {
@@ -114,6 +118,16 @@ function App() {
     }
 
     autoOpenLastProject()
+
+    // 监听全局索引检查事件
+    const handleCheckIndex = () => {
+      checkAndStartGlobalIndex()
+    }
+    window.addEventListener('check-global-index', handleCheckIndex)
+
+    return () => {
+      window.removeEventListener('check-global-index', handleCheckIndex)
+    }
   }, [])
 
   // 检查并启动全局索引
@@ -196,17 +210,18 @@ function App() {
   }
 
   // 监听当前作品变化，触发索引检查
-  useEffect(() => {
-    if (currentNovel && currentNovel.id) {
-      console.log('📌 检测到作品变化，准备检查索引:', currentNovel.work_name)
-      // 延迟检查，避免与项目打开冲突
-      const timer = setTimeout(() => {
-        checkAndStartGlobalIndex()
-      }, 2000)
+  // 注释掉：避免与自动打开项目时的检查重复
+  // useEffect(() => {
+  //   if (currentNovel && currentNovel.id) {
+  //     console.log('📌 检测到作品变化，准备检查索引:', currentNovel.work_name)
+  //     // 延迟检查，避免与项目打开冲突
+  //     const timer = setTimeout(() => {
+  //       checkAndStartGlobalIndex()
+  //     }, 2000)
 
-      return () => clearTimeout(timer)
-    }
-  }, [currentNovel?.id])
+  //     return () => clearTimeout(timer)
+  //   }
+  // }, [currentNovel?.id])
 
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {

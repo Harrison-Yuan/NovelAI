@@ -13,7 +13,6 @@ import {
   Clock,
   Pencil,
   Trash2,
-  AlertCircle,
   Sparkles,
 } from 'lucide-react'
 
@@ -498,22 +497,48 @@ export function Sidebar() {
                                         className="flex-1 px-1 text-sm border rounded"
                                       />
                                     ) : (
-                                      <span className="truncate text-sm">{chapter.title}</span>
+                                      <><span className="truncate text-sm">{chapter.title}</span><span className="text-[10px] text-muted-foreground ml-1 flex-shrink-0">(第{chapter.order}章)</span></>
                                     )}
                                     {chapter.pending && (
                                       <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                                     )}
                                   </div>
                                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                    {/* 字数显示 */}
-                                    {chapter.wordCount > 0 ? (
-                                      <span>{chapter.wordCount.toLocaleString()} 字</span>
-                                    ) : (
-                                      <span className="flex items-center gap-1 text-orange-500">
-                                        <AlertCircle className="h-3 w-3" />
-                                        空
-                                      </span>
-                                    )}
+                                    {/* L1 提取状态 */}
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[10px]">L1</span>
+                                      <div
+                                        className="flex-shrink-0 w-2 h-2 rounded-full"
+                                        style={{
+                                          backgroundColor:
+                                            chapter.indexStatus === 'indexed' ? '#22c55e' :
+                                              chapter.indexStatus === 'failed' ? '#ef4444' :
+                                                '#9ca3af'
+                                        }}
+                                        title={`L1提取: ${chapter.indexStatus === 'indexed' ? '已提取' :
+                                          chapter.indexStatus === 'failed' ? '失败' :
+                                            '未提取'
+                                          }`}
+                                      />
+                                    </div>
+
+                                    {/* L1 向量索引状态 */}
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[10px]">向量</span>
+                                      <div
+                                        className="flex-shrink-0 w-2 h-2 rounded-full"
+                                        style={{
+                                          backgroundColor:
+                                            chapter.vectorStatus === 'indexed' ? '#22c55e' :
+                                              chapter.vectorStatus === 'failed' ? '#ef4444' :
+                                                '#9ca3af'
+                                        }}
+                                        title={`向量索引: ${chapter.vectorStatus === 'indexed' ? '已索引' :
+                                          chapter.vectorStatus === 'failed' ? '失败' :
+                                            '未索引'
+                                          }`}
+                                      />
+                                    </div>
 
                                     {/* 最后修改时间（相对时间）*/}
                                     {chapter.updatedAt && (
@@ -599,13 +624,49 @@ export function Sidebar() {
                                 className="flex-1 px-1 text-sm border rounded"
                               />
                             ) : (
-                              <span className="truncate text-sm">{chapter.title}</span>
+                              <><span className="truncate text-sm">{chapter.title}</span><span className="text-[10px] text-muted-foreground ml-1 flex-shrink-0">(第{chapter.order}章)</span></>
                             )}
                             {chapter.pending && (
                               <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                             )}
                           </div>
-                          <div className="text-xs text-muted-foreground">{(chapter.wordCount || 0).toLocaleString()} 字</div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            {/* L1 提取状态 */}
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px]">L1</span>
+                              <div
+                                className="flex-shrink-0 w-2 h-2 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    chapter.indexStatus === 'indexed' ? '#22c55e' :
+                                      chapter.indexStatus === 'failed' ? '#ef4444' :
+                                        '#9ca3af'
+                                }}
+                                title={`L1提取: ${chapter.indexStatus === 'indexed' ? '已提取' :
+                                  chapter.indexStatus === 'failed' ? '失败' :
+                                    '未提取'
+                                  }`}
+                              />
+                            </div>
+
+                            {/* L1 向量索引状态 */}
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px]">向量</span>
+                              <div
+                                className="flex-shrink-0 w-2 h-2 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    chapter.vectorStatus === 'indexed' ? '#22c55e' :
+                                      chapter.vectorStatus === 'failed' ? '#ef4444' :
+                                        '#9ca3af'
+                                }}
+                                title={`向量索引: ${chapter.vectorStatus === 'indexed' ? '已索引' :
+                                  chapter.vectorStatus === 'failed' ? '失败' :
+                                    '未索引'
+                                  }`}
+                              />
+                            </div>
+                          </div>
                         </div>
                       </button>
 

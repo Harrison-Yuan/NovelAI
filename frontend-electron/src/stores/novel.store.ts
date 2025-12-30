@@ -15,6 +15,7 @@ export interface Chapter {
   pending?: boolean  // 是否待同步
   mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
   indexStatus?: 'indexed' | 'not_indexed' | 'failed' | 'unknown'  // L1数据提取状态
+  vectorStatus?: 'indexed' | 'not_indexed' | 'failed' | 'unknown'  // L1向量索引状态
 }
 
 // 作品接口（本地项目）
@@ -157,7 +158,8 @@ export const useNovelStore = create<NovelState>()(
                   ...chapter,
                   content: response.chapter.content,
                   wordCount: response.chapter.word_count || 0,
-                  indexStatus: response.chapter.index_status || 'unknown'  // 🔥 新增：索引状态
+                  indexStatus: response.chapter.index_status || 'unknown',  // L1 提取状态
+                  vectorStatus: response.chapter.vector_status || 'unknown'  // 向量索引状态
                 }
 
                 // 更新状态
