@@ -64,7 +64,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             # 使用流式调用
             output_chunks = []
-            async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=500):
+            async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=8192):
                 output_chunks.append(chunk)
             
             final_output = "".join(output_chunks)
@@ -288,7 +288,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 使用流式调用
             output_chunks = []
             chunk_count = 0
-            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=1500):
+            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=8192):
                 output_chunks.append(chunk)
                 chunk_count += 1
                 # 记录前5个和后5个chunk

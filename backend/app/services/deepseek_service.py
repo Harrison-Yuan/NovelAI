@@ -71,9 +71,9 @@ class DeepSeekService:
         self, 
         user_input: str, 
         system_prompt: str,
-        max_tokens: int = 8192,  # ✅ 提升到 8192
+        max_tokens: int = 8192,  # DeepSeek-V3 最大限制
         temperature: float = 0.7
-    ) -> Tuple[str, int, float]:
+    ) -> Tuple[str, int, float, Dict[str, Any]]:
         """
         调用DeepSeek API (优化版本：使用连接池)
         
@@ -84,7 +84,8 @@ class DeepSeekService:
             temperature: 温度参数
             
         Returns:
-            Tuple[响应内容, 使用的token数, 成本]
+            Tuple[响应内容, 使用的token数, 成本, 缓存统计]
+            缓存统计包含: cache_hit_tokens, cache_miss_tokens, hit_rate, saved_cost
             
         Raises:
             DeepSeekAPIError: API调用失败
@@ -139,6 +140,14 @@ class DeepSeekService:
             cache_hit_tokens = usage.get("prompt_cache_hit_tokens", 0)
             cache_miss_tokens = usage.get("prompt_cache_miss_tokens", 0)
             
+            # 初始化缓存统计
+            cache_stats = {
+                "cache_hit_tokens": cache_hit_tokens,
+                "cache_miss_tokens": cache_miss_tokens,
+                "hit_rate": 0.0,
+                "saved_cost": 0.0
+            }
+            
             # 如果有缓存数据，记录详细信息
             if cache_hit_tokens > 0 or cache_miss_tokens > 0:
                 total_prompt_tokens = cache_hit_tokens + cache_miss_tokens
@@ -149,6 +158,10 @@ class DeepSeekService:
                 normal_cost = total_prompt_tokens * 1.0 / 1_000_000  # 正常价格
                 actual_cache_cost = (cache_hit_tokens * 0.1 + cache_miss_tokens * 1.0) / 1_000_000  # 实际价格
                 saved_cost = normal_cost - actual_cache_cost
+                
+                # 更新缓存统计
+                cache_stats["hit_rate"] = round(hit_rate, 2)
+                cache_stats["saved_cost"] = round(saved_cost, 6)
                 
                 logger.info(
                     f"📊 Prompt Cache 统计 | "
@@ -162,7 +175,7 @@ class DeepSeekService:
             cost = self._calculate_cost(prompt_tokens, completion_tokens)
             
             logger.info(f"DeepSeek API调用成功: tokens={total_tokens}, cost=${cost:.6f}")
-            return content, total_tokens, cost
+            return content, total_tokens, cost, cache_stats
                 
         except httpx.HTTPStatusError as e:
             error_msg = f"DeepSeek API HTTP错误: {e.response.status_code} - {e.response.text}"
@@ -181,7 +194,7 @@ class DeepSeekService:
         self, 
         user_input: str, 
         system_prompt: str,
-        max_tokens: int = 8192,  # ✅ 提升到 8192
+        max_tokens: int = 8192,  # DeepSeek-V3 最大限制
         temperature: float = 0.7
     ):
         """
@@ -249,8 +262,16 @@ class DeepSeekService:
                         try:
                             chunk = json.loads(data)
                             if "choices" in chunk and len(chunk["choices"]) > 0:
-                                delta = chunk["choices"][0].get("delta", {})
+                                choice = chunk["choices"][0]
+                                delta = choice.get("delta", {})
                                 content = delta.get("content", "")
+                                
+                                # 检查 finish_reason
+                                finish_reason = choice.get("finish_reason")
+                                if finish_reason:
+                                    logger.warning(f"⚠️  流式输出结束: finish_reason={finish_reason}")
+                                    if finish_reason == "length":
+                                        logger.error(f"❌ 内容被截断！达到 max_tokens 限制: {max_tokens}")
                                 
                                 if content:
                                     accumulated_content += content
@@ -292,7 +313,7 @@ class DeepSeekService:
         user_input: str, 
         system_prompt: str,
         request_id: str,
-        max_tokens: int = 8192,  # ✅ 提升到 8192
+        max_tokens: int = 8192,  # DeepSeek-V3 最大限制
         temperature: float = 0.7
     ):
         """
@@ -723,7 +744,7 @@ class DeepSeekService:
         
         try:
             # 调用DeepSeek API
-            content, tokens_used, cost = await self.call_deepseek_api(
+            content, tokens_used, cost, cache_stats = await self.call_deepseek_api(
                 request.user_input,
                 system_prompt,
                 max_tokens,
@@ -1384,7 +1405,7 @@ class DeepSeekService:
         self,
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
-        max_tokens: int = 8192  # ✅ 提升到 8192
+        max_tokens: int = 8192  # DeepSeek-V3 最大限制
     ) -> str:
         """
         简化的异步DeepSeek API调用方法
@@ -1414,7 +1435,7 @@ class DeepSeekService:
                 user_input = msg.get("content", "")
         
         # 使用现有的call_deepseek_api方法
-        content, tokens, cost = await self.call_deepseek_api(
+        content, tokens, cost, cache_stats = await self.call_deepseek_api(
             user_input=user_input,
             system_prompt=system_prompt,
             max_tokens=max_tokens,

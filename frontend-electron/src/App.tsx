@@ -150,6 +150,7 @@ function App() {
       const { total_chapters, l1_count } = stats
 
       console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
+      console.log(`🔍 完整 stats 数据:`, stats)
 
       // 2. 检查进度
       const progressResponse = await apiClient.get('/api/global-index/progress', {
@@ -157,10 +158,13 @@ function App() {
       })
       const progress = progressResponse.data
 
+      console.log(`🔍 完整 progress 数据:`, progress)
+
       // 3. 如果有未完成的索引，提示用户是否继续
       if (progress.status === 'building') {
-        const indexed = progress.progress?.l1?.indexed_chapters || 0
-        const total = progress.progress?.l1?.total_chapters || 0
+        // 后端返回的进度结构: { phase, current, total }
+        const indexed = progress.progress?.current || 0
+        const total = progress.progress?.total || 0
 
         const shouldResume = window.confirm(
           `检测到未完成的索引（已索引 ${indexed}/${total} 章），是否继续？`
@@ -175,6 +179,9 @@ function App() {
         } else {
           console.log('⏸️ 用户取消继续索引')
         }
+
+        // 处理完未完成的索引后，直接返回，不再检查是否需要创建新索引
+        return
       }
       // 4. 如果有未索引的章节，提示创建/继续索引
       else if (l1_count < total_chapters) {

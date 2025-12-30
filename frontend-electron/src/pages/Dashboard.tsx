@@ -92,11 +92,11 @@ export function Dashboard() {
           console.log(`✅ 本地项目已打开: ${project.work_name}，加载了 ${chapters.length} 个章节`)
           console.log(`💾 项目路径已保存: ${projectPath}`)
 
+          // 注释掉：避免重复触发索引检查（App.tsx 中已经有自动检查了）
           // 延迟检查全局索引状态
-          setTimeout(() => {
-            // 从 App.tsx 导入检查函数（通过全局事件）
-            window.dispatchEvent(new CustomEvent('check-global-index'))
-          }, 2000)
+          // setTimeout(() => {
+          //   window.dispatchEvent(new CustomEvent('check-global-index'))
+          // }, 2000)
         }
       }
     } catch (error: any) {

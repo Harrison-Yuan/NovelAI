@@ -125,7 +125,7 @@ async def self_correct(
             Message(role="user", content=user_prompt)
         ]
         
-        response = await llm.chat(messages, temperature=0.3, max_tokens=500)
+        response = await llm.chat(messages, temperature=0.3, max_tokens=8192)
         
         # 解析响应
         import json

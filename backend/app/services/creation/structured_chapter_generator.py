@@ -54,7 +54,7 @@ class StructuredChapterGenerator:
         
         try:
             # 调用 LLM 生成
-            response, tokens_used, cost = await self.deepseek_service.call_deepseek_api(
+            response, tokens_used, cost, cache_stats = await self.deepseek_service.call_deepseek_api(
                 user_input=user_prompt,
                 system_prompt=system_prompt,
                 max_tokens=4000,

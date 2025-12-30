@@ -447,7 +447,7 @@ class AnalysisAndPlanning:
             
             # 流式推送思考过程
             full_response = ""
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=3000):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
                 full_response += chunk
                 await push_thought(chunk)
             
@@ -591,7 +591,7 @@ class AnalysisAndPlanning:
             full_response = ""
             
             # 流式推送思考过程到前端
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=200):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
                 chunks.append(chunk)
                 full_response += chunk
                 # 推送每个chunk到前端显示思考过程
@@ -688,7 +688,7 @@ class AnalysisAndPlanning:
             full_response = ""
             
             # 流式推送需求分析思考过程
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=300):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)
@@ -1129,7 +1129,7 @@ query_relationships: 查询人物关系
             full_response = ""
             
             # 流式推送任务规划思考过程
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=2000):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)

@@ -113,7 +113,19 @@ class L1IndexStore:
     
     def get_indexed_count(self) -> int:
         """获取已索引的章节数量"""
-        return len(list(self.index_dir.glob("chapter_*.json")))
+        files = list(self.index_dir.glob("chapter_*.json"))
+        count = len(files)
+        
+        # 调试日志
+        logger.info(f"📊 L1 索引统计: 目录={self.index_dir}, 文件数={count}")
+        if count == 0:
+            logger.warning(f"⚠️  索引目录为空或不存在: {self.index_dir}")
+            logger.warning(f"   目录是否存在: {self.index_dir.exists()}")
+            if self.index_dir.exists():
+                all_files = list(self.index_dir.glob("*"))
+                logger.warning(f"   目录中的所有文件: {[f.name for f in all_files]}")
+        
+        return count
     
     def delete_l1(self, chapter_id: str):
         """删除 L1 数据"""
