@@ -7,6 +7,9 @@
 
 set -e
 
+# 解决 OpenMP 库冲突警告
+export KMP_DUPLICATE_LIB_OK=TRUE
+
 # 获取项目根目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"

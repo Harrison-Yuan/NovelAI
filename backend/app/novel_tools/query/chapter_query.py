@@ -79,52 +79,42 @@ class ChapterQueryService:
                 l1_data, chapter_id, title, word_count, work_name, work_id
             )
         else:
-            logger.warning(f"⚠️ L1索引不存在，尝试自动提取: {chapter_id}")
+            logger.warning(f"⚠️ L1索引不存在: {chapter_id}")
             
-            # 🔥 尝试自动提取 L1 索引
+            # 🔥 触发后台 L1 索引提取（不阻塞当前请求）
             try:
-                # 使用全局索引提取器
+                import asyncio
                 from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
                 
-                logger.info(f"🔄 开始自动提取 L1 索引: {chapter_id}")
-                
-                # 创建提取器
-                extractor = UnifiedIndexExtractor(project_path=self.project_path)
-                
-                # 执行提取（同步调用）
-                import asyncio
-                try:
-                    loop = asyncio.get_event_loop()
-                except RuntimeError:
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
-                
-                # 调用 L1 提取方法
-                l1_result = loop.run_until_complete(
-                    extractor.extract_chapter_l1(
-                        chapter_id=chapter_id,
-                        chapter_text=content,
-                        chapter_title=title,
-                        chapter_order=chapter_num or 0
-                    )
-                )
-                
-                if l1_result:
-                    logger.info(f"✅ L1索引自动提取成功: {chapter_id}")
-                    
-                    # 重新读取 L1 数据
-                    l1_data = self.l1_reader.read_l1(chapter_id)
-                    if l1_data:
-                        return self._build_l1_result(
-                            l1_data, chapter_id, title, word_count, work_name, work_id
+                async def extract_l1_background():
+                    """后台提取 L1 索引"""
+                    try:
+                        logger.info(f"🔄 后台提取 L1 索引: {chapter_id}")
+                        extractor = UnifiedIndexExtractor(project_path=self.project_path)
+                        await extractor.extract_chapter_l1(
+                            chapter_id=chapter_id,
+                            chapter_text=content,
+                            chapter_title=title,
+                            chapter_order=chapter_num or 0
                         )
+                        logger.info(f"✅ L1索引后台提取完成: {chapter_id}")
+                    except Exception as e:
+                        logger.error(f"❌ L1索引后台提取失败: {e}", exc_info=True)
                 
-                logger.warning(f"⚠️ L1索引自动提取失败，降级返回原文摘要: {chapter_id}")
+                # 创建后台任务（不等待完成）
+                try:
+                    loop = asyncio.get_running_loop()
+                    # 在当前事件循环中创建任务
+                    loop.create_task(extract_l1_background())
+                    logger.info(f"📤 已触发 L1 索引后台提取任务: {chapter_id}")
+                except RuntimeError:
+                    # 没有运行中的事件循环，跳过后台提取
+                    logger.warning(f"⚠️  无法创建后台任务（无事件循环），跳过 L1 提取")
             
             except Exception as e:
-                logger.error(f"❌ L1索引自动提取出错: {e}", exc_info=True)
+                logger.warning(f"⚠️  触发后台提取失败: {e}")
             
-            # 降级返回原文摘要
+            # 立即返回原文摘要（不等待 L1 提取完成）
             return self._build_raw_result(
                 content, chapter_id, title, word_count, chapter_num, work_name, work_id
             )

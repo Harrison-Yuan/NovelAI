@@ -92,7 +92,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
   - 影响后续情节的伏笔事件
 
 ❌ **不要提取**：
-  - 纯粹的世界观背景讲述（如历史回顾、设定说明）
   - 与情节无关的环境描写
   - 不影响剧情的日常琐事
   - 重复性的描写（如多次类似的对话）
@@ -104,11 +103,11 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - 如果答案是"否" → 不提取 ❌
 
 **示例对比**：
-- ❌ 错误："RR病毒全球爆发" → 历史背景讲述
 - ✅ 正确："罗峰决定参加武者考核" → 推动情节的决策
-- ❌ 错误："大涅槃时期人类艰难求生" → 世界观说明
 - ✅ 正确："江年劝说罗峰加入极限武馆" → 影响主线的互动
 - ✅ 正确："张昊白与罗峰对峙" → 角色冲突，影响关系
+- ✅ 正确："介绍武者等级体系" → 重要世界观设定（提取到concepts）
+- ❌ 错误："罗峰走在街上" → 不影响剧情的日常行为
 
 **重要**：
 - 每章提取3-7个核心事件
@@ -166,7 +165,29 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 ❌ 微小的情绪波动
 ❌ 已完全解决的小摩擦
 
-### 4. 实体数据（必须提取！）
+### 4. 概念数据（规则设定）
+
+**concepts**: 概念列表
+- name: 概念名称
+- category: 类别（势力/等级体系/世界观/规则/其他）
+- description: 描述（50字内）
+- importance: 重要性（1-10）
+
+**提取标准**：
+✅ 组织、势力（如"极限武馆"、"雷电武馆"）
+✅ 等级、称号（如"武者"、"战神"、"行星级"）
+✅ 世界观设定（如"大涅槃时期"、"RR病毒"）
+✅ 重要规则或制度（如"武者考核制度"、"基因原能修炼法"）
+✅ 能力体系（如"精神念师"、"拳力测试"）
+❌ 日常概念、通用活动
+❌ 一次性的普通物品
+
+**重要**：
+- 只提取本章首次出现或重点描述的概念
+- description 要简洁但有信息量
+- importance 反映该概念对世界观的重要性
+
+### 5. 实体数据（必须提取！）
 
 **entities**: 实体列表（从events的participants中提取，并补充道具、地点等）
 - name: 实体名称
@@ -233,16 +254,36 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
       "status": "Active"
     }}
   ],
-  "conflicts": [
-    {{
-      "id": "conflict_001",
-      "type": "Interpersonal",
-      "desc": "罗峰与张昊白的竞争关系",
-      "participants": ["罗峰", "张昊白"],
-      "status": "Active"
-    }}
-  ],
-  "summary": {{
+    "conflicts": [
+        {
+            "id": "conflict_001",
+            "type": "Interpersonal",
+            "desc": "张昊白与罗峰的对抗",
+            "participants": ["张昊白", "罗峰"],
+            "status": "Active"
+        }
+    ],
+    "concepts": [
+        {
+            "name": "武者",
+            "category": "等级体系",
+            "description": "通过基因原能修炼，拥有超凡力量的人类",
+            "importance": 9
+        },
+        {
+            "name": "极限武馆",
+            "category": "势力",
+            "description": "全球两大武馆之一，负责培养武者",
+            "importance": 8
+        },
+        {
+            "name": "基因原能",
+            "category": "能力体系",
+            "description": "宇宙能量，武者修炼的核心",
+            "importance": 9
+        }
+    ],
+    "summary": {{
     "plot_flow": "高考失利→与好友交流→遇到对手→决定参加考核"
   }},
   "entities": [

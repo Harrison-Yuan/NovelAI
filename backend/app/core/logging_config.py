@@ -39,6 +39,19 @@ FILE_FORMAT = (
 JSON_FORMAT = "{message}"  # 使用 serialize=True 自动生成 JSON
 
 
+def _should_log(record) -> bool:
+    """日志过滤器 - 过滤超长日志"""
+    message = record["message"]
+    
+    # 过滤超长日志（超过2000字符）
+    if len(message) > 2000:
+        # 只保留前200字符作为摘要
+        record["message"] = message[:200] + f"... (日志过长，已截断，总长度: {len(message)} 字符)"
+        return True
+    
+    return True
+
+
 def setup_logging():
     """配置日志系统"""
     
@@ -47,10 +60,11 @@ def setup_logging():
         logger.add(
             sys.stdout,
             format=CONSOLE_FORMAT,
-            level="DEBUG" if DEBUG else "WARNING",  # 默认只显示 WARNING 及以上
+            level="INFO",  # 改为 INFO，减少调试日志
             colorize=True,
             backtrace=True,  # 显示完整的异常堆栈
             diagnose=True,   # 显示变量值
+            filter=_should_log  # 添加过滤器
         )
     else:
         logger.add(
@@ -58,6 +72,7 @@ def setup_logging():
             format=FILE_FORMAT,
             level="INFO",
             colorize=False,
+            filter=_should_log
         )
     
     # 2. 文件输出 - 普通日志（带轮转）

@@ -376,7 +376,7 @@ class KuzuGraphClient:
             try:
                 # ✅ 修复：使用异步执行，避免阻塞事件循环
                 await self._execute_async(query)
-                logger.info(f"   ✅ 节点表 {i}/8 创建成功")  # 更新为 8 个表
+                # logger.info(f"   ✅ 节点表 {i}/8 创建成功")  # 更新为 8 个表
             except Exception as e:
                 logger.warning(f"   ⚠️  节点表 {i}/8 已存在或创建失败: {e}")
         
@@ -384,7 +384,7 @@ class KuzuGraphClient:
         for i, query in enumerate(rel_tables, 1):
             try:
                 await self._execute_async(query)
-                logger.info(f"   ✅ 关系表 {i}/14 创建成功")  # 更新为 14 个表
+                # logger.info(f"   ✅ 关系表 {i}/14 创建成功")  # 更新为 14 个表
             except Exception as e:
                 logger.warning(f"   ⚠️  关系表 {i}/14 已存在或创建失败: {e}")
         

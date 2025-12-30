@@ -61,7 +61,7 @@ class VectorIndexEngine:
         self.metadata_path = self.data_dir / "metadata.pkl"
         
         # Faiss 索引
-        self.dimension = 1024  # BGE-M3 维度
+        self.dimension = None  # 将从嵌入服务动态获取
         self.index: Optional[faiss.Index] = None
         self.id_to_metadata: Dict[int, Dict[str, Any]] = {}
         self.content_hash_to_id: Dict[str, int] = {}
@@ -78,17 +78,27 @@ class VectorIndexEngine:
     async def initialize(self):
         """初始化 Faiss 搜索服务"""
         try:
-            # 初始化嵌入服务（使用统一接口）
+            # 1. 初始化嵌入服务（使用统一接口）
             from app.services.search.embedding_service import get_embedding_service
             self.embedding_service = await get_embedding_service()
             
-            # 初始化数据库
+            # 2. 获取嵌入维度
+            test_vector = await self.embedding_service.get_embedding("test")
+            if test_vector:
+                self.dimension = len(test_vector)
+                logger.info(f"📏 嵌入维度: {self.dimension}")
+            else:
+                # 降级：使用默认维度
+                self.dimension = 1536  # OpenAI text-embedding-3-small 默认维度
+                logger.warning(f"⚠️  无法获取嵌入维度，使用默认值: {self.dimension}")
+            
+            # 3. 初始化数据库
             await self._init_database()
             
-            # 加载或创建 Faiss 索引
+            # 4. 加载或创建 Faiss 索引
             await self._load_or_create_index()
             
-            # 加载元数据
+            # 5. 加载元数据
             await self._load_metadata()
             
             logger.info(f"✅ Faiss 本地搜索初始化完成，索引大小: {self.index.ntotal}")
@@ -131,13 +141,44 @@ class VectorIndexEngine:
             # 加载现有索引
             self.index = faiss.read_index(str(self.index_path))
             logger.info(f"加载现有 Faiss 索引: {self.index.ntotal} 个向量")
+            
+            # 检查维度是否匹配
+            if self.index.d != self.dimension:
+                logger.warning(
+                    f"⚠️  索引维度不匹配！\n"
+                    f"   索引维度: {self.index.d}\n"
+                    f"   嵌入维度: {self.dimension}\n"
+                    f"   将重建索引..."
+                )
+                # 重建索引
+                await self._rebuild_index_with_new_dimension()
         else:
             # 创建新索引 - 使用 HNSW 算法，类似 Cursor
             # HNSW 提供了很好的查询性能和内存效率平衡
             self.index = faiss.IndexHNSWFlat(self.dimension, 32)  # 32 是连接数
             self.index.hnsw.efConstruction = 200  # 构建时的搜索深度
             self.index.hnsw.efSearch = 50        # 搜索时的深度
-            logger.info("创建新的 HNSW Faiss 索引")
+            logger.info(f"创建新的 HNSW Faiss 索引 (维度: {self.dimension})")
+    
+    async def _rebuild_index_with_new_dimension(self):
+        """使用新维度重建索引"""
+        logger.info(f"🔄 开始重建索引，新维度: {self.dimension}")
+        
+        # 创建新索引
+        new_index = faiss.IndexHNSWFlat(self.dimension, 32)
+        new_index.hnsw.efConstruction = 200
+        new_index.hnsw.efSearch = 50
+        
+        # 清空旧数据
+        self.index = new_index
+        self.id_to_metadata.clear()
+        self.content_hash_to_id.clear()
+        self.next_id = 0
+        
+        # 保存新索引
+        await self._save_index_and_metadata()
+        
+        logger.info("✅ 索引重建完成")
     
     async def _load_metadata(self):
         """加载元数据"""
@@ -332,7 +373,20 @@ class VectorIndexEngine:
             vector_id = self.next_id
             self.next_id += 1
             
+            # 验证向量维度
             vector_np = np.array([vector], dtype=np.float32)
+            expected_dim = self.index.d  # Faiss 索引的维度
+            actual_dim = vector_np.shape[1]
+            
+            if actual_dim != expected_dim:
+                logger.error(
+                    f"向量维度不匹配: chapter_id={chapter_id}\n"
+                    f"   期望维度: {expected_dim}\n"
+                    f"   实际维度: {actual_dim}\n"
+                    f"   向量形状: {vector_np.shape}"
+                )
+                return False
+            
             self.index.add(vector_np)
             
 
@@ -371,7 +425,15 @@ class VectorIndexEngine:
             return True
             
         except Exception as e:
-            logger.error(f"添加内容失败 {chapter_id}: {e}", exc_info=True)
+            logger.error(
+                f"添加内容失败 {chapter_id}:\n"
+                f"   错误类型: {type(e).__name__}\n"
+                f"   错误信息: {str(e)}\n"
+                f"   work_id: {work_id}\n"
+                f"   user_id: {user_id}\n"
+                f"   content_length: {len(content) if content else 0}",
+                exc_info=True
+            )
             return False
     
     async def search_similar(
@@ -463,17 +525,38 @@ class VectorIndexEngine:
             return None
     
     def _save_db_sync(self, vector_id, chapter_id, work_id, user_id, content, content_hash, metadata):
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("""
-                INSERT OR REPLACE INTO vector_entries
-                (vector_id, chapter_id, work_id, user_id, content, content_hash, metadata, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                vector_id, chapter_id, work_id, user_id, content, content_hash,
-                json.dumps(metadata) if metadata else None,
-                datetime.now().isoformat()
-            ))
-            conn.commit()
+        """同步保存到数据库"""
+        try:
+            # 序列化 metadata
+            metadata_json = None
+            if metadata:
+                try:
+                    metadata_json = json.dumps(metadata)
+                except (TypeError, ValueError) as e:
+                    logger.error(f"metadata 序列化失败: {e}, metadata={metadata}")
+                    metadata_json = json.dumps({"error": "serialization_failed"})
+            
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("""
+                    INSERT OR REPLACE INTO vector_entries
+                    (vector_id, chapter_id, work_id, user_id, content, content_hash, metadata, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    vector_id, chapter_id, work_id, user_id, content, content_hash,
+                    metadata_json,
+                    datetime.now().isoformat()
+                ))
+                conn.commit()
+        except Exception as e:
+            logger.error(
+                f"数据库保存失败:\n"
+                f"   错误类型: {type(e).__name__}\n"
+                f"   错误信息: {str(e)}\n"
+                f"   chapter_id: {chapter_id}\n"
+                f"   vector_id: {vector_id}",
+                exc_info=True
+            )
+            raise
 
     async def _save_to_database(
         self,

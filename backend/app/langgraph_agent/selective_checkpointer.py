@@ -76,9 +76,9 @@ class SelectiveCheckpointer(BaseCheckpointSaver):
             self.storage[key] = serialized
             
             logger.debug(
-                f"💾 Checkpoint已保存: {key}, "
-                f"大小={len(serialized)}B, "
-                f"耗时={duration_ms:.2f}ms"
+                f"💾 Checkpoint保存: {key[:20]}..., "
+                f"大小={len(serialized)/1024:.1f}KB, "
+                f"耗时={duration_ms:.1f}ms"
             )
         except Exception as e:
             logger.error(f"❌ Checkpoint序列化失败: {e}", exc_info=True)

@@ -400,10 +400,6 @@ def _format_chapter_detail(
                 output_lines.append(detailed)
                 output_lines.append("")
             
-            keywords = result.get("keywords", [])
-            if keywords:
-                output_lines.append(f"**关键词**: {', '.join(keywords)}")
-                output_lines.append("")
         
         elif source == "raw_file":
             # 原文摘要

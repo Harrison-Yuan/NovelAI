@@ -197,7 +197,10 @@ class UnifiedIndexExtractor:
                 
                 # ⚡ 冲突和伏笔（L1 记录，L2/L3 聚合分析）
                 "conflicts": l1_data.get('conflicts', []),  # 冲突列表
-                "open_loops": l1_data.get('open_loops', [])  # 伏笔列表
+                "open_loops": l1_data.get('open_loops', []),  # 伏笔列表
+                
+                # 🌍 概念和规则设定
+                "concepts": l1_data.get('concepts', [])  # 概念列表（规则设定）
             }
             
             # 3. 优先使用Pydantic返回的entities/relations
@@ -718,6 +721,7 @@ class UnifiedIndexExtractor:
             title = metadata.get("chapter_title", "")
             detailed_summary = tree_data.get("detailed_summary", "")
             events = graph_data.get("events", [])  # 从 graph_data 读取
+            concepts = tree_data.get("concepts", [])  # 从 tree_data 读取
             
             # 2. 构建向量化内容（结构化文本）
             content_parts = [
@@ -735,7 +739,22 @@ class UnifiedIndexExtractor:
                 if main_events:
                     content_parts.append(f"主要事件：{'; '.join(main_events)}")
             
+            # 添加重要概念（只取前3个）
+            if concepts:
+                important_concepts = [
+                    f"{c.get('name', '')}({c.get('category', '')})"
+                    for c in sorted(concepts, key=lambda x: x.get('importance', 0), reverse=True)[:3]
+                    if c.get('name')
+                ]
+                if important_concepts:
+                    content_parts.append(f"重要概念：{'; '.join(important_concepts)}")
+            
             content = "\n".join(content_parts)
+            
+            # 验证内容
+            if not content or not content.strip():
+                logger.warning(f"⚠️  章节内容为空，跳过向量化: {chapter_id}")
+                return False
             
             # 3. 调用向量索引引擎
             from app.services.search import get_vector_index
@@ -756,7 +775,8 @@ class UnifiedIndexExtractor:
                     "chapter_title": title,
                     "chapter_order": chapter_order,
                     "source": "l1_index",
-                    "event_count": len(events)
+                    "event_count": len(events),
+                    "concept_count": len(concepts)  # 概念数量
                 }
             )
             
@@ -768,5 +788,10 @@ class UnifiedIndexExtractor:
             return success
             
         except Exception as e:
-            logger.error(f"❌ L1向量化失败: {chapter_id}, 错误: {e}", exc_info=True)
+            logger.error(
+                f"❌ L1向量化失败: {chapter_id}\n"
+                f"   错误类型: {type(e).__name__}\n"
+                f"   错误信息: {str(e)}",
+                exc_info=True
+            )
             return False

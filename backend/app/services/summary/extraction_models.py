@@ -141,6 +141,14 @@ class Conflict(BaseModel):
     status: str = Field(default="Active", description="状态：Active/Resolved")
 
 
+class Concept(BaseModel):
+    """概念模型（规则设定）"""
+    name: str = Field(..., description="概念名称")
+    category: str = Field(..., description="类别：势力/等级体系/世界观/规则/其他")
+    description: str = Field(..., max_length=50, description="描述（50字内）")
+    importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
+
+
 class L1ExtractionResult(BaseModel):
     """
     L1提取结果（完整模型）
@@ -157,6 +165,7 @@ class L1ExtractionResult(BaseModel):
     state_changes: List[StateChange] = Field(default_factory=list, description="状态变更")
     open_loops: List[OpenLoop] = Field(default_factory=list, description="伏笔列表")
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
+    concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")
     
     @model_validator(mode='after')
     def auto_construct_if_missing(self):
