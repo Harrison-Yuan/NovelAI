@@ -13,6 +13,7 @@ from app.services.deepseek_service import DeepSeekService
 from app.db.session import SessionLocal
 from app.services.summary.index_store import IndexStore
 from app.services.summary.l2_arc_store import L2ArcStore
+from app.services.summary.l2_markdown_converter import L2MarkdownConverter  # 🔥 新增
 
 logger = get_logger(__name__)
 
@@ -20,8 +21,9 @@ logger = get_logger(__name__)
 class L2ArcExtractor:
     """L2剧情弧提取器"""
     
-    def __init__(self, work_id: str):
+    def __init__(self, work_id: str, project_path: Path = None):
         self.work_id = work_id
+        self.project_path = project_path  # 🔥 新增：直接传递项目路径
         self.index_store = IndexStore(work_id)
         self.llm_service = None
     
@@ -53,20 +55,22 @@ class L2ArcExtractor:
             arc_id = arc_id or f"arc_{start_chapter:03d}_{end_chapter:03d}"
             logger.info(f"📖 开始提取L2剧情弧: {arc_id} (章节{start_chapter}-{end_chapter})")
             
-            # 1. 从 L2 store 读取初始 L2 数据
-            l2_store = L2ArcStore(self.work_id)
-            initial_l2 = l2_store.get_l2(arc_id)
+            # 🔥 从 Markdown 文件读取数据（而非 JSON）
+            if not self.project_path:
+                raise ValueError("project_path 未设置，无法加载 Markdown 数据")
             
-            if not initial_l2:
-                raise ValueError(f"未找到剧情弧 {arc_id} 的初始数据")
+            try:
+                markdown_text = L2MarkdownConverter.load_markdown(
+                    arc_id=arc_id,
+                    project_path=self.project_path
+                )
+                logger.info(f"📚 已加载 Markdown 数据: {arc_id}.md ({len(markdown_text)} 字符)")
+            except FileNotFoundError:
+                logger.error(f"❌ Markdown 文件不存在: {arc_id}.md")
+                raise ValueError(f"未找到剧情弧 {arc_id} 的 Markdown 数据")
             
-            raw_data = initial_l2.get("raw_data", {})
-            stats = initial_l2.get("stats", {})
-            
-            logger.info(f"📚 读取初始L2数据: {stats.get('total_events', 0)}个事件, {stats.get('unique_persons', 0)}个人物")
-            
-            # 2. 构建L2提取prompt
-            prompt = self._build_l2_prompt_from_raw_data(raw_data, stats, arc_id)
+            # 2. 构建L2提取prompt（使用 Markdown 数据）
+            prompt = self._build_l2_prompt_from_markdown(markdown_text, arc_id)
             
             # 3. 调用LLM整体分析
             response = await self.llm_service.call_deepseek_async(
@@ -348,3 +352,101 @@ class L2ArcExtractor:
             
             raise ValueError("无法解析JSON响应")
     
+    def _build_l2_prompt_from_markdown(
+        self,
+        markdown_text: str,
+        arc_id: str
+    ) -> str:
+        """
+        从 Markdown 数据构建 L2 提取 prompt
+        
+        Args:
+            markdown_text: Markdown 格式的剧情弧数据
+            arc_id: 剧情弧 ID
+            
+        Returns:
+            L2 提取 prompt
+        """
+        prompt = f"""你是小说分析助手。请从以下剧情弧数据中提取核心信息。
+
+{markdown_text}
+
+请提取以下内容（JSON 格式）：
+
+1. **核心事件**（5-10 个最重要的）
+   - 从所有事件中筛选出推动剧情发展的关键事件
+   - 保留重要性 >= 8 的事件
+   - 确保事件之间有因果关系
+
+2. **核心人物**（3-5 个主要角色）
+   - 筛选出对剧情影响最大的人物
+   - 包含人物的角色定位和重要性
+
+3. **核心关系**（重要的人物关系）
+   - 筛选出影响剧情的关键关系
+   - 包含关系类型和强度
+
+4. **剧情弧冲突**（主要矛盾）
+   - 总结这个剧情弧的核心冲突
+   - 100 字以内
+
+5. **剧情流程**（因果逻辑）
+   - 描述剧情的发展脉络
+   - 强调因果关系
+   - 200 字以内
+
+6. **关键转折点**（3-5 个）
+   - 剧情的重要转折
+   - 每个 50 字以内
+
+7. **角色发展**（主要角色的变化）
+   - 描述核心角色的成长或变化
+   - 每个角色 50 字以内
+
+8. **主题**（2-3 个）
+   - 这个剧情弧的主题
+   - 每个 20 字以内
+
+输出格式：
+```json
+{{
+  "core_events": [
+    {{
+      "id": "evt_001",
+      "summary": "事件摘要",
+      "type": "Climax",
+      "importance": 9,
+      "participants": ["人物1", "人物2"]
+    }}
+  ],
+  "core_persons": [
+    {{
+      "name": "人物名",
+      "role": "角色定位",
+      "importance": 9
+    }}
+  ],
+  "core_relationships": [
+    {{
+      "source": "人物1",
+      "target": "人物2",
+      "relation_type": "关系类型",
+      "strength": 0.8
+    }}
+  ],
+  "arc_conflict": "核心冲突描述",
+  "plot_flow": "剧情流程描述",
+  "key_turning_points": ["转折点1", "转折点2"],
+  "character_development": [
+    {{
+      "character": "人物名",
+      "development": "发展描述"
+    }}
+  ],
+  "themes": ["主题1", "主题2"]
+}}
+```
+
+请严格按照 JSON 格式输出，不要添加任何注释或额外内容。
+"""
+        return prompt

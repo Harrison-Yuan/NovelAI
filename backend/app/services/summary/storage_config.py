@@ -64,6 +64,22 @@ class StorageConfig:
         errors_dir = storage_dir / "l2_errors"
         errors_dir.mkdir(parents=True, exist_ok=True)
         return errors_dir
+    
+    @staticmethod
+    def get_l2_raw_data_dir(project_path: Path) -> Path:
+        """获取 L2 原始合并数据目录（Python 合并的 JSON）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        raw_dir = storage_dir / "l2_raw_data"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        return raw_dir
+    
+    @staticmethod
+    def get_l2_markdown_dir(project_path: Path) -> Path:
+        """获取 L2 Markdown 数据目录（用于 LLM 输入）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        md_dir = storage_dir / "l2_markdown"
+        md_dir.mkdir(parents=True, exist_ok=True)
+        return md_dir
 
 
 # ========== 使用示例 ==========

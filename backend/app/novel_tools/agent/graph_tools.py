@@ -36,6 +36,25 @@ async def query_entities(
         ToolResult 对象
     """
     try:
+        # 🔥 类型映射：将用户友好的类型映射为 L1 数据中的实际类型
+        TYPE_MAPPING = {
+            "character": "Person",
+            "人物": "Person",
+            "角色": "Person",
+            "item": "Item",
+            "物品": "Item",
+            "concept": "Concept",
+            "概念": "Concept",
+            "location": "Location",
+            "地点": "Location"
+        }
+        
+        # 应用类型映射
+        if entity_type and entity_type.lower() in TYPE_MAPPING:
+            original_type = entity_type
+            entity_type = TYPE_MAPPING[entity_type.lower()]
+            logger.info(f"🔄 类型映射: '{original_type}' → '{entity_type}'")
+        
         logger.info(f"🔍 查询实体: type={entity_type}, name={entity_name}")
         
         # 步骤 1：检查 Kuzu 数据库是否存在
@@ -91,8 +110,23 @@ async def query_entities(
                 error=f"未找到实体 '{entity_name}'，请检查名称是否正确或先提取 L1 数据"
             )
         
-        # 格式化 L1 结果
+        # 🔥 获取第一个实体的完整图数据（关系、事件等）
+        first_entity_name = l1_results[0].get("name")
+        chapter_ids = list(set([r.get("chapter_id") for r in l1_results if r.get("chapter_id")]))
+        
+        logger.info(f"📊 获取实体图数据: {first_entity_name}, 章节: {len(chapter_ids)}")
+        graph_data = await l1_reader.get_entity_graph_data(first_entity_name, chapter_ids)
+        
+        # 格式化结果（包含图数据）
         message = _format_l1_entity_results(l1_results, entity_name)
+        
+        # 添加图数据摘要到消息
+        if graph_data["relations"] or graph_data["events"]:
+            message += f"\n\n**关联数据**：\n"
+            if graph_data["relations"]:
+                message += f"- {len(graph_data['relations'])} 个关系\n"
+            if graph_data["events"]:
+                message += f"- {len(graph_data['events'])} 个相关事件\n"
         
         # 提取章节信息
         extractable_values = {}
@@ -104,7 +138,11 @@ async def query_entities(
         
         return ToolResult(
             success=True,
-            data={"entities": l1_results, "source": "L1"},
+            data={
+                "entities": l1_results,
+                "graph_data": graph_data,
+                "source": "L1"
+            },
             message=message,
             extractable_values=extractable_values
         )

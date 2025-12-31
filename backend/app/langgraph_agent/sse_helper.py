@@ -87,15 +87,51 @@ def get_result_summary(result: Any) -> str:
             return f"找到 {count} 个结果"
     
     if isinstance(data, dict):
-        # 检查常见的结果字段
+        # 🔥 优先检查特定的数据结构
+        
+        # 实体查询结果
+        if "entities" in data:
+            entities = data["entities"]
+            count = len(entities) if isinstance(entities, list) else 0
+            summary = f"找到 {count} 个实体"
+            
+            # 添加图数据信息
+            if "graph_data" in data:
+                graph = data["graph_data"]
+                relations_count = len(graph.get("relations", []))
+                events_count = len(graph.get("events", []))
+                if relations_count > 0 or events_count > 0:
+                    summary += f"（{relations_count} 个关系，{events_count} 个事件）"
+            
+            return summary
+        
+        # 关系查询结果
+        if "relationships" in data or "relations" in data:
+            rels = data.get("relationships") or data.get("relations", [])
+            count = len(rels) if isinstance(rels, list) else 0
+            return f"找到 {count} 个关系"
+        
+        # 事件查询结果
+        if "events" in data:
+            events = data["events"]
+            count = len(events) if isinstance(events, list) else 0
+            return f"找到 {count} 个事件"
+        
+        # 章节查询结果
+        if "chapters" in data or "results" in data:
+            items = data.get("chapters") or data.get("results", [])
+            count = len(items) if isinstance(items, list) else 0
+            return f"找到 {count} 个章节"
+        
+        # 通用计数字段
         if "count" in data:
             return f"找到 {data['count']} 个结果"
         elif "total" in data:
             return f"共 {data['total']} 项"
         elif "chapter_id" in data:
-            return f"chapter_id: {data['chapter_id']}"
+            return f"章节：{data['chapter_id']}"
         elif "entity_id" in data:
-            return f"entity_id: {data['entity_id']}"
+            return f"实体：{data['entity_id']}"
         else:
             return "获取成功"
     

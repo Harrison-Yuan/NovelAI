@@ -20,6 +20,7 @@ from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.l2_arc_store import L2ArcStore
 from app.services.summary.l3_global_store import L3GlobalStore
 from app.services.summary.l2_arc_extractor import L2ArcExtractor
+from app.services.summary.l2_markdown_converter import L2MarkdownConverter  # 🔥 新增:
 
 logger = get_logger(__name__)
 
@@ -46,7 +47,7 @@ class GlobalIndexBuilder:
         # 初始化提取器和聚合器
         self.extractor = UnifiedIndexExtractor(project_path, max_concurrency)
         self.graph_aggregator = GraphAggregator(self.work_id)
-        self.l2_extractor = L2ArcExtractor(self.work_id)
+        self.l2_extractor = L2ArcExtractor(self.work_id, project_path)  # 🔥 传递 project_path
 
     
     async def build_complete_index(
@@ -287,7 +288,30 @@ class GlobalIndexBuilder:
             # Python 合并 L1 数据
             initial_l2 = self._merge_l1_to_initial_l2(chunk, arc_id, chunk_ids)
             
-            # 保存初始 L2 到本地
+            # 🔥 保存原始合并数据（JSON 格式，用于代码查询）
+            from app.services.summary.l2_markdown_converter import L2MarkdownConverter
+            L2MarkdownConverter.save_raw_data(
+                raw_data=initial_l2["raw_data"],
+                arc_id=arc_id,
+                project_path=self.project_path
+            )
+            logger.info(f"    ✅ 已保存原始数据: {arc_id}_raw.json")
+            
+            # 🔥 转换并保存 Markdown 格式（用于 LLM 输入）
+            markdown_text = L2MarkdownConverter.convert_raw_data_to_markdown(
+                raw_data=initial_l2["raw_data"],
+                arc_id=arc_id,
+                start_chapter=chunk[0]['order'],
+                end_chapter=chunk[-1]['order']
+            )
+            L2MarkdownConverter.save_markdown(
+                markdown_text=markdown_text,
+                arc_id=arc_id,
+                project_path=self.project_path
+            )
+            logger.info(f"    ✅ 已保存 Markdown: {arc_id}.md")
+            
+            # 保存初始 L2 到本地（用于后续处理）
             self.l2_store.save_l2(initial_l2)
             
             initial_l2_arcs.append(initial_l2)
@@ -307,7 +331,7 @@ class GlobalIndexBuilder:
         
         # 初始化 L2 提取器
         if not hasattr(self, 'l2_extractor') or self.l2_extractor is None:
-            self.l2_extractor = L2ArcExtractor(self.work_id)
+            self.l2_extractor = L2ArcExtractor(self.work_id, self.project_path)  # 🔥 传递 project_path
             await self.l2_extractor.initialize()
         
         # 创建并发任务
@@ -407,11 +431,6 @@ class GlobalIndexBuilder:
         chunk_ids: List[str]
     ) -> Dict:
         """
-        Python 简单合并 L1 数据为初始 L2
-        
-        优化策略：
-        1. 事件 ID 重新映射（避免冲突）
-        2. 移除 chunk_ids 和 chunk_hashes（减少数据量）
         3. 关系去重（相同的 source + target + type）
         4. 人物去重但记录所有出现
         5. 保留所有事件（重要性筛选交给 LLM）

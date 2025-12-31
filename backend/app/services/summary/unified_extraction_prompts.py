@@ -1,11 +1,10 @@
 """
-优化的统一提取 Prompt（重骨架、轻血肉）
+优化的统一提取 Prompt
 
 聚焦4类核心数据：
 1. 事件骨架（因果链）
 2. 状态变更（Diff Log）
 3. 伏笔追踪
-4. 坐标锚点（chunk_id + hash）
 """
 
 from typing import Dict, Any, List, Tuple
@@ -42,7 +41,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
     """
     构建优化的统一提取 Prompt（优化缓存命中）
     
-    核心理念：重骨架、轻血肉
     - 只提取导航数据，不提取渲染数据
     - 聚焦逻辑流转、状态变更、伏笔追踪
     

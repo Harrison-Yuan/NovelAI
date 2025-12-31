@@ -91,8 +91,11 @@ class SlidingWindowManager:
         if should_compress:
             logger.info(f"🗜️  触发压缩: {reason}")
             await self.compress_session(session_id)
-            # 重新读取
-            return await self.get_context_messages(session_id)
+            # 🔥 不要递归调用！重新读取最新数据
+            session_data = project_context.get_chat_history(session_id)
+            all_messages = session_data.get("messages", [])
+            summaries = [msg for msg in all_messages if msg.get("role") == "summary"]
+            regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
         
         # 应用滑动窗口
         recent_messages = regular_messages[-self.max_window_size:]

@@ -142,27 +142,16 @@ function App() {
         return
       }
 
-      // 1. 检查索引统计
-      const statsResponse = await apiClient.get('/api/global-index/stats', {
-        params: { project_path: lastOpenedProjectPath }
-      })
-      const stats = statsResponse.data
-      const { total_chapters, l1_count } = stats
-
-      console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
-      console.log(`🔍 完整 stats 数据:`, stats)
-
-      // 2. 检查进度
+      // 1. 先检查进度（是否有未完成的索引）
       const progressResponse = await apiClient.get('/api/global-index/progress', {
         params: { project_path: lastOpenedProjectPath }
       })
       const progress = progressResponse.data
 
-      console.log(`🔍 完整 progress 数据:`, progress)
+      console.log(`🔍 索引进度:`, progress)
 
-      // 3. 如果有未完成的索引，提示用户是否继续
+      // 2. 如果有未完成的索引，提示用户是否继续
       if (progress.status === 'building') {
-        // 后端返回的进度结构: { phase, current, total }
         const indexed = progress.progress?.current || 0
         const total = progress.progress?.total || 0
 
@@ -180,11 +169,21 @@ function App() {
           console.log('⏸️ 用户取消继续索引')
         }
 
-        // 处理完未完成的索引后，直接返回，不再检查是否需要创建新索引
+        // 🔥 处理完未完成的索引后，直接返回，不再检查新索引
         return
       }
-      // 4. 如果有未索引的章节，提示创建/继续索引
-      else if (l1_count < total_chapters) {
+
+      // 3. 如果没有未完成的索引，检查是否需要新建索引
+      const statsResponse = await apiClient.get('/api/global-index/stats', {
+        params: { project_path: lastOpenedProjectPath }
+      })
+      const stats = statsResponse.data
+      const { total_chapters, l1_count } = stats
+
+      console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
+
+      // 4. 如果有未索引的章节，提示创建索引
+      if (l1_count < total_chapters) {
         const unindexed = total_chapters - l1_count
 
         const shouldBuild = window.confirm(
@@ -205,11 +204,13 @@ function App() {
         } else {
           console.log('⏸️ 用户取消索引')
         }
+
+        // 🔥 索引启动后立即返回，不再继续检查
+        return
       }
+
       // 5. 索引已完成
-      else {
-        console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
-      }
+      console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
 
     } catch (error) {
       console.error('❌ 检查索引状态失败:', error)

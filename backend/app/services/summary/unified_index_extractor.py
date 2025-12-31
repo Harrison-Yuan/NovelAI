@@ -125,6 +125,12 @@ class UnifiedIndexExtractor:
             
             if "open_loops" not in result:
                 result["open_loops"] = []
+            
+            if "conflicts" not in result:
+                result["conflicts"] = []
+            
+            if "concepts" not in result:
+                result["concepts"] = []
         
         # 5. 返回原始数据
         return {
@@ -134,6 +140,8 @@ class UnifiedIndexExtractor:
             "events": result.get("events", []),
             "state_changes": result.get("state_changes", []),
             "open_loops": result.get("open_loops", []),
+            "conflicts": result.get("conflicts", []),  # 🔥 添加冲突
+            "concepts": result.get("concepts", []),    # 🔥 添加概念
             "summary": result.get("summary", {}),
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat()

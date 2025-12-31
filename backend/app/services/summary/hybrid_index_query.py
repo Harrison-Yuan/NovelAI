@@ -26,9 +26,13 @@ class HybridIndexQuery:
         self.l3_store = L3GlobalStore(work_id)
     
     async def initialize(self):
-        """初始化"""
-        self.kuzu_client = await get_kuzu_client(self.work_id)
-        logger.info(f"✅ 混合索引查询初始化完成: work_id={self.work_id}")
+        """初始化 Kuzu 客户端"""
+        try:
+            self.kuzu_client = await get_kuzu_client()  # 🔥 移除 work_id 参数
+            logger.info(f"✅ HybridIndexQuery Kuzu 客户端初始化成功")
+        except Exception as e:
+            logger.error(f"❌ HybridIndexQuery Kuzu 客户端初始化失败: {e}")
+            self.kuzu_client = None
     
     async def query(
         self,
