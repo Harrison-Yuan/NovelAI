@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNovelStore } from './stores/novel.store'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
@@ -130,9 +130,21 @@ function App() {
     }
   }, [])
 
+  // 🔥 防抖：防止短时间内重复触发索引检查
+  const lastCheckTimeRef = useRef<number>(0)
+  const CHECK_DEBOUNCE_MS = 5000  // 5秒内不重复检查
+
   // 检查并启动全局索引
   const checkAndStartGlobalIndex = async () => {
     try {
+      // 🔥 防抖检查
+      const now = Date.now()
+      if (now - lastCheckTimeRef.current < CHECK_DEBOUNCE_MS) {
+        console.log(`⏭️ 跳过重复检查（距离上次检查 ${now - lastCheckTimeRef.current}ms）`)
+        return
+      }
+      lastCheckTimeRef.current = now
+
       const { apiClient } = await import('@/api/client')
       const { lastOpenedProjectPath } = useNovelStore.getState()
 
@@ -173,7 +185,8 @@ function App() {
         return
       }
 
-      // 3. 如果没有未完成的索引，检查是否需要新建索引
+      // 🔥 只有在没有进行中的索引时，才检查是否需要新建索引
+      // 3. 检查统计信息
       const statsResponse = await apiClient.get('/api/global-index/stats', {
         params: { project_path: lastOpenedProjectPath }
       })
@@ -182,54 +195,40 @@ function App() {
 
       console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
 
-      // 4. 如果有未索引的章节，提示创建索引
-      if (l1_count < total_chapters) {
-        const unindexed = total_chapters - l1_count
-
-        const shouldBuild = window.confirm(
-          `检测到 ${unindexed} 个未索引章节（共 ${total_chapters} 章）\n\n` +
-          `是否立即索引？\n\n` +
-          `全局索引可以帮助 AI 更好地理解作品内容。`
-        )
-
-        if (shouldBuild) {
-          console.log(`🚀 用户选择索引 ${unindexed} 个未索引章节`)
-          await apiClient.post('/api/global-index/build', {
-            arc_size: 10,
-            max_concurrency: 50
-          }, {
-            params: { project_path: lastOpenedProjectPath }
-          })
-          console.log('✅ 索引构建已启动')
-        } else {
-          console.log('⏸️ 用户取消索引')
-        }
-
-        // 🔥 索引启动后立即返回，不再继续检查
+      // 4. 如果所有章节都已索引，直接返回
+      if (l1_count >= total_chapters) {
+        console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
         return
       }
 
-      // 5. 索引已完成
-      console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
+      // 5. 如果有未索引的章节，提示创建索引
+      const unindexed = total_chapters - l1_count
+
+      const shouldBuild = window.confirm(
+        `检测到 ${unindexed} 个未索引章节（共 ${total_chapters} 章）\n\n` +
+        `是否立即索引？\n\n` +
+        `全局索引可以帮助 AI 更好地理解作品内容。`
+      )
+
+      if (shouldBuild) {
+        console.log(`🚀 用户选择索引 ${unindexed} 个未索引章节`)
+        await apiClient.post('/api/global-index/build', {
+          arc_size: 10,
+          max_concurrency: 50
+        }, {
+          params: { project_path: lastOpenedProjectPath }
+        })
+        console.log('✅ 索引构建已启动')
+      } else {
+        console.log('⏭️ 用户跳过索引')
+      }
 
     } catch (error) {
       console.error('❌ 检查索引状态失败:', error)
     }
   }
 
-  // 监听当前作品变化，触发索引检查
-  // 注释掉：避免与自动打开项目时的检查重复
-  // useEffect(() => {
-  //   if (currentNovel && currentNovel.id) {
-  //     console.log('📌 检测到作品变化，准备检查索引:', currentNovel.work_name)
-  //     // 延迟检查，避免与项目打开冲突
-  //     const timer = setTimeout(() => {
-  //       checkAndStartGlobalIndex()
-  //     }, 2000)
 
-  //     return () => clearTimeout(timer)
-  //   }
-  // }, [currentNovel?.id])
 
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {
