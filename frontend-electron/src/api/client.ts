@@ -141,7 +141,6 @@ apiClient.interceptors.response.use(
       switch (error.response.status) {
         case 401:
           // 检查是否是旧格式token错误（需要重新登录获取新格式token）
-          // 调试：打印完整的错误信息
           if (import.meta.env.DEV) {
             console.log('🔍 401错误详情:', {
               backendMessage,
@@ -163,17 +162,53 @@ apiClient.interceptors.response.use(
             const { useAuthStore } = await import('@/stores/auth.store')
             const clearAuth = useAuthStore.getState().clearAuth
             clearAuth()
-            // 强制清除所有可能的存储
             localStorage.removeItem('authToken')
             localStorage.removeItem('auth-storage')
             localStorage.removeItem('user')
-            // 等待一下确保清除完成
             await new Promise(resolve => setTimeout(resolve, 100))
             toast.error('Token格式已过期，请重新登录获取新格式的token')
           } else {
-            // 其他401错误，显示错误提示但不自动清除
-            console.error('🔒 未授权，显示错误提示', { backendMessage })
-            toast.error(backendMessage || '登录已过期，请重新登录')
+            // 🔥 新增：尝试自动刷新 Token
+            const originalRequest = error.config
+
+            // 如果请求已经重试过，不再重试
+            if (originalRequest && !(originalRequest as any)._retry) {
+              (originalRequest as any)._retry = true
+
+              try {
+                console.log('🔄 尝试自动刷新 Token...')
+
+                // 动态导入 tokenRefreshManager
+                const { tokenRefreshManager } = await import('@/utils/tokenRefreshManager')
+
+                // 刷新 Token
+                const newToken = await tokenRefreshManager.refreshToken()
+
+                console.log('✅ Token 刷新成功，重试原请求')
+
+                // 更新原请求的 Token
+                originalRequest.headers.Authorization = `Bearer ${newToken}`
+
+                // 重试原请求
+                return apiClient.request(originalRequest)
+              } catch (refreshError) {
+                // 刷新失败，清除认证信息并提示登录
+                console.error('❌ Token 刷新失败:', refreshError)
+
+                const { useAuthStore } = await import('@/stores/auth.store')
+                const clearAuth = useAuthStore.getState().clearAuth
+                clearAuth()
+
+                toast.error('登录已过期，请重新登录')
+
+                // 可选：跳转到登录页
+                // window.location.href = '/login'
+              }
+            } else {
+              // 已经重试过，显示错误提示
+              console.error('🔒 Token 刷新后仍然未授权', { backendMessage })
+              toast.error(backendMessage || '登录已过期，请重新登录')
+            }
           }
           break
         case 403:

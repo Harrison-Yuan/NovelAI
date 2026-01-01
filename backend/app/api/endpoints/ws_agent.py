@@ -28,6 +28,35 @@ from app.core.timezone import isoformat
 
 logger = get_logger(__name__)
 
+
+# 🔥 会话锁管理器：防止同一会话的并发请求导致消息顺序错乱
+class SessionLockManager:
+    """管理会话锁，确保同一会话的消息按顺序处理"""
+    
+    def __init__(self):
+        self._locks: Dict[str, asyncio.Lock] = {}
+        self._lock_for_locks = asyncio.Lock()  # 保护 _locks 字典的锁
+    
+    async def get_lock(self, session_id: str) -> asyncio.Lock:
+        """获取指定会话的锁"""
+        async with self._lock_for_locks:
+            if session_id not in self._locks:
+                self._locks[session_id] = asyncio.Lock()
+            return self._locks[session_id]
+    
+    async def cleanup_lock(self, session_id: str):
+        """清理不再使用的锁"""
+        async with self._lock_for_locks:
+            if session_id in self._locks:
+                # 只有在锁未被持有时才删除
+                lock = self._locks[session_id]
+                if not lock.locked():
+                    del self._locks[session_id]
+
+
+# 全局会话锁管理器
+session_lock_manager = SessionLockManager()
+
 router = APIRouter()
 
 
@@ -418,197 +447,159 @@ async def handle_agent_message(
         context_data: 上下文数据
         db: 数据库会话
     """
-    try:
-        logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
-        
-        # ✅ 验证 work_id（必须）
-        work_id = context_data.get('work_id', '')
-        if not work_id:
-            error_msg = (
-                "❌ **缺少作品上下文**\n\n"
-                "请在作品编辑页中使用 Agent。\n\n"
-                "**如何使用：**\n"
-                "1. 打开一个作品\n"
-                "2. 在作品编辑页中打开 Agent 对话\n"
-                "3. 开始对话\n\n"
-                "💡 提示：每个作品都有独立的 Agent 对话，互不干扰。"
-            )
-            await connection_manager.send_error(session_id, error_msg)
-            logger.warning(f"No work_id in context for session: {session_id}, user: {user_id}")
-            return  # ✅ 提前返回，不执行 Agent
-        
-        logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
-        
-        # ✅ 保存用户消息到项目本地文件
-        logger.info(f"💾 准备保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
+    # 🔥 获取会话锁，确保同一会话的消息按顺序处理
+    session_lock = await session_lock_manager.get_lock(session_id)
+    
+    async with session_lock:
         try:
-            project_context.save_chat_message(
-                session_id=session_id,
-                message={
-                    "role": "user",
-                    "content": user_input
-                }
-            )
-            logger.info(f"✅ 用户消息已保存到项目本地")
-        except Exception as save_error:
-            logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
-
-        # 将用户输入写入 Cognee，作为可检索的世界观/剧情信息
-        try:
-            from app.services.async_task_service import get_async_task_service
-            task_service = get_async_task_service()
+            logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
             
-            # 改为后台任务，不阻塞主流程
-            task_service.add_cognee_task(
-                user_id=user_id,
-                work_id=work_id,
-                text=user_input,
-                kind="conversation_user_input",
-                metadata={"session_id": session_id}
-            )
-            logger.info("✅ 用户输入已提交到 Cognee 任务队列")
-        except Exception as e:
-            logger.warning(f"提交 Cognee 任务失败: {e}")
+            # ✅ 验证 work_id（必须）
+            work_id = context_data.get('work_id', '')
+            if not work_id:
+                error_msg = (
+                    "❌ **缺少作品上下文**\n\n"
+                    "请在作品编辑页中使用 Agent。\n\n"
+                    "**如何使用：**\n"
+                    "1. 打开一个作品\n"
+                    "2. 在作品编辑页中打开 Agent 对话\n"
+                    "3. 开始对话\n\n"
+                    "💡 提示：每个作品都有独立的 Agent 对话，互不干扰。"
+                )
+                await connection_manager.send_error(session_id, error_msg)
+                logger.warning(f"No work_id in context for session: {session_id}, user: {user_id}")
+                return  # ✅ 提前返回，不执行 Agent
         
-        # 发送处理中状态
-        await connection_manager.send_status(
-            session_id,
-            "processing",
-            "正在思考..."
-        )
+            logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
         
-        # 从 Cognee 检索与当前请求相关的长期记忆（世界观/人物/时间线）
-        try:
-            memory_snippets = await search_relevant_memories(
-                user_id=user_id,
-                work_id=work_id,
-                query=user_input,
-                limit=8,
-            )
-        except Exception as e:
-            logger.warning(f"Failed to search memories from Cognee: {e}")
-            memory_snippets = []
-
-        # 构建小说上下文（包含 Cognee 提供的记忆片段）
-        novel_context = NovelContext(
-            work_id=context_data.get('work_id', ''),
-            user_id=user_id,
-            current_chapter=context_data.get('current_chapter'),
-            current_position=context_data.get('current_position'),
-            selected_text=context_data.get('selected_text'),
-            characters=context_data.get('characters', []),
-            outline=context_data.get('outline'),
-            worldbuilding=context_data.get('worldbuilding'),
-            writing_style=context_data.get('writing_style'),
-            novel_genre=context_data.get('novel_genre'),
-            model=context_data.get('model'),  # 传递模型选择
-            memory_snippets=memory_snippets,
-        )
-        
-        # 注意：不再查询数据库获取用户对象
-        # 用户数据现在在独立的 auth-service 数据库中
-        # 创建一个轻量级用户对象用于 context_store
-        from dataclasses import dataclass
-        user = TokenUser(id=user_id)  # dataclass只需要id参数
-        
-        # 存储 db 和 user 到全局存储
-        context_store.set(session_id, db, user)
-        
-        # ✅ 获取对话历史（从项目本地文件）
-        history_data = project_context.get_chat_history(session_id)
-        conversation_history = history_data.get("messages", [])[-10:]  # 最近10条
-        
-        # 创建初始状态（不包含 db 和 user）
-        initial_state = create_initial_state(
-            user_input=user_input,
-            user_id=user_id,
-            session_id=session_id,
-            context=novel_context,
-            max_iterations=10
-        )
-        
-        # 添加对话历史到状态
-        initial_state["conversation_history"] = conversation_history
-        
-        # 获取 Agent 图
-        graph = get_agent_graph()
-        
-        # 流式执行图
-        final_output = None
-        async for event in graph.astream(
-            initial_state,
-            config={"configurable": {"thread_id": session_id}}
-        ):
-            # 处理每个节点的输出
-            await process_graph_event(session_id, event)
-            
-            # 保存最终输出
-            for node_output in event.values():
-                if isinstance(node_output, dict) and "final_output" in node_output:
-                    final_output = node_output["final_output"]
-        
-        # ✅ 保存 AI 回复到项目本地文件
-        if final_output:
+            # ✅ 保存用户消息到项目本地文件
+            logger.info(f"💾 准备保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
             try:
                 project_context.save_chat_message(
                     session_id=session_id,
                     message={
-                        "role": "assistant",
-                        "content": final_output
+                        "role": "user",
+                        "content": user_input
                     }
                 )
-                logger.info(f"✅ AI回复已保存到项目本地")
+                logger.info(f"✅ 用户消息已保存到项目本地")
             except Exception as save_error:
-                logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
+                logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
 
-            # 将 AI 回复写入 Cognee，作为可检索的世界观/剧情信息
-            try:
-                from app.services.async_task_service import get_async_task_service
-                task_service = get_async_task_service()
-                
-                # 改为后台任务，不阻塞主流程
-                task_service.add_cognee_task(
-                    user_id=user_id,
-                    work_id=work_id,
-                    text=final_output,
-                    kind="conversation_assistant_output",
-                    metadata={"session_id": session_id}
-                )
-                logger.info("✅ AI 回复已提交到 Cognee 任务队列")
-            except Exception as e:
-                logger.warning(f"提交 Cognee 任务失败: {e}")
+
         
-        # 发送完成消息
-        await connection_manager.send_complete(
-            session_id,
-            summary={
-                "message": "任务完成",
-                "session_id": session_id
-            }
-        )
+            # 发送处理中状态
+            await connection_manager.send_status(
+                session_id,
+                "processing",
+                "正在思考..."
+            )
         
-        logger.info(f"Message handled successfully: session={session_id}")
+
+
+            # 构建小说上下文
+            novel_context = NovelContext(
+                work_id=context_data.get('work_id', ''),
+                user_id=user_id,
+                current_chapter=context_data.get('current_chapter'),
+                current_position=context_data.get('current_position'),
+                selected_text=context_data.get('selected_text'),
+                characters=context_data.get('characters', []),
+                outline=context_data.get('outline'),
+                worldbuilding=context_data.get('worldbuilding'),
+                writing_style=context_data.get('writing_style'),
+                novel_genre=context_data.get('novel_genre'),
+                model=context_data.get('model'),  # 传递模型选择
+            )
         
-    except Exception as e:
-        # 忽略序列化错误（这是 LangGraph 内部的问题）
-        if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
-            logger.warning(f"Ignoring serialization error: {e}")
-            # 仍然发送完成消息
+            # 注意：不再查询数据库获取用户对象
+            # 用户数据现在在独立的 auth-service 数据库中
+            # 创建一个轻量级用户对象用于 context_store
+            from dataclasses import dataclass
+            user = TokenUser(id=user_id)  # dataclass只需要id参数
+        
+            # 存储 db 和 user 到全局存储
+            context_store.set(session_id, db, user)
+        
+            # ✅ 获取对话历史（从项目本地文件）
+            history_data = project_context.get_chat_history(session_id)
+            conversation_history = history_data.get("messages", [])[-10:]  # 最近10条
+        
+            # 创建初始状态（不包含 db 和 user）
+            initial_state = create_initial_state(
+                user_input=user_input,
+                user_id=user_id,
+                session_id=session_id,
+                context=novel_context,
+                max_iterations=10
+            )
+        
+            # 添加对话历史到状态
+            initial_state["conversation_history"] = conversation_history
+        
+            # 获取 Agent 图
+            graph = get_agent_graph()
+        
+            # 流式执行图
+            final_output = None
+            async for event in graph.astream(
+                initial_state,
+                config={"configurable": {"thread_id": session_id}}
+            ):
+                # 处理每个节点的输出
+                await process_graph_event(session_id, event)
+            
+                # 保存最终输出
+                for node_output in event.values():
+                    if isinstance(node_output, dict) and "final_output" in node_output:
+                        final_output = node_output["final_output"]
+        
+            # ✅ 保存 AI 回复到项目本地文件
+            if final_output:
+                try:
+                    project_context.save_chat_message(
+                        session_id=session_id,
+                        message={
+                            "role": "assistant",
+                            "content": final_output
+                        }
+                    )
+                    logger.info(f"✅ AI回复已保存到项目本地")
+                except Exception as save_error:
+                    logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
+
+        
+            # 发送完成消息
             await connection_manager.send_complete(
                 session_id,
-                summary={"message": "任务完成", "session_id": session_id}
-            )
-        else:
-            logger.error(f"Agent execution error: {e}", exc_info=True)
-            await connection_manager.send_error(
-                session_id,
-                f"执行出错: {str(e)}"
-            )
-    
-    finally:
-        # 清理 context store
-        context_store.remove(session_id)
-        # 清理上下文
+                summary={
+                    "message": "任务完成",
+                    "session_id": session_id
+                }
+                    )
+        
+            logger.info(f"Message handled successfully: session={session_id}")
+            
+        except Exception as e:
+            # 忽略序列化错误（这是 LangGraph 内部的问题）
+            if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
+                logger.warning(f"Ignoring serialization error: {e}")
+                # 仍然发送完成消息
+                await connection_manager.send_complete(
+                    session_id,
+                    summary={"message": "任务完成", "session_id": session_id}
+                )
+            else:
+                logger.error(f"Agent execution error: {e}", exc_info=True)
+                await connection_manager.send_error(
+                    session_id,
+                    f"执行出错: {str(e)}"
+                )
+        
+        finally:
+            # 清理 context store
+            context_store.remove(session_id)
+            # 清理上下文
 
 
 async def process_graph_event(

@@ -46,7 +46,9 @@ class IndexStatsResponse(BaseModel):
     work_id: str
     total_chapters: int  # 总章节数
     l1_count: int  # 已索引章节数
-    l2_count: int
+    l2_count: int  # 已提取的剧情弧数
+    l2_total: int  # 应该有的剧情弧总数 🔥 新增
+    l2_progress: float  # L2 提取进度（0.0-1.0） 🔥 新增
     l3_exists: bool
     last_updated: Optional[str] = None
 
@@ -216,13 +218,25 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
         
         l3_data = l3_store.get_l3()
         
-        logger.info(f"📊 索引统计: 总章节={total_chapters}, 已索引={l1_store.get_indexed_count()}")
+        # 🔥 计算 L2 统计信息
+        arc_size = 10  # 默认 10 章/弧
+        l2_total = (total_chapters + arc_size - 1) // arc_size if total_chapters > 0 else 0
+        l2_count = l2_store.get_indexed_count()
+        l2_progress = l2_count / l2_total if l2_total > 0 else 0.0
+        
+        logger.info(
+            f"📊 索引统计: 总章节={total_chapters}, "
+            f"L1={l1_store.get_indexed_count()}/{total_chapters}, "
+            f"L2={l2_count}/{l2_total} ({l2_progress*100:.1f}%)"
+        )
         
         return IndexStatsResponse(
             work_id=work_id,
             total_chapters=total_chapters,
             l1_count=l1_store.get_indexed_count(),
-            l2_count=l2_store.get_indexed_count(),
+            l2_count=l2_count,
+            l2_total=l2_total,  # 🔥 新增
+            l2_progress=l2_progress,  # 🔥 新增
             l3_exists=l3_store.exists(),
             last_updated=l3_data["updated_at"] if l3_data else None
         )
@@ -236,6 +250,8 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
             total_chapters=0,
             l1_count=0,
             l2_count=0,
+            l2_total=0,  # 🔥 新增
+            l2_progress=0.0,  # 🔥 新增
             l3_exists=False,
             last_updated=None
         )

@@ -4,7 +4,7 @@ L1提取的Pydantic模型
 """
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from enum import Enum
 
 import json
@@ -99,6 +99,20 @@ class Event(BaseModel):
     type: EventType = Field(..., description="事件类型：Setup/Climax/Resolution")
     participants: List[str] = Field(default_factory=list, description="参与者列表")
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
+    
+    # ========== ESM 模型字段 ==========
+    preconditions: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="前置条件（物理因果）"
+    )
+    motivations: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="心理动机（叙事核心）"
+    )
+    effects: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="结果影响（状态变更）"
+    )
     caused_by: Optional[str] = Field(default=None, description="因果关系：由哪个事件引起")
     
     @field_validator('participants')

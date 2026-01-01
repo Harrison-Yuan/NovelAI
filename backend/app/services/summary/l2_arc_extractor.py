@@ -82,33 +82,49 @@ class L2ArcExtractor:
             l2_data = self._parse_json_response(response)
             
             # 5. 构建最终L2剧情弧
+            # 5. 构建最终L2剧情弧（使用 tree_data 和 graph_data 分层）
             l2_arc = {
                 "arc_id": arc_id,
-                "chapter_range": initial_l2.get("chapter_range"),
-                "chapter_count": initial_l2.get("chapter_count"),
-                
-                # LLM 提取的核心数据
-                "core_events": l2_data.get("core_events", []),
-                "core_persons": l2_data.get("core_persons", []),
-                "core_relationships": l2_data.get("core_relationships", []),
-                "causality_chain": l2_data.get("causality_chain", []),
-                
-                # 剧情弧摘要
-                "arc_summary": {
-                    "arc_conflict": l2_data.get("arc_conflict", ""),
-                    "plot_flow": l2_data.get("plot_flow", ""),
-                    "key_turning_points": l2_data.get("key_turning_points", []),
-                    "character_development": l2_data.get("character_development", []),
-                    "themes": l2_data.get("themes", []),
-                    "state_updates": l2_data.get("state_updates", []),
-                    "keywords": l2_data.get("keywords", [])
+                "type": "arc",
+                "layer": "L2",
+                "scope": {
+                    "start_chapter": start_chapter,
+                    "end_chapter": end_chapter,
+                    "chapter_count": end_chapter - start_chapter + 1
                 },
                 
+                # ========== Tree 数据（结构化数据）==========
+                "tree_data": {
+                    "entities": l2_data.get("entities", []),
+                    "events": l2_data.get("events", []),
+                    "relationships": l2_data.get("relationships", []),
+                    "conflicts": l2_data.get("conflicts", []),
+                    "state_changes": l2_data.get("state_changes", []),
+                    "open_loops": l2_data.get("open_loops", []),
+                    "concepts": []  # 🔥 过滤：规则设定在 L1 已完整，L2 不重复提取
+                },
+                
+                # ========== Graph 数据（图数据库）==========
+                "graph_data": {
+                    "nodes": [],  # 🔥 暂不生成（未来可选）
+                    "edges": []   # 🔥 暂不生成（未来可选）
+                },
+                
+                # ========== 摘要 ==========
+                "summary": l2_data.get("summary", {
+                    "brief": "",
+                    "detailed": "",
+                    "themes": [],
+                    "key_turning_points": []
+                }),
+                
                 "extracted_at": datetime.now().isoformat(),
-                "is_final": True  # 标记为最终数据
+                "is_final": True
             }
             
-            # 6. 保存最终L2数据（覆盖初始数据）
+            # 6. 保存最终L2数据
+            from app.services.summary.l2_arc_store import L2ArcStore
+            l2_store = L2ArcStore(self.project_path)
             l2_store.save_l2(l2_arc)
             
             logger.info(f"✅ L2剧情弧提取完成: {arc_id}")
@@ -367,86 +383,251 @@ class L2ArcExtractor:
         Returns:
             L2 提取 prompt
         """
-        prompt = f"""你是小说分析助手。请从以下剧情弧数据中提取核心信息。
+        prompt = f"""你是小说分析助手。请对以下剧情弧数据（10 章内容）进行整合和精炼。
 
-{markdown_text}
+    {markdown_text}
 
-请提取以下内容（JSON 格式）：
+    **任务目标**：
+    将 10 章的详细数据整合为精炼的剧情弧数据。这不是筛选，而是整合和精炼：
+    - 合并重复内容（去重）
+    - 提炼语言表达（更简洁）
+    - 补充因果关系（更完整）
+    - 从整体视角重新评估（重要性）
 
-1. **核心事件**（5-10 个最重要的）
-   - 从所有事件中筛选出推动剧情发展的关键事件
-   - 保留重要性 >= 8 的事件
-   - 确保事件之间有因果关系
+    请按以下策略整合数据（JSON 格式）：
 
-2. **核心人物**（3-5 个主要角色）
-   - 筛选出对剧情影响最大的人物
-   - 包含人物的角色定位和重要性
+    ---
 
-3. **核心关系**（重要的人物关系）
-   - 筛选出影响剧情的关键关系
-   - 包含关系类型和强度
+    ## 1. 事件整合（events）
 
-4. **剧情弧冲突**（主要矛盾）
-   - 总结这个剧情弧的核心冲突
-   - 100 字以内
+    **策略**：
+    - 按时间线排序所有事件
+    - 合并重复或相似事件（例如：多章的"修炼" → "持续修炼"）
+    - 构建完整的因果链（每个事件标注前因后果）
+    - 用简洁语言重新表达
+    - 从剧情弧整体视角重新评估重要性
 
-5. **剧情流程**（因果逻辑）
-   - 描述剧情的发展脉络
-   - 强调因果关系
-   - 200 字以内
+    **数量控制**：15-30 个事件（L1 有 50-100 个，压缩 60-70%）
 
-6. **关键转折点**（3-5 个）
-   - 剧情的重要转折
-   - 每个 50 字以内
+    **输出格式**：
+    ```json
+    "events": [
+      {{
+    "id": "arc_001_evt_001",
+    "summary": "事件概括（简洁，10字内）",
+    "type": "Climax/Plot/Setup",
+    "importance": 8,
+    "participants": ["人物1", "人物2"],
+    "chapter_range": [1, 2],
+    "caused_by": ["前置事件ID"],
+    "leads_to": ["后续事件ID"]
+      }}
+    ]
+    ```
 
-7. **角色发展**（主要角色的变化）
-   - 描述核心角色的成长或变化
-   - 每个角色 50 字以内
+    ---
 
-8. **主题**（2-3 个）
-   - 这个剧情弧的主题
-   - 每个 20 字以内
+    ## 2. 实体整合（entities）
 
-输出格式：
-```json
-{{
-  "core_events": [
-    {{
-      "id": "evt_001",
-      "summary": "事件摘要",
-      "type": "Climax",
-      "importance": 9,
-      "participants": ["人物1", "人物2"]
+    **策略**：
+    - 按 name 去重合并
+    - 取最高重要性（或平均值）
+    - 统计出现次数和章节
+    - 从剧情弧整体视角重新定位角色
+    - 补充实体的背景和特征描述
+
+    **数量控制**：10-20 个实体（L1 有 50-100 个，压缩 70-80%）
+
+    **输出格式**：
+    ```json
+    "entities": [
+      {{
+    "name": "人物名",
+    "type": "Person/Organization/Location/Item",
+    "role": "角色定位（从剧情弧整体视角）",
+    "importance": 9,
+    "appearance_chapters": [1, 2, 3],
+    "appearance_count": 3,
+    "description": "背景和特征描述（简洁）"
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 3. 关系整合（relationships）
+
+    **策略**：
+    - 按 source + target + type 去重
+    - 取最高强度（关系最强时）
+    - 记录关系的演化过程
+    - 补充关系的背景和发展
+
+    **数量控制**：8-15 个关系（L1 有 30-50 个，压缩 60-70%）
+
+    **输出格式**：
+    ```json
+    "relationships": [
+      {{
+    "source": "人物1",
+    "target": "人物2",
+    "type": "关系类型",
+    "strength": 0.9,
+    "description": "关系背景和发展",
+    "evolution": [
+      {{"chapter": 1, "strength": 0.5, "status": "初识"}},
+      {{"chapter": 5, "strength": 0.9, "status": "深化"}}
+    ]
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 4. 冲突整合（conflicts）
+
+    **策略**：
+    - 分类：主要冲突（贯穿剧情弧）vs 次要冲突
+    - 合并相似冲突
+    - 记录冲突的发展和解决过程
+    - 提炼核心矛盾
+
+    **数量控制**：3-5 个冲突（L1 有 10-20 个，压缩 70-80%）
+
+    **输出格式**：
+    ```json
+    "conflicts": [
+      {{
+    "description": "冲突描述",
+    "type": "内部冲突/外部冲突/人物冲突/环境冲突",
+    "participants": ["人物1"],
+    "status": "进行中/已解决/部分解决",
+    "resolution": "解决方案（如果已解决）",
+    "chapter_range": [2, 3, 4],
+    "evolution": [
+      {{"chapter": 2, "status": "出现", "description": "冲突开始"}},
+      {{"chapter": 4, "status": "缓解", "description": "部分解决"}}
+    ]
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 5. 概念/规则设定整合（concepts）
+
+    **策略**：
+    - 按 name 去重
+    - 补充详细说明
+    - 体系化（组织成相关概念群）
+    - 统计出现频率
+
+    **数量控制**：5-10 个概念（L1 有 10-30 个，压缩 60-70%）
+
+    **输出格式**：
+    ```json
+    "concepts": [
+      {{
+    "name": "概念名",
+    "category": "能力体系/等级体系/世界观/规则设定",
+    "importance": 9,
+    "description": "详细说明（简洁）",
+    "appearance_chapters": [1, 3, 5],
+    "related_concepts": ["相关概念1", "相关概念2"]
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 6. 状态变化整合（state_changes）
+
+    **策略**：
+    - 合并相似的状态变化
+    - 保留关键的状态转换
+    - 记录变化的原因
+
+    **数量控制**：5-10 个状态变化
+
+    **输出格式**：
+    ```json
+    "state_changes": [
+      {{
+    "entity": "实体名",
+    "attribute": "属性",
+    "old_value": "旧值",
+    "new_value": "新值",
+    "chapter": 3,
+    "reason": "变化原因"
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 7. 伏笔整合（open_loops）
+
+    **策略**：
+    - 合并相关伏笔
+    - 记录伏笔的状态（未解决/已解决）
+
+    **数量控制**：3-5 个伏笔
+
+    **输出格式**：
+    ```json
+    "open_loops": [
+      {{
+    "description": "伏笔描述",
+    "status": "未解决/已解决/部分解决",
+    "introduced_chapter": 2,
+    "resolved_chapter": 8,
+    "resolution": "解决方式（如果已解决）"
+      }}
+    ]
+    ```
+
+    ---
+
+    ## 8. 摘要（summary）
+
+    **输出格式**：
+    ```json
+    "summary": {{
+      "brief": "简短摘要（50字）",
+      "detailed": "详细摘要（200字）",
+      "themes": ["主题1", "主题2"],
+      "key_turning_points": [
+    {{"point": "转折点", "chapter": 3, "impact": "影响"}}
+      ]
     }}
-  ],
-  "core_persons": [
-    {{
-      "name": "人物名",
-      "role": "角色定位",
-      "importance": 9
-    }}
-  ],
-  "core_relationships": [
-    {{
-      "source": "人物1",
-      "target": "人物2",
-      "relation_type": "关系类型",
-      "strength": 0.8
-    }}
-  ],
-  "arc_conflict": "核心冲突描述",
-  "plot_flow": "剧情流程描述",
-  "key_turning_points": ["转折点1", "转折点2"],
-  "character_development": [
-    {{
-      "character": "人物名",
-      "development": "发展描述"
-    }}
-  ],
-  "themes": ["主题1", "主题2"]
-}}
-```
+    ```
 
-请严格按照 JSON 格式输出，不要添加任何注释或额外内容。
-"""
+    ---
+
+    **完整输出格式**：
+
+    ```json
+    {{
+      "events": [...],
+      "entities": [...],
+      "relationships": [...],
+      "conflicts": [...],
+      "concepts": [...],
+      "state_changes": [...],
+      "open_loops": [...],
+      "summary": {{...}}
+    }}
+    ```
+
+    **重要提示**：
+    - 保留所有关键信息，不要丢失
+    - 合并重复内容，不要筛选
+    - 语言精炼，但信息完整
+    - 从剧情弧整体视角进行整合
+    - 严格按照 JSON 格式输出，不要添加任何注释或额外内容
+
+    请开始整合。
+    """
         return prompt
+
+

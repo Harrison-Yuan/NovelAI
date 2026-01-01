@@ -16,7 +16,8 @@ from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.deepseek_service import DeepSeekService
 from app.db.session import SessionLocal
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
-from app.services.summary.l1_index_store import L1IndexStore  # ✅ 使用新的存储类
+from app.services.summary.l1_index_store import L1IndexStore
+from app.services.summary.esm_graph_builder import ESMGraphBuilder  # ✅ 使用新的存储类
 from app.services.summary.extraction_models import L1ExtractionResult
 from pydantic import ValidationError
 
@@ -228,20 +229,17 @@ class UnifiedIndexExtractor:
                 logger.info("   ⚠️  LLM未返回relations，Python自动构造")
                 relations = self._auto_construct_relations(events)
             
-            # 4. Python构造graph_data（知识图谱层）
-            graph_data = {
-                # 事件层（移到这里）
-                "events": events,  # 事件列表（包含因果链）
-                
-                # 实体层
+            # 4. 使用 ESM Graph Builder 构造 graph_data
+            # 准备 tree_data（临时）
+            temp_tree_data = {
+                "events": events,
                 "entities": entities,
-                
-                # 关系层
                 "relations": relations,
-                
-                # 状态层
                 "state_changes": l1_data.get('state_changes', [])
             }
+            
+            # 使用 ESM Graph Builder 生成 Graph
+            graph_data = ESMGraphBuilder.build_graph(temp_tree_data)
             
             # 5. 构建原子单元
             atomic_unit = {

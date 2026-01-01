@@ -259,29 +259,71 @@ class GlobalIndexBuilder:
         arc_size: int
     ) -> List[Dict]:
         """
-        构建 L2 层（剧情弧）- 两阶段流程
+        构建 L2 层（剧情弧）- 增量提取模式
         
+        阶段0：检查现有 L2，跳过已存在的
         阶段1：Python 合并 L1 数据，生成初始 L2
         阶段2：并发 LLM 提取，优化 L2 数据
         """
         
-        logger.info(f"\n📖 开始 L2 层构建（两阶段流程）")
+        logger.info(f"\n📖 开始 L2 层构建（增量模式）")
         logger.info(f"  - 总章节数: {len(chapters)}")
         logger.info(f"  - 剧情弧大小: {arc_size} 章/弧")
-        logger.info(f"  - 预计剧情弧数: {(len(chapters) + arc_size - 1) // arc_size}")
+        total_arcs = (len(chapters) + arc_size - 1) // arc_size
+        logger.info(f"  - 预计剧情弧数: {total_arcs}")
         
-        # ========== 阶段1：Python 合并 L1 数据 ==========
+        # ========== 阶段0：检查现有 L2 状态 ==========
         logger.info(f"\n{'='*60}")
-        logger.info(f"阶段1：Python 合并 L1 数据")
+        logger.info(f"阶段0：检查现有 L2 状态")
         logger.info(f"{'='*60}")
         
         arc_configs = []
-        initial_l2_arcs = []
+        missing_arcs = []
+        existing_arcs = []
         
         for i in range(0, len(chapters), arc_size):
             chunk = chapters[i:i+arc_size]
             arc_id = f"arc_{i//arc_size + 1:03d}"
             chunk_ids = [ch["id"] for ch in chunk]
+            
+            # 🔥 检查 L2 状态
+            status = self.l2_store.get_l2_status(arc_id)
+            
+            if status["arc_exists"]:
+                logger.info(f"  ✓ {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']}) 已存在，跳过")
+                existing_arcs.append(arc_id)
+                continue
+            
+            # 需要提取
+            logger.info(f"  ✗ {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']}) 缺失，需要提取")
+            missing_arcs.append(arc_id)
+            
+            arc_configs.append({
+                "arc_id": arc_id,
+                "chunk_ids": chunk_ids,
+                "chunk": chunk
+            })
+        
+        logger.info(f"\n统计:")
+        logger.info(f"  - 已存在: {len(existing_arcs)} 个")
+        logger.info(f"  - 需要提取: {len(missing_arcs)} 个")
+        
+        # 如果所有 L2 都已存在，直接返回
+        if len(missing_arcs) == 0:
+            logger.info(f"\n✅ 所有 L2 已存在，无需提取")
+            return self.l2_store.get_all_l2()
+        
+        # ========== 阶段1：Python 合并 L1 数据（只处理缺失的）==========
+        logger.info(f"\n{'='*60}")
+        logger.info(f"阶段1：Python 合并 L1 数据（{len(missing_arcs)} 个）")
+        logger.info(f"{'='*60}")
+        
+        initial_l2_arcs = []
+        
+        for config in arc_configs:
+            arc_id = config["arc_id"]
+            chunk = config["chunk"]
+            chunk_ids = config["chunk_ids"]
             
             logger.info(f"  合并剧情弧: {arc_id} (章节 {chunk[0]['order']}-{chunk[-1]['order']})")
             
@@ -313,20 +355,13 @@ class GlobalIndexBuilder:
             
             # 保存初始 L2 到本地（用于后续处理）
             self.l2_store.save_l2(initial_l2)
-            
             initial_l2_arcs.append(initial_l2)
-            arc_configs.append({
-                "arc_id": arc_id,
-                "chunk_ids": chunk_ids,
-                "chunk": chunk,
-                "initial_l2": initial_l2
-            })
         
         logger.info(f"\n✅ 阶段1完成：已生成 {len(initial_l2_arcs)} 个初始 L2 剧情弧")
         
-        # ========== 阶段2：并发 LLM 提取 ==========
+        # ========== 阶段2：并发 LLM 提取（只提取缺失的）==========
         logger.info(f"\n{'='*60}")
-        logger.info(f"阶段2：LLM 提取优化（并发数=50）")
+        logger.info(f"阶段2：LLM 提取优化（并发数=50，只提取 {len(missing_arcs)} 个）")
         logger.info(f"{'='*60}")
         
         # 初始化 L2 提取器
@@ -334,7 +369,7 @@ class GlobalIndexBuilder:
             self.l2_extractor = L2ArcExtractor(self.work_id, self.project_path)  # 🔥 传递 project_path
             await self.l2_extractor.initialize()
         
-        # 创建并发任务
+        # 🔥 创建并发任务（只提取缺失的）
         tasks = []
         for config in arc_configs:
             tasks.append(
@@ -351,7 +386,7 @@ class GlobalIndexBuilder:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
         # 处理结果
-        l2_arcs = []
+        l2_arcs = [] # 存储新提取成功的 L2
         failed_arcs = []
         
         # 创建错误目录（使用统一配置）
@@ -398,31 +433,37 @@ class GlobalIndexBuilder:
                     f"原因: {error_msg}"
                 )
                 logger.warning(f"  ⚠️  错误信息已保存到: {error_file}")
-                
-                # 不添加到 l2_arcs，跳过失败的剧情弧
+                logger.warning(f"  💡 提示: 可以使用初始 L2 数据作为备用")
             else:
+                logger.info(f"✅ {arc_id} 提取成功")
                 l2_arcs.append(result)
-                logger.info(f"    ✅ {arc_id}: 提取完成")
         
         # 汇总统计
         success_count = len(l2_arcs)
-        total_count = len(arc_configs)
         failed_count = len(failed_arcs)
-        success_rate = (success_count / total_count * 100) if total_count > 0 else 0
+        total_extracted = len(missing_arcs)
+        success_rate = (success_count / total_extracted * 100) if total_extracted > 0 else 0
         
         logger.info(
             f"\n✅ L2 层完成 | "
-            f"成功: {success_count}/{total_count} ({success_rate:.1f}%) | "
-            f"失败: {failed_count}"
+            f"新提取成功: {success_count}/{total_extracted} ({success_rate:.1f}%) | "
+            f"失败: {failed_count} | "
+            f"已存在: {len(existing_arcs)}"
         )
         
+        # 如果有失败的剧情弧，显示失败摘要
         if failed_arcs:
             logger.warning(f"\n⚠️  失败剧情弧摘要:")
             for failed in failed_arcs:
                 logger.warning(f"  - {failed['arc_id']}: {failed['error'][:100]}")
                 logger.warning(f"    错误文件: {failed['error_file']}")
         
-        return l2_arcs
+        # 🔥 返回所有 L2（包括已存在的和新提取的）
+        logger.info(f"\n📚 加载所有 L2 剧情弧（包括已存在的）...")
+        all_l2_arcs = self.l2_store.get_all_l2()
+        logger.info(f"✅ 共加载 {len(all_l2_arcs)} 个 L2 剧情弧")
+        
+        return all_l2_arcs
     
     def _merge_l1_to_initial_l2(
         self,

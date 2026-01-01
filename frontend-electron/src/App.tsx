@@ -191,27 +191,44 @@ function App() {
         params: { project_path: lastOpenedProjectPath }
       })
       const stats = statsResponse.data
-      const { total_chapters, l1_count } = stats
+      const { total_chapters, l1_count, l2_count, l2_total, l2_progress } = stats
 
-      console.log(`📊 章节统计: 总共 ${total_chapters} 章，已索引 ${l1_count} 章`)
+      console.log(
+        `📊 章节统计: 总共 ${total_chapters} 章，` +
+        `L1=${l1_count}/${total_chapters}，` +
+        `L2=${l2_count}/${l2_total} (${(l2_progress * 100).toFixed(1)}%)`
+      )
 
-      // 4. 如果所有章节都已索引，直接返回
-      if (l1_count >= total_chapters) {
-        console.log(`✅ 全局索引已完成: ${l1_count}/${total_chapters} 章`)
+      // 4. 🔥 检查 L1 和 L2 是否都已完成
+      const l1_completed = l1_count >= total_chapters
+      const l2_completed = l2_count >= l2_total
+
+      if (l1_completed && l2_completed) {
+        console.log(`✅ 全局索引已完成: L1=${l1_count}/${total_chapters}, L2=${l2_count}/${l2_total}`)
         return
       }
 
-      // 5. 如果有未索引的章节，提示创建索引
-      const unindexed = total_chapters - l1_count
 
-      const shouldBuild = window.confirm(
-        `检测到 ${unindexed} 个未索引章节（共 ${total_chapters} 章）\n\n` +
-        `是否立即索引？\n\n` +
-        `全局索引可以帮助 AI 更好地理解作品内容。`
-      )
+      // 5. 计算未索引的数量
+      const unindexed_l1 = total_chapters - l1_count
+      const unindexed_l2 = l2_total - l2_count
 
+      // 6. 构建弹窗消息（只显示未完成的部分）
+      let message = '检测到未索引数据：\n\n'
+      
+      if (unindexed_l1 > 0) {
+        message += `📄 L1 章节索引：${unindexed_l1} 个未索引（共 ${total_chapters} 章）\n`
+      }
+      
+      if (unindexed_l2 > 0) {
+        message += `📖 L2 剧情弧：${unindexed_l2} 个未提取（共 ${l2_total} 个）\n`
+      }
+      
+      message += '\n是否立即构建索引？\n\n全局索引可以帮助 AI 更好地理解作品内容。'
+
+      const shouldBuild = window.confirm(message)
       if (shouldBuild) {
-        console.log(`🚀 用户选择索引 ${unindexed} 个未索引章节`)
+        console.log(`🚀 用户选择构建索引：L1=${unindexed_l1} 章，L2=${unindexed_l2} 个剧情弧`)
         await apiClient.post('/api/global-index/build', {
           arc_size: 10,
           max_concurrency: 50

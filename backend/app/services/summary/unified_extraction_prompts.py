@@ -66,22 +66,63 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 
 ### 第一部分：图数据（用于细节查询）
 
-#### 1. 事件提取
+#### 1. 事件提取（ESM 增强版）
 
-**核心原则：只提取推动故事情节发展的核心事件**
+**核心原则：提取推动故事的核心事件，并分析其叙事逻辑（物理因果 + 心理动机 + 状态变更）**
 
 **events**: 事件列表
 
 每个事件包含：
+
+**基础信息**：
 - id: 事件ID（evt_001）
 - summary: 10字内概括
 - type: 事件类型（Climax高潮/Setup铺垫/Resolution结局）
-- caused_by: 前置事件ID（因果关系，如果是第一个事件则为null）
 - participants: 参与者列表（所有关键角色名字）
 - importance: 重要性（6-10，必须>=6）
 
+**🔥 新增：前置条件（物理因果）**：
+- preconditions: 前置条件列表（可为空）
+  - event_id: 前置事件ID
+  - relation: 关系类型（ENABLES/REQUIRES）
+  - description: 如何导致（10字内）
+
+**🔥 新增：心理动机（叙事核心 - 解释"为什么"）**：
+- motivations: 动机列表（可为空）
+  - source_event: 触发事件ID（可为null）
+  - relation: 关系类型（DRIVEN_BY_DESIRE/MOTIVATED_BY_REVENGE/TRIGGERS_EMOTION/VIOLATES_VALUE）
+  - description: 动机描述（20字内）
+  - entity: 相关角色
+  - emotion: 情感状态（恐惧/愤怒/决心/愧疚等，可选）
+
+**🔥 新增：结果影响（状态变更）**：
+- effects: 影响列表（可为空）
+  - entity: 受影响实体
+  - state_change: 状态变更
+    - attribute: 属性（能力/心理状态/立场/关系/身份）
+    - old_value: 旧值
+    - new_value: 新值
+    - description: 变化描述（10字内）
+
 **提取标准（严格）**：
-✅ **必须提取**：
+
+对于每个关键事件，必须分析三个维度：
+
+1. **Trigger (触发器)**：是哪个之前的事件直接导致了这件事？（物理因果）
+   - 填入 preconditions
+   - 如果是第一个事件，preconditions 为空数组
+
+2. **Motivation (动机)**：角色的内心状态发生了什么变化，驱使他做出这个行动？（心理因果）
+   - 填入 motivations
+   - 分析角色的情感、欲望、价值观
+   - 如果没有明显动机，可为空数组
+
+3. **Result (状态变更)**：这件事改变了人物的什么属性？（影响）
+   - 填入 effects
+   - 关注能力、身份、关系、心理状态的变化
+   - 如果没有明显变化，可为空数组
+
+**✅ 必须提取**：
   - 推动剧情发展的关键事件（无论谁参与）
   - 重要角色的关键行动和决策
   - 角色间的重要互动和冲突
@@ -100,18 +141,12 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - 如果答案是"是" → 提取 ✅
 - 如果答案是"否" → 不提取 ❌
 
-**示例对比**：
-- ✅ 正确："罗峰决定参加武者考核" → 推动情节的决策
-- ✅ 正确："江年劝说罗峰加入极限武馆" → 影响主线的互动
-- ✅ 正确："张昊白与罗峰对峙" → 角色冲突，影响关系
-- ✅ 正确："介绍武者等级体系" → 重要世界观设定（提取到concepts）
-- ❌ 错误："罗峰走在街上" → 不影响剧情的日常行为
-
 **重要**：
 - 每章提取3-7个核心事件
 - 聚焦情节推动，不限于主角
-- 确保每个事件都有明确的 `caused_by` 关系（除第一个事件外）
+- 必须分析 preconditions、motivations、effects（即使为空也要标注）
 - 包含所有参与该事件的关键角色
+
 
 ### 2. 状态变更（只记录变化）
 
@@ -231,9 +266,30 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
       "id": "evt_001",
       "summary": "罗峰高考失利",
       "type": "Setup",
-      "caused_by": null,
       "participants": ["罗峰"],
-      "importance": 8
+      "importance": 8,
+      
+      "preconditions": [],
+      "motivations": [
+        {{
+          "source_event": null,
+          "relation": "DRIVEN_BY_DESIRE",
+          "description": "渴望改变家庭命运",
+          "entity": "罗峰",
+          "emotion": "焦虑"
+        }}
+      ],
+      "effects": [
+        {{
+          "entity": "罗峰",
+          "state_change": {{
+            "attribute": "心理状态",
+            "old_value": "自信",
+            "new_value": "迷茫",
+            "description": "失去方向"
+          }}
+        }}
+      ]
     }}
   ],
   "state_changes": [

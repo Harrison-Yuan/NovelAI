@@ -3,11 +3,13 @@ import { persist } from 'zustand/middleware'
 
 interface AuthState {
   token: string | null
+  refreshToken: string | null
   userId: number | null
   name: string | null
   email: string | null
-  
-  setAuth: (token: string, userId: number, name: string, email: string) => void
+
+  setAuth: (token: string, userId: number, name: string, email: string, refreshToken?: string) => void
+  setToken: (token: string) => void
   clearAuth: () => void
   isAuthenticated: () => boolean
 }
@@ -17,21 +19,26 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => {
       // 注意：persist 中间件会自动从 'auth-storage' 键恢复状态
       // 这里不手动读取 localStorage，让 persist 中间件处理
-      
+
       return {
         token: null,
+        refreshToken: null,
         userId: null,
         name: null,
         email: null,
-        
-        setAuth: (token, userId, name, email) => {
+
+        setAuth: (token, userId, name, email, refreshToken) => {
           if (import.meta.env.DEV) {
-            console.log('🔐 setAuth called:', { token: token ? token.substring(0, 20) + '...' : null, userId, name, email })
+            console.log('🔐 setAuth called:', { token: token ? token.substring(0, 20) + '...' : null, userId, name, email, hasRefreshToken: !!refreshToken })
           }
-          // 先手动更新 'authToken' 键，以便其他代码（如 auth-client.ts）可以立即读取
+          // 保存 access_token
           localStorage.setItem('authToken', token)
-          // 直接更新状态，persist 中间件会自动将状态同步到 localStorage 的 'auth-storage' 键
-          set({ token, userId, name, email })
+          // 保存 refresh_token（如果提供）
+          if (refreshToken) {
+            localStorage.setItem('refresh_token', refreshToken)
+          }
+          // 更新状态
+          set({ token, userId, name, email, refreshToken: refreshToken || null })
           // 验证状态已更新
           if (import.meta.env.DEV) {
             setTimeout(() => {
@@ -49,17 +56,26 @@ export const useAuthStore = create<AuthState>()(
             }, 100) // 增加延迟，确保 persist 中间件完成同步
           }
         },
-        
+
+        setToken: (token) => {
+          if (import.meta.env.DEV) {
+            console.log('🔐 setToken called:', { token: token ? token.substring(0, 20) + '...' : null })
+          }
+          localStorage.setItem('authToken', token)
+          set({ token })
+        },
+
         clearAuth: () => {
           if (import.meta.env.DEV) {
             console.log('🔐 clearAuth called: 清除所有认证信息')
           }
-          // 先清除所有相关的 localStorage 项，防止 persist 中间件恢复
+          // 清除所有认证相关的 localStorage 项
           localStorage.removeItem('authToken')
+          localStorage.removeItem('refresh_token')
           localStorage.removeItem('auth-storage')
           localStorage.removeItem('user')
-          // 然后清除状态，persist 中间件会同步 null 值到 localStorage
-          set({ token: null, userId: null, name: null, email: null })
+          // 清除状态
+          set({ token: null, refreshToken: null, userId: null, name: null, email: null })
           // 再次强制清除，确保 persist 中间件不会恢复
           setTimeout(() => {
             localStorage.removeItem('authToken')
@@ -79,7 +95,7 @@ export const useAuthStore = create<AuthState>()(
             }
           }, 50)
         },
-        
+
         isAuthenticated: () => {
           const state = get()
           return !!state.token
