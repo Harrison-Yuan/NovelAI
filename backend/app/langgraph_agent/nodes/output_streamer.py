@@ -46,6 +46,9 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     conversation_history = core.get("conversation_history", [])
     
     try:
+        # 🔥 提前获取 session_id，确保所有分支都能访问
+        session_id = core.get("session_id", "default")
+        
         # 获取 LLM（从上下文中获取模型选择，如果没有则使用默认模型）
         model = context.get('model')  # None 会使用默认模型
         llm = get_llm_provider(model)
@@ -273,7 +276,6 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 请严格按照上述任务的真实执行状态和实际数据生成回复:"""
             
             # 🔥 使用滑动窗口管理器获取上下文
-            session_id = core.get("session_id", "default")
             window_manager = get_sliding_window_manager()
             
             try:
@@ -321,25 +323,14 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             final_output = "".join(output_chunks)
             
-            # 🔥 保存对话历史到项目（触发自动压缩）
+            # ✅ 消息保存已由 ws_agent.py 的入口函数处理，这里不再重复保存
+            # 🔥 后台异步压缩（不阻塞响应）
             try:
-                project_context.save_chat_message(session_id, {
-                    "role": "user",
-                    "content": user_input
-                })
-                project_context.save_chat_message(session_id, {
-                    "role": "assistant",
-                    "content": final_output
-                })
-                logger.info(f"💾 对话已保存到项目: session={session_id}")
-                
-                # 🔥 后台异步压缩（不阻塞响应）
                 import asyncio
                 asyncio.create_task(_check_and_compress(session_id))
                 logger.info(f"🔄 已启动后台压缩任务")
-                
             except Exception as e:
-                logger.warning(f"⚠️ 保存对话历史失败: {e}")
+                logger.warning(f"⚠️ 启动后台压缩任务失败: {e}")
             
             # 🔥 添加详细日志追踪截断问题
             logger.info(f"✅ 输出生成完成:")
