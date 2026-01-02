@@ -89,6 +89,9 @@ class TokenRefreshManager {
 
             console.log('✅ Token 刷新成功')
 
+            // 记录刷新时间
+            localStorage.setItem('last_token_refresh', new Date().toISOString())
+
             // 处理队列中的请求
             this.processQueue(null, newToken)
 
@@ -118,3 +121,8 @@ class TokenRefreshManager {
 }
 
 export const tokenRefreshManager = new TokenRefreshManager()
+
+// 记录刷新时间（用于定时调度器）
+export function recordTokenRefresh() {
+  localStorage.setItem('last_token_refresh', new Date().toISOString())
+}

@@ -8,27 +8,27 @@ export function UserMenu() {
   // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
   // 注意：使用解构赋值方式，与首页 Dashboard 保持一致
   const { name, token, email } = useAuthStore()
-  
+
   const [loginDialogOpen, setLoginDialogOpen] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
   const isAuthenticated = !!token
-  
+
   // 调试：监听状态变化
   useEffect(() => {
     if (import.meta.env.DEV) {
-      console.log('🔍 UserMenu: 状态更新', { 
-        name, 
-        token: token ? token.substring(0, 20) + '...' : null, 
-        email, 
-        isAuthenticated 
+      console.log('🔍 UserMenu: 状态更新', {
+        name,
+        token: token ? token.substring(0, 20) + '...' : null,
+        email,
+        isAuthenticated
       })
     }
   }, [name, token, email, isAuthenticated])
 
   const clearAuth = useAuthStore((state) => state.clearAuth)
-  
+
   const handleLogout = async () => {
     try {
       // 调用退出登录接口
@@ -37,15 +37,29 @@ export function UserMenu() {
       // 即使接口调用失败，也要清除本地信息
       console.error('退出登录接口调用失败:', error)
     } finally {
+      // 🔥 停止 Token 定时刷新调度器
+      try {
+        const { tokenScheduler } = await import('@/utils/tokenScheduler')
+        tokenScheduler.stopAutoRefresh()
+        console.log('⏹️ 已停止 Token 定时刷新调度器')
+      } catch (error) {
+        console.error('停止调度器失败:', error)
+      }
+
       // 清除所有登录信息
       console.log('🔐 开始清除登录信息...')
       clearAuth()
+
       // 强制清除所有可能的存储
       localStorage.removeItem('authToken')
+      localStorage.removeItem('refresh_token')  // 🔥 清除 refresh_token
+      localStorage.removeItem('last_token_refresh')  // 🔥 清除刷新时间记录
       localStorage.removeItem('auth-storage')
       localStorage.removeItem('user')
+
       // 等待一下确保清除完成
       await new Promise(resolve => setTimeout(resolve, 100))
+
       // 验证清除结果
       if (import.meta.env.DEV) {
         const { token, userId, name, email } = useAuthStore.getState()
@@ -55,6 +69,7 @@ export function UserMenu() {
           name,
           email,
           localStorageToken: localStorage.getItem('authToken'),
+          refreshToken: localStorage.getItem('refresh_token'),
           persistStorage: localStorage.getItem('auth-storage')
         })
       }
@@ -83,7 +98,7 @@ export function UserMenu() {
   // 已登录状态（与首页逻辑一致：直接使用 name，如果没有则显示默认值）
   // 显示名称：与首页一致，name || '用户'（首页显示 '作家'，这里显示 '用户'）
   const displayName = name || '用户'
-  
+
   return (
     <div className="relative">
       <button

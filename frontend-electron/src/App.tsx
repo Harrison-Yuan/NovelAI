@@ -130,6 +130,28 @@ function App() {
     }
   }, [])
 
+  // 🔥 启动 Token 定时刷新调度器
+  useEffect(() => {
+    if (token) {
+      const startScheduler = async () => {
+        const { tokenScheduler } = await import('@/utils/tokenScheduler')
+        tokenScheduler.startAutoRefresh()
+        console.log('🔄 已启动 Token 定时刷新调度器')
+      }
+      startScheduler()
+
+      // 清理函数
+      return () => {
+        const stopScheduler = async () => {
+          const { tokenScheduler } = await import('@/utils/tokenScheduler')
+          tokenScheduler.stopAutoRefresh()
+        }
+        stopScheduler()
+      }
+    }
+  }, [token])
+
+
   // 🔥 防抖：防止短时间内重复触发索引检查
   const lastCheckTimeRef = useRef<number>(0)
   const CHECK_DEBOUNCE_MS = 5000  // 5秒内不重复检查

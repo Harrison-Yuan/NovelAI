@@ -553,10 +553,16 @@ async def logout_user(
         if authorization.startswith("Bearer "):
             token = authorization.replace("Bearer ", "")
             
-            # 撤销 token
-            from app.services.token_service import TokenService
-            await TokenService.revoke_token(token)
-            logger.info(f"用户登出: user_id={current_user.id}, token 已撤销")
+            # 尝试撤销 token（如果 Redis 不可用，也不影响登出）
+            try:
+                from app.services.token_service import TokenService
+                revoked = await TokenService.revoke_token(token)
+                if revoked:
+                    logger.info(f"用户登出: user_id={current_user.id}, token 已撤销")
+                else:
+                    logger.warning(f"用户登出: user_id={current_user.id}, token 撤销失败（可能 Redis 不可用）")
+            except Exception as revoke_error:
+                logger.warning(f"撤销 token 时出错: {str(revoke_error)}，但登出仍然成功")
         else:
             logger.warning("登出请求缺少 Authorization header")
         
@@ -567,8 +573,9 @@ async def logout_user(
         )
     except Exception as e:
         logger.error(f"登出失败: {str(e)}")
+        # 即使出错，也返回成功（客户端已删除本地 token）
         return ApiResponse(
-            success=True,  # 即使撤销失败，也返回成功（客户端已删除本地 token）
+            success=True,
             message="登出成功",
             data={}
         )
