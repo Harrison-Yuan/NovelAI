@@ -10,6 +10,7 @@ from typing import Optional, List, Dict, Any
 
 from app.services.filesystem import get_project_manager
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -264,7 +265,7 @@ async def list_projects():
         for item in projects_root.iterdir():
             if item.is_dir() and not item.name.startswith('.'):
                 # 读取项目配置
-                config_file = item / ".novelai" / "project.json"
+                config_file = StorageConfig.get_project_config_path(item)
                 if config_file.exists():
                     import json
                     config = json.loads(config_file.read_text(encoding='utf-8'))

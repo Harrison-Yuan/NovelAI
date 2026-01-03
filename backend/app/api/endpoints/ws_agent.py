@@ -624,62 +624,90 @@ async def process_graph_event(
         logger.warning(f"Node output is not a dict: {type(node_output)}, skipping")
         return
     
+    # 🔍 调试：记录节点输出的完整结构
+    logger.info(f"🔍 节点 {node_name} 输出结构:")
+    logger.info(f"   - 顶层keys: {list(node_output.keys())}")
+    
+    # 🔥 正确提取AgentState的core和runtime
+    core = node_output.get("core", {})
+    runtime = node_output.get("runtime", {})
+    
+    logger.info(f"   - core存在: {bool(core)}")
+    logger.info(f"   - runtime存在: {bool(runtime)}")
+    
     # 根据节点输出发送不同类型的消息
     
-    # 0. 思考过程
-    if "thinking" in node_output and node_output.get("thinking"):
+    # 0. 思考过程（从runtime中获取）
+    current_thought = runtime.get("current_thought")
+    if current_thought:
         await connection_manager.send_status(
             session_id,
             "thinking",
-            node_output["thinking"],
+            current_thought,
             {"node": node_name}
         )
     
-    # 1. 流式输出文本块
-    if "output_chunks" in node_output and node_output.get("output_chunks"):
-        for chunk in node_output["output_chunks"]:
-            await connection_manager.stream_chunk(session_id, chunk)
-            # 添加小延迟以模拟打字效果
-            await asyncio.sleep(0.05)
+    # 1. 流式输出文本块（从 runtime.output_buffer 中提取）
+    output_buffer = runtime.get("output_buffer", [])
     
-    # 2. 工具调用信息
-    if "tool_calls" in node_output and node_output.get("tool_calls"):
-        for tool_call in node_output["tool_calls"]:
-            if isinstance(tool_call, dict):
+    logger.info(f"   - output_buffer长度: {len(output_buffer)}")
+    
+    if output_buffer:
+        logger.info(f"📤 发送流式输出: {len(output_buffer)} 个chunks")
+        for chunk in output_buffer:
+            if chunk:  # 跳过空chunk
+                await connection_manager.stream_chunk(session_id, chunk)
+                # 添加小延迟以模拟打字效果
+                await asyncio.sleep(0.05)
+    else:
+        # 🔥 如果没有chunks，检查是否有final_output
+        final_output = core.get("final_output")
+        if final_output:
+            logger.info(f"📤 从final_output发送完整回复: {len(final_output)} 字符 (节点: {node_name})")
+            # 分块发送final_output
+            chunk_size = 50
+            for i in range(0, len(final_output), chunk_size):
+                chunk = final_output[i:i+chunk_size]
+                await connection_manager.stream_chunk(session_id, chunk)
+                await asyncio.sleep(0.05)
+    
+    # 2. 工具调用信息（从core中获取）
+    tasks = core.get("tasks", [])
+    if tasks:
+        for task in tasks:
+            if isinstance(task, dict) and task.get("status") in ["completed", "failed"]:
+                # 只发送已完成或失败的任务
                 await connection_manager.send_tool_call(
                     session_id,
-                    tool_call.get("tool", "unknown"),
-                tool_call.get("parameters", {}),
-                status="completed" if tool_call.get("result", {}).get("success") else "failed",
-                result=tool_call.get("result")
-            )
+                    task.get("tool_name", "unknown"),
+                    task.get("parameters", {}),
+                    status=task.get("status"),
+                    result={"message": task.get("result", "")}
+                )
     
-    # 3. 编辑操作
-    if "edit_operations" in node_output and node_output["edit_operations"]:
-        for operation in node_output["edit_operations"]:
-            await connection_manager.send_edit_operation(session_id, operation)
+    # 3. 工具执行结果（从core.task_results中获取）
+    task_results = core.get("task_results", {})
+    if task_results and isinstance(task_results, dict):
+        for task_id, result in task_results.items():
+            if isinstance(result, dict):
+                # 发送工具结果
+                await connection_manager.send_json(session_id, {
+                    "type": "tool_result",
+                    "content": {
+                        "tool": result.get("tool_name"),
+                        "success": result.get("success"),
+                        "data": result.get("data"),
+                        "error": result.get("error"),
+                        "message": result.get("message", "")
+                    },
+                    "timestamp": datetime.now().isoformat()
+                })
+                
+                logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
     
-    # 3.5. 工具执行结果
-    if "tool_results" in node_output and node_output.get("tool_results"):
-        for result in node_output["tool_results"]:
-            # 发送工具结果
-            await connection_manager.send_json(session_id, {
-                "type": "tool_result",
-                "content": {
-                    "tool": result.get("tool_name"),
-                    "success": result.get("success"),
-                    "data": result.get("data"),
-                    "error": result.get("error"),
-                    "message": result.get("message", "")
-                },
-                "timestamp": datetime.now().isoformat()
-            })
-            
-            logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
-    
-    # 4. 状态更新
-    if "intent" in node_output and node_output["intent"]:
-        intent = node_output["intent"]
+    # 4. 状态更新（从runtime中获取）
+    intent = runtime.get("intent")
+    if intent:
         await connection_manager.send_status(
             session_id,
             "analyzing",
@@ -687,8 +715,8 @@ async def process_graph_event(
             {"intent": intent}
         )
     
-    if "plan" in node_output and node_output["plan"]:
-        plan = node_output["plan"]
+    plan = core.get("tasks")
+    if plan and node_name == "plan_tasks":
         await connection_manager.send_status(
             session_id,
             "planning",

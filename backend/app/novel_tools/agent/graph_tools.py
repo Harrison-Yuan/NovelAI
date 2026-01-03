@@ -86,7 +86,7 @@ async def query_entities(
                     return ToolResult(
                         success=True,
                         data=result,
-                        message=message,
+                        metadata={"message": message},  # 🔥 将message放入metadata
                         extractable_values=extractable_values
                     )
         
@@ -135,7 +135,7 @@ async def query_entities(
                 "graph_data": graph_data,
                 "source": "L1"
             },
-            message=message,
+            metadata={"message": message},  # 🔥 将message放入metadata
             extractable_values=extractable_values
         )
     
@@ -188,7 +188,7 @@ async def query_relationships(
         return ToolResult(
             success=True,
             data=result,
-            message=message
+            metadata={"message": message}
         )
     
     except Exception as e:
@@ -250,7 +250,7 @@ async def query_events(
         return ToolResult(
             success=True,
             data=result,
-            message=message
+            metadata={"message": message}
         )
     
     except Exception as e:
@@ -309,7 +309,7 @@ async def query_conflicts(
         return ToolResult(
             success=True,
             data=result,
-            message=message
+            metadata={"message": message}
         )
     
     except Exception as e:

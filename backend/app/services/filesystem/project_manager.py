@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -485,7 +486,7 @@ updatedAt: {datetime.now().isoformat()}
     def _add_volume_to_project(self, project_path: str, volume_info: Dict):
         """添加卷到项目配置"""
         project_dir = Path(project_path)
-        config_file = project_dir / ".novelai" / "project.json"
+        config_file = StorageConfig.get_project_config_path(project_dir)
         
         config = json.loads(config_file.read_text(encoding='utf-8'))
         config['structure']['volumes'].append(volume_info)

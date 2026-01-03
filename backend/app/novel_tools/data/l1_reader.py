@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional, Dict
 import json
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -22,7 +23,8 @@ class L1IndexReader:
         Args:
             project_path: 项目路径
         """
-        self.index_dir = project_path / ".novelai" / "l1_index"
+        # 🔥 使用StorageConfig统一管理路径
+        self.index_dir = StorageConfig.get_l1_index_dir(project_path)
     
     def read_l1(self, chapter_id: str) -> Optional[Dict]:
         """读取L1索引数据

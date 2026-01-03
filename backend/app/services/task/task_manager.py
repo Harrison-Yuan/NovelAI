@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, asdict
 from enum import Enum
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -151,7 +152,7 @@ class TaskManager:
     
     def __init__(self, project_path: Path):
         self.project_path = Path(project_path)
-        self.tasks_dir = self.project_path / ".novelai" / "tasks"
+        self.tasks_dir = StorageConfig.get_tasks_dir(self.project_path)
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
     
     def _generate_task_id(self) -> str:

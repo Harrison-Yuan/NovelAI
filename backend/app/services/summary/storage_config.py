@@ -80,6 +80,63 @@ class StorageConfig:
         md_dir = storage_dir / "indexes" / "l2_markdown"
         md_dir.mkdir(parents=True, exist_ok=True)
         return md_dir
+    
+    @staticmethod
+    def get_chat_history_dir(project_path: Path) -> Path:
+        """获取聊天历史目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        chat_dir = storage_dir / "chat_history"
+        chat_dir.mkdir(parents=True, exist_ok=True)
+        return chat_dir
+    
+    @staticmethod
+    def get_tasks_dir(project_path: Path) -> Path:
+        """获取任务目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        tasks_dir = storage_dir / "tasks"
+        tasks_dir.mkdir(parents=True, exist_ok=True)
+        return tasks_dir
+    
+    @staticmethod
+    def get_kuzu_graph_dir(project_path: Path) -> Path:
+        """获取 Kuzu 图数据库目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        kuzu_dir = storage_dir / "kuzu_graph"
+        return kuzu_dir  # 不自动创建，由Kuzu决定
+    
+    @staticmethod
+    def get_project_config_path(project_path: Path) -> Path:
+        """获取项目配置文件路径"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        return storage_dir / "project.json"
+    
+    @staticmethod
+    def get_settings_path(project_path: Path) -> Path:
+        """获取项目设置文件路径"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        return storage_dir / "settings.json"
+    
+    @staticmethod
+    def get_index_progress_path(project_path: Path) -> Path:
+        """获取索引进度文件路径"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        return storage_dir / "index_progress.json"
+    
+    @staticmethod
+    def get_cache_dir(project_path: Path) -> Path:
+        """获取缓存目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        cache_dir = storage_dir / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir
+    
+    @staticmethod
+    def get_backups_dir(project_path: Path) -> Path:
+        """获取备份目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        backups_dir = storage_dir / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        return backups_dir
 
 
 # ========== 使用示例 ==========

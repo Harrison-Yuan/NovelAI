@@ -9,6 +9,7 @@ from typing import Optional, Dict
 from datetime import datetime
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -181,17 +182,17 @@ class ProjectContext:
             return None
         return self._current_project_path / "chapters"
     
-    def get_chat_history_dir(self) -> Optional[Path]:
-        """获取对话历史目录"""
+    def get_chat_history_dir(self) -> Path:
+        """获取聊天历史目录"""
         if not self._current_project_path:
-            return None
-        return self._current_project_path / ".novelai" / "chat_history"
+            raise ValueError("当前没有打开的项目")
+        return StorageConfig.get_chat_history_dir(self._current_project_path)
     
-    def get_tasks_dir(self) -> Optional[Path]:
+    def get_tasks_dir(self) -> Path:
         """获取任务目录"""
         if not self._current_project_path:
-            return None
-        return self._current_project_path / ".novelai" / "tasks"
+            raise ValueError("当前没有打开的项目")
+        return StorageConfig.get_tasks_dir(self._current_project_path)
     
     def save_chat_message(self, session_id: str, message: Dict):
         """
@@ -356,7 +357,7 @@ class ProjectContext:
     
     def _validate_project(self, project_path: Path) -> bool:
         """验证项目"""
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
         return config_path.exists()
     
     def _load_config(self, project_path: Path) -> Optional[Dict]:
@@ -385,11 +386,11 @@ class ProjectContext:
     
     # ==================== 索引进度管理 ====================
     
-    def get_index_progress_file(self) -> Optional[Path]:
+    def get_index_progress_path(self) -> Path:
         """获取索引进度文件路径"""
         if not self._current_project_path:
-            return None
-        return self._current_project_path / ".novelai" / "index_progress.json"
+            raise ValueError("当前没有打开的项目")
+        return StorageConfig.get_index_progress_path(self._current_project_path)
     
     def save_index_progress(self, progress: Dict) -> None:
         """

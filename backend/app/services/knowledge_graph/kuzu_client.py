@@ -17,6 +17,7 @@ from datetime import datetime
 import kuzu
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -1669,7 +1670,8 @@ async def get_kuzu_client() -> KuzuGraphClient:
     
     if cache_key not in _kuzu_clients:
         # 在项目目录下创建 Kuzu 数据库
-        db_path = project_path / ".novelai" / "kuzu_graph"
+        # 使用StorageConfig统一管理路径
+        db_path = StorageConfig.get_kuzu_graph_dir(project_path)
         
         logger.debug(f"为项目 {project_path.name} 创建 KuzuDB 实例: {db_path}")
         

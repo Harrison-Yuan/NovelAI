@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -19,7 +20,7 @@ async def kuzu_db_exists() -> bool:
         if not project_path:
             return False
         
-        kuzu_path = project_path / ".novelai" / "kuzu_graph"
+        kuzu_path = StorageConfig.get_kuzu_graph_dir(project_path)
         
         # 检查目录是否存在
         if not kuzu_path.exists():
@@ -57,7 +58,7 @@ async def get_kuzu_db_info() -> Optional[dict]:
         if not project_path:
             return None
         
-        kuzu_path = project_path / ".novelai" / "kuzu_graph"
+        kuzu_path = StorageConfig.get_kuzu_graph_dir(project_path)
         
         if not kuzu_path.exists():
             return None

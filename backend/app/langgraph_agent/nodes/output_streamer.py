@@ -100,10 +100,14 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                         # 优先按任务ID匹配，如果没有则按工具名匹配
                         result_task_id = result.get("task_id", "")
                         if (result_task_id and result_task_id == task_id) or (not result_task_id and result.get("tool_name") == tool_name):
-                            # 🔥 优先使用工具返回的 message 字段（包含完整格式化的信息）
-                            if result.get("message"):
-                                tool_output = result.get("message")
-                                logger.debug(f"✅ 使用工具返回的 message 字段: {tool_output[:100]}...")
+                            # 🔥 优先使用工具返回的 message 字段（从metadata中读取）
+                            metadata = result.get("metadata", {})
+                            logger.info(f"🔍 任务 {task_id}: metadata存在={bool(metadata)}, message存在={bool(metadata.get('message') if metadata else False)}")
+                            
+                            if metadata and metadata.get("message"):
+                                tool_output = metadata.get("message")
+                                logger.info(f"✅ 使用工具返回的 message 字段 (长度: {len(tool_output)})")
+                                logger.info(f"   前100字符: {tool_output[:100]}")
                             # 如果没有 message，则从 data 中提取
                             elif result.get("success") and result.get("data"):
                                 data = result["data"]
@@ -198,6 +202,11 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                 summary_parts.extend(results_summary)
             
             results_text = "\n".join(summary_parts)
+            
+            # 🔥 添加日志：检查results_text内容
+            logger.info(f"📝 构建的results_text长度: {len(results_text)}")
+            logger.info(f"   前200字符: {results_text[:200]}")
+            
             
             # 如果有编辑操作，添加说明
             edit_text = ""

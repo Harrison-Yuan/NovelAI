@@ -9,6 +9,7 @@ from typing import Optional
 from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -100,7 +101,7 @@ async def open_project(request: OpenProjectRequest):
                 )
             
             # 检查是否缺少 project.json
-            config_path = project_path / ".novelai" / "project.json"
+            config_path = StorageConfig.get_project_config_path(project_path)
             if not config_path.exists():
                 raise HTTPException(
                     status_code=400, 
@@ -916,7 +917,7 @@ async def create_volume(request: CreateVolumeRequest):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        config_file = project_path / ".novelai" / "project.json"
+        config_file = StorageConfig.get_project_config_path(project_path)
         
         # 读取配置
         import json
@@ -979,7 +980,7 @@ async def delete_volume(volume_id: str):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        config_file = project_path / ".novelai" / "project.json"
+        config_file = StorageConfig.get_project_config_path(project_path)
         
         # 读取配置
         import json
@@ -1032,7 +1033,7 @@ async def rename_volume(request: RenameVolumeRequest):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        config_file = project_path / ".novelai" / "project.json"
+        config_file = StorageConfig.get_project_config_path(project_path)
         
         # 读取配置
         import json

@@ -13,6 +13,7 @@ import asyncio
 from datetime import datetime
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 from app.services.summary.global_index_builder import GlobalIndexBuilder
 from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.l2_arc_store import L2ArcStore
@@ -56,7 +57,7 @@ class IndexStatsResponse(BaseModel):
 def _get_work_id_from_project(project_path: Path) -> str:
     """从项目配置文件读取 work_id"""
     try:
-        config_file = project_path / ".novelai" / "project.json"
+        config_file = StorageConfig.get_project_config_path(project_path)
         if config_file.exists():
             with open(config_file, 'r', encoding='utf-8') as f:
                 config = json.load(f)
