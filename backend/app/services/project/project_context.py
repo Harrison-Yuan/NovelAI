@@ -9,7 +9,6 @@ from typing import Optional, Dict
 from datetime import datetime
 
 from app.core.logging_config import get_logger
-from app.services.summary.index_query_tool import get_index_query_tool
 
 logger = get_logger(__name__)
 
@@ -174,13 +173,7 @@ class ProjectContext:
         """是否有打开的项目"""
         return self._current_project_path is not None
     
-    def get_index_query_tool(self):
-        """获取索引查询工具（自动使用当前项目）"""
-        work_id = self.get_work_id()
-        if not work_id:
-            raise ValueError("未打开项目")
-        
-        return get_index_query_tool(work_id)
+
     
     def get_chapters_dir(self) -> Optional[Path]:
         """获取章节目录"""

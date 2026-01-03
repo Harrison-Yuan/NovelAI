@@ -37,7 +37,7 @@ class StorageConfig:
     def get_l1_index_dir(project_path: Path) -> Path:
         """获取 L1 索引目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l1_dir = storage_dir / "l1_index"
+        l1_dir = storage_dir / "indexes" / "l1_index"
         l1_dir.mkdir(parents=True, exist_ok=True)
         return l1_dir
     
@@ -45,7 +45,7 @@ class StorageConfig:
     def get_l2_arcs_dir(project_path: Path) -> Path:
         """获取 L2 剧情弧目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l2_dir = storage_dir / "l2_arcs"
+        l2_dir = storage_dir / "indexes" / "l2_arcs"
         l2_dir.mkdir(parents=True, exist_ok=True)
         return l2_dir
     
@@ -53,7 +53,7 @@ class StorageConfig:
     def get_l3_global_dir(project_path: Path) -> Path:
         """获取 L3 全局大纲目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l3_dir = storage_dir / "l3_global"
+        l3_dir = storage_dir / "indexes" / "l3_global"
         l3_dir.mkdir(parents=True, exist_ok=True)
         return l3_dir
     
@@ -61,7 +61,7 @@ class StorageConfig:
     def get_l2_errors_dir(project_path: Path) -> Path:
         """获取 L2 错误目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        errors_dir = storage_dir / "l2_errors"
+        errors_dir = storage_dir / "indexes" / "l2_errors"
         errors_dir.mkdir(parents=True, exist_ok=True)
         return errors_dir
     
@@ -69,7 +69,7 @@ class StorageConfig:
     def get_l2_raw_data_dir(project_path: Path) -> Path:
         """获取 L2 原始合并数据目录（Python 合并的 JSON）"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        raw_dir = storage_dir / "l2_raw_data"
+        raw_dir = storage_dir / "indexes" / "l2_raw_data"
         raw_dir.mkdir(parents=True, exist_ok=True)
         return raw_dir
     
@@ -77,7 +77,7 @@ class StorageConfig:
     def get_l2_markdown_dir(project_path: Path) -> Path:
         """获取 L2 Markdown 数据目录（用于 LLM 输入）"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        md_dir = storage_dir / "l2_markdown"
+        md_dir = storage_dir / "indexes" / "l2_markdown"
         md_dir.mkdir(parents=True, exist_ok=True)
         return md_dir
 
@@ -89,7 +89,7 @@ class StorageConfig:
 # 
 # # 获取 L1 索引目录
 # l1_dir = StorageConfig.get_l1_index_dir(project_path)
-# # => ~/Documents/NovelAI/《吞噬星空》/.novelai/l1_index/
+# # => ~/Documents/NovelAI/《吞噬星空》/.novelai/indexes/l1_index/
 # 
 # # 目录结构：
 # # ~/Documents/NovelAI/《吞噬星空》/
@@ -97,6 +97,7 @@ class StorageConfig:
 # # ├── settings.json
 # # ├── chapters/
 # # └── .novelai/
-# #     ├── l1_index/
-# #     ├── l2_arcs/
-# #     └── l3_global/
+# #     └── indexes/
+# #         ├── l1_index/
+# #         ├── l2_arcs/
+# #         └── l3_global/

@@ -21,33 +21,26 @@ class ProjectManager:
     TEMPLATE_DIR = Path(__file__).parent / "templates"
     
     # 标准目录结构
+    # 只有 chapters/ 在外面可见，其他数据都在 .novelai/ 隐藏目录下
     STANDARD_DIRS = [
+        # 用户可见目录
+        "chapters",                           # 章节文件（用户可编辑）
+        
+        # 隐藏目录（.novelai/）
         ".novelai",
-        ".novelai/indexes",
-        ".novelai/indexes/l1_atomic_units",
-        ".novelai/indexes/l2_arcs",
-        ".novelai/indexes/l3_sections",
-        ".novelai/cache",
-        ".novelai/chat_history",
-        ".novelai/tasks",
-        ".novelai/tasks/active",
-        ".novelai/tasks/completed",
-        ".novelai/tasks/archived",
-        ".novelai/backups",
-        "chapters",
-        "characters",
-        "worldbuilding",
-        "outline",
-        "outline/arc_outlines",
-        "outline/chapter_outlines",
-        "assets",
-        "assets/images",
-        "assets/maps",
-        "assets/references",
-        "exports",
-        "exports/epub",
-        "exports/pdf",
-        "exports/txt"
+        ".novelai/indexes",                   # 索引数据
+        ".novelai/indexes/l1_atomic_units",   # L1 原子单元
+        ".novelai/indexes/l2_arcs",           # L2 剧情弧
+        ".novelai/indexes/l3_sections",       # L3 篇章
+        ".novelai/cache",                     # 缓存
+        ".novelai/chat_history",              # 聊天历史
+        ".novelai/tasks",                     # 任务规划记录
+        ".novelai/backups",                   # 备份
+        ".novelai/characters",                # 人物设定
+        ".novelai/worldbuilding",             # 世界观设定
+        ".novelai/outline",                   # 大纲
+        ".novelai/assets",                    # 资源文件
+        ".novelai/exports",                   # 导出文件
     ]
     
     @staticmethod
@@ -218,12 +211,8 @@ class ProjectManager:
             "## 项目说明\n\n"
             "这是一个NovelAI项目，包含小说的所有内容和设定。\n\n"
             "## 目录结构\n\n"
-            "- `chapters/` - 章节文件\n"
-            "- `characters/` - 人物设定\n"
-            "- `worldbuilding/` - 世界观设定\n"
-            "- `outline/` - 大纲\n"
-            "- `assets/` - 资源文件\n"
-            "- `.novelai/` - 项目配置和索引数据(隐藏)\n\n"
+            "- `chapters/` - 章节文件（可编辑）\n"
+            "- `.novelai/` - 项目数据（隐藏目录，请勿手动修改）\n\n"
             "## 使用方法\n\n"
             "1. 使用NovelAI打开此项目目录\n"
             "2. 开始创作或编辑章节\n"

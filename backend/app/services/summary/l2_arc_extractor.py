@@ -11,7 +11,6 @@ from pathlib import Path
 from app.core.logging_config import get_logger
 from app.services.deepseek_service import DeepSeekService
 from app.db.session import SessionLocal
-from app.services.summary.index_store import IndexStore
 from app.services.summary.l2_arc_store import L2ArcStore
 from app.services.summary.l2_markdown_converter import L2MarkdownConverter  # 🔥 新增
 
@@ -24,7 +23,6 @@ class L2ArcExtractor:
     def __init__(self, work_id: str, project_path: Path = None):
         self.work_id = work_id
         self.project_path = project_path  # 🔥 新增：直接传递项目路径
-        self.index_store = IndexStore(work_id)
         self.llm_service = None
     
     
