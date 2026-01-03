@@ -133,16 +133,15 @@ class UnifiedIndexExtractor:
             if "concepts" not in result:
                 result["concepts"] = []
         
-        # 5. 返回原始数据
+        # 5. 返回原始数据（🔥 已移除 state_changes，使用 events 内的 effects）
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
             "chapter_title": chapter_title,
             "events": result.get("events", []),
-            "state_changes": result.get("state_changes", []),
             "open_loops": result.get("open_loops", []),
-            "conflicts": result.get("conflicts", []),  # 🔥 添加冲突
-            "concepts": result.get("concepts", []),    # 🔥 添加概念
+            "conflicts": result.get("conflicts", []),
+            "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat()
@@ -230,12 +229,11 @@ class UnifiedIndexExtractor:
                 relations = self._auto_construct_relations(events)
             
             # 4. 使用 ESM Graph Builder 构造 graph_data
-            # 准备 tree_data（临时）
+            # 准备 tree_data（临时）- 🔥 已移除 state_changes
             temp_tree_data = {
                 "events": events,
                 "entities": entities,
-                "relations": relations,
-                "state_changes": l1_data.get('state_changes', [])
+                "relations": relations
             }
             
             # 使用 ESM Graph Builder 生成 Graph
@@ -274,13 +272,12 @@ class UnifiedIndexExtractor:
                 # 向量化失败不影响L1提取流程
                 logger.warning(f"⚠️  L1向量化失败（不影响提取）: {vec_error}")
             
-            # 8. 写入KuzuDB（骨架数据，用于查询）
+            # 8. 写入KuzuDB（骨架数据，用于查询）- 🔥 移除 state_changes
             await self._write_skeleton_to_kuzu(
                 chapter_id, 
                 chapter_order, 
                 {
                     "events": l1_data["events"],
-                    "state_changes": l1_data["state_changes"],
                     "open_loops": l1_data["open_loops"],
                     "summary": l1_data["summary"]
                 }
@@ -517,20 +514,25 @@ class UnifiedIndexExtractor:
                     except Exception as e:
                         logger.warning(f"添加人物关系失败: {p1} <-> {p2}, {e}")
             
-            # 4. 写入状态变更
-            state_changes = data.get("state_changes", [])
-            for change in state_changes:
-                entity = change.get("entity")
-                if entity:
-                    try:
-                        await self.kuzu_client.merge_person(
-                            name=entity,
-                            gender="未知",
-                            description=f"{change.get('attr')}: {change.get('new')}",
-                            chapter_id=chapter_id
-                        )
-                    except Exception as e:
-                        logger.warning(f"写入状态变更失败: {e}")
+            # 4. 从 events 的 effects 中提取状态变更 - 🔥 替代原 state_changes
+            state_change_count = 0
+            for event in events:
+                for effect in event.get("effects", []):
+                    entity = effect.get("entity")
+                    state_change = effect.get("state_change", {})
+                    if entity and state_change:
+                        try:
+                            attr = state_change.get("attribute", "")
+                            new_value = state_change.get("new_value", "")
+                            await self.kuzu_client.merge_person(
+                                name=entity,
+                                gender="未知",
+                                description=f"{attr}: {new_value}",
+                                chapter_id=chapter_id
+                            )
+                            state_change_count += 1
+                        except Exception as e:
+                            logger.warning(f"写入状态变更失败: {e}")
             
             # 5. 写入伏笔
             open_loops = data.get("open_loops", [])
@@ -553,7 +555,7 @@ class UnifiedIndexExtractor:
                 except Exception as e:
                     logger.warning(f"写入伏笔失败: {e}")
             
-            logger.info(f"   ✅ 骨架数据写入完成: 事件{len(events)}, 因果链{causality_count}, 关系{relationship_count}, 状态变更{len(state_changes)}, 伏笔{len(open_loops)}")
+            logger.info(f"   ✅ 骨架数据写入完成: 事件{len(events)}, 因果链{causality_count}, 关系{relationship_count}, 状态变更{state_change_count}, 伏笔{len(open_loops)}")
             
         except Exception as e:
             logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, {e}", exc_info=True)

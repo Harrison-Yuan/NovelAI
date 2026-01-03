@@ -2,8 +2,8 @@ from fastapi import APIRouter
 
 from app.api.endpoints import (
     users, works, characters, character_relationships,
-    worldbuilding, outline_extraction, novel_import, auto_detection,  # index_management 已删除
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, agent_query, project  # ✅ 添加 project
+    worldbuilding, outline_extraction, novel_import, auto_detection,
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, agent_query, project
 )
 
 
@@ -18,7 +18,7 @@ api_router.include_router(auth_proxy.router, prefix="/users", tags=["auth-proxy"
 
 # 注册各个模块的路由
 api_router.include_router(users.router, prefix="/users", tags=["users"])
-api_router.include_router(works_simple.router, prefix="/works-simple", tags=["works-simple"])  # 简化的作品接口（支持卷和章节）
+api_router.include_router(works_simple.router, prefix="/works-simple", tags=["works-simple"])
 api_router.include_router(works.router, prefix="/works", tags=["works"])
 
 api_router.include_router(materials.router, prefix="/materials", tags=["materials"])
@@ -34,15 +34,15 @@ api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(name_generator.router, prefix="/name-generator", tags=["name-generator"])
 api_router.include_router(settings.router, tags=["settings"])
 api_router.include_router(character_relationships.router, tags=["character-relationships"])
-api_router.include_router(auto_detection.router, tags=["auto-detection"])  # 自动识别
+api_router.include_router(auto_detection.router, tags=["auto-detection"])
 api_router.include_router(conflicts.router, prefix="/works", tags=["conflicts"])
 api_router.include_router(plots.router, prefix="/works", tags=["plots"])
 api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
-api_router.include_router(knowledge_graph.router, prefix="/knowledge-graph", tags=["knowledge-graph"])  # 知识图谱
-api_router.include_router(graph_relationships.router, tags=["graph-relationships"])  # KùzuDB 关系图谱
-api_router.include_router(graph_maintenance.router, tags=["graph-maintenance"])  # 图数据维护
-# api_router.include_router(summary_index.router)  # 已删除：旧的分层摘要索引
-api_router.include_router(global_index.router)  # ✅ 全局索引（RAPTOR）
-api_router.include_router(agent_query.router)  # ✅ Agent 查询接口
-api_router.include_router(project.router, prefix="/project", tags=["project"])  # ✅ 项目管理
+api_router.include_router(knowledge_graph.router, prefix="/knowledge-graph", tags=["knowledge-graph"])
+api_router.include_router(graph_relationships.router, tags=["graph-relationships"])
+api_router.include_router(graph_maintenance.router, tags=["graph-maintenance"])
+api_router.include_router(global_index.router)
+api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
+api_router.include_router(agent_query.router)
+api_router.include_router(project.router, prefix="/project", tags=["project"])

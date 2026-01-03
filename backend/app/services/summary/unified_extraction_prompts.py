@@ -146,25 +146,9 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - 聚焦情节推动，不限于主角
 - 必须分析 preconditions、motivations、effects（即使为空也要标注）
 - 包含所有参与该事件的关键角色
+- 🔥 状态变更统一在 effects 字段中，不再单独提取
 
-
-### 2. 状态变更（只记录变化）
-
-每个变更包含：
-- entity: 实体名（人物/物品）
-- attr: 属性名（等级/装备/关系/位置）
-- old: 旧值
-- new: 新值
-- reason: 变化原因（10字内）
-
-**提取标准**：
-✅ 等级提升、装备获得
-✅ 关系变化（敌对→友好）
-✅ 重要位置变更
-❌ 未变化的属性
-❌ 微小的情绪波动
-
-### 3. 伏笔与未解之谜
+### 2. 伏笔与未解之谜
 
 每个伏笔包含：
 - id: 伏笔ID（loop_001）
@@ -290,15 +274,6 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
           }}
         }}
       ]
-    }}
-  ],
-  "state_changes": [
-    {{
-      "entity": "罗峰",
-      "attr": "身份",
-      "old": "高中生",
-      "new": "准武者",
-      "reason": "决定参加考核"
     }}
   ],
   "open_loops": [

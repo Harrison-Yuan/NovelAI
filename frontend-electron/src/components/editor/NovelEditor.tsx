@@ -10,6 +10,7 @@ import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 import { countWords } from '@/utils/wordCount'
 import { CharacterHighlight } from '@/extensions/CharacterHighlight'
 import { CharacterTooltip } from '@/components/character/CharacterTooltip'
+import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
@@ -373,6 +374,8 @@ export function NovelEditor() {
       <div className="flex items-center justify-between px-6 py-2 border-t bg-white text-xs text-gray-500">
         <div className="flex items-center gap-4">
           <span>字数: {wordCount.toLocaleString()}</span>
+          {/* 索引进度条 */}
+          <IndexProgressBar />
         </div>
         <div className="flex items-center gap-4">
           {/* 索引状态指示器 */}

@@ -53,7 +53,8 @@ class GlobalIndexBuilder:
     async def build_complete_index(
         self,
         chapters: List[Dict],
-        arc_size: int = 10
+        arc_size: int = 10,
+        progress_callback: callable = None
     ) -> Dict:
         """
         构建完整的全局索引
@@ -61,6 +62,7 @@ class GlobalIndexBuilder:
         Args:
             chapters: 章节列表 [{"id": "ch1", "title": "...", "content": "...", "order": 1}]
             arc_size: 每个剧情弧包含的章节数（默认10章）
+            progress_callback: 进度回调函数，签名 (current: int, total: int, phase: str) -> None
             
         Returns:
             构建统计信息
@@ -127,9 +129,21 @@ class GlobalIndexBuilder:
                 logger.info(f"  - 后期 ({int(total*0.66)+1}-{total}章): {late_missing} 个")
                 
                 logger.info(f"\n🚀 将 {len(unindexed_chapters)} 个缺失章节加入并发队列（并发数={self.max_concurrency}）...")
-                l1_data = await self._build_l1_layer(unindexed_chapters)
+                
+                # 🔥 创建包装的进度回调，将 current 加上已索引数，total 使用总章节数
+                total_chapters = len(chapters)
+                def wrapped_callback(current, _total, phase):
+                    if progress_callback:
+                        # current = 已索引数 + 新完成数
+                        # total = 总章节数
+                        progress_callback(indexed_count + current, total_chapters, phase)
+                
+                l1_data = await self._build_l1_layer(unindexed_chapters, wrapped_callback)
             else:
                 logger.info("\n✅ 所有章节已索引，跳过 L1 提取")
+                # 🔥 通知进度已完成（所有章节都已索引）
+                if progress_callback:
+                    progress_callback(len(chapters), len(chapters), "building_l1")
                 l1_data = []
             
             # Phase 2: 构建 L2 层（剧情弧）
@@ -179,18 +193,36 @@ class GlobalIndexBuilder:
             logger.error(f"❌ 全局索引构建失败: {e}", exc_info=True)
             raise
     
-    async def _build_l1_layer(self, chapters: List[Dict]) -> List[Dict]:
-        """构建 L1 层（并行提取）"""
+    async def _build_l1_layer(
+        self, 
+        chapters: List[Dict],
+        progress_callback: callable = None
+    ) -> List[Dict]:
+        """构建 L1 层（并行提取，支持进度回调）
         
-        tasks = [
-            self.extractor.extract_chapter_l1(
-                chapter_id=ch["id"],
-                chapter_text=ch["content"],
-                chapter_title=ch["title"],
-                chapter_order=ch["order"]
+        Args:
+            chapters: 章节列表
+            progress_callback: 进度回调函数，签名 (current: int, total: int, phase: str) -> None
+        """
+        total = len(chapters)
+        completed = 0
+        
+        # 创建任务映射，用于追踪每个任务对应的章节
+        async def extract_with_tracking(chapter):
+            nonlocal completed
+            result = await self.extractor.extract_chapter_l1(
+                chapter_id=chapter["id"],
+                chapter_text=chapter["content"],
+                chapter_title=chapter["title"],
+                chapter_order=chapter["order"]
             )
-            for ch in chapters
-        ]
+            completed += 1
+            if progress_callback:
+                progress_callback(completed, total, "building_l1")
+            return result
+        
+        # 创建所有任务
+        tasks = [extract_with_tracking(ch) for ch in chapters]
         
         # 并发执行
         results = await asyncio.gather(*tasks, return_exceptions=True)

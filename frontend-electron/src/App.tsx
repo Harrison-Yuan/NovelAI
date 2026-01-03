@@ -154,10 +154,17 @@ function App() {
 
   // 🔥 防抖：防止短时间内重复触发索引检查
   const lastCheckTimeRef = useRef<number>(0)
+  const isCheckingRef = useRef<boolean>(false)  // 🔥 新增：防止并发检查
   const CHECK_DEBOUNCE_MS = 5000  // 5秒内不重复检查
 
   // 检查并启动全局索引
   const checkAndStartGlobalIndex = async () => {
+    // 🔥 如果正在检查中，直接返回
+    if (isCheckingRef.current) {
+      console.log('⏭️ 已有检查正在进行，跳过')
+      return
+    }
+
     try {
       // 🔥 防抖检查
       const now = Date.now()
@@ -166,6 +173,7 @@ function App() {
         return
       }
       lastCheckTimeRef.current = now
+      isCheckingRef.current = true  // 🔥 设置为正在检查
 
       const { apiClient } = await import('@/api/client')
       const { lastOpenedProjectPath } = useNovelStore.getState()
@@ -237,15 +245,15 @@ function App() {
 
       // 6. 构建弹窗消息（只显示未完成的部分）
       let message = '检测到未索引数据：\n\n'
-      
+
       if (unindexed_l1 > 0) {
         message += `📄 L1 章节索引：${unindexed_l1} 个未索引（共 ${total_chapters} 章）\n`
       }
-      
+
       if (unindexed_l2 > 0) {
         message += `📖 L2 剧情弧：${unindexed_l2} 个未提取（共 ${l2_total} 个）\n`
       }
-      
+
       message += '\n是否立即构建索引？\n\n全局索引可以帮助 AI 更好地理解作品内容。'
 
       const shouldBuild = window.confirm(message)
@@ -264,6 +272,8 @@ function App() {
 
     } catch (error) {
       console.error('❌ 检查索引状态失败:', error)
+    } finally {
+      isCheckingRef.current = false  // 🔥 重置检查标志
     }
   }
 

@@ -100,8 +100,12 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                         # 优先按任务ID匹配，如果没有则按工具名匹配
                         result_task_id = result.get("task_id", "")
                         if (result_task_id and result_task_id == task_id) or (not result_task_id and result.get("tool_name") == tool_name):
-                            # 获取工具的实际输出
-                            if result.get("success") and result.get("data"):
+                            # 🔥 优先使用工具返回的 message 字段（包含完整格式化的信息）
+                            if result.get("message"):
+                                tool_output = result.get("message")
+                                logger.debug(f"✅ 使用工具返回的 message 字段: {tool_output[:100]}...")
+                            # 如果没有 message，则从 data 中提取
+                            elif result.get("success") and result.get("data"):
                                 data = result["data"]
                                 # 对于 code_interpreter，提取 output 字段
                                 if tool_name == "code_interpreter" and "output" in data:
@@ -147,11 +151,13 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                                         more = len(characters) - 5
                                         tool_output = f"找到 {len(characters)} 个角色：{', '.join(char_names)}" + (f" 等{more}个" if more > 0 else "")
                                     else:
-                                        tool_output = str(data)[:200]
-                                # 对于其他工具，可以提取关键信息
-                                elif isinstance(data, dict):
-                                    # 尝试提取有用的信息
-                                    tool_output = str(data)[:200]  # 限制长度
+                                        # 如果没有特殊处理，记录警告
+                                        logger.warning(f"⚠️ query_resource 返回了未识别的数据格式，建议工具返回 message 字段")
+                                        tool_output = "查询成功，但数据格式需要优化"
+                                # 对于其他工具，如果没有 message，记录警告
+                                else:
+                                    logger.warning(f"⚠️ 工具 {tool_name} 没有返回 message 字段，建议完善工具实现")
+                                    tool_output = f"工具 {tool_name} 执行成功"
                             break
                     
                     # 🔥 数据来源验证
@@ -311,10 +317,33 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 添加当前请求
             messages.append(Message(role="user", content=user_prompt))
             
+            # 🔥 根据任务类型动态调整温度参数
+            # 查询类任务：低温度（0.1-0.3）确保数据准确性
+            # 创作类任务：高温度（0.7-0.8）保持创造力
+            # 其他任务：中等温度（0.5）
+            query_tools = {"query_entities", "query_relationships", "query_events", "query_conflicts", "query_chapter_l1_data", "get_chapter_detail"}
+            creative_tools = {"generate_content", "generate_outline", "generate_character"}
+            
+            # 检查任务中使用的工具类型
+            tool_names = {task.get("tool_name") for task in tasks if task.get("tool_name")}
+            
+            if tool_names & query_tools:
+                # 包含查询工具，使用低温度确保准确性
+                temperature = 0.2
+                logger.info(f"🌡️ 使用低温度 {temperature}（查询类任务，确保数据准确）")
+            elif tool_names & creative_tools:
+                # 包含创作工具，使用高温度保持创造力
+                temperature = 0.8
+                logger.info(f"🌡️ 使用高温度 {temperature}（创作类任务，保持创造力）")
+            else:
+                # 其他任务，使用中等温度
+                temperature = 0.5
+                logger.info(f"🌡️ 使用中等温度 {temperature}（通用任务）")
+            
             # 使用流式调用
             output_chunks = []
             chunk_count = 0
-            async for chunk in llm.stream_chat(messages, temperature=0.7, max_tokens=8192):
+            async for chunk in llm.stream_chat(messages, temperature=temperature, max_tokens=8192):
                 output_chunks.append(chunk)
                 chunk_count += 1
                 # 记录前5个和后5个chunk

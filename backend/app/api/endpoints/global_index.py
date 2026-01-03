@@ -466,10 +466,18 @@ async def _build_index_task(
         # 2. 构建索引
         builder = GlobalIndexBuilder(path, max_concurrency)
         
-        # TODO: 添加进度回调
+        # 进度回调函数：更新 _build_progress
+        def update_progress(current: int, total: int, phase: str):
+            _build_progress[work_id]["progress"] = {
+                "phase": phase,
+                "current": current,
+                "total": total
+            }
+        
         stats = await builder.build_complete_index(
             chapters=chapters,
-            arc_size=arc_size
+            arc_size=arc_size,
+            progress_callback=update_progress
         )
         
         # 3. 完成

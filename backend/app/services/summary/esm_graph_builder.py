@@ -49,27 +49,24 @@ class ESMGraphBuilder:
         for event in events:
             event_id = event["id"]
             
-            # 2.1 时序边 (NEXT_TO) - 从 caused_by 推导
-            if event.get("caused_by"):
-                edges.append({
-                    "from": event["caused_by"],
-                    "to": event_id,
-                    "label": "NEXT_TO",
-                    "properties": {
-                        "type": "sequence"
-                    }
-                })
-            
-            # 2.2 物理因果边 (ENABLES) - 从 preconditions
+            # 2.1 物理因果边 (ENABLES) - 从 preconditions（同时作为时序边）
+            # 🔥 preconditions 现在替代原来的 caused_by
             for precond in event.get("preconditions", []):
                 if precond.get("event_id"):
+                    relation = precond.get("relation", "ENABLES")
+                    # 根据关系类型选择边标签
+                    if relation == "REQUIRES":
+                        label = "REQUIRES"
+                    else:
+                        label = "ENABLES"
+                    
                     edges.append({
                         "from": precond["event_id"],
                         "to": event_id,
-                        "label": "ENABLES",
+                        "label": label,
                         "properties": {
                             "type": "physical_causality",
-                            "relation": precond.get("relation", "ENABLES"),
+                            "relation": relation,
                             "description": precond.get("description", "")
                         }
                     })
@@ -167,8 +164,7 @@ class ESMGraphBuilder:
         logger.info(f"   - 事件节点: {len([n for n in nodes if n['label'] == 'Event'])}")
         logger.info(f"   - 状态节点: {len([n for n in nodes if n['label'] == 'State'])}")
         logger.info(f"   - 实体节点: {len([n for n in nodes if n['label'] != 'Event' and n['label'] != 'State'])}")
-        logger.info(f"   - 时序边: {len([e for e in edges if e['label'] == 'NEXT_TO'])}")
-        logger.info(f"   - 物理因果边: {len([e for e in edges if e['label'] == 'ENABLES'])}")
+        logger.info(f"   - 物理因果边: {len([e for e in edges if e['label'] in ['ENABLES', 'REQUIRES']])}")
         logger.info(f"   - 心理动机边: {len([e for e in edges if e['label'] in ['TRIGGERS_EMOTION', 'MOTIVATED_BY']])}")
         logger.info(f"   - 状态变更边: {len([e for e in edges if e['label'] == 'CHANGES_STATE'])}")
         

@@ -103,7 +103,7 @@ class Event(BaseModel):
     # ========== ESM 模型字段 ==========
     preconditions: List[Dict[str, str]] = Field(
         default_factory=list,
-        description="前置条件（物理因果）"
+        description="前置条件（物理因果）- 替代原 caused_by"
     )
     motivations: List[Dict[str, Any]] = Field(
         default_factory=list,
@@ -111,9 +111,9 @@ class Event(BaseModel):
     )
     effects: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="结果影响（状态变更）"
+        description="结果影响（状态变更）- 统一的状态变更记录"
     )
-    caused_by: Optional[str] = Field(default=None, description="因果关系：由哪个事件引起")
+    # 🔥 已删除 caused_by，用 preconditions 替代
     
     @field_validator('participants')
     @classmethod
@@ -126,7 +126,7 @@ class Event(BaseModel):
 
 class Summary(BaseModel):
     """摘要模型"""
-    core_conflict: str = Field(..., min_length=5, description="核心冲突（一句话）")
+    core_conflict: Optional[str] = Field(default="", description="核心冲突（一句话，可选）")
     plot_flow: str = Field(..., min_length=10, description="剧情流程（详细描述）")
 
 
@@ -176,7 +176,7 @@ class L1ExtractionResult(BaseModel):
     entities: List[Entity] = Field(default_factory=list, description="实体列表")
     relations: List[Relation] = Field(default_factory=list, description="关系列表")
     summary: Summary = Field(..., description="章节摘要")
-    state_changes: List[StateChange] = Field(default_factory=list, description="状态变更")
+    # 🔥 已删除 state_changes，状态变更统一在 Event.effects 中
     open_loops: List[OpenLoop] = Field(default_factory=list, description="伏笔列表")
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")

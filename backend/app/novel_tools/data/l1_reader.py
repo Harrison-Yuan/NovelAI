@@ -101,35 +101,58 @@ class L1IndexReader:
                 with open(json_file, 'r', encoding='utf-8') as f:
                     l1_data = json.load(f)
                 
-                # 🔥 实体在 graph_data 下，不是顶层
                 graph_data = l1_data.get("graph_data", {})
+                
+                # 🔥 兼容新旧格式
+                nodes = graph_data.get("nodes", [])
                 entities = graph_data.get("entities", [])
                 
                 if file_count <= 3:  # 只记录前3个文件
-                    logger.debug(f"📄 {json_file.name}: 找到 {len(entities)} 个实体")
+                    logger.debug(f"📄 {json_file.name}: nodes={len(nodes)}, entities={len(entities)}")
                 
-                for entity in entities:
-                    entity_name_in_data = entity.get("name", "")
-                    
-                    # 名称匹配（如果提供了 entity_name，则过滤；否则返回所有）
-                    if entity_name:
-                        if entity_name.lower() not in entity_name_in_data.lower():
+                if nodes:
+                    # 新格式：从 nodes 中提取实体
+                    for node in nodes:
+                        node_label = node.get("label", "")
+                        if node_label in ["Event", "State"]:
+                            continue  # 跳过事件和状态节点
+                        
+                        node_id = node.get("id", "")
+                        node_props = node.get("properties", {})
+                        
+                        if entity_name and entity_name.lower() not in node_id.lower():
                             continue
-                        else:
-                            logger.debug(f"✅ 匹配: '{entity_name}' in '{entity_name_in_data}'")
-                    
-                    # 类型匹配
-                    if entity_type and entity.get("type") != entity_type:
-                        continue
-                    
-                    # 添加章节信息
-                    results.append({
-                        "chapter_id": json_file.stem,
-                        **entity
-                    })
-                    
-                    if len(results) >= limit:
-                        break
+                        
+                        if entity_type and node_label != entity_type:
+                            continue
+                        
+                        results.append({
+                            "chapter_id": json_file.stem,
+                            "name": node_id,
+                            "type": node_label,
+                            "description": node_props.get("description", "")
+                        })
+                        
+                        if len(results) >= limit:
+                            break
+                else:
+                    # 旧格式：从 entities 中提取
+                    for entity in entities:
+                        entity_name_in_data = entity.get("name", "")
+                        
+                        if entity_name and entity_name.lower() not in entity_name_in_data.lower():
+                            continue
+                        
+                        if entity_type and entity.get("type") != entity_type:
+                            continue
+                        
+                        results.append({
+                            "chapter_id": json_file.stem,
+                            **entity
+                        })
+                        
+                        if len(results) >= limit:
+                            break
             
             except Exception as e:
                 logger.error(f"读取 L1 文件失败 {json_file}: {e}")
@@ -187,42 +210,112 @@ class L1IndexReader:
                 
                 graph_data = l1_data.get("graph_data", {})
                 
-                # 查找实体
-                entities = graph_data.get("entities", [])
-                for entity in entities:
-                    if entity.get("name") == entity_name:
-                        if not result["entity"]:
-                            result["entity"] = entity
-                        result["chapters"].append(json_file.stem)
-                        break
+                # 🔥 兼容新旧格式
+                # 新格式：ESM图格式 {nodes: [...], edges: [...]}
+                # 旧格式：{entities: [...], relations: [...], events: [...]}
+                nodes = graph_data.get("nodes", [])
+                edges = graph_data.get("edges", [])
                 
-                # 查找相关关系
-                relations = graph_data.get("relations", [])
-                for relation in relations:
-                    if relation.get("source") == entity_name or relation.get("target") == entity_name:
-                        result["relations"].append({
-                            **relation,
-                            "chapter_id": json_file.stem
-                        })
-                
-                # 查找相关事件
-                events = graph_data.get("events", [])
-                for event in events:
-                    participants = event.get("participants", [])
-                    if entity_name in participants:
-                        result["events"].append({
-                            **event,
-                            "chapter_id": json_file.stem
-                        })
-                
-                # 查找状态变化
-                state_changes = graph_data.get("state_changes", [])
-                for state in state_changes:
-                    if state.get("entity") == entity_name:
-                        result["state_changes"].append({
-                            **state,
-                            "chapter_id": json_file.stem
-                        })
+                if nodes or edges:
+                    # 新格式：从 nodes 和 edges 中提取
+                    # 从 nodes 中提取实体（label != "Event" and label != "State"）
+                    for node in nodes:
+                        node_label = node.get("label", "")
+                        if node_label not in ["Event", "State"]:
+                            # 这是一个实体节点
+                            node_id = node.get("id", "")
+                            if node_id == entity_name:
+                                if not result["entity"]:
+                                    result["entity"] = {
+                                        "name": node_id,
+                                        "type": node_label,
+                                        "description": node.get("properties", {}).get("description", "")
+                                    }
+                                result["chapters"].append(json_file.stem)
+                    
+                    # 从 edges 中提取关系（type == "relationship"）
+                    for edge in edges:
+                        edge_props = edge.get("properties", {})
+                        if edge_props.get("type") == "relationship":
+                            source = edge.get("from", "")
+                            target = edge.get("to", "")
+                            if source == entity_name or target == entity_name:
+                                result["relations"].append({
+                                    "source": source,
+                                    "target": target,
+                                    "type": edge_props.get("relation_type", edge.get("label", "")),
+                                    "sentiment": edge_props.get("sentiment", 0.0),
+                                    "chapter_id": json_file.stem
+                                })
+                    
+                    # 从 nodes 中提取事件（label == "Event"）
+                    for node in nodes:
+                        if node.get("label") == "Event":
+                            # 检查这个事件是否与实体相关
+                            event_id = node.get("id", "")
+                            is_related = False
+                            
+                            for edge in edges:
+                                if (edge.get("from") == event_id or edge.get("to") == event_id) and \
+                                   (edge.get("from") == entity_name or edge.get("to") == entity_name):
+                                    is_related = True
+                                    break
+                            
+                            if is_related:
+                                result["events"].append({
+                                    "id": event_id,
+                                    "type": node.get("properties", {}).get("type", ""),
+                                    "description": node.get("properties", {}).get("summary", ""),
+                                    "importance": node.get("properties", {}).get("importance", 5),
+                                    "chapter_id": json_file.stem
+                                })
+                    
+                    # 从 nodes 中提取状态变化（label == "State"）
+                    for node in nodes:
+                        if node.get("label") == "State":
+                            node_props = node.get("properties", {})
+                            if node_props.get("entity") == entity_name:
+                                result["state_changes"].append({
+                                    "entity": entity_name,
+                                    "attribute": node_props.get("attribute", ""),
+                                    "old_value": node_props.get("old_value", ""),
+                                    "new_value": node_props.get("value", ""),
+                                    "chapter_id": json_file.stem
+                                })
+                else:
+                    # 旧格式：从 entities/relations/events 中提取
+                    entities = graph_data.get("entities", [])
+                    for entity in entities:
+                        if entity.get("name") == entity_name:
+                            if not result["entity"]:
+                                result["entity"] = entity
+                            result["chapters"].append(json_file.stem)
+                            break
+                    
+                    relations = graph_data.get("relations", [])
+                    for relation in relations:
+                        if relation.get("source") == entity_name or relation.get("target") == entity_name:
+                            result["relations"].append({
+                                **relation,
+                                "chapter_id": json_file.stem
+                            })
+                    
+                    events = graph_data.get("events", [])
+                    for event in events:
+                        participants = event.get("participants", [])
+                        if entity_name in participants:
+                            result["events"].append({
+                                **event,
+                                "chapter_id": json_file.stem
+                            })
+                    
+                    state_changes = graph_data.get("state_changes", [])
+                    for state in state_changes:
+                        if state.get("entity") == entity_name:
+                            result["state_changes"].append({
+                                **state,
+                                "chapter_id": json_file.stem
+                            })
             
             except Exception as e:
                 logger.error(f"读取 L1 文件失败 {json_file}: {e}")

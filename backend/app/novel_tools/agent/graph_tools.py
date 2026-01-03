@@ -118,15 +118,7 @@ async def query_entities(
         graph_data = await l1_reader.get_entity_graph_data(first_entity_name, chapter_ids)
         
         # 格式化结果（包含图数据）
-        message = _format_l1_entity_results(l1_results, entity_name)
-        
-        # 添加图数据摘要到消息
-        if graph_data["relations"] or graph_data["events"]:
-            message += f"\n\n**关联数据**：\n"
-            if graph_data["relations"]:
-                message += f"- {len(graph_data['relations'])} 个关系\n"
-            if graph_data["events"]:
-                message += f"- {len(graph_data['events'])} 个相关事件\n"
+        message = _format_l1_entity_results(l1_results, entity_name, graph_data)
         
         # 提取章节信息
         extractable_values = {}
@@ -328,37 +320,101 @@ async def query_conflicts(
         )
 
 
-def _format_l1_entity_results(results: List[dict], entity_name: str) -> str:
-    """格式化 L1 实体查询结果
+def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data: dict = None) -> str:
+    """格式化 L1 实体查询结果（包含图数据）
     
     Args:
         results: L1 查询结果列表
         entity_name: 查询的实体名称
+        graph_data: 图数据（关系、事件等）
         
     Returns:
         格式化的 Markdown 文本
     """
     output_lines = []
     
+    # 基本信息
     output_lines.append(f"# 实体查询结果：{entity_name}")
     output_lines.append(f"**数据来源**：L1 章节级数据")
     output_lines.append(f"**找到 {len(results)} 个匹配结果**")
     output_lines.append("")
     
-    for i, entity in enumerate(results[:10], 1):  # 最多显示 10 个
-        chapter_id = entity.get("chapter_id", "未知")
-        name = entity.get("name", "未知")
-        entity_type = entity.get("type", "未知")
-        description = entity.get("description", "")
+    # 显示第一个实体的详细信息
+    if results:
+        first_entity = results[0]
+        chapter_id = first_entity.get("chapter_id", "未知")
+        name = first_entity.get("name", "未知")
+        entity_type = first_entity.get("type", "未知")
+        description = first_entity.get("description", "")
+        importance = first_entity.get("importance", "")
         
-        output_lines.append(f"## {i}. {name}（{entity_type}）")
-        output_lines.append(f"**章节**：{chapter_id}")
+        output_lines.append(f"## 实体详情")
+        output_lines.append(f"**名称**：{name}")
+        output_lines.append(f"**类型**：{entity_type}")
+        output_lines.append(f"**首次出现**：{chapter_id}")
+        if importance:
+            output_lines.append(f"**重要性**：{importance}")
         if description:
-            output_lines.append(f"**描述**：{description[:100]}...")
+            output_lines.append(f"**描述**：{description}")
         output_lines.append("")
     
-    if len(results) > 10:
-        output_lines.append(f"... 还有 {len(results) - 10} 个结果未显示")
+    # 显示图数据（关系和事件）
+    if graph_data:
+        relations = graph_data.get("relations", [])
+        events = graph_data.get("events", [])
+        
+        # 显示关系
+        if relations:
+            output_lines.append(f"## 关联关系（{len(relations)} 个）")
+            for i, rel in enumerate(relations[:5], 1):  # 最多显示5个
+                rel_type = rel.get("type", "未知")
+                target = rel.get("target", "未知")
+                description = rel.get("description", "")
+                chapter_id = rel.get("chapter_id", "")
+                
+                output_lines.append(f"### {i}. {rel_type} → {target}")
+                if chapter_id:
+                    output_lines.append(f"**章节**：{chapter_id}")
+                if description:
+                    output_lines.append(f"**说明**：{description}")
+                output_lines.append("")
+            
+            if len(relations) > 5:
+                output_lines.append(f"... 还有 {len(relations) - 5} 个关系未显示")
+                output_lines.append("")
+        
+        # 显示事件
+        if events:
+            output_lines.append(f"## 相关事件（{len(events)} 个）")
+            for i, event in enumerate(events[:5], 1):  # 最多显示5个
+                event_type = event.get("type", "未知")
+                description = event.get("description", "")
+                chapter_id = event.get("chapter_id", "")
+                participants = event.get("participants", [])
+                
+                output_lines.append(f"### {i}. {event_type}")
+                if chapter_id:
+                    output_lines.append(f"**章节**：{chapter_id}")
+                if participants:
+                    output_lines.append(f"**参与者**：{', '.join(participants)}")
+                if description:
+                    output_lines.append(f"**描述**：{description}")
+                output_lines.append("")
+            
+            if len(events) > 5:
+                output_lines.append(f"... 还有 {len(events) - 5} 个事件未显示")
+                output_lines.append("")
+    
+    # 如果有多个匹配结果，显示其他出现位置
+    if len(results) > 1:
+        output_lines.append(f"## 其他出现位置（{len(results) - 1} 处）")
+        for i, entity in enumerate(results[1:6], 2):  # 显示2-6个
+            chapter_id = entity.get("chapter_id", "未知")
+            description = entity.get("description", "")
+            output_lines.append(f"- **章节 {chapter_id}**：{description[:50] if description else '无描述'}...")
+        
+        if len(results) > 6:
+            output_lines.append(f"- ... 还有 {len(results) - 6} 处未显示")
+        output_lines.append("")
     
     return "\n".join(output_lines)
-
