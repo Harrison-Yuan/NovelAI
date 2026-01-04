@@ -10,7 +10,8 @@ import {
   FileText,
   FolderPlus,
   Trash2,
-  Pencil
+  Pencil,
+  RefreshCw
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -57,6 +58,7 @@ export function SettingPanel(_props: SettingPanelProps) {
   // 设定列表
   const [settings, setSettings] = useState<Setting[]>([])
   const [loading, setLoading] = useState(true)
+  const [rebuilding, setRebuilding] = useState(false)
 
   // 组件挂载时自动选中第一个设定
   useEffect(() => {
@@ -440,8 +442,36 @@ export function SettingPanel(_props: SettingPanelProps) {
           </div>
         </ScrollArea>
 
-        {/* 底部提示 */}
-        <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
+        {/* 底部操作栏 */}
+        <div className="flex-none p-3 border-t border-gray-200 bg-gray-50 space-y-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-xs"
+            onClick={async () => {
+              try {
+                setRebuilding(true)
+                const { rebuildWorldbuilding } = await import('@/api/setting.api')
+                await rebuildWorldbuilding()
+                alert('刷新任务已启动，请稍后刷新查看结果')
+                // 加载数据
+                const { getSettingCategories, getSettings } = await import('@/api/setting.api')
+                const cats = await getSettingCategories()
+                setCategories(cats.map((c: any) => ({ id: c.id, name: c.name, order: c.order })))
+                const result = await getSettings()
+                setSettings(result.items.map((s: any) => ({ id: s.id, name: s.name, categoryId: s.category_id, content: s.content })))
+              } catch (error) {
+                console.error('刷新设定失败:', error)
+                alert('刷新失败')
+              } finally {
+                setRebuilding(false)
+              }
+            }}
+            disabled={rebuilding}
+          >
+            <RefreshCw className={`w-3 h-3 mr-1 ${rebuilding ? 'animate-spin' : ''}`} />
+            {rebuilding ? '刷新中...' : '从素材刷新设定'}
+          </Button>
           <p className="text-xs text-gray-500 text-center">
             💡 右键菜单管理分类和设定
           </p>
