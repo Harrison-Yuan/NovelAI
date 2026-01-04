@@ -151,6 +151,15 @@ class GlobalIndexBuilder:
             logger.info(f"Phase 2: L2 层聚合 (每{arc_size}章→1弧)")
             logger.info(f"{'='*60}")
             
+            # 🔥 L1完成后自动触发Worldbuilding重建
+            logger.info(f"\n🌍 L1完成，开始自动构建世界观设定...")
+            try:
+                from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding
+                await rebuild_worldbuilding(self.project_path)
+                logger.info(f"✅ 世界观设定构建完成")
+            except Exception as e:
+                logger.warning(f"⚠️ 世界观设定构建失败（不影响主流程）: {e}")
+            
             l2_arcs = await self._build_l2_layer(chapters, arc_size)
             
             # Phase 3: 构建 L3 层（全局大纲）
