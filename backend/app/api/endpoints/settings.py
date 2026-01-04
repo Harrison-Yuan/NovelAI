@@ -146,7 +146,14 @@ async def get_settings():
         concepts = db.get_all()
         
         items = [
-            {"id": str(c.get('id', c['name'])), "name": c['name'], "category_id": c.get('category', '其他'), "content": c.get('description', '')}
+            {
+                "id": str(c.get('id', c['name'])),
+                "name": c['name'],
+                "category_id": c.get('category', '其他'),
+                "content": c.get('description', ''),
+                "source_chapters": c.get('source_chapters', []),
+                "importance": c.get('importance', 5)
+            }
             for c in concepts
         ]
         
@@ -169,7 +176,18 @@ async def get_setting(setting_id: str):
         if not concept:
             raise HTTPException(status_code=404, detail="设定不存在")
         
-        return {"success": True, "message": "获取成功", "data": {"id": str(concept.get('id', concept['name'])), "name": concept['name'], "category_id": concept.get('category', '其他'), "content": concept.get('description', '')}}
+        return {
+            "success": True,
+            "message": "获取成功",
+            "data": {
+                "id": str(concept.get('id', concept['name'])),
+                "name": concept['name'],
+                "category_id": concept.get('category', '其他'),
+                "content": concept.get('description', ''),
+                "source_chapters": concept.get('source_chapters', []),
+                "importance": concept.get('importance', 5)
+            }
+        }
     except HTTPException:
         raise
     except Exception as e:
