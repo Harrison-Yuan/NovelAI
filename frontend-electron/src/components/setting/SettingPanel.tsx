@@ -281,6 +281,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       const fullSetting: Setting = {
         ...setting,
         content: details.content,
+        parentName: details.parent_name,
         source_chapters: details.source_chapters,
         importance: details.importance
       }
