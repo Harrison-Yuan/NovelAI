@@ -49,10 +49,11 @@ class WorldbuildingDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         
         with self._get_conn() as conn:
+            # 创建表（如果不存在）
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS concepts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    uuid TEXT UNIQUE NOT NULL,
+                    uuid TEXT UNIQUE,
                     name TEXT NOT NULL,
                     category TEXT NOT NULL,
                     description TEXT,
@@ -63,6 +64,20 @@ class WorldbuildingDB:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            
+            # 迁移：如果表存在但没有uuid列，添加它
+            try:
+                conn.execute("SELECT uuid FROM concepts LIMIT 1")
+            except sqlite3.OperationalError:
+                logger.info("🔄 正在迁移数据库：添加uuid列...")
+                conn.execute("ALTER TABLE concepts ADD COLUMN uuid TEXT")
+                # 为现有记录生成uuid
+                rows = conn.execute("SELECT id, name FROM concepts WHERE uuid IS NULL").fetchall()
+                for row in rows:
+                    new_uuid = generate_short_uuid()
+                    conn.execute("UPDATE concepts SET uuid = ? WHERE id = ?", (new_uuid, row['id']))
+                logger.info(f"✅ 已为 {len(rows)} 个记录生成uuid")
+            
             conn.execute("CREATE INDEX IF NOT EXISTS idx_category ON concepts(category)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_importance ON concepts(importance)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_uuid ON concepts(uuid)")
