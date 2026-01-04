@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.endpoints import (
     users, works, characters, character_relationships,
-    worldbuilding, outline_extraction, novel_import, auto_detection,
+    outline_extraction, novel_import, auto_detection,
     filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, agent_query, project, task
 )
 
@@ -25,7 +25,6 @@ api_router.include_router(materials.router, prefix="/materials", tags=["material
 api_router.include_router(outlines.router, prefix="/outlines", tags=["outlines"])
 api_router.include_router(outline_import.router, prefix="/outline", tags=["outline-import"])
 api_router.include_router(characters.router, prefix="/characters", tags=["characters"])
-api_router.include_router(worldbuilding.router, prefix="/worldbuilding", tags=["worldbuilding"])
 api_router.include_router(conflict_systems.router, prefix="/conflict-systems", tags=["conflict-systems"])
 api_router.include_router(payments.router, prefix="/payment", tags=["payment"]) 
 api_router.include_router(storage.router, prefix="/storage", tags=["storage"])
