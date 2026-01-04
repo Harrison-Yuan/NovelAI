@@ -183,11 +183,11 @@ ToolResult(
 
 **输入参数**:
 - `entity_type: str` - 实体类型 (可选: Person/Location/Item/Organization)
-- `name: str` - 实体名称 (可选，模糊匹配)
-- `chapter_order: int` - 限定章节 (可选)
-- `limit: int` - 返回数量 (默认 20)
+- `entity_name: str` - 实体名称 (可选，模糊匹配)
+- `chapter_id: str` - 限定章节ID (可选)
+- `limit: int` - 返回数量 (默认 10)
 
-**数据来源**: KuzuDB 图数据库
+**数据来源**: L1索引优先，KuzuDB图数据库补充
 
 ---
 

@@ -25,6 +25,15 @@ async def query_entities(
 ) -> ToolResult:
     """查询实体（Agent工具接口）
     
+    策略：L1优先 + 图数据库补充
+    
+    搜索范围：
+    1. entities/nodes - 直接实体定义
+    2. events.participants - 事件参与者
+    3. conflicts.participants - 冲突参与者
+    4. relations - 关系中的source/target
+    5. summaries - 章节摘要中提及
+    
     Args:
         entity_type: 实体类型（Person/Location/Item）
         entity_name: 实体名称（模糊匹配）
@@ -55,45 +64,13 @@ async def query_entities(
             entity_type = TYPE_MAPPING[entity_type.lower()]
             logger.info(f"🔄 类型映射: '{original_type}' → '{entity_type}'")
         
+        # 🔥 参数别名处理：支持 name 作为 entity_name 的别名
+        if entity_name is None and kwargs.get("name"):
+            entity_name = kwargs.get("name")
+        
         logger.info(f"🔍 查询实体: type={entity_type}, name={entity_name}")
         
-        # 步骤 1：检查 Kuzu 数据库是否存在
-        
-        has_kuzu = await kuzu_db_exists()
-        
-        if has_kuzu:
-            # 步骤 2：尝试从 Kuzu 查询
-            logger.info("📊 从 Kuzu 数据库查询")
-            
-            graph_service = GraphQueryService()
-            if await graph_service.initialize():
-                result = await graph_service.query_entities(entity_type, entity_name, limit)
-                
-                if result.get("entities"):
-                    # 查询成功
-                    message = graph_service.format_entity_results(result, entity_type)
-                    
-                    # 提取章节信息
-                    extractable_values = {}
-                    entities = result["entities"]
-                    if entities:
-                        first_entity = entities[0]
-                        if "first_chapter" in first_entity:
-                            extractable_values["CHAPTER_ORDER"] = first_entity["first_chapter"]
-                            extractable_values["CHAPTER_ID"] = first_entity.get("first_chapter_id", first_entity["first_chapter"])
-                        extractable_values["ENTITY_NAMES"] = [e.get("name") for e in entities if e.get("name")]
-                    
-                    return ToolResult(
-                        success=True,
-                        data=result,
-                        metadata={"message": message},  # 🔥 将message放入metadata
-                        extractable_values=extractable_values
-                    )
-        
-        # 步骤 3：降级到 L1 查询
-        logger.warning("⚠️ Kuzu 数据库不存在或无结果，降级到 L1 查询")
-        
-        
+        # 检查项目是否打开
         project_path = project_context.get_project_path()
         if not project_path:
             return ToolResult(
@@ -101,45 +78,77 @@ async def query_entities(
                 error="未打开项目，无法查询实体"
             )
         
+        # 步骤1: 从 L1 查询（优先）
         l1_reader = L1IndexReader(project_path)
         l1_results = await l1_reader.query_all_entities(entity_name, entity_type, limit)
         
-        if not l1_results:
+        # 步骤2: 尝试从图数据库补充
+        graph_results = []
+        has_kuzu = await kuzu_db_exists()
+        
+        if has_kuzu:
+            try:
+                graph_service = GraphQueryService()
+                if await graph_service.initialize():
+                    result = await graph_service.query_entities(entity_type, entity_name, limit)
+                    graph_results = result.get("entities", [])
+                    # 标记数据来源
+                    for e in graph_results:
+                        e["data_source"] = "Graph"
+            except Exception as e:
+                logger.warning(f"图数据库查询失败，已使用L1数据: {e}")
+        
+        # 步骤3: 合并结果（去重）
+        combined = l1_results.copy()
+        seen_keys = set()
+        
+        for r in l1_results:
+            key = f"{r.get('name', '')}_{r.get('chapter_id', '')}"
+            seen_keys.add(key)
+        
+        for r in graph_results:
+            key = f"{r.get('name', '')}_{r.get('first_chapter', '')}"
+            if key not in seen_keys:
+                combined.append(r)
+                seen_keys.add(key)
+        
+        if not combined:
             return ToolResult(
-                success=False,
-                error=f"未找到实体 '{entity_name}'，请检查名称是否正确或先提取 L1 数据"
+                success=True,
+                data={"entities": [], "source": "L1+Graph"},
+                metadata={"message": f"未找到名为 '{entity_name}' 的实体。请检查名称是否正确或先提取 L1 数据。"}
             )
         
-        # 🔥 获取第一个实体的完整图数据（关系、事件等）
-        first_entity_name = l1_results[0].get("name")
-        chapter_ids = list(set([r.get("chapter_id") for r in l1_results if r.get("chapter_id")]))
+        # 获取第一个实体的图数据（关系、事件等）
+        first_entity_name = combined[0].get("name")
+        chapter_ids = list(set([r.get("chapter_id") for r in combined if r.get("chapter_id")]))
         
         logger.info(f"📊 获取实体图数据: {first_entity_name}, 章节: {len(chapter_ids)}")
-        graph_data = await l1_reader.get_entity_graph_data(first_entity_name, chapter_ids)
+        graph_data = await l1_reader.get_entity_graph_data(first_entity_name, chapter_ids[:10])
         
-        # 🔥 获取作品名称
+        # 获取作品名称
         config = project_context.get_config()
         work_name = config.get("work_name", "未知作品")
         
-        # 格式化结果（包含图数据和作品名称）
-        message = _format_l1_entity_results(l1_results, entity_name, graph_data, work_name)
+        # 格式化结果
+        message = _format_l1_entity_results(combined[:limit], entity_name, graph_data, work_name)
         
         # 提取章节信息
         extractable_values = {}
-        if l1_results:
-            first_result = l1_results[0]
+        if combined:
+            first_result = combined[0]
             extractable_values["CHAPTER_ORDER"] = first_result.get("chapter_id")
             extractable_values["CHAPTER_ID"] = first_result.get("chapter_id")
-            extractable_values["ENTITY_NAMES"] = [r.get("name") for r in l1_results if r.get("name")]
+            extractable_values["ENTITY_NAMES"] = [r.get("name") for r in combined if r.get("name")]
         
         return ToolResult(
             success=True,
             data={
-                "entities": l1_results,
+                "entities": combined[:limit],
                 "graph_data": graph_data,
-                "source": "L1"
+                "source": "L1+Graph"
             },
-            metadata={"message": message},  # 🔥 将message放入metadata
+            metadata={"message": message},
             extractable_values=extractable_values
         )
     
@@ -163,6 +172,8 @@ async def query_relationships(
 ) -> ToolResult:
     """查询人物关系（Agent工具接口）
     
+    策略：L1优先 + 图数据库补充
+    
     Args:
         person_name: 人物名称
         relationship_type: 关系类型
@@ -175,23 +186,61 @@ async def query_relationships(
     try:
         logger.info(f"🔍 查询关系: person={person_name}, type={relationship_type}")
         
-        # 初始化服务
-        graph_service = GraphQueryService()
-        if not await graph_service.initialize():
+        # 检查项目是否打开
+        project_path = project_context.get_project_path()
+        if not project_path:
             return ToolResult(
                 success=False,
-                error="初始化图数据库失败"
+                error="未打开项目，无法查询关系"
             )
         
-        # 查询关系
-        result = await graph_service.query_relationships(person_name, relationship_type, limit)
+        # 步骤1: 从 L1 查询（优先）
+        l1_reader = L1IndexReader(project_path)
+        l1_results = await l1_reader.query_all_relationships(person_name, relationship_type, limit)
+        
+        # 步骤2: 尝试从图数据库补充
+        graph_results = []
+        has_kuzu = await kuzu_db_exists()
+        
+        if has_kuzu:
+            try:
+                graph_service = GraphQueryService()
+                if await graph_service.initialize():
+                    result = await graph_service.query_relationships(person_name, relationship_type, limit)
+                    graph_results = result.get("relationships", [])
+                    # 标记数据来源
+                    for r in graph_results:
+                        r["data_source"] = "Graph"
+            except Exception as e:
+                logger.warning(f"图数据库查询失败，已使用L1数据: {e}")
+        
+        # 步骤3: 合并结果（去重）
+        combined = l1_results.copy()
+        seen_keys = set()
+        
+        for r in l1_results:
+            key = f"{r.get('source', '')}_{r.get('target', '')}_{r.get('type', '')}"
+            seen_keys.add(key)
+        
+        for r in graph_results:
+            key = f"{r.get('source', '')}_{r.get('target', '')}_{r.get('type', '')}"
+            if key not in seen_keys:
+                combined.append(r)
+                seen_keys.add(key)
+        
+        if not combined:
+            return ToolResult(
+                success=True,
+                data={"relationships": [], "source": "L1+Graph"},
+                metadata={"message": f"未找到与 '{person_name}' 相关的关系记录。请检查名称是否正确。"}
+            )
         
         # 格式化输出
-        message = graph_service.format_relationship_results(result)
+        message = _format_relationship_results(combined, person_name)
         
         return ToolResult(
             success=True,
-            data=result,
+            data={"relationships": combined[:limit], "source": "L1+Graph"},
             metadata={"message": message}
         )
     
@@ -217,6 +266,8 @@ async def query_events(
 ) -> ToolResult:
     """查询事件（Agent工具接口）
     
+    策略：L1优先 + 图数据库补充
+    
     Args:
         event_type: 事件类型
         participant: 参与者名称
@@ -231,29 +282,67 @@ async def query_events(
     try:
         logger.info(f"🔍 查询事件: type={event_type}, participant={participant}, chapter_range={chapter_range}")
         
-        # 初始化服务
-        graph_service = GraphQueryService()
-        if not await graph_service.initialize():
+        # 检查项目是否打开
+        project_path = project_context.get_project_path()
+        if not project_path:
             return ToolResult(
                 success=False,
-                error="初始化图数据库失败"
+                error="未打开项目，无法查询事件"
             )
         
-        # 查询事件
-        result = await graph_service.query_events(
-            event_type=event_type,
-            participant=participant,
-            chapter_id=chapter_id,
-            chapter_range=chapter_range,
-            limit=limit
-        )
+        # 步骤1: 从 L1 查询（优先）
+        l1_reader = L1IndexReader(project_path)
+        l1_results = await l1_reader.query_all_events(participant, event_type, chapter_range, limit)
+        
+        # 步骤2: 尝试从图数据库补充
+        graph_results = []
+        has_kuzu = await kuzu_db_exists()
+        
+        if has_kuzu:
+            try:
+                graph_service = GraphQueryService()
+                if await graph_service.initialize():
+                    result = await graph_service.query_events(
+                        event_type=event_type,
+                        participant=participant,
+                        chapter_id=chapter_id,
+                        chapter_range=chapter_range,
+                        limit=limit
+                    )
+                    graph_results = result.get("events", [])
+                    # 标记数据来源
+                    for e in graph_results:
+                        e["data_source"] = "Graph"
+            except Exception as e:
+                logger.warning(f"图数据库查询失败，已使用L1数据: {e}")
+        
+        # 步骤3: 合并结果（去重）
+        combined = l1_results.copy()
+        seen_keys = set()
+        
+        for e in l1_results:
+            key = f"{e.get('id', '')}_{e.get('summary', '')[:20]}"
+            seen_keys.add(key)
+        
+        for e in graph_results:
+            key = f"{e.get('id', '')}_{e.get('summary', '')[:20]}"
+            if key not in seen_keys:
+                combined.append(e)
+                seen_keys.add(key)
+        
+        if not combined:
+            return ToolResult(
+                success=True,
+                data={"events": [], "source": "L1+Graph"},
+                metadata={"message": f"未找到与 '{participant}' 相关的事件记录。请检查名称是否正确。"}
+            )
         
         # 格式化输出
-        message = graph_service.format_event_results(result)
+        message = _format_event_results(combined, participant)
         
         return ToolResult(
             success=True,
-            data=result,
+            data={"events": combined[:limit], "source": "L1+Graph"},
             metadata={"message": message}
         )
     
@@ -435,3 +524,83 @@ def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data:
         output_lines.append("")
     
     return "\n".join(output_lines)
+
+
+def _format_relationship_results(results: List[dict], person_name: str) -> str:
+    """格式化关系查询结果
+    
+    Args:
+        results: 关系列表
+        person_name: 查询的人物名称
+        
+    Returns:
+        格式化的 Markdown 文本
+    """
+    output_lines = []
+    
+    output_lines.append(f"# 关系查询结果：{person_name or '全部'}")
+    output_lines.append(f"**找到 {len(results)} 个关系**")
+    output_lines.append("")
+    
+    for i, rel in enumerate(results[:10], 1):
+        source = rel.get("source", "未知")
+        target = rel.get("target", "未知")
+        rel_type = rel.get("type", "未知关系")
+        description = rel.get("description", "")
+        chapter_id = rel.get("chapter_id", "")
+        data_source = rel.get("data_source", "L1")
+        
+        output_lines.append(f"### {i}. {source} —[{rel_type}]→ {target}")
+        if chapter_id:
+            output_lines.append(f"**章节**：{chapter_id}")
+        if description:
+            output_lines.append(f"**描述**：{description}")
+        output_lines.append(f"**数据来源**：{data_source}")
+        output_lines.append("")
+    
+    if len(results) > 10:
+        output_lines.append(f"... 还有 {len(results) - 10} 个关系未显示")
+    
+    return "\n".join(output_lines)
+
+
+def _format_event_results(results: List[dict], participant: str) -> str:
+    """格式化事件查询结果
+    
+    Args:
+        results: 事件列表
+        participant: 查询的参与者
+        
+    Returns:
+        格式化的 Markdown 文本
+    """
+    output_lines = []
+    
+    output_lines.append(f"# 事件查询结果：{participant or '全部'}")
+    output_lines.append(f"**找到 {len(results)} 个事件**")
+    output_lines.append("")
+    
+    for i, event in enumerate(results[:10], 1):
+        summary = event.get("summary", "未知事件")
+        event_type = event.get("type", "")
+        chapter_id = event.get("chapter_id", "")
+        participants = event.get("participants", [])
+        importance = event.get("importance", 5)
+        data_source = event.get("data_source", "L1")
+        
+        output_lines.append(f"### {i}. {summary}")
+        if event_type:
+            output_lines.append(f"**类型**：{event_type}")
+        if chapter_id:
+            output_lines.append(f"**章节**：{chapter_id}")
+        if participants:
+            output_lines.append(f"**参与者**：{', '.join(participants[:5])}")
+        output_lines.append(f"**重要性**：{importance}/10")
+        output_lines.append(f"**数据来源**：{data_source}")
+        output_lines.append("")
+    
+    if len(results) > 10:
+        output_lines.append(f"... 还有 {len(results) - 10} 个事件未显示")
+    
+    return "\n".join(output_lines)
+

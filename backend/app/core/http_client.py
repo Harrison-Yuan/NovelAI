@@ -86,18 +86,34 @@ class HTTPClientManager:
                 yield response
                 return
                 
-            except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
+            except (
+                httpx.ConnectError, 
+                httpx.TimeoutException, 
+                httpx.NetworkError,
+                httpx.RemoteProtocolError,  # 🔥 捕获连接断开错误
+                httpx.ReadError,            # 🔥 捕获读取错误
+            ) as e:
                 last_exception = e
                 if attempt < max_retries:
                     wait_time = retry_delay * (2 ** attempt)  # 指数退避
-                    logger.warning(f"HTTP请求失败 (尝试 {attempt + 1}/{max_retries + 1}): {e}, {wait_time}秒后重试")
+                    logger.warning(f"HTTP请求失败 (尝试 {attempt + 1}/{max_retries + 1}): {e}, {wait_time:.1f}秒后重试")
                     await asyncio.sleep(wait_time)
                     continue
                 else:
-                    logger.error(f"HTTP请求最终失败: {e}")
+                    logger.error(f"HTTP请求最终失败 (已重试{max_retries}次): {e}")
                     raise e
                     
             except Exception as e:
+                # 🔥 对于"incomplete chunked read"等错误也尝试重试
+                error_msg = str(e).lower()
+                if "incomplete" in error_msg or "peer closed" in error_msg or "connection" in error_msg:
+                    last_exception = e
+                    if attempt < max_retries:
+                        wait_time = retry_delay * (2 ** attempt)
+                        logger.warning(f"HTTP连接异常 (尝试 {attempt + 1}/{max_retries + 1}): {e}, {wait_time:.1f}秒后重试")
+                        await asyncio.sleep(wait_time)
+                        continue
+                
                 logger.error(f"HTTP请求发生未预期错误: {e}")
                 raise e
     

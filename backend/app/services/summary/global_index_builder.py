@@ -28,7 +28,7 @@ logger = get_logger(__name__)
 class GlobalIndexBuilder:
     """全局索引构建器"""
     
-    def __init__(self, project_path: Path, max_concurrency: int = 50):
+    def __init__(self, project_path: Path, max_concurrency: int = 10):
         self.project_path = project_path  # 本地项目路径
         self.max_concurrency = max_concurrency
         

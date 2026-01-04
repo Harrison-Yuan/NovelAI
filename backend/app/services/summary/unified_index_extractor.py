@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 class UnifiedIndexExtractor:
     """统一索引提取器（一次LLM调用）"""
     
-    def __init__(self, project_path: Path, max_concurrency: int = 50):
+    def __init__(self, project_path: Path, max_concurrency: int = 10):
         self.project_path = project_path
         
         # 从项目配置获取 work_id
@@ -287,6 +287,9 @@ class UnifiedIndexExtractor:
             
             logger.info(f"✅ L1提取完成: {chapter_id} (events:{len(events)}, entities:{len(entities)}, relations:{len(relations)})")
             
+            # 🔥 添加 tokens_used 到返回值
+            atomic_unit["tokens_used"] = l1_data.get("tokens_used", 0)
+            
             return atomic_unit
             
         except Exception as e:
@@ -324,39 +327,32 @@ class UnifiedIndexExtractor:
         relations_dict = {}  # key: (source, target, relation_type)
         
         for event in events:
-            participants = event.get('participants', [])
+            # 只使用新格式 entities.persons
+            participants = event.get('entities', {}).get('persons', [])
             
             if len(participants) >= 2:
-                # 建立第一个participant和其他participants的关系
                 source = participants[0]
                 for target in participants[1:]:
                     relation_type = self._infer_relation_type(event)
                     sentiment = self._infer_sentiment(event, relation_type)
                     
-                    # 使用 (source, target, relation_type) 作为唯一key
                     key = (source, target, relation_type)
                     
                     if key not in relations_dict:
-                        # 首次出现，创建关系
                         relations_dict[key] = {
                             "source": source,
                             "target": target,
-                            "relation_type": relation_type,
-                            "event_ids": [],  # 记录所有相关事件
-                            "sentiment": 0.0,
-                            "frequency": 0  # 互动频率
+                            "type": relation_type,
+                            "event_id": event.get('id', ''),
+                            "sentiment": sentiment,
+                            "frequency": 1
                         }
-                    
-                    # 累加事件ID和频率
-                    relations_dict[key]["event_ids"].append(event['id'])
-                    relations_dict[key]["frequency"] += 1
-                    
-                    # 更新情感（累加后取平均）
-                    current_sentiment = relations_dict[key]["sentiment"]
-                    current_freq = relations_dict[key]["frequency"]
-                    relations_dict[key]["sentiment"] = (
-                        (current_sentiment * (current_freq - 1) + sentiment) / current_freq
-                    )
+                    else:
+                        relations_dict[key]["frequency"] += 1
+                        # 更新情感（取平均）
+                        old_s = relations_dict[key]["sentiment"]
+                        old_f = relations_dict[key]["frequency"] - 1
+                        relations_dict[key]["sentiment"] = (old_s * old_f + sentiment) / relations_dict[key]["frequency"]
         
         return list(relations_dict.values())
     
