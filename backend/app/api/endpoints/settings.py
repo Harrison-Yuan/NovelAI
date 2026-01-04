@@ -145,10 +145,10 @@ async def get_settings():
         db = WorldbuildingDB()
         concepts = db.get_all()
         
-        # 列表只返回id和name
+        # 列表只返回id(uuid)和name
         items = [
             {
-                "id": c['name'],  # 使用name作为id
+                "id": c.get('uuid', c['name']),  # 使用uuid作为id
                 "name": c['name'],
                 "category_id": c.get('category', '其他')
             }
@@ -163,13 +163,16 @@ async def get_settings():
 
 @router.get("/settings/{setting_id}")
 async def get_setting(setting_id: str):
-    """获取设定详情"""
+    """获取设定详情（通过uuid查询）"""
     if not project_context.is_project_open():
         raise HTTPException(status_code=400, detail="没有打开的项目")
     
     try:
         db = WorldbuildingDB()
-        concept = db.get_by_name(setting_id)
+        # 先按uuid查，找不到再按name查（兼容旧数据）
+        concept = db.get_by_uuid(setting_id)
+        if not concept:
+            concept = db.get_by_name(setting_id)
         
         if not concept:
             raise HTTPException(status_code=404, detail="设定不存在")
@@ -178,7 +181,7 @@ async def get_setting(setting_id: str):
             "success": True,
             "message": "获取成功",
             "data": {
-                "id": str(concept.get('id', concept['name'])),
+                "id": concept.get('uuid', concept['name']),
                 "name": concept['name'],
                 "category_id": concept.get('category', '其他'),
                 "content": concept.get('description', ''),

@@ -6,6 +6,7 @@ SQLite作为数据源，存储在项目目录 .novelai/worldbuilding.db
 
 import sqlite3
 import json
+import uuid as uuid_lib
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 from datetime import datetime
@@ -15,6 +16,11 @@ from app.core.logging_config import get_logger
 from app.services.project.project_context import project_context
 
 logger = get_logger(__name__)
+
+
+def generate_short_uuid() -> str:
+    """生成6位短UUID"""
+    return uuid_lib.uuid4().hex[:6]
 
 
 class WorldbuildingDB:
@@ -46,7 +52,8 @@ class WorldbuildingDB:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS concepts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT UNIQUE NOT NULL,
+                    uuid TEXT UNIQUE NOT NULL,
+                    name TEXT NOT NULL,
                     category TEXT NOT NULL,
                     description TEXT,
                     importance INTEGER DEFAULT 5,
@@ -58,6 +65,7 @@ class WorldbuildingDB:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_category ON concepts(category)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_importance ON concepts(importance)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_uuid ON concepts(uuid)")
             conn.commit()
         
         logger.info(f"📦 Worldbuilding数据库已初始化: {self.db_path}")
@@ -72,7 +80,7 @@ class WorldbuildingDB:
         finally:
             conn.close()
     
-    def add_concept(self, concept: Dict[str, Any]) -> int:
+    def add_concept(self, concept: Dict[str, Any]) -> str:
         """
         添加concept
         
@@ -80,16 +88,18 @@ class WorldbuildingDB:
             concept: {name, category, description, importance, parent_name, source_chapters}
             
         Returns:
-            插入的ID
+            插入的uuid
         """
+        concept_uuid = concept.get('uuid') or generate_short_uuid()
         with self._get_conn() as conn:
-            cursor = conn.execute("""
+            conn.execute("""
                 INSERT OR REPLACE INTO concepts 
-                (name, category, description, importance, parent_name, source_chapters, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (uuid, name, category, description, importance, parent_name, source_chapters, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
+                concept_uuid,
                 concept['name'],
-                concept['category'],
+                concept.get('category', '其他'),
                 concept.get('description', ''),
                 concept.get('importance', 5),
                 concept.get('parent_name'),
@@ -97,8 +107,8 @@ class WorldbuildingDB:
                 datetime.now().isoformat()
             ))
             conn.commit()
-            logger.debug(f"✅ 添加concept: {concept['name']}")
-            return cursor.lastrowid
+            logger.debug(f"✅ 添加concept: {concept['name']} (uuid={concept_uuid})")
+            return concept_uuid
     
     def bulk_insert(self, concepts: List[Dict[str, Any]]) -> int:
         """
@@ -114,13 +124,15 @@ class WorldbuildingDB:
         with self._get_conn() as conn:
             for concept in concepts:
                 try:
+                    concept_uuid = concept.get('uuid') or generate_short_uuid()
                     conn.execute("""
                         INSERT OR REPLACE INTO concepts 
-                        (name, category, description, importance, parent_name, source_chapters, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (uuid, name, category, description, importance, parent_name, source_chapters, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
+                        concept_uuid,
                         concept['name'],
-                        concept['category'],
+                        concept.get('category', '其他'),
                         concept.get('description', ''),
                         concept.get('importance', 5),
                         concept.get('parent_name'),
@@ -157,6 +169,14 @@ class WorldbuildingDB:
             row = conn.execute("""
                 SELECT * FROM concepts WHERE name = ?
             """, (name,)).fetchone()
+            return self._row_to_dict(row) if row else None
+    
+    def get_by_uuid(self, uuid: str) -> Optional[Dict[str, Any]]:
+        """按uuid获取"""
+        with self._get_conn() as conn:
+            row = conn.execute("""
+                SELECT * FROM concepts WHERE uuid = ?
+            """, (uuid,)).fetchone()
             return self._row_to_dict(row) if row else None
     
     def update_concept(self, name: str, updates: Dict[str, Any]) -> bool:
