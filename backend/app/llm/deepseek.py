@@ -134,8 +134,9 @@ class DeepSeekProvider(LLMProvider):
                             data = json.loads(data_str)
                             
                             # 🔥 检查并累积usage信息（流式结束时返回）
-                            if "usage" in data and session_id:
-                                usage = data["usage"]
+                            # 注意：usage可能是None（API返回"usage": null的情况）
+                            usage = data.get("usage")
+                            if usage and session_id:
                                 prompt_tokens = usage.get("prompt_tokens", 0)
                                 completion_tokens = usage.get("completion_tokens", 0)
                                 get_token_tracker().add_tokens(
