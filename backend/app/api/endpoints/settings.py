@@ -145,14 +145,12 @@ async def get_settings():
         db = WorldbuildingDB()
         concepts = db.get_all()
         
+        # 列表只返回id和name
         items = [
             {
-                "id": str(c.get('id', c['name'])),
+                "id": c['name'],  # 使用name作为id
                 "name": c['name'],
-                "category_id": c.get('category', '其他'),
-                "content": c.get('description', ''),
-                "source_chapters": c.get('source_chapters', []),
-                "importance": c.get('importance', 5)
+                "category_id": c.get('category', '其他')
             }
             for c in concepts
         ]

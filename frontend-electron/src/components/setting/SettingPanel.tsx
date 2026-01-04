@@ -11,7 +11,8 @@ import {
   FolderPlus,
   Trash2,
   Pencil,
-  RefreshCw
+  RefreshCw,
+  ChevronRight
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -59,6 +60,14 @@ export function SettingPanel(_props: SettingPanelProps) {
   const [settings, setSettings] = useState<Setting[]>([])
   const [loading, setLoading] = useState(true)
   const [rebuilding, setRebuilding] = useState(false)
+  const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set())
+
+  // 加载完成后默认折叠所有分类
+  useEffect(() => {
+    if (categories.length > 0) {
+      setCollapsedCategories(new Set(categories.map(c => c.id)))
+    }
+  }, [categories.length])
 
   // 组件挂载时自动选中第一个设定
   useEffect(() => {
@@ -346,6 +355,17 @@ export function SettingPanel(_props: SettingPanelProps) {
                 {/* 分类标题 */}
                 <div
                   className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-gray-100 rounded-md transition-colors"
+                  onClick={() => {
+                    setCollapsedCategories(prev => {
+                      const next = new Set(prev)
+                      if (next.has(category.id)) {
+                        next.delete(category.id)
+                      } else {
+                        next.add(category.id)
+                      }
+                      return next
+                    })
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     setContextMenu({
@@ -374,6 +394,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                     />
                   ) : (
                     <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
+                      <ChevronRight className={`w-3 h-3 text-gray-400 transition-transform ${!collapsedCategories.has(category.id) ? 'rotate-90' : ''}`} />
                       <h3 className="text-xs font-medium text-gray-600">
                         {category.name}
                       </h3>
@@ -384,30 +405,32 @@ export function SettingPanel(_props: SettingPanelProps) {
                   )}
                 </div>
 
-                {/* 设定卡片 */}
-                <div className="space-y-1">
-                  {category.settings.map(setting => (
-                    <div
-                      key={setting.id}
-                      className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
-                      onClick={() => handleSelectSetting(setting)}
-                      onContextMenu={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setContextMenu({
-                          x: e.clientX,
-                          y: e.clientY,
-                          type: 'setting',
-                          data: setting
-                        })
-                      }}
-                    >
-                      <span className="text-sm text-gray-700 truncate">
-                        {setting.name}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {/* 设定卡片 - 只在展开时显示 */}
+                {!collapsedCategories.has(category.id) && (
+                  <div className="space-y-1 pl-2">
+                    {category.settings.map(setting => (
+                      <div
+                        key={setting.id}
+                        className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
+                        onClick={() => handleSelectSetting(setting)}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            type: 'setting',
+                            data: setting
+                          })
+                        }}
+                      >
+                        <span className="text-sm text-gray-700 truncate">
+                          {setting.name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
 
