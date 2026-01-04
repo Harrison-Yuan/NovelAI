@@ -126,6 +126,7 @@ export function ChatPanel() {
               role: msg.role,
               content: msg.content,
               timestamp: msg.timestamp,
+              tokens_used: msg.tokens_used,  // 🔥 保留token消耗
               isStreaming: false
             }))
             setMessages(historyMessages)
@@ -160,6 +161,7 @@ export function ChatPanel() {
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
+            tokens_used: msg.tokens_used,  // 🔥 保留token消耗
             isStreaming: false
           }))
           setMessages(historyMessages)
@@ -250,6 +252,7 @@ export function ChatPanel() {
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
+            tokens_used: msg.tokens_used,  // 🔥 保留token消耗
             isStreaming: false
           }))
           setMessages(historyMessages)

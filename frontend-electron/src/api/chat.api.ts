@@ -5,6 +5,10 @@ export interface ChatHistoryMessage {
   content: string
   timestamp: string
   session_id?: string
+  // 🔥 Token消耗统计
+  tokens_used?: number
+  prompt_tokens?: number
+  completion_tokens?: number
 }
 
 export interface ChatHistoryResponse {
