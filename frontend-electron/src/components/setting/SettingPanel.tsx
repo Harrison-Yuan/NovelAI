@@ -32,6 +32,7 @@ export interface Setting {
   id: string
   name: string
   categoryId: string
+  parentName?: string | null
   content?: string
   source_chapters?: number[]
   importance?: number
@@ -114,6 +115,7 @@ export function SettingPanel(_props: SettingPanelProps) {
           id: setting.id,
           name: setting.name,
           categoryId: setting.category_id || loadedCategories[0]?.id,
+          parentName: setting.parent_name,
           content: setting.content
         }))
 

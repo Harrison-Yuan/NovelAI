@@ -145,12 +145,13 @@ async def get_settings():
         db = WorldbuildingDB()
         concepts = db.get_all()
         
-        # 列表只返回id(uuid)和name
+        # 列表返回id, name, category_id, parent_name
         items = [
             {
-                "id": c.get('uuid', c['name']),  # 使用uuid作为id
+                "id": c.get('uuid', c['name']),
                 "name": c['name'],
-                "category_id": c.get('category', '其他')
+                "category_id": c.get('category', '其他'),
+                "parent_name": c.get('parent_name')
             }
             for c in concepts
         ]
@@ -184,6 +185,7 @@ async def get_setting(setting_id: str):
                 "id": concept.get('uuid', concept['name']),
                 "name": concept['name'],
                 "category_id": concept.get('category', '其他'),
+                "parent_name": concept.get('parent_name'),
                 "content": concept.get('description', ''),
                 "source_chapters": concept.get('source_chapters', []),
                 "importance": concept.get('importance', 5)
