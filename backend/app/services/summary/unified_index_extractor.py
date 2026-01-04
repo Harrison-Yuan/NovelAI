@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 class UnifiedIndexExtractor:
     """统一索引提取器（一次LLM调用）"""
     
-    def __init__(self, project_path: Path, max_concurrency: int = 10):
+    def __init__(self, project_path: Path, max_concurrency: int = 50):
         self.project_path = project_path
         
         # 从项目配置获取 work_id
@@ -37,7 +37,19 @@ class UnifiedIndexExtractor:
         self.kuzu_client = None
         self.llm_service = None
         self.l1_store = L1IndexStore(project_path)
-        self.api_semaphore = asyncio.Semaphore(max_concurrency)
+        
+        # 🔥 使用自适应并发控制器
+        from app.core.adaptive_concurrency import get_concurrency_controller
+        self._concurrency_controller = get_concurrency_controller(
+            max_concurrency=max_concurrency,
+            min_concurrency=5,
+            recovery_delay_seconds=60
+        )
+    
+    @property
+    def api_semaphore(self) -> asyncio.Semaphore:
+        """获取当前的API信号量（自适应）"""
+        return self._concurrency_controller.semaphore
         
     async def initialize(self):
         """初始化（连接 Kuzu）"""
@@ -293,6 +305,8 @@ class UnifiedIndexExtractor:
             return atomic_unit
             
         except Exception as e:
+            # 🔥 通知自适应并发控制器
+            await self._concurrency_controller.on_error(e)
             logger.error(f"❌ L1 提取失败: {chapter_id}, 错误: {e}", exc_info=True)
             raise
     

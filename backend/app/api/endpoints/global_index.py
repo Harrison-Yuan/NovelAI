@@ -31,7 +31,7 @@ _build_progress = {}
 class BuildIndexRequest(BaseModel):
     """构建索引请求"""
     arc_size: int = 10  # 每个剧情弧包含的章节数
-    max_concurrency: int = 10  # 最大并发数（降低以避免API连接断开）
+    max_concurrency: int = 50  # 最大并发数（自适应控制会动态调整）
 
 
 class IndexProgressResponse(BaseModel):
@@ -302,7 +302,7 @@ async def get_l3_data(work_id: str):
 async def rebuild_index(
     work_id: str,
     arc_size: int = 10,
-    max_concurrency: int = 10
+    max_concurrency: int = 50
 ):
     """
     重建全局索引
