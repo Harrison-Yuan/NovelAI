@@ -7,6 +7,7 @@ interface IndexProgress {
         phase: string
         current: number
         total: number
+        tokens_used?: number  // 🔥 累计tokens消耗
     }
     error?: string
     lastUpdated?: number  // 时间戳

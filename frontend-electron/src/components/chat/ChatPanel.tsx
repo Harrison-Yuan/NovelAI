@@ -10,7 +10,6 @@ import type { ChatMessage } from '@/types/chat.types'
 import { getChatHistory, getChatSessions } from '@/api/chat.api'
 import {
   Send,
-  X,
   Plus,
   Loader2,
   Sparkles,

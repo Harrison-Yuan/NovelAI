@@ -94,6 +94,9 @@ async def get_chat_history(
                 history_data = project_context.get_chat_history(sess["session_id"])
                 all_messages.extend(history_data.get("messages", []))
             
+            # 🔥 过滤掉压缩摘要（summary类型消息是给LLM看的，不展示给用户）
+            all_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
+            
             # 限制数量
             if limit and len(all_messages) > limit:
                 all_messages = all_messages[-limit:]
@@ -110,6 +113,9 @@ async def get_chat_history(
             # 获取指定会话的历史
             history_data = project_context.get_chat_history(session_id)
             messages = history_data.get("messages", [])
+            
+            # 🔥 过滤掉压缩摘要（summary类型消息是给LLM看的，不展示给用户）
+            messages = [msg for msg in messages if msg.get("role") != "summary"]
             
             # 限制数量
             if limit and len(messages) > limit:

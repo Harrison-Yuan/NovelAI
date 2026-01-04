@@ -11,6 +11,7 @@ import { countWords } from '@/utils/wordCount'
 import { CharacterHighlight } from '@/extensions/CharacterHighlight'
 import { CharacterTooltip } from '@/components/character/CharacterTooltip'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
+import { TokensDisplay } from '@/components/editor/TokensDisplay'  // 🔥 新增
 import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
@@ -378,38 +379,8 @@ export function NovelEditor() {
           <IndexProgressBar />
         </div>
         <div className="flex items-center gap-4">
-          {/* 索引状态指示器 */}
-          <div className="flex items-center gap-2">
-            <span>索引状态:</span>
-            <div className="flex items-center gap-1">
-              {/* 根据 indexStatus 动态显示不同颜色的点 */}
-              {currentChapter?.indexStatus === 'indexed' && (
-                <div
-                  className="w-2 h-2 rounded-full bg-green-500"
-                  title="已提取L1数据"
-                ></div>
-              )}
-              {currentChapter?.indexStatus === 'not_indexed' && (
-                <div
-                  className="w-2 h-2 rounded-full bg-gray-400"
-                  title="未提取"
-                ></div>
-              )}
-              {currentChapter?.indexStatus === 'failed' && (
-                <div
-                  className="w-2 h-2 rounded-full bg-red-500"
-                  title="提取失败"
-                ></div>
-              )}
-              {(!currentChapter?.indexStatus || currentChapter?.indexStatus === 'unknown') && (
-                <div
-                  className="w-2 h-2 rounded-full bg-gray-300"
-                  title="状态未知"
-                ></div>
-              )}
-            </div>
-          </div>
-          <span>▲</span>
+          {/* 🔥 显示 L1 提取消耗的 tokens（实时统计）*/}
+          <TokensDisplay />
         </div>
       </div>
 

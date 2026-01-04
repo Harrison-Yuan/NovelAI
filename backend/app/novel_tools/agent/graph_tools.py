@@ -117,8 +117,12 @@ async def query_entities(
         logger.info(f"📊 获取实体图数据: {first_entity_name}, 章节: {len(chapter_ids)}")
         graph_data = await l1_reader.get_entity_graph_data(first_entity_name, chapter_ids)
         
-        # 格式化结果（包含图数据）
-        message = _format_l1_entity_results(l1_results, entity_name, graph_data)
+        # 🔥 获取作品名称
+        config = project_context.get_config()
+        work_name = config.get("work_name", "未知作品")
+        
+        # 格式化结果（包含图数据和作品名称）
+        message = _format_l1_entity_results(l1_results, entity_name, graph_data, work_name)
         
         # 提取章节信息
         extractable_values = {}
@@ -320,21 +324,23 @@ async def query_conflicts(
         )
 
 
-def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data: dict = None) -> str:
-    """格式化 L1 实体查询结果（包含图数据）
+def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data: dict = None, work_name: str = "未知作品") -> str:
+    """格式化 L1 实体查询结果（包含图数据和作品名称）
     
     Args:
         results: L1 查询结果列表
         entity_name: 查询的实体名称
         graph_data: 图数据（关系、事件等）
+        work_name: 作品名称
         
     Returns:
         格式化的 Markdown 文本
     """
     output_lines = []
     
-    # 基本信息
+    # 🔥 首先显示作品名称
     output_lines.append(f"# 实体查询结果：{entity_name}")
+    output_lines.append(f"**作品**：{work_name}")  # 添加作品信息
     output_lines.append(f"**数据来源**：L1 章节级数据")
     output_lines.append(f"**找到 {len(results)} 个匹配结果**")
     output_lines.append("")
@@ -383,22 +389,33 @@ def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data:
                 output_lines.append(f"... 还有 {len(relations) - 5} 个关系未显示")
                 output_lines.append("")
         
-        # 显示事件
+        # 显示事件（包含完整关联实体信息）
         if events:
             output_lines.append(f"## 相关事件（{len(events)} 个）")
             for i, event in enumerate(events[:5], 1):  # 最多显示5个
+                event_id = event.get("id", "")
                 event_type = event.get("type", "未知")
-                description = event.get("description", "")
+                summary = event.get("summary", event.get("description", ""))
                 chapter_id = event.get("chapter_id", "")
-                participants = event.get("participants", [])
                 
-                output_lines.append(f"### {i}. {event_type}")
+                # 🔥 获取事件关联的实体（兼容新旧格式）
+                entities = event.get("entities", {})
+                persons = entities.get("persons", event.get("participants", []))
+                location = entities.get("location", "")
+                time_indicator = entities.get("time", "")
+                items = entities.get("items", [])
+                
+                output_lines.append(f"### {i}. {summary}")
                 if chapter_id:
                     output_lines.append(f"**章节**：{chapter_id}")
-                if participants:
-                    output_lines.append(f"**参与者**：{', '.join(participants)}")
-                if description:
-                    output_lines.append(f"**描述**：{description}")
+                if persons:
+                    output_lines.append(f"**参与者**：{', '.join(persons)}")
+                if location:
+                    output_lines.append(f"**地点**：{location}")
+                if time_indicator:
+                    output_lines.append(f"**时间**：{time_indicator}")
+                if items:
+                    output_lines.append(f"**道具**：{', '.join(items)}")
                 output_lines.append("")
             
             if len(events) > 5:

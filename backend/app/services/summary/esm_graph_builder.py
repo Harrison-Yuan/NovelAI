@@ -33,15 +33,26 @@ class ESMGraphBuilder:
         
         events = tree_data.get("events", [])
         
-        # 1. 生成事件节点
+        # 1. 生成事件节点（包含完整的关联实体信息）
         for event in events:
+            # 🔥 获取事件关联的实体（兼容新旧格式）
+            entities = event.get("entities", {})
+            if not entities and event.get("participants"):
+                # 兼容旧格式：从participants构造
+                entities = {"persons": event.get("participants", [])}
+            
             nodes.append({
                 "id": event["id"],
                 "label": "Event",
                 "properties": {
-                    "summary": event["summary"],
-                    "type": event["type"],
-                    "importance": event.get("importance", 5)
+                    "summary": event.get("summary", ""),
+                    "type": event.get("type", ""),
+                    "importance": event.get("importance", 5),
+                    # 🔥 以事件为中心的关联实体
+                    "persons": entities.get("persons", []),
+                    "location": entities.get("location", ""),
+                    "time": entities.get("time", ""),
+                    "items": entities.get("items", [])
                 }
             })
         
@@ -134,15 +145,19 @@ class ESMGraphBuilder:
                         }
                     })
         
-        # 3. 添加实体节点（从 entities）
+        # 3. 添加实体节点（从 entities，包含 name、type、description）
         for entity in tree_data.get("entities", []):
+            entity_name = entity.get("name", "")
+            entity_type = entity.get("type", "Person")  # 🔥 从LLM返回的type获取
+            description = entity.get("description", "")
+            
             nodes.append({
-                "id": entity["name"],
-                "label": entity.get("type", "Person"),
+                "id": entity_name,
+                "label": entity_type,
                 "properties": {
-                    "name": entity["name"],
-                    "type": entity.get("type", "Person"),
-                    "description": entity.get("description", "")
+                    "name": entity_name,
+                    "type": entity_type,  # 🔥 保留type字段
+                    "description": description  # 详细描述（50-100字）
                 }
             })
         

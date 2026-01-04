@@ -78,11 +78,12 @@ class UnifiedIndexExtractor:
         import hashlib
         text_hash = hashlib.md5(chapter_text.encode()).hexdigest()
         
-        # 3. 调用LLM（唯一一次调用）
+        # 3. 调用LLM（唯一一次调用，🔥 获取tokens消耗）
         async with self.api_semaphore:
-            response = await self.llm_service.call_deepseek_async(
+            response, tokens_used = await self.llm_service.call_deepseek_async(
                 messages=[{"role": "user", "content": prompt}],
-                temperature=0.3
+                temperature=0.3,
+                return_tokens=True  # 🔥 获取tokens消耗
             )
         
         # 4. 使用Pydantic验证和补全
@@ -133,7 +134,7 @@ class UnifiedIndexExtractor:
             if "concepts" not in result:
                 result["concepts"] = []
         
-        # 5. 返回原始数据（🔥 已移除 state_changes，使用 events 内的 effects）
+        # 5. 返回原始数据（🔥 包含tokens消耗）
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
@@ -144,7 +145,8 @@ class UnifiedIndexExtractor:
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "text_hash": text_hash,
-            "extracted_at": datetime.now().isoformat()
+            "extracted_at": datetime.now().isoformat(),
+            "tokens_used": tokens_used  # 🔥 记录tokens消耗
         }
     
     async def extract_chapter_l1(
@@ -292,17 +294,28 @@ class UnifiedIndexExtractor:
             raise
     
     def _auto_construct_entities(self, events: List[Dict]) -> List[Dict]:
-        """从events自动构造entities"""
+        """从events自动构造entities（name、type、description三个字段）"""
         entities_dict = {}
         
         for event in events:
-            for participant in event.get('participants', []):
+            event_summary = event.get('summary', '')
+            
+            # 🔥 兼容新旧格式：优先从entities.persons获取
+            event_entities = event.get('entities', {})
+            participants = event_entities.get('persons', event.get('participants', []))
+            
+            for participant in participants:
                 if participant not in entities_dict:
                     entities_dict[participant] = {
                         "name": participant,
                         "type": "Person",
-                        "description": ""  # 自动构造时留空
+                        "description": f"在事件'{event_summary}'中出现的角色"
                     }
+                else:
+                    # 累积描述
+                    existing_desc = entities_dict[participant]["description"]
+                    if event_summary not in existing_desc:
+                        entities_dict[participant]["description"] += f"；参与'{event_summary}'"
         
         return list(entities_dict.values())
     
@@ -435,19 +448,25 @@ class UnifiedIndexExtractor:
                 event_id = event.get("id", f"evt_{chapter_id}_{idx+1:02d}")
                 event_id_map[event_id] = event
                 
-                participants = event.get("participants", [])
+                # 🔥 兼容新旧格式：优先从entities.persons获取，其次从participants获取
+                entities = event.get("entities", {})
+                participants = entities.get("persons", event.get("participants", []))
+                location_text = entities.get("location", "")
+                time_indicator = entities.get("time", "")
+                items = entities.get("items", [])
+                
                 event_participants[event_id] = participants
                 
                 await self.kuzu_client.create_event(
                     event_id=event_id,
                     summary=event.get("summary", ""),
                     chapter_id=chapter_id,
-                    location_text="",
+                    location_text=location_text,  # 🔥 使用事件中的地点
                     chronological_order=chapter_order * 100 + idx,
                     temporal_order=idx + 1,
-                    time_indicator="",
+                    time_indicator=time_indicator,  # 🔥 使用事件中的时间
                     importance=event.get("importance", 5),
-                    tags=[],
+                    tags=items,  # 🔥 使用道具作为标签
                     conflict_type=event.get("type", ""),
                     conflict_intensity=0
                 )

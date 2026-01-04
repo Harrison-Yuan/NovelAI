@@ -130,13 +130,13 @@ class GlobalIndexBuilder:
                 
                 logger.info(f"\n🚀 将 {len(unindexed_chapters)} 个缺失章节加入并发队列（并发数={self.max_concurrency}）...")
                 
-                # 🔥 创建包装的进度回调，将 current 加上已索引数，total 使用总章节数
+                # 🔥 创建包装的进度回调（支持tokens）
                 total_chapters = len(chapters)
-                def wrapped_callback(current, _total, phase):
+                def wrapped_callback(current, _total, phase, tokens_used=0):
                     if progress_callback:
                         # current = 已索引数 + 新完成数
                         # total = 总章节数
-                        progress_callback(indexed_count + current, total_chapters, phase)
+                        progress_callback(indexed_count + current, total_chapters, phase, tokens_used)
                 
                 l1_data = await self._build_l1_layer(unindexed_chapters, wrapped_callback)
             else:
@@ -217,8 +217,10 @@ class GlobalIndexBuilder:
                 chapter_order=chapter["order"]
             )
             completed += 1
+            # 🔥 传递tokens到回调
+            tokens_used = result.get("tokens_used", 0) if result else 0
             if progress_callback:
-                progress_callback(completed, total, "building_l1")
+                progress_callback(completed, total, "building_l1", tokens_used)
             return result
         
         # 创建所有任务

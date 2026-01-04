@@ -1405,7 +1405,8 @@ class DeepSeekService:
         self,
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
-        max_tokens: int = 8192  # DeepSeek-V3 最大限制
+        max_tokens: int = 8192,  # DeepSeek-V3 最大限制
+        return_tokens: bool = False  # 🔥 新增：是否返回tokens数
     ) -> str:
         """
         简化的异步DeepSeek API调用方法
@@ -1414,9 +1415,11 @@ class DeepSeekService:
             messages: 消息列表,格式: [{"role": "user", "content": "..."}]
             temperature: 温度参数
             max_tokens: 最大token数
+            return_tokens: 是否返回tokens消耗（返回元组）
             
         Returns:
             str: API响应内容
+            或 Tuple[str, int]: (响应内容, tokens消耗) 当 return_tokens=True
             
         Raises:
             DeepSeekAPIError: API调用失败
@@ -1442,6 +1445,9 @@ class DeepSeekService:
             temperature=temperature
         )
         
+        # 🔥 根据参数决定返回格式
+        if return_tokens:
+            return content, tokens
         return content
 
 

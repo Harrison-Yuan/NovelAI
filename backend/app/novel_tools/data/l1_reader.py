@@ -304,10 +304,18 @@ class L1IndexReader:
                     
                     events = graph_data.get("events", [])
                     for event in events:
-                        participants = event.get("participants", [])
+                        # 🔥 兼容新旧格式：优先从entities.persons获取
+                        event_entities = event.get("entities", {})
+                        participants = event_entities.get("persons", event.get("participants", []))
+                        
                         if entity_name in participants:
                             result["events"].append({
-                                **event,
+                                "id": event.get("id", ""),
+                                "summary": event.get("summary", ""),
+                                "type": event.get("type", ""),
+                                "importance": event.get("importance", 5),
+                                # 🔥 包含完整的关联实体信息
+                                "entities": event_entities if event_entities else {"persons": participants},
                                 "chapter_id": json_file.stem
                             })
                     

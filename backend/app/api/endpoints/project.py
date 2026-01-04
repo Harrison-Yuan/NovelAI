@@ -770,6 +770,10 @@ async def get_chat_history(session_id: str):
         
         history = project_context.get_chat_history(session_id)
         
+        # 🔥 过滤掉压缩摘要（summary类型消息是给LLM看的，不展示给用户）
+        if "messages" in history:
+            history["messages"] = [msg for msg in history["messages"] if msg.get("role") != "summary"]
+        
         return {
             "success": True,
             "data": history

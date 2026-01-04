@@ -78,8 +78,14 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - id: 事件ID（evt_001）
 - summary: 10字内概括
 - type: 事件类型（Climax高潮/Setup铺垫/Resolution结局）
-- participants: 参与者列表（所有关键角色名字）
 - importance: 重要性（6-10，必须>=6）
+
+**🔥 关联实体（以事件为中心的完整信息）**：
+- entities: 事件关联的所有实体
+  - persons: 参与人物列表（所有关键角色名字）
+  - location: 发生地点（具体场景，如"极限武馆宴会厅"）
+  - time: 时间指示（相对时间，如"李耀逃跑后"、"清晨"）
+  - items: 关键道具列表（如["洪荒级智能战机", "遁天梭"]）
 
 **🔥 新增：前置条件（物理因果）**：
 - preconditions: 前置条件列表（可为空）
@@ -206,27 +212,50 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 
 ### 5. 实体数据（必须提取！）
 
-**entities**: 实体列表（从events的participants中提取，并补充道具、地点等）
+**entities**: 实体列表（三个字段：name、type、description）
 - name: 实体名称
 - type: 类型（Person人物/Item道具/Location地点/Organization组织）
-- description: 描述（20字内，身份、关系或重要特征）
+- description: 详细描述（根据类型不同，内容要求不同）
 
-**提取标准**：
-✅ **人物（Person）**：所有在events中出现的人物
-  - description: 身份、关系（如"主角的好友"、"武馆教官"）
-✅ **道具（Item）**：重要物品、武器、宝物
-  - description: 用途、特征（如"武者考核证"、"家传宝剑"）
-✅ **地点（Location）**：重要场景、建筑
-  - description: 位置、作用（如"武者考核场地"、"主角家"）
-✅ **组织（Organization）**：势力、团体
-  - description: 性质、影响（如"极限武馆"、"政府机构"）
+**🔥 描述要求（按实体类型）**：
 
-❌ 不要提取：通用概念、装饰性物品、一次性场景
+✅ **人物（Person）**：description 需包含以下维度（50-100字）：
+   - **外貌特征**：如"光头和尚形象"、"身材魁梧"
+   - **性格标签**：如"稳重威严"、"冷酷果断"
+   - **身份职业**：如"极限武馆两大议员之一"
+   - **能力等级**：如"行星级九阶强者"
+   - **本章行为**：如"派遣弗拉基米尔支援罗峰"
+   - **人物弧光**：如果本章有成长变化，描述"从XX到XX"
+   
+   示例：`"光头和尚形象，性格稳重威严。极限武馆两大议员之一，行星级九阶强者，是洪的左膀右臂。本章中派遣弗拉基米尔支援罗峰追杀李耀。"`
+
+✅ **道具（Item）**：description 需包含（30-50字）：
+   - **外观特征**：材质、颜色、形状
+   - **功能用途**：做什么用的
+   - **所属/来源**：谁的、从哪来
+   
+   示例：`"银白色飞梭，罗峰的秘密武器，速度极快可瞬移，本章用于追杀李耀"`
+
+✅ **地点（Location）**：description 需包含（30-50字）：
+   - **位置关系**：在哪里、归属
+   - **环境特征**：什么样的地方
+   - **剧情作用**：发生了什么
+   
+   示例：`"极限武馆全球总部内的宴会厅，议员们聚会的场所，本章中雷神在此接到李耀逃跑的消息"`
+
+✅ **组织（Organization）**：description 需包含（30-50字）：
+   - **性质定位**：什么类型的组织
+   - **势力范围**：影响力大小
+   - **与主角关系**：敌对/友善/中立
+   
+   示例：`"全球两大武馆之一，负责培养精英武者，罗峰所属势力，实力雄厚"`
+
+❌ 不要提取：通用概念、装饰性物品、一次性路人
 
 **重要**：
 1. 必须从events的participants中提取所有人物
-2. 补充重要的道具、地点、组织
-3. description 必须简洁（20字内）且有信息量
+2. 补充重要的道具、地点、组织  
+3. description 必须详细且有信息量，不要留空！
 
 ### 4. 关系数据（必须提取！）
 
@@ -250,8 +279,14 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
       "id": "evt_001",
       "summary": "罗峰高考失利",
       "type": "Setup",
-      "participants": ["罗峰"],
       "importance": 8,
+      
+      "entities": {{
+        "persons": ["罗峰"],
+        "location": "江南市高中",
+        "time": "高考成绩公布当天",
+        "items": []
+      }},
       
       "preconditions": [],
       "motivations": [
@@ -274,6 +309,29 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
           }}
         }}
       ]
+    }},
+    {{
+      "id": "evt_002",
+      "summary": "雷神派遣援军",
+      "type": "Setup",
+      "importance": 7,
+      
+      "entities": {{
+        "persons": ["雷神", "弗拉基米尔", "妖娆"],
+        "location": "极限武馆总部宴会厅",
+        "time": "李耀逃跑后",
+        "items": ["洪荒级智能战机"]
+      }},
+      
+      "preconditions": [
+        {{
+          "event_id": "evt_001",
+          "relation": "ENABLES",
+          "description": "李耀逃跑触发追杀"
+        }}
+      ],
+      "motivations": [],
+      "effects": []
     }}
   ],
   "open_loops": [

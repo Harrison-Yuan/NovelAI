@@ -119,7 +119,8 @@ async def build_global_index(
             "progress": {
                 "phase": "initializing",
                 "current": 0,
-                "total": 0
+                "total": 0,
+                "tokens_used": 0  # 🔥 累计tokens消耗
             },
             "error": None
         }
@@ -467,12 +468,14 @@ async def _build_index_task(
         # 2. 构建索引
         builder = GlobalIndexBuilder(path, max_concurrency)
         
-        # 进度回调函数：更新 _build_progress
-        def update_progress(current: int, total: int, phase: str):
+        # 进度回调函数：更新 _build_progress（🔥 支持 tokens）
+        def update_progress(current: int, total: int, phase: str, tokens_used: int = 0):
+            current_tokens = _build_progress[work_id].get("progress", {}).get("tokens_used", 0)
             _build_progress[work_id]["progress"] = {
                 "phase": phase,
                 "current": current,
-                "total": total
+                "total": total,
+                "tokens_used": current_tokens + tokens_used  # 🔥 累计tokens
             }
         
         stats = await builder.build_complete_index(
