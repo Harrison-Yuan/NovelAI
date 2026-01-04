@@ -204,20 +204,71 @@ async def delete_concept(name: str):
 
 @router.post("/rebuild")
 async def rebuild_worldbuilding(background_tasks: BackgroundTasks):
-    """重建世界观设定（从L1聚合并LLM整合）"""
+    """
+    重建世界观设定（从L1聚合并LLM整合）
+    
+    后台执行，不阻塞请求。可通过 GET /status 查询进度。
+    """
     if not project_context.is_project_open():
         raise HTTPException(status_code=400, detail="没有打开的项目")
     
-    async def do_rebuild():
+    project_path = project_context.get_project_path()
+    
+    # 使用全局状态跟踪
+    _set_rebuild_status(project_path, "running", "正在重建世界观设定...")
+    
+    def do_rebuild():
+        """后台同步执行（BackgroundTasks需要同步函数）"""
+        import asyncio
         try:
-            from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding as rebuild
-            await rebuild()
+            # 创建新的事件循环执行异步操作
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding as rebuild
+                result = loop.run_until_complete(rebuild(project_path))
+                _set_rebuild_status(project_path, "completed", f"重建完成，共 {result} 个concepts")
+            finally:
+                loop.close()
         except Exception as e:
             logger.error(f"重建失败: {e}", exc_info=True)
+            _set_rebuild_status(project_path, "failed", f"重建失败: {str(e)}")
     
     background_tasks.add_task(do_rebuild)
     
-    return {"success": True, "message": "重建任务已启动，请稍后刷新查看结果"}
+    return {
+        "success": True, 
+        "message": "重建任务已启动",
+        "status_url": "/api/worldbuilding/status"
+    }
+
+
+# ==================== 状态跟踪 ====================
+
+_rebuild_status: Dict[str, Dict] = {}
+
+def _set_rebuild_status(project_path, status: str, message: str):
+    """设置重建状态"""
+    from datetime import datetime
+    _rebuild_status[str(project_path)] = {
+        "status": status,  # running / completed / failed
+        "message": message,
+        "updated_at": datetime.now().isoformat()
+    }
+
+@router.get("/status")
+async def get_rebuild_status():
+    """获取重建状态"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
+    
+    project_path = str(project_context.get_project_path())
+    status = _rebuild_status.get(project_path, {
+        "status": "idle",
+        "message": "未开始重建"
+    })
+    
+    return {"success": True, **status}
 
 
 @router.get("/markdown")
