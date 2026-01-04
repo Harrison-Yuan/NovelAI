@@ -113,14 +113,29 @@ async def rebuild_worldbuilding(project_path=None) -> int:
     """
     完整重建worldbuilding
     
+    保存以下文件到 .novelai/worldbuilding/:
+    - concepts_aggregated.md: 聚合后的输入
+    - concepts_llm_output.json: LLM整合后的输出
+    - worldbuilding.md: 最终生成的MD视图（保存在.novelai/下）
+    
     Returns:
         插入的concept数量
     """
+    from pathlib import Path
     from app.services.worldbuilding.aggregator import ConceptAggregator
     from app.services.worldbuilding.db import WorldbuildingDB
     from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
+    from app.services.project.project_context import project_context
     
     logger.info("🔄 开始重建Worldbuilding...")
+    
+    # 获取项目路径
+    if project_path is None:
+        project_path = project_context.get_project_path()
+    
+    # 创建worldbuilding目录
+    wb_dir = Path(project_path) / ".novelai" / "worldbuilding"
+    wb_dir.mkdir(parents=True, exist_ok=True)
     
     # 1. 聚合L1 concepts
     aggregator = ConceptAggregator(project_path)
@@ -130,8 +145,20 @@ async def rebuild_worldbuilding(project_path=None) -> int:
         logger.warning("⚠️ 没有收集到足够的concepts")
         return 0
     
+    # 保存聚合后的MD输入
+    aggregated_path = wb_dir / "concepts_aggregated.md"
+    with open(aggregated_path, 'w', encoding='utf-8') as f:
+        f.write(markdown_input)
+    logger.info(f"📄 已保存聚合数据: {aggregated_path}")
+    
     # 2. LLM整合
     integrated_concepts = await integrate_concepts(markdown_input)
+    
+    # 保存LLM输出的JSON
+    llm_output_path = wb_dir / "concepts_llm_output.json"
+    with open(llm_output_path, 'w', encoding='utf-8') as f:
+        json.dump(integrated_concepts, f, ensure_ascii=False, indent=2)
+    logger.info(f"📄 已保存LLM输出: {llm_output_path}")
     
     # 3. 入库
     db = WorldbuildingDB(project_path)
@@ -143,4 +170,6 @@ async def rebuild_worldbuilding(project_path=None) -> int:
     generate_worldbuilding_markdown(all_concepts, project_path)
     
     logger.info(f"✅ Worldbuilding重建完成，共 {count} 个concepts")
+    logger.info(f"📂 文件保存在: {wb_dir}")
     return count
+
