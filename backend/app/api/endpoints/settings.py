@@ -23,7 +23,6 @@ router = APIRouter()
 
 class SettingCategoryCreate(BaseModel):
     name: str
-    work_id: str
     order: int = 1
 
 
@@ -33,7 +32,6 @@ class SettingCategoryUpdate(BaseModel):
 
 class SettingCreate(BaseModel):
     name: str
-    work_id: str
     category_id: str
     content: Optional[str] = ""
 
@@ -59,7 +57,7 @@ def _set_rebuild_status(project_path, status: str, message: str):
 # ==================== 设定分类 API ====================
 
 @router.get("/setting-categories")
-async def get_setting_categories(work_id: str = Query(...)):
+async def get_setting_categories():
     """获取设定分类列表"""
     if not project_context.is_project_open():
         raise HTTPException(status_code=400, detail="没有打开的项目")
@@ -138,7 +136,7 @@ async def delete_setting_category(category_id: str):
 # ==================== 设定 CRUD API ====================
 
 @router.get("/settings/list")
-async def get_settings(work_id: str = Query(...)):
+async def get_settings():
     """获取设定列表"""
     if not project_context.is_project_open():
         raise HTTPException(status_code=400, detail="没有打开的项目")

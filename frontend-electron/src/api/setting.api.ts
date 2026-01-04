@@ -1,5 +1,6 @@
 /**
  * 设定管理 API
+ * 本地项目架构 - 不需要workId
  */
 
 import { apiClient } from './client'
@@ -9,10 +10,8 @@ import { apiClient } from './client'
 /**
  * 获取设定分组列表
  */
-export const getSettingCategories = async (workId: string) => {
-  const response = await apiClient.get('/api/setting-categories', {
-    params: { work_id: workId }
-  })
+export const getSettingCategories = async () => {
+  const response = await apiClient.get('/api/setting-categories')
   return response.data?.data || []
 }
 
@@ -21,7 +20,6 @@ export const getSettingCategories = async (workId: string) => {
  */
 export const createSettingCategory = async (data: {
   name: string
-  work_id: string
   order: number
 }) => {
   const response = await apiClient.post('/api/setting-categories', data)
@@ -49,10 +47,8 @@ export const deleteSettingCategory = async (categoryId: string) => {
 /**
  * 获取设定列表
  */
-export const getSettings = async (workId: string) => {
-  const response = await apiClient.get('/api/settings/list', {
-    params: { work_id: workId }
-  })
+export const getSettings = async () => {
+  const response = await apiClient.get('/api/settings/list')
   return response.data?.data || { items: [], total: 0 }
 }
 
@@ -69,7 +65,6 @@ export const getSetting = async (settingId: string) => {
  */
 export const createSetting = async (data: {
   name: string
-  work_id: string
   category_id: string
 }) => {
   const response = await apiClient.post('/api/settings', data)
@@ -96,4 +91,22 @@ export const updateSettingField = async (
 export const deleteSetting = async (settingId: string) => {
   const response = await apiClient.delete(`/api/settings/${settingId}`)
   return response.data?.data
+}
+
+// ==================== 世界观重建 API ====================
+
+/**
+ * 触发世界观重建
+ */
+export const rebuildWorldbuilding = async () => {
+  const response = await apiClient.post('/api/worldbuilding/rebuild')
+  return response.data
+}
+
+/**
+ * 获取重建状态
+ */
+export const getWorldbuildingStatus = async () => {
+  const response = await apiClient.get('/api/worldbuilding/status')
+  return response.data
 }
