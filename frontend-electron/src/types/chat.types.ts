@@ -39,22 +39,27 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   timestamp: string
-  
+
   // Assistant 消息的额外信息
   phases?: PhaseInfo[]
   reasoning_chain?: ReasoningStep[]
   duration_ms?: number
   session_id?: string
-  
+
+  // 🔥 Token消耗统计
+  tokens_used?: number  // 总tokens消耗
+  prompt_tokens?: number  // 输入tokens
+  completion_tokens?: number  // 输出tokens
+
   // 流式状态
   isStreaming?: boolean  // 是否正在流式输出
-  
+
   // 思考过程（可折叠）
   thinkingProcess?: string  // 意图分析思考
   planningProcess?: string  // 任务规划思考
   isThinkingCollapsed?: boolean  // 思考过程是否折叠
   isPlanningCollapsed?: boolean  // 规划过程是否折叠
-  
+
   // 工具执行列表（按顺序展示）
   toolExecutions?: ToolExecution[]
 }
@@ -94,22 +99,22 @@ export const PhaseIcons: Record<Phase, string> = {
  */
 export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
   if (events.length === 0) return null
-  
+
   const firstEvent = events[0]
   if (firstEvent.type !== 'session_start') return null
-  
+
   const phases: PhaseInfo[] = []
   const reasoning_chain: ReasoningStep[] = []
   let currentPhase: PhaseInfo | null = null
   let textContent = ''
   let duration_ms = 0
-  
+
   for (const event of events) {
     switch (event.type) {
       case 'session_start':
         // 初始化
         break
-        
+
       case 'phase_start':
         // 开始新阶段
         if (currentPhase) {
@@ -124,7 +129,7 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
           reasoningSteps: []
         }
         break
-        
+
       case 'phase_complete':
         // 完成当前阶段
         if (currentPhase && currentPhase.name === event.phase) {
@@ -132,7 +137,7 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
           currentPhase.endTime = event.timestamp
         }
         break
-        
+
       case 'reasoning_step':
         // 添加推理步骤
         const reasoningStep: ReasoningStep = {
@@ -149,7 +154,7 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
           currentPhase.reasoningSteps.push(reasoningStep)
         }
         break
-        
+
       case 'tool_complete':
         // 添加工具执行结果
         const toolExecution: ToolExecution = {
@@ -166,7 +171,7 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
           currentPhase.tools.push(toolExecution)
         }
         break
-        
+
       case 'text_chunk':
       case 'final_summary':
         // 累积文本内容
@@ -174,7 +179,7 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
           textContent += event.content
         }
         break
-        
+
       case 'session_end':
         // 会话结束
         if (currentPhase) {
@@ -185,12 +190,12 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
         break
     }
   }
-  
+
   // 如果还有未完成的阶段，也添加进去
   if (currentPhase) {
     phases.push(currentPhase)
   }
-  
+
   return {
     id: firstEvent.session_id || `msg_${Date.now()}`,
     role: 'assistant',

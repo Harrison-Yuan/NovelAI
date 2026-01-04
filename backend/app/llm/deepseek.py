@@ -77,6 +77,11 @@ class DeepSeekProvider(LLMProvider):
     ) -> AsyncGenerator[str, None]:
         """DeepSeek 流式聊天完成"""
         
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        
+        # 获取当前session_id用于token统计
+        session_id = get_current_session()
+        
         # 转换消息格式
         api_messages = [
             {"role": msg.role, "content": msg.content}
@@ -90,6 +95,7 @@ class DeepSeekProvider(LLMProvider):
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,  # 启用流式
+            "stream_options": {"include_usage": True},  # 🔥 请求返回usage信息
             **kwargs
         }
         
@@ -126,6 +132,17 @@ class DeepSeekProvider(LLMProvider):
                         
                         try:
                             data = json.loads(data_str)
+                            
+                            # 🔥 检查并累积usage信息（流式结束时返回）
+                            if "usage" in data and session_id:
+                                usage = data["usage"]
+                                prompt_tokens = usage.get("prompt_tokens", 0)
+                                completion_tokens = usage.get("completion_tokens", 0)
+                                get_token_tracker().add_tokens(
+                                    session_id, 
+                                    prompt_tokens=prompt_tokens,
+                                    completion_tokens=completion_tokens
+                                )
                             
                             # 提取内容
                             if "choices" in data and len(data["choices"]) > 0:

@@ -422,7 +422,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const completedMessage: ChatMessage = {
           ...currentMessageRef.current,
           isStreaming: false,
-          duration_ms: event.total_duration_ms || 0
+          duration_ms: event.total_duration_ms || 0,
+          // 🔥 添加token消耗统计
+          tokens_used: (event as any).tokens_used || 0,
+          prompt_tokens: (event as any).prompt_tokens || 0,
+          completion_tokens: (event as any).completion_tokens || 0
         }
 
         // 通知消息完成

@@ -1,0 +1,131 @@
+"""
+Token 使用统计追踪器
+
+用于在Agent执行期间累积token消耗，并在session_end事件中返回给前端
+"""
+
+from typing import Dict, Optional
+from threading import Lock
+from dataclasses import dataclass, field
+from contextvars import ContextVar
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+# 使用ContextVar来支持并发的session_id追踪
+_current_session_id: ContextVar[Optional[str]] = ContextVar('current_session_id', default=None)
+
+
+def set_current_session(session_id: str):
+    """设置当前会话ID（用于token统计）"""
+    _current_session_id.set(session_id)
+
+
+def get_current_session() -> Optional[str]:
+    """获取当前会话ID"""
+    return _current_session_id.get()
+
+
+def clear_current_session():
+    """清除当前会话ID"""
+    _current_session_id.set(None)
+
+
+@dataclass
+class SessionTokenStats:
+    """单个会话的token统计"""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+    
+    def add(self, prompt_tokens: int = 0, completion_tokens: int = 0):
+        """累加tokens"""
+        self.prompt_tokens += prompt_tokens
+        self.completion_tokens += completion_tokens
+    
+    def reset(self):
+        """重置统计"""
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+
+class TokenTracker:
+    """
+    Token使用统计追踪器
+    
+    按session_id隔离统计，支持并发安全
+    """
+    
+    _instance: Optional['TokenTracker'] = None
+    _lock = Lock()
+    
+    def __new__(cls):
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._sessions: Dict[str, SessionTokenStats] = {}
+                    cls._instance._session_lock = Lock()
+        return cls._instance
+    
+    def start_session(self, session_id: str):
+        """开始新会话的统计"""
+        with self._session_lock:
+            self._sessions[session_id] = SessionTokenStats()
+            logger.debug(f"🎯 Token统计开始: session={session_id}")
+    
+    def add_tokens(self, session_id: str = None, prompt_tokens: int = 0, completion_tokens: int = 0):
+        """
+        为指定会话累加tokens
+        
+        Args:
+            session_id: 会话ID（如果为None，使用当前上下文的session_id）
+            prompt_tokens: 输入tokens
+            completion_tokens: 输出tokens
+        """
+        # 如果没有传session_id，使用ContextVar中的当前session
+        if session_id is None:
+            session_id = get_current_session()
+        
+        if session_id is None:
+            return  # 没有session_id则跳过统计
+        
+        with self._session_lock:
+            if session_id not in self._sessions:
+                self._sessions[session_id] = SessionTokenStats()
+            
+            self._sessions[session_id].add(prompt_tokens, completion_tokens)
+            stats = self._sessions[session_id]
+            logger.debug(f"💰 Token累加: session={session_id}, +{prompt_tokens}/{completion_tokens}, 总计={stats.total_tokens}")
+    
+    def get_stats(self, session_id: str) -> SessionTokenStats:
+        """获取会话的token统计"""
+        with self._session_lock:
+            return self._sessions.get(session_id, SessionTokenStats())
+    
+    def end_session(self, session_id: str) -> SessionTokenStats:
+        """
+        结束会话统计并返回最终数据
+        
+        同时清理会话数据以释放内存
+        """
+        with self._session_lock:
+            stats = self._sessions.pop(session_id, SessionTokenStats())
+            logger.info(f"📊 Token统计结束: session={session_id}, total={stats.total_tokens} (prompt={stats.prompt_tokens}, completion={stats.completion_tokens})")
+            return stats
+
+
+# 全局实例
+_token_tracker: Optional[TokenTracker] = None
+
+
+def get_token_tracker() -> TokenTracker:
+    """获取全局TokenTracker实例"""
+    global _token_tracker
+    if _token_tracker is None:
+        _token_tracker = TokenTracker()
+    return _token_tracker
+

@@ -27,8 +27,21 @@ export function MessageCard({
     isThinkingCollapsed = false,
     isPlanningCollapsed = false,
     isStreaming = false,
-    timestamp
+    timestamp,
+    tokens_used = 0  // 🔥 添加tokens
   } = message
+
+  // 🔥 格式化tokens显示
+  const formatTokens = (tokens: number) => {
+    if (tokens >= 1000) {
+      return `${(tokens / 1000).toFixed(1)}k`
+    }
+    return tokens.toString()
+  }
+
+  // DeepSeek价格：约5元/百万tokens
+  const PRICE_PER_MILLION_TOKENS_RMB = 5
+  const costRmb = (tokens_used / 1_000_000) * PRICE_PER_MILLION_TOKENS_RMB
 
   return (
     <div className="px-4 py-3 message-fade-in">
@@ -175,11 +188,19 @@ export function MessageCard({
           />
         ))}
 
-        {/* 时间戳 */}
-        <div className="text-[10px] text-muted-foreground/60">
-          {new Date(timestamp).toLocaleTimeString()}
+        {/* 🔥 时间戳和Token统计 */}
+        <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60">
+          <span>{new Date(timestamp).toLocaleTimeString()}</span>
+          {tokens_used > 0 && (
+            <span className="flex items-center gap-1">
+              <span className="text-blue-500">💰</span>
+              <span>{formatTokens(tokens_used)} tokens</span>
+              <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
+            </span>
+          )}
         </div>
       </div>
     </div>
   )
 }
+

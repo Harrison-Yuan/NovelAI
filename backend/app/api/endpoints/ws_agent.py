@@ -756,6 +756,11 @@ async def sse_event_generator(
     try:
         logger.info(f"Starting SSE stream: session={session_id}, user={user_id}")
         
+        # 🔥 设置当前session用于token统计
+        from app.llm.token_tracker import get_token_tracker, set_current_session, clear_current_session
+        set_current_session(session_id)
+        get_token_tracker().start_session(session_id)
+        
         # 确保工具已注册
         ensure_tools_registered()
         
@@ -1082,9 +1087,16 @@ async def sse_event_generator(
         else:
             logger.warning(f"⚠️ AI回复未保存: work_id={work_id}, final_output长度={len(final_output) if final_output else 0}")
         
-        # 发送 session_end 事件
+        # 发送 session_end 事件（包含token统计）
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
-        yield sse_event("session_end", total_duration_ms=int(total_duration))
+        token_stats = get_token_tracker().get_stats(session_id)
+        yield sse_event(
+            "session_end", 
+            total_duration_ms=int(total_duration),
+            tokens_used=token_stats.total_tokens,
+            prompt_tokens=token_stats.prompt_tokens,
+            completion_tokens=token_stats.completion_tokens
+        )
         
         
         logger.info(f"SSE stream completed: session={session_id}")
@@ -1099,6 +1111,12 @@ async def sse_event_generator(
     finally:
         # 清理 context store
         context_store.remove(session_id)
+        # 🔥 清理token追踪
+        try:
+            get_token_tracker().end_session(session_id)
+            clear_current_session()
+        except Exception as cleanup_error:
+            logger.warning(f"Token tracker cleanup error: {cleanup_error}")
         logger.debug(f"Cleaned up context for session: {session_id}")
 
 
