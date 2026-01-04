@@ -50,6 +50,29 @@ chapter_file = project_path / "chapters" / f"chapter_{order:03d}.md"
 - ✅ 向量索引是**可选的**
 - ✅ 如果不存在，降级为文本搜索
 
+## 任务规划文档 🆕
+
+### 存储位置
+```
+{project_path}/.novelai/task/{session_id}_{timestamp}.md
+```
+
+### 文件格式
+- **格式**：Markdown
+- **命名规范**：`{session_id}_{YYYYMMDD}_{HHMMSS}.md`
+- **内容结构**：任务规划模板（见 @task-planning.md）
+
+### 用途
+- Agent 回溯历史任务
+- 用户查看执行记录
+- 调试和分析
+
+### 访问方式
+```python
+project_path = project_context.get_project_path()
+task_dir = project_path / ".novelai" / "task"
+```
+
 ## 重要规则
 
 ### ✅ 必须遵守

@@ -39,67 +39,106 @@ async def load_memory_bank_context(
     try:
         from app.langgraph_agent.context_engine import get_context_engine
         
-        # 使用 ContextEngine 加载上下文
         context_engine = get_context_engine()
         context = context_engine.load_context(
             task_type=task_type,
             work_id=work_id,
             session_id=session_id,
-            layers=['core', 'domain']  # 暂时只加载核心和领域知识
+            layers=['core', 'domain']
         )
         
         if context:
             logger.info(f"📚 上下文加载成功: size={len(context)} bytes")
-            return context
         else:
-            logger.warning("⚠️ 上下文为空，使用降级方案")
-            return _load_legacy_context()
+            logger.warning("⚠️ 上下文为空")
+        
+        return context or ""
     
     except Exception as e:
         logger.error(f"❌ 上下文加载失败: {e}")
-        return _load_legacy_context()
+        return ""
 
 
-def _load_legacy_context() -> str:
-    """降级方案：使用旧的加载方式"""
+# ==================== 工作流路由 ====================
+
+# 关键词映射表
+WORKFLOW_KEYWORDS = {
+    "generation": ["续写", "生成", "写一段", "帮我写", "继续写", "创作内容", "写下去"],
+    "polishing": ["润色", "优化", "改写", "美化", "修饰", "提升语言", "润色一下"],
+    "creation": ["新建小说", "新建作品", "开始创作", "新故事", "创建项目", "新开小说"],
+    "consistency": ["检测", "分析矛盾", "逻辑问题", "一致性", "校验", "有没有bug", "检查矛盾"],
+    "query": ["查询", "有哪些", "是什么", "第几章", "告诉我", "介绍", "什么关系", "谁是"],
+    "editing": ["修改", "删除", "移动", "重命名", "更新", "改一下", "把这段"],
+}
+
+
+def route_to_workflow(user_input: str) -> str:
+    """根据用户输入路由到对应工作流
+    
+    Args:
+        user_input: 用户输入文本
+        
+    Returns:
+        工作流类型: generation/polishing/creation/consistency/query/editing
+    """
+    user_input_lower = user_input.lower()
+    
+    # 按优先级匹配（creation > generation > polishing > consistency > editing > query）
+    priority_order = ["creation", "generation", "polishing", "consistency", "editing", "query"]
+    
+    for workflow_type in priority_order:
+        keywords = WORKFLOW_KEYWORDS.get(workflow_type, [])
+        for kw in keywords:
+            if kw in user_input_lower:
+                logger.info(f"🎯 工作流路由: '{kw}' → {workflow_type}")
+                return workflow_type
+    
+    # 默认返回查询
+    logger.info(f"🎯 工作流路由: 默认 → query")
+    return "query"
+
+
+def load_workflow(workflow_type: str) -> str:
+    """加载指定工作流文档
+    
+    Args:
+        workflow_type: 工作流类型
+        
+    Returns:
+        工作流文档内容
+    """
     try:
         current_file = Path(__file__)
         backend_root = current_file.parent.parent.parent.parent
-        memory_bank_dir = backend_root / 'memory-bank' / 'core'
+        workflow_path = backend_root / 'memory-bank' / 'workflows' / f'@{workflow_type}.md'
         
-        if not memory_bank_dir.exists():
-            logger.warning(f"⚠️ memory-bank/core 目录不存在: {memory_bank_dir}")
-            return ""
-        
-        context_parts = []
-        docs = [
-            '@agent-rules.md',
-            '@data-sources.md',
-            '@tool-contracts.md',
-            '@architectural-guardrails.md'
-        ]
-        
-        for doc_name in docs:
-            doc_path = memory_bank_dir / doc_name
-            if doc_path.exists():
-                with open(doc_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                    context_parts.append(f"## {doc_name}\n\n{content}\n")
-                    logger.info(f"✅ 加载 memory-bank 文档: {doc_name}")
-            else:
-                logger.warning(f"⚠️ memory-bank 文档不存在: {doc_name}")
-        
-        if context_parts:
-            full_context = "\n".join(context_parts)
-            logger.info(f"📚 降级方案加载完成，共 {len(context_parts)} 个文档")
-            return full_context
+        if workflow_path.exists():
+            with open(workflow_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                logger.info(f"📋 加载工作流: @{workflow_type}.md")
+                return content
         else:
-            logger.warning("⚠️ 没有加载到任何 memory-bank 文档")
+            logger.warning(f"⚠️ 工作流文件不存在: {workflow_path}")
             return ""
             
     except Exception as e:
-        logger.error(f"❌ 降级方案加载失败: {e}")
+        logger.error(f"❌ 加载工作流失败: {e}")
         return ""
+
+
+async def load_workflow_context(user_input: str) -> tuple[str, str]:
+    """根据用户输入加载对应工作流上下文
+    
+    Args:
+        user_input: 用户输入
+        
+    Returns:
+        (workflow_type, workflow_content)
+    """
+    workflow_type = route_to_workflow(user_input)
+    workflow_content = load_workflow(workflow_type)
+    
+    return workflow_type, workflow_content
 
 
 
@@ -159,6 +198,10 @@ class AnalysisAndPlanning:
                 work_id=work_id
             )
             
+            # 🔥 加载对应工作流
+            workflow_type, workflow_content = await load_workflow_context(user_input)
+            logger.info(f"📋 当前工作流: {workflow_type}")
+            
             # 构建工具描述（包含参数schema）
             tools_desc = []
             for tool in available_tools:
@@ -199,89 +242,29 @@ class AnalysisAndPlanning:
             # 🔥 加载 memory-bank 上下文
             memory_bank_context = await load_memory_bank_context()
             
+            # 🔥 优化结构：静态内容在前（可缓存），动态内容在后
+            # DeepSeek 会缓存 system prompt 的前缀部分，前缀越稳定缓存命中率越高
             system_prompt = f"""你是一个智能任务规划助手。你需要理解用户需求并规划具体的执行任务。
 
-## 📚 系统知识库 (memory-bank)
+# ═══════════════════════════════════════════════════════════
+# Part 1: 静态内容（每次相同，可被 DeepSeek 缓存）
+# ═══════════════════════════════════════════════════════════
+
+## 📚 系统知识库
 
 {memory_bank_context}
 
-**你必须严格遵守以上所有规则和契约！**
-
 ---
 
-## 🎯 ReAct 模式：思考-行动-观察循环
-
-**核心原则**：先看地图再找路
-
-你必须遵循以下循环模式：
-
-1. **思考（Thought）**：分析当前状况，思考下一步应该做什么
-   - 我现在知道什么？
-   - 我还需要知道什么？
-   - 下一步应该做什么？
-
-2. **行动（Action）**：选择合适的工具执行操作
-   - 优先使用查询工具获取信息（如 get_chapter_tree）
-   - 基于获取的信息再执行具体操作
-
-3. **观察（Observation）**：分析工具执行结果
-   - 工具返回了什么信息？
-   - 这些信息是否足够？
-   - 是否需要继续执行其他操作？
-
-**示例流程**：
-```
-用户请求：“更新最后一章的内容”
-
-思考：我需要先知道最后一章是第几章
-行动：使用 get_chapter_tree 获取章节树
-观察：得知共10章，最后一章是第10章
-
-思考：现在我知道了章节信息，可以执行更新操作
-行动：使用 update_chapter_content 更新第10章
-观察：更新成功
-```
-
-**关键规则**：
-- ✅ 先查询信息，再执行操作
-- ✅ 使用 get_chapter_tree 了解章节结构
-- ✅ 基于实际数据做决策
-- ❌ 不要盲目猜测章节编号
-- ❌ 不要跳过信息收集步骤
-
-## 📋 分析流程
-
-请按以下三个阶段进行思考，并在最后输出JSON格式的结果：
-
-### 阶段1: 理解用户意图
-- 用户想要做什么？（核心目标）
-- 这是什么类型的请求？（信息获取/内容生成/结构管理）
-- 有哪些明确的需求？
-- 有哪些隐含的需求？
-- 有什么约束条件？
-- **是否需要先查询信息？**（ReAct 思考）
-
-### 阶段2: 制定执行策略
-- 需要使用哪些工具？
-- **第一步应该查询什么信息？**（ReAct 行动）
-- 工具的执行顺序是什么？（顺序/并行）
-- 为什么选择这个策略？
-- 有什么潜在风险？
-
-### 阶段3: 规划具体任务
-- 每个任务具体做什么？
-- 需要什么参数？
-- 任务之间的依赖关系？
-- 如何确保成功？
-- **是否遵循了“先查询后操作”的原则？**（ReAct 验证）
-
-## 🛠️ 可用工具
+## �️ 可用工具
 
 {tools_text}
 
+---
+
 ## 📤 输出格式
 
-请在思考完成后，输出以下JSON格式：
+请输出以下 JSON 格式：
 
 ```json
 {{
@@ -307,107 +290,19 @@ class AnalysisAndPlanning:
       "dependencies": []
     }}
   ],
-  "reasoning": "完整的推理过程（包含三个阶段的思考）"
+  "reasoning": "完整的推理过程"
 }}
 ```
 
-## ⚠️ 重要规则
+**注意**：如果任务参数依赖前置任务结果，使用 `PLACEHOLDER_参数名_FROM_TASK_N` 格式。
 
-1. **项目隔离**: Agent 只能操作当前打开的项目目录
-   
-2. **参数完整性**: 确保所有工具参数都正确设置
+# ═══════════════════════════════════════════════════════════
+# Part 2: 动态内容（根据用户意图变化，放在最后）
+# ═══════════════════════════════════════════════════════════
 
-3. **依赖关系**: 如果任务B需要任务A的结果，在dependencies中标注任务A的索引（从0开始）
+## 📋 当前工作流: {workflow_type}
 
-4. **简洁高效**: 避免不必要的任务，直接达成目标
-
-## 🔗 依赖关系说明
-
-**dependencies数组**用于标注任务之间的依赖关系：
-
-- **空数组 `[]`**: 该任务不依赖其他任务，可以立即执行
-- **包含索引 `[0]`**: 该任务依赖第0个任务（tasks数组的第一个任务）
-- **多个依赖 `[0, 1]`**: 该任务依赖第0和第1个任务
-
-## ⚠️ 关键规则：参数依赖处理
-
-**如果任务B的参数需要从任务A的结果中获取**：
-
-1. **优先方案**：直接使用具体值（如果能推断出来）
-   - 示例：chapter_order 设置为 1
-   - dependencies 设置为空数组
-
-2. **次选方案**：使用 PLACEHOLDER_参数名_FROM_TASK_N 格式
-   - 示例：chapter_id 设置为 "PLACEHOLDER_CHAPTER_ID_FROM_TASK_0"
-   - dependencies 设置为 [0]
-
-3. **禁止使用描述性字符串**
-   - 错误示例：chapter_id 设置为 "需要从任务0的结果中获取"
-   - 这种格式系统无法解析
-
-
-**示例1 - 查询最后一章（推荐）**:
-```json
-{{
-  "tasks": [
-    {{
-      "description": "获取章节树，确定章节总数",
-      "tool_name": "get_chapter_tree",
-      "tool_args": {{}},
-      "dependencies": []
-    }},
-    {{
-      "description": "获取最后一章详情",
-      "tool_name": "get_chapter_detail",
-      "tool_args": {{
-        "chapter_order": "PLACEHOLDER_LAST_CHAPTER_ORDER_FROM_TASK_0"
-      }},
-      "dependencies": [0]
-    }}
-  ]
-}}
-```
-
-**示例2 - 并行执行**:
-```json
-{{
-  "tasks": [
-    {{
-      "description": "查询人物信息",
-      "tool_name": "query_characters",
-      "dependencies": []  // 可并行
-    }},
-    {{
-      "description": "查询事件信息",
-      "tool_name": "query_events",
-      "dependencies": []  // 可并行
-    }}
-  ]
-}}
-```
-
-**示例3 - 复杂依赖**:
-```json
-{{
-  "tasks": [
-    {{
-      "description": "获取章节ID",
-      "tool_name": "list_chapters",
-      "dependencies": []
-    }},
-    {{
-      "description": "读取章节内容",
-      "tool_name": "get_chapter_content",
-      "dependencies": [0]
-    }},
-    {{
-      "description": "分析章节内容",
-      "tool_name": "analyze_content",
-      "dependencies": [1]  // 依赖任务1
-    }}
-  ]
-}}
-```
+{workflow_content}
 """
             
             # 📚 获取章节数量信息（扫描文件系统，与 get_chapter_tree 保持一致）

@@ -101,16 +101,16 @@ class ContextEngine:
         """加载核心规则（L0）
         
         包含：
-        - @agent-rules.md
-        - @data-sources.md
-        - @tool-contracts.md
-        - @architectural-guardrails.md
+        - @agent-rules.md     - Agent行为规则
+        - @data-sources.md    - 数据来源规范
+        - @tool-contracts.md  - 工具契约
+        - @task-planning.md   - 任务规划规则(含OODA)
         """
         core_docs = [
             '@agent-rules.md',
             '@data-sources.md',
             '@tool-contracts.md',
-            '@architectural-guardrails.md'
+            '@task-planning.md',
         ]
         
         parts = []
