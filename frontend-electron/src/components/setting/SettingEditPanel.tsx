@@ -3,7 +3,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
-import { X } from 'lucide-react'
+import { X, BookOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -14,6 +14,8 @@ export interface Setting {
   name: string
   categoryId: string
   content?: string
+  source_chapters?: number[]
+  importance?: number
 }
 
 interface SettingEditPanelProps {
@@ -58,6 +60,17 @@ export function SettingEditPanel({
     }
   }, [])
 
+  // 格式化章节列表
+  const formatChapters = (chapters: number[] | undefined) => {
+    if (!chapters || chapters.length === 0) return '暂无'
+    // 只显示前10个，如果超过10个显示"等x章"
+    const display = chapters.slice(0, 10).join(', ')
+    if (chapters.length > 10) {
+      return `${display} 等${chapters.length}章`
+    }
+    return display
+  }
+
   return (
     <div className="w-[400px] bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 */}
@@ -80,7 +93,7 @@ export function SettingEditPanel({
         <div className="p-4 space-y-4">
           {/* 设定名称 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">
               设定名称
             </label>
             <Input
@@ -92,22 +105,45 @@ export function SettingEditPanel({
 
           {/* 设定内容 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">
               设定内容
             </label>
             <Textarea
               value={editedSetting.content || ''}
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleFieldChange('content', e.target.value)}
               placeholder="输入设定内容..."
-              rows={15}
+              rows={8}
               className="font-mono text-sm"
             />
           </div>
+
+          {/* 出现章节 */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              <BookOpen className="w-3.5 h-3.5 inline-block mr-1" />
+              出现章节
+            </label>
+            <div className="text-sm text-gray-600 bg-gray-50 rounded-md p-2">
+              第 {formatChapters(editedSetting.source_chapters)} 章
+            </div>
+          </div>
+
+          {/* 重要性 */}
+          {editedSetting.importance && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                重要性
+              </label>
+              <div className="text-sm text-gray-600">
+                {editedSetting.importance}/10
+              </div>
+            </div>
+          )}
         </div>
       </ScrollArea>
 
       {/* 底部提示 */}
-      <div className="flex-none p-4 border-t border-gray-200 bg-gray-50">
+      <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
         <p className="text-xs text-gray-500 text-center">
           💡 修改会自动保存
         </p>
