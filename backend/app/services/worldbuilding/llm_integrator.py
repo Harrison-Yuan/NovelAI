@@ -196,9 +196,7 @@ def _parse_json_response(content: str) -> List[Dict[str, Any]]:
         try:
             return json.loads(json_str)
         except json.JSONDecodeError:
-            fixed = _try_fix_truncated_json(json_str)
-            if fixed:
-                return fixed
+            pass
     
     # 尝试提取JSON数组
     json_match = re.search(r'\[[\s\S]*\]', content)
@@ -206,40 +204,10 @@ def _parse_json_response(content: str) -> List[Dict[str, Any]]:
         try:
             return json.loads(json_match.group())
         except json.JSONDecodeError:
-            fixed = _try_fix_truncated_json(json_match.group())
-            if fixed:
-                return fixed
+            pass
     
     logger.error(f"无法解析LLM响应: {content[:500]}")
     raise ValueError("无法解析LLM响应为JSON")
-
-
-def _try_fix_truncated_json(json_str: str) -> List[Dict[str, Any]]:
-    """尝试修复被截断的JSON数组"""
-    objects = []
-    depth = 0
-    start = None
-    
-    for i, char in enumerate(json_str):
-        if char == '{':
-            if depth == 0:
-                start = i
-            depth += 1
-        elif char == '}':
-            depth -= 1
-            if depth == 0 and start is not None:
-                try:
-                    obj = json.loads(json_str[start:i+1])
-                    objects.append(obj)
-                except:
-                    pass
-                start = None
-    
-    if objects:
-        logger.warning(f"⚠️ JSON被截断，成功解析 {len(objects)} 个完整对象")
-        return objects
-    
-    return None
 
 
 async def rebuild_worldbuilding(project_path=None) -> int:
