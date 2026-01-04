@@ -1,113 +1,240 @@
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
+"""
+世界观规则设定API
 
-from app.api.deps import get_db, get_current_user, TokenUser
-from app.schemas.base import ApiResponse
-from app.models import User
+提供CRUD操作和rebuild功能
+"""
 
-router = APIRouter()
+from fastapi import APIRouter, HTTPException, BackgroundTasks
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
 
-@router.post("/elements", response_model=ApiResponse)
-def create_world_element(
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    创建世界观元素
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
+from app.core.logging_config import get_logger
+from app.services.project.project_context import project_context
+
+logger = get_logger(__name__)
+
+
+router = APIRouter(tags=["worldbuilding"])
+
+
+# ==================== Pydantic Models ====================
+
+class ConceptCreate(BaseModel):
+    """创建concept请求"""
+    name: str = Field(..., description="名称")
+    category: str = Field(..., description="分类")
+    description: str = Field("", description="描述")
+    importance: int = Field(5, ge=1, le=10, description="重要性")
+    parent_name: Optional[str] = Field(None, description="父级名称")
+    source_chapters: List[int] = Field(default_factory=list, description="来源章节")
+
+
+class ConceptUpdate(BaseModel):
+    """更新concept请求"""
+    description: Optional[str] = None
+    importance: Optional[int] = Field(None, ge=1, le=10)
+    parent_name: Optional[str] = None
+    category: Optional[str] = None
+    source_chapters: Optional[List[int]] = None
+
+
+class WorldbuildingResponse(BaseModel):
+    """完整世界观响应"""
+    success: bool
+    total: int
+    categories: List[str]
+    concepts: List[Dict[str, Any]]
+
+
+# ==================== API Endpoints ====================
+
+@router.get("", response_model=WorldbuildingResponse)
+async def get_worldbuilding():
+    """获取完整世界观设定"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
     
-    return ApiResponse(
-        success=True,
-        message="创建世界观元素成功",
-        data={"id": 1}
-    )
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        
+        db = WorldbuildingDB()
+        concepts = db.get_all()
+        categories = db.get_categories()
+        
+        return {
+            "success": True,
+            "total": len(concepts),
+            "categories": categories,
+            "concepts": concepts
+        }
+    except Exception as e:
+        logger.error(f"获取世界观设定失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/elements", response_model=ApiResponse)
-def get_world_elements(
-    work_id: int,
-    element_type: Optional[str] = None,
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取世界观元素列表
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="获取世界观元素列表成功",
-        data={"items": [], "total": 0}
-    )
 
-@router.get("/elements/{element_id}", response_model=ApiResponse)
-def get_world_element(
-    element_id: int,
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取世界观元素详情
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
+@router.get("/category/{category}")
+async def get_by_category(category: str):
+    """按分类获取"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
     
-    return ApiResponse(
-        success=True,
-        message="获取世界观元素详情成功",
-        data={"id": element_id, "name": "示例世界观元素"}
-    )
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        
+        db = WorldbuildingDB()
+        concepts = db.get_by_category(category)
+        
+        return {
+            "success": True,
+            "category": category,
+            "total": len(concepts),
+            "concepts": concepts
+        }
+    except Exception as e:
+        logger.error(f"按分类获取失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
-@router.put("/elements/{element_id}", response_model=ApiResponse)
-def update_world_element(
-    element_id: int,
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    更新世界观元素
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
-    
-    return ApiResponse(
-        success=True,
-        message="更新世界观元素成功",
-        data={"id": element_id}
-    )
 
-@router.delete("/elements/{element_id}", response_model=ApiResponse)
-def delete_world_element(
-    element_id: int,
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    删除世界观元素
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
+@router.get("/concept/{name}")
+async def get_concept(name: str):
+    """获取单个concept"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
     
-    return ApiResponse(
-        success=True,
-        message="删除世界观元素成功",
-        data=None
-    )
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        
+        db = WorldbuildingDB()
+        concept = db.get_by_name(name)
+        
+        if not concept:
+            raise HTTPException(status_code=404, detail=f"未找到: {name}")
+        
+        return {"success": True, "concept": concept}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取concept失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/map/{work_id}", response_model=ApiResponse)
-def get_world_map(
-    work_id: int,
-    db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取世界地图数据
-    """
-    # 这里只是占位代码，实际实现时需要添加业务逻辑
+
+@router.post("/concept")
+async def create_concept(data: ConceptCreate):
+    """创建concept"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
     
-    return ApiResponse(
-        success=True,
-        message="获取世界地图数据成功",
-        data={"map_data": {}, "locations": []}
-    ) 
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
+        
+        db = WorldbuildingDB()
+        concept_id = db.add_concept(data.model_dump())
+        
+        # 重新生成MD视图
+        all_concepts = db.get_all()
+        generate_worldbuilding_markdown(all_concepts)
+        
+        return {"success": True, "id": concept_id, "message": f"已创建: {data.name}"}
+    except Exception as e:
+        logger.error(f"创建concept失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/concept/{name}")
+async def update_concept(name: str, data: ConceptUpdate):
+    """更新concept"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
+    
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
+        
+        db = WorldbuildingDB()
+        updates = {k: v for k, v in data.model_dump().items() if v is not None}
+        
+        if not updates:
+            return {"success": True, "message": "没有需要更新的内容"}
+        
+        success = db.update_concept(name, updates)
+        
+        if not success:
+            raise HTTPException(status_code=404, detail=f"未找到: {name}")
+        
+        # 重新生成MD视图
+        all_concepts = db.get_all()
+        generate_worldbuilding_markdown(all_concepts)
+        
+        return {"success": True, "message": f"已更新: {name}"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"更新concept失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/concept/{name}")
+async def delete_concept(name: str):
+    """删除concept"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
+    
+    try:
+        from app.services.worldbuilding.db import WorldbuildingDB
+        from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
+        
+        db = WorldbuildingDB()
+        success = db.delete_concept(name)
+        
+        if not success:
+            raise HTTPException(status_code=404, detail=f"未找到: {name}")
+        
+        # 重新生成MD视图
+        all_concepts = db.get_all()
+        generate_worldbuilding_markdown(all_concepts)
+        
+        return {"success": True, "message": f"已删除: {name}"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除concept失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/rebuild")
+async def rebuild_worldbuilding(background_tasks: BackgroundTasks):
+    """重建世界观设定（从L1聚合并LLM整合）"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
+    
+    async def do_rebuild():
+        try:
+            from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding as rebuild
+            await rebuild()
+        except Exception as e:
+            logger.error(f"重建失败: {e}", exc_info=True)
+    
+    background_tasks.add_task(do_rebuild)
+    
+    return {"success": True, "message": "重建任务已启动，请稍后刷新查看结果"}
+
+
+@router.get("/markdown")
+async def get_markdown():
+    """获取MD视图内容（供Agent查询）"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="没有打开的项目")
+    
+    try:
+        from app.services.worldbuilding.md_generator import get_worldbuilding_markdown
+        
+        content = get_worldbuilding_markdown()
+        
+        if not content:
+            return {"success": True, "content": "# 世界观规则设定\n\n> 暂无数据，请先执行rebuild"}
+        
+        return {"success": True, "content": content}
+    except Exception as e:
+        logger.error(f"获取MD失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

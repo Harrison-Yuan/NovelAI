@@ -176,6 +176,19 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "战斗场景的章节"
         ]
     ),
+    
+    # === 世界观设定层（1个）===
+    "query_worldbuilding_local": ToolMetadata(
+        name="query_worldbuilding_local",
+        display_name="查询世界观设定",
+        description="查询世界观规则设定（本地），包括等级体系、势力、规则等",
+        category="世界观设定层",
+        examples=[
+            "查询武者等级体系",
+            "查询势力组织",
+            "查询世界观规则"
+        ]
+    ),
 }
 
 
@@ -220,6 +233,7 @@ def register_all_tools():
     )
     from app.novel_tools.editor_api_tool import editor_api_tool
     from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
+    from app.tools.worldbuilding.query_tool import query_worldbuilding_local  # 🔥 本地世界观查询
     
     registry = get_tool_registry()
     
@@ -249,6 +263,7 @@ def register_all_tools():
         code_interpreter_tool,
         editor_api_tool,  # 🔥 新增：通用 API 调用工具
         search_chapters_semantic,  # 🔥 新增：语义搜索工具
+        query_worldbuilding_local,  # 🔥 新增：本地世界观查询
     ]
     
     registered_count = 0
