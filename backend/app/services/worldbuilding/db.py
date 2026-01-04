@@ -41,7 +41,10 @@ class WorldbuildingDB:
         if not self.project_path:
             raise ValueError("没有打开的项目")
         
-        self.db_path = self.project_path / ".novelai" / "worldbuilding.db"
+        # 数据库放在 .novelai/worldbuilding/ 目录下
+        wb_dir = self.project_path / ".novelai" / "worldbuilding"
+        wb_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = wb_dir / "worldbuilding.db"
         self._ensure_db()
     
     def _ensure_db(self):
