@@ -65,8 +65,8 @@ async def integrate_concepts(markdown_input: str, model: str = None) -> List[Dic
     ]
     
     try:
-        # 非流式调用
-        response = await llm.chat(messages, temperature=0.3, max_tokens=8192)
+        # 非流式调用，增加max_tokens防止截断
+        response = await llm.chat(messages, temperature=0.3, max_tokens=16384)
         content = response.content
         
         # 解析JSON
@@ -82,31 +82,74 @@ async def integrate_concepts(markdown_input: str, model: str = None) -> List[Dic
 
 def _parse_json_response(content: str) -> List[Dict[str, Any]]:
     """解析LLM返回的JSON"""
+    import re
+    
+    # 清理内容
+    content = content.strip()
+    
     # 尝试直接解析
     try:
         return json.loads(content)
     except json.JSONDecodeError:
         pass
     
-    # 尝试提取JSON块
-    import re
+    # 尝试从代码块中提取（优先处理```json块）
+    code_block_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', content)
+    if code_block_match:
+        json_str = code_block_match.group(1).strip()
+        try:
+            return json.loads(json_str)
+        except json.JSONDecodeError:
+            # 可能被截断，尝试修复
+            fixed = _try_fix_truncated_json(json_str)
+            if fixed:
+                return fixed
+    
+    # 尝试提取JSON数组
     json_match = re.search(r'\[[\s\S]*\]', content)
     if json_match:
         try:
             return json.loads(json_match.group())
         except json.JSONDecodeError:
-            pass
-    
-    # 尝试从代码块中提取
-    code_block_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', content)
-    if code_block_match:
-        try:
-            return json.loads(code_block_match.group(1))
-        except json.JSONDecodeError:
-            pass
+            # 可能被截断，尝试修复
+            fixed = _try_fix_truncated_json(json_match.group())
+            if fixed:
+                return fixed
     
     logger.error(f"无法解析LLM响应: {content[:500]}")
     raise ValueError("无法解析LLM响应为JSON")
+
+
+def _try_fix_truncated_json(json_str: str) -> List[Dict[str, Any]]:
+    """尝试修复被截断的JSON数组"""
+    # 找到最后一个完整的对象
+    import re
+    
+    # 找所有完整的对象 {...}
+    objects = []
+    depth = 0
+    start = None
+    
+    for i, char in enumerate(json_str):
+        if char == '{':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif char == '}':
+            depth -= 1
+            if depth == 0 and start is not None:
+                try:
+                    obj = json.loads(json_str[start:i+1])
+                    objects.append(obj)
+                except:
+                    pass
+                start = None
+    
+    if objects:
+        logger.warning(f"⚠️ JSON被截断，成功解析 {len(objects)} 个完整对象")
+        return objects
+    
+    return None
 
 
 async def rebuild_worldbuilding(project_path=None) -> int:
