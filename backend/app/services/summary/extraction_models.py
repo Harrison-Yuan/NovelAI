@@ -156,9 +156,10 @@ class Conflict(BaseModel):
 
 
 class Concept(BaseModel):
-    """概念模型（规则设定）"""
+    """概念模型（规则设定）- 支持三级分类"""
     name: str = Field(..., description="概念名称")
-    category: str = Field(..., description="类别：势力/等级体系/世界观/规则/其他")
+    category: str = Field(..., description="一级分类：等级体系/空间地理/势力组织/种族物种/物品装备/能力系统/自然法则/历史时代/其他")
+    parent_name: Optional[str] = Field(default=None, description="父级设定名称（用于二级分类）")
     description: str = Field(..., max_length=50, description="描述（50字内）")
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
 
@@ -176,7 +177,7 @@ class L1ExtractionResult(BaseModel):
     entities: List[Entity] = Field(default_factory=list, description="实体列表")
     relations: List[Relation] = Field(default_factory=list, description="关系列表")
     summary: Summary = Field(..., description="章节摘要")
-    # 🔥 已删除 state_changes，状态变更统一在 Event.effects 中
+
     open_loops: List[OpenLoop] = Field(default_factory=list, description="伏笔列表")
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")

@@ -23,16 +23,16 @@ from app.services.project.project_context import project_context
 
 logger = get_logger(__name__)
 
-# 8个主分类
+# 8个主分类（中文）
 CATEGORIES = {
-    'hierarchy': '等级体系',
-    'space': '空间地理',
-    'faction': '势力组织',
-    'species': '种族物种',
-    'item': '物品装备',
-    'power': '能力系统',
-    'law': '自然法则',
-    'era': '历史时代',
+    '等级体系': '等级体系',
+    '空间地理': '空间地理',
+    '势力组织': '势力组织',
+    '种族物种': '种族物种',
+    '物品装备': '物品装备',
+    '能力系统': '能力系统',
+    '自然法则': '自然法则',
+    '历史时代': '历史时代',
     '其他': '其他'
 }
 
@@ -52,47 +52,38 @@ def normalize_category(category: str) -> str:
     if not category:
         return '其他'
     
-    # 支持中文和英文
-    category_lower = category.lower().strip()
+    category = category.strip()
     
-    # 英文到英文映射
-    if category_lower in CATEGORIES:
-        return category_lower
+    # 直接匹配中文分类
+    if category in CATEGORIES:
+        return category
     
-    # 中文到英文映射
-    cn_to_en = {
-        '等级体系': 'hierarchy',
-        '等级': 'hierarchy',
-        '境界': 'hierarchy',
-        '空间地理': 'space',
-        '空间': 'space',
-        '地理': 'space',
-        '地图': 'space',
-        '势力组织': 'faction',
-        '势力': 'faction',
-        '组织': 'faction',
-        '门派': 'faction',
-        '种族物种': 'species',
-        '种族': 'species',
-        '物种': 'species',
-        '怪兽': 'species',
-        '物品装备': 'item',
-        '物品': 'item',
-        '装备': 'item',
-        '能力系统': 'power',
-        '能力': 'power',
-        '功法': 'power',
-        '技能': 'power',
-        '自然法则': 'law',
-        '法则': 'law',
-        '规则': 'law',
-        '历史时代': 'era',
-        '历史': 'era',
-        '时代': 'era',
-        '世界观': 'law',
+    # 兼容旧的中文名称
+    legacy_map = {
+        '等级': '等级体系',
+        '境界': '等级体系',
+        '空间': '空间地理',
+        '地理': '空间地理',
+        '地图': '空间地理',
+        '势力': '势力组织',
+        '组织': '势力组织',
+        '门派': '势力组织',
+        '种族': '种族物种',
+        '物种': '种族物种',
+        '怪兽': '种族物种',
+        '物品': '物品装备',
+        '装备': '物品装备',
+        '能力': '能力系统',
+        '功法': '能力系统',
+        '技能': '能力系统',
+        '法则': '自然法则',
+        '规则': '自然法则',
+        '世界观': '自然法则',
+        '历史': '历史时代',
+        '时代': '历史时代',
     }
     
-    return cn_to_en.get(category, '其他')
+    return legacy_map.get(category, '其他')
 
 
 def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
