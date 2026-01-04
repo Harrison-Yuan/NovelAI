@@ -34,10 +34,10 @@ export interface Setting {
 }
 
 interface SettingPanelProps {
-  workId: string  // 当前作品ID
+  workId?: string  // 保留向后兼容，但不再使用
 }
 
-export function SettingPanel({ workId }: SettingPanelProps) {
+export function SettingPanel(_props: SettingPanelProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedSetting, setSelectedSetting] = useState<Setting | null>(null)
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
