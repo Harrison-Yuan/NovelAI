@@ -41,7 +41,7 @@ class ConceptAggregator:
         从所有L1索引收集concepts
         
         Returns:
-            所有concepts列表，每个包含source_chapter
+            所有concepts列表，每个包含source_chapters数组
         """
         all_concepts = []
         
@@ -65,7 +65,7 @@ class ConceptAggregator:
                 for concept in concepts:
                     concept_with_source = {
                         **concept,
-                        'source_chapter': chapter_num
+                        'source_chapters': [chapter_num]  # 使用数组
                     }
                     all_concepts.append(concept_with_source)
                 
