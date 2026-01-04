@@ -1162,7 +1162,7 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     
     processor = AnalysisAndPlanning()
     user_input = core.get("user_input", "")
-    context = core.get("novel_context", {})
+    context = core.get("novel_context") or {}  # 使用or确保不是None
     
     try:
         # 获取可用工具列表
