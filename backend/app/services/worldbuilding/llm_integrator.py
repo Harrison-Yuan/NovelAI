@@ -93,7 +93,8 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
     1. 按name去重，保留importance最高的
     2. 合并source_chapters
     3. 规范化category
-    4. 自动补全缺失的父级
+    4. 智能推断层级关系
+    5. 自动补全缺失的父级
     """
     by_name: Dict[str, Dict[str, Any]] = {}
     
@@ -129,6 +130,9 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
                 'source_chapters': c.get('source_chapters', [])
             }
     
+    # 智能推断层级关系
+    _infer_hierarchy(by_name)
+    
     # 自动补全缺失的父级
     parents_to_add = {}
     for c in by_name.values():
@@ -140,7 +144,7 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
                 'parent_name': None,
                 'description': f'{parent}',
                 'importance': 8,
-                'source_chapters': c.get('source_chapters', [])[:3]  # 只保留前3个章节
+                'source_chapters': c.get('source_chapters', [])[:3]
             }
     
     by_name.update(parents_to_add)
@@ -150,6 +154,65 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
     
     logger.info(f"📊 聚合完成: {len(concepts)} → {len(result)} 个concepts（补全 {len(parents_to_add)} 个父级）")
     return result
+
+
+def _infer_hierarchy(by_name: Dict[str, Dict[str, Any]]):
+    """
+    智能推断层级关系
+    
+    规则：
+    1. 等级体系：根据名称模式推断（如"战将"是"武者"的子级）
+    2. 势力组织：包含关系的推断
+    3. 种族物种：怪兽等级体系
+    """
+    # 等级体系关键词映射
+    hierarchy_patterns = {
+        '等级体系': {
+            # 武者等级
+            '武者': ['战士', '战将', '战神', '超级战神', '准武者', '学徒', '初级武者', '中级武者', '高级武者'],
+            '宇宙级': ['行星级', '恒星级', '宇宙级', '域主级', '界主级', '不朽'],
+            # 怪兽等级
+            '怪兽': ['兽兵', '兽将', '兽王', '兽皇', '兽兵级', '兽将级', '兽王级', '兽皇级'],
+        },
+        '种族物种': {
+            '怪兽': ['兽兵级怪兽', '兽将级怪兽', '兽王级怪兽', '兽皇级怪兽'],
+        }
+    }
+    
+    # 遍历所有concept，尝试推断parent
+    for name, concept in by_name.items():
+        if concept.get('parent_name'):
+            continue  # 已有parent_name，跳过
+        
+        category = concept.get('category', '')
+        
+        # 检查等级体系
+        if category in hierarchy_patterns:
+            for parent, children in hierarchy_patterns[category].items():
+                # 检查是否匹配子级模式
+                for child_pattern in children:
+                    if child_pattern in name or name in child_pattern:
+                        # 确保父级存在
+                        if parent in by_name:
+                            concept['parent_name'] = parent
+                            logger.debug(f"  推断层级: {name} → {parent}")
+                            break
+                if concept.get('parent_name'):
+                    break
+        
+        # 基于名称后缀推断（如"XX级"、"XX阶"）
+        if not concept.get('parent_name') and category == '等级体系':
+            # 检查是否包含级别后缀
+            suffixes = ['级', '阶', '层', '境', '期']
+            for suffix in suffixes:
+                if suffix in name and len(name) > 2:
+                    # 尝试找到基础名称
+                    base_candidates = ['武者', '怪兽', '战士', '修炼者']
+                    for base in base_candidates:
+                        if base in by_name and name != base:
+                            concept['parent_name'] = base
+                            break
+                    break
 
 
 async def rebuild_worldbuilding(project_path=None) -> int:
