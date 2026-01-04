@@ -42,8 +42,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     tool_results = list(core.get("task_results", {}).values())  # 从字典转为列表
     edit_operations = []  # 编辑操作已移除
     llm_response = core.get("final_output", "")
-    context = core.get("novel_context", {})
-    conversation_history = core.get("conversation_history", [])
+    context = core.get("novel_context") or {}  # 使用or确保不是None
+    conversation_history = core.get("conversation_history") or []
     
     try:
         # 🔥 提前获取 session_id，确保所有分支都能访问
