@@ -69,8 +69,11 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             # 使用流式调用
             output_chunks = []
+            from app.langgraph_agent.sse_helper import push_content
             async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=8192):
                 output_chunks.append(chunk)
+                # 🔥 实时推送 chunk 到前端
+                await push_content(chunk, index=len(output_chunks))
             
             final_output = "".join(output_chunks)
             
@@ -297,11 +300,14 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 使用流式调用
             output_chunks = []
             chunk_count = 0
+            from app.langgraph_agent.sse_helper import push_content
             async for chunk in llm.stream_chat(messages, temperature=temperature, max_tokens=8192):
                 output_chunks.append(chunk)
                 chunk_count += 1
+                # 🔥 实时推送 chunk 到前端
+                await push_content(chunk, index=chunk_count)
                 # 记录前5个和后5个chunk
-                if chunk_count <= 5 or chunk_count >= len(output_chunks) - 5:
+                if chunk_count <= 5:
                     logger.debug(f"Chunk {chunk_count}: '{chunk}' (len={len(chunk)})")
             
             final_output = "".join(output_chunks)

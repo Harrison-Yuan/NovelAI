@@ -374,18 +374,12 @@ async def reflect_and_improve_node(state: AgentState) -> Dict[str, Any]:
         logger.info(f"   失败原因: {len(failure_reasons)}个")
         logger.info(f"   改进建议: {len(recommendations)}条")
         
-        # 🔥 推送最终答案到前端
+        # 🔥 final_output 已在 output_streamer 中实时推送，这里只记录日志
         final_output = core.get("final_output", "")
         if final_output:
-            logger.info(f"📤 推送最终答案到前端: {len(final_output)} 字符")
-            from app.langgraph_agent.sse_helper import push_content
-            # 分块推送，模拟打字效果
-            chunk_size = 50
-            for i in range(0, len(final_output), chunk_size):
-                chunk = final_output[i:i+chunk_size]
-                await push_content(chunk, index=i//chunk_size)
+            logger.info(f"✅ 确认 final_output 已生成: {len(final_output)} 字符")
         else:
-            logger.warning("⚠️ 没有找到final_output，无法推送")
+            logger.warning("⚠️ final_output 为空")
         
         
         # 🔥 使用辅助函数更新状态，确保LangGraph正确传递
