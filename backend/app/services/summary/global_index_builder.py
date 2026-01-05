@@ -170,6 +170,20 @@ class GlobalIndexBuilder:
             
             threading.Thread(target=build_worldbuilding_async, daemon=True).start()
             
+            # 🔥 L1完成后填充核心大纲
+            logger.info(f"\n📋 填充核心大纲...")
+            try:
+                from app.services.outline.outline_builder import OutlineBuilder
+                outline_builder = OutlineBuilder(self.project_path)
+                outline = outline_builder.build_from_l1_list(
+                    l1_data_list=l1_data,
+                    project_id=self.work_id,
+                    title=""
+                )
+                logger.info(f"✅ 大纲填充完成: {len(outline.entities)} 实体, {len(outline.relations)} 关系")
+            except Exception as e:
+                logger.warning(f"⚠️ 大纲填充失败（不影响主流程）: {e}")
+            
             l2_arcs = await self._build_l2_layer(chapters, arc_size)
             
             # Phase 3: 构建 L3 层（全局大纲）
