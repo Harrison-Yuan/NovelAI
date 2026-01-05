@@ -89,13 +89,11 @@ class SlidingWindowManager:
         should_compress, reason = await self.should_compress(regular_messages)
         
         if should_compress:
-            logger.info(f"🗜️  触发压缩: {reason}")
-            await self.compress_session(session_id)
-            # 🔥 不要递归调用！重新读取最新数据
-            session_data = project_context.get_chat_history(session_id)
-            all_messages = session_data.get("messages", [])
-            summaries = [msg for msg in all_messages if msg.get("role") == "summary"]
-            regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
+            # 🔥 后台异步压缩，不阻塞当前请求
+            import asyncio
+            logger.info(f"🗜️  触发后台压缩: {reason}")
+            asyncio.create_task(self._background_compress(session_id))
+            # 继续使用当前数据，不等待压缩完成
         
         # 应用滑动窗口
         recent_messages = regular_messages[-self.max_window_size:]
@@ -144,6 +142,15 @@ class SlidingWindowManager:
         })
         
         logger.info(f"✅ 已压缩 {to_compress_count} 条消息为摘要")
+    
+    async def _background_compress(self, session_id: str):
+        """后台压缩会话（异步执行，不阻塞主请求）"""
+        try:
+            await self.compress_session(session_id)
+            logger.info(f"✅ 后台压缩完成: {session_id}")
+        except Exception as e:
+            # 后台任务失败不影响主流程，只记录日志
+            logger.warning(f"⚠️ 后台压缩失败: {e}", exc_info=True)
 
 
 # 全局单例
