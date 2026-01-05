@@ -68,6 +68,14 @@ class DeepSeekProvider(LLMProvider):
         if usage and session_id:
             prompt_tokens = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
+            # 🔥 DeepSeek 缓存监控
+            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+            if cache_hit > 0 or cache_miss > 0:
+                hit_rate = cache_hit / (cache_hit + cache_miss) * 100 if (cache_hit + cache_miss) > 0 else 0
+                from app.core.logging_config import get_logger
+                logger = get_logger(__name__)
+                logger.info(f"📊 DeepSeek Cache: hit={cache_hit}, miss={cache_miss}, rate={hit_rate:.1f}%")
             get_token_tracker().add_tokens(
                 session_id, 
                 prompt_tokens=prompt_tokens,
@@ -155,6 +163,14 @@ class DeepSeekProvider(LLMProvider):
                             if usage and session_id:
                                 prompt_tokens = usage.get("prompt_tokens", 0)
                                 completion_tokens = usage.get("completion_tokens", 0)
+                                # 🔥 DeepSeek 缓存监控
+                                cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+                                cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+                                if cache_hit > 0 or cache_miss > 0:
+                                    hit_rate = cache_hit / (cache_hit + cache_miss) * 100 if (cache_hit + cache_miss) > 0 else 0
+                                    from app.core.logging_config import get_logger
+                                    logger = get_logger(__name__)
+                                    logger.info(f"📊 DeepSeek Cache: hit={cache_hit}, miss={cache_miss}, rate={hit_rate:.1f}%")
                                 get_token_tracker().add_tokens(
                                     session_id, 
                                     prompt_tokens=prompt_tokens,
