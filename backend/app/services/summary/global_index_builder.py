@@ -277,10 +277,7 @@ class GlobalIndexBuilder:
                 )
                 
                 # 如果需要调试，打印堆栈跟踪
-                import logging
-                if logger.isEnabledFor(logging.DEBUG):  # DEBUG level
-                    import traceback
-                    logger.debug(f"堆栈跟踪:\n{''.join(traceback.format_exception(type(result), result, result.__traceback__))}")
+                logger.opt(exception=result).debug("堆栈跟踪")
             else:
                 l1_data.append(result)
         
