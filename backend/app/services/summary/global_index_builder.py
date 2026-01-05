@@ -225,29 +225,41 @@ class GlobalIndexBuilder:
         """
         total = len(chapters)
         completed = 0
+        first_result = None  # 预热结果
+        warmup_chapter_idx = None  # 预热成功的章节索引
         
-        # 🔥 缓存预热：先提取第一章，让DeepSeek建立缓存
+        # 🔥 缓存预热：尝试提取一章让DeepSeek建立缓存（最多尝试3个不同章节）
         if chapters:
-            first_chapter = chapters[0]
-            logger.info(f"🔥 缓存预热：先提取第一章 {first_chapter['title']}")
-            try:
-                first_result = await self.extractor.extract_chapter_l1(
-                    chapter_id=first_chapter["id"],
-                    chapter_text=first_chapter["content"],
-                    chapter_title=first_chapter["title"],
-                    chapter_order=first_chapter["order"]
-                )
-                completed += 1
-                tokens_used = first_result.get("tokens_used", 0) if first_result else 0
-                if progress_callback:
-                    progress_callback(completed, total, "building_l1", tokens_used)
-                logger.info(f"✅ 缓存预热完成，开始并发提取剩余 {total - 1} 章")
-                
-                # 剩余章节
-                remaining_chapters = chapters[1:]
-            except Exception as e:
-                logger.warning(f"⚠️ 缓存预热失败，继续并发提取: {e}")
-                remaining_chapters = chapters  # 预热失败，全部并发
+            max_warmup_attempts = min(3, len(chapters))
+            for attempt_idx in range(max_warmup_attempts):
+                warmup_chapter = chapters[attempt_idx]
+                logger.info(f"🔥 缓存预热尝试 {attempt_idx + 1}/{max_warmup_attempts}：{warmup_chapter['title']}")
+                try:
+                    first_result = await self.extractor.extract_chapter_l1(
+                        chapter_id=warmup_chapter["id"],
+                        chapter_text=warmup_chapter["content"],
+                        chapter_title=warmup_chapter["title"],
+                        chapter_order=warmup_chapter["order"]
+                    )
+                    completed += 1
+                    warmup_chapter_idx = attempt_idx
+                    tokens_used = first_result.get("tokens_used", 0) if first_result else 0
+                    if progress_callback:
+                        progress_callback(completed, total, "building_l1", tokens_used)
+                    logger.info(f"✅ 缓存预热完成，开始并发提取剩余 {total - 1} 章")
+                    break  # 预热成功，退出重试循环
+                except Exception as e:
+                    logger.warning(f"⚠️ 缓存预热失败 (尝试 {attempt_idx + 1}): {e}")
+                    if attempt_idx == max_warmup_attempts - 1:
+                        # 所有尝试都失败，终止提取节省tokens
+                        logger.error(f"❌ 缓存预热全部失败，终止提取以节省tokens")
+                        raise RuntimeError(f"缓存预热失败，无法建立DeepSeek缓存: {e}")
+            
+            # 剩余章节（排除预热成功的章节）
+            if warmup_chapter_idx is not None:
+                remaining_chapters = chapters[:warmup_chapter_idx] + chapters[warmup_chapter_idx + 1:]
+            else:
+                remaining_chapters = chapters
         else:
             remaining_chapters = []
         
