@@ -226,6 +226,31 @@ class GlobalIndexBuilder:
         total = len(chapters)
         completed = 0
         
+        # 🔥 缓存预热：先提取第一章，让DeepSeek建立缓存
+        if chapters:
+            first_chapter = chapters[0]
+            logger.info(f"🔥 缓存预热：先提取第一章 {first_chapter['title']}")
+            try:
+                first_result = await self.extractor.extract_chapter_l1(
+                    chapter_id=first_chapter["id"],
+                    chapter_text=first_chapter["content"],
+                    chapter_title=first_chapter["title"],
+                    chapter_order=first_chapter["order"]
+                )
+                completed += 1
+                tokens_used = first_result.get("tokens_used", 0) if first_result else 0
+                if progress_callback:
+                    progress_callback(completed, total, "building_l1", tokens_used)
+                logger.info(f"✅ 缓存预热完成，开始并发提取剩余 {total - 1} 章")
+                
+                # 剩余章节
+                remaining_chapters = chapters[1:]
+            except Exception as e:
+                logger.warning(f"⚠️ 缓存预热失败，继续并发提取: {e}")
+                remaining_chapters = chapters  # 预热失败，全部并发
+        else:
+            remaining_chapters = []
+        
         # 创建任务映射，用于追踪每个任务对应的章节
         async def extract_with_tracking(chapter):
             nonlocal completed
@@ -242,19 +267,25 @@ class GlobalIndexBuilder:
                 progress_callback(completed, total, "building_l1", tokens_used)
             return result
         
-        # 创建所有任务
-        tasks = [extract_with_tracking(ch) for ch in chapters]
+        # 创建剩余任务
+        tasks = [extract_with_tracking(ch) for ch in remaining_chapters]
         
-        # 并发执行
+        # 并发执行剩余任务
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
         # 过滤错误并记录详细信息
         l1_data = []
         failed_chapters = []
         
+        # 🔥 合并预热成功的结果
+        if chapters and 'first_result' in locals() and first_result and not isinstance(first_result, Exception):
+            l1_data.append(first_result)
+        
+        # 处理并发结果（对应remaining_chapters）
         for i, result in enumerate(results):
             if isinstance(result, Exception):
-                chapter_info = chapters[i]
+                # 🔥 使用remaining_chapters获取章节信息
+                chapter_info = remaining_chapters[i]
                 error_type = type(result).__name__
                 error_msg = str(result)
                 
