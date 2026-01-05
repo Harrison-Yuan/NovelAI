@@ -184,14 +184,22 @@ class GlobalIndexBuilder:
             except Exception as e:
                 logger.warning(f"⚠️ 大纲填充失败（不影响主流程）: {e}")
             
-            l2_arcs = await self._build_l2_layer(chapters, arc_size)
-            
-            # Phase 3: 构建 L3 层（全局大纲）
+            # 🔥 Phase 2-n: 使用递归聚合构建所有高层级
             logger.info(f"\n{'='*60}")
-            logger.info(f"Phase 3: L3 层聚合 (全局大纲)")
+            logger.info(f"Phase 2+: 递归聚合 (L1 → 顶层)")
             logger.info(f"{'='*60}")
             
-            l3_global = await self._build_l3_layer(l2_arcs)
+            from app.services.summary.ln_recursive_builder import LnRecursiveBuilder
+            ln_builder = LnRecursiveBuilder(self.project_path, self.work_id)
+            
+            result = await ln_builder.build_all_layers(
+                l1_list=l1_data,
+                progress_callback=lambda msg, cur, total: logger.info(f"   [{cur}/{total}] {msg}")
+            )
+            
+            top_layer = result["top_layer"]
+            top_unit = result["top_unit"]
+            all_layers = result["all_layers"]
             
             # 统计
             end_time = datetime.now()
@@ -201,11 +209,10 @@ class GlobalIndexBuilder:
                 "work_id": self.work_id,
                 "total_chapters": len(chapters),
                 "l1_count": len(l1_data),
-                "l2_count": len(l2_arcs),
-                "l3_created": True,
+                "top_layer": top_layer,
+                "layers": list(all_layers.keys()),
                 "duration_seconds": duration,
                 "duration_minutes": duration / 60,
-                "llm_calls": len(chapters),  # 只调用了章节数次LLM
                 "completed_at": end_time.isoformat()
             }
             
@@ -214,9 +221,8 @@ class GlobalIndexBuilder:
             logger.info(f"{'='*60}")
             logger.info(f"  总章节数: {stats['total_chapters']}")
             logger.info(f"  L1 章节: {stats['l1_count']}")
-            logger.info(f"  L2 剧情弧: {stats['l2_count']}")
-            logger.info(f"  L3 总纲: 已创建")
-            logger.info(f"  LLM 调用: {stats['llm_calls']} 次")
+            logger.info(f"  层级: {' → '.join(stats['layers'])}")
+            logger.info(f"  顶层: {top_layer}")
             logger.info(f"  总耗时: {stats['duration_minutes']:.2f} 分钟")
             logger.info(f"{'='*60}\n")
             

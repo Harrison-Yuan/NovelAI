@@ -1,0 +1,338 @@
+"""
+Ln递归聚合构建器
+
+按10:1策略递归聚合，直到只剩1个单元（顶层）
+输出JSON结构与L1一致
+"""
+
+import json
+import math
+from typing import Dict, List, Optional
+from datetime import datetime
+from pathlib import Path
+
+from app.core.logging_config import get_logger
+from app.services.deepseek_service import DeepSeekService
+from app.db.session import SessionLocal
+from app.services.summary.info_compressor import InfoCompressor
+
+logger = get_logger(__name__)
+
+
+# 统一Ln结构的Prompt模板
+LN_EXTRACTION_PROMPT = '''你是专业的小说分析专家。请根据以下{source_layer}数据，提取并聚合成一个{target_layer}单元。
+
+# 输入数据
+{compressed_md}
+
+# 输出要求
+请以JSON格式输出，结构如下（严格遵守）：
+
+```json
+{{
+  "summary": {{
+    "plot_flow": "这{unit_count}个{source_layer}的整体剧情脉络描述",
+    "core_conflict": "核心冲突",
+    "turning_point": "关键转折点",
+    "themes": ["主题1", "主题2"]
+  }},
+  "events": [
+    {{
+      "summary": "重要事件描述",
+      "type": "事件类型",
+      "importance": 8,
+      "participants": ["人物1", "人物2"]
+    }}
+  ],
+  "entities": [
+    {{
+      "name": "人物/物品名",
+      "type": "Person/Item/Location",
+      "role": "角色描述",
+      "importance": 7
+    }}
+  ],
+  "conflicts": [
+    {{
+      "description": "冲突描述",
+      "type": "内心/外部/社会",
+      "status": "进行中/已解决",
+      "participants": ["人物1"]
+    }}
+  ],
+  "open_loops": [
+    {{
+      "desc": "伏笔描述",
+      "status": "Active/Resolved"
+    }}
+  ],
+  "relationships": [
+    {{
+      "source": "人物A",
+      "target": "人物B",
+      "relation_type": "关系类型"
+    }}
+  ],
+  "concepts": [
+    {{
+      "name": "概念名称",
+      "category": "修炼体系/世界观/其他",
+      "description": "概念说明"
+    }}
+  ],
+  "state_changes": [
+    {{
+      "entity": "实体名",
+      "attr": "属性",
+      "old": "旧值",
+      "new": "新值"
+    }}
+  ]
+}}
+```
+
+注意：
+1. 从{source_layer}数据中筛选最重要的内容（站在{target_layer}层级角度判断）
+2. events最多保留10个最重要的
+3. entities去重合并，保留核心角色
+4. 伏笔只保留跨章节/弧的重要伏笔
+
+请直接输出JSON，不要有额外说明。
+'''
+
+
+class LnRecursiveBuilder:
+    """Ln递归聚合构建器"""
+    
+    def __init__(self, project_path: Path, work_id: str = ""):
+        self.project_path = project_path
+        self.work_id = work_id
+        self.llm_service = None
+        self.batch_size = 10  # 10:1聚合
+    
+    async def initialize(self):
+        """初始化LLM服务"""
+        db = SessionLocal()
+        self.llm_service = DeepSeekService(db)
+        logger.info("✅ LnRecursiveBuilder初始化完成")
+    
+    async def build_all_layers(
+        self,
+        l1_list: List[Dict],
+        progress_callback: callable = None
+    ) -> Dict:
+        """
+        从L1构建所有层级直到顶层
+        
+        Args:
+            l1_list: L1单元列表
+            progress_callback: 进度回调
+            
+        Returns:
+            顶层单元数据
+        """
+        if not self.llm_service:
+            await self.initialize()
+        
+        # 计算需要的层级数
+        total_layers = self._calculate_layers(len(l1_list))
+        logger.info(f"📊 总计需要构建 {total_layers-1} 层聚合（L2~L{total_layers}）")
+        logger.info(f"   L1数量: {len(l1_list)} → 最终: 1个L{total_layers}")
+        
+        current_layer = l1_list
+        current_layer_num = 1
+        
+        all_layers = {"L1": l1_list}
+        
+        while len(current_layer) > 1:
+            next_layer_num = current_layer_num + 1
+            source_layer = f"L{current_layer_num}"
+            target_layer = f"L{next_layer_num}"
+            
+            logger.info(f"\n{'='*50}")
+            logger.info(f"🔄 构建 {target_layer} 层: {len(current_layer)}个{source_layer} → ~{math.ceil(len(current_layer)/self.batch_size)}个{target_layer}")
+            
+            next_layer = await self._build_layer(
+                current_layer,
+                source_layer,
+                target_layer,
+                progress_callback
+            )
+            
+            all_layers[target_layer] = next_layer
+            current_layer = next_layer
+            current_layer_num = next_layer_num
+        
+        # 返回顶层
+        top_layer = f"L{current_layer_num}"
+        top_unit = current_layer[0] if current_layer else {}
+        
+        logger.info(f"\n{'='*50}")
+        logger.info(f"✅ 聚合完成! 顶层: {top_layer}")
+        
+        return {
+            "top_layer": top_layer,
+            "top_unit": top_unit,
+            "all_layers": all_layers
+        }
+    
+    async def _build_layer(
+        self,
+        source_units: List[Dict],
+        source_layer: str,
+        target_layer: str,
+        progress_callback: callable = None
+    ) -> List[Dict]:
+        """构建单层聚合"""
+        
+        # 分批
+        batches = self._split_into_batches(source_units)
+        target_units = []
+        
+        for batch_idx, batch in enumerate(batches):
+            unit_id = f"{target_layer}_arc_{batch_idx+1:03d}"
+            logger.info(f"  📖 处理 {unit_id}: {len(batch)}个{source_layer}")
+            
+            try:
+                target_unit = await self._extract_single_unit(
+                    batch,
+                    source_layer,
+                    target_layer,
+                    unit_id
+                )
+                target_units.append(target_unit)
+                
+                if progress_callback:
+                    progress_callback(f"完成{unit_id}", batch_idx + 1, len(batches))
+                    
+            except Exception as e:
+                logger.error(f"❌ {unit_id}提取失败: {e}")
+                # 创建空单元继续
+                target_units.append(self._create_empty_unit(unit_id, target_layer))
+        
+        return target_units
+    
+    async def _extract_single_unit(
+        self,
+        source_units: List[Dict],
+        source_layer: str,
+        target_layer: str,
+        unit_id: str
+    ) -> Dict:
+        """提取单个目标单元"""
+        
+        # 1. 压缩为MD
+        compressed_md = InfoCompressor.compress_ln_list_to_md(
+            ln_list=source_units,
+            source_layer=source_layer,
+            target_layer=target_layer,
+            target_unit_id=unit_id
+        )
+        
+        # 2. 构建prompt
+        prompt = LN_EXTRACTION_PROMPT.format(
+            source_layer=source_layer,
+            target_layer=target_layer,
+            unit_count=len(source_units),
+            compressed_md=compressed_md
+        )
+        
+        # 3. 调用LLM
+        response = await self.llm_service.call_deepseek_async(
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3
+        )
+        
+        # 4. 解析JSON
+        extracted_data = self._parse_json_response(response)
+        
+        # 5. 构建统一结构
+        return self._build_unified_structure(
+            extracted_data,
+            unit_id,
+            target_layer,
+            source_units
+        )
+    
+    def _build_unified_structure(
+        self,
+        extracted_data: Dict,
+        unit_id: str,
+        layer: str,
+        source_units: List[Dict]
+    ) -> Dict:
+        """构建统一的Ln结构（与L1一致）"""
+        
+        # 计算范围
+        first_meta = source_units[0].get("metadata", {}) if source_units else {}
+        last_meta = source_units[-1].get("metadata", {}) if source_units else {}
+        
+        return {
+            "unit_id": unit_id,
+            "layer": layer,
+            
+            # 元数据
+            "metadata": {
+                "source_count": len(source_units),
+                "first_chapter": first_meta.get("chapter_num", 0),
+                "last_chapter": last_meta.get("chapter_num", 0),
+                "extracted_at": datetime.now().isoformat()
+            },
+            
+            # tree_data（与L1结构一致）
+            "tree_data": {
+                "summary": extracted_data.get("summary", {}),
+                "events": extracted_data.get("events", []),
+                "conflicts": extracted_data.get("conflicts", []),
+                "open_loops": extracted_data.get("open_loops", []),
+                "concepts": extracted_data.get("concepts", []),
+                "state_changes": extracted_data.get("state_changes", [])
+            },
+            
+            # graph_data（与L1结构一致）
+            "graph_data": {
+                "entities": extracted_data.get("entities", []),
+                "relationships": extracted_data.get("relationships", [])
+            }
+        }
+    
+    def _create_empty_unit(self, unit_id: str, layer: str) -> Dict:
+        """创建空单元（失败时使用）"""
+        return {
+            "unit_id": unit_id,
+            "layer": layer,
+            "metadata": {"extracted_at": datetime.now().isoformat(), "error": True},
+            "tree_data": {"summary": {}, "events": [], "conflicts": [], "open_loops": [], "concepts": [], "state_changes": []},
+            "graph_data": {"entities": [], "relationships": []}
+        }
+    
+    def _split_into_batches(self, units: List[Dict]) -> List[List[Dict]]:
+        """分批（10:1）"""
+        batches = []
+        for i in range(0, len(units), self.batch_size):
+            batches.append(units[i:i+self.batch_size])
+        return batches
+    
+    def _calculate_layers(self, l1_count: int) -> int:
+        """计算需要的层级数"""
+        if l1_count <= 1:
+            return 1
+        return 1 + math.ceil(math.log(l1_count, self.batch_size))
+    
+    def _parse_json_response(self, response: str) -> Dict:
+        """解析LLM JSON响应"""
+        try:
+            # 提取JSON块
+            if "```json" in response:
+                start = response.find("```json") + 7
+                end = response.find("```", start)
+                response = response[start:end].strip()
+            elif "```" in response:
+                start = response.find("```") + 3
+                end = response.find("```", start)
+                response = response[start:end].strip()
+            
+            return json.loads(response)
+        except json.JSONDecodeError as e:
+            logger.error(f"JSON解析失败: {e}")
+            return {}
