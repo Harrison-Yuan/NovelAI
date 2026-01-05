@@ -100,68 +100,24 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                         # 优先按任务ID匹配，如果没有则按工具名匹配
                         result_task_id = result.get("task_id", "")
                         if (result_task_id and result_task_id == task_id) or (not result_task_id and result.get("tool_name") == tool_name):
-                            # 🔥 优先使用工具返回的 message 字段（从metadata中读取）
-                            metadata = result.get("metadata", {})
-                            logger.info(f"🔍 任务 {task_id}: metadata存在={bool(metadata)}, message存在={bool(metadata.get('message') if metadata else False)}")
+                            # 🔥 统一使用 message 字段（新架构）
+                            # 优先级：result.message > metadata.message > fallback
                             
-                            if metadata and metadata.get("message"):
-                                tool_output = metadata.get("message")
-                                logger.info(f"✅ 使用工具返回的 message 字段 (长度: {len(tool_output)})")
-                                logger.info(f"   前100字符: {tool_output[:100]}")
-                            # 如果没有 message，则从 data 中提取
-                            elif result.get("success") and result.get("data"):
-                                data = result["data"]
-                                # 对于 code_interpreter，提取 output 字段
-                                if tool_name == "code_interpreter" and "output" in data:
-                                    tool_output = data["output"]
-                                # 🔥 对于 get_chapter_detail，提取章节标题和详细摘要
-                                elif tool_name == "get_chapter_detail" and isinstance(data, dict):
-                                    chapter_title = data.get("title", "未知章节")
-                                    detailed_summary = data.get("detailed_summary", "")
-                                    one_line = data.get("one_line_summary", "")
-                                    
-                                    # 构建输出
-                                    output_parts = []
-                                    output_parts.append(f"**章节标题**：{chapter_title}")
-                                    output_parts.append(f"**字数统计**：{data.get('word_count', 0)}字")
-                                    
-                                    if one_line:
-                                        output_parts.append(f"**一句话概括**：{one_line}")
-                                    
-                                    if detailed_summary:
-                                        output_parts.append(f"**详细摘要**：")
-                                        output_parts.append(detailed_summary)
-                                    
-                                    tool_output = "\n".join(output_parts)
-                                # 对于 query_resource，智能提取关键信息
-                                elif tool_name == "query_resource" and isinstance(data, dict):
-                                    # 提取章节角色信息
-                                    if "chapter_title" in data and "characters" in data:
-                                        chapter_title = data.get("chapter_title", "")
-                                        chapter_id = data.get("chapter_id", "")
-                                        characters = data.get("characters", [])
-                                        char_names = [c.get("name", "") for c in characters]
-                                        # 明确显示章节标题和角色
-                                        tool_output = f"查询章节：「{chapter_title}」(ID: {chapter_id})\n角色列表：{', '.join(char_names) if char_names else '无角色'}"
-                                    # 提取章节树信息
-                                    elif "volumes" in data:
-                                        volumes = data.get("volumes", [])
-                                        total_chapters = sum(len(v.get("chapters", [])) for v in volumes)
-                                        tool_output = f"共 {len(volumes)} 个卷，{total_chapters} 个章节"
-                                    # 提取角色列表
-                                    elif "characters" in data:
-                                        characters = data.get("characters", [])
-                                        char_names = [c.get("name", "") for c in characters[:5]]
-                                        more = len(characters) - 5
-                                        tool_output = f"找到 {len(characters)} 个角色：{', '.join(char_names)}" + (f" 等{more}个" if more > 0 else "")
-                                    else:
-                                        # 如果没有特殊处理，记录警告
-                                        logger.warning(f"⚠️ query_resource 返回了未识别的数据格式，建议工具返回 message 字段")
-                                        tool_output = "查询成功，但数据格式需要优化"
-                                # 对于其他工具，如果没有 message，记录警告
-                                else:
-                                    logger.warning(f"⚠️ 工具 {tool_name} 没有返回 message 字段，建议完善工具实现")
-                                    tool_output = f"工具 {tool_name} 执行成功"
+                            # 1. 直接从 result 获取 message（推荐方式）
+                            if result.get("message"):
+                                tool_output = result.get("message")
+                                logger.info(f"✅ 使用工具 message 字段 (长度: {len(tool_output)})")
+                            
+                            # 2. 兼容旧格式：从 metadata 获取 message
+                            elif result.get("metadata", {}).get("message"):
+                                tool_output = result["metadata"]["message"]
+                                logger.info(f"⚠️ 使用 metadata.message（建议迁移到 result.message）")
+                            
+                            # 3. Fallback：工具执行成功但没有 message
+                            elif result.get("success"):
+                                tool_output = f"✅ 工具 {tool_name} 执行成功"
+                                logger.warning(f"⚠️ 工具 {tool_name} 未返回 message 字段，建议添加")
+                            
                             break
                     
                     # 🔥 数据来源验证

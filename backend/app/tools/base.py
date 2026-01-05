@@ -34,7 +34,10 @@ class ToolResult(BaseModel):
     error: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
     
-    # 🔥 新增：可提取的值（用于任务依赖）
+    # 🔥 压缩的 MD 格式摘要（给 LLM 理解，减少 Token 消耗）
+    message: Optional[str] = None
+    
+    # 🔥 可提取的值（用于任务依赖）
     # 格式：{"KEY_NAME": value}
     # 例如：{"LAST_CHAPTER_ORDER": 1715, "TOTAL_CHAPTERS": 1715}
     extractable_values: Optional[Dict[str, Any]] = None

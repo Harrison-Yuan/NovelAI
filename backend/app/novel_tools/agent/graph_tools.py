@@ -116,7 +116,7 @@ async def query_entities(
             return ToolResult(
                 success=True,
                 data={"entities": [], "source": "L1+Graph"},
-                metadata={"message": f"未找到名为 '{entity_name}' 的实体。请检查名称是否正确或先提取 L1 数据。"}
+                message=f"未找到名为 '{entity_name}' 的实体。请检查名称是否正确或先提取 L1 数据。"
             )
         
         # 获取第一个实体的图数据（关系、事件等）
@@ -148,7 +148,7 @@ async def query_entities(
                 "graph_data": graph_data,
                 "source": "L1+Graph"
             },
-            metadata={"message": message},
+            message=message,
             extractable_values=extractable_values
         )
     
@@ -232,7 +232,7 @@ async def query_relationships(
             return ToolResult(
                 success=True,
                 data={"relationships": [], "source": "L1+Graph"},
-                metadata={"message": f"未找到与 '{person_name}' 相关的关系记录。请检查名称是否正确。"}
+                message=f"未找到与 '{person_name}' 相关的关系记录。请检查名称是否正确。"
             )
         
         # 格式化输出
@@ -241,7 +241,7 @@ async def query_relationships(
         return ToolResult(
             success=True,
             data={"relationships": combined[:limit], "source": "L1+Graph"},
-            metadata={"message": message}
+            message=message
         )
     
     except Exception as e:
@@ -334,7 +334,7 @@ async def query_events(
             return ToolResult(
                 success=True,
                 data={"events": [], "source": "L1+Graph"},
-                metadata={"message": f"未找到与 '{participant}' 相关的事件记录。请检查名称是否正确。"}
+                message=f"未找到与 '{participant}' 相关的事件记录。请检查名称是否正确。"
             )
         
         # 格式化输出
@@ -343,7 +343,7 @@ async def query_events(
         return ToolResult(
             success=True,
             data={"events": combined[:limit], "source": "L1+Graph"},
-            metadata={"message": message}
+            message=message
         )
     
     except Exception as e:
@@ -402,7 +402,7 @@ async def query_conflicts(
         return ToolResult(
             success=True,
             data=result,
-            metadata={"message": message}
+            message=message
         )
     
     except Exception as e:
