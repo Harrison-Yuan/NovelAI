@@ -206,33 +206,36 @@ class GraphAggregator:
             logger.info(f"🌍 聚合剧情弧为全局图 ({len(l2_arcs)}个剧情弧)")
             
             # 1. 合并所有剧情弧的关键事件
+            # 🔥 L2使用tree_data.events，不是graph_summary
             all_key_events = []
             for arc in l2_arcs:
-                all_key_events.extend(arc["graph_summary"]["key_events"])
+                tree_data = arc.get("tree_data", {})
+                if tree_data:
+                    events = tree_data.get("events", [])
+                    all_key_events.extend(events)
             
             # 2. 过滤：处理事件ID（字符串）而不是事件对象
-            # L2返回的key_events是事件ID列表，不是事件对象
-            global_events = all_key_events  # 直接使用所有事件ID
+            global_events = all_key_events  # 直接使用所有事件
             
-            logger.info(f"   全局事件: {len(global_events)}个事件ID")
+            logger.info(f"   全局事件: {len(global_events)}个事件")
             
             # 3. 统计核心人物（跨剧情弧）
-            # 注意：当前L2的core_persons为空，跳过处理
+            # 🔥 从tree_data.entities提取人物
             person_freq = {}
             for arc in l2_arcs:
-                persons = arc["graph_summary"]["core_persons"]
-                if persons and isinstance(persons, list) and len(persons) > 0:
-                    # 如果是字典列表
-                    if isinstance(persons[0], dict):
-                        for p in persons:
-                            name = p.get("name", "")
-                            count = p.get("participation_count", 1)
-                            if name:
-                                person_freq[name] = person_freq.get(name, 0) + count
+                tree_data = arc.get("tree_data", {})
+                if not tree_data:
+                    continue
+                entities = tree_data.get("entities", [])
+                for entity in entities:
+                    if entity.get("type") == "Person":
+                        name = entity.get("name", "")
+                        if name:
+                            person_freq[name] = person_freq.get(name, 0) + 1
             
             core_persons = sorted(
-                [{"name": name, "total_participation": count} for name, count in person_freq.items()],
-                key=lambda x: x["total_participation"],
+                [{"name": name, "appearance_count": count} for name, count in person_freq.items()],
+                key=lambda x: x["appearance_count"],
                 reverse=True
             )[:10]
             
