@@ -227,10 +227,7 @@ class UnifiedIndexExtractor:
                 "open_loops": l1_data.get('open_loops', []),  # 伏笔列表
                 
                 # 🌍 概念和规则设定
-                "concepts": l1_data.get('concepts', []),  # 概念列表（规则设定）
-                
-                # 🎨 文风特征（用于续写）
-                "style_features": l1_data.get('style_features')
+                "concepts": l1_data.get('concepts', [])  # 概念列表（规则设定）
             }
             
             # 3. 优先使用Pydantic返回的entities/relations
@@ -274,6 +271,9 @@ class UnifiedIndexExtractor:
                 
                 # 知识图谱层（包含open_loops）
                 "graph_data": graph_data,
+                
+                # 🎨 文风特征（用于续写）
+                "style_features": l1_data.get('style_features'),
             }
             
             # 6. 保存原子单元到项目目录
