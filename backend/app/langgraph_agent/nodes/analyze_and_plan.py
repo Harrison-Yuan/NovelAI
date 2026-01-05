@@ -1089,6 +1089,13 @@ query_relationships: 查询人物关系
                 Message(role="user", content=user_prompt)
             ]
             
+            # 🔥 添加 prompt size 日志以定位 token 消耗
+            total_chars = len(system_prompt) + len(user_prompt)
+            logger.info(f"📊 任务规划 Prompt 大小:")
+            logger.info(f"   - system_prompt: {len(system_prompt)} 字符 (~{len(system_prompt)//4} tokens)")
+            logger.info(f"   - user_prompt: {len(user_prompt)} 字符 (~{len(user_prompt)//4} tokens)")
+            logger.info(f"   - 总计: {total_chars} 字符 (~{total_chars//4} tokens)")
+            
             chunks = []
             full_response = ""
             

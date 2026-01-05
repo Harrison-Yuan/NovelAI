@@ -274,6 +274,16 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 添加当前请求
             messages.append(Message(role="user", content=user_prompt))
             
+            # 🔥 添加 prompt size 日志以定位 token 消耗
+            total_chars = len(system_prompt) + len(user_prompt)
+            for msg in recent_messages:
+                total_chars += len(msg.get("content", ""))
+            logger.info(f"📊 输出生成 Prompt 大小:")
+            logger.info(f"   - system_prompt: {len(system_prompt)} 字符")
+            logger.info(f"   - user_prompt: {len(user_prompt)} 字符")
+            logger.info(f"   - results_text: {len(results_text)} 字符")
+            logger.info(f"   - 总计: ~{total_chars//4} tokens")
+            
             # 🔥 根据任务类型动态调整温度参数
             # 查询类任务：低温度（0.1-0.3）确保数据准确性
             # 创作类任务：高温度（0.7-0.8）保持创造力

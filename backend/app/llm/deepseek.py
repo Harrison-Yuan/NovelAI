@@ -24,6 +24,11 @@ class DeepSeekProvider(LLMProvider):
     ) -> LLMResponse:
         """DeepSeek 聊天完成"""
         
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        
+        # 获取当前session_id用于token统计
+        session_id = get_current_session()
+        
         # 转换消息格式
         api_messages = [
             {"role": msg.role, "content": msg.content}
@@ -57,6 +62,17 @@ class DeepSeekProvider(LLMProvider):
             )
             response.raise_for_status()
             data = response.json()
+        
+        # 🔥 记录 token 使用（与 stream_chat 保持一致）
+        usage = data.get("usage")
+        if usage and session_id:
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            get_token_tracker().add_tokens(
+                session_id, 
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens
+            )
         
         # 解析响应
         choice = data["choices"][0]
