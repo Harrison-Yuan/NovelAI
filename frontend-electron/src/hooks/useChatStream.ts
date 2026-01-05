@@ -218,7 +218,25 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case 'content':
         // 新格式：内容输出
-        if (!currentMessageRef.current) break
+        // 🔥 修复：如果还没有消息对象，自动创建一个（避免丢弃 content 事件）
+        if (!currentMessageRef.current) {
+          console.warn('⚠️ Content event received before message init, creating message...')
+          const newMessage: ChatMessage = {
+            id: `msg_${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            timestamp: event.timestamp || new Date().toISOString(),
+            isStreaming: true,
+            phases: [],
+            toolExecutions: [],
+            thinkingProcess: '',
+            planningProcess: '',
+            isThinkingCollapsed: false,
+            isPlanningCollapsed: false
+          }
+          setCurrentMessage(newMessage)
+          currentMessageRef.current = newMessage
+        }
 
         const contentDelta = (event as any).delta
         if (contentDelta) {
