@@ -16,7 +16,7 @@ class SlidingWindowManager:
     
     def __init__(
         self,
-        max_window_size: int = 4,              # 🔥 减少窗口大小：8 → 4
+        max_window_size: int = 8,              # 保持8条，确保小说场景上下文质量
         compression_threshold_messages: int = 8,  # 🔥 更早触发：16 → 8
         compression_threshold_tokens: int = 20000,  # 🔥 更激进：60000 → 20000
         max_context_tokens: int = 100000
