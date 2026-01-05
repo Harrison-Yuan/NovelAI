@@ -1,7 +1,7 @@
 """
 全局索引构建器
 
-完整的 L1→L2→L3 构建流程
+完整的 L1→Ln 递归构建流程
 """
 
 import asyncio
@@ -11,16 +11,13 @@ from pathlib import Path
 
 from app.core.logging_config import get_logger
 from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
-from app.services.summary.graph_aggregator import (
-    GraphAggregator,
-    aggregate_summaries_to_arc,
-    aggregate_arcs_to_global_summary
-)
 from app.services.summary.l1_index_store import L1IndexStore
-from app.services.summary.l2_arc_store import L2ArcStore
-from app.services.summary.l3_global_store import L3GlobalStore
-from app.services.summary.l2_arc_extractor import L2ArcExtractor
-from app.services.summary.l2_markdown_converter import L2MarkdownConverter  # 🔥 新增:
+# 🔥 旧文件已弃用，移至 _deprecated_backup_20260106/
+# from app.services.summary.l2_arc_store import L2ArcStore
+# from app.services.summary.l3_global_store import L3GlobalStore
+# from app.services.summary.l2_arc_extractor import L2ArcExtractor
+# from app.services.summary.l2_markdown_converter import L2MarkdownConverter
+# from app.services.summary.graph_aggregator import ...
 
 logger = get_logger(__name__)
 
@@ -39,15 +36,12 @@ class GlobalIndexBuilder:
         logger.info(f"📂 项目路径: {project_path}")
         logger.info(f"📂 work_id: {self.work_id}")
         
-        # ========== 使用项目路径初始化存储 ==========
+        # ========== 使用新的统一存储 ==========
         self.l1_store = L1IndexStore(project_path)
-        self.l2_store = L2ArcStore(project_path)
-        self.l3_store = L3GlobalStore(project_path)
         
-        # 初始化提取器和聚合器
+        # 初始化提取器（用于L1提取）
         self.extractor = UnifiedIndexExtractor(project_path, max_concurrency)
-        self.graph_aggregator = GraphAggregator(self.work_id)
-        self.l2_extractor = L2ArcExtractor(self.work_id, project_path)  # 🔥 传递 project_path
+        # 🔥 LnRecursiveBuilder 在 build_complete_index 中动态创建
 
     
     async def build_complete_index(
@@ -71,9 +65,8 @@ class GlobalIndexBuilder:
         logger.info(f"🚀 开始构建全局索引: work_id={self.work_id}, 章节数={len(chapters)}")
         
         try:
-            # 初始化
+            # 初始化L1提取器
             await self.extractor.initialize()
-            await self.graph_aggregator.initialize()
             
             # Phase 1: 构建 L1 层（增量提取 + 缺失检测）
             logger.info(f"\n{'='*60}")
