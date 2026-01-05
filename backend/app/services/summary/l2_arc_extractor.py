@@ -99,7 +99,8 @@ class L2ArcExtractor:
                     "conflicts": l2_data.get("conflicts", []),
                     "state_changes": l2_data.get("state_changes", []),
                     "open_loops": l2_data.get("open_loops", []),
-                    "concepts": []  # 规则设定在全局聚合阶段处理
+                    "concepts": l2_data.get("concepts", []),  # 不含等级体系
+                    "hierarchies": l2_data.get("hierarchies", [])  # 层级树
                 },
                 
                 # ========== Graph 数据（图数据库）==========
@@ -124,6 +125,12 @@ class L2ArcExtractor:
             from app.services.summary.l2_arc_store import L2ArcStore
             l2_store = L2ArcStore(self.project_path)
             l2_store.save_l2(l2_arc)
+            
+            # 7. 保存层级树到MD文件
+            hierarchies = l2_data.get("hierarchies", [])
+            if hierarchies:
+                from app.services.worldbuilding.hierarchy_tree import save_l2_hierarchies
+                save_l2_hierarchies(hierarchies, self.project_path)
             
             logger.info(f"✅ L2剧情弧提取完成: {arc_id}")
             
@@ -516,27 +523,63 @@ class L2ArcExtractor:
 
     **策略**：
     - 按 name 去重
-    - 补充详细说明
-    - 体系化（组织成相关概念群）
+    - 🔥 **剔除"等级体系"类概念**（单独提取到hierarchies）
+    - 保留：势力组织、空间地理、物品装备、能力系统、自然法则等
     - 统计出现频率
 
-    **数量控制**：5-10 个概念（L1 有 10-30 个，压缩 60-70%）
+    **数量控制**：5-10 个概念
 
     **输出格式**：
     ```json
     "concepts": [
       {{
     "name": "概念名",
-    "category": "能力体系/等级体系/世界观/规则设定",
+    "category": "势力组织/空间地理/物品装备/能力系统/自然法则/历史时代",
     "importance": 9,
     "description": "详细说明（简洁）",
-    "appearance_chapters": [1, 3, 5],
-    "related_concepts": ["相关概念1", "相关概念2"]
+    "appearance_chapters": [1, 3, 5]
       }}
     ]
     ```
 
     ---
+
+    ## 5.5 层级树提取（hierarchies）🔥新增
+
+    **策略**：
+    - 从L1 concepts中识别"等级体系"类数据
+    - 构建树形层级结构
+    - 包括：武者等级、怪兽等级、组织架构等
+
+    **识别规则**：
+    - 寻找具有上下级关系的概念
+    - 例如：武者 → 战士/战将/战神
+    - 例如：怪兽 → 兽兵/兽将/兽王
+
+    **输出格式**：
+    ```json
+    "hierarchies": [
+      {{
+        "tree_type": "等级体系",
+        "name": "武者等级",
+        "description": "人类武者的境界划分",
+        "root": {{
+          "name": "武者",
+          "description": "通过修炼获得超凡力量的人类",
+          "children": [
+            {{"name": "战士", "description": "初级武者", "children": []}},
+            {{"name": "战将", "description": "中级武者", "children": []}},
+            {{"name": "战神", "description": "顶级武者", "children": []}}
+          ]
+        }}
+      }}
+    ]
+    ```
+
+    **注意**：
+    - 只提取有明确层级关系的设定
+    - 如果数据不足无法确定层级，可输出空数组
+    - 优先提取书中明确描述的等级体系
 
     ## 6. 状态变化整合（state_changes）
 
@@ -611,6 +654,7 @@ class L2ArcExtractor:
       "relationships": [...],
       "conflicts": [...],
       "concepts": [...],
+      "hierarchies": [...],
       "state_changes": [...],
       "open_loops": [...],
       "summary": {{...}}
