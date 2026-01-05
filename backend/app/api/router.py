@@ -3,8 +3,8 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, characters, character_relationships,
     outline_extraction, novel_import, auto_detection,
-    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, agent_query, project, task,
-    outline  # 🔥 新增：大纲管理API
+    filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
+    outline  # 🔥 大纲管理API
 )
 
 
@@ -44,7 +44,7 @@ api_router.include_router(graph_relationships.router, tags=["graph-relationships
 api_router.include_router(graph_maintenance.router, tags=["graph-maintenance"])
 api_router.include_router(global_index.router)
 api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
-api_router.include_router(agent_query.router)
+# agent_query.router 已弃用，使用新的Ln动态层级
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(outline.router)  # 🔥 大纲管理
