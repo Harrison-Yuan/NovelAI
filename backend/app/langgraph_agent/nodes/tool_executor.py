@@ -490,7 +490,8 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             "success": result.success,
             "error": result.error if not result.success else None,
             "data": result.data if result.success else None,  # 保留 data 用于 SSE 发送
-            "metadata": result.metadata if hasattr(result, 'metadata') else None,  # 🔥 保留metadata（包含格式化的message）
+            "message": result.message if hasattr(result, 'message') and result.message else None,  # 🔥 保留压缩 MD 格式给 LLM
+            "metadata": result.metadata if hasattr(result, 'metadata') else None,
             "extractable_values": result.extractable_values if hasattr(result, 'extractable_values') else None,  # 🔥 保留用于参数依赖
             "step": current_index + 1,  # 添加步骤编号
         }
@@ -783,6 +784,8 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
                         "success": True,
                         "error": None,
                         "data": corrected_result.data,
+                        "message": corrected_result.message if hasattr(corrected_result, 'message') and corrected_result.message else None,  # 🔥 保留压缩 MD
+                        "extractable_values": corrected_result.extractable_values if hasattr(corrected_result, 'extractable_values') else None,
                         "step": current_index + 1,
                         "correction": correction.get("reasoning")
                     }
