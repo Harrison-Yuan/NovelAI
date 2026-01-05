@@ -271,6 +271,20 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 
 **重要**：必须从events中推导人物关系！如果一个event有多个participants，就建立他们之间的关系！
 
+### 6. 文风特征（用于续写）
+
+**style_features**: 本章的写作风格特征
+- pov: 叙事人称（第一人称/第三人称/第二人称）
+- perspective: 叙事视角（全知/限知/多视角）
+- focus: 描写侧重（可多选）：战斗场景/心理描写/环境描写/对话交锋/日常生活/情感互动/修炼进阶
+- tone: 情感基调（紧张/轻松/热血/悲伤/幽默/沉重/温馨）
+- pace: 叙事节奏（快节奏/中节奏/慢节奏）
+
+**提取标准**：
+- 根据本章内容判断写作风格
+- focus可多选，按主次排序
+- 用于后续续写时保持风格一致
+
 ## 输出格式
 
 严格JSON，平铺结构，不要嵌套过深：
@@ -413,7 +427,14 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
       "event_id": "evt_003",
       "sentiment": -0.6
     }}
-  ]
+  ],
+  "style_features": {{
+    "pov": "第三人称",
+    "perspective": "限知视角",
+    "focus": ["心理描写", "日常生活"],
+    "tone": "温馨",
+    "pace": "中节奏"
+  }}
 }}
 ```
 

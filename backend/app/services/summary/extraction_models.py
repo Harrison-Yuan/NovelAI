@@ -163,6 +163,30 @@ class Concept(BaseModel):
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
 
 
+class StyleFeatures(BaseModel):
+    """文风特征模型（用于续写风格一致性）"""
+    pov: str = Field(
+        default="第三人称", 
+        description="叙事人称：第一人称/第三人称/第二人称"
+    )
+    perspective: str = Field(
+        default="限知视角", 
+        description="叙事视角：全知/限知/多视角"
+    )
+    focus: List[str] = Field(
+        default_factory=list, 
+        description="描写侧重（可多选）：战斗场景/心理描写/环境描写/对话交锋/日常生活/情感互动/修炼进阶"
+    )
+    tone: str = Field(
+        default="热血", 
+        description="情感基调：紧张/轻松/热血/悲伤/幽默/沉重/温馨"
+    )
+    pace: str = Field(
+        default="中节奏", 
+        description="叙事节奏：快节奏/中节奏/慢节奏"
+    )
+
+
 class L1ExtractionResult(BaseModel):
     """
     L1提取结果（完整模型）
@@ -180,6 +204,7 @@ class L1ExtractionResult(BaseModel):
     open_loops: List[OpenLoop] = Field(default_factory=list, description="伏笔列表")
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")
+    style_features: Optional[StyleFeatures] = Field(default=None, description="文风特征（用于续写）")
     
     @model_validator(mode='after')
     def auto_construct_if_missing(self):
