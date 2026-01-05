@@ -4,6 +4,8 @@
  */
 
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
 
@@ -164,11 +166,13 @@ export function MessageCard({
           </div>
         ))}
 
-        {/* 最终总结 */}
+        {/* 最终总结 - Markdown 渲染 */}
         {content && (
           <div className="pt-3 border-t border-gray-100 dark:border-gray-800">
-            <div className="text-[15px] leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
-              {content}
+            <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {content}
+              </ReactMarkdown>
               {isStreaming && (
                 <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
               )}
