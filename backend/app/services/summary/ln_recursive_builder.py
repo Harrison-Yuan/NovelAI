@@ -229,6 +229,14 @@ class LnRecursiveBuilder:
             target_unit_id=unit_id
         )
         
+        # 1.1 保存中间过程的 MD 数据到作品目录
+        self._save_intermediate_md(
+            md_content=compressed_md,
+            source_layer=source_layer,
+            target_layer=target_layer,
+            unit_id=unit_id
+        )
+        
         # 2. 构建prompt
         prompt = LN_EXTRACTION_PROMPT.format(
             source_layer=source_layer,
@@ -336,3 +344,40 @@ class LnRecursiveBuilder:
         except json.JSONDecodeError as e:
             logger.error(f"JSON解析失败: {e}")
             return {}
+    
+    def _save_intermediate_md(
+        self,
+        md_content: str,
+        source_layer: str,
+        target_layer: str,
+        unit_id: str
+    ) -> None:
+        """
+        保存 Ln 聚合中间过程的 MD 数据到作品目录
+        
+        Args:
+            md_content: 压缩后的 MD 文本
+            source_layer: 源层级（如 "L1"）
+            target_layer: 目标层级（如 "L2"）
+            unit_id: 目标单元 ID
+        """
+        try:
+            from app.services.summary.storage_config import StorageConfig
+            
+            # 获取中间过程 MD 存储目录
+            intermediate_dir = StorageConfig.get_ln_intermediate_dir(self.project_path)
+            
+            # 创建层级子目录（如 L1_to_L2）
+            layer_dir = intermediate_dir / f"{source_layer}_to_{target_layer}"
+            layer_dir.mkdir(parents=True, exist_ok=True)
+            
+            # 保存 MD 文件
+            md_file = layer_dir / f"{unit_id}.md"
+            md_file.write_text(md_content, encoding="utf-8")
+            
+            logger.debug(f"📝 已保存中间过程 MD: {md_file}")
+            
+        except Exception as e:
+            # 保存失败不影响主流程
+            logger.warning(f"⚠️ 保存中间 MD 失败（不影响主流程）: {e}")
+

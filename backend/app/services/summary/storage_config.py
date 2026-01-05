@@ -82,6 +82,14 @@ class StorageConfig:
         return md_dir
     
     @staticmethod
+    def get_ln_intermediate_dir(project_path: Path) -> Path:
+        """获取 Ln 聚合中间过程 MD 数据目录（L1→L2, L2→L3, ...）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        intermediate_dir = storage_dir / "indexes" / "ln_intermediate"
+        intermediate_dir.mkdir(parents=True, exist_ok=True)
+        return intermediate_dir
+    
+    @staticmethod
     def get_chat_history_dir(project_path: Path) -> Path:
         """获取聊天历史目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
