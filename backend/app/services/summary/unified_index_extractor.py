@@ -156,6 +156,7 @@ class UnifiedIndexExtractor:
             "conflicts": result.get("conflicts", []),
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
+            "style_features": result.get("style_features"),  # 🔥 新增：文风特征
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat(),
             "tokens_used": tokens_used  # 🔥 记录tokens消耗
@@ -226,7 +227,10 @@ class UnifiedIndexExtractor:
                 "open_loops": l1_data.get('open_loops', []),  # 伏笔列表
                 
                 # 🌍 概念和规则设定
-                "concepts": l1_data.get('concepts', [])  # 概念列表（规则设定）
+                "concepts": l1_data.get('concepts', []),  # 概念列表（规则设定）
+                
+                # 🎨 文风特征（用于续写）
+                "style_features": l1_data.get('style_features')
             }
             
             # 3. 优先使用Pydantic返回的entities/relations
