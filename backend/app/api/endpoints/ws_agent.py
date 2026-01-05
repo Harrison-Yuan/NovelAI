@@ -1093,6 +1093,18 @@ async def sse_event_generator(
         else:
             logger.warning(f"⚠️ AI回复未保存: work_id={work_id}, final_output长度={len(final_output) if final_output else 0}")
         
+        # 🔥 确保 SSE 队列被完全清空（在 session_end 之前）
+        remaining_events = 0
+        while not sse_queue.empty():
+            try:
+                sse_event_str = sse_queue.get_nowait()
+                yield sse_event_str
+                remaining_events += 1
+            except asyncio.QueueEmpty:
+                break
+        if remaining_events > 0:
+            logger.info(f"📤 发送了 {remaining_events} 个剩余的 SSE 事件")
+        
         # 发送 session_end 事件（包含token统计）
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
         yield sse_event(
