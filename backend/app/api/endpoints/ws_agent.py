@@ -885,9 +885,14 @@ async def sse_event_generator(
                     break
             
             # 检查并转发SSE队列事件（来自新节点架构）
+            sse_events_forwarded = 0
             while not sse_queue.empty():
                 try:
                     sse_event_str = sse_queue.get_nowait()
+                    sse_events_forwarded += 1
+                    # 🔥 调试：记录前3个事件
+                    if sse_events_forwarded <= 3:
+                        logger.info(f"📤 转发SSE事件 #{sse_events_forwarded}: {sse_event_str[:100]}...")
                     # SSE事件已经是格式化的字符串，直接yield
                     yield sse_event_str
                 except asyncio.QueueEmpty:
