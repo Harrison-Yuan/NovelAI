@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-分析阅文创作模板页面的 API 调用
+分析创作模板页面的 API 调用
 使用 Playwright 来模拟浏览器并捕获网络请求
 """
 import asyncio
@@ -8,7 +8,7 @@ import json
 from playwright.async_api import async_playwright
 
 async def analyze_yuewen_template(template_id: str):
-    """分析阅文创作模板页面的网络请求"""
+    """分析创作模板页面的网络请求"""
     
     api_calls = []
     
