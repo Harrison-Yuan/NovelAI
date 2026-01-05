@@ -98,6 +98,67 @@ def route_to_workflow(user_input: str) -> str:
     return "query"
 
 
+# ==================== 工具按需加载 ====================
+
+# 工作流类型到工具分类的映射
+# 每个工作流只加载相关的工具分类，减少 Token 消耗
+WORKFLOW_TO_TOOL_CATEGORIES = {
+    "query": ["图查询层", "章节查询层", "语义搜索层", "世界观设定层"],
+    "generation": ["本地化章节层", "图查询层", "章节查询层"],
+    "polishing": ["本地化章节层", "章节查询层"],
+    "creation": ["本地化章节层", "编辑器 API 层"],
+    "editing": ["本地化章节层", "编辑器 API 层"],
+    "consistency": ["图查询层", "章节查询层"],
+}
+
+# 核心工具（始终包含，确保基本功能可用）
+CORE_TOOLS = ["get_chapter_tree", "get_chapter_content"]
+
+
+def get_relevant_tools(workflow_type: str) -> list:
+    """根据工作流类型获取相关工具
+    
+    Args:
+        workflow_type: 工作流类型
+        
+    Returns:
+        相关工具列表
+    """
+    from app.tools.registry import get_tool_registry
+    
+    registry = get_tool_registry()
+    all_tools = registry.list_tools()
+    
+    # 获取该工作流需要的工具分类
+    categories = WORKFLOW_TO_TOOL_CATEGORIES.get(workflow_type, [])
+    
+    if not categories:
+        # 未知工作流，返回所有工具
+        logger.warning(f"⚠️ 未知工作流类型 '{workflow_type}'，加载所有工具")
+        return all_tools
+    
+    relevant_tools = []
+    core_tool_names = set(CORE_TOOLS)
+    
+    for tool in all_tools:
+        tool_name = tool.name if hasattr(tool, 'name') else str(tool)
+        tool_category = tool.category if hasattr(tool, 'category') else 'general'
+        
+        # 核心工具始终包含
+        if tool_name in core_tool_names:
+            relevant_tools.append(tool)
+            continue
+        
+        # 检查工具分类是否在需要的分类中
+        if tool_category in categories:
+            relevant_tools.append(tool)
+    
+    tool_names = [t.name if hasattr(t, 'name') else str(t) for t in relevant_tools]
+    logger.info(f"📋 工作流 '{workflow_type}' 加载 {len(relevant_tools)} 个工具: {tool_names}")
+    
+    return relevant_tools
+
+
 def load_workflow(workflow_type: str) -> str:
     """加载指定工作流文档
     
@@ -1165,10 +1226,9 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     context = core.get("novel_context") or {}  # 使用or确保不是None
     
     try:
-        # 获取可用工具列表
-        from app.tools.registry import get_tool_registry
-        registry = get_tool_registry()
-        available_tools = registry.list_tools()
+        # 🔥 工具按需加载优化：先识别工作流类型，再加载相关工具
+        workflow_type = route_to_workflow(user_input)
+        available_tools = get_relevant_tools(workflow_type)
         
         # 使用统一的端到端规划
         result = await processor.unified_analyze_and_plan(
