@@ -13,7 +13,6 @@ export interface Setting {
   id: string
   name: string
   categoryId: string
-  parentName?: string | null
   content?: string
   source_chapters?: number[]
   importance?: number
@@ -117,18 +116,6 @@ export function SettingEditPanel({
               className="font-mono text-sm"
             />
           </div>
-
-          {/* 父级设定 */}
-          {editedSetting.parentName && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                所属分类
-              </label>
-              <div className="text-sm text-blue-600 bg-blue-50 rounded-md p-2">
-                {editedSetting.parentName}
-              </div>
-            </div>
-          )}
 
           {/* 出现章节 */}
           <div>

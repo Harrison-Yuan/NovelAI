@@ -32,7 +32,6 @@ export interface Setting {
   id: string
   name: string
   categoryId: string
-  parentName?: string | null
   content?: string
   source_chapters?: number[]
   importance?: number
@@ -281,7 +280,6 @@ export function SettingPanel(_props: SettingPanelProps) {
       const fullSetting: Setting = {
         ...setting,
         content: details.content,
-        parentName: details.parent_name,
         source_chapters: details.source_chapters,
         importance: details.importance
       }
