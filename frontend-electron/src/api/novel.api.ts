@@ -62,6 +62,31 @@ export const novelApi = {
     const response = await apiClient.post('/api/outline/import-yuewen-template', params)
     return response.data
   },
+
+  // 🔥 从L1数据填充大纲
+  async fillOutlineFromL1(): Promise<{
+    success: boolean
+    message: string
+    stats: {
+      entities: number
+      relations: number
+      timeline_volumes: number
+      active_hooks: number
+      resolved_hooks: number
+    }
+  }> {
+    const response = await apiClient.post('/api/outline/fill-from-l1')
+    return response.data
+  },
+
+  // 🔥 获取大纲
+  async getOutline(): Promise<{
+    exists: boolean
+    outline: any
+  }> {
+    const response = await apiClient.get('/api/outline')
+    return response.data
+  },
 }
 
 // AI 相关 API

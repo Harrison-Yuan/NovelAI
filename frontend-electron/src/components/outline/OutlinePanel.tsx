@@ -97,16 +97,16 @@ export function OutlinePanel({ onClose }: OutlinePanelProps) {
     try {
       setSelectedTemplate(template)
       setLoadingDetail(true)
-      
+
       // 获取模板详情
       const detail = await novelApi.getOutlineTemplateDetail(template.id)
       console.log('大纲模板详情:', detail)
       console.log('mindMap 数据:', detail?.mindMap)
-      
+
       // 将思维导图数据转换为 Markdown
       const markdown = mindmapToMarkdown(detail)
       console.log('转换后的 Markdown:', markdown)
-      
+
       // 更新编辑器内容
       if (editor) {
         editor.commands.setContent(markdown)
@@ -175,7 +175,7 @@ export function OutlinePanel({ onClose }: OutlinePanelProps) {
               {Object.entries(groupedTemplates).map(([category, categoryTemplates]) => {
                 const isExpanded = expandedCategories.has(category)
                 const categoryName = CATEGORY_NAMES[category] || category
-                
+
                 return (
                   <div key={category}>
                     {/* 分类标题 */}
@@ -197,7 +197,7 @@ export function OutlinePanel({ onClose }: OutlinePanelProps) {
                         <ChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
                       )}
                     </button>
-                    
+
                     {/* 分类下的模板列表 */}
                     {isExpanded && (
                       <div>
@@ -228,12 +228,34 @@ export function OutlinePanel({ onClose }: OutlinePanelProps) {
         </div>
 
         {/* 底部操作区 */}
-        <div className="px-2 py-2 border-t border-gray-200">
+        <div className="px-2 py-2 border-t border-gray-200 space-y-1.5">
+          <button
+            onClick={async () => {
+              try {
+                const result = await novelApi.fillOutlineFromL1()
+                if (result.success) {
+                  alert(`✅ ${result.message}`)
+                  // 可以刷新大纲显示
+                  if (editor) {
+                    const outlineData = await novelApi.getOutline()
+                    if (outlineData.exists) {
+                      editor.commands.setContent(`# 大纲已填充\n\n实体: ${result.stats.entities}\n关系: ${result.stats.relations}\n活跃伏笔: ${result.stats.active_hooks}`)
+                    }
+                  }
+                }
+              } catch (err: any) {
+                alert(`❌ 填充失败: ${err.response?.data?.detail || err.message}`)
+              }
+            }}
+            className="w-full px-2 py-1.5 text-xs text-white bg-blue-500 hover:bg-blue-600 rounded transition-colors"
+          >
+            从L1填充大纲
+          </button>
           <button
             onClick={loadTemplates}
             className="w-full px-2 py-1.5 text-xs text-gray-700 bg-gray-50 hover:bg-gray-100 rounded transition-colors"
           >
-            刷新
+            刷新模板
           </button>
         </div>
       </div>
