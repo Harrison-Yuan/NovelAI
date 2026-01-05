@@ -16,15 +16,15 @@ class SlidingWindowManager:
     
     def __init__(
         self,
-        max_window_size: int = 8,
-        compression_threshold_messages: int = 16,
-        compression_threshold_tokens: int = 60000,
+        max_window_size: int = 4,              # 🔥 减少窗口大小：8 → 4
+        compression_threshold_messages: int = 8,  # 🔥 更早触发：16 → 8
+        compression_threshold_tokens: int = 20000,  # 🔥 更激进：60000 → 20000
         max_context_tokens: int = 100000
     ):
         """
         Args:
             max_window_size: 最大窗口大小（保留最近N条消息）
-            compression_threshold_messages: 消息数阈值
+            compression_threshold_messages: 消息数阈值（超过则压缩）
             compression_threshold_tokens: Token 阈值
             max_context_tokens: 最大上下文 tokens
         """
