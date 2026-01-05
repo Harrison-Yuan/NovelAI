@@ -794,31 +794,83 @@ class GlobalIndexBuilder:
         return initial_l2
     
     async def _build_l3_layer(self, l2_arcs: List[Dict]) -> Dict:
-        """构建 L3 层（全局大纲）"""
+        """构建 L3 层（全局大纲）
+        
+        输出结构与L1一致：
+        - metadata: 元数据
+        - tree_data: 聚合的事件/实体（过滤低重要性）
+        - graph_data: 聚合的关系
+        - summary: 全局摘要
+        """
         
         logger.info(f"  聚合 {len(l2_arcs)} 个剧情弧为全局大纲")
         
         try:
-            # 1. 图聚合（纯代码）
-            global_graph = await self.graph_aggregator.aggregate_arcs_to_global(
-                l2_arcs=l2_arcs,
-                importance_threshold=9
-            )
+            # 1. 从L2聚合tree_data（过滤：只保留重要数据）
+            all_events = []
+            all_entities = []
+            all_conflicts = []
+            all_open_loops = []
             
-            # 2. 摘要聚合（纯代码）
+            for arc in l2_arcs:
+                tree_data = arc.get("tree_data", {})
+                # 事件：只保留重要性>=8的
+                events = tree_data.get("events", [])
+                for e in events:
+                    if isinstance(e, dict) and e.get("importance", 0) >= 8:
+                        all_events.append(e)
+                # 实体：全部保留
+                all_entities.extend(tree_data.get("entities", []))
+                # 冲突：全部保留
+                all_conflicts.extend(tree_data.get("conflicts", []))
+                # 伏笔：只保留Active的
+                loops = tree_data.get("open_loops", [])
+                for loop in loops:
+                    if isinstance(loop, dict) and loop.get("status") == "Active":
+                        all_open_loops.append(loop)
+            
+            # 2. 从L2聚合graph_data
+            all_relationships = []
+            for arc in l2_arcs:
+                tree_data = arc.get("tree_data", {})
+                all_relationships.extend(tree_data.get("relationships", []))
+            
+            # 3. 摘要聚合（纯代码）
             global_summary = aggregate_arcs_to_global_summary(l2_arcs)
             
-            # 3. 合并
+            # 4. 构建统一结构的L3
             l3_global = {
-                "work_id": self.work_id,
-                "global_graph": global_graph,
-                "global_summary": global_summary
+                "unit_id": "global",
+                "layer": "L3",
+                
+                # 元数据
+                "metadata": {
+                    "work_id": self.work_id,
+                    "arc_count": len(l2_arcs),
+                    "extracted_at": datetime.now().isoformat()
+                },
+                
+                # tree_data（与L1结构一致，但内容是聚合后的）
+                "tree_data": {
+                    "events": all_events,           # 过滤后的重要事件
+                    "entities": all_entities,       # 所有实体
+                    "conflicts": all_conflicts,     # 所有冲突
+                    "open_loops": all_open_loops    # 活跃伏笔
+                },
+                
+                # graph_data（与L1结构一致）
+                "graph_data": {
+                    "relationships": all_relationships
+                },
+                
+                # 摘要
+                "summary": global_summary
             }
             
-            # 4. 保存
+            # 5. 保存
             self.l3_store.save_l3(l3_global)
             
-            logger.info(f"✅ L3 层完成: 全局大纲已创建")
+            logger.info(f"✅ L3 层完成: 事件{len(all_events)}, 实体{len(all_entities)}, 伏笔{len(all_open_loops)}")
             
             return l3_global
             
