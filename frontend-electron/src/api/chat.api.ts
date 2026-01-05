@@ -114,9 +114,13 @@ export const chatApi = {
           if (line.startsWith('data: ')) {
             try {
               const data = JSON.parse(line.slice(6))
+              // 🔥 调试：记录收到的事件
+              if (data.type === 'content' || data.type === 'session_start' || data.type === 'session_end') {
+                console.log(`📥 SSE Event: ${data.type}`, data.type === 'content' ? `delta="${data.delta?.substring(0, 20)}..."` : '')
+              }
               onEvent(data)
             } catch (e) {
-              console.error('Failed to parse SSE data:', e)
+              console.error('Failed to parse SSE data:', e, 'line:', line)
             }
           }
         }

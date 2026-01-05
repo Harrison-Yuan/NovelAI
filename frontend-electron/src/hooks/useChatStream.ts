@@ -47,8 +47,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    * 处理单个 SSE 事件
    */
   const handleEvent = useCallback((event: SSEEvent) => {
-    // 移除冗长的日志，只在需要调试时启用
-    // console.log('🎯 useChatStream handleEvent:', event.type, event)
+    // 🔥 调试：记录关键事件
+    if (['content', 'session_start', 'session_end'].includes(event.type)) {
+      console.log('🎯 handleEvent:', event.type, event.type === 'content' ? `currentMsgRef=${!!currentMessageRef.current}` : '')
+    }
     eventsRef.current.push(event)
 
     switch (event.type) {
