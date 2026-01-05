@@ -49,7 +49,7 @@ async def fill_outline_from_l1():
     try:
         # 1. 读取所有L1数据
         l1_store = L1IndexStore(project_path)
-        l1_list = l1_store.load_all_l1()
+        l1_list = l1_store.get_all_l1()
         
         if not l1_list:
             raise HTTPException(status_code=404, detail="没有L1数据，请先进行章节提取")
