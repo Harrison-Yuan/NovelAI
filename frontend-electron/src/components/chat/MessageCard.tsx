@@ -118,49 +118,46 @@ export function MessageCard({
         {toolExecutions.map((tool, index) => (
           <div
             key={`${tool.tool_name}-${tool.step}-${index}`}
-            className="flex items-start gap-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800"
+            className="flex items-start gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800"
           >
+            {/* 状态图标 */}
             <div className="flex-shrink-0 mt-0.5">
               {tool.status === 'completed' && <span className="text-green-600">✅</span>}
               {tool.status === 'failed' && <span className="text-red-600">❌</span>}
-              {tool.status === 'failed_then_corrected' && <span className="text-yellow-600">⚠️→✅</span>}
+              {tool.status === 'failed_then_corrected' && <span className="text-yellow-600">⚠️</span>}
             </div>
 
+            {/* 内容 */}
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 text-sm font-medium text-blue-700 dark:text-blue-300">
-                <span>🔧</span>
-                <span>{tool.tool_display}</span>
+              {/* 第一行：工具名称 + 时间戳 */}
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-medium text-blue-700 dark:text-blue-300">
+                  🔧 {tool.tool_display}
+                </span>
                 {tool.timestamp && (
-                  <span className="text-xs text-blue-600 dark:text-blue-400">
+                  <span className="text-blue-500/70 dark:text-blue-400/70">
                     {new Date(tool.timestamp).toLocaleTimeString()}
+                  </span>
+                )}
+                {tool.duration_ms && (
+                  <span className="text-gray-400">
+                    {(tool.duration_ms / 1000).toFixed(1)}s
                   </span>
                 )}
               </div>
 
+              {/* 第二行：结果摘要 */}
               {tool.observation && (
-                <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
+                <div className="mt-0.5 text-sm text-gray-700 dark:text-gray-300 truncate">
                   {tool.observation}
                 </div>
               )}
 
-              {tool.summary && (
-                <div className="mt-2 p-2 bg-white dark:bg-gray-800 rounded text-xs">
-                  <pre className="whitespace-pre-wrap break-words">
-                    {typeof tool.summary === 'string' ? tool.summary : JSON.stringify(tool.summary, null, 2)}
-                  </pre>
-                </div>
-              )}
-
+              {/* 纠正信息（如有） */}
               {tool.correction && (
-                <div className="mt-2 p-2 bg-yellow-50 dark:bg-yellow-900/20 rounded text-xs border border-yellow-200 dark:border-yellow-800">
-                  <div className="font-medium text-yellow-700 dark:text-yellow-300 mb-1">自动纠正：</div>
-                  <div className="text-yellow-600 dark:text-yellow-400">{tool.correction.reasoning}</div>
-                  {tool.correction.new_parameters && (
-                    <div className="mt-1">
-                      <span className="text-yellow-700 dark:text-yellow-300">新参数：</span>
-                      <pre className="mt-1 text-xs">{JSON.stringify(tool.correction.new_parameters, null, 2)}</pre>
-                    </div>
-                  )}
+                <div className="mt-1 p-1.5 bg-yellow-50 dark:bg-yellow-900/20 rounded text-xs border border-yellow-200 dark:border-yellow-800">
+                  <span className="font-medium text-yellow-700 dark:text-yellow-300">自动纠正：</span>
+                  <span className="text-yellow-600 dark:text-yellow-400">{tool.correction.reasoning}</span>
                 </div>
               )}
             </div>

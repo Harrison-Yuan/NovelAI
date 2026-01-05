@@ -36,6 +36,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const eventsRef = useRef<SSEEvent[]>([])
   const currentPhaseRef = useRef<PhaseInfo | null>(null)
   const currentMessageRef = useRef<ChatMessage | null>(null)
+  const toolStartsRef = useRef<Record<string, ToolExecution>>({})
 
   // 同步 currentMessage 到 ref
   useEffect(() => {
@@ -164,8 +165,25 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         break
 
       case 'tool_start':
-        // 新格式：工具开始执行
-        // 暂时不处理，等tool_result时一起处理
+        // 新格式：工具开始执行 - 保存工具信息供 tool_result 使用
+        if (!currentMessageRef.current) break
+
+        const toolStartId = (event as any).tool_call_id
+        const toolStartName = (event as any).tool_name
+        const toolStartDisplay = (event as any).tool_display || toolStartName
+
+        // 添加一个「运行中」的工具记录
+        const runningTool: ToolExecution = {
+          tool_name: toolStartName || 'unknown',
+          tool_display: toolStartDisplay,
+          status: 'completed', // 暂时用 completed，结果出来后设置
+          observation: '',
+          step: 0,
+          timestamp: event.timestamp,
+        }
+
+        // 保存到临时映射以备 tool_result 使用
+        toolStartsRef.current[toolStartId] = runningTool
         break
 
       case 'tool_result':
@@ -176,12 +194,17 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const toolStatus = (event as any).status
         const resultSummary = (event as any).result_summary
 
+        // 从 tool_start 保存的信息中获取工具名称
+        const savedToolInfo = toolStartsRef.current?.[toolCallId]
+        const toolName = savedToolInfo?.tool_name || 'unknown'
+        const toolDisplay = savedToolInfo?.tool_display || toolName
+
         const toolExec: ToolExecution = {
-          tool_name: toolCallId || 'unknown',
-          tool_display: resultSummary || toolCallId || 'Tool',
+          tool_name: toolName,
+          tool_display: toolDisplay,  // 使用工具显示名，不是结果摘要
           status: toolStatus === 'success' ? 'completed' : 'failed',
-          observation: resultSummary || '',
-          summary: resultSummary,
+          observation: resultSummary || '',  // 结果摘要作为观察
+          summary: undefined,  // 不再重复显示 summary
           step: 0,
           timestamp: event.timestamp,
           duration_ms: (event as any).duration_ms
@@ -206,7 +229,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
-      // ==================== 旧格式事件 (向后兼容) ====================
+      // ==================== 会话管理事件 ====================
 
       case 'session_start':
         // 开始新会话 - 创建新的消息对象
@@ -453,40 +476,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             content: prev.content || '抱歉，处理过程中出现了错误。'
           } : prev)
         }
-        break
-
-
-      // ==================== 旧格式事件（向后兼容） ====================
-
-      case 'reasoning_step':
-        // 推理步骤：工具执行的推理链（思考→行动→观察）
-        // 这应该显示在"规划过程"中，而不是"思考过程"
-        if (!currentMessageRef.current) break
-
-        const thought = (event as any).thought
-        const action = (event as any).action
-        const actionDisplay = (event as any).action_display
-        const observation = (event as any).observation
-        const stepNum = (event as any).step
-
-        // 将推理步骤添加到规划过程中（因为这是任务执行的推理）
-        if (thought || action || observation) {
-          let reasoningText = `\n--- 步骤 ${stepNum || '?'} ---\n`
-          if (thought) reasoningText += `💭 ${thought}\n`
-          if (action || actionDisplay) reasoningText += `🔧 ${actionDisplay || action}\n`
-          if (observation) reasoningText += `👁️ ${observation}\n`
-
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            planningProcess: (prev.planningProcess || '') + reasoningText
-          } : prev)
-        }
-        break
-
-      case 'text_chunk':
-        // 旧格式：文本块，来自旧节点的output_chunks
-        // 新节点使用thought事件，这个可能是旧节点遗留
-        // 暂时静默忽略，如果需要可以映射到thought
         break
 
       default:
