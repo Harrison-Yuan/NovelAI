@@ -93,7 +93,6 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
     1. 按name去重，保留importance最高的
     2. 合并source_chapters
     3. 规范化category
-    4. 自动补全缺失的父级
     """
     by_name: Dict[str, Dict[str, Any]] = {}
     
@@ -116,39 +115,19 @@ def deduplicate_and_aggregate(concepts: List[Dict[str, Any]]) -> List[Dict[str, 
             if c.get('importance', 0) > existing.get('importance', 0):
                 existing['description'] = c.get('description', existing.get('description'))
                 existing['importance'] = c.get('importance')
-                # 更新parent_name（如果新的更具体）
-                if c.get('parent_name') and not existing.get('parent_name'):
-                    existing['parent_name'] = c.get('parent_name')
         else:
             by_name[name] = {
                 'name': name,
                 'category': c.get('category', '其他'),
-                'parent_name': c.get('parent_name'),
                 'description': c.get('description', ''),
                 'importance': c.get('importance', 5),
                 'source_chapters': c.get('source_chapters', [])
             }
     
-    # 自动补全缺失的父级
-    parents_to_add = {}
-    for c in by_name.values():
-        parent = c.get('parent_name')
-        if parent and parent not in by_name and parent not in parents_to_add:
-            parents_to_add[parent] = {
-                'name': parent,
-                'category': c.get('category', '其他'),
-                'parent_name': None,
-                'description': f'{parent}',
-                'importance': 8,
-                'source_chapters': c.get('source_chapters', [])[:3]
-            }
-    
-    by_name.update(parents_to_add)
-    
     result = list(by_name.values())
     result.sort(key=lambda x: (-x.get('importance', 0), x.get('name', '')))
     
-    logger.info(f"📊 聚合完成: {len(concepts)} → {len(result)} 个concepts（补全 {len(parents_to_add)} 个父级）")
+    logger.info(f"📊 聚合完成: {len(concepts)} → {len(result)} 个concepts")
     return result
 
 

@@ -99,8 +99,7 @@ class L2ArcExtractor:
                     "conflicts": l2_data.get("conflicts", []),
                     "state_changes": l2_data.get("state_changes", []),
                     "open_loops": l2_data.get("open_loops", []),
-                    "concepts": [],  # 🔥 过滤：规则设定在 L1 已完整，L2 不重复提取
-                    "hierarchies": l2_data.get("hierarchies", [])  # 🔥 新增：层级树
+                    "concepts": []  # 规则设定在全局聚合阶段处理
                 },
                 
                 # ========== Graph 数据（图数据库）==========
@@ -539,58 +538,6 @@ class L2ArcExtractor:
 
     ---
 
-    ## 5.5 层级树整合（hierarchies）🔥新增
-
-    **策略**：
-    - 从concepts中识别具有层级关系的设定
-    - 构建树形结构（父节点→子节点）
-    - 分为两类：等级体系、组织架构
-
-    **识别规则**：
-    - 等级体系：如"武者→战士→战将→战神"
-    - 组织架构：如"极限武馆→馆主→长老→弟子"
-
-    **输出格式**：
-    ```json
-    "hierarchies": [
-      {{
-        "tree_type": "等级体系",
-        "name": "武者等级",
-        "description": "武者境界划分体系",
-        "root": {{
-          "name": "武者",
-          "description": "通过修炼获得超凡力量的人类",
-          "children": [
-            {{"name": "战士", "description": "武者初级", "children": []}},
-            {{"name": "战将", "description": "武者中级", "children": []}},
-            {{"name": "战神", "description": "武者顶级", "children": []}}
-          ]
-        }}
-      }},
-      {{
-        "tree_type": "组织架构",
-        "name": "极限武馆",
-        "description": "全球两大武馆之一",
-        "root": {{
-          "name": "极限武馆",
-          "description": "全球顶级武者培训机构",
-          "children": [
-            {{"name": "馆主", "description": "武馆最高领导", "children": []}},
-            {{"name": "长老", "description": "武馆核心成员", "children": []}},
-            {{"name": "弟子", "description": "武馆学员", "children": []}}
-          ]
-        }}
-      }}
-    ]
-    ```
-
-    **注意**：
-    - 只提取有明确层级关系的设定
-    - 如果无法确定层级，不要强行构建
-    - 优先提取书中明确描述的层级体系
-
-    ---
-
     ## 6. 状态变化整合（state_changes）
 
     **策略**：
@@ -664,7 +611,6 @@ class L2ArcExtractor:
       "relationships": [...],
       "conflicts": [...],
       "concepts": [...],
-      "hierarchies": [...],
       "state_changes": [...],
       "open_loops": [...],
       "summary": {{...}}

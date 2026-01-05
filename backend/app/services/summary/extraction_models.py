@@ -156,10 +156,9 @@ class Conflict(BaseModel):
 
 
 class Concept(BaseModel):
-    """概念模型（规则设定）- 支持三级分类"""
+    """概念模型（规则设定）"""
     name: str = Field(..., description="概念名称")
-    category: str = Field(..., description="一级分类：等级体系/空间地理/势力组织/种族物种/物品装备/能力系统/自然法则/历史时代/其他")
-    parent_name: Optional[str] = Field(default=None, description="父级设定名称（用于二级分类）")
+    category: str = Field(..., description="分类：等级体系/空间地理/势力组织/种族物种/物品装备/能力系统/自然法则/历史时代/其他")
     description: str = Field(..., max_length=50, description="描述（50字内）")
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
 

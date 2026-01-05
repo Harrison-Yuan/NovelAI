@@ -188,11 +188,11 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 ❌ 微小的情绪波动
 ❌ 已完全解决的小摩擦
 
-### 4. 概念数据（规则设定 - 三级分类）
+### 4. 概念数据（规则设定）
 
 **concepts**: 概念列表
 - name: 概念名称
-- category: 一级分类（8选1，中文）：
+- category: 分类（8选1，中文）：
   - 等级体系：境界、阶位、级别
   - 空间地理：地点、区域、地图
   - 势力组织：门派、国家、组织
@@ -201,23 +201,17 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
   - 能力系统：功法、技能、天赋
   - 自然法则：规则、禁忌、限制
   - 历史时代：时代背景、历史事件
-- parent_name: 父级设定名称（如"战神"的parent_name是"武者等级"）
 - description: 描述（50字内）
 - importance: 重要性（1-10）
 
 **提取标准**：
-✅ 组织、势力（category: 势力组织，如"极限武馆"）
-✅ 等级、称号（category: 等级体系，如"武者"→ 子级"战神"的parent_name="武者"）
-✅ 世界观设定（category: 自然法则/历史时代，如"大涅槃时期"）
-✅ 能力体系（category: 能力系统，如"精神念师"）
-✅ 物品装备（category: 物品装备，如"遁天梭"）
-✅ 种族物种（category: 种族物种，如"星空巨兽"）
+✅ 组织、势力（如"极限武馆"）
+✅ 等级、称号（如"武者"、"战神"）
+✅ 世界观设定（如"大涅槃时期"）
+✅ 能力体系（如"精神念师"）
+✅ 物品装备（如"遁天梭"）
+✅ 种族物种（如"星空巨兽"）
 ❌ 日常概念、一次性普通物品
-
-**重要**：
-- 有层级关系的设定，必须填写parent_name
-- 例如："战将"的parent_name是"武者"，"战神"的parent_name也是"武者"
-- 顶级概念的parent_name为null
 
 ### 5. 实体数据（必须提取！）
 
