@@ -16,8 +16,9 @@ from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
 from app.services.summary.global_index_builder import GlobalIndexBuilder
 from app.services.summary.l1_index_store import L1IndexStore
-from app.services.summary.l2_arc_store import L2ArcStore
-from app.services.summary.l3_global_store import L3GlobalStore
+# 🔥 旧存储类已弃用，使用新的LnRecursiveBuilder
+# from app.services.summary.l2_arc_store import L2ArcStore
+# from app.services.summary.l3_global_store import L3GlobalStore
 
 logger = get_logger(__name__)
 
@@ -210,37 +211,26 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
         if chapters_dir.exists():
             total_chapters = len(list(chapters_dir.glob("chapter_*.md")))
         
-        # 初始化存储类（传递字符串而不是 Path 对象）
+        # 初始化存储类
         l1_store = L1IndexStore(str(path))
-        l2_store = L2ArcStore(str(path))
-        l3_store = L3GlobalStore(str(path))
         
         # 获取 work_id
         work_id = _get_work_id_from_project(path)
         
-        l3_data = l3_store.get_l3()
+        # 🔥 简化：只统计L1，L2+由LnRecursiveBuilder动态处理
+        l1_count = l1_store.get_indexed_count()
         
-        # 🔥 计算 L2 统计信息
-        arc_size = 10  # 默认 10 章/弧
-        l2_total = (total_chapters + arc_size - 1) // arc_size if total_chapters > 0 else 0
-        l2_count = l2_store.get_indexed_count()
-        l2_progress = l2_count / l2_total if l2_total > 0 else 0.0
-        
-        logger.info(
-            f"📊 索引统计: 总章节={total_chapters}, "
-            f"L1={l1_store.get_indexed_count()}/{total_chapters}, "
-            f"L2={l2_count}/{l2_total} ({l2_progress*100:.1f}%)"
-        )
+        logger.info(f"📊 索引统计: 总章节={total_chapters}, L1={l1_count}/{total_chapters}")
         
         return IndexStatsResponse(
             work_id=work_id,
             total_chapters=total_chapters,
-            l1_count=l1_store.get_indexed_count(),
-            l2_count=l2_count,
-            l2_total=l2_total,  # 🔥 新增
-            l2_progress=l2_progress,  # 🔥 新增
-            l3_exists=l3_store.exists(),
-            last_updated=l3_data["updated_at"] if l3_data else None
+            l1_count=l1_count,
+            l2_count=0,  # 🔥 已弃用，由Ln动态层级替代
+            l2_total=0,
+            l2_progress=0.0,
+            l3_exists=False,  # 🔥 已弃用
+            last_updated=None
         )
     except HTTPException:
         raise
@@ -252,8 +242,8 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
             total_chapters=0,
             l1_count=0,
             l2_count=0,
-            l2_total=0,  # 🔥 新增
-            l2_progress=0.0,  # 🔥 新增
+            l2_total=0,
+            l2_progress=0.0,
             l3_exists=False,
             last_updated=None
         )
@@ -274,28 +264,14 @@ async def get_l1_data(work_id: str, chapter_id: str):
 
 @router.get("/l2/{work_id}/{arc_id}")
 async def get_l2_data(work_id: str, arc_id: str):
-    """获取 L2 剧情弧数据"""
-    
-    l2_store = L2ArcStore(work_id)
-    l2_data = l2_store.get_l2(arc_id)
-    
-    if not l2_data:
-        raise HTTPException(status_code=404, detail="剧情弧不存在")
-    
-    return l2_data
+    """获取 L2 剧情弧数据 - 已弃用"""
+    raise HTTPException(status_code=410, detail="此API已弃用，请使用新的Ln动态层级API")
 
 
 @router.get("/l3/{work_id}")
 async def get_l3_data(work_id: str):
-    """获取 L3 全局大纲数据"""
-    
-    l3_store = L3GlobalStore(work_id)
-    l3_data = l3_store.get_l3()
-    
-    if not l3_data:
-        raise HTTPException(status_code=404, detail="全局大纲不存在")
-    
-    return l3_data
+    """获取 L3 全局大纲数据 - 已弃用"""
+    raise HTTPException(status_code=410, detail="此API已弃用，请使用新的Ln动态层级API")
 
 
 @router.delete("/rebuild/{work_id}")

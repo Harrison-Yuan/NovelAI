@@ -2,6 +2,8 @@
 混合索引查询
 
 结合图数据（KuzuDB）和树索引（SQLite）的查询接口
+
+⚠️ 注意：L2/L3存储已弃用，使用新的LnRecursiveBuilder
 """
 
 import re
@@ -9,8 +11,9 @@ from typing import Dict, List, Optional, Any
 from app.core.logging_config import get_logger
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.summary.l1_index_store import L1IndexStore
-from app.services.summary.l2_arc_store import L2ArcStore
-from app.services.summary.l3_global_store import L3GlobalStore
+# 🔥 旧存储类已弃用
+# from app.services.summary.l2_arc_store import L2ArcStore
+# from app.services.summary.l3_global_store import L3GlobalStore
 
 logger = get_logger(__name__)
 
