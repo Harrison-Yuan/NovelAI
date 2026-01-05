@@ -166,17 +166,23 @@ export function MessageCard({
           </div>
         ))}
 
-        {/* 最终总结 - Markdown 渲染 */}
+        {/* 最终总结 - 流式时用纯文本，结束后用 Markdown 渲染 */}
         {content && (
           <div className="pt-3 border-t border-gray-100 dark:border-gray-800">
-            <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            {isStreaming ? (
+              /* 流式输出：纯文本渲染，避免频繁 Markdown 解析 */
+              <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
                 {content}
-              </ReactMarkdown>
-              {isStreaming && (
                 <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
-              )}
-            </div>
+              </div>
+            ) : (
+              /* 流式结束：Markdown 渲染 */
+              <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {content}
+                </ReactMarkdown>
+              </div>
+            )}
           </div>
         )}
 
