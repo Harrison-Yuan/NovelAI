@@ -100,24 +100,13 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
                         # 优先按任务ID匹配，如果没有则按工具名匹配
                         result_task_id = result.get("task_id", "")
                         if (result_task_id and result_task_id == task_id) or (not result_task_id and result.get("tool_name") == tool_name):
-                            # 🔥 统一使用 message 字段（新架构）
-                            # 优先级：result.message > metadata.message > fallback
-                            
-                            # 1. 直接从 result 获取 message（推荐方式）
+                            # 🔥 统一使用 message 字段
                             if result.get("message"):
                                 tool_output = result.get("message")
-                                logger.info(f"✅ 使用工具 message 字段 (长度: {len(tool_output)})")
-                            
-                            # 2. 兼容旧格式：从 metadata 获取 message
-                            elif result.get("metadata", {}).get("message"):
-                                tool_output = result["metadata"]["message"]
-                                logger.info(f"⚠️ 使用 metadata.message（建议迁移到 result.message）")
-                            
-                            # 3. Fallback：工具执行成功但没有 message
+                                logger.info(f"✅ 使用 message 字段 (长度: {len(tool_output)})")
                             elif result.get("success"):
                                 tool_output = f"✅ 工具 {tool_name} 执行成功"
-                                logger.warning(f"⚠️ 工具 {tool_name} 未返回 message 字段，建议添加")
-                            
+                                logger.warning(f"⚠️ 工具 {tool_name} 未返回 message 字段")
                             break
                     
                     # 🔥 数据来源验证
