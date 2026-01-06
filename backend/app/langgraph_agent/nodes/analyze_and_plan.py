@@ -1283,11 +1283,24 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         tasks = []
         reasoning_chain = core.get("reasoning_chain", [])
         
+        # 🔥 虚假工具名黑名单（LLM 可能生成的非工具名称）
+        INVALID_TOOL_NAMES = {
+            "", "无", "无需工具调用", "无需工具", "直接回复", "无（直接回复）",
+            "none", "null", "N/A", "不需要工具"
+        }
+        
         for i, task_data in enumerate(tasks_data):
+            tool_name = task_data.get("tool_name", "")
+            
+            # 🔥 过滤虚假工具名
+            if tool_name in INVALID_TOOL_NAMES or not tool_name.strip():
+                logger.warning(f"⚠️ 跳过无效工具名任务: tool_name='{tool_name}'")
+                continue
+            
             task = Task(
                 task_id=str(i + 1),
                 description=task_data.get("description", ""),
-                tool_name=task_data.get("tool_name", ""),
+                tool_name=tool_name,
                 tool_args=task_data.get("tool_args", {}),
                 status="pending"
             )
