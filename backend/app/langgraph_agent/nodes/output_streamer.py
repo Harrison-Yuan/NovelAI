@@ -202,6 +202,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 生成最终响应
             system_prompt = """你是一个AI小说创作助手。根据任务执行结果生成回复。
 
+**你必须严格遵守 memory-bank 中的所有规则！**
+
 ## 核心规则
 
 1. **禁止使用通用知识**
