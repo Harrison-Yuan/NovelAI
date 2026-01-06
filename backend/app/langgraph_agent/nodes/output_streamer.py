@@ -66,7 +66,21 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 - 如果不确定，请说"请问您是想查询小说中的XXX吗？"
 """
             
-            user_prompt = f"用户: {user_input}\n\n请回复:"
+            # 🔥 构建对话历史（简单对话也需要上下文）
+            history_text = ""
+            if conversation_history:
+                recent_history = conversation_history[-6:]  # 最近3轮对话
+                for msg in recent_history:
+                    role = "用户" if msg.get("role") == "user" else "助手"
+                    content = msg.get("content", "")[:200]  # 限制长度
+                    history_text += f"{role}: {content}\n"
+            
+            user_prompt = f"""对话历史:
+{history_text if history_text else '(无历史)'}
+
+当前用户: {user_input}
+
+请回复:"""
             
             messages = [
                 Message(role="system", content=system_prompt),
