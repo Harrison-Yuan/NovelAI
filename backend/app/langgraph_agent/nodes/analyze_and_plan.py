@@ -210,7 +210,8 @@ class AnalysisAndPlanning:
     async def unified_analyze_and_plan(
         user_input: str,
         context: Dict[str, Any],
-        available_tools: List[str]
+        available_tools: List[str],
+        conversation_history: List[Dict[str, Any]] = None  # 🔥 添加会话历史参数
     ) -> Dict[str, Any]:
         """
         统一的端到端分析和规划（方案B）
@@ -382,7 +383,19 @@ class AnalysisAndPlanning:
                 except Exception as e:
                     logger.warning(f"无法获取章节数量: {e}")
             
+            # 🔥 构建最近会话历史（帮助理解上下文，如用户回复"对"时需要知道之前问的是什么）
+            history_text = ""
+            if conversation_history:
+                recent_history = conversation_history[-6:]  # 最近3轮对话
+                for msg in recent_history:
+                    role = "用户" if msg.get("role") == "user" else "助手"
+                    content = msg.get("content", "")[:150]  # 限制长度
+                    history_text += f"  - {role}: {content}\n"
+            
             user_prompt = f"""用户请求: {user_input}
+
+最近对话历史（帮助理解上下文）:
+{history_text if history_text else "  (无历史)"}
 
 当前上下文:
 - 作品ID: {context.get('work_id', '无')}
@@ -390,6 +403,8 @@ class AnalysisAndPlanning:
 - 📚 当前小说共 {chapter_count} 章
 - 当前章节: {context.get('current_chapter', '无')}
 - 选中文本: {context.get('selected_text', '无')[:100] if context.get('selected_text') else '无'}
+
+🚨 **关键**：如果用户输入很短（如"对"、"好"、"是的"），请结合对话历史理解用户真正的意图！
 
 请按照三个阶段进行分析，然后输出JSON格式的规划结果。"""
             
@@ -1243,11 +1258,15 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         workflow_type = route_to_workflow(user_input)
         available_tools = get_relevant_tools(workflow_type)
         
+        # 🔥 获取会话历史用于意图分析
+        conversation_history = core.get("conversation_history") or []
+        
         # 使用统一的端到端规划
         result = await processor.unified_analyze_and_plan(
             user_input=user_input,
             context=context,
-            available_tools=available_tools
+            available_tools=available_tools,
+            conversation_history=conversation_history  # 🔥 传递会话历史
         )
         
         # 提取结果
