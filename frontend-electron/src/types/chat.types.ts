@@ -68,33 +68,11 @@ export interface ChatMessage {
   toolExecutions?: ToolExecution[]
 }
 
-// ==================== 状态图标映射 ====================
-
-export const StatusIcons = {
-  pending: '⏳',
-  running: '🔄',
-  success: '✅',
-  failed: '❌',
-  corrected: '⚠️→✅',
-  thinking: '🤔',
-  analyzing: '🔍',
-  planning: '📋',
-  executing: '🔧',
-  reviewing: '👀',
-  replanning: '🔄',
-  summarizing: '📝',
-  reflecting: '💭'
-} as const
-
-export const PhaseIcons: Record<Phase, string> = {
-  analyzing: '🤔',
-  planning: '📋',
-  executing: '🔧',
-  reviewing: '👀',
-  replanning: '🔄',
-  summarizing: '📝',
-  reflecting: '💭'
-}
+// ==================== 图标组件 ====================
+// 统一使用 Lucide 图标，见 components/ui/StatusIcons.tsx
+// - StatusIcon: 状态图标组件
+// - PhaseIcon: 阶段图标组件
+// - ToolStatusIcon: 工具执行状态图标
 
 // ==================== 工具函数 ====================
 
@@ -212,30 +190,6 @@ export function groupEventsIntoMessage(events: SSEEvent[]): ChatMessage | null {
   }
 }
 
-/**
- * 获取阶段的状态图标
- */
-export function getPhaseIcon(phase: Phase, status: 'running' | 'success' | 'failed'): string {
-  if (status === 'running') return StatusIcons.running
-  if (status === 'failed') return StatusIcons.failed
-  return PhaseIcons[phase]
-}
-
-/**
- * 获取工具执行的状态图标
- */
-export function getToolStatusIcon(status: ToolExecution['status']): string {
-  switch (status) {
-    case 'completed':
-      return StatusIcons.success
-    case 'failed':
-      return StatusIcons.failed
-    case 'failed_then_corrected':
-      return StatusIcons.corrected
-    default:
-      return StatusIcons.pending
-  }
-}
 
 /**
  * 格式化时长
