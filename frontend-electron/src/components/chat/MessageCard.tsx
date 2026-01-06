@@ -8,6 +8,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
+import { TokenIcon } from '../ui/StatusIcons'
 
 interface MessageCardProps {
   message: ChatMessage
@@ -205,14 +206,24 @@ export function MessageCard({
         <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60 flex-wrap">
           <span>{new Date(timestamp).toLocaleTimeString()}</span>
           {tokens_used > 0 && (
-            <span className="flex items-center gap-1">
-              <span className="text-blue-500">💰</span>
-              <span className="text-green-500">↑{formatTokens(prompt_tokens)}</span>
-              <span className="text-orange-500">↓{formatTokens(completion_tokens)}</span>
+            <span className="flex items-center gap-1.5">
+              <TokenIcon.Coins size={12} />
+              <span className="flex items-center gap-0.5 text-green-500">
+                <TokenIcon.Up size={10} />
+                {formatTokens(prompt_tokens)}
+              </span>
+              <span className="flex items-center gap-0.5 text-orange-500">
+                <TokenIcon.Down size={10} />
+                {formatTokens(completion_tokens)}
+              </span>
               <span className="text-gray-400">= {formatTokens(tokens_used)}</span>
               {cache_hit_rate > 0 && (
-                <span className="text-purple-500" title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}>
-                  📦{cache_hit_rate.toFixed(0)}%
+                <span
+                  className="flex items-center gap-0.5 text-purple-500"
+                  title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}
+                >
+                  <TokenIcon.Cache size={10} />
+                  {cache_hit_rate.toFixed(0)}%
                 </span>
               )}
               <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
