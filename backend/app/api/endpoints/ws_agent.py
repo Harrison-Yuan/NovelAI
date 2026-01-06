@@ -540,8 +540,8 @@ async def handle_agent_message(
                 max_iterations=10
             )
         
-            # 添加对话历史到状态
-            initial_state["conversation_history"] = conversation_history
+            # 添加对话历史到状态（🔥 注意：放在 core 里）
+            initial_state["core"]["conversation_history"] = conversation_history
         
             # 获取 Agent 图
             graph = get_agent_graph()
