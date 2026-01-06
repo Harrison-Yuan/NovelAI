@@ -212,8 +212,10 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
    - 禁止使用真实人物、历史事件等填充回复
 
 2. **输出格式**
+   - **严格使用 Markdown 格式输出**
    - 直接陈述结果，禁止使用"根据查询结果..."等开头语
    - 章节格式：第X章「章节标题」
+   - 使用列表、标题、加粗等 Markdown 语法组织内容
    - 回复不超过500字
 """
             
