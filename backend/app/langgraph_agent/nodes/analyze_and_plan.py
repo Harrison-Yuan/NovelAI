@@ -211,7 +211,8 @@ class AnalysisAndPlanning:
         user_input: str,
         context: Dict[str, Any],
         available_tools: List[str],
-        conversation_history: List[Dict[str, Any]] = None  # 🔥 添加会话历史参数
+        conversation_history: List[Dict[str, Any]] = None,
+        session_id: str = None  # 🔥 添加 session_id 参数
     ) -> Dict[str, Any]:
         """
         统一的端到端分析和规划（方案B）
@@ -419,7 +420,7 @@ class AnalysisAndPlanning:
             # 流式推送思考过程
             full_response = ""
             # 🔥 传递 session_id 以便记录 token 统计
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
                 await push_thought(chunk)
             
@@ -576,7 +577,7 @@ class AnalysisAndPlanning:
             full_response = ""
             
             # 流式推送思考过程到前端 (传递 session_id)
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=None):
                 chunks.append(chunk)
                 full_response += chunk
                 # 推送每个chunk到前端显示思考过程
@@ -673,7 +674,7 @@ class AnalysisAndPlanning:
             full_response = ""
             
             # 流式推送需求分析思考过程 (传递 session_id)
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=None):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)
@@ -1121,7 +1122,7 @@ query_relationships: 查询人物关系
             full_response = ""
             
             # 流式推送任务规划思考过程 (传递 session_id)
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=None):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)
@@ -1264,11 +1265,13 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         logger.info(f"🔍 [DEBUG] 会话历史: {len(recent_messages)} 条")
         
         # 使用统一的端到端规划
+        session_id = core.get("session_id", "default")
         result = await processor.unified_analyze_and_plan(
             user_input=user_input,
             context=context,
             available_tools=available_tools,
-            conversation_history=recent_messages  # 🔥 使用 context_data 中的历史
+            conversation_history=recent_messages,
+            session_id=session_id  # 🔥 传递 session_id
         )
         
         # 提取结果
