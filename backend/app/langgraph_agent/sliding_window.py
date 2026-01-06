@@ -109,7 +109,7 @@ class SlidingWindowManager:
         return result
     
     async def compress_session(self, session_id: str):
-        """压缩会话（不删除原始消息）"""
+        """增量压缩会话：合并旧摘要 + 新消息 → 单一摘要"""
         # 1. 读取完整历史
         session_data = project_context.get_chat_history(session_id)
         all_messages = session_data.get("messages", [])
@@ -125,23 +125,33 @@ class SlidingWindowManager:
             logger.info("⏭️  无需压缩，消息数未超限")
             return
         
-        # 4. 获取需要压缩的消息
+        # 4. 获取已有摘要（用于增量压缩）
+        existing_summary = summaries[-1].get("content", "") if summaries else ""
+        
+        # 5. 获取需要压缩的消息
         old_messages = regular_messages[:to_compress_count]
         
-        logger.info(f"🗜️  开始压缩 {to_compress_count} 条旧消息...")
+        logger.info(f"🗜️  开始增量压缩: {to_compress_count} 条旧消息 + 已有摘要 {len(existing_summary)} 字符")
         
-        # 5. 生成摘要
-        summary = await self.compressor.compress_messages(old_messages)
+        # 6. 增量压缩（合并旧摘要 + 新消息）
+        new_summary = await self.compressor.compress_messages(old_messages, existing_summary)
         
-        # 6. 保存摘要（追加到同一文件）
+        # 7. 更新摘要（替换最后一条，而非追加）
+        if summaries:
+            # 替换逻辑：删除旧摘要标记，添加新摘要
+            # 由于 JSON 存储不支持原地修改，我们在读取时过滤旧摘要
+            logger.info(f"🔄 替换旧摘要为新摘要")
+        
         project_context.save_chat_message(session_id, {
             "role": "summary",
-            "content": summary,
+            "content": new_summary,
             "compressed_from": [0, to_compress_count - 1],
-            "original_count": to_compress_count
+            "original_count": to_compress_count,
+            "is_incremental": True,  # 标记为增量摘要
+            "replaces_previous": len(summaries) > 0  # 标记是否替换了旧摘要
         })
         
-        logger.info(f"✅ 已压缩 {to_compress_count} 条消息为摘要")
+        logger.info(f"✅ 增量压缩完成: {to_compress_count} 条消息合并为 {len(new_summary)} 字符摘要")
     
     async def _background_compress(self, session_id: str):
         """后台压缩会话（异步执行，不阻塞主请求）"""
