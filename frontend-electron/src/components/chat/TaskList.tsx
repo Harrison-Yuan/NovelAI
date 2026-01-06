@@ -5,6 +5,7 @@
 
 import React from 'react'
 import { cn } from '@/lib/utils'
+import { CheckCircle2, XCircle, Loader2, Circle } from 'lucide-react'
 
 export interface Task {
   id: string
@@ -22,21 +23,13 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
     return null
   }
 
-  const getStatusIcon = (status: Task['status']) => {
+  const StatusIcon = ({ status }: { status: Task['status'] }) => {
+    const size = 14
     switch (status) {
-      case 'completed': return '✓'
-      case 'running': return '⏳'
-      case 'failed': return '✗'
-      default: return '○'
-    }
-  }
-
-  const getStatusColor = (status: Task['status']) => {
-    switch (status) {
-      case 'completed': return 'text-green-600 dark:text-green-400'
-      case 'running': return 'text-blue-600 dark:text-blue-400'
-      case 'failed': return 'text-red-600 dark:text-red-400'
-      default: return 'text-gray-400 dark:text-gray-500'
+      case 'completed': return <CheckCircle2 size={size} className="text-green-600 dark:text-green-400" />
+      case 'running': return <Loader2 size={size} className="text-blue-600 dark:text-blue-400 animate-spin" />
+      case 'failed': return <XCircle size={size} className="text-red-600 dark:text-red-400" />
+      default: return <Circle size={size} className="text-gray-400 dark:text-gray-500" />
     }
   }
 
@@ -57,8 +50,8 @@ export const TaskList: React.FC<TaskListProps> = ({ tasks, className }) => {
               task.status === 'running' && 'font-medium'
             )}
           >
-            <span className={cn('flex-shrink-0 mt-0.5', getStatusColor(task.status))}>
-              {getStatusIcon(task.status)}
+            <span className="flex-shrink-0 mt-0.5">
+              <StatusIcon status={task.status} />
             </span>
             <span className="flex-1 text-gray-700 dark:text-gray-300">
               {index + 1}. {task.description}

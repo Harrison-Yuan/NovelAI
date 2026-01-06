@@ -3,7 +3,7 @@
  * 包含可折叠的推理过程、按顺序展示的工具执行、最终总结
  */
 
-import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Loader2, Brain, ClipboardList, Wrench, CheckCircle2, XCircle, AlertCircle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
@@ -63,7 +63,7 @@ export function MessageCard({
               className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-between text-sm font-medium transition-colors"
             >
               <div className="flex items-center gap-2">
-                <span className="text-blue-600 dark:text-blue-400">🤔</span>
+                <Brain size={16} className="text-blue-600 dark:text-blue-400" />
                 <span>意图分析过程</span>
                 {isStreaming && !isThinkingCollapsed && (
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -97,7 +97,7 @@ export function MessageCard({
               className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-between text-sm font-medium transition-colors"
             >
               <div className="flex items-center gap-2">
-                <span className="text-green-600 dark:text-green-400">📋</span>
+                <ClipboardList size={16} className="text-green-600 dark:text-green-400" />
                 <span>任务规划过程</span>
                 {isStreaming && !isPlanningCollapsed && (
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -131,17 +131,18 @@ export function MessageCard({
           >
             {/* 状态图标 */}
             <div className="flex-shrink-0 mt-0.5">
-              {tool.status === 'completed' && <span className="text-green-600">✅</span>}
-              {tool.status === 'failed' && <span className="text-red-600">❌</span>}
-              {tool.status === 'failed_then_corrected' && <span className="text-yellow-600">⚠️</span>}
+              {tool.status === 'completed' && <CheckCircle2 size={14} className="text-green-600" />}
+              {tool.status === 'failed' && <XCircle size={14} className="text-red-600" />}
+              {tool.status === 'failed_then_corrected' && <AlertCircle size={14} className="text-yellow-600" />}
             </div>
 
             {/* 内容 */}
             <div className="flex-1 min-w-0">
               {/* 第一行：工具名称 + 时间戳 */}
               <div className="flex items-center gap-2 text-xs">
-                <span className="font-medium text-blue-700 dark:text-blue-300">
-                  🔧 {tool.tool_display}
+                <span className="font-medium text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                  <Wrench size={12} />
+                  {tool.tool_display}
                 </span>
                 {tool.timestamp && (
                   <span className="text-blue-500/70 dark:text-blue-400/70">
