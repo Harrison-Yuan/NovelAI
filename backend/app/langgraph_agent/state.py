@@ -76,8 +76,9 @@ class CoreState(TypedDict, total=False):
     # ==================== 推理链 (1个) ====================
     reasoning_chain: List[Dict[str, Any]]  # ReasoningStep列表
     
-    # ==================== 上下文 (2个) ====================
-    conversation_history: List[Dict[str, Any]]
+    # ==================== 上下文 (3个) ====================
+    conversation_history: List[Dict[str, Any]]  # 🔥 保留（向后兼容）
+    context_data: Dict[str, Any]  # 🔥 新增：统一上下文数据 {recent_messages, compressed_summary, loaded_at}
     novel_context: Dict[str, Any]  # NovelContext的字典形式
     
     # ==================== 控制 (4个) ====================
@@ -263,7 +264,8 @@ def create_initial_state(
             reasoning_chain=[],
             
             # 上下文
-            conversation_history=[],
+            conversation_history=[],  # 🔥 向后兼容
+            context_data={},  # 🔥 新增：由 ws_agent.py 填充
             novel_context=context_dict,
             
             # 控制

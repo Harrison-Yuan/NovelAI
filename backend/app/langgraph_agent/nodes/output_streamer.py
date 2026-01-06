@@ -8,7 +8,6 @@ from app.langgraph_agent.state import AgentState
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
-from app.langgraph_agent.sliding_window import get_sliding_window_manager
 from app.services.project.project_context import project_context
 
 logger = get_logger(__name__)
@@ -43,7 +42,11 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
     edit_operations = []  # 编辑操作已移除
     llm_response = core.get("final_output", "")
     context = core.get("novel_context") or {}  # 使用or确保不是None
-    conversation_history = core.get("conversation_history") or []
+    
+    # 🔥 从 context_data 获取上下文（新架构）
+    context_data = core.get("context_data") or {}
+    recent_messages = context_data.get("recent_messages", [])
+    compressed_summary = context_data.get("compressed_summary")
     
     try:
         # 🔥 提前获取 session_id，确保所有分支都能访问
@@ -68,9 +71,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             # 🔥 构建对话历史（简单对话也需要上下文）
             history_text = ""
-            if conversation_history:
-                recent_history = conversation_history[-6:]  # 最近3轮对话
-                for msg in recent_history:
+            if recent_messages:
+                for msg in recent_messages[-6:]:  # 最近3轮对话
                     role = "用户" if msg.get("role") == "user" else "助手"
                     content = msg.get("content", "")[:200]  # 限制长度
                     history_text += f"{role}: {content}\n"
@@ -274,9 +276,9 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             # 构建对话历史文本
             history_text = ""
-            if conversation_history:
+            if recent_messages:
                 history_text = "\n\n对话历史（最近几轮）:"
-                for msg in conversation_history[-6:]:  # 只显示最近3轮对话
+                for msg in recent_messages[-6:]:  # 只显示最近3轮对话
                     role = "用户" if msg.get("role") == "user" else "助手"
                     content = msg.get("content", "")[:100]  # 限制长度
                     history_text += f"\n{role}: {content}"
@@ -297,14 +299,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
 
 请直接回复（如果未找到结果，请明确告知用户）:"""
             
-            # 🔥 使用滑动窗口管理器获取上下文
-            window_manager = get_sliding_window_manager()
-            
-            try:
-                context_messages = await window_manager.get_context_messages(session_id)
-            except Exception as e:
-                logger.warning(f"⚠️ 获取上下文消息失败: {e}，使用传统方式")
-                context_messages = conversation_history[-8:]
+            # 🔥 直接使用 context_data 中的数据（新架构，不再使用滑动窗口管理器）
+            context_messages = recent_messages[-8:] if recent_messages else []
             
             # 构建消息列表
             messages = [

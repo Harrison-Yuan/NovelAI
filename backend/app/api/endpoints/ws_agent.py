@@ -527,9 +527,9 @@ async def handle_agent_message(
             # 存储 db 和 user 到全局存储
             context_store.set(session_id, db, user)
         
-            # ✅ 获取对话历史（从项目本地文件）
-            history_data = project_context.get_chat_history(session_id)
-            conversation_history = history_data.get("messages", [])[-10:]  # 最近10条
+            # ✅ 使用统一的上下文加载器（历史 + 摘要）
+            from app.langgraph_agent.context_loader import load_session_context
+            context_data = await load_session_context(session_id, max_messages=10)
         
             # 创建初始状态（不包含 db 和 user）
             initial_state = create_initial_state(
@@ -540,8 +540,8 @@ async def handle_agent_message(
                 max_iterations=10
             )
         
-            # 添加对话历史到状态（🔥 注意：放在 core 里）
-            initial_state["core"]["conversation_history"] = conversation_history
+            # 🔥 统一放入 context_data（新架构，不做兼容）
+            initial_state["core"]["context_data"] = context_data.to_dict()
         
             # 获取 Agent 图
             graph = get_agent_graph()

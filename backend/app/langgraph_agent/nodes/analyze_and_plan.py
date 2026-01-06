@@ -1258,15 +1258,17 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         workflow_type = route_to_workflow(user_input)
         available_tools = get_relevant_tools(workflow_type)
         
-        # 🔥 获取会话历史用于意图分析
-        conversation_history = core.get("conversation_history") or []
+        # 🔥 从 context_data 获取会话历史（新架构）
+        context_data = core.get("context_data") or {}
+        recent_messages = context_data.get("recent_messages", [])
+        logger.info(f"🔍 [DEBUG] 会话历史: {len(recent_messages)} 条")
         
         # 使用统一的端到端规划
         result = await processor.unified_analyze_and_plan(
             user_input=user_input,
             context=context,
             available_tools=available_tools,
-            conversation_history=conversation_history  # 🔥 传递会话历史
+            conversation_history=recent_messages  # 🔥 使用 context_data 中的历史
         )
         
         # 提取结果
