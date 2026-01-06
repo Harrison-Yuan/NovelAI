@@ -307,8 +307,4 @@ async def push_content(delta: str, index: Optional[int] = None):
     if index is not None:
         data["index"] = index
     
-    # 🔥 调试日志：追踪 content 事件
-    if index and index <= 3:  # 只记录前3个 chunk
-        logger.info(f"📤 push_content: index={index}, delta_len={len(delta)}, delta[:50]='{delta[:50] if len(delta) > 50 else delta}'")
-    
     await push_sse_event("content", data)

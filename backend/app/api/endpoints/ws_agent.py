@@ -885,14 +885,9 @@ async def sse_event_generator(
                     break
             
             # 检查并转发SSE队列事件（来自新节点架构）
-            sse_events_forwarded = 0
             while not sse_queue.empty():
                 try:
                     sse_event_str = sse_queue.get_nowait()
-                    sse_events_forwarded += 1
-                    # 🔥 调试：记录前3个事件
-                    if sse_events_forwarded <= 3:
-                        logger.info(f"📤 转发SSE事件 #{sse_events_forwarded}: {sse_event_str[:100]}...")
                     # SSE事件已经是格式化的字符串，直接yield
                     yield sse_event_str
                 except asyncio.QueueEmpty:
@@ -901,11 +896,6 @@ async def sse_event_generator(
             # 处理每个节点的输出
             node_name = list(event.keys())[0]
             node_output = event[node_name]
-            
-            # 🔥 调试日志：记录节点输出
-            logger.info(f"🔍 处理节点事件: node_name={node_name}, output_type={type(node_output)}")
-            if node_name == "reflect_and_improve":
-                logger.info(f"🔍 reflect_and_improve输出: {node_output}")
             
             # 确保 node_output 是字典类型
             if not isinstance(node_output, dict):
