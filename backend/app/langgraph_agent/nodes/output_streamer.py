@@ -9,6 +9,7 @@ from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
 from app.services.project.project_context import project_context
+from app.langgraph_agent.sliding_window import get_sliding_window_manager
 
 logger = get_logger(__name__)
 
