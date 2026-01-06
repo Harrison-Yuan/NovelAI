@@ -37,6 +37,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const currentPhaseRef = useRef<PhaseInfo | null>(null)
   const currentMessageRef = useRef<ChatMessage | null>(null)
   const toolStartsRef = useRef<Record<string, ToolExecution>>({})
+  const idCounterRef = useRef(0)  // 🔥 唯一 ID 计数器
 
   // 同步 currentMessage 到 ref
   useEffect(() => {
@@ -47,10 +48,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    * 处理单个 SSE 事件
    */
   const handleEvent = useCallback((event: SSEEvent) => {
-    // 🔥 调试：记录关键事件
-    if (['content', 'session_start', 'session_end'].includes(event.type)) {
-      console.log('🎯 handleEvent:', event.type, event.type === 'content' ? `currentMsgRef=${!!currentMessageRef.current}` : '')
-    }
     eventsRef.current.push(event)
 
     switch (event.type) {
@@ -93,7 +90,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               startTime: event.timestamp,
               tools: [],
               reasoningSteps: [],
-              id: `${phase}_${Date.now()}`
+              id: `${phase}_${Date.now()}_${idCounterRef.current++}`
             }
 
             currentPhaseRef.current = newPhase
@@ -290,7 +287,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           startTime: event.timestamp,
           tools: [],
           reasoningSteps: [],
-          id: `${event.phase}_${Date.now()}`
+          id: `${event.phase}_${Date.now()}_${idCounterRef.current++}`
         }
 
         currentPhaseRef.current = oldPhase
@@ -477,9 +474,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
         // 通知消息完成
         if (options.onMessageComplete) {
-          // 🔥 调试：确认 content 是否正确传递
-          console.log('✅ session_end: completedMessage.content.length =', completedMessage.content?.length || 0)
-          console.log('✅ session_end: content preview =', completedMessage.content?.substring(0, 100))
           options.onMessageComplete(completedMessage)
         }
 
