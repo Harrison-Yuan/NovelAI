@@ -236,22 +236,19 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             isThinkingCollapsed: false,
             isPlanningCollapsed: false
           }
-          setCurrentMessage(contentMessage)
           currentMessageRef.current = contentMessage
+          setCurrentMessage(contentMessage)
         }
 
         const contentDelta = (event as any).delta
-        if (contentDelta) {
-          setCurrentMessage(prev => {
-            if (!prev) return prev
-            const updated = {
-              ...prev,
-              content: prev.content + contentDelta
-            }
-            // 🔥 修复：同步更新 ref，确保 session_end 能获取完整 content
-            currentMessageRef.current = updated
-            return updated
-          })
+        if (contentDelta && currentMessageRef.current) {
+          // 🔥 修复：直接操作 ref（同步），然后触发 state 更新
+          const updated = {
+            ...currentMessageRef.current,
+            content: currentMessageRef.current.content + contentDelta
+          }
+          currentMessageRef.current = updated
+          setCurrentMessage(updated)
         }
         break
 
