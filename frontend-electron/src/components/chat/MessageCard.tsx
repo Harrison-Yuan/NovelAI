@@ -30,7 +30,9 @@ export function MessageCard({
     isPlanningCollapsed = false,
     isStreaming = false,
     timestamp,
-    tokens_used = 0  // 🔥 添加tokens
+    tokens_used = 0,  // 🔥 总tokens
+    prompt_tokens = 0,  // 🔥 输入tokens
+    completion_tokens = 0  // 🔥 输出tokens
   } = message
 
   // 🔥 格式化tokens显示
@@ -201,7 +203,9 @@ export function MessageCard({
           {tokens_used > 0 && (
             <span className="flex items-center gap-1">
               <span className="text-blue-500">💰</span>
-              <span>{formatTokens(tokens_used)} tokens</span>
+              <span className="text-green-500">↑{formatTokens(prompt_tokens)}</span>
+              <span className="text-orange-500">↓{formatTokens(completion_tokens)}</span>
+              <span className="text-gray-400">= {formatTokens(tokens_used)}</span>
               <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
             </span>
           )}
