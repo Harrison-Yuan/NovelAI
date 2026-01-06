@@ -453,62 +453,69 @@ def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data:
             output_lines.append(f"**描述**：{description}")
         output_lines.append("")
     
-    # 显示图数据（关系和事件）
+    # 显示图数据（关系和事件）- 使用排序和去重
     if graph_data:
         relations = graph_data.get("relations", [])
         events = graph_data.get("events", [])
         
-        # 显示关系
+        # 🔥 显示关系（排序 + 去重）
         if relations:
-            output_lines.append(f"## 关联关系（{len(relations)} 个）")
-            for i, rel in enumerate(relations[:5], 1):  # 最多显示5个
+            sorted_rels = _sort_relations_by_importance(relations)
+            deduped_rels = _dedupe_relations(sorted_rels)
+            
+            output_lines.append(f"## 关联关系（原 {len(relations)} 个，去重后 {len(deduped_rels)} 个）")
+            
+            for i, rel in enumerate(deduped_rels[:5], 1):
                 rel_type = rel.get("type", "未知")
                 target = rel.get("target", "未知")
                 description = rel.get("description", "")
-                chapter_id = rel.get("chapter_id", "")
+                chapters = rel.get("merged_chapters", [])
+                merge_count = rel.get("merge_count", 1)
                 
-                output_lines.append(f"### {i}. {rel_type} → {target}")
-                if chapter_id:
-                    output_lines.append(f"**章节**：{chapter_id}")
+                title = f"### {i}. {rel_type} → {target}"
+                if merge_count > 1:
+                    title += f" （{merge_count}处）"
+                output_lines.append(title)
+                
+                if chapters and len(chapters) > 1:
+                    output_lines.append(f"**章节**：{', '.join(chapters[:3])}")
                 if description:
-                    output_lines.append(f"**说明**：{description}")
+                    output_lines.append(f"**说明**：{description[:80]}...")
                 output_lines.append("")
             
-            if len(relations) > 5:
-                output_lines.append(f"... 还有 {len(relations) - 5} 个关系未显示")
+            if len(deduped_rels) > 5:
+                output_lines.append(f"... 还有 {len(deduped_rels) - 5} 个关系未显示")
                 output_lines.append("")
         
-        # 显示事件（包含完整关联实体信息）
+        # 🔥 显示事件（排序 + 去重）
         if events:
-            output_lines.append(f"## 相关事件（{len(events)} 个）")
-            for i, event in enumerate(events[:5], 1):  # 最多显示5个
-                event_id = event.get("id", "")
-                event_type = event.get("type", "未知")
+            sorted_events = _sort_events_by_importance(events)
+            deduped_events = _dedupe_events(sorted_events)
+            
+            output_lines.append(f"## 相关事件（原 {len(events)} 个，去重后 {len(deduped_events)} 个）")
+            
+            for i, event in enumerate(deduped_events[:5], 1):
                 summary = event.get("summary", event.get("description", ""))
-                chapter_id = event.get("chapter_id", "")
+                chapters = event.get("merged_chapters", [])
+                merge_count = event.get("merge_count", 1)
                 
-                # 🔥 获取事件关联的实体（兼容新旧格式）
+                # 获取参与者
                 entities = event.get("entities", {})
                 persons = entities.get("persons", event.get("participants", []))
-                location = entities.get("location", "")
-                time_indicator = entities.get("time", "")
-                items = entities.get("items", [])
                 
-                output_lines.append(f"### {i}. {summary}")
-                if chapter_id:
-                    output_lines.append(f"**章节**：{chapter_id}")
+                title = f"### {i}. {summary[:50]}"
+                if merge_count > 1:
+                    title += f" （{merge_count}处）"
+                output_lines.append(title)
+                
+                if chapters and len(chapters) > 1:
+                    output_lines.append(f"**章节**：{', '.join(chapters[:3])}")
                 if persons:
-                    output_lines.append(f"**参与者**：{', '.join(persons)}")
-                if location:
-                    output_lines.append(f"**地点**：{location}")
-                if time_indicator:
-                    output_lines.append(f"**时间**：{time_indicator}")
-                if items:
-                    output_lines.append(f"**道具**：{', '.join(items)}")
+                    output_lines.append(f"**参与者**：{', '.join(persons[:5])}")
                 output_lines.append("")
             
-            if len(events) > 5:
-                output_lines.append(f"... 还有 {len(events) - 5} 个事件未显示")
+            if len(deduped_events) > 5:
+                output_lines.append(f"... 还有 {len(deduped_events) - 5} 个事件未显示")
                 output_lines.append("")
     
     # 如果有多个匹配结果，显示其他出现位置
@@ -527,7 +534,7 @@ def _format_l1_entity_results(results: List[dict], entity_name: str, graph_data:
 
 
 def _format_relationship_results(results: List[dict], person_name: str) -> str:
-    """格式化关系查询结果
+    """格式化关系查询结果（带智能排序和去重）
     
     Args:
         results: 关系列表
@@ -539,33 +546,53 @@ def _format_relationship_results(results: List[dict], person_name: str) -> str:
     output_lines = []
     
     output_lines.append(f"# 关系查询结果：{person_name or '全部'}")
-    output_lines.append(f"**找到 {len(results)} 个关系**")
+    output_lines.append(f"**原始数据 {len(results)} 个关系**")
+    
+    # 🔥 步骤1：智能排序（按类型重要性）
+    sorted_results = _sort_relations_by_importance(results)
+    
+    # 🔥 步骤2：去重合并（相同类型+目标合并）
+    deduped_results = _dedupe_relations(sorted_results)
+    
+    output_lines.append(f"**去重后 {len(deduped_results)} 个关系**")
     output_lines.append("")
     
-    for i, rel in enumerate(results[:10], 1):
+    # 限制显示数量
+    display_results = deduped_results[:8]
+    
+    for i, rel in enumerate(display_results, 1):
         source = rel.get("source", "未知")
         target = rel.get("target", "未知")
         rel_type = rel.get("type", "未知关系")
         description = rel.get("description", "")
         chapter_id = rel.get("chapter_id", "")
-        data_source = rel.get("data_source", "L1")
+        chapters = rel.get("merged_chapters", [])
+        merge_count = rel.get("merge_count", 1)
         
-        output_lines.append(f"### {i}. {source} —[{rel_type}]→ {target}")
-        if chapter_id:
+        # 显示合并信息
+        title = f"### {i}. {source} —[{rel_type}]→ {target}"
+        if merge_count > 1:
+            title += f" （{merge_count}处）"
+        output_lines.append(title)
+        
+        # 显示章节（合并后可能有多个）
+        if chapters and len(chapters) > 1:
+            output_lines.append(f"**章节**：{', '.join(chapters[:5])}")
+        elif chapter_id:
             output_lines.append(f"**章节**：{chapter_id}")
+        
         if description:
-            output_lines.append(f"**描述**：{description}")
-        output_lines.append(f"**数据来源**：{data_source}")
+            output_lines.append(f"**描述**：{description[:100]}...")
         output_lines.append("")
     
-    if len(results) > 10:
-        output_lines.append(f"... 还有 {len(results) - 10} 个关系未显示")
+    if len(deduped_results) > 8:
+        output_lines.append(f"... 还有 {len(deduped_results) - 8} 个关系未显示")
     
     return "\n".join(output_lines)
 
 
 def _format_event_results(results: List[dict], participant: str) -> str:
-    """格式化事件查询结果
+    """格式化事件查询结果（带智能排序和去重）
     
     Args:
         results: 事件列表
@@ -577,30 +604,154 @@ def _format_event_results(results: List[dict], participant: str) -> str:
     output_lines = []
     
     output_lines.append(f"# 事件查询结果：{participant or '全部'}")
-    output_lines.append(f"**找到 {len(results)} 个事件**")
+    output_lines.append(f"**原始数据 {len(results)} 个事件**")
+    
+    # 🔥 步骤1：智能排序（按重要性和章节）
+    sorted_results = _sort_events_by_importance(results)
+    
+    # 🔥 步骤2：去重合并（相似事件合并）
+    deduped_results = _dedupe_events(sorted_results)
+    
+    output_lines.append(f"**去重后 {len(deduped_results)} 个事件**")
     output_lines.append("")
     
-    for i, event in enumerate(results[:10], 1):
+    # 限制显示数量
+    display_results = deduped_results[:8]
+    
+    for i, event in enumerate(display_results, 1):
         summary = event.get("summary", "未知事件")
         event_type = event.get("type", "")
         chapter_id = event.get("chapter_id", "")
+        chapters = event.get("merged_chapters", [])  # 合并的章节列表
         participants = event.get("participants", [])
         importance = event.get("importance", 5)
-        data_source = event.get("data_source", "L1")
+        merge_count = event.get("merge_count", 1)
         
-        output_lines.append(f"### {i}. {summary}")
+        # 显示合并信息
+        title = f"### {i}. {summary}"
+        if merge_count > 1:
+            title += f" （{merge_count}处）"
+        output_lines.append(title)
+        
         if event_type:
             output_lines.append(f"**类型**：{event_type}")
-        if chapter_id:
+        
+        # 显示章节（合并后可能有多个）
+        if chapters and len(chapters) > 1:
+            output_lines.append(f"**章节**：{', '.join(chapters[:5])}")
+        elif chapter_id:
             output_lines.append(f"**章节**：{chapter_id}")
+        
         if participants:
             output_lines.append(f"**参与者**：{', '.join(participants[:5])}")
+        
         output_lines.append(f"**重要性**：{importance}/10")
-        output_lines.append(f"**数据来源**：{data_source}")
         output_lines.append("")
     
-    if len(results) > 10:
-        output_lines.append(f"... 还有 {len(results) - 10} 个事件未显示")
+    if len(deduped_results) > 8:
+        output_lines.append(f"... 还有 {len(deduped_results) - 8} 个事件未显示")
     
     return "\n".join(output_lines)
+
+
+# ==================== 排序和去重辅助函数 ====================
+
+def _sort_events_by_importance(events: List[dict]) -> List[dict]:
+    """按重要性排序事件
+    
+    排序优先级：
+    1. 重要性分数（高优先）
+    2. 章节顺序（早优先）
+    3. 参与者数量（多优先）
+    """
+    def score(event):
+        importance = event.get("importance", 5)
+        chapter = int(event.get("chapter_id", "999").replace("chapter_", "").replace("第", "").replace("章", "") or 999)
+        participants_count = len(event.get("participants", []))
+        
+        # 综合评分：重要性 * 10 - 章节 + 参与者
+        return importance * 10 - chapter * 0.1 + participants_count
+    
+    return sorted(events, key=score, reverse=True)
+
+
+def _dedupe_events(events: List[dict]) -> List[dict]:
+    """去重合并相似事件
+    
+    合并策略：相同 summary 或 相同 type+participants 组合
+    """
+    merged = {}
+    
+    for event in events:
+        # 生成去重键：summary 或 type+参与者
+        summary = event.get("summary", "")
+        event_type = event.get("type", "")
+        participants = tuple(sorted(event.get("participants", [])))
+        
+        # 优先按 summary 去重
+        key = summary[:30] if summary else f"{event_type}_{participants}"
+        
+        if key in merged:
+            # 合并：增加计数，添加章节
+            merged[key]["merge_count"] = merged[key].get("merge_count", 1) + 1
+            chapter_id = event.get("chapter_id", "")
+            if chapter_id and chapter_id not in merged[key].get("merged_chapters", []):
+                merged[key].setdefault("merged_chapters", []).append(chapter_id)
+            # 保留更高的重要性
+            if event.get("importance", 0) > merged[key].get("importance", 0):
+                merged[key]["importance"] = event["importance"]
+        else:
+            merged[key] = {
+                **event,
+                "merge_count": 1,
+                "merged_chapters": [event.get("chapter_id", "")] if event.get("chapter_id") else []
+            }
+    
+    return list(merged.values())
+
+
+def _sort_relations_by_importance(relations: List[dict]) -> List[dict]:
+    """按重要性排序关系"""
+    type_priority = {
+        "核心关系": 10,
+        "主要关系": 8,
+        "互动": 5,
+        "冲突": 7,
+        "合作": 6,
+    }
+    
+    def score(rel):
+        rel_type = rel.get("type", "")
+        priority = type_priority.get(rel_type, 3)
+        chapter = int(rel.get("chapter_id", "999").replace("chapter_", "") or 999)
+        return priority * 10 - chapter * 0.1
+    
+    return sorted(relations, key=score, reverse=True)
+
+
+def _dedupe_relations(relations: List[dict]) -> List[dict]:
+    """去重合并相似关系
+    
+    合并策略：相同 type + target 的关系合并
+    """
+    merged = {}
+    
+    for rel in relations:
+        rel_type = rel.get("type", "")
+        target = rel.get("target", "")
+        key = f"{rel_type}_{target}"
+        
+        if key in merged:
+            merged[key]["merge_count"] = merged[key].get("merge_count", 1) + 1
+            chapter_id = rel.get("chapter_id", "")
+            if chapter_id and chapter_id not in merged[key].get("merged_chapters", []):
+                merged[key].setdefault("merged_chapters", []).append(chapter_id)
+        else:
+            merged[key] = {
+                **rel,
+                "merge_count": 1,
+                "merged_chapters": [rel.get("chapter_id", "")] if rel.get("chapter_id") else []
+            }
+    
+    return list(merged.values())
 
