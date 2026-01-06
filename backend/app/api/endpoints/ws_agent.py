@@ -1100,14 +1100,19 @@ async def sse_event_generator(
         if remaining_events > 0:
             logger.info(f"📤 发送了 {remaining_events} 个剩余的 SSE 事件")
         
-        # 发送 session_end 事件（包含token统计）
+        # 发送 session_end 事件（包含token统计和缓存信息）
         total_duration = (datetime.now() - phase_start_time).total_seconds() * 1000 if phase_start_time else 0
         yield sse_event(
             "session_end", 
             total_duration_ms=int(total_duration),
             tokens_used=token_stats.total_tokens,
             prompt_tokens=token_stats.prompt_tokens,
-            completion_tokens=token_stats.completion_tokens
+            completion_tokens=token_stats.completion_tokens,
+            # 🔥 缓存统计
+            cache_hit_tokens=token_stats.cache_hit_tokens,
+            cache_miss_tokens=token_stats.cache_miss_tokens,
+            cache_hit_rate=round(token_stats.cache_hit_rate, 1),
+            tokens_saved=token_stats.tokens_saved
         )
         
         

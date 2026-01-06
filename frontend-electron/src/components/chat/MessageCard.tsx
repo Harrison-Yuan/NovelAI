@@ -32,7 +32,11 @@ export function MessageCard({
     timestamp,
     tokens_used = 0,  // 🔥 总tokens
     prompt_tokens = 0,  // 🔥 输入tokens
-    completion_tokens = 0  // 🔥 输出tokens
+    completion_tokens = 0,  // 🔥 输出tokens
+    // 🔥 缓存统计
+    cache_hit_tokens = 0,
+    cache_hit_rate = 0,
+    tokens_saved = 0
   } = message
 
   // 🔥 格式化tokens显示
@@ -198,7 +202,7 @@ export function MessageCard({
         ))}
 
         {/* 🔥 时间戳和Token统计 */}
-        <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60">
+        <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60 flex-wrap">
           <span>{new Date(timestamp).toLocaleTimeString()}</span>
           {tokens_used > 0 && (
             <span className="flex items-center gap-1">
@@ -206,6 +210,11 @@ export function MessageCard({
               <span className="text-green-500">↑{formatTokens(prompt_tokens)}</span>
               <span className="text-orange-500">↓{formatTokens(completion_tokens)}</span>
               <span className="text-gray-400">= {formatTokens(tokens_used)}</span>
+              {cache_hit_rate > 0 && (
+                <span className="text-purple-500" title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}>
+                  📦{cache_hit_rate.toFixed(0)}%
+                </span>
+              )}
               <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
             </span>
           )}

@@ -36,20 +36,41 @@ class SessionTokenStats:
     """单个会话的token统计"""
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # 🔥 DeepSeek 缓存统计
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
     
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
     
-    def add(self, prompt_tokens: int = 0, completion_tokens: int = 0):
+    @property
+    def cache_hit_rate(self) -> float:
+        """缓存命中率 (0-100)"""
+        total = self.cache_hit_tokens + self.cache_miss_tokens
+        if total <= 0:
+            return 0.0
+        return self.cache_hit_tokens / total * 100
+    
+    @property
+    def tokens_saved(self) -> int:
+        """节省的 tokens（缓存命中的按0.1倍计算，节省90%）"""
+        return int(self.cache_hit_tokens * 0.9)
+    
+    def add(self, prompt_tokens: int = 0, completion_tokens: int = 0, 
+            cache_hit: int = 0, cache_miss: int = 0):
         """累加tokens"""
         self.prompt_tokens += prompt_tokens
         self.completion_tokens += completion_tokens
+        self.cache_hit_tokens += cache_hit
+        self.cache_miss_tokens += cache_miss
     
     def reset(self):
         """重置统计"""
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.cache_hit_tokens = 0
+        self.cache_miss_tokens = 0
 
 
 class TokenTracker:
@@ -77,7 +98,8 @@ class TokenTracker:
             self._sessions[session_id] = SessionTokenStats()
             logger.debug(f"🎯 Token统计开始: session={session_id}")
     
-    def add_tokens(self, session_id: str = None, prompt_tokens: int = 0, completion_tokens: int = 0):
+    def add_tokens(self, session_id: str = None, prompt_tokens: int = 0, completion_tokens: int = 0,
+                   cache_hit: int = 0, cache_miss: int = 0):
         """
         为指定会话累加tokens
         
@@ -85,6 +107,8 @@ class TokenTracker:
             session_id: 会话ID（如果为None，使用当前上下文的session_id）
             prompt_tokens: 输入tokens
             completion_tokens: 输出tokens
+            cache_hit: 缓存命中 tokens
+            cache_miss: 缓存未命中 tokens
         """
         # 如果没有传session_id，使用ContextVar中的当前session
         if session_id is None:
@@ -97,9 +121,9 @@ class TokenTracker:
             if session_id not in self._sessions:
                 self._sessions[session_id] = SessionTokenStats()
             
-            self._sessions[session_id].add(prompt_tokens, completion_tokens)
+            self._sessions[session_id].add(prompt_tokens, completion_tokens, cache_hit, cache_miss)
             stats = self._sessions[session_id]
-            logger.debug(f"💰 Token累加: session={session_id}, +{prompt_tokens}/{completion_tokens}, 总计={stats.total_tokens}")
+            logger.debug(f"💰 Token累加: session={session_id}, +{prompt_tokens}/{completion_tokens}, 缓存命中率={stats.cache_hit_rate:.1f}%")
     
     def get_stats(self, session_id: str) -> SessionTokenStats:
         """获取会话的token统计"""

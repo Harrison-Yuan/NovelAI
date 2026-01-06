@@ -469,7 +469,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           // 🔥 添加token消耗统计
           tokens_used: (event as any).tokens_used || 0,
           prompt_tokens: (event as any).prompt_tokens || 0,
-          completion_tokens: (event as any).completion_tokens || 0
+          completion_tokens: (event as any).completion_tokens || 0,
+          // 🔥 缓存统计
+          cache_hit_tokens: (event as any).cache_hit_tokens || 0,
+          cache_hit_rate: (event as any).cache_hit_rate || 0,
+          tokens_saved: (event as any).tokens_saved || 0
         }
 
         // 通知消息完成

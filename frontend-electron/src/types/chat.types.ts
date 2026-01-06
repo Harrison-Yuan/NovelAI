@@ -50,6 +50,10 @@ export interface ChatMessage {
   tokens_used?: number  // 总tokens消耗
   prompt_tokens?: number  // 输入tokens
   completion_tokens?: number  // 输出tokens
+  // 🔥 缓存统计
+  cache_hit_tokens?: number  // 缓存命中 tokens
+  cache_hit_rate?: number  // 缓存命中率 (0-100)
+  tokens_saved?: number  // 节省的 tokens
 
   // 流式状态
   isStreaming?: boolean  // 是否正在流式输出

@@ -79,7 +79,9 @@ class DeepSeekProvider(LLMProvider):
             get_token_tracker().add_tokens(
                 session_id, 
                 prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens
+                completion_tokens=completion_tokens,
+                cache_hit=cache_hit,
+                cache_miss=cache_miss
             )
         
         # 解析响应
@@ -174,7 +176,9 @@ class DeepSeekProvider(LLMProvider):
                                 get_token_tracker().add_tokens(
                                     session_id, 
                                     prompt_tokens=prompt_tokens,
-                                    completion_tokens=completion_tokens
+                                    completion_tokens=completion_tokens,
+                                    cache_hit=cache_hit,
+                                    cache_miss=cache_miss
                                 )
                             
                             # 提取内容
