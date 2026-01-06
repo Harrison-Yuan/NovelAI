@@ -242,10 +242,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
         const contentDelta = (event as any).delta
         if (contentDelta) {
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            content: prev.content + contentDelta
-          } : prev)
+          setCurrentMessage(prev => {
+            if (!prev) return prev
+            const updated = {
+              ...prev,
+              content: prev.content + contentDelta
+            }
+            // 🔥 修复：同步更新 ref，确保 session_end 能获取完整 content
+            currentMessageRef.current = updated
+            return updated
+          })
         }
         break
 
@@ -474,6 +480,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
         // 通知消息完成
         if (options.onMessageComplete) {
+          // 🔥 调试：确认 content 是否正确传递
+          console.log('✅ session_end: completedMessage.content.length =', completedMessage.content?.length || 0)
+          console.log('✅ session_end: content preview =', completedMessage.content?.substring(0, 100))
           options.onMessageComplete(completedMessage)
         }
 
