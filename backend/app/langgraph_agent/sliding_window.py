@@ -16,9 +16,9 @@ class SlidingWindowManager:
     
     def __init__(
         self,
-        max_window_size: int = 4,              # 🔥 减少到4条以优化缓存（2轮对话）
-        compression_threshold_messages: int = 6,  # 🔥 更早触发压缩
-        compression_threshold_tokens: int = 15000,  # 🔥 更激进的阈值
+        max_window_size: int = 8,              # 🔥 恢复到8条（4轮对话）
+        compression_threshold_messages: int = 12,  # 🔥 提高阈值避免频繁压缩
+        compression_threshold_tokens: int = 20000,  # 🔥 提高阈值
         max_context_tokens: int = 100000
     ):
         """
@@ -33,6 +33,8 @@ class SlidingWindowManager:
         self.compression_threshold_tokens = compression_threshold_tokens
         self.max_context_tokens = max_context_tokens
         self.compressor = get_context_compressor()
+        # 🔥 压缩锁：防止同一会话重复压缩
+        self._compressing_sessions: set = set()
     
     async def should_compress(
         self,
@@ -88,12 +90,13 @@ class SlidingWindowManager:
         # 检查是否需要压缩
         should_compress, reason = await self.should_compress(regular_messages)
         
-        if should_compress:
-            # 🔥 后台异步压缩，不阻塞当前请求
+        # 🔥 检查是否已在压缩中（防止重复触发）
+        if should_compress and session_id not in self._compressing_sessions:
             import asyncio
             logger.info(f"🗜️  触发后台压缩: {reason}")
             asyncio.create_task(self._background_compress(session_id))
-            # 继续使用当前数据，不等待压缩完成
+        elif session_id in self._compressing_sessions:
+            logger.debug(f"⏳ 会话 {session_id} 正在压缩中，跳过")
         
         # 应用滑动窗口
         recent_messages = regular_messages[-self.max_window_size:]
@@ -155,12 +158,22 @@ class SlidingWindowManager:
     
     async def _background_compress(self, session_id: str):
         """后台压缩会话（异步执行，不阻塞主请求）"""
+        # 🔥 获取压缩锁
+        if session_id in self._compressing_sessions:
+            logger.debug(f"⏳ 会话 {session_id} 已在压缩中，跳过重复任务")
+            return
+        
+        self._compressing_sessions.add(session_id)
+        
         try:
             await self.compress_session(session_id)
             logger.info(f"✅ 后台压缩完成: {session_id}")
         except Exception as e:
             # 后台任务失败不影响主流程，只记录日志
             logger.warning(f"⚠️ 后台压缩失败: {e}", exc_info=True)
+        finally:
+            # 🔥 释放压缩锁
+            self._compressing_sessions.discard(session_id)
 
 
 # 全局单例
