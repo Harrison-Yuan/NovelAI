@@ -712,6 +712,8 @@ def _dedupe_events(events: List[dict]) -> List[dict]:
 
 def _sort_relations_by_importance(relations: List[dict]) -> List[dict]:
     """按重要性排序关系"""
+    import re
+    
     type_priority = {
         "核心关系": 10,
         "主要关系": 8,
@@ -723,7 +725,15 @@ def _sort_relations_by_importance(relations: List[dict]) -> List[dict]:
     def score(rel):
         rel_type = rel.get("type", "")
         priority = type_priority.get(rel_type, 3)
-        chapter = int(rel.get("chapter_id", "999").replace("chapter_", "") or 999)
+        
+        # 🔥 安全提取章节数字（支持 "chapter_1"、"0001_罗峰" 等格式）
+        chapter_id = rel.get("chapter_id", "999")
+        if chapter_id:
+            match = re.search(r'(\d+)', str(chapter_id))
+            chapter = int(match.group(1)) if match else 999
+        else:
+            chapter = 999
+        
         return priority * 10 - chapter * 0.1
     
     return sorted(relations, key=score, reverse=True)
