@@ -70,7 +70,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 使用流式调用
             output_chunks = []
             from app.langgraph_agent.sse_helper import push_content
-            async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=8192):
+            async for chunk in llm.stream_chat(messages, temperature=0.8, max_tokens=8192, session_id=session_id):
                 output_chunks.append(chunk)
                 # 🔥 实时推送 chunk 到前端
                 await push_content(chunk, index=len(output_chunks))
@@ -330,7 +330,8 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             output_chunks = []
             chunk_count = 0
             from app.langgraph_agent.sse_helper import push_content
-            async for chunk in llm.stream_chat(messages, temperature=temperature, max_tokens=8192):
+            # 🔥 传递 session_id 以便记录 token 统计
+            async for chunk in llm.stream_chat(messages, temperature=temperature, max_tokens=8192, session_id=session_id):
                 output_chunks.append(chunk)
                 chunk_count += 1
                 # 🔥 实时推送 chunk 到前端

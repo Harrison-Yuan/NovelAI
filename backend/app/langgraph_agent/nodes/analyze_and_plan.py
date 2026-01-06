@@ -403,7 +403,8 @@ class AnalysisAndPlanning:
             
             # 流式推送思考过程
             full_response = ""
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
+            # 🔥 传递 session_id 以便记录 token 统计
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
                 full_response += chunk
                 await push_thought(chunk)
             
@@ -554,8 +555,8 @@ class AnalysisAndPlanning:
             chunks = []
             full_response = ""
             
-            # 流式推送思考过程到前端
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
+            # 流式推送思考过程到前端 (传递 session_id)
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
                 chunks.append(chunk)
                 full_response += chunk
                 # 推送每个chunk到前端显示思考过程
@@ -651,8 +652,8 @@ class AnalysisAndPlanning:
             chunks = []
             full_response = ""
             
-            # 流式推送需求分析思考过程
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
+            # 流式推送需求分析思考过程 (传递 session_id)
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)
@@ -1099,8 +1100,8 @@ query_relationships: 查询人物关系
             chunks = []
             full_response = ""
             
-            # 流式推送任务规划思考过程
-            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192):
+            # 流式推送任务规划思考过程 (传递 session_id)
+            async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=runtime.context.session_id if runtime and runtime.context else None):
                 chunks.append(chunk)
                 full_response += chunk
                 await push_thought(chunk)
