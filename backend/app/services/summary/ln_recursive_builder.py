@@ -225,32 +225,71 @@ class LnRecursiveBuilder:
         target_layer: str,
         progress_callback: callable = None
     ) -> List[Dict]:
-        """构建单层聚合"""
+        """构建单层聚合（缓存预热 + 并发提取）"""
+        import asyncio
         
         # 分批
         batches = self._split_into_batches(source_units)
         target_units = []
         
-        for batch_idx, batch in enumerate(batches):
-            unit_id = f"{target_layer}_arc_{batch_idx+1:03d}"
-            logger.info(f"  📖 处理 {unit_id}: {len(batch)}个{source_layer}")
+        if not batches:
+            return target_units
+        
+        # 🔥 缓存预热：先提取第一批，成功后再并发提取剩余批次
+        first_batch = batches[0]
+        first_unit_id = f"{target_layer}_arc_001"
+        logger.info(f"  🔥 缓存预热: {first_unit_id} ({len(first_batch)}个{source_layer})")
+        
+        try:
+            first_unit = await self._extract_single_unit(
+                first_batch,
+                source_layer,
+                target_layer,
+                first_unit_id
+            )
+            target_units.append(first_unit)
             
-            try:
-                target_unit = await self._extract_single_unit(
-                    batch,
-                    source_layer,
-                    target_layer,
-                    unit_id
-                )
-                target_units.append(target_unit)
+            if progress_callback:
+                progress_callback(f"完成{first_unit_id}", 1, len(batches))
+            
+            logger.info(f"  ✅ 缓存预热成功，开始并发提取剩余 {len(batches) - 1} 批")
+            
+        except Exception as e:
+            logger.error(f"❌ 缓存预热失败: {first_unit_id}, {e}")
+            target_units.append(self._create_empty_unit(first_unit_id, target_layer))
+        
+        # 🔥 并发提取剩余批次
+        if len(batches) > 1:
+            remaining_batches = batches[1:]
+            
+            async def extract_batch(batch_idx: int, batch: List[Dict]) -> Dict:
+                unit_id = f"{target_layer}_arc_{batch_idx + 2:03d}"  # +2 因为第一批已处理
+                logger.info(f"  📖 处理 {unit_id}: {len(batch)}个{source_layer}")
                 
-                if progress_callback:
-                    progress_callback(f"完成{unit_id}", batch_idx + 1, len(batches))
-                    
-            except Exception as e:
-                logger.error(f"❌ {unit_id}提取失败: {e}")
-                # 创建空单元继续
-                target_units.append(self._create_empty_unit(unit_id, target_layer))
+                try:
+                    result = await self._extract_single_unit(
+                        batch,
+                        source_layer,
+                        target_layer,
+                        unit_id
+                    )
+                    if progress_callback:
+                        progress_callback(f"完成{unit_id}", batch_idx + 2, len(batches))
+                    return result
+                except Exception as e:
+                    logger.error(f"❌ {unit_id}提取失败: {e}")
+                    return self._create_empty_unit(unit_id, target_layer)
+            
+            # 并发执行
+            tasks = [extract_batch(i, batch) for i, batch in enumerate(remaining_batches)]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.error(f"❌ 并发提取异常: {result}")
+                    target_units.append(self._create_empty_unit(f"{target_layer}_error", target_layer))
+                else:
+                    target_units.append(result)
         
         return target_units
     
