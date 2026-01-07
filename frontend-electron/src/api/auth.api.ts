@@ -52,11 +52,11 @@ export const authApi = {
       '/api/users/login',
       data
     )
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '登录失败')
     }
-    
+
     return response.data.data!
   },
 
@@ -68,7 +68,7 @@ export const authApi = {
       '/api/users/register',
       data
     )
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '注册失败')
     }
@@ -82,7 +82,7 @@ export const authApi = {
       '/api/users/forgot-password',
       data
     )
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '请求失败')
     }
@@ -95,11 +95,11 @@ export const authApi = {
     const response = await authClient.get<ApiResponse>(
       '/api/users/me'
     )
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '获取用户信息失败')
     }
-    
+
     return response.data.data
   },
 
@@ -111,11 +111,11 @@ export const authApi = {
       '/api/users/verify-email',
       { email }
     )
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '发送验证码失败')
     }
-    
+
     return {
       email: response.data.data?.email || email,
       message: response.data.message || '验证码已发送'
@@ -123,15 +123,10 @@ export const authApi = {
   },
 
   /**
-   * 登出
+   * 登出（只清理本地数据，不调用后端接口）
    */
   async logout(): Promise<void> {
-    try {
-      await authClient.post<ApiResponse>('/api/users/logout')
-    } catch (error) {
-      // 登出失败也要清除本地 token
-      console.error('登出失败:', error)
-    }
+    // 不再调用后端接口，直接在调用处清理本地数据
   },
 
   /**
@@ -144,11 +139,11 @@ export const authApi = {
       qr_code_url: string
       expires_in: number
     }>>('/api/users/wechat/qrcode')
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '创建二维码失败')
     }
-    
+
     return response.data.data!
   },
 
@@ -167,11 +162,11 @@ export const authApi = {
       access_token?: string
       user?: any
     }>>(`/api/users/wechat/status/${sessionId}`)
-    
+
     if (!response.data.success) {
       throw new Error(response.data.message || '获取状态失败')
     }
-    
+
     return response.data.data!
   },
 }

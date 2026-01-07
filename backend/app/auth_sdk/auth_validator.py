@@ -511,7 +511,7 @@ def _create_casdoor_adapter() -> AuthValidator:
                 is_admin=casdoor_user.is_admin
             )
         
-        async def get_current_user(self, request) -> TokenUser:
+        async def get_current_user(self, request: Request) -> TokenUser:
             """获取当前用户"""
             casdoor_user = await self.casdoor.get_current_user(request)
             return TokenUser(
@@ -521,7 +521,7 @@ def _create_casdoor_adapter() -> AuthValidator:
                 is_admin=casdoor_user.is_admin
             )
         
-        async def get_optional_current_user(self, request) -> Optional[TokenUser]:
+        async def get_optional_current_user(self, request: Request) -> Optional[TokenUser]:
             """获取可选的当前用户"""
             casdoor_user = await self.casdoor.get_optional_current_user(request)
             if casdoor_user is None:
