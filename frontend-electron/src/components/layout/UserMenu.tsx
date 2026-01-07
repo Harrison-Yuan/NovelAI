@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import { LoginDialog } from '@/components/dialogs/LoginDialog'
 import { User, LogOut, Settings } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store'
 import { authApi } from '@/api/auth.api'
@@ -9,7 +8,7 @@ export function UserMenu() {
   // 注意：使用解构赋值方式，与首页 Dashboard 保持一致
   const { name, token, email } = useAuthStore()
 
-  const [loginDialogOpen, setLoginDialogOpen] = useState(false)
+
   const [showMenu, setShowMenu] = useState(false)
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
@@ -80,18 +79,24 @@ export function UserMenu() {
 
   // 未登录状态（与首页逻辑一致：没有 token 就显示登录按钮）
   if (!isAuthenticated) {
+    const handleLogin = async () => {
+      try {
+        const { oauthApi } = await import('@/api/oauth.api')
+        await oauthApi.startLogin()
+      } catch (error) {
+        console.error('跳转登录失败:', error)
+      }
+    }
+
     return (
-      <>
-        <button
-          onClick={() => setLoginDialogOpen(true)}
-          className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2 border border-red-500 text-red-600"
-          title="登录"
-        >
-          <User className="w-5 h-5 text-red-600" />
-          <span className="text-sm text-red-600 font-medium">登录</span>
-        </button>
-        <LoginDialog open={loginDialogOpen} onOpenChange={setLoginDialogOpen} />
-      </>
+      <button
+        onClick={handleLogin}
+        className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2 border border-red-500 text-red-600"
+        title="登录"
+      >
+        <User className="w-5 h-5 text-red-600" />
+        <span className="text-sm text-red-600 font-medium">登录</span>
+      </button>
     )
   }
 
