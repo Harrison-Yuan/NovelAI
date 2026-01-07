@@ -66,7 +66,7 @@ export function OAuthCallback() {
                 // 登录成功后跳转回登录前的页面
                 setTimeout(() => {
                     window.location.href = returnUrl
-                }, 1500)
+                }, 5000)
 
             } catch (error) {
                 console.error('OAuth 回调处理失败:', error)
