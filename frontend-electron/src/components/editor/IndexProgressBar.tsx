@@ -70,7 +70,9 @@ export function IndexProgressBar() {
         'loading_chapters': '加载章节',
         'building_l1': 'L1提取',
         'building_l2': 'L2聚合',
-        'building_l3': 'L3构建',
+        'building_l3': 'L3聚合',
+        'building_l4': 'L4聚合',
+        'building_ln': 'Ln聚合',
         'resuming_l1': '继续L1',
         'completed': '完成'
     }

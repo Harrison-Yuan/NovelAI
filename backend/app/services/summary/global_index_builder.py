@@ -203,9 +203,37 @@ class GlobalIndexBuilder:
             from app.services.summary.ln_recursive_builder import LnRecursiveBuilder
             ln_builder = LnRecursiveBuilder(self.project_path, self.work_id)
             
+            # 🔥 计算 Ln 总单元数（用于进度显示）
+            import math
+            batch_size = 10
+            ln_total_units = 0
+            prev_count = len(all_l1_data)
+            while prev_count > 1:
+                ln_total_units += math.ceil(prev_count / batch_size)
+                prev_count = math.ceil(prev_count / batch_size)
+            
+            ln_completed_units = [0]  # 使用列表以便在闭包中修改
+            
+            # 🔥 Ln 进度回调：传递到外部 progress_callback 更新前端
+            def ln_progress_callback(msg, cur, total):
+                logger.info(f"   [{cur}/{total}] {msg}")
+                ln_completed_units[0] += 1
+                if progress_callback:
+                    # 提取层级信息（如 "完成L2_arc_001" -> "L2"）
+                    layer = "Ln"
+                    if "L2" in msg:
+                        layer = "building_l2"
+                    elif "L3" in msg:
+                        layer = "building_l3"
+                    elif "L4" in msg:
+                        layer = "building_l4"
+                    else:
+                        layer = "building_ln"
+                    progress_callback(ln_completed_units[0], ln_total_units, layer)
+            
             result = await ln_builder.build_all_layers(
                 l1_list=all_l1_data,  # 🔥 使用完整的 L1 数据
-                progress_callback=lambda msg, cur, total: logger.info(f"   [{cur}/{total}] {msg}")
+                progress_callback=ln_progress_callback
             )
             
             top_layer = result["top_layer"]
