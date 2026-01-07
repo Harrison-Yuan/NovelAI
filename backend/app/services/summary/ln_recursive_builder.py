@@ -170,11 +170,53 @@ class LnRecursiveBuilder:
         logger.info(f"\n{'='*50}")
         logger.info(f"✅ 聚合完成! 顶层: {top_layer}")
         
+        # 🔥 保存所有层级结果到 ln_index 目录
+        self._save_all_layers(all_layers)
+        
         return {
             "top_layer": top_layer,
             "top_unit": top_unit,
             "all_layers": all_layers
         }
+    
+    def _save_all_layers(self, all_layers: Dict[str, List[Dict]]) -> None:
+        """保存所有层级结果到 ln_index 目录"""
+        try:
+            from app.services.summary.storage_config import StorageConfig
+            
+            ln_index_dir = StorageConfig.get_ln_index_dir(self.project_path)
+            
+            for layer_name, units in all_layers.items():
+                if layer_name == "L1":
+                    continue  # L1 已经单独存储
+                
+                # 创建层级子目录
+                layer_dir = ln_index_dir / layer_name
+                layer_dir.mkdir(parents=True, exist_ok=True)
+                
+                # 保存每个单元
+                for unit in units:
+                    unit_id = unit.get("unit_id", f"{layer_name}_unknown")
+                    unit_file = layer_dir / f"{unit_id}.json"
+                    with open(unit_file, "w", encoding="utf-8") as f:
+                        json.dump(unit, f, ensure_ascii=False, indent=2)
+                
+                logger.info(f"  💾 已保存 {layer_name}: {len(units)} 个单元 → {layer_dir}")
+            
+            # 保存层级汇总信息
+            summary_file = ln_index_dir / "layers_summary.json"
+            summary_data = {
+                "layers": list(all_layers.keys()),
+                "counts": {k: len(v) for k, v in all_layers.items()},
+                "top_layer": max(all_layers.keys(), key=lambda x: int(x[1:]) if x[1:].isdigit() else 0),
+                "generated_at": datetime.now().isoformat()
+            }
+            with open(summary_file, "w", encoding="utf-8") as f:
+                json.dump(summary_data, f, ensure_ascii=False, indent=2)
+            logger.info(f"  💾 已保存层级汇总 → {summary_file}")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ 保存 Ln 结果失败（不影响主流程）: {e}")
     
     async def _build_layer(
         self,

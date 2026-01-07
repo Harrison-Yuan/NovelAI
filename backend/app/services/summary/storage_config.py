@@ -90,6 +90,14 @@ class StorageConfig:
         return intermediate_dir
     
     @staticmethod
+    def get_ln_index_dir(project_path: Path) -> Path:
+        """获取 Ln 聚合结果存储目录（L2, L3, ... 最终结果）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        ln_dir = storage_dir / "indexes" / "ln_index"
+        ln_dir.mkdir(parents=True, exist_ok=True)
+        return ln_dir
+    
+    @staticmethod
     def get_chat_history_dir(project_path: Path) -> Path:
         """获取聊天历史目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)

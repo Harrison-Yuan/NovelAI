@@ -82,6 +82,13 @@ async def exchange_token(request: TokenExchangeRequest):
     
     token_url = f"{CASDOOR_ENDPOINT}/api/login/oauth/access_token"
     
+    # 调试日志
+    logger.info(f"🔐 Token 交换请求:")
+    logger.info(f"   - token_url: {token_url}")
+    logger.info(f"   - client_id: {CASDOOR_CLIENT_ID}")
+    logger.info(f"   - redirect_uri: {request.redirect_uri}")
+    logger.info(f"   - code: {request.code[:20]}..." if len(request.code) > 20 else f"   - code: {request.code}")
+    
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(

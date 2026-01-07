@@ -137,7 +137,14 @@ class GlobalIndexBuilder:
                 # 🔥 通知进度已完成（所有章节都已索引）
                 if progress_callback:
                     progress_callback(len(chapters), len(chapters), "building_l1")
+                # 🔥 从存储中加载已有的 L1 数据，用于 Ln 聚合
                 l1_data = []
+                for chapter in chapters:
+                    chapter_id = chapter["id"]
+                    l1 = self.l1_store.get_l1(chapter_id)
+                    if l1:
+                        l1_data.append(l1)
+                logger.info(f"  📚 已加载 {len(l1_data)} 个 L1 单元")
             
             # Phase 2: 构建 L2 层（剧情弧）
             logger.info(f"\n{'='*60}")
@@ -182,11 +189,22 @@ class GlobalIndexBuilder:
             logger.info(f"Phase 2+: 递归聚合 (L1 → 顶层)")
             logger.info(f"{'='*60}")
             
+            # 🔥 重新从存储中加载所有 L1 数据，确保使用完整数据
+            # （因为 l1_data 可能只包含新提取的，不包括之前已索引的）
+            all_l1_data = []
+            for chapter in chapters:
+                chapter_id = chapter["id"]
+                l1 = self.l1_store.get_l1(chapter_id)
+                if l1:
+                    all_l1_data.append(l1)
+            
+            logger.info(f"  📚 共加载 {len(all_l1_data)} 个 L1 单元用于 Ln 聚合")
+            
             from app.services.summary.ln_recursive_builder import LnRecursiveBuilder
             ln_builder = LnRecursiveBuilder(self.project_path, self.work_id)
             
             result = await ln_builder.build_all_layers(
-                l1_list=l1_data,
+                l1_list=all_l1_data,  # 🔥 使用完整的 L1 数据
                 progress_callback=lambda msg, cur, total: logger.info(f"   [{cur}/{total}] {msg}")
             )
             
