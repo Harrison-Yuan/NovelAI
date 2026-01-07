@@ -48,10 +48,10 @@ class IndexStatsResponse(BaseModel):
     work_id: str
     total_chapters: int  # 总章节数
     l1_count: int  # 已索引章节数
-    l2_count: int  # 已提取的剧情弧数
-    l2_total: int  # 应该有的剧情弧总数 🔥 新增
-    l2_progress: float  # L2 提取进度（0.0-1.0） 🔥 新增
-    l3_exists: bool
+    # 🔥 新增：各层级详细进度
+    layers: Optional[Dict] = None  # 各层详情: {L1: {total, indexed, pending}, L2: {...}, ...}
+    top_layer: Optional[str] = None  # 顶层名称（如 L3）
+    is_complete: bool = False  # 是否全部提取完成
     last_updated: Optional[str] = None
 
 
@@ -200,7 +200,7 @@ async def get_build_progress(project_path: str = Query(..., description="项目�
 
 @router.get("/stats", response_model=IndexStatsResponse)
 async def get_index_stats(project_path: str = Query(..., description="项目根目录路径")):
-    """获取索引统计信息"""
+    """获取索引统计信息（含各层级进度）"""
     try:
         # 验证项目路径
         path = _validate_project_path(project_path)
@@ -217,20 +217,49 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
         # 获取 work_id
         work_id = _get_work_id_from_project(path)
         
-        # 🔥 简化：只统计L1，L2+由LnRecursiveBuilder动态处理
+        # 获取 L1 进度
         l1_count = l1_store.get_indexed_count()
         
-        logger.info(f"📊 索引统计: 总章节={total_chapters}, L1={l1_count}/{total_chapters}")
+        # 🔥 计算各层级进度（10:1 比例）
+        layers = _calculate_layer_progress(path, total_chapters, l1_count)
+        
+        # 确定顶层和是否完成
+        top_layer = None
+        is_complete = False
+        
+        if layers:
+            # 找到最高层
+            layer_nums = [int(k[1:]) for k in layers.keys() if k.startswith("L") and k[1:].isdigit()]
+            if layer_nums:
+                max_layer = max(layer_nums)
+                top_layer = f"L{max_layer}"
+                
+                # 检查是否全部完成（顶层已存在且只有1个单元）
+                top_layer_info = layers.get(top_layer, {})
+                if top_layer_info.get("indexed", 0) >= 1 and top_layer_info.get("total", 0) == 1:
+                    is_complete = True
+        
+        # 获取最后更新时间
+        last_updated = None
+        ln_summary_file = StorageConfig.get_ln_index_dir(path) / "layers_summary.json"
+        if ln_summary_file.exists():
+            try:
+                with open(ln_summary_file, 'r', encoding='utf-8') as f:
+                    summary = json.load(f)
+                    last_updated = summary.get("generated_at")
+            except:
+                pass
+        
+        logger.info(f"📊 索引统计: 总章节={total_chapters}, L1={l1_count}/{total_chapters}, 顶层={top_layer}, 完成={is_complete}")
         
         return IndexStatsResponse(
             work_id=work_id,
             total_chapters=total_chapters,
             l1_count=l1_count,
-            l2_count=0,  # 🔥 已弃用，由Ln动态层级替代
-            l2_total=0,
-            l2_progress=0.0,
-            l3_exists=False,  # 🔥 已弃用
-            last_updated=None
+            layers=layers,
+            top_layer=top_layer,
+            is_complete=is_complete,
+            last_updated=last_updated
         )
     except HTTPException:
         raise
@@ -241,12 +270,66 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
             work_id="unknown",
             total_chapters=0,
             l1_count=0,
-            l2_count=0,
-            l2_total=0,
-            l2_progress=0.0,
-            l3_exists=False,
+            layers=None,
+            top_layer=None,
+            is_complete=False,
             last_updated=None
         )
+
+
+def _calculate_layer_progress(project_path: Path, total_chapters: int, l1_indexed: int) -> Dict:
+    """
+    计算各层级的进度（10:1 比例）
+    
+    规则：
+    - L1: 每章1个，总数=总章节数
+    - L2: 每10个L1聚合为1个L2
+    - L3: 每10个L2聚合为1个L3
+    - 依次类推直到只剩1个
+    """
+    import math
+    
+    layers = {}
+    batch_size = 10
+    
+    # L1 层
+    l1_total = total_chapters
+    layers["L1"] = {
+        "total": l1_total,
+        "indexed": l1_indexed,
+        "pending": l1_total - l1_indexed,
+        "progress": round(l1_indexed / l1_total * 100, 1) if l1_total > 0 else 0
+    }
+    
+    # 读取已存储的 Ln 层级信息
+    ln_index_dir = StorageConfig.get_ln_index_dir(project_path)
+    
+    # 计算后续层级
+    prev_total = l1_indexed  # 已索引的 L1 数量作为 L2 计算基础
+    layer_num = 2
+    
+    while prev_total > 1:
+        layer_name = f"L{layer_num}"
+        expected_total = math.ceil(prev_total / batch_size)
+        
+        # 检查已存储的该层数量
+        layer_dir = ln_index_dir / layer_name
+        indexed_count = 0
+        if layer_dir.exists():
+            indexed_count = len(list(layer_dir.glob("*.json")))
+        
+        layers[layer_name] = {
+            "total": expected_total,
+            "indexed": indexed_count,
+            "pending": expected_total - indexed_count,
+            "progress": round(indexed_count / expected_total * 100, 1) if expected_total > 0 else 0
+        }
+        
+        # 为下一层准备
+        prev_total = expected_total
+        layer_num += 1
+    
+    return layers
 
 
 @router.get("/l1/{work_id}/{chapter_id}")
