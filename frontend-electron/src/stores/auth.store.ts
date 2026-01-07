@@ -4,12 +4,12 @@ import { persist } from 'zustand/middleware'
 interface AuthState {
   token: string | null
   refreshToken: string | null
-  userId: number | null
+  userId: string | number | null  // 支持 Casdoor 的 string ID 和原有的 number ID
   name: string | null
   email: string | null
 
-  setAuth: (token: string, userId: number, name: string, email: string, refreshToken?: string) => void
-  setToken: (token: string) => void
+  setAuth: (token: string, userId: string | number, name: string, email: string, refreshToken?: string) => void
+  setToken: (token: string, refreshToken?: string) => void
   clearAuth: () => void
   isAuthenticated: () => boolean
 }
@@ -57,12 +57,15 @@ export const useAuthStore = create<AuthState>()(
           }
         },
 
-        setToken: (token) => {
+        setToken: (token, refreshToken) => {
           if (import.meta.env.DEV) {
-            console.log('🔐 setToken called:', { token: token ? token.substring(0, 20) + '...' : null })
+            console.log('🔐 setToken called:', { token: token ? token.substring(0, 20) + '...' : null, hasRefreshToken: !!refreshToken })
           }
           localStorage.setItem('authToken', token)
-          set({ token })
+          if (refreshToken) {
+            localStorage.setItem('refreshToken', refreshToken)
+          }
+          set({ token, refreshToken: refreshToken || get().refreshToken })
         },
 
         clearAuth: () => {

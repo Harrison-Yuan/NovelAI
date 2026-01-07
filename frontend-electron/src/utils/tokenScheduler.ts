@@ -51,7 +51,7 @@ class TokenScheduler {
     private async checkAndRefresh() {
         try {
             // 检查是否有 refresh_token
-            const refreshToken = localStorage.getItem('refresh_token')
+            const refreshToken = localStorage.getItem('refreshToken')
             if (!refreshToken) {
                 console.log('⚠️ 没有 refresh_token，跳过定时刷新')
                 return
@@ -91,7 +91,7 @@ class TokenScheduler {
      * 策略：如果距离上次刷新超过 6 天，则刷新
      */
     private shouldRefreshToken(): boolean {
-        const lastRefreshTime = localStorage.getItem('last_token_refresh')
+        const lastRefreshTime = localStorage.getItem('lastTokenRefresh')
 
         if (!lastRefreshTime) {
             // 没有记录，需要刷新
@@ -110,7 +110,7 @@ class TokenScheduler {
      * 记录刷新时间
      */
     recordRefreshTime() {
-        localStorage.setItem('last_token_refresh', new Date().toISOString())
+        localStorage.setItem('lastTokenRefresh', new Date().toISOString())
     }
 }
 

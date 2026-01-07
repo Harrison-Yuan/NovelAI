@@ -4,7 +4,8 @@ from app.api.endpoints import (
     users, works, characters, character_relationships,
     outline_extraction, novel_import, auto_detection,
     filesystem, materials, outlines, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, outline_import, search, name_generator, settings, conflicts, plots, knowledge_graph, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
-    outline  # 🔥 大纲管理API
+    outline,  # 🔥 大纲管理API
+    casdoor_oauth  # 🔐 Casdoor OAuth2 登录
 )
 
 
@@ -48,3 +49,4 @@ api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(outline.router)  # 🔥 大纲管理
+api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2

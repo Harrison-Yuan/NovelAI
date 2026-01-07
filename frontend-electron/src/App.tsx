@@ -17,12 +17,28 @@ import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
+import { OAuthCallback } from './pages/OAuthCallback'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 
 function App() {
   const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
   const { token } = useAuthStore()
+
+  // 检查是否是 OAuth 回调
+  const [isOAuthCallback, setIsOAuthCallback] = useState(false)
+
+  useEffect(() => {
+    // 检测 URL 中是否有 OAuth 回调参数
+    const urlParams = new URLSearchParams(window.location.search)
+    const code = urlParams.get('code')
+    const state = urlParams.get('state')
+
+    if (code && state) {
+      console.log('🔐 检测到 OAuth 回调')
+      setIsOAuthCallback(true)
+    }
+  }, [])
 
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
@@ -347,6 +363,11 @@ function App() {
 
     save()
   }, [isEditing])
+
+  // 如果是 OAuth 回调，显示回调处理页面
+  if (isOAuthCallback) {
+    return <OAuthCallback />
+  }
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">

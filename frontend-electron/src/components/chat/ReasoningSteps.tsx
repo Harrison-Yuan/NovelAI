@@ -12,7 +12,7 @@ interface ReasoningStepsProps {
   steps: ReasoningStep[]
 }
 
-export const ReasoningSteps: React.FC<ReasoningStepsProps> = ({ steps }) => {
+export const ReasoningSteps: React.FC<ReasoningStepsProps> = ({ steps }: any) => {
   if (steps.length === 0) return null
 
   return (
@@ -22,7 +22,7 @@ export const ReasoningSteps: React.FC<ReasoningStepsProps> = ({ steps }) => {
         推理过程:
       </div>
 
-      {steps.map((step, index) => (
+      {steps.map((step: any, index: any) => (
         <div
           key={step.step}
           className="pl-4 border-l-2 border-gray-300 dark:border-gray-600"

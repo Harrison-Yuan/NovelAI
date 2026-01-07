@@ -192,17 +192,13 @@ apiClient.interceptors.response.use(
                 // 重试原请求
                 return apiClient.request(originalRequest)
               } catch (refreshError) {
-                // 刷新失败，清除认证信息并提示登录
+                // 刷新失败，但不清除认证信息（用户可能刚登录）
+                // 只显示提示，让用户决定是否重新登录
                 console.error('❌ Token 刷新失败:', refreshError)
 
-                const { useAuthStore } = await import('@/stores/auth.store')
-                const clearAuth = useAuthStore.getState().clearAuth
-                clearAuth()
-
-                toast.error('登录已过期，请重新登录')
-
-                // 可选：跳转到登录页
-                // window.location.href = '/login'
+                // 不自动清除认证信息，用户数据保留在 localStorage
+                // 用户可以尝试刷新页面或手动登出再登录
+                toast.error('认证验证失败，请刷新页面或重新登录')
               }
             } else {
               // 已经重试过，显示错误提示

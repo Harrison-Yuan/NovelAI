@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
-import { X, Eye, EyeOff, Mail, Lock } from 'lucide-react'
+import { X, Eye, EyeOff, Mail, Lock, Shield } from 'lucide-react'
 import { authApi } from '@/api/auth.api'
+import { oauthApi } from '@/api/oauth.api'
 import { handleApiError } from '@/api/error-handler'
 import { WeChatLoginDialog } from './WeChatLoginDialog'
 import { useAuthStore } from '@/stores/auth.store'
@@ -30,6 +31,8 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   const [codeCountdown, setCodeCountdown] = useState(0)
   const [showWeChatLogin, setShowWeChatLogin] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
+  const [oauthEnabled, setOauthEnabled] = useState(false)
+  const [oauthLoading, setOauthLoading] = useState(false)
 
   const handleLogin = async () => {
     if (!email || !password) {
@@ -39,15 +42,15 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
     setLoading(true)
     setError('')
-    
+
     try {
       const result = await authApi.login({ email, password })
-      
+
       // 确定显示名称：优先使用用户名，如果不存在则从邮箱提取
-      const displayName = result.user.name && result.user.name.trim() 
-        ? result.user.name.trim() 
+      const displayName = result.user.name && result.user.name.trim()
+        ? result.user.name.trim()
         : result.user.email.split('@')[0] || result.user.email
-      
+
       // 更新认证状态（不刷新页面）
       setAuth(
         result.access_token,
@@ -56,20 +59,20 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
         result.user.email
       )
       localStorage.setItem('user', JSON.stringify(result.user))
-      
-      // 处理"记住我"功能
+
+      // 处理"记住我"功能 - 只记住邮箱，不记住密码（安全考虑）
       if (rememberMe) {
         localStorage.setItem('rememberedEmail', email)
-        localStorage.setItem('rememberedPassword', password)
       } else {
         localStorage.removeItem('rememberedEmail')
-        localStorage.removeItem('rememberedPassword')
       }
-      
+      // 清除旧的明文密码存储（安全修复）
+      localStorage.removeItem('rememberedPassword')
+
       setEmail('')
       setPassword('')
       setSuccess('登录成功')
-      
+
       // 验证状态已更新
       if (import.meta.env.DEV) {
         setTimeout(() => {
@@ -82,7 +85,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           })
         }, 100)
       }
-      
+
       // 延迟关闭对话框，让用户看到成功提示
       // 注意：不再刷新页面，保持控制台记录可见
       setTimeout(() => {
@@ -103,14 +106,14 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
     setCodeLoading(true)
     setError('')
-    
+
     try {
       // 使用统一的 API 调用
       const result = await authApi.sendVerificationCode(email)
-      
+
       // 显示成功提示
       setSuccess(`验证码已发送到 ${result.email}`)
-      
+
       // 开始 60 秒倒计时
       setCodeCountdown(60)
       const timer = setInterval(() => {
@@ -122,7 +125,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           return prev - 1
         })
       }, 1000)
-      
+
       // 3 秒后清除成功提示
       setTimeout(() => setSuccess(''), 3000)
     } catch (err) {
@@ -156,15 +159,15 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
     setLoading(true)
     setError('')
-    
+
     try {
-      await authApi.register({ 
-        email, 
+      await authApi.register({
+        email,
         password,
         code: verificationCode,
         name: username
       })
-      
+
       setSuccess('注册成功，请登录')
       setEmail('')
       setPassword('')
@@ -197,10 +200,10 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
     setLoading(true)
     setError('')
-    
+
     try {
       await authApi.forgotPassword({ email })
-      
+
       setSuccess('重置链接已发送到您的邮箱，请检查邮件')
       setEmail('')
       setTimeout(() => {
@@ -217,10 +220,10 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   // 处理微信登录成功
   const handleWeChatLoginSuccess = (token: string, user: any) => {
     // 确定显示名称：优先使用用户名，如果不存在则从邮箱提取
-    const displayName = user.name && user.name.trim() 
-      ? user.name.trim() 
+    const displayName = user.name && user.name.trim()
+      ? user.name.trim()
       : user.email ? user.email.split('@')[0] : '微信用户'
-    
+
     // 更新认证状态（不刷新页面）
     setAuth(
       token,
@@ -230,7 +233,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     )
     localStorage.setItem('user', JSON.stringify(user))
     setSuccess('登录成功')
-    
+
     // 延迟关闭对话框，让用户看到成功提示
     // 注意：不再刷新页面，保持控制台记录可见
     setTimeout(() => {
@@ -253,16 +256,42 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   useEffect(() => {
     if (mode === 'login' && open) {
       const rememberedEmail = localStorage.getItem('rememberedEmail')
-      const rememberedPassword = localStorage.getItem('rememberedPassword')
+      // 清除旧的明文密码存储（安全修复）
+      localStorage.removeItem('rememberedPassword')
       if (rememberedEmail) {
         setEmail(rememberedEmail)
         setRememberMe(true)
       }
-      if (rememberedPassword && rememberedEmail) {
-        setPassword(rememberedPassword)
-      }
     }
   }, [mode, open])
+
+  // 检查 OAuth 是否启用
+  useEffect(() => {
+    const checkOAuth = async () => {
+      try {
+        const config = await oauthApi.getConfig()
+        setOauthEnabled(config.enabled)
+      } catch (error) {
+        console.log('OAuth 未启用或不可用')
+        setOauthEnabled(false)
+      }
+    }
+    if (open) {
+      checkOAuth()
+    }
+  }, [open])
+
+  // 处理 OAuth 登录
+  const handleOAuthLogin = async () => {
+    setOauthLoading(true)
+    setError('')
+    try {
+      await oauthApi.startLogin()
+    } catch (error) {
+      setError(handleApiError(error))
+      setOauthLoading(false)
+    }
+  }
 
   if (!open) return null
 
@@ -321,7 +350,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
               </div>
             </div>
           )}
-          
+
           {/* 邮箱输入（注册/忘记密码模式） */}
           {(mode === 'register' || mode === 'forgot') && (
             <div>
@@ -501,24 +530,30 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                     立即注册
                   </button>
                 </div>
-                
+
                 {/* 分隔线 */}
                 <div className="relative my-6">
                   <div className="absolute inset-0 flex items-center">
                     <div className="w-full border-t border-gray-300"></div>
                   </div>
+                  <div className="relative flex justify-center text-sm">
+                    <span className="px-2 bg-white text-gray-500">或</span>
+                  </div>
                 </div>
-                
-                {/* 微信登录入口 */}
-                <button
-                  onClick={() => setShowWeChatLogin(true)}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 text-green-600 hover:text-green-700 hover:bg-green-50 rounded-md transition-colors"
-                >
-                  <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.042-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.598-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.747c-1.96-.127-4.068.435-5.746 1.81-1.697 1.388-2.642 3.703-1.774 6.176.12.341.208.69.264 1.04a9.22 9.22 0 0 1-2.443-.337.59.59 0 0 0-.492.098l-1.902 1.113a.295.295 0 0 1-.299.054.304.304 0 0 1-.213-.273l.35-1.327a.59.59 0 0 0-.21-.68C1.344 14.527 0 12.576 0 10.53c0-3.87 3.538-7.01 7.901-7.01.276 0 .543.027.811.042C7.33 2.495 7.11 2.188 6.77 2.188c-4.402 0-8.022 2.765-8.598 6.348 1.97-.142 4.15.423 5.853 1.838 1.775 1.474 2.789 3.868 1.932 6.446.268.015.535.042.811.042 4.363 0 7.901-3.14 7.901-7.01 0-.651-.52-1.18-1.162-1.18-.642 0-1.162.529-1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18z"/>
-                  </svg>
-                  <span className="text-base">使用微信扫码登录</span>
-                </button>
+
+                {/* 统一身份认证登录 */}
+                {oauthEnabled && (
+                  <button
+                    onClick={handleOAuthLogin}
+                    disabled={oauthLoading}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-500 hover:bg-blue-600 text-white rounded-md transition-colors font-medium"
+                  >
+                    <Shield className="w-5 h-5" />
+                    <span className="text-base">
+                      {oauthLoading ? '跳转中...' : '统一身份认证登录'}
+                    </span>
+                  </button>
+                )}
               </>
             )}
 
