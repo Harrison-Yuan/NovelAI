@@ -590,6 +590,16 @@ export function Sidebar() {
                         'hover:bg-accent',
                         currentChapter?.id === chapter.id && 'bg-accent text-accent-foreground font-medium'
                       )}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          type: 'chapter',
+                          id: chapter.id,
+                          title: chapter.title
+                        })
+                      }}
                     >
                       <button
                         onClick={() => refreshChapter(chapter.id)}
@@ -669,33 +679,6 @@ export function Sidebar() {
                           </div>
                         </div>
                       </button>
-
-                      {/* 编辑和删除按钮 */}
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 mt-0.5">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setEditingChapterId(chapter.id)
-                            setEditingTitle(chapter.title)
-                          }}
-                          className="p-1 hover:bg-gray-200 rounded"
-                          title="编辑章节名"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={async (e) => {
-                            e.stopPropagation()
-                            if (confirm(`确定要删除章节《${chapter.title}》吗？`)) {
-                              await deleteChapter(chapter.id)
-                            }
-                          }}
-                          className="p-1 hover:bg-red-200 rounded"
-                          title="删除章节"
-                        >
-                          <Trash2 className="h-3 w-3 text-red-600" />
-                        </button>
-                      </div>
                     </div>
                   ))}
                 </div>
