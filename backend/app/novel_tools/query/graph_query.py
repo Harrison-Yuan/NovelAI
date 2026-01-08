@@ -1,7 +1,6 @@
 """图查询服务 - 纯业务逻辑，无IO操作"""
 
 from typing import List, Dict, Optional
-from app.novel_tools.data.graph_reader import GraphReader
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -11,22 +10,55 @@ class GraphQueryService:
     """图查询服务
     
     职责：
-    - 查询图数据库
+    - 查询图数据（优先从 World Bible，回退到 KuzuDB）
     - 格式化查询结果
     - 不直接进行IO操作
     """
     
-    def __init__(self):
-        """初始化（不再需要 work_id）"""
-        self.graph_reader = GraphReader()
+    def __init__(self, project_path: Optional[str] = None):
+        """初始化
+        
+        Args:
+            project_path: 项目路径（用于从 World Bible 读取数据）
+        """
+        self.project_path = project_path
+        self.graph_reader = None
+        self._use_world_bible = False
     
     async def initialize(self) -> bool:
-        """初始化图数据库连接
+        """初始化数据读取器
+        
+        优先使用 World Bible，回退到 KuzuDB
         
         Returns:
             是否初始化成功
         """
-        return await self.graph_reader.initialize()
+        # 1. 尝试使用 World Bible
+        if self.project_path:
+            try:
+                from app.novel_tools.data.world_bible_reader import WorldBibleReader
+                wb_reader = WorldBibleReader(self.project_path)
+                if await wb_reader.initialize():
+                    self.graph_reader = wb_reader
+                    self._use_world_bible = True
+                    logger.info(f"✅ 使用 World Bible 数据源: {self.project_path}")
+                    return True
+            except Exception as e:
+                logger.warning(f"World Bible 初始化失败，回退到 KuzuDB: {e}")
+        
+        # 2. 回退到 KuzuDB
+        try:
+            from app.novel_tools.data.graph_reader import GraphReader
+            self.graph_reader = GraphReader()
+            if await self.graph_reader.initialize():
+                self._use_world_bible = False
+                logger.info("✅ 使用 KuzuDB 数据源")
+                return True
+        except Exception as e:
+            logger.error(f"KuzuDB 初始化失败: {e}")
+        
+        return False
+    
     
     async def query_entities(
         self,
@@ -51,7 +83,7 @@ class GraphQueryService:
             "entity_name": entity_name,
             "results": results,
             "total": len(results),
-            "source": "graph_db"
+            "source": "world_bible" if self._use_world_bible else "graph_db"
         }
     
     async def query_relationships(
@@ -77,7 +109,7 @@ class GraphQueryService:
             "relationship_type": relationship_type,
             "results": results,
             "total": len(results),
-            "source": "graph_db"
+            "source": "world_bible" if self._use_world_bible else "graph_db"
         }
     
     async def query_events(
@@ -132,7 +164,7 @@ class GraphQueryService:
             "chapter_range": chapter_range,
             "results": results,
             "total": len(results),
-            "source": "graph_db"
+            "source": "world_bible" if self._use_world_bible else "graph_db"
         }
     
     async def query_conflicts(
@@ -166,7 +198,7 @@ class GraphQueryService:
             "chapter_id": chapter_id,
             "results": results,
             "total": len(results),
-            "source": "graph_db"
+            "source": "world_bible" if self._use_world_bible else "graph_db"
         }
     
     def format_entity_results(self, data: Dict, entity_type: Optional[str] = None) -> str:
