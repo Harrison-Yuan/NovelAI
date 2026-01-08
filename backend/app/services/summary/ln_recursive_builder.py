@@ -173,6 +173,9 @@ class LnRecursiveBuilder:
         # 🔥 保存所有层级结果到 ln_index 目录
         self._save_all_layers(all_layers)
         
+        # 🔥 填充 World Bible timeline
+        self._sync_to_world_bible(all_layers, top_layer, top_unit)
+        
         return {
             "top_layer": top_layer,
             "top_unit": top_unit,
@@ -217,6 +220,101 @@ class LnRecursiveBuilder:
             
         except Exception as e:
             logger.warning(f"⚠️ 保存 Ln 结果失败（不影响主流程）: {e}")
+    
+    def _sync_to_world_bible(
+        self, 
+        all_layers: Dict[str, List[Dict]], 
+        top_layer: str, 
+        top_unit: Dict
+    ) -> None:
+        """
+        填充 World Bible timeline
+        
+        策略：
+        - L2 → timeline.arcs + timeline.events（续写用）
+        - L3+ → timeline.sections（篇章结构）
+        - 顶层 → timeline.book_summary（全局概述）
+        """
+        try:
+            from app.services.world_bible import WorldBibleStore, Arc, Section, TimelineEvent
+            
+            store = WorldBibleStore(str(self.project_path))
+            wb = store.load()
+            
+            if not wb:
+                # 创建新的 World Bible
+                from app.services.world_bible import WorldBible
+                wb = WorldBible.create_empty(self.project_path.name)
+            
+            # 1. 填充 book_summary（顶层）
+            if top_unit:
+                summary = top_unit.get("summary", {})
+                wb.timeline.book_summary = summary.get("plot_flow", "")
+                logger.info(f"  📝 填充 book_summary")
+            
+            # 2. 填充 arcs（L2 层）
+            l2_units = all_layers.get("L2", [])
+            for idx, unit in enumerate(l2_units):
+                arc_id = unit.get("unit_id", f"L2_arc_{idx+1:03d}")
+                
+                # 检查是否已存在
+                if not any(a.id == arc_id for a in wb.timeline.arcs):
+                    arc = Arc(
+                        id=arc_id,
+                        name=f"剧情弧 {idx+1}",
+                        summary=unit.get("summary", {}).get("plot_flow", ""),
+                        chapter_range=unit.get("chapter_range", []),
+                        key_events=[e.get("summary", "")[:50] for e in unit.get("events", [])[:5]],
+                        status="completed"
+                    )
+                    wb.timeline.arcs.append(arc)
+            
+            if l2_units:
+                logger.info(f"  📝 填充 arcs: {len(l2_units)} 个")
+            
+            # 3. 填充 events（L2 压缩后的关键事件）
+            for unit in l2_units:
+                for evt in unit.get("events", []):
+                    event_id = f"evt_{unit.get('unit_id', 'unknown')}_{evt.get('summary', '')[:10]}"
+                    
+                    if not any(e.id == event_id for e in wb.timeline.events):
+                        event = TimelineEvent(
+                            id=event_id,
+                            summary=evt.get("summary", ""),
+                            type=evt.get("type", "Setup"),
+                            importance=evt.get("importance", 5),
+                            participants=evt.get("participants", []),
+                            chapter_range=unit.get("chapter_range", [])
+                        )
+                        wb.timeline.events.append(event)
+            
+            # 4. 填充 sections（L3+ 层）
+            for layer_name, units in all_layers.items():
+                if layer_name.startswith("L") and layer_name not in ("L1", "L2"):
+                    layer_num = int(layer_name[1:])
+                    
+                    for idx, unit in enumerate(units):
+                        section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:03d}")
+                        
+                        if not any(s.id == section_id for s in wb.timeline.sections):
+                            section = Section(
+                                id=section_id,
+                                name=f"篇章 {idx+1}" if layer_num >= 3 else section_id,
+                                summary=unit.get("summary", {}).get("plot_flow", ""),
+                                arc_ids=[],  # 可后续关联
+                                status="completed"
+                            )
+                            wb.timeline.sections.append(section)
+                    
+                    logger.info(f"  📝 填充 sections ({layer_name}): {len(units)} 个")
+            
+            # 保存
+            store.save(wb)
+            logger.info(f"  ✅ World Bible timeline 填充完成")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ World Bible timeline 填充失败（不影响主流程）: {e}")
+    
     
     async def _build_layer(
         self,
