@@ -19,6 +19,7 @@ from app.services.world_bible.models import (
     Timeline,
     State,
     Hooks,
+    Style,
     DataSource,
 )
 from app.services.summary.storage_config import StorageConfig
@@ -39,7 +40,8 @@ class WorldBibleStore:
         ├── relations.json
         ├── timeline.json
         ├── state.json
-        └── hooks.json
+        ├── hooks.json
+        └── style.json
     """
     
     def __init__(self, project_path: str):
@@ -77,6 +79,7 @@ class WorldBibleStore:
                 timeline=self.load_timeline() or Timeline(),
                 state=self.load_state() or State(),
                 hooks=self.load_hooks() or Hooks(),
+                style=self.load_style() or Style(),
             )
         except Exception as e:
             logger.error(f"加载 World Bible 失败: {e}")
@@ -110,6 +113,10 @@ class WorldBibleStore:
         """加载伏笔追踪"""
         return self._load_json("hooks.json", Hooks)
     
+    def load_style(self) -> Optional[Style]:
+        """加载文风配置"""
+        return self._load_json("style.json", Style)
+    
     def _load_json(self, filename: str, model_class):
         """加载单个 JSON 文件"""
         file_path = self.world_bible_dir / filename
@@ -139,6 +146,7 @@ class WorldBibleStore:
             self.save_timeline(world_bible.timeline)
             self.save_state(world_bible.state)
             self.save_hooks(world_bible.hooks)
+            self.save_style(world_bible.style)
             
             logger.info(f"✅ World Bible 保存成功: {self.world_bible_dir}")
             return True
@@ -173,6 +181,10 @@ class WorldBibleStore:
     def save_hooks(self, hooks: Hooks) -> bool:
         """保存伏笔追踪"""
         return self._save_json("hooks.json", hooks)
+    
+    def save_style(self, style: Style) -> bool:
+        """保存文风配置"""
+        return self._save_json("style.json", style)
     
     def _save_json(self, filename: str, model) -> bool:
         """保存单个 JSON 文件"""
@@ -217,9 +229,7 @@ class WorldBibleStore:
             "latest_chapter": meta.latest_chapter,
             "updated_at": meta.updated_at.isoformat() if meta.updated_at else None,
             "stats": {
-                "characters": len(entities.characters) if entities else 0,
-                "items": len(entities.items) if entities else 0,
-                "locations": len(entities.locations) if entities else 0,
+                "entities": len(entities.items) if entities else 0,
                 "relations": len(relations.edges) if relations else 0,
                 "arcs": len(timeline.arcs) if timeline else 0,
                 "events": len(timeline.events) if timeline else 0,
