@@ -27,6 +27,7 @@ from app.services.world_bible.models import (
     DataSource,
 )
 from app.services.world_bible.world_bible_store import WorldBibleStore
+from app.services.world_bible.sync_service import WorldBibleSyncService
 
 __all__ = [
     "WorldBible",
@@ -50,5 +51,6 @@ __all__ = [
     "CharacterState",
     "DataSource",
     "WorldBibleStore",
+    "WorldBibleSyncService",
 ]
 

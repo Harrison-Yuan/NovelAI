@@ -279,6 +279,26 @@ class UnifiedIndexExtractor:
             # 6. 保存原子单元到项目目录
             self.l1_store.save_l1(atomic_unit)
             
+            # 🔥 6.1 同步到 World Bible
+            try:
+                from app.services.world_bible import WorldBibleSyncService
+                wb_sync = WorldBibleSyncService(str(self.project_path))
+                
+                # 构建 L1 数据用于同步
+                l1_for_sync = {
+                    "entities": entities,
+                    "relations": relations,
+                    "concepts": l1_data.get("concepts", []),
+                    "open_loops": l1_data.get("open_loops", []),
+                    "conflicts": l1_data.get("conflicts", []),
+                    "style_features": l1_data.get("style_features", {}),
+                }
+                wb_sync.sync_from_l1(l1_for_sync, chapter_order)
+                logger.info(f"   ✅ World Bible 同步成功: 第{chapter_order}章")
+            except Exception as wb_error:
+                # World Bible 同步失败不影响 L1 提取流程
+                logger.warning(f"   ⚠️ World Bible 同步失败（不影响提取）: {wb_error}")
+            
             # 🔥 7. 自动向量化L1摘要（新增功能）
             try:
                 await self._vectorize_l1_summary(
