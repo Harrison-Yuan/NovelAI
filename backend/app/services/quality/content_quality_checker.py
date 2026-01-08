@@ -103,7 +103,7 @@ class OutlineConsistencyChecker(BaseChecker):
     """
     大纲一致性检查器
     
-    检查内容是否符合大纲要求（已在outline_index_service中实现）
+    TODO: 迁移至使用 World Bible
     """
     
     async def check(
@@ -117,25 +117,9 @@ class OutlineConsistencyChecker(BaseChecker):
         
         issues = []
         
-        # 使用已有的大纲冲突检测
-        from app.services.analysis.outline_index_service import get_outline_index_service
-        
-        outline_service = get_outline_index_service()
-        conflicts = await outline_service.detect_conflicts(chapter, context.user_id)
-        
-        # 转换为Issue格式
-        for conflict in conflicts:
-            severity = IssueSeverity.CRITICAL if conflict.severity == "high" else \
-                       IssueSeverity.WARNING if conflict.severity == "medium" else \
-                       IssueSeverity.INFO
-            
-            issues.append(Issue(
-                type=f"outline_{conflict.conflict_type}",
-                severity=severity,
-                description=conflict.description,
-                detail=f"大纲要求：{conflict.outline_requirement}\n实际内容：{conflict.actual_content}",
-                suggestion=conflict.suggestion
-            ))
+        # TODO: 使用 World Bible 进行大纲一致性检查
+        # 旧实现已移至 deprecated，待后续迁移
+        logger.info("大纲一致性检查暂时跳过（待迁移至 World Bible）")
         
         return CheckResult(
             checker_name="大纲一致性检查",

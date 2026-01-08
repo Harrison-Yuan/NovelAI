@@ -170,19 +170,16 @@ class GlobalIndexBuilder:
             
             threading.Thread(target=build_worldbuilding_async, daemon=True).start()
             
-            # 🔥 L1完成后填充核心大纲
-            logger.info(f"\n📋 填充核心大纲...")
+            # 🔥 L1完成后填充 World Bible（替代旧 OutlineBuilder）
+            logger.info(f"\n📋 填充 World Bible...")
             try:
-                from app.services.outline.outline_builder import OutlineBuilder
-                outline_builder = OutlineBuilder(self.project_path)
-                outline = outline_builder.build_from_l1_list(
-                    l1_data_list=l1_data,
-                    project_id=self.work_id,
-                    title=""
-                )
-                logger.info(f"✅ 大纲填充完成: {len(outline.entities)} 实体, {len(outline.relations)} 关系")
+                from app.services.world_bible import WorldBibleSyncService
+                wb_sync = WorldBibleSyncService(str(self.project_path))
+                # 统计文风众数
+                wb_sync.finalize_style()
+                logger.info(f"✅ World Bible 填充完成")
             except Exception as e:
-                logger.warning(f"⚠️ 大纲填充失败（不影响主流程）: {e}")
+                logger.warning(f"⚠️ World Bible 填充失败（不影响主流程）: {e}")
             
             # 🔥 Phase 2-n: 使用递归聚合构建所有高层级
             logger.info(f"\n{'='*60}")
