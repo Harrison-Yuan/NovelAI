@@ -3,27 +3,41 @@ World Bible 同步服务
 
 负责从 L1/Ln 提取结果填充 World Bible
 
-数据分类：
-┌────────────────────────────────────────────────────────────┐
-│ L1 直接填充（每章提取后立即追加）                              │
-├────────────────────────────────────────────────────────────┤
-│ entities → entities.json (items)                           │
-│ relations → relations.json (edges)                         │
-│ concepts → world.json (concepts)                           │
-│ open_loops → hooks.json (hooks)                            │
-│ conflicts → hooks.json (conflicts)                         │
-│ style_features → style.json (统计众数)                      │
-└────────────────────────────────────────────────────────────┘
+==================== 文件结构与更新策略 ====================
 
-┌────────────────────────────────────────────────────────────┐
-│ Ln 聚合填充（L2+ 完成后填充）                                 │
-├────────────────────────────────────────────────────────────┤
-│ L2 arcs → timeline.json (arcs)                             │
-│ L2 events → timeline.json (events) - 压缩后的关键事件         │
-│ L3+ sections → timeline.json (sections)                    │
-│ 顶层 summary → timeline.json (book_summary)                │
-│ 最新章 effects → state.json                                │
-└────────────────────────────────────────────────────────────┘
+┌─────────────────┬──────────┬─────────────────────────────────────┐
+│ 文件            │ 更新策略 │ 说明                                 │
+├─────────────────┼──────────┼─────────────────────────────────────┤
+│ meta.json       │ 替换     │ 版本号、最新章节等元数据              │
+│ world.json      │ 增量     │ L1 concepts 直接追加                 │
+│ entities.json   │ 增量     │ L1 entities 直接追加，累计出现次数    │
+│ relations.json  │ 增量     │ L1 relations 直接追加，累计频率       │
+│ timeline.json   │ 增量     │ L2+ 聚合后追加（已发生事件记录）       │
+│ outline.json    │ 编辑     │ Agent/用户创建的创作规划（未来）       │
+│ state.json      │ 替换     │ 每次更新为最新状态快照                │
+│ hooks.json      │ 增量+更新│ 新伏笔追加，状态可更新为 Resolved     │
+│ style.json      │ 替换     │ 统计完成后整体替换                   │
+└─────────────────┴──────────┴─────────────────────────────────────┘
+
+==================== 数据来源 ====================
+
+L1 直接填充（每章提取后立即追加）:
+  - entities      → entities.json
+  - relations     → relations.json
+  - concepts      → world.json
+  - open_loops    → hooks.json (hooks)
+  - conflicts     → hooks.json (conflicts)
+  - style_features→ style.json (统计众数)
+
+Ln 聚合填充（L2+ 完成后填充）:
+  - L2 arcs       → timeline.json (arcs)
+  - L2 events     → timeline.json (events)
+  - L3+ sections  → timeline.json (sections)
+  - 顶层 summary  → timeline.json (book_summary)
+  - 最新状态      → state.json
+
+用户/Agent 编辑:
+  - outline.json  → 创作规划，手动管理
 """
 
 from typing import List, Dict, Optional
