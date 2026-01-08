@@ -213,14 +213,70 @@ class Section(BaseModel):
 
 class Timeline(BaseModel):
     """
-    时间线/大纲 - L2+ 聚合填充
+    时间线 - L2+ 聚合填充（已发生的事件记录）
     
     L1 细节事件保留在 indexes/l1_index/，这里只存压缩后的关键数据
+    
+    更新策略：增量
     """
     book_summary: str = Field(default="", description="全书概述（顶层聚合）")
     sections: List[Section] = Field(default_factory=list, description="篇章列表（L3+）")
     arcs: List[Arc] = Field(default_factory=list, description="剧情弧列表（L2）")
     events: List[TimelineEvent] = Field(default_factory=list, description="关键事件（L2 压缩）")
+
+
+# ==================== Outline 大纲（创作规划）====================
+
+class ChapterOutline(BaseModel):
+    """
+    章节大纲（细纲）
+    
+    创作前的章节规划，与 Timeline 中的已发生事件不同
+    """
+    chapter_number: int = Field(..., description="章节编号")
+    title: str = Field(default="", description="章节标题")
+    summary: str = Field(default="", description="章节概要（创作指导，不超过200字）")
+    word_count_target: int = Field(default=3000, description="目标字数")
+    key_events: List[str] = Field(default_factory=list, description="计划的关键事件")
+    characters: List[str] = Field(default_factory=list, description="出场角色")
+    notes: Optional[str] = Field(default=None, description="备注")
+    status: str = Field(default="pending", description="状态：pending/writing/completed")
+
+
+class VolumeOutline(BaseModel):
+    """
+    卷大纲（粗纲）
+    
+    全局创作规划
+    """
+    id: str = Field(..., description="卷ID")
+    name: str = Field(default="", description="卷名称")
+    summary: str = Field(default="", description="卷概要")
+    chapter_start: int = Field(default=1, description="起始章节号")
+    chapter_end: int = Field(default=10, description="结束章节号")
+    main_conflict: str = Field(default="", description="本卷主要矛盾")
+    status: str = Field(default="planning", description="状态：planning/writing/completed")
+
+
+class Outline(BaseModel):
+    """
+    大纲 - Agent/用户创建的创作规划
+    
+    与 Timeline 的区别：
+    - Outline = 创作前的规划（未来）
+    - Timeline = 创作后的记录（过去）
+    
+    更新策略：用户/Agent 编辑
+    """
+    title: str = Field(default="", description="作品标题")
+    genre: str = Field(default="", description="题材：玄幻/都市/科幻/...")
+    target_word_count: int = Field(default=100000, description="目标总字数")
+    narrative_structure: str = Field(default="三幕式", description="叙事结构")
+    core_premise: str = Field(default="", description="核心设定一句话")
+    main_conflict: str = Field(default="", description="全书主要矛盾")
+    volumes: List[VolumeOutline] = Field(default_factory=list, description="卷大纲列表")
+    chapters: List[ChapterOutline] = Field(default_factory=list, description="章节大纲列表")
+    notes: str = Field(default="", description="创作备注")
 
 
 # ==================== State 当前状态 ====================
@@ -250,21 +306,23 @@ class WorldBible(BaseModel):
     """
     世界圣经 - 统一的创作数据结构
     
-    文件存储：
-    - meta.json      → meta
-    - world.json     → world (concepts)
-    - entities.json  → entities
-    - relations.json → relations
-    - timeline.json  → timeline
-    - state.json     → state
-    - hooks.json     → hooks
-    - style.json     → style
+    文件存储及更新策略：
+    - meta.json      → meta        【替换】
+    - world.json     → world       【增量】
+    - entities.json  → entities    【增量】
+    - relations.json → relations   【增量】
+    - timeline.json  → timeline    【增量】已发生的事件记录
+    - outline.json   → outline     【编辑】创作规划
+    - state.json     → state       【替换】
+    - hooks.json     → hooks       【增量+更新】
+    - style.json     → style       【替换】
     """
     meta: WorldBibleMeta = Field(..., description="元数据")
     world: World = Field(default_factory=World, description="世界设定")
     entities: Entities = Field(default_factory=Entities, description="实体库")
     relations: Relations = Field(default_factory=Relations, description="关系图谱")
-    timeline: Timeline = Field(default_factory=Timeline, description="时间线/大纲")
+    timeline: Timeline = Field(default_factory=Timeline, description="时间线（已发生）")
+    outline: Outline = Field(default_factory=Outline, description="大纲（创作规划）")
     state: State = Field(default_factory=State, description="当前状态")
     hooks: Hooks = Field(default_factory=Hooks, description="伏笔追踪")
     style: Style = Field(default_factory=Style, description="文风配置")
@@ -275,3 +333,4 @@ class WorldBible(BaseModel):
         return cls(
             meta=WorldBibleMeta(project_id=project_id, source=source)
         )
+

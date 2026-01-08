@@ -17,6 +17,7 @@ from app.services.world_bible.models import (
     Entities,
     Relations,
     Timeline,
+    Outline,
     State,
     Hooks,
     Style,
@@ -77,6 +78,7 @@ class WorldBibleStore:
                 entities=self.load_entities() or Entities(),
                 relations=self.load_relations() or Relations(),
                 timeline=self.load_timeline() or Timeline(),
+                outline=self.load_outline() or Outline(),
                 state=self.load_state() or State(),
                 hooks=self.load_hooks() or Hooks(),
                 style=self.load_style() or Style(),
@@ -104,6 +106,10 @@ class WorldBibleStore:
     def load_timeline(self) -> Optional[Timeline]:
         """加载时间线"""
         return self._load_json("timeline.json", Timeline)
+    
+    def load_outline(self) -> Optional[Outline]:
+        """加载大纲"""
+        return self._load_json("outline.json", Outline)
     
     def load_state(self) -> Optional[State]:
         """加载当前状态"""
@@ -144,6 +150,7 @@ class WorldBibleStore:
             self.save_entities(world_bible.entities)
             self.save_relations(world_bible.relations)
             self.save_timeline(world_bible.timeline)
+            self.save_outline(world_bible.outline)
             self.save_state(world_bible.state)
             self.save_hooks(world_bible.hooks)
             self.save_style(world_bible.style)
@@ -173,6 +180,10 @@ class WorldBibleStore:
     def save_timeline(self, timeline: Timeline) -> bool:
         """保存时间线"""
         return self._save_json("timeline.json", timeline)
+    
+    def save_outline(self, outline: Outline) -> bool:
+        """保存大纲"""
+        return self._save_json("outline.json", outline)
     
     def save_state(self, state: State) -> bool:
         """保存当前状态"""
