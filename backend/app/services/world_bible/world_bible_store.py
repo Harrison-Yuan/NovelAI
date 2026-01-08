@@ -1,0 +1,229 @@
+"""
+World Bible 存储服务
+
+负责读写 World Bible 数据到文件系统
+"""
+
+import json
+from pathlib import Path
+from datetime import datetime
+from typing import Optional
+
+from app.core.logging_config import get_logger
+from app.services.world_bible.models import (
+    WorldBible,
+    WorldBibleMeta,
+    World,
+    Entities,
+    Relations,
+    Timeline,
+    State,
+    Hooks,
+    DataSource,
+)
+from app.services.summary.storage_config import StorageConfig
+
+logger = get_logger(__name__)
+
+
+class WorldBibleStore:
+    """
+    World Bible 存储服务
+    
+    存储结构：
+    .novelai/
+    └── world_bible/
+        ├── meta.json
+        ├── world.json
+        ├── entities.json
+        ├── relations.json
+        ├── timeline.json
+        ├── state.json
+        └── hooks.json
+    """
+    
+    def __init__(self, project_path: str):
+        """
+        初始化
+        
+        Args:
+            project_path: 项目根目录路径
+        """
+        self.project_path = Path(project_path)
+        self.world_bible_dir = self._get_world_bible_dir()
+        
+    def _get_world_bible_dir(self) -> Path:
+        """获取 World Bible 目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(self.project_path)
+        wb_dir = storage_dir / "world_bible"
+        wb_dir.mkdir(parents=True, exist_ok=True)
+        return wb_dir
+    
+    # ==================== 读取方法 ====================
+    
+    def load(self) -> Optional[WorldBible]:
+        """加载完整的 World Bible"""
+        try:
+            meta = self.load_meta()
+            if not meta:
+                logger.info("World Bible 不存在，返回 None")
+                return None
+            
+            return WorldBible(
+                meta=meta,
+                world=self.load_world() or World(),
+                entities=self.load_entities() or Entities(),
+                relations=self.load_relations() or Relations(),
+                timeline=self.load_timeline() or Timeline(),
+                state=self.load_state() or State(),
+                hooks=self.load_hooks() or Hooks(),
+            )
+        except Exception as e:
+            logger.error(f"加载 World Bible 失败: {e}")
+            return None
+    
+    def load_meta(self) -> Optional[WorldBibleMeta]:
+        """加载元数据"""
+        return self._load_json("meta.json", WorldBibleMeta)
+    
+    def load_world(self) -> Optional[World]:
+        """加载世界设定"""
+        return self._load_json("world.json", World)
+    
+    def load_entities(self) -> Optional[Entities]:
+        """加载实体库"""
+        return self._load_json("entities.json", Entities)
+    
+    def load_relations(self) -> Optional[Relations]:
+        """加载关系图谱"""
+        return self._load_json("relations.json", Relations)
+    
+    def load_timeline(self) -> Optional[Timeline]:
+        """加载时间线"""
+        return self._load_json("timeline.json", Timeline)
+    
+    def load_state(self) -> Optional[State]:
+        """加载当前状态"""
+        return self._load_json("state.json", State)
+    
+    def load_hooks(self) -> Optional[Hooks]:
+        """加载伏笔追踪"""
+        return self._load_json("hooks.json", Hooks)
+    
+    def _load_json(self, filename: str, model_class):
+        """加载单个 JSON 文件"""
+        file_path = self.world_bible_dir / filename
+        if not file_path.exists():
+            return None
+        
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            return model_class(**data)
+        except Exception as e:
+            logger.warning(f"加载 {filename} 失败: {e}")
+            return None
+    
+    # ==================== 写入方法 ====================
+    
+    def save(self, world_bible: WorldBible) -> bool:
+        """保存完整的 World Bible"""
+        try:
+            # 更新时间戳
+            world_bible.meta.updated_at = datetime.now()
+            
+            self.save_meta(world_bible.meta)
+            self.save_world(world_bible.world)
+            self.save_entities(world_bible.entities)
+            self.save_relations(world_bible.relations)
+            self.save_timeline(world_bible.timeline)
+            self.save_state(world_bible.state)
+            self.save_hooks(world_bible.hooks)
+            
+            logger.info(f"✅ World Bible 保存成功: {self.world_bible_dir}")
+            return True
+        except Exception as e:
+            logger.error(f"保存 World Bible 失败: {e}")
+            return False
+    
+    def save_meta(self, meta: WorldBibleMeta) -> bool:
+        """保存元数据"""
+        return self._save_json("meta.json", meta)
+    
+    def save_world(self, world: World) -> bool:
+        """保存世界设定"""
+        return self._save_json("world.json", world)
+    
+    def save_entities(self, entities: Entities) -> bool:
+        """保存实体库"""
+        return self._save_json("entities.json", entities)
+    
+    def save_relations(self, relations: Relations) -> bool:
+        """保存关系图谱"""
+        return self._save_json("relations.json", relations)
+    
+    def save_timeline(self, timeline: Timeline) -> bool:
+        """保存时间线"""
+        return self._save_json("timeline.json", timeline)
+    
+    def save_state(self, state: State) -> bool:
+        """保存当前状态"""
+        return self._save_json("state.json", state)
+    
+    def save_hooks(self, hooks: Hooks) -> bool:
+        """保存伏笔追踪"""
+        return self._save_json("hooks.json", hooks)
+    
+    def _save_json(self, filename: str, model) -> bool:
+        """保存单个 JSON 文件"""
+        file_path = self.world_bible_dir / filename
+        
+        try:
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(model.model_dump(mode='json'), f, ensure_ascii=False, indent=2, default=str)
+            return True
+        except Exception as e:
+            logger.warning(f"保存 {filename} 失败: {e}")
+            return False
+    
+    # ==================== 工具方法 ====================
+    
+    def exists(self) -> bool:
+        """检查 World Bible 是否存在"""
+        return (self.world_bible_dir / "meta.json").exists()
+    
+    def create_empty(self, project_id: str, source: DataSource = DataSource.EXTRACTION) -> WorldBible:
+        """创建并保存空的 World Bible"""
+        world_bible = WorldBible.create_empty(project_id, source)
+        self.save(world_bible)
+        logger.info(f"✅ 创建空 World Bible: project_id={project_id}")
+        return world_bible
+    
+    def get_summary(self) -> dict:
+        """获取 World Bible 摘要信息"""
+        meta = self.load_meta()
+        if not meta:
+            return {"exists": False}
+        
+        entities = self.load_entities()
+        relations = self.load_relations()
+        timeline = self.load_timeline()
+        hooks = self.load_hooks()
+        
+        return {
+            "exists": True,
+            "project_id": meta.project_id,
+            "source": meta.source.value,
+            "latest_chapter": meta.latest_chapter,
+            "updated_at": meta.updated_at.isoformat() if meta.updated_at else None,
+            "stats": {
+                "characters": len(entities.characters) if entities else 0,
+                "items": len(entities.items) if entities else 0,
+                "locations": len(entities.locations) if entities else 0,
+                "relations": len(relations.edges) if relations else 0,
+                "arcs": len(timeline.arcs) if timeline else 0,
+                "events": len(timeline.events) if timeline else 0,
+                "hooks": len(hooks.hooks) if hooks else 0,
+                "conflicts": len(hooks.conflicts) if hooks else 0,
+            }
+        }
