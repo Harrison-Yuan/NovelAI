@@ -664,10 +664,19 @@ def _sort_events_by_importance(events: List[dict]) -> List[dict]:
     2. 章节顺序（早优先）
     3. 参与者数量（多优先）
     """
+    import re
+    
     def score(event):
         importance = event.get("importance", 5)
-        chapter = int(event.get("chapter_id", "999").replace("chapter_", "").replace("第", "").replace("章", "") or 999)
         participants_count = len(event.get("participants", []))
+        
+        # 🔥 安全提取章节数字（支持 "chapter_0001_罗峰"、"chapter_1" 等格式）
+        chapter_id = event.get("chapter_id", "999")
+        if chapter_id:
+            match = re.search(r'(\d+)', str(chapter_id))
+            chapter = int(match.group(1)) if match else 999
+        else:
+            chapter = 999
         
         # 综合评分：重要性 * 10 - 章节 + 参与者
         return importance * 10 - chapter * 0.1 + participants_count
