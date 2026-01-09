@@ -59,7 +59,23 @@ class InfoCompressor:
         for unit in ln_list:
             # 获取元数据
             metadata = unit.get("metadata", {})
-            chapter_num = metadata.get("chapter_num", "?")
+            
+            # 🔥 支持两种格式：
+            # L1: chapter_num (单章节，如 "1")
+            # Ln: first_chapter + last_chapter (章节范围，如 "1-10")
+            first_ch = metadata.get("first_chapter")
+            last_ch = metadata.get("last_chapter")
+            
+            if first_ch is not None and last_ch is not None:
+                # Ln 层：使用章节范围
+                if first_ch == last_ch:
+                    chapter_num = str(first_ch)
+                else:
+                    chapter_num = f"{first_ch}-{last_ch}"
+            else:
+                # L1 层：使用单个章节号
+                chapter_num = str(metadata.get("chapter_num", "?"))
+            
             chapter_title = metadata.get("chapter_title", "")
             
             # 摘要
