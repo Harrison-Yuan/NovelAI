@@ -316,7 +316,7 @@ export function ChatPanel() {
       />
 
       {/* 消息列表 - Cursor 风格 */}
-      <div className="flex-1 overflow-y-auto chat-scrollbar">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden chat-scrollbar">
         {messages.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 space-y-6">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center">

@@ -287,6 +287,55 @@ class ProjectContext:
             logger.error(f"❌ 读取对话历史失败: {e}")
             return {"session_id": session_id, "messages": []}
     
+    def save_chat_history_full(self, session_id: str, messages: list):
+        """
+        完整覆盖会话历史（用于压缩后重写）
+        
+        Args:
+            session_id: 会话ID
+            messages: 完整的消息列表
+        """
+        if not self.is_project_open():
+            logger.warning(f"⚠️ 项目未打开,无法保存消息")
+            return
+        
+        chat_dir = self.get_chat_history_dir()
+        if not chat_dir:
+            logger.warning(f"⚠️ 无法获取chat_history目录")
+            return
+        
+        # 确保目录存在
+        chat_dir.mkdir(parents=True, exist_ok=True)
+        
+        session_file = chat_dir / f"{session_id}.json"
+        
+        # 读取已有会话元数据
+        session_data = {
+            "session_id": session_id,
+            "created_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
+            "messages": []
+        }
+        
+        if session_file.exists():
+            try:
+                with open(session_file, 'r', encoding='utf-8') as f:
+                    old_data = json.load(f)
+                    session_data["created_at"] = old_data.get("created_at", session_data["created_at"])
+                    session_data["title"] = old_data.get("title")
+            except Exception:
+                pass
+        
+        # 覆盖消息列表
+        session_data["messages"] = messages
+        session_data["updated_at"] = datetime.now().isoformat()
+        
+        # 保存
+        with open(session_file, 'w', encoding='utf-8') as f:
+            json.dump(session_data, f, ensure_ascii=False, indent=2)
+        
+        logger.info(f"💾 会话历史已完整覆盖: {session_id}, 消息数: {len(messages)}")
+    
     def list_chat_sessions(self) -> list:
         """
         列出所有会话
@@ -390,6 +439,12 @@ class ProjectContext:
         """获取索引进度文件路径"""
         if not self._current_project_path:
             raise ValueError("当前没有打开的项目")
+        return StorageConfig.get_index_progress_path(self._current_project_path)
+    
+    def get_index_progress_file(self) -> Optional[Path]:
+        """获取索引进度文件路径（别名，返回 Optional）"""
+        if not self._current_project_path:
+            return None
         return StorageConfig.get_index_progress_path(self._current_project_path)
     
     def save_index_progress(self, progress: Dict) -> None:
