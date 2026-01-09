@@ -60,7 +60,10 @@ async def get_chapters_with_graph(
                 if not chapter:
                     # 如果找不到章节，使用默认标题
                     title = f"第{chapter_id.replace('chapter_', '')}章"
-                    order = int(chapter_id.replace('chapter_', '0'))
+                    # 🔥 安全提取数字（支持 "chapter_0007_最终成绩" 格式）
+                    import re
+                    match = re.search(r'(\d+)', chapter_id)
+                    order = int(match.group(1)) if match else 0
                 else:
                     # 使用真实的章节标题和序号
                     title = f"第{chapter.order}章 {chapter.title}" if chapter.title else f"第{chapter.order}章"
