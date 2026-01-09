@@ -30,13 +30,35 @@ class ContextUnderstanding:
         检查作品上下文
         
         优先级:
-        1. 显式传入 (explicit_work_id)
-        2. 全局上下文 (context.work_id)
-        3. 需要用户澄清
+        1. 从 project_context 获取项目路径（推荐）
+        2. 显式传入 (explicit_work_id)
+        3. 全局上下文 (context.work_id)
+        4. 需要用户澄清
         """
         thoughts = []
         
-        # 优先级 1: 显式传入
+        # 优先级 1: 从 project_context 获取项目路径（推荐）
+        try:
+            from app.services.project.project_context import project_context
+            
+            project_path = project_context.get_project_path()
+            if project_path:
+                # 从项目配置获取作品名称
+                config = project_context.get_config()
+                work_name = config.get("work_name") if config else None
+                
+                logger.info(f"✅ 从 project_context 获取项目: {project_path}")
+                thoughts.append(f"使用当前打开的项目: {work_name or project_path.name}")
+                return {
+                    "current_work_id": str(project_path),  # 使用路径作为 ID
+                    "current_work_name": work_name or project_path.name,
+                    "project_path": str(project_path),
+                    "thoughts": thoughts
+                }
+        except Exception as e:
+            logger.warning(f"获取 project_context 失败: {e}")
+        
+        # 优先级 2: 显式传入
         explicit_work_id = state.get("explicit_work_id")
         if explicit_work_id:
             logger.info(f"✅ 使用显式传入的 work_id: {explicit_work_id}")
@@ -47,7 +69,7 @@ class ContextUnderstanding:
                 "thoughts": thoughts
             }
         
-        # 优先级 2: 全局上下文
+        # 优先级 3: 全局上下文
         context = state.get("context", {})
         work_id = context.get("work_id")
         
@@ -60,14 +82,14 @@ class ContextUnderstanding:
                 "thoughts": thoughts
             }
         
-        # 优先级 3: 需要澄清
+        # 优先级 4: 需要澄清
         logger.warning("⚠️ 无法确定当前作品，需要用户澄清")
         thoughts.append("无法确定当前作品")
         return {
             "current_work_id": None,
             "current_work_name": None,
             "needs_clarification": True,
-            "clarification_question": "请问您想查询哪部作品？",
+            "clarification_question": "请先打开一个作品项目",
             "thoughts": thoughts
         }
     
