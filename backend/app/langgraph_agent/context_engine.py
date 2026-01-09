@@ -161,17 +161,23 @@ class ContextEngine:
     def _load_project_context(self, work_id: str) -> str:
         """加载项目特定上下文（L2）
         
-        动态生成：
-        - 作品摘要
-        - 最近章节
-        - 活跃角色
+        从 World Bible 读取：
+        - 文风特征
+        - 主要人物
+        - 活跃伏笔
+        - 活跃冲突
         """
         try:
-            # 使用 DynamicContextGenerator 生成项目上下文
+            # 使用 DynamicContextGenerator 从 World Bible 生成上下文
             from app.langgraph_agent.dynamic_context_generator import DynamicContextGenerator
+            from app.services.project.project_context import project_context
             import asyncio
             
-            generator = DynamicContextGenerator(work_id)
+            # 获取项目路径
+            project_path = project_context.get_project_path()
+            
+            # 使用 project_path 初始化（优先）
+            generator = DynamicContextGenerator(project_path=str(project_path) if project_path else None, work_id=work_id)
             
             # 在同步函数中运行异步代码
             try:
@@ -182,7 +188,7 @@ class ContextEngine:
             
             context = loop.run_until_complete(generator.generate_full_context())
             
-            logger.debug(f"项目上下文生成完成: work_id={work_id}, size={len(context)}")
+            logger.debug(f"项目上下文生成完成: project_path={project_path}, size={len(context)}")
             return context
         
         except Exception as e:
