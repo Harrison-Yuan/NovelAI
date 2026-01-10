@@ -33,6 +33,7 @@ from .outline_tools import (
     get_outline_template_detail
 )
 from .worldbible_tools import get_world_bible_context_tool as get_world_bible_context
+from .generation_tools import generate_chapter_content_local_tool
 
 __all__ = [
     'get_chapter_detail',
@@ -57,4 +58,5 @@ __all__ = [
     'get_outline_templates',
     'get_outline_template_detail',
     'get_world_bible_context',
+    'generate_chapter_content_local_tool',
 ]

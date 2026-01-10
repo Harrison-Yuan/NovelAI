@@ -202,6 +202,17 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "获取文风和人物信息"
         ]
     ),
+    "generate_chapter_content_local": ToolMetadata(
+        name="generate_chapter_content_local",
+        display_name="生成章节内容（本地化）",
+        description="流式生成章节内容，集成 World Bible 上下文",
+        category="World Bible 层",
+        examples=[
+            "续写第10章",
+            "生成新章节内容",
+            "帮我写下一章"
+        ]
+    ),
 }
 
 
@@ -248,6 +259,7 @@ def register_all_tools():
     from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
     from app.tools.worldbuilding.query_tool import query_worldbuilding_local  # 🔥 本地世界观查询
     from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool  # 🔥 World Bible 上下文
+    from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool  # 🔥 本地化续写
     
     registry = get_tool_registry()
     
@@ -279,6 +291,7 @@ def register_all_tools():
         search_chapters_semantic,  # 🔥 新增：语义搜索工具
         query_worldbuilding_local,  # 🔥 新增：本地世界观查询
         get_world_bible_context_tool,  # 🔥 新增：World Bible 上下文
+        generate_chapter_content_local_tool,  # 🔥 新增：本地化续写
     ]
     
     registered_count = 0
