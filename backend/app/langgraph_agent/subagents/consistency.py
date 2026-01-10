@@ -1,17 +1,19 @@
 """
-一致性检查 Subagent
+一致性检查 Subagent - 重构版
 
-负责检查生成内容与已有设定的一致性：
-1. 角色设定一致性（性格、能力、外貌）
-2. 物品使用一致性（类型、功能）
-3. 时间线一致性
-4. 地点/场景一致性
-5. 伏笔使用一致性
+基于 World Bible 结构化数据做规则匹配检查：
+1. State.characters → 角色等级、位置、持有物品
+2. Relations.edges → 人物关系
+3. Hooks.hooks → 伏笔状态
+4. Hooks.conflicts → 冲突状态
+5. World.concepts → 能力系统、等级体系
+6. Style.features → 文风一致性
 """
 
 import json
 import asyncio
-from typing import Dict, List, Optional, Any
+import re
+from typing import Dict, List, Optional, Any, Set
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 
@@ -19,7 +21,7 @@ from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.services.project.project_context import project_context
-from app.services.world_bible import WorldBibleStore
+from app.services.world_bible import WorldBibleStore, WorldBible
 
 logger = get_logger(__name__)
 
@@ -33,25 +35,28 @@ class IssueSeverity(Enum):
 
 class IssueCategory(Enum):
     """问题分类"""
-    CHARACTER = "character"     # 角色设定
-    ITEM = "item"               # 物品使用
-    TIMELINE = "timeline"       # 时间线
-    LOCATION = "location"       # 地点场景
-    ABILITY = "ability"         # 能力技能
-    HOOK = "hook"               # 伏笔使用
-    STYLE = "style"             # 文风一致性
+    CHARACTER_LEVEL = "character_level"     # 角色等级
+    CHARACTER_LOCATION = "character_location"  # 角色位置
+    CHARACTER_INVENTORY = "character_inventory"  # 角色物品
+    RELATION = "relation"           # 人物关系
+    HOOK = "hook"                   # 伏笔状态
+    CONFLICT = "conflict"           # 冲突状态
+    ABILITY = "ability"             # 能力系统
+    STYLE = "style"                 # 文风
 
 
 @dataclass
 class ConsistencyIssue:
     """一致性问题"""
     severity: str  # error/warning/info
-    category: str  # character/item/timeline/location/ability/hook/style
+    category: str  # character_level/relation/hook/...
     description: str
-    source: str  # 问题来源（如"第15章"或"World Bible"）
+    source: str  # 问题来源（如 "State.characters" 或 "World Bible"）
     suggestion: str  # 修复建议
-    original_text: str = ""  # 原文
-    corrected_text: str = ""  # 修正后的文本（如可自动修复）
+    world_bible_value: str = ""  # World Bible 中的值
+    content_value: str = ""  # 内容中检测到的值
+    original_text: str = ""  # 原文片段
+    corrected_text: str = ""  # 修正后的文本
     
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -60,11 +65,16 @@ class ConsistencyIssue:
 @dataclass
 class ConsistencyReport:
     """一致性检查报告"""
-    content_checked: str  # 被检查的内容摘要
+    content_checked: str
     chapter_order: Optional[int] = None
     issues: List[ConsistencyIssue] = field(default_factory=list)
     checked_at: str = ""
     duration_ms: int = 0
+    
+    # 统计
+    entities_checked: int = 0
+    relations_checked: int = 0
+    hooks_checked: int = 0
     
     @property
     def has_errors(self) -> bool:
@@ -81,7 +91,8 @@ class ConsistencyReport:
     def to_markdown(self) -> str:
         """转换为 Markdown 格式"""
         if not self.issues:
-            return "✅ 未发现设定冲突"
+            return "✅ 未发现设定冲突\n\n" + \
+                   f"已检查: {self.entities_checked} 个实体, {self.relations_checked} 个关系, {self.hooks_checked} 个伏笔"
         
         lines = [
             f"### 一致性检查报告",
@@ -92,7 +103,10 @@ class ConsistencyReport:
         for issue in self.issues:
             icon = "🔴" if issue.severity == "error" else ("🟡" if issue.severity == "warning" else "🔵")
             lines.append(f"{icon} **[{issue.category}]** {issue.description}")
-            lines.append(f"   📍 来源: {issue.source}")
+            if issue.world_bible_value:
+                lines.append(f"   📖 World Bible: `{issue.world_bible_value}`")
+            if issue.content_value:
+                lines.append(f"   📝 内容中: `{issue.content_value}`")
             lines.append(f"   💡 建议: {issue.suggestion}")
             lines.append("")
         
@@ -105,26 +119,32 @@ class ConsistencyReport:
             "issues": [i.to_dict() for i in self.issues],
             "error_count": self.error_count,
             "warning_count": self.warning_count,
-            "has_errors": self.has_errors
+            "has_errors": self.has_errors,
+            "stats": {
+                "entities_checked": self.entities_checked,
+                "relations_checked": self.relations_checked,
+                "hooks_checked": self.hooks_checked
+            }
         }
 
 
 class ConsistencySubagent:
-    """一致性检查子Agent"""
+    """一致性检查子Agent - 基于 World Bible 结构化数据"""
     
     def __init__(self, project_path: str = None, model: str = "deepseek"):
         self.project_path = project_path or str(project_context.get_project_path())
         self.llm = get_llm_provider(model)
-        
-        # 缓存 World Bible
-        self._world_bible = None
-        self._world_bible_cache_time = None
+        self._world_bible: Optional[WorldBible] = None
     
-    def _load_world_bible(self) -> Optional[Any]:
-        """加载 World Bible（带缓存）"""
+    def _load_world_bible(self) -> Optional[WorldBible]:
+        """加载 World Bible"""
+        if self._world_bible:
+            return self._world_bible
+        
         try:
             store = WorldBibleStore(self.project_path)
-            return store.load()
+            self._world_bible = store.load()
+            return self._world_bible
         except Exception as e:
             logger.warning(f"加载 World Bible 失败: {e}")
             return None
@@ -138,13 +158,7 @@ class ConsistencySubagent:
         """
         检查内容一致性
         
-        Args:
-            content: 要检查的内容
-            chapter_order: 章节序号（用于上下文）
-            check_categories: 要检查的类别，默认全部
-            
-        Returns:
-            ConsistencyReport
+        基于 World Bible 结构化数据做规则匹配
         """
         import time
         start_time = time.time()
@@ -162,27 +176,36 @@ class ConsistencySubagent:
             logger.warning("⚠️ 无法加载 World Bible，跳过一致性检查")
             return report
         
-        # 并行检查各类别
-        categories = check_categories or ["character", "item", "ability", "timeline"]
+        # 第一步：从内容中提取关键信息（LLM）
+        extracted_info = await self._extract_content_info(content)
         
-        check_tasks = []
-        for category in categories:
-            if category == "character":
-                check_tasks.append(self._check_character_consistency(content, world_bible))
-            elif category == "item":
-                check_tasks.append(self._check_item_consistency(content, world_bible))
-            elif category == "ability":
-                check_tasks.append(self._check_ability_consistency(content, world_bible))
-            elif category == "timeline":
-                check_tasks.append(self._check_timeline_consistency(content, chapter_order))
+        # 第二步：基于 World Bible 结构化数据做规则匹配
+        categories = check_categories or [
+            "character_state", "relation", "hook", "ability", "style"
+        ]
         
-        results = await asyncio.gather(*check_tasks, return_exceptions=True)
+        if "character_state" in categories:
+            issues = self._check_character_state(extracted_info, world_bible)
+            report.issues.extend(issues)
+            report.entities_checked = len(world_bible.state.characters) if world_bible.state else 0
         
-        for result in results:
-            if isinstance(result, Exception):
-                logger.error(f"检查失败: {result}")
-            elif isinstance(result, list):
-                report.issues.extend(result)
+        if "relation" in categories:
+            issues = self._check_relations(extracted_info, world_bible)
+            report.issues.extend(issues)
+            report.relations_checked = len(world_bible.relations.edges) if world_bible.relations else 0
+        
+        if "hook" in categories:
+            issues = self._check_hooks(extracted_info, world_bible)
+            report.issues.extend(issues)
+            report.hooks_checked = len(world_bible.hooks.hooks) if world_bible.hooks else 0
+        
+        if "ability" in categories:
+            issues = self._check_abilities(extracted_info, world_bible)
+            report.issues.extend(issues)
+        
+        if "style" in categories:
+            issues = await self._check_style(content, world_bible)
+            report.issues.extend(issues)
         
         report.duration_ms = int((time.time() - start_time) * 1000)
         report.checked_at = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -190,264 +213,356 @@ class ConsistencySubagent:
         logger.info(f"✅ 一致性检查完成: {len(report.issues)} 个问题, 耗时 {report.duration_ms}ms")
         return report
     
-    async def _check_character_consistency(
-        self,
-        content: str,
-        world_bible: Any
-    ) -> List[ConsistencyIssue]:
-        """检查角色一致性"""
-        issues = []
+    async def _extract_content_info(self, content: str) -> Dict[str, Any]:
+        """
+        从内容中提取关键信息（LLM）
         
-        # 获取 World Bible 中的角色
-        characters = {}
-        if world_bible.entities:
-            for entity in world_bible.entities:
-                if entity.type in ["主要角色", "次要角色", "Character"]:
-                    characters[entity.name] = {
-                        "description": entity.description,
-                        "traits": entity.attributes
-                    }
-        
-        if not characters:
-            return issues
-        
-        # 使用 LLM 检查
-        prompt = f"""检查以下文本中的角色描写是否与已有设定一致。
+        提取结构化信息供后续规则匹配
+        """
+        prompt = f"""从以下小说内容中提取关键信息，返回 JSON 格式。
 
-【已有角色设定】
-{json.dumps(characters, ensure_ascii=False, indent=2)}
+【内容】
+{content[:3000]}
 
-【待检查文本】
-{content[:2000]}
+请提取：
+1. mentioned_characters: 提到的角色名称列表
+2. character_levels: 角色等级信息 {{"角色名": "等级描述"}}
+3. character_locations: 角色位置 {{"角色名": "位置"}}
+4. used_items: 使用的物品 {{"角色名": ["物品1", "物品2"]}}
+5. mentioned_relations: 关系描述 [{{"source": "A", "target": "B", "type": "关系类型"}}]
+6. mentioned_hooks: 提到的伏笔/悬念
+7. used_abilities: 使用的能力/技能 {{"角色名": ["能力1"]}}
+8. pov: 叙事人称（第一人称/第三人称）
 
-请检查：
-1. 角色性格是否一致
-2. 角色外貌是否一致
-3. 角色称呼是否正确
-4. 角色关系是否正确
-
-如发现不一致，返回JSON数组：
-[{{"severity": "error/warning", "description": "问题描述", "source": "World Bible", "suggestion": "修复建议", "original_text": "原文", "corrected_text": "修正文本"}}]
-如无问题返回：[]
+返回 JSON：
+```json
+{{
+  "mentioned_characters": [],
+  "character_levels": {{}},
+  "character_locations": {{}},
+  "used_items": {{}},
+  "mentioned_relations": [],
+  "mentioned_hooks": [],
+  "used_abilities": {{}},
+  "pov": ""
+}}
+```
 """
         
         try:
             response = await self.llm.chat([Message(role="user", content=prompt)])
-            result = self._extract_json_array(response)
-            
-            for item in result:
-                issues.append(ConsistencyIssue(
-                    severity=item.get("severity", "warning"),
-                    category="character",
-                    description=item.get("description", ""),
-                    source=item.get("source", "World Bible"),
-                    suggestion=item.get("suggestion", ""),
-                    original_text=item.get("original_text", ""),
-                    corrected_text=item.get("corrected_text", "")
-                ))
+            return self._extract_json(response)
         except Exception as e:
-            logger.error(f"角色一致性检查失败: {e}")
-        
-        return issues
+            logger.error(f"提取内容信息失败: {e}")
+            return {}
     
-    async def _check_item_consistency(
+    def _check_character_state(
         self,
-        content: str,
-        world_bible: Any
+        extracted_info: Dict,
+        world_bible: WorldBible
     ) -> List[ConsistencyIssue]:
-        """检查物品一致性"""
+        """
+        基于 State.characters 检查角色状态一致性
+        """
         issues = []
         
-        # 获取 World Bible 中的物品
-        items = {}
-        if world_bible.entities:
-            for entity in world_bible.entities:
-                if entity.type in ["物品", "武器", "道具", "Item"]:
-                    items[entity.name] = {
-                        "description": entity.description,
-                        "type": entity.type
-                    }
-        
-        if not items:
+        if not world_bible.state or not world_bible.state.characters:
             return issues
         
-        prompt = f"""检查以下文本中的物品使用是否与已有设定一致。
-
-【已有物品设定】
-{json.dumps(items, ensure_ascii=False, indent=2)}
-
-【待检查文本】
-{content[:2000]}
-
-请检查：
-1. 物品类型是否正确（如飞刀不应描述为剑）
-2. 物品功能是否正确
-3. 物品名称是否正确
-
-如发现不一致，返回JSON数组：
-[{{"severity": "error/warning", "description": "问题描述", "source": "World Bible", "suggestion": "修复建议"}}]
-如无问题返回：[]
-"""
+        # 构建角色状态索引
+        state_index: Dict[str, Any] = {}
+        for char_state in world_bible.state.characters:
+            state_index[char_state.name] = char_state
         
-        try:
-            response = await self.llm.chat([Message(role="user", content=prompt)])
-            result = self._extract_json_array(response)
-            
-            for item in result:
-                issues.append(ConsistencyIssue(
-                    severity=item.get("severity", "warning"),
-                    category="item",
-                    description=item.get("description", ""),
-                    source=item.get("source", "World Bible"),
-                    suggestion=item.get("suggestion", "")
-                ))
-        except Exception as e:
-            logger.error(f"物品一致性检查失败: {e}")
+        # 检查等级
+        for char_name, content_level in extracted_info.get("character_levels", {}).items():
+            if char_name in state_index:
+                wb_level = state_index[char_name].level
+                if wb_level and content_level and not self._level_match(content_level, wb_level):
+                    issues.append(ConsistencyIssue(
+                        severity="error",
+                        category="character_level",
+                        description=f"角色 {char_name} 的等级与 World Bible 不一致",
+                        source="State.characters",
+                        world_bible_value=wb_level,
+                        content_value=content_level,
+                        suggestion=f"将等级修改为 {wb_level}，或更新 World Bible"
+                    ))
+        
+        # 检查位置
+        for char_name, content_location in extracted_info.get("character_locations", {}).items():
+            if char_name in state_index:
+                wb_location = state_index[char_name].location
+                if wb_location and content_location:
+                    # 位置检查相对宽松，只有明显冲突才报错
+                    if not self._location_compatible(content_location, wb_location):
+                        issues.append(ConsistencyIssue(
+                            severity="warning",
+                            category="character_location",
+                            description=f"角色 {char_name} 的位置可能有冲突",
+                            source="State.characters",
+                            world_bible_value=wb_location,
+                            content_value=content_location,
+                            suggestion=f"确认角色是否已移动到新位置"
+                        ))
+        
+        # 检查物品
+        for char_name, used_items in extracted_info.get("used_items", {}).items():
+            if char_name in state_index:
+                wb_inventory = set(state_index[char_name].inventory or [])
+                for item in used_items:
+                    if wb_inventory and not self._item_in_inventory(item, wb_inventory):
+                        issues.append(ConsistencyIssue(
+                            severity="warning",
+                            category="character_inventory",
+                            description=f"角色 {char_name} 使用了未记录的物品: {item}",
+                            source="State.characters.inventory",
+                            world_bible_value=", ".join(wb_inventory),
+                            content_value=item,
+                            suggestion=f"将 {item} 添加到角色持有物品，或移除此物品的使用"
+                        ))
         
         return issues
     
-    async def _check_ability_consistency(
+    def _check_relations(
         self,
-        content: str,
-        world_bible: Any
+        extracted_info: Dict,
+        world_bible: WorldBible
     ) -> List[ConsistencyIssue]:
-        """检查能力/技能一致性"""
+        """
+        基于 Relations.edges 检查人物关系一致性
+        """
         issues = []
         
-        # 获取能力相关设定
-        abilities = {}
-        if world_bible.entities:
-            for entity in world_bible.entities:
-                if entity.type in ["技能", "能力", "Ability"]:
-                    abilities[entity.name] = entity.description
+        if not world_bible.relations or not world_bible.relations.edges:
+            return issues
         
-        # 也从角色属性中提取能力
-        if world_bible.entities:
-            for entity in world_bible.entities:
-                if entity.type in ["主要角色", "次要角色"]:
-                    if entity.attributes:
+        # 构建关系索引：(source, target) -> Relation
+        relation_index: Dict[tuple, Any] = {}
+        for rel in world_bible.relations.edges:
+            relation_index[(rel.source, rel.target)] = rel
+            relation_index[(rel.target, rel.source)] = rel  # 双向索引
+        
+        for mentioned_rel in extracted_info.get("mentioned_relations", []):
+            source = mentioned_rel.get("source", "")
+            target = mentioned_rel.get("target", "")
+            rel_type = mentioned_rel.get("type", "")
+            
+            key = (source, target)
+            if key in relation_index:
+                wb_rel = relation_index[key]
+                # 检查关系类型是否冲突
+                if rel_type and wb_rel.type and not self._relation_compatible(rel_type, wb_rel.type):
+                    issues.append(ConsistencyIssue(
+                        severity="warning",
+                        category="relation",
+                        description=f"{source} 和 {target} 的关系描述与 World Bible 不同",
+                        source="Relations.edges",
+                        world_bible_value=wb_rel.type,
+                        content_value=rel_type,
+                        suggestion=f"保持关系描述一致，或更新 World Bible"
+                    ))
+        
+        return issues
+    
+    def _check_hooks(
+        self,
+        extracted_info: Dict,
+        world_bible: WorldBible
+    ) -> List[ConsistencyIssue]:
+        """
+        基于 Hooks.hooks 检查伏笔状态一致性
+        """
+        issues = []
+        
+        if not world_bible.hooks:
+            return issues
+        
+        # 构建伏笔索引
+        resolved_hooks: Set[str] = set()
+        active_hooks: Dict[str, str] = {}
+        
+        for hook in world_bible.hooks.hooks:
+            if hook.status == "Resolved":
+                resolved_hooks.add(hook.desc.lower())
+                if hook.id:
+                    resolved_hooks.add(hook.id.lower())
+            else:
+                active_hooks[hook.desc.lower()] = hook.desc
+        
+        # 检查内容中提到的伏笔
+        for mentioned_hook in extracted_info.get("mentioned_hooks", []):
+            hook_lower = mentioned_hook.lower() if isinstance(mentioned_hook, str) else ""
+            
+            # 检查是否使用了已解决的伏笔
+            for resolved in resolved_hooks:
+                if resolved in hook_lower or hook_lower in resolved:
+                    issues.append(ConsistencyIssue(
+                        severity="warning",
+                        category="hook",
+                        description=f"提到了已解决的伏笔: {mentioned_hook}",
+                        source="Hooks.hooks",
+                        world_bible_value="状态: Resolved",
+                        content_value=mentioned_hook,
+                        suggestion="该伏笔已在之前章节解决，请检查是否需要移除此引用"
+                    ))
+                    break
+        
+        return issues
+    
+    def _check_abilities(
+        self,
+        extracted_info: Dict,
+        world_bible: WorldBible
+    ) -> List[ConsistencyIssue]:
+        """
+        基于 World.concepts (category=能力系统) + Entities 检查能力一致性
+        """
+        issues = []
+        
+        # 收集角色能力（从 entities.items 的 attributes）
+        char_abilities: Dict[str, Set[str]] = {}
+        if world_bible.entities and world_bible.entities.items:
+            for entity in world_bible.entities.items:
+                if entity.type in ["主要角色", "次要角色", "Character", "人物"]:
+                    abilities = set()
+                    if hasattr(entity, 'attributes') and entity.attributes:
                         for key, value in entity.attributes.items():
                             if "能力" in key or "技能" in key:
-                                abilities[f"{entity.name}的{key}"] = value
+                                abilities.add(value)
+                    if entity.description:
+                        # 从描述中提取能力关键词
+                        abilities.add(entity.description)
+                    char_abilities[entity.name] = abilities
         
-        if not abilities:
-            return issues
+        # 收集能力系统设定
+        ability_concepts: Set[str] = set()
+        if world_bible.world and world_bible.world.concepts:
+            for concept in world_bible.world.concepts:
+                if concept.category == "能力系统":
+                    ability_concepts.add(concept.name.lower())
+                    ability_concepts.add(concept.description.lower())
         
-        prompt = f"""检查以下文本中的能力/技能描写是否与已有设定一致。
-
-【已有能力设定】
-{json.dumps(abilities, ensure_ascii=False, indent=2)}
-
-【待检查文本】
-{content[:2000]}
-
-请检查：
-1. 角色使用的能力是否在其能力范围内
-2. 能力效果是否与设定一致
-3. 能力名称是否正确
-
-如发现不一致，返回JSON数组：
-[{{"severity": "error/warning", "description": "问题描述", "source": "World Bible", "suggestion": "修复建议"}}]
-如无问题返回：[]
-"""
-        
-        try:
-            response = await self.llm.chat([Message(role="user", content=prompt)])
-            result = self._extract_json_array(response)
-            
-            for item in result:
-                issues.append(ConsistencyIssue(
-                    severity=item.get("severity", "warning"),
-                    category="ability",
-                    description=item.get("description", ""),
-                    source=item.get("source", "World Bible"),
-                    suggestion=item.get("suggestion", "")
-                ))
-        except Exception as e:
-            logger.error(f"能力一致性检查失败: {e}")
+        # 检查内容中使用的能力
+        for char_name, used_abilities in extracted_info.get("used_abilities", {}).items():
+            if char_name in char_abilities:
+                known_abilities = char_abilities[char_name]
+                for ability in used_abilities:
+                    # 检查是否是已知能力
+                    if not self._ability_known(ability, known_abilities, ability_concepts):
+                        issues.append(ConsistencyIssue(
+                            severity="warning",
+                            category="ability",
+                            description=f"角色 {char_name} 使用了未记录的能力: {ability}",
+                            source="Entities + World.concepts",
+                            world_bible_value="未找到匹配",
+                            content_value=ability,
+                            suggestion=f"将此能力添加到角色设定，或检查是否为新技能"
+                        ))
         
         return issues
     
-    async def _check_timeline_consistency(
+    async def _check_style(
         self,
         content: str,
-        chapter_order: Optional[int]
+        world_bible: WorldBible
     ) -> List[ConsistencyIssue]:
-        """检查时间线一致性"""
+        """
+        基于 Style.features 检查文风一致性
+        """
         issues = []
         
-        # 获取最近章节的时间线信息
-        try:
-            from app.novel_tools.query.chapter_query import ChapterQueryService
-            
-            service = ChapterQueryService(self.project_path)
-            timeline_context = []
-            
-            # 获取前3章的时间相关信息
-            if chapter_order:
-                for order in range(max(1, chapter_order - 3), chapter_order):
-                    chapter = await service.get_chapter_by_order(order)
-                    if chapter:
-                        # 提取时间相关信息
-                        chapter_content = chapter.get("content", "")[-500:]
-                        timeline_context.append(f"第{order}章: {chapter_content}")
-            
-            if not timeline_context:
-                return issues
-            
-            prompt = f"""检查以下新内容的时间线是否与前文一致。
-
-【前文时间线】
-{chr(10).join(timeline_context)}
-
-【待检查内容】
-{content[:1500]}
-
-请检查：
-1. 时间顺序是否正确（如白天/夜晚、季节等）
-2. 事件发生的时间间隔是否合理
-3. 是否存在时间矛盾（如角色同时出现在两个地方）
-
-如发现不一致，返回JSON数组：
-[{{"severity": "warning", "description": "问题描述", "source": "第X章", "suggestion": "修复建议"}}]
-如无问题返回：[]
-"""
-            
-            response = await self.llm.chat([Message(role="user", content=prompt)])
-            result = self._extract_json_array(response)
-            
-            for item in result:
+        if not world_bible.style or not world_bible.style.features:
+            return issues
+        
+        style = world_bible.style.features
+        
+        # 检查叙事人称（简单规则匹配）
+        first_person_markers = ["我", "我的", "我们"]
+        has_first_person = any(marker in content[:500] for marker in first_person_markers)
+        
+        if style.pov == "第三人称" and has_first_person:
+            # 需要确认是否是角色对话
+            dialogue_check = re.search(r'[""「].*?[""」]', content[:500])
+            if not dialogue_check:
                 issues.append(ConsistencyIssue(
-                    severity=item.get("severity", "warning"),
-                    category="timeline",
-                    description=item.get("description", ""),
-                    source=item.get("source", "前文"),
-                    suggestion=item.get("suggestion", "")
+                    severity="info",
+                    category="style",
+                    description="检测到第一人称叙述，但 World Bible 设定为第三人称",
+                    source="Style.features.pov",
+                    world_bible_value=style.pov,
+                    content_value="第一人称",
+                    suggestion="确认是否为角色对话，或调整叙事人称"
                 ))
-        except Exception as e:
-            logger.error(f"时间线一致性检查失败: {e}")
         
         return issues
     
-    def _extract_json_array(self, text: str) -> List[Dict]:
-        """从文本中提取 JSON 数组"""
-        import re
+    # ==================== 辅助方法 ====================
+    
+    def _level_match(self, content_level: str, wb_level: str) -> bool:
+        """检查等级是否匹配"""
+        content_level = content_level.lower().strip()
+        wb_level = wb_level.lower().strip()
+        return content_level in wb_level or wb_level in content_level
+    
+    def _location_compatible(self, content_loc: str, wb_loc: str) -> bool:
+        """检查位置是否兼容"""
+        # 简单包含检查
+        content_loc = content_loc.lower()
+        wb_loc = wb_loc.lower()
+        return content_loc in wb_loc or wb_loc in content_loc or content_loc == wb_loc
+    
+    def _item_in_inventory(self, item: str, inventory: Set[str]) -> bool:
+        """检查物品是否在库存中"""
+        item_lower = item.lower()
+        for inv_item in inventory:
+            if item_lower in inv_item.lower() or inv_item.lower() in item_lower:
+                return True
+        return False
+    
+    def _relation_compatible(self, content_type: str, wb_type: str) -> bool:
+        """检查关系类型是否兼容"""
+        content_type = content_type.lower()
+        wb_type = wb_type.lower()
         
-        # 尝试直接解析
+        # 同义词映射
+        synonyms = {
+            "师徒": ["师父", "徒弟", "老师", "学生"],
+            "父子": ["父亲", "儿子", "爸爸"],
+            "朋友": ["好友", "挚友", "朋友"],
+            "敌人": ["对手", "仇人", "敌对"],
+        }
+        
+        if content_type == wb_type:
+            return True
+        
+        for key, values in synonyms.items():
+            if (content_type in values or content_type == key) and \
+               (wb_type in values or wb_type == key):
+                return True
+        
+        return False
+    
+    def _ability_known(self, ability: str, known_abilities: Set[str], ability_concepts: Set[str]) -> bool:
+        """检查能力是否已知"""
+        ability_lower = ability.lower()
+        
+        for known in known_abilities:
+            if ability_lower in known.lower() or known.lower() in ability_lower:
+                return True
+        
+        for concept in ability_concepts:
+            if ability_lower in concept or concept in ability_lower:
+                return True
+        
+        return False
+    
+    def _extract_json(self, text: str) -> Dict:
+        """从文本中提取 JSON"""
         try:
-            result = json.loads(text)
-            if isinstance(result, list):
-                return result
+            return json.loads(text)
         except:
             pass
-        
-        # 尝试找 [] 块
-        match = re.search(r'\[[\s\S]*\]', text)
-        if match:
-            try:
-                return json.loads(match.group())
-            except:
-                pass
         
         # 尝试找 ``` 代码块
         match = re.search(r'```(?:json)?\s*([\s\S]*?)```', text)
@@ -457,7 +572,15 @@ class ConsistencySubagent:
             except:
                 pass
         
-        return []
+        # 尝试找 {} 块
+        match = re.search(r'\{[\s\S]*\}', text)
+        if match:
+            try:
+                return json.loads(match.group())
+            except:
+                pass
+        
+        return {}
     
     async def auto_fix(
         self,
@@ -467,33 +590,27 @@ class ConsistencySubagent:
         """
         自动修复设定冲突
         
-        只修复 severity=warning 的问题，error 需要人工处理
-        
-        Returns:
-            (修复后的内容, 未能修复的问题列表)
+        只修复 severity=warning/info 的问题，error 需要人工处理
         """
         fixed_content = content
         unfixed_issues = []
         
         for issue in issues:
             if issue.severity == "error":
-                # 严重问题不自动修复
                 unfixed_issues.append(issue)
                 continue
             
             if issue.corrected_text and issue.original_text:
-                # 有修正文本，直接替换
                 if issue.original_text in fixed_content:
                     fixed_content = fixed_content.replace(
                         issue.original_text,
                         issue.corrected_text,
-                        1  # 只替换一次
+                        1
                     )
                     logger.info(f"✅ 自动修复: {issue.description}")
                 else:
                     unfixed_issues.append(issue)
             else:
-                # 没有明确的修正文本，需要人工处理
                 unfixed_issues.append(issue)
         
         return fixed_content, unfixed_issues
