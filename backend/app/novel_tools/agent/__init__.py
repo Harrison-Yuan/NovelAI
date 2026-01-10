@@ -24,6 +24,7 @@ from .worldbible_tools import get_world_bible_context_tool as get_world_bible_co
 from .generation_tools import generate_chapter_content_local_tool
 from .history_tools import search_chat_history_tool, read_chat_history_tool
 from .discovery_tools import get_tool_description_tool, list_tools_by_category_tool, get_tool_index
+from .memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool, get_memory_bank_index
 
 __all__ = [
     'get_chapter_detail',
@@ -46,4 +47,8 @@ __all__ = [
     'get_tool_description_tool',
     'list_tools_by_category_tool',
     'get_tool_index',
+    'search_memory_bank_tool',
+    'read_memory_bank_tool',
+    'list_memory_bank_files_tool',
+    'get_memory_bank_index',
 ]

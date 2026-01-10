@@ -236,6 +236,36 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "列出所有工具类别"
         ]
     ),
+    "search_memory_bank": ToolMetadata(
+        name="search_memory_bank",
+        display_name="搜索 Memory-bank",
+        description="搜索 memory-bank 规则库",
+        category="Context Discovery 层",
+        examples=[
+            "搜索项目规则",
+            "查找工作流程"
+        ]
+    ),
+    "read_memory_bank": ToolMetadata(
+        name="read_memory_bank",
+        display_name="读取 Memory-bank",
+        description="读取 memory-bank 规则文件",
+        category="Context Discovery 层",
+        examples=[
+            "读取 @agent-rules.md",
+            "查看工作流详情"
+        ]
+    ),
+    "list_memory_bank_files": ToolMetadata(
+        name="list_memory_bank_files",
+        display_name="列出 Memory-bank 文件",
+        description="列出 memory-bank 中的所有文件",
+        category="Context Discovery 层",
+        examples=[
+            "查看所有规则文件",
+            "列出工作流文件"
+        ]
+    ),
 }
 
 
@@ -272,6 +302,7 @@ def register_all_tools():
     from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
     from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
     from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool
+    from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool
     
     registry = get_tool_registry()
     
@@ -307,6 +338,10 @@ def register_all_tools():
         read_chat_history_tool,
         get_tool_description_tool,
         list_tools_by_category_tool,
+        # Memory-bank 动态发现
+        search_memory_bank_tool,
+        read_memory_bank_tool,
+        list_memory_bank_files_tool,
     ]
     
     registered_count = 0
