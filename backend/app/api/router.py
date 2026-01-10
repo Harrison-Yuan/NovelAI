@@ -4,7 +4,8 @@ from app.api.endpoints import (
     users, works, characters, character_relationships,
     novel_import, auto_detection,
     filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, conflicts, plots, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
-    casdoor_oauth  # 🔐 Casdoor OAuth2 登录
+    casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
+    artifacts  # 🔥 Artifact 审批 API
 )
 
 
@@ -49,4 +50,5 @@ api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 # agent_query.router 已弃用，使用新的Ln动态层级
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
+api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
 api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2

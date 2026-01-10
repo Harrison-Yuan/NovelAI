@@ -217,7 +217,9 @@ class AnalysisAndPlanning:
         """
         统一的端到端分析和规划（方案B）
         
-        将意图分析、需求分析、任务规划合并为一次LLM调用
+        🔥 混合策略（与 Antigravity 对齐）:
+        - 复杂任务: 使用 Planner Subagent，生成 Artifact 等待审批
+        - 简单任务: 使用当前快速规划逻辑
         
         Args:
             user_input: 用户输入
@@ -226,20 +228,13 @@ class AnalysisAndPlanning:
             
         Returns:
             {
-                "understanding": {
-                    "user_goal": "用户目标",
-                    "intent_category": "意图分类",
-                    "key_requirements": ["需求列表"],
-                    "constraints": ["约束列表"]
-                },
-                "strategy": {
-                    "approach": "执行策略",
-                    "required_tools": ["工具列表"],
-                    "execution_order": "执行顺序",
-                    "reasoning": "策略理由"
-                },
+                "understanding": {...},
+                "strategy": {...},
                 "tasks": [任务列表],
-                "reasoning": "完整推理过程"
+                "reasoning": "完整推理过程",
+                # 🔥 新增：如果是 Planning Mode
+                "pending_artifact": artifact_id,  # 待审批的 Artifact
+                "mode": "planning" | "fast"
             }
         """
         logger.info("🎯 端到端分析和规划...")
@@ -248,6 +243,45 @@ class AnalysisAndPlanning:
         await push_status("analyzing", "正在分析用户意图和需求...")
         
         try:
+            # 🔥 混合策略：判断复杂度
+            from app.langgraph_agent.subagents import assess_complexity, PlannerSubagent
+            
+            complexity = assess_complexity(user_input, context)
+            logger.info(f"📊 任务复杂度评估: {complexity}")
+            
+            # 🔥 Planning Mode：复杂任务使用 Planner Subagent
+            if complexity == "complex" and session_id:
+                logger.info("🧠 进入 Planning Mode...")
+                await push_status("planning", "复杂任务，启动深度规划...")
+                
+                planner = PlannerSubagent()
+                artifact = await planner.create_plan(user_input, context, session_id)
+                
+                # 返回带 Artifact 的结果（等待用户审批）
+                return {
+                    "understanding": {
+                        "user_goal": artifact.main_plot,
+                        "intent_category": "内容生成",
+                        "key_requirements": artifact.scene_outline,
+                        "constraints": artifact.potential_conflicts
+                    },
+                    "strategy": {
+                        "approach": f"Planning Mode: 第{artifact.chapter_order}章创作计划",
+                        "required_tools": [t["tool_name"] for t in artifact.tasks],
+                        "execution_order": "顺序",
+                        "reasoning": f"复杂任务，需要用户审批创作计划"
+                    },
+                    "tasks": [],  # Planning Mode 下任务暂不执行
+                    "reasoning": "已生成创作计划，等待用户审批",
+                    # 🔥 新增字段
+                    "mode": "planning",
+                    "pending_artifact": artifact.artifact_id,
+                    "artifact": artifact.to_dict()  # 完整 Artifact 数据
+                }
+            
+            # 🔥 Fast Mode：简单/中等任务使用原有逻辑
+            logger.info(f"⚡ 进入 Fast Mode (complexity={complexity})...")
+            
             model = context.get('model')
             llm = get_llm_provider(model)
             
