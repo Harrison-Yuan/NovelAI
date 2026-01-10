@@ -9,6 +9,11 @@ export interface ChatHistoryMessage {
   tokens_used?: number
   prompt_tokens?: number
   completion_tokens?: number
+  // 🔥 缓存统计
+  cache_hit_tokens?: number
+  cache_miss_tokens?: number
+  cache_hit_rate?: number
+  tokens_saved?: number
 }
 
 export interface ChatHistoryResponse {
