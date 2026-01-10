@@ -265,61 +265,68 @@ class AnalysisAndPlanning:
             workflow_type, workflow_content = await load_workflow_context(user_input)
             logger.info(f"📋 当前工作流: {workflow_type}")
             
-            # 构建工具描述（包含参数schema）
-            tools_desc = []
-            for tool in available_tools:
-                # available_tools现在是Tool对象列表
-                if hasattr(tool, 'name') and hasattr(tool, 'description'):
-                    # 构建详细的工具描述
-                    tool_info = f"### {tool.name}\n"
-                    tool_info += f"**描述**: {tool.description}\n"
-                    
-                    # 添加参数信息
-                    if hasattr(tool, 'args_schema') and tool.args_schema:
-                        tool_info += "**参数**:\n"
-                        # 获取参数schema
-                        schema = tool.args_schema
-                        if hasattr(schema, 'schema'):
-                            properties = schema.schema().get('properties', {})
-                            required = schema.schema().get('required', [])
-                            
-                            for param_name, param_info in properties.items():
-                                is_required = param_name in required
-                                param_type = param_info.get('type', 'any')
-                                param_desc = param_info.get('description', '无描述')
-                                required_mark = " (必需)" if is_required else " (可选)"
-                                tool_info += f"  - `{param_name}` ({param_type}){required_mark}: {param_desc}\n"
-                    
-                    tools_desc.append(tool_info)
-                    
-                elif isinstance(tool, str):
-                    # 如果是字符串，尝试从registry获取
-                    from app.tools.registry import get_tool_registry
-                    registry = get_tool_registry()
-                    tool_obj = registry.get(tool)
-                    if tool_obj:
-                        tools_desc.append(f"### {tool}\n**描述**: {tool_obj.description}\n")
+            # 🔥 Dynamic Context Discovery: 使用工具索引代替完整描述
+            from app.novel_tools.agent.discovery_tools import get_tool_index
+            from app.novel_tools.agent.memorybank_tools import get_memory_bank_index
             
-            tools_text = "\n".join(tools_desc)
+            tool_index = get_tool_index()
+            memory_bank_index = get_memory_bank_index()
+            
+            # 🔥 仅在工作流需要时加载相关工具的完整描述
+            workflow_tools_desc = []
+            workflow_categories = WORKFLOW_TO_TOOL_CATEGORIES.get(workflow_type, [])
+            
+            for tool in available_tools:
+                if hasattr(tool, 'name') and hasattr(tool, 'description'):
+                    tool_category = tool.category if hasattr(tool, 'category') else 'general'
+                    # 只加载当前工作流需要的工具完整描述
+                    if tool_category in workflow_categories or tool.name in CORE_TOOLS:
+                        tool_info = f"### {tool.name}\n"
+                        tool_info += f"**描述**: {tool.description}\n"
+                        
+                        if hasattr(tool, 'args_schema') and tool.args_schema:
+                            tool_info += "**参数**:\n"
+                            schema = tool.args_schema
+                            if hasattr(schema, 'schema'):
+                                properties = schema.schema().get('properties', {})
+                                required = schema.schema().get('required', [])
+                                
+                                for param_name, param_info in properties.items():
+                                    is_required = param_name in required
+                                    param_type = param_info.get('type', 'any')
+                                    param_desc = param_info.get('description', '无描述')
+                                    required_mark = " (必需)" if is_required else " (可选)"
+                                    tool_info += f"  - `{param_name}` ({param_type}){required_mark}: {param_desc}\n"
+                        
+                        workflow_tools_desc.append(tool_info)
+            
+            tools_text = "\n".join(workflow_tools_desc) if workflow_tools_desc else "(无相关工具)"
 
             # 🔥 加载 memory-bank 上下文
             memory_bank_context = await load_memory_bank_context()
             
-            # 🔥 优化结构：静态内容在前（可缓存），动态内容在后
-            # DeepSeek 会缓存 system prompt 的前缀部分，前缀越稳定缓存命中率越高
+            # 🔥 优化结构：动态上下文发现
+            # - 只提供索引，不注入完整内容
+            # - Agent 可按需使用 search_memory_bank / get_tool_description 获取详情
             system_prompt = f"""你是一个智能任务规划助手。你需要理解用户需求并规划具体的执行任务。
 
 # ═══════════════════════════════════════════════════════════
-# Part 1: 静态内容（每次相同，可被 DeepSeek 缓存）
+# Part 1: 动态上下文索引（需要更多细节时使用对应工具）
 # ═══════════════════════════════════════════════════════════
 
-## 📚 系统知识库
+## 📚 知识库索引（使用 search_memory_bank 或 read_memory_bank 获取详情）
 
-{memory_bank_context}
+{memory_bank_index}
 
 ---
 
-## �️ 可用工具
+## 🛠️ 工具索引（使用 get_tool_description 获取详情）
+
+{tool_index}
+
+---
+
+## 🎯 当前工作流相关工具（{workflow_type}）
 
 {tools_text}
 
@@ -357,13 +364,16 @@ class AnalysisAndPlanning:
 }}
 ```
 
-**注意**：如果任务参数依赖前置任务结果，使用 `PLACEHOLDER_参数名_FROM_TASK_N` 格式。
+**注意**：
+- 如果任务参数依赖前置任务结果，使用 `PLACEHOLDER_参数名_FROM_TASK_N` 格式
+- 如果需要了解某个工具的详细用法，先使用 get_tool_description
+- 如果需要查看项目规则，使用 search_memory_bank
 
 # ═══════════════════════════════════════════════════════════
-# Part 2: 动态内容（根据用户意图变化，放在最后）
+# Part 2: 当前工作流指南
 # ═══════════════════════════════════════════════════════════
 
-## 📋 当前工作流: {workflow_type}
+## 📋 工作流: {workflow_type}
 
 {workflow_content}
 """
