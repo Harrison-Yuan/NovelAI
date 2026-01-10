@@ -833,7 +833,7 @@ async def sse_event_generator(
         from app.langgraph_agent.context import AgentContext
         
         # 创建内容流队列
-        from app.novel_tools.content_generator import set_content_stream_queue
+        from app.novel_tools.agent.generation_tools import set_content_stream_queue
         content_queue = asyncio.Queue()
         set_content_stream_queue(content_queue)
         
