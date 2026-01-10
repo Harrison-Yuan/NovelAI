@@ -22,6 +22,7 @@ from .graph_tools import (
 from .l1_tools import query_chapter_l1_data
 from .worldbible_tools import get_world_bible_context_tool as get_world_bible_context
 from .generation_tools import generate_chapter_content_local_tool
+from .history_tools import search_chat_history_tool, read_chat_history_tool
 
 __all__ = [
     'get_chapter_detail',
@@ -39,4 +40,6 @@ __all__ = [
     'query_chapter_l1_data',
     'get_world_bible_context',
     'generate_chapter_content_local_tool',
+    'search_chat_history_tool',
+    'read_chat_history_tool',
 ]

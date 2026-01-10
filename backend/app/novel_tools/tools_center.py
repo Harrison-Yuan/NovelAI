@@ -193,6 +193,29 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "帮我写下一章"
         ]
     ),
+    
+    # === Dynamic Context Discovery 层（2个）===
+    "search_chat_history": ToolMetadata(
+        name="search_chat_history",
+        display_name="搜索对话历史",
+        description="搜索对话历史文件，恢复压缩时丢失的细节",
+        category="Context Discovery 层",
+        examples=[
+            "搜索用户之前提到的要求",
+            "查找上次讨论的方案",
+            "回忆之前的对话内容"
+        ]
+    ),
+    "read_chat_history": ToolMetadata(
+        name="read_chat_history",
+        display_name="读取对话历史",
+        description="读取对话历史文件的指定部分",
+        category="Context Discovery 层",
+        examples=[
+            "查看完整对话上下文",
+            "读取历史文件"
+        ]
+    ),
 }
 
 
@@ -227,10 +250,11 @@ def register_all_tools():
     from app.novel_tools.agent.search_tools import search_chapters_semantic
     from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
     from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
+    from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
     
     registry = get_tool_registry()
     
-    # 工具函数列表（19个核心工具）
+    # 工具函数列表（20个核心工具）
     tool_functions = [
         # 本地化章节层
         get_chapter_tree,
@@ -257,6 +281,9 @@ def register_all_tools():
         # World Bible 层
         get_world_bible_context_tool,
         generate_chapter_content_local_tool,
+        # Dynamic Context Discovery 层
+        search_chat_history_tool,
+        read_chat_history_tool,
     ]
     
     registered_count = 0
