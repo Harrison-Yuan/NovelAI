@@ -189,6 +189,19 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "查询世界观规则"
         ]
     ),
+    
+    # === World Bible 上下文层（1个）===
+    "get_world_bible_context": ToolMetadata(
+        name="get_world_bible_context",
+        display_name="获取 World Bible 上下文",
+        description="获取 World Bible 续写上下文（文风、人物、伏笔、冲突）",
+        category="World Bible 层",
+        examples=[
+            "获取续写上下文",
+            "获取 World Bible 信息",
+            "获取文风和人物信息"
+        ]
+    ),
 }
 
 
@@ -234,6 +247,7 @@ def register_all_tools():
     from app.novel_tools.editor_api_tool import editor_api_tool
     from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
     from app.tools.worldbuilding.query_tool import query_worldbuilding_local  # 🔥 本地世界观查询
+    from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool  # 🔥 World Bible 上下文
     
     registry = get_tool_registry()
     
@@ -264,6 +278,7 @@ def register_all_tools():
         editor_api_tool,  # 🔥 新增：通用 API 调用工具
         search_chapters_semantic,  # 🔥 新增：语义搜索工具
         query_worldbuilding_local,  # 🔥 新增：本地世界观查询
+        get_world_bible_context_tool,  # 🔥 新增：World Bible 上下文
     ]
     
     registered_count = 0

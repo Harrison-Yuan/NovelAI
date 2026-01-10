@@ -70,7 +70,20 @@
   - limit: 10
 ```
 
-### Step 4: 生成内容
+### Step 4: 获取 World Bible 上下文（推荐）
+
+```
+工具: get_world_bible_context
+目的: 获取统一的创作上下文
+参数:
+  - include_style: true      # 文风特征
+  - include_characters: true # 主要人物
+  - include_hooks: true      # 活跃伏笔
+  - include_conflicts: true  # 活跃冲突
+  - include_timeline: false  # 时间线（可选）
+```
+
+### Step 5: 生成内容
 
 ```
 工具: generate_chapter_content
