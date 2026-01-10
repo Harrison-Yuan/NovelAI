@@ -266,6 +266,25 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "列出工作流文件"
         ]
     ),
+    "read_tool_output": ToolMetadata(
+        name="read_tool_output",
+        display_name="读取工具输出",
+        description="读取工具输出文件，用于获取大响应的完整内容",
+        category="Context Discovery 层",
+        examples=[
+            "读取 query_entities 的完整结果",
+            "查看工具输出文件"
+        ]
+    ),
+    "list_tool_outputs": ToolMetadata(
+        name="list_tool_outputs",
+        display_name="列出工具输出",
+        description="列出最近的工具输出文件",
+        category="Context Discovery 层",
+        examples=[
+            "查看有哪些工具输出"
+        ]
+    ),
 }
 
 
@@ -303,6 +322,7 @@ def register_all_tools():
     from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
     from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool
     from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool
+    from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
     
     registry = get_tool_registry()
     
@@ -342,6 +362,9 @@ def register_all_tools():
         search_memory_bank_tool,
         read_memory_bank_tool,
         list_memory_bank_files_tool,
+        # 工具输出读取
+        read_tool_output_tool,
+        list_tool_outputs_tool,
     ]
     
     registered_count = 0

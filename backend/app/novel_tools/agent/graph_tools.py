@@ -8,6 +8,7 @@ from app.novel_tools.query.graph_query import GraphQueryService
 from app.services.knowledge_graph.kuzu_utils import kuzu_db_exists
 from app.services.project.project_context import project_context
 from app.novel_tools.data.l1_reader import L1IndexReader
+from app.novel_tools.agent.response_filer import should_file_response, file_large_response
 
 logger = get_logger(__name__)
 
@@ -141,13 +142,38 @@ async def query_entities(
             extractable_values["CHAPTER_ID"] = first_result.get("chapter_id")
             extractable_values["ENTITY_NAMES"] = [r.get("name") for r in combined if r.get("name")]
         
+        # 🔥 Dynamic Context Discovery: 大响应自动文件化
+        result_data = {
+            "entities": combined[:limit],
+            "graph_data": graph_data,
+            "source": "L1+Graph"
+        }
+        
+        if should_file_response(result_data):
+            filed_info = file_large_response(result_data, "query_entities", preview_items=3)
+            if filed_info.get("filed"):
+                message = f"### 查询实体结果\n\n"
+                message += f"📄 **完整结果已保存**: `{filed_info.get('file_name')}`\n"
+                message += f"📊 **总计**: {len(combined)} 个实体\n\n"
+                message += f"**预览**:\n"
+                message += _format_l1_entity_results(combined[:3], entity_name, {}, work_name)
+                message += f"\n\n> 💡 使用 `read_tool_output` 读取完整结果"
+                
+                return ToolResult(
+                    success=True,
+                    data={
+                        "filed": True,
+                        "file_name": filed_info.get("file_name"),
+                        "preview": combined[:3],
+                        "total": len(combined)
+                    },
+                    message=message,
+                    extractable_values=extractable_values
+                )
+        
         return ToolResult(
             success=True,
-            data={
-                "entities": combined[:limit],
-                "graph_data": graph_data,
-                "source": "L1+Graph"
-            },
+            data=result_data,
             message=message,
             extractable_values=extractable_values
         )
