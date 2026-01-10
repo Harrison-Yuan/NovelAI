@@ -30,36 +30,36 @@ class ToolMetadata:
 
 # 定义所有工具的元数据（不包含函数引用，避免循环导入）
 TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
-    # === 本地化章节层（7个）===
-    "get_chapter_tree_tool": ToolMetadata(
+    # === 本地化章节层（6个）===
+    "get_chapter_tree": ToolMetadata(
         name="get_chapter_tree",
         display_name="获取章节树",
         description="获取章节树形结构（本地文件）",
         category="本地化章节层",
         examples=["获取当前项目的章节列表"]
     ),
-    "get_chapter_content_tool": ToolMetadata(
+    "get_chapter_content": ToolMetadata(
         name="get_chapter_content",
         display_name="获取章节内容",
         description="获取指定章节的完整内容（本地文件）",
         category="本地化章节层",
         examples=["读取第一章的内容"]
     ),
-    "create_chapter_tool": ToolMetadata(
+    "create_chapter": ToolMetadata(
         name="create_chapter",
         display_name="创建章节",
         description="创建新章节（本地文件）",
         category="本地化章节层",
         examples=["创建新的章节"]
     ),
-    "update_chapter_content_tool": ToolMetadata(
+    "update_chapter_content": ToolMetadata(
         name="update_chapter_content",
         display_name="更新章节内容",
         description="更新章节内容（本地文件）",
         category="本地化章节层",
         examples=["修改第一章的内容"]
     ),
-    "delete_chapter_tool": ToolMetadata(
+    "delete_chapter": ToolMetadata(
         name="delete_chapter",
         display_name="删除章节",
         description="删除章节（本地文件）",
@@ -67,19 +67,12 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         examples=["删除指定章节"],
         warnings=["⚠️ 删除操作不可恢复"]
     ),
-    "move_chapter_tool": ToolMetadata(
+    "move_chapter": ToolMetadata(
         name="move_chapter",
         display_name="移动章节",
         description="移动章节位置（本地文件）",
         category="本地化章节层",
         examples=["将章节移动到新位置"]
-    ),
-    "generate_chapter_content_tool": ToolMetadata(
-        name="generate_chapter_content",
-        display_name="生成章节内容",
-        description="AI生成章节内容（本地文件）",
-        category="本地化章节层",
-        examples=["生成新章节的内容"]
     ),
     
     # === 章节查询层（1个）===
@@ -91,7 +84,7 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         examples=["查询第一章的详细信息"]
     ),
     
-    # === 图查询层（4个）===
+    # === 图查询层（5个）===
     "query_entities": ToolMetadata(
         name="query_entities",
         display_name="查询实体",
@@ -113,8 +106,8 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         category="图查询层",
         examples=["查询某人参与的事件"]
     ),
-    "query_graph_conflicts": ToolMetadata(
-        name="query_graph_conflicts",
+    "query_conflicts": ToolMetadata(
+        name="query_conflicts",
         display_name="查询矛盾冲突",
         description="查询矛盾/冲突信息，从知识图谱中查询矛盾记录",
         category="图查询层",
@@ -133,14 +126,14 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
     ),
     
     # === 辅助层（2个）===
-    "web_search_tool": ToolMetadata(
+    "web_search": ToolMetadata(
         name="web_search",
         display_name="网络搜索",
         description="搜索网络获取最新信息",
         category="辅助层",
         examples=["搜索最新的AI技术"]
     ),
-    "code_interpreter_tool": ToolMetadata(
+    "code_interpreter": ToolMetadata(
         name="code_interpreter",
         display_name="代码解释器",
         description="执行Python代码进行复杂计算",
@@ -149,7 +142,7 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
     ),
     
     # === 编辑器 API 层（1个）===
-    "editor_api_tool": ToolMetadata(
+    "editor_api": ToolMetadata(
         name="editor_api",
         display_name="编辑器 API 调用",
         description="调用编辑器 API 执行操作（创建、删除、修改章节/卷等）",
@@ -177,20 +170,7 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         ]
     ),
     
-    # === 世界观设定层（1个）===
-    "query_worldbuilding_local": ToolMetadata(
-        name="query_worldbuilding_local",
-        display_name="查询世界观设定",
-        description="查询世界观规则设定（本地），包括等级体系、势力、规则等",
-        category="世界观设定层",
-        examples=[
-            "查询武者等级体系",
-            "查询势力组织",
-            "查询世界观规则"
-        ]
-    ),
-    
-    # === World Bible 上下文层（1个）===
+    # === World Bible 层（2个）===
     "get_world_bible_context": ToolMetadata(
         name="get_world_bible_context",
         display_name="获取 World Bible 上下文",
@@ -227,7 +207,7 @@ def register_all_tools():
     # 导入所有工具函数（在函数内部，避免模块级别循环导入）
     from app.novel_tools.code_interpreter_tool import code_interpreter_tool
     from app.novel_tools.web_search_tool import web_search_tool
-    from app.novel_tools.agent.chapter_tools import (  # 🔥 新架构
+    from app.novel_tools.agent.chapter_tools import (
         get_chapter_detail,
         get_chapter_tree,
         get_chapter_content,
@@ -236,62 +216,47 @@ def register_all_tools():
         delete_chapter,
         move_chapter
     )
-    from app.novel_tools.agent.graph_tools import (  # 🔥 新架构
+    from app.novel_tools.agent.graph_tools import (
         query_entities,
         query_relationships,
         query_events,
         query_conflicts
     )
-    from app.novel_tools.agent.l1_tools import query_chapter_l1_data  # 🔥 L1 查询工具
-    from app.novel_tools.agent.worldbuilding_tools import (  # 🔥 新架构
-        search_worldbuilding,
-        get_worldbuilding_summary
-    )
-    from app.novel_tools.agent.outline_tools import (  # 🔥 新架构
-        get_work_outlines,
-        get_all_outlines,
-        get_outline_detail,
-        search_outline_chapters,
-        get_outline_templates,
-        get_outline_template_detail
-    )
+    from app.novel_tools.agent.l1_tools import query_chapter_l1_data
     from app.novel_tools.editor_api_tool import editor_api_tool
-    from app.novel_tools.agent.search_tools import search_chapters_semantic  # 🔥 新架构
-    from app.tools.worldbuilding.query_tool import query_worldbuilding_local  # 🔥 本地世界观查询
-    from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool  # 🔥 World Bible 上下文
-    from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool  # 🔥 本地化续写
+    from app.novel_tools.agent.search_tools import search_chapters_semantic
+    from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
+    from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
     
     registry = get_tool_registry()
     
-    # 工具函数列表
+    # 工具函数列表（19个核心工具）
     tool_functions = [
+        # 本地化章节层
         get_chapter_tree,
         get_chapter_content,
         create_chapter,
         update_chapter_content,
         delete_chapter,
         move_chapter,
+        # 章节查询层
         get_chapter_detail,
+        # 图查询层
         query_entities,
         query_relationships,
         query_events,
         query_conflicts,
         query_chapter_l1_data,
-        search_worldbuilding,
-        get_worldbuilding_summary,
-        get_work_outlines,
-        get_all_outlines,
-        get_outline_detail,
-        search_outline_chapters,
-        get_outline_templates,
-        get_outline_template_detail,
+        # 辅助层
         web_search_tool,
         code_interpreter_tool,
-        editor_api_tool,  # 🔥 新增：通用 API 调用工具
-        search_chapters_semantic,  # 🔥 新增：语义搜索工具
-        query_worldbuilding_local,  # 🔥 新增：本地世界观查询
-        get_world_bible_context_tool,  # 🔥 新增：World Bible 上下文
-        generate_chapter_content_local_tool,  # 🔥 新增：本地化续写
+        # 编辑器 API 层
+        editor_api_tool,
+        # 语义搜索层
+        search_chapters_semantic,
+        # World Bible 层
+        get_world_bible_context_tool,
+        generate_chapter_content_local_tool,
     ]
     
     registered_count = 0
