@@ -285,6 +285,19 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "查看有哪些工具输出"
         ]
     ),
+    
+    # === Validation 层（1个）===
+    "check_consistency": ToolMetadata(
+        name="check_consistency",
+        display_name="检查一致性",
+        description="检查内容与已有设定的一致性（角色、物品、能力、时间线）",
+        category="Validation 层",
+        examples=[
+            "检查这段内容是否有设定冲突",
+            "验证角色描写的一致性",
+            "检查第20章的时间线"
+        ]
+    ),
 }
 
 
@@ -323,6 +336,7 @@ def register_all_tools():
     from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool
     from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool
     from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
+    from app.novel_tools.agent.consistency_tools import check_consistency_tool
     
     registry = get_tool_registry()
     
@@ -365,6 +379,8 @@ def register_all_tools():
         # 工具输出读取
         read_tool_output_tool,
         list_tool_outputs_tool,
+        # 一致性检查
+        check_consistency_tool,
     ]
     
     registered_count = 0
