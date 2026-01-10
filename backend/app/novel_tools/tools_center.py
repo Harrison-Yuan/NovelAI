@@ -216,6 +216,26 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "读取历史文件"
         ]
     ),
+    "get_tool_description": ToolMetadata(
+        name="get_tool_description",
+        display_name="获取工具描述",
+        description="按需获取工具的详细描述和示例",
+        category="Context Discovery 层",
+        examples=[
+            "了解 query_entities 的用法",
+            "查看工具说明"
+        ]
+    ),
+    "list_tools_by_category": ToolMetadata(
+        name="list_tools_by_category",
+        display_name="按类别列出工具",
+        description="列出指定类别的所有工具",
+        category="Context Discovery 层",
+        examples=[
+            "查看 World Bible 层有哪些工具",
+            "列出所有工具类别"
+        ]
+    ),
 }
 
 
@@ -251,6 +271,7 @@ def register_all_tools():
     from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
     from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
     from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
+    from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool
     
     registry = get_tool_registry()
     
@@ -284,6 +305,8 @@ def register_all_tools():
         # Dynamic Context Discovery 层
         search_chat_history_tool,
         read_chat_history_tool,
+        get_tool_description_tool,
+        list_tools_by_category_tool,
     ]
     
     registered_count = 0
