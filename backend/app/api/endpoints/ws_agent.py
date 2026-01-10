@@ -1079,7 +1079,12 @@ async def sse_event_generator(
                         # 🔥 保存token消耗统计
                         "tokens_used": token_stats.total_tokens,
                         "prompt_tokens": token_stats.prompt_tokens,
-                        "completion_tokens": token_stats.completion_tokens
+                        "completion_tokens": token_stats.completion_tokens,
+                        # 🔥 缓存统计
+                        "cache_hit_tokens": token_stats.cache_hit_tokens,
+                        "cache_miss_tokens": token_stats.cache_miss_tokens,
+                        "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
+                        "tokens_saved": token_stats.tokens_saved
                     }
                 )
                 logger.info(f"✅ AI回复已保存")
