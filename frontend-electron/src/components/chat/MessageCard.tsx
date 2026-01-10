@@ -9,6 +9,7 @@ import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
 import { TokenIcon } from '../ui/StatusIcons'
+import { ArtifactCard } from './ArtifactCard'
 
 interface MessageCardProps {
   message: ChatMessage
@@ -174,8 +175,16 @@ export function MessageCard({
           </div>
         ))}
 
+        {/* 🔥 Artifact 卡片（Planning Mode） */}
+        {message.artifact && (
+          <ArtifactCard
+            artifact={message.artifact}
+            isStreaming={isStreaming}
+          />
+        )}
+
         {/* 最终总结 - 流式时用纯文本，结束后用 Markdown 渲染 */}
-        {content && (
+        {content && !message.artifact && (
           <div className="pt-3 border-t border-gray-100 dark:border-gray-800">
             {isStreaming ? (
               /* 流式输出：纯文本渲染，避免频繁 Markdown 解析 */

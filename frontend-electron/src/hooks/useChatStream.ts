@@ -161,6 +161,19 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             planningProcess: planningText
           } : prev)
         }
+
+        // 🔥 检查是否包含 Artifact（Planning Mode）
+        const artifactData = (event as any).artifact
+        const eventMode = (event as any).mode
+        if (artifactData && eventMode === 'planning') {
+          console.log('📋 Received artifact:', artifactData.artifact_id)
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            artifact: artifactData,
+            mode: 'planning',
+            content: prev.content || '📋 已生成创作计划，请确认后回复"好"开始创作，或输入修改建议。'
+          } : prev)
+        }
         break
 
       case 'tool_start':

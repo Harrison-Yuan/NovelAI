@@ -66,6 +66,49 @@ export interface ChatMessage {
 
   // 工具执行列表（按顺序展示）
   toolExecutions?: ToolExecution[]
+
+  // 🔥 Artifact 审批（Planning Mode）
+  artifact?: CreationPlanArtifact
+  mode?: 'planning' | 'fast' | 'execute_approved' | 'cancelled'
+}
+
+// 🔥 创作计划 Artifact
+export interface CreationPlanArtifact {
+  artifact_id: string
+  artifact_type: string
+  created_at: string
+
+  // 计划信息
+  chapter_order?: number
+  main_plot: string
+
+  // 上下文
+  characters: string[]
+  character_states: Record<string, string>
+  active_hooks: string[]
+  hooks_to_resolve: string[]
+
+  // 冲突检测
+  potential_conflicts: string[]
+  conflict_resolutions: string[]
+
+  // 结构规划
+  scene_outline: string[]
+  chapter_ending: string
+  estimated_words: number
+
+  // 任务
+  tasks: Array<{
+    step: number
+    tool_name: string
+    tool_display: string
+    tool_args: Record<string, any>
+    status: string
+  }>
+
+  // 状态
+  status: 'pending' | 'approved' | 'rejected' | 'modified'
+  user_feedback?: string
 }
 
 // ==================== 图标组件 ====================
