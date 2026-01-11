@@ -392,10 +392,12 @@ class AnalysisAndPlanning:
             # 🔥 第二步：混合策略 - 判断复杂度
             complexity = assess_complexity(user_input, context)
             logger.info(f"📊 任务复杂度评估: {complexity}")
+            logger.info(f"🔍 [DEBUG] session_id={session_id}, complexity={complexity}, should_plan={complexity == 'complex' and bool(session_id)}")
             
             # 🔥 Planning Mode：复杂任务使用 Planner Subagent
             if complexity == "complex" and session_id:
                 logger.info("🧠 进入 Planning Mode...")
+                logger.info(f"🔍 [DEBUG] 即将创建 PlannerSubagent, project_path 将从 project_context 获取")
                 await push_status("planning", "复杂任务，启动深度规划...")
                 
                 planner = PlannerSubagent()

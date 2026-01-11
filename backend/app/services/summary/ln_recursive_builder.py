@@ -416,7 +416,7 @@ class LnRecursiveBuilder:
             
             # 写入 World Bible relations.json
             from app.services.world_bible import WorldBibleStore
-            from app.services.world_bible.models import Relations, RelationEdge
+            from app.services.world_bible.models import Relations, Relation
             
             store = WorldBibleStore(str(self.project_path))
             wb = store.load()
@@ -424,7 +424,7 @@ class LnRecursiveBuilder:
             if wb:
                 # 清空旧数据，用 KuzuDB 数据替换
                 wb.relations = Relations(edges=[
-                    RelationEdge(
+                    Relation(
                         source=e["source"],
                         target=e["target"],
                         type=e["type"],

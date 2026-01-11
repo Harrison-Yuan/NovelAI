@@ -708,11 +708,15 @@ async def _rebuild_kuzu_task(project_path: str):
         path = Path(project_path)
         logger.info(f"🔄 开始重建 KuzuDB: {path}")
         
-        # 1. 获取 KuzuDB 客户端
-        from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+        # 1. 直接创建 KuzuDB 客户端（不依赖 project_context）
+        from app.services.knowledge_graph.kuzu_client import KuzuGraphClient
         from app.services.summary.l1_index_store import L1IndexStore
         
-        kuzu_client = await get_kuzu_client(path)
+        kuzu_path = StorageConfig.get_kuzu_graph_dir(path)
+        logger.info(f"📂 KuzuDB 路径: {kuzu_path}")
+        
+        kuzu_client = KuzuGraphClient(str(kuzu_path))
+        await kuzu_client.initialize()
         
         # 2. 从 L1 写入节点
         l1_store = L1IndexStore(path)
@@ -820,14 +824,14 @@ async def _rebuild_kuzu_task(project_path: str):
             """)
             
             from app.services.world_bible import WorldBibleStore
-            from app.services.world_bible.models import Relations, RelationEdge
+            from app.services.world_bible.models import Relations, Relation
             
             store = WorldBibleStore(str(path))
             wb = store.load()
             
             if wb:
                 wb.relations = Relations(edges=[
-                    RelationEdge(
+                    Relation(
                         source=row.get("source", ""),
                         target=row.get("target", ""),
                         type=row.get("type", "互动"),
