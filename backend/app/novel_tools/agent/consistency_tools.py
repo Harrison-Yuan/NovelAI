@@ -7,7 +7,7 @@
 from typing import Optional, List
 from app.core.logging_config import get_logger
 from app.services.project.project_context import project_context
-from app.novel_tools.core.registry import ToolResult
+from app.tools.base import ToolResult
 from app.tools.decorators import tool
 
 logger = get_logger(__name__)
