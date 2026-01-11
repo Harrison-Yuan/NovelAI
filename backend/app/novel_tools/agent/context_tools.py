@@ -1,0 +1,262 @@
+"""
+续写上下文获取工具
+
+优化分工：
+- World Bible: 全局设定（文风/伏笔/冲突）
+- L1 摘要: 近期剧情（章节摘要/事件）
+- 原文尾部: 文字衔接
+"""
+
+from typing import Optional, List
+from app.tools.decorators import tool
+from app.tools.base import ToolResult
+from app.services.project.project_context import project_context
+from app.novel_tools.data.l1_reader import L1IndexReader
+from app.novel_tools.query.chapter_query import ChapterQueryService
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+@tool(
+    name="get_continuation_context",
+    description="获取续写所需的完整上下文。包含前 N 章的 L1 摘要和最近原文，用于保持续写的连贯性。",
+    category="context",
+    parameters=[
+        {
+            "name": "current_chapter",
+            "type": "integer",
+            "description": "当前要续写的章节序号",
+            "required": True
+        },
+        {
+            "name": "summary_count",
+            "type": "integer",
+            "description": "获取前几章的 L1 摘要（默认 5）",
+            "required": False
+        },
+        {
+            "name": "tail_chars",
+            "type": "integer",
+            "description": "获取前一章最后多少字符（默认 500）",
+            "required": False
+        },
+        {
+            "name": "include_events",
+            "type": "boolean",
+            "description": "是否包含关键事件",
+            "required": False
+        }
+    ]
+)
+async def get_continuation_context_tool(
+    current_chapter: int,
+    summary_count: int = 5,
+    tail_chars: int = 500,
+    include_events: bool = True,
+    **kwargs
+) -> ToolResult:
+    """获取续写所需的完整上下文"""
+    
+    try:
+        if not project_context.is_project_open():
+            return ToolResult(
+                success=False,
+                error="请先打开一个作品项目"
+            )
+        
+        project_path = project_context.get_project_path()
+        
+        logger.info(f"📚 获取续写上下文: 章节={current_chapter}, 摘要数={summary_count}")
+        
+        # 初始化服务
+        l1_reader = L1IndexReader(project_path)
+        chapter_service = ChapterQueryService(str(project_path))
+        
+        # 结果容器
+        context_parts = []
+        data = {
+            "chapter_summaries": [],
+            "events": [],
+            "tail_content": ""
+        }
+        
+        # 1. 获取前 N 章的 L1 摘要
+        start_chapter = max(1, current_chapter - summary_count)
+        end_chapter = current_chapter - 1
+        
+        context_parts.append(f"## 前文摘要（第{start_chapter}-{end_chapter}章）\n")
+        
+        for order in range(start_chapter, end_chapter + 1):
+            chapter_info = await chapter_service.get_chapter_by_order(order)
+            if not chapter_info:
+                continue
+            
+            chapter_id = chapter_info.get("chapter_id", "")
+            chapter_title = chapter_info.get("title", f"第{order}章")
+            
+            # 读取 L1 索引
+            l1_data = l1_reader.read_l1(chapter_id)
+            
+            if l1_data:
+                summary = l1_data.get("summary", "")
+                
+                # 提取关键事件
+                events = []
+                if include_events:
+                    graph_data = l1_data.get("graph_data", {})
+                    for node in graph_data.get("nodes", []):
+                        if node.get("label") == "Event":
+                            props = node.get("properties", {})
+                            if props.get("importance", 0) >= 7:  # 只取重要事件
+                                events.append({
+                                    "summary": props.get("summary", ""),
+                                    "type": props.get("type", ""),
+                                    "participants": props.get("persons", [])
+                                })
+                                data["events"].extend(events)
+                
+                # 构建摘要文本
+                summary_text = summary[:200] if len(summary) > 200 else summary
+                context_parts.append(f"**第{order}章《{chapter_title}》**：{summary_text}")
+                
+                if events:
+                    event_strs = [f"- {e['summary'][:50]}" for e in events[:2]]
+                    context_parts.append(f"  关键事件：{''.join(event_strs)}")
+                
+                data["chapter_summaries"].append({
+                    "order": order,
+                    "title": chapter_title,
+                    "summary": summary,
+                    "has_l1": True
+                })
+            else:
+                # 无 L1 索引，使用原文摘要
+                content = chapter_info.get("content", "")
+                preview = content[:200] if content else "（无内容）"
+                context_parts.append(f"**第{order}章《{chapter_title}》**：{preview}...")
+                data["chapter_summaries"].append({
+                    "order": order,
+                    "title": chapter_title,
+                    "summary": preview,
+                    "has_l1": False
+                })
+        
+        # 2. 获取前一章最后 N 字符（文字衔接）
+        prev_chapter = await chapter_service.get_chapter_by_order(end_chapter)
+        if prev_chapter:
+            content = prev_chapter.get("content", "")
+            tail = content[-tail_chars:] if len(content) > tail_chars else content
+            
+            context_parts.append(f"\n## 前文衔接（最后 {len(tail)} 字）\n")
+            context_parts.append(f"...{tail}")
+            data["tail_content"] = tail
+        
+        # 组装结果
+        context_text = "\n".join(context_parts)
+        
+        logger.info(f"✅ 续写上下文获取完成: {len(data['chapter_summaries'])} 章摘要, {len(context_text)} 字符")
+        
+        return ToolResult(
+            success=True,
+            data=data,
+            message=f"📚 获取到续写上下文（{len(data['chapter_summaries'])} 章摘要 + 前文衔接）",
+            extractable_values={
+                "CONTINUATION_CONTEXT": context_text,
+                "PREV_CHAPTER_ORDER": end_chapter
+            }
+        )
+    
+    except Exception as e:
+        logger.error(f"❌ 获取续写上下文失败: {e}", exc_info=True)
+        return ToolResult(
+            success=False,
+            error=f"获取续写上下文失败: {str(e)}"
+        )
+
+
+@tool(
+    name="get_chapter_tail",
+    description="获取指定章节的最后 N 个字符，用于续写时的文字衔接。",
+    category="context",
+    parameters=[
+        {
+            "name": "chapter_order",
+            "type": "integer",
+            "description": "章节序号",
+            "required": True
+        },
+        {
+            "name": "chars",
+            "type": "integer",
+            "description": "获取最后多少字符（默认 500）",
+            "required": False
+        }
+    ]
+)
+async def get_chapter_tail_tool(
+    chapter_order: int,
+    chars: int = 500,
+    **kwargs
+) -> ToolResult:
+    """获取章节最后 N 个字符"""
+    
+    try:
+        if not project_context.is_project_open():
+            return ToolResult(
+                success=False,
+                error="请先打开一个作品项目"
+            )
+        
+        project_path = project_context.get_project_path()
+        chapter_service = ChapterQueryService(str(project_path))
+        
+        chapter_info = await chapter_service.get_chapter_by_order(chapter_order)
+        if not chapter_info:
+            return ToolResult(
+                success=False,
+                error=f"找不到第 {chapter_order} 章"
+            )
+        
+        content = chapter_info.get("content", "")
+        tail = content[-chars:] if len(content) > chars else content
+        
+        return ToolResult(
+            success=True,
+            data={
+                "chapter_order": chapter_order,
+                "title": chapter_info.get("title", ""),
+                "tail_content": tail,
+                "char_count": len(tail)
+            },
+            message=f"📖 获取第 {chapter_order} 章最后 {len(tail)} 字符",
+            extractable_values={
+                "CHAPTER_TAIL": tail
+            }
+        )
+    
+    except Exception as e:
+        logger.error(f"❌ 获取章节尾部失败: {e}", exc_info=True)
+        return ToolResult(
+            success=False,
+            error=f"获取章节尾部失败: {str(e)}"
+        )
+
+
+# 工具元数据
+TOOL_METADATA = {
+    "get_continuation_context": {
+        "name": "get_continuation_context",
+        "display_name": "获取续写上下文",
+        "description": "一站式获取续写所需上下文（L1摘要 + 前文衔接）",
+        "category": "续写上下文层",
+        "examples": ["获取续写第201章的上下文"]
+    },
+    "get_chapter_tail": {
+        "name": "get_chapter_tail",
+        "display_name": "获取章节尾部",
+        "description": "获取指定章节最后N字符用于文字衔接",
+        "category": "续写上下文层",
+        "examples": ["获取第200章最后500字"]
+    }
+}

@@ -298,6 +298,26 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
             "检查第20章的时间线"
         ]
     ),
+    
+    # === 续写上下文层（2个）===
+    "get_continuation_context": ToolMetadata(
+        name="get_continuation_context",
+        display_name="获取续写上下文",
+        description="一站式获取续写所需上下文（L1摘要 + 前文衔接）",
+        category="续写上下文层",
+        examples=[
+            "获取续写第201章的上下文"
+        ]
+    ),
+    "get_chapter_tail": ToolMetadata(
+        name="get_chapter_tail",
+        display_name="获取章节尾部",
+        description="获取指定章节最后N字符用于文字衔接",
+        category="续写上下文层",
+        examples=[
+            "获取第200章最后500字"
+        ]
+    ),
 }
 
 
@@ -337,6 +357,7 @@ def register_all_tools():
     from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool
     from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
     from app.novel_tools.agent.consistency_tools import check_consistency_tool
+    from app.novel_tools.agent.context_tools import get_continuation_context_tool, get_chapter_tail_tool
     
     registry = get_tool_registry()
     
@@ -381,6 +402,9 @@ def register_all_tools():
         list_tool_outputs_tool,
         # 一致性检查
         check_consistency_tool,
+        # 续写上下文
+        get_continuation_context_tool,
+        get_chapter_tail_tool,
     ]
     
     registered_count = 0

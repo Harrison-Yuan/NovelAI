@@ -36,8 +36,12 @@ def assess_complexity(request: str, context: Dict = None) -> str:
     
     # 复杂任务标志
     complex_indicators = [
-        # 内容生成
-        ("续写" in request and ("伏笔" in request or "铺垫" in request or "回收" in request)),
+        # 🔥 续写/生成类任务必须触发 Planner
+        "续写" in request,
+        "生成" in request and ("章节" in request or "内容" in request),
+        "帮我写" in request,
+        "创作" in request,
+        # 其他复杂任务
         "重构" in request or "重写" in request,
         "多章节" in request or "批量" in request,
         "大纲" in request and "设计" in request,
@@ -176,25 +180,36 @@ class PlannerSubagent:
             }
     
     async def _gather_context(self, intent: Dict) -> Dict:
-        """第二轮：查询上下文（并行）"""
-        characters = intent.get("characters", [])
+        """第二轮：查询上下文（并行，优化分工）
+        
+        分工策略：
+        - L1 摘要: 近期剧情（章节摘要/事件）
+        - World Bible: 全局设定（文风/伏笔/冲突）
+        - 原文尾部: 文字衔接
+        """
         chapter_order = intent.get("chapter_order", 1)
         
-        # 并行查询
+        # 并行查询（优化后的分工）
         results = await asyncio.gather(
-            self._query_characters(characters),
-            self._query_recent_chapters(chapter_order),
-            self._query_active_hooks(),
-            self._query_world_bible(),
+            # 1. L1 摘要 + 前文衔接（新工具）
+            self._query_continuation_context(chapter_order),
+            # 2. World Bible 设定（不重复获取人物，由 L1 提供）
+            self._query_world_bible_settings(),
             return_exceptions=True
         )
         
+        continuation_ctx = results[0] if isinstance(results[0], dict) else {}
+        world_bible_ctx = results[1] if isinstance(results[1], dict) else {}
+        
         return {
-            "characters": results[0].get("entities", []) if isinstance(results[0], dict) else [],
-            "states": results[0].get("states", {}) if isinstance(results[0], dict) else {},
-            "recent_context": results[1] if isinstance(results[1], str) else "",
-            "hooks": results[2] if isinstance(results[2], list) else [],
-            "world_bible": results[3] if isinstance(results[3], dict) else {}
+            # 从 L1 获取的章节摘要
+            "chapter_summaries": continuation_ctx.get("chapter_summaries", []),
+            "recent_events": continuation_ctx.get("events", []),
+            "tail_content": continuation_ctx.get("tail_content", ""),
+            # 从 World Bible 获取的全局设定
+            "style": world_bible_ctx.get("style", {}),
+            "hooks": world_bible_ctx.get("hooks", []),
+            "conflicts": world_bible_ctx.get("conflicts", [])
         }
     
     async def _query_characters(self, names: List[str]) -> Dict:
@@ -271,7 +286,7 @@ class PlannerSubagent:
             return []
     
     async def _query_world_bible(self) -> Dict:
-        """查询 World Bible"""
+        """查询 World Bible（旧版，保留兼容）"""
         try:
             store = WorldBibleStore(self.project_path)
             wb = store.load()
@@ -285,6 +300,56 @@ class PlannerSubagent:
             }
         except Exception as e:
             logger.warning(f"查询 World Bible 失败: {e}")
+            return {}
+    
+    async def _query_continuation_context(self, chapter_order: int) -> Dict:
+        """获取续写上下文（使用新工具）"""
+        try:
+            from app.novel_tools.agent.context_tools import get_continuation_context_tool
+            
+            result = await get_continuation_context_tool(
+                current_chapter=chapter_order,
+                summary_count=5,
+                tail_chars=500,
+                include_events=True
+            )
+            
+            if result.success:
+                return result.data
+            return {}
+        except Exception as e:
+            logger.warning(f"获取续写上下文失败: {e}")
+            return {}
+    
+    async def _query_world_bible_settings(self) -> Dict:
+        """获取 World Bible 设定（优化版：只获取文风/伏笔/冲突，不获取人物）"""
+        try:
+            store = WorldBibleStore(self.project_path)
+            wb = store.load()
+            
+            result = {}
+            
+            # 文风
+            if wb.style:
+                result["style"] = {
+                    "pov": wb.style.pov,
+                    "tone": wb.style.tone,
+                    "pace": wb.style.pace
+                }
+            
+            # 活跃伏笔
+            if wb.hooks and wb.hooks.hooks:
+                active_hooks = [h for h in wb.hooks.hooks if h.status != "Resolved"][:5]
+                result["hooks"] = [h.desc for h in active_hooks]
+            
+            # 活跃冲突
+            if wb.hooks and wb.hooks.conflicts:
+                active_conflicts = [c for c in wb.hooks.conflicts if c.status == "active"][:3]
+                result["conflicts"] = [c.description for c in active_conflicts]
+            
+            return result
+        except Exception as e:
+            logger.warning(f"获取 World Bible 设定失败: {e}")
             return {}
     
     async def _detect_conflicts(self, artifact: CreationPlanArtifact, context: Dict) -> Dict:
