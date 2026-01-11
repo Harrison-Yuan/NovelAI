@@ -342,7 +342,7 @@ class PlannerSubagent:
         
         Planner 规划任务前需要知道：
         - 大纲（Outline）: 作品目标、核心设定、卷/章规划
-        - 进度（Meta）: latest_chapter, total_words
+        - 进度（Meta）: latest_chapter
         - 时间线（Timeline）: book_summary, 最近剧情弧
         - 伏笔/冲突（Hooks）
         - 文风（Style）
@@ -357,7 +357,6 @@ class PlannerSubagent:
             if wb.meta:
                 result["progress"] = {
                     "latest_chapter": wb.meta.latest_chapter,
-                    "total_words": wb.meta.total_words,
                     "project_id": wb.meta.project_id
                 }
             
@@ -484,7 +483,7 @@ class PlannerSubagent:
 
 ### 进度
 - 最新章节: 第{progress.get('latest_chapter', '?')}章
-- 总字数: {progress.get('total_words', '?')}
+
 
 ### 全书概要
 {timeline.get('book_summary', '（无全书概要）')[:300]}
