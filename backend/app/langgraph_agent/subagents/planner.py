@@ -2,16 +2,19 @@
 Planner Subagent - 规划子Agent
 
 负责复杂任务的多轮深度规划：
-1. 理解意图
+1. 理解意图 + 工作流路由
 2. 查询上下文（调用工具）
 3. 检测冲突
 4. 结构规划
 5. 任务拆解
 6. 自我验证
+
+集成 Memory Bank 工作流作为知识库参考。
 """
 
 import json
 import asyncio
+from pathlib import Path
 from typing import Dict, List, Optional, Any
 from dataclasses import asdict
 
@@ -23,6 +26,42 @@ from app.services.project.project_context import project_context
 from app.services.world_bible import WorldBibleStore
 
 logger = get_logger(__name__)
+
+# Memory Bank 工作流路由配置
+WORKFLOW_ROUTER = {
+    "generation": {
+        "keywords": ["续写", "生成", "写一段", "帮我写", "继续写", "创作"],
+        "file": "@generation.md",
+        "description": "内容生成工作流"
+    },
+    "polishing": {
+        "keywords": ["润色", "优化", "改写", "美化", "修饰"],
+        "file": "@polishing.md",
+        "description": "文本润色工作流"
+    },
+    "creation": {
+        "keywords": ["新建小说", "新建作品", "开始创作", "新故事"],
+        "file": "@creation.md",
+        "description": "新建项目工作流"
+    },
+    "consistency": {
+        "keywords": ["检测", "分析矛盾", "逻辑问题", "一致性"],
+        "file": "@consistency.md",
+        "description": "一致性检测工作流"
+    },
+    "query": {
+        "keywords": ["查询", "有哪些", "是什么", "告诉我", "介绍"],
+        "file": "@query.md",
+        "description": "信息查询工作流"
+    },
+    "editing": {
+        "keywords": ["修改", "删除", "移动", "重命名", "更新"],
+        "file": "@editing.md",
+        "description": "编辑修改工作流"
+    }
+}
+
+MEMORY_BANK_ROOT = Path(__file__).parent.parent.parent.parent / "memory-bank"
 
 
 def assess_complexity(request: str, context: Dict = None) -> str:
@@ -98,9 +137,14 @@ class PlannerSubagent:
         artifact = CreationPlanArtifact()
         
         try:
-            # 第一轮：理解意图
+            # 第零轮：工作流路由（读取 Memory Bank 最佳实践）
+            logger.info("📚 第0轮：工作流路由...")
+            workflow_type, workflow_content = self._route_workflow(request)
+            logger.info(f"  路由到: {workflow_type}")
+            
+            # 第一轮：理解意图（结合工作流最佳实践）
             logger.info("📖 第1轮：理解意图...")
-            intent = await self._analyze_intent(request, context)
+            intent = await self._analyze_intent(request, context, workflow_content)
             artifact.main_plot = intent.get("main_plot", "")
             artifact.chapter_order = intent.get("chapter_order")
             artifact.estimated_words = intent.get("estimated_words", 2000)
@@ -147,8 +191,51 @@ class PlannerSubagent:
             artifact.potential_conflicts.append(f"规划过程出错: {str(e)}")
             return artifact
     
-    async def _analyze_intent(self, request: str, context: Dict) -> Dict:
-        """第一轮：理解意图"""
+    def _route_workflow(self, request: str) -> tuple[str, str]:
+        """第零轮：工作流路由
+        
+        根据用户请求匹配 Memory Bank 工作流，返回工作流类型和内容
+        """
+        # 关键词匹配
+        matched_type = "query"  # 默认
+        for wf_type, config in WORKFLOW_ROUTER.items():
+            for kw in config["keywords"]:
+                if kw in request:
+                    matched_type = wf_type
+                    break
+            if matched_type != "query":
+                break
+        
+        # 读取工作流文件
+        workflow_content = ""
+        try:
+            wf_file = MEMORY_BANK_ROOT / "workflows" / WORKFLOW_ROUTER[matched_type]["file"]
+            if wf_file.exists():
+                content = wf_file.read_text(encoding="utf-8")
+                # 只取执行步骤部分（避免 prompt 过长）
+                if "## 📝 执行步骤" in content:
+                    parts = content.split("## 📝 执行步骤")
+                    if len(parts) > 1:
+                        steps_part = parts[1].split("---")[0]  # 取到下一个分隔符
+                        workflow_content = f"## 最佳实践（来自 {WORKFLOW_ROUTER[matched_type]['file']}）\n{steps_part}"
+                else:
+                    # 只取前 2000 字符
+                    workflow_content = content[:2000]
+        except Exception as e:
+            logger.warning(f"读取工作流文件失败: {e}")
+        
+        return matched_type, workflow_content
+    
+    async def _analyze_intent(self, request: str, context: Dict, workflow_content: str = "") -> Dict:
+        """第一轮：理解意图（结合工作流最佳实践）"""
+        
+        workflow_hint = ""
+        if workflow_content:
+            workflow_hint = f"""
+参考以下最佳实践来规划任务：
+{workflow_content[:1500]}
+"""
+        
         prompt = f"""分析以下创作请求的意图：
 
 用户请求：{request}
@@ -156,7 +243,7 @@ class PlannerSubagent:
 当前上下文：
 - 当前章节: {context.get('current_chapter', '未知')}
 - 作品名称: {context.get('work_name', '未知')}
-
+{workflow_hint}
 请提取：
 1. main_plot: 主线剧情（一句话概括）
 2. chapter_order: 章节序号（如果涉及具体章节）
