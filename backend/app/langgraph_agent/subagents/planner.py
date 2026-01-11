@@ -295,8 +295,8 @@ class PlannerSubagent:
             
             return {
                 "style": {
-                    "pov": wb.style.pov if wb.style else None,
-                    "tone": wb.style.tone if wb.style else None
+                    "pov": wb.style.features.pov if wb.style and wb.style.features else None,
+                    "tone": wb.style.features.tone if wb.style and wb.style.features else None
                 } if wb.style else {},
                 "entity_count": len(wb.entities) if wb.entities else 0
             }
@@ -332,11 +332,11 @@ class PlannerSubagent:
             result = {}
             
             # 文风
-            if wb.style:
+            if wb.style and wb.style.features:
                 result["style"] = {
-                    "pov": wb.style.pov,
-                    "tone": wb.style.tone,
-                    "pace": wb.style.pace
+                    "pov": wb.style.features.pov,
+                    "tone": wb.style.features.tone,
+                    "pace": wb.style.features.pace
                 }
             
             # 活跃伏笔

@@ -69,6 +69,13 @@ async def get_continuation_context_tool(
         
         logger.info(f"📚 获取续写上下文: 章节={current_chapter}, 摘要数={summary_count}")
         
+        # 检查 current_chapter 有效性
+        if current_chapter is None:
+            return ToolResult(
+                success=False,
+                error="请提供当前章节序号 (current_chapter)"
+            )
+        
         # 初始化服务
         l1_reader = L1IndexReader(project_path)
         chapter_service = ChapterQueryService(str(project_path))
