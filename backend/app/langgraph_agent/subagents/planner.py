@@ -218,6 +218,11 @@ class PlannerSubagent:
             "recent_events": continuation_ctx.get("events", []),
             "tail_content": continuation_ctx.get("tail_content", ""),
             # 从 World Bible 获取的全局设定
+            "progress": world_bible_ctx.get("progress", {}),
+            "outline": world_bible_ctx.get("outline", {}),
+            "current_volume": world_bible_ctx.get("current_volume", {}),
+            "timeline": world_bible_ctx.get("timeline", {}),
+            "recent_arcs": world_bible_ctx.get("recent_arcs", []),
             "style": world_bible_ctx.get("style", {}),
             "hooks": world_bible_ctx.get("hooks", []),
             "conflicts": world_bible_ctx.get("conflicts", [])
@@ -333,14 +338,62 @@ class PlannerSubagent:
             return {}
     
     async def _query_world_bible_settings(self) -> Dict:
-        """获取 World Bible 设定（优化版：只获取文风/伏笔/冲突，不获取人物）"""
+        """获取 World Bible 完整上下文
+        
+        Planner 规划任务前需要知道：
+        - 大纲（Outline）: 作品目标、核心设定、卷/章规划
+        - 进度（Meta）: latest_chapter, total_words
+        - 时间线（Timeline）: book_summary, 最近剧情弧
+        - 伏笔/冲突（Hooks）
+        - 文风（Style）
+        """
         try:
             store = WorldBibleStore(self.project_path)
             wb = store.load()
             
             result = {}
             
-            # 文风
+            # 1. 进度信息（Meta）
+            if wb.meta:
+                result["progress"] = {
+                    "latest_chapter": wb.meta.latest_chapter,
+                    "total_words": wb.meta.total_words,
+                    "project_id": wb.meta.project_id
+                }
+            
+            # 2. 大纲信息（Outline）
+            if wb.outline:
+                result["outline"] = {
+                    "title": wb.outline.title,
+                    "genre": wb.outline.genre,
+                    "core_premise": wb.outline.core_premise,
+                    "main_conflict": wb.outline.main_conflict,
+                    "target_word_count": wb.outline.target_word_count
+                }
+                # 当前卷大纲
+                if wb.outline.volumes:
+                    current_vol = wb.outline.volumes[-1]  # 最新卷
+                    result["current_volume"] = {
+                        "title": current_vol.title,
+                        "summary": current_vol.summary,
+                        "main_conflict": current_vol.main_conflict,
+                        "status": current_vol.status
+                    }
+            
+            # 3. 时间线概要（Timeline）
+            if wb.timeline:
+                result["timeline"] = {
+                    "book_summary": wb.timeline.book_summary[:500] if wb.timeline.book_summary else ""
+                }
+                # 最近剧情弧
+                if wb.timeline.arcs:
+                    recent_arcs = wb.timeline.arcs[-3:]  # 最近3个弧
+                    result["recent_arcs"] = [
+                        {"name": arc.name, "summary": arc.summary[:100] if arc.summary else ""}
+                        for arc in recent_arcs
+                    ]
+            
+            # 4. 文风设定
             if wb.style and wb.style.features:
                 result["style"] = {
                     "pov": wb.style.features.pov,
@@ -348,16 +401,17 @@ class PlannerSubagent:
                     "pace": wb.style.features.pace
                 }
             
-            # 活跃伏笔
+            # 5. 活跃伏笔
             if wb.hooks and wb.hooks.hooks:
                 active_hooks = [h for h in wb.hooks.hooks if h.status != "Resolved"][:5]
                 result["hooks"] = [h.desc for h in active_hooks]
             
-            # 活跃冲突
+            # 6. 活跃冲突
             if wb.hooks and wb.hooks.conflicts:
                 active_conflicts = [c for c in wb.hooks.conflicts if c.status == "active"][:3]
                 result["conflicts"] = [c.description for c in active_conflicts]
             
+            logger.info(f"✅ World Bible 上下文加载成功: progress={result.get('progress')}, outline={bool(result.get('outline'))}")
             return result
         except Exception as e:
             logger.warning(f"获取 World Bible 设定失败: {e}")
@@ -407,12 +461,38 @@ class PlannerSubagent:
         hooks = context.get("hooks", [])
         conflicts = context.get("conflicts", [])
         
+        # 新增：大纲和进度信息
+        progress = context.get("progress", {})
+        outline = context.get("outline", {})
+        current_volume = context.get("current_volume", {})
+        timeline = context.get("timeline", {})
+        recent_arcs = context.get("recent_arcs", [])
+        
         prompt = f"""你是一个专业小说创作规划师。基于以下作品上下文，为第{artifact.chapter_order}章规划详细的场景大纲。
 
 ## 用户请求
 {request}
 
-## 作品上下文
+## 作品全局信息
+
+### 大纲
+- 题材: {outline.get('genre', '未知')}
+- 核心设定: {outline.get('core_premise', '未设定')}
+- 全书主线矛盾: {outline.get('main_conflict', '未设定')}
+- 当前卷: {current_volume.get('title', '未知')}（{current_volume.get('summary', '无摘要')[:100]}）
+- 当前卷矛盾: {current_volume.get('main_conflict', '无')}
+
+### 进度
+- 最新章节: 第{progress.get('latest_chapter', '?')}章
+- 总字数: {progress.get('total_words', '?')}
+
+### 全书概要
+{timeline.get('book_summary', '（无全书概要）')[:300]}
+
+### 最近剧情弧
+{chr(10).join([f"- {arc.get('name', '')}: {arc.get('summary', '')}" for arc in recent_arcs]) if recent_arcs else "（无剧情弧数据）"}
+
+## 近期上下文
 
 ### 最近章节摘要
 {recent_summary if recent_summary else "（无摘要数据）"}
