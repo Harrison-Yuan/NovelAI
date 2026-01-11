@@ -173,7 +173,37 @@ async def generate_chapter_content_local_tool(
         logger.info("📐 开始分段优化...")
         formatted_content = format_paragraphs(generated_content)
         
-        # 9. 发送完成事件
+        # 9. 一致性检查 🔥
+        logger.info("🔍 开始一致性检查...")
+        consistency_issues = []
+        try:
+            from app.langgraph_agent.subagents import ConsistencySubagent
+            consistency_subagent = ConsistencySubagent(str(project_path))
+            consistency_report = await consistency_subagent.check_content(
+                content=formatted_content,
+                chapter_order=chapter_order
+            )
+            
+            if consistency_report.issues:
+                consistency_issues = [i.to_dict() for i in consistency_report.issues]
+                logger.warning(f"⚠️ 一致性检查发现 {len(consistency_issues)} 个问题")
+                
+                # 发送一致性检查结果
+                if queue:
+                    await queue.put({
+                        "type": "consistency_report",
+                        "chapter_id": chapter_id,
+                        "issues": consistency_issues,
+                        "error_count": consistency_report.error_count,
+                        "warning_count": consistency_report.warning_count,
+                        "has_errors": consistency_report.has_errors
+                    })
+            else:
+                logger.info("✅ 一致性检查通过")
+        except Exception as e:
+            logger.warning(f"一致性检查失败（不影响保存）: {e}")
+        
+        # 10. 发送完成事件
         if queue:
             await queue.put({
                 "type": "content_stream_end",
@@ -182,7 +212,7 @@ async def generate_chapter_content_local_tool(
                 "word_count": len(formatted_content)
             })
         
-        # 10. 保存到本地文件
+        # 11. 保存到本地文件
         await _save_chapter_content(project_path, chapter_info, formatted_content)
         
         logger.info(f"✅ 章节生成完成: {len(formatted_content)} 字")
