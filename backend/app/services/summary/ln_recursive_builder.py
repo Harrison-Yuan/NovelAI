@@ -176,6 +176,9 @@ class LnRecursiveBuilder:
         # 🔥 填充 World Bible timeline
         self._sync_to_world_bible(all_layers, top_layer, top_unit)
         
+        # 🔥 混合策略：L2 阶段写入高质量关系边到 KuzuDB
+        await self._sync_relationships_to_kuzu(all_layers)
+        
         return {
             "top_layer": top_layer,
             "top_unit": top_unit,
@@ -338,6 +341,52 @@ class LnRecursiveBuilder:
             
         except Exception as e:
             logger.warning(f"⚠️ World Bible timeline 填充失败（不影响主流程）: {e}")
+    
+    async def _sync_relationships_to_kuzu(self, all_layers: Dict[str, List[Dict]]) -> None:
+        """
+        从 L2 聚合结果写入高质量关系边到 KuzuDB
+        
+        L2 的 relationships 经过 LLM 聚合，比 L1 共现推断更准确
+        """
+        try:
+            from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+            
+            kuzu_client = await get_kuzu_client(self.project_path)
+            
+            l2_units = all_layers.get("L2", [])
+            relationship_count = 0
+            
+            for unit in l2_units:
+                # 从 graph_data.relationships 获取聚合后的关系
+                graph_data = unit.get("graph_data", {})
+                relationships = graph_data.get("relationships", [])
+                
+                for rel in relationships:
+                    source = rel.get("source", "")
+                    target = rel.get("target", "")
+                    rel_type = rel.get("relation_type", "互动")
+                    
+                    if source and target:
+                        try:
+                            # 先确保节点存在
+                            await kuzu_client.merge_person(name=source, gender="未知", description="")
+                            await kuzu_client.merge_person(name=target, gender="未知", description="")
+                            
+                            # 写入关系边
+                            await kuzu_client.add_person_relationship(
+                                source_name=source,
+                                target_name=target,
+                                relation_type=rel_type,
+                                strength=5  # 默认强度
+                            )
+                            relationship_count += 1
+                        except Exception as e:
+                            logger.warning(f"写入关系失败: {source}->{target}, {e}")
+            
+            logger.info(f"  ✅ L2 关系边写入 KuzuDB: {relationship_count} 条")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ L2 关系边写入 KuzuDB 失败（不影响主流程）: {e}")
     
     
     async def _build_layer(

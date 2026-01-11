@@ -544,35 +544,10 @@ class UnifiedIndexExtractor:
                     except Exception as e:
                         logger.warning(f"添加因果链失败: {caused_by} -> {event_id}, {e}")
             
-            # 3. 推断人物关系（基于共同参与事件）
-            relationship_count = 0
-            person_cooccurrence = {}  # 统计人物共现次数
+            # 🔥 混合策略：L1 只写节点（Events/Persons），关系边由 L2 阶段写入
+            # 已移除共现推断关系逻辑
             
-            for event_id, participants in event_participants.items():
-                if len(participants) >= 2:
-                    # 对于每对共同参与的人物，记录共现
-                    for i, p1 in enumerate(participants):
-                        for p2 in participants[i+1:]:
-                            # 确保顺序一致
-                            pair = tuple(sorted([p1, p2]))
-                            person_cooccurrence[pair] = person_cooccurrence.get(pair, 0) + 1
-            
-            # 为共现次数>=2的人物对创建关系
-            for (p1, p2), count in person_cooccurrence.items():
-                if count >= 2:  # 至少共同参与2个事件
-                    try:
-                        # 创建双向关系
-                        await self.kuzu_client.add_person_relationship(
-                            source_name=p1,
-                            target_name=p2,
-                            relation_type="互动",
-                            strength=min(count, 10)  # 强度最高10
-                        )
-                        relationship_count += 1
-                    except Exception as e:
-                        logger.warning(f"添加人物关系失败: {p1} <-> {p2}, {e}")
-            
-            # 4. 从 events 的 effects 中提取状态变更 - 🔥 替代原 state_changes
+            # 3. 从 events 的 effects 中提取状态变更
             state_change_count = 0
             for event in events:
                 for effect in event.get("effects", []):
@@ -592,7 +567,7 @@ class UnifiedIndexExtractor:
                         except Exception as e:
                             logger.warning(f"写入状态变更失败: {e}")
             
-            # 5. 写入伏笔
+            # 4. 写入伏笔
             open_loops = data.get("open_loops", [])
             for idx, loop in enumerate(open_loops):
                 loop_id = loop.get("id", f"loop_{chapter_id}_{idx+1:02d}")
@@ -613,7 +588,7 @@ class UnifiedIndexExtractor:
                 except Exception as e:
                     logger.warning(f"写入伏笔失败: {e}")
             
-            logger.info(f"   ✅ 骨架数据写入完成: 事件{len(events)}, 因果链{causality_count}, 关系{relationship_count}, 状态变更{state_change_count}, 伏笔{len(open_loops)}")
+            logger.info(f"   ✅ L1 节点写入完成: 事件{len(events)}, 因果链{causality_count}, 状态变更{state_change_count}, 伏笔{len(open_loops)}")
             
         except Exception as e:
             logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, {e}", exc_info=True)
