@@ -389,22 +389,67 @@ class PlannerSubagent:
             return {"issues": [], "resolutions": []}
     
     async def _plan_structure(self, request: str, artifact: CreationPlanArtifact, context: Dict) -> Dict:
-        """第四轮：结构规划"""
-        prompt = f"""根据以下信息规划章节结构：
+        """第四轮：结构规划
+        
+        基于 World Bible 和 L1 上下文生成智能场景大纲
+        """
+        # 提取上下文信息
+        chapter_summaries = context.get("chapter_summaries", [])
+        recent_summary = ""
+        if chapter_summaries:
+            recent_summary = "\n".join([
+                f"- 第{s.get('order')}章《{s.get('title', '')}》: {s.get('summary', '')[:100]}"
+                for s in chapter_summaries[-3:]  # 最近3章
+            ])
+        
+        tail_content = context.get("tail_content", "")[:300]  # 前文衔接
+        style = context.get("style", {})
+        hooks = context.get("hooks", [])
+        conflicts = context.get("conflicts", [])
+        
+        prompt = f"""你是一个专业小说创作规划师。基于以下作品上下文，为第{artifact.chapter_order}章规划详细的场景大纲。
 
-用户请求：{request}
-主线剧情：{artifact.main_plot}
-章节序号：第{artifact.chapter_order}章
-涉及角色：{artifact.characters}
-活跃伏笔：{context.get('hooks', [])}
-预计字数：{artifact.estimated_words}
+## 用户请求
+{request}
 
-请规划：
-1. scenes: 场景大纲列表（3-5个场景，每个一句话）
-2. ending: 章节结尾方向（悬念/温馨/转折等）
-3. hooks_to_resolve: 本章要回收的伏笔
+## 作品上下文
 
-返回JSON格式。
+### 最近章节摘要
+{recent_summary if recent_summary else "（无摘要数据）"}
+
+### 前文衔接（第{artifact.chapter_order - 1 if artifact.chapter_order else '?'}章结尾）
+{tail_content if tail_content else "（无前文数据）"}
+
+### 文风设定
+- 人称: {style.get('pov', '未知')}
+- 基调: {style.get('tone', '未知')}
+- 节奏: {style.get('pace', '未知')}
+
+### 活跃伏笔
+{chr(10).join(['- ' + h for h in hooks[:5]]) if hooks else "（无活跃伏笔）"}
+
+### 活跃冲突
+{chr(10).join(['- ' + c for c in conflicts[:3]]) if conflicts else "（无活跃冲突）"}
+
+## 任务
+请基于以上上下文，规划第{artifact.chapter_order}章的内容：
+
+1. **scenes**: 3-5个具体场景（每个场景包含：地点、人物、核心事件）
+2. **ending**: 章节结尾方向（悬念/温馨/转折/高潮等）
+3. **hooks_to_resolve**: 本章可以回收的伏笔（从活跃伏笔中选择）
+4. **new_hooks**: 本章可以埋设的新伏笔（可选）
+
+**重要**: 场景必须紧密衔接前文，保持剧情连贯性！
+
+返回JSON格式：
+```json
+{{
+  "scenes": ["场景1描述", "场景2描述", ...],
+  "ending": "结尾方向",
+  "hooks_to_resolve": ["伏笔1", ...],
+  "new_hooks": ["新伏笔1", ...]
+}}
+```
 """
         response = await self.llm.chat([Message(role="user", content=prompt)])
         
