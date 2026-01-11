@@ -173,20 +173,28 @@ async def generate_chapter_content_local_tool(
         logger.info("📐 开始分段优化...")
         formatted_content = format_paragraphs(generated_content)
         
-        # 9. 一致性检查 🔥
-        logger.info("🔍 开始一致性检查...")
+        # 9. 一致性检查 + 自愈 🔥
+        logger.info("🔍 开始一致性检查与自愈...")
+        final_content = formatted_content
         consistency_issues = []
         try:
             from app.langgraph_agent.subagents import ConsistencySubagent
             consistency_subagent = ConsistencySubagent(str(project_path))
-            consistency_report = await consistency_subagent.check_content(
+            
+            # 使用一站式 check_and_fix（自动修复 warning 级别问题）
+            fixed_content, consistency_report = await consistency_subagent.check_and_fix(
                 content=formatted_content,
                 chapter_order=chapter_order
             )
             
+            # 使用修复后的内容
+            if fixed_content != formatted_content:
+                final_content = fixed_content
+                logger.info(f"🔧 已自动修复部分问题")
+            
             if consistency_report.issues:
                 consistency_issues = [i.to_dict() for i in consistency_report.issues]
-                logger.warning(f"⚠️ 一致性检查发现 {len(consistency_issues)} 个问题")
+                logger.warning(f"⚠️ 剩余 {len(consistency_issues)} 个问题需人工处理")
                 
                 # 发送一致性检查结果
                 if queue:
@@ -196,24 +204,26 @@ async def generate_chapter_content_local_tool(
                         "issues": consistency_issues,
                         "error_count": consistency_report.error_count,
                         "warning_count": consistency_report.warning_count,
-                        "has_errors": consistency_report.has_errors
+                        "has_errors": consistency_report.has_errors,
+                        "auto_fixed": fixed_content != formatted_content
                     })
             else:
-                logger.info("✅ 一致性检查通过")
+                logger.info("✅ 一致性检查通过（无问题或已全部修复）")
         except Exception as e:
             logger.warning(f"一致性检查失败（不影响保存）: {e}")
+            final_content = formatted_content
         
         # 10. 发送完成事件
         if queue:
             await queue.put({
                 "type": "content_stream_end",
                 "chapter_id": chapter_id,
-                "total_length": len(formatted_content),
-                "word_count": len(formatted_content)
+                "total_length": len(final_content),
+                "word_count": len(final_content)
             })
         
-        # 11. 保存到本地文件
-        await _save_chapter_content(project_path, chapter_info, formatted_content)
+        # 11. 保存到本地文件（使用修复后的内容）
+        await _save_chapter_content(project_path, chapter_info, final_content)
         
         logger.info(f"✅ 章节生成完成: {len(formatted_content)} 字")
         

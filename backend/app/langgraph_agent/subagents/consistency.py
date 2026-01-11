@@ -588,18 +588,22 @@ class ConsistencySubagent:
         issues: List[ConsistencyIssue]
     ) -> tuple[str, List[ConsistencyIssue]]:
         """
-        自动修复设定冲突
+        自动修复设定冲突（P3 自愈闭环）
         
-        只修复 severity=warning/info 的问题，error 需要人工处理
+        - warning/info: 尝试自动修复
+        - error: 返回供人工处理
         """
         fixed_content = content
         unfixed_issues = []
+        fixed_count = 0
         
         for issue in issues:
             if issue.severity == "error":
+                # 严重问题不自动修复
                 unfixed_issues.append(issue)
                 continue
             
+            # 如果已有修正文本，直接替换
             if issue.corrected_text and issue.original_text:
                 if issue.original_text in fixed_content:
                     fixed_content = fixed_content.replace(
@@ -607,10 +611,83 @@ class ConsistencySubagent:
                         issue.corrected_text,
                         1
                     )
-                    logger.info(f"✅ 自动修复: {issue.description}")
+                    fixed_count += 1
+                    logger.info(f"✅ 自动修复（直接替换）: {issue.description}")
+                    continue
+            
+            # 尝试使用 LLM 生成修正
+            try:
+                corrected = await self._llm_fix_issue(fixed_content, issue)
+                if corrected and corrected != fixed_content:
+                    fixed_content = corrected
+                    fixed_count += 1
+                    logger.info(f"✅ 自动修复（LLM）: {issue.description}")
                 else:
                     unfixed_issues.append(issue)
-            else:
+            except Exception as e:
+                logger.warning(f"自动修复失败: {e}")
                 unfixed_issues.append(issue)
         
+        logger.info(f"🔧 自愈完成: 修复 {fixed_count} 个, 剩余 {len(unfixed_issues)} 个")
         return fixed_content, unfixed_issues
+    
+    async def _llm_fix_issue(
+        self,
+        content: str,
+        issue: ConsistencyIssue
+    ) -> Optional[str]:
+        """
+        使用 LLM 修复单个问题
+        """
+        # 找到问题相关的上下文（前后各50字）
+        search_term = issue.content_value or issue.description[:20]
+        
+        # 构建修复提示
+        prompt = f"""请修复以下小说内容中的设定冲突问题。
+
+【问题】
+类型: {issue.category}
+描述: {issue.description}
+正确设定: {issue.world_bible_value}
+当前错误: {issue.content_value}
+建议: {issue.suggestion}
+
+【原文】
+{content[:2000]}
+
+请直接输出修复后的完整内容（只输出修复后的文本，不要解释）：
+"""
+        
+        try:
+            response = await self.llm.chat([Message(role="user", content=prompt)])
+            
+            # 验证修复结果
+            if response and len(response) > len(content) * 0.5:
+                return response.strip()
+            return None
+        except Exception as e:
+            logger.warning(f"LLM 修复失败: {e}")
+            return None
+    
+    async def check_and_fix(
+        self,
+        content: str,
+        chapter_order: Optional[int] = None
+    ) -> tuple[str, ConsistencyReport]:
+        """
+        检查并自动修复（一站式接口）
+        
+        Returns:
+            (修复后的内容, 检查报告)
+        """
+        # 检查
+        report = await self.check_content(content, chapter_order)
+        
+        # 自动修复
+        if report.issues:
+            fixed_content, remaining_issues = await self.auto_fix(content, report.issues)
+            report.issues = remaining_issues
+            return fixed_content, report
+        
+        return content, report
+
