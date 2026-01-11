@@ -231,22 +231,28 @@ class PlannerSubagent:
             return {"entities": names, "states": {}}
     
     async def _query_recent_chapters(self, chapter_order: int) -> str:
-        """查询最近章节摘要"""
+        """查询最近章节摘要（并行）"""
         try:
             from app.novel_tools.query.chapter_query import ChapterQueryService
             
             service = ChapterQueryService(self.project_path)
-            context_parts = []
             
-            # 获取前2章
-            for order in range(max(1, chapter_order - 2), chapter_order):
-                chapter = await service.get_chapter_by_order(order)
-                if chapter:
-                    content = chapter.get("content", "")
-                    summary = content[-300:] if len(content) > 300 else content
-                    context_parts.append(f"第{order}章：{summary}")
+            # 并行获取前2章
+            orders = list(range(max(1, chapter_order - 2), chapter_order))
             
-            return "\n\n".join(context_parts)
+            async def get_chapter_summary(order: int):
+                try:
+                    chapter = await service.get_chapter_by_order(order)
+                    if chapter:
+                        content = chapter.get("content", "")
+                        summary = content[-300:] if len(content) > 300 else content
+                        return f"第{order}章：{summary}"
+                    return None
+                except:
+                    return None
+            
+            results = await asyncio.gather(*[get_chapter_summary(o) for o in orders])
+            return "\n\n".join([r for r in results if r])
         except Exception as e:
             logger.warning(f"查询章节失败: {e}")
             return ""
