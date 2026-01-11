@@ -115,9 +115,10 @@ class StorageConfig:
     
     @staticmethod
     def get_kuzu_graph_dir(project_path: Path) -> Path:
-        """获取 Kuzu 图数据库目录"""
+        """获取 Kuzu 图数据库目录（位于 world_bible 目录下）"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        kuzu_dir = storage_dir / "kuzu_graph"
+        # 🔥 迁移到 world_bible 目录，统一管理图数据
+        kuzu_dir = storage_dir / "world_bible" / "kuzu_graph"
         return kuzu_dir  # 不自动创建，由Kuzu决定
     
     @staticmethod

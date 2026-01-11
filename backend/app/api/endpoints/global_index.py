@@ -357,6 +357,30 @@ async def get_l3_data(work_id: str):
     raise HTTPException(status_code=410, detail="此API已弃用，请使用新的Ln动态层级API")
 
 
+@router.post("/rebuild-kuzu")
+async def rebuild_kuzu(project_path: str = Query(..., description="项目根目录路径")):
+    """
+    基于现有 L1/L2 数据重建 KuzuDB 并生成 relations.json
+    
+    用途：迁移 KuzuDB 后重建图数据（不需要重新提取 L1/L2）
+    """
+    try:
+        path = _validate_project_path(project_path)
+        
+        # 后台执行
+        import asyncio
+        asyncio.create_task(_rebuild_kuzu_task(project_path))
+        
+        return {
+            "message": "KuzuDB 重建已启动",
+            "project_path": project_path
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.delete("/rebuild/{work_id}")
 async def rebuild_index(
     work_id: str,
@@ -672,3 +696,151 @@ async def _resume_index_task(progress: Dict):
             "progress": None,
             "error": str(e)
         }
+
+
+async def _rebuild_kuzu_task(project_path: str):
+    """
+    后台任务：基于现有 L1/L2 数据重建 KuzuDB
+    """
+    import json
+    
+    try:
+        path = Path(project_path)
+        logger.info(f"🔄 开始重建 KuzuDB: {path}")
+        
+        # 1. 获取 KuzuDB 客户端
+        from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+        from app.services.summary.l1_index_store import L1IndexStore
+        
+        kuzu_client = await get_kuzu_client(path)
+        
+        # 2. 从 L1 写入节点
+        l1_store = L1IndexStore(path)
+        l1_list = l1_store.get_all_l1()
+        
+        logger.info(f"📚 加载 {len(l1_list)} 个 L1 单元")
+        
+        event_count = 0
+        person_count = 0
+        persons_seen = set()
+        
+        for l1 in l1_list:
+            metadata = l1.get("metadata", {})
+            chapter_id = metadata.get("chapter_id", "")
+            chapter_order = metadata.get("chapter_num", 0)
+            
+            tree_data = l1.get("tree_data", {})
+            graph_data = l1.get("graph_data", {})
+            events = graph_data.get("events", tree_data.get("events", []))
+            
+            for idx, event in enumerate(events):
+                event_id = event.get("id", f"evt_{chapter_id}_{idx+1:02d}")
+                entities = event.get("entities", {})
+                participants = entities.get("persons", event.get("participants", []))
+                
+                try:
+                    await kuzu_client.create_event(
+                        event_id=event_id,
+                        summary=event.get("summary", ""),
+                        chapter_id=chapter_id,
+                        location_text=entities.get("location", ""),
+                        chronological_order=chapter_order * 100 + idx,
+                        temporal_order=idx + 1,
+                        importance=event.get("importance", 5),
+                        tags=entities.get("items", []),
+                        conflict_type=event.get("type", "")
+                    )
+                    event_count += 1
+                except:
+                    pass
+                
+                for person_name in participants:
+                    if person_name not in persons_seen:
+                        try:
+                            await kuzu_client.merge_person(
+                                name=person_name,
+                                gender="未知",
+                                description="",
+                                chapter_id=chapter_id
+                            )
+                            persons_seen.add(person_name)
+                            person_count += 1
+                        except:
+                            pass
+                    
+                    try:
+                        await kuzu_client.add_event_participant(
+                            event_id=event_id,
+                            person_name=person_name,
+                            role="参与者"
+                        )
+                    except:
+                        pass
+        
+        logger.info(f"✅ L1 节点写入完成: {event_count} 事件, {person_count} 人物")
+        
+        # 3. 从 L2 写入关系
+        ln_dir = StorageConfig.get_ln_index_dir(path)
+        l2_dir = ln_dir / "L2"
+        
+        relationship_count = 0
+        if l2_dir.exists():
+            for l2_file in sorted(l2_dir.glob("*.json")):
+                with open(l2_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                
+                relationships = data.get("graph_data", {}).get("relationships", [])
+                
+                for rel in relationships:
+                    source = rel.get("source", "")
+                    target = rel.get("target", "")
+                    rel_type = rel.get("relation_type", "互动")
+                    
+                    if source and target:
+                        try:
+                            await kuzu_client.merge_person(name=source, gender="未知", description="")
+                            await kuzu_client.merge_person(name=target, gender="未知", description="")
+                            await kuzu_client.add_person_relationship(
+                                source_name=source,
+                                target_name=target,
+                                relation_type=rel_type,
+                                strength=5
+                            )
+                            relationship_count += 1
+                        except:
+                            pass
+        
+        logger.info(f"✅ L2 关系写入完成: {relationship_count} 条")
+        
+        # 4. 导出到 relations.json
+        try:
+            results = await kuzu_client.execute_query("""
+                MATCH (a:Person)-[r:Interact]->(b:Person)
+                RETURN a.name AS source, b.name AS target, r.type AS type
+            """)
+            
+            from app.services.world_bible import WorldBibleStore
+            from app.services.world_bible.models import Relations, RelationEdge
+            
+            store = WorldBibleStore(str(path))
+            wb = store.load()
+            
+            if wb:
+                wb.relations = Relations(edges=[
+                    RelationEdge(
+                        source=row.get("source", ""),
+                        target=row.get("target", ""),
+                        type=row.get("type", "互动"),
+                        frequency=1,
+                        sentiment=0.0
+                    ) for row in results
+                ])
+                store.save(wb)
+                logger.info(f"✅ 导出 {len(results)} 条关系到 relations.json")
+        except Exception as e:
+            logger.warning(f"⚠️ 导出 relations.json 失败: {e}")
+        
+        logger.info(f"🎉 KuzuDB 重建完成!")
+        
+    except Exception as e:
+        logger.error(f"❌ KuzuDB 重建失败: {e}", exc_info=True)
