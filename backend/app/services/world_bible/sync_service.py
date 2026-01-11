@@ -100,7 +100,8 @@ class WorldBibleSyncService:
             
             # 填充各模块
             self._sync_entities(wb, l1_data.get("entities", []), chapter_num)
-            self._sync_relations(wb, l1_data.get("relations", []), chapter_num)
+            # 🔥 移除：关系数据改由 L2 阶段从 KuzuDB 导出，确保数据一致性
+            # self._sync_relations(wb, l1_data.get("relations", []), chapter_num)
             self._sync_concepts(wb, l1_data.get("concepts", []), chapter_num)
             self._sync_hooks(wb, l1_data.get("open_loops", []), chapter_num)
             self._sync_conflicts(wb, l1_data.get("conflicts", []), chapter_num)

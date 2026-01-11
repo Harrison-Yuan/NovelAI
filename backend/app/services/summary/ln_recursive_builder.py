@@ -385,8 +385,58 @@ class LnRecursiveBuilder:
             
             logger.info(f"  ✅ L2 关系边写入 KuzuDB: {relationship_count} 条")
             
+            # 🔥 从 KuzuDB 导出到 World Bible relations.json（确保一致性）
+            await self._export_relations_to_json(kuzu_client)
+            
         except Exception as e:
             logger.warning(f"⚠️ L2 关系边写入 KuzuDB 失败（不影响主流程）: {e}")
+    
+    async def _export_relations_to_json(self, kuzu_client) -> None:
+        """
+        从 KuzuDB 导出关系数据到 World Bible relations.json
+        
+        这确保 JSON 数据与 KuzuDB 保持一致
+        """
+        try:
+            # 查询所有人物关系
+            results = await kuzu_client.execute_query("""
+                MATCH (a:Person)-[r:Interact]->(b:Person)
+                RETURN a.name AS source, b.name AS target, r.type AS type, r.intensity AS strength
+            """)
+            
+            # 构建 JSON 结构
+            edges = []
+            for row in results:
+                edges.append({
+                    "source": row.get("source", ""),
+                    "target": row.get("target", ""),
+                    "type": row.get("type", "互动"),
+                    "strength": row.get("strength", 5)
+                })
+            
+            # 写入 World Bible relations.json
+            from app.services.world_bible import WorldBibleStore
+            from app.services.world_bible.models import Relations, RelationEdge
+            
+            store = WorldBibleStore(str(self.project_path))
+            wb = store.load()
+            
+            if wb:
+                # 清空旧数据，用 KuzuDB 数据替换
+                wb.relations = Relations(edges=[
+                    RelationEdge(
+                        source=e["source"],
+                        target=e["target"],
+                        type=e["type"],
+                        frequency=1,
+                        sentiment=0.0
+                    ) for e in edges
+                ])
+                store.save(wb)
+                logger.info(f"  ✅ 从 KuzuDB 导出 {len(edges)} 条关系到 relations.json")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ 导出关系 JSON 失败: {e}")
     
     
     async def _build_layer(
