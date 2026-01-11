@@ -407,6 +407,11 @@ class WorldBibleSyncService:
             if not wb:
                 return False
             
+            # 🔥 章节号排序保护：只有更新的章节才能更新状态
+            if chapter_num < wb.state.current_chapter:
+                logger.info(f"⏭️ 跳过状态更新: 第{chapter_num}章 < 当前第{wb.state.current_chapter}章")
+                return True  # 不是错误，只是跳过
+            
             # 更新当前章节
             wb.state.current_chapter = chapter_num
             
@@ -419,7 +424,7 @@ class WorldBibleSyncService:
                     state_change = effect.get("state_change", {})
                     
                     if entity_name and state_change:
-                        self._update_character_state(wb, entity_name, state_change)
+                        self._update_character_state(wb, entity_name, state_change, chapter_num)
             
             # 更新活跃伏笔和冲突
             wb.state.active_hooks = [
@@ -439,7 +444,7 @@ class WorldBibleSyncService:
             logger.error(f"❌ 状态更新失败: {e}")
             return False
     
-    def _update_character_state(self, wb: WorldBible, name: str, state_change: Dict):
+    def _update_character_state(self, wb: WorldBible, name: str, state_change: Dict, chapter_num: int = 0):
         """更新单个角色状态"""
         # 查找或创建角色状态
         char_state = next(
@@ -462,3 +467,6 @@ class WorldBibleSyncService:
         else:
             # 其他属性存入 attributes
             char_state.attributes[attr] = new_value
+        
+        # 🔥 记录最后更新的章节号
+        char_state.attributes["_last_updated_chapter"] = str(chapter_num)
