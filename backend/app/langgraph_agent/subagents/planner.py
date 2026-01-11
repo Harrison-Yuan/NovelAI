@@ -107,6 +107,15 @@ class PlannerSubagent:
             artifact.chapter_order = intent.get("chapter_order")
             artifact.estimated_words = intent.get("estimated_words", 2000)
             
+            # 🔥 后备方案：如果 LLM 未提取到章节号，尝试从请求中正则提取
+            if artifact.chapter_order is None:
+                import re
+                # 匹配各种章节号格式：第201章、201章、第201、续写201章 等
+                match = re.search(r'第?(\d+)章?', request)
+                if match:
+                    artifact.chapter_order = int(match.group(1))
+                    logger.info(f"📌 从请求中提取章节号: {artifact.chapter_order}")
+            
             # 第二轮：查询上下文
             logger.info("🔍 第2轮：查询上下文...")
             context_data = await self._gather_context(intent)
@@ -409,31 +418,61 @@ class PlannerSubagent:
             }
     
     async def _decompose_tasks(self, artifact: CreationPlanArtifact) -> List[Dict]:
-        """第五轮：任务拆解"""
-        tasks = []
+        """第五轮：任务拆解
         
-        # 任务1：获取上下文
+        续写逻辑：
+        1. 先获取章节树，确定目标章节是否存在
+        2. 不存在 → 创建章节 → 生成内容
+        3. 已存在 → 获取章节详情 → 续写/追加内容
+        """
+        tasks = []
+        step = 1
+        
+        # 任务1：获取章节树（确定章节是否存在）
         tasks.append({
-            "step": 1,
-            "tool_name": "get_world_bible_context",
-            "tool_display": "获取创作上下文",
+            "step": step,
+            "task_id": str(step),
+            "tool_name": "get_chapter_tree",
+            "tool_display": "获取章节列表",
+            "description": "获取章节树结构，确定目标章节是否存在",
             "tool_args": {},
             "status": "pending"
         })
+        step += 1
         
-        # 任务2：生成内容
+        # 任务2：获取创作上下文
         tasks.append({
-            "step": 2,
-            "tool_name": "generate_chapter_content_local",
-            "tool_display": f"生成第{artifact.chapter_order}章内容",
+            "step": step,
+            "task_id": str(step),
+            "tool_name": "get_continuation_context",
+            "tool_display": "获取续写上下文",
+            "description": f"获取第{artifact.chapter_order}章的续写上下文",
             "tool_args": {
-                "chapter_order": artifact.chapter_order,
-                "target_word_count": artifact.estimated_words,
-                "outline": "\n".join(artifact.scene_outline),
-                "user_requirements": artifact.main_plot
+                "current_chapter": artifact.chapter_order,
+                "summary_count": 5,
+                "tail_chars": 500
             },
             "status": "pending",
             "dependencies": [1]
+        })
+        step += 1
+        
+        # 任务3：生成章节内容
+        # 注：实际执行时，如果章节不存在会先创建
+        tasks.append({
+            "step": step,
+            "task_id": str(step),
+            "tool_name": "generate_chapter_content",
+            "tool_display": f"生成第{artifact.chapter_order}章内容",
+            "description": f"根据上下文生成第{artifact.chapter_order}章的内容",
+            "tool_args": {
+                "chapter_order": artifact.chapter_order,
+                "target_word_count": artifact.estimated_words,
+                "outline": "\n".join(artifact.scene_outline) if artifact.scene_outline else artifact.main_plot,
+                "user_requirements": artifact.main_plot
+            },
+            "status": "pending",
+            "dependencies": [1, 2]
         })
         
         return tasks
