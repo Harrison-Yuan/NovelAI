@@ -15,13 +15,7 @@ logger = get_logger(__name__)
 
 @tool(
     name="check_consistency",
-    description="检查内容与设定的一致性（角色/物品/能力/时间线）",
-    params={
-        "content": "要检查的内容",
-        "chapter_order": "章节序号（可选，用于时间线检查）",
-        "categories": "要检查的类别列表（可选）",
-        "auto_fix": "是否自动修复 warning 级别问题"
-    }
+    description="检查内容与设定的一致性（角色/物品/能力/时间线）"
 )
 async def check_consistency_tool(
     content: str,
