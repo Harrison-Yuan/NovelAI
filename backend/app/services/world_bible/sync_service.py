@@ -433,15 +433,8 @@ class WorldBibleSyncService:
                         }
                         self._update_character_state(wb, entity_name, state_change, chapter_num)
             
-            # 更新活跃伏笔和冲突
-            wb.state.active_hooks = [
-                h.id for h in wb.hooks.hooks 
-                if h.status == "Active" and h.id
-            ]
-            wb.state.active_conflicts = [
-                c.id for c in wb.hooks.conflicts 
-                if c.status == "Active"
-            ]
+            # 🔥 移除：active_hooks/active_conflicts 冗余字段
+            # 直接从 hooks.json 查询 status=Active 即可
             
             self.store.save_state(wb.state)
             logger.info(f"✅ 状态更新成功: 第{chapter_num}章")

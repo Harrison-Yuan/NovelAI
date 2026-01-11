@@ -146,14 +146,26 @@ class UnifiedIndexExtractor:
             if "concepts" not in result:
                 result["concepts"] = []
         
+        # 🔥 为 open_loops 和 conflicts 生成全局唯一 ID（避免跨章节 ID 冲突）
+        open_loops = result.get("open_loops", [])
+        for idx, loop in enumerate(open_loops):
+            # 将 loop_001 转换为 chapter_001_loop_001
+            original_id = loop.get("id", f"loop_{idx+1:03d}")
+            loop["id"] = f"chapter_{chapter_order:03d}_{original_id}"
+        
+        conflicts = result.get("conflicts", [])
+        for idx, conflict in enumerate(conflicts):
+            original_id = conflict.get("id", f"conflict_{idx+1:03d}")
+            conflict["id"] = f"chapter_{chapter_order:03d}_{original_id}"
+        
         # 5. 返回原始数据（🔥 包含tokens消耗）
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
             "chapter_title": chapter_title,
             "events": result.get("events", []),
-            "open_loops": result.get("open_loops", []),
-            "conflicts": result.get("conflicts", []),
+            "open_loops": open_loops,  # 🔥 使用修改后的 ID
+            "conflicts": conflicts,    # 🔥 使用修改后的 ID
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "style_features": result.get("style_features"),  # 🔥 新增：文风特征

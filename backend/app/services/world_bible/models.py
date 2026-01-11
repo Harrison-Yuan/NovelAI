@@ -294,8 +294,7 @@ class State(BaseModel):
     """当前状态快照 - 最新章节的状态"""
     current_chapter: int = Field(default=0, description="当前章节")
     characters: List[CharacterState] = Field(default_factory=list, description="角色状态")
-    active_hooks: List[str] = Field(default_factory=list, description="活跃伏笔ID")
-    active_conflicts: List[str] = Field(default_factory=list, description="活跃冲突ID")
+    # 🔥 移除：active_hooks/active_conflicts 冗余字段（从 hooks.json 查询）
     recent_events: List[str] = Field(default_factory=list, description="最近事件ID")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
