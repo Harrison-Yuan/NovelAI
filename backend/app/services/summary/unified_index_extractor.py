@@ -292,8 +292,13 @@ class UnifiedIndexExtractor:
                     "open_loops": l1_data.get("open_loops", []),
                     "conflicts": l1_data.get("conflicts", []),
                     "style_features": l1_data.get("style_features", {}),
+                    "events": l1_data.get("events", []),  # 🔥 添加 events 用于状态更新
                 }
                 wb_sync.sync_from_l1(l1_for_sync, chapter_order)
+                
+                # 🔥 6.2 更新角色状态（从 events.effects 提取）
+                wb_sync.update_state_from_latest_chapter(l1_for_sync, chapter_order)
+                
                 logger.info(f"   ✅ World Bible 同步成功: 第{chapter_order}章")
             except Exception as wb_error:
                 # World Bible 同步失败不影响 L1 提取流程

@@ -248,7 +248,9 @@ class LnRecursiveBuilder:
             
             # 1. 填充 book_summary（顶层）
             if top_unit:
-                summary = top_unit.get("summary", {})
+                # 🔥 修复：顶层单元结构也是 unit.tree_data.summary.plot_flow
+                tree_data = top_unit.get("tree_data", {})
+                summary = tree_data.get("summary", {})
                 wb.timeline.book_summary = summary.get("plot_flow", "")
                 logger.info(f"  📝 填充 book_summary")
             
@@ -259,12 +261,15 @@ class LnRecursiveBuilder:
                 
                 # 检查是否已存在
                 if not any(a.id == arc_id for a in wb.timeline.arcs):
+                    # 🔥 修复：L2 单元结构是 unit.tree_data.summary.plot_flow
+                    tree_data = unit.get("tree_data", {})
+                    summary = tree_data.get("summary", {})
                     arc = Arc(
                         id=arc_id,
                         name=f"剧情弧 {idx+1}",
-                        summary=unit.get("summary", {}).get("plot_flow", ""),
+                        summary=summary.get("plot_flow", ""),
                         chapter_range=unit.get("chapter_range", []),
-                        key_events=[e.get("summary", "")[:50] for e in unit.get("events", [])[:5]],
+                        key_events=[e.get("summary", "")[:50] for e in tree_data.get("events", [])[:5]],
                         status="completed"
                     )
                     wb.timeline.arcs.append(arc)
@@ -297,10 +302,13 @@ class LnRecursiveBuilder:
                         section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:03d}")
                         
                         if not any(s.id == section_id for s in wb.timeline.sections):
+                            # 🔥 修复：使用 tree_data.summary.plot_flow
+                            tree_data = unit.get("tree_data", {})
+                            summary_data = tree_data.get("summary", {})
                             section = Section(
                                 id=section_id,
                                 name=f"篇章 {idx+1}" if layer_num >= 3 else section_id,
-                                summary=unit.get("summary", {}).get("plot_flow", ""),
+                                summary=summary_data.get("plot_flow", ""),
                                 arc_ids=[],  # 可后续关联
                                 status="completed"
                             )
