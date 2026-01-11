@@ -146,13 +146,41 @@ class UnifiedIndexExtractor:
             if "concepts" not in result:
                 result["concepts"] = []
         
-        # 🔥 为 open_loops 和 conflicts 生成全局唯一 ID（避免跨章节 ID 冲突）
+        # 🔥 为所有 ID 生成全局唯一格式（避免跨章节 ID 冲突）
+        
+        # 1. Events: evt_001 → chapter_001_evt_001
+        events = result.get("events", [])
+        event_id_map = {}  # 旧ID → 新ID 的映射
+        for idx, event in enumerate(events):
+            original_id = event.get("id", f"evt_{idx+1:03d}")
+            new_id = f"chapter_{chapter_order:03d}_{original_id}"
+            event_id_map[original_id] = new_id
+            event["id"] = new_id
+            
+            # 更新 preconditions 中引用的事件 ID
+            for precond in event.get("preconditions", []):
+                old_ref = precond.get("event_id")
+                if old_ref and old_ref in event_id_map:
+                    precond["event_id"] = event_id_map[old_ref]
+                elif old_ref and not old_ref.startswith("chapter_"):
+                    # 引用的是本章其他事件
+                    precond["event_id"] = f"chapter_{chapter_order:03d}_{old_ref}"
+            
+            # 更新 motivations 中引用的事件 ID
+            for motiv in event.get("motivations", []):
+                old_ref = motiv.get("source_event")
+                if old_ref and old_ref in event_id_map:
+                    motiv["source_event"] = event_id_map[old_ref]
+                elif old_ref and not old_ref.startswith("chapter_"):
+                    motiv["source_event"] = f"chapter_{chapter_order:03d}_{old_ref}"
+        
+        # 2. Open Loops: loop_001 → chapter_001_loop_001
         open_loops = result.get("open_loops", [])
         for idx, loop in enumerate(open_loops):
-            # 将 loop_001 转换为 chapter_001_loop_001
             original_id = loop.get("id", f"loop_{idx+1:03d}")
             loop["id"] = f"chapter_{chapter_order:03d}_{original_id}"
         
+        # 3. Conflicts: conflict_001 → chapter_001_conflict_001
         conflicts = result.get("conflicts", [])
         for idx, conflict in enumerate(conflicts):
             original_id = conflict.get("id", f"conflict_{idx+1:03d}")
@@ -163,7 +191,7 @@ class UnifiedIndexExtractor:
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
             "chapter_title": chapter_title,
-            "events": result.get("events", []),
+            "events": events,  # 🔥 使用修改后的 ID
             "open_loops": open_loops,  # 🔥 使用修改后的 ID
             "conflicts": conflicts,    # 🔥 使用修改后的 ID
             "concepts": result.get("concepts", []),
