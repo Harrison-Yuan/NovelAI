@@ -415,15 +415,22 @@ class WorldBibleSyncService:
             # 更新当前章节
             wb.state.current_chapter = chapter_num
             
-            # 从 events 的 effects 提取状态变更
-            events = l1_data.get("events", [])
-            for event in events:
-                effects = event.get("effects", [])
-                for effect in effects:
-                    entity_name = effect.get("entity", "")
-                    state_change = effect.get("state_change", {})
+            # 🔥 从 graph_data.edges[CHANGES_STATE] 提取状态变更
+            graph_data = l1_data.get("graph_data", {})
+            edges = graph_data.get("edges", [])
+            
+            for edge in edges:
+                if edge.get("label") == "CHANGES_STATE":
+                    props = edge.get("properties", {})
+                    entity_name = props.get("entity", "")
                     
-                    if entity_name and state_change:
+                    if entity_name:
+                        state_change = {
+                            "attribute": props.get("attribute", ""),
+                            "old_value": props.get("old_value", ""),
+                            "new_value": props.get("new_value", ""),
+                            "description": props.get("description", "")
+                        }
                         self._update_character_state(wb, entity_name, state_change, chapter_num)
             
             # 更新活跃伏笔和冲突
