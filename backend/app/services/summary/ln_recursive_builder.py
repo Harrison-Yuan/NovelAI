@@ -254,16 +254,24 @@ class LnRecursiveBuilder:
                 wb.timeline.book_summary = summary.get("plot_flow", "")
                 logger.info(f"  📝 填充 book_summary")
             
-            # 2. 填充 arcs（L2 层）
+            # 2. 填充 arcs（L2 层）- 🔥 修复：更新已存在的 arcs
             l2_units = all_layers.get("L2", [])
             for idx, unit in enumerate(l2_units):
                 arc_id = unit.get("unit_id", f"L2_arc_{idx+1:03d}")
                 
-                # 检查是否已存在
-                if not any(a.id == arc_id for a in wb.timeline.arcs):
-                    # 🔥 修复：L2 单元结构是 unit.tree_data.summary.plot_flow
-                    tree_data = unit.get("tree_data", {})
-                    summary = tree_data.get("summary", {})
+                # 🔥 修复：L2 单元结构是 unit.tree_data.summary.plot_flow
+                tree_data = unit.get("tree_data", {})
+                summary = tree_data.get("summary", {})
+                
+                # 查找是否已存在
+                existing_arc = next((a for a in wb.timeline.arcs if a.id == arc_id), None)
+                
+                if existing_arc:
+                    # 更新已存在的 arc
+                    existing_arc.summary = summary.get("plot_flow", "")
+                    existing_arc.key_events = [e.get("summary", "")[:50] for e in tree_data.get("events", [])[:5]]
+                else:
+                    # 追加新的 arc
                     arc = Arc(
                         id=arc_id,
                         name=f"剧情弧 {idx+1}",
@@ -301,15 +309,23 @@ class LnRecursiveBuilder:
                     for idx, unit in enumerate(units):
                         section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:03d}")
                         
-                        if not any(s.id == section_id for s in wb.timeline.sections):
-                            # 🔥 修复：使用 tree_data.summary.plot_flow
-                            tree_data = unit.get("tree_data", {})
-                            summary_data = tree_data.get("summary", {})
+                        # 🔥 修复：使用 tree_data.summary.plot_flow
+                        tree_data = unit.get("tree_data", {})
+                        summary_data = tree_data.get("summary", {})
+                        
+                        # 查找是否已存在
+                        existing_section = next((s for s in wb.timeline.sections if s.id == section_id), None)
+                        
+                        if existing_section:
+                            # 更新已存在的 section
+                            existing_section.summary = summary_data.get("plot_flow", "")
+                        else:
+                            # 追加新的 section
                             section = Section(
                                 id=section_id,
                                 name=f"篇章 {idx+1}" if layer_num >= 3 else section_id,
                                 summary=summary_data.get("plot_flow", ""),
-                                arc_ids=[],  # 可后续关联
+                                arc_ids=[],
                                 status="completed"
                             )
                             wb.timeline.sections.append(section)
