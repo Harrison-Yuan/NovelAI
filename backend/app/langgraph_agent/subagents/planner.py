@@ -198,24 +198,32 @@ class PlannerSubagent:
         }
     
     async def _query_characters(self, names: List[str]) -> Dict:
-        """查询角色信息"""
+        """查询角色信息（并行）"""
         if not names:
             return {"entities": [], "states": {}}
         
         try:
             from app.novel_tools.agent.graph_tools import query_entities
             
+            # 并行查询所有角色
+            async def query_single(name: str):
+                try:
+                    result = await query_entities(entity_name=name)
+                    if result.success and result.data:
+                        return result.data.get("entities", [])
+                    return []
+                except:
+                    return []
+            
+            results = await asyncio.gather(*[query_single(name) for name in names[:5]])
+            
             entities = []
             states = {}
-            
-            for name in names[:5]:  # 最多查询5个
-                result = await query_entities(entity_name=name)
-                if result.success and result.data:
-                    entities.extend(result.data.get("entities", []))
-                    # 提取状态
-                    for entity in result.data.get("entities", []):
-                        if entity.get("name") == name:
-                            states[name] = entity.get("description", "")[:100]
+            for name, result_entities in zip(names[:5], results):
+                entities.extend(result_entities)
+                for entity in result_entities:
+                    if entity.get("name") == name:
+                        states[name] = entity.get("description", "")[:100]
             
             return {"entities": [e.get("name") for e in entities], "states": states}
         except Exception as e:
