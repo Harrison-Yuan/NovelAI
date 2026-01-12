@@ -38,10 +38,10 @@ class WorldBibleVectorizer:
     
     async def vectorize_all(self, force: bool = False) -> int:
         """
-        全量向量化 World Bible 数据
+        全量向量化 World Bible 数据（支持断点续传）
         
         Args:
-            force: 是否强制重新向量化（忽略已有索引）
+            force: 是否强制重新向量化（忽略已有索引和检查点）
         
         Returns:
             向量化的文档数量
@@ -51,54 +51,101 @@ class WorldBibleVectorizer:
         
         logger.info(f"🔄 开始向量化 World Bible: {self.project_path}")
         
-        # 1. 检查是否有已有索引（增量更新）
-        existing_texts = set()
-        if not force and self.metadata_path.exists():
-            try:
-                with open(self.metadata_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    existing_texts = {doc.get("text", "") for doc in data.get("documents", [])}
-                logger.info(f"📦 已有 {len(existing_texts)} 个向量，检测增量...")
-            except Exception:
-                pass
+        # 检查点文件路径
+        checkpoint_path = self.vector_dir / "checkpoint.json"
         
-        # 2. 收集所有文档
+        # 1. 收集所有文档
         documents = await self._collect_documents()
         
         if not documents:
             logger.warning("⚠️ 没有数据需要向量化")
             return 0
         
-        # 3. 过滤已存在的文档（增量）
-        if existing_texts:
-            new_docs = [d for d in documents if d["text"] not in existing_texts]
-            if not new_docs:
-                logger.info(f"✅ 无新增文档，跳过向量化")
-                return len(documents)
-            logger.info(f"📚 新增 {len(new_docs)} 个文档（总 {len(documents)} 个）")
-            # 全量重建（FAISS 不支持增量）
-            documents = documents
-        else:
-            logger.info(f"📚 收集到 {len(documents)} 个文档")
+        logger.info(f"📚 收集到 {len(documents)} 个文档")
         
-        # 4. 并发批量生成向量
+        # 2. 尝试恢复检查点（断点续传）
+        processed_embeddings = {}  # text -> embedding
+        if not force and checkpoint_path.exists():
+            try:
+                with open(checkpoint_path, 'r', encoding='utf-8') as f:
+                    checkpoint = json.load(f)
+                    processed_embeddings = checkpoint.get("embeddings", {})
+                logger.info(f"📦 从检查点恢复 {len(processed_embeddings)} 个已处理向量")
+            except Exception as e:
+                logger.warning(f"⚠️ 读取检查点失败: {e}")
+        
+        # 3. 分批生成向量（每批保存检查点）
         texts = [doc["text"] for doc in documents]
-        embeddings = await self._batch_embed_concurrent(texts)
+        embeddings = []
+        batch_size = 100
         
-        if not embeddings:
-            logger.error("❌ 向量生成失败")
-            return 0
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+            batch_embeddings = []
+            
+            for text in batch:
+                # 检查是否已有缓存
+                if text in processed_embeddings:
+                    batch_embeddings.append(processed_embeddings[text])
+                else:
+                    # 需要生成新向量
+                    batch_embeddings.append(None)  # 标记需要生成
+            
+            # 找出需要生成的文本
+            texts_to_embed = [t for t, e in zip(batch, batch_embeddings) if e is None]
+            
+            if texts_to_embed:
+                batch_num = i // batch_size + 1
+                total_batches = (len(texts) + batch_size - 1) // batch_size
+                logger.info(f"  📦 处理批次 {batch_num}/{total_batches} ({len(texts_to_embed)} 个新增)")
+                
+                try:
+                    # 调用 OpenAI 批量 API
+                    new_embeddings = await self.embedding_service.get_embeddings_batch(texts_to_embed)
+                    
+                    if new_embeddings:
+                        # 填充到对应位置
+                        embed_idx = 0
+                        for j, emb in enumerate(batch_embeddings):
+                            if emb is None:
+                                batch_embeddings[j] = new_embeddings[embed_idx]
+                                # 更新检查点缓存
+                                processed_embeddings[batch[j]] = new_embeddings[embed_idx]
+                                embed_idx += 1
+                    else:
+                        # API 失败，填充零向量
+                        for j, emb in enumerate(batch_embeddings):
+                            if emb is None:
+                                batch_embeddings[j] = [0.0] * 1536
+                                
+                except Exception as e:
+                    logger.error(f"❌ 批次 {batch_num} 错误: {e}")
+                    for j, emb in enumerate(batch_embeddings):
+                        if emb is None:
+                            batch_embeddings[j] = [0.0] * 1536
+                
+                # 🔥 每批处理后保存检查点
+                with open(checkpoint_path, 'w', encoding='utf-8') as f:
+                    json.dump({
+                        "updated_at": datetime.now().isoformat(),
+                        "processed_count": len(processed_embeddings),
+                        "embeddings": processed_embeddings
+                    }, f, ensure_ascii=False)
+                logger.info(f"  💾 检查点已保存 ({len(processed_embeddings)} 个向量)")
+            
+            embeddings.extend(batch_embeddings)
         
-        # 5. 构建 FAISS 索引
-        dimension = len(embeddings[0])
-        index = faiss.IndexFlatIP(dimension)  # 内积相似度
+        logger.info(f"✅ 向量生成完成: {len(embeddings)} 个")
         
-        # 归一化向量（用于余弦相似度）
+        # 4. 构建 FAISS 索引
+        dimension = len(embeddings[0]) if embeddings else 1536
+        index = faiss.IndexFlatIP(dimension)
+        
         vectors = np.array(embeddings).astype('float32')
         faiss.normalize_L2(vectors)
         index.add(vectors)
         
-        # 6. 保存索引和元数据
+        # 5. 保存索引和元数据
         faiss.write_index(index, str(self.index_path))
         
         metadata = [{"id": i, **doc} for i, doc in enumerate(documents)]
@@ -109,6 +156,11 @@ class WorldBibleVectorizer:
                 "updated_at": datetime.now().isoformat(),
                 "documents": metadata
             }, f, ensure_ascii=False, indent=2)
+        
+        # 6. 清理检查点（成功完成后删除）
+        if checkpoint_path.exists():
+            checkpoint_path.unlink()
+            logger.info("  🗑️ 检查点已清理")
         
         logger.info(f"✅ 向量化完成: {len(documents)} 个文档, 维度 {dimension}")
         return len(documents)
