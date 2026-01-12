@@ -159,15 +159,64 @@ async def get_continuation_context_tool(
             context_parts.append(f"...{tail}")
             data["tail_content"] = tail
         
+        # 3. 🔥 语义检索相关上下文（使用 World Bible 向量索引）
+        semantic_context = []
+        try:
+            from app.services.world_bible.vectorizer import WorldBibleVectorizer
+            from pathlib import Path
+            
+            vectorizer = WorldBibleVectorizer(Path(project_path))
+            
+            # 使用尾部内容作为查询，检索相关实体/伏笔/设定
+            query_text = data["tail_content"][:500] if data["tail_content"] else ""
+            
+            if query_text:
+                results = await vectorizer.search(query_text, top_k=10)
+                
+                if results:
+                    context_parts.append(f"\n## 相关世界设定（语义检索）\n")
+                    
+                    # 按类型分组
+                    entities = [r for r in results if r.get("type") == "entity"]
+                    hooks = [r for r in results if r.get("type") == "hook"]
+                    concepts = [r for r in results if r.get("type") == "concept"]
+                    relations = [r for r in results if r.get("type") == "relation"]
+                    
+                    if entities:
+                        context_parts.append("**相关人物/地点**：")
+                        for e in entities[:5]:
+                            context_parts.append(f"- {e.get('text', '')[:100]}")
+                    
+                    if hooks:
+                        context_parts.append("**活跃伏笔**：")
+                        for h in hooks[:3]:
+                            context_parts.append(f"- {h.get('text', '')[:80]}")
+                    
+                    if concepts:
+                        context_parts.append("**相关设定**：")
+                        for c in concepts[:3]:
+                            context_parts.append(f"- {c.get('text', '')[:80]}")
+                    
+                    if relations:
+                        context_parts.append("**人物关系**：")
+                        for r in relations[:3]:
+                            context_parts.append(f"- {r.get('text', '')[:80]}")
+                    
+                    semantic_context = results
+                    data["semantic_context"] = results
+                    logger.info(f"  ✅ 语义检索到 {len(results)} 条相关上下文")
+        except Exception as e:
+            logger.warning(f"⚠️ 语义检索失败（不影响主流程）: {e}")
+        
         # 组装结果
         context_text = "\n".join(context_parts)
         
-        logger.info(f"✅ 续写上下文获取完成: {len(data['chapter_summaries'])} 章摘要, {len(context_text)} 字符")
+        logger.info(f"✅ 续写上下文获取完成: {len(data['chapter_summaries'])} 章摘要, {len(semantic_context)} 条语义检索, {len(context_text)} 字符")
         
         return ToolResult(
             success=True,
             data=data,
-            message=f"📚 获取到续写上下文（{len(data['chapter_summaries'])} 章摘要 + 前文衔接）",
+            message=f"📚 获取到续写上下文（{len(data['chapter_summaries'])} 章摘要 + 前文衔接 + {len(semantic_context)} 条语义检索）",
             extractable_values={
                 "CONTINUATION_CONTEXT": context_text,
                 "PREV_CHAPTER_ORDER": end_chapter
