@@ -405,6 +405,62 @@ async def rebuild_state(project_path: str = Query(..., description="项目根目
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/vectorize-world-bible")
+async def vectorize_world_bible(project_path: str = Query(..., description="项目根目录路径")):
+    """
+    向量化 World Bible 数据
+    
+    用途：将 entities/relations/hooks/concepts 等数据向量化，用于续写时的语义检索
+    """
+    try:
+        path = _validate_project_path(project_path)
+        
+        from app.services.world_bible.vectorizer import WorldBibleVectorizer
+        
+        vectorizer = WorldBibleVectorizer(path)
+        count = await vectorizer.vectorize_all()
+        
+        return {
+            "message": f"向量化完成: {count} 个文档",
+            "project_path": project_path,
+            "document_count": count
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/search-world-bible")
+async def search_world_bible_api(
+    project_path: str = Query(..., description="项目根目录路径"),
+    query: str = Query(..., description="搜索查询"),
+    top_k: int = Query(default=10, description="返回数量")
+):
+    """
+    语义搜索 World Bible
+    
+    用途：测试向量化后的语义检索效果
+    """
+    try:
+        path = _validate_project_path(project_path)
+        
+        from app.services.world_bible.vectorizer import WorldBibleVectorizer
+        
+        vectorizer = WorldBibleVectorizer(path)
+        results = await vectorizer.search(query, top_k)
+        
+        return {
+            "query": query,
+            "results": results,
+            "count": len(results)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.delete("/rebuild/{work_id}")
 async def rebuild_index(
     work_id: str,

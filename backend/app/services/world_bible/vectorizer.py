@@ -36,9 +36,12 @@ class WorldBibleVectorizer:
         self._index = None
         self._metadata: List[Dict] = []
     
-    async def vectorize_all(self) -> int:
+    async def vectorize_all(self, force: bool = False) -> int:
         """
         全量向量化 World Bible 数据
+        
+        Args:
+            force: 是否强制重新向量化（忽略已有索引）
         
         Returns:
             向量化的文档数量
@@ -48,24 +51,45 @@ class WorldBibleVectorizer:
         
         logger.info(f"🔄 开始向量化 World Bible: {self.project_path}")
         
-        # 1. 收集所有文档
+        # 1. 检查是否有已有索引（增量更新）
+        existing_texts = set()
+        if not force and self.metadata_path.exists():
+            try:
+                with open(self.metadata_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    existing_texts = {doc.get("text", "") for doc in data.get("documents", [])}
+                logger.info(f"📦 已有 {len(existing_texts)} 个向量，检测增量...")
+            except Exception:
+                pass
+        
+        # 2. 收集所有文档
         documents = await self._collect_documents()
         
         if not documents:
             logger.warning("⚠️ 没有数据需要向量化")
             return 0
         
-        logger.info(f"📚 收集到 {len(documents)} 个文档")
+        # 3. 过滤已存在的文档（增量）
+        if existing_texts:
+            new_docs = [d for d in documents if d["text"] not in existing_texts]
+            if not new_docs:
+                logger.info(f"✅ 无新增文档，跳过向量化")
+                return len(documents)
+            logger.info(f"📚 新增 {len(new_docs)} 个文档（总 {len(documents)} 个）")
+            # 全量重建（FAISS 不支持增量）
+            documents = documents
+        else:
+            logger.info(f"📚 收集到 {len(documents)} 个文档")
         
-        # 2. 批量生成向量
+        # 4. 并发批量生成向量
         texts = [doc["text"] for doc in documents]
-        embeddings = await self._batch_embed(texts)
+        embeddings = await self._batch_embed_concurrent(texts)
         
         if not embeddings:
             logger.error("❌ 向量生成失败")
             return 0
         
-        # 3. 构建 FAISS 索引
+        # 5. 构建 FAISS 索引
         dimension = len(embeddings[0])
         index = faiss.IndexFlatIP(dimension)  # 内积相似度
         
@@ -74,7 +98,7 @@ class WorldBibleVectorizer:
         faiss.normalize_L2(vectors)
         index.add(vectors)
         
-        # 4. 保存索引和元数据
+        # 6. 保存索引和元数据
         faiss.write_index(index, str(self.index_path))
         
         metadata = [{"id": i, **doc} for i, doc in enumerate(documents)]
@@ -98,37 +122,21 @@ class WorldBibleVectorizer:
         wb = wb_store.load()
         
         if wb:
-            # 1.1 实体（人物/地点/物品/组织）
-            for char in wb.entities.characters:
+            # 1.1 实体（统一从 items 列表获取，按 type 分类）
+            for entity in wb.entities.items:
+                entity_type = getattr(entity, 'type', 'unknown')
+                type_label = {
+                    'Person': '人物',
+                    'Location': '地点',
+                    'Item': '物品',
+                    'Organization': '组织'
+                }.get(entity_type, entity_type)
+                
                 documents.append({
-                    "text": f"人物：{char.name}。{char.description or ''}",
+                    "text": f"{type_label}：{entity.name}。{entity.description or ''}",
                     "type": "entity",
-                    "subtype": "character",
-                    "name": char.name
-                })
-            
-            for loc in wb.entities.locations:
-                documents.append({
-                    "text": f"地点：{loc.name}。{loc.description or ''}",
-                    "type": "entity",
-                    "subtype": "location",
-                    "name": loc.name
-                })
-            
-            for item in wb.entities.items:
-                documents.append({
-                    "text": f"物品：{item.name}。{item.description or ''}",
-                    "type": "entity",
-                    "subtype": "item",
-                    "name": item.name
-                })
-            
-            for org in wb.entities.organizations:
-                documents.append({
-                    "text": f"组织：{org.name}。{org.description or ''}",
-                    "type": "entity",
-                    "subtype": "organization",
-                    "name": org.name
+                    "subtype": entity_type.lower() if entity_type else "unknown",
+                    "name": entity.name
                 })
             
             # 1.2 伏笔（只索引活跃的）
@@ -165,9 +173,9 @@ class WorldBibleVectorizer:
             for arc in wb.timeline.arcs:
                 if arc.summary:
                     documents.append({
-                        "text": f"剧情弧-{arc.arc_id}：{arc.summary}",
+                        "text": f"剧情弧-{arc.id}：{arc.summary}",
                         "type": "arc",
-                        "arc_id": arc.arc_id
+                        "arc_id": arc.id
                     })
         
         # 2. 从 KuzuDB 收集关系
@@ -198,7 +206,7 @@ class WorldBibleVectorizer:
         return documents
     
     async def _batch_embed(self, texts: List[str], batch_size: int = 50) -> List[List[float]]:
-        """批量生成向量"""
+        """批量生成向量（串行，已弃用）"""
         embeddings = []
         
         for i in range(0, len(texts), batch_size):
@@ -216,6 +224,44 @@ class WorldBibleVectorizer:
                 # 填充零向量
                 embeddings.extend([[0.0] * 1536] * len(batch))
         
+        return embeddings
+    
+    async def _batch_embed_concurrent(self, texts: List[str], batch_size: int = 100) -> List[List[float]]:
+        """
+        批量生成向量（使用 OpenAI 原生批量 API）
+        
+        Args:
+            texts: 文本列表
+            batch_size: 每批大小（OpenAI 最大 2048）
+        """
+        embeddings = []
+        total = len(texts)
+        
+        logger.info(f"🚀 批量向量化 {total} 个文档（每批 {batch_size} 个）...")
+        
+        for i in range(0, total, batch_size):
+            batch = texts[i:i + batch_size]
+            batch_num = i // batch_size + 1
+            total_batches = (total + batch_size - 1) // batch_size
+            
+            logger.info(f"  📦 处理批次 {batch_num}/{total_batches} ({len(batch)} 个)")
+            
+            try:
+                # 使用 OpenAI 原生批量 API
+                batch_embeddings = await self.embedding_service.get_embeddings_batch(batch)
+                
+                if batch_embeddings:
+                    embeddings.extend(batch_embeddings)
+                else:
+                    # 批量失败，填充零向量
+                    logger.warning(f"⚠️ 批次 {batch_num} 失败，填充零向量")
+                    embeddings.extend([[0.0] * 1536] * len(batch))
+                    
+            except Exception as e:
+                logger.error(f"❌ 批次 {batch_num} 错误: {e}")
+                embeddings.extend([[0.0] * 1536] * len(batch))
+        
+        logger.info(f"✅ 向量生成完成: {len(embeddings)} 个")
         return embeddings
     
     async def search(self, query: str, top_k: int = 10) -> List[Dict]:
