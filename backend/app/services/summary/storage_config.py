@@ -122,6 +122,14 @@ class StorageConfig:
         return kuzu_dir  # 不自动创建，由Kuzu决定
     
     @staticmethod
+    def get_world_bible_vector_dir(project_path: Path) -> Path:
+        """获取 World Bible 向量索引目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        vector_dir = storage_dir / "world_bible" / "faiss_vectors"
+        vector_dir.mkdir(parents=True, exist_ok=True)
+        return vector_dir
+    
+    @staticmethod
     def get_project_config_path(project_path: Path) -> Path:
         """获取项目配置文件路径"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)

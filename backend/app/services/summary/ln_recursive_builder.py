@@ -179,6 +179,9 @@ class LnRecursiveBuilder:
         # 🔥 混合策略：L2 阶段写入高质量关系边到 KuzuDB
         await self._sync_relationships_to_kuzu(all_layers)
         
+        # 🔥 向量化 World Bible（用于续写时的语义检索）
+        await self._vectorize_world_bible()
+        
         return {
             "top_layer": top_layer,
             "top_unit": top_unit,
@@ -437,6 +440,22 @@ class LnRecursiveBuilder:
             
         except Exception as e:
             logger.warning(f"⚠️ 导出关系 JSON 失败: {e}")
+    
+    async def _vectorize_world_bible(self) -> None:
+        """
+        向量化 World Bible 数据
+        
+        用于续写时的语义检索
+        """
+        try:
+            from app.services.world_bible.vectorizer import WorldBibleVectorizer
+            
+            vectorizer = WorldBibleVectorizer(self.project_path)
+            count = await vectorizer.vectorize_all()
+            logger.info(f"  ✅ World Bible 向量化完成: {count} 个文档")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ World Bible 向量化失败（不影响主流程）: {e}")
     
     
     async def _build_layer(
