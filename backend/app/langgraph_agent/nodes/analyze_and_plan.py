@@ -570,12 +570,12 @@ class AnalysisAndPlanning:
             # 推送规划状态
             await push_status("planning", "正在规划任务...")
             
-            # 流式推送思考过程
+            # 流式获取规划结果（不推送给用户，内部 JSON 格式）
             full_response = ""
             # 🔥 传递 session_id 以便记录 token 统计
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
-                await push_thinking_step("streaming_thought", "💭 思考中", "running", delta=chunk)
+                # 不推送给用户（内部 JSON 格式）
             
             # 解析JSON响应
             content = full_response.strip()
