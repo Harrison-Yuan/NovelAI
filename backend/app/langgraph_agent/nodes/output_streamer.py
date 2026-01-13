@@ -81,43 +81,6 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             
             return updated_state
         
-        # 🔥 旧逻辑：Planning Mode 检测（使用 ArtifactStore，向后兼容）
-        from app.langgraph_agent.artifacts import ArtifactStore
-        artifact_store = ArtifactStore()
-        pending_artifact = artifact_store.get_pending(session_id)
-        
-        if pending_artifact and not tasks:
-            # Planning Mode: 展示创作计划给用户审批
-            logger.info(f"📋 Planning Mode: 展示创作计划 artifact_id={pending_artifact.artifact_id}")
-            
-            # 使用 Artifact 的 Markdown 格式展示
-            artifact_display = pending_artifact.to_markdown()
-            
-            # 添加审批提示
-            final_output = f"""{artifact_display}
-
----
-
-📝 **请确认以上创作计划**：
-- 回复「确认」或「开始」执行创作
-- 回复修改建议（如"把字数改成3000"）进行调整
-- 回复「取消」放弃本次创作
-"""
-            
-            from app.langgraph_agent.state import update_core, update_runtime
-            from app.langgraph_agent.sse_helper import push_content
-            
-            # 推送内容到前端
-            await push_content(final_output, index=1)
-            
-            updated_state = update_core(state, final_output=final_output)
-            updated_state = update_runtime(updated_state, 
-                output_buffer=[final_output],
-                current_thought="等待用户确认创作计划..."
-            )
-            
-            return updated_state
-        
         # 根据不同情况生成响应
         if not tasks:
             # 简单对话，直接生成回复

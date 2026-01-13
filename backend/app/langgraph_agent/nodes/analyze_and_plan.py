@@ -349,100 +349,10 @@ class AnalysisAndPlanning:
         await push_status("analyzing", "正在分析用户意图和需求...")
         
         try:
-            # 🔥 第一步：检查是否有待审批的 Artifact（用户可能在回复修改建议）
-            from app.langgraph_agent.artifacts import ArtifactStore
+            # 🔥 导入复杂度评估（移除了 ArtifactStore 检查，现在由 analyze_and_plan_node 处理）
             from app.langgraph_agent.subagents import assess_complexity, PlannerSubagent
             
-            if session_id:
-                artifact_store = ArtifactStore()
-                pending_artifact = artifact_store.get_pending(session_id)
-                
-                if pending_artifact:
-                    # 检测用户输入是否是对 Artifact 的反馈
-                    feedback_type = _detect_artifact_feedback(user_input)
-                    logger.info(f"📝 检测到待审批 Artifact: {pending_artifact.artifact_id}, 用户反馈类型: {feedback_type}")
-                    
-                    if feedback_type == "approve":
-                        # 用户批准：更新状态，返回任务列表执行
-                        artifact_store.update_status(
-                            pending_artifact.artifact_id, session_id, "approved"
-                        )
-                        logger.info("✅ 用户批准创作计划，开始执行")
-                        await push_status("executing", "创作计划已批准，开始执行...")
-                        
-                        return {
-                            "understanding": {
-                                "user_goal": pending_artifact.main_plot,
-                                "intent_category": "内容生成",
-                                "key_requirements": pending_artifact.scene_outline,
-                                "constraints": []
-                            },
-                            "strategy": {
-                                "approach": f"执行已批准的创作计划: 第{pending_artifact.chapter_order}章",
-                                "required_tools": [t["tool_name"] for t in pending_artifact.tasks],
-                                "execution_order": "顺序",
-                                "reasoning": "用户已批准创作计划"
-                            },
-                            "tasks": pending_artifact.tasks,  # 🔥 返回任务执行
-                            "reasoning": "执行已批准的创作计划",
-                            "mode": "execute_approved",
-                            "artifact_id": pending_artifact.artifact_id
-                        }
-                    
-                    elif feedback_type == "reject":
-                        # 用户拒绝：更新状态，返回取消消息
-                        artifact_store.update_status(
-                            pending_artifact.artifact_id, session_id, "rejected"
-                        )
-                        logger.info("❌ 用户拒绝创作计划")
-                        
-                        return {
-                            "understanding": {"user_goal": "取消创作计划", "intent_category": "取消"},
-                            "strategy": {"approach": "取消", "required_tools": [], "execution_order": "无"},
-                            "tasks": [],
-                            "reasoning": "用户拒绝了创作计划",
-                            "mode": "cancelled"
-                        }
-                    
-                    elif feedback_type == "modify":
-                        # 用户提供修改建议：更新 Artifact 并重新规划
-                        logger.info(f"✏️ 用户提供修改建议: {user_input}")
-                        await push_status("replanning", "根据您的建议重新规划...")
-                        
-                        # 标记为已修改
-                        artifact_store.update_status(
-                            pending_artifact.artifact_id, session_id, "modified", user_input
-                        )
-                        
-                        # 重新规划，将用户反馈作为额外要求
-                        planner = PlannerSubagent()
-                        new_artifact = await planner.create_plan(
-                            f"{pending_artifact.main_plot}\n\n【用户修改建议】{user_input}",
-                            context,
-                            session_id
-                        )
-                        
-                        return {
-                            "understanding": {
-                                "user_goal": new_artifact.main_plot,
-                                "intent_category": "内容生成",
-                                "key_requirements": new_artifact.scene_outline,
-                                "constraints": new_artifact.potential_conflicts
-                            },
-                            "strategy": {
-                                "approach": f"Planning Mode: 第{new_artifact.chapter_order}章创作计划（已根据建议调整）",
-                                "required_tools": [t["tool_name"] for t in new_artifact.tasks],
-                                "execution_order": "顺序",
-                                "reasoning": "已根据用户建议更新创作计划"
-                            },
-                            "tasks": [],
-                            "reasoning": "已生成更新后的创作计划，等待用户确认",
-                            "mode": "planning",
-                            "pending_artifact": new_artifact.artifact_id,
-                            "artifact": new_artifact.to_dict()
-                        }
-            
-            # 🔥 第二步：混合策略 - 判断复杂度
+            # 🔥 混合策略 - 判断复杂度
             complexity = assess_complexity(user_input, context)
             logger.info(f"📊 任务复杂度评估: {complexity}")
             logger.info(f"🔍 [DEBUG] session_id={session_id}, complexity={complexity}, should_plan={complexity == 'complex' and bool(session_id)}")
