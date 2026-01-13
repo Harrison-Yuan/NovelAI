@@ -331,6 +331,8 @@ async def agent_websocket(
     """
     Agent WebSocket 端点
     
+    ⚠️ **已弃用**: 请使用 SSE 端点 `/api/agent/chat` 代替
+    
     客户端连接: ws://localhost:8000/api/ws/agent/{session_id}?token={jwt_token}
     
     客户端消息格式:
@@ -352,6 +354,9 @@ async def agent_websocket(
         "timestamp": "2024-01-01T12:00:00"
     }
     """
+    
+    # 🔥 WebSocket 已弃用，建议使用 SSE
+    logger.warning("⚠️ WebSocket 端点已弃用，请使用 SSE 端点 /api/agent/chat")
     
     # 确保工具已注册
     ensure_tools_registered()
