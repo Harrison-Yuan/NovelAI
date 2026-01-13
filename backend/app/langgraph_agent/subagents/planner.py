@@ -101,7 +101,8 @@ class PlannerSubagent:
         
         # 🔥 导入 SSE 推送函数
         from app.langgraph_agent.sse_helper import (
-            push_thinking_step, push_progress, push_mode_change
+            push_thinking_step, push_progress, push_mode_change,
+            push_stage_summary, push_task_card
         )
         
         TOTAL_ROUNDS = 6
@@ -109,6 +110,15 @@ class PlannerSubagent:
         try:
             # 🔥 推送模式切换
             await push_mode_change("planning", "复杂任务，启动深度规划")
+            
+            # 🔥 推送任务卡片
+            await push_task_card(
+                title="创作任务规划",
+                summary=f"分析请求: {request[:50]}..."
+            )
+            
+            # 🔥 阶段性思考结果：开始分析
+            await push_stage_summary(f"收到创作请求，开始分析意图和上下文...")
             
             # ===== 第一轮：理解意图 =====
             await push_thinking_step("round_1", "📖 理解意图", "running")
@@ -149,7 +159,13 @@ class PlannerSubagent:
             
             await push_thinking_step("round_1", "📖 理解意图", "completed", 
                 f"目标: {artifact.main_plot[:30]}..." if artifact.main_plot else "意图分析完成")
-            await asyncio.sleep(0.3)  # 🔥 确保前端能看到步骤完成后再切换到下一步
+            await asyncio.sleep(0.3)
+            
+            # 🔥 阶段性思考结果：理解意图后
+            await push_stage_summary(
+                f"用户想要{artifact.main_plot[:40] if artifact.main_plot else '创作新内容'}..."
+                f" 需要获取角色和伏笔信息来保持连贯性。"
+            )
             
             # ===== 第二轮：查询上下文 =====
             await push_thinking_step("round_2", "🔍 查询上下文", "running")
@@ -176,7 +192,19 @@ class PlannerSubagent:
             
             conflict_detail = f"发现 {len(artifact.potential_conflicts)} 个潜在冲突" if artifact.potential_conflicts else "未发现冲突"
             await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", conflict_detail)
-            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
+            await asyncio.sleep(0.3)
+            
+            # 🔥 阶段性思考结果：冲突检查后
+            if artifact.potential_conflicts:
+                await push_stage_summary(
+                    f"发现{len(artifact.potential_conflicts)}个潜在矛盾，"
+                    f"需要在规划中解决。现在设计章节结构..."
+                )
+            else:
+                await push_stage_summary(
+                    f"上下文检查完成，未发现明显矛盾。"
+                    f" 现在设计章节结构..."
+                )
             
             # ===== 第四轮：结构规划 =====
             await push_thinking_step("round_4", "📝 结构规划", "running")
@@ -221,6 +249,18 @@ class PlannerSubagent:
             
             # 🔥 推送完成进度
             await push_progress(TOTAL_ROUNDS, TOTAL_ROUNDS, "规划完成，等待确认", "planning")
+            
+            # 🔥 阶段性思考结果：规划完成
+            await push_stage_summary(
+                f"规划完成！共{len(artifact.scene_outline)}个场景，"
+                f"{len(artifact.tasks)}个执行任务。请确认是否开始创作。"
+            )
+            
+            # 🔥 更新任务卡片
+            await push_task_card(
+                title="创作任务规划",
+                summary=f"第{artifact.chapter_order}章 - {artifact.main_plot[:30]}..."
+            )
             
             logger.info(f"✅ 规划完成: artifact_id={artifact.artifact_id}")
             return artifact

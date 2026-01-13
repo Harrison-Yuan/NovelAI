@@ -415,6 +415,43 @@ async def push_progress(
     await push_sse_event("progress", data)
 
 
+async def push_stage_summary(summary: str):
+    """
+    推送阶段性思考结果
+    
+    让用户感受到 Agent 正在思考，展示当前理解和判断
+    
+    Args:
+        summary: 当前阶段的思考总结（自然语言）
+    """
+    await push_sse_event("stage_summary", {
+        "summary": summary
+    })
+
+
+async def push_task_card(
+    title: str,
+    summary: str,
+    files_edited: Optional[List[str]] = None
+):
+    """
+    推送任务卡片
+    
+    Args:
+        title: 任务标题
+        summary: 任务摘要
+        files_edited: 修改的文件列表
+    """
+    data = {
+        "title": title,
+        "summary": summary
+    }
+    if files_edited:
+        data["files_edited"] = files_edited
+    
+    await push_sse_event("task_card", data)
+
+
 async def push_mode_change(
     mode: str,
     reason: Optional[str] = None
