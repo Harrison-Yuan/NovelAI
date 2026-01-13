@@ -57,7 +57,7 @@ class CoreState(TypedDict, total=False):
     2. 最小化冗余
     3. 单一数据源
     
-    字段数: 15个
+    字段数: 19个
     """
     # ==================== 会话标识 (3个) ====================
     user_id: str  # 6位UUID
@@ -86,6 +86,13 @@ class CoreState(TypedDict, total=False):
     max_iterations: int
     status: str  # running, completed, failed, needs_clarification
     error: Optional[str]
+    
+    # ==================== 模式管理 (4个) ====================
+    mode: str  # planning, execution, verification
+    plan_document: Optional[str]  # Markdown 格式的计划文档
+    plan_approved: bool  # 用户是否已批准计划
+    awaiting_confirmation: bool  # 是否正在等待用户确认
+    confirmation_prompt: Optional[str]  # 确认提示信息
 
 
 class RuntimeState(TypedDict, total=False):
@@ -272,7 +279,14 @@ def create_initial_state(
             iteration=0,
             max_iterations=max_iterations,
             status="running",
-            error=None
+            error=None,
+            
+            # 模式管理
+            mode="execution",  # 默认执行模式
+            plan_document=None,
+            plan_approved=False,
+            awaiting_confirmation=False,
+            confirmation_prompt=None
         ),
         runtime=RuntimeState(
             # 当前执行

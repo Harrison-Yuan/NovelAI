@@ -256,6 +256,59 @@ def _detect_artifact_feedback(user_input: str) -> str:
     return "new"
 
 
+def _generate_plan_document_from_tasks(
+    user_input: str,
+    tasks: List,
+    understanding: Dict[str, Any],
+    strategy: Dict[str, Any]
+) -> str:
+    """
+    从任务列表生成 Markdown 格式的计划文档
+    
+    Args:
+        user_input: 用户输入
+        tasks: 任务列表
+        understanding: 理解分析结果
+        strategy: 策略分析结果
+        
+    Returns:
+        Markdown 格式的计划文档
+    """
+    user_goal = understanding.get("user_goal", user_input)
+    approach = strategy.get("approach", "按顺序执行任务")
+    
+    lines = [
+        "## 📋 执行计划",
+        "",
+        f"### 任务目标",
+        f"{user_goal}",
+        "",
+        f"### 执行策略",
+        f"{approach}",
+        "",
+        "### 执行步骤",
+    ]
+    
+    for i, task in enumerate(tasks, 1):
+        task_dict = task.dict() if hasattr(task, 'dict') else task
+        description = task_dict.get("description", "")
+        tool_name = task_dict.get("tool_name", "")
+        lines.append(f"{i}. [ ] {description}")
+        if tool_name:
+            lines.append(f"   - 工具: `{tool_name}`")
+    
+    lines.extend([
+        "",
+        "### 预估时间",
+        f"约 {len(tasks) * 30} 秒 - {len(tasks)} 分钟",
+        "",
+        "---",
+        "👉 回复「确认」开始执行，或提出修改意见。"
+    ])
+    
+    return "\n".join(lines)
+
+
 class AnalysisAndPlanning:
     """分析和规划处理器"""
     
@@ -1444,6 +1497,28 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
     user_input = core.get("user_input", "")
     context = core.get("novel_context") or {}  # 使用or确保不是None
     
+    # 🔥 新增：检测用户是否在确认已有计划
+    awaiting_confirmation = core.get("awaiting_confirmation", False)
+    if awaiting_confirmation:
+        confirm_keywords = ["确认", "好", "开始", "执行", "继续", "是", "yes", "ok", "好的"]
+        is_confirm = any(kw in user_input.lower() for kw in confirm_keywords)
+        
+        if is_confirm:
+            logger.info("✅ 用户确认执行计划")
+            # 更新状态：批准计划，清除等待确认
+            from app.langgraph_agent.state import update_core
+            updated_state = update_core(state,
+                mode="execution",
+                plan_approved=True,
+                awaiting_confirmation=False,
+                confirmation_prompt=None
+            )
+            return updated_state
+        else:
+            # 用户有修改意见，保持等待状态但记录意见
+            logger.info(f"📝 用户反馈修改意见: {user_input}")
+            # 这里可以让 LLM 处理修改意见，暂时简单处理
+    
     try:
         # 🔥 工具按需加载优化：先识别工作流类型，再加载相关工具
         workflow_type = route_to_workflow(user_input)
@@ -1468,6 +1543,7 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         understanding = result.get("understanding", {})
         strategy = result.get("strategy", {})
         tasks_data = result.get("tasks", [])
+        result_mode = result.get("mode", "fast")  # planning / fast / execute_approved
         
         # 转换任务格式
         tasks = []
@@ -1514,6 +1590,7 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         logger.info(f"   目标: {understanding.get('user_goal')}")
         logger.info(f"   策略: {strategy.get('approach')}")
         logger.info(f"   任务数: {len(tasks)}")
+        logger.info(f"   规划模式: {result_mode}")
         
         # 推送规划结果
         await push_planning({
@@ -1525,12 +1602,44 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
         # 返回更新后的状态
         from app.langgraph_agent.state import update_core, update_runtime, increment_llm_calls
         
-        # 更新core状态
-        updated_state = update_core(state,
-            tasks=[t.dict() for t in tasks],
-            current_task_index=0,
-            reasoning_chain=reasoning_chain
-        )
+        # 🔥 判断是否需要等待用户确认（Planning Mode）
+        is_planning_mode = result_mode == "planning" or result.get("pending_artifact")
+        
+        if is_planning_mode and len(tasks) > 0:
+            # 🔥 复杂任务：生成计划文档，等待用户确认
+            plan_doc = _generate_plan_document_from_tasks(
+                user_input=user_input,
+                tasks=tasks,
+                understanding=understanding,
+                strategy=strategy
+            )
+            
+            logger.info("📋 进入 Planning Mode，等待用户确认")
+            
+            # 更新core状态（设置等待确认）
+            updated_state = update_core(state,
+                tasks=[t.dict() for t in tasks],
+                current_task_index=0,
+                reasoning_chain=reasoning_chain,
+                mode="planning",
+                plan_document=plan_doc,
+                plan_approved=False,
+                awaiting_confirmation=True,
+                confirmation_prompt="请审阅执行计划，回复「确认」开始执行，或提出修改意见。"
+            )
+        else:
+            # 简单任务或已批准：直接执行
+            logger.info("🚀 快速模式，直接执行任务")
+            
+            # 更新core状态
+            updated_state = update_core(state,
+                tasks=[t.dict() for t in tasks],
+                current_task_index=0,
+                reasoning_chain=reasoning_chain,
+                mode="execution",
+                plan_approved=True,
+                awaiting_confirmation=False
+            )
         
         # 更新runtime状态
         updated_state = update_runtime(updated_state,

@@ -57,7 +57,31 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
         model = context.get('model')  # None 会使用默认模型
         llm = get_llm_provider(model)
         
-        # 🔥 Planning Mode 检测：检查是否有待审批的 Artifact
+        # 🔥 新增：检查是否等待用户确认（使用新状态字段）
+        awaiting_confirmation = core.get("awaiting_confirmation", False)
+        plan_document = core.get("plan_document")
+        
+        if awaiting_confirmation and plan_document:
+            # 使用新状态字段展示计划
+            logger.info("📋 Planning Mode: 展示计划文档（新状态）")
+            
+            final_output = plan_document
+            
+            from app.langgraph_agent.state import update_core, update_runtime
+            from app.langgraph_agent.sse_helper import push_content
+            
+            # 推送内容到前端
+            await push_content(final_output, index=1)
+            
+            updated_state = update_core(state, final_output=final_output)
+            updated_state = update_runtime(updated_state, 
+                output_buffer=[final_output],
+                current_thought="等待用户确认执行计划..."
+            )
+            
+            return updated_state
+        
+        # 🔥 旧逻辑：Planning Mode 检测（使用 ArtifactStore，向后兼容）
         from app.langgraph_agent.artifacts import ArtifactStore
         artifact_store = ArtifactStore()
         pending_artifact = artifact_store.get_pending(session_id)

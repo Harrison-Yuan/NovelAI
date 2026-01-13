@@ -12,12 +12,21 @@ def should_execute_tools(state: AgentState) -> Literal["execute", "respond"]:
     
     如果有任务需要执行，返回 "execute"
     否则返回 "respond"（直接响应）
+    
+    🔥 新增：如果正在等待用户确认（awaiting_confirmation=True），返回 "respond"
     """
     from app.core.logging_config import get_logger
     logger = get_logger(__name__)
     
     # 使用新的状态结构
     core = state["core"]
+    
+    # 🔥 检查是否等待用户确认（Planning Mode）
+    awaiting_confirmation = core.get("awaiting_confirmation", False)
+    if awaiting_confirmation:
+        logger.info("🔀 路由判断: 等待用户确认计划")
+        logger.info("   → 路由到: respond (展示计划)")
+        return "respond"
     
     tasks = core.get("tasks", [])
     current_index = core.get("current_task_index", 0)
