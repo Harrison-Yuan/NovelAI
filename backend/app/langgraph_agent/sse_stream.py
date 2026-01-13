@@ -176,18 +176,8 @@ class SSEStreamManager:
             if tasks_data:
                 yield sse_event("task_list_update", tasks=tasks_data, category="user_facing")
         
-        # 推理链
-        if "reasoning_chain" in node_output and node_output.get("reasoning_chain"):
-            for step_data in node_output["reasoning_chain"]:
-                yield sse_event(
-                    "reasoning_step",
-                    step=step_data.get("step"),
-                    thought=str(step_data.get("thought", "")) if step_data.get("thought") else None,
-                    action=str(step_data.get("action", "")) if step_data.get("action") else None,
-                    action_display=str(step_data.get("action_display", "")) if step_data.get("action_display") else None,
-                    observation=str(step_data.get("observation", "")) if step_data.get("observation") else None,
-                    status=step_data.get("status", "pending")
-                )
+        # 注意：推理链/思考步骤 已通过 SSE 队列 (push_thinking_step) 实时推送
+        # 这里不再处理 reasoning_chain，避免重复
         
         # 流式文本块
         if "output_chunks" in node_output and node_output.get("output_chunks"):
