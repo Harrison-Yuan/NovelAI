@@ -15,7 +15,7 @@ from app.langgraph_agent.state import AgentState, Task
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
-from app.langgraph_agent.sse_helper import push_status, push_thinking_step, push_planning
+from app.langgraph_agent.sse_helper import push_status, push_thinking_step, push_planning, push_execution_block, get_next_block_id, reset_block_counter
 from app.langgraph_agent.task_inference import _infer_task_type
 
 logger = get_logger(__name__)
@@ -477,34 +477,18 @@ class AnalysisAndPlanning:
 
 ## 📤 输出格式
 
-**重要：请严格按以下格式输出，先思考再规划！**
+请直接输出 JSON 格式的规划结果。你可以在 JSON 的 `reasoning` 字段中写下你的思考过程。
 
-首先，用 `<thinking>` 标签输出你的思考过程（自然语言，会展示给用户）：
-- 理解用户的核心需求
-- 分析需要哪些工具
-- 思考执行策略
-
-然后，用 `<plan>` 标签输出 JSON 格式的规划结果：
-
-```
-<thinking>
-我理解用户想要查询关于XXX的信息。
-首先需要使用搜索工具查找相关章节...
-然后获取具体内容进行分析...
-</thinking>
-
-<plan>
+```json
 {{
   "understanding": {{
     "user_goal": "用户的核心目标",
     "intent_category": "信息获取/内容生成/结构管理",
-    "key_requirements": ["需求1", "需求2"],
-    "constraints": ["约束1", "约束2"]
+    "key_requirements": ["需求1", "需求2"]
   }},
   "strategy": {{
     "approach": "执行策略的简要描述",
     "required_tools": ["tool1", "tool2"],
-    "execution_order": "顺序/并行",
     "reasoning": "为什么选择这个策略"
   }},
   "tasks": [
@@ -517,17 +501,13 @@ class AnalysisAndPlanning:
       "dependencies": []
     }}
   ],
-  "reasoning": "完整的推理过程"
+  "reasoning": "完整的推理过程（思考过程写在这里）"
 }}
-</plan>
 ```
 
 **注意**：
-- 必须先输出 `<thinking>` 再输出 `<plan>`
-- thinking 中用自然语言描述思考过程
-- 如果任务参数依赖前置任务结果，使用 `PLACEHOLDER_参数名_FROM_TASK_N` 格式
-- 如果需要了解某个工具的详细用法，先使用 get_tool_description
-- 如果需要查看项目规则，使用 search_memory_bank
+- 直接输出 JSON，不要添加额外的标签或格式
+- reasoning 字段用于记录你的思考过程
 
 ## 🔑 工具返回值说明 (extractable_values)
 
@@ -634,91 +614,48 @@ class AnalysisAndPlanning:
             # 推送规划状态
             await push_status("planning", "正在规划任务...")
             
-            # 🔥 推送思考步骤开始
-            await push_thinking_step("fast_planning", "🧠 分析与规划", "running", 
-                f"正在分析: {user_input[:50]}...")
+            # 🔥 使用执行块替代旧的 thinking_step
+            planning_block_id = get_next_block_id(session_id or "default")
+            await push_execution_block(
+                block_id=planning_block_id,
+                block_type="thinking",
+                title="🧠 分析与规划",
+                status="running",
+                delta=f"正在分析: {user_input[:50]}..."
+            )
             
-            # 🔥 P0: 流式获取规划结果，只推送 <thinking> 标签内容
+            # 🔥 简化：直接流式获取规划结果
             full_response = ""
-            thinking_start_idx = -1  # <thinking> 标签结束位置
-            pushed_length = 0        # 已推送的长度
-            thinking_ended = False
-            PUSH_THRESHOLD = 40
+            pushed_length = 0
+            PUSH_THRESHOLD = 50
             
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
                 
-                # 如果 thinking 已结束，不再处理
-                if thinking_ended:
-                    continue
-                
-                # 🔥 检测 <thinking> 开始位置
-                if thinking_start_idx < 0:
-                    if "<thinking>" in full_response:
-                        thinking_start_idx = full_response.find("<thinking>") + len("<thinking>")
-                        logger.info(f"🧠 [STREAM] 检测到 <thinking>，起始位置: {thinking_start_idx}")
-                    continue
-                
-                # 🔥 提取 thinking 内容（从 start_idx 到当前）
-                thinking_content = full_response[thinking_start_idx:]
-                
-                # 检测 </thinking> 结束
-                if "</thinking>" in thinking_content:
-                    thinking_ended = True
-                    end_idx = thinking_content.find("</thinking>")
-                    thinking_content = thinking_content[:end_idx]
-                    # 推送剩余未推送的内容
-                    remaining = thinking_content[pushed_length:]
-                    if remaining.strip():
-                        logger.info(f"🧠 [STREAM] 结束，推送剩余 {len(remaining)} 字符")
-                        await push_thinking_step(
-                            step_id="fast_planning",
-                            step_name="🧠 分析与规划",
-                            status="running",
-                            delta=remaining
-                        )
-                    continue
-                
-                # 🔥 计算待推送的增量（只推送新内容）
-                new_content = thinking_content[pushed_length:]
+                # 🔥 流式推送执行块增量
+                new_content = full_response[pushed_length:]
                 if len(new_content) >= PUSH_THRESHOLD:
-                    logger.debug(f"🧠 [STREAM] 推送 {len(new_content)} 字符")
-                    await push_thinking_step(
-                        step_id="fast_planning",
-                        step_name="🧠 分析与规划",
+                    await push_execution_block(
+                        block_id=planning_block_id,
+                        block_type="thinking",
+                        title="🧠 分析与规划",
                         status="running",
                         delta=new_content
                     )
-                    pushed_length = len(thinking_content)  # 更新已推送长度
+                    pushed_length = len(full_response)
             
-            # 🔥 推送剩余内容
-            if thinking_start_idx >= 0 and not thinking_ended:
-                thinking_content = full_response[thinking_start_idx:]
-                remaining = thinking_content[pushed_length:]
-                if remaining.strip():
-                    await push_thinking_step(
-                        step_id="fast_planning",
-                        step_name="🧠 分析与规划",
-                        status="running",
-                        delta=remaining
-                    )
+            # 推送剩余内容并标记完成
+            remaining = full_response[pushed_length:] if pushed_length < len(full_response) else ""
+            await push_execution_block(
+                block_id=planning_block_id,
+                block_type="thinking",
+                title="🧠 分析与规划",
+                status="completed",
+                delta=remaining if remaining.strip() else None
+            )
             
-            # 🔥 调试：如果没找到 thinking 标签
-            if thinking_start_idx < 0:
-                logger.warning(f"⚠️ [STREAM] LLM 未输出 <thinking> 标签！响应前300字符: {full_response[:300]}")
-            
-            # 🔥 从 <plan> 标签中提取 JSON
+            # 🔥 直接提取 JSON（不再需要 thinking/plan 标签解析）
             content = full_response.strip()
-            
-            # 尝试提取 <plan> 标签内容
-            plan_match = re.search(r'<plan>\s*([\s\S]*?)\s*</plan>', content)
-            if plan_match:
-                content = plan_match.group(1).strip()
-                logger.info("✅ 成功从 <plan> 标签提取 JSON")
-            else:
-                # 后备：移除 thinking 标签
-                logger.warning("⚠️ 未找到 <plan> 标签，尝试直接提取 JSON")
-                content = re.sub(r'<thinking>[\s\S]*?</thinking>', '', content).strip()
             
             # 移除markdown代码块
             if content.startswith("```"):
@@ -768,9 +705,7 @@ class AnalysisAndPlanning:
             task_count = len(result.get('tasks', []))
             logger.info(f"📋 规划摘要: 目标={user_goal[:40]}... 策略={strategy[:30]}... 任务数={task_count}")
             
-            # 🔥 只标记思考步骤完成（保留流式内容，不额外显示摘要）
-            await push_thinking_step("fast_planning", "🧠 分析与规划", "completed")
-            
+            # 🔥 规划完成的执行块状态已在前面标记，这里不需要额外处理
             
             return result
             

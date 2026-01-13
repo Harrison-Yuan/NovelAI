@@ -5,7 +5,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { chatApi, type SSEEvent } from '@/api/chat.api'
-import { type ChatMessage, type PhaseInfo, type ToolExecution } from '@/types/chat.types'
+import { type ChatMessage, type PhaseInfo } from '@/types/chat.types'
 
 interface UseChatStreamOptions {
   onMessageComplete?: (message: ChatMessage) => void
@@ -36,7 +36,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const eventsRef = useRef<SSEEvent[]>([])
   const currentPhaseRef = useRef<PhaseInfo | null>(null)
   const currentMessageRef = useRef<ChatMessage | null>(null)
-  const toolStartsRef = useRef<Record<string, ToolExecution>>({})
   const idCounterRef = useRef(0)  // 🔥 唯一 ID 计数器
 
   // 同步 currentMessage 到 ref
@@ -132,78 +131,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
-      case 'thinking_step':
-        // 🔥 分步思考过程
-        if (!currentMessageRef.current) {
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            thinkingSteps: [],
-            thinkingStartTime: Date.now(),  // 🔥 记录思考开始时间
-            phases: [],
-            toolExecutions: []
-          }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        const stepData = event as any
-
-        // 🔥 修复竞态条件：在 setCurrentMessage 回调内部查找和更新
-        setCurrentMessage(prev => {
-          if (!prev) return prev
-
-          const existingSteps = prev.thinkingSteps || []
-          const existingIndex = existingSteps.findIndex(s => s.step_id === stepData.step_id)
-
-          let newMessage: ChatMessage
-
-          if (existingIndex >= 0) {
-            // 更新现有步骤
-            const newSteps = [...existingSteps]
-            const currentStep = newSteps[existingIndex]
-
-            // 🔥 处理流式 delta 累积
-            let newDetail = stepData.detail || currentStep.detail
-            if (stepData.delta) {
-              // delta 是增量内容，需要累积
-              newDetail = (currentStep.detail || '') + stepData.delta
-            }
-
-            newSteps[existingIndex] = {
-              ...currentStep,
-              status: stepData.status,
-              detail: newDetail
-            }
-            newMessage = { ...prev, thinkingSteps: newSteps }
-          } else {
-            // 添加新步骤
-            newMessage = {
-              ...prev,
-              thinkingSteps: [...existingSteps, {
-                step_id: stepData.step_id,
-                step_name: stepData.step_name,
-                status: stepData.status,
-                detail: stepData.delta || stepData.detail,  // 🔥 支持 delta 作为初始内容
-                timestamp: stepData.timestamp
-              }]
-            }
-          }
-
-          // 🔥 在回调内部同步 ref，确保使用同一份数据
-          currentMessageRef.current = newMessage
-          return newMessage
-        })
-
-        // 🔥 同步更新 ref - 注意：不要重复累积 delta，直接使用 state 的最新值
-        // 这里需要在 setCurrentMessage 完成后等待 React 批处理
-        // 简化处理：ref 只在 state 更新回调中同步
-        // 移除独立的 ref 更新逻辑，避免重复累积
-        break
-
       case 'progress':
         // 🔥 进度更新
         if (currentMessageRef.current) {
@@ -228,39 +155,63 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
-      case 'task_block':
-        // 🔥 任务块事件（Antigravity 风格）
-        if (!currentMessageRef.current) break
+      case 'execution_block':
+        // 🔥 执行块事件（顺序独立展示）
+        console.log('📦 [execution_block] 收到事件:', event)
 
-        const blockData = event as any
+        if (!currentMessageRef.current) {
+          console.log('📦 [execution_block] 创建新消息')
+          const newMessage: ChatMessage = {
+            id: `msg_${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            timestamp: event.timestamp || new Date().toISOString(),
+            isStreaming: true,
+            executionBlocks: [],
+            phases: [],
+            toolExecutions: []
+          }
+          setCurrentMessage(newMessage)
+          currentMessageRef.current = newMessage
+        }
+
+        const execBlockData = event as any
+        console.log('📦 [execution_block] 块数据:', execBlockData.block_id, execBlockData.type, execBlockData.status)
         setCurrentMessage(prev => {
           if (!prev) return prev
 
-          const existingBlocks = prev.taskBlocks || []
-          const existingIndex = existingBlocks.findIndex(b => b.block_id === blockData.block_id)
+          const blocks = [...(prev.executionBlocks || [])]
+          const existingIdx = blocks.findIndex(b => b.id === execBlockData.block_id)
 
-          if (existingIndex >= 0) {
-            // 更新现有任务块
-            const newBlocks = [...existingBlocks]
-            newBlocks[existingIndex] = {
-              ...newBlocks[existingIndex],
-              status: blockData.status,
-              title: blockData.title || newBlocks[existingIndex].title
+          if (existingIdx >= 0) {
+            // 🔥 更新现有块（同ID = 状态更新）
+            const existing = blocks[existingIdx]
+            blocks[existingIdx] = {
+              ...existing,
+              status: execBlockData.status || existing.status,
+              content: execBlockData.delta
+                ? existing.content + execBlockData.delta  // 增量追加
+                : execBlockData.content || existing.content,
+              tool_result: execBlockData.tool_result || existing.tool_result
             }
-            return { ...prev, taskBlocks: newBlocks }
           } else {
-            // 添加新任务块
-            return {
-              ...prev,
-              taskBlocks: [...existingBlocks, {
-                block_id: blockData.block_id,
-                title: blockData.title,
-                status: blockData.status,
-                mode: blockData.mode,
-                steps: []
-              }]
-            }
+            // 🔥 添加新块（新ID = 新的执行步骤）
+            blocks.push({
+              id: execBlockData.block_id,
+              type: execBlockData.block_type,  // 🔥 使用 block_type 字段
+              title: execBlockData.title,
+              content: execBlockData.content || execBlockData.delta || '',
+              status: execBlockData.status || 'running',
+              timestamp: execBlockData.timestamp || new Date().toISOString(),
+              tool_name: execBlockData.tool_name,
+              tool_args: execBlockData.tool_args,
+              tool_result: execBlockData.tool_result
+            })
           }
+
+          const newMessage = { ...prev, executionBlocks: blocks }
+          currentMessageRef.current = newMessage
+          return newMessage
         })
         break
 
@@ -329,57 +280,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         } : prev)
         break
 
-      case 'tool_start':
-        // 新格式：工具开始执行 - 保存工具信息供 tool_result 使用
-        if (!currentMessageRef.current) break
-
-        const toolStartId = (event as any).tool_call_id
-        const toolStartName = (event as any).tool_name
-        const toolStartDisplay = (event as any).tool_display || toolStartName
-
-        // 添加一个「运行中」的工具记录
-        const runningTool: ToolExecution = {
-          tool_name: toolStartName || 'unknown',
-          tool_display: toolStartDisplay,
-          status: 'completed', // 暂时用 completed，结果出来后设置
-          observation: '',
-          step: 0,
-          timestamp: event.timestamp,
-        }
-
-        // 保存到临时映射以备 tool_result 使用
-        toolStartsRef.current[toolStartId] = runningTool
-        break
-
-      case 'tool_result':
-        // 新格式：工具执行结果
-        if (!currentMessageRef.current) break
-
-        const toolCallId = (event as any).tool_call_id
-        const toolStatus = (event as any).status
-        const resultSummary = (event as any).result_summary
-
-        // 从 tool_start 保存的信息中获取工具名称
-        const savedToolInfo = toolStartsRef.current?.[toolCallId]
-        const toolName = savedToolInfo?.tool_name || 'unknown'
-        const toolDisplay = savedToolInfo?.tool_display || toolName
-
-        const toolExec: ToolExecution = {
-          tool_name: toolName,
-          tool_display: toolDisplay,  // 使用工具显示名，不是结果摘要
-          status: toolStatus === 'success' ? 'completed' : 'failed',
-          observation: resultSummary || '',  // 结果摘要作为观察
-          summary: undefined,  // 不再重复显示 summary
-          step: 0,
-          timestamp: event.timestamp,
-          duration_ms: (event as any).duration_ms
-        }
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          toolExecutions: [...(prev.toolExecutions || []), toolExec]
-        } : prev)
-        break
+      // 🔥 tool_start 和 tool_result 已废弃，改用 execution_block
 
       case 'content':
         // 新格式：内容输出
@@ -497,41 +398,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         } : prev)
         break
 
-      case 'tool_complete':
-        // 工具执行完成
-        if (!currentMessageRef.current || !event.tool_name) break
-
-        const toolExecution: ToolExecution = {
-          tool_name: event.tool_name,
-          tool_display: event.tool_display || event.tool_name,
-          status: event.status as any || 'completed',
-          observation: event.observation || '',
-          summary: event.summary,
-          correction: event.correction,
-          step: event.step || 0,
-          timestamp: event.timestamp,
-          duration_ms: (event as any).duration_ms
-        }
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          toolExecutions: [...(prev.toolExecutions || []), toolExecution]
-        } : prev)
-
-        // 触发章节更新回调（如果是章节相关工具）
-        const chapterRelatedTools = [
-          'get_chapter_tree', 'create_chapter', 'update_chapter', 'delete_chapter',
-          'create_volume', 'update_volume', 'delete_volume', 'get_chapter_content',
-          'update_chapter_content', 'generate_chapter_content'
-        ]
-
-        if (chapterRelatedTools.includes(event.tool_name)) {
-          if (options.onChapterUpdate) {
-            // console.log('⏰ Triggering chapter tree refresh')
-            options.onChapterUpdate()
-          }
-        }
-        break
+      // 🔥 tool_complete 已废弃，改用 execution_block
 
       case 'task_list_update':
         // 任务列表更新

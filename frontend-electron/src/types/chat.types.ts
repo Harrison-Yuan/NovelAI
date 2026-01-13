@@ -94,9 +94,12 @@ export interface ChatMessage {
 
   // 🔥 任务块列表（Antigravity 风格分组）
   taskBlocks?: TaskBlock[]
+
+  // 🔥 执行块列表（按顺序独立展示）
+  executionBlocks?: ExecutionBlock[]
 }
 
-// 🔥 思考步骤（分步展示）
+// 🔥 思考步骤（分步展示）- 旧版，将被 ExecutionBlock 替代
 export interface ThinkingStep {
   step_id: string
   step_name: string
@@ -112,6 +115,28 @@ export interface TaskBlock {
   status: 'running' | 'completed' | 'failed'
   mode?: 'planning' | 'execution' | 'verification'
   steps?: ThinkingStep[]
+}
+
+// 🔥 执行块（顺序独立展示）
+export type ExecutionBlockType = 'thinking' | 'tool_call' | 'output'
+
+export interface ExecutionBlock {
+  id: string              // 唯一ID，每个块必须不同
+  type: ExecutionBlockType
+  timestamp: string
+  status: 'running' | 'completed' | 'failed'
+
+  // 通用内容
+  title: string           // 块标题
+  content: string         // 块内容（增量累积）
+
+  // 工具调用特有
+  tool_name?: string
+  tool_args?: Record<string, any>
+  tool_result?: {
+    success: boolean
+    message: string
+  }
 }
 
 // 🔥 创作计划 Artifact

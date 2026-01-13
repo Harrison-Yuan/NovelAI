@@ -138,17 +138,30 @@ class PlannerSubagent:
         
         # 🔥 导入 SSE 推送函数
         from app.langgraph_agent.sse_helper import (
-            push_thinking_step, push_progress, push_mode_change, push_task_card, push_task_block
+            push_progress, push_mode_change, push_task_card, 
+            push_execution_block, get_next_block_id
         )
         
         TOTAL_ROUNDS = 6
         
+        # 🔥 辅助函数：创建或更新执行块
+        round_blocks = {}  # 存储每轮的 block_id
+        
+        async def push_round(round_name: str, title: str, status: str, content: str = None):
+            """推送规划轮次执行块"""
+            if round_name not in round_blocks:
+                round_blocks[round_name] = get_next_block_id(session_id)
+            await push_execution_block(
+                block_id=round_blocks[round_name],
+                block_type="thinking",
+                title=title,
+                status=status,
+                content=content
+            )
+        
         try:
             # 🔥 推送模式切换
             await push_mode_change("planning", "复杂任务，启动深度规划")
-            
-            # 🔥 推送任务块开始（Antigravity 风格）
-            await push_task_block("planning_block", "📋 创作规划", "running", "planning")
             
             # 🔥 推送任务卡片
             await push_task_card(
@@ -157,7 +170,7 @@ class PlannerSubagent:
             )
             
             # ===== 第一轮：理解意图 =====
-            await push_thinking_step("round_1", "📖 理解意图", "running")
+            await push_round("round_1", "📖 理解意图", "running", "分析用户请求...")
             await push_progress(1, TOTAL_ROUNDS, "分析用户请求...", "planning")
             logger.info("📖 第1轮：理解意图...")
             
@@ -179,7 +192,7 @@ class PlannerSubagent:
             
             # 终极后备：获取章节总数+1
             if artifact.chapter_order is None:
-                await push_thinking_step("round_1", "📖 理解意图", "running", "自动获取章节总数...")
+                await push_round("round_1", "📖 理解意图", "running", "自动获取章节总数...")
                 try:
                     from app.tools.registry import get_tool_registry
                     registry = get_tool_registry()
@@ -197,12 +210,12 @@ class PlannerSubagent:
                     artifact.chapter_order = 1
             
             # 🔥 使用 LLM 生成的思考作为阶段性结果
-            await push_thinking_step("round_1", "📖 理解意图", "completed", 
+            await push_round("round_1", "📖 理解意图", "completed", 
                 f"{intent_thought} 接下来获取角色和伏笔信息来保持连贯性。")
             await asyncio.sleep(0.3)
             
             # ===== 第二轮：查询上下文 =====
-            await push_thinking_step("round_2", "🔍 查询上下文", "running")
+            await push_round("round_2", "🔍 查询上下文", "running")
             await push_progress(2, TOTAL_ROUNDS, "获取角色、伏笔等信息...", "planning")
             logger.info("🔍 第2轮：查询上下文...")
             
@@ -211,12 +224,12 @@ class PlannerSubagent:
             artifact.character_states = context_data.get("states", {})
             artifact.active_hooks = context_data.get("hooks", [])
             
-            await push_thinking_step("round_2", "🔍 查询上下文", "completed",
+            await push_round("round_2", "🔍 查询上下文", "completed",
                 f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔。接下来检查是否存在矛盾...")
             await asyncio.sleep(0.3)
             
             # ===== 第三轮：冲突预检 =====
-            await push_thinking_step("round_3", "⚠️ 冲突预检", "running")
+            await push_round("round_3", "⚠️ 冲突预检", "running")
             await push_progress(3, TOTAL_ROUNDS, "检测潜在矛盾...", "planning")
             logger.info("⚠️ 第3轮：冲突预检...")
             
@@ -226,12 +239,12 @@ class PlannerSubagent:
             
             # 🔥 使用 LLM 生成的思考作为阶段性结果
             conflict_thought = conflicts.get("_thought", "冲突检查完成")
-            await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", 
+            await push_round("round_3", "⚠️ 冲突预检", "completed", 
                 f"{conflict_thought} 现在设计章节结构...")
             await asyncio.sleep(0.3)
             
             # ===== 第四轮：结构规划 =====
-            await push_thinking_step("round_4", "📝 结构规划", "running")
+            await push_round("round_4", "📝 结构规划", "running")
             await push_progress(4, TOTAL_ROUNDS, "设计章节场景...", "planning")
             logger.info("📝 第4轮：结构规划...")
             
@@ -242,23 +255,23 @@ class PlannerSubagent:
             
             # 🔥 使用 LLM 生成的思考作为阶段性结果
             structure_thought = structure.get("_thought", f"规划了{len(artifact.scene_outline)}个场景")
-            await push_thinking_step("round_4", "📝 结构规划", "completed",
+            await push_round("round_4", "📝 结构规划", "completed",
                 f"{structure_thought} 接下来拆解具体执行任务...")
             await asyncio.sleep(0.3)
             
             # ===== 第五轮：任务拆解 =====
-            await push_thinking_step("round_5", "📋 任务拆解", "running")
+            await push_round("round_5", "📋 任务拆解", "running")
             await push_progress(5, TOTAL_ROUNDS, "生成执行步骤...", "planning")
             logger.info("📋 第5轮：任务拆解...")
             
             artifact.tasks = await self._decompose_tasks(artifact)
             
-            await push_thinking_step("round_5", "📋 任务拆解", "completed",
+            await push_round("round_5", "📋 任务拆解", "completed",
                 f"拆解为 {len(artifact.tasks)} 个任务。进行最终验证...")
             await asyncio.sleep(0.3)
             
             # ===== 第六轮：自我验证 =====
-            await push_thinking_step("round_6", "✅ 自我验证", "running")
+            await push_round("round_6", "✅ 自我验证", "running")
             await push_progress(6, TOTAL_ROUNDS, "检查计划完整性...", "planning")
             logger.info("✅ 第6轮：自我验证...")
             
@@ -268,12 +281,12 @@ class PlannerSubagent:
             validation_thought = validation.get("_thought", "验证完成")
             
             if not validation.get("valid", True):
-                await push_thinking_step("round_6", "✅ 自我验证", "running", "发现问题，正在修正...")
+                await push_round("round_6", "✅ 自我验证", "running", "发现问题，正在修正...")
                 artifact = await self._refine_plan(artifact, validation.get("issues", []))
-                await push_thinking_step("round_6", "✅ 自我验证", "completed", 
+                await push_round("round_6", "✅ 自我验证", "completed", 
                     f"{validation_thought} 计划已修正，共{len(artifact.tasks)}个执行任务。")
             else:
-                await push_thinking_step("round_6", "✅ 自我验证", "completed", 
+                await push_round("round_6", "✅ 自我验证", "completed", 
                     f"{validation_thought} 请确认是否开始创作。")
             
             # 保存 Artifact
@@ -281,9 +294,6 @@ class PlannerSubagent:
             
             # 🔥 推送完成进度
             await push_progress(TOTAL_ROUNDS, TOTAL_ROUNDS, "规划完成，等待确认", "planning")
-            
-            # 🔥 任务块完成
-            await push_task_block("planning_block", "📋 创作规划", "completed", "planning")
             
             # 🔥 更新任务卡片
             await push_task_card(

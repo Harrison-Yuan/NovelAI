@@ -523,3 +523,80 @@ async def push_task_boundary(
     
     await push_sse_event("task_boundary", data)
 
+
+# ==================== 执行块推送（顺序独立展示）====================
+
+# 全局块ID计数器（每个会话独立）
+_block_counters: Dict[str, int] = {}
+
+
+def get_next_block_id(session_id: str = "default") -> str:
+    """
+    获取下一个执行块ID
+    
+    Args:
+        session_id: 会话ID
+        
+    Returns:
+        唯一的块ID
+    """
+    global _block_counters
+    if session_id not in _block_counters:
+        _block_counters[session_id] = 0
+    _block_counters[session_id] += 1
+    return f"block_{session_id}_{_block_counters[session_id]}"
+
+
+def reset_block_counter(session_id: str = "default"):
+    """重置会话的块计数器"""
+    global _block_counters
+    _block_counters[session_id] = 0
+
+
+async def push_execution_block(
+    block_id: str,
+    block_type: str,
+    title: str,
+    status: str = "running",
+    content: Optional[str] = None,
+    delta: Optional[str] = None,
+    tool_name: Optional[str] = None,
+    tool_args: Optional[Dict[str, Any]] = None,
+    tool_result: Optional[Dict[str, Any]] = None
+):
+    """
+    推送执行块事件（顺序独立展示）
+    
+    每个执行步骤都是独立块，永不聚合。
+    
+    Args:
+        block_id: 块ID（新块用 get_next_block_id()，更新用同一ID）
+        block_type: 块类型（thinking / tool_call / output）
+        title: 块标题
+        status: 状态（running / completed / failed）
+        content: 完整内容（替换）
+        delta: 增量内容（追加）
+        tool_name: 工具名称（tool_call 类型）
+        tool_args: 工具参数（tool_call 类型）
+        tool_result: 工具结果（tool_call 完成时）
+    """
+    data = {
+        "block_id": block_id,
+        "block_type": block_type,  # 🔥 改用 block_type 避免覆盖事件类型
+        "title": title,
+        "status": status
+    }
+    
+    if content is not None:
+        data["content"] = content
+    if delta is not None:
+        data["delta"] = delta
+    if tool_name:
+        data["tool_name"] = tool_name
+    if tool_args:
+        data["tool_args"] = tool_args
+    if tool_result:
+        data["tool_result"] = tool_result
+    
+    logger.info(f"📦 [EXECUTION_BLOCK] block_id={block_id}, type={block_type}, status={status}")
+    await push_sse_event("execution_block", data)

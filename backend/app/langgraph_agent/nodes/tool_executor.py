@@ -17,7 +17,9 @@ from app.langgraph_agent.sse_helper import (
     push_status,
     push_tool_start,
     push_tool_result,
-    get_result_summary
+    get_result_summary,
+    push_execution_block,
+    get_next_block_id
 )
 
 logger = get_logger(__name__)
@@ -469,17 +471,35 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             "task_description": current_task.get("description", "")
         }
         
+        # 🔥 使用执行块推送工具调用开始
+        tool_block_id = get_next_block_id(session_id)
+        await push_execution_block(
+            block_id=tool_block_id,
+            block_type="tool_call",
+            title=f"🔧 {tool_name}",
+            status="running",
+            tool_name=tool_name,
+            tool_args=tool_args,
+            content=current_task.get("description", "")
+        )
+        
         # 执行工具（记录执行时间）
         start_time = time.time()
         result = await registry.execute(tool_name, tool_args)
         duration_ms = int((time.time() - start_time) * 1000)
         
-        # 🔥 Cursor 风格：推送工具结果
-        await push_tool_result(
-            tool_call_id=current_task.get("task_id", str(current_index)),
-            status="success" if result.success else "failed",
-            result_summary=get_result_summary(result),
-            duration_ms=duration_ms
+        # 🔥 使用执行块推送工具结果
+        await push_execution_block(
+            block_id=tool_block_id,
+            block_type="tool_call",
+            title=f"🔧 {tool_name}",
+            status="completed" if result.success else "failed",
+            tool_name=tool_name,
+            tool_result={
+                "success": result.success,
+                "message": get_result_summary(result)
+            },
+            content=get_result_summary(result)
         )
         
         

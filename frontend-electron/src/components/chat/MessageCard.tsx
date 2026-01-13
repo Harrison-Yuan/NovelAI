@@ -1,18 +1,16 @@
 /**
  * 消息卡片组件 - 展示完整的 Agent 回复
- * 包含分步思考过程、进度条、工具执行、最终总结
+ * 包含执行块、进度条、最终总结
  */
 
-import { Wrench, CheckCircle2, XCircle, AlertCircle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
 import { TokenIcon } from '../ui/StatusIcons'
 import { ArtifactCard } from './ArtifactCard'
-import { ThinkingSteps } from './ThinkingSteps'
-import { TaskBlock } from './TaskBlock'
 import { ProgressBar } from './ProgressBar'
+import { ExecutionBlockList } from './ExecutionBlock'
 
 interface MessageCardProps {
   message: ChatMessage
@@ -24,7 +22,6 @@ export function MessageCard({ message }: MessageCardProps) {
   const {
     content,
     phases = [],
-    toolExecutions = [],
     isStreaming = false,
     timestamp,
     tokens_used = 0,
@@ -73,30 +70,9 @@ export function MessageCard({ message }: MessageCardProps) {
           </div>
         )}
 
-        {/* 🔥 任务块展示（Antigravity 风格） */}
-        {message.taskBlocks && message.taskBlocks.length > 0 ? (
-          <div className="space-y-3">
-            {message.taskBlocks.map(block => (
-              <TaskBlock
-                key={block.block_id}
-                blockId={block.block_id}
-                title={block.title}
-                status={block.status}
-                mode={block.mode}
-                steps={block.steps || []}
-                isStreaming={isStreaming && block.status === 'running'}
-              />
-            ))}
-          </div>
-        ) : (
-          /* 🔥 兼容：无任务块时直接展示 thinkingSteps */
-          message.thinkingSteps && message.thinkingSteps.length > 0 && (
-            <ThinkingSteps
-              steps={message.thinkingSteps}
-              isStreaming={isStreaming}
-              startTime={message.thinkingStartTime}
-            />
-          )
+        {/* 🔥 执行块展示（顺序独立展示） */}
+        {message.executionBlocks && message.executionBlocks.length > 0 && (
+          <ExecutionBlockList blocks={message.executionBlocks} />
         )}
 
         {/* 🔥 进度条（在 Progress Updates 下方） */}
@@ -110,56 +86,7 @@ export function MessageCard({ message }: MessageCardProps) {
           />
         )}
 
-        {/* 工具执行列表 - 按顺序展示 */}
-        {toolExecutions.map((tool, index) => (
-          <div
-            key={`${tool.tool_name}-${tool.step}-${index}`}
-            className="flex items-start gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800"
-          >
-            {/* 状态图标 */}
-            <div className="flex-shrink-0 mt-0.5">
-              {tool.status === 'completed' && <CheckCircle2 size={14} className="text-green-600" />}
-              {tool.status === 'failed' && <XCircle size={14} className="text-red-600" />}
-              {tool.status === 'failed_then_corrected' && <AlertCircle size={14} className="text-yellow-600" />}
-            </div>
-
-            {/* 内容 */}
-            <div className="flex-1 min-w-0">
-              {/* 第一行：工具名称 + 时间戳 */}
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-medium text-blue-700 dark:text-blue-300 flex items-center gap-1">
-                  <Wrench size={12} />
-                  {tool.tool_display}
-                </span>
-                {tool.timestamp && (
-                  <span className="text-blue-500/70 dark:text-blue-400/70">
-                    {new Date(tool.timestamp).toLocaleTimeString()}
-                  </span>
-                )}
-                {tool.duration_ms && (
-                  <span className="text-gray-400">
-                    {(tool.duration_ms / 1000).toFixed(1)}s
-                  </span>
-                )}
-              </div>
-
-              {/* 第二行：结果摘要 */}
-              {tool.observation && (
-                <div className="mt-0.5 text-sm text-gray-700 dark:text-gray-300 truncate">
-                  {tool.observation}
-                </div>
-              )}
-
-              {/* 纠正信息（如有） */}
-              {tool.correction && (
-                <div className="mt-1 p-1.5 bg-yellow-50 dark:bg-yellow-900/20 rounded text-xs border border-yellow-200 dark:border-yellow-800">
-                  <span className="font-medium text-yellow-700 dark:text-yellow-300">自动纠正：</span>
-                  <span className="text-yellow-600 dark:text-yellow-400">{tool.correction.reasoning}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
+        {/* 🔥 旧版 toolExecutions 已废弃，统一使用 executionBlocks */}
 
         {/* 🔥 Artifact 卡片（Planning Mode） */}
         {message.artifact && (
