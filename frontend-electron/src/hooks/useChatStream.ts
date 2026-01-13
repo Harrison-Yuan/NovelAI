@@ -152,37 +152,39 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
 
         const stepData = event as any
-        const existingStepIndex = currentMessageRef.current.thinkingSteps?.findIndex(
-          s => s.step_id === stepData.step_id
-        ) ?? -1
 
-        if (existingStepIndex >= 0) {
-          // 更新现有步骤
-          setCurrentMessage(prev => {
-            if (!prev?.thinkingSteps) return prev
-            const newSteps = [...prev.thinkingSteps]
-            newSteps[existingStepIndex] = {
-              ...newSteps[existingStepIndex],
+        // 🔥 修复竞态条件：在 setCurrentMessage 回调内部查找和更新
+        setCurrentMessage(prev => {
+          if (!prev) return prev
+
+          const existingSteps = prev.thinkingSteps || []
+          const existingIndex = existingSteps.findIndex(s => s.step_id === stepData.step_id)
+
+          if (existingIndex >= 0) {
+            // 更新现有步骤
+            const newSteps = [...existingSteps]
+            newSteps[existingIndex] = {
+              ...newSteps[existingIndex],
               status: stepData.status,
-              detail: stepData.detail || newSteps[existingStepIndex].detail
+              detail: stepData.detail || newSteps[existingIndex].detail
             }
             return { ...prev, thinkingSteps: newSteps }
-          })
-        } else {
-          // 添加新步骤
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            thinkingSteps: [...(prev.thinkingSteps || []), {
-              step_id: stepData.step_id,
-              step_name: stepData.step_name,
-              status: stepData.status,
-              detail: stepData.detail,
-              timestamp: stepData.timestamp
-            }]
-          } : prev)
-        }
+          } else {
+            // 添加新步骤
+            return {
+              ...prev,
+              thinkingSteps: [...existingSteps, {
+                step_id: stepData.step_id,
+                step_name: stepData.step_name,
+                status: stepData.status,
+                detail: stepData.detail,
+                timestamp: stepData.timestamp
+              }]
+            }
+          }
+        })
 
-        // 同步更新 ref
+        // 同步更新 ref（简化为只存储最新状态）
         if (currentMessageRef.current) {
           const steps = currentMessageRef.current.thinkingSteps || []
           const idx = steps.findIndex(s => s.step_id === stepData.step_id)

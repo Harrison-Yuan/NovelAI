@@ -1,5 +1,6 @@
 /**
  * 思考步骤组件 - 分步展示 Agent 思考过程
+ * 每个步骤独立显示，有入场动画
  */
 
 import { Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight, Brain } from 'lucide-react'
@@ -17,18 +18,17 @@ export function ThinkingSteps({ steps, isStreaming = false }: ThinkingStepsProps
     if (!steps || steps.length === 0) return null
 
     return (
-        <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+        <div className="space-y-2">
+            {/* 标题栏 */}
             <button
                 onClick={() => setIsCollapsed(!isCollapsed)}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-between text-sm font-medium transition-colors"
+                className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
             >
-                <div className="flex items-center gap-2">
-                    <Brain size={16} className="text-purple-600 dark:text-purple-400" />
-                    <span>思考过程</span>
-                    {isStreaming && (
-                        <Loader2 className="w-3 h-3 animate-spin text-purple-500" />
-                    )}
-                </div>
+                <Brain size={16} className="text-purple-600 dark:text-purple-400" />
+                <span className="font-medium">思考过程</span>
+                {isStreaming && (
+                    <Loader2 className="w-3 h-3 animate-spin text-purple-500" />
+                )}
                 {isCollapsed ? (
                     <ChevronRight className="w-4 h-4" />
                 ) : (
@@ -36,33 +36,50 @@ export function ThinkingSteps({ steps, isStreaming = false }: ThinkingStepsProps
                 )}
             </button>
 
+            {/* 步骤列表 - 每个步骤独立显示 */}
             {!isCollapsed && (
-                <div className="px-3 py-2 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 space-y-2">
+                <div className="space-y-2 pl-2 border-l-2 border-purple-200 dark:border-purple-800">
                     {steps.map((step, index) => (
                         <div
                             key={step.step_id || index}
-                            className="flex items-start gap-2 text-sm"
+                            className="flex items-start gap-3 py-1.5 message-fade-in"
+                            style={{ animationDelay: `${index * 50}ms` }}
                         >
                             {/* 状态图标 */}
                             <div className="flex-shrink-0 mt-0.5">
                                 {step.status === 'running' && (
-                                    <Loader2 size={14} className="animate-spin text-blue-500" />
+                                    <div className="relative">
+                                        <div className="w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center">
+                                            <Loader2 size={12} className="animate-spin text-blue-600 dark:text-blue-400" />
+                                        </div>
+                                        {/* 脉冲动画 */}
+                                        <div className="absolute inset-0 w-5 h-5 rounded-full bg-blue-400 animate-ping opacity-20" />
+                                    </div>
                                 )}
                                 {step.status === 'completed' && (
-                                    <CheckCircle2 size={14} className="text-green-500" />
+                                    <div className="w-5 h-5 rounded-full bg-green-100 dark:bg-green-900/50 flex items-center justify-center">
+                                        <CheckCircle2 size={12} className="text-green-600 dark:text-green-400" />
+                                    </div>
                                 )}
                                 {step.status === 'failed' && (
-                                    <XCircle size={14} className="text-red-500" />
+                                    <div className="w-5 h-5 rounded-full bg-red-100 dark:bg-red-900/50 flex items-center justify-center">
+                                        <XCircle size={12} className="text-red-600 dark:text-red-400" />
+                                    </div>
                                 )}
                             </div>
 
                             {/* 内容 */}
                             <div className="flex-1 min-w-0">
-                                <div className="font-medium text-gray-700 dark:text-gray-300">
+                                <div className={`text-sm font-medium ${step.status === 'running'
+                                    ? 'text-blue-700 dark:text-blue-300'
+                                    : step.status === 'completed'
+                                        ? 'text-gray-700 dark:text-gray-300'
+                                        : 'text-red-700 dark:text-red-300'
+                                    }`}>
                                     {step.step_name}
                                 </div>
                                 {step.detail && (
-                                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
                                         {step.detail}
                                     </div>
                                 )}
