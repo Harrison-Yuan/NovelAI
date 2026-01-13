@@ -1526,6 +1526,23 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
             
             logger.info("📋 进入 Planning Mode，等待用户确认")
             
+            # 🔥 保存计划到文件系统
+            from app.langgraph_agent.plan_manager import get_plan_manager
+            plan_manager = get_plan_manager()
+            session_id = core.get("session_id", "default")
+            saved_path = plan_manager.save_plan(
+                session_id=session_id,
+                plan_document=plan_doc,
+                tasks=[t.dict() for t in tasks],
+                metadata={
+                    "user_input": user_input,
+                    "understanding": understanding,
+                    "strategy": strategy
+                }
+            )
+            if saved_path:
+                logger.info(f"📁 计划已保存到: {saved_path}")
+            
             # 更新core状态（设置等待确认）
             updated_state = update_core(state,
                 tasks=[t.dict() for t in tasks],
