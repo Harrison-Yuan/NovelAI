@@ -570,12 +570,16 @@ class AnalysisAndPlanning:
             # 推送规划状态
             await push_status("planning", "正在规划任务...")
             
-            # 流式获取规划结果（不推送给用户，内部 JSON 格式）
+            # 🔥 推送思考步骤开始（可读文本，非 JSON）
+            await push_thinking_step("fast_planning", "📋 快速规划", "running", 
+                f"正在分析请求: {user_input[:50]}...")
+            
+            # 流式获取规划结果（内部 JSON 格式，不直接推送原始内容）
             full_response = ""
             # 🔥 传递 session_id 以便记录 token 统计
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
-                # 不推送给用户（内部 JSON 格式）
+                # 内部处理，不推送原始 JSON 给用户
             
             # 解析JSON响应
             content = full_response.strip()
@@ -622,14 +626,13 @@ class AnalysisAndPlanning:
             logger.info(f"   策略: {result['strategy'].get('approach')}")
             logger.info(f"   任务数: {len(result.get('tasks', []))}")
             
-            # 不在这里推送规划结果，因为tasks还是原始字典格式
-            # 主节点函数会在转换为Task对象后推送
-            # await push_planning({
-            #     "tasks": result.get('tasks', []),
-            #     "strategy": result['strategy'].get('approach', ''),
-            #     "reasoning": result.get('reasoning', '')
-            # })
-
+            # 🔥 推送规划完成的思考步骤（可读摘要）
+            user_goal = result['understanding'].get('user_goal', user_input[:50])
+            strategy = result['strategy'].get('approach', '默认策略')
+            task_count = len(result.get('tasks', []))
+            await push_thinking_step("fast_planning", "📋 快速规划", "completed", 
+                f"目标: {user_goal[:60]}... 策略: {strategy[:40]}... 拆解为 {task_count} 个任务")
+            
             
             return result
             
