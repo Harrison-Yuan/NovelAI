@@ -127,9 +127,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const delta = (event as any).delta
         if (delta) {
           // 只在第一次收到思考内容时打印，避免刷屏
-          if (!currentMessageRef.current.thinkingProcess) {
+          if (!currentMessageRef.current?.thinkingProcess) {
             console.log('💭 开始接收思考过程...')
           }
+
+          // 🔥 同步更新 ref（确保后续事件能读取到最新状态）
+          if (currentMessageRef.current) {
+            currentMessageRef.current.thinkingProcess =
+              (currentMessageRef.current.thinkingProcess || '') + delta
+          }
+
           setCurrentMessage(prev => prev ? {
             ...prev,
             thinkingProcess: (prev.thinkingProcess || '') + delta
