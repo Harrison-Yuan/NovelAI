@@ -149,6 +149,7 @@ class PlannerSubagent:
             
             await push_thinking_step("round_1", "📖 理解意图", "completed", 
                 f"目标: {artifact.main_plot[:30]}..." if artifact.main_plot else "意图分析完成")
+            await asyncio.sleep(0.3)  # 🔥 确保前端能看到步骤完成后再切换到下一步
             
             # ===== 第二轮：查询上下文 =====
             await push_thinking_step("round_2", "🔍 查询上下文", "running")
@@ -162,6 +163,7 @@ class PlannerSubagent:
             
             await push_thinking_step("round_2", "🔍 查询上下文", "completed",
                 f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔")
+            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
             
             # ===== 第三轮：冲突预检 =====
             await push_thinking_step("round_3", "⚠️ 冲突预检", "running")
@@ -174,6 +176,7 @@ class PlannerSubagent:
             
             conflict_detail = f"发现 {len(artifact.potential_conflicts)} 个潜在冲突" if artifact.potential_conflicts else "未发现冲突"
             await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", conflict_detail)
+            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
             
             # ===== 第四轮：结构规划 =====
             await push_thinking_step("round_4", "📝 结构规划", "running")
@@ -187,6 +190,7 @@ class PlannerSubagent:
             
             await push_thinking_step("round_4", "📝 结构规划", "completed",
                 f"规划了 {len(artifact.scene_outline)} 个场景")
+            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
             
             # ===== 第五轮：任务拆解 =====
             await push_thinking_step("round_5", "📋 任务拆解", "running")
@@ -197,6 +201,7 @@ class PlannerSubagent:
             
             await push_thinking_step("round_5", "📋 任务拆解", "completed",
                 f"拆解为 {len(artifact.tasks)} 个任务")
+            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
             
             # ===== 第六轮：自我验证 =====
             await push_thinking_step("round_6", "✅ 自我验证", "running")
