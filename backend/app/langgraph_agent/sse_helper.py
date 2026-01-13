@@ -12,6 +12,54 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+# ==================== SSE 事件格式化函数 ====================
+
+def sse_event(event_type: str, **kwargs) -> str:
+    """
+    生成 SSE 事件 - 只接受基本类型
+    
+    Args:
+        event_type: 事件类型
+        **kwargs: 事件数据字段
+        
+    Returns:
+        格式化的 SSE 事件字符串
+    """
+    event_data = {
+        "type": event_type,
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # 只添加可序列化的字段
+    for key, value in kwargs.items():
+        if value is None:
+            continue
+        # 只接受基本类型和简单容器
+        if isinstance(value, (str, int, float, bool)):
+            event_data[key] = value
+        elif isinstance(value, (list, dict)):
+            # 尝试序列化，失败则跳过
+            try:
+                json.dumps(value)
+                event_data[key] = value
+            except (TypeError, ValueError) as e:
+                logger.warning(f"Skipping non-serializable field {key}: {e}")
+                continue
+        else:
+            # 其他类型转为字符串
+            event_data[key] = str(value)
+    
+    try:
+        return f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+    except Exception as e:
+        logger.error(f"Failed to serialize SSE event: {e}")
+        error_data = {
+            "type": "error",
+            "timestamp": datetime.now().isoformat(),
+            "error": f"Serialization failed: {str(e)}"
+        }
+        return f"data: {json.dumps(error_data)}\n\n"
+
 # ==================== 工具显示名称映射 ====================
 
 TOOL_DISPLAY_NAMES = {
