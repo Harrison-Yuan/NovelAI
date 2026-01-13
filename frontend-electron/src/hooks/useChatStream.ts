@@ -240,6 +240,58 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
+      case 'stage_summary':
+        // 🔥 阶段性思考结果
+        if (!currentMessageRef.current) {
+          const newMessage: ChatMessage = {
+            id: `msg_${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            timestamp: event.timestamp || new Date().toISOString(),
+            isStreaming: true,
+            thinkingSteps: [],
+            phases: [],
+            toolExecutions: []
+          }
+          setCurrentMessage(newMessage)
+          currentMessageRef.current = newMessage
+        }
+
+        const summaryData = event as any
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          stageSummary: summaryData.summary
+        } : prev)
+        break
+
+      case 'task_card':
+        // 🔥 任务卡片
+        if (!currentMessageRef.current) {
+          const newMessage: ChatMessage = {
+            id: `msg_${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            timestamp: event.timestamp || new Date().toISOString(),
+            isStreaming: true,
+            thinkingSteps: [],
+            phases: [],
+            toolExecutions: []
+          }
+          setCurrentMessage(newMessage)
+          currentMessageRef.current = newMessage
+        }
+
+        const cardData = event as any
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          taskCard: {
+            title: cardData.title,
+            summary: cardData.summary,
+            files_edited: cardData.files_edited
+          }
+        } : prev)
+        break
+
       case 'tool_start':
         // 新格式：工具开始执行 - 保存工具信息供 tool_result 使用
         if (!currentMessageRef.current) break

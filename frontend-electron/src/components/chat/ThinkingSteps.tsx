@@ -1,9 +1,9 @@
 /**
- * 思考步骤组件 - 分步展示 Agent 思考过程
- * 每个步骤独立显示，有入场动画
+ * 思考步骤组件 - Antigravity 风格的 Progress Updates
+ * 带编号、可展开/收起
  */
 
-import { Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight, Brain } from 'lucide-react'
+import { Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { type ThinkingStep } from '@/types/chat.types'
 
@@ -18,70 +18,67 @@ export function ThinkingSteps({ steps, isStreaming = false }: ThinkingStepsProps
     if (!steps || steps.length === 0) return null
 
     return (
-        <div className="space-y-2">
-            {/* 标题栏 */}
-            <button
-                onClick={() => setIsCollapsed(!isCollapsed)}
-                className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
-            >
-                <Brain size={16} className="text-purple-600 dark:text-purple-400" />
-                <span className="font-medium">思考过程</span>
-                {isStreaming && (
-                    <Loader2 className="w-3 h-3 animate-spin text-purple-500" />
+        <div className="space-y-1">
+            {/* 标题栏 - Progress Updates 风格 */}
+            <div className="flex items-center justify-between text-sm">
+                <button
+                    onClick={() => setIsCollapsed(!isCollapsed)}
+                    className="flex items-center gap-2 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+                >
+                    <span className="font-medium">Progress Updates</span>
+                    {isStreaming && (
+                        <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
+                    )}
+                    {isCollapsed ? (
+                        <ChevronRight className="w-4 h-4" />
+                    ) : (
+                        <ChevronDown className="w-4 h-4" />
+                    )}
+                </button>
+                {!isCollapsed && (
+                    <button
+                        className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                        onClick={() => setIsCollapsed(true)}
+                    >
+                        Collapse
+                    </button>
                 )}
-                {isCollapsed ? (
-                    <ChevronRight className="w-4 h-4" />
-                ) : (
-                    <ChevronDown className="w-4 h-4" />
-                )}
-            </button>
+            </div>
 
-            {/* 步骤列表 - 每个步骤独立显示 */}
+            {/* 步骤列表 - 带编号 */}
             {!isCollapsed && (
-                <div className="space-y-2 pl-2 border-l-2 border-purple-200 dark:border-purple-800">
+                <div className="space-y-1.5">
                     {steps.map((step, index) => (
                         <div
                             key={step.step_id || index}
-                            className="flex items-start gap-3 py-1.5 message-fade-in"
+                            className="flex items-start gap-3 py-1 message-fade-in"
                             style={{ animationDelay: `${index * 50}ms` }}
                         >
-                            {/* 状态图标 */}
-                            <div className="flex-shrink-0 mt-0.5">
-                                {step.status === 'running' && (
-                                    <div className="relative">
-                                        <div className="w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center">
-                                            <Loader2 size={12} className="animate-spin text-blue-600 dark:text-blue-400" />
-                                        </div>
-                                        {/* 脉冲动画 */}
-                                        <div className="absolute inset-0 w-5 h-5 rounded-full bg-blue-400 animate-ping opacity-20" />
-                                    </div>
-                                )}
-                                {step.status === 'completed' && (
-                                    <div className="w-5 h-5 rounded-full bg-green-100 dark:bg-green-900/50 flex items-center justify-center">
-                                        <CheckCircle2 size={12} className="text-green-600 dark:text-green-400" />
-                                    </div>
-                                )}
-                                {step.status === 'failed' && (
-                                    <div className="w-5 h-5 rounded-full bg-red-100 dark:bg-red-900/50 flex items-center justify-center">
-                                        <XCircle size={12} className="text-red-600 dark:text-red-400" />
-                                    </div>
-                                )}
-                            </div>
+                            {/* 编号 */}
+                            <span className="flex-shrink-0 w-5 text-sm text-gray-400 dark:text-gray-500 text-right">
+                                {index + 1}
+                            </span>
 
                             {/* 内容 */}
-                            <div className="flex-1 min-w-0">
-                                <div className={`text-sm font-medium ${step.status === 'running'
-                                    ? 'text-blue-700 dark:text-blue-300'
-                                    : step.status === 'completed'
+                            <div className="flex-1 min-w-0 flex items-center gap-2">
+                                <span className={`text-sm ${step.status === 'running'
                                         ? 'text-gray-700 dark:text-gray-300'
-                                        : 'text-red-700 dark:text-red-300'
+                                        : step.status === 'completed'
+                                            ? 'text-gray-600 dark:text-gray-400'
+                                            : 'text-red-600 dark:text-red-400'
                                     }`}>
                                     {step.step_name}
-                                </div>
-                                {step.detail && (
-                                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
-                                        {step.detail}
-                                    </div>
+                                </span>
+
+                                {/* 状态图标 */}
+                                {step.status === 'running' && (
+                                    <Loader2 size={12} className="animate-spin text-blue-500 flex-shrink-0" />
+                                )}
+                                {step.status === 'completed' && (
+                                    <CheckCircle2 size={12} className="text-green-500 flex-shrink-0" />
+                                )}
+                                {step.status === 'failed' && (
+                                    <XCircle size={12} className="text-red-500 flex-shrink-0" />
                                 )}
                             </div>
                         </div>

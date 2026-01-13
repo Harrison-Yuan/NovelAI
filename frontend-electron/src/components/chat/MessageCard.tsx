@@ -47,6 +47,36 @@ export function MessageCard({ message }: MessageCardProps) {
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
+        {/* 🔥 阶段性思考结果 - 展示 Agent 当前理解 */}
+        {message.stageSummary && (
+          <div className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
+            {message.stageSummary}
+          </div>
+        )}
+
+        {/* 🔥 任务卡片 */}
+        {message.taskCard && (
+          <div className="bg-gray-800 dark:bg-gray-900 rounded-lg overflow-hidden border border-gray-700">
+            <div className="px-4 py-3">
+              <div className="font-semibold text-white">{message.taskCard.title}</div>
+              <div className="text-sm text-gray-400 mt-1">{message.taskCard.summary}</div>
+            </div>
+            {message.taskCard.files_edited && message.taskCard.files_edited.length > 0 && (
+              <div className="px-4 py-2 bg-gray-900/50 border-t border-gray-700">
+                <div className="text-xs text-gray-500 mb-1">Files Edited</div>
+                <div className="flex flex-wrap gap-2">
+                  {message.taskCard.files_edited.map(file => (
+                    <span key={file} className="text-sm text-teal-400 flex items-center gap-1">
+                      <span className="text-teal-500">🐍</span>
+                      {file}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 🔥 分步思考过程（新版） */}
         {message.thinkingSteps && message.thinkingSteps.length > 0 && (
           <ThinkingSteps steps={message.thinkingSteps} isStreaming={isStreaming} />

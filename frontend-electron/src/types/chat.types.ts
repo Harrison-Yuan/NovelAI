@@ -76,6 +76,16 @@ export interface ChatMessage {
     message?: string
     phase?: string
   }
+
+  // 🔥 阶段性思考结果
+  stageSummary?: string
+
+  // 🔥 任务卡片
+  taskCard?: {
+    title: string
+    summary: string
+    files_edited?: string[]
+  }
 }
 
 // 🔥 思考步骤（分步展示）
