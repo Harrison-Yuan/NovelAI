@@ -116,7 +116,26 @@ class PlannerSubagent:
                     artifact.chapter_order = int(match.group(1))
                     logger.info(f"📌 从请求中提取章节号: {artifact.chapter_order}")
             
-            # 第二轮：查询上下文
+            # 🔥 终极后备：如果仍然没有章节号，从章节树获取最后一章+1
+            if artifact.chapter_order is None:
+                logger.info("⚠️ 未指定章节号，尝试获取章节总数...")
+                try:
+                    from app.tools.registry import get_tool_registry
+                    registry = get_tool_registry()
+                    tree_result = await registry.execute("get_chapter_tree", {})
+                    if tree_result.success and tree_result.data:
+                        total_chapters = tree_result.data.get("total_chapters", 0)
+                        if total_chapters > 0:
+                            artifact.chapter_order = total_chapters + 1
+                            artifact.main_plot = f"续写第{artifact.chapter_order}章"
+                            logger.info(f"📌 自动确定续写章节: 第{artifact.chapter_order}章（共{total_chapters}章）")
+                        else:
+                            artifact.chapter_order = 1
+                            artifact.main_plot = "创建第1章"
+                            logger.info("📌 作品无章节，创建第1章")
+                except Exception as e:
+                    logger.warning(f"获取章节树失败: {e}")
+                    artifact.chapter_order = 1  # 默认第1章
             logger.info("🔍 第2轮：查询上下文...")
             context_data = await self._gather_context(intent)
             artifact.characters = context_data.get("characters", [])
