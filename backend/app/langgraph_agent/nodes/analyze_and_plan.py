@@ -477,9 +477,23 @@ class AnalysisAndPlanning:
 
 ## 📤 输出格式
 
-请输出以下 JSON 格式：
+**重要：请严格按以下格式输出，先思考再规划！**
 
-```json
+首先，用 `<thinking>` 标签输出你的思考过程（自然语言，会展示给用户）：
+- 理解用户的核心需求
+- 分析需要哪些工具
+- 思考执行策略
+
+然后，用 `<plan>` 标签输出 JSON 格式的规划结果：
+
+```
+<thinking>
+我理解用户想要查询关于XXX的信息。
+首先需要使用搜索工具查找相关章节...
+然后获取具体内容进行分析...
+</thinking>
+
+<plan>
 {{
   "understanding": {{
     "user_goal": "用户的核心目标",
@@ -505,12 +519,62 @@ class AnalysisAndPlanning:
   ],
   "reasoning": "完整的推理过程"
 }}
+</plan>
 ```
 
 **注意**：
+- 必须先输出 `<thinking>` 再输出 `<plan>`
+- thinking 中用自然语言描述思考过程
 - 如果任务参数依赖前置任务结果，使用 `PLACEHOLDER_参数名_FROM_TASK_N` 格式
 - 如果需要了解某个工具的详细用法，先使用 get_tool_description
 - 如果需要查看项目规则，使用 search_memory_bank
+
+## 🔑 工具返回值说明 (extractable_values)
+
+每个工具执行后会返回 `extractable_values`，用于任务间传递数据：
+
+| 工具 | 可提取字段 |
+|------|----------|
+| `query_graph(type=entities)` | ENTITY_NAMES, CHAPTER_ID |
+| `query_graph(type=events)` | EVENT_IDS, CHAPTER_IDS, PARTICIPANT_NAMES |
+| `query_graph(type=semantic)` | CHAPTER_IDS, CHAPTER_ORDERS |
+| `query_graph(type=auto)` | ENTITY_NAMES, CHAPTER_IDS |
+| `get_chapter(mode=detail)` | CHAPTER_ID, CHAPTER_ORDER |
+| `get_chapter(mode=tree)` | TOTAL_CHAPTERS, LAST_CHAPTER_ORDER |
+
+## 🎯 可用工具列表（只有以下 9 个工具）
+
+### 统一查询工具
+| 工具 | 参数 | 说明 |
+|-----|------|------|
+| `query_graph` | query_type, name | 图查询。query_type: entities/events/relationships/conflicts/l1/semantic/auto |
+| `get_chapter` | mode, chapter_order | 获取章节。mode: detail/content/tail/tree |
+| `edit_chapter` | action, chapter_id, content | 编辑章节。action: create/update/delete/move/generate |
+
+### 上下文工具
+| 工具 | 参数 | 说明 |
+|-----|------|------|
+| `search_context` | source, action, query | 上下文搜索。source: memory_bank/history/tool_output |
+| `discover_tools` | action, tool_name | 工具发现。action: describe/list |
+| `get_writing_context` | mode, current_chapter | 写作上下文。mode: all/continuation/worldbible |
+
+### 独立工具
+| 工具 | 说明 |
+|-----|------|
+| `web_search` | 网络搜索 |
+| `code_interpreter` | 代码执行 |
+| `check_consistency` | 一致性检查 |
+
+## ⚠️ 已废弃工具（不要使用）
+以下工具已合并，**不再可用**：
+- ❌ `query_entities` → 用 `query_graph(query_type='entities', name='...')`
+- ❌ `query_events` → 用 `query_graph(query_type='events', name='...')`
+- ❌ `query_relationships` → 用 `query_graph(query_type='relationships', name='...')`
+- ❌ `search_chapters_semantic` → 用 `query_graph(query_type='semantic', name='...')`
+- ❌ `get_chapter_detail` → 用 `get_chapter(mode='detail', chapter_order=N)`
+- ❌ `get_chapter_tree` → 用 `get_chapter(mode='tree')`
+- ❌ `get_continuation_context` → 用 `get_writing_context(mode='continuation')`
+- ❌ `get_world_bible_context` → 用 `get_writing_context(mode='worldbible')`
 
 # ═══════════════════════════════════════════════════════════
 # Part 2: 当前工作流指南
@@ -570,19 +634,91 @@ class AnalysisAndPlanning:
             # 推送规划状态
             await push_status("planning", "正在规划任务...")
             
-            # 🔥 推送思考步骤开始（可读文本，非 JSON）
-            await push_thinking_step("fast_planning", "📋 快速规划", "running", 
-                f"正在分析请求: {user_input[:50]}...")
+            # 🔥 推送思考步骤开始
+            await push_thinking_step("fast_planning", "🧠 分析与规划", "running", 
+                f"正在分析: {user_input[:50]}...")
             
-            # 流式获取规划结果（内部 JSON 格式，不直接推送原始内容）
+            # 🔥 P0: 流式获取规划结果，只推送 <thinking> 标签内容
             full_response = ""
-            # 🔥 传递 session_id 以便记录 token 统计
+            thinking_start_idx = -1  # <thinking> 标签结束位置
+            pushed_length = 0        # 已推送的长度
+            thinking_ended = False
+            PUSH_THRESHOLD = 40
+            
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
-                # 内部处理，不推送原始 JSON 给用户
+                
+                # 如果 thinking 已结束，不再处理
+                if thinking_ended:
+                    continue
+                
+                # 🔥 检测 <thinking> 开始位置
+                if thinking_start_idx < 0:
+                    if "<thinking>" in full_response:
+                        thinking_start_idx = full_response.find("<thinking>") + len("<thinking>")
+                        logger.info(f"🧠 [STREAM] 检测到 <thinking>，起始位置: {thinking_start_idx}")
+                    continue
+                
+                # 🔥 提取 thinking 内容（从 start_idx 到当前）
+                thinking_content = full_response[thinking_start_idx:]
+                
+                # 检测 </thinking> 结束
+                if "</thinking>" in thinking_content:
+                    thinking_ended = True
+                    end_idx = thinking_content.find("</thinking>")
+                    thinking_content = thinking_content[:end_idx]
+                    # 推送剩余未推送的内容
+                    remaining = thinking_content[pushed_length:]
+                    if remaining.strip():
+                        logger.info(f"🧠 [STREAM] 结束，推送剩余 {len(remaining)} 字符")
+                        await push_thinking_step(
+                            step_id="fast_planning",
+                            step_name="🧠 分析与规划",
+                            status="running",
+                            delta=remaining
+                        )
+                    continue
+                
+                # 🔥 计算待推送的增量（只推送新内容）
+                new_content = thinking_content[pushed_length:]
+                if len(new_content) >= PUSH_THRESHOLD:
+                    logger.debug(f"🧠 [STREAM] 推送 {len(new_content)} 字符")
+                    await push_thinking_step(
+                        step_id="fast_planning",
+                        step_name="🧠 分析与规划",
+                        status="running",
+                        delta=new_content
+                    )
+                    pushed_length = len(thinking_content)  # 更新已推送长度
             
-            # 解析JSON响应
+            # 🔥 推送剩余内容
+            if thinking_start_idx >= 0 and not thinking_ended:
+                thinking_content = full_response[thinking_start_idx:]
+                remaining = thinking_content[pushed_length:]
+                if remaining.strip():
+                    await push_thinking_step(
+                        step_id="fast_planning",
+                        step_name="🧠 分析与规划",
+                        status="running",
+                        delta=remaining
+                    )
+            
+            # 🔥 调试：如果没找到 thinking 标签
+            if thinking_start_idx < 0:
+                logger.warning(f"⚠️ [STREAM] LLM 未输出 <thinking> 标签！响应前300字符: {full_response[:300]}")
+            
+            # 🔥 从 <plan> 标签中提取 JSON
             content = full_response.strip()
+            
+            # 尝试提取 <plan> 标签内容
+            plan_match = re.search(r'<plan>\s*([\s\S]*?)\s*</plan>', content)
+            if plan_match:
+                content = plan_match.group(1).strip()
+                logger.info("✅ 成功从 <plan> 标签提取 JSON")
+            else:
+                # 后备：移除 thinking 标签
+                logger.warning("⚠️ 未找到 <plan> 标签，尝试直接提取 JSON")
+                content = re.sub(r'<thinking>[\s\S]*?</thinking>', '', content).strip()
             
             # 移除markdown代码块
             if content.startswith("```"):
@@ -626,12 +762,14 @@ class AnalysisAndPlanning:
             logger.info(f"   策略: {result['strategy'].get('approach')}")
             logger.info(f"   任务数: {len(result.get('tasks', []))}")
             
-            # 🔥 推送规划完成的思考步骤（可读摘要）
+            # 🔥 推送规划完成（Antigravity 风格：不显示摘要，工具列表已体现规划）
             user_goal = result['understanding'].get('user_goal', user_input[:50])
             strategy = result['strategy'].get('approach', '默认策略')
             task_count = len(result.get('tasks', []))
-            await push_thinking_step("fast_planning", "📋 快速规划", "completed", 
-                f"目标: {user_goal[:60]}... 策略: {strategy[:40]}... 拆解为 {task_count} 个任务")
+            logger.info(f"📋 规划摘要: 目标={user_goal[:40]}... 策略={strategy[:30]}... 任务数={task_count}")
+            
+            # 🔥 只标记思考步骤完成（保留流式内容，不额外显示摘要）
+            await push_thinking_step("fast_planning", "🧠 分析与规划", "completed")
             
             
             return result

@@ -159,6 +159,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           const existingSteps = prev.thinkingSteps || []
           const existingIndex = existingSteps.findIndex(s => s.step_id === stepData.step_id)
 
+          let newMessage: ChatMessage
+
           if (existingIndex >= 0) {
             // 更新现有步骤
             const newSteps = [...existingSteps]
@@ -176,10 +178,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               status: stepData.status,
               detail: newDetail
             }
-            return { ...prev, thinkingSteps: newSteps }
+            newMessage = { ...prev, thinkingSteps: newSteps }
           } else {
             // 添加新步骤
-            return {
+            newMessage = {
               ...prev,
               thinkingSteps: [...existingSteps, {
                 step_id: stepData.step_id,
@@ -190,30 +192,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               }]
             }
           }
+
+          // 🔥 在回调内部同步 ref，确保使用同一份数据
+          currentMessageRef.current = newMessage
+          return newMessage
         })
 
-        // 同步更新 ref（也需要正确累积 delta）
-        if (currentMessageRef.current) {
-          const steps = currentMessageRef.current.thinkingSteps || []
-          const idx = steps.findIndex(s => s.step_id === stepData.step_id)
-          if (idx >= 0) {
-            // 🔥 修复：ref 同步也需要累积 delta
-            let newDetail = stepData.detail || steps[idx].detail
-            if (stepData.delta) {
-              newDetail = (steps[idx].detail || '') + stepData.delta
-            }
-            steps[idx] = { ...steps[idx], status: stepData.status, detail: newDetail }
-          } else {
-            steps.push({
-              step_id: stepData.step_id,
-              step_name: stepData.step_name,
-              status: stepData.status,
-              detail: stepData.delta || stepData.detail,
-              timestamp: stepData.timestamp
-            })
-          }
-          currentMessageRef.current.thinkingSteps = steps
-        }
+        // 🔥 同步更新 ref - 注意：不要重复累积 delta，直接使用 state 的最新值
+        // 这里需要在 setCurrentMessage 完成后等待 React 批处理
+        // 简化处理：ref 只在 state 更新回调中同步
+        // 移除独立的 ref 更新逻辑，避免重复累积
         break
 
       case 'progress':

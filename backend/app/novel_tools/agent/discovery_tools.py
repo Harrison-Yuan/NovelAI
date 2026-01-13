@@ -186,3 +186,46 @@ async def list_tools_by_category_tool(
             data={"categories": list(by_category.keys()), "total": len(TOOL_METADATA_REGISTRY)},
             message="\n".join(lines)
         )
+
+
+# ==================== 统一工具发现入口 ====================
+
+@tool(
+    name="discover_tools",
+    description="统一工具发现工具：获取工具描述或列出工具类别。通过 action 参数选择操作",
+    category="context"
+)
+async def discover_tools_tool(
+    action: str = "list",
+    tool_name: Optional[str] = None,
+    category: Optional[str] = None,
+    **kwargs
+) -> ToolResult:
+    """统一工具发现工具
+    
+    Args:
+        action: 操作类型
+            - "describe" - 获取工具详细描述（需要 tool_name）
+            - "list" - 列出工具（可选 category 过滤）
+        tool_name: 工具名称（action=describe 时需要）
+        category: 工具类别（action=list 时可选）
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    action = action.lower().strip()
+    
+    if action == "describe":
+        if not tool_name:
+            return ToolResult(success=False, error="获取描述需要 tool_name 参数")
+        return await get_tool_description_tool(tool_name=tool_name, **kwargs)
+    
+    elif action == "list":
+        return await list_tools_by_category_tool(category=category, **kwargs)
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知操作: {action}。支持的操作: describe, list"
+        )

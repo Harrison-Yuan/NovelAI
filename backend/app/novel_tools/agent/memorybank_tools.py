@@ -365,3 +365,88 @@ async def list_memory_bank_files_tool(
         data=results,
         message="\n".join(lines)
     )
+
+
+# ==================== 统一上下文搜索入口 ====================
+
+@tool(
+    name="search_context",
+    description="统一上下文搜索工具：搜索或读取项目规则、对话历史、工具输出。通过 source 参数选择数据源",
+    category="context"
+)
+async def search_context_tool(
+    source: str,
+    action: str = "search",
+    query: Optional[str] = None,
+    file_path: Optional[str] = None,
+    limit: int = 10,
+    **kwargs
+) -> ToolResult:
+    """统一上下文搜索工具
+    
+    通过 source 参数选择数据源，委托给对应的专用工具。
+    
+    Args:
+        source: 数据源类型
+            - "memory_bank" - 项目规则库
+            - "history" - 对话历史
+            - "tool_output" - 工具输出文件
+        action: 操作类型
+            - "search" - 搜索（需要 query）
+            - "read" - 读取（需要 file_path）
+            - "list" - 列出所有文件
+        query: 搜索关键词（action=search 时需要）
+        file_path: 文件路径（action=read 时需要）
+        limit: 返回数量限制
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    source = source.lower().strip()
+    action = action.lower().strip()
+    
+    # Memory-bank 操作
+    if source in ["memory_bank", "memorybank", "memory", "rules"]:
+        if action == "search":
+            if not query:
+                return ToolResult(success=False, error="搜索需要 query 参数")
+            return await search_memory_bank_tool(query=query, **kwargs)
+        elif action == "read":
+            if not file_path:
+                return ToolResult(success=False, error="读取需要 file_path 参数")
+            return await read_memory_bank_tool(file_path=file_path, **kwargs)
+        elif action == "list":
+            return await list_memory_bank_files_tool(**kwargs)
+        else:
+            return ToolResult(success=False, error=f"未知操作: {action}")
+    
+    # 对话历史操作
+    elif source in ["history", "chat", "conversation"]:
+        from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
+        if action == "search":
+            if not query:
+                return ToolResult(success=False, error="搜索需要 query 参数")
+            return await search_chat_history_tool(query=query, limit=limit, **kwargs)
+        elif action == "read":
+            return await read_chat_history_tool(file_path=file_path, **kwargs)
+        else:
+            return ToolResult(success=False, error=f"历史记录支持的操作: search, read")
+    
+    # 工具输出操作
+    elif source in ["tool_output", "output", "tool"]:
+        from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
+        if action == "read":
+            if not file_path:
+                return ToolResult(success=False, error="读取需要 file_path 参数")
+            return await read_tool_output_tool(file_name=file_path, **kwargs)
+        elif action == "list":
+            return await list_tool_outputs_tool(limit=limit, **kwargs)
+        else:
+            return ToolResult(success=False, error=f"工具输出支持的操作: read, list")
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知数据源: {source}。支持的源: memory_bank, history, tool_output"
+        )

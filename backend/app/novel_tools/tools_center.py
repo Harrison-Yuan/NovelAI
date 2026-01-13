@@ -125,6 +125,39 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         ]
     ),
     
+    # === 统一工具层（3个）===
+    "query_graph": ToolMetadata(
+        name="query_graph",
+        display_name="统一图查询",
+        description="统一图查询入口：查询实体、事件、关系、冲突。通过 query_type 参数选择查询类型",
+        category="统一工具层",
+        examples=[
+            "query_graph(query_type='entities', name='罗峰')",
+            "query_graph(query_type='events', name='罗峰')",
+            "query_graph(query_type='relationships', name='罗峰')"
+        ]
+    ),
+    "get_chapter": ToolMetadata(
+        name="get_chapter",
+        display_name="统一章节获取",
+        description="统一章节获取工具：获取章节内容、详情或尾部。通过 mode 参数选择获取方式",
+        category="统一工具层",
+        examples=[
+            "get_chapter(chapter_order=1, mode='detail')",
+            "get_chapter(chapter_order=10, mode='tail')"
+        ]
+    ),
+    "edit_chapter": ToolMetadata(
+        name="edit_chapter",
+        display_name="统一章节编辑",
+        description="统一章节编辑工具：创建、更新、删除或移动章节。通过 action 参数选择操作",
+        category="统一工具层",
+        examples=[
+            "edit_chapter(action='create', title='新章节')",
+            "edit_chapter(action='update', chapter_id='chapter_001', content='...')"
+        ]
+    ),
+    
     # === 辅助层（2个）===
     "web_search": ToolMetadata(
         name="web_search",
@@ -339,72 +372,54 @@ def register_all_tools():
         create_chapter,
         update_chapter_content,
         delete_chapter,
-        move_chapter
+        move_chapter,
+        get_chapter,        # 统一工具
+        edit_chapter        # 统一工具
     )
     from app.novel_tools.agent.graph_tools import (
         query_entities,
         query_relationships,
         query_events,
-        query_conflicts
+        query_conflicts,
+        query_graph         # 统一工具
     )
     from app.novel_tools.agent.l1_tools import query_chapter_l1_data
     from app.novel_tools.editor_api_tool import editor_api_tool
     from app.novel_tools.agent.search_tools import search_chapters_semantic
     from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
     from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
+    # 旧工具保留导入（供统一工具内部调用），但不注册
     from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
-    from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool
-    from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool
+    from app.novel_tools.agent.discovery_tools import get_tool_description_tool, list_tools_by_category_tool, discover_tools_tool
+    from app.novel_tools.agent.memorybank_tools import search_memory_bank_tool, read_memory_bank_tool, list_memory_bank_files_tool, search_context_tool
     from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
     from app.novel_tools.agent.consistency_tools import check_consistency_tool
-    from app.novel_tools.agent.context_tools import get_continuation_context_tool, get_chapter_tail_tool
+    from app.novel_tools.agent.context_tools import get_continuation_context_tool, get_chapter_tail_tool, get_writing_context_tool
     
     registry = get_tool_registry()
     
-    # 工具函数列表（20个核心工具）
+    # 🔥 最终精简工具列表（9个）
+    # 原则：统一工具优先，独立核心功能保留
     tool_functions = [
-        # 本地化章节层
-        get_chapter_tree,
-        get_chapter_content,
-        create_chapter,
-        update_chapter_content,
-        delete_chapter,
-        move_chapter,
-        # 章节查询层
-        get_chapter_detail,
-        # 图查询层
-        query_entities,
-        query_relationships,
-        query_events,
-        query_conflicts,
-        query_chapter_l1_data,
-        # 辅助层
-        web_search_tool,
-        code_interpreter_tool,
-        # 编辑器 API 层
-        editor_api_tool,
-        # 语义搜索层
-        search_chapters_semantic,
-        # World Bible 层
-        get_world_bible_context_tool,
-        generate_chapter_content_local_tool,
-        # Dynamic Context Discovery 层
-        search_chat_history_tool,
-        read_chat_history_tool,
-        get_tool_description_tool,
-        list_tools_by_category_tool,
-        # Memory-bank 动态发现
-        search_memory_bank_tool,
-        read_memory_bank_tool,
-        list_memory_bank_files_tool,
-        # 工具输出读取
-        read_tool_output_tool,
-        list_tool_outputs_tool,
-        # 一致性检查
-        check_consistency_tool,
-        # 续写上下文
-        get_continuation_context_tool,
-        get_chapter_tail_tool,
+        # === 统一工具层（6个统一入口）===
+        query_graph,                # 统一查询: entities/events/relationships/conflicts/l1/semantic/auto
+        get_chapter,                # 统一章节: detail/content/tail/tree
+        edit_chapter,               # 统一编辑: create/update/delete/move/generate
+        search_context_tool,        # 统一上下文搜索: memory_bank/history/tool_output
+        discover_tools_tool,        # 统一工具发现: describe/list
+        get_writing_context_tool,   # 统一写作上下文: all/continuation/worldbible
+        
+        # === 独立核心功能（3个不可合并）===
+        web_search_tool,            # 网络搜索
+        code_interpreter_tool,      # 代码执行
+        check_consistency_tool,     # 一致性检查
+        
+        # 以下工具已被合并到统一工具：
+        # - get_chapter_tree → get_chapter(mode='tree')
+        # - get_continuation_context → get_writing_context(mode='continuation')
+        # - get_world_bible_context → get_writing_context(mode='worldbible')
+        # - generate_chapter_content_local → edit_chapter(action='generate')
+        # - smart_search → query_graph(query_type='auto') ← Phase 3
     ]
     
     registered_count = 0

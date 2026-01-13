@@ -264,10 +264,20 @@ async def query_relationships(
         # 格式化输出
         message = _format_relationship_results(combined, person_name)
         
+        # 🔥 构建 extractable_values
+        extractable_values = {
+            "ENTITY_NAMES": list(set(
+                [r.get("source") for r in combined if r.get("source")] +
+                [r.get("target") for r in combined if r.get("target")]
+            )),
+            "RELATIONSHIP_TYPES": list(set([r.get("type") for r in combined if r.get("type")])),
+        }
+        
         return ToolResult(
             success=True,
             data={"relationships": combined[:limit], "source": "L1+Graph"},
-            message=message
+            message=message,
+            extractable_values=extractable_values
         )
     
     except Exception as e:
@@ -366,10 +376,21 @@ async def query_events(
         # 格式化输出
         message = _format_event_results(combined, participant)
         
+        # 🔥 构建 extractable_values
+        extractable_values = {
+            "EVENT_IDS": [e.get("id") for e in combined if e.get("id")][:limit],
+            "CHAPTER_IDS": list(set([e.get("chapter_id") for e in combined if e.get("chapter_id")])),
+            "PARTICIPANT_NAMES": list(set(
+                p for e in combined 
+                for p in (e.get("participants") or [])
+            ))[:20],
+        }
+        
         return ToolResult(
             success=True,
             data={"events": combined[:limit], "source": "L1+Graph"},
-            message=message
+            message=message,
+            extractable_values=extractable_values
         )
     
     except Exception as e:
@@ -425,10 +446,22 @@ async def query_conflicts(
         # 格式化输出
         message = graph_service.format_conflict_results(result)
         
+        # 🔥 构建 extractable_values
+        conflicts = result.get("conflicts", [])
+        extractable_values = {
+            "CONFLICT_IDS": [c.get("id") for c in conflicts if c.get("id")][:limit],
+            "CHAPTER_IDS": list(set([c.get("chapter_id") for c in conflicts if c.get("chapter_id")])),
+            "PARTICIPANT_NAMES": list(set(
+                p for c in conflicts 
+                for p in (c.get("participants") or [])
+            ))[:20],
+        }
+        
         return ToolResult(
             success=True,
             data=result,
-            message=message
+            message=message,
+            extractable_values=extractable_values
         )
     
     except Exception as e:
@@ -800,3 +833,173 @@ def _dedupe_relations(relations: List[dict]) -> List[dict]:
     
     return list(merged.values())
 
+
+# ==================== 统一图查询入口 ====================
+
+@tool(
+    name="query_graph",
+    description="统一图查询入口：查询实体、事件、关系、冲突。通过 query_type 参数选择查询类型"
+)
+async def query_graph(
+    query_type: str,
+    name: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    relationship_type: Optional[str] = None,
+    chapter_id: Optional[str] = None,
+    chapter_range: Optional[int] = None,
+    limit: int = 10,
+    **kwargs
+) -> ToolResult:
+    """统一图查询工具
+    
+    通过 query_type 参数选择查询类型，委托给对应的专用工具。
+    
+    Args:
+        query_type: 查询类型，可选值：
+            - "entities" - 查询实体（人物、地点、物品）
+            - "events" - 查询事件
+            - "relationships" - 查询人物关系
+            - "conflicts" - 查询矛盾冲突
+        name: 查询名称（实体名/参与者名）
+        entity_type: 实体类型（仅 entities 查询）
+        relationship_type: 关系类型（仅 relationships 查询）
+        chapter_id: 章节ID
+        chapter_range: 查询前N章（仅 events 查询）
+        limit: 返回数量限制
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    query_type = query_type.lower().strip()
+    
+    # 🔥 修复：处理参数别名，LLM 可能传 entity_name/participant_name 而非 name
+    if name is None:
+        name = kwargs.pop("entity_name", None) or kwargs.pop("participant_name", None) or kwargs.pop("query", None)
+    
+    # 🔥 清理 kwargs 中可能与下游工具冲突的参数
+    kwargs.pop("entity_name", None)
+    kwargs.pop("participant_name", None)
+    kwargs.pop("filters", None)  # 移除空 filters
+    
+    if query_type == "entities":
+        return await query_entities(
+            entity_name=name,
+            entity_type=entity_type,
+            chapter_id=chapter_id,
+            limit=limit,
+            **kwargs
+        )
+    
+    elif query_type == "events":
+        return await query_events(
+            participant=name,
+            event_type=entity_type,  # 复用 entity_type 作为 event_type
+            chapter_id=chapter_id,
+            chapter_range=chapter_range,
+            limit=limit,
+            **kwargs
+        )
+    
+    elif query_type == "relationships":
+        return await query_relationships(
+            person_name=name,
+            relationship_type=relationship_type,
+            limit=limit,
+            **kwargs
+        )
+    
+    elif query_type == "conflicts":
+        return await query_conflicts(
+            participant=name,
+            conflict_type=entity_type,  # 复用 entity_type 作为 conflict_type
+            chapter_id=chapter_id,
+            limit=limit,
+            **kwargs
+        )
+    
+    # 🔥 扩展：L1 数据查询
+    elif query_type == "l1":
+        from app.novel_tools.agent.l1_tools import query_chapter_l1_data
+        return await query_chapter_l1_data(
+            chapter_order=kwargs.get("chapter_order"),
+            chapter_id=chapter_id,
+            data_type=entity_type,  # 复用 entity_type 作为 data_type
+            entity_name=name,
+            limit=limit,
+            **kwargs
+        )
+    
+    # 🔥 扩展：语义搜索
+    elif query_type == "semantic":
+        from app.novel_tools.agent.search_tools import search_chapters_semantic
+        if not name:
+            return ToolResult(success=False, error="语义搜索需要 name 参数作为查询内容")
+        return await search_chapters_semantic(
+            query=name,
+            limit=limit,
+            **kwargs
+        )
+    
+    # 🔥 Phase 3: 智能自动搜索（替代 smart_search）
+    elif query_type == "auto":
+        if not name:
+            return ToolResult(success=False, error="自动搜索需要 name 参数")
+        
+        # 同时查询多个源，合并结果
+        results = {"query": name, "entities": [], "chapters": [], "events": []}
+        message_parts = [f"## 搜索结果：{name}\n"]
+        
+        # 1. 实体搜索
+        try:
+            entity_result = await query_entities(entity_name=name, limit=limit//2, **kwargs)
+            if entity_result.success and entity_result.data:
+                entities = entity_result.data.get("entities", [])
+                if entities:
+                    results["entities"] = entities
+                    message_parts.append(f"### 🎭 找到 {len(entities)} 个相关实体")
+                    for e in entities[:3]:
+                        message_parts.append(f"- **{e.get('name', '')}**: {e.get('description', '')[:50]}...")
+                    message_parts.append("")
+        except Exception as e:
+            logger.warning(f"auto模式实体搜索失败: {e}")
+        
+        # 2. 语义章节搜索
+        try:
+            from app.novel_tools.agent.search_tools import search_chapters_semantic
+            chapter_result = await search_chapters_semantic(query=name, limit=limit//2, **kwargs)
+            if chapter_result.success and chapter_result.data:
+                chapters = chapter_result.data.get("results", [])
+                if chapters:
+                    results["chapters"] = chapters
+                    message_parts.append(f"### 📚 找到 {len(chapters)} 个相关章节")
+                    for ch in chapters[:3]:
+                        message_parts.append(f"- 第{ch.get('chapter_order', '?')}章《{ch.get('title', '')}》")
+                    message_parts.append("")
+        except Exception as e:
+            logger.warning(f"auto模式章节搜索失败: {e}")
+        
+        # 构建 extractable_values
+        extractable = {}
+        if results["entities"]:
+            extractable["ENTITY_NAMES"] = [e.get("name") for e in results["entities"] if e.get("name")]
+        if results["chapters"]:
+            extractable["CHAPTER_IDS"] = [c.get("chapter_id") for c in results["chapters"] if c.get("chapter_id")]
+            extractable["CHAPTER_ORDERS"] = [c.get("chapter_order") for c in results["chapters"] if c.get("chapter_order")]
+        
+        total = len(results["entities"]) + len(results["chapters"])
+        if total == 0:
+            message_parts.append("未找到相关结果。")
+        
+        return ToolResult(
+            success=True,
+            data=results,
+            message="\n".join(message_parts),
+            extractable_values=extractable
+        )
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知的查询类型: {query_type}。支持的类型: entities, events, relationships, conflicts, l1, semantic, auto"
+        )

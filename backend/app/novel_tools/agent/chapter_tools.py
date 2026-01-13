@@ -448,3 +448,139 @@ def _format_chapter_detail(
             output_lines.append("")
     
     return "\n".join(output_lines)
+
+
+# ==================== 统一章节工具入口 ====================
+
+@tool(
+    name="get_chapter",
+    description="统一章节获取工具：获取章节内容、详情或尾部。通过 mode 参数选择获取方式"
+)
+async def get_chapter(
+    chapter_order: Optional[int] = None,
+    chapter_id: Optional[str] = None,
+    mode: str = "detail",
+    tail_chars: int = 500,
+    **kwargs
+) -> ToolResult:
+    """统一章节获取工具
+    
+    通过 mode 参数选择获取方式，委托给对应的专用工具。
+    
+    Args:
+        chapter_order: 章节顺序（1-based）
+        chapter_id: 章节ID
+        mode: 获取模式
+            - "detail" - 获取详细信息（摘要、实体、事件、关系）
+            - "content" - 获取完整内容
+            - "tail" - 获取尾部内容（用于续写衔接）
+        tail_chars: 尾部字符数（仅 tail 模式）
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    mode = mode.lower().strip()
+    
+    if mode == "detail" or mode == "content":
+        return await get_chapter_detail(
+            chapter_order=chapter_order,
+            chapter_id=chapter_id,
+            include_content=True,
+            **kwargs
+        )
+    
+    elif mode == "tail":
+        # 需要导入 context_tools
+        from app.novel_tools.agent.context_tools import get_chapter_tail_tool
+        return await get_chapter_tail_tool(
+            chapter_order=chapter_order,
+            chars=tail_chars,
+            **kwargs
+        )
+    
+    elif mode == "tree":
+        # 获取章节树结构
+        return await get_chapter_tree(**kwargs)
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知的获取模式: {mode}。支持的模式: detail, content, tail, tree"
+        )
+
+
+@tool(
+    name="edit_chapter",
+    description="统一章节编辑工具：创建、更新、删除或移动章节。通过 action 参数选择操作"
+)
+async def edit_chapter(
+    action: str,
+    chapter_id: Optional[str] = None,
+    title: Optional[str] = None,
+    content: str = "",
+    new_order: Optional[int] = None,
+    mode: str = "replace",
+    **kwargs
+) -> ToolResult:
+    """统一章节编辑工具
+    
+    通过 action 参数选择操作，委托给对应的专用工具。
+    
+    Args:
+        action: 操作类型
+            - "create" - 创建新章节
+            - "update" - 更新章节内容
+            - "delete" - 删除章节
+            - "move" - 移动章节位置
+        chapter_id: 章节ID（update/delete/move 需要）
+        title: 章节标题（create 需要）
+        content: 章节内容（create/update 需要）
+        new_order: 新位置（move 需要）
+        mode: 更新模式（update 时使用）- replace/append
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    action = action.lower().strip()
+    
+    if action == "create":
+        if not title:
+            return ToolResult(success=False, error="创建章节需要提供 title 参数")
+        return await create_chapter(title=title, content=content, **kwargs)
+    
+    elif action == "update":
+        if not chapter_id:
+            return ToolResult(success=False, error="更新章节需要提供 chapter_id 参数")
+        return await update_chapter_content(
+            chapter_id=chapter_id, 
+            content=content, 
+            mode=mode, 
+            **kwargs
+        )
+    
+    elif action == "delete":
+        if not chapter_id:
+            return ToolResult(success=False, error="删除章节需要提供 chapter_id 参数")
+        return await delete_chapter(chapter_id=chapter_id, **kwargs)
+    
+    elif action == "move":
+        if not chapter_id or new_order is None:
+            return ToolResult(success=False, error="移动章节需要提供 chapter_id 和 new_order 参数")
+        return await move_chapter(chapter_id=chapter_id, new_order=new_order, **kwargs)
+    
+    elif action == "generate":
+        # 生成章节内容
+        from app.novel_tools.agent.generation_tools import generate_chapter_content_local_tool
+        return await generate_chapter_content_local_tool(
+            chapter_order=kwargs.get("chapter_order"),
+            prompt=content or kwargs.get("prompt", ""),
+            **kwargs
+        )
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知的操作类型: {action}。支持的操作: create, update, delete, move, generate"
+        )

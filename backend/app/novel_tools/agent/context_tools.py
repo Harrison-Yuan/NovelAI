@@ -316,3 +316,115 @@ TOOL_METADATA = {
         "examples": ["获取第200章最后500字"]
     }
 }
+
+
+# ==================== 统一写作上下文入口 ====================
+
+@tool(
+    name="get_writing_context",
+    description="统一写作上下文工具：获取续写所需的全部上下文。通过 mode 参数选择内容类型",
+    category="context"
+)
+async def get_writing_context_tool(
+    mode: str = "all",
+    current_chapter: Optional[int] = None,
+    summary_count: int = 5,
+    tail_chars: int = 500,
+    include_events: bool = True,
+    include_world_bible: bool = True,
+    **kwargs
+) -> ToolResult:
+    """统一写作上下文工具
+    
+    整合 get_continuation_context 和 get_world_bible_context 的功能。
+    
+    Args:
+        mode: 获取模式
+            - "all" - 获取全部（续写上下文 + World Bible）
+            - "continuation" - 仅续写上下文（L1摘要 + 前文衔接）
+            - "worldbible" - 仅 World Bible（文风/人物/伏笔/冲突）
+        current_chapter: 当前要续写的章节序号（continuation/all 模式需要）
+        summary_count: 获取前几章的 L1 摘要（默认 5）
+        tail_chars: 获取前一章最后多少字符（默认 500）
+        include_events: 是否包含关键事件
+        include_world_bible: 是否包含 World Bible 信息（mode=all 时）
+        **kwargs: 其他参数
+        
+    Returns:
+        ToolResult 对象
+    """
+    mode = mode.lower().strip()
+    
+    if mode == "continuation":
+        if current_chapter is None:
+            return ToolResult(success=False, error="续写模式需要提供 current_chapter 参数")
+        return await get_continuation_context_tool(
+            current_chapter=current_chapter,
+            summary_count=summary_count,
+            tail_chars=tail_chars,
+            include_events=include_events,
+            **kwargs
+        )
+    
+    elif mode == "worldbible":
+        from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
+        return await get_world_bible_context_tool(**kwargs)
+    
+    elif mode == "all":
+        if current_chapter is None:
+            return ToolResult(success=False, error="全部模式需要提供 current_chapter 参数")
+        
+        # 同时获取续写上下文和 World Bible
+        continuation_result = await get_continuation_context_tool(
+            current_chapter=current_chapter,
+            summary_count=summary_count,
+            tail_chars=tail_chars,
+            include_events=include_events,
+            **kwargs
+        )
+        
+        if not continuation_result.success:
+            return continuation_result
+        
+        # 获取 World Bible 上下文
+        worldbible_result = None
+        if include_world_bible:
+            try:
+                from app.novel_tools.agent.worldbible_tools import get_world_bible_context_tool
+                worldbible_result = await get_world_bible_context_tool(
+                    include_style=True,
+                    include_characters=True,
+                    include_hooks=True,
+                    include_conflicts=True,
+                    max_characters=5,
+                    **kwargs
+                )
+            except Exception as e:
+                logger.warning(f"获取 World Bible 失败（不影响主流程）: {e}")
+        
+        # 合并结果
+        combined_message = continuation_result.message or ""
+        combined_data = continuation_result.data or {}
+        
+        if worldbible_result and worldbible_result.success:
+            combined_message += "\n\n" + "=" * 40 + "\n\n"
+            combined_message += worldbible_result.message or ""
+            combined_data["world_bible"] = worldbible_result.data
+        
+        # 构建 extractable_values
+        ext_values = continuation_result.extractable_values or {}
+        if worldbible_result and worldbible_result.extractable_values:
+            ext_values.update(worldbible_result.extractable_values)
+        
+        return ToolResult(
+            success=True,
+            data=combined_data,
+            message=combined_message,
+            extractable_values=ext_values
+        )
+    
+    else:
+        return ToolResult(
+            success=False,
+            error=f"未知模式: {mode}。支持的模式: all, continuation, worldbible"
+        )
