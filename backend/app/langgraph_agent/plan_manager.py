@@ -139,6 +139,70 @@ status: pending
             logger.error(f"更新计划状态失败: {e}")
             return False
     
+    def update_task_progress(
+        self, 
+        session_id: str, 
+        task_index: int, 
+        status: str,
+        result: Any = None,
+        error: str = None
+    ) -> bool:
+        """
+        更新任务进度
+        
+        Args:
+            session_id: 会话ID
+            task_index: 任务索引
+            status: 任务状态 (pending/in_progress/completed/failed)
+            result: 执行结果摘要
+            error: 错误信息
+            
+        Returns:
+            是否成功
+        """
+        plans_dir = self._get_plans_dir()
+        if not plans_dir:
+            return False
+        
+        # 查找最新的计划文件
+        pattern = f"plan_{session_id}_*.json"
+        files = sorted(plans_dir.glob(pattern), reverse=True)
+        
+        if not files:
+            return False
+        
+        try:
+            from typing import Any
+            latest = files[0]
+            data = json.loads(latest.read_text(encoding="utf-8"))
+            
+            # 更新任务状态
+            tasks = data.get("tasks", [])
+            if 0 <= task_index < len(tasks):
+                tasks[task_index]["status"] = status
+                if result is not None:
+                    tasks[task_index]["result_summary"] = str(result)[:200]
+                if error:
+                    tasks[task_index]["error"] = error
+                
+                data["tasks"] = tasks
+                data["updated_at"] = datetime.now().isoformat()
+                
+                # 检查是否所有任务都完成
+                completed_count = sum(1 for t in tasks if t.get("status") == "completed")
+                failed_count = sum(1 for t in tasks if t.get("status") == "failed")
+                if completed_count + failed_count == len(tasks):
+                    data["status"] = "completed" if failed_count == 0 else "partially_completed"
+                
+                latest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                logger.debug(f"📝 任务进度更新: {session_id} task[{task_index}] -> {status}")
+                return True
+            
+            return False
+        except Exception as e:
+            logger.error(f"更新任务进度失败: {e}")
+            return False
+    
     def get_pending_plan(self, session_id: str) -> Optional[Dict[str, Any]]:
         """
         获取待确认的计划

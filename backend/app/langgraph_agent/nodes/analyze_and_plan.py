@@ -380,7 +380,7 @@ class AnalysisAndPlanning:
                         "execution_order": "顺序",
                         "reasoning": f"复杂任务，需要用户审批创作计划"
                     },
-                    "tasks": [],  # Planning Mode 下任务暂不执行
+                    "tasks": artifact.tasks,  # 🔥 返回任务列表（用于生成计划文档）
                     "reasoning": "已生成创作计划，等待用户审批",
                     # 🔥 新增字段
                     "mode": "planning",

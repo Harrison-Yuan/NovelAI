@@ -562,6 +562,19 @@ async def execute_tools_node(state: AgentState, runtime: Runtime[AgentContext]) 
             # 成功：简洁日志
             logger.info(f"✅ {tool_name} - 完成")
             
+            # 🔥 持久化任务进度到文件
+            try:
+                from app.langgraph_agent.plan_manager import get_plan_manager
+                plan_manager = get_plan_manager()
+                plan_manager.update_task_progress(
+                    session_id=session_id,
+                    task_index=current_index,
+                    status="completed",
+                    result=get_result_summary(result)
+                )
+            except Exception as persist_err:
+                logger.warning(f"任务进度持久化失败: {persist_err}")
+            
             # 🆕 验证结果
             validation_result = await validator_registry.validate(
                 tool_name=tool_name,
