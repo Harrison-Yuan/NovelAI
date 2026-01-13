@@ -100,31 +100,37 @@ class PlannerSubagent:
         artifact = CreationPlanArtifact()
         
         # 🔥 导入 SSE 推送函数
-        from app.langgraph_agent.sse_helper import push_thought, push_status
+        from app.langgraph_agent.sse_helper import (
+            push_thinking_step, push_progress, push_mode_change
+        )
+        
+        TOTAL_ROUNDS = 6
         
         try:
-            # 第一轮：理解意图
-            await push_thought("📖 **第1轮：理解意图** - 分析用户请求，提取关键信息...")
+            # 🔥 推送模式切换
+            await push_mode_change("planning", "复杂任务，启动深度规划")
+            
+            # ===== 第一轮：理解意图 =====
+            await push_thinking_step("round_1", "📖 理解意图", "running")
+            await push_progress(1, TOTAL_ROUNDS, "分析用户请求...", "planning")
             logger.info("📖 第1轮：理解意图...")
+            
             intent = await self._analyze_intent(request, context)
             artifact.main_plot = intent.get("main_plot", "")
             artifact.chapter_order = intent.get("chapter_order")
             artifact.estimated_words = intent.get("estimated_words", 2000)
-            await push_thought(f"  ✓ 主线剧情: {artifact.main_plot[:50]}..." if artifact.main_plot else "  ✓ 意图分析完成")
             
-            # 🔥 后备方案：如果 LLM 未提取到章节号，尝试从请求中正则提取
+            # 后备方案：正则提取章节号
             if artifact.chapter_order is None:
                 import re
-                # 匹配各种章节号格式：第201章、201章、第201、续写201章 等
                 match = re.search(r'第?(\d+)章?', request)
                 if match:
                     artifact.chapter_order = int(match.group(1))
                     logger.info(f"📌 从请求中提取章节号: {artifact.chapter_order}")
             
-            # 🔥 终极后备：如果仍然没有章节号，从章节树获取最后一章+1
+            # 终极后备：获取章节总数+1
             if artifact.chapter_order is None:
-                await push_thought("  ⚠️ 未指定章节号，自动获取章节总数...")
-                logger.info("⚠️ 未指定章节号，尝试获取章节总数...")
+                await push_thinking_step("round_1", "📖 理解意图", "running", "自动获取章节总数...")
                 try:
                     from app.tools.registry import get_tool_registry
                     registry = get_tool_registry()
@@ -134,68 +140,83 @@ class PlannerSubagent:
                         if total_chapters > 0:
                             artifact.chapter_order = total_chapters + 1
                             artifact.main_plot = f"续写第{artifact.chapter_order}章"
-                            await push_thought(f"  ✓ 自动确定: 续写第{artifact.chapter_order}章（已有{total_chapters}章）")
-                            logger.info(f"📌 自动确定续写章节: 第{artifact.chapter_order}章（共{total_chapters}章）")
                         else:
                             artifact.chapter_order = 1
                             artifact.main_plot = "创建第1章"
-                            await push_thought("  ✓ 作品无章节，将创建第1章")
-                            logger.info("📌 作品无章节，创建第1章")
                 except Exception as e:
                     logger.warning(f"获取章节树失败: {e}")
-                    artifact.chapter_order = 1  # 默认第1章
+                    artifact.chapter_order = 1
             
-            # 第二轮：查询上下文
-            await push_thought("🔍 **第2轮：查询上下文** - 获取角色、伏笔等信息...")
+            await push_thinking_step("round_1", "📖 理解意图", "completed", 
+                f"目标: {artifact.main_plot[:30]}..." if artifact.main_plot else "意图分析完成")
+            
+            # ===== 第二轮：查询上下文 =====
+            await push_thinking_step("round_2", "🔍 查询上下文", "running")
+            await push_progress(2, TOTAL_ROUNDS, "获取角色、伏笔等信息...", "planning")
             logger.info("🔍 第2轮：查询上下文...")
+            
             context_data = await self._gather_context(intent)
             artifact.characters = context_data.get("characters", [])
             artifact.character_states = context_data.get("states", {})
             artifact.active_hooks = context_data.get("hooks", [])
-            await push_thought(f"  ✓ 找到 {len(artifact.characters)} 个相关角色，{len(artifact.active_hooks)} 个活跃伏笔")
             
-            # 第三轮：冲突预检
-            await push_thought("⚠️ **第3轮：冲突预检** - 检测潜在矛盾...")
+            await push_thinking_step("round_2", "🔍 查询上下文", "completed",
+                f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔")
+            
+            # ===== 第三轮：冲突预检 =====
+            await push_thinking_step("round_3", "⚠️ 冲突预检", "running")
+            await push_progress(3, TOTAL_ROUNDS, "检测潜在矛盾...", "planning")
             logger.info("⚠️ 第3轮：冲突预检...")
+            
             conflicts = await self._detect_conflicts(artifact, context_data)
             artifact.potential_conflicts = conflicts.get("issues", [])
             artifact.conflict_resolutions = conflicts.get("resolutions", [])
-            if artifact.potential_conflicts:
-                await push_thought(f"  ⚠ 发现 {len(artifact.potential_conflicts)} 个潜在冲突，已生成解决方案")
-            else:
-                await push_thought("  ✓ 未发现明显冲突")
             
-            # 第四轮：结构规划
-            await push_thought("📝 **第4轮：结构规划** - 设计章节场景...")
+            conflict_detail = f"发现 {len(artifact.potential_conflicts)} 个潜在冲突" if artifact.potential_conflicts else "未发现冲突"
+            await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", conflict_detail)
+            
+            # ===== 第四轮：结构规划 =====
+            await push_thinking_step("round_4", "📝 结构规划", "running")
+            await push_progress(4, TOTAL_ROUNDS, "设计章节场景...", "planning")
             logger.info("📝 第4轮：结构规划...")
+            
             structure = await self._plan_structure(request, artifact, context_data)
             artifact.scene_outline = structure.get("scenes", [])
             artifact.chapter_ending = structure.get("ending", "")
             artifact.hooks_to_resolve = structure.get("hooks_to_resolve", [])
-            await push_thought(f"  ✓ 规划了 {len(artifact.scene_outline)} 个场景")
             
-            # 第五轮：任务拆解
-            await push_thought("📋 **第5轮：任务拆解** - 生成执行步骤...")
+            await push_thinking_step("round_4", "📝 结构规划", "completed",
+                f"规划了 {len(artifact.scene_outline)} 个场景")
+            
+            # ===== 第五轮：任务拆解 =====
+            await push_thinking_step("round_5", "📋 任务拆解", "running")
+            await push_progress(5, TOTAL_ROUNDS, "生成执行步骤...", "planning")
             logger.info("📋 第5轮：任务拆解...")
-            artifact.tasks = await self._decompose_tasks(artifact)
-            await push_thought(f"  ✓ 拆解为 {len(artifact.tasks)} 个执行任务")
             
-            # 第六轮：自我验证
-            await push_thought("✅ **第6轮：自我验证** - 检查计划完整性...")
+            artifact.tasks = await self._decompose_tasks(artifact)
+            
+            await push_thinking_step("round_5", "📋 任务拆解", "completed",
+                f"拆解为 {len(artifact.tasks)} 个任务")
+            
+            # ===== 第六轮：自我验证 =====
+            await push_thinking_step("round_6", "✅ 自我验证", "running")
+            await push_progress(6, TOTAL_ROUNDS, "检查计划完整性...", "planning")
             logger.info("✅ 第6轮：自我验证...")
+            
             validation = await self._self_validate(artifact)
             if not validation.get("valid", True):
-                await push_thought("  🔄 发现问题，正在修正...")
-                logger.info("🔄 验证发现问题，进行修正...")
+                await push_thinking_step("round_6", "✅ 自我验证", "running", "发现问题，正在修正...")
                 artifact = await self._refine_plan(artifact, validation.get("issues", []))
-                await push_thought("  ✓ 计划已修正")
+                await push_thinking_step("round_6", "✅ 自我验证", "completed", "计划已修正")
             else:
-                await push_thought("  ✓ 验证通过")
+                await push_thinking_step("round_6", "✅ 自我验证", "completed", "验证通过")
             
             # 保存 Artifact
             self.artifact_store.save(artifact, session_id)
             
-            await push_thought("🎉 **规划完成** - 请审阅执行计划")
+            # 🔥 推送完成进度
+            await push_progress(TOTAL_ROUNDS, TOTAL_ROUNDS, "规划完成，等待确认", "planning")
+            
             logger.info(f"✅ 规划完成: artifact_id={artifact.artifact_id}")
             return artifact
             

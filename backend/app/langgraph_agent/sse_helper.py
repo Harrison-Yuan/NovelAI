@@ -308,3 +308,106 @@ async def push_content(delta: str, index: Optional[int] = None):
         data["index"] = index
     
     await push_sse_event("content", data)
+
+
+# ==================== 增强状态推送函数 ====================
+
+async def push_thinking_step(
+    step_id: str,
+    step_name: str,
+    status: str = "running",
+    detail: Optional[str] = None
+):
+    """
+    推送思考步骤事件（分步实时推送）
+    
+    Args:
+        step_id: 步骤ID（如 "round_1", "round_2"）
+        step_name: 步骤名称（如 "📖 理解意图"）
+        status: 状态（running / completed / failed）
+        detail: 详细信息（可选）
+    """
+    data = {
+        "step_id": step_id,
+        "step_name": step_name,
+        "status": status
+    }
+    if detail:
+        data["detail"] = detail
+    
+    await push_sse_event("thinking_step", data)
+
+
+async def push_progress(
+    current: int,
+    total: int,
+    message: Optional[str] = None,
+    phase: Optional[str] = None
+):
+    """
+    推送进度更新事件
+    
+    Args:
+        current: 当前步骤
+        total: 总步骤数
+        message: 进度说明（可选）
+        phase: 当前阶段（可选）
+    """
+    percentage = int((current / total) * 100) if total > 0 else 0
+    data = {
+        "current": current,
+        "total": total,
+        "percentage": percentage
+    }
+    if message:
+        data["message"] = message
+    if phase:
+        data["phase"] = phase
+    
+    await push_sse_event("progress", data)
+
+
+async def push_mode_change(
+    mode: str,
+    reason: Optional[str] = None
+):
+    """
+    推送模式切换事件
+    
+    Args:
+        mode: 新模式（planning / execution / verification）
+        reason: 切换原因（可选）
+    """
+    data = {"mode": mode}
+    if reason:
+        data["reason"] = reason
+    
+    await push_sse_event("mode_change", data)
+
+
+async def push_task_boundary(
+    task_name: str,
+    task_status: str,
+    task_summary: Optional[str] = None,
+    mode: Optional[str] = None
+):
+    """
+    推送任务边界事件
+    
+    Args:
+        task_name: 任务名称
+        task_status: 当前状态（下一步要做什么）
+        task_summary: 已完成内容摘要（可选）
+        mode: 工作模式（可选）
+    """
+    data = {
+        "task_name": task_name,
+        "task_status": task_status
+    }
+    if task_summary:
+        data["task_summary"] = task_summary
+    if mode:
+        data["mode"] = mode
+    
+    await push_sse_event("task_boundary", data)
+

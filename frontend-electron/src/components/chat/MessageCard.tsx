@@ -10,6 +10,8 @@ import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
 import { TokenIcon } from '../ui/StatusIcons'
 import { ArtifactCard } from './ArtifactCard'
+import { ThinkingSteps } from './ThinkingSteps'
+import { ProgressBar } from './ProgressBar'
 
 interface MessageCardProps {
   message: ChatMessage
@@ -56,7 +58,23 @@ export function MessageCard({
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
-        {/* 意图分析思考过程 */}
+        {/* 🔥 分步思考过程（新版） */}
+        {message.thinkingSteps && message.thinkingSteps.length > 0 && (
+          <ThinkingSteps steps={message.thinkingSteps} isStreaming={isStreaming} />
+        )}
+
+        {/* 🔥 进度条 */}
+        {message.progress && message.progress.total > 0 && (
+          <ProgressBar
+            current={message.progress.current}
+            total={message.progress.total}
+            percentage={message.progress.percentage}
+            message={message.progress.message}
+            phase={message.progress.phase}
+          />
+        )}
+
+        {/* 意图分析思考过程（旧版，兼容） */}
         {thinkingProcess && (
           <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
             <button

@@ -70,6 +70,27 @@ export interface ChatMessage {
   // 🔥 Artifact 审批（Planning Mode）
   artifact?: CreationPlanArtifact
   mode?: 'planning' | 'fast' | 'execute_approved' | 'cancelled'
+
+  // 🔥 分步思考过程
+  thinkingSteps?: ThinkingStep[]
+
+  // 🔥 进度信息
+  progress?: {
+    current: number
+    total: number
+    percentage: number
+    message?: string
+    phase?: string
+  }
+}
+
+// 🔥 思考步骤（分步展示）
+export interface ThinkingStep {
+  step_id: string
+  step_name: string
+  status: 'running' | 'completed' | 'failed'
+  detail?: string
+  timestamp?: string
 }
 
 // 🔥 创作计划 Artifact

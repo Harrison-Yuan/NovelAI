@@ -183,6 +183,110 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
+      case 'thinking_step':
+        // 🔥 分步思考过程
+        if (!currentMessageRef.current) {
+          const newMessage: ChatMessage = {
+            id: `msg_${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            timestamp: event.timestamp || new Date().toISOString(),
+            isStreaming: true,
+            thinkingSteps: [],
+            phases: [],
+            toolExecutions: []
+          }
+          setCurrentMessage(newMessage)
+          currentMessageRef.current = newMessage
+        }
+
+        const stepData = event as any
+        const existingStepIndex = currentMessageRef.current.thinkingSteps?.findIndex(
+          s => s.step_id === stepData.step_id
+        ) ?? -1
+
+        if (existingStepIndex >= 0) {
+          // 更新现有步骤
+          setCurrentMessage(prev => {
+            if (!prev?.thinkingSteps) return prev
+            const newSteps = [...prev.thinkingSteps]
+            newSteps[existingStepIndex] = {
+              ...newSteps[existingStepIndex],
+              status: stepData.status,
+              detail: stepData.detail || newSteps[existingStepIndex].detail
+            }
+            return { ...prev, thinkingSteps: newSteps }
+          })
+        } else {
+          // 添加新步骤
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            thinkingSteps: [...(prev.thinkingSteps || []), {
+              step_id: stepData.step_id,
+              step_name: stepData.step_name,
+              status: stepData.status,
+              detail: stepData.detail,
+              timestamp: stepData.timestamp
+            }]
+          } : prev)
+        }
+
+        // 同步更新 ref
+        if (currentMessageRef.current) {
+          const steps = currentMessageRef.current.thinkingSteps || []
+          const idx = steps.findIndex(s => s.step_id === stepData.step_id)
+          if (idx >= 0) {
+            steps[idx] = { ...steps[idx], status: stepData.status, detail: stepData.detail }
+          } else {
+            steps.push({
+              step_id: stepData.step_id,
+              step_name: stepData.step_name,
+              status: stepData.status,
+              detail: stepData.detail,
+              timestamp: stepData.timestamp
+            })
+          }
+          currentMessageRef.current.thinkingSteps = steps
+        }
+        break
+
+      case 'progress':
+        // 🔥 进度更新
+        if (currentMessageRef.current) {
+          const progressData = event as any
+          currentMessageRef.current.progress = {
+            current: progressData.current,
+            total: progressData.total,
+            percentage: progressData.percentage,
+            message: progressData.message,
+            phase: progressData.phase
+          }
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            progress: {
+              current: progressData.current,
+              total: progressData.total,
+              percentage: progressData.percentage,
+              message: progressData.message,
+              phase: progressData.phase
+            }
+          } : prev)
+        }
+        break
+
+      case 'mode_change':
+        // 🔥 模式切换
+        const modeData = event as any
+        console.log(`🔄 模式切换: ${modeData.mode}`, modeData.reason)
+        if (currentMessageRef.current) {
+          currentMessageRef.current.mode = modeData.mode
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            mode: modeData.mode
+          } : prev)
+        }
+        break
+
       case 'tool_start':
         // 新格式：工具开始执行 - 保存工具信息供 tool_result 使用
         if (!currentMessageRef.current) break
