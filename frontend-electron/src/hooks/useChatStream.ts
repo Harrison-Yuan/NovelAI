@@ -100,10 +100,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         break
 
-      case 'thought':
-        // 🔥 旧版 thought 事件 -> 转换为 thinking_step
-        console.log('⚠️ 收到旧版 thought 事件，已迁移到 thinking_step')
-        break
+      // 🔥 旧版 thought 事件已废弃，统一使用 thinking_step
+      // case 'thought' 已删除
 
       case 'planning':
         // 新格式：任务规划
@@ -144,6 +142,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             timestamp: event.timestamp || new Date().toISOString(),
             isStreaming: true,
             thinkingSteps: [],
+            thinkingStartTime: Date.now(),  // 🔥 记录思考开始时间
             phases: [],
             toolExecutions: []
           }
@@ -163,10 +162,19 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           if (existingIndex >= 0) {
             // 更新现有步骤
             const newSteps = [...existingSteps]
+            const currentStep = newSteps[existingIndex]
+
+            // 🔥 处理流式 delta 累积
+            let newDetail = stepData.detail || currentStep.detail
+            if (stepData.delta) {
+              // delta 是增量内容，需要累积
+              newDetail = (currentStep.detail || '') + stepData.delta
+            }
+
             newSteps[existingIndex] = {
-              ...newSteps[existingIndex],
+              ...currentStep,
               status: stepData.status,
-              detail: stepData.detail || newSteps[existingIndex].detail
+              detail: newDetail
             }
             return { ...prev, thinkingSteps: newSteps }
           } else {
@@ -177,25 +185,30 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
                 step_id: stepData.step_id,
                 step_name: stepData.step_name,
                 status: stepData.status,
-                detail: stepData.detail,
+                detail: stepData.delta || stepData.detail,  // 🔥 支持 delta 作为初始内容
                 timestamp: stepData.timestamp
               }]
             }
           }
         })
 
-        // 同步更新 ref（简化为只存储最新状态）
+        // 同步更新 ref（也需要正确累积 delta）
         if (currentMessageRef.current) {
           const steps = currentMessageRef.current.thinkingSteps || []
           const idx = steps.findIndex(s => s.step_id === stepData.step_id)
           if (idx >= 0) {
-            steps[idx] = { ...steps[idx], status: stepData.status, detail: stepData.detail }
+            // 🔥 修复：ref 同步也需要累积 delta
+            let newDetail = stepData.detail || steps[idx].detail
+            if (stepData.delta) {
+              newDetail = (steps[idx].detail || '') + stepData.delta
+            }
+            steps[idx] = { ...steps[idx], status: stepData.status, detail: newDetail }
           } else {
             steps.push({
               step_id: stepData.step_id,
               step_name: stepData.step_name,
               status: stepData.status,
-              detail: stepData.detail,
+              detail: stepData.delta || stepData.detail,
               timestamp: stepData.timestamp
             })
           }
@@ -225,6 +238,42 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             }
           } : prev)
         }
+        break
+
+      case 'task_block':
+        // 🔥 任务块事件（Antigravity 风格）
+        if (!currentMessageRef.current) break
+
+        const blockData = event as any
+        setCurrentMessage(prev => {
+          if (!prev) return prev
+
+          const existingBlocks = prev.taskBlocks || []
+          const existingIndex = existingBlocks.findIndex(b => b.block_id === blockData.block_id)
+
+          if (existingIndex >= 0) {
+            // 更新现有任务块
+            const newBlocks = [...existingBlocks]
+            newBlocks[existingIndex] = {
+              ...newBlocks[existingIndex],
+              status: blockData.status,
+              title: blockData.title || newBlocks[existingIndex].title
+            }
+            return { ...prev, taskBlocks: newBlocks }
+          } else {
+            // 添加新任务块
+            return {
+              ...prev,
+              taskBlocks: [...existingBlocks, {
+                block_id: blockData.block_id,
+                title: blockData.title,
+                status: blockData.status,
+                mode: blockData.mode,
+                steps: []
+              }]
+            }
+          }
+        })
         break
 
       case 'mode_change':
@@ -638,6 +687,26 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     eventsRef.current = []
   }, [])
 
+  /**
+   * 切换思考过程折叠状态
+   */
+  const toggleThinkingCollapsed = useCallback(() => {
+    setCurrentMessage(prev => prev ? {
+      ...prev,
+      isThinkingCollapsed: !prev.isThinkingCollapsed
+    } : prev)
+  }, [])
+
+  /**
+   * 切换规划过程折叠状态
+   */
+  const togglePlanningCollapsed = useCallback(() => {
+    setCurrentMessage(prev => prev ? {
+      ...prev,
+      isPlanningCollapsed: !prev.isPlanningCollapsed
+    } : prev)
+  }, [])
+
   return {
     // 核心状态
     currentMessage,
@@ -649,6 +718,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
     // 方法
     send,
-    reset
+    reset,
+    toggleThinkingCollapsed,
+    togglePlanningCollapsed
   }
 }

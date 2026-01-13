@@ -78,6 +78,43 @@ class PlannerSubagent:
         self.llm = get_llm_provider(model)
         self.artifact_store = ArtifactStore()
     
+    async def _thoughtful_llm_call(
+        self, 
+        prompt: str, 
+        thought_instruction: str = "你的分析总结（一句话，用于展示给用户）",
+        default_thought: str = "分析完成",
+        default_result: Dict = None
+    ) -> Dict:
+        """
+        🔥 通用的 LLM 调用，自动处理 thought 字段
+        
+        Args:
+            prompt: 原始 prompt（不含 thought 说明）
+            thought_instruction: thought 字段的说明
+            default_thought: 失败时的默认思考内容
+            default_result: 失败时的默认返回值
+            
+        Returns:
+            Dict，包含 _thought 字段（LLM 生成的阶段性思考）
+        """
+        # 在 prompt 末尾添加 thought 要求
+        full_prompt = f"""{prompt}
+
+注意：返回的 JSON 必须包含 "thought" 字段：{thought_instruction}
+"""
+        response = await self.llm.chat([Message(role="user", content=full_prompt)])
+        
+        try:
+            result = self._extract_json(response)
+            # 提取 thought 并重命名为 _thought
+            result["_thought"] = result.pop("thought", default_thought)
+            return result
+        except:
+            if default_result is None:
+                default_result = {}
+            default_result["_thought"] = default_thought
+            return default_result
+    
     async def create_plan(
         self, 
         request: str, 
@@ -101,8 +138,7 @@ class PlannerSubagent:
         
         # 🔥 导入 SSE 推送函数
         from app.langgraph_agent.sse_helper import (
-            push_thinking_step, push_progress, push_mode_change,
-            push_stage_summary, push_task_card
+            push_thinking_step, push_progress, push_mode_change, push_task_card, push_task_block
         )
         
         TOTAL_ROUNDS = 6
@@ -111,14 +147,14 @@ class PlannerSubagent:
             # 🔥 推送模式切换
             await push_mode_change("planning", "复杂任务，启动深度规划")
             
+            # 🔥 推送任务块开始（Antigravity 风格）
+            await push_task_block("planning_block", "📋 创作规划", "running", "planning")
+            
             # 🔥 推送任务卡片
             await push_task_card(
                 title="创作任务规划",
                 summary=f"分析请求: {request[:50]}..."
             )
-            
-            # 🔥 阶段性思考结果：开始分析
-            await push_stage_summary(f"收到创作请求，开始分析意图和上下文...")
             
             # ===== 第一轮：理解意图 =====
             await push_thinking_step("round_1", "📖 理解意图", "running")
@@ -129,6 +165,9 @@ class PlannerSubagent:
             artifact.main_plot = intent.get("main_plot", "")
             artifact.chapter_order = intent.get("chapter_order")
             artifact.estimated_words = intent.get("estimated_words", 2000)
+            
+            # 🔥 提取 LLM 生成的思考（阶段性结果）
+            intent_thought = intent.get("_thought", f"理解请求：{request[:30]}...")
             
             # 后备方案：正则提取章节号
             if artifact.chapter_order is None:
@@ -157,15 +196,10 @@ class PlannerSubagent:
                     logger.warning(f"获取章节树失败: {e}")
                     artifact.chapter_order = 1
             
+            # 🔥 使用 LLM 生成的思考作为阶段性结果
             await push_thinking_step("round_1", "📖 理解意图", "completed", 
-                f"目标: {artifact.main_plot[:30]}..." if artifact.main_plot else "意图分析完成")
+                f"{intent_thought} 接下来获取角色和伏笔信息来保持连贯性。")
             await asyncio.sleep(0.3)
-            
-            # 🔥 阶段性思考结果：理解意图后
-            await push_stage_summary(
-                f"用户想要{artifact.main_plot[:40] if artifact.main_plot else '创作新内容'}..."
-                f" 需要获取角色和伏笔信息来保持连贯性。"
-            )
             
             # ===== 第二轮：查询上下文 =====
             await push_thinking_step("round_2", "🔍 查询上下文", "running")
@@ -178,8 +212,8 @@ class PlannerSubagent:
             artifact.active_hooks = context_data.get("hooks", [])
             
             await push_thinking_step("round_2", "🔍 查询上下文", "completed",
-                f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔")
-            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
+                f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔。接下来检查是否存在矛盾...")
+            await asyncio.sleep(0.3)
             
             # ===== 第三轮：冲突预检 =====
             await push_thinking_step("round_3", "⚠️ 冲突预检", "running")
@@ -190,21 +224,11 @@ class PlannerSubagent:
             artifact.potential_conflicts = conflicts.get("issues", [])
             artifact.conflict_resolutions = conflicts.get("resolutions", [])
             
-            conflict_detail = f"发现 {len(artifact.potential_conflicts)} 个潜在冲突" if artifact.potential_conflicts else "未发现冲突"
-            await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", conflict_detail)
+            # 🔥 使用 LLM 生成的思考作为阶段性结果
+            conflict_thought = conflicts.get("_thought", "冲突检查完成")
+            await push_thinking_step("round_3", "⚠️ 冲突预检", "completed", 
+                f"{conflict_thought} 现在设计章节结构...")
             await asyncio.sleep(0.3)
-            
-            # 🔥 阶段性思考结果：冲突检查后
-            if artifact.potential_conflicts:
-                await push_stage_summary(
-                    f"发现{len(artifact.potential_conflicts)}个潜在矛盾，"
-                    f"需要在规划中解决。现在设计章节结构..."
-                )
-            else:
-                await push_stage_summary(
-                    f"上下文检查完成，未发现明显矛盾。"
-                    f" 现在设计章节结构..."
-                )
             
             # ===== 第四轮：结构规划 =====
             await push_thinking_step("round_4", "📝 结构规划", "running")
@@ -216,9 +240,11 @@ class PlannerSubagent:
             artifact.chapter_ending = structure.get("ending", "")
             artifact.hooks_to_resolve = structure.get("hooks_to_resolve", [])
             
+            # 🔥 使用 LLM 生成的思考作为阶段性结果
+            structure_thought = structure.get("_thought", f"规划了{len(artifact.scene_outline)}个场景")
             await push_thinking_step("round_4", "📝 结构规划", "completed",
-                f"规划了 {len(artifact.scene_outline)} 个场景")
-            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
+                f"{structure_thought} 接下来拆解具体执行任务...")
+            await asyncio.sleep(0.3)
             
             # ===== 第五轮：任务拆解 =====
             await push_thinking_step("round_5", "📋 任务拆解", "running")
@@ -228,8 +254,8 @@ class PlannerSubagent:
             artifact.tasks = await self._decompose_tasks(artifact)
             
             await push_thinking_step("round_5", "📋 任务拆解", "completed",
-                f"拆解为 {len(artifact.tasks)} 个任务")
-            await asyncio.sleep(0.3)  # 🔥 步骤间延迟
+                f"拆解为 {len(artifact.tasks)} 个任务。进行最终验证...")
+            await asyncio.sleep(0.3)
             
             # ===== 第六轮：自我验证 =====
             await push_thinking_step("round_6", "✅ 自我验证", "running")
@@ -237,12 +263,18 @@ class PlannerSubagent:
             logger.info("✅ 第6轮：自我验证...")
             
             validation = await self._self_validate(artifact)
+            
+            # 🔥 使用 LLM 生成的思考作为阶段性结果
+            validation_thought = validation.get("_thought", "验证完成")
+            
             if not validation.get("valid", True):
                 await push_thinking_step("round_6", "✅ 自我验证", "running", "发现问题，正在修正...")
                 artifact = await self._refine_plan(artifact, validation.get("issues", []))
-                await push_thinking_step("round_6", "✅ 自我验证", "completed", "计划已修正")
+                await push_thinking_step("round_6", "✅ 自我验证", "completed", 
+                    f"{validation_thought} 计划已修正，共{len(artifact.tasks)}个执行任务。")
             else:
-                await push_thinking_step("round_6", "✅ 自我验证", "completed", "验证通过")
+                await push_thinking_step("round_6", "✅ 自我验证", "completed", 
+                    f"{validation_thought} 请确认是否开始创作。")
             
             # 保存 Artifact
             self.artifact_store.save(artifact, session_id)
@@ -250,11 +282,8 @@ class PlannerSubagent:
             # 🔥 推送完成进度
             await push_progress(TOTAL_ROUNDS, TOTAL_ROUNDS, "规划完成，等待确认", "planning")
             
-            # 🔥 阶段性思考结果：规划完成
-            await push_stage_summary(
-                f"规划完成！共{len(artifact.scene_outline)}个场景，"
-                f"{len(artifact.tasks)}个执行任务。请确认是否开始创作。"
-            )
+            # 🔥 任务块完成
+            await push_task_block("planning_block", "📋 创作规划", "completed", "planning")
             
             # 🔥 更新任务卡片
             await push_task_card(
@@ -289,18 +318,18 @@ class PlannerSubagent:
 
 返回JSON格式。
 """
-        response = await self.llm.chat([Message(role="user", content=prompt)])
-        
-        try:
-            # 尝试提取 JSON
-            return self._extract_json(response)
-        except:
-            return {
+        # 🔥 使用通用组件
+        return await self._thoughtful_llm_call(
+            prompt=prompt,
+            thought_instruction="你对这个请求的理解（一句话）",
+            default_thought=f"用户希望{request[:30]}...",
+            default_result={
                 "main_plot": request[:100],
                 "chapter_order": context.get("current_chapter"),
                 "characters": [],
                 "estimated_words": 2000
             }
+        )
     
     async def _gather_context(self, intent: Dict) -> Dict:
         """第二轮：查询上下文（并行，优化分工）
@@ -543,15 +572,21 @@ class PlannerSubagent:
 3. 地点是否正确
 4. 伏笔使用是否恰当
 
-返回JSON: {{"issues": ["冲突1", "冲突2"], "resolutions": ["解决方案1", "解决方案2"]}}
-如果无冲突返回: {{"issues": [], "resolutions": []}}
+返回JSON，必须包含以下字段:
+- thought: 你的分析总结（一句话，用于展示给用户，说明检查结果和下一步计划）
+- issues: 发现的冲突列表
+- resolutions: 解决方案列表
+
+如果无冲突: {{"thought": "检查完成，未发现明显矛盾，现在开始设计章节结构", "issues": [], "resolutions": []}}
 """
         response = await self.llm.chat([Message(role="user", content=prompt)])
         
         try:
-            return self._extract_json(response)
+            result = self._extract_json(response)
+            result["_thought"] = result.pop("thought", "冲突检查完成")
+            return result
         except:
-            return {"issues": [], "resolutions": []}
+            return {"issues": [], "resolutions": [], "_thought": "未发现明显冲突，继续规划"}
     
     async def _plan_structure(self, request: str, artifact: CreationPlanArtifact, context: Dict) -> Dict:
         """第四轮：结构规划
@@ -632,9 +667,12 @@ class PlannerSubagent:
 
 **重要**: 场景必须紧密衔接前文，保持剧情连贯性！
 
+5. **thought**: 你对本章规划的一句话总结
+
 返回JSON格式：
 ```json
 {{
+  "thought": "你的规划总结",
   "scenes": ["场景1描述", "场景2描述", ...],
   "ending": "结尾方向",
   "hooks_to_resolve": ["伏笔1", ...],
@@ -642,16 +680,17 @@ class PlannerSubagent:
 }}
 ```
 """
-        response = await self.llm.chat([Message(role="user", content=prompt)])
-        
-        try:
-            return self._extract_json(response)
-        except:
-            return {
+        # 🔥 使用通用组件
+        return await self._thoughtful_llm_call(
+            prompt=prompt,
+            thought_instruction="你对本章规划的一句话总结（展示给用户看）",
+            default_thought="场景规划完成",
+            default_result={
                 "scenes": [artifact.main_plot],
                 "ending": "待定",
                 "hooks_to_resolve": []
             }
+        )
     
     async def _decompose_tasks(self, artifact: CreationPlanArtifact) -> List[Dict]:
         """第五轮：任务拆解
@@ -728,14 +767,18 @@ class PlannerSubagent:
 3. 冲突是否已有解决方案
 4. 任务拆解是否合理
 
-返回JSON: {{"valid": true/false, "issues": ["问题1", "问题2"]}}
+返回JSON，必须包含:
+- thought: 你的验证总结（一句话，用于展示给用户）
+- valid: true/false
+- issues: 发现的问题列表
 """
-        response = await self.llm.chat([Message(role="user", content=prompt)])
-        
-        try:
-            return self._extract_json(response)
-        except:
-            return {"valid": True, "issues": []}
+        # 🔥 使用通用组件
+        return await self._thoughtful_llm_call(
+            prompt=prompt,
+            thought_instruction="你的验证总结（一句话）",
+            default_thought="验证完成",
+            default_result={"valid": True, "issues": []}
+        )
     
     async def _refine_plan(self, artifact: CreationPlanArtifact, issues: List[str]) -> CreationPlanArtifact:
         """修正计划"""

@@ -122,7 +122,7 @@ export function ChatPanel() {
           const historyResponse = await getChatHistory(lastSession.session_id)
           if (historyResponse.success && historyResponse.data.messages.length > 0) {
             const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
-              id: `history_${index}_${Date.now()}`,
+              id: `${lastSession.session_id}_${index}`,  // 🔥 使用 session_id + index 确保唯一
               role: msg.role,
               content: msg.content,
               timestamp: msg.timestamp,
@@ -162,7 +162,7 @@ export function ChatPanel() {
         if (response.success && response.data.messages.length > 0) {
           // 转换历史消息为 ChatMessage 格式
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `history_${index}_${Date.now()}`,
+            id: `${currentSessionId}_${index}`,  // 🔥 使用 session_id + index 确保唯一
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
@@ -258,7 +258,7 @@ export function ChatPanel() {
         const response = await getChatHistory(sessionId)
         if (response.success && response.data.messages.length > 0) {
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `history_${index}_${Date.now()}`,
+            id: `${sessionId}_${index}`,  // 🔥 使用 session_id + index 确保唯一
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,

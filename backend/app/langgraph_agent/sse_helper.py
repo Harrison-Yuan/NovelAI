@@ -4,7 +4,7 @@ SSE 事件推送辅助模块
 基于 Cursor 的"流式结构化"思想
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from datetime import datetime
 import json
 from app.core.logging_config import get_logger
@@ -273,11 +273,8 @@ async def push_status(phase: str, message: Optional[str] = None):
     })
 
 
-async def push_thought(content: str):
-    """推送思考事件"""
-    await push_sse_event("thought", {
-        "delta": content
-    })
+# 🔥 push_thought 已废弃，统一使用 push_thinking_step
+# 对于流式思考，使用 push_thinking_step 的 delta 参数
 
 
 async def push_planning(tasks: list, reasoning: Optional[str] = None):
@@ -364,16 +361,18 @@ async def push_thinking_step(
     step_id: str,
     step_name: str,
     status: str = "running",
-    detail: Optional[str] = None
+    detail: Optional[str] = None,
+    delta: Optional[str] = None
 ):
     """
-    推送思考步骤事件（分步实时推送）
+    推送思考步骤事件（统一 API）
     
     Args:
-        step_id: 步骤ID（如 "round_1", "round_2"）
+        step_id: 步骤ID（如 "round_1", "streaming_thought"）
         step_name: 步骤名称（如 "📖 理解意图"）
         status: 状态（running / completed / failed）
-        detail: 详细信息（可选）
+        detail: 完整详细信息（用于步骤完成时的阶段性结果）
+        delta: 流式增量内容（用于流式思考）
     """
     data = {
         "step_id": step_id,
@@ -382,6 +381,8 @@ async def push_thinking_step(
     }
     if detail:
         data["detail"] = detail
+    if delta:
+        data["delta"] = delta
     
     await push_sse_event("thinking_step", data)
 
@@ -413,6 +414,32 @@ async def push_progress(
         data["phase"] = phase
     
     await push_sse_event("progress", data)
+
+
+async def push_task_block(
+    block_id: str,
+    title: str,
+    status: str,
+    mode: Optional[str] = None
+):
+    """
+    推送任务块状态（Antigravity 风格）
+    
+    Args:
+        block_id: 任务块ID（如 "planning_block", "execution_block"）
+        title: 任务块标题
+        status: 状态（running / completed / failed）
+        mode: 模式（planning / execution / verification）
+    """
+    data = {
+        "block_id": block_id,
+        "title": title,
+        "status": status
+    }
+    if mode:
+        data["mode"] = mode
+    
+    await push_sse_event("task_block", data)
 
 
 async def push_stage_summary(summary: str):

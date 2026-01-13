@@ -58,6 +58,10 @@ export interface ChatMessage {
   // 流式状态
   isStreaming?: boolean
 
+  // 🔥 折叠状态
+  isThinkingCollapsed?: boolean
+  isPlanningCollapsed?: boolean
+
   // 工具执行列表（按顺序展示）
   toolExecutions?: ToolExecution[]
 
@@ -67,6 +71,7 @@ export interface ChatMessage {
 
   // 🔥 分步思考过程
   thinkingSteps?: ThinkingStep[]
+  thinkingStartTime?: number  // 思考开始时间戳
 
   // 🔥 进度信息
   progress?: {
@@ -86,6 +91,9 @@ export interface ChatMessage {
     summary: string
     files_edited?: string[]
   }
+
+  // 🔥 任务块列表（Antigravity 风格分组）
+  taskBlocks?: TaskBlock[]
 }
 
 // 🔥 思考步骤（分步展示）
@@ -95,6 +103,15 @@ export interface ThinkingStep {
   status: 'running' | 'completed' | 'failed'
   detail?: string
   timestamp?: string
+}
+
+// 🔥 任务块（Antigravity 风格）
+export interface TaskBlock {
+  block_id: string
+  title: string
+  status: 'running' | 'completed' | 'failed'
+  mode?: 'planning' | 'execution' | 'verification'
+  steps?: ThinkingStep[]
 }
 
 // 🔥 创作计划 Artifact

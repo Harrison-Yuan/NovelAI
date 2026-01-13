@@ -11,10 +11,13 @@ import { PhaseCard } from './PhaseCard'
 import { TokenIcon } from '../ui/StatusIcons'
 import { ArtifactCard } from './ArtifactCard'
 import { ThinkingSteps } from './ThinkingSteps'
+import { TaskBlock } from './TaskBlock'
 import { ProgressBar } from './ProgressBar'
 
 interface MessageCardProps {
   message: ChatMessage
+  onToggleThinking?: () => void
+  onTogglePlanning?: () => void
 }
 
 export function MessageCard({ message }: MessageCardProps) {
@@ -47,14 +50,7 @@ export function MessageCard({ message }: MessageCardProps) {
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
-        {/* 🔥 阶段性思考结果 - 展示 Agent 当前理解 */}
-        {message.stageSummary && (
-          <div className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
-            {message.stageSummary}
-          </div>
-        )}
-
-        {/* 🔥 任务卡片 */}
+        {/* 🔥 任务卡片（最上方） */}
         {message.taskCard && (
           <div className="bg-gray-800 dark:bg-gray-900 rounded-lg overflow-hidden border border-gray-700">
             <div className="px-4 py-3">
@@ -77,12 +73,33 @@ export function MessageCard({ message }: MessageCardProps) {
           </div>
         )}
 
-        {/* 🔥 分步思考过程（新版） */}
-        {message.thinkingSteps && message.thinkingSteps.length > 0 && (
-          <ThinkingSteps steps={message.thinkingSteps} isStreaming={isStreaming} />
+        {/* 🔥 任务块展示（Antigravity 风格） */}
+        {message.taskBlocks && message.taskBlocks.length > 0 ? (
+          <div className="space-y-3">
+            {message.taskBlocks.map(block => (
+              <TaskBlock
+                key={block.block_id}
+                blockId={block.block_id}
+                title={block.title}
+                status={block.status}
+                mode={block.mode}
+                steps={block.steps || []}
+                isStreaming={isStreaming && block.status === 'running'}
+              />
+            ))}
+          </div>
+        ) : (
+          /* 🔥 兼容：无任务块时直接展示 thinkingSteps */
+          message.thinkingSteps && message.thinkingSteps.length > 0 && (
+            <ThinkingSteps
+              steps={message.thinkingSteps}
+              isStreaming={isStreaming}
+              startTime={message.thinkingStartTime}
+            />
+          )
         )}
 
-        {/* 🔥 进度条 */}
+        {/* 🔥 进度条（在 Progress Updates 下方） */}
         {message.progress && message.progress.total > 0 && (
           <ProgressBar
             current={message.progress.current}

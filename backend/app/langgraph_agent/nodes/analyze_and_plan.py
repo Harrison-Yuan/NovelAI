@@ -15,7 +15,7 @@ from app.langgraph_agent.state import AgentState, Task
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
-from app.langgraph_agent.sse_helper import push_status, push_thought, push_planning
+from app.langgraph_agent.sse_helper import push_status, push_thinking_step, push_planning
 from app.langgraph_agent.task_inference import _infer_task_type
 
 logger = get_logger(__name__)
@@ -575,7 +575,7 @@ class AnalysisAndPlanning:
             # 🔥 传递 session_id 以便记录 token 统计
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=session_id):
                 full_response += chunk
-                await push_thought(chunk)
+                await push_thinking_step("streaming_thought", "💭 思考中", "running", delta=chunk)
             
             # 解析JSON响应
             content = full_response.strip()
@@ -734,7 +734,7 @@ class AnalysisAndPlanning:
                 chunks.append(chunk)
                 full_response += chunk
                 # 推送每个chunk到前端显示思考过程
-                await push_thought(chunk)
+                await push_thinking_step("streaming_thought", "💭 思考中", "running", delta=chunk)
             
             try:
                 result = json.loads(full_response.strip())
@@ -830,7 +830,7 @@ class AnalysisAndPlanning:
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=None):
                 chunks.append(chunk)
                 full_response += chunk
-                await push_thought(chunk)
+                await push_thinking_step("streaming_thought", "💭 思考中", "running", delta=chunk)
             
             try:
                 # 提取 JSON（可能被包裹在 markdown 代码块中）
@@ -1278,7 +1278,7 @@ query_relationships: 查询人物关系
             async for chunk in llm.stream_chat(messages, temperature=0.3, max_tokens=8192, session_id=None):
                 chunks.append(chunk)
                 full_response += chunk
-                await push_thought(chunk)
+                await push_thinking_step("streaming_thought", "💭 思考中", "running", delta=chunk)
             
             logger.debug(f"LLM 原始响应长度: {len(full_response)}")
             

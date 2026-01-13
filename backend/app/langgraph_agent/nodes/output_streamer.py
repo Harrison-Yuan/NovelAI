@@ -403,7 +403,7 @@ async def _check_and_compress(session_id: str):
         regular_messages = [msg for msg in all_messages if msg.get("role") != "summary"]
         
         # 检查是否需要压缩
-        should_compress, reason = await window_manager.should_compress(regular_messages)
+        should_compress, reason = await window_manager.should_compress(session_id, regular_messages)
         
         if should_compress:
             logger.info(f"🗜️  后台压缩触发: {reason}")
