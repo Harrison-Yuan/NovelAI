@@ -65,10 +65,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             isStreaming: true,
             phases: [],
             toolExecutions: [],
-            thinkingProcess: '',
-            planningProcess: '',
-            isThinkingCollapsed: false,
-            isPlanningCollapsed: false
+            thinkingSteps: []
           }
           setCurrentMessage(newMessage)
           currentMessageRef.current = newMessage
@@ -104,44 +101,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         break
 
       case 'thought':
-        // 新格式：思考过程
-        if (!currentMessageRef.current) {
-          // 如果还没有消息，创建一个
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            phases: [],
-            toolExecutions: [],
-            thinkingProcess: '',
-            planningProcess: '',
-            isThinkingCollapsed: false,
-            isPlanningCollapsed: false
-          }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        const delta = (event as any).delta
-        if (delta) {
-          // 只在第一次收到思考内容时打印，避免刷屏
-          if (!currentMessageRef.current?.thinkingProcess) {
-            console.log('💭 开始接收思考过程...')
-          }
-
-          // 🔥 同步更新 ref（确保后续事件能读取到最新状态）
-          if (currentMessageRef.current) {
-            currentMessageRef.current.thinkingProcess =
-              (currentMessageRef.current.thinkingProcess || '') + delta
-          }
-
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            thinkingProcess: (prev.thinkingProcess || '') + delta
-          } : prev)
-        }
+        // 🔥 旧版 thought 事件 -> 转换为 thinking_step
+        console.log('⚠️ 收到旧版 thought 事件，已迁移到 thinking_step')
         break
 
       case 'planning':
@@ -157,16 +118,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             status: task.status || 'pending'
           }))
           setTasks(newTasks)
-
-          // 也添加到规划过程文本
-          const planningText = tasks.map((t: any, i: number) =>
-            `${i + 1}. ${t.description || t.name}`
-          ).join('\n')
-
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            planningProcess: planningText
-          } : prev)
         }
 
         // 🔥 检查是否包含 Artifact（Planning Mode）
@@ -352,10 +303,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             isStreaming: true,
             phases: [],
             toolExecutions: [],
-            thinkingProcess: '',
-            planningProcess: '',
-            isThinkingCollapsed: false,
-            isPlanningCollapsed: false
+            thinkingSteps: []
           }
           currentMessageRef.current = contentMessage
           setCurrentMessage(contentMessage)
@@ -386,10 +334,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           isStreaming: true,
           phases: [],
           toolExecutions: [],
-          thinkingProcess: '',
-          planningProcess: '',
-          isThinkingCollapsed: false,
-          isPlanningCollapsed: false,
+          thinkingSteps: [],
           session_id: event.session_id
         }
         setCurrentMessage(newMessage)
@@ -438,42 +383,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           }
         })
 
-        // 阶段完成后自动折叠思考过程
-        if (currentPhaseRef.current.name === 'analyzing') {
-          setCurrentMessage(prev => prev ? { ...prev, isThinkingCollapsed: true } : prev)
-        } else if (currentPhaseRef.current.name === 'planning') {
-          setCurrentMessage(prev => prev ? { ...prev, isPlanningCollapsed: true } : prev)
-        }
-
         currentPhaseRef.current = null
         break
 
       case 'thinking_chunk':
-        // 意图分析思考块
-        if (!currentMessageRef.current || !event.content) {
-          console.warn('⚠️ Skipping thinking_chunk: no currentMessage or content')
-          break
-        }
-        // console.log('💭 Appending thinking chunk:', event.content.substring(0, 50))
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          thinkingProcess: (prev.thinkingProcess || '') + (event.content || '')
-        } : prev)
-        break
-
       case 'planning_chunk':
-        // 任务规划思考块
-        if (!currentMessageRef.current || !event.content) {
-          console.warn('⚠️ Skipping planning_chunk: no currentMessage or content')
-          break
-        }
-        // console.log('📋 Appending planning chunk:', event.content.substring(0, 50))
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          planningProcess: (prev.planningProcess || '') + (event.content || '')
-        } : prev)
+        // 🔥 旧版事件，已迁移到 thinking_step
+        console.log('⚠️ 收到旧版 chunk 事件，已迁移到 thinking_step')
         break
 
       case 'final_summary_chunk':
@@ -668,26 +584,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     eventsRef.current = []
   }, [])
 
-  /**
-   * 切换思考过程折叠状态
-   */
-  const toggleThinkingCollapsed = useCallback(() => {
-    setCurrentMessage(prev => prev ? {
-      ...prev,
-      isThinkingCollapsed: !prev.isThinkingCollapsed
-    } : prev)
-  }, [])
-
-  /**
-   * 切换规划过程折叠状态
-   */
-  const togglePlanningCollapsed = useCallback(() => {
-    setCurrentMessage(prev => prev ? {
-      ...prev,
-      isPlanningCollapsed: !prev.isPlanningCollapsed
-    } : prev)
-  }, [])
-
   return {
     // 核心状态
     currentMessage,
@@ -699,8 +595,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
     // 方法
     send,
-    reset,
-    toggleThinkingCollapsed,
-    togglePlanningCollapsed
+    reset
   }
 }

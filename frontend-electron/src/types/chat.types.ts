@@ -56,13 +56,7 @@ export interface ChatMessage {
   tokens_saved?: number  // 节省的 tokens
 
   // 流式状态
-  isStreaming?: boolean  // 是否正在流式输出
-
-  // 思考过程（可折叠）
-  thinkingProcess?: string  // 意图分析思考
-  planningProcess?: string  // 任务规划思考
-  isThinkingCollapsed?: boolean  // 思考过程是否折叠
-  isPlanningCollapsed?: boolean  // 规划过程是否折叠
+  isStreaming?: boolean
 
   // 工具执行列表（按顺序展示）
   toolExecutions?: ToolExecution[]
