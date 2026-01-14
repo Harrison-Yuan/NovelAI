@@ -61,9 +61,9 @@ async def get_chapter_summary(
                 except ValueError:
                     chapter_id = f"chapter_{chapter_order}"
                 else:
-                    chapter_id = f"chapter_{order_num:03d}"
+                    chapter_id = f"chapter_{order_num:05d}"
             else:
-                chapter_id = f"chapter_{chapter_order:03d}"
+                chapter_id = f"chapter_{chapter_order:05d}"
         
         logger.info(f"� 获取章节摘要: {chapter_id}")
         

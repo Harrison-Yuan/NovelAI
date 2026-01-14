@@ -15,7 +15,8 @@ World Bible 同步服务
 │ timeline.json   │ 增量     │ L2+ 聚合后追加（已发生事件记录）       │
 │ outline.json    │ 编辑     │ Agent/用户创建的创作规划（未来）       │
 │ state.json      │ 替换     │ 每次更新为最新状态快照                │
-│ hooks.json      │ 增量+更新│ 新伏笔追加，状态可更新为 Resolved     │
+│ foreshadowing.json│ 增量+更新│ 新伏笔追加，状态可更新为 Resolved     │
+│ conflicts.json    │ 增量+更新│ 新冲突追加，状态可更新为 Resolved     │
 │ style.json      │ 替换     │ 统计完成后整体替换                   │
 └─────────────────┴──────────┴─────────────────────────────────────┘
 
@@ -25,8 +26,8 @@ L1 直接填充（每章提取后立即追加）:
   - entities      → entities.json
   - relations     → relations.json
   - concepts      → world.json
-  - open_loops    → hooks.json (hooks)
-  - conflicts     → hooks.json (conflicts)
+  - open_loops    → foreshadowing.json
+  - conflicts     → conflicts.json
   - style_features→ style.json (统计众数)
 
 Ln 聚合填充（L2+ 完成后填充）:
@@ -103,7 +104,7 @@ class WorldBibleSyncService:
             # 🔥 移除：关系数据改由 L2 阶段从 KuzuDB 导出，确保数据一致性
             # self._sync_relations(wb, l1_data.get("relations", []), chapter_num)
             self._sync_concepts(wb, l1_data.get("concepts", []), chapter_num)
-            self._sync_hooks(wb, l1_data.get("open_loops", []), chapter_num)
+            self._sync_foreshadowing(wb, l1_data.get("open_loops", []), chapter_num)
             self._sync_conflicts(wb, l1_data.get("conflicts", []), chapter_num)
             self._collect_style(l1_data.get("style_features", {}))
             
@@ -195,9 +196,9 @@ class WorldBibleSyncService:
                 wb.world.concepts.append(concept)
                 existing[name] = concept
     
-    def _sync_hooks(self, wb: WorldBible, open_loops: List[Dict], chapter_num: int):
+    def _sync_foreshadowing(self, wb: WorldBible, open_loops: List[Dict], chapter_num: int):
         """同步伏笔（去重合并）"""
-        existing = {h.desc: h for h in wb.hooks.hooks}
+        existing = {h.desc: h for h in wb.foreshadowing.items}
         
         for loop_data in open_loops:
             desc = loop_data.get("desc", "")
@@ -217,12 +218,12 @@ class WorldBibleSyncService:
                     status=loop_data.get("status", "Active"),
                     planted_at_chapter=chapter_num
                 )
-                wb.hooks.hooks.append(hook)
+                wb.foreshadowing.items.append(hook)
                 existing[desc] = hook
     
     def _sync_conflicts(self, wb: WorldBible, conflicts: List[Dict], chapter_num: int):
         """同步冲突（去重合并）"""
-        existing = {c.id: c for c in wb.hooks.conflicts if c.id}
+        existing = {c.id: c for c in wb.conflicts.items if c.id}
         
         for conflict_data in conflicts:
             conflict_id = conflict_data.get("id", "")
@@ -244,7 +245,7 @@ class WorldBibleSyncService:
                     status=conflict_data.get("status", "Active"),
                     started_at_chapter=chapter_num
                 )
-                wb.hooks.conflicts.append(conflict)
+                wb.conflicts.items.append(conflict)
                 existing[conflict_id] = conflict
     
     def _collect_style(self, style_data: Dict):
@@ -434,7 +435,7 @@ class WorldBibleSyncService:
                         self._update_character_state(wb, entity_name, state_change, chapter_num)
             
             # 🔥 移除：active_hooks/active_conflicts 冗余字段
-            # 直接从 hooks.json 查询 status=Active 即可
+            # 直接从 foreshadowing.json / conflicts.json 查询 status=Active 即可
             
             self.store.save_state(wb.state)
             logger.info(f"✅ 状态更新成功: 第{chapter_num}章")

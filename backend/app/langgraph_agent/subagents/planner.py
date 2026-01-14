@@ -342,41 +342,50 @@ class PlannerSubagent:
         )
     
     async def _gather_context(self, intent: Dict) -> Dict:
-        """第二轮：查询上下文（并行，优化分工）
+        """第二轮：查询上下文（统一从 World Bible 向量索引查询）
         
-        分工策略：
-        - L1 摘要: 近期剧情（章节摘要/事件）
-        - World Bible: 全局设定（文风/伏笔/冲突）
-        - 原文尾部: 文字衔接
+        策略：
+        - 使用 World Bible 向量搜索获取语义相关的角色、伏笔、冲突
+        - 从 L1 摘要获取近期剧情和前文衔接
+        - World Bible JSON 获取文风等全局设定
         """
         chapter_order = intent.get("chapter_order", 1)
+        main_plot = intent.get("main_plot", "")
         
-        # 并行查询（优化后的分工）
+        # 并行查询
         results = await asyncio.gather(
-            # 1. L1 摘要 + 前文衔接（新工具）
+            # 1. L1 摘要 + 前文衔接
             self._query_continuation_context(chapter_order),
-            # 2. World Bible 设定（不重复获取人物，由 L1 提供）
+            # 2. World Bible 向量搜索（基于意图查询相关上下文）
+            self._query_world_bible_semantic(main_plot),
+            # 3. World Bible 全局设定（JSON）
             self._query_world_bible_settings(),
             return_exceptions=True
         )
         
         continuation_ctx = results[0] if isinstance(results[0], dict) else {}
-        world_bible_ctx = results[1] if isinstance(results[1], dict) else {}
+        semantic_ctx = results[1] if isinstance(results[1], dict) else {}
+        world_bible_ctx = results[2] if isinstance(results[2], dict) else {}
         
         return {
             # 从 L1 获取的章节摘要
             "chapter_summaries": continuation_ctx.get("chapter_summaries", []),
             "recent_events": continuation_ctx.get("events", []),
             "tail_content": continuation_ctx.get("tail_content", ""),
-            # 从 World Bible 获取的全局设定
+            # 🔥 从 World Bible 向量搜索获取的语义相关上下文
+            "characters": semantic_ctx.get("characters", []),
+            "states": semantic_ctx.get("states", {}),
+            "hooks": semantic_ctx.get("hooks", []) or world_bible_ctx.get("hooks", []),
+            "conflicts": semantic_ctx.get("conflicts", []) or world_bible_ctx.get("conflicts", []),
+            "concepts": semantic_ctx.get("concepts", []),
+            "relations": semantic_ctx.get("relations", []),
+            # 从 World Bible JSON 获取的全局设定
             "progress": world_bible_ctx.get("progress", {}),
             "outline": world_bible_ctx.get("outline", {}),
             "current_volume": world_bible_ctx.get("current_volume", {}),
             "timeline": world_bible_ctx.get("timeline", {}),
             "recent_arcs": world_bible_ctx.get("recent_arcs", []),
             "style": world_bible_ctx.get("style", {}),
-            "hooks": world_bible_ctx.get("hooks", []),
-            "conflicts": world_bible_ctx.get("conflicts", [])
         }
     
     async def _query_characters(self, names: List[str]) -> Dict:
@@ -488,6 +497,76 @@ class PlannerSubagent:
             logger.warning(f"获取续写上下文失败: {e}")
             return {}
     
+    async def _query_world_bible_semantic(self, query: str) -> Dict:
+        """从 World Bible 向量索引语义搜索相关上下文
+        
+        Args:
+            query: 搜索查询（通常是用户意图或主线剧情）
+            
+        Returns:
+            语义相关的角色、伏笔、冲突、概念等
+        """
+        if not query:
+            return {}
+        
+        try:
+            from app.services.world_bible.vectorizer import WorldBibleVectorizer
+            
+            vectorizer = WorldBibleVectorizer(self.project_path)
+            results = await vectorizer.search(query, top_k=20)
+            
+            if not results:
+                logger.info("📭 World Bible 向量搜索无结果")
+                return {}
+            
+            # 按类型分组
+            characters = []
+            states = {}
+            hooks = []
+            conflicts = []
+            concepts = []
+            relations = []
+            
+            for doc in results:
+                doc_type = doc.get("type", "")
+                
+                if doc_type == "entity" and doc.get("subtype") == "person":
+                    name = doc.get("name", "")
+                    if name:
+                        characters.append(name)
+                        # 从 text 中提取描述
+                        text = doc.get("text", "")
+                        if "。" in text:
+                            desc = text.split("。", 1)[1][:100]
+                            states[name] = desc
+                
+                elif doc_type == "foreshadowing":
+                    hooks.append(doc.get("text", "").replace("伏笔：", ""))
+                
+                elif doc_type == "conflict":
+                    conflicts.append(doc.get("text", "").replace("冲突：", ""))
+                
+                elif doc_type == "concept":
+                    concepts.append(doc.get("name", ""))
+                
+                elif doc_type == "relation":
+                    rel_text = f"{doc.get('source', '')} 与 {doc.get('target', '')} 的关系：{doc.get('relation_type', '')}"
+                    relations.append(rel_text)
+            
+            logger.info(f"✅ World Bible 向量搜索: 角色{len(characters)}, 伏笔{len(hooks)}, 冲突{len(conflicts)}")
+            
+            return {
+                "characters": characters[:10],  # 最多10个角色
+                "states": states,
+                "hooks": hooks[:5],  # 最多5个伏笔
+                "conflicts": conflicts[:3],  # 最多3个冲突
+                "concepts": concepts[:5],
+                "relations": relations[:5]
+            }
+        except Exception as e:
+            logger.warning(f"World Bible 向量搜索失败: {e}")
+            return {}
+    
     async def _query_world_bible_settings(self) -> Dict:
         """获取 World Bible 完整上下文
         
@@ -551,15 +630,15 @@ class PlannerSubagent:
                     "pace": wb.style.features.pace
                 }
             
-            # 5. 活跃伏笔
-            if wb.hooks and wb.hooks.hooks:
-                active_hooks = [h for h in wb.hooks.hooks if h.status != "Resolved"][:5]
+            # 5. 活跃伏笔（从 Foreshadowing 获取）
+            if wb.foreshadowing and wb.foreshadowing.items:
+                active_hooks = [h for h in wb.foreshadowing.items if h.status != "Resolved"][:5]
                 result["hooks"] = [h.desc for h in active_hooks]
             
-            # 6. 活跃冲突
-            if wb.hooks and wb.hooks.conflicts:
-                active_conflicts = [c for c in wb.hooks.conflicts if c.status == "active"][:3]
-                result["conflicts"] = [c.description for c in active_conflicts]
+            # 6. 活跃冲突（从 Conflicts 获取）
+            if wb.conflicts and wb.conflicts.items:
+                active_conflicts = [c for c in wb.conflicts.items if c.status != "Resolved"][:3]
+                result["conflicts"] = [c.desc for c in active_conflicts]
             
             logger.info(f"✅ World Bible 上下文加载成功: progress={result.get('progress')}, outline={bool(result.get('outline'))}")
             return result

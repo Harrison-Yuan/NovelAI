@@ -22,7 +22,7 @@ class WorldBibleVectorizer:
     """
     World Bible 向量化服务
     
-    将 entities/relations/hooks/concepts 等数据向量化存入 FAISS
+    将 entities/relations/foreshadowing/conflicts/concepts 等数据向量化存入 FAISS
     """
     
     def __init__(self, project_path: Path):
@@ -192,17 +192,17 @@ class WorldBibleVectorizer:
                 })
             
             # 1.2 伏笔（只索引活跃的）
-            for hook in wb.hooks.hooks:
+            for hook in wb.foreshadowing.items:
                 if hook.status == "Active":
                     documents.append({
                         "text": f"伏笔：{hook.desc}",
-                        "type": "hook",
+                        "type": "foreshadowing",
                         "id": hook.id,
                         "status": hook.status
                     })
             
             # 1.3 冲突
-            for conflict in wb.hooks.conflicts:
+            for conflict in wb.conflicts.items:
                 if conflict.status == "Active":
                     participants = ", ".join(conflict.participants) if conflict.participants else ""
                     documents.append({
@@ -360,6 +360,646 @@ class WorldBibleVectorizer:
                 results.append(doc)
         
         return results
+    
+    # ==================== 增量更新 API ====================
+    
+    # FAISS ID 区间划分（确保不同类型数据不冲突）
+    # 章节相关数据：0 - 10_000_000_000
+    #   - 伏笔 (loop): chapter_num * 100000 + 0 + seq
+    #   - 冲突 (cfl): chapter_num * 100000 + 10000 + seq
+    #   - 事件 (evt): chapter_num * 100000 + 20000 + seq
+    # 实体: 10_000_000_000 - 20_000_000_000
+    # 概念: 20_000_000_000 - 30_000_000_000
+    # 关系: 30_000_000_000 - 40_000_000_000
+    # 剧情弧: 40_000_000_000 - 50_000_000_000
+    
+    TYPE_OFFSETS = {
+        "entity": 10_000_000_000,
+        "concept": 20_000_000_000,
+        "relation": 30_000_000_000,
+        "arc": 40_000_000_000,
+    }
+    
+    def _doc_id_to_faiss_id(self, doc_id: str, doc_type: str = None) -> int:
+        """
+        将文档 ID 转换为 FAISS int64 ID（保证唯一、可推测、可回溯）
+        
+        策略：
+        1. 章节格式 ID（如 chapter_00001_loop_0003）：
+           - FAISS ID = chapter_num * 100000 + type_offset + seq
+           - loop: 0, cfl: 10000, evt: 20000
+           
+        2. 实体 ID（如 entity_person_罗峰）：
+           - FAISS ID = 10_000_000_000 + hash(name) % 10_000_000_000
+           
+        3. 概念 ID（如 concept_力量体系_武者）：
+           - FAISS ID = 20_000_000_000 + hash(name) % 10_000_000_000
+           
+        4. 其他类型使用对应区间
+        """
+        import re
+        import hashlib
+        
+        # 1. 尝试解析章节格式：chapter_00001_loop_0003
+        match = re.match(r'chapter_(\d+)_(\w+)_(\d+)', doc_id)
+        if match:
+            chapter_num = int(match.group(1))
+            id_type = match.group(2)
+            seq_num = int(match.group(3))
+            
+            # 章节内类型偏移量
+            chapter_type_offsets = {
+                "loop": 0,      # 伏笔
+                "cfl": 10000,   # 冲突
+                "evt": 20000,   # 事件
+                "conflict": 10000,
+            }
+            offset = chapter_type_offsets.get(id_type, 30000)
+            
+            # FAISS ID = 章节号 * 100000 + 类型偏移 + 序号
+            return chapter_num * 100000 + offset + seq_num
+        
+        # 2. 非章节格式：使用类型区间 + 哈希
+        hash_bytes = hashlib.md5(doc_id.encode()).digest()[:8]
+        hash_value = int.from_bytes(hash_bytes, byteorder='big', signed=False)
+        
+        # 根据 doc_type 或 doc_id 前缀确定类型
+        detected_type = doc_type
+        if not detected_type:
+            if doc_id.startswith("entity_"):
+                detected_type = "entity"
+            elif doc_id.startswith("concept_"):
+                detected_type = "concept"
+            elif doc_id.startswith("relation_"):
+                detected_type = "relation"
+            elif doc_id.startswith("L") and "_arc_" in doc_id:
+                detected_type = "arc"
+        
+        # 获取类型偏移
+        type_offset = self.TYPE_OFFSETS.get(detected_type, 50_000_000_000)  # 未知类型用 50亿区间
+        
+        # 在类型区间内取模，确保不超出区间
+        return type_offset + (hash_value % 10_000_000_000)
+    
+    async def upsert_documents(self, documents: List[Dict], doc_type: str = None) -> int:
+        """
+        增量添加/更新文档（不影响其他文档）
+        
+        Args:
+            documents: 文档列表，每个文档必须包含 'id' 和 'text' 字段
+            doc_type: 可选的文档类型过滤（如 'foreshadowing', 'conflict'）
+            
+        Returns:
+            更新的文档数量
+            
+        说明:
+            - FAISS 要求 int64 ID，我们通过 _doc_id_to_faiss_id() 转换
+            - doc_id 保存在 metadata.json 中，搜索时可直接获取
+            - 不需要额外的 id_mapping.json
+        """
+        import faiss
+        import numpy as np
+        
+        if not documents:
+            return 0
+        
+        logger.info(f"🔄 增量更新 {len(documents)} 个文档 (type={doc_type})")
+        
+        # 1. 加载现有索引或创建新索引
+        if self.index_path.exists():
+            base_index = faiss.read_index(str(self.index_path))
+            # 检查是否已经是 IndexIDMap
+            if hasattr(base_index, 'id_map'):
+                index = base_index
+            else:
+                # 迁移到 IndexIDMap
+                logger.info("  🔄 迁移索引到 IndexIDMap...")
+                new_index = faiss.IndexIDMap(faiss.IndexFlatIP(1536))
+                if base_index.ntotal > 0:
+                    vectors = faiss.rev_swig_ptr(base_index.get_xb(), base_index.ntotal * 1536).reshape(-1, 1536)
+                    ids = np.arange(base_index.ntotal, dtype=np.int64)
+                    new_index.add_with_ids(vectors, ids)
+                index = new_index
+        else:
+            self.vector_dir.mkdir(parents=True, exist_ok=True)
+            index = faiss.IndexIDMap(faiss.IndexFlatIP(1536))
+        
+        # 2. 加载现有元数据（使用 doc_id 作为 key）
+        metadata_by_doc_id = {}  # doc_id -> doc (保存原始 doc_id)
+        metadata_by_faiss_id = {}  # faiss_id -> doc (用于 FAISS 搜索)
+        
+        if self.metadata_path.exists():
+            with open(self.metadata_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                for doc in data.get("documents", []):
+                    doc_id = doc.get("doc_id") or doc.get("id")
+                    if doc_id:
+                        metadata_by_doc_id[doc_id] = doc
+                        if "faiss_id" in doc:
+                            metadata_by_faiss_id[doc["faiss_id"]] = doc
+        
+        # 3. 处理每个文档
+        texts_to_embed = []
+        new_docs = []
+        faiss_ids_to_add = []
+        
+        for doc in documents:
+            doc_id = doc.get("id")
+            if not doc_id:
+                continue
+            
+            faiss_id = self._doc_id_to_faiss_id(doc_id)
+            
+            # 如果文档已存在，删除旧向量
+            if doc_id in metadata_by_doc_id:
+                old_doc = metadata_by_doc_id[doc_id]
+                old_faiss_id = old_doc.get("faiss_id", faiss_id)
+                try:
+                    index.remove_ids(np.array([old_faiss_id], dtype=np.int64))
+                except:
+                    pass
+            
+            texts_to_embed.append(doc["text"])
+            faiss_ids_to_add.append(faiss_id)
+            
+            # 更新元数据（doc_id 作为业务 ID，faiss_id 作为索引 ID）
+            new_doc = {
+                "doc_id": doc_id,  # 原始业务 ID（如 chapter_00001_loop_0001）
+                "faiss_id": faiss_id,  # FAISS 索引 ID（int64）
+                **doc
+            }
+            new_docs.append(new_doc)
+            metadata_by_doc_id[doc_id] = new_doc
+            metadata_by_faiss_id[faiss_id] = new_doc
+        
+        # 4. 批量生成向量
+        if texts_to_embed:
+            embeddings = await self.embedding_service.get_embeddings_batch(texts_to_embed)
+            
+            if embeddings:
+                vectors = np.array(embeddings).astype('float32')
+                faiss.normalize_L2(vectors)
+                ids = np.array(faiss_ids_to_add, dtype=np.int64)
+                index.add_with_ids(vectors, ids)
+                logger.info(f"  ✅ 添加 {len(embeddings)} 个向量")
+        
+        # 5. 保存索引和元数据
+        faiss.write_index(index, str(self.index_path))
+        
+        with open(self.metadata_path, 'w', encoding='utf-8') as f:
+            json.dump({
+                "count": len(metadata_by_doc_id),
+                "dimension": 1536,
+                "updated_at": datetime.now().isoformat(),
+                "documents": list(metadata_by_doc_id.values())
+            }, f, ensure_ascii=False, indent=2)
+        
+        # 6. 清空内存缓存
+        self._index = None
+        self._metadata = []
+        
+        logger.info(f"✅ 增量更新完成: {len(documents)} 个文档")
+        return len(documents)
+    
+    async def delete_documents(self, doc_ids: List[str]) -> int:
+        """
+        按 doc_id 删除文档
+        
+        Args:
+            doc_ids: 要删除的文档 ID 列表（原始业务 ID）
+            
+        Returns:
+            删除的文档数量
+        """
+        import faiss
+        import numpy as np
+        
+        if not doc_ids:
+            return 0
+        
+        if not self.index_path.exists():
+            return 0
+        
+        logger.info(f"🗑️ 删除 {len(doc_ids)} 个文档")
+        
+        # 1. 加载索引和元数据
+        index = faiss.read_index(str(self.index_path))
+        
+        metadata_by_doc_id = {}
+        if self.metadata_path.exists():
+            with open(self.metadata_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                for doc in data.get("documents", []):
+                    doc_id = doc.get("doc_id") or doc.get("id")
+                    if doc_id:
+                        metadata_by_doc_id[doc_id] = doc
+        
+        # 2. 收集要删除的 FAISS ID
+        faiss_ids_to_delete = []
+        doc_ids_to_delete = set(doc_ids)
+        
+        for doc_id in doc_ids:
+            if doc_id in metadata_by_doc_id:
+                faiss_id = metadata_by_doc_id[doc_id].get("faiss_id")
+                if faiss_id:
+                    faiss_ids_to_delete.append(faiss_id)
+                del metadata_by_doc_id[doc_id]
+        
+        # 3. 删除向量
+        if faiss_ids_to_delete and hasattr(index, 'remove_ids'):
+            index.remove_ids(np.array(faiss_ids_to_delete, dtype=np.int64))
+        
+        # 4. 保存更新后的索引和元数据
+        faiss.write_index(index, str(self.index_path))
+        
+        with open(self.metadata_path, 'w', encoding='utf-8') as f:
+            json.dump({
+                "count": len(metadata_by_doc_id),
+                "dimension": 1536,
+                "updated_at": datetime.now().isoformat(),
+                "documents": list(metadata_by_doc_id.values())
+            }, f, ensure_ascii=False, indent=2)
+        
+        # 5. 清空内存缓存
+        self._index = None
+        self._metadata = []
+        
+        logger.info(f"✅ 删除完成: {len(faiss_ids_to_delete)} 个文档")
+        return len(faiss_ids_to_delete)
+    
+    async def sync_foreshadowing(self) -> int:
+        """
+        单独同步伏笔数据到向量索引
+        
+        从 World Bible 的 foreshadowing.json 读取数据并增量更新
+        """
+        logger.info("🔄 同步伏笔数据...")
+        
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.foreshadowing or not wb.foreshadowing.items:
+            logger.warning("⚠️ 没有伏笔数据")
+            return 0
+        
+        documents = []
+        for hook in wb.foreshadowing.items:
+            if hook.status == "Active":
+                documents.append({
+                    "id": hook.id,
+                    "text": f"伏笔：{hook.desc}",
+                    "type": "foreshadowing",
+                    "status": hook.status,
+                    "planted_at_chapter": hook.planted_at_chapter
+                })
+        
+        return await self.upsert_documents(documents, doc_type="foreshadowing")
+    
+    async def sync_conflicts(self) -> int:
+        """
+        单独同步冲突数据到向量索引
+        
+        从 World Bible 的 conflicts.json 读取数据并增量更新
+        """
+        logger.info("🔄 同步冲突数据...")
+        
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.conflicts or not wb.conflicts.items:
+            logger.warning("⚠️ 没有冲突数据")
+            return 0
+        
+        documents = []
+        for conflict in wb.conflicts.items:
+            if conflict.status == "Active":
+                participants = ", ".join(conflict.participants) if conflict.participants else ""
+                documents.append({
+                    "id": conflict.id,
+                    "text": f"冲突：{conflict.desc}。参与者：{participants}",
+                    "type": "conflict",
+                    "status": conflict.status,
+                    "started_at_chapter": conflict.started_at_chapter
+                })
+        
+        return await self.upsert_documents(documents, doc_type="conflict")
+    
+    async def sync_entities(self) -> int:
+        """同步实体数据（人物、地点、物品、组织）到向量索引"""
+        logger.info("🔄 同步实体数据...")
+        
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.entities or not wb.entities.items:
+            logger.warning("⚠️ 没有实体数据")
+            return 0
+        
+        documents = []
+        for entity in wb.entities.items:
+            entity_type = getattr(entity, 'type', 'unknown')
+            type_label = {
+                'Person': '人物',
+                'Location': '地点',
+                'Item': '物品',
+                'Organization': '组织'
+            }.get(entity_type, entity_type)
+            
+            # 为实体生成唯一 ID
+            entity_id = f"entity_{entity_type.lower()}_{entity.name}"
+            
+            documents.append({
+                "id": entity_id,
+                "text": f"{type_label}：{entity.name}。{entity.description or ''}",
+                "type": "entity",
+                "subtype": entity_type.lower() if entity_type else "unknown",
+                "name": entity.name
+            })
+        
+        return await self.upsert_documents(documents, doc_type="entity")
+    
+    async def sync_concepts(self) -> int:
+        """同步概念/设定数据到向量索引"""
+        logger.info("🔄 同步概念数据...")
+        
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.world or not wb.world.concepts:
+            logger.warning("⚠️ 没有概念数据")
+            return 0
+        
+        documents = []
+        for concept in wb.world.concepts:
+            concept_id = f"concept_{concept.category}_{concept.name}"
+            
+            documents.append({
+                "id": concept_id,
+                "text": f"设定-{concept.category}：{concept.name}。{concept.description}",
+                "type": "concept",
+                "category": concept.category,
+                "name": concept.name
+            })
+        
+        return await self.upsert_documents(documents, doc_type="concept")
+    
+    async def sync_arcs(self) -> int:
+        """同步剧情弧数据到向量索引"""
+        logger.info("🔄 同步剧情弧数据...")
+        
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.timeline or not wb.timeline.arcs:
+            logger.warning("⚠️ 没有剧情弧数据")
+            return 0
+        
+        documents = []
+        for arc in wb.timeline.arcs:
+            if arc.summary:
+                documents.append({
+                    "id": arc.id,
+                    "text": f"剧情弧-{arc.id}：{arc.summary}",
+                    "type": "arc",
+                    "arc_id": arc.id,
+                    "name": arc.name
+                })
+        
+        return await self.upsert_documents(documents, doc_type="arc")
+    
+    async def sync_all(self, parallel: bool = True) -> Dict[str, int]:
+        """
+        增量同步所有 World Bible 数据到向量索引
+        
+        Args:
+            parallel: 是否并发执行（默认 True）
+        
+        Returns:
+            各类型同步数量的字典
+            
+        并发策略（用户方案）：
+        1. 并发收集各类型文档
+        2. 并发调用 OpenAI API 生成向量（真正的并发！）
+        3. 统一合并写入 FAISS 索引
+        """
+        import asyncio
+        import faiss
+        import numpy as np
+        
+        logger.info(f"🔄 开始同步所有 World Bible 数据... (并发={parallel})")
+        
+        if not parallel:
+            # 串行执行
+            results = {}
+            results["entities"] = await self.sync_entities()
+            results["foreshadowing"] = await self.sync_foreshadowing()
+            results["conflicts"] = await self.sync_conflicts()
+            results["concepts"] = await self.sync_concepts()
+            results["arcs"] = await self.sync_arcs()
+        else:
+            # 🚀 用户方案：真正的并发
+            # Step 1: 并发收集文档
+            logger.info("  📄 Step 1: 并发收集文档...")
+            doc_tasks = await asyncio.gather(
+                self._collect_entity_docs(),
+                self._collect_foreshadowing_docs(),
+                self._collect_conflict_docs(),
+                self._collect_concept_docs(),
+                self._collect_arc_docs(),
+                return_exceptions=True
+            )
+            
+            type_names = ["entities", "foreshadowing", "conflicts", "concepts", "arcs"]
+            doc_lists = []
+            results = {name: 0 for name in type_names}
+            
+            for i, docs in enumerate(doc_tasks):
+                if isinstance(docs, Exception):
+                    logger.error(f"❌ 收集 {type_names[i]} 失败: {docs}")
+                    doc_lists.append([])
+                else:
+                    doc_lists.append(docs)
+                    results[type_names[i]] = len(docs)
+            
+            # Step 2: 并发生成向量（真正的并发 OpenAI 调用！）
+            logger.info("  🧠 Step 2: 并发生成向量...")
+            
+            async def embed_docs(docs: List[Dict]) -> List[tuple]:
+                """生成向量，返回 (faiss_id, vector, doc) 三元组列表"""
+                if not docs:
+                    return []
+                texts = [d["text"] for d in docs]
+                embeddings = await self.embedding_service.get_embeddings_batch(texts)
+                if not embeddings:
+                    return []
+                result = []
+                for doc, emb in zip(docs, embeddings):
+                    faiss_id = self._doc_id_to_faiss_id(doc["id"], doc.get("type"))
+                    result.append((faiss_id, emb, doc))
+                return result
+            
+            embed_tasks = await asyncio.gather(
+                *[embed_docs(docs) for docs in doc_lists],
+                return_exceptions=True
+            )
+            
+            # Step 3: 合并所有向量并写入 FAISS 索引
+            logger.info("  💾 Step 3: 合并写入 FAISS 索引...")
+            
+            all_vectors = []
+            all_ids = []
+            all_metadata = {}
+            
+            for i, task_result in enumerate(embed_tasks):
+                if isinstance(task_result, Exception):
+                    logger.error(f"❌ 向量化 {type_names[i]} 失败: {task_result}")
+                    continue
+                for faiss_id, vector, doc in task_result:
+                    all_ids.append(faiss_id)
+                    all_vectors.append(vector)
+                    all_metadata[doc["id"]] = {
+                        "doc_id": doc["id"],
+                        "faiss_id": faiss_id,
+                        **doc
+                    }
+            
+            if all_vectors:
+                # 创建/重建索引
+                self.vector_dir.mkdir(parents=True, exist_ok=True)
+                index = faiss.IndexIDMap(faiss.IndexFlatIP(1536))
+                
+                vectors = np.array(all_vectors).astype('float32')
+                faiss.normalize_L2(vectors)
+                ids = np.array(all_ids, dtype=np.int64)
+                index.add_with_ids(vectors, ids)
+                
+                # 保存
+                faiss.write_index(index, str(self.index_path))
+                
+                with open(self.metadata_path, 'w', encoding='utf-8') as f:
+                    json.dump({
+                        "count": len(all_metadata),
+                        "dimension": 1536,
+                        "updated_at": datetime.now().isoformat(),
+                        "documents": list(all_metadata.values())
+                    }, f, ensure_ascii=False, indent=2)
+                
+                # 清空缓存
+                self._index = None
+                self._metadata = []
+        
+        total = sum(results.values())
+        logger.info(f"✅ 全量同步完成: {total} 条向量")
+        logger.info(f"   - 实体: {results['entities']}")
+        logger.info(f"   - 伏笔: {results['foreshadowing']}")
+        logger.info(f"   - 冲突: {results['conflicts']}")
+        logger.info(f"   - 概念: {results['concepts']}")
+        logger.info(f"   - 剧情弧: {results['arcs']}")
+        
+        return results
+    
+    async def _collect_entity_docs(self) -> List[Dict]:
+        """收集实体文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.entities or not wb.entities.items:
+            return []
+        
+        documents = []
+        for entity in wb.entities.items:
+            entity_type = getattr(entity, 'type', 'unknown')
+            type_label = {
+                'Person': '人物', 'Location': '地点',
+                'Item': '物品', 'Organization': '组织'
+            }.get(entity_type, entity_type)
+            
+            documents.append({
+                "id": f"entity_{entity_type.lower()}_{entity.name}",
+                "text": f"{type_label}：{entity.name}。{entity.description or ''}",
+                "type": "entity",
+                "subtype": entity_type.lower() if entity_type else "unknown",
+                "name": entity.name
+            })
+        return documents
+    
+    async def _collect_foreshadowing_docs(self) -> List[Dict]:
+        """收集伏笔文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.foreshadowing or not wb.foreshadowing.items:
+            return []
+        
+        documents = []
+        for hook in wb.foreshadowing.items:
+            if hook.status == "Active":
+                documents.append({
+                    "id": hook.id,
+                    "text": f"伏笔：{hook.desc}",
+                    "type": "foreshadowing",
+                    "status": hook.status
+                })
+        return documents
+    
+    async def _collect_conflict_docs(self) -> List[Dict]:
+        """收集冲突文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.conflicts or not wb.conflicts.items:
+            return []
+        
+        documents = []
+        for conflict in wb.conflicts.items:
+            if conflict.status == "Active":
+                participants = ", ".join(conflict.participants) if conflict.participants else ""
+                documents.append({
+                    "id": conflict.id,
+                    "text": f"冲突：{conflict.desc}。参与者：{participants}",
+                    "type": "conflict",
+                    "status": conflict.status
+                })
+        return documents
+    
+    async def _collect_concept_docs(self) -> List[Dict]:
+        """收集概念文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.world or not wb.world.concepts:
+            return []
+        
+        documents = []
+        for concept in wb.world.concepts:
+            documents.append({
+                "id": f"concept_{concept.category}_{concept.name}",
+                "text": f"设定-{concept.category}：{concept.name}。{concept.description}",
+                "type": "concept",
+                "category": concept.category,
+                "name": concept.name
+            })
+        return documents
+    
+    async def _collect_arc_docs(self) -> List[Dict]:
+        """收集剧情弧文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.timeline or not wb.timeline.arcs:
+            return []
+        
+        documents = []
+        for arc in wb.timeline.arcs:
+            if arc.summary:
+                documents.append({
+                    "id": arc.id,
+                    "text": f"剧情弧-{arc.id}：{arc.summary}",
+                    "type": "arc",
+                    "arc_id": arc.id,
+                    "name": arc.name
+                })
+        return documents
 
 
 async def vectorize_world_bible(project_path: Path) -> int:
@@ -372,3 +1012,23 @@ async def search_world_bible(project_path: Path, query: str, top_k: int = 10) ->
     """便捷函数：搜索 World Bible"""
     vectorizer = WorldBibleVectorizer(project_path)
     return await vectorizer.search(query, top_k)
+
+
+async def sync_world_bible_vectors(project_path: Path) -> Dict[str, int]:
+    """便捷函数：增量同步所有 World Bible 向量"""
+    vectorizer = WorldBibleVectorizer(project_path)
+    return await vectorizer.sync_all()
+
+
+async def sync_foreshadowing_vectors(project_path: Path) -> int:
+    """便捷函数：同步伏笔向量"""
+    vectorizer = WorldBibleVectorizer(project_path)
+    return await vectorizer.sync_foreshadowing()
+
+
+async def sync_conflicts_vectors(project_path: Path) -> int:
+    """便捷函数：同步冲突向量"""
+    vectorizer = WorldBibleVectorizer(project_path)
+    return await vectorizer.sync_conflicts()
+
+

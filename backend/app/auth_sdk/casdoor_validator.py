@@ -249,8 +249,18 @@ class CasdoorValidator:
     
     def _payload_to_user(self, payload: dict) -> CasdoorUser:
         """将 JWT payload 转换为用户对象"""
+        # 从多个字段尝试获取用户 ID
+        user_id = (
+            payload.get("sub") or 
+            payload.get("id") or 
+            payload.get("name") or 
+            payload.get("preferred_username") or
+            "unknown"
+        )
+        logger.debug(f"Casdoor payload: sub={payload.get('sub')}, id={payload.get('id')}, name={payload.get('name')}")
+        
         return CasdoorUser(
-            id=payload.get("sub", payload.get("id", "")),
+            id=user_id,
             name=payload.get("name", ""),
             email=payload.get("email"),
             display_name=payload.get("displayName", payload.get("preferred_username")),

@@ -145,10 +145,14 @@ class Conflict(BaseModel):
     resolved_at_chapter: Optional[int] = Field(default=None, description="解决章节")
 
 
-class Hooks(BaseModel):
-    """伏笔与冲突追踪 - L1 open_loops + conflicts 直接追加"""
-    hooks: List[Hook] = Field(default_factory=list, description="伏笔列表")
-    conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
+class Foreshadowing(BaseModel):
+    """伏笔追踪 - L1 open_loops 直接追加"""
+    items: List[Hook] = Field(default_factory=list, description="伏笔列表")
+
+
+class Conflicts(BaseModel):
+    """冲突追踪 - L1 conflicts 直接追加"""
+    items: List[Conflict] = Field(default_factory=list, description="冲突列表")
 
 
 # ==================== StyleFeatures 文风（与 L1 统一）====================
@@ -310,11 +314,12 @@ class WorldBible(BaseModel):
     - world.json     → world       【增量】
     - entities.json  → entities    【增量】
     - relations.json → relations   【增量】
-    - timeline.json  → timeline    【增量】已发生的事件记录
-    - outline.json   → outline     【编辑】创作规划
-    - state.json     → state       【替换】
-    - hooks.json     → hooks       【增量+更新】
-    - style.json     → style       【替换】
+    - timeline.json  → timeline         【增量】已发生的事件记录
+    - outline.json   → outline          【编辑】创作规划
+    - state.json     → state            【替换】
+    - foreshadowing.json → foreshadowing 【增量+更新】伏笔
+    - conflicts.json → conflicts         【增量+更新】冲突
+    - style.json     → style            【替换】
     """
     meta: WorldBibleMeta = Field(..., description="元数据")
     world: World = Field(default_factory=World, description="世界设定")
@@ -323,7 +328,8 @@ class WorldBible(BaseModel):
     timeline: Timeline = Field(default_factory=Timeline, description="时间线（已发生）")
     outline: Outline = Field(default_factory=Outline, description="大纲（创作规划）")
     state: State = Field(default_factory=State, description="当前状态")
-    hooks: Hooks = Field(default_factory=Hooks, description="伏笔追踪")
+    foreshadowing: Foreshadowing = Field(default_factory=Foreshadowing, description="伏笔追踪")
+    conflicts: Conflicts = Field(default_factory=Conflicts, description="冲突追踪")
     style: Style = Field(default_factory=Style, description="文风配置")
     
     @classmethod

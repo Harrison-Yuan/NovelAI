@@ -19,7 +19,8 @@ from app.services.world_bible.models import (
     Timeline,
     Outline,
     State,
-    Hooks,
+    Foreshadowing,
+    Conflicts,
     Style,
     DataSource,
 )
@@ -40,8 +41,8 @@ class WorldBibleStore:
         ├── entities.json
         ├── relations.json
         ├── timeline.json
-        ├── state.json
-        ├── hooks.json
+        ├── foreshadowing.json
+        ├── conflicts.json
         └── style.json
     """
     
@@ -80,7 +81,8 @@ class WorldBibleStore:
                 timeline=self.load_timeline() or Timeline(),
                 outline=self.load_outline() or Outline(),
                 state=self.load_state() or State(),
-                hooks=self.load_hooks() or Hooks(),
+                foreshadowing=self.load_foreshadowing() or Foreshadowing(),
+                conflicts=self.load_conflicts() or Conflicts(),
                 style=self.load_style() or Style(),
             )
         except Exception as e:
@@ -115,9 +117,13 @@ class WorldBibleStore:
         """加载当前状态"""
         return self._load_json("state.json", State)
     
-    def load_hooks(self) -> Optional[Hooks]:
+    def load_foreshadowing(self) -> Optional[Foreshadowing]:
         """加载伏笔追踪"""
-        return self._load_json("hooks.json", Hooks)
+        return self._load_json("foreshadowing.json", Foreshadowing)
+    
+    def load_conflicts(self) -> Optional[Conflicts]:
+        """加载冲突追踪"""
+        return self._load_json("conflicts.json", Conflicts)
     
     def load_style(self) -> Optional[Style]:
         """加载文风配置"""
@@ -152,7 +158,8 @@ class WorldBibleStore:
             self.save_timeline(world_bible.timeline)
             self.save_outline(world_bible.outline)
             self.save_state(world_bible.state)
-            self.save_hooks(world_bible.hooks)
+            self.save_foreshadowing(world_bible.foreshadowing)
+            self.save_conflicts(world_bible.conflicts)
             self.save_style(world_bible.style)
             
             logger.info(f"✅ World Bible 保存成功: {self.world_bible_dir}")
@@ -189,9 +196,53 @@ class WorldBibleStore:
         """保存当前状态"""
         return self._save_json("state.json", state)
     
-    def save_hooks(self, hooks: Hooks) -> bool:
-        """保存伏笔追踪"""
-        return self._save_json("hooks.json", hooks)
+    def save_foreshadowing(self, foreshadowing: Foreshadowing, auto_sync: bool = False) -> bool:
+        """保存伏笔追踪
+        
+        Args:
+            foreshadowing: 伏笔数据
+            auto_sync: 是否自动同步到向量索引（增量更新）
+        """
+        result = self._save_json("foreshadowing.json", foreshadowing)
+        
+        if result and auto_sync:
+            # 异步触发向量同步（不阻塞保存）
+            import asyncio
+            from app.services.world_bible.vectorizer import sync_foreshadowing_vectors
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(sync_foreshadowing_vectors(Path(self.project_path)))
+                else:
+                    loop.run_until_complete(sync_foreshadowing_vectors(Path(self.project_path)))
+            except Exception as e:
+                logger.warning(f"⚠️ 伏笔向量同步失败: {e}")
+        
+        return result
+    
+    def save_conflicts(self, conflicts: Conflicts, auto_sync: bool = False) -> bool:
+        """保存冲突追踪
+        
+        Args:
+            conflicts: 冲突数据
+            auto_sync: 是否自动同步到向量索引（增量更新）
+        """
+        result = self._save_json("conflicts.json", conflicts)
+        
+        if result and auto_sync:
+            # 异步触发向量同步（不阻塞保存）
+            import asyncio
+            from app.services.world_bible.vectorizer import sync_conflicts_vectors
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(sync_conflicts_vectors(Path(self.project_path)))
+                else:
+                    loop.run_until_complete(sync_conflicts_vectors(Path(self.project_path)))
+            except Exception as e:
+                logger.warning(f"⚠️ 冲突向量同步失败: {e}")
+        
+        return result
     
     def save_style(self, style: Style) -> bool:
         """保存文风配置"""
@@ -231,7 +282,8 @@ class WorldBibleStore:
         entities = self.load_entities()
         relations = self.load_relations()
         timeline = self.load_timeline()
-        hooks = self.load_hooks()
+        foreshadowing = self.load_foreshadowing()
+        conflicts = self.load_conflicts()
         
         return {
             "exists": True,
@@ -244,7 +296,7 @@ class WorldBibleStore:
                 "relations": len(relations.edges) if relations else 0,
                 "arcs": len(timeline.arcs) if timeline else 0,
                 "events": len(timeline.events) if timeline else 0,
-                "hooks": len(hooks.hooks) if hooks else 0,
-                "conflicts": len(hooks.conflicts) if hooks else 0,
+                "foreshadowing": len(foreshadowing.items) if foreshadowing else 0,
+                "conflicts": len(conflicts.items) if conflicts else 0,
             }
         }

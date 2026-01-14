@@ -187,4 +187,4 @@ class ChapterWriter:
         """
         # 清理标题中的特殊字符
         safe_title = re.sub(r'[<>:"/\\|?*]', '_', title)
-        return f"chapter_{order:03d}_{safe_title}"
+        return f"chapter_{order:05d}_{safe_title}"

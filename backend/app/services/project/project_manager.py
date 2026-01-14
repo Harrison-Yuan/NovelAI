@@ -368,7 +368,7 @@ exports/
             logger.info(f"💾 保存{len(chapters)}章...")
             
             for i, chapter in enumerate(chapters, 1):
-                chapter_file = target_path / "chapters" / f"chapter_{i:03d}.md"
+                chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
                 
                 with open(chapter_file, 'w', encoding='utf-8') as f:
                     f.write(f"# {chapter['title']}\n\n")

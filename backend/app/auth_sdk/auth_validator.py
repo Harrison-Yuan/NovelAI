@@ -504,8 +504,10 @@ def _create_casdoor_adapter() -> AuthValidator:
         def verify_token(self, token: str) -> TokenUser:
             """验证 token 并返回 TokenUser"""
             casdoor_user = self.casdoor.verify_token(token)
+            # 确保 id 不为空
+            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
             return TokenUser(
-                id=casdoor_user.id or casdoor_user.name,  # 优先使用 id，否则使用 name
+                id=user_id,
                 email=casdoor_user.email,
                 name=casdoor_user.display_name or casdoor_user.name,
                 is_admin=casdoor_user.is_admin
@@ -514,8 +516,9 @@ def _create_casdoor_adapter() -> AuthValidator:
         async def get_current_user(self, request: Request) -> TokenUser:
             """获取当前用户"""
             casdoor_user = await self.casdoor.get_current_user(request)
+            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
             return TokenUser(
-                id=casdoor_user.id or casdoor_user.name,
+                id=user_id,
                 email=casdoor_user.email,
                 name=casdoor_user.display_name or casdoor_user.name,
                 is_admin=casdoor_user.is_admin
@@ -526,8 +529,9 @@ def _create_casdoor_adapter() -> AuthValidator:
             casdoor_user = await self.casdoor.get_optional_current_user(request)
             if casdoor_user is None:
                 return None
+            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
             return TokenUser(
-                id=casdoor_user.id or casdoor_user.name,
+                id=user_id,
                 email=casdoor_user.email,
                 name=casdoor_user.display_name or casdoor_user.name,
                 is_admin=casdoor_user.is_admin

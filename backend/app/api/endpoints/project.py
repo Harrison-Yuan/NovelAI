@@ -581,7 +581,7 @@ async def create_chapter(request: CreateChapterRequest):
         import re
         # 清理标题中的非法字符
         safe_title = re.sub(r'[<>:"/\\|?*]', '_', request.title)
-        chapter_id = f"chapter_{next_order:03d}_{safe_title}"
+        chapter_id = f"chapter_{next_order:05d}_{safe_title}"
         
         # 创建章节文件
         chapter_file = chapters_dir / f"{chapter_id}.md"
@@ -590,7 +590,7 @@ async def create_chapter(request: CreateChapterRequest):
         if chapter_file.exists():
             import time
             timestamp = int(time.time())
-            chapter_id = f"chapter_{next_order:03d}_{safe_title}_{timestamp}"
+            chapter_id = f"chapter_{next_order:05d}_{safe_title}_{timestamp}"
             chapter_file = chapters_dir / f"{chapter_id}.md"
         
         # 写入初始内容

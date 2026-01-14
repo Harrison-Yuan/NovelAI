@@ -263,7 +263,7 @@ class LnRecursiveBuilder:
             # 2. 填充 arcs（L2 层）- 🔥 修复：更新已存在的 arcs
             l2_units = all_layers.get("L2", [])
             for idx, unit in enumerate(l2_units):
-                arc_id = unit.get("unit_id", f"L2_arc_{idx+1:03d}")
+                arc_id = unit.get("unit_id", f"L2_arc_{idx+1:04d}")
                 
                 # 🔥 修复：L2 单元结构是 unit.tree_data.summary.plot_flow
                 tree_data = unit.get("tree_data", {})
@@ -313,7 +313,7 @@ class LnRecursiveBuilder:
                     layer_num = int(layer_name[1:])
                     
                     for idx, unit in enumerate(units):
-                        section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:03d}")
+                        section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:04d}")
                         
                         # 🔥 修复：使用 tree_data.summary.plot_flow
                         tree_data = unit.get("tree_data", {})
@@ -503,7 +503,7 @@ class LnRecursiveBuilder:
             remaining_batches = batches[1:]
             
             async def extract_batch(batch_idx: int, batch: List[Dict]) -> Dict:
-                unit_id = f"{target_layer}_arc_{batch_idx + 2:03d}"  # +2 因为第一批已处理
+                unit_id = f"{target_layer}_arc_{batch_idx + 2:04d}"  # +2 因为第一批已处理
                 logger.info(f"  📖 处理 {unit_id}: {len(batch)}个{source_layer}")
                 
                 try:
