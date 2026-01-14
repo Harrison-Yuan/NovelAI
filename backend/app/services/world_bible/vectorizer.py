@@ -775,6 +775,51 @@ class WorldBibleVectorizer:
         
         return await self.upsert_documents(documents, doc_type="arc")
     
+    async def sync_relations(self) -> int:
+        """同步关系数据到向量索引"""
+        logger.info("🔄 同步关系数据...")
+        documents = await self._collect_relation_docs()
+        if not documents:
+            logger.warning("⚠️ 没有关系数据")
+            return 0
+        return await self.upsert_documents(documents, doc_type="relation")
+    
+    async def sync_sections(self) -> int:
+        """同步篇章数据到向量索引"""
+        logger.info("🔄 同步篇章数据...")
+        documents = await self._collect_section_docs()
+        if not documents:
+            logger.warning("⚠️ 没有篇章数据")
+            return 0
+        return await self.upsert_documents(documents, doc_type="section")
+    
+    async def sync_timeline_events(self) -> int:
+        """同步时间线事件数据到向量索引"""
+        logger.info("🔄 同步时间线事件数据...")
+        documents = await self._collect_timeline_event_docs()
+        if not documents:
+            logger.warning("⚠️ 没有时间线事件数据")
+            return 0
+        return await self.upsert_documents(documents, doc_type="timeline_event")
+    
+    async def sync_volumes(self) -> int:
+        """同步卷大纲数据到向量索引"""
+        logger.info("🔄 同步卷大纲数据...")
+        documents = await self._collect_volume_docs()
+        if not documents:
+            logger.warning("⚠️ 没有卷大纲数据")
+            return 0
+        return await self.upsert_documents(documents, doc_type="volume")
+    
+    async def sync_chapter_outlines(self) -> int:
+        """同步章节大纲数据到向量索引"""
+        logger.info("🔄 同步章节大纲数据...")
+        documents = await self._collect_chapter_outline_docs()
+        if not documents:
+            logger.warning("⚠️ 没有章节大纲数据")
+            return 0
+        return await self.upsert_documents(documents, doc_type="chapter_outline")
+    
     async def sync_all(self, parallel: bool = True) -> Dict[str, int]:
         """
         增量同步所有 World Bible 数据到向量索引

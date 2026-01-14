@@ -168,32 +168,128 @@ class WorldBibleStore:
             logger.error(f"保存 World Bible 失败: {e}")
             return False
     
+    def _trigger_vector_sync(self, sync_type: str) -> None:
+        """异步触发向量同步（不阻塞保存）
+        
+        Args:
+            sync_type: 同步类型，可选值：
+                - entities, concepts, relations, foreshadowing, conflicts
+                - timeline (同步 arcs, sections, events)
+                - outline (同步 volumes, chapters)
+        """
+        import asyncio
+        from pathlib import Path
+        
+        try:
+            from app.services.world_bible.vectorizer import WorldBibleVectorizer
+            
+            vectorizer = WorldBibleVectorizer(Path(self.project_path))
+            
+            # 定义同步任务
+            async def do_sync():
+                try:
+                    if sync_type == "entities":
+                        await vectorizer.sync_entities()
+                    elif sync_type == "concepts":
+                        await vectorizer.sync_concepts()
+                    elif sync_type == "relations":
+                        await vectorizer.sync_relations()
+                    elif sync_type == "foreshadowing":
+                        await vectorizer.sync_foreshadowing()
+                    elif sync_type == "conflicts":
+                        await vectorizer.sync_conflicts()
+                    elif sync_type == "timeline":
+                        # 同步所有时间线相关数据
+                        await vectorizer.sync_arcs()
+                        await vectorizer.sync_sections()
+                        await vectorizer.sync_timeline_events()
+                    elif sync_type == "outline":
+                        # 同步所有大纲相关数据
+                        await vectorizer.sync_volumes()
+                        await vectorizer.sync_chapter_outlines()
+                except Exception as e:
+                    logger.warning(f"⚠️ 向量同步失败 ({sync_type}): {e}")
+            
+            # 尝试在现有事件循环中运行
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(do_sync())
+                else:
+                    loop.run_until_complete(do_sync())
+            except RuntimeError:
+                # 没有事件循环，创建新的
+                asyncio.run(do_sync())
+                
+        except Exception as e:
+            logger.warning(f"⚠️ 触发向量同步失败: {e}")
+    
     def save_meta(self, meta: WorldBibleMeta) -> bool:
         """保存元数据"""
         return self._save_json("meta.json", meta)
     
-    def save_world(self, world: World) -> bool:
-        """保存世界设定"""
-        return self._save_json("world.json", world)
+    def save_world(self, world: World, auto_sync: bool = False) -> bool:
+        """保存世界设定
+        
+        Args:
+            world: 世界设定数据
+            auto_sync: 是否自动同步到向量索引
+        """
+        result = self._save_json("world.json", world)
+        if result and auto_sync:
+            self._trigger_vector_sync("concepts")
+        return result
     
-    def save_entities(self, entities: Entities) -> bool:
-        """保存实体库"""
-        return self._save_json("entities.json", entities)
+    def save_entities(self, entities: Entities, auto_sync: bool = False) -> bool:
+        """保存实体库
+        
+        Args:
+            entities: 实体数据
+            auto_sync: 是否自动同步到向量索引
+        """
+        result = self._save_json("entities.json", entities)
+        if result and auto_sync:
+            self._trigger_vector_sync("entities")
+        return result
     
-    def save_relations(self, relations: Relations) -> bool:
-        """保存关系图谱"""
-        return self._save_json("relations.json", relations)
+    def save_relations(self, relations: Relations, auto_sync: bool = False) -> bool:
+        """保存关系图谱
+        
+        Args:
+            relations: 关系数据
+            auto_sync: 是否自动同步到向量索引
+        """
+        result = self._save_json("relations.json", relations)
+        if result and auto_sync:
+            self._trigger_vector_sync("relations")
+        return result
     
-    def save_timeline(self, timeline: Timeline) -> bool:
-        """保存时间线"""
-        return self._save_json("timeline.json", timeline)
+    def save_timeline(self, timeline: Timeline, auto_sync: bool = False) -> bool:
+        """保存时间线
+        
+        Args:
+            timeline: 时间线数据
+            auto_sync: 是否自动同步到向量索引（包括 arcs, sections, events）
+        """
+        result = self._save_json("timeline.json", timeline)
+        if result and auto_sync:
+            self._trigger_vector_sync("timeline")
+        return result
     
-    def save_outline(self, outline: Outline) -> bool:
-        """保存大纲"""
-        return self._save_json("outline.json", outline)
+    def save_outline(self, outline: Outline, auto_sync: bool = False) -> bool:
+        """保存大纲
+        
+        Args:
+            outline: 大纲数据
+            auto_sync: 是否自动同步到向量索引（包括 volumes, chapters）
+        """
+        result = self._save_json("outline.json", outline)
+        if result and auto_sync:
+            self._trigger_vector_sync("outline")
+        return result
     
     def save_state(self, state: State) -> bool:
-        """保存当前状态"""
+        """保存当前状态（不需要向量化）"""
         return self._save_json("state.json", state)
     
     def save_foreshadowing(self, foreshadowing: Foreshadowing, auto_sync: bool = False) -> bool:
@@ -201,23 +297,11 @@ class WorldBibleStore:
         
         Args:
             foreshadowing: 伏笔数据
-            auto_sync: 是否自动同步到向量索引（增量更新）
+            auto_sync: 是否自动同步到向量索引
         """
         result = self._save_json("foreshadowing.json", foreshadowing)
-        
         if result and auto_sync:
-            # 异步触发向量同步（不阻塞保存）
-            import asyncio
-            from app.services.world_bible.vectorizer import sync_foreshadowing_vectors
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    asyncio.create_task(sync_foreshadowing_vectors(Path(self.project_path)))
-                else:
-                    loop.run_until_complete(sync_foreshadowing_vectors(Path(self.project_path)))
-            except Exception as e:
-                logger.warning(f"⚠️ 伏笔向量同步失败: {e}")
-        
+            self._trigger_vector_sync("foreshadowing")
         return result
     
     def save_conflicts(self, conflicts: Conflicts, auto_sync: bool = False) -> bool:
@@ -225,23 +309,11 @@ class WorldBibleStore:
         
         Args:
             conflicts: 冲突数据
-            auto_sync: 是否自动同步到向量索引（增量更新）
+            auto_sync: 是否自动同步到向量索引
         """
         result = self._save_json("conflicts.json", conflicts)
-        
         if result and auto_sync:
-            # 异步触发向量同步（不阻塞保存）
-            import asyncio
-            from app.services.world_bible.vectorizer import sync_conflicts_vectors
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    asyncio.create_task(sync_conflicts_vectors(Path(self.project_path)))
-                else:
-                    loop.run_until_complete(sync_conflicts_vectors(Path(self.project_path)))
-            except Exception as e:
-                logger.warning(f"⚠️ 冲突向量同步失败: {e}")
-        
+            self._trigger_vector_sync("conflicts")
         return result
     
     def save_style(self, style: Style) -> bool:
