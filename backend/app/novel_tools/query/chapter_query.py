@@ -119,6 +119,41 @@ class ChapterQueryService:
                 content, chapter_id, title, word_count, chapter_num, work_name, work_id
             )
     
+    def get_chapter_summary(
+        self,
+        chapter_id: str,
+        work_name: str = "",
+        work_id: str = ""
+    ) -> Dict:
+        """获取章节摘要（简化版）
+        
+        只返回摘要相关数据，不返回实体/事件/关系
+        
+        Args:
+            chapter_id: 章节ID
+            work_name: 作品名称
+            work_id: 作品ID
+            
+        Returns:
+            仅包含摘要的结果字典
+        """
+        # 复用 get_chapter_detail 获取完整数据
+        result = self.get_chapter_detail(chapter_id, work_name, work_id)
+        
+        # 只保留摘要相关字段，移除实体/事件/关系
+        return {
+            "source": result.get("source"),
+            "work_name": result.get("work_name"),
+            "work_id": result.get("work_id"),
+            "chapter_id": result.get("chapter_id"),
+            "title": result.get("title"),
+            "word_count": result.get("word_count"),
+            "chapter_num": result.get("chapter_num"),
+            "detailed_summary": result.get("detailed_summary"),
+            "content_preview": result.get("content_preview"),
+            "note": result.get("note")
+        }
+    
     def _build_l1_result(
         self,
         l1_data: Dict,

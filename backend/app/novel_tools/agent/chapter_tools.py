@@ -12,32 +12,22 @@ logger = get_logger(__name__)
 
 
 @tool(
-    name="get_chapter_detail",
-    description="获取章节详细信息，包括摘要、实体、事件、关系等结构化数据"
+    name="get_chapter_summary",
+    description="获取章节摘要。用于了解某一章的主要内容概述"
 )
-async def get_chapter_detail(
+async def get_chapter_summary(
     chapter_order: Optional[int] = None,
     chapter_id: Optional[str] = None,
-    include_content: bool = True,
-    include_entities: bool = True,
-    include_events: bool = True,
-    include_relations: bool = True,
     **kwargs
 ) -> ToolResult:
-    """获取章节详细信息（Agent工具接口）
+    """获取章节摘要（Agent工具接口）
     
-    这是 Agent 调用的工具，负责：
-    1. 参数验证
-    2. 调用 query 层
-    3. 格式化输出
+    简化后的工具，只返回章节摘要信息，不再返回实体/事件/关系
+    （这些数据通过 query_graph 获取更合适）
     
     Args:
         chapter_order: 章节顺序（1-based）
         chapter_id: 章节ID
-        include_content: 是否包含内容摘要
-        include_entities: 是否包含实体信息
-        include_events: 是否包含事件信息
-        include_relations: 是否包含关系信息
         **kwargs: 其他参数
         
     Returns:
@@ -65,56 +55,47 @@ async def get_chapter_detail(
         
         # 4. 确定章节ID
         if not chapter_id:
-            # 从 chapter_order 构建 chapter_id
-            # 支持整数和字符串类型
             if isinstance(chapter_order, str):
-                # 如果是字符串，尝试转换为整数
                 try:
                     order_num = int(chapter_order)
                 except ValueError:
-                    # 如果无法转换，直接使用字符串
                     chapter_id = f"chapter_{chapter_order}"
                 else:
                     chapter_id = f"chapter_{order_num:03d}"
             else:
-                # 如果是整数，直接格式化
                 chapter_id = f"chapter_{chapter_order:03d}"
         
-        logger.info(f"🔍 查询章节详情: {chapter_id}")
+        logger.info(f"� 获取章节摘要: {chapter_id}")
         
-        # 5. 调用 query 层
+        # 5. 调用 query 层获取摘要
         query_service = ChapterQueryService(project_path)
-        result = query_service.get_chapter_detail(
+        result = query_service.get_chapter_summary(
             chapter_id=chapter_id,
             work_name=work_name,
             work_id=work_id
         )
         
-        # 6. 格式化输出
-        message = _format_chapter_detail(
-            result,
-            include_content=include_content,
-            include_entities=include_entities,
-            include_events=include_events,
-            include_relations=include_relations
-        )
-        
-        # 7. 记录数据来源
+        # 6. 格式化输出（简化版，只包含摘要）
         source = result.get("source", "unknown")
+        title = result.get("title", "未知章节")
+        summary = result.get("detailed_summary") or result.get("content_preview", "")
+        word_count = result.get("word_count", 0)
+        
+        message = f"""## 📖 {title}
+
+**字数**: {word_count} 字
+**数据来源**: {source}
+
+### 内容摘要
+{summary}
+"""
+        
         logger.info(f"📂 数据来源: {source}")
         
         return ToolResult(
             success=True,
             data=result,
-            message=message,
-            extractable_values={
-                "CHAPTER_ID": result.get("chapter_id"),
-                "CHAPTER_ORDER": result.get("chapter_num"),
-                "CHAPTER_TITLE": result.get("title"),
-                "WORD_COUNT": result.get("word_count"),
-                "WORK_ID": work_id,
-                "WORK_TITLE": work_name
-            }
+            message=message
         )
     
     except FileNotFoundError as e:
@@ -125,10 +106,10 @@ async def get_chapter_detail(
         )
     
     except Exception as e:
-        logger.error(f"❌ 获取章节详细信息失败: {e}", exc_info=True)
+        logger.error(f"❌ 获取章节摘要失败: {e}", exc_info=True)
         return ToolResult(
             success=False,
-            error=f"获取章节详细信息失败: {str(e)}"
+            error=f"获取章节摘要失败: {str(e)}"
         )
 
 
@@ -193,11 +174,10 @@ async def get_chapter_content(
     **kwargs
 ) -> ToolResult:
     """获取章节内容（Agent工具接口）"""
-    # 直接调用 get_chapter_detail，因为功能相同
-    return await get_chapter_detail(
+    # 调用 get_chapter_summary
+    return await get_chapter_summary(
         chapter_order=chapter_order,
         chapter_id=chapter_id,
-        include_content=True,
         **kwargs
     )
 
@@ -471,9 +451,9 @@ async def get_chapter(
         chapter_order: 章节顺序（1-based）
         chapter_id: 章节ID
         mode: 获取模式
-            - "detail" - 获取详细信息（摘要、实体、事件、关系）
-            - "content" - 获取完整内容
+            - "summary" - 获取章节摘要（默认）
             - "tail" - 获取尾部内容（用于续写衔接）
+            - "tree" - 获取章节树结构
         tail_chars: 尾部字符数（仅 tail 模式）
         **kwargs: 其他参数
         
@@ -482,11 +462,10 @@ async def get_chapter(
     """
     mode = mode.lower().strip()
     
-    if mode == "detail" or mode == "content":
-        return await get_chapter_detail(
+    if mode == "summary":
+        return await get_chapter_summary(
             chapter_order=chapter_order,
             chapter_id=chapter_id,
-            include_content=True,
             **kwargs
         )
     
@@ -506,7 +485,7 @@ async def get_chapter(
     else:
         return ToolResult(
             success=False,
-            error=f"未知的获取模式: {mode}。支持的模式: detail, content, tail, tree"
+            error=f"未知的获取模式: {mode}。支持的模式: summary, tail, tree"
         )
 
 

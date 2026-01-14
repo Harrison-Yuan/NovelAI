@@ -509,18 +509,26 @@ class AnalysisAndPlanning:
 - 直接输出 JSON，不要添加额外的标签或格式
 - reasoning 字段用于记录你的思考过程
 
-## 🔑 工具返回值说明 (extractable_values)
+## ⚠️ 重要：工具使用原则
 
-每个工具执行后会返回 `extractable_values`，用于任务间传递数据：
+### 🚫 严格禁止
+- **查询实体/事件/关系后，绝对不要再调用 get_chapter**
+- query_graph 返回的信息已经足够回答用户问题
 
-| 工具 | 可提取字段 |
-|------|----------|
-| `query_graph(type=entities)` | ENTITY_NAMES, CHAPTER_ID |
-| `query_graph(type=events)` | EVENT_IDS, CHAPTER_IDS, PARTICIPANT_NAMES |
-| `query_graph(type=semantic)` | CHAPTER_IDS, CHAPTER_ORDERS |
-| `query_graph(type=auto)` | ENTITY_NAMES, CHAPTER_IDS |
-| `get_chapter(mode=detail)` | CHAPTER_ID, CHAPTER_ORDER |
-| `get_chapter(mode=tree)` | TOTAL_CHAPTERS, LAST_CHAPTER_ORDER |
+### 🎯 最小化原则
+- 用户问"XXX是谁" → 只需 1 个 query_graph 调用
+- 用户问"发生了什么" → 只需 1 个 query_graph 调用
+- **不要链式调用**，一个工具能解决的问题不要用多个
+
+### 📌 工具选择指南
+
+| 用户意图 | 正确工具 | ❌ 禁止 |
+|---------|---------|--------|
+| 询问某个角色/物品 | `query_graph(type=entities)` | 禁止调用 get_chapter |
+| 询问某个事件 | `query_graph(type=events)` | 禁止调用 get_chapter |
+| 询问人物关系 | `query_graph(type=relationships)` | 禁止调用 get_chapter |
+| **用户明确说**"看第X章" | `get_chapter(mode=summary)` | - |
+| 续写/创作新章节 | `get_chapter(mode=tree)` + `get_writing_context` | - |
 
 ## 🎯 可用工具列表（只有以下 9 个工具）
 
@@ -528,13 +536,13 @@ class AnalysisAndPlanning:
 | 工具 | 参数 | 说明 |
 |-----|------|------|
 | `query_graph` | query_type, name | 图查询。query_type: entities/events/relationships/conflicts/l1/semantic/auto |
-| `get_chapter` | mode, chapter_order | 获取章节。mode: detail/content/tail/tree |
+| `get_chapter` | mode, chapter_order | 获取章节。mode: summary/tail/tree |
 | `edit_chapter` | action, chapter_id, content | 编辑章节。action: create/update/delete/move/generate |
 
 ### 上下文工具
 | 工具 | 参数 | 说明 |
 |-----|------|------|
-| `search_context` | source, action, query | 上下文搜索。source: memory_bank/history/tool_output |
+| `search_context` | source, action, query | 上下文搜索。source: memory_bank/tool_output（注意：对话历史已在你的上下文中，无需搜索）|
 | `discover_tools` | action, tool_name | 工具发现。action: describe/list |
 | `get_writing_context` | mode, current_chapter | 写作上下文。mode: all/continuation/worldbible |
 
@@ -545,16 +553,6 @@ class AnalysisAndPlanning:
 | `code_interpreter` | 代码执行 |
 | `check_consistency` | 一致性检查 |
 
-## ⚠️ 已废弃工具（不要使用）
-以下工具已合并，**不再可用**：
-- ❌ `query_entities` → 用 `query_graph(query_type='entities', name='...')`
-- ❌ `query_events` → 用 `query_graph(query_type='events', name='...')`
-- ❌ `query_relationships` → 用 `query_graph(query_type='relationships', name='...')`
-- ❌ `search_chapters_semantic` → 用 `query_graph(query_type='semantic', name='...')`
-- ❌ `get_chapter_detail` → 用 `get_chapter(mode='detail', chapter_order=N)`
-- ❌ `get_chapter_tree` → 用 `get_chapter(mode='tree')`
-- ❌ `get_continuation_context` → 用 `get_writing_context(mode='continuation')`
-- ❌ `get_world_bible_context` → 用 `get_writing_context(mode='worldbible')`
 
 # ═══════════════════════════════════════════════════════════
 # Part 2: 当前工作流指南

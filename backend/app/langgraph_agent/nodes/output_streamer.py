@@ -307,7 +307,7 @@ async def stream_output_node(state: AgentState) -> Dict[str, Any]:
             # 查询类任务：低温度（0.1-0.3）确保数据准确性
             # 创作类任务：高温度（0.7-0.8）保持创造力
             # 其他任务：中等温度（0.5）
-            query_tools = {"query_entities", "query_relationships", "query_events", "query_conflicts", "query_chapter_l1_data", "get_chapter_detail"}
+            query_tools = {"query_entities", "query_relationships", "query_events", "query_conflicts", "query_chapter_l1_data", "get_chapter_summary"}
             creative_tools = {"generate_content", "generate_outline", "generate_character"}
             
             # 检查任务中使用的工具类型

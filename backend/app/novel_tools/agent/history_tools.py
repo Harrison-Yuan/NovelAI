@@ -69,7 +69,8 @@ async def search_chat_history_tool(
         
         # 确定搜索文件
         if session_id:
-            history_file = history_dir / f"{session_id}_full.md"
+            # 🔥 修复：对话历史保存为 .json 格式
+            history_file = history_dir / f"{session_id}.json"
             if not history_file.exists():
                 return ToolResult(
                     success=False,
@@ -77,8 +78,8 @@ async def search_chat_history_tool(
                 )
             files_to_search = [history_file]
         else:
-            # 搜索所有历史文件
-            files_to_search = list(history_dir.glob("*_full.md"))
+            # 🔥 修复：搜索 .json 文件而不是 _full.md
+            files_to_search = list(history_dir.glob("*.json"))
             if not files_to_search:
                 return ToolResult(
                     success=False,
@@ -93,25 +94,37 @@ async def search_chat_history_tool(
         
         for file_path in files_to_search:
             try:
-                content = file_path.read_text(encoding="utf-8")
-                lines = content.split("\n")
+                # 🔥 修复：解析 JSON 格式的对话历史
+                import json
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    session_data = json.load(f)
+                
+                messages = session_data.get("messages", [])
                 
                 # 正则搜索
                 pattern = re.compile(query, re.IGNORECASE)
                 
-                for i, line in enumerate(lines):
-                    if pattern.search(line):
+                for i, msg in enumerate(messages):
+                    content = msg.get("content", "")
+                    role = msg.get("role", "unknown")
+                    
+                    if pattern.search(content):
                         total_matches += 1
                         
-                        # 获取上下文
+                        # 获取上下文（前后几条消息）
                         start = max(0, i - context_lines)
-                        end = min(len(lines), i + context_lines + 1)
-                        context_block = "\n".join(lines[start:end])
+                        end = min(len(messages), i + context_lines + 1)
+                        context_msgs = messages[start:end]
+                        context_block = "\n".join([
+                            f"[{m.get('role', '?')}]: {m.get('content', '')[:200]}" 
+                            for m in context_msgs
+                        ])
                         
                         results.append({
                             "file": file_path.name,
-                            "line": i + 1,
-                            "match": line.strip(),
+                            "msg_index": i + 1,
+                            "role": role,
+                            "match": content[:100] + ("..." if len(content) > 100 else ""),
                             "context": context_block
                         })
                         
@@ -136,7 +149,8 @@ async def search_chat_history_tool(
         output_lines = [f"### 搜索结果: '{query}' ({total_matches} 个匹配)"]
         
         for i, r in enumerate(results[:10], 1):
-            output_lines.append(f"\n**[{i}] {r['file']}:{r['line']}**")
+            # 🔥 修复：使用 msg_index 和 role 字段
+            output_lines.append(f"\n**[{i}] {r['file']} - 消息 {r['msg_index']} ({r.get('role', '?')})**")
             output_lines.append("```")
             output_lines.append(r["context"])
             output_lines.append("```")
@@ -207,7 +221,8 @@ async def read_chat_history_tool(
             )
         
         project_path = project_context.get_project_path()
-        history_file = project_path / ".novelai" / "chat_history" / f"{session_id}_full.md"
+        # 🔥 修复：使用 .json 格式
+        history_file = project_path / ".novelai" / "chat_history" / f"{session_id}.json"
         
         if not history_file.exists():
             return ToolResult(
@@ -215,29 +230,41 @@ async def read_chat_history_tool(
                 error=f"会话 {session_id} 的历史文件不存在"
             )
         
-        content = history_file.read_text(encoding="utf-8")
-        lines = content.split("\n")
-        total_lines = len(lines)
+        # 🔥 修复：解析 JSON 格式
+        import json
+        with open(history_file, 'r', encoding='utf-8') as f:
+            session_data = json.load(f)
         
-        # 调整范围
+        messages = session_data.get("messages", [])
+        total_messages = len(messages)
+        
+        # 调整范围（基于消息索引）
         start_idx = max(0, start_line - 1)
-        end_idx = min(total_lines, start_idx + num_lines)
+        end_idx = min(total_messages, start_idx + num_lines)
         
-        selected_lines = lines[start_idx:end_idx]
-        result_content = "\n".join(selected_lines)
+        selected_messages = messages[start_idx:end_idx]
         
-        logger.info(f"📄 读取对话历史: {session_id}, 行 {start_line}-{end_idx}")
+        # 格式化消息内容
+        result_lines = []
+        for i, msg in enumerate(selected_messages, start=start_idx + 1):
+            role = msg.get("role", "unknown")
+            content = msg.get("content", "")[:500]  # 限制单条消息长度
+            result_lines.append(f"[{i}] {role}: {content}")
+        
+        result_content = "\n\n".join(result_lines)
+        
+        logger.info(f"📄 读取对话历史: {session_id}, 消息 {start_idx+1}-{end_idx}")
         
         return ToolResult(
             success=True,
             data={
                 "session_id": session_id,
-                "start_line": start_line,
-                "end_line": end_idx,
-                "total_lines": total_lines,
+                "start_msg": start_idx + 1,
+                "end_msg": end_idx,
+                "total_messages": total_messages,
                 "content": result_content
             },
-            message=f"**{session_id}_full.md (行 {start_line}-{end_idx}/{total_lines})**\n\n```markdown\n{result_content}\n```"
+            message=f"**{session_id} (消息 {start_idx+1}-{end_idx}/{total_messages})**\n\n{result_content}"
         )
     
     except Exception as e:

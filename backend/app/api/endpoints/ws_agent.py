@@ -770,6 +770,11 @@ async def sse_event_generator(
         else:
             logger.warning(f"⚠️  项目未打开，跳过保存消息")
         
+        # 🔥 加载会话上下文（历史消息 + 压缩摘要）
+        from app.langgraph_agent.context_loader import load_session_context
+        session_context_data = await load_session_context(session_id, max_messages=10)
+        logger.info(f"📚 已加载会话上下文: {len(session_context_data.recent_messages)} 条消息")
+        
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
@@ -778,6 +783,9 @@ async def sse_event_generator(
             context=novel_context,
             max_iterations=10
         )
+        
+        # 🔥 将会话上下文放入 state（关键修复！）
+        initial_state["core"]["context_data"] = session_context_data.to_dict()
         
         # 获取 Agent 图
         graph = get_agent_graph()

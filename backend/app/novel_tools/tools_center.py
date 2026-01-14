@@ -76,12 +76,12 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
     ),
     
     # === 章节查询层（1个）===
-    "get_chapter_detail": ToolMetadata(
-        name="get_chapter_detail",
-        display_name="获取章节详情",
-        description="一站式获取章节的详细信息（摘要、事件、人物、矛盾）",
+    "get_chapter_summary": ToolMetadata(
+        name="get_chapter_summary",
+        display_name="获取章节摘要",
+        description="获取章节摘要信息",
         category="章节查询层",
-        examples=["查询第一章的详细信息"]
+        examples=["查询第一章的摘要"]
     ),
     
     # === 图查询层（5个）===
@@ -366,7 +366,7 @@ def register_all_tools():
     from app.novel_tools.code_interpreter_tool import code_interpreter_tool
     from app.novel_tools.web_search_tool import web_search_tool
     from app.novel_tools.agent.chapter_tools import (
-        get_chapter_detail,
+        get_chapter_summary,
         get_chapter_tree,
         get_chapter_content,
         create_chapter,

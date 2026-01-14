@@ -46,9 +46,9 @@ LN_EXTRACTION_PROMPT = '''你是专业的小说分析专家。请根据以下{so
   ],
   "entities": [
     {{
-      "name": "人物/物品名",
-      "type": "Person/Item/Location",
-      "role": "角色描述",
+      "name": "人物/组织/物品名",
+      "type": "Person/Organization/Location/Item",
+      "description": "实体描述（身份、作用、特点等）",
       "importance": 7
     }}
   ],

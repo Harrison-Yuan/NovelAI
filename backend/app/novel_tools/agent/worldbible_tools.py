@@ -99,18 +99,21 @@ async def get_world_bible_context_tool(
             style = wb.style
             style_lines = ["", "## 文风特征"]
             
-            if style.pov:
-                style_lines.append(f"- 叙事视角：{style.pov}")
-            if style.perspective:
-                style_lines.append(f"- 人称：{style.perspective}")
-            if style.tone:
-                style_lines.append(f"- 语气：{style.tone}")
-            if style.pace:
-                style_lines.append(f"- 节奏：{style.pace}")
-            if style.focus:
-                style_lines.append(f"- 叙事焦点：{style.focus}")
-            if style.sentence_style:
-                style_lines.append(f"- 句式风格：{style.sentence_style}")
+            # 🔥 Style 包含嵌套的 features 字段
+            features = style.features if hasattr(style, 'features') else style
+            
+            if hasattr(features, 'pov') and features.pov:
+                style_lines.append(f"- 叙事视角：{features.pov}")
+            if hasattr(features, 'perspective') and features.perspective:
+                style_lines.append(f"- 人称：{features.perspective}")
+            if hasattr(features, 'tone') and features.tone:
+                style_lines.append(f"- 语气：{features.tone}")
+            if hasattr(features, 'pace') and features.pace:
+                style_lines.append(f"- 节奏：{features.pace}")
+            if hasattr(features, 'focus') and features.focus:
+                style_lines.append(f"- 叙事焦点：{', '.join(features.focus) if isinstance(features.focus, list) else features.focus}")
+            if hasattr(features, 'sentence_style') and features.sentence_style:
+                style_lines.append(f"- 句式风格：{features.sentence_style}")
             
             context_parts.extend(style_lines)
             data["style"] = style.model_dump() if hasattr(style, "model_dump") else {}

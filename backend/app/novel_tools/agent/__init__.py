@@ -4,7 +4,7 @@
 """
 
 from .chapter_tools import (
-    get_chapter_detail,
+    get_chapter_summary,
     get_chapter_tree,
     get_chapter_content,
     create_chapter,
@@ -29,7 +29,7 @@ from .output_tools import read_tool_output_tool, list_tool_outputs_tool
 from .context_tools import get_continuation_context_tool, get_chapter_tail_tool
 
 __all__ = [
-    'get_chapter_detail',
+    'get_chapter_summary',
     'get_chapter_tree',
     'get_chapter_content',
     'create_chapter',

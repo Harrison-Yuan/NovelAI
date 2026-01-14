@@ -371,7 +371,7 @@ async def list_memory_bank_files_tool(
 
 @tool(
     name="search_context",
-    description="统一上下文搜索工具：搜索或读取项目规则、对话历史、工具输出。通过 source 参数选择数据源",
+    description="统一上下文搜索工具：搜索或读取项目规则、工具输出。通过 source 参数选择数据源（对话历史已在上下文中，无需搜索）",
     category="context"
 )
 async def search_context_tool(
@@ -386,10 +386,12 @@ async def search_context_tool(
     
     通过 source 参数选择数据源，委托给对应的专用工具。
     
+    ⚠️ 注意：对话历史已经在 LLM 上下文中，不需要工具搜索。
+    如果用户问"我们之前讨论过什么"，直接从上下文回答即可。
+    
     Args:
         source: 数据源类型
             - "memory_bank" - 项目规则库
-            - "history" - 对话历史
             - "tool_output" - 工具输出文件
         action: 操作类型
             - "search" - 搜索（需要 query）
@@ -421,17 +423,8 @@ async def search_context_tool(
         else:
             return ToolResult(success=False, error=f"未知操作: {action}")
     
-    # 对话历史操作
-    elif source in ["history", "chat", "conversation"]:
-        from app.novel_tools.agent.history_tools import search_chat_history_tool, read_chat_history_tool
-        if action == "search":
-            if not query:
-                return ToolResult(success=False, error="搜索需要 query 参数")
-            return await search_chat_history_tool(query=query, limit=limit, **kwargs)
-        elif action == "read":
-            return await read_chat_history_tool(file_path=file_path, **kwargs)
-        else:
-            return ToolResult(success=False, error=f"历史记录支持的操作: search, read")
+    # 🔥 移除 history 源：对话历史已经在 LLM 上下文中，不需要工具搜索
+    # 如果用户问"我们之前讨论过什么"，LLM 应该直接从上下文回答
     
     # 工具输出操作
     elif source in ["tool_output", "output", "tool"]:
@@ -448,5 +441,5 @@ async def search_context_tool(
     else:
         return ToolResult(
             success=False,
-            error=f"未知数据源: {source}。支持的源: memory_bank, history, tool_output"
+            error=f"未知数据源: {source}。支持的源: memory_bank, tool_output（对话历史已在上下文中，无需搜索）"
         )
