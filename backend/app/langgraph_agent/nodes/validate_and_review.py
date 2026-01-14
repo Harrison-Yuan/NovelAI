@@ -424,6 +424,37 @@ async def validate_and_review_node(state: AgentState) -> Dict[str, Any]:
             replan_reason=replan_reason
         )
         
+        # 🔥 保存节点输出到中间状态管理器
+        try:
+            session_id = core.get("session_id")
+            if session_id:
+                from app.langgraph_agent.cache.manager import get_intermediate_state_manager
+                from app.langgraph_agent.cache.models import TTLPresets
+                import asyncio
+                
+                # 统计任务结果
+                tasks = core.get("tasks", [])
+                completed = sum(1 for t in tasks if t.get("status") == "completed")
+                failed = sum(1 for t in tasks if t.get("status") == "failed")
+                
+                cache_mgr = get_intermediate_state_manager(session_id)
+                asyncio.create_task(cache_mgr.save_node_output(
+                    node_name="validate_and_review",
+                    data={
+                        "should_continue": should_continue,
+                        "needs_replan": needs_replan,
+                        "replan_reason": replan_reason,
+                        "task_stats": {"completed": completed, "failed": failed, "total": len(tasks)},
+                        "tool_results_count": len(tool_results)
+                    },
+                    summary=f"验证结果: {completed}/{len(tasks)} 完成, continue={should_continue}, replan={needs_replan}",
+                    keywords=["validation", "review"] + (["replan"] if needs_replan else []),
+                    ttl_seconds=TTLPresets.SHORT  # 30 分钟
+                ))
+                logger.debug(f"💾 validate_and_review 输出已保存")
+        except Exception as cache_err:
+            logger.warning(f"⚠️ 保存 validate_and_review 输出失败: {cache_err}")
+        
         return updated_state
     
     except Exception as e:

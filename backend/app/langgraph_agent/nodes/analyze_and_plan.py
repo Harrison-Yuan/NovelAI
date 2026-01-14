@@ -1627,6 +1627,31 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
                 awaiting_confirmation=True,
                 confirmation_prompt="请审阅执行计划，回复「确认」开始执行，或提出修改意见。"
             )
+            
+            # 🔥 保存节点输出到中间状态管理器
+            try:
+                from app.langgraph_agent.cache.manager import get_intermediate_state_manager
+                from app.langgraph_agent.cache.models import TTLPresets
+                import asyncio
+                
+                cache_mgr = get_intermediate_state_manager(session_id)
+                asyncio.create_task(cache_mgr.save_node_output(
+                    node_name="analyze_and_plan",
+                    data={
+                        "mode": result_mode,
+                        "understanding": understanding,
+                        "strategy": strategy,
+                        "tasks": [t.dict() for t in tasks],
+                        "pending_artifact": result.get("pending_artifact"),
+                        "plan_document": plan_doc
+                    },
+                    summary=f"规划模式: {result_mode}, {len(tasks)} 个任务, 目标={understanding.get('user_goal', '')[:50]}",
+                    keywords=[understanding.get('intent_category', ''), result_mode] + [t.tool_name for t in tasks],
+                    ttl_seconds=TTLPresets.LONG  # 24 小时
+                ))
+                logger.debug(f"💾 analyze_and_plan 输出已保存 (planning mode)")
+            except Exception as cache_err:
+                logger.warning(f"⚠️ 保存 analyze_and_plan 输出失败: {cache_err}")
         else:
             # 简单任务或已批准：直接执行
             logger.info("🚀 快速模式，直接执行任务")
@@ -1640,6 +1665,29 @@ async def analyze_and_plan_node(state: AgentState) -> Dict[str, Any]:
                 plan_approved=True,
                 awaiting_confirmation=False
             )
+            
+            # 🔥 保存节点输出到中间状态管理器 (fast mode)
+            try:
+                from app.langgraph_agent.cache.manager import get_intermediate_state_manager
+                from app.langgraph_agent.cache.models import TTLPresets
+                import asyncio
+                
+                cache_mgr = get_intermediate_state_manager(session_id)
+                asyncio.create_task(cache_mgr.save_node_output(
+                    node_name="analyze_and_plan",
+                    data={
+                        "mode": result_mode,
+                        "understanding": understanding,
+                        "strategy": strategy,
+                        "tasks": [t.dict() for t in tasks]
+                    },
+                    summary=f"快速模式: {len(tasks)} 个任务, 目标={understanding.get('user_goal', '')[:50]}",
+                    keywords=[understanding.get('intent_category', ''), result_mode] + [t.tool_name for t in tasks],
+                    ttl_seconds=TTLPresets.MEDIUM  # 1 小时
+                ))
+                logger.debug(f"💾 analyze_and_plan 输出已保存 (fast mode)")
+            except Exception as cache_err:
+                logger.warning(f"⚠️ 保存 analyze_and_plan 输出失败: {cache_err}")
         
         # 更新runtime状态
         updated_state = update_runtime(updated_state,

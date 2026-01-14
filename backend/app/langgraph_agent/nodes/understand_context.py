@@ -359,6 +359,31 @@ async def understand_context_node(state: AgentState) -> Dict[str, Any]:
     
     logger.info("✅ 上下文理解完成")
     
+    # 🔥 保存节点输出到中间状态管理器
+    try:
+        session_id = core.get("session_id")
+        if session_id:
+            from app.langgraph_agent.cache.manager import get_intermediate_state_manager
+            from app.langgraph_agent.cache.models import TTLPresets
+            
+            cache_mgr = get_intermediate_state_manager(session_id)
+            import asyncio
+            asyncio.create_task(cache_mgr.save_node_output(
+                node_name="understand_context",
+                data={
+                    "current_work_id": work_context.get("current_work_id"),
+                    "current_work_name": work_context.get("current_work_name"),
+                    "slots": slot_result["slots"],
+                    "resolved_params": resolved_params
+                },
+                summary=f"上下文理解: {len(slot_result['slots'])} 个槽位, 作品={work_context.get('current_work_name', 'unknown')}",
+                keywords=list(slot_result["slots"].keys()),
+                ttl_seconds=TTLPresets.SHORT  # 30 分钟
+            ))
+            logger.debug(f"💾 understand_context 输出已保存")
+    except Exception as e:
+        logger.warning(f"⚠️ 保存 understand_context 输出失败: {e}")
+    
     return {
         "current_work_id": work_context.get("current_work_id"),
         "current_work_name": work_context.get("current_work_name"),
