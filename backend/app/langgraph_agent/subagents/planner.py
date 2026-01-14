@@ -142,6 +142,11 @@ class PlannerSubagent:
             push_execution_block, get_next_block_id
         )
         
+        # 🔥 初始化缓存管理器
+        from app.langgraph_agent.cache.manager import get_intermediate_state_manager
+        from app.langgraph_agent.cache.models import TTLPresets
+        cache_mgr = get_intermediate_state_manager(session_id)
+        
         TOTAL_ROUNDS = 6
         
         # 🔥 辅助函数：创建或更新执行块
@@ -158,6 +163,20 @@ class PlannerSubagent:
                 status=status,
                 content=content
             )
+        
+        async def save_step(step_number: int, step_name: str, data: dict, summary: str):
+            """保存规划步骤到中间状态缓存"""
+            try:
+                await cache_mgr.save_planner_step(
+                    step_number=step_number,
+                    step_name=step_name,
+                    data=data,
+                    summary=summary,
+                    keywords=[step_name] + list(data.keys())[:3],
+                    ttl_seconds=TTLPresets.LONG  # 24 小时
+                )
+            except Exception as e:
+                logger.warning(f"⚠️ 保存 planner 步骤失败: {e}")
         
         try:
             # 🔥 推送模式切换
@@ -212,6 +231,8 @@ class PlannerSubagent:
             # 🔥 使用 LLM 生成的思考作为阶段性结果
             await push_round("round_1", "📖 理解意图", "completed", 
                 f"{intent_thought} 接下来获取角色和伏笔信息来保持连贯性。")
+            # 🔥 保存步骤输出到缓存
+            await save_step(1, "intent", intent, f"意图分析: {artifact.main_plot[:50]}")
             await asyncio.sleep(0.3)
             
             # ===== 第二轮：查询上下文 =====
@@ -226,6 +247,8 @@ class PlannerSubagent:
             
             await push_round("round_2", "🔍 查询上下文", "completed",
                 f"找到 {len(artifact.characters)} 个角色，{len(artifact.active_hooks)} 个伏笔。接下来检查是否存在矛盾...")
+            # 🔥 保存步骤输出到缓存
+            await save_step(2, "context", context_data, f"上下文: {len(artifact.characters)}角色, {len(artifact.active_hooks)}伏笔")
             await asyncio.sleep(0.3)
             
             # ===== 第三轮：冲突预检 =====
@@ -241,6 +264,8 @@ class PlannerSubagent:
             conflict_thought = conflicts.get("_thought", "冲突检查完成")
             await push_round("round_3", "⚠️ 冲突预检", "completed", 
                 f"{conflict_thought} 现在设计章节结构...")
+            # 🔥 保存步骤输出到缓存
+            await save_step(3, "conflicts", conflicts, f"冲突: {len(artifact.potential_conflicts)}个")
             await asyncio.sleep(0.3)
             
             # ===== 第四轮：结构规划 =====
@@ -257,6 +282,8 @@ class PlannerSubagent:
             structure_thought = structure.get("_thought", f"规划了{len(artifact.scene_outline)}个场景")
             await push_round("round_4", "📝 结构规划", "completed",
                 f"{structure_thought} 接下来拆解具体执行任务...")
+            # 🔥 保存步骤输出到缓存
+            await save_step(4, "structure", structure, f"结构: {len(artifact.scene_outline)}场景")
             await asyncio.sleep(0.3)
             
             # ===== 第五轮：任务拆解 =====
@@ -268,6 +295,8 @@ class PlannerSubagent:
             
             await push_round("round_5", "📋 任务拆解", "completed",
                 f"拆解为 {len(artifact.tasks)} 个任务。进行最终验证...")
+            # 🔥 保存步骤输出到缓存
+            await save_step(5, "tasks", {"tasks": artifact.tasks}, f"任务: {len(artifact.tasks)}个")
             await asyncio.sleep(0.3)
             
             # ===== 第六轮：自我验证 =====
@@ -288,6 +317,9 @@ class PlannerSubagent:
             else:
                 await push_round("round_6", "✅ 自我验证", "completed", 
                     f"{validation_thought} 请确认是否开始创作。")
+            
+            # 🔥 保存步骤输出到缓存
+            await save_step(6, "validation", validation, f"验证: valid={validation.get('valid', True)}")
             
             # 保存 Artifact
             self.artifact_store.save(artifact, session_id)
