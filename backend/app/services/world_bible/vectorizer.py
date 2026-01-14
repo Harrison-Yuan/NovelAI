@@ -372,12 +372,20 @@ class WorldBibleVectorizer:
     # 概念: 20_000_000_000 - 30_000_000_000
     # 关系: 30_000_000_000 - 40_000_000_000
     # 剧情弧: 40_000_000_000 - 50_000_000_000
+    # 篇章: 50_000_000_000 - 60_000_000_000
+    # 时间线事件: 60_000_000_000 - 70_000_000_000
+    # 卷大纲: 70_000_000_000 - 80_000_000_000
+    # 章节大纲: 80_000_000_000 - 90_000_000_000
     
     TYPE_OFFSETS = {
         "entity": 10_000_000_000,
         "concept": 20_000_000_000,
         "relation": 30_000_000_000,
         "arc": 40_000_000_000,
+        "section": 50_000_000_000,
+        "timeline_event": 60_000_000_000,
+        "volume": 70_000_000_000,
+        "chapter_outline": 80_000_000_000,
     }
     
     def _doc_id_to_faiss_id(self, doc_id: str, doc_type: str = None) -> int:
@@ -789,27 +797,41 @@ class WorldBibleVectorizer:
         logger.info(f"🔄 开始同步所有 World Bible 数据... (并发={parallel})")
         
         if not parallel:
-            # 串行执行
+            # 串行执行（兼容模式）
             results = {}
             results["entities"] = await self.sync_entities()
             results["foreshadowing"] = await self.sync_foreshadowing()
             results["conflicts"] = await self.sync_conflicts()
             results["concepts"] = await self.sync_concepts()
             results["arcs"] = await self.sync_arcs()
+            # 新增5种
+            results["relations"] = len(await self._collect_relation_docs())
+            results["sections"] = len(await self._collect_section_docs())
+            results["timeline_events"] = len(await self._collect_timeline_event_docs())
+            results["volumes"] = len(await self._collect_volume_docs())
+            results["chapter_outlines"] = len(await self._collect_chapter_outline_docs())
         else:
             # 🚀 用户方案：真正的并发
-            # Step 1: 并发收集文档
-            logger.info("  📄 Step 1: 并发收集文档...")
+            # Step 1: 并发收集所有 10 种类型的文档
+            logger.info("  📄 Step 1: 并发收集文档（10种类型）...")
             doc_tasks = await asyncio.gather(
                 self._collect_entity_docs(),
                 self._collect_foreshadowing_docs(),
                 self._collect_conflict_docs(),
                 self._collect_concept_docs(),
                 self._collect_arc_docs(),
+                self._collect_relation_docs(),
+                self._collect_section_docs(),
+                self._collect_timeline_event_docs(),
+                self._collect_volume_docs(),
+                self._collect_chapter_outline_docs(),
                 return_exceptions=True
             )
             
-            type_names = ["entities", "foreshadowing", "conflicts", "concepts", "arcs"]
+            type_names = [
+                "entities", "foreshadowing", "conflicts", "concepts", "arcs",
+                "relations", "sections", "timeline_events", "volumes", "chapter_outlines"
+            ]
             doc_lists = []
             results = {name: 0 for name in type_names}
             
@@ -890,11 +912,16 @@ class WorldBibleVectorizer:
         
         total = sum(results.values())
         logger.info(f"✅ 全量同步完成: {total} 条向量")
-        logger.info(f"   - 实体: {results['entities']}")
-        logger.info(f"   - 伏笔: {results['foreshadowing']}")
-        logger.info(f"   - 冲突: {results['conflicts']}")
-        logger.info(f"   - 概念: {results['concepts']}")
-        logger.info(f"   - 剧情弧: {results['arcs']}")
+        logger.info(f"   - 实体: {results.get('entities', 0)}")
+        logger.info(f"   - 伏笔: {results.get('foreshadowing', 0)}")
+        logger.info(f"   - 冲突: {results.get('conflicts', 0)}")
+        logger.info(f"   - 概念: {results.get('concepts', 0)}")
+        logger.info(f"   - 剧情弧: {results.get('arcs', 0)}")
+        logger.info(f"   - 关系: {results.get('relations', 0)}")
+        logger.info(f"   - 篇章: {results.get('sections', 0)}")
+        logger.info(f"   - 时间线事件: {results.get('timeline_events', 0)}")
+        logger.info(f"   - 卷大纲: {results.get('volumes', 0)}")
+        logger.info(f"   - 章节大纲: {results.get('chapter_outlines', 0)}")
         
         return results
     
@@ -999,6 +1026,106 @@ class WorldBibleVectorizer:
                     "arc_id": arc.id,
                     "name": arc.name
                 })
+        return documents
+    
+    async def _collect_relation_docs(self) -> List[Dict]:
+        """收集关系文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.relations or not wb.relations.edges:
+            return []
+        
+        documents = []
+        for i, rel in enumerate(wb.relations.edges):
+            rel_id = f"relation_{rel.source}_{rel.target}_{i}"
+            documents.append({
+                "id": rel_id,
+                "text": f"关系：{rel.source} 与 {rel.target} - {rel.type}（情感倾向：{rel.sentiment}）",
+                "type": "relation",
+                "source": rel.source,
+                "target": rel.target,
+                "relation_type": rel.type
+            })
+        return documents
+    
+    async def _collect_section_docs(self) -> List[Dict]:
+        """收集篇章文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.timeline or not wb.timeline.sections:
+            return []
+        
+        documents = []
+        for section in wb.timeline.sections:
+            if section.summary:
+                documents.append({
+                    "id": section.id,
+                    "text": f"篇章-{section.name}：{section.summary}",
+                    "type": "section",
+                    "name": section.name
+                })
+        return documents
+    
+    async def _collect_timeline_event_docs(self) -> List[Dict]:
+        """收集时间线事件文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.timeline or not wb.timeline.events:
+            return []
+        
+        documents = []
+        for event in wb.timeline.events:
+            participants = ", ".join(event.participants) if event.participants else ""
+            documents.append({
+                "id": event.id,
+                "text": f"事件-{event.type}：{event.summary}。参与者：{participants}",
+                "type": "timeline_event",
+                "event_type": event.type,
+                "importance": event.importance
+            })
+        return documents
+    
+    async def _collect_volume_docs(self) -> List[Dict]:
+        """收集卷大纲文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.outline or not wb.outline.volumes:
+            return []
+        
+        documents = []
+        for vol in wb.outline.volumes:
+            documents.append({
+                "id": vol.id,
+                "text": f"卷大纲-{vol.name}：{vol.summary}。主要矛盾：{vol.main_conflict}",
+                "type": "volume",
+                "name": vol.name,
+                "status": vol.status
+            })
+        return documents
+    
+    async def _collect_chapter_outline_docs(self) -> List[Dict]:
+        """收集章节大纲文档（不写入）"""
+        wb_store = WorldBibleStore(str(self.project_path))
+        wb = wb_store.load()
+        
+        if not wb or not wb.outline or not wb.outline.chapters:
+            return []
+        
+        documents = []
+        for ch in wb.outline.chapters:
+            characters = ", ".join(ch.characters) if ch.characters else ""
+            ch_id = f"chapter_outline_{ch.chapter_number:05d}"
+            documents.append({
+                "id": ch_id,
+                "text": f"章节大纲-第{ch.chapter_number}章 {ch.title}：{ch.summary}。出场角色：{characters}",
+                "type": "chapter_outline",
+                "chapter_number": ch.chapter_number,
+                "status": ch.status
+            })
         return documents
 
 
