@@ -30,8 +30,8 @@ logger = get_logger(__name__)
 class IntermediateStateManager:
     """Agent 中间状态持久化管理器"""
     
-    # 缓存根目录
-    CACHE_ROOT = Path.home() / ".novelai" / "cache" / "sessions"
+    # 🔥 回退缓存根目录（当无法获取项目路径时使用）
+    FALLBACK_CACHE_ROOT = Path.home() / ".novelai" / "cache" / "sessions"
     
     def __init__(self, session_id: str, project_path: str = None, work_id: str = None):
         """
@@ -39,15 +39,28 @@ class IntermediateStateManager:
         
         Args:
             session_id: 会话 ID
-            project_path: 项目路径（可选）
+            project_path: 项目路径（可选，优先从 project_context 获取）
             work_id: 作品 ID（可选）
         """
         self.session_id = session_id
-        self.project_path = project_path
         self.work_id = work_id
         
+        # 🔥 优先从 project_context 获取项目路径
+        resolved_project_path = self._resolve_project_path(project_path)
+        self.project_path = resolved_project_path
+        
+        # 🔥 确定缓存根目录
+        if resolved_project_path:
+            # 存储到项目目录下
+            cache_root = Path(resolved_project_path) / ".novelai" / "cache" / "sessions"
+            logger.debug(f"📁 使用项目目录缓存: {cache_root}")
+        else:
+            # 回退到用户主目录
+            cache_root = self.FALLBACK_CACHE_ROOT
+            logger.debug(f"📁 使用回退目录缓存: {cache_root}")
+        
         # 会话缓存目录
-        self.session_dir = self.CACHE_ROOT / session_id
+        self.session_dir = cache_root / session_id
         self.manifest_path = self.session_dir / "manifest.json"
         self.lock_path = self.session_dir / ".lock"
         
@@ -60,7 +73,24 @@ class IntermediateStateManager:
         # 内存缓存
         self._manifest_cache: Optional[SessionManifest] = None
         
-        logger.debug(f"📁 IntermediateStateManager 初始化: session={session_id}")
+        logger.debug(f"📁 IntermediateStateManager 初始化: session={session_id}, cache_dir={self.session_dir}")
+    
+    def _resolve_project_path(self, provided_path: str = None) -> Optional[str]:
+        """解析项目路径，优先从 project_context 获取"""
+        # 1. 优先使用提供的路径
+        if provided_path:
+            return provided_path
+        
+        # 2. 尝试从 project_context 获取
+        try:
+            from app.services.project.project_context import project_context
+            project_path = project_context.get_project_path()
+            if project_path:
+                return str(project_path)
+        except Exception as e:
+            logger.debug(f"无法从 project_context 获取项目路径: {e}")
+        
+        return None
     
     # ==================== 核心保存/加载方法 ====================
     
@@ -380,17 +410,20 @@ class IntermediateStateManager:
     @classmethod
     def prune_all_expired(cls) -> int:
         """
-        清理所有会话的过期缓存
+        清理回退目录中所有会话的过期缓存
+        
+        注意：此方法只清理 ~/.novelai/cache/sessions/ 中的缓存，
+        项目目录中的缓存由各项目自行管理。
         
         Returns:
             清理的总步骤数
         """
         total_pruned = 0
         
-        if not cls.CACHE_ROOT.exists():
+        if not cls.FALLBACK_CACHE_ROOT.exists():
             return 0
         
-        for session_dir in cls.CACHE_ROOT.iterdir():
+        for session_dir in cls.FALLBACK_CACHE_ROOT.iterdir():
             if session_dir.is_dir():
                 try:
                     manager = cls(session_dir.name)
@@ -404,7 +437,10 @@ class IntermediateStateManager:
     @classmethod
     def cleanup_old_sessions(cls, max_age_days: int = 7) -> int:
         """
-        清理超过指定天数的旧会话目录
+        清理回退目录中超过指定天数的旧会话目录
+        
+        注意：此方法只清理 ~/.novelai/cache/sessions/ 中的旧会话，
+        项目目录中的缓存由各项目自行管理。
         
         Args:
             max_age_days: 最大保留天数
@@ -414,13 +450,13 @@ class IntermediateStateManager:
         """
         import shutil
         
-        if not cls.CACHE_ROOT.exists():
+        if not cls.FALLBACK_CACHE_ROOT.exists():
             return 0
         
         cutoff = datetime.now() - timedelta(days=max_age_days)
         cleaned = 0
         
-        for session_dir in cls.CACHE_ROOT.iterdir():
+        for session_dir in cls.FALLBACK_CACHE_ROOT.iterdir():
             if not session_dir.is_dir():
                 continue
             
