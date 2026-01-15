@@ -334,30 +334,57 @@ class WorldBibleVectorizer:
             logger.warning("⚠️ 向量索引不存在，请先调用 vectorize_all()")
             return []
         
-        # 加载索引
+        # 加载索引和元数据
         if self._index is None:
             self._index = faiss.read_index(str(self.index_path))
             with open(self.metadata_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
                 self._metadata = data.get("documents", [])
+            
+            # 🔥 构建 faiss_id 到 metadata 索引的映射
+            self._faiss_id_to_meta_idx = {}
+            for i, doc in enumerate(self._metadata):
+                faiss_id = doc.get("faiss_id")
+                if faiss_id is not None:
+                    self._faiss_id_to_meta_idx[faiss_id] = i
+            logger.debug(f"📊 加载索引: {self._index.ntotal} 向量, {len(self._metadata)} 文档, {len(self._faiss_id_to_meta_idx)} 映射")
         
         # 生成查询向量
         query_emb = await self.embedding_service.get_embedding(query)
         if not query_emb:
+            logger.warning("⚠️ 无法获取查询向量")
             return []
         
         query_vec = np.array([query_emb]).astype('float32')
         faiss.normalize_L2(query_vec)
         
         # 搜索
-        scores, indices = self._index.search(query_vec, min(top_k, len(self._metadata)))
+        scores, indices = self._index.search(query_vec, min(top_k * 2, self._index.ntotal))  # 多取一些以防映射缺失
         
         results = []
-        for score, idx in zip(scores[0], indices[0]):
-            if idx >= 0 and idx < len(self._metadata):
-                doc = self._metadata[idx].copy()
-                doc["score"] = float(score)
-                results.append(doc)
+        for score, faiss_id in zip(scores[0], indices[0]):
+            if faiss_id < 0:
+                continue
+            
+            # 🔥 使用映射查找 metadata 索引
+            if hasattr(self, '_faiss_id_to_meta_idx') and self._faiss_id_to_meta_idx:
+                meta_idx = self._faiss_id_to_meta_idx.get(faiss_id)
+                if meta_idx is not None and meta_idx < len(self._metadata):
+                    doc = self._metadata[meta_idx].copy()
+                    doc["score"] = float(score)
+                    results.append(doc)
+            else:
+                # 🔥 回退：尝试直接用 idx 作为索引（旧的连续 ID 模式）
+                if faiss_id < len(self._metadata):
+                    doc = self._metadata[faiss_id].copy()
+                    doc["score"] = float(score)
+                    results.append(doc)
+            
+            if len(results) >= top_k:
+                break
+        
+        if not results:
+            logger.debug(f"📭 搜索无结果 (query={query[:20]}..., top indices={list(indices[0][:5])})")
         
         return results
     
