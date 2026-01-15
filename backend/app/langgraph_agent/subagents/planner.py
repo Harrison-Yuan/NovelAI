@@ -383,13 +383,14 @@ class PlannerSubagent:
         """
         chapter_order = intent.get("chapter_order", 1)
         main_plot = intent.get("main_plot", "")
+        character_names = intent.get("characters", [])  # 🔥 从意图中提取角色名
         
         # 并行查询
         results = await asyncio.gather(
             # 1. L1 摘要 + 前文衔接
             self._query_continuation_context(chapter_order),
             # 2. World Bible 向量搜索（基于意图查询相关上下文）
-            self._query_world_bible_semantic(main_plot),
+            self._query_world_bible_semantic(main_plot, character_names),
             # 3. World Bible 全局设定（JSON）
             self._query_world_bible_settings(),
             return_exceptions=True
@@ -529,11 +530,17 @@ class PlannerSubagent:
             logger.warning(f"获取续写上下文失败: {e}")
             return {}
     
-    async def _query_world_bible_semantic(self, query: str) -> Dict:
+    async def _query_world_bible_semantic(self, query: str, character_names: List[str] = None) -> Dict:
         """从 World Bible 向量索引语义搜索相关上下文
+        
+        🔥 策略：分类分别查询，然后汇总
+        - 角色：用意图中的角色名 + "主角"查询
+        - 伏笔/冲突：用意图查询
+        - 概念/关系：用意图查询
         
         Args:
             query: 搜索查询（通常是用户意图或主线剧情）
+            character_names: 可选的角色名列表（用于专门查询角色）
             
         Returns:
             语义相关的角色、伏笔、冲突、概念等
@@ -545,58 +552,97 @@ class PlannerSubagent:
             from app.services.world_bible.vectorizer import WorldBibleVectorizer
             
             vectorizer = WorldBibleVectorizer(self.project_path)
-            results = await vectorizer.search(query, top_k=20)
             
-            if not results:
-                logger.info("📭 World Bible 向量搜索无结果")
-                return {}
+            # 🔥 分类查询（并行执行）
+            async def query_characters():
+                """专门查询角色"""
+                chars = []
+                states = {}
+                
+                # 1. 用意图中的角色名查询
+                if character_names:
+                    for name in character_names[:5]:
+                        results = await vectorizer.search(name, top_k=3)
+                        for doc in results:
+                            if doc.get("type") == "entity" and doc.get("subtype") == "person":
+                                char_name = doc.get("name", "")
+                                if char_name and char_name not in chars:
+                                    chars.append(char_name)
+                                    text = doc.get("text", "")
+                                    if "。" in text:
+                                        states[char_name] = text.split("。", 1)[1][:100]
+                
+                # 2. 用"主角 主要角色"兜底
+                if len(chars) < 3:
+                    results = await vectorizer.search("主角 主要角色 人物", top_k=10)
+                    for doc in results:
+                        if doc.get("type") == "entity" and doc.get("subtype") == "person":
+                            char_name = doc.get("name", "")
+                            if char_name and char_name not in chars:
+                                chars.append(char_name)
+                                text = doc.get("text", "")
+                                if "。" in text:
+                                    states[char_name] = text.split("。", 1)[1][:100]
+                
+                return chars[:10], states
             
-            # 按类型分组
-            characters = []
-            states = {}
-            hooks = []
-            conflicts = []
-            concepts = []
-            relations = []
+            async def query_hooks():
+                """专门查询伏笔"""
+                hooks = []
+                results = await vectorizer.search(f"伏笔 {query}", top_k=10)
+                for doc in results:
+                    if doc.get("type") == "foreshadowing":
+                        hooks.append(doc.get("text", "").replace("伏笔：", ""))
+                return hooks[:5]
             
-            for doc in results:
-                doc_type = doc.get("type", "")
-                
-                if doc_type == "entity" and doc.get("subtype") == "person":
-                    name = doc.get("name", "")
-                    if name:
-                        characters.append(name)
-                        # 从 text 中提取描述
-                        text = doc.get("text", "")
-                        if "。" in text:
-                            desc = text.split("。", 1)[1][:100]
-                            states[name] = desc
-                
-                elif doc_type == "foreshadowing":
-                    hooks.append(doc.get("text", "").replace("伏笔：", ""))
-                
-                elif doc_type == "conflict":
-                    conflicts.append(doc.get("text", "").replace("冲突：", ""))
-                
-                elif doc_type == "concept":
-                    concepts.append(doc.get("name", ""))
-                
-                elif doc_type == "relation":
-                    rel_text = f"{doc.get('source', '')} 与 {doc.get('target', '')} 的关系：{doc.get('relation_type', '')}"
-                    relations.append(rel_text)
+            async def query_conflicts():
+                """专门查询冲突"""
+                conflicts = []
+                results = await vectorizer.search(f"冲突 矛盾 {query}", top_k=10)
+                for doc in results:
+                    if doc.get("type") == "conflict":
+                        conflicts.append(doc.get("text", "").replace("冲突：", ""))
+                return conflicts[:3]
             
-            logger.info(f"✅ World Bible 向量搜索: 角色{len(characters)}, 伏笔{len(hooks)}, 冲突{len(conflicts)}")
+            async def query_concepts_relations():
+                """查询概念和关系"""
+                concepts = []
+                relations = []
+                results = await vectorizer.search(query, top_k=20)
+                for doc in results:
+                    doc_type = doc.get("type", "")
+                    if doc_type == "concept":
+                        concepts.append(doc.get("name", ""))
+                    elif doc_type == "relation":
+                        rel_text = f"{doc.get('source', '')} 与 {doc.get('target', '')} 的关系：{doc.get('relation_type', '')}"
+                        relations.append(rel_text)
+                return concepts[:5], relations[:5]
+            
+            # 🔥 并行执行所有查询
+            char_result, hooks, conflicts, concept_rel = await asyncio.gather(
+                query_characters(),
+                query_hooks(),
+                query_conflicts(),
+                query_concepts_relations()
+            )
+            
+            characters, states = char_result
+            concepts, relations = concept_rel
+            
+            logger.info(f"✅ World Bible 分类查询: 角色{len(characters)}, 伏笔{len(hooks)}, 冲突{len(conflicts)}, 概念{len(concepts)}")
             
             return {
-                "characters": characters[:10],  # 最多10个角色
+                "characters": characters,
                 "states": states,
-                "hooks": hooks[:5],  # 最多5个伏笔
-                "conflicts": conflicts[:3],  # 最多3个冲突
-                "concepts": concepts[:5],
-                "relations": relations[:5]
+                "hooks": hooks,
+                "conflicts": conflicts,
+                "concepts": concepts,
+                "relations": relations
             }
         except Exception as e:
             logger.warning(f"World Bible 向量搜索失败: {e}")
+            import traceback
+            traceback.print_exc()
             return {}
     
     async def _query_world_bible_settings(self) -> Dict:
