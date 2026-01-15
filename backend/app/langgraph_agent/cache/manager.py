@@ -439,7 +439,7 @@ class IntermediateStateManager:
         """
         清理回退目录中超过指定天数的旧会话目录
         
-        注意：此方法只清理 ~/.novelai/cache/sessions/ 中的旧会话，
+        注意：此方法只清理 /.novelai/cache/sessions/ 中的旧会话，
         项目目录中的缓存由各项目自行管理。
         
         Args:
