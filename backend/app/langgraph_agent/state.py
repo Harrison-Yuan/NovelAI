@@ -93,6 +93,16 @@ class CoreState(TypedDict, total=False):
     plan_approved: bool  # 用户是否已批准计划
     awaiting_confirmation: bool  # 是否正在等待用户确认
     confirmation_prompt: Optional[str]  # 确认提示信息
+    
+    # ==================== 新增：Subagent 相关 (3个) ====================
+    high_level_plan: List[Dict[str, Any]]  # 高层计划（来自 Planner）
+    current_step_index: int  # 当前步骤索引
+    subagent_results: List[Dict[str, Any]]  # Subagent 结果列表
+    
+    # ==================== 新增：审核相关 (3个) ====================
+    review_required: bool  # 是否需要人工审核
+    review_status: str  # pending, approved, rejected, modified
+    review_feedback: Optional[str]  # 用户反馈
 
 
 class RuntimeState(TypedDict, total=False):
@@ -117,6 +127,11 @@ class RuntimeState(TypedDict, total=False):
     needs_replan: bool
     replan_reason: Optional[str]
     needs_clarification: bool
+    
+    # ==================== 新增：Subagent 执行 (3个) ====================
+    current_subagent: Optional[str]  # 当前 Subagent 类型
+    subagent_context: Dict[str, Any]  # Subagent 上下文
+    plan_completed: bool  # 计划是否完成
 
 
 class MetricsState(TypedDict, total=False):
@@ -286,7 +301,17 @@ def create_initial_state(
             plan_document=None,
             plan_approved=False,
             awaiting_confirmation=False,
-            confirmation_prompt=None
+            confirmation_prompt=None,
+            
+            # Subagent 相关
+            high_level_plan=[],
+            current_step_index=0,
+            subagent_results=[],
+            
+            # 审核相关
+            review_required=False,
+            review_status="pending",
+            review_feedback=None
         ),
         runtime=RuntimeState(
             # 当前执行
@@ -299,7 +324,12 @@ def create_initial_state(
             should_continue=True,
             needs_replan=False,
             replan_reason=None,
-            needs_clarification=False
+            needs_clarification=False,
+            
+            # Subagent 执行
+            current_subagent=None,
+            subagent_context={},
+            plan_completed=False
         ),
         metrics=MetricsState(
             # 性能指标

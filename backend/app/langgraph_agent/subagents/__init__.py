@@ -1,18 +1,23 @@
-"""
-Subagents 模块
+"""Subagent 模块"""
 
-包含各种子 Agent：
-- PlannerSubagent: 规划子Agent（复杂任务深度规划）
-- ConsistencySubagent: 一致性检查子Agent（设定冲突检测）
-"""
+from app.langgraph_agent.subagents.base import (
+    BaseSubagent,
+    SubagentResult,
+    SubagentRegistry,
+    SubagentType,
+    get_subagent_registry
+)
 
-from .planner import PlannerSubagent, assess_complexity
-from .consistency import ConsistencySubagent, ConsistencyReport, ConsistencyIssue
+# 导入现有的 Subagent
+from app.langgraph_agent.subagents.planner import PlannerSubagent
+from app.langgraph_agent.subagents.consistency import assess_complexity
 
 __all__ = [
-    'PlannerSubagent',
-    'assess_complexity',
-    'ConsistencySubagent',
-    'ConsistencyReport',
-    'ConsistencyIssue',
+    "BaseSubagent",
+    "SubagentResult",
+    "SubagentRegistry",
+    "SubagentType",
+    "get_subagent_registry",
+    "PlannerSubagent",
+    "assess_complexity",
 ]
