@@ -271,4 +271,20 @@ class StorageConfig:
         exports_dir = storage_dir / "exports"
         exports_dir.mkdir(parents=True, exist_ok=True)
         return exports_dir
+    
+    @staticmethod
+    def get_tool_outputs_dir(project_path: Path) -> Path:
+        """获取工具输出目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        tool_outputs_dir = storage_dir / "tool_outputs"
+        tool_outputs_dir.mkdir(parents=True, exist_ok=True)
+        return tool_outputs_dir
+    
+    @staticmethod
+    def get_l1_data_dir(project_path: Path) -> Path:
+        """获取 L1 数据目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        l1_data_dir = storage_dir / "l1_data"
+        l1_data_dir.mkdir(parents=True, exist_ok=True)
+        return l1_data_dir
 
