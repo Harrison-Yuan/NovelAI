@@ -181,15 +181,20 @@ def _initialize_subagents(registry: SubagentRegistry):
     """
     logger.info("🔧 初始化 Subagent...")
     
-    # TODO: 在后续步骤中实现具体的 Subagent
-    # from app.langgraph_agent.subagents.query_subagent import QuerySubagent
+    # 导入并注册 Subagent
+    from app.langgraph_agent.subagents.query_subagent import QuerySubagent
+    # TODO: 在后续步骤中实现其他 Subagent
     # from app.langgraph_agent.subagents.generation_subagent import GenerationSubagent
     # from app.langgraph_agent.subagents.editing_subagent import EditingSubagent
-    # from app.langgraph_agent.subagents.consistency_subagent import ConsistencySubagent
     
-    # registry.register(QuerySubagent())
+    # 注册 QuerySubagent
+    registry.register(QuerySubagent())
+    
     # registry.register(GenerationSubagent())
     # registry.register(EditingSubagent())
+    
+    # 复用现有的 ConsistencySubagent（如果需要）
+    # from app.langgraph_agent.subagents.consistency import ConsistencySubagent
     # registry.register(ConsistencySubagent())
     
     logger.info(f"✅ Subagent 初始化完成，共注册 {len(registry.list_subagents())} 个")
