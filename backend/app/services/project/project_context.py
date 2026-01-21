@@ -411,7 +411,7 @@ class ProjectContext:
     
     def _load_config(self, project_path: Path) -> Optional[Dict]:
         """加载配置"""
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
         
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
