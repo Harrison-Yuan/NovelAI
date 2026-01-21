@@ -99,27 +99,32 @@ class StorageConfig:
     
     @staticmethod
     def get_chat_history_dir(project_path: Path) -> Path:
-        """获取聊天历史目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        chat_dir = storage_dir / "chat_history"
-        chat_dir.mkdir(parents=True, exist_ok=True)
-        return chat_dir
+        """获取聊天历史目录（已废弃，使用 get_agent_sessions_dir）"""
+        # 兼容旧代码，重定向到 agent/sessions
+        return StorageConfig.get_agent_sessions_dir(project_path)
     
     @staticmethod
     def get_tasks_dir(project_path: Path) -> Path:
         """获取任务目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        tasks_dir = storage_dir / "tasks"
+        tasks_dir = storage_dir / "agent" / "tasks"  # 新路径
         tasks_dir.mkdir(parents=True, exist_ok=True)
         return tasks_dir
     
     @staticmethod
     def get_kuzu_graph_dir(project_path: Path) -> Path:
-        """获取 Kuzu 图数据库目录（位于 world_bible 目录下）"""
+        """获取 Kuzu 图数据库目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        # 🔥 迁移到 world_bible 目录，统一管理图数据
-        kuzu_dir = storage_dir / "world_bible" / "kuzu_graph"
+        kuzu_dir = storage_dir / "indexes" / "kuzu"  # 新路径：统一到 indexes
         return kuzu_dir  # 不自动创建，由Kuzu决定
+    
+    @staticmethod
+    def get_world_bible_dir(project_path: Path) -> Path:
+        """获取 World Bible 目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        wb_dir = storage_dir / "world_bible"
+        wb_dir.mkdir(parents=True, exist_ok=True)
+        return wb_dir
     
     @staticmethod
     def get_world_bible_vector_dir(project_path: Path) -> Path:
@@ -130,22 +135,40 @@ class StorageConfig:
         return vector_dir
     
     @staticmethod
+    def get_vector_index_dir(project_path: Path) -> Path:
+        """获取向量索引目录（用于章节向量化）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        vector_dir = storage_dir / "indexes" / "vector_index"
+        vector_dir.mkdir(parents=True, exist_ok=True)
+        return vector_dir
+    
+    @staticmethod
+    def get_config_dir(project_path: Path) -> Path:
+        """获取配置目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        config_dir = storage_dir / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        return config_dir
+    
+    @staticmethod
     def get_project_config_path(project_path: Path) -> Path:
         """获取项目配置文件路径"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        return storage_dir / "project.json"
+        config_dir = StorageConfig.get_config_dir(project_path)
+        return config_dir / "project.json"
     
     @staticmethod
     def get_settings_path(project_path: Path) -> Path:
         """获取项目设置文件路径"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        return storage_dir / "settings.json"
+        config_dir = StorageConfig.get_config_dir(project_path)
+        return config_dir / "settings.json"
     
     @staticmethod
     def get_index_progress_path(project_path: Path) -> Path:
         """获取索引进度文件路径"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        return storage_dir / "index_progress.json"
+        indexes_dir = storage_dir / "indexes"
+        indexes_dir.mkdir(parents=True, exist_ok=True)
+        return indexes_dir / "progress.json"
     
     @staticmethod
     def get_cache_dir(project_path: Path) -> Path:
@@ -162,24 +185,36 @@ class StorageConfig:
         backups_dir = storage_dir / "backups"
         backups_dir.mkdir(parents=True, exist_ok=True)
         return backups_dir
+    
+    @staticmethod
+    def get_agent_sessions_dir(project_path: Path) -> Path:
+        """获取 Agent Session 存储目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        agent_dir = storage_dir / "agent" / "sessions"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        return agent_dir
+    
+    @staticmethod
+    def get_agent_session_dir(project_path: Path, session_id: str) -> Path:
+        """获取单个 Agent Session 目录"""
+        sessions_dir = StorageConfig.get_agent_sessions_dir(project_path)
+        session_dir = sessions_dir / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        return session_dir
+    
+    @staticmethod
+    def get_agent_plans_dir(project_path: Path) -> Path:
+        """获取 Agent 计划存储目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        plans_dir = storage_dir / "agent" / "plans"
+        plans_dir.mkdir(parents=True, exist_ok=True)
+        return plans_dir
+    
+    @staticmethod
+    def get_agent_memory_path(project_path: Path) -> Path:
+        """获取 Agent 长期记忆文件路径"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        agent_dir = storage_dir / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        return agent_dir / "memory.md"
 
-
-# ========== 使用示例 ==========
-# 
-# from pathlib import Path
-# project_path = Path("~/Documents/NovelAI/《吞噬星空》")
-# 
-# # 获取 L1 索引目录
-# l1_dir = StorageConfig.get_l1_index_dir(project_path)
-# # => ~/Documents/NovelAI/《吞噬星空》/.novelai/indexes/l1_index/
-# 
-# # 目录结构：
-# # ~/Documents/NovelAI/《吞噬星空》/
-# # ├── project.json
-# # ├── settings.json
-# # ├── chapters/
-# # └── .novelai/
-# #     └── indexes/
-# #         ├── l1_index/
-# #         ├── l2_arcs/
-# #         └── l3_global/
