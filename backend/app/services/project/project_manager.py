@@ -10,6 +10,7 @@ from typing import Optional, Dict, List
 from datetime import datetime
 
 from app.core.logging_config import get_logger
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -103,13 +104,13 @@ class ProjectManager:
     @staticmethod
     def is_novelai_project(project_path: Path) -> bool:
         """检查是否是NovelAI项目"""
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
         return config_path.exists()
     
     @staticmethod
     def get_project_config(project_path: Path) -> Optional[Dict]:
         """获取项目配置"""
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
         
         if not config_path.exists():
             return None
@@ -161,7 +162,9 @@ class ProjectManager:
             }
         }
         
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
+        # 确保父目录存在
+        config_path.parent.mkdir(parents=True, exist_ok=True)
         with open(config_path, 'w', encoding='utf-8') as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
     
@@ -198,7 +201,9 @@ class ProjectManager:
             }
         }
         
-        settings_path = project_path / ".novelai" / "settings.json"
+        settings_path = StorageConfig.get_settings_path(project_path)
+        # 确保父目录存在
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
         with open(settings_path, 'w', encoding='utf-8') as f:
             json.dump(settings, f, ensure_ascii=False, indent=2)
     
@@ -260,7 +265,7 @@ exports/
         config['metadata'].update(metadata)
         config['updated_at'] = datetime.now().isoformat()
         
-        config_path = project_path / ".novelai" / "project.json"
+        config_path = StorageConfig.get_project_config_path(project_path)
         with open(config_path, 'w', encoding='utf-8') as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
 
