@@ -39,12 +39,12 @@ CATEGORIES = {
 
 def get_worldbuilding_dir(project_path: Optional[Path] = None) -> Path:
     """获取worldbuilding目录路径"""
+    from app.services.summary.storage_config import StorageConfig
+    
     if project_path is None:
         project_path = project_context.get_project_path()
     
-    wb_dir = Path(project_path) / ".novelai" / "worldbuilding"
-    wb_dir.mkdir(parents=True, exist_ok=True)
-    return wb_dir
+    return StorageConfig.get_worldbuilding_dir(project_path)
 
 
 def normalize_category(category: str) -> str:

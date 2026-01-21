@@ -73,7 +73,8 @@ def generate_worldbuilding_markdown(
     
     # 保存到项目目录
     if project_path:
-        md_path = Path(project_path) / ".novelai" / "worldbuilding.md"
+        from app.services.summary.storage_config import StorageConfig
+        md_path = StorageConfig.get_worldbuilding_md_path(project_path)
         md_path.parent.mkdir(parents=True, exist_ok=True)
         with open(md_path, 'w', encoding='utf-8') as f:
             f.write(markdown)
@@ -145,7 +146,8 @@ def get_worldbuilding_markdown(project_path: Optional[Path] = None) -> Optional[
     if not project_path:
         return None
     
-    md_path = Path(project_path) / ".novelai" / "worldbuilding.md"
+    from app.services.summary.storage_config import StorageConfig
+    md_path = StorageConfig.get_worldbuilding_md_path(project_path)
     
     if not md_path.exists():
         return None

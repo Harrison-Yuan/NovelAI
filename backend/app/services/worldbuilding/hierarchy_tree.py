@@ -22,12 +22,13 @@ class HierarchyTreeStore:
     """层级树MD存储"""
     
     def __init__(self, project_path: Optional[Path] = None):
+        from app.services.summary.storage_config import StorageConfig
+        
         self.project_path = Path(project_path) if project_path else project_context.get_project_path()
         if not self.project_path:
             raise ValueError("没有打开的项目")
         
-        self.storage_dir = self.project_path / ".novelai" / "worldbuilding" / "hierarchies"
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir = StorageConfig.get_worldbuilding_hierarchies_dir(self.project_path)
     
     def save_tree(self, tree: Dict[str, Any], layer: str = "L2") -> str:
         """

@@ -217,4 +217,58 @@ class StorageConfig:
         agent_dir = storage_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         return agent_dir / "memory.md"
+    
+    @staticmethod
+    def get_worldbuilding_dir(project_path: Path) -> Path:
+        """获取 Worldbuilding 目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        wb_dir = storage_dir / "worldbuilding"
+        wb_dir.mkdir(parents=True, exist_ok=True)
+        return wb_dir
+    
+    @staticmethod
+    def get_worldbuilding_hierarchies_dir(project_path: Path) -> Path:
+        """获取 Worldbuilding 层次结构目录"""
+        wb_dir = StorageConfig.get_worldbuilding_dir(project_path)
+        hierarchies_dir = wb_dir / "hierarchies"
+        hierarchies_dir.mkdir(parents=True, exist_ok=True)
+        return hierarchies_dir
+    
+    @staticmethod
+    def get_worldbuilding_md_path(project_path: Path) -> Path:
+        """获取 Worldbuilding Markdown 文件路径"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        return storage_dir / "worldbuilding.md"
+    
+    @staticmethod
+    def get_outline_dir(project_path: Path) -> Path:
+        """获取大纲目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        outline_dir = storage_dir / "outline"
+        outline_dir.mkdir(parents=True, exist_ok=True)
+        return outline_dir
+    
+    @staticmethod
+    def get_characters_dir(project_path: Path) -> Path:
+        """获取人物设定目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        characters_dir = storage_dir / "characters"
+        characters_dir.mkdir(parents=True, exist_ok=True)
+        return characters_dir
+    
+    @staticmethod
+    def get_assets_dir(project_path: Path) -> Path:
+        """获取资源文件目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        assets_dir = storage_dir / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        return assets_dir
+    
+    @staticmethod
+    def get_exports_dir(project_path: Path) -> Path:
+        """获取导出文件目录"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        exports_dir = storage_dir / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        return exports_dir
 
