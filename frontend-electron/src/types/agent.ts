@@ -7,62 +7,69 @@
 // ==================== 事件类型 ====================
 
 export type SSEEventType =
-    | 'status'      // 整体状态
-    | 'thought'     // 思考过程
-    | 'planning'    // 🔥 任务规划（新增）
-    | 'tool_start'  // 工具开始
-    | 'tool_result' // 工具结果
-    | 'content';    // 正文输出
+    // Plan Stream
+    | 'plan_generated'
+    | 'plan_approved'
+    // Thought Stream
+    | 'subagent_start'
+    | 'subagent_end'
+    | 'internal_thought'
+    // Content Stream
+    | 'content';
 
 // ==================== 事件数据结构 ====================
 
-export interface StatusEvent {
-    type: 'status';
-    phase: 'analyzing' | 'planning' | 'executing' | 'reviewing' | 'generating';
-    message: string;
+// Plan Stream
+export interface PlanStep {
+    step_id: string;
+    description: string;
+    type: 'architect' | 'lore_keeper' | 'ghostwriter' | 'polisher';
+    objective: string;
+}
+
+export interface PlanGeneratedEvent {
+    type: 'plan_generated';
+    plan: PlanStep[];
+    reasoning?: string;
+    requires_approval: boolean;
     timestamp: string;
 }
 
-export interface ThoughtEvent {
-    type: 'thought';
-    delta: string;
-    full_text_so_far?: string;
+export interface PlanApprovedEvent {
+    type: 'plan_approved';
+    approved: boolean;
+    modified: boolean;
     timestamp: string;
 }
 
-export interface TaskPlan {
-    id: string;
-    name: string;
-    display: string;
-    args: Record<string, any>;
-    status: 'pending' | 'running' | 'success' | 'failed';
-    description?: string; // Optional description for the task
-}
-
-export interface PlanningEvent {
-    type: 'planning';
-    tasks: TaskPlan[];
+// Thought Stream
+export interface SubagentStartEvent {
+    type: 'subagent_start';
+    subagent_type: string;
+    subagent_display: string;
+    objective: string;
+    step_id: string;
     timestamp: string;
 }
 
-export interface ToolStartEvent {
-    type: 'tool_start';
-    tool_call_id: string;
-    tool_name: string;
-    tool_display: string;
-    args: Record<string, any>;
+export interface SubagentEndEvent {
+    type: 'subagent_end';
+    subagent_type: string;
+    success: boolean;
+    summary: string;
     timestamp: string;
 }
 
-export interface ToolResultEvent {
-    type: 'tool_result';
-    tool_call_id: string;
-    status: 'success' | 'failed';
-    result_summary: string;
-    duration_ms?: number;
+export interface InternalThoughtEvent {
+    type: 'internal_thought';
+    subagent: string;
+    thought_type: string;
+    content?: string;
+    delta?: string;
     timestamp: string;
 }
 
+// Content Stream
 export interface ContentEvent {
     type: 'content';
     delta: string;
@@ -71,55 +78,60 @@ export interface ContentEvent {
 }
 
 export type SSEEvent =
-    | StatusEvent
-    | ThoughtEvent
-    | PlanningEvent
-    | ToolStartEvent
-    | ToolResultEvent
+    | PlanGeneratedEvent
+    | PlanApprovedEvent
+    | SubagentStartEvent
+    | SubagentEndEvent
+    | InternalThoughtEvent
     | ContentEvent;
 
 // ==================== Agent 状态 ====================
 
-export interface ToolCall {
-    id: string;
-    name: string;
-    display: string;
-    args: Record<string, any>;
-    status: 'pending' | 'running' | 'success' | 'failed';
-    result_summary?: string;
-    duration_ms?: number;
-}
-
 export interface AgentState {
-    // 当前阶段
-    phase: StatusEvent['phase'] | null;
-    phaseMessage: string;
+    // Plan Stream
+    generatedPlan: PlanStep[] | null;
+    waitingForApproval: boolean;
+    planApproved: boolean;
 
-    // 思考内容
-    thought: string;
-    thoughtExpanded: boolean;
+    // Thought Stream
+    subagentLogs: SubagentLog[];
+    internalThoughts: ThoughtLog[];
 
-    // 🔥 任务规划（新增）
-    plannedTasks: TaskPlan[];
-    // 工具调用列表
-    toolCalls: ToolCall[];
-
-    // 正文输出
+    // Content Stream
     content: string;
 
-    // 是否完成
+    // 完成状态
     isComplete: boolean;
+}
+
+// 数据结构
+export interface SubagentLog {
+    step_id: string;
+    subagent_type: string;
+    subagent_display: string;
+    objective: string;
+    status: 'running' | 'success' | 'failed';
+    summary?: string;
+    startTime: string;
+    endTime?: string;
+}
+
+export interface ThoughtLog {
+    id: string;
+    subagent: string;
+    thought_type: string;
+    content: string;
+    timestamp: string;
 }
 
 // ==================== 初始状态 ====================
 
 export const initialAgentState: AgentState = {
-    phase: null,
-    phaseMessage: '',
-    thought: '',
-    thoughtExpanded: false,
-    plannedTasks: [],
-    toolCalls: [],
+    generatedPlan: null,
+    waitingForApproval: false,
+    planApproved: false,
+    subagentLogs: [],
+    internalThoughts: [],
     content: '',
     isComplete: false,
 };
@@ -127,76 +139,80 @@ export const initialAgentState: AgentState = {
 // ==================== 状态 Reducer ====================
 
 export type AgentAction =
-    | { type: 'STATUS'; event: StatusEvent }
-    | { type: 'THOUGHT'; event: ThoughtEvent }
-    | { type: 'PLANNING'; event: PlanningEvent }
-    | { type: 'TOOL_START'; event: ToolStartEvent }
-    | { type: 'TOOL_RESULT'; event: ToolResultEvent }
+    | { type: 'PLAN_GENERATED'; event: PlanGeneratedEvent }
+    | { type: 'PLAN_APPROVED'; event: PlanApprovedEvent }
+    | { type: 'SUBAGENT_START'; event: SubagentStartEvent }
+    | { type: 'SUBAGENT_END'; event: SubagentEndEvent }
+    | { type: 'INTERNAL_THOUGHT'; event: InternalThoughtEvent }
     | { type: 'CONTENT'; event: ContentEvent }
     | { type: 'RESET' };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
-        case 'STATUS':
+        case 'PLAN_GENERATED':
             return {
                 ...state,
-                phase: action.event.phase,
-                phaseMessage: action.event.message,
+                generatedPlan: action.event.plan,
+                waitingForApproval: action.event.requires_approval,
+                planApproved: false,
             };
 
-        case 'THOUGHT':
+        case 'PLAN_APPROVED':
             return {
                 ...state,
-                thought: state.thought + action.event.delta,
+                waitingForApproval: false,
+                planApproved: action.event.approved,
             };
 
-        case 'PLANNING':
-            return {
-                ...state,
-                plannedTasks: action.event.tasks,
-            };
-
-        case 'TOOL_START': {
-            const newTool: ToolCall = {
-                id: action.event.tool_call_id,
-                name: action.event.tool_name,
-                display: action.event.tool_display,
-                args: action.event.args,
+        case 'SUBAGENT_START': {
+            const newLog: SubagentLog = {
+                step_id: action.event.step_id,
+                subagent_type: action.event.subagent_type,
+                subagent_display: action.event.subagent_display,
+                objective: action.event.objective,
                 status: 'running',
+                startTime: action.event.timestamp,
             };
-
-            // 🔥 同步更新任务状态
-            const updatedTasks = state.plannedTasks.map(task =>
-                task.id === action.event.tool_call_id
-                    ? { ...task, status: 'running' as const }
-                    : task
-            );
 
             return {
                 ...state,
-                plannedTasks: updatedTasks,
-                toolCalls: [...state.toolCalls, newTool],
+                subagentLogs: [...state.subagentLogs, newLog],
             };
         }
 
-        case 'TOOL_RESULT': {
-            const toolIndex = state.toolCalls.findIndex(
-                (t) => t.id === action.event.tool_call_id
+        case 'SUBAGENT_END': {
+            const logIndex = state.subagentLogs.findIndex(
+                (log) => log.status === 'running' && log.subagent_type === action.event.subagent_type
             );
 
-            if (toolIndex === -1) return state;
+            if (logIndex === -1) return state;
 
-            const updatedTools = [...state.toolCalls];
-            updatedTools[toolIndex] = {
-                ...updatedTools[toolIndex],
-                status: action.event.status,
-                result_summary: action.event.result_summary,
-                duration_ms: action.event.duration_ms,
+            const updatedLogs = [...state.subagentLogs];
+            updatedLogs[logIndex] = {
+                ...updatedLogs[logIndex],
+                status: action.event.success ? 'success' : 'failed',
+                summary: action.event.summary,
+                endTime: action.event.timestamp,
             };
 
             return {
                 ...state,
-                toolCalls: updatedTools,
+                subagentLogs: updatedLogs,
+            };
+        }
+
+        case 'INTERNAL_THOUGHT': {
+            const newThought: ThoughtLog = {
+                id: Date.now().toString(),
+                subagent: action.event.subagent,
+                thought_type: action.event.thought_type,
+                content: action.event.delta || action.event.content || '',
+                timestamp: action.event.timestamp,
+            };
+
+            return {
+                ...state,
+                internalThoughts: [...state.internalThoughts, newThought],
             };
         }
 
@@ -224,24 +240,24 @@ export function handleSSEEvent(
         const data: SSEEvent = JSON.parse(event.data);
 
         switch (data.type) {
-            case 'status':
-                dispatch({ type: 'STATUS', event: data });
+            case 'plan_generated':
+                dispatch({ type: 'PLAN_GENERATED', event: data });
                 break;
 
-            case 'thought':
-                dispatch({ type: 'THOUGHT', event: data });
+            case 'plan_approved':
+                dispatch({ type: 'PLAN_APPROVED', event: data });
                 break;
 
-            case 'planning':
-                dispatch({ type: 'PLANNING', event: data });
+            case 'subagent_start':
+                dispatch({ type: 'SUBAGENT_START', event: data });
                 break;
 
-            case 'tool_start':
-                dispatch({ type: 'TOOL_START', event: data });
+            case 'subagent_end':
+                dispatch({ type: 'SUBAGENT_END', event: data });
                 break;
 
-            case 'tool_result':
-                dispatch({ type: 'TOOL_RESULT', event: data });
+            case 'internal_thought':
+                dispatch({ type: 'INTERNAL_THOUGHT', event: data });
                 break;
 
             case 'content':

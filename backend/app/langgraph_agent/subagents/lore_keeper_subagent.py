@@ -1,11 +1,18 @@
 """
-QuerySubagent - 查询型 Subagent
+The Lore Keeper Subagent - 知识管理专家（Lore Keeper）
+
+定位：系统的"知识库"与"记忆宫殿"
 
 职责：
 1. 查询世界圣经（World Bible）数据
 2. 查询 Ln 架构数据（L1, L2, L3 等）
 3. 查询图数据库（实体、事件、关系等）
 4. 智能规划查询策略
+
+核心能力：
+- 语义搜索与向量检索
+- 多数据源联合查询
+- 上下文智能推理
 """
 
 from typing import Dict, Any, List
@@ -19,20 +26,20 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
-class QuerySubagent(BaseSubagent):
+class LoreKeeperSubagent(BaseSubagent):
     """
-    查询型 Subagent
+    The Lore Keeper - 知识管理专家
     
-    负责所有查询类任务，包括：
-    - 世界圣经查询
-    - Ln 架构数据查询
-    - 图数据库查询
+    负责所有知识查询任务，包括：
+    - 世界圣经查询（实体、关系、区域、时间线）
+    - Ln 架构数据查询（L1, L2, L3）
+    - 图数据库查询（实体、事件、关系）
     - 章节信息查询
     """
     
     def __init__(self):
         super().__init__()
-        self.type = SubagentType.QUERY
+        self.type = SubagentType.LORE_KEEPER
     
     def get_type(self) -> SubagentType:
         """获取 Subagent 类型"""
@@ -40,7 +47,7 @@ class QuerySubagent(BaseSubagent):
     
     def can_handle(self, step_type: str) -> bool:
         """判断是否能处理该类型任务"""
-        return step_type in ["query", "search", "lookup", "retrieve"]
+        return step_type in ["lore_keeper", "query", "search", "lookup", "retrieve"]
     
     async def _tactical_plan(
         self,
@@ -309,7 +316,7 @@ class QuerySubagent(BaseSubagent):
         Returns:
             SubagentResult
         """
-        self.logger.info(f"🚀 QuerySubagent 开始执行: {objective}")
+        self.logger.info(f"🚀 LoreKeeperSubagent 开始执行: {objective}")
         
         try:
             # 1. 战术规划
@@ -348,7 +355,7 @@ class QuerySubagent(BaseSubagent):
             
             reasoning = f"执行了 {total_count} 个查询，成功 {success_count} 个"
             
-            self.logger.info(f"✅ QuerySubagent 完成: {reasoning}")
+            self.logger.info(f"✅ LoreKeeperSubagent 完成: {reasoning}")
             
             return SubagentResult(
                 success=(success_count > 0),  # 至少有一个成功就算成功
@@ -361,7 +368,7 @@ class QuerySubagent(BaseSubagent):
             )
             
         except Exception as e:
-            self.logger.error(f"❌ QuerySubagent 执行失败: {e}", exc_info=True)
+            self.logger.error(f"❌ LoreKeeperSubagent 执行失败: {e}", exc_info=True)
             return SubagentResult(
                 success=False,
                 result=None,

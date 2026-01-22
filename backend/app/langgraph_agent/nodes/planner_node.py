@@ -38,12 +38,19 @@ def assess_complexity(request: str, context: Dict = None) -> str:
     """
     request_lower = request.lower()
     
-    # 复杂任务标志
-    complex_indicators = [
-        ("续写" in request or "生成" in request) and ("章节" in request or "内容" in request),
+    # 🔥 高优先级复杂任务标志（即使短文本也是复杂任务）
+    high_priority_complex = [
+        "重写" in request,
+        "重构" in request,
+        "续写" in request,
+        "生成第" in request or "写第" in request,  # 生成第X章
         "帮我写" in request,
         "创作" in request,
-        "重构" in request or "重写" in request,
+    ]
+    
+    # 其他复杂任务标志
+    complex_indicators = [
+        ("续写" in request or "生成" in request) and ("章节" in request or "内容" in request),
         "多章节" in request or "批量" in request,
         "大纲" in request and "设计" in request,
         len(request) > 300,  # 长请求通常复杂
@@ -54,16 +61,20 @@ def assess_complexity(request: str, context: Dict = None) -> str:
         "查询" in request or "介绍" in request or "是谁" in request,
         "润色" in request and "重写" not in request,
         "统计" in request,
-        len(request) < 50,  # 短请求通常简单
+        "什么是" in request or "如何" in request,
+        len(request) < 20 and not any(high_priority_complex),  # 🔥 非常短的请求，且不是高优先级复杂任务
     ]
     
-    # 判断
-    if any(complex_indicators):
+    # 🔥 判断逻辑：高优先级复杂任务优先
+    if any(high_priority_complex):
+        return "complex"
+    elif any(complex_indicators):
         return "complex"
     elif any(simple_indicators):
         return "simple"
     else:
         return "medium"
+
 
 
 async def planner_node(
@@ -117,11 +128,18 @@ async def planner_node(
     
     logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤")
     
-    # 3. 更新状态
+    # 🔥 3. 推送计划到前端（三流架构 - Plan Stream）
+    from app.langgraph_agent.sse_helper import push_plan_generated
+    await push_plan_generated(
+        plan=high_level_plan,
+        reasoning=f"根据任务复杂度 {complexity}，制定了 {len(high_level_plan)} 个步骤的执行计划"
+    )
+    
+    # 4. 更新状态，标记等待用户批准
     updated_state = update_core(state,
         high_level_plan=high_level_plan,
         current_step_index=0,
-        mode="execution"
+        mode="awaiting_approval"  # 🔥 新模式：等待用户批准计划
     )
     
     return updated_state
@@ -181,7 +199,7 @@ async def _create_strategic_plan(
     logger.info(f"🧠 使用 {model} 进行战略规划...")
     
     # 构建 prompt
-    prompt = f"""你是一个战略规划专家。分析用户请求，制定高层执行计划。
+    strategic_prompt = f"""你是一个战略规划专家。分析用户请求，制定高层执行计划。
 
 用户请求：{user_input}
 
@@ -217,20 +235,32 @@ async def _create_strategic_plan(
     {{"step_id": "4", "description": "检查剧情连贯性", "type": "consistency", "objective": "验证前后文一致"}}
   ]
 }}
+```
 
 现在请为上述用户请求制定战略计划。"""
 
     try:
-        response = await llm.chat([Message(role="user", content=prompt)])
+        # 调用 LLM
+        messages = [Message(role="user", content=strategic_prompt)]
+        logger.info("🤖 调用 LLM 进行战略规划...")
+        response = await llm.ainvoke(messages)
+        
+        # 🔥 修复：提取 LLM 响应的文本内容
+        if hasattr(response, 'content'):
+            response_text = response.content
+        else:
+            response_text = str(response)
+        
+        logger.info(f"📄 LLM 响应长度: {len(response_text)} 字符")
         
         # 解析 JSON
         import json
         import re
         
         # 提取 JSON
-        json_match = re.search(r'\{[\s\S]*\}', response)
+        json_match = re.search(r'```json\s*(\{.*?\})\s*```', response_text, re.DOTALL)
         if json_match:
-            result = json.loads(json_match.group())
+            result = json.loads(json_match.group(1))
             high_level_plan = result.get("plan", [])
             
             if high_level_plan:

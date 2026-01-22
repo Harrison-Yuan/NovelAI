@@ -27,7 +27,21 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
         eventSourceRef.current = eventSource;
 
         // 监听所有事件类型
-        const eventTypes = ['status', 'thought', 'planning', 'tool_start', 'tool_result', 'content'];
+        const eventTypes = [
+            // 三流架构事件
+            'plan_generated',
+            'plan_approved',
+            'subagent_start',
+            'subagent_end',
+            'internal_thought',
+            'content',
+            // 旧事件（兼容）
+            'status',
+            'thought',
+            'planning',
+            'tool_start',
+            'tool_result',
+        ];
 
         eventTypes.forEach((eventType) => {
             eventSource.addEventListener(eventType, (event) => {

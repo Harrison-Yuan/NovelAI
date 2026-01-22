@@ -14,11 +14,11 @@ logger = get_logger(__name__)
 
 
 class SubagentType(str, Enum):
-    """Subagent 类型枚举"""
-    QUERY = "query"
-    GENERATION = "generation"
-    EDITING = "editing"
-    CONSISTENCY = "consistency"
+    """Subagent 类型枚举 - 四个专家系统"""
+    ARCHITECT = "architect"           # 结构与大纲专家
+    LORE_KEEPER = "lore_keeper"       # 知识管理专家
+    GHOSTWRITER = "ghostwriter"       # 剧情写作专家
+    POLISHER = "polisher"             # 风格润色专家
 
 
 class SubagentResult:
@@ -174,27 +174,25 @@ def get_subagent_registry() -> SubagentRegistry:
 
 def _initialize_subagents(registry: SubagentRegistry):
     """
-    初始化并注册所有 Subagent
+    初始化并注册所有 Subagent（四个专家系统）
     
     Args:
         registry: Subagent 注册表
     """
-    logger.info("🔧 初始化 Subagent...")
+    logger.info("🔧 初始化四个专家 Subagent...")
     
-    # 导入并注册 Subagent
-    from app.langgraph_agent.subagents.query_subagent import QuerySubagent
-    # TODO: 在后续步骤中实现其他 Subagent
-    # from app.langgraph_agent.subagents.generation_subagent import GenerationSubagent
-    # from app.langgraph_agent.subagents.editing_subagent import EditingSubagent
+    # 导入并注册四个专家
+    from app.langgraph_agent.subagents.lore_keeper_subagent import LoreKeeperSubagent
+    # from app.langgraph_agent.subagents.architect_subagent import ArchitectSubagent
+    # from app.langgraph_agent.subagents.ghostwriter_subagent import GhostwriterSubagent
+    # from app.langgraph_agent.subagents.polisher_subagent import PolisherSubagent
     
-    # 注册 QuerySubagent
-    registry.register(QuerySubagent())
+    # 注册已实现的 Subagent
+    registry.register(LoreKeeperSubagent())
     
-    # registry.register(GenerationSubagent())
-    # registry.register(EditingSubagent())
-    
-    # 复用现有的 ConsistencySubagent（如果需要）
-    # from app.langgraph_agent.subagents.consistency import ConsistencySubagent
-    # registry.register(ConsistencySubagent())
+    # TODO: 待实现的 Subagent
+    # registry.register(ArchitectSubagent())
+    # registry.register(GhostwriterSubagent())
+    # registry.register(PolisherSubagent())
     
     logger.info(f"✅ Subagent 初始化完成，共注册 {len(registry.list_subagents())} 个")

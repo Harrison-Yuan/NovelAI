@@ -1,4 +1,4 @@
-"""Subagent 模块 - 战术执行单元"""
+"""Subagent 模块 - 四个专家系统"""
 
 from app.langgraph_agent.subagents.base import (
     BaseSubagent,
@@ -8,8 +8,8 @@ from app.langgraph_agent.subagents.base import (
     get_subagent_registry
 )
 
-# 导入可用的 Subagent
-from app.langgraph_agent.subagents.query_subagent import QuerySubagent
+# 导入已实现的 Subagent
+from app.langgraph_agent.subagents.lore_keeper_subagent import LoreKeeperSubagent
 
 __all__ = [
     "BaseSubagent",
@@ -17,6 +17,6 @@ __all__ = [
     "SubagentRegistry",
     "SubagentType",
     "get_subagent_registry",
-    "QuerySubagent",
+    "LoreKeeperSubagent",
 ]
 

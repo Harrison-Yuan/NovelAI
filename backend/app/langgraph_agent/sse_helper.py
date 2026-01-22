@@ -600,3 +600,163 @@ async def push_execution_block(
     
     logger.info(f"📦 [EXECUTION_BLOCK] block_id={block_id}, type={block_type}, status={status}")
     await push_sse_event("execution_block", data)
+
+
+# ==================== 三流架构专用事件 ====================
+
+async def push_plan_generated(
+    plan: List[Dict[str, Any]], 
+    reasoning: Optional[str] = None
+):
+    """
+    推送计划生成事件（Plan Stream - 触发前端等待用户确认）
+    
+    这是三流架构的核心事件之一，用于实现 interrupt 机制。
+    
+    Args:
+        plan: 高层计划列表，每个步骤包含 step_id, description, type, objective
+        reasoning: 规划推理过程（可选）
+    """
+    await push_sse_event("plan_generated", {
+        "plan": plan,
+        "reasoning": reasoning,
+        "requires_approval": True,  # 🔥 关键标记，前端据此暂停
+        "total_steps": len(plan)
+    })
+    logger.info(f"📋 [PLAN_STREAM] 推送计划：{len(plan)} 个步骤，等待用户确认")
+
+
+async def push_plan_approved(
+    approved: bool, 
+    modified_plan: Optional[List[Dict[str, Any]]] = None
+):
+    """
+    推送计划批准结果事件（Plan Stream）
+    
+    Args:
+        approved: 是否批准
+        modified_plan: 修改后的计划（如果用户修改了）
+    """
+    await push_sse_event("plan_approved", {
+        "approved": approved,
+        "modified_plan": modified_plan,
+        "modified": modified_plan is not None
+    })
+    logger.info(f"✅ [PLAN_STREAM] 计划{'批准' if approved else '拒绝'}，{'已修改' if modified_plan else '未修改'}")
+
+
+async def push_subagent_start(
+    subagent_type: str, 
+    objective: str, 
+    step_id: str
+):
+    """
+    推送 Subagent 启动事件（Thought Stream）
+    
+    Args:
+        subagent_type: Subagent 类型（architect/lore_keeper/ghostwriter/polisher）
+        objective: 目标描述
+        step_id: 步骤ID
+    """
+    # Subagent 类型的 emoji 映射
+    type_emoji = {
+        "architect": "🏗️",
+        "lore_keeper": "📚",
+        "ghostwriter": "✍️",
+        "polisher": "✨"
+    }
+    
+    await push_sse_event("subagent_start", {
+        "subagent_type": subagent_type,
+        "subagent_display": type_emoji.get(subagent_type, "🤖") + " " + subagent_type.replace("_", " ").title(),
+        "objective": objective,
+        "step_id": step_id
+    })
+    logger.info(f"🚀 [THOUGHT_STREAM] 启动 {subagent_type}: {objective[:50]}")
+
+
+async def push_subagent_end(
+    subagent_type: str, 
+    success: bool, 
+    summary: str
+):
+    """
+    推送 Subagent 完成事件（Thought Stream）
+    
+    Args:
+        subagent_type: Subagent 类型
+        success: 是否成功
+        summary: 执行摘要
+    """
+    await push_sse_event("subagent_end", {
+        "subagent_type": subagent_type,
+        "success": success,
+        "summary": summary
+    })
+    status_emoji = "✅" if success else "❌"
+    logger.info(f"{status_emoji} [THOUGHT_STREAM] {subagent_type} 完成: {summary[:50]}")
+
+
+async def push_internal_thought(
+    subagent_type: str, 
+    thought_type: str, 
+    content: str,
+    delta: Optional[str] = None
+):
+    """
+    推送 Subagent 内部思考过程（Thought Stream）
+    
+    用于展示 Subagent 内部的推理步骤，如 Ghostwriter 的 Draft/Critic/Refine。
+    
+    Args:
+        subagent_type: Subagent 类型
+        thought_type: 思考类型（draft/critic/refine/thinking/analyzing 等）
+        content: 完整思考内容（用于完成时）
+        delta: 流式增量内容（用于实时推送）
+    """
+    data = {
+        "subagent": subagent_type,
+        "thought_type": thought_type,
+    }
+    
+    if content:
+        data["content"] = content
+    if delta:
+        data["delta"] = delta
+    
+    await push_sse_event("internal_thought", data)
+    
+    if delta:
+        # 流式思考，不打印完整日志
+        logger.debug(f"💭 [THOUGHT_STREAM] {subagent_type}.{thought_type}: streaming...")
+    else:
+        logger.info(f"💭 [THOUGHT_STREAM] {subagent_type}.{thought_type}: {content[:50] if content else 'N/A'}")
+
+
+async def push_subagent_progress(
+    subagent_type: str,
+    current_step: int,
+    total_steps: int,
+    step_description: str
+):
+    """
+    推送 Subagent 内部进度（Thought Stream）
+    
+    用于有多步骤内部流程的 Subagent（如 Ghostwriter 的循环）
+    
+    Args:
+        subagent_type: Subagent 类型
+        current_step: 当前步骤
+        total_steps: 总步骤数
+        step_description: 步骤描述
+    """
+    percentage = int((current_step / total_steps) * 100) if total_steps > 0 else 0
+    
+    await push_sse_event("subagent_progress", {
+        "subagent": subagent_type,
+        "current": current_step,
+        "total": total_steps,
+        "percentage": percentage,
+        "description": step_description
+    })
+    logger.info(f"📊 [THOUGHT_STREAM] {subagent_type} 进度: {current_step}/{total_steps} ({percentage}%)")

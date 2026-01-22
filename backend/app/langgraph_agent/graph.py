@@ -1,18 +1,19 @@
 """
-LangGraph Agent 主图 - 新架构 (5 节点 + Subagent Loop)
+LangGraph Agent Main Graph
 
-架构：
-Planner → Executor → [Subagent Loop] → Human Review → Applier → END
+新的 4 节点架构：
+Planner → Executor → Human Review → Applier
 
-节点说明：
-1. Planner: 战略规划，生成 high_level_plan
-2. Executor: 调度器，循环执行 Subagent
-3. Human Review: 人工审核
-4. Applier: 应用变更和生成响应
+三流架构支持：
+- Plan Stream: interrupt_before=['executor'] 实现计划审批
+- Thought Stream: Subagent 内部思考过程
+- Content Stream: LLM token 流
 """
 
+from typing import Dict, Any, Literal
 from langgraph.graph import StateGraph, END
-from langgraph.runtime import Runtime
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.checkpoint.memory import MemorySaver  # 🔥 新增：Checkpointer
 
 from app.langgraph_agent.state import AgentState
 from app.langgraph_agent.context import AgentContext
@@ -20,7 +21,7 @@ from app.langgraph_agent.nodes import (
     planner_node,
     executor_node,
     human_review_node,
-    applier_node,
+    applier_node
 )
 from app.core.logging_config import get_logger
 
@@ -77,69 +78,66 @@ def should_apply_or_replan(state: AgentState) -> str:
         return "approved"
 
 
-def create_agent_graph():
+def create_agent_graph() -> CompiledStateGraph:
     """
-    创建新架构的 LangGraph Agent 状态图
+    创建并编译 LangGraph Agent 主图
+    
+    三流架构支持：
+    - 使用 MemorySaver checkpointer 支持 interrupt
+    - interrupt_before=['executor'] 在执行前暂停，等待计划批准
     
     Returns:
-        编译后的状态图
+        编译后的 StateGraph
     """
-    logger.info("🔧 创建 LangGraph Agent 状态图（新架构）...")
+    logger.info("🔧 创建 Agent Graph（4节点架构 + Interrupt）...")
     
-    # 创建状态图
+    # 1. 创建 StateGraph
     workflow = StateGraph(
         state_schema=AgentState,
         context_schema=AgentContext
     )
     
-    # ========== 1. 添加节点 ==========
+    # 2. 添加节点
     workflow.add_node("planner", planner_node)
     workflow.add_node("executor", executor_node)
     workflow.add_node("human_review", human_review_node)
     workflow.add_node("applier", applier_node)
     
-    logger.info("   添加节点: planner, executor, human_review, applier")
-    
-    # ========== 2. 设置入口点 ==========
+    # 3. 设置入口点
     workflow.set_entry_point("planner")
-    logger.info("   入口点: planner")
     
-    # ========== 3. 添加边 ==========
-    
+    # 4. 添加边
     # Planner → Executor
     workflow.add_edge("planner", "executor")
-    logger.info("   边: planner → executor")
     
-    # Executor → [Loop or Human Review]
+    # Executor → (继续循环 / 人工审核)
     workflow.add_conditional_edges(
         "executor",
         should_continue_executor_loop,
         {
-            "continue": "executor",  # 继续 Subagent Loop
-            "done": "human_review"   # 所有步骤完成
+            "continue": "executor",
+            "done": "human_review"
         }
     )
-    logger.info("   条件边: executor → [continue: executor | done: human_review]")
     
-    # Human Review → [Applier or Replan]
+    # Human Review → (批准/修改 → Applier, 拒绝 → Planner)
     workflow.add_conditional_edges(
         "human_review",
         should_apply_or_replan,
         {
             "approved": "applier",
             "modified": "applier",
-            "rejected": "planner"  # 重新规划
+            "rejected": "planner"
         }
     )
-    logger.info("   条件边: human_review → [approved/modified: applier | rejected: planner]")
     
     # Applier → END
     workflow.add_edge("applier", END)
-    logger.info("   边: applier → END")
     
-    # ========== 4. 编译状态图 ==========
+    # 5. 编译（🔥 启用 interrupt 机制）
     compiled_graph = workflow.compile(
-        checkpointer=None,  # 暂不使用 checkpointer
+        checkpointer=MemorySaver(),  # 🔥 使用内存 checkpointer（开发环境）
+        interrupt_before=["executor"],  # 🔥 在 executor 前暂停，等待计划批准
         debug=True
     )
     

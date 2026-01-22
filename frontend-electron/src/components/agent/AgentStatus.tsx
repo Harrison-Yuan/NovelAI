@@ -7,9 +7,12 @@
 import React from 'react';
 import { AgentState, ToolCall } from '@/types/agent';
 import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock, Wrench } from 'lucide-react';
+import PlanApprovalCard from './PlanApprovalCard';
+import SubagentLogViewer from './SubagentLogViewer';
 
 interface AgentStatusProps {
     state: AgentState;
+    sessionId?: string;
 }
 
 // ==================== 阶段显示映射 ====================
@@ -32,7 +35,7 @@ const PHASE_COLORS: Record<string, string> = {
 
 // ==================== 主组件 ====================
 
-export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
+export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) => {
     const [thoughtExpanded, setThoughtExpanded] = React.useState(false);
 
     return (
@@ -49,7 +52,26 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
                 </div>
             )}
 
-            {/* 2. 思考过程（折叠） */}
+            {/* 🔥 2. 计划确认卡片（三流架构 - Plan Stream） */}
+            {state.generatedPlan && state.waitingForApproval && sessionId && (
+                <PlanApprovalCard
+                    plan={state.generatedPlan}
+                    sessionId={sessionId}
+                    onApprove={() => {
+                        // Plan approved, waiting for execution
+                    }}
+                    onReject={() => {
+                        // Plan rejected
+                    }}
+                />
+            )}
+
+            {/* 🔥 3. Subagent 执行日志（三流架构 - Thought Stream） */}
+            {state.subagentLogs && state.subagentLogs.length > 0 && (
+                <SubagentLogViewer logs={state.subagentLogs} />
+            )}
+
+            {/* 4. 思考过程（旧版，兼容） */}
             {state.thought && (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
                     <button
@@ -76,7 +98,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
                 </div>
             )}
 
-            {/* 🔥 3. 任务规划列表（新增） */}
+            {/* 5. 任务规划列表（旧版，兼容） */}
             {state.plannedTasks && state.plannedTasks.length > 0 && (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3">
                     <h3 className="font-medium text-sm mb-3 flex items-center gap-2">
@@ -90,7 +112,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
                                 <div className="flex-1 min-w-0">
                                     <div className="font-medium truncate">{task.description}</div>
                                     <div className="text-xs text-gray-500 mt-0.5">
-                                        工具: {task.tool_name}
+                                        工具: {task.name}
                                     </div>
                                 </div>
                                 <TaskStatusIcon status={task.status} />
@@ -100,7 +122,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
                 </div>
             )}
 
-            {/* 4. 工具调用列表 */}
+            {/* 6. 工具调用列表（旧版，兼容） */}
             {state.toolCalls.length > 0 && (
                 <div className="space-y-2">
                     {state.toolCalls.map((tool) => (
@@ -109,7 +131,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state }) => {
                 </div>
             )}
 
-            {/* 4. 正文输出 */}
+            {/* 7. 正文输出（三流架构 - Content Stream） */}
             {state.content && (
                 <div className="prose dark:prose-invert max-w-none">
                     <div className="whitespace-pre-wrap">{state.content}</div>

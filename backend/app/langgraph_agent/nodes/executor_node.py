@@ -15,7 +15,8 @@ from langgraph.runtime import Runtime
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.subagents import get_subagent_registry
-from app.langgraph_agent.sse_helper import push_status, push_execution_block, get_next_block_id
+# 🔥 三流架构：只使用 subagent_start/end 事件
+from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -64,22 +65,16 @@ def prepare_subagent_context(
     
     return context
 
-
 async def executor_node(
     state: AgentState,
     runtime: Runtime[AgentContext]
 ) -> Dict[str, Any]:
     """
-    Executor Node - Subagent 调度器
+    Executor Node - 调度 Subagent 执行任务
     
-    核心流程：
-    1. 检查是否还有待执行的步骤
-    2. 获取当前步骤
-    3. 路由到对应 Subagent
-    4. 准备上下文
-    5. 执行 Subagent
-    6. 回填结果
-    7. 更新索引
+    三流架构支持：
+    - 检查 plan_approved 状态（interrupt 机制）
+    - 推送 Subagent 启动/完成事件（Thought Stream）
     
     Args:
         state: 当前状态
@@ -93,6 +88,17 @@ async def executor_node(
     core = state["core"]
     runtime_state = state["runtime"]
     session_id = core.get("session_id")
+    
+    # 🔥 检查计划是否已批准（三流架构 - Plan Stream）
+    plan_approved = core.get("plan_approved", False)
+    mode = core.get("mode", "")
+    
+    if mode == "awaiting_approval" and not plan_approved:
+        logger.info("⏸️ 计划尚未批准，Graph 将在此暂停（interrupt）")
+        # 🔥 关键：这里返回 state 不做任何修改
+        # LangGraph 的 interrupt_before 机制会在这里暂停
+        # 等待 /api/agent/plan/approve 更新状态后恢复
+        return state
     
     # 获取计划和当前索引
     high_level_plan = core.get("high_level_plan", [])
@@ -118,17 +124,11 @@ async def executor_node(
     logger.info(f"   类型: {step_type}")
     logger.info(f"   目标: {objective}")
     
-    # 推送状态
-    await push_status("executing", f"执行步骤 {current_step_index + 1}: {objective[:50]}...")
-    
-    # 创建执行块
-    block_id = get_next_block_id(session_id)
-    await push_execution_block(
-        block_id=block_id,
-        block_type="subagent",
-        title=f"🤖 {step_type.capitalize()} Subagent",
-        status="running",
-        content=f"目标: {objective}"
+    # 🔥 推送 Subagent 启动事件（三流架构 - Thought Stream）
+    await push_subagent_start(
+        subagent_type=step_type,
+        objective=objective,
+        step_id=step_id
     )
     
     try:
@@ -142,13 +142,11 @@ async def executor_node(
             error_msg = f"未找到处理 '{step_type}' 的 Subagent"
             logger.error(f"❌ {error_msg}")
             
-            # 推送失败块
-            await push_execution_block(
-                block_id=block_id,
-                block_type="subagent",
-                title=f"🤖 {step_type.capitalize()} Subagent",
-                status="failed",
-                content=error_msg
+            # 🔥 推送失败事件（三流架构）
+            await push_subagent_end(
+                subagent_type=step_type,
+                success=False,
+                summary=error_msg
             )
             
             # 记录失败结果
@@ -194,13 +192,11 @@ async def executor_node(
         
         logger.info(f"{'✅' if result.success else '❌'} Subagent 执行{'成功' if result.success else '失败'}")
         
-        # 推送完成块
-        await push_execution_block(
-            block_id=block_id,
-            block_type="subagent",
-            title=f"🤖 {step_type.capitalize()} Subagent",
-            status="completed" if result.success else "failed",
-            content=result.reasoning if result.success else result.error
+        # 🔥 推送 Subagent 完成事件（三流架构 - Thought Stream）
+        await push_subagent_end(
+            subagent_type=step_type,
+            success=result.success,
+            summary=result.reasoning or ("执行成功" if result.success else result.error)
         )
         
         # 记录结果
@@ -237,13 +233,11 @@ async def executor_node(
     except Exception as e:
         logger.error(f"❌ Executor 执行失败: {e}", exc_info=True)
         
-        # 推送失败块
-        await push_execution_block(
-            block_id=block_id,
-            block_type="subagent",
-            title=f"🤖 {step_type.capitalize()} Subagent",
-            status="failed",
-            content=f"执行失败: {str(e)}"
+        # 🔥 推送失败事件（三流架构）
+        await push_subagent_end(
+            subagent_type=step_type,
+            success=False,
+            summary=f"执行异常: {str(e)}"
         )
         
         # 记录失败
