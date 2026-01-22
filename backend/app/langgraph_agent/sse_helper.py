@@ -617,13 +617,19 @@ async def push_plan_generated(
         plan: 高层计划列表，每个步骤包含 step_id, description, type, objective
         reasoning: 规划推理过程（可选）
     """
-    await push_sse_event("plan_generated", {
+    event_data = {
         "plan": plan,
         "reasoning": reasoning,
         "requires_approval": True,  # 🔥 关键标记，前端据此暂停
         "total_steps": len(plan)
-    })
-    logger.info(f"📋 [PLAN_STREAM] 推送计划：{len(plan)} 个步骤，等待用户确认")
+    }
+    
+    logger.info(f"📋 [PLAN_STREAM] 准备推送计划事件：{len(plan)} 个步骤")
+    logger.info(f"📋 [PLAN_STREAM] 事件数据: {event_data}")
+    
+    await push_sse_event("plan_generated", event_data)
+    
+    logger.info(f"📋 [PLAN_STREAM] ✅ 计划事件已推送到SSE队列，等待用户确认")
 
 
 async def push_plan_approved(

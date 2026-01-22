@@ -26,31 +26,29 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
         const eventSource = new EventSource(url);
         eventSourceRef.current = eventSource;
 
-        // 监听所有事件类型
+        // 🔥 只监听三流架构事件（不做兼容）
         const eventTypes = [
-            // 三流架构事件
+            // Plan Stream
             'plan_generated',
             'plan_approved',
+            // Thought Stream
             'subagent_start',
             'subagent_end',
             'internal_thought',
+            // Content Stream
             'content',
-            // 旧事件（兼容）
-            'status',
-            'thought',
-            'planning',
-            'tool_start',
-            'tool_result',
         ];
 
         eventTypes.forEach((eventType) => {
             eventSource.addEventListener(eventType, (event) => {
+                console.log(`📥 [SSE] Received event: ${eventType}`, event.data);
                 handleSSEEvent(event, dispatch);
             });
         });
 
-        // 监听完成事件
-        eventSource.addEventListener('complete', () => {
+        // 监听会话结束事件
+        eventSource.addEventListener('session_end', () => {
+            console.log('📥 [SSE] Session ended');
             onComplete?.();
             eventSource.close();
         });
