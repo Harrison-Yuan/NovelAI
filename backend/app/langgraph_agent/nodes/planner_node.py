@@ -243,7 +243,7 @@ async def _create_strategic_plan(
         # 调用 LLM
         messages = [Message(role="user", content=strategic_prompt)]
         logger.info("🤖 调用 LLM 进行战略规划...")
-        response = await llm.ainvoke(messages)
+        response = await llm.chat(messages)
         
         # 🔥 修复：提取 LLM 响应的文本内容
         if hasattr(response, 'content'):
