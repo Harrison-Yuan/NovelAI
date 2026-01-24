@@ -12,6 +12,36 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+# ==================== 双层 Agent SSE 事件类型 ====================
+
+class MainAgentEvent:
+    """主 Agent 事件（战略层）"""
+    SESSION_START = "main:session_start"
+    PLAN_GENERATED = "main:plan_generated"
+    PLAN_APPROVED = "main:plan_approved"
+    STEP_START = "main:step_start"
+    STEP_COMPLETE = "main:step_complete"
+    ALL_STEPS_DONE = "main:all_steps_done"
+    FINAL_RESULT = "main:final_result"
+    SESSION_END = "main:session_end"
+
+
+class SubagentEvent:
+    """Subagent 事件（战术层）"""
+    START = "sub:start"
+    THINKING = "sub:thinking"
+    TOOL_START = "sub:tool_start"
+    TOOL_RESULT = "sub:tool_result"
+    ITERATION = "sub:iteration"
+    RESULT = "sub:result"
+    END = "sub:end"
+
+
+class ContentEvent:
+    """内容流事件"""
+    CONTENT = "content"
+
+
 # ==================== SSE 事件格式化函数 ====================
 
 def sse_event(event_type: str, **kwargs) -> str:
@@ -23,7 +53,7 @@ def sse_event(event_type: str, **kwargs) -> str:
         **kwargs: 事件数据字段
         
     Returns:
-        格式化的 SSE 事件字符串
+        格式化的 SSE 事件字符串（包含 event 行）
     """
     event_data = {
         "type": event_type,
@@ -50,7 +80,8 @@ def sse_event(event_type: str, **kwargs) -> str:
             event_data[key] = str(value)
     
     try:
-        return f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+        # 🔥 关键修复：添加 event 行，统一 SSE 格式
+        return f"event: {event_type}\ndata: {json.dumps(event_data, ensure_ascii=False)}\n\n"
     except Exception as e:
         logger.error(f"Failed to serialize SSE event: {e}")
         error_data = {
@@ -58,7 +89,8 @@ def sse_event(event_type: str, **kwargs) -> str:
             "timestamp": datetime.now().isoformat(),
             "error": f"Serialization failed: {str(e)}"
         }
-        return f"data: {json.dumps(error_data)}\n\n"
+        # 错误事件也需要 event 行
+        return f"event: error\ndata: {json.dumps(error_data)}\n\n"
 
 # ==================== 工具显示名称映射 ====================
 
@@ -414,6 +446,204 @@ async def push_progress(
         data["phase"] = phase
     
     await push_sse_event("progress", data)
+
+
+# ==================== 主 Agent 事件推送（战略层）====================
+
+async def push_main_step_start(
+    step_index: int,
+    step_name: str,
+    total_steps: int
+):
+    """
+    推送战略步骤开始事件
+    
+    Args:
+        step_index: 当前步骤索引（从0开始）
+        step_name: 步骤名称
+        total_steps: 总步骤数
+    """
+    await push_sse_event(MainAgentEvent.STEP_START, {
+        "step_index": step_index,
+        "step_name": step_name,
+        "total_steps": total_steps
+    })
+
+
+async def push_main_step_complete(
+    step_index: int,
+    step_name: str,
+    result_summary: str,
+    duration_ms: Optional[int] = None
+):
+    """
+    推送战略步骤完成事件
+    
+    Args:
+        step_index: 当前步骤索引
+        step_name: 步骤名称
+        result_summary: 结果摘要
+        duration_ms: 执行耗时（毫秒）
+    """
+    data = {
+        "step_index": step_index,
+        "step_name": step_name,
+        "result_summary": result_summary
+    }
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
+    
+    await push_sse_event(MainAgentEvent.STEP_COMPLETE, data)
+
+
+async def push_main_all_steps_done(total_steps: int):
+    """推送所有步骤完成事件"""
+    await push_sse_event(MainAgentEvent.ALL_STEPS_DONE, {
+        "total_steps": total_steps
+    })
+
+
+# ==================== Subagent 事件推送（战术层）====================
+
+async def push_subagent_start(
+    subagent_name: str,
+    task_description: str
+):
+    """
+    推送 Subagent 启动事件
+    
+    Args:
+        subagent_name: Subagent 名称（如 "LoreKeeper", "Ghostwriter"）
+        task_description: 任务描述
+    """
+    await push_sse_event(SubagentEvent.START, {
+        "subagent_name": subagent_name,
+        "task_description": task_description
+    })
+
+
+async def push_subagent_thinking(content: str, is_delta: bool = True):
+    """
+    推送 Subagent 思考过程
+    
+    Args:
+        content: 思考内容
+        is_delta: 是否为增量（流式）
+    """
+    await push_sse_event(SubagentEvent.THINKING, {
+        "content": content,
+        "is_delta": is_delta
+    })
+
+
+async def push_subagent_tool_start(
+    tool_name: str,
+    args: Optional[Dict[str, Any]] = None
+):
+    """
+    推送 Subagent 工具调用开始
+    
+    Args:
+        tool_name: 工具名称
+        args: 工具参数
+    """
+    display_name = TOOL_DISPLAY_NAMES.get(tool_name, tool_name)
+    data = {
+        "tool_name": tool_name,
+        "tool_display_name": display_name
+    }
+    # 简化参数，避免过长
+    if args:
+        simplified_args = {}
+        for k, v in args.items():
+            if isinstance(v, str) and len(v) > 100:
+                simplified_args[k] = v[:100] + "..."
+            else:
+                simplified_args[k] = v
+        data["args"] = simplified_args
+    
+    await push_sse_event(SubagentEvent.TOOL_START, data)
+
+
+async def push_subagent_tool_result(
+    tool_name: str,
+    success: bool,
+    result_summary: Optional[str] = None,
+    duration_ms: Optional[int] = None
+):
+    """
+    推送 Subagent 工具调用结果
+    
+    Args:
+        tool_name: 工具名称
+        success: 是否成功
+        result_summary: 结果摘要
+        duration_ms: 执行耗时
+    """
+    data = {
+        "tool_name": tool_name,
+        "success": success
+    }
+    if result_summary:
+        data["result_summary"] = result_summary[:200]  # 限制长度
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
+    
+    await push_sse_event(SubagentEvent.TOOL_RESULT, data)
+
+
+async def push_subagent_iteration(current: int, max_iterations: int):
+    """
+    推送 Subagent 迭代进度
+    
+    Args:
+        current: 当前迭代次数
+        max_iterations: 最大迭代次数
+    """
+    await push_sse_event(SubagentEvent.ITERATION, {
+        "current": current,
+        "max": max_iterations
+    })
+
+
+async def push_subagent_result(
+    success: bool,
+    output: Optional[str] = None,
+    artifacts: Optional[List[str]] = None
+):
+    """
+    推送 Subagent 执行结果
+    
+    Args:
+        success: 是否成功
+        output: 输出内容摘要
+        artifacts: 生成的产物列表（如章节ID）
+    """
+    data = {"success": success}
+    if output:
+        data["output"] = output[:500]  # 限制长度
+    if artifacts:
+        data["artifacts"] = artifacts
+    
+    await push_sse_event(SubagentEvent.RESULT, data)
+
+
+async def push_subagent_end(
+    success: bool,
+    duration_ms: Optional[int] = None
+):
+    """
+    推送 Subagent 结束事件
+    
+    Args:
+        success: 是否成功
+        duration_ms: 总执行耗时
+    """
+    data = {"success": success}
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
+    
+    await push_sse_event(SubagentEvent.END, data)
 
 
 async def push_task_block(

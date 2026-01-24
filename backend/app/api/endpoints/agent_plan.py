@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
 from app.core.logging_config import get_logger
+from app.api.endpoints._graph_continuation import _continue_graph_execution
 
 logger = get_logger(__name__)
 
@@ -90,6 +91,13 @@ async def approve_plan(request: PlanApprovalRequest):
             approved=request.approved,
             modified_plan=request.modified_plan
         )
+        
+        # 🔥 关键修复：恢复 Graph 执行
+        logger.info(f"🚀 恢复 Graph 执行...")
+        
+        # 创建异步任务继续执行
+        import asyncio
+        asyncio.create_task(_continue_graph_execution(request.session_id))
         
         return {
             "status": "approved" if request.approved else "rejected",

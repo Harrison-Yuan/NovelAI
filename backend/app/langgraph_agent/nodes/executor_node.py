@@ -15,8 +15,14 @@ from langgraph.runtime import Runtime
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.subagents import get_subagent_registry
-# 🔥 三流架构：只使用 subagent_start/end 事件
-from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
+
+# 🔥 双层 Agent 事件推送
+from app.langgraph_agent.sse_helper import (
+    push_main_step_start,
+    push_main_step_complete,
+    push_subagent_start,
+    push_subagent_end
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -124,11 +130,17 @@ async def executor_node(
     logger.info(f"   类型: {step_type}")
     logger.info(f"   目标: {objective}")
     
-    # 🔥 推送 Subagent 启动事件（三流架构 - Thought Stream）
+    # 🔥 推送主 Agent 战略步骤开始事件
+    await push_main_step_start(
+        step_index=current_step_index,
+        step_name=objective,
+        total_steps=len(high_level_plan)
+    )
+    
+    # 🔥 推送 Subagent 启动事件（战术层）
     await push_subagent_start(
-        subagent_type=step_type,
-        objective=objective,
-        step_id=step_id
+        subagent_name=step_type,
+        task_description=objective
     )
     
     try:
@@ -142,11 +154,12 @@ async def executor_node(
             error_msg = f"未找到处理 '{step_type}' 的 Subagent"
             logger.error(f"❌ {error_msg}")
             
-            # 🔥 推送失败事件（三流架构）
-            await push_subagent_end(
-                subagent_type=step_type,
-                success=False,
-                summary=error_msg
+            # 🔥 推送失败事件
+            await push_subagent_end(success=False)
+            await push_main_step_complete(
+                step_index=current_step_index,
+                step_name=objective,
+                result_summary=error_msg[:100]
             )
             
             # 记录失败结果
@@ -192,11 +205,17 @@ async def executor_node(
         
         logger.info(f"{'✅' if result.success else '❌'} Subagent 执行{'成功' if result.success else '失败'}")
         
-        # 🔥 推送 Subagent 完成事件（三流架构 - Thought Stream）
+        # 🔥 推送 Subagent 完成事件（战术层）
         await push_subagent_end(
-            subagent_type=step_type,
-            success=result.success,
-            summary=result.reasoning or ("执行成功" if result.success else result.error)
+            success=result.success
+        )
+        
+        # 🔥 推送主 Agent 步骤完成事件（战略层）
+        result_summary = result.reasoning or ("执行成功" if result.success else result.error or "未知错误")
+        await push_main_step_complete(
+            step_index=current_step_index,
+            step_name=objective,
+            result_summary=result_summary[:100]  # 限制长度
         )
         
         # 记录结果
@@ -233,11 +252,12 @@ async def executor_node(
     except Exception as e:
         logger.error(f"❌ Executor 执行失败: {e}", exc_info=True)
         
-        # 🔥 推送失败事件（三流架构）
-        await push_subagent_end(
-            subagent_type=step_type,
-            success=False,
-            summary=f"执行异常: {str(e)}"
+        # 🔥 推送失败事件
+        await push_subagent_end(success=False)
+        await push_main_step_complete(
+            step_index=current_step_index,
+            step_name=objective,
+            result_summary=f"执行异常: {str(e)[:80]}"
         )
         
         # 记录失败

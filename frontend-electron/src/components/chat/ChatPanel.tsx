@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '@/stores/chat.store'
-import { useChatStream } from '@/hooks/useChatStream'
+import { useAgentChat } from '@/hooks/useAgentChat'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
-import { TaskList } from './TaskList'
 import { MessageCard } from './MessageCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
+import { PlanCard } from '@/components/agent/PlanCard'
+import { SubagentLogViewer } from '@/components/agent/SubagentLogViewer'
 import type { ChatMessage } from '@/types/chat.types'
 import { getChatHistory, getChatSessions } from '@/api/chat.api'
 import {
@@ -29,7 +30,7 @@ export function ChatPanel() {
     setSelectedModel,
   } = useChatStore()
 
-  const { currentNovel, currentChapter, updateChapterContent } = useNovelStore()
+  const { currentNovel, currentChapter } = useNovelStore()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
@@ -52,42 +53,29 @@ export function ChatPanel() {
   }
 
   const {
-    currentMessage,
-    tasks,
-    streamingChapter,
+    state,
     isStreaming,
-    send,
-    toggleThinkingCollapsed,
-    togglePlanningCollapsed
-  } = useChatStream({
-    onMessageComplete: (message) => {
-      setMessages(prev => [...prev, message])
+    send
+  } = useAgentChat({
+    onMessageComplete: (content) => {
+      setMessages(prev => [...prev, {
+        id: `msg_${Date.now()}`,
+        role: 'assistant',
+        content,
+        timestamp: new Date().toISOString()
+      }])
     },
     onError: (error) => {
       console.error('Chat error:', error)
-    },
-    onChapterUpdate: () => {
-      // Agent 操作了章节，刷新章节树
-      console.log('📚 onChapterUpdate triggered, currentNovel:', currentNovel?.id)
-      if (currentNovel?.id) {
-        console.log('📖 本地项目：章节已在内存中')
-      } else {
-        console.warn('⚠️ No current novel, cannot refresh chapter tree')
-      }
-    },
-    onContentStream: (chapterId, content, isComplete) => {
-      // 实时更新章节内容
-      console.log(`📝 Content stream: chapter=${chapterId}, length=${content.length}, complete=${isComplete}`)
-
-      // 更新章节内容到 store（会自动同步到编辑器）
-      updateChapterContent(chapterId, content)
-
-      if (isComplete) {
-        console.log('✅ 章节内容生成完成')
-        // 本地项目：章节已在内存中，无需刷新
-      }
     }
   })
+
+  // 🔥 监控state变化
+  useEffect(() => {
+    console.log('🔥 [DEBUG_UI] state updated:', state);
+    console.log('🔥 [DEBUG_UI] state.generatedPlan:', state.generatedPlan);
+    console.log('🔥 [DEBUG_UI] isStreaming:', isStreaming);
+  }, [state, isStreaming]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -382,36 +370,59 @@ export function ChatPanel() {
               </div>
             ))}
 
-            {/* 当前流式消息 - 只显示正在流式输出的消息 */}
-            {currentMessage && currentMessage.isStreaming && (
-              <MessageCard
-                message={currentMessage}
-                onToggleThinking={toggleThinkingCollapsed}
-                onTogglePlanning={togglePlanningCollapsed}
-              />
-            )}
+            {/* 当前流式消息 - 三流架构版本 */}
+            {/* 🔥 修复：只要有数据就显示，不要只依赖isStreaming */}
+            {(() => {
+              const shouldRender = isStreaming ||
+                (state.generatedPlan && state.generatedPlan.length > 0) ||
+                state.subagentLogs.length > 0 ||
+                state.content;
 
-            {/* 任务列表 - 显示在当前消息之后 */}
-            {tasks.length > 0 && (
-              <div className="px-4">
-                <TaskList tasks={tasks} />
-              </div>
-            )}
+              console.log('🔥 [DEBUG_RENDER] shouldRender:', shouldRender);
+              console.log('🔥 [DEBUG_RENDER] isStreaming:', isStreaming);
+              console.log('🔥 [DEBUG_RENDER] state.generatedPlan:', state.generatedPlan);
 
-            {/* 章节内容生成进度 */}
-            {streamingChapter && (
-              <div className="px-4 py-3">
-                <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-                  <div className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>正在生成《{streamingChapter.title}》内容...</span>
-                    <span className="text-xs text-blue-600 dark:text-blue-400">
-                      {streamingChapter.content.length} 字
-                    </span>
-                  </div>
+              return shouldRender && (
+                <div className="px-4 space-y-3">
+                  {/* 计划卡片 */}
+                  {(() => {
+                    if (state.generatedPlan && state.generatedPlan.length > 0) {
+                      console.log('🔥 [DEBUG_RENDER] Rendering PlanCard with:', state.generatedPlan);
+                      console.log('🔥 [DEBUG_RENDER] waitingForApproval:', state.waitingForApproval);
+                      return (
+                        <PlanCard
+                          plan={state.generatedPlan}
+                          waitingForApproval={state.waitingForApproval}
+                        />
+                      );
+                    } else {
+                      console.log('🔥 [DEBUG_RENDER] NOT rendering PlanCard');
+                      return null;
+                    }
+                  })()}
+
+                  {/* Subagent 执行日志 */}
+                  {state.subagentLogs.length > 0 && (
+                    <SubagentLogViewer logs={state.subagentLogs} />
+                  )}
+
+                  {/* 内容输出 */}
+                  {state.content && (
+                    <MessageCard
+                      message={{
+                        id: 'streaming',
+                        role: 'assistant',
+                        content: state.content,
+                        timestamp: new Date().toISOString(),
+                        isStreaming: isStreaming
+                      }}
+                      onToggleThinking={() => { }}
+                      onTogglePlanning={() => { }}
+                    />
+                  )}
                 </div>
-              </div>
-            )}
+              )
+            })()}
 
             <div ref={messagesEndRef} />
           </div>

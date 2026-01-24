@@ -24,6 +24,7 @@ from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
 from app.langgraph_agent.sse_helper import sse_event
+from app.langgraph_agent.plan_approval_handler import handle_plan_approval
 
 logger = get_logger(__name__)
 
@@ -775,6 +776,47 @@ async def sse_event_generator(
         session_context_data = await load_session_context(session_id, max_messages=10)
         logger.info(f"📚 已加载会话上下文: {len(session_context_data.recent_messages)} 条消息")
         
+        # 获取 Agent 图
+        graph = get_agent_graph()
+        config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
+        
+        # 🔥 关键新增：检查是否在等待审批状态
+        state = await graph.aget_state(config)
+        if state and state.values.get("core", {}).get("mode") == "awaiting_approval":
+            logger.info(f"📋 检测到等待审批状态，处理用户输入: {user_input[:50]}...")
+            
+            # 处理用户审批响应
+            result = await handle_plan_approval(
+                user_input=user_input,
+                state=state,
+                session_id=session_id,
+                db=db
+            )
+            
+            if result["action"] == "approve":
+                # 用户批准，恢复执行
+                logger.info("✅ 用户批准计划，恢复Graph执行")
+                # 🔥 推送确认消息给用户
+                yield sse_event("content", content="✅ 收到，正在按计划执行...\n\n")
+                # 继续执行（下面会调用 graph.astream）
+            
+            elif result["action"] == "replan":
+                # 用户要求修改，推送新计划并等待
+                logger.info("✏️ 用户要求修改计划，推送新计划")
+                # 🔥 推送确认消息
+                yield sse_event("content", content="📝 已根据您的要求调整计划，请查看：\n\n")
+                yield sse_event("plan_generated", plan=result["new_plan"], requires_approval=True)
+                yield sse_event("session_end", reason="awaiting_approval")
+                return
+            
+            elif result["action"] == "reject":
+                # 用户拒绝
+                logger.info("❌ 用户拒绝计划")
+                # 🔥 推送确认消息
+                yield sse_event("content", content="❌ 已取消计划，如需重新开始请告诉我。")
+                yield sse_event("session_end", reason="user_rejected")
+                return
+        
         # 创建初始状态（不包含 db 和 user）
         initial_state = create_initial_state(
             user_input=user_input,
@@ -786,15 +828,10 @@ async def sse_event_generator(
         
         # 🔥 将会话上下文放入 state（关键修复！）
         initial_state["core"]["context_data"] = session_context_data.to_dict()
-        
-        # 获取 Agent 图
         graph = get_agent_graph()
-        
-        # 全局索引已移除，不再需要项目打开策略
-        # 双通道索引会在需要时自动初始化
-        
-        # 发送 session_start 事件
-        yield sse_event("session_start", session_id=session_id, user_input=user_input)
+                
+        # 🔥 三流架构：不推送 session_start（不做兼容）
+        # 前端通过第一个实际事件（plan_generated/content）判断开始
         
         
         # 跟踪当前阶段
@@ -836,7 +873,9 @@ async def sse_event_generator(
         
         try:
             # 🔥 从流管理器实时获取 SSE 事件
+            logger.info("🔥 [DEBUG_HTTP] 开始从stream_manager获取事件")
             async for event_str in stream_manager.stream():
+                logger.info(f"🔥 [DEBUG_HTTP] Yielding to HTTP: {event_str[:100]}...")
                 yield event_str
         finally:
             await stream_manager.cleanup()

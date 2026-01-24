@@ -15,7 +15,11 @@ export type SSEEventType =
     | 'subagent_end'
     | 'internal_thought'
     // Content Stream
-    | 'content';
+    | 'content'
+    // 旧事件类型（静默忽略，不做兼容）
+    | 'status'
+    | 'mode_change'
+    | 'session_end';
 
 // ==================== 事件数据结构 ====================
 
@@ -150,12 +154,17 @@ export type AgentAction =
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
         case 'PLAN_GENERATED':
-            return {
+            console.log('🔥 [DEBUG_REDUCER] PLAN_GENERATED action:', action);
+            console.log('🔥 [DEBUG_REDUCER] action.event:', action.event);
+            console.log('🔥 [DEBUG_REDUCER] action.event.plan:', action.event.plan);
+            const newState = {
                 ...state,
                 generatedPlan: action.event.plan,
                 waitingForApproval: action.event.requires_approval,
                 planApproved: false,
             };
+            console.log('🔥 [DEBUG_REDUCER] New state:', newState);
+            return newState;
 
         case 'PLAN_APPROVED':
             return {
@@ -262,6 +271,13 @@ export function handleSSEEvent(
 
             case 'content':
                 dispatch({ type: 'CONTENT', event: data });
+                break;
+
+            // 🔥 旧事件类型 - 静默忽略（不做兼容，但避免警告）
+            case 'status':
+            case 'mode_change':
+            case 'session_end':  // session_end 在 useAgentChat 中处理
+                // 静默忽略，不打印警告
                 break;
 
             default:

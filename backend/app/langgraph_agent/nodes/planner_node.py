@@ -21,7 +21,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse_helper import push_status, push_mode_change
+# 🔥 三流架构：只使用 plan_generated 事件，不推送 status 和 mode_change
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -104,8 +104,8 @@ async def planner_node(
     session_id = core["session_id"]
     novel_context = core.get("novel_context", {})
     
-    # 推送状态
-    await push_status("planning", "分析任务并制定战略计划...")
+    # 🔥 三流架构：不推送 status 事件（不做兼容）
+    # 前端通过 plan_generated 事件判断开始
     
     # 1. 评估任务复杂度
     complexity = assess_complexity(user_input, novel_context)
@@ -115,16 +115,16 @@ async def planner_node(
     if complexity == "simple":
         # 简单任务：直接生成单步计划
         high_level_plan = await _create_simple_plan(user_input, novel_context)
-        await push_status("planning", "简单任务，已生成执行计划")
+        # 🔥 不推送 status（不做兼容）
     else:
         # 复杂任务：使用 LLM 进行战略规划
-        await push_mode_change("planning", "复杂任务，启动战略规划")
+        # 🔥 不推送 mode_change（不做兼容）
         high_level_plan = await _create_strategic_plan(
             user_input, 
             novel_context,
             complexity
         )
-        await push_status("planning", "战略规划完成")
+        # 🔥 不推送 status（不做兼容）
     
     logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤")
     

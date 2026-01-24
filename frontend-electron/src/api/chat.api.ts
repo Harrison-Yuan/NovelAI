@@ -84,6 +84,9 @@ export const chatApi = {
     const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
     const token = localStorage.getItem('authToken') || localStorage.getItem('token')
 
+    console.log('🔥 [DEBUG_FRONTEND] chatApi.sendMessage called');
+    console.log('🔥 [DEBUG_FRONTEND] URL:', `${API_BASE_URL}/api/ws-agent/chat`);
+
     const response = await fetch(`${API_BASE_URL}/api/ws-agent/chat`, {
       method: 'POST',
       headers: {
@@ -113,12 +116,14 @@ export const chatApi = {
         if (done) break
 
         const chunk = decoder.decode(value, { stream: true })
+        console.log('🔥 [DEBUG_FRONTEND] Received chunk:', chunk.substring(0, 200));
         const lines = chunk.split('\n')
 
         for (const line of lines) {
           if (line.startsWith('data: ')) {
             try {
               const data = JSON.parse(line.slice(6))
+              console.log('🔥 [DEBUG_FRONTEND] Parsed event:', data.type);
               onEvent(data)
             } catch (e) {
               console.error('Failed to parse SSE data:', e)

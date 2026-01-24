@@ -52,7 +52,6 @@ export function useAgentSSE({ url, onComplete, onError }: UseAgentSSEOptions) {
             onComplete?.();
             eventSource.close();
         });
-
         // 监听错误
         eventSource.onerror = (error) => {
             console.error('SSE error:', error);
