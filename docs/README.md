@@ -1,67 +1,122 @@
-# NovelAI 项目文档
+# 📚 项目文档索引
 
-本目录包含 NovelAI 项目的所有文档，按模块分类组织。
+本目录包含项目的所有技术文档、设计文档和修复记录。
 
-## 📁 文档结构
+---
 
-### 产品文档 (`product/`)
-- [产品文档](product/产品文档.md) - 产品功能和需求说明
-- [Prompt 文档](product/prompt.md) - 英文提示词文档
-- [Prompt 中文文档](product/prompt_zh.md) - 中文提示词文档
+## 🚀 快速开始
 
-### 后端文档 (`backend/`)
+- **[快速开始.md](./快速开始.md)** - 5分钟快速了解项目和测试流程
 
-#### 架构设计 (`backend/architecture/`)
-- [游标架构分析](backend/architecture/CURSOR_ARCHITECTURE_ANALYSIS.md)
-- [文件存储设计](backend/architecture/FILE_BASED_STORAGE_DESIGN.md)
-- [无限循环分析](backend/architecture/INFINITE_LOOP_ANALYSIS.md)
-- [智能任务分解](backend/architecture/INTELLIGENT_TASK_DECOMPOSITION.md)
-- [NST 和索引架构](backend/architecture/NST_AND_INDEX_ARCHITECTURE.md)
-- [作品创建与索引流程](backend/architecture/作品创建与索引流程.md)
-- [索引时机和策略](backend/architecture/索引时机和策略.md)
-- [索引设计](backend/architecture/索引设计.md)
-- [使用图产生脏数据处理方案](backend/architecture/使用图产生脏数据处理方案.md)
-- [地点实体的处理逻辑](backend/architecture/地点实体的处logic.md)
-- [提取逻辑](backend/architecture/提取逻辑.md)
+---
 
-#### 迁移文档 (`backend/migration/`)
-- [认证迁移清理](backend/migration/AUTH_MIGRATION_CLEANUP.md)
-- [认证迁移摘要](backend/migration/AUTH_MIGRATION_SUMMARY.md)
-- [认证服务集成](backend/migration/AUTH_SERVICE_INTEGRATION.md)
-- [认证服务集成完成](backend/migration/AUTH_SERVICE_INTEGRATION_COMPLETE.md)
-- [迁移完成](backend/migration/MIGRATION_COMPLETE.md)
-- [Token 用户迁移](backend/migration/TOKEN_USER_MIGRATION.md)
-- [用户 ID 迁移到 UUID](backend/migration/USER_ID_MIGRATION_TO_UUID.md)
-- [桌面应用迁移计划](backend/migration/DESKTOP_MIGRATION_PLAN.md)
+## 📋 最新修复记录 (2026-01-24/25)
 
-#### 部署文档 (`backend/deployment/`)
-- [微信登录生产环境部署指南](backend/deployment/微信登录生产环境部署指南.md)
-- [微信登录验证检查报告](backend/deployment/微信登录验证检查报告.md)
-- [Token 401 调试](backend/deployment/DEBUG_TOKEN_401.md)
+### SSE 事件流修复
+- **[最终报告.md](./最终报告.md)** ⭐ - SSE 事件流修复的完整报告（推荐先看）
+- **[修复总结.md](./修复总结.md)** - 详细的修复内容和测试计划
+- **[修复完成报告.md](./修复完成报告.md)** - 修复完成状态和验证结果
+- **[SSE事件流分析.md](./SSE事件流分析.md)** - SSE 事件流的详细分析
 
-#### 使用指南 (`backend/guides/`)
-- [三阶段提取快速开始](backend/guides/QUICK_START_三阶段提取.md)
+### Token 统计优化
+- **[Token统计修复完成.md](./Token统计修复完成.md)** ⭐ - Token 统计数据流修复（推荐）
+- **[Token统计重复问题分析.md](./Token统计重复问题分析.md)** - Token 统计重复显示的根因分析
+- **[Token统计组件重构.md](./Token统计组件重构.md)** - Token 统计组件的重构过程
 
-### 前端文档 (`frontend/`)
-- [开发文档](frontend/DEVELOPMENT.md)
-- [TabBar 测试](frontend/TABBAR_TEST.md)
-- [Token 问题检查](frontend/check-token-issue.md)
+---
 
-### 认证服务文档 (`auth-service/`)
-- [快速开始](auth-service/QUICK_START.md)
-- [部署说明](auth-service/部署说明.md)
+## 🔧 开发指南
 
-## 📝 各模块 README
+- **[提交清单.md](./提交清单.md)** - Git 提交前的检查清单
 
-各子项目的 README.md 保留在原位置：
-- [后端 README](../backend/README.md)
-- [前端 README](../frontend-electron/README.md)
-- [认证服务 README](../auth-service/README.md)
+---
 
-## 🔄 文档更新
+## 📖 项目设计文档
 
-如需添加或更新文档，请遵循以下规则：
-1. 技术文档放在对应模块的子目录中
-2. 产品相关文档放在 `product/` 目录
-3. 保持文档命名清晰，使用有意义的文件名
-4. 更新本 README 文件以包含新文档的链接
+### 后端设计
+- **[backend/](./backend/)** - 后端架构和 API 设计文档
+
+### 前端设计
+- **[frontend/](./frontend/)** - 前端架构和组件设计文档
+
+### 认证服务
+- **[auth-service/](./auth-service/)** - 认证服务设计文档
+
+### 产品设计
+- **[product/](./product/)** - 产品需求和设计文档
+
+---
+
+## 📊 文档统计
+
+- **修复记录**: 7 个
+- **设计文档**: 4 个目录
+- **开发指南**: 2 个
+- **最后更新**: 2026-01-25
+
+---
+
+## 📝 文档命名规范
+
+### 新文档规范（2026-01-25 起）
+- ✅ 使用中文文件名
+- ✅ 文件名简洁明了
+- ✅ 按功能分类组织
+- ✅ 统一放在 `docs/` 目录
+
+### 示例
+```
+✅ 好的命名: Token统计修复完成.md
+❌ 不好的命名: TOKEN_STATS_FIX_COMPLETE.md
+
+✅ 好的位置: docs/Token统计修复完成.md
+❌ 不好的位置: TOKEN_STATS_FIX_COMPLETE.md (根目录)
+```
+
+---
+
+## 🔍 快速查找
+
+### 我想了解...
+
+**SSE 事件流修复**
+→ 先看 [最终报告.md](./最终报告.md)
+
+**Token 统计问题**
+→ 先看 [Token统计修复完成.md](./Token统计修复完成.md)
+
+**如何开始测试**
+→ 看 [快速开始.md](./快速开始.md)
+
+**提交代码前检查**
+→ 看 [提交清单.md](./提交清单.md)
+
+**后端架构**
+→ 看 [backend/](./backend/)
+
+**前端架构**
+→ 看 [frontend/](./frontend/)
+
+---
+
+## 🔗 相关链接
+
+- [项目根目录](../)
+- [后端代码](../backend/)
+- [前端代码](../frontend-electron/)
+- [测试脚本](../test_fixes.sh)
+
+---
+
+## 📌 重要提示
+
+1. **所有新文档必须放在 `docs/` 目录**
+2. **使用中文文件名**
+3. **更新文档后记得更新本索引**
+4. **保持文档结构清晰**
+
+---
+
+**维护者**: AI Assistant (Claude Sonnet 4.5)  
+**创建时间**: 2026-01-25  
+**最后更新**: 2026-01-25

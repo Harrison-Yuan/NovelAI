@@ -57,25 +57,28 @@ export function ChatPanel() {
     isStreaming,
     send
   } = useAgentChat({
-    onMessageComplete: (content) => {
-      setMessages(prev => [...prev, {
+    onMessageComplete: (content, tokenStats) => {
+      const newMessage = {
         id: `msg_${Date.now()}`,
-        role: 'assistant',
+        role: 'assistant' as const,
         content,
-        timestamp: new Date().toISOString()
-      }])
+        timestamp: new Date().toISOString(),
+        tokens_used: tokenStats?.tokens_used || 0,
+        prompt_tokens: tokenStats?.prompt_tokens || 0,
+        completion_tokens: tokenStats?.completion_tokens || 0,
+        cache_hit_tokens: tokenStats?.cache_hit_tokens || 0,
+        cache_hit_rate: tokenStats?.cache_hit_rate || 0,
+        tokens_saved: tokenStats?.tokens_saved || 0,
+      };
+      
+      setMessages(prev => [...prev, newMessage])
     },
     onError: (error) => {
       console.error('Chat error:', error)
     }
   })
 
-  // 🔥 监控state变化
-  useEffect(() => {
-    console.log('🔥 [DEBUG_UI] state updated:', state);
-    console.log('🔥 [DEBUG_UI] state.generatedPlan:', state.generatedPlan);
-    console.log('🔥 [DEBUG_UI] isStreaming:', isStreaming);
-  }, [state, isStreaming]);
+
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -372,39 +375,54 @@ export function ChatPanel() {
             ))}
 
             {/* 当前流式消息 - 三流架构版本 */}
-            {/* 🔥 修复：只要有数据就显示，不要只依赖isStreaming */}
-            {(() => {
-              const shouldRender = isStreaming ||
-                (state.generatedPlan && state.generatedPlan.length > 0) ||
+            {/* 只在流式进行中显示，完成后隐藏（避免重复） */}
+            {isStreaming && (() => {
+              const shouldRender = (state.generatedPlan && state.generatedPlan.length > 0) ||
                 state.subagentLogs.length > 0 ||
                 state.content;
-
-              console.log('🔥 [DEBUG_RENDER] shouldRender:', shouldRender);
-              console.log('🔥 [DEBUG_RENDER] isStreaming:', isStreaming);
-              console.log('🔥 [DEBUG_RENDER] state.generatedPlan:', state.generatedPlan);
 
               return shouldRender && (
                 <div className="px-4 space-y-3">
                   {/* 计划卡片 */}
-                  {(() => {
-                    if (state.generatedPlan && state.generatedPlan.length > 0) {
-                      console.log('🔥 [DEBUG_RENDER] Rendering PlanCard with:', state.generatedPlan);
-                      console.log('🔥 [DEBUG_RENDER] waitingForApproval:', state.waitingForApproval);
-                      return (
-                        <PlanCard
-                          plan={state.generatedPlan}
-                          waitingForApproval={state.waitingForApproval}
-                        />
-                      );
-                    } else {
-                      console.log('🔥 [DEBUG_RENDER] NOT rendering PlanCard');
-                      return null;
-                    }
-                  })()}
+                  {state.generatedPlan && state.generatedPlan.length > 0 && (
+                    <PlanCard
+                      plan={state.generatedPlan}
+                      waitingForApproval={state.waitingForApproval}
+                    />
+                  )}
 
                   {/* Subagent 执行日志 */}
                   {state.subagentLogs.length > 0 && (
-                    <SubagentLogViewer logs={state.subagentLogs} />
+                    <>
+                      <SubagentLogViewer 
+                        logs={state.subagentLogs} 
+                        toolCalls={state.toolCalls}
+                      />
+                      
+                      {/* 进度指示器 */}
+                      {state.generatedPlan && state.generatedPlan.length > 0 && (
+                        <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
+                          <div className="flex items-center gap-3">
+                            <div className="flex-1">
+                              <div className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400 mb-2">
+                                <span>执行进度</span>
+                                <span className="font-medium">
+                                  {state.subagentLogs.filter(log => log.status !== 'running').length} / {state.generatedPlan.length}
+                                </span>
+                              </div>
+                              <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                                <div 
+                                  className="bg-blue-500 h-2 rounded-full transition-all duration-300"
+                                  style={{ 
+                                    width: `${(state.subagentLogs.filter(log => log.status !== 'running').length / state.generatedPlan.length) * 100}%` 
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {/* 内容输出 */}
@@ -415,11 +433,28 @@ export function ChatPanel() {
                         role: 'assistant',
                         content: state.content,
                         timestamp: new Date().toISOString(),
-                        isStreaming: isStreaming
+                        isStreaming: true
                       }}
                       onToggleThinking={() => { }}
                       onTogglePlanning={() => { }}
                     />
+                  )}
+
+                  {/* 错误显示 */}
+                  {state.error && (
+                    <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="text-red-500 text-lg">⚠️</span>
+                        <div className="flex-1">
+                          <div className="text-sm font-medium text-red-900 dark:text-red-100 mb-1">
+                            执行出错
+                          </div>
+                          <div className="text-sm text-red-700 dark:text-red-300">
+                            {state.error}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
               )

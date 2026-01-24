@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { AgentState, ToolCall } from '@/types/agent';
+import { AgentState, ToolCallLog } from '@/types/agent';
 import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock, Wrench } from 'lucide-react';
 import PlanApprovalCard from './PlanApprovalCard';
 import SubagentLogViewer from './SubagentLogViewer';

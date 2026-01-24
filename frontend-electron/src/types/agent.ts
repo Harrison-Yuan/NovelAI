@@ -14,12 +14,17 @@ export type SSEEventType =
     | 'subagent_start'
     | 'subagent_end'
     | 'internal_thought'
+    | 'sub:tool_start'
+    | 'sub:tool_result'
     // Content Stream
     | 'content'
+    // Session
+    | 'session_end'
+    // Error
+    | 'error'
     // 旧事件类型（静默忽略，不做兼容）
     | 'status'
-    | 'mode_change'
-    | 'session_end';
+    | 'mode_change';
 
 // ==================== 事件数据结构 ====================
 
@@ -73,6 +78,41 @@ export interface InternalThoughtEvent {
     timestamp: string;
 }
 
+export interface SubagentToolStartEvent {
+    type: 'sub:tool_start';
+    tool_name: string;
+    tool_display_name: string;
+    args?: Record<string, any>;
+    timestamp: string;
+}
+
+export interface SubagentToolResultEvent {
+    type: 'sub:tool_result';
+    tool_name: string;
+    success: boolean;
+    result_summary?: string;
+    duration_ms?: number;
+    timestamp: string;
+}
+
+export interface ErrorEvent {
+    type: 'error';
+    error: string;
+    timestamp: string;
+}
+
+export interface SessionEndEvent {
+    type: 'session_end';
+    tokens_used?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    cache_hit_tokens?: number;
+    cache_miss_tokens?: number;
+    cache_hit_rate?: number;
+    tokens_saved?: number;
+    timestamp: string;
+}
+
 // Content Stream
 export interface ContentEvent {
     type: 'content';
@@ -87,7 +127,11 @@ export type SSEEvent =
     | SubagentStartEvent
     | SubagentEndEvent
     | InternalThoughtEvent
-    | ContentEvent;
+    | SubagentToolStartEvent
+    | SubagentToolResultEvent
+    | ContentEvent
+    | ErrorEvent
+    | SessionEndEvent;
 
 // ==================== Agent 状态 ====================
 
@@ -100,9 +144,24 @@ export interface AgentState {
     // Thought Stream
     subagentLogs: SubagentLog[];
     internalThoughts: ThoughtLog[];
+    toolCalls: ToolCallLog[];
 
     // Content Stream
     content: string;
+
+    // Token Statistics
+    tokenStats: {
+        tokens_used: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        cache_hit_tokens: number;
+        cache_miss_tokens: number;
+        cache_hit_rate: number;
+        tokens_saved: number;
+    } | null;
+
+    // Error
+    error: string | null;
 
     // 完成状态
     isComplete: boolean;
@@ -128,6 +187,18 @@ export interface ThoughtLog {
     timestamp: string;
 }
 
+export interface ToolCallLog {
+    id: string;
+    tool_name: string;
+    tool_display_name: string;
+    args?: Record<string, any>;
+    status: 'running' | 'success' | 'failed';
+    result_summary?: string;
+    duration_ms?: number;
+    startTime: string;
+    endTime?: string;
+}
+
 // ==================== 初始状态 ====================
 
 export const initialAgentState: AgentState = {
@@ -136,7 +207,10 @@ export const initialAgentState: AgentState = {
     planApproved: false,
     subagentLogs: [],
     internalThoughts: [],
+    toolCalls: [],
     content: '',
+    tokenStats: null,
+    error: null,
     isComplete: false,
 };
 
@@ -148,23 +222,22 @@ export type AgentAction =
     | { type: 'SUBAGENT_START'; event: SubagentStartEvent }
     | { type: 'SUBAGENT_END'; event: SubagentEndEvent }
     | { type: 'INTERNAL_THOUGHT'; event: InternalThoughtEvent }
+    | { type: 'TOOL_START'; event: SubagentToolStartEvent }
+    | { type: 'TOOL_RESULT'; event: SubagentToolResultEvent }
     | { type: 'CONTENT'; event: ContentEvent }
+    | { type: 'ERROR'; event: ErrorEvent }
+    | { type: 'SESSION_END'; event: SessionEndEvent }
     | { type: 'RESET' };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
         case 'PLAN_GENERATED':
-            console.log('🔥 [DEBUG_REDUCER] PLAN_GENERATED action:', action);
-            console.log('🔥 [DEBUG_REDUCER] action.event:', action.event);
-            console.log('🔥 [DEBUG_REDUCER] action.event.plan:', action.event.plan);
-            const newState = {
+            return {
                 ...state,
                 generatedPlan: action.event.plan,
                 waitingForApproval: action.event.requires_approval,
                 planApproved: false,
             };
-            console.log('🔥 [DEBUG_REDUCER] New state:', newState);
-            return newState;
 
         case 'PLAN_APPROVED':
             return {
@@ -225,10 +298,69 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
             };
         }
 
+        case 'TOOL_START': {
+            const newToolCall: ToolCallLog = {
+                id: Date.now().toString(),
+                tool_name: action.event.tool_name,
+                tool_display_name: action.event.tool_display_name,
+                args: action.event.args,
+                status: 'running',
+                startTime: action.event.timestamp,
+            };
+
+            return {
+                ...state,
+                toolCalls: [...state.toolCalls, newToolCall],
+            };
+        }
+
+        case 'TOOL_RESULT': {
+            const toolIndex = state.toolCalls.findIndex(
+                (call) => call.status === 'running' && call.tool_name === action.event.tool_name
+            );
+
+            if (toolIndex === -1) return state;
+
+            const updatedToolCalls = [...state.toolCalls];
+            updatedToolCalls[toolIndex] = {
+                ...updatedToolCalls[toolIndex],
+                status: action.event.success ? 'success' : 'failed',
+                result_summary: action.event.result_summary,
+                duration_ms: action.event.duration_ms,
+                endTime: action.event.timestamp,
+            };
+
+            return {
+                ...state,
+                toolCalls: updatedToolCalls,
+            };
+        }
+
         case 'CONTENT':
             return {
                 ...state,
                 content: state.content + action.event.delta,
+            };
+
+        case 'ERROR':
+            return {
+                ...state,
+                error: action.event.error,
+            };
+
+        case 'SESSION_END':
+            return {
+                ...state,
+                isComplete: true,
+                tokenStats: action.event.tokens_used ? {
+                    tokens_used: action.event.tokens_used,
+                    prompt_tokens: action.event.prompt_tokens || 0,
+                    completion_tokens: action.event.completion_tokens || 0,
+                    cache_hit_tokens: action.event.cache_hit_tokens || 0,
+                    cache_miss_tokens: action.event.cache_miss_tokens || 0,
+                    cache_hit_rate: action.event.cache_hit_rate || 0,
+                    tokens_saved: action.event.tokens_saved || 0,
+                } : null,
             };
 
         case 'RESET':
@@ -269,19 +401,33 @@ export function handleSSEEvent(
                 dispatch({ type: 'INTERNAL_THOUGHT', event: data });
                 break;
 
+            case 'sub:tool_start':
+                dispatch({ type: 'TOOL_START', event: data });
+                break;
+
+            case 'sub:tool_result':
+                dispatch({ type: 'TOOL_RESULT', event: data });
+                break;
+
             case 'content':
                 dispatch({ type: 'CONTENT', event: data });
                 break;
 
-            // 🔥 旧事件类型 - 静默忽略（不做兼容，但避免警告）
-            case 'status':
-            case 'mode_change':
-            case 'session_end':  // session_end 在 useAgentChat 中处理
-                // 静默忽略，不打印警告
+            case 'error':
+                dispatch({ type: 'ERROR', event: data });
                 break;
 
+            case 'session_end':
+                dispatch({ type: 'SESSION_END', event: data });
+                break;
+
+            // 🔥 旧事件类型 - 静默忽略（不做兼容，但避免警告）
             default:
-                console.warn('Unknown SSE event type:', data);
+                // 静默忽略未知事件类型
+                if (data.type !== 'status' && data.type !== 'mode_change') {
+                    console.warn('Unknown SSE event type:', data);
+                }
+                break;
         }
     } catch (error) {
         console.error('Failed to parse SSE event:', error);

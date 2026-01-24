@@ -7,10 +7,10 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type ChatMessage } from '@/types/chat.types'
 import { PhaseCard } from './PhaseCard'
-import { TokenIcon } from '../ui/StatusIcons'
 import { ArtifactCard } from './ArtifactCard'
 import { ProgressBar } from './ProgressBar'
 import { ExecutionBlockList } from './ExecutionBlock'
+import { TokenStats } from './TokenStats'
 
 interface MessageCardProps {
   message: ChatMessage
@@ -31,18 +31,6 @@ export function MessageCard({ message }: MessageCardProps) {
     cache_hit_rate = 0,
     tokens_saved = 0
   } = message
-
-  // 🔥 格式化tokens显示
-  const formatTokens = (tokens: number) => {
-    if (tokens >= 1000) {
-      return `${(tokens / 1000).toFixed(1)}k`
-    }
-    return tokens.toString()
-  }
-
-  // DeepSeek价格：约5元/百万tokens
-  const PRICE_PER_MILLION_TOKENS_RMB = 5
-  const costRmb = (tokens_used / 1_000_000) * PRICE_PER_MILLION_TOKENS_RMB
 
   return (
     <div className="px-4 py-3 message-fade-in">
@@ -128,30 +116,15 @@ export function MessageCard({ message }: MessageCardProps) {
         {/* 🔥 时间戳和Token统计 */}
         <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60 flex-wrap">
           <span>{new Date(timestamp).toLocaleTimeString()}</span>
-          {tokens_used > 0 && (
-            <span className="flex items-center gap-1.5">
-              <TokenIcon.Coins size={12} />
-              <span className="flex items-center gap-0.5 text-green-500">
-                <TokenIcon.Up size={10} />
-                {formatTokens(prompt_tokens)}
-              </span>
-              <span className="flex items-center gap-0.5 text-orange-500">
-                <TokenIcon.Down size={10} />
-                {formatTokens(completion_tokens)}
-              </span>
-              <span className="text-gray-400">= {formatTokens(tokens_used)}</span>
-              {cache_hit_rate > 0 && (
-                <span
-                  className="flex items-center gap-0.5 text-purple-500"
-                  title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}
-                >
-                  <TokenIcon.Cache size={10} />
-                  {cache_hit_rate.toFixed(0)}%
-                </span>
-              )}
-              <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
-            </span>
-          )}
+          <TokenStats
+            tokens_used={tokens_used}
+            prompt_tokens={prompt_tokens}
+            completion_tokens={completion_tokens}
+            cache_hit_tokens={cache_hit_tokens}
+            cache_hit_rate={cache_hit_rate}
+            tokens_saved={tokens_saved}
+            showCost={true}
+          />
         </div>
       </div>
     </div>

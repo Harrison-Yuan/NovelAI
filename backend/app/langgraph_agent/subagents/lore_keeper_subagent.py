@@ -256,25 +256,59 @@ class LoreKeeperSubagent(BaseSubagent):
         """
         self.logger.info(f"🚀 LoreKeeperSubagent 开始执行: {objective}")
         
+        # 🔥 推送 Subagent 启动事件
+        from app.langgraph_agent.sse_helper import push_subagent_start
+        await push_subagent_start("lore_keeper", objective, "step_lore_keeper")
+        
         try:
             # 1. 战术规划
+            # 🔥 推送思考过程
+            from app.langgraph_agent.sse_helper import push_internal_thought
+            await push_internal_thought("lore_keeper", "planning", "正在分析查询需求，制定查询策略...")
+            
             plan = await self._tactical_plan(objective, context)
             
             # 2. 执行查询序列
             query_sequence = plan.get("query_sequence", [])
             results = []
             
+            # 🔥 推送查询计划
+            await push_internal_thought(
+                "lore_keeper", 
+                "plan_ready", 
+                f"查询计划已制定，共需执行 {len(query_sequence)} 个查询步骤"
+            )
+            
             for i, query_step in enumerate(query_sequence, 1):
+                tool_name = query_step.get("tool_name", "unknown")
+                parameters = query_step.get("parameters", {})
+                reason = query_step.get("reason", "")
+                
                 self.logger.info(f"📋 执行查询 {i}/{len(query_sequence)}")
+                
+                # 🔥 推送工具调用开始
+                from app.langgraph_agent.sse_helper import push_subagent_tool_start
+                await push_subagent_tool_start(
+                    tool_name=tool_name,
+                    args=parameters
+                )
+                
                 result = await self._execute_query(query_step, context)
                 
-                tool_name = query_step.get("tool_name", "unknown")
                 success = "error" not in result
+                
+                # 🔥 推送工具调用结果
+                from app.langgraph_agent.sse_helper import push_subagent_tool_result
+                await push_subagent_tool_result(
+                    tool_name=tool_name,
+                    success=success,
+                    result_summary=str(result.get("result", ""))[:200] if success else result.get("error", "未知错误")
+                )
                 
                 results.append({
                     "step": i,
                     "tool": tool_name,
-                    "parameters": query_step.get("parameters", {}),
+                    "parameters": parameters,
                     "result": result,
                     "success": success
                 })
@@ -282,6 +316,14 @@ class LoreKeeperSubagent(BaseSubagent):
             # 3. 汇总结果
             success_count = sum(1 for r in results if r["success"])
             total_count = len(results)
+            
+            # 🔥 推送完成事件
+            from app.langgraph_agent.sse_helper import push_subagent_end
+            await push_subagent_end(
+                "lore_keeper",
+                success=(success_count > 0),
+                summary=f"完成 {total_count} 个查询，成功 {success_count} 个"
+            )
             
             # 4. 格式化输出
             final_result = {
