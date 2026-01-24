@@ -70,9 +70,19 @@ def route_executor_to_subagent(state: AgentState) -> str:
     core = state["core"]
     plan = core.get("high_level_plan", [])
     current_index = core.get("current_step_index", 0)
+    runtime_state = state.get("runtime", {})
+    intent = runtime_state.get("intent", "")
     
     if current_index >= len(plan):
-        logger.info("✅ 所有步骤完成，进入结果审核")
+        logger.info("✅ 所有步骤完成")
+        
+        # 如果是简单查询，直接输出，跳过审核
+        if intent == "query" and len(plan) == 0:
+            logger.info("   → 简单查询，跳过审核，直接输出")
+            return "output"
+        
+        # 其他情况需要审核
+        logger.info("   → 进入结果审核")
         return "human_review_result"
     
     current_step = plan[current_index]
@@ -132,6 +142,8 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     logger.info("📚 Sub LoreKeeper: 执行查询...")
     
     core = state["core"]
+    runtime_state = state.get("runtime", {})
+    intent = runtime_state.get("intent", "")
     plan = core.get("high_level_plan", [])
     current_index = core.get("current_step_index", 0)
     
@@ -173,10 +185,18 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         "error": result.error
     })
     
+    # 如果是简单查询（intent=query 且无计划），标记为完成
+    if intent == "query" and len(plan) == 0:
+        logger.info("📤 简单查询完成，准备输出")
+        return update_core(state,
+            current_step_index=current_index + 1,
+            subagent_results=subagent_results,
+            mode="completed"
+        )
+    
     return update_core(state,
         current_step_index=current_index + 1,
-        subagent_results=subagent_results,
-        final_output=result.result if result.success else None
+        subagent_results=subagent_results
     )
 
 
@@ -419,7 +439,7 @@ def create_agent_graph() -> CompiledStateGraph:
         }
     )
     
-    # 6. Executor → 4 个 Subagent 节点
+    # 6. Executor → 4 个 Subagent 节点 或 直接输出
     workflow.add_conditional_edges(
         "executor",
         route_executor_to_subagent,
@@ -428,7 +448,8 @@ def create_agent_graph() -> CompiledStateGraph:
             "sub_ghostwriter": "sub_ghostwriter",
             "sub_architect": "sub_architect",
             "sub_polisher": "sub_polisher",
-            "human_review_result": "human_review_result"  # 所有步骤完成
+            "human_review_result": "human_review_result",  # 所有步骤完成（需要审核）
+            "output": "output"  # 简单查询直接输出
         }
     )
     

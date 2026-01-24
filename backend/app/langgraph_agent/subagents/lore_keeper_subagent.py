@@ -77,30 +77,34 @@ class LoreKeeperSubagent(BaseSubagent):
         
         system_prompt = """你是一个智能查询规划助手。
 
-你的任务是分析用户的查询需求，制定最优查询策略。
+你的任务是分析用户的查询需求，选择合适的工具来完成查询。
 
-## 可用数据源
+## 可用工具
 
-1. **世界圣经（World Bible）**
-   - 实体（人物、地点、物品）
-   - 关系（人物关系）
-   - 区域（Section）
-   - 时间线事件
-   - 章节大纲、卷大纲
+### 统一查询工具
+- **query_graph**: 统一图查询入口
+  - query_type='entities': 查询实体（人物、地点、物品）
+  - query_type='relationships': 查询人物关系
+  - query_type='events': 查询事件
+  - query_type='conflicts': 查询冲突
+  - query_type='l1': 查询章节L1数据
+  - query_type='auto': 自动推断查询类型
 
-2. **Ln 架构数据**
-   - L1: 章节级细粒度图数据（实体、事件、关系、因果、冲突、状态）
-   - L2/L3: 聚合数据
+### 章节工具
+- **get_chapter**: 获取章节信息
+  - mode='detail': 获取章节详情
+  - mode='content': 获取章节内容
+  - mode='tree': 获取章节树
 
-3. **图数据库（Kuzu）**
-   - 实体查询
-   - 关系查询
-   - 路径查询
+### 上下文工具
+- **get_writing_context**: 获取写作上下文
+  - mode='worldbible': 获取World Bible信息
+  - mode='continuation': 获取续写上下文
 
-4. **章节信息**
-   - 章节树
-   - 章节内容
-   - 章节摘要
+### 搜索工具
+- **search_context**: 搜索历史和记忆库
+  - search_type='history': 搜索对话历史
+  - search_type='memory_bank': 搜索规则库
 
 ## 输出格式
 
@@ -108,13 +112,15 @@ class LoreKeeperSubagent(BaseSubagent):
 
 ```json
 {
-  "data_sources": ["world_bible", "l1_graph", "chapter_info"],
+  "tools": ["query_graph", "get_chapter"],
   "query_sequence": [
     {
-      "source": "world_bible",
-      "query_type": "entity",
-      "parameters": {"entity_name": "张三"},
-      "reason": "首先查询主要角色信息"
+      "tool_name": "query_graph",
+      "parameters": {
+        "query_type": "entities",
+        "name": "张三"
+      },
+      "reason": "首先查询角色基本信息"
     }
   ],
   "expected_result": "获取张三的详细信息"
@@ -123,8 +129,8 @@ class LoreKeeperSubagent(BaseSubagent):
 
 ## 原则
 
-1. **最小化查询**：能一次查到的不要分两次
-2. **优先级**：World Bible > L1 Graph > 原始章节
+1. **优先使用统一工具**：query_graph 可以处理大部分查询
+2. **最小化调用**：能一次查到的不要分两次
 3. **依赖处理**：如果查询B依赖查询A的结果，按顺序排列
 """
         
@@ -162,13 +168,15 @@ class LoreKeeperSubagent(BaseSubagent):
             self.logger.error(f"❌ 解析战术计划失败: {e}")
             # 返回默认计划
             return {
-                "data_sources": ["world_bible"],
+                "tools": ["query_graph"],
                 "query_sequence": [
                     {
-                        "source": "world_bible",
-                        "query_type": "auto",
-                        "parameters": {"query": objective},
-                        "reason": "默认查询"
+                        "tool_name": "query_graph",
+                        "parameters": {
+                            "query_type": "auto",
+                            "query": objective
+                        },
+                        "reason": "使用自动查询模式"
                     }
                 ],
                 "expected_result": objective
@@ -180,7 +188,7 @@ class LoreKeeperSubagent(BaseSubagent):
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        执行单个查询步骤
+        执行单个查询步骤 - 通过工具注册表调用工具
         
         Args:
             query_step: 查询步骤
@@ -189,111 +197,41 @@ class LoreKeeperSubagent(BaseSubagent):
         Returns:
             查询结果
         """
-        source = query_step.get("source")
-        query_type = query_step.get("query_type")
+        from app.tools.registry import get_tool_registry
+        
+        tool_name = query_step.get("tool_name")
         parameters = query_step.get("parameters", {})
         
-        self.logger.info(f"🔍 执行查询: {source}.{query_type}({parameters})")
+        self.logger.info(f"🔧 调用工具: {tool_name}({parameters})")
         
         try:
-            if source == "world_bible":
-                return await self._query_world_bible(query_type, parameters, context)
-            elif source == "l1_graph":
-                return await self._query_l1_graph(query_type, parameters, context)
-            elif source == "chapter_info":
-                return await self._query_chapter_info(query_type, parameters, context)
+            registry = get_tool_registry()
+            tool = registry.get(tool_name)
+            
+            if not tool:
+                self.logger.warning(f"⚠️ 工具未找到: {tool_name}")
+                return {"error": f"工具未找到: {tool_name}"}
+            
+            # 调用工具（使用 execute 方法）
+            tool_result = await tool.execute(**parameters)
+            
+            if tool_result.success:
+                self.logger.info(f"✅ 工具调用成功: {tool_name}")
+                return {
+                    "result": tool_result.data or tool_result.message,
+                    "tool": tool_name,
+                    "extractable_values": tool_result.extractable_values
+                }
             else:
-                self.logger.warning(f"⚠️ 未知数据源: {source}")
-                return {"error": f"未知数据源: {source}"}
+                self.logger.warning(f"⚠️ 工具执行失败: {tool_result.error}")
+                return {
+                    "error": tool_result.error,
+                    "tool": tool_name
+                }
+            
         except Exception as e:
-            self.logger.error(f"❌ 查询失败: {e}", exc_info=True)
-            return {"error": str(e)}
-    
-    async def _query_world_bible(
-        self,
-        query_type: str,
-        parameters: Dict[str, Any],
-        context: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """查询世界圣经"""
-        from app.services.world_bible.world_bible_store import WorldBibleStore
-        from app.services.project.project_context import project_context
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            return {"error": "项目未打开"}
-        
-        store = WorldBibleStore(project_path)
-        
-        # 根据查询类型执行不同操作
-        if query_type == "entity":
-            entity_name = parameters.get("entity_name")
-            if entity_name:
-                result = store.get_entity_by_name(entity_name)
-                return {"entity": result} if result else {"error": f"未找到实体: {entity_name}"}
-        
-        elif query_type == "entities":
-            # 获取所有实体
-            entities = store.get_all_entities()
-            return {"entities": entities, "count": len(entities)}
-        
-        elif query_type == "relation":
-            from_entity = parameters.get("from_entity")
-            to_entity = parameters.get("to_entity")
-            if from_entity and to_entity:
-                relation = store.get_relation(from_entity, to_entity)
-                return {"relation": relation} if relation else {"error": "未找到关系"}
-        
-        elif query_type == "relations":
-            entity_name = parameters.get("entity_name")
-            if entity_name:
-                relations = store.get_entity_relations(entity_name)
-                return {"relations": relations, "count": len(relations)}
-        
-        elif query_type == "section":
-            section_name = parameters.get("section_name")
-            if section_name:
-                section = store.get_section_by_name(section_name)
-                return {"section": section} if section else {"error": f"未找到区域: {section_name}"}
-        
-        elif query_type == "auto":
-            # 自动推断查询类型
-            query = parameters.get("query", "")
-            # 简单实现：先尝试查实体
-            result = store.get_entity_by_name(query)
-            if result:
-                return {"entity": result, "matched_type": "entity"}
-            # 再尝试查区域
-            section = store.get_section_by_name(query)
-            if section:
-                return {"section": section, "matched_type": "section"}
-            return {"error": f"未找到匹配: {query}"}
-        
-        else:
-            return {"error": f"不支持的查询类型: {query_type}"}
-    
-    async def _query_l1_graph(
-        self,
-        query_type: str,
-        parameters: Dict[str, Any],
-        context: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """查询 L1 图数据"""
-        # TODO: 实现 L1 图数据查询
-        # 这里需要调用 L1 数据查询工具
-        self.logger.warning("⚠️ L1 图查询暂未实现")
-        return {"error": "L1 图查询暂未实现", "query_type": query_type, "parameters": parameters}
-    
-    async def _query_chapter_info(
-        self,
-        query_type: str,
-        parameters: Dict[str, Any],
-        context: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """查询章节信息"""
-        # TODO: 实现章节信息查询
-        self.logger.warning("⚠️ 章节信息查询暂未实现")
-        return {"error": "章节信息查询暂未实现", "query_type": query_type, "parameters": parameters}
+            self.logger.error(f"❌ 工具调用失败: {e}", exc_info=True)
+            return {"error": str(e), "tool": tool_name}
     
     async def execute(
         self,
@@ -329,12 +267,16 @@ class LoreKeeperSubagent(BaseSubagent):
             for i, query_step in enumerate(query_sequence, 1):
                 self.logger.info(f"📋 执行查询 {i}/{len(query_sequence)}")
                 result = await self._execute_query(query_step, context)
+                
+                tool_name = query_step.get("tool_name", "unknown")
+                success = "error" not in result
+                
                 results.append({
                     "step": i,
-                    "source": query_step.get("source"),
-                    "query_type": query_step.get("query_type"),
+                    "tool": tool_name,
+                    "parameters": query_step.get("parameters", {}),
                     "result": result,
-                    "success": "error" not in result
+                    "success": success
                 })
             
             # 3. 汇总结果

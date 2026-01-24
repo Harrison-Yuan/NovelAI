@@ -110,6 +110,15 @@ echo -e "${BLUE}📦 同步项目依赖...${NC}"
 uv sync
 echo ""
 
+# 修复 greenlet 兼容性问题（macOS ARM64）
+echo -e "${BLUE}🔧 修复 greenlet 兼容性...${NC}"
+if uv pip install --reinstall greenlet --no-binary greenlet > /dev/null 2>&1; then
+    echo -e "${GREEN}  ✅ greenlet 已从源码重新编译${NC}"
+else
+    echo -e "${YELLOW}  ⚠️  greenlet 重新编译失败，尝试继续...${NC}"
+fi
+echo ""
+
 # 自动执行数据库迁移
 echo -e "${BLUE}📊 执行数据库迁移...${NC}"
 if uv run alembic upgrade head; then
@@ -213,4 +222,4 @@ echo -e "${GREEN}🚀 启动后端服务...${NC}"
 echo -e "${BLUE}💡 单进程模式 + 热重载${NC}"
 echo -e "${BLUE}💾 对话历史已持久化到 SQLite${NC}"
 echo ""
-uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload
+uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --reload-exclude '.venv/*'

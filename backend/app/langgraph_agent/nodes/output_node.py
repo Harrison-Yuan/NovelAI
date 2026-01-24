@@ -85,6 +85,11 @@ async def output_node(
         response = await _generate_chat_response(user_input, state)
         return update_core(state, final_output=response, mode="completed")
     
+    elif intent == "query" and subagent_results:
+        # 查询模式：格式化查询结果
+        response = await _format_subagent_results(subagent_results, user_input, state)
+        return update_core(state, final_output=response, mode="completed")
+    
     elif intent == "creation" and subagent_results:
         # 创作模式：总结创作结果
         response = await _summarize_creation_results(subagent_results, user_input, state)
@@ -143,6 +148,73 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
     except Exception as e:
         logger.error(f"❌ 生成回复失败: {e}", exc_info=True)
         return f"抱歉，处理时出错了：{str(e)}"
+
+
+async def _format_subagent_results(results: list, user_input: str, state: AgentState) -> str:
+    """格式化 Subagent 查询结果"""
+    core = state["core"]
+    novel_context = core.get("novel_context", {})
+    
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+    
+    # 提取查询结果
+    if not results:
+        return "抱歉，没有找到相关信息。"
+    
+    # 获取第一个结果（通常只有一个 LoreKeeper 结果）
+    first_result = results[0]
+    result_data = first_result.get("result", {})
+    
+    # 提取查询结果
+    query_results = result_data.get("query_results", [])
+    
+    if not query_results:
+        return "抱歉，查询没有返回任何结果。"
+    
+    # 构建上下文信息
+    context_parts = []
+    for qr in query_results:
+        if qr.get("success"):
+            tool_name = qr.get("tool", "unknown")
+            tool_result = qr.get("result", {})
+            
+            # 提取实际结果
+            if "result" in tool_result:
+                context_parts.append(f"工具 {tool_name} 返回：\n{tool_result['result']}")
+            else:
+                context_parts.append(f"工具 {tool_name} 返回：\n{tool_result}")
+    
+    if not context_parts:
+        return "抱歉，所有查询都失败了。可能是因为：\n- 数据尚未提取\n- 查询的内容不存在\n- 系统配置问题"
+    
+    context_info = "\n\n".join(context_parts)
+    
+    prompt = f"""用户问：{user_input}
+
+查询到的信息：
+{context_info}
+
+请用自然、友好的对话语气回复用户，总结上述信息。如果信息不完整或查询失败，请诚实告知。"""
+    
+    messages = [
+        Message(role="system", content=OUTPUT_SYSTEM_PROMPT),
+        Message(role="user", content=prompt)
+    ]
+    
+    try:
+        full_response = ""
+        logger.info(f"🎤 开始流式格式化查询结果...")
+        async for chunk in llm.stream_chat(messages):
+            if chunk:
+                full_response += chunk
+                logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
+                await push_content(chunk)
+        logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
+        return full_response
+    except Exception as e:
+        logger.error(f"❌ 格式化失败: {e}", exc_info=True)
+        return f"查询结果：\n{context_info}"  # 降级返回原始结果
 
 
 async def _format_query_result(result: str, user_input: str, state: AgentState) -> str:

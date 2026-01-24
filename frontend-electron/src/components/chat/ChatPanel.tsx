@@ -206,8 +206,9 @@ export function ChatPanel() {
       timestamp: new Date().toISOString()
     }])
 
-    // 发送到 Agent，包含模型选择
+    // 🔥 发送到 Agent，包含 session_id
     await send(userMessage, {
+      session_id: currentSessionId,  // 传递当前会话ID
       work_id: currentNovel.id,
       current_chapter: currentChapter?.id,
       model: selectedModel
