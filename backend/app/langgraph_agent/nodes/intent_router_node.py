@@ -6,7 +6,7 @@ Intent Router Node - 入口意图路由
 2. 路由到对应的处理节点
 
 意图类型：
-- chat: 纯对话（问候、闲聊、通用问答）→ chat_bot
+- chat: 纯对话（问候、闲聊、通用问答）→ output (直接输出)
 - query: 查询类（查询设定、角色、章节内容）→ sub_lore_keeper
 - creation: 创作类（续写、生成、设计大纲）→ planner
 """

@@ -8,7 +8,7 @@ LangGraph Agent Main Graph - 11 Node Architecture
                  ↓    ↓    ↓
               chat query creation
                ↓     ↓      ↓
-          chat_bot  sub_  planner
+            output  sub_  planner
                ↓   lore     ↓
                ↓   keeper  human_review_plan
                ↓     ↓      ↓ approved  ↓ rejected
@@ -503,7 +503,7 @@ def create_agent_graph() -> CompiledStateGraph:
     )
     
     logger.info("✅ LangGraph Agent 状态图创建完成")
-    logger.info("   管理层: intent_router, chat_bot, planner, human_review_plan, executor, human_review_result, loop_manager, applier")
+    logger.info("   管理层: intent_router, output, planner, human_review_plan, executor, human_review_result, loop_manager, applier")
     logger.info("   专家层: sub_lore_keeper, sub_ghostwriter, sub_architect, sub_polisher")
     
     return compiled_graph
