@@ -61,11 +61,11 @@ async def output_node(
     
     # 获取来源信息
     intent = runtime_state.get("intent", "chat")
-    final_output = core.get("final_output", "")
+    final_output = core.get("final_output") or ""
     user_input = core.get("user_input", "")
     subagent_results = core.get("subagent_results", [])
     
-    logger.info(f"📊 来源意图: {intent}, 已有输出: {len(final_output)} 字符")
+    logger.info(f"📊 来源意图: {intent}, 已有输出: {len(final_output) if final_output else 0} 字符")
     
     # 如果已经有 final_output，检查是否需要格式化
     if final_output:
@@ -114,29 +114,34 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
     
-    messages = [
-        Message(role="system", content=OUTPUT_SYSTEM_PROMPT),
-        Message(role="user", content=user_input)
-    ]
+    # 构建消息列表
+    messages = [Message(role="system", content=OUTPUT_SYSTEM_PROMPT)]
     
-    # 添加历史上下文
+    # 添加历史上下文（保持正确顺序）
     if context_data and isinstance(context_data, dict):
         recent_messages = context_data.get("recent_messages", [])
-        for msg in recent_messages[-3:]:
-            messages.insert(1, Message(
-                role=msg.get("role", "user"),
-                content=msg.get("content", "")
-            ))
+        for msg in recent_messages[-3:]:  # 最近3条消息
+            if msg.get("role") != "summary":  # 跳过摘要消息
+                messages.append(Message(
+                    role=msg.get("role", "user"),
+                    content=msg.get("content", "")
+                ))
+    
+    # 添加当前用户输入
+    messages.append(Message(role="user", content=user_input))
     
     try:
         full_response = ""
+        logger.info(f"🎤 开始流式生成回复...")
         async for chunk in llm.stream_chat(messages):
             if chunk:
                 full_response += chunk
+                logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
                 await push_content(chunk)
+        logger.info(f"✅ 流式生成完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
-        logger.error(f"❌ 生成回复失败: {e}")
+        logger.error(f"❌ 生成回复失败: {e}", exc_info=True)
         return f"抱歉，处理时出错了：{str(e)}"
 
 
@@ -162,13 +167,16 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
     
     try:
         full_response = ""
+        logger.info(f"🎤 开始流式格式化查询结果...")
         async for chunk in llm.stream_chat(messages):
             if chunk:
                 full_response += chunk
+                logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
                 await push_content(chunk)
+        logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
-        logger.error(f"❌ 格式化失败: {e}")
+        logger.error(f"❌ 格式化失败: {e}", exc_info=True)
         return result  # 降级返回原始结果
 
 
