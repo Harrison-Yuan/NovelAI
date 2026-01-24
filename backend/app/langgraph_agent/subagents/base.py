@@ -183,16 +183,15 @@ def _initialize_subagents(registry: SubagentRegistry):
     
     # 导入并注册四个专家
     from app.langgraph_agent.subagents.lore_keeper_subagent import LoreKeeperSubagent
-    # from app.langgraph_agent.subagents.architect_subagent import ArchitectSubagent
-    # from app.langgraph_agent.subagents.ghostwriter_subagent import GhostwriterSubagent
-    # from app.langgraph_agent.subagents.polisher_subagent import PolisherSubagent
+    from app.langgraph_agent.subagents.architect_subagent import ArchitectSubagent
+    from app.langgraph_agent.subagents.ghostwriter_subagent import GhostwriterSubagent
+    from app.langgraph_agent.subagents.polisher_subagent import PolisherSubagent
     
-    # 注册已实现的 Subagent
+    # 注册所有 Subagent
     registry.register(LoreKeeperSubagent())
-    
-    # TODO: 待实现的 Subagent
-    # registry.register(ArchitectSubagent())
-    # registry.register(GhostwriterSubagent())
-    # registry.register(PolisherSubagent())
+    registry.register(ArchitectSubagent())
+    registry.register(GhostwriterSubagent())
+    registry.register(PolisherSubagent())
     
     logger.info(f"✅ Subagent 初始化完成，共注册 {len(registry.list_subagents())} 个")
+
