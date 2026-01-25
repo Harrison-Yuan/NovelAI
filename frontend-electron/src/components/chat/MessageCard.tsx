@@ -29,7 +29,11 @@ export function MessageCard({ message }: MessageCardProps) {
     completion_tokens = 0,
     cache_hit_tokens = 0,
     cache_hit_rate = 0,
-    tokens_saved = 0
+    tokens_saved = 0,
+    // 🔥 三流架构：结构化数据
+    plan,
+    subagent_logs,
+    tool_calls
   } = message
 
   // 🔥 如果没有任何可显示的内容，返回 null
@@ -38,7 +42,10 @@ export function MessageCard({ message }: MessageCardProps) {
     (message.executionBlocks && message.executionBlocks.length > 0) ||
     (message.progress && message.progress.total > 0) ||
     (message.artifact) ||
-    (phases && phases.length > 0);
+    (phases && phases.length > 0) ||
+    (plan && plan.length > 0) ||  // 🔥 计划数据
+    (subagent_logs && subagent_logs.length > 0) ||  // 🔥 子代理日志
+    (tool_calls && tool_calls.length > 0);  // 🔥 工具调用
 
   if (!hasContent) {
     return null;
@@ -87,6 +94,108 @@ export function MessageCard({ message }: MessageCardProps) {
         )}
 
         {/* 🔥 旧版 toolExecutions 已废弃，统一使用 executionBlocks */}
+
+        {/* 🔥 三流架构：历史消息中的计划卡片 */}
+        {plan && plan.length > 0 && (
+          <div className="border rounded-lg bg-blue-50 dark:bg-blue-950 overflow-hidden">
+            <div className="px-3 py-2 border-b border-blue-200 dark:border-blue-800">
+              <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100">
+                📋 执行计划（{plan.length} 步骤）
+              </h4>
+            </div>
+            <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
+              {plan.map((step, index) => (
+                <div
+                  key={step.step_id}
+                  className="flex items-start gap-2 p-2 rounded hover:bg-blue-100 dark:hover:bg-blue-900"
+                >
+                  <span className="text-blue-400 mt-0.5 flex-shrink-0">○</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs text-blue-700 dark:text-blue-300">
+                      步骤 {step.step_id}
+                    </div>
+                    <div className="text-sm text-blue-900 dark:text-blue-100">
+                      {step.description}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 🔥 三流架构：历史消息中的子代理执行日志 */}
+        {subagent_logs && subagent_logs.length > 0 && (
+          <div className="border rounded-lg bg-gray-50 dark:bg-gray-900 overflow-hidden">
+            <div className="px-3 py-2 border-b border-gray-200 dark:border-gray-800">
+              <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                🤖 执行日志
+              </h4>
+            </div>
+            <div className="p-2 space-y-2 max-h-64 overflow-y-auto">
+              {subagent_logs.map((log, index) => (
+                <div
+                  key={index}
+                  className="p-2 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
+                >
+                  {log.type === 'start' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-blue-500">▶</span>
+                      <span className="text-sm font-medium">{log.subagent_display}</span>
+                      <span className="text-xs text-gray-500">{log.objective}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className={log.success ? "text-green-500" : "text-red-500"}>
+                        {log.success ? "✓" : "✗"}
+                      </span>
+                      <span className="text-sm">{log.summary}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 🔥 三流架构：历史消息中的工具调用记录 */}
+        {tool_calls && tool_calls.length > 0 && (
+          <div className="border rounded-lg bg-purple-50 dark:bg-purple-950 overflow-hidden">
+            <div className="px-3 py-2 border-b border-purple-200 dark:border-purple-800">
+              <h4 className="text-sm font-medium text-purple-900 dark:text-purple-100">
+                🔧 工具调用
+              </h4>
+            </div>
+            <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
+              {tool_calls.map((call, index) => (
+                <div
+                  key={index}
+                  className="p-2 rounded bg-white dark:bg-purple-900 text-xs"
+                >
+                  {call.type === 'start' ? (
+                    <div className="text-purple-700 dark:text-purple-300">
+                      ▶ {call.tool_display_name || call.tool_name}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className={call.success ? "text-green-500" : "text-red-500"}>
+                        {call.success ? "✓" : "✗"}
+                      </span>
+                      <span className="text-purple-900 dark:text-purple-100">
+                        {call.result_summary || '完成'}
+                      </span>
+                      {call.duration_ms && (
+                        <span className="text-purple-500 text-xs">
+                          ({call.duration_ms}ms)
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 🔥 Artifact 卡片（Planning Mode） */}
         {message.artifact && (

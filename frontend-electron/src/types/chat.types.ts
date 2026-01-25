@@ -97,6 +97,40 @@ export interface ChatMessage {
 
   // 🔥 执行块列表（按顺序独立展示）
   executionBlocks?: ExecutionBlock[]
+
+  // 🔥 三流架构：结构化数据（用于历史消息回显）
+  plan?: Array<{
+    step_id: string
+    description: string
+    type: string
+    objective: string
+  }>
+  subagent_logs?: Array<{
+    type: 'start' | 'end'
+    subagent_type?: string
+    subagent_display?: string
+    objective?: string
+    step_id?: string
+    success?: boolean
+    summary?: string
+    timestamp: string
+  }>
+  tool_calls?: Array<{
+    type: 'start' | 'result'
+    tool_name: string
+    tool_display_name?: string
+    args?: Record<string, any>
+    success?: boolean
+    result_summary?: string
+    duration_ms?: number
+    timestamp: string
+  }>
+  internal_thoughts?: Array<{
+    subagent: string
+    thought_type: string
+    content: string
+    timestamp: string
+  }>
 }
 
 // 🔥 思考步骤（分步展示）- 旧版，将被 ExecutionBlock 替代

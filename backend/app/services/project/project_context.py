@@ -198,9 +198,18 @@ class ProjectContext:
         """
         保存对话消息（按会话ID）
         
+        支持保存结构化数据（计划、子代理日志、工具调用等）
+        
         Args:
             session_id: 会话ID
-            message: 消息内容
+            message: 消息内容，支持以下字段：
+                - role: "user" | "assistant"
+                - content: 文本内容
+                - plan: 计划数据（可选）
+                - subagent_logs: 子代理执行日志（可选）
+                - tool_calls: 工具调用记录（可选）
+                - tokens_used: token统计（可选）
+                - ... 其他字段
         """
         logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
         
@@ -238,11 +247,13 @@ class ProjectContext:
         else:
             logger.info(f"🆕 创建新会话")
         
-        # 添加新消息
-        session_data["messages"].append({
+        # 🔥 添加新消息（保留所有结构化数据）
+        full_message = {
             **message,
             "timestamp": datetime.now().isoformat()
-        })
+        }
+        
+        session_data["messages"].append(full_message)
         session_data["updated_at"] = datetime.now().isoformat()
         
         # 如果是第一条用户消息且没有标题，生成标题
@@ -255,7 +266,10 @@ class ProjectContext:
         with open(session_file, 'w', encoding='utf-8') as f:
             json.dump(session_data, f, ensure_ascii=False, indent=2)
         
+        # 🔥 记录保存的数据结构
+        saved_keys = list(full_message.keys())
         logger.info(f"✅ 消息已保存: {session_file}, 总消息数: {len(session_data['messages'])}")
+        logger.info(f"   保存的字段: {saved_keys}")
     
     
     def get_chat_history(self, session_id: str) -> Dict:

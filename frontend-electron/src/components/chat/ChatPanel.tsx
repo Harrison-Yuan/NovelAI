@@ -117,12 +117,18 @@ export function ChatPanel() {
               role: msg.role,
               content: msg.content,
               timestamp: msg.timestamp,
-              tokens_used: msg.tokens_used,  // 🔥 总tokens
-              prompt_tokens: msg.prompt_tokens,  // 🔥 输入tokens
-              completion_tokens: msg.completion_tokens,  // 🔥 输出tokens
-              cache_hit_tokens: msg.cache_hit_tokens,  // 🔥 缓存命中
-              cache_hit_rate: msg.cache_hit_rate,  // 🔥 命中率
-              tokens_saved: msg.tokens_saved,  // 🔥 节省的tokens
+              // 🔥 Token统计
+              tokens_used: msg.tokens_used,
+              prompt_tokens: msg.prompt_tokens,
+              completion_tokens: msg.completion_tokens,
+              cache_hit_tokens: msg.cache_hit_tokens,
+              cache_hit_rate: msg.cache_hit_rate,
+              tokens_saved: msg.tokens_saved,
+              // 🔥 结构化数据（计划、子代理日志、工具调用）
+              plan: msg.plan,
+              subagent_logs: msg.subagent_logs,
+              tool_calls: msg.tool_calls,
+              internal_thoughts: msg.internal_thoughts,
               isStreaming: false
             }))
             setMessages(historyMessages)
@@ -157,12 +163,18 @@ export function ChatPanel() {
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
-            tokens_used: msg.tokens_used,  // 🔥 总tokens
-            prompt_tokens: msg.prompt_tokens,  // 🔥 输入tokens
-            completion_tokens: msg.completion_tokens,  // 🔥 输出tokens
-            cache_hit_tokens: msg.cache_hit_tokens,  // 🔥 缓存命中
-            cache_hit_rate: msg.cache_hit_rate,  // 🔥 命中率
-            tokens_saved: msg.tokens_saved,  // 🔥 节省的tokens
+            // 🔥 Token统计
+            tokens_used: msg.tokens_used,
+            prompt_tokens: msg.prompt_tokens,
+            completion_tokens: msg.completion_tokens,
+            cache_hit_tokens: msg.cache_hit_tokens,
+            cache_hit_rate: msg.cache_hit_rate,
+            tokens_saved: msg.tokens_saved,
+            // 🔥 结构化数据（计划、子代理日志、工具调用）
+            plan: msg.plan,
+            subagent_logs: msg.subagent_logs,
+            tool_calls: msg.tool_calls,
+            internal_thoughts: msg.internal_thoughts,
             isStreaming: false
           }))
           setMessages(historyMessages)
@@ -254,12 +266,18 @@ export function ChatPanel() {
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
-            tokens_used: msg.tokens_used,  // 🔥 总tokens
-            prompt_tokens: msg.prompt_tokens,  // 🔥 输入tokens
-            completion_tokens: msg.completion_tokens,  // 🔥 输出tokens
-            cache_hit_tokens: msg.cache_hit_tokens,  // 🔥 缓存命中
-            cache_hit_rate: msg.cache_hit_rate,  // 🔥 命中率
-            tokens_saved: msg.tokens_saved,  // 🔥 节省的tokens
+            // 🔥 Token统计
+            tokens_used: msg.tokens_used,
+            prompt_tokens: msg.prompt_tokens,
+            completion_tokens: msg.completion_tokens,
+            cache_hit_tokens: msg.cache_hit_tokens,
+            cache_hit_rate: msg.cache_hit_rate,
+            tokens_saved: msg.tokens_saved,
+            // 🔥 结构化数据（计划、子代理日志、工具调用）
+            plan: msg.plan,
+            subagent_logs: msg.subagent_logs,
+            tool_calls: msg.tool_calls,
+            internal_thoughts: msg.internal_thoughts,
             isStreaming: false
           }))
           setMessages(historyMessages)

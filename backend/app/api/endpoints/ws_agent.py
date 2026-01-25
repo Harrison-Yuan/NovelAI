@@ -838,8 +838,15 @@ async def sse_event_generator(
         current_phase = None
         phase_start_time = None
         
-        # ✅ 收集最终输出用于保存
+        # ✅ 收集最终输出和结构化数据用于保存
         final_output = ""
+        # 🔥 收集所有结构化数据
+        structured_data = {
+            "plan": None,  # 计划数据
+            "subagent_logs": [],  # 子代理执行日志
+            "tool_calls": [],  # 工具调用记录
+            "internal_thoughts": []  # 内部思考
+        }
         
         # 导入 AgentContext
         from app.langgraph_agent.context import AgentContext
@@ -876,6 +883,73 @@ async def sse_event_generator(
             logger.info("🔥 [DEBUG_HTTP] 开始从stream_manager获取事件")
             async for event_str in stream_manager.stream():
                 logger.info(f"🔥 [DEBUG_HTTP] Yielding to HTTP: {event_str[:100]}...")
+                
+                # 🔥 解析事件并收集结构化数据
+                try:
+                    # 提取事件类型和数据
+                    if event_str.startswith("event: "):
+                        lines = event_str.split("\n")
+                        event_type = lines[0].replace("event: ", "").strip()
+                        data_line = next((l for l in lines if l.startswith("data: ")), None)
+                        
+                        if data_line:
+                            import json
+                            event_data = json.loads(data_line.replace("data: ", ""))
+                            
+                            # 收集不同类型的结构化数据
+                            if event_type == "plan_generated":
+                                structured_data["plan"] = event_data.get("plan", [])
+                                logger.info(f"📋 收集计划数据: {len(structured_data['plan'])} 步骤")
+                            
+                            elif event_type == "subagent_start":
+                                structured_data["subagent_logs"].append({
+                                    "type": "start",
+                                    "subagent_type": event_data.get("subagent_type"),
+                                    "subagent_display": event_data.get("subagent_display"),
+                                    "objective": event_data.get("objective"),
+                                    "step_id": event_data.get("step_id"),
+                                    "timestamp": event_data.get("timestamp")
+                                })
+                            
+                            elif event_type == "subagent_end":
+                                structured_data["subagent_logs"].append({
+                                    "type": "end",
+                                    "subagent_type": event_data.get("subagent_type"),
+                                    "success": event_data.get("success"),
+                                    "summary": event_data.get("summary"),
+                                    "timestamp": event_data.get("timestamp")
+                                })
+                            
+                            elif event_type == "sub:tool_start":
+                                structured_data["tool_calls"].append({
+                                    "type": "start",
+                                    "tool_name": event_data.get("tool_name"),
+                                    "tool_display_name": event_data.get("tool_display_name"),
+                                    "args": event_data.get("args"),
+                                    "timestamp": event_data.get("timestamp")
+                                })
+                            
+                            elif event_type == "sub:tool_result":
+                                structured_data["tool_calls"].append({
+                                    "type": "result",
+                                    "tool_name": event_data.get("tool_name"),
+                                    "success": event_data.get("success"),
+                                    "result_summary": event_data.get("result_summary"),
+                                    "duration_ms": event_data.get("duration_ms"),
+                                    "timestamp": event_data.get("timestamp")
+                                })
+                            
+                            elif event_type == "internal_thought":
+                                structured_data["internal_thoughts"].append({
+                                    "subagent": event_data.get("subagent"),
+                                    "thought_type": event_data.get("thought_type"),
+                                    "content": event_data.get("content") or event_data.get("delta"),
+                                    "timestamp": event_data.get("timestamp")
+                                })
+                
+                except Exception as parse_error:
+                    logger.warning(f"解析事件数据失败: {parse_error}")
+                
                 yield event_str
         finally:
             await stream_manager.cleanup()
@@ -886,26 +960,48 @@ async def sse_event_generator(
         # 🔥 获取token统计
         token_stats = get_token_tracker().get_stats(session_id)
         
-        # ✅ 保存AI回复到项目本地文件
+        # ✅ 保存AI回复到项目本地文件（包含结构化数据）
         work_id = project_context.get_work_id()
         if work_id and final_output:
             try:
                 logger.info(f"💾 保存AI回复: session_id={session_id}, 长度={len(final_output)}")
+                
+                # 🔥 构建完整的消息数据（包含结构化数据）
+                message_data = {
+                    "role": "assistant",
+                    "content": final_output,
+                    "tokens_used": token_stats.total_tokens,
+                    "prompt_tokens": token_stats.prompt_tokens,
+                    "completion_tokens": token_stats.completion_tokens,
+                    "cache_hit_tokens": token_stats.cache_hit_tokens,
+                    "cache_miss_tokens": token_stats.cache_miss_tokens,
+                    "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
+                    "tokens_saved": token_stats.tokens_saved
+                }
+                
+                # 🔥 添加结构化数据（如果存在）
+                if structured_data["plan"]:
+                    message_data["plan"] = structured_data["plan"]
+                    logger.info(f"   - 保存计划: {len(structured_data['plan'])} 步骤")
+                
+                if structured_data["subagent_logs"]:
+                    message_data["subagent_logs"] = structured_data["subagent_logs"]
+                    logger.info(f"   - 保存子代理日志: {len(structured_data['subagent_logs'])} 条")
+                
+                if structured_data["tool_calls"]:
+                    message_data["tool_calls"] = structured_data["tool_calls"]
+                    logger.info(f"   - 保存工具调用: {len(structured_data['tool_calls'])} 条")
+                
+                if structured_data["internal_thoughts"]:
+                    message_data["internal_thoughts"] = structured_data["internal_thoughts"]
+                    logger.info(f"   - 保存内部思考: {len(structured_data['internal_thoughts'])} 条")
+                
+                # 保存到文件
                 project_context.save_chat_message(
                     session_id=session_id,
-                    message={
-                        "role": "assistant",
-                        "content": final_output,
-                        "tokens_used": token_stats.total_tokens,
-                        "prompt_tokens": token_stats.prompt_tokens,
-                        "completion_tokens": token_stats.completion_tokens,
-                        "cache_hit_tokens": token_stats.cache_hit_tokens,
-                        "cache_miss_tokens": token_stats.cache_miss_tokens,
-                        "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
-                        "tokens_saved": token_stats.tokens_saved
-                    }
+                    message=message_data
                 )
-                logger.info(f"✅ AI回复已保存")
+                logger.info(f"✅ AI回复已保存（包含结构化数据）")
             except Exception as save_error:
                 logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
         
