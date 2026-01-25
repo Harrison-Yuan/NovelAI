@@ -1,6 +1,7 @@
-import { useState, useCallback, useReducer, useRef } from 'react';
+import { useState, useCallback, useReducer, useRef, useMemo } from 'react';
 import { chatApi } from '@/api/chat.api';
 import { agentReducer, initialAgentState, handleSSEEvent, AgentState } from '@/types/agent';
+import type { ChatMessage } from '@/types/chat.types';
 
 interface TokenStats {
     tokens_used: number;
@@ -24,6 +25,50 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
     // 🔥 使用 ref 保存最新的 state，避免闭包问题
     const stateRef = useRef<AgentState>(state);
     stateRef.current = state;
+
+    // 🔥 将实时状态转换为 ChatMessage 格式（用于统一渲染）
+    const streamingMessage = useMemo<ChatMessage | null>(() => {
+        if (!isStreaming && !state.waitingForApproval) {
+            return null;
+        }
+
+        // 🔥 构建统一的消息格式
+        return {
+            id: 'streaming',
+            role: 'assistant',
+            content: state.content,
+            timestamp: new Date().toISOString(),
+            isStreaming: isStreaming,
+            // 🔥 结构化数据
+            plan: state.generatedPlan || undefined,
+            subagent_logs: state.subagentLogs.map(log => ({
+                type: log.status === 'running' ? 'start' : 'end' as 'start' | 'end',
+                subagent_type: log.subagent_type,
+                subagent_display: log.subagent_display,
+                objective: log.objective,
+                step_id: log.step_id,
+                success: log.status === 'success',
+                summary: log.summary,
+                timestamp: log.endTime || log.startTime
+            })),
+            tool_calls: state.toolCalls.map(call => ({
+                type: call.status === 'running' ? 'start' : 'result' as 'start' | 'result',
+                tool_name: call.tool_name,
+                tool_display_name: call.tool_display_name,
+                args: call.args,
+                success: call.status === 'success',
+                result_summary: call.result_summary,
+                duration_ms: call.duration_ms,
+                timestamp: call.endTime || call.startTime
+            })),
+            internal_thoughts: state.internalThoughts.map(thought => ({
+                subagent: thought.subagent,
+                thought_type: thought.thought_type,
+                content: thought.content,
+                timestamp: thought.timestamp
+            }))
+        };
+    }, [state, isStreaming]);
 
     const send = useCallback(async (
         message: string,
@@ -85,5 +130,6 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
         state,
         isStreaming,
         send,
+        streamingMessage,  // 🔥 新增：统一格式的流式消息
     };
 }

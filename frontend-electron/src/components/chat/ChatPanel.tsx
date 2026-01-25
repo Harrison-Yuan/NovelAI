@@ -3,10 +3,8 @@ import { useChatStore } from '@/stores/chat.store'
 import { useAgentChat } from '@/hooks/useAgentChat'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
-import { MessageCard } from './MessageCard'
+import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
-import { PlanCard } from '@/components/agent/PlanCard'
-import { SubagentLogViewer } from '@/components/agent/SubagentLogViewer'
 import type { ChatMessage } from '@/types/chat.types'
 import { getChatHistory, getChatSessions } from '@/api/chat.api'
 import {
@@ -55,7 +53,8 @@ export function ChatPanel() {
   const {
     state,
     isStreaming,
-    send
+    send,
+    streamingMessage  // 🔥 新增：统一格式的流式消息
   } = useAgentChat({
     onMessageComplete: (content, tokenStats) => {
       const newMessage = {
@@ -382,109 +381,16 @@ export function ChatPanel() {
                     </div>
                   </div>
                 ) : (
-                  /* AI 消息 - 使用统一的 MessageCard 组件 */
-                  <MessageCard
-                    message={message}
-                    onToggleThinking={() => handleToggleThinking(message.id)}
-                    onTogglePlanning={() => handleTogglePlanning(message.id)}
-                  />
+                  /* 🔥 AI 消息 - 使用统一的 AgentMessageCard 组件 */
+                  <AgentMessageCard message={message} />
                 )}
               </div>
             ))}
 
-            {/* 当前流式消息 - 三流架构版本 */}
-            {/* 🔥 修复：等待审批的计划即使在非流式状态下也要显示 */}
-            {(() => {
-              // 如果正在等待审批，即使不在流式状态也要显示
-              const shouldRenderPlan = state.waitingForApproval && state.generatedPlan && state.generatedPlan.length > 0;
-              
-              // 如果在流式状态，显示所有内容
-              const shouldRenderStreaming = isStreaming && (
-                (state.generatedPlan && state.generatedPlan.length > 0) ||
-                state.subagentLogs.length > 0 ||
-                state.content
-              );
-
-              const shouldRender = shouldRenderPlan || shouldRenderStreaming;
-
-              return shouldRender && (
-                <div className="px-4 space-y-3">
-                  {/* 计划卡片 */}
-                  {state.generatedPlan && state.generatedPlan.length > 0 && (
-                    <PlanCard
-                      plan={state.generatedPlan}
-                      waitingForApproval={state.waitingForApproval}
-                    />
-                  )}
-
-                  {/* Subagent 执行日志 */}
-                  {state.subagentLogs.length > 0 && (
-                    <>
-                      <SubagentLogViewer 
-                        logs={state.subagentLogs} 
-                        toolCalls={state.toolCalls}
-                      />
-                      
-                      {/* 进度指示器 */}
-                      {state.generatedPlan && state.generatedPlan.length > 0 && (
-                        <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
-                          <div className="flex items-center gap-3">
-                            <div className="flex-1">
-                              <div className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400 mb-2">
-                                <span>执行进度</span>
-                                <span className="font-medium">
-                                  {state.subagentLogs.filter(log => log.status !== 'running').length} / {state.generatedPlan.length}
-                                </span>
-                              </div>
-                              <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                                <div 
-                                  className="bg-blue-500 h-2 rounded-full transition-all duration-300"
-                                  style={{ 
-                                    width: `${(state.subagentLogs.filter(log => log.status !== 'running').length / state.generatedPlan.length) * 100}%` 
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {/* 内容输出 - 只有当有实际内容时才显示 */}
-                  {state.content && state.content.trim() && (
-                    <MessageCard
-                      message={{
-                        id: 'streaming',
-                        role: 'assistant',
-                        content: state.content,
-                        timestamp: new Date().toISOString(),
-                        isStreaming: true
-                      }}
-                      onToggleThinking={() => { }}
-                      onTogglePlanning={() => { }}
-                    />
-                  )}
-
-                  {/* 错误显示 */}
-                  {state.error && (
-                    <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4">
-                      <div className="flex items-start gap-3">
-                        <span className="text-red-500 text-lg">⚠️</span>
-                        <div className="flex-1">
-                          <div className="text-sm font-medium text-red-900 dark:text-red-100 mb-1">
-                            执行出错
-                          </div>
-                          <div className="text-sm text-red-700 dark:text-red-300">
-                            {state.error}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })()}
+            {/* 🔥 当前流式消息 - 使用相同的 AgentMessageCard 组件 */}
+            {streamingMessage && (
+              <AgentMessageCard message={streamingMessage} />
+            )}
 
             <div ref={messagesEndRef} />
           </div>
