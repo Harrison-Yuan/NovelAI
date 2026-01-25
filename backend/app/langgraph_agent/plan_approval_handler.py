@@ -58,8 +58,8 @@ async def handle_plan_approval(
     
     else:  # unclear
         # 使用 LLM 理解
-        from app.llm.deepseek_client import get_deepseek_client
-        llm_client = get_deepseek_client()
+        from app.llm.factory import get_llm_provider
+        llm_client = get_llm_provider("deepseek")
         
         llm_intent, modified_plan, response = await llm_understand_intent(
             user_input, current_plan, llm_client
@@ -118,7 +118,8 @@ async def regenerate_plan_with_feedback(
     Returns:
         新的计划列表
     """
-    from app.llm.deepseek_client import get_deepseek_client
+    from app.llm.factory import get_llm_provider
+    from app.llm.base import Message
     
     # 格式化当前计划
     plan_text = "\n".join([
@@ -153,14 +154,16 @@ async def regenerate_plan_with_feedback(
 ]
 """
     
-    llm_client = get_deepseek_client()
-    response = await llm_client.ainvoke(prompt)
+    llm_client = get_llm_provider("deepseek")
+    messages = [Message(role="user", content=prompt)]
+    response = await llm_client.chat(messages)
     
     # 解析 JSON
     import json
     import re
     
-    content = response.content.strip()
+    content = response.content if hasattr(response, 'content') else str(response)
+    content = content.strip()
     
     # 尝试提取 JSON 数组
     json_match = re.search(r'\[.*\]', content, re.DOTALL)
