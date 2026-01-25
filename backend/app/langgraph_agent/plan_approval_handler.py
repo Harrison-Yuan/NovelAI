@@ -33,9 +33,21 @@ async def handle_plan_approval(
         }
     """
     current_plan = state.values.get("core", {}).get("high_level_plan", [])
+    current_mode = state.values.get("core", {}).get("mode", "")
     
-    # 1. 快速路径：关键词匹配
-    intent, modification = classify_user_intent(user_input)
+    # 🔥 构建上下文信息
+    context = {
+        "mode": current_mode,
+        "plan": current_plan,
+        "last_action": "plan_generated"
+    }
+    
+    logger.info(f"📋 处理计划审批: mode={current_mode}, plan_steps={len(current_plan)}")
+    
+    # 1. 快速路径：关键词匹配（带上下文）
+    intent, modification = classify_user_intent(user_input, context=context)
+    
+    logger.info(f"🔍 意图识别结果: {intent}")
     
     # 2. 处理不同意图
     if intent == "approve":

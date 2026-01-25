@@ -26,7 +26,7 @@ LangGraph Agent Main Graph - 11 Node Architecture
 from typing import Dict, Any, Literal
 from langgraph.graph import StateGraph, END
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
@@ -48,6 +48,112 @@ logger = get_logger(__name__)
 
 # 全局状态图实例
 _agent_graph = None
+# 全局 checkpointer 实例和连接
+_checkpointer = None
+_checkpointer_conn = None
+
+
+async def initialize_checkpointer():
+    """
+    初始化 checkpointer（应用启动时调用）
+    
+    创建异步数据库连接并初始化 AsyncSqliteSaver
+    """
+    global _checkpointer, _checkpointer_conn
+    
+    if _checkpointer is not None:
+        logger.warning("Checkpointer 已经初始化")
+        return
+    
+    import aiosqlite
+    
+    conn_string = get_checkpoint_conn_string()
+    
+    # 创建异步连接
+    _checkpointer_conn = await aiosqlite.connect(conn_string)
+    
+    # 创建 checkpointer
+    _checkpointer = AsyncSqliteSaver(_checkpointer_conn)
+    
+    # 初始化数据库表
+    await _checkpointer.setup()
+    
+    logger.info(f"✅ AsyncSqliteSaver 初始化完成: {conn_string}")
+
+
+async def cleanup_checkpointer():
+    """
+    清理 checkpointer（应用关闭时调用）
+    
+    关闭数据库连接
+    """
+    global _checkpointer, _checkpointer_conn
+    
+    if _checkpointer_conn:
+        await _checkpointer_conn.close()
+        _checkpointer_conn = None
+        _checkpointer = None
+        logger.info("✅ AsyncSqliteSaver 已清理")
+
+
+def get_checkpoint_conn_string() -> str:
+    """
+    获取 checkpoint 数据库连接字符串
+    
+    使用统一配置获取路径
+    """
+    from app.services.project.project_context import project_context
+    from app.services.summary.storage_config import StorageConfig
+    
+    # 🔥 使用统一配置获取 checkpoint 数据库路径
+    if project_context.is_project_open():
+        project_path = project_context.get_project_path()
+        checkpoint_db_path = StorageConfig.get_checkpoint_db_path(project_path)
+        logger.info(f"🔧 Checkpoint 数据库路径: {checkpoint_db_path}")
+    else:
+        # 如果项目未打开，使用临时路径（不应该发生，但作为后备）
+        from pathlib import Path
+        temp_path = Path.home() / ".novelai" / "temp" / "checkpoints"
+        temp_path.mkdir(parents=True, exist_ok=True)
+        checkpoint_db_path = temp_path / "agent.db"
+        logger.warning(f"⚠️ 项目未打开，使用临时 checkpoint 路径: {checkpoint_db_path}")
+    
+    return str(checkpoint_db_path)
+
+
+def get_checkpointer_sync():
+    """
+    获取全局 checkpointer 实例（同步版本）
+    
+    返回已初始化的 AsyncSqliteSaver 实例
+    
+    注意：必须先调用 initialize_checkpointer() 初始化
+    """
+    global _checkpointer
+    
+    if _checkpointer is None:
+        raise RuntimeError(
+            "Checkpointer 未初始化。"
+            "请确保在应用启动时调用了 initialize_checkpointer()。"
+        )
+    
+    return _checkpointer
+
+
+async def get_checkpointer() -> AsyncSqliteSaver:
+    """
+    获取全局 checkpointer 实例（异步版本）
+    
+    这是一个便捷的异步包装器
+    """
+    return get_checkpointer_sync()
+
+
+def reset_checkpointer():
+    """重置全局 checkpointer 实例"""
+    global _checkpointer
+    _checkpointer = None
+    logger.info("🔄 Checkpointer 已重置")
 
 
 # ==================== 路由函数 ====================
@@ -496,8 +602,11 @@ def create_agent_graph() -> CompiledStateGraph:
     workflow.add_edge("output", END)
     
     # ==================== 编译 ====================
+    # 🔥 使用 AsyncSqliteSaver 替代 MemorySaver
+    checkpointer = get_checkpointer_sync()
+    
     compiled_graph = workflow.compile(
-        checkpointer=MemorySaver(),
+        checkpointer=checkpointer,  # ✅ SQLite 持久化
         interrupt_before=["human_review_plan", "human_review_result"],  # 在两个审核点暂停
         debug=True
     )
@@ -505,6 +614,7 @@ def create_agent_graph() -> CompiledStateGraph:
     logger.info("✅ LangGraph Agent 状态图创建完成")
     logger.info("   管理层: intent_router, output, planner, human_review_plan, executor, human_review_result, loop_manager, applier")
     logger.info("   专家层: sub_lore_keeper, sub_ghostwriter, sub_architect, sub_polisher")
+    logger.info(f"   Checkpointer: AsyncSqliteSaver (持久化)")
     
     return compiled_graph
 
@@ -518,7 +628,8 @@ def get_agent_graph():
 
 
 def reset_agent_graph():
-    """重置全局状态图实例"""
+    """重置全局状态图实例和 checkpointer"""
     global _agent_graph
     _agent_graph = None
-    logger.info("🔄 Agent Graph 已重置")
+    reset_checkpointer()
+    logger.info("🔄 Agent Graph 和 Checkpointer 已重置")

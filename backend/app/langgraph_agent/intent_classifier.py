@@ -5,9 +5,14 @@
 - approve: 批准计划
 - modify: 修改计划
 - reject: 拒绝计划
+
+增强功能：
+- 基于上下文的意图识别
+- 支持多轮对话
+- 自动识别审批状态
 """
 
-from typing import Tuple, Optional, List, Dict
+from typing import Tuple, Optional, List, Dict, Any
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -32,12 +37,19 @@ MODIFICATION_INDICATORS = [
 ]
 
 
-def classify_user_intent(user_input: str) -> Tuple[str, Optional[str]]:
+def classify_user_intent(
+    user_input: str,
+    context: Optional[Dict[str, Any]] = None
+) -> Tuple[str, Optional[str]]:
     """
-    快速分类用户意图（基于关键词）
+    快速分类用户意图（基于关键词和上下文）
     
     Args:
         user_input: 用户输入的文本
+        context: 上下文信息，包含：
+            - mode: 当前模式 (awaiting_approval, planning, execution 等)
+            - plan: 当前计划
+            - last_action: 上一次操作
     
     Returns:
         (intent_type, modification_request)
@@ -50,6 +62,38 @@ def classify_user_intent(user_input: str) -> Tuple[str, Optional[str]]:
     
     logger.info(f"🔍 [Intent] 分类用户意图: {user_input[:50]}...")
     
+    # 🔥 优先检查上下文状态
+    if context:
+        mode = context.get("mode")
+        
+        # 如果在等待批准状态，优先识别批准相关意图
+        if mode == "awaiting_approval":
+            logger.info(f"📋 [Intent] 当前模式: {mode}，优先识别批准意图")
+            
+            # 检查批准关键词（在审批状态下，阈值更低）
+            has_approval = any(kw in text for kw in APPROVAL_KEYWORDS)
+            has_rejection = any(kw in text for kw in REJECTION_KEYWORDS)
+            has_modification = any(ind in text for ind in MODIFICATION_INDICATORS)
+            
+            # 在审批状态下的决策逻辑
+            if has_rejection:
+                logger.info("❌ [Intent] 检测到拒绝意图（审批状态）")
+                return ("reject", None)
+            
+            if has_modification:
+                logger.info("✏️ [Intent] 检测到修改意图（审批状态）")
+                return ("modify", user_input)
+            
+            if has_approval:
+                logger.info("✅ [Intent] 检测到批准意图（审批状态）")
+                return ("approve", None)
+            
+            # 在审批状态下，如果输入很短且没有明确关键词，可能是简单确认
+            if len(text) <= 5 and not has_rejection:
+                # 短输入如 "好"、"行"、"嗯" 等，在审批状态下视为批准
+                logger.info("✅ [Intent] 短输入在审批状态下视为批准")
+                return ("approve", None)
+    
     # 1. 检查是否包含修改指示词
     has_modification = any(ind in text for ind in MODIFICATION_INDICATORS)
     
@@ -59,7 +103,7 @@ def classify_user_intent(user_input: str) -> Tuple[str, Optional[str]]:
     # 3. 检查拒绝关键词
     has_rejection = any(kw in text for kw in REJECTION_KEYWORDS)
     
-    # 4. 决策逻辑
+    # 4. 决策逻辑（非审批状态）
     if has_rejection:
         logger.info("❌ [Intent] 检测到拒绝意图")
         return ("reject", None)

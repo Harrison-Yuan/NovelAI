@@ -291,4 +291,27 @@ class StorageConfig:
         l1_data_dir = storage_dir / "l1_data"
         l1_data_dir.mkdir(parents=True, exist_ok=True)
         return l1_data_dir
+    
+    @staticmethod
+    def get_checkpoints_dir(project_path: Path) -> Path:
+        """
+        获取 LangGraph checkpoints 目录
+        
+        用于存储 Agent 状态快照（SqliteSaver）
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        checkpoints_dir = storage_dir / "agent" / "checkpoints"
+        checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        return checkpoints_dir
+    
+    @staticmethod
+    def get_checkpoint_db_path(project_path: Path) -> Path:
+        """
+        获取 LangGraph checkpoint 数据库文件路径
+        
+        Returns:
+            SQLite 数据库文件路径：{project_path}/.novelai/agent/checkpoints/agent.db
+        """
+        checkpoints_dir = StorageConfig.get_checkpoints_dir(project_path)
+        return checkpoints_dir / "agent.db"
 

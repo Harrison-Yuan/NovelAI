@@ -26,7 +26,7 @@ class SSEStreamManager:
     async def start(
         self,
         graph,
-        initial_state: Dict,
+        initial_state: Optional[Dict],  # 🔥 允许 None
         context,
         config: Dict,
         sse_queue: asyncio.Queue,
@@ -37,7 +37,7 @@ class SSEStreamManager:
         
         Args:
             graph: LangGraph 图实例
-            initial_state: 初始状态
+            initial_state: 初始状态（如果为 None，表示从已有状态恢复）
             context: AgentContext 上下文
             config: 图执行配置
             sse_queue: SSE 事件队列
@@ -50,24 +50,85 @@ class SSEStreamManager:
             asyncio.create_task(self._consume_content_queue(content_queue)),
         ]
     
-    async def _run_graph(self, graph, initial_state: Dict, context, config: Dict):
+    async def _run_graph(self, graph, initial_state: Optional[Dict], context, config: Dict):
         """后台任务：执行图并将事件放入输出队列"""
+        # 🔥 集成错误恢复机制
+        from app.langgraph_agent.error_recovery_manager import get_error_recovery_manager, RecoveryStrategy
+        recovery_mgr = get_error_recovery_manager()
+        
+        session_id = config.get("configurable", {}).get("thread_id")
+        
         try:
-            async for event in graph.astream(initial_state, context=context, config=config):
-                # 收集 final_output
-                for node_output in event.values():
-                    if isinstance(node_output, dict):
-                        if "final_output" in node_output:
-                            self.final_output = node_output["final_output"] or ""
-                        elif "core" in node_output:
-                            core = node_output.get("core", {})
-                            if isinstance(core, dict) and "final_output" in core:
-                                self.final_output = core["final_output"] or ""
-                
-                # 将图事件放入输出队列
-                await self.output_queue.put(("graph_event", event))
+            # 🔥 关键修改：如果 initial_state 为 None，表示从已有状态继续
+            if initial_state is None:
+                logger.info("🔄 从已有状态继续执行（断点续传）")
+                # 传入 None，LangGraph 会自动从 checkpointer 恢复状态
+                async for event in graph.astream(None, context=context, config=config):
+                    # 收集 final_output
+                    for node_output in event.values():
+                        if isinstance(node_output, dict):
+                            if "final_output" in node_output:
+                                self.final_output = node_output["final_output"] or ""
+                            elif "core" in node_output:
+                                core = node_output.get("core", {})
+                                if isinstance(core, dict) and "final_output" in core:
+                                    self.final_output = core["final_output"] or ""
+                    
+                    # 将图事件放入输出队列
+                    await self.output_queue.put(("graph_event", event))
+            else:
+                logger.info("🆕 使用新状态开始执行")
+                async for event in graph.astream(initial_state, context=context, config=config):
+                    # 收集 final_output
+                    for node_output in event.values():
+                        if isinstance(node_output, dict):
+                            if "final_output" in node_output:
+                                self.final_output = node_output["final_output"] or ""
+                            elif "core" in node_output:
+                                core = node_output.get("core", {})
+                                if isinstance(core, dict) and "final_output" in core:
+                                    self.final_output = core["final_output"] or ""
+                    
+                    # 将图事件放入输出队列
+                    await self.output_queue.put(("graph_event", event))
         except Exception as e:
-            logger.error(f"Graph execution error: {e}", exc_info=True)
+            logger.error(f"❌ Graph execution error: {e}", exc_info=True)
+            
+            # 🔥 记录错误
+            if session_id:
+                node_name = "unknown"
+                try:
+                    # 尝试从错误堆栈中提取节点名称
+                    import traceback
+                    tb_str = traceback.format_exc()
+                    # 简单的节点名称提取（可以改进）
+                    for line in tb_str.split('\n'):
+                        if '_node' in line or 'node' in line:
+                            node_name = line.split('_node')[0].split()[-1] if '_node' in line else 'unknown'
+                            break
+                except:
+                    pass
+                
+                await recovery_mgr.record_error(session_id, node_name, e)
+                
+                # 🔥 选择恢复策略
+                strategy = recovery_mgr.choose_recovery_strategy(session_id, e, node_name)
+                logger.info(f"🔧 选择恢复策略: {strategy.value}")
+                
+                # 🔥 尝试恢复
+                recovery_result = await recovery_mgr.recover_from_error(session_id, e, strategy)
+                
+                if recovery_result:
+                    logger.info(f"✅ 错误恢复成功: {recovery_result['strategy']}")
+                    # 推送恢复通知
+                    await self.output_queue.put(("sse", sse_event(
+                        "error_recovered",
+                        strategy=recovery_result['strategy'],
+                        message=f"已从错误中恢复（策略：{recovery_result['strategy']}）"
+                    )))
+                else:
+                    logger.error(f"❌ 错误恢复失败")
+            
             await self.output_queue.put(("error", str(e)))
         finally:
             self.graph_done = True

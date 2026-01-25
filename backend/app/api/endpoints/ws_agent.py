@@ -721,8 +721,16 @@ async def sse_event_generator(
     Yields:
         SSE 格式的事件字符串
     """
+    # 🔥 集成取消机制
+    from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+    cancel_mgr = get_cancellation_manager()
+    
+    # 创建取消令牌
+    cancel_token = cancel_mgr.create_token(session_id)
+    
     try:
         logger.info(f"Starting SSE stream: session={session_id}, user={user_id}")
+        logger.info(f"🔥 取消令牌已创建: {session_id}")
         
         # 🔥 设置当前session用于token统计
         from app.llm.token_tracker import get_token_tracker, set_current_session, clear_current_session
@@ -782,8 +790,15 @@ async def sse_event_generator(
         
         # 🔥 关键新增：检查是否在等待审批状态
         state = await graph.aget_state(config)
+        should_continue_from_approval = False
+        existing_plan = None
+        
         if state and state.values.get("core", {}).get("mode") == "awaiting_approval":
             logger.info(f"📋 检测到等待审批状态，处理用户输入: {user_input[:50]}...")
+            
+            # 🔥 保存当前计划数据
+            existing_plan = state.values.get("core", {}).get("high_level_plan", [])
+            logger.info(f"📋 保存现有计划: {len(existing_plan)} 步骤")
             
             # 处理用户审批响应
             result = await handle_plan_approval(
@@ -798,7 +813,8 @@ async def sse_event_generator(
                 logger.info("✅ 用户批准计划，恢复Graph执行")
                 # 🔥 推送确认消息给用户
                 yield sse_event("content", content="✅ 收到，正在按计划执行...\n\n")
-                # 继续执行（下面会调用 graph.astream）
+                # 🔥 标记需要继续执行（使用已有状态）
+                should_continue_from_approval = True
             
             elif result["action"] == "replan":
                 # 用户要求修改，推送新计划并等待
@@ -817,17 +833,23 @@ async def sse_event_generator(
                 yield sse_event("session_end", reason="user_rejected")
                 return
         
-        # 创建初始状态（不包含 db 和 user）
-        initial_state = create_initial_state(
-            user_input=user_input,
-            user_id=user_id,
-            session_id=session_id,
-            context=novel_context,
-            max_iterations=10
-        )
+        # 🔥 如果是从批准状态继续，使用已有状态；否则创建新状态
+        if should_continue_from_approval:
+            logger.info("🔄 使用已有状态继续执行（保留计划数据）")
+            initial_state = None  # 不需要创建新状态
+        else:
+            # 创建初始状态（不包含 db 和 user）
+            initial_state = create_initial_state(
+                user_input=user_input,
+                user_id=user_id,
+                session_id=session_id,
+                context=novel_context,
+                max_iterations=10
+            )
+            
+            # 🔥 将会话上下文放入 state（关键修复！）
+            initial_state["core"]["context_data"] = session_context_data.to_dict()
         
-        # 🔥 将会话上下文放入 state（关键修复！）
-        initial_state["core"]["context_data"] = session_context_data.to_dict()
         graph = get_agent_graph()
                 
         # 🔥 三流架构：不推送 session_start（不做兼容）
@@ -842,11 +864,16 @@ async def sse_event_generator(
         final_output = ""
         # 🔥 收集所有结构化数据
         structured_data = {
-            "plan": None,  # 计划数据
+            "plan": existing_plan if existing_plan else None,  # 🔥 如果是从批准继续，使用已有计划
             "subagent_logs": [],  # 子代理执行日志
             "tool_calls": [],  # 工具调用记录
             "internal_thoughts": []  # 内部思考
         }
+        
+        # 🔥 如果有已存在的计划，记录日志
+        if existing_plan:
+            logger.info(f"📋 使用已有计划数据: {len(existing_plan)} 步骤")
+            logger.info(f"   计划内容: {existing_plan}")
         
         # 导入 AgentContext
         from app.langgraph_agent.context import AgentContext
@@ -882,6 +909,13 @@ async def sse_event_generator(
             # 🔥 从流管理器实时获取 SSE 事件
             logger.info("🔥 [DEBUG_HTTP] 开始从stream_manager获取事件")
             async for event_str in stream_manager.stream():
+                # 🔥 检查取消状态
+                if cancel_mgr.is_cancelled(session_id):
+                    reason = cancel_mgr.get_cancel_reason(session_id)
+                    logger.info(f"⚠️  请求已取消: {session_id}, 原因: {reason}")
+                    yield sse_event("cancelled", reason=reason or "用户取消")
+                    break
+                
                 logger.info(f"🔥 [DEBUG_HTTP] Yielding to HTTP: {event_str[:100]}...")
                 
                 # 🔥 解析事件并收集结构化数据
@@ -968,16 +1002,16 @@ async def sse_event_generator(
                 
                 # 🔥 构建完整的消息数据（包含结构化数据）
                 message_data = {
-                    "role": "assistant",
-                    "content": final_output,
-                    "tokens_used": token_stats.total_tokens,
-                    "prompt_tokens": token_stats.prompt_tokens,
-                    "completion_tokens": token_stats.completion_tokens,
-                    "cache_hit_tokens": token_stats.cache_hit_tokens,
-                    "cache_miss_tokens": token_stats.cache_miss_tokens,
-                    "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
-                    "tokens_saved": token_stats.tokens_saved
-                }
+                        "role": "assistant",
+                        "content": final_output,
+                        "tokens_used": token_stats.total_tokens,
+                        "prompt_tokens": token_stats.prompt_tokens,
+                        "completion_tokens": token_stats.completion_tokens,
+                        "cache_hit_tokens": token_stats.cache_hit_tokens,
+                        "cache_miss_tokens": token_stats.cache_miss_tokens,
+                        "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
+                        "tokens_saved": token_stats.tokens_saved
+                    }
                 
                 # 🔥 添加结构化数据（如果存在）
                 if structured_data["plan"]:
@@ -1036,6 +1070,8 @@ async def sse_event_generator(
             clear_current_session()
         except Exception as cleanup_error:
             logger.warning(f"Token tracker cleanup error: {cleanup_error}")
+        # 🔥 清理取消令牌
+        cancel_mgr.cleanup(session_id)
         logger.debug(f"Cleaned up context for session: {session_id}")
 
 
@@ -1197,6 +1233,252 @@ async def delete_chat_session(
         
     except Exception as e:
         logger.error(f"Delete session error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_session(
+    session_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    取消正在执行的会话
+    
+    Response:
+    {
+        "session_id": "session_123",
+        "cancelled": true,
+        "reason": "用户取消"
+    }
+    """
+    try:
+        from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+        
+        cancel_mgr = get_cancellation_manager()
+        cancel_mgr.cancel(session_id, "用户取消")
+        
+        logger.info(f"✅ 会话已取消: {session_id}, user: {current_user.id}")
+        
+        return {
+            "session_id": session_id,
+            "cancelled": True,
+            "reason": "用户取消"
+        }
+        
+    except Exception as e:
+        logger.error(f"Cancel session error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 状态版本管理端点 ====================
+
+@router.get("/sessions/{session_id}/versions")
+async def list_session_versions(
+    session_id: str,
+    limit: int = Query(10, description="返回的最大版本数"),
+    savepoints_only: bool = Query(False, description="是否只返回保存点"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    列出会话的状态版本历史
+    
+    Response:
+    {
+        "session_id": "session_123",
+        "versions": [
+            {
+                "checkpoint_id": "abc123",
+                "created_at": "2024-01-01T12:00:00",
+                "metadata": {...},
+                "is_savepoint": false
+            }
+        ],
+        "total": 10
+    }
+    """
+    try:
+        from app.langgraph_agent.state_version_manager import get_state_version_manager
+        
+        version_mgr = get_state_version_manager()
+        versions = await version_mgr.list_versions(
+            thread_id=session_id,
+            limit=limit,
+            include_savepoints_only=savepoints_only
+        )
+        
+        # 格式化版本信息
+        versions_data = []
+        for v in versions:
+            versions_data.append({
+                "checkpoint_id": v.checkpoint_id,
+                "parent_checkpoint_id": v.parent_checkpoint_id,
+                "created_at": v.created_at.isoformat(),
+                "metadata": v.metadata,
+                "is_savepoint": "savepoint" in v.metadata,
+                "next_nodes": v.next_nodes
+            })
+        
+        logger.info(f"📋 列出版本历史: {session_id}, 共 {len(versions)} 个版本")
+        
+        return {
+            "session_id": session_id,
+            "versions": versions_data,
+            "total": len(versions_data)
+        }
+        
+    except Exception as e:
+        logger.error(f"List versions error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/sessions/{session_id}/versions/{checkpoint_id}/rollback")
+async def rollback_to_version(
+    session_id: str,
+    checkpoint_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    回滚到指定版本
+    
+    Response:
+    {
+        "session_id": "session_123",
+        "checkpoint_id": "abc123",
+        "rolled_back": true
+    }
+    """
+    try:
+        from app.langgraph_agent.state_version_manager import get_state_version_manager
+        
+        version_mgr = get_state_version_manager()
+        snapshot = await version_mgr.rollback_to_version(session_id, checkpoint_id)
+        
+        if not snapshot:
+            raise HTTPException(status_code=404, detail="版本不存在")
+        
+        logger.info(f"🔄 回滚到版本: {session_id} -> {checkpoint_id}")
+        
+        return {
+            "session_id": session_id,
+            "checkpoint_id": checkpoint_id,
+            "rolled_back": True,
+            "created_at": snapshot.created_at.isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Rollback error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/sessions/{session_id}/savepoints")
+async def create_savepoint(
+    session_id: str,
+    request: Request,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    创建保存点
+    
+    Request Body:
+    {
+        "name": "重要节点",
+        "description": "完成第一章生成"
+    }
+    
+    Response:
+    {
+        "session_id": "session_123",
+        "checkpoint_id": "abc123",
+        "name": "重要节点",
+        "created": true
+    }
+    """
+    try:
+        body = await request.json()
+        name = body.get("name", "")
+        description = body.get("description")
+        
+        if not name:
+            raise HTTPException(status_code=400, detail="保存点名称不能为空")
+        
+        from app.langgraph_agent.state_version_manager import get_state_version_manager
+        
+        version_mgr = get_state_version_manager()
+        checkpoint_id = await version_mgr.create_savepoint(
+            thread_id=session_id,
+            name=name,
+            description=description
+        )
+        
+        if not checkpoint_id:
+            raise HTTPException(status_code=404, detail="当前状态不存在")
+        
+        logger.info(f"💾 创建保存点: {session_id} -> {name}")
+        
+        return {
+            "session_id": session_id,
+            "checkpoint_id": checkpoint_id,
+            "name": name,
+            "created": True
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Create savepoint error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/sessions/{session_id}/savepoints")
+async def list_savepoints(
+    session_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    列出所有保存点
+    
+    Response:
+    {
+        "session_id": "session_123",
+        "savepoints": [
+            {
+                "checkpoint_id": "abc123",
+                "name": "重要节点",
+                "description": "完成第一章生成",
+                "created_at": "2024-01-01T12:00:00"
+            }
+        ],
+        "total": 5
+    }
+    """
+    try:
+        from app.langgraph_agent.state_version_manager import get_state_version_manager
+        
+        version_mgr = get_state_version_manager()
+        savepoints = await version_mgr.list_savepoints(thread_id=session_id)
+        
+        # 格式化保存点信息
+        savepoints_data = []
+        for sp in savepoints:
+            savepoints_data.append({
+                "checkpoint_id": sp.checkpoint_id,
+                "name": sp.metadata.get("savepoint", ""),
+                "description": sp.metadata.get("savepoint_description"),
+                "created_at": sp.metadata.get("savepoint_created_at")
+            })
+        
+        logger.info(f"📋 列出保存点: {session_id}, 共 {len(savepoints)} 个")
+        
+        return {
+            "session_id": session_id,
+            "savepoints": savepoints_data,
+            "total": len(savepoints_data)
+        }
+        
+    except Exception as e:
+        logger.error(f"List savepoints error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

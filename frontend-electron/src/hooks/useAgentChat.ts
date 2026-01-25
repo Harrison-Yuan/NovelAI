@@ -110,6 +110,30 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
                     }
                 }
 
+                // 🔥 处理取消事件
+                if (event.type === 'cancelled') {
+                    setIsStreaming(false);
+                    dispatch({ 
+                        type: 'APPEND_CONTENT', 
+                        payload: '\n\n⚠️ 操作已取消' 
+                    });
+                    if (options.onMessageComplete) {
+                        const currentState = stateRef.current;
+                        options.onMessageComplete(
+                            currentState.content + '\n\n⚠️ 操作已取消',
+                            undefined
+                        );
+                    }
+                }
+
+                // 🔥 处理错误恢复事件
+                if (event.type === 'error_recovered') {
+                    dispatch({ 
+                        type: 'APPEND_CONTENT', 
+                        payload: `\n\n✅ 已从错误中恢复（策略：${event.strategy}）\n\n` 
+                    });
+                }
+
                 // 处理错误
                 if (event.type === 'error') {
                     setIsStreaming(false);

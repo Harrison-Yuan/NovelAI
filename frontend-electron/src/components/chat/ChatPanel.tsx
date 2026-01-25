@@ -5,16 +5,20 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
+import { VersionHistoryDialog } from './VersionHistoryDialog'
 import type { ChatMessage } from '@/types/chat.types'
-import { getChatHistory, getChatSessions } from '@/api/chat.api'
+import { getChatHistory, getChatSessions, chatApi } from '@/api/chat.api'
 import {
   Send,
   Plus,
   Loader2,
   Sparkles,
   History,
+  StopCircle,
+  Clock,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
 export function ChatPanel() {
@@ -29,9 +33,12 @@ export function ChatPanel() {
   } = useChatStore()
 
   const { currentNovel, currentChapter } = useNovelStore()
+  const { toast } = useToast()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
 
   // 为历史消息添加折叠状态控制
   const handleToggleThinking = (messageId: string) => {
@@ -278,6 +285,30 @@ export function ChatPanel() {
     }
   }
 
+  // 🔥 取消当前请求
+  const handleCancel = async () => {
+    if (!currentSessionId || !isStreaming) return
+
+    setIsCancelling(true)
+    try {
+      await chatApi.cancelSession(currentSessionId)
+      toast({
+        title: '已取消',
+        description: '当前操作已取消',
+      })
+      console.log('✅ 请求已取消:', currentSessionId)
+    } catch (error) {
+      console.error('取消请求失败:', error)
+      toast({
+        title: '取消失败',
+        description: '无法取消当前操作',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsCancelling(false)
+    }
+  }
+
   return (
     <div className="w-80 bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
@@ -289,7 +320,6 @@ export function ChatPanel() {
           <span className="text-sm font-semibold">妙笔生花</span>
         </div>
         <div className="flex items-center gap-1">
-
           <Button
             variant="ghost"
             size="icon"
@@ -308,15 +338,17 @@ export function ChatPanel() {
           >
             <History className="h-4 w-4" />
           </Button>
-          {/* <Button
+          {/* 🔥 版本历史按钮 */}
+          <Button
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            onClick={toggleChatPanel}
-            title="关闭助手"
+            title="版本历史"
+            onClick={() => setVersionHistoryOpen(true)}
+            disabled={!currentSessionId}
           >
-            <X className="h-4 w-4" />
-          </Button> */}
+            <Clock className="h-4 w-4" />
+          </Button>
         </div>
       </div>
 
@@ -327,6 +359,13 @@ export function ChatPanel() {
         currentSessionId={currentSessionId}
         onSessionChange={handleSessionChange}
         onNewSession={handleNewSession}
+      />
+
+      {/* 🔥 版本历史对话框 */}
+      <VersionHistoryDialog
+        open={versionHistoryOpen}
+        onOpenChange={setVersionHistoryOpen}
+        sessionId={currentSessionId}
       />
 
       {/* 消息列表 - Cursor 风格 */}
@@ -389,34 +428,48 @@ export function ChatPanel() {
 
       {/* 输入框 - Cursor 风格 */}
       <div className="border-t bg-background p-3">
-        <div className="relative">
+        <div className="flex items-center gap-2">
           <textarea
             ref={textareaRef}
             value={currentInput}
             onChange={(e) => setCurrentInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask AI anything... (⏎ to send)"
-            className="w-full min-h-[44px] max-h-[200px] resize-none rounded-xl border bg-muted/30 px-4 py-3 pr-12 text-[13px] placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-transparent transition-all chat-textarea"
+            className="flex-1 min-h-[44px] max-h-[200px] resize-none rounded-xl border bg-muted/30 px-4 py-3 text-[13px] placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-transparent transition-all chat-textarea"
             disabled={isStreaming}
             rows={1}
           />
-          <Button
-            onClick={handleSend}
-            disabled={!currentInput.trim() || isStreaming}
-            size="icon"
-            className={cn(
-              'absolute right-2 bottom-2 h-8 w-8 rounded-lg transition-all chat-button',
-              currentInput.trim() && !isStreaming
-                ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
-                : 'bg-muted hover:bg-muted'
-            )}
-          >
-            {isStreaming ? (
-              <Loader2 className="h-4 w-4 loading-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-          </Button>
+          {/* 🔥 根据状态切换发送/取消按钮 - 使用 flex 布局自动居中 */}
+          {isStreaming ? (
+            <Button
+              onClick={handleCancel}
+              disabled={isCancelling}
+              size="icon"
+              className="h-10 w-10 rounded-lg transition-all bg-transparent hover:bg-red-50 text-red-600 flex-shrink-0"
+              title="取消"
+            >
+              {isCancelling ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <StopCircle className="h-5 w-5" />
+              )}
+            </Button>
+          ) : (
+            <Button
+              onClick={handleSend}
+              disabled={!currentInput.trim()}
+              size="icon"
+              className={cn(
+                'h-10 w-10 rounded-lg transition-all chat-button flex-shrink-0',
+                currentInput.trim()
+                  ? 'bg-transparent hover:bg-blue-50 text-blue-600'
+                  : 'bg-transparent text-gray-400'
+              )}
+              title="发送"
+            >
+              <Send className="h-5 w-5" />
+            </Button>
+          )}
         </div>
         <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground/60">
           <span>⇧⏎ for new line</span>

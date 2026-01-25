@@ -135,5 +135,98 @@ export const chatApi = {
     } finally {
       reader.releaseLock()
     }
+  },
+
+  /**
+   * 取消正在执行的会话
+   */
+  async cancelSession(sessionId: string): Promise<{ cancelled: boolean; reason: string }> {
+    const response = await apiClient.post(`/api/ws-agent/sessions/${sessionId}/cancel`)
+    return response.data
+  },
+
+  /**
+   * 列出会话的版本历史
+   */
+  async listVersions(
+    sessionId: string,
+    limit: number = 10,
+    savepointsOnly: boolean = false
+  ): Promise<{
+    session_id: string
+    versions: Array<{
+      checkpoint_id: string
+      parent_checkpoint_id: string | null
+      created_at: string
+      metadata: Record<string, any>
+      is_savepoint: boolean
+      next_nodes: string[]
+    }>
+    total: number
+  }> {
+    const response = await apiClient.get(
+      `/api/ws-agent/sessions/${sessionId}/versions`,
+      {
+        params: { limit, savepoints_only: savepointsOnly }
+      }
+    )
+    return response.data
+  },
+
+  /**
+   * 回滚到指定版本
+   */
+  async rollbackToVersion(
+    sessionId: string,
+    checkpointId: string
+  ): Promise<{
+    session_id: string
+    checkpoint_id: string
+    rolled_back: boolean
+    created_at: string
+  }> {
+    const response = await apiClient.post(
+      `/api/ws-agent/sessions/${sessionId}/versions/${checkpointId}/rollback`
+    )
+    return response.data
+  },
+
+  /**
+   * 创建保存点
+   */
+  async createSavepoint(
+    sessionId: string,
+    name: string,
+    description?: string
+  ): Promise<{
+    session_id: string
+    checkpoint_id: string
+    name: string
+    created: boolean
+  }> {
+    const response = await apiClient.post(
+      `/api/ws-agent/sessions/${sessionId}/savepoints`,
+      { name, description }
+    )
+    return response.data
+  },
+
+  /**
+   * 列出所有保存点
+   */
+  async listSavepoints(sessionId: string): Promise<{
+    session_id: string
+    savepoints: Array<{
+      checkpoint_id: string
+      name: string
+      description?: string
+      created_at: string
+    }>
+    total: number
+  }> {
+    const response = await apiClient.get(
+      `/api/ws-agent/sessions/${sessionId}/savepoints`
+    )
+    return response.data
   }
 }
