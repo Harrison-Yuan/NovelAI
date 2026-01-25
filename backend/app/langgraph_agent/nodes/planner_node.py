@@ -130,10 +130,17 @@ async def planner_node(
     
     # 🔥 3. 推送计划到前端（三流架构 - Plan Stream）
     from app.langgraph_agent.sse_helper import push_plan_generated
+    
+    logger.info(f"📤 [PLANNER] 准备推送计划到前端")
+    logger.info(f"📤 [PLANNER] 计划步骤数: {len(high_level_plan)}")
+    logger.info(f"📤 [PLANNER] 计划内容: {high_level_plan}")
+    
     await push_plan_generated(
         plan=high_level_plan,
         reasoning=f"根据任务复杂度 {complexity}，制定了 {len(high_level_plan)} 个步骤的执行计划"
     )
+    
+    logger.info(f"✅ [PLANNER] 计划已推送到SSE队列")
     
     # 4. 更新状态，标记等待用户批准
     updated_state = update_core(state,

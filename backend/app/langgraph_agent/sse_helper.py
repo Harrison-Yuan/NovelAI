@@ -856,6 +856,7 @@ async def push_plan_generated(
     
     logger.info(f"📋 [PLAN_STREAM] 准备推送计划事件：{len(plan)} 个步骤")
     logger.info(f"📋 [PLAN_STREAM] 事件数据: {event_data}")
+    logger.info(f"📋 [PLAN_STREAM] SSE队列状态: {_sse_queue is not None}")
     
     await push_sse_event("plan_generated", event_data)
     

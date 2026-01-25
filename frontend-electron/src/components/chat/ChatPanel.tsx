@@ -381,14 +381,22 @@ export function ChatPanel() {
                 state.subagentLogs.length > 0 ||
                 state.content;
 
+              console.log('🔥 [ChatPanel] isStreaming:', isStreaming);
+              console.log('🔥 [ChatPanel] state.generatedPlan:', state.generatedPlan);
+              console.log('🔥 [ChatPanel] state.waitingForApproval:', state.waitingForApproval);
+              console.log('🔥 [ChatPanel] shouldRender:', shouldRender);
+
               return shouldRender && (
                 <div className="px-4 space-y-3">
                   {/* 计划卡片 */}
                   {state.generatedPlan && state.generatedPlan.length > 0 && (
-                    <PlanCard
-                      plan={state.generatedPlan}
-                      waitingForApproval={state.waitingForApproval}
-                    />
+                    <>
+                      {console.log('🔥 [ChatPanel] 渲染 PlanCard')}
+                      <PlanCard
+                        plan={state.generatedPlan}
+                        waitingForApproval={state.waitingForApproval}
+                      />
+                    </>
                   )}
 
                   {/* Subagent 执行日志 */}

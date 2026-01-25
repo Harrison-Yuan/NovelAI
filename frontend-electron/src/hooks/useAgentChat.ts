@@ -34,6 +34,8 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
             dispatch({ type: 'RESET' });
 
             await chatApi.sendMessage(message, context, (event) => {
+                console.log('📥 [useAgentChat] 收到SSE事件:', event.type, event);
+                
                 // 创建 MessageEvent 对象
                 const messageEvent = new MessageEvent(event.type, {
                     data: JSON.stringify(event)
@@ -41,6 +43,8 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
 
                 // 使用统一的事件处理函数
                 handleSSEEvent(messageEvent, dispatch);
+                
+                console.log('✅ [useAgentChat] 事件已分发到reducer');
 
                 // 处理session_end
                 if (event.type === 'session_end') {
