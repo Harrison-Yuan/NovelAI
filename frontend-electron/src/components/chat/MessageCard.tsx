@@ -32,6 +32,18 @@ export function MessageCard({ message }: MessageCardProps) {
     tokens_saved = 0
   } = message
 
+  // 🔥 如果没有任何可显示的内容，返回 null
+  const hasContent = content || 
+    (message.taskCard) || 
+    (message.executionBlocks && message.executionBlocks.length > 0) ||
+    (message.progress && message.progress.total > 0) ||
+    (message.artifact) ||
+    (phases && phases.length > 0);
+
+  if (!hasContent) {
+    return null;
+  }
+
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">

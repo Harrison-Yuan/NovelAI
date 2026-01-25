@@ -154,7 +154,11 @@ async def llm_understand_intent(
 """
     
     try:
-        response = await llm_client.ainvoke(prompt)
+        from app.llm.base import Message
+        
+        # 使用 chat 方法而不是 ainvoke
+        messages = [Message(role="user", content=prompt)]
+        response = await llm_client.chat(messages)
         result = parse_llm_response(response.content)
         
         logger.info(f"🤖 [Intent LLM] 意图: {result['intent']}")

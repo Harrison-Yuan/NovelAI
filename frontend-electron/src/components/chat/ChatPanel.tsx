@@ -375,28 +375,28 @@ export function ChatPanel() {
             ))}
 
             {/* 当前流式消息 - 三流架构版本 */}
-            {/* 只在流式进行中显示，完成后隐藏（避免重复） */}
-            {isStreaming && (() => {
-              const shouldRender = (state.generatedPlan && state.generatedPlan.length > 0) ||
+            {/* 🔥 修复：等待审批的计划即使在非流式状态下也要显示 */}
+            {(() => {
+              // 如果正在等待审批，即使不在流式状态也要显示
+              const shouldRenderPlan = state.waitingForApproval && state.generatedPlan && state.generatedPlan.length > 0;
+              
+              // 如果在流式状态，显示所有内容
+              const shouldRenderStreaming = isStreaming && (
+                (state.generatedPlan && state.generatedPlan.length > 0) ||
                 state.subagentLogs.length > 0 ||
-                state.content;
+                state.content
+              );
 
-              console.log('🔥 [ChatPanel] isStreaming:', isStreaming);
-              console.log('🔥 [ChatPanel] state.generatedPlan:', state.generatedPlan);
-              console.log('🔥 [ChatPanel] state.waitingForApproval:', state.waitingForApproval);
-              console.log('🔥 [ChatPanel] shouldRender:', shouldRender);
+              const shouldRender = shouldRenderPlan || shouldRenderStreaming;
 
               return shouldRender && (
                 <div className="px-4 space-y-3">
                   {/* 计划卡片 */}
                   {state.generatedPlan && state.generatedPlan.length > 0 && (
-                    <>
-                      {console.log('🔥 [ChatPanel] 渲染 PlanCard')}
-                      <PlanCard
-                        plan={state.generatedPlan}
-                        waitingForApproval={state.waitingForApproval}
-                      />
-                    </>
+                    <PlanCard
+                      plan={state.generatedPlan}
+                      waitingForApproval={state.waitingForApproval}
+                    />
                   )}
 
                   {/* Subagent 执行日志 */}
@@ -433,8 +433,8 @@ export function ChatPanel() {
                     </>
                   )}
 
-                  {/* 内容输出 */}
-                  {state.content && (
+                  {/* 内容输出 - 只有当有实际内容时才显示 */}
+                  {state.content && state.content.trim() && (
                     <MessageCard
                       message={{
                         id: 'streaming',

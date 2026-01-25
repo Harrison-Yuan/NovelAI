@@ -232,19 +232,12 @@ export type AgentAction =
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
         case 'PLAN_GENERATED':
-            console.log('🔥 [REDUCER] PLAN_GENERATED:', action.event);
-            console.log('🔥 [REDUCER] plan:', action.event.plan);
-            console.log('🔥 [REDUCER] requires_approval:', action.event.requires_approval);
-            
-            const newState = {
+            return {
                 ...state,
                 generatedPlan: action.event.plan,
                 waitingForApproval: action.event.requires_approval,
                 planApproved: false,
             };
-            
-            console.log('🔥 [REDUCER] 新状态:', newState);
-            return newState;
 
         case 'PLAN_APPROVED':
             return {
