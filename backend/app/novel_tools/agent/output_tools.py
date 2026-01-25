@@ -57,7 +57,9 @@ async def read_tool_output_tool(
                 error="项目未打开"
             )
         
-        output_dir = project_path / ".novelai" / "tool_outputs"
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        output_dir = StorageConfig.get_tool_outputs_dir(project_path)
         file_path = output_dir / file_name
         
         if not file_path.exists():
@@ -176,7 +178,9 @@ async def list_tool_outputs_tool(
                 error="项目未打开"
             )
         
-        output_dir = project_path / ".novelai" / "tool_outputs"
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        output_dir = StorageConfig.get_tool_outputs_dir(project_path)
         
         if not output_dir.exists():
             return ToolResult(

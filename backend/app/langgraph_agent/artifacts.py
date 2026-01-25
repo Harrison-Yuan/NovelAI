@@ -130,7 +130,9 @@ class ArtifactStore:
     
     def _get_tasks_dir(self, session_id: str) -> Path:
         """获取任务目录"""
-        tasks_dir = self.project_path / ".novelai" / "tasks" / session_id
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        tasks_dir = StorageConfig.get_tasks_dir(self.project_path) / session_id
         tasks_dir.mkdir(parents=True, exist_ok=True)
         return tasks_dir
     

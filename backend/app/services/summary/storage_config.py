@@ -99,9 +99,16 @@ class StorageConfig:
     
     @staticmethod
     def get_chat_history_dir(project_path: Path) -> Path:
-        """获取聊天历史目录（已废弃，使用 get_agent_sessions_dir）"""
-        # 兼容旧代码，重定向到 agent/sessions
-        return StorageConfig.get_agent_sessions_dir(project_path)
+        """
+        获取聊天历史目录
+        
+        统一使用 .novelai/agent/sessions/ 目录
+        每个会话保存为单个 JSON 文件：{session_id}.json
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        sessions_dir = storage_dir / "agent" / "sessions"
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        return sessions_dir
     
     @staticmethod
     def get_tasks_dir(project_path: Path) -> Path:
@@ -188,19 +195,16 @@ class StorageConfig:
     
     @staticmethod
     def get_agent_sessions_dir(project_path: Path) -> Path:
-        """获取 Agent Session 存储目录"""
+        """
+        获取 Agent Session 存储目录
+        
+        统一使用 .novelai/agent/sessions/ 目录
+        每个会话保存为单个 JSON 文件：{session_id}.json
+        """
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        agent_dir = storage_dir / "agent" / "sessions"
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        return agent_dir
-    
-    @staticmethod
-    def get_agent_session_dir(project_path: Path, session_id: str) -> Path:
-        """获取单个 Agent Session 目录"""
-        sessions_dir = StorageConfig.get_agent_sessions_dir(project_path)
-        session_dir = sessions_dir / session_id
-        session_dir.mkdir(parents=True, exist_ok=True)
-        return session_dir
+        sessions_dir = storage_dir / "agent" / "sessions"
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        return sessions_dir
     
     @staticmethod
     def get_agent_plans_dir(project_path: Path) -> Path:

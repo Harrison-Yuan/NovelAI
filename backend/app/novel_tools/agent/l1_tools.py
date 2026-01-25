@@ -50,7 +50,10 @@ async def query_chapter_l1_data(
             )
         
         # 2. 读取 L1 JSON 文件
-        l1_file = project_path / ".novelai" / "l1_data" / f"{chapter_id}.json"
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        l1_dir = StorageConfig.get_l1_data_dir(project_path)
+        l1_file = l1_dir / f"{chapter_id}.json"
         
         if not l1_file.exists():
             return ToolResult(

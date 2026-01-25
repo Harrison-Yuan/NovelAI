@@ -59,7 +59,9 @@ async def search_chat_history_tool(
             )
         
         project_path = project_context.get_project_path()
-        history_dir = project_path / ".novelai" / "chat_history"
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        history_dir = StorageConfig.get_chat_history_dir(project_path)
         
         if not history_dir.exists():
             return ToolResult(
@@ -221,8 +223,10 @@ async def read_chat_history_tool(
             )
         
         project_path = project_context.get_project_path()
-        # 🔥 修复：使用 .json 格式
-        history_file = project_path / ".novelai" / "chat_history" / f"{session_id}.json"
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        history_dir = StorageConfig.get_chat_history_dir(project_path)
+        history_file = history_dir / f"{session_id}.json"
         
         if not history_file.exists():
             return ToolResult(

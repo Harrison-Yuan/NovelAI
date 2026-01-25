@@ -52,7 +52,9 @@ class IntermediateStateManager:
         # 🔥 确定缓存根目录
         if resolved_project_path:
             # 存储到项目目录下
-            cache_root = Path(resolved_project_path) / ".novelai" / "cache" / "sessions"
+            # 🔥 使用 StorageConfig 获取路径
+            from app.services.summary.storage_config import StorageConfig
+            cache_root = StorageConfig.get_cache_dir(Path(resolved_project_path)) / "sessions"
             logger.debug(f"📁 使用项目目录缓存: {cache_root}")
         else:
             # 回退到用户主目录

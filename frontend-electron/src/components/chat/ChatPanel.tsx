@@ -90,14 +90,39 @@ export function ChatPanel() {
   // 初始化会话 - 自动加载最后一次会话
   useEffect(() => {
     const initializeSession = async () => {
-      // 如果已经有 currentSessionId,不需要初始化
-      if (currentSessionId) return
-
       // 如果没有打开项目,不初始化
       if (!currentNovel?.id) return
 
       try {
-        // 获取会话列表
+        // 🔥 如果已经有 currentSessionId（页面刷新恢复），直接加载该会话的历史
+        if (currentSessionId) {
+          console.log('🔄 检测到已有会话ID，加载历史:', currentSessionId)
+          const historyResponse = await getChatHistory(currentSessionId)
+          if (historyResponse.success && historyResponse.data.messages.length > 0) {
+            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
+              id: `${currentSessionId}_${index}`,
+              role: msg.role,
+              content: msg.content,
+              timestamp: msg.timestamp,
+              tokens_used: msg.tokens_used,
+              prompt_tokens: msg.prompt_tokens,
+              completion_tokens: msg.completion_tokens,
+              cache_hit_tokens: msg.cache_hit_tokens,
+              cache_hit_rate: msg.cache_hit_rate,
+              tokens_saved: msg.tokens_saved,
+              plan: msg.plan,
+              subagent_logs: msg.subagent_logs,
+              tool_calls: msg.tool_calls,
+              internal_thoughts: msg.internal_thoughts,
+              isStreaming: false
+            }))
+            setMessages(historyMessages)
+            console.log('✅ 已恢复会话历史:', historyMessages.length, '条消息')
+          }
+          return
+        }
+
+        // 如果没有 currentSessionId，获取最后一次会话
         const response = await getChatSessions()
         if (response.success && response.data.sessions.length > 0) {
           // 获取最后一次会话(已按updated_at倒序排列)
@@ -146,45 +171,10 @@ export function ChatPanel() {
     }
 
     initializeSession()
-  }, [currentSessionId, currentNovel?.id, createSession])
+  }, [currentNovel?.id, createSession])
 
-  // 加载对话历史(当手动切换会话时)
-  useEffect(() => {
-    const loadHistory = async () => {
-      if (!currentSessionId) return
-
-      try {
-        const response = await getChatHistory(currentSessionId)
-        if (response.success && response.data.messages.length > 0) {
-          // 转换历史消息为 ChatMessage 格式
-          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `${currentSessionId}_${index}`,  // 🔥 使用 session_id + index 确保唯一
-            role: msg.role,
-            content: msg.content,
-            timestamp: msg.timestamp,
-            // 🔥 Token统计
-            tokens_used: msg.tokens_used,
-            prompt_tokens: msg.prompt_tokens,
-            completion_tokens: msg.completion_tokens,
-            cache_hit_tokens: msg.cache_hit_tokens,
-            cache_hit_rate: msg.cache_hit_rate,
-            tokens_saved: msg.tokens_saved,
-            // 🔥 结构化数据（计划、子代理日志、工具调用）
-            plan: msg.plan,
-            subagent_logs: msg.subagent_logs,
-            tool_calls: msg.tool_calls,
-            internal_thoughts: msg.internal_thoughts,
-            isStreaming: false
-          }))
-          setMessages(historyMessages)
-        }
-      } catch (error) {
-        console.error('加载对话历史失败:', error)
-      }
-    }
-
-    loadHistory()
-  }, [currentSessionId])
+  // 🔥 移除这个 useEffect，因为历史加载已经在 initializeSession 中处理
+  // 避免重复加载和依赖循环问题
 
   // 自动调整 textarea 高度
   useEffect(() => {

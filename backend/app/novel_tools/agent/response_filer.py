@@ -62,9 +62,9 @@ def file_large_response(
         if not project_path:
             return {"filed": False, "reason": "项目未打开"}
         
-        # 确保目录存在
-        output_dir = project_path / ".novelai" / "tool_outputs"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        # 🔥 使用 StorageConfig 获取路径
+        from app.services.summary.storage_config import StorageConfig
+        output_dir = StorageConfig.get_tool_outputs_dir(project_path)
         
         # 生成文件名
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
