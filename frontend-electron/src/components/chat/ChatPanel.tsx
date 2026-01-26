@@ -64,6 +64,12 @@ export function ChatPanel() {
     streamingMessage  // 🔥 新增：统一格式的流式消息
   } = useAgentChat({
     onMessageComplete: (content, tokenStats) => {
+      // 🔥 只有当有实际内容时才添加消息（避免空消息导致 undefined 显示）
+      if (!content || content.trim().length === 0) {
+        console.log('⚠️ 跳过空消息，不添加到历史记录')
+        return
+      }
+
       const newMessage = {
         id: `msg_${Date.now()}`,
         role: 'assistant' as const,
