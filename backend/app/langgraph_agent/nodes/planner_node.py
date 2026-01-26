@@ -85,10 +85,11 @@ async def planner_node(
     Planner Node - 总战略规划节点
     
     流程：
-    1. 评估任务复杂度
-    2. 简单任务：直接生成单步计划
-    3. 复杂任务：使用 LLM 进行战略规划
-    4. 输出高层计划（high_level_plan）
+    1. 推送"正在分析"状态
+    2. 评估任务复杂度
+    3. 简单任务：直接生成单步计划
+    4. 复杂任务：推送"正在生成计划"状态，使用 LLM 进行战略规划
+    5. 输出高层计划（high_level_plan）
     
     Args:
         state: 当前状态
@@ -104,8 +105,9 @@ async def planner_node(
     session_id = core["session_id"]
     novel_context = core.get("novel_context", {})
     
-    # 🔥 三流架构：不推送 status 事件（不做兼容）
-    # 前端通过 plan_generated 事件判断开始
+    # 🔥 推送"正在分析"状态，改善用户体验
+    from app.langgraph_agent.sse_helper import push_status
+    await push_status("analyzing", "🤔 正在分析您的请求...")
     
     # 1. 评估任务复杂度
     complexity = assess_complexity(user_input, novel_context)
@@ -115,16 +117,16 @@ async def planner_node(
     if complexity == "simple":
         # 简单任务：直接生成单步计划
         high_level_plan = await _create_simple_plan(user_input, novel_context)
-        # 🔥 不推送 status（不做兼容）
     else:
         # 复杂任务：使用 LLM 进行战略规划
-        # 🔥 不推送 mode_change（不做兼容）
+        # 🔥 推送"正在生成计划"状态
+        await push_status("planning", "📋 正在生成执行计划...")
+        
         high_level_plan = await _create_strategic_plan(
             user_input, 
             novel_context,
             complexity
         )
-        # 🔥 不推送 status（不做兼容）
     
     logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤")
     

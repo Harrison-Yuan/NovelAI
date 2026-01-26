@@ -996,46 +996,56 @@ async def sse_event_generator(
         
         # ✅ 保存AI回复到项目本地文件（包含结构化数据）
         work_id = project_context.get_work_id()
-        if work_id and final_output:
+        if work_id:  # 🔥 移除 `and final_output` 条件，只要有结构化数据就保存
             try:
-                logger.info(f"💾 保存AI回复: session_id={session_id}, 长度={len(final_output)}")
-                
                 # 🔥 构建完整的消息数据（包含结构化数据）
                 message_data = {
-                        "role": "assistant",
-                        "content": final_output,
-                        "tokens_used": token_stats.total_tokens,
-                        "prompt_tokens": token_stats.prompt_tokens,
-                        "completion_tokens": token_stats.completion_tokens,
-                        "cache_hit_tokens": token_stats.cache_hit_tokens,
-                        "cache_miss_tokens": token_stats.cache_miss_tokens,
-                        "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
-                        "tokens_saved": token_stats.tokens_saved
-                    }
+                    "role": "assistant",
+                    "content": final_output or "",  # 🔥 允许空内容
+                    "tokens_used": token_stats.total_tokens,
+                    "prompt_tokens": token_stats.prompt_tokens,
+                    "completion_tokens": token_stats.completion_tokens,
+                    "cache_hit_tokens": token_stats.cache_hit_tokens,
+                    "cache_miss_tokens": token_stats.cache_miss_tokens,
+                    "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
+                    "tokens_saved": token_stats.tokens_saved
+                }
                 
                 # 🔥 添加结构化数据（如果存在）
+                has_structured_data = False
+                
                 if structured_data["plan"]:
                     message_data["plan"] = structured_data["plan"]
                     logger.info(f"   - 保存计划: {len(structured_data['plan'])} 步骤")
+                    has_structured_data = True
                 
                 if structured_data["subagent_logs"]:
                     message_data["subagent_logs"] = structured_data["subagent_logs"]
                     logger.info(f"   - 保存子代理日志: {len(structured_data['subagent_logs'])} 条")
+                    has_structured_data = True
                 
                 if structured_data["tool_calls"]:
                     message_data["tool_calls"] = structured_data["tool_calls"]
                     logger.info(f"   - 保存工具调用: {len(structured_data['tool_calls'])} 条")
+                    has_structured_data = True
                 
                 if structured_data["internal_thoughts"]:
                     message_data["internal_thoughts"] = structured_data["internal_thoughts"]
                     logger.info(f"   - 保存内部思考: {len(structured_data['internal_thoughts'])} 条")
+                    has_structured_data = True
                 
-                # 保存到文件
-                project_context.save_chat_message(
-                    session_id=session_id,
-                    message=message_data
-                )
-                logger.info(f"✅ AI回复已保存（包含结构化数据）")
+                # 🔥 只有当有内容或有结构化数据时才保存
+                if final_output or has_structured_data:
+                    logger.info(f"💾 保存AI回复: session_id={session_id}, 内容长度={len(final_output)}, 有结构化数据={has_structured_data}")
+                    
+                    # 保存到文件
+                    project_context.save_chat_message(
+                        session_id=session_id,
+                        message=message_data
+                    )
+                    logger.info(f"✅ AI回复已保存（包含结构化数据）")
+                else:
+                    logger.info(f"⚠️  跳过保存：无内容且无结构化数据")
             except Exception as save_error:
                 logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
         

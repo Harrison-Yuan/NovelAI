@@ -1,7 +1,18 @@
 """
 SSE 事件推送辅助模块
 
-基于 Cursor 的"流式结构化"思想
+多流结构化 SSE 架构：
+- Plan Stream（计划流）：plan_generated, plan_approved
+- Thought Stream（思考流）：subagent_start, subagent_end, internal_thought, sub:tool_*
+- Content Stream（内容流）：content
+- Control Stream（控制流）：session_end, error, cancelled, error_recovered
+- Status Stream（状态流）：status, progress
+
+特点：
+1. 多流并发：5 种不同类型的事件流
+2. 结构化数据：每个事件携带完整的结构化数据
+3. 实时推送：使用后台任务并发模式，确保实时性
+4. 可扩展性：易于添加新的事件类型
 """
 
 from typing import Dict, Any, Optional, List

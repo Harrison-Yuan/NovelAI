@@ -7,6 +7,8 @@
 // ==================== 事件类型 ====================
 
 export type SSEEventType =
+    // Status Stream
+    | 'status'
     // Plan Stream
     | 'plan_generated'
     | 'plan_approved'
@@ -18,12 +20,12 @@ export type SSEEventType =
     | 'sub:tool_result'
     // Content Stream
     | 'content'
-    // Session
+    // Control Stream
     | 'session_end'
-    // Error
     | 'error'
-    // 旧事件类型（静默忽略，不做兼容）
-    | 'status'
+    | 'cancelled'
+    | 'error_recovered'
+    // 已废弃事件类型
     | 'mode_change';
 
 // ==================== 事件数据结构 ====================
@@ -113,6 +115,14 @@ export interface SessionEndEvent {
     timestamp: string;
 }
 
+// Status Stream
+export interface StatusEvent {
+    type: 'status';
+    phase: 'analyzing' | 'planning' | 'executing' | 'reviewing' | 'generating';
+    message: string;
+    timestamp: string;
+}
+
 // Content Stream
 export interface ContentEvent {
     type: 'content';
@@ -121,7 +131,22 @@ export interface ContentEvent {
     timestamp: string;
 }
 
+// Control Stream
+export interface CancelledEvent {
+    type: 'cancelled';
+    reason: string;
+    timestamp: string;
+}
+
+export interface ErrorRecoveredEvent {
+    type: 'error_recovered';
+    strategy: string;
+    message: string;
+    timestamp: string;
+}
+
 export type SSEEvent =
+    | StatusEvent
     | PlanGeneratedEvent
     | PlanApprovedEvent
     | SubagentStartEvent
@@ -130,12 +155,18 @@ export type SSEEvent =
     | SubagentToolStartEvent
     | SubagentToolResultEvent
     | ContentEvent
+    | CancelledEvent
+    | ErrorRecoveredEvent
     | ErrorEvent
     | SessionEndEvent;
 
 // ==================== Agent 状态 ====================
 
 export interface AgentState {
+    // Status Stream
+    currentPhase: string | null;
+    currentPhaseMessage: string | null;
+
     // Plan Stream
     generatedPlan: PlanStep[] | null;
     waitingForApproval: boolean;
@@ -202,6 +233,8 @@ export interface ToolCallLog {
 // ==================== 初始状态 ====================
 
 export const initialAgentState: AgentState = {
+    currentPhase: null,
+    currentPhaseMessage: null,
     generatedPlan: null,
     waitingForApproval: false,
     planApproved: false,
@@ -217,6 +250,7 @@ export const initialAgentState: AgentState = {
 // ==================== 状态 Reducer ====================
 
 export type AgentAction =
+    | { type: 'STATUS'; event: StatusEvent }
     | { type: 'PLAN_GENERATED'; event: PlanGeneratedEvent }
     | { type: 'PLAN_APPROVED'; event: PlanApprovedEvent }
     | { type: 'SUBAGENT_START'; event: SubagentStartEvent }
@@ -225,12 +259,21 @@ export type AgentAction =
     | { type: 'TOOL_START'; event: SubagentToolStartEvent }
     | { type: 'TOOL_RESULT'; event: SubagentToolResultEvent }
     | { type: 'CONTENT'; event: ContentEvent }
+    | { type: 'CANCELLED'; event: CancelledEvent }
+    | { type: 'ERROR_RECOVERED'; event: ErrorRecoveredEvent }
     | { type: 'ERROR'; event: ErrorEvent }
     | { type: 'SESSION_END'; event: SessionEndEvent }
     | { type: 'RESET' };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
+        case 'STATUS':
+            return {
+                ...state,
+                currentPhase: action.event.phase,
+                currentPhaseMessage: action.event.message,
+            };
+
         case 'PLAN_GENERATED':
             return {
                 ...state,
@@ -342,6 +385,19 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 content: state.content + action.event.delta,
             };
 
+        case 'CANCELLED':
+            return {
+                ...state,
+                content: state.content + `\n\n⚠️ ${action.event.reason}`,
+                isComplete: true,
+            };
+
+        case 'ERROR_RECOVERED':
+            return {
+                ...state,
+                content: state.content + `\n\n✅ ${action.event.message}`,
+            };
+
         case 'ERROR':
             return {
                 ...state,
@@ -381,6 +437,10 @@ export function handleSSEEvent(
         const data: SSEEvent = JSON.parse(event.data);
 
         switch (data.type) {
+            case 'status':
+                dispatch({ type: 'STATUS', event: data });
+                break;
+
             case 'plan_generated':
                 dispatch({ type: 'PLAN_GENERATED', event: data });
                 break;
@@ -413,6 +473,14 @@ export function handleSSEEvent(
                 dispatch({ type: 'CONTENT', event: data });
                 break;
 
+            case 'cancelled':
+                dispatch({ type: 'CANCELLED', event: data });
+                break;
+
+            case 'error_recovered':
+                dispatch({ type: 'ERROR_RECOVERED', event: data });
+                break;
+
             case 'error':
                 dispatch({ type: 'ERROR', event: data });
                 break;
@@ -421,12 +489,9 @@ export function handleSSEEvent(
                 dispatch({ type: 'SESSION_END', event: data });
                 break;
 
-            // 🔥 旧事件类型 - 静默忽略（不做兼容，但避免警告）
+
             default:
-                // 静默忽略未知事件类型
-                if (data.type !== 'status' && data.type !== 'mode_change') {
-                    console.warn('Unknown SSE event type:', data);
-                }
+                console.warn('Unknown SSE event type:', data);
                 break;
         }
     } catch (error) {
