@@ -280,6 +280,9 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 generatedPlan: action.event.plan,
                 waitingForApproval: action.event.requires_approval,
                 planApproved: false,
+                // 🔥 清除状态提示（计划已生成）
+                currentPhase: null,
+                currentPhaseMessage: null,
             };
 
         case 'PLAN_APPROVED':

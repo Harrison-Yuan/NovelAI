@@ -416,7 +416,7 @@ export function ChatPanel() {
               </div>
             ))}
 
-            {/* 🔥 状态提示（analyzing, planning 等） */}
+            {/* 🔥 状态提示（analyzing, planning 等） - 只在有消息时显示 */}
             {state.currentPhase && state.currentPhaseMessage && (
               <div className="px-4 py-2 message-fade-in">
                 <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg px-3 py-2">

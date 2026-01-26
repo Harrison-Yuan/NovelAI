@@ -144,7 +144,10 @@ async def planner_node(
     
     logger.info(f"✅ [PLANNER] 计划已推送到SSE队列")
     
-    # 4. 更新状态，标记等待用户批准
+    # 🔥 4. 清除状态提示（计划已生成，不再需要显示"正在生成计划"）
+    await push_status("plan_ready", "")  # 空消息表示清除状态
+    
+    # 5. 更新状态，标记等待用户批准
     updated_state = update_core(state,
         high_level_plan=high_level_plan,
         current_step_index=0,
