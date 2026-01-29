@@ -1095,3 +1095,28 @@ async def push_task_review_request(
         ]
     })
     logger.info(f"⏸️ [TASK_REVIEW] 步骤 {step_index + 1} 需要用户审核")
+
+
+# ==================== 任务完成事件 ====================
+
+async def push_task_complete(
+    success: bool,
+    summary: str,
+    applied_changes: int = 0
+):
+    """
+    🔥 推送任务完成事件
+    
+    Args:
+        success: 是否成功
+        summary: 完成摘要
+        applied_changes: 应用的变更数量
+    """
+    await push_sse_event("task_complete", {
+        "success": success,
+        "summary": summary,
+        "applied_changes": applied_changes
+    })
+    status_emoji = "✅" if success else "❌"
+    logger.info(f"{status_emoji} [TASK_COMPLETE] {summary[:100]}")
+

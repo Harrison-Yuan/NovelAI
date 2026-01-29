@@ -103,9 +103,11 @@ class LoreKeeperSubagent(BaseSubagent):
   - mode='continuation': 获取续写上下文
 
 ### 搜索工具
-- **search_context**: 搜索历史和记忆库
-  - search_type='history': 搜索对话历史
-  - search_type='memory_bank': 搜索规则库
+- **search_context**: 统一上下文搜索
+  - source='memory_bank': 搜索规则库（必需参数）
+  - source='tool_output': 搜索工具输出
+  - action='search': 搜索（需要 query）
+  - action='list': 列出所有文件
 
 ## 输出格式
 
@@ -268,13 +270,8 @@ class LoreKeeperSubagent(BaseSubagent):
         """
         self.logger.info(f"🚀 LoreKeeperSubagent 开始执行: {objective}")
         
-        # 🔥 推送 Subagent 启动事件
-        from app.langgraph_agent.sse_helper import push_subagent_start
-        await push_subagent_start(
-            subagent_type="lore_keeper",
-            objective=objective,
-            step_id="step_lore_keeper"
-        )
+        # 🔥 注意：push_subagent_start 已移至 graph.py 的 sub_lore_keeper_node
+        # 避免重复推送
         
         try:
             # 1. 战术规划
@@ -333,13 +330,8 @@ class LoreKeeperSubagent(BaseSubagent):
             success_count = sum(1 for r in results if r["success"])
             total_count = len(results)
             
-            # 🔥 推送完成事件
-            from app.langgraph_agent.sse_helper import push_subagent_end
-            await push_subagent_end(
-                "lore_keeper",
-                success=(success_count > 0),
-                summary=f"完成 {total_count} 个查询，成功 {success_count} 个"
-            )
+            # 🔥 注意：push_subagent_end 已移至 graph.py 的 sub_lore_keeper_node
+            # 避免重复推送
             
             # 4. 格式化输出
             final_result = {

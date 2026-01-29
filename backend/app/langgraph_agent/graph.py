@@ -274,8 +274,12 @@ def route_loop_manager_result(state: AgentState) -> str:
 # ==================== Subagent 节点包装器 ====================
 
 async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """LoreKeeper 节点 - 设定/知识查询"""
+    """> LoreKeeper 节点 - 设定/知识查询
+    
+    🔥 修复后：添加 SSE 事件推送
+    """
     from app.core.log_utils import create_result_summary
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     runtime_state = state.get("runtime", {})
@@ -285,18 +289,29 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     # 获取当前步骤目标
     objective = ""
+    step_id = str(current_index)
     if current_index < len(plan):
-        objective = plan[current_index].get("objective", plan[current_index].get("description", ""))
+        step = plan[current_index]
+        objective = step.get("objective", step.get("description", ""))
+        step_id = step.get("step_id", str(current_index))
     else:
         objective = core.get("user_input", "")
     
     logger.info(f"📚 LoreKeeper 查询: {objective[:50]}...")
+    
+    # 🔥 推送 Subagent 启动事件
+    await push_subagent_start(
+        subagent_type="query",
+        objective=objective,
+        step_id=step_id
+    )
     
     registry = get_subagent_registry()
     subagent = registry.get("query")
     
     if subagent is None:
         logger.error("❌ LoreKeeper 未注册")
+        await push_subagent_end(subagent_type="query", success=False, summary="LoreKeeper 未注册")
         return update_core(state,
             current_step_index=current_index + 1,
             error="LoreKeeper 未注册"
@@ -313,15 +328,22 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     result = await subagent.execute(objective=objective, context=context)
     
-    # 🔥 打印简洁的结果摘要
+    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
     if result.success:
         logger.info(f"   ✅ {summary}")
     else:
         logger.error(f"   ❌ {result.error or '查询失败'}")
     
-    # 详细结果放到 DEBUG 级别
     logger.debug(f"   详细结果: {result.result}")
+    
+    # 🔥 推送 Subagent 完成事件
+    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
+    await push_subagent_end(
+        subagent_type="query",
+        success=result.success,
+        summary=result_summary[:100]
+    )
     
     # 记录结果
     subagent_results = core.get("subagent_results", [])
@@ -330,6 +352,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         "type": "query",
         "success": result.success,
         "result": result.result,
+        "reasoning": result.reasoning,
         "error": result.error
     })
     
@@ -349,22 +372,40 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
 
 
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Ghostwriter 节点 - 写作生成"""
+    """> Ghostwriter 节点 - 写作生成
+    
+    🔥 修复后：添加 SSE 事件推送
+    """
     from app.core.log_utils import create_result_summary
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     current_index = core.get("current_step_index", 0)
-    
     plan = core.get("high_level_plan", [])
-    objective = plan[current_index].get("objective", "") if current_index < len(plan) else ""
+    
+    # 获取当前步骤
+    objective = ""
+    step_id = str(current_index)
+    if current_index < len(plan):
+        step = plan[current_index]
+        objective = step.get("objective", step.get("description", ""))
+        step_id = step.get("step_id", str(current_index))
     
     logger.info(f"✍️ Ghostwriter 写作: {objective[:50]}...")
+    
+    # 🔥 推送 Subagent 启动事件
+    await push_subagent_start(
+        subagent_type="generation",
+        objective=objective,
+        step_id=step_id
+    )
     
     registry = get_subagent_registry()
     subagent = registry.get("generation")
     
     if subagent is None:
         logger.error("❌ Ghostwriter 未注册")
+        await push_subagent_end(subagent_type="generation", success=False, summary="Ghostwriter 未注册")
         return update_core(state, current_step_index=current_index + 1, error="Ghostwriter 未注册")
     
     context = {
@@ -378,7 +419,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     result = await subagent.execute(objective=objective, context=context)
     
-    # 🔥 打印简洁的结果摘要
+    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
     if result.success:
         logger.info(f"   ✅ {summary}")
@@ -387,12 +428,21 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
+    # 🔥 推送 Subagent 完成事件
+    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
+    await push_subagent_end(
+        subagent_type="generation",
+        success=result.success,
+        summary=result_summary[:100]
+    )
+    
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
         "type": "generation",
         "success": result.success,
         "result": result.result,
+        "reasoning": result.reasoning,
         "error": result.error
     })
     
@@ -403,22 +453,40 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
 
 
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Architect 节点 - 大纲设计"""
+    """> Architect 节点 - 大纲设计
+    
+    🔥 修复后：添加 SSE 事件推送
+    """
     from app.core.log_utils import create_result_summary
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     current_index = core.get("current_step_index", 0)
-    
     plan = core.get("high_level_plan", [])
-    objective = plan[current_index].get("objective", "") if current_index < len(plan) else ""
+    
+    # 获取当前步骤
+    objective = ""
+    step_id = str(current_index)
+    if current_index < len(plan):
+        step = plan[current_index]
+        objective = step.get("objective", step.get("description", ""))
+        step_id = step.get("step_id", str(current_index))
     
     logger.info(f"🏗️ Architect 设计: {objective[:50]}...")
+    
+    # 🔥 推送 Subagent 启动事件
+    await push_subagent_start(
+        subagent_type="editing",
+        objective=objective,
+        step_id=step_id
+    )
     
     registry = get_subagent_registry()
     subagent = registry.get("editing")
     
     if subagent is None:
         logger.error("❌ Architect 未注册")
+        await push_subagent_end(subagent_type="editing", success=False, summary="Architect 未注册")
         return update_core(state, current_step_index=current_index + 1, error="Architect 未注册")
     
     context = {
@@ -432,7 +500,7 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     result = await subagent.execute(objective=objective, context=context)
     
-    # 🔥 打印简洁的结果摘要
+    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
     if result.success:
         logger.info(f"   ✅ {summary}")
@@ -441,12 +509,21 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
+    # 🔥 推送 Subagent 完成事件
+    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
+    await push_subagent_end(
+        subagent_type="editing",
+        success=result.success,
+        summary=result_summary[:100]
+    )
+    
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
         "type": "editing",
         "success": result.success,
         "result": result.result,
+        "reasoning": result.reasoning,
         "error": result.error
     })
     
@@ -457,22 +534,40 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
 
 
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Polisher 节点 - 润色检查"""
+    """> Polisher 节点 - 润色检查
+    
+    🔥 修复后：添加 SSE 事件推送
+    """
     from app.core.log_utils import create_result_summary
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     current_index = core.get("current_step_index", 0)
-    
     plan = core.get("high_level_plan", [])
-    objective = plan[current_index].get("objective", "") if current_index < len(plan) else ""
+    
+    # 获取当前步骤
+    objective = ""
+    step_id = str(current_index)
+    if current_index < len(plan):
+        step = plan[current_index]
+        objective = step.get("objective", step.get("description", ""))
+        step_id = step.get("step_id", str(current_index))
     
     logger.info(f"✨ Polisher 润色: {objective[:50]}...")
+    
+    # 🔥 推送 Subagent 启动事件
+    await push_subagent_start(
+        subagent_type="consistency",
+        objective=objective,
+        step_id=step_id
+    )
     
     registry = get_subagent_registry()
     subagent = registry.get("consistency")
     
     if subagent is None:
         logger.error("❌ Polisher 未注册")
+        await push_subagent_end(subagent_type="consistency", success=False, summary="Polisher 未注册")
         return update_core(state, current_step_index=current_index + 1, error="Polisher 未注册")
     
     context = {
@@ -486,7 +581,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     result = await subagent.execute(objective=objective, context=context)
     
-    # 🔥 打印简洁的结果摘要
+    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
     if result.success:
         logger.info(f"   ✅ {summary}")
@@ -495,12 +590,21 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
+    # 🔥 推送 Subagent 完成事件
+    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
+    await push_subagent_end(
+        subagent_type="consistency",
+        success=result.success,
+        summary=result_summary[:100]
+    )
+    
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
         "type": "consistency",
         "success": result.success,
         "result": result.result,
+        "reasoning": result.reasoning,
         "error": result.error
     })
     

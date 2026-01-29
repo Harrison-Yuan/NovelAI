@@ -119,43 +119,45 @@ async def get_world_bible_context_tool(
             data["style"] = style.model_dump() if hasattr(style, "model_dump") else {}
         
         # 3. 主要人物
-        if include_characters and wb.entities:
-            # 按出场频率排序，取前N个
-            persons = [e for e in wb.entities if e.type == "Person"]
-            sorted_persons = sorted(persons, key=lambda x: x.appearance_count, reverse=True)
+        if include_characters and wb.entities and wb.entities.items:
+            # 🔥 修复：使用 wb.entities.items
+            persons = [e for e in wb.entities.items if e.type == "Person"]
+            sorted_persons = sorted(persons, key=lambda x: x.appearances, reverse=True)
             top_persons = sorted_persons[:max_characters]
             
             if top_persons:
                 char_lines = ["", f"## 主要人物（前{len(top_persons)}位）"]
                 for p in top_persons:
-                    role_str = f"（{p.role}）" if p.role else ""
-                    char_lines.append(f"- **{p.name}**{role_str}：{p.description or '无描述'}")
+                    # 🔥 修复：Entity 没有 role 字段
+                    char_lines.append(f"- **{p.name}**：{p.description or '无描述'}")
                 
                 context_parts.extend(char_lines)
                 data["characters"] = [p.model_dump() for p in top_persons]
         
         # 4. 活跃伏笔
-        if include_hooks and wb.hooks and wb.hooks.open_loops:
-            active_hooks = [h for h in wb.hooks.open_loops if h.status == "active"]
+        if include_hooks and wb.foreshadowing and wb.foreshadowing.items:
+            # 🔥 修复：使用 foreshadowing.items 而不是 hooks.open_loops
+            active_hooks = [h for h in wb.foreshadowing.items if h.status == "Active"]
             
             if active_hooks:
                 hook_lines = ["", f"## 活跃伏笔（{len(active_hooks)}个）"]
                 for h in active_hooks[:10]:
                     planted_at = f"第{h.planted_at_chapter}章" if h.planted_at_chapter else "未知"
-                    hook_lines.append(f"- {h.description}（埋于{planted_at}）")
+                    hook_lines.append(f"- {h.desc}（埋于{planted_at}）")
                 
                 context_parts.extend(hook_lines)
                 data["hooks"] = [h.model_dump() for h in active_hooks[:10]]
         
         # 5. 活跃冲突
-        if include_conflicts and wb.hooks and wb.hooks.conflicts:
-            active_conflicts = [c for c in wb.hooks.conflicts if c.status == "active"]
+        if include_conflicts and wb.conflicts and wb.conflicts.items:
+            # 🔥 修复：使用 conflicts.items
+            active_conflicts = [c for c in wb.conflicts.items if c.status == "Active"]
             
             if active_conflicts:
                 conflict_lines = ["", f"## 活跃冲突（{len(active_conflicts)}个）"]
                 for c in active_conflicts[:5]:
                     participants = "、".join(c.participants) if c.participants else "未知"
-                    conflict_lines.append(f"- [{c.type}] {c.description}（{participants}）")
+                    conflict_lines.append(f"- [{c.type}] {c.desc}（{participants}）")
                 
                 context_parts.extend(conflict_lines)
                 data["conflicts"] = [c.model_dump() for c in active_conflicts[:5]]

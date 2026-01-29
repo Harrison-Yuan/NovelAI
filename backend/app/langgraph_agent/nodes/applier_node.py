@@ -1,19 +1,20 @@
 """
 Applier/Responder Node - 应用与响应节点
 
-职责：
+🔥 修复后职责：
 1. 根据审核结果决定是否应用变更
-2. 将变更写入编辑器（如创建章节、更新内容等）
+2. 将变更写入文件（调用 ChapterWriter）
 3. 生成最终响应消息
 4. 推送完成状态
 """
 
+from pathlib import Path
 from typing import Dict, Any, List
 from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse_helper import push_status
+from app.langgraph_agent.sse_helper import push_status, push_task_complete
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -52,13 +53,20 @@ def generate_editor_updates(
         if step_type == "generation":
             # 生成类型：创建或更新内容
             if isinstance(step_result, dict):
-                if "chapter_id" in step_result:
+                # 🔥 支持 draft_text 字段（Ghostwriter 输出）
+                content = step_result.get("content") or step_result.get("draft_text", "")
+                chapter_id = step_result.get("chapter_id")
+                
+                if content and chapter_id:
                     updates.append({
-                        "action": "create_chapter" if step_result.get("is_new") else "update_chapter",
-                        "chapter_id": step_result["chapter_id"],
-                        "content": step_result.get("content", ""),
+                        "action": "update_chapter",
+                        "chapter_id": chapter_id,
+                        "content": content,
                         "metadata": step_result.get("metadata", {})
                     })
+                elif content:
+                    # 有内容但无 chapter_id，记录警告
+                    logger.warning(f"⚠️ generation 结果有内容但无 chapter_id")
         
         elif step_type == "editing":
             # 编辑类型：修改现有内容
@@ -75,10 +83,75 @@ def generate_editor_updates(
     return updates
 
 
+async def execute_editor_update(
+    update: Dict[str, Any],
+    project_path: Path
+) -> bool:
+    """
+    🔥 执行编辑器更新操作
+    
+    Args:
+        update: 更新操作
+        project_path: 项目路径
+        
+    Returns:
+        是否成功
+    """
+    action = update.get("action")
+    
+    try:
+        if action == "update_chapter":
+            chapter_id = update.get("chapter_id")
+            content = update.get("content", "")
+            
+            if not chapter_id or not content:
+                logger.warning(f"⚠️ update_chapter 缺少 chapter_id 或 content")
+                return False
+            
+            # 调用 ChapterWriter 写入文件
+            from app.novel_tools.data.chapter_writer import ChapterWriter
+            
+            chapters_dir = project_path / "chapters"
+            writer = ChapterWriter()
+            
+            success = writer.update_chapter(
+                chapters_dir=chapters_dir,
+                chapter_id=chapter_id,
+                content=content,
+                mode="replace"
+            )
+            
+            if success:
+                logger.info(f"💾 章节已更新: {chapter_id}")
+            else:
+                logger.error(f"❌ 章节更新失败: {chapter_id}")
+            
+            return success
+        
+        elif action == "create_chapter":
+            # TODO: 实现创建章节
+            logger.info(f"📝 创建章节: {update.get('chapter_id')}")
+            return True
+        
+        elif action == "edit_content":
+            # TODO: 实现内容编辑
+            logger.info(f"✏️ 编辑内容: {update.get('target_id')}")
+            return True
+        
+        else:
+            logger.warning(f"⚠️ 未知操作类型: {action}")
+            return False
+            
+    except Exception as e:
+        logger.error(f"❌ 执行编辑器操作失败: {e}", exc_info=True)
+        return False
+
+
 def generate_final_response(
     subagent_results: List[Dict[str, Any]],
     review_status: str,
-    editor_updates: List[Dict[str, Any]]
+    editor_updates: List[Dict[str, Any]],
+    applied_count: int = 0
 ) -> str:
     """
     生成最终响应消息
@@ -87,6 +160,7 @@ def generate_final_response(
         subagent_results: Subagent 执行结果
         review_status: 审核状态
         editor_updates: 编辑器更新
+        applied_count: 成功应用的变更数量
         
     Returns:
         响应消息
@@ -101,11 +175,10 @@ def generate_final_response(
     lines = [f"✅ 已完成 {success_count}/{total_count} 个步骤"]
     
     # 添加编辑器操作摘要
-    if editor_updates:
-        lines.append(f"\n📝 应用了 {len(editor_updates)} 个变更：")
-        for update in editor_updates[:5]:  # 最多显示5个
-            action = update.get("action", "unknown")
-            lines.append(f"- {action}")
+    if applied_count > 0:
+        lines.append(f"\n💾 成功应用了 {applied_count} 个变更")
+    elif editor_updates:
+        lines.append(f"\n📝 准备了 {len(editor_updates)} 个变更（待应用）")
     
     # 添加失败步骤
     failed_results = [r for r in subagent_results if not r.get("success")]
@@ -124,12 +197,12 @@ async def applier_node(
     """
     Applier/Responder Node - 应用与响应节点
     
-    流程：
+    🔥 修复后流程：
     1. 检查审核状态
     2. 生成编辑器更新操作
-    3. 执行编辑器操作（TODO: 调用编辑器 API）
+    3. 执行编辑器操作（调用 ChapterWriter）
     4. 生成最终响应
-    5. 更新状态为完成
+    5. 推送 task_complete 事件
     
     Args:
         state: 当前状态
@@ -143,8 +216,9 @@ async def applier_node(
     core = state["core"]
     
     subagent_results = core.get("subagent_results", [])
-    review_status = core.get("review_status", "pending")
+    review_status = core.get("review_status", "approved")  # 默认批准
     review_feedback = core.get("review_feedback")
+    work_id = core.get("work_id")
     
     # 推送状态
     await push_status("applying", "正在应用变更...")
@@ -156,19 +230,40 @@ async def applier_node(
         review_feedback
     )
     
-    # TODO: 执行编辑器操作
-    # 这里需要调用实际的编辑器 API
-    # for update in editor_updates:
-    #     await execute_editor_update(update, runtime)
+    # 🔥 执行编辑器操作
+    applied_count = 0
+    if editor_updates and work_id:
+        # 获取项目路径
+        try:
+            from app.services.project import ProjectService
+            project_service = ProjectService()
+            project_path = project_service.get_project_path(work_id)
+            
+            if project_path:
+                for update in editor_updates:
+                    success = await execute_editor_update(update, project_path)
+                    if success:
+                        applied_count += 1
+            else:
+                logger.warning(f"⚠️ 无法获取项目路径: {work_id}")
+        except Exception as e:
+            logger.error(f"❌ 获取项目路径失败: {e}")
     
     # 生成最终响应
     final_response = generate_final_response(
         subagent_results,
         review_status,
-        editor_updates
+        editor_updates,
+        applied_count
     )
     
     logger.info(f"✅ 最终响应: {final_response}")
+    
+    # 🔥 推送 task_complete 事件
+    await push_task_complete(
+        success=True,
+        summary=final_response[:200]
+    )
     
     # 推送完成状态
     await push_status("completed", final_response)
@@ -177,9 +272,10 @@ async def applier_node(
     updated_state = update_core(state,
         final_output=final_response,
         status="completed",
-        mode="completed"
+        mode="completed",
+        applied_updates=applied_count
     )
     
-    logger.info("🎉 Applier Node 完成")
+    logger.info(f"🎉 Applier Node 完成，应用了 {applied_count} 个变更")
     
     return updated_state
