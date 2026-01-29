@@ -1,8 +1,20 @@
 /**
  * SSE 事件类型定义
  * 
- * 基于 Cursor 的"流式结构化"思想
+ * 🔥 三阶段模式：PLANNING → EXECUTION → REVIEW
  */
+
+// ==================== 三阶段工作模式 ====================
+
+/**
+ * 三阶段工作模式
+ * 
+ * PLANNING: 分析需求、生成计划（需用户确认）
+ * EXECUTION: 执行任务（自动执行，不中断）
+ * REVIEW: 审核结果（需用户确认）
+ * IDLE: 空闲/等待用户输入
+ */
+export type WorkMode = 'planning' | 'execution' | 'review' | 'idle';
 
 // ==================== 事件类型 ====================
 
@@ -12,12 +24,30 @@ export type SSEEventType =
     // Plan Stream
     | 'plan_generated'
     | 'plan_approved'
-    // Thought Stream
+    // Task Review Stream
+    | 'task_progress'
+    | 'task_review_request'
+    // Main Agent Events (战略层)
+    | 'main:session_start'
+    | 'main:plan_generated'
+    | 'main:plan_approved'
+    | 'main:step_start'
+    | 'main:step_complete'
+    | 'main:all_steps_done'
+    | 'main:final_result'
+    | 'main:session_end'
+    // Subagent Events (战术层)
     | 'subagent_start'
     | 'subagent_end'
-    | 'internal_thought'
+    | 'sub:start'
+    | 'sub:thinking'
     | 'sub:tool_start'
     | 'sub:tool_result'
+    | 'sub:iteration'
+    | 'sub:result'
+    | 'sub:end'
+    // Thought Stream
+    | 'internal_thought'
     // Content Stream
     | 'content'
     // Control Stream
@@ -25,8 +55,19 @@ export type SSEEventType =
     | 'error'
     | 'cancelled'
     | 'error_recovered'
-    // 已废弃事件类型
-    | 'mode_change';
+    // 其他事件
+    | 'mode_change'
+    | 'thinking_step'
+    | 'progress'
+    | 'planning'
+    | 'tool_start'
+    | 'tool_result'
+    | 'task_block'
+    | 'stage_summary'
+    | 'task_card'
+    | 'task_boundary'
+    | 'execution_block'
+    | 'subagent_progress';
 
 // ==================== 事件数据结构 ====================
 
@@ -50,6 +91,44 @@ export interface PlanApprovedEvent {
     type: 'plan_approved';
     approved: boolean;
     modified: boolean;
+    timestamp: string;
+}
+
+// Task Review Stream (🔥 新增)
+export interface TaskProgressEvent {
+    type: 'task_progress';
+    step_index: number;
+    step_id: string;
+    description: string;
+    total_steps: number;
+    percentage: number;
+    timestamp: string;
+}
+
+export interface TaskReviewRequestEvent {
+    type: 'task_review_request';
+    step_index: number;
+    step: {
+        step_id: string;
+        description: string;
+        type: string;
+        objective: string;
+    };
+    result: {
+        success: boolean;
+        summary: string;
+        error?: string;
+    };
+    progress: {
+        completed: number;
+        total: number;
+        percentage: number;
+    };
+    review_reason: string;
+    options: Array<{
+        id: string;
+        label: string;
+    }>;
     timestamp: string;
 }
 
@@ -123,12 +202,51 @@ export interface StatusEvent {
     timestamp: string;
 }
 
+// 🔥 三阶段模式变更事件
+export interface ModeChangeEvent {
+    type: 'mode_change';
+    mode: WorkMode;
+    reason?: string;
+    timestamp: string;
+}
+
 // Content Stream
 export interface ContentEvent {
     type: 'content';
     delta: string;
     index?: number;
     timestamp: string;
+}
+
+// Main Agent Events (战略层)
+export interface MainStepStartEvent {
+    type: 'main:step_start';
+    step_index: number;
+    step_name: string;
+    total_steps: number;
+    timestamp: string;
+}
+
+export interface MainStepCompleteEvent {
+    type: 'main:step_complete';
+    step_index: number;
+    step_name: string;
+    result_summary: string;
+    duration_ms?: number;
+    timestamp: string;
+}
+
+export interface MainAllStepsDoneEvent {
+    type: 'main:all_steps_done';
+    total_steps: number;
+    timestamp: string;
+}
+
+// 其他事件类型（暂时忽略，不影响核心功能）
+export interface GenericEvent {
+    type: string;
+    timestamp: string;
+    [key: string]: any;
 }
 
 // Control Stream
@@ -149,20 +267,30 @@ export type SSEEvent =
     | StatusEvent
     | PlanGeneratedEvent
     | PlanApprovedEvent
+    | TaskProgressEvent
+    | TaskReviewRequestEvent
     | SubagentStartEvent
     | SubagentEndEvent
     | InternalThoughtEvent
     | SubagentToolStartEvent
     | SubagentToolResultEvent
     | ContentEvent
+    | MainStepStartEvent
+    | MainStepCompleteEvent
+    | MainAllStepsDoneEvent
     | CancelledEvent
     | ErrorRecoveredEvent
     | ErrorEvent
-    | SessionEndEvent;
+    | SessionEndEvent
+    | GenericEvent;
 
 // ==================== Agent 状态 ====================
 
 export interface AgentState {
+    // 🔥 三阶段工作模式
+    workMode: WorkMode;
+    phaseSummary: string;
+
     // Status Stream
     currentPhase: string | null;
     currentPhaseMessage: string | null;
@@ -171,6 +299,21 @@ export interface AgentState {
     generatedPlan: PlanStep[] | null;
     waitingForApproval: boolean;
     planApproved: boolean;
+
+    // 🔥 [DEPRECATED] Task Review - 三阶段模式下不再使用
+    currentTaskProgress: {
+        step_index: number;
+        description: string;
+        percentage: number;
+    } | null;
+    /** @deprecated 三阶段模式下不再逐步审核 */
+    waitingForTaskReview: boolean;
+    /** @deprecated 三阶段模式下不再逐步审核 */
+    taskReviewRequest: TaskReviewRequestEvent | null;
+
+    // Execution Steps
+    executionSteps: ExecutionStepLog[];
+    totalSteps: number;
 
     // Thought Stream
     subagentLogs: SubagentLog[];
@@ -196,6 +339,17 @@ export interface AgentState {
 
     // 完成状态
     isComplete: boolean;
+}
+
+// 🔥 执行步骤日志
+export interface ExecutionStepLog {
+    step_index: number;
+    step_name: string;
+    status: 'pending' | 'running' | 'completed' | 'failed';
+    result_summary?: string;
+    duration_ms?: number;
+    startTime?: string;
+    endTime?: string;
 }
 
 // 数据结构
@@ -233,11 +387,20 @@ export interface ToolCallLog {
 // ==================== 初始状态 ====================
 
 export const initialAgentState: AgentState = {
+    // 🔥 三阶段工作模式
+    workMode: 'idle',
+    phaseSummary: '',
+
     currentPhase: null,
     currentPhaseMessage: null,
     generatedPlan: null,
     waitingForApproval: false,
     planApproved: false,
+    currentTaskProgress: null,
+    waitingForTaskReview: false,
+    taskReviewRequest: null,
+    executionSteps: [],
+    totalSteps: 0,
     subagentLogs: [],
     internalThoughts: [],
     toolCalls: [],
@@ -251,8 +414,14 @@ export const initialAgentState: AgentState = {
 
 export type AgentAction =
     | { type: 'STATUS'; event: StatusEvent }
+    | { type: 'MODE_CHANGE'; event: ModeChangeEvent }  // 🔥 三阶段模式
     | { type: 'PLAN_GENERATED'; event: PlanGeneratedEvent }
     | { type: 'PLAN_APPROVED'; event: PlanApprovedEvent }
+    | { type: 'TASK_PROGRESS'; event: TaskProgressEvent }
+    | { type: 'TASK_REVIEW_REQUEST'; event: TaskReviewRequestEvent }
+    | { type: 'MAIN_STEP_START'; event: MainStepStartEvent }
+    | { type: 'MAIN_STEP_COMPLETE'; event: MainStepCompleteEvent }
+    | { type: 'MAIN_ALL_STEPS_DONE'; event: MainAllStepsDoneEvent }
     | { type: 'SUBAGENT_START'; event: SubagentStartEvent }
     | { type: 'SUBAGENT_END'; event: SubagentEndEvent }
     | { type: 'INTERNAL_THOUGHT'; event: InternalThoughtEvent }
@@ -263,7 +432,8 @@ export type AgentAction =
     | { type: 'ERROR_RECOVERED'; event: ErrorRecoveredEvent }
     | { type: 'ERROR'; event: ErrorEvent }
     | { type: 'SESSION_END'; event: SessionEndEvent }
-    | { type: 'RESET' };
+    | { type: 'RESET' }
+    | { type: 'APPEND_CONTENT'; payload: string };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
@@ -274,12 +444,27 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 currentPhaseMessage: action.event.message,
             };
 
+        // 🔥 三阶段模式变更
+        case 'MODE_CHANGE':
+            return {
+                ...state,
+                workMode: action.event.mode,
+                phaseSummary: action.event.reason || '',
+            };
+
         case 'PLAN_GENERATED':
             return {
                 ...state,
                 generatedPlan: action.event.plan,
                 waitingForApproval: action.event.requires_approval,
                 planApproved: false,
+                // 🔥 初始化执行步骤（所有步骤初始状态为 pending）
+                totalSteps: action.event.plan.length,
+                executionSteps: action.event.plan.map((step, index) => ({
+                    step_index: index,
+                    step_name: step.description,
+                    status: 'pending' as const,
+                })),
                 // 🔥 清除状态提示（计划已生成）
                 currentPhase: null,
                 currentPhaseMessage: null,
@@ -290,6 +475,68 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 ...state,
                 waitingForApproval: false,
                 planApproved: action.event.approved,
+            };
+
+        case 'TASK_PROGRESS':
+            return {
+                ...state,
+                currentTaskProgress: {
+                    step_index: action.event.step_index,
+                    description: action.event.description,
+                    percentage: action.event.percentage,
+                },
+            };
+
+        case 'TASK_REVIEW_REQUEST':
+            return {
+                ...state,
+                waitingForTaskReview: true,
+                taskReviewRequest: action.event,
+                currentTaskProgress: null,
+            };
+
+        case 'MAIN_STEP_START': {
+            const stepIndex = action.event.step_index;
+            const updatedSteps = [...state.executionSteps];
+
+            if (updatedSteps[stepIndex]) {
+                updatedSteps[stepIndex] = {
+                    ...updatedSteps[stepIndex],
+                    status: 'running',
+                    startTime: action.event.timestamp,
+                };
+            }
+
+            return {
+                ...state,
+                executionSteps: updatedSteps,
+            };
+        }
+
+        case 'MAIN_STEP_COMPLETE': {
+            const stepIndex = action.event.step_index;
+            const updatedSteps = [...state.executionSteps];
+
+            if (updatedSteps[stepIndex]) {
+                updatedSteps[stepIndex] = {
+                    ...updatedSteps[stepIndex],
+                    status: 'completed',
+                    result_summary: action.event.result_summary,
+                    duration_ms: action.event.duration_ms,
+                    endTime: action.event.timestamp,
+                };
+            }
+
+            return {
+                ...state,
+                executionSteps: updatedSteps,
+            };
+        }
+
+        case 'MAIN_ALL_STEPS_DONE':
+            return {
+                ...state,
+                // 所有步骤完成，可以在这里添加额外的状态更新
             };
 
         case 'SUBAGENT_START': {
@@ -388,6 +635,12 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 content: state.content + action.event.delta,
             };
 
+        case 'APPEND_CONTENT':
+            return {
+                ...state,
+                content: state.content + action.payload,
+            };
+
         case 'CANCELLED':
             return {
                 ...state,
@@ -444,12 +697,25 @@ export function handleSSEEvent(
                 dispatch({ type: 'STATUS', event: data });
                 break;
 
+            // 🔥 三阶段模式变更
+            case 'mode_change':
+                dispatch({ type: 'MODE_CHANGE', event: data as ModeChangeEvent });
+                break;
+
             case 'plan_generated':
                 dispatch({ type: 'PLAN_GENERATED', event: data });
                 break;
 
             case 'plan_approved':
                 dispatch({ type: 'PLAN_APPROVED', event: data });
+                break;
+
+            case 'task_progress':
+                dispatch({ type: 'TASK_PROGRESS', event: data });
+                break;
+
+            case 'task_review_request':
+                dispatch({ type: 'TASK_REVIEW_REQUEST', event: data });
                 break;
 
             case 'subagent_start':
@@ -476,6 +742,22 @@ export function handleSSEEvent(
                 dispatch({ type: 'CONTENT', event: data });
                 break;
 
+            // 🔥 Main Agent Events - 更新执行步骤状态
+            case 'main:step_start':
+                console.log('📋 [Main Agent] 步骤开始:', (data as MainStepStartEvent).step_name);
+                dispatch({ type: 'MAIN_STEP_START', event: data as MainStepStartEvent });
+                break;
+
+            case 'main:step_complete':
+                console.log('✅ [Main Agent] 步骤完成:', (data as MainStepCompleteEvent).step_name);
+                dispatch({ type: 'MAIN_STEP_COMPLETE', event: data as MainStepCompleteEvent });
+                break;
+
+            case 'main:all_steps_done':
+                console.log('🎉 [Main Agent] 所有步骤完成');
+                dispatch({ type: 'MAIN_ALL_STEPS_DONE', event: data as MainAllStepsDoneEvent });
+                break;
+
             case 'cancelled':
                 dispatch({ type: 'CANCELLED', event: data });
                 break;
@@ -492,6 +774,31 @@ export function handleSSEEvent(
                 dispatch({ type: 'SESSION_END', event: data });
                 break;
 
+            // 🔥 其他事件类型 - 记录到控制台但不报错
+            case 'main:session_start':
+            case 'main:plan_generated':
+            case 'main:plan_approved':
+            case 'main:final_result':
+            case 'main:session_end':
+            case 'sub:start':
+            case 'sub:thinking':
+            case 'sub:iteration':
+            case 'sub:result':
+            case 'sub:end':
+            case 'mode_change':
+            case 'thinking_step':
+            case 'progress':
+            case 'planning':
+            case 'tool_start':
+            case 'tool_result':
+            case 'task_block':
+            case 'stage_summary':
+            case 'task_card':
+            case 'task_boundary':
+            case 'execution_block':
+            case 'subagent_progress':
+                console.log(`📡 [SSE Event] ${data.type}:`, data);
+                break;
 
             default:
                 console.warn('Unknown SSE event type:', data);

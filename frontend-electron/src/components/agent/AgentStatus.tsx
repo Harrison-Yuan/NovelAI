@@ -1,7 +1,7 @@
 /**
  * Agent 状态展示组件
  * 
- * 基于 Cursor 的 UI 设计哲学："过程透明，细节折叠"
+ * 🔥 三阶段模式：PLANNING → EXECUTION → REVIEW
  */
 
 import React from 'react';
@@ -9,6 +9,7 @@ import { AgentState, ToolCallLog } from '@/types/agent';
 import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock, Wrench } from 'lucide-react';
 import PlanApprovalCard from './PlanApprovalCard';
 import SubagentLogViewer from './SubagentLogViewer';
+import PhaseIndicator from './PhaseIndicator';
 
 interface AgentStatusProps {
     state: AgentState;
@@ -40,14 +41,20 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
 
     return (
         <div className="space-y-4">
-            {/* 1. 状态栏 */}
-            {state.phase && (
+            {/* 🔥 1. 三阶段模式指示器 */}
+            <PhaseIndicator
+                workMode={state.workMode}
+                phaseSummary={state.phaseSummary}
+            />
+
+            {/* 2. 旧版状态栏（兼容） */}
+            {state.currentPhase && (
                 <div className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
-                    <span className={PHASE_COLORS[state.phase]}>
-                        {PHASE_ICONS[state.phase]}
+                    <span className={PHASE_COLORS[state.currentPhase] || 'text-gray-500'}>
+                        {PHASE_ICONS[state.currentPhase] || <Loader2 className="w-4 h-4 animate-spin" />}
                     </span>
                     <span className="text-sm font-medium">
-                        {state.phaseMessage}
+                        {state.currentPhaseMessage}
                     </span>
                 </div>
             )}

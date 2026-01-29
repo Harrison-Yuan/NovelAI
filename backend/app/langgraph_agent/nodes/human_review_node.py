@@ -98,12 +98,13 @@ async def human_review_node(
     """
     Human Review Node - 人工审核节点
     
+    🔥 三阶段模式：REVIEW 阶段
+    
     流程：
-    1. 检查是否需要审核
-    2. 生成 Diff View
+    1. 切换到 REVIEW 模式
+    2. 生成内容预览
     3. 推送审核请求
-    4. 等待用户响应（通过状态持久化实现断点续传）
-    5. 处理用户反馈
+    4. 等待用户响应
     
     注意：这是一个中断节点，需要前端通过 API 提交审核结果
     
@@ -114,7 +115,7 @@ async def human_review_node(
     Returns:
         更新后的状态
     """
-    logger.info("🔍 Human Review Node: 开始审核...")
+    logger.info("🔍 Human Review Node: 进入 REVIEW 阶段...")
     
     core = state["core"]
     
@@ -125,32 +126,34 @@ async def human_review_node(
     # 检查是否已经审核过
     if review_status in ["approved", "rejected", "modified"]:
         logger.info(f"✅ 审核已完成: {review_status}")
-        return state  # 无需更新，直接返回
+        return state
     
-    # 生成 Diff View
-    diff_view = generate_diff_view(high_level_plan, subagent_results)
+    # 🔥 切换到 REVIEW 模式
+    from app.langgraph_agent.mode_manager import ModeManager
+    from app.langgraph_agent.state import WorkMode
+    await ModeManager.transition_to(WorkMode.REVIEW, "创作完成，等待审核")
     
-    logger.info("📄 生成 Diff View:")
-    logger.info(diff_view[:500] + "..." if len(diff_view) > 500 else diff_view)
+    # 生成内容预览（🔥 改名：不再叫 Diff View）
+    preview = generate_diff_view(high_level_plan, subagent_results)
+    
+    logger.info("📖 生成内容预览")
+    logger.debug(preview[:500] + "..." if len(preview) > 500 else preview)
     
     # 推送审核请求
-    await push_status("reviewing", "等待人工审核...")
-    
-    # TODO: 推送 Diff View 到前端
-    # 这里需要一个新的 SSE 事件类型，比如 "diff_view"
-    # await push_diff_view(diff_view)
+    await push_status("reviewing", "📖 创作完成，请审核结果")
     
     # 更新状态为等待审核
     updated_state = update_core(state,
         review_required=True,
         review_status="pending",
-        plan_document=diff_view,  # 复用这个字段存储 Diff View
+        plan_document=preview,
         awaiting_confirmation=True,
-        confirmation_prompt="请审核执行结果并选择操作：批准/拒绝/修改"
+        confirmation_prompt="请审核创作结果：确认/拒绝/修改",
+        mode="review",
+        work_mode=WorkMode.REVIEW.value,  # 🔥 三阶段模式
+        phase_summary="创作完成，请审核结果"  # 🔥 阶段摘要
     )
     
-    logger.info("⏸️  等待用户审核...")
+    logger.info("⏸️ 等待用户审核...")
     
-    # 返回状态（LangGraph 会持久化状态）
-    # 用户审批后，通过 API 更新 review_status，然后继续执行
     return updated_state

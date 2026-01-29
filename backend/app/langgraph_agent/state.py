@@ -5,6 +5,24 @@ LangGraph Agent 状态定义 - 重构版
 
 from typing import List, Dict, Any, Optional, TypedDict
 from pydantic import BaseModel, Field
+from enum import Enum
+
+
+# ==================== 工作模式枚举 ====================
+
+class WorkMode(str, Enum):
+    """
+    三阶段工作模式
+    
+    PLANNING: 分析需求、生成计划（需用户确认）
+    EXECUTION: 执行任务（自动执行，不中断）
+    REVIEW: 审核结果、应用变更（需用户确认）
+    IDLE: 空闲/等待用户输入
+    """
+    PLANNING = "planning"
+    EXECUTION = "execution"
+    REVIEW = "review"
+    IDLE = "idle"
 
 
 # ==================== Pydantic模型(用于验证) ====================
@@ -87,8 +105,10 @@ class CoreState(TypedDict, total=False):
     status: str  # running, completed, failed, needs_clarification
     error: Optional[str]
     
-    # ==================== 模式管理 (4个) ====================
-    mode: str  # planning, execution, verification
+    # ==================== 模式管理 (6个) ====================
+    mode: str  # planning, execution, review (兼容旧值)
+    work_mode: str  # 🔥 新增：使用 WorkMode 枚举值
+    phase_summary: str  # 🔥 新增：当前阶段摘要（给用户看的）
     plan_document: Optional[str]  # Markdown 格式的计划文档
     plan_approved: bool  # 用户是否已批准计划
     awaiting_confirmation: bool  # 是否正在等待用户确认
@@ -103,6 +123,12 @@ class CoreState(TypedDict, total=False):
     review_required: bool  # 是否需要人工审核
     review_status: str  # pending, approved, rejected, modified
     review_feedback: Optional[str]  # 用户反馈
+    
+    # ==================== 🔥 已废弃：任务级审核 (3个) ====================
+    # 三阶段模式下不再使用，保留字段向后兼容
+    pending_task_review: bool  # [DEPRECATED] 是否有待审核的任务
+    pending_task_index: Optional[int]  # [DEPRECATED] 待审核的任务索引
+    task_review_action: Optional[str]  # [DEPRECATED] 继续/调整/跳过/终止
 
 
 class RuntimeState(TypedDict, total=False):
@@ -297,7 +323,9 @@ def create_initial_state(
             error=None,
             
             # 模式管理
-            mode="execution",  # 默认执行模式
+            mode="idle",  # 🔥 改为 idle
+            work_mode=WorkMode.IDLE.value,  # 🔥 新增：三阶段模式
+            phase_summary="",  # 🔥 新增：阶段摘要
             plan_document=None,
             plan_approved=False,
             awaiting_confirmation=False,
@@ -311,7 +339,12 @@ def create_initial_state(
             # 审核相关
             review_required=False,
             review_status="pending",
-            review_feedback=None
+            review_feedback=None,
+            
+            # 任务级审核
+            pending_task_review=False,
+            pending_task_index=None,
+            task_review_action=None
         ),
         runtime=RuntimeState(
             # 当前执行

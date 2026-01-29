@@ -84,11 +84,13 @@ async def planner_node(
     """
     Planner Node - 总战略规划节点
     
+    🔥 三阶段模式：PLANNING 阶段
+    
     流程：
-    1. 推送"正在分析"状态
+    1. 切换到 PLANNING 模式
     2. 评估任务复杂度
     3. 简单任务：直接生成单步计划
-    4. 复杂任务：推送"正在生成计划"状态，使用 LLM 进行战略规划
+    4. 复杂任务：使用 LLM 进行战略规划
     5. 输出高层计划（high_level_plan）
     
     Args:
@@ -105,7 +107,12 @@ async def planner_node(
     session_id = core["session_id"]
     novel_context = core.get("novel_context", {})
     
-    # 🔥 推送"正在分析"状态，改善用户体验
+    # 🔥 切换到 PLANNING 模式
+    from app.langgraph_agent.mode_manager import ModeManager
+    from app.langgraph_agent.state import WorkMode
+    await ModeManager.transition_to(WorkMode.PLANNING, "开始分析需求和规划")
+    
+    # 推送"正在分析"状态
     from app.langgraph_agent.sse_helper import push_status
     await push_status("analyzing", "🤔 正在分析您的请求...")
     
@@ -119,7 +126,6 @@ async def planner_node(
         high_level_plan = await _create_simple_plan(user_input, novel_context)
     else:
         # 复杂任务：使用 LLM 进行战略规划
-        # 🔥 推送"正在生成计划"状态
         await push_status("planning", "📋 正在生成执行计划...")
         
         high_level_plan = await _create_strategic_plan(
@@ -130,28 +136,26 @@ async def planner_node(
     
     logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤")
     
-    # 🔥 3. 推送计划到前端（三流架构 - Plan Stream）
+    # 3. 推送计划到前端（Plan Stream）
     from app.langgraph_agent.sse_helper import push_plan_generated
     
-    logger.info(f"📤 [PLANNER] 准备推送计划到前端")
-    logger.info(f"📤 [PLANNER] 计划步骤数: {len(high_level_plan)}")
-    logger.info(f"📤 [PLANNER] 计划内容: {high_level_plan}")
+    logger.info(f"📤 [PLANNER] 推送计划到前端，步骤数: {len(high_level_plan)}")
     
     await push_plan_generated(
         plan=high_level_plan,
         reasoning=f"根据任务复杂度 {complexity}，制定了 {len(high_level_plan)} 个步骤的执行计划"
     )
     
-    logger.info(f"✅ [PLANNER] 计划已推送到SSE队列")
-    
-    # 🔥 4. 清除状态提示（计划已生成，不再需要显示"正在生成计划"）
-    await push_status("plan_ready", "")  # 空消息表示清除状态
+    # 4. 清除状态提示
+    await push_status("plan_ready", "")
     
     # 5. 更新状态，标记等待用户批准
     updated_state = update_core(state,
         high_level_plan=high_level_plan,
         current_step_index=0,
-        mode="awaiting_approval"  # 🔥 新模式：等待用户批准计划
+        mode="awaiting_approval",
+        work_mode=WorkMode.PLANNING.value,  # 🔥 三阶段模式
+        phase_summary="已完成需求分析，请审核执行计划"  # 🔥 阶段摘要
     )
     
     return updated_state
@@ -169,15 +173,20 @@ async def _create_simple_plan(
         context: 上下文
         
     Returns:
-        单步骤的 high_level_plan
+        单步骤的 high_level_plan（增强格式）
     """
-    # 简单任务通常是查询类
+    # 简单任务通常是查询类，不需要用户审核
     plan = [
         {
             "step_id": "1",
             "description": user_input[:100],
             "type": "query",  # query/generation/editing/consistency
             "objective": user_input,
+            # 🔥 新增：交互控制字段
+            "requires_user_review": False,  # 简单查询不需要审核
+            "review_reason": None,
+            "auto_continue": True,  # 自动继续
+            "feedback_level": "silent",  # 静默执行
         }
     ]
     
@@ -210,46 +219,107 @@ async def _create_strategic_plan(
     
     logger.info(f"🧠 使用 {model} 进行战略规划...")
     
-    # 构建 prompt
-    strategic_prompt = f"""你是一个战略规划专家。分析用户请求，制定高层执行计划。
+    # 构建 prompt（🔥 战略规划师角色定位）
+    strategic_prompt = f"""你是小说创作团队的战略规划师，负责协调各个专业子团队完成作者的创作任务。
 
-用户请求：{user_input}
+**作者的创作需求**: {user_input}
 
-上下文信息：
+**当前创作状态**:
 - 作品ID: {context.get('work_id', '未知')}
 - 当前章节: {context.get('current_chapter', '未知')}
 
-**规划原则：**
-1. 只规划"做什么"（What），不规划"怎么做"（How）
-2. 每个步骤应该是一个独立的高层目标
-3. 步骤类型：query（查询）、generation（生成）、editing（编辑）、consistency（一致性检查）
+**你的职责**:
+作为战略规划师，你需要：
+1. 理解作者的创作需求和目标
+2. 评估需要哪些专业子团队参与
+3. 规划各子团队的工作顺序和目标
+4. 确保团队协作高效、有序
 
-**输出格式（JSON）：**
+**可用的专业子团队**（Subagents）:
+
+1. **LoreKeeper（知识管理专家）** - type: "query"
+   - 能力：查询作品设定、角色信息、章节内容、情节线索
+   - 适用场景：需要回顾已有内容、查询设定、检查一致性
+   - 示例任务："查询第200章结尾"、"查询主角的性格设定"
+   
+2. **Architect（大纲设计师）** - type: "outline"
+   - 能力：设计章节结构、规划情节走向、构思冲突高潮
+   - 适用场景：需要构思大纲、规划结构、设计情节
+   - 示例任务："设计第201章大纲"、"规划三幕结构"
+   
+3. **Ghostwriter（内容创作者）** - type: "generation"
+   - 能力：根据大纲创作正文、生成对话、描写场景
+   - 适用场景：需要创作具体文字内容
+   - 示例任务："根据大纲创作第201章正文"、"生成开头段落"
+   
+4. **Polisher（文本润色师）** - type: "polish"
+   - 能力：优化文风、润色语言、调整节奏、检查细节
+   - 适用场景：需要提升文本质量、优化表达
+   - 示例任务："润色第201章文本"、"优化对话节奏"
+
+**规划原则**:
+1. **按需调度**：根据任务需求选择合适的子团队，不做无用功
+2. **顺序合理**：先查询了解情况，再设计大纲，然后创作，最后润色
+3. **目标明确**：每个子团队的任务目标要清晰具体
+4. **协作高效**：确保子团队之间的工作能够衔接
+
+**输出格式**（JSON）:
+```json
 {{
   "plan": [
     {{
       "step_id": "1",
-      "description": "步骤描述",
-      "type": "query|generation|editing|consistency",
-      "objective": "具体目标"
+      "description": "具体的任务描述（明确说明让哪个子团队做什么）",
+      "type": "query|outline|generation|polish",
+      "objective": "这个任务的目标（说明为什么需要这个子团队）"
     }}
-  ]
-}}
-
-示例：
-用户请求："续写第10章"
-输出：
-{{
-  "plan": [
-    {{"step_id": "1", "description": "查询第9章内容", "type": "query", "objective": "获取前文衔接"}},
-    {{"step_id": "2", "description": "查询主要角色状态", "type": "query", "objective": "确保角色一致性"}},
-    {{"step_id": "3", "description": "生成第10章内容", "type": "generation", "objective": "创作2000字章节"}},
-    {{"step_id": "4", "description": "检查剧情连贯性", "type": "consistency", "objective": "验证前后文一致"}}
   ]
 }}
 ```
 
-现在请为上述用户请求制定战略计划。"""
+**规划示例**（作者说"重写第201章"）:
+
+作为战略规划师，你会这样协调子团队：
+
+```json
+{{
+  "plan": [
+    {{
+      "step_id": "1",
+      "description": "让 LoreKeeper 查询第200章结尾和第202章开头",
+      "type": "query",
+      "objective": "了解前后文，确保重写内容能够自然衔接"
+    }},
+    {{
+      "step_id": "2",
+      "description": "让 LoreKeeper 查询第201章涉及的主要角色和事件",
+      "type": "query",
+      "objective": "掌握角色设定和事件逻辑，保持一致性"
+    }},
+    {{
+      "step_id": "3",
+      "description": "让 Architect 设计第201章的新大纲（开头-发展-高潮-结尾）",
+      "type": "outline",
+      "objective": "明确重写方向，设计更紧凑的情节和冲突"
+    }},
+    {{
+      "step_id": "4",
+      "description": "让 Ghostwriter 根据新大纲创作第201章正文（约3000字）",
+      "type": "generation",
+      "objective": "实现大纲构思，创作出完整的章节内容"
+    }},
+    {{
+      "step_id": "5",
+      "description": "让 Polisher 润色文本，优化语言和节奏",
+      "type": "polish",
+      "objective": "提升文本质量，让文字更流畅生动"
+    }}
+  ]
+}}
+```
+
+现在，请作为战略规划师，为作者的创作需求"{user_input}"规划子团队的工作。
+记住：你是在协调专业团队，要根据各子团队的能力合理分配任务！"""
 
     try:
         # 调用 LLM
@@ -277,6 +347,10 @@ async def _create_strategic_plan(
             
             if high_level_plan:
                 logger.info(f"📝 战略计划: {len(high_level_plan)} 步骤")
+                for i, step in enumerate(high_level_plan, 1):
+                    logger.info(f"   步骤{i} [{step.get('type')}]: {step.get('description')}")
+                    logger.info(f"           目标: {step.get('objective')}")
+                
                 return high_level_plan
         
         # 解析失败，降级为简单计划
