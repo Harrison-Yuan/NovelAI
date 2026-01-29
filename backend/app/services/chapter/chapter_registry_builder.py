@@ -91,12 +91,13 @@ class ChapterRegistryBuilder:
             
             added = 0
             skipped = 0
+            current_order = 1  # 🔥 从1开始顺序分配
             
-            # 处理每个章节文件
+            # 🔥 处理每个章节文件（按文件名排序后顺序分配序号）
             for file_path in sorted(chapter_files):
                 try:
-                    # 提取章节信息
-                    chapter_info = self._extract_chapter_info(file_path)
+                    # 🔥 提取章节信息，显式分配 order
+                    chapter_info = self._extract_chapter_info(file_path, assigned_order=current_order)
                     
                     if not chapter_info:
                         logger.warning(f"⚠️ 无法提取章节信息: {file_path.name}")
@@ -107,6 +108,7 @@ class ChapterRegistryBuilder:
                     order = chapter_info["order"]
                     registry_data["chapters"][str(order)] = chapter_info
                     added += 1
+                    current_order += 1  # 🔥 递增序号
                     
                     logger.debug(f"✅ 已添加: order={order}, title={chapter_info['title']}")
                 
@@ -336,30 +338,52 @@ class ChapterRegistryBuilder:
     
     # ==================== 内部方法 ====================
     
-    def _extract_chapter_info(self, file_path: Path) -> Optional[Dict]:
+    def _extract_chapter_info(self, file_path: Path, assigned_order: int = None) -> Optional[Dict]:
         """从章节文件提取信息
+        
+        🔥 核心原则：order 独立维护，不依赖文件名！
         
         Args:
             file_path: 章节文件路径
+            assigned_order: 指定的序号（如果不指定，则是新文件，使用下一个可用序号）
             
         Returns:
             章节信息字典，提取失败返回 None
         """
         try:
-            # 从文件名提取章节ID和序号
             filename = file_path.stem  # 不带扩展名
             
-            # 支持格式：
-            # - chapter_00001
-            # - chapter_00001_标题
-            # - chapter_001
+            # 🔥 从文件名只提取 chapter_id（用于标识和索引文件命名）
+            # 不再从文件名提取 order！
+            import re
             match = re.match(r'chapter_(\d+)', filename)
-            if not match:
-                logger.warning(f"⚠️ 无法从文件名提取序号: {filename}")
-                return None
+            if match:
+                # 从文件名提取 chapter_id（只用于索引文件命名）
+                file_chapter_num = match.group(1)
+                chapter_id = f"chapter_{file_chapter_num.zfill(5)}"
+            else:
+                # 无法识别的文件名格式，生成随机 ID
+                import uuid
+                chapter_id = f"chapter_{uuid.uuid4().hex[:8]}"
+                logger.warning(f"⚠️ 无法从文件名提取章节ID，使用随机ID: {chapter_id}")
             
-            order = int(match.group(1))
-            chapter_id = f"chapter_{order:05d}"
+            # 🔥 确定 order：
+            # 1. 如果指定了 assigned_order，使用它
+            # 2. 否则尝试从现有映射表查找（通过 chapter_id）
+            # 3. 如果都没有，使用下一个可用序号
+            if assigned_order is not None:
+                order = assigned_order
+                logger.debug(f"📋 使用指定序号: order={order}")
+            else:
+                # 尝试从现有映射表查找
+                existing = self.registry.get_chapter_by_id(chapter_id)
+                if existing:
+                    order = existing.get("order")
+                    logger.debug(f"📋 从映射表获取序号: chapter_id={chapter_id} -> order={order}")
+                else:
+                    # 新文件，使用下一个可用序号
+                    order = self.registry.get_next_order()
+                    logger.info(f"📋 分配新序号: order={order} -> {chapter_id}")
             
             # 读取文件内容
             with open(file_path, 'r', encoding='utf-8') as f:
