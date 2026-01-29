@@ -10,6 +10,7 @@ import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, Clock, Wrenc
 import PlanApprovalCard from './PlanApprovalCard';
 import SubagentLogViewer from './SubagentLogViewer';
 import PhaseIndicator from './PhaseIndicator';
+import ResultReviewCard from './ResultReviewCard';  // 🔥 新增
 
 interface AgentStatusProps {
     state: AgentState;
@@ -73,9 +74,23 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
                 />
             )}
 
-            {/* 🔥 3. Subagent 执行日志（三流架构 - Thought Stream） */}
+            {/* 🔥 3. Subagent 执行日志 */}
             {state.subagentLogs && state.subagentLogs.length > 0 && (
                 <SubagentLogViewer logs={state.subagentLogs} />
+            )}
+
+            {/* 🔥 4. 结果审核卡片 (REVIEW 阶段) */}
+            {state.resultReviewRequest && state.waitingForResultReview && sessionId && (
+                <ResultReviewCard
+                    review={state.resultReviewRequest}
+                    sessionId={sessionId}
+                    onApprove={() => {
+                        // Review approved
+                    }}
+                    onReject={() => {
+                        // Review rejected
+                    }}
+                />
             )}
 
             {/* 4. 思考过程（旧版，兼容） */}

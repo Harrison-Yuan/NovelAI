@@ -139,7 +139,17 @@ async def human_review_node(
     logger.info("📖 生成内容预览")
     logger.debug(preview[:500] + "..." if len(preview) > 500 else preview)
     
-    # 推送审核请求
+    # 🔥 推送结果审核请求（包含详细信息）
+    from app.langgraph_agent.sse_helper import push_result_review_request
+    success_count = sum(1 for r in subagent_results if r.get("success"))
+    await push_result_review_request(
+        total_steps=len(subagent_results),
+        success_count=success_count,
+        subagent_results=subagent_results,
+        preview=preview
+    )
+    
+    # 推送状态更新
     await push_status("reviewing", "📖 创作完成，请审核结果")
     
     # 更新状态为等待审核

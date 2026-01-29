@@ -27,6 +27,9 @@ export type SSEEventType =
     // Task Review Stream
     | 'task_progress'
     | 'task_review_request'
+    // 🔥 Result Review (EXECUTION 完成后)
+    | 'result_review_request'
+    | 'task_complete'
     // Main Agent Events (战略层)
     | 'main:session_start'
     | 'main:plan_generated'
@@ -129,6 +132,36 @@ export interface TaskReviewRequestEvent {
         id: string;
         label: string;
     }>;
+    timestamp: string;
+}
+
+// 🔥 Result Review (EXECUTION 完成后)
+export interface ResultReviewRequestEvent {
+    type: 'result_review_request';
+    phase: 'review';
+    total_steps: number;
+    success_count: number;
+    fail_count: number;
+    results: Array<{
+        step: number;
+        type: string;
+        success: boolean;
+        summary: string;
+    }>;
+    preview: string;
+    options: Array<{
+        id: string;
+        label: string;
+        description?: string;
+    }>;
+    timestamp: string;
+}
+
+export interface TaskCompleteEvent {
+    type: 'task_complete';
+    success: boolean;
+    summary: string;
+    applied_changes?: number;
     timestamp: string;
 }
 
@@ -269,6 +302,8 @@ export type SSEEvent =
     | PlanApprovedEvent
     | TaskProgressEvent
     | TaskReviewRequestEvent
+    | ResultReviewRequestEvent  // 🔥 新增
+    | TaskCompleteEvent         // 🔥 新增
     | SubagentStartEvent
     | SubagentEndEvent
     | InternalThoughtEvent
@@ -339,6 +374,11 @@ export interface AgentState {
 
     // 完成状态
     isComplete: boolean;
+
+    // 🔥 结果审核 (REVIEW 阶段)
+    resultReviewRequest: ResultReviewRequestEvent | null;
+    waitingForResultReview: boolean;
+    taskComplete: TaskCompleteEvent | null;
 }
 
 // 🔥 执行步骤日志
@@ -408,6 +448,10 @@ export const initialAgentState: AgentState = {
     tokenStats: null,
     error: null,
     isComplete: false,
+    // 🔥 结果审核
+    resultReviewRequest: null,
+    waitingForResultReview: false,
+    taskComplete: null,
 };
 
 // ==================== 状态 Reducer ====================
@@ -433,7 +477,10 @@ export type AgentAction =
     | { type: 'ERROR'; event: ErrorEvent }
     | { type: 'SESSION_END'; event: SessionEndEvent }
     | { type: 'RESET' }
-    | { type: 'APPEND_CONTENT'; payload: string };
+    | { type: 'APPEND_CONTENT'; payload: string }
+    // 🔥 结果审核事件
+    | { type: 'RESULT_REVIEW_REQUEST'; event: ResultReviewRequestEvent }
+    | { type: 'TASK_COMPLETE'; event: TaskCompleteEvent };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
@@ -537,6 +584,26 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
             return {
                 ...state,
                 // 所有步骤完成，可以在这里添加额外的状态更新
+            };
+
+        // 🔥 结果审核请求
+        case 'RESULT_REVIEW_REQUEST':
+            return {
+                ...state,
+                resultReviewRequest: action.event,
+                waitingForResultReview: true,
+                workMode: 'review',
+                phaseSummary: `创作完成，成功 ${action.event.success_count}/${action.event.total_steps} 步，请审核`,
+            };
+
+        // 🔥 任务完成
+        case 'TASK_COMPLETE':
+            return {
+                ...state,
+                taskComplete: action.event,
+                waitingForResultReview: false,
+                isComplete: true,
+                content: state.content + (state.content ? '\n\n' : '') + action.event.summary,
             };
 
         case 'SUBAGENT_START': {
@@ -718,6 +785,18 @@ export function handleSSEEvent(
                 dispatch({ type: 'TASK_REVIEW_REQUEST', event: data });
                 break;
 
+            // 🔥 结果审核请求 (EXECUTION 完成后)
+            case 'result_review_request':
+                console.log('📋 [Result Review] 收到审核请求:', data);
+                dispatch({ type: 'RESULT_REVIEW_REQUEST', event: data as ResultReviewRequestEvent });
+                break;
+
+            // 🔥 任务完成
+            case 'task_complete':
+                console.log('✅ [Task Complete] 任务完成:', data);
+                dispatch({ type: 'TASK_COMPLETE', event: data as TaskCompleteEvent });
+                break;
+
             case 'subagent_start':
                 dispatch({ type: 'SUBAGENT_START', event: data });
                 break;
@@ -759,11 +838,11 @@ export function handleSSEEvent(
                 break;
 
             case 'cancelled':
-                dispatch({ type: 'CANCELLED', event: data });
+                dispatch({ type: 'CANCELLED', event: data as CancelledEvent });
                 break;
 
             case 'error_recovered':
-                dispatch({ type: 'ERROR_RECOVERED', event: data });
+                dispatch({ type: 'ERROR_RECOVERED', event: data as ErrorRecoveredEvent });
                 break;
 
             case 'error':

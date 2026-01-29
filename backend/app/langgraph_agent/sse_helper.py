@@ -1097,6 +1097,50 @@ async def push_task_review_request(
     logger.info(f"⏸️ [TASK_REVIEW] 步骤 {step_index + 1} 需要用户审核")
 
 
+async def push_result_review_request(
+    total_steps: int,
+    success_count: int,
+    subagent_results: list,
+    preview: str
+):
+    """
+    🔥 推送结果审核请求（EXECUTION 完成后）
+    
+    Args:
+        total_steps: 总步骤数
+        success_count: 成功步骤数
+        subagent_results: Subagent 结果列表
+        preview: 预览内容 (Markdown)
+    """
+    # 提取结果摘要
+    results_summary = []
+    for i, result in enumerate(subagent_results, 1):
+        step_type = result.get("type", "unknown")
+        success = result.get("success", False)
+        reasoning = result.get("reasoning", "")
+        results_summary.append({
+            "step": i,
+            "type": step_type,
+            "success": success,
+            "summary": reasoning[:100] if reasoning else ("成功" if success else "失败")
+        })
+    
+    await push_sse_event("result_review_request", {
+        "phase": "review",
+        "total_steps": total_steps,
+        "success_count": success_count,
+        "fail_count": total_steps - success_count,
+        "results": results_summary,
+        "preview": preview[:2000],  # 限制预览长度
+        "options": [
+            {"id": "approve", "label": "✅ 批准", "description": "应用所有变更"},
+            {"id": "reject", "label": "❌ 拒绝", "description": "取消所有变更"},
+            {"id": "modify", "label": "✏️ 修改", "description": "调整后应用"}
+        ]
+    })
+    logger.info(f"⏸️ [RESULT_REVIEW] 执行完成，等待用户审核 ({success_count}/{total_steps} 成功)")
+
+
 # ==================== 任务完成事件 ====================
 
 async def push_task_complete(
