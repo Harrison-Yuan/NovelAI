@@ -1,10 +1,10 @@
-"""章节管理服务 - 纯业务逻辑，无IO操作"""
+"""章节管理服务 - 使用 ChapterRegistry"""
 
 from pathlib import Path
 from typing import Dict, List, Optional
-import re
 from app.novel_tools.data.chapter_reader import ChapterFileReader
 from app.novel_tools.data.chapter_writer import ChapterWriter
+from app.novel_tools import chapter_utils
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -32,7 +32,7 @@ class ChapterManagementService:
         self.writer = ChapterWriter()
     
     def get_chapter_tree(self, work_id: str, work_name: str, volumes: List[Dict]) -> Dict:
-        """获取章节树结构（直接按文件名排序，不读取内容）
+        """获取章节树结构（使用章节映射表）
         
         Args:
             work_id: 作品ID
@@ -42,58 +42,47 @@ class ChapterManagementService:
         Returns:
             章节树数据
         """
-        # 读取所有章节（已包含 order 字段）
-        all_chapters = self.reader.list_chapters(self.project_path)
-        
-        if not all_chapters:
-            return {
-                "work_id": work_id,
-                "work_title": work_name,
-                "total_volumes": 1,
-                "total_chapters": 0,
-                "volumes": [{
-                    "volume_id": None,
-                    "title": "正文",
-                    "order": 1,
-                    "chapter_count": 0,
-                    "chapters": []
-                }]
-            }
-        
-        # 直接按 order 排序（从文件名提取）
-        all_chapters.sort(key=lambda x: x["order"])
-        
-        # 为每个章节添加基本信息（不读取内容，提高性能）
-        for ch in all_chapters:
-            # 从 chapter_id 提取标题（如果有）
-            # 格式: chapter_001_标题.md -> 标题
-            parts = ch["chapter_id"].split("_", 2)
-            if len(parts) >= 3:
-                ch["title"] = parts[2]
-            else:
-                ch["title"] = f"第 {ch['order']} 章"
+        # 🔥 优先使用章节映射表
+        try:
+            from app.services.chapter import ChapterRegistry
+            registry = ChapterRegistry(self.project_path)
             
-            # 添加其他字段
-            ch["chapter_number"] = ch["order"]
-            ch["has_content"] = ch["size"] > 0
-            ch["word_count"] = ch["size"]  # 使用文件大小作为近似值
+            if registry.exists():
+                # 从映射表获取所有章节
+                all_chapters = registry.get_all_chapters(sort_by="order")
+                
+                if not all_chapters:
+                    return self._build_empty_tree(work_id, work_name)
+                
+                # 为每个章节添加必要字段
+                for ch in all_chapters:
+                    ch["chapter_number"] = ch["order"]
+                    # 映射表中已有这些字段，直接使用
+                    # ch["title"], ch["has_content"], ch["word_count"]
+                
+                # 构建章节树
+                tree = {
+                    "work_id": work_id,
+                    "work_title": work_name,
+                    "total_volumes": 1,
+                    "total_chapters": len(all_chapters),
+                    "volumes": [{
+                        "volume_id": None,
+                        "title": "正文",
+                        "order": 1,
+                        "chapter_count": len(all_chapters),
+                        "chapters": all_chapters
+                    }]
+                }
+                
+                logger.debug(f"✅ 从映射表获取章节树: {len(all_chapters)} 章")
+                return tree
         
-        # 构建简化的章节树（不依赖 volumes）
-        tree = {
-            "work_id": work_id,
-            "work_title": work_name,
-            "total_volumes": 1,
-            "total_chapters": len(all_chapters),
-            "volumes": [{
-                "volume_id": None,
-                "title": "正文",
-                "order": 1,
-                "chapter_count": len(all_chapters),
-                "chapters": all_chapters
-            }]
-        }
+        except Exception as e:
+            logger.warning(f"⚠️ 从映射表获取章节树失败，降级到文件系统: {e}")
         
-        return tree
+        # 降级方案：使用原有逻辑
+        return self._get_chapter_tree_from_filesystem(work_id, work_name, volumes)
     
     def create_chapter(
         self,
@@ -113,28 +102,9 @@ class ChapterManagementService:
         Returns:
             创建结果
         """
-        # 从标题提取章节序号
-        ch_num = self.extract_chapter_number(title)
-        
-        if ch_num is not None:
-            # 用户指定了章节序号
-            next_order = ch_num
-            logger.info(f"从标题提取到章节序号: {next_order}")
-        else:
-            # 扫描现有章节，找到最大序号 + 1
-            existing_chapters = self.reader.list_chapters(self.project_path)
-            max_order = 0
-            
-            for ch_info in existing_chapters:
-                content = self.reader.read_chapter(self.project_path, ch_info["chapter_id"])
-                if content:
-                    ch_title = self.reader.extract_title(content)
-                    num = self.extract_chapter_number(ch_title)
-                    if num is not None and num > max_order:
-                        max_order = num
-            
-            next_order = max_order + 1
-            logger.info(f"自动分配章节序号: {next_order}")
+        # 🔥 使用 Registry 获取下一个序号
+        next_order = self._get_next_order()
+        logger.info(f"分配章节序号: {next_order}")
         
         # 生成章节ID
         chapter_id = self.writer.generate_chapter_id(title, next_order)
@@ -197,9 +167,8 @@ class ChapterManagementService:
         title = self.reader.extract_title(updated_content)
         word_count = len(updated_content.strip())
         
-        # 从文件名提取 order
-        parts = chapter_id.split("_", 2)
-        order = int(parts[1]) if len(parts) >= 2 else 0
+        # 🔥 使用 Registry 获取 order
+        order = chapter_utils.get_order_by_id(self.project_path, chapter_id) or 0
         
         return {
             "chapter_id": chapter_id,
@@ -273,43 +242,67 @@ class ChapterManagementService:
             "title": title
         }
     
-    def extract_chapter_number(self, title: str) -> Optional[int]:
-        """从章节标题提取序号
+    def _get_next_order(self) -> int:
+        """获取下一个可用的章节序号"""
+        total = chapter_utils.get_total_chapters(self.project_path)
+        return total + 1
+    
+    def _build_empty_tree(self, work_id: str, work_name: str) -> Dict:
+        """构建空的章节树"""
+        return {
+            "work_id": work_id,
+            "work_title": work_name,
+            "total_volumes": 1,
+            "total_chapters": 0,
+            "volumes": [{
+                "volume_id": None,
+                "title": "正文",
+                "order": 1,
+                "chapter_count": 0,
+                "chapters": []
+            }]
+        }
+    
+    def _get_chapter_tree_from_filesystem(self, work_id: str, work_name: str, volumes: List[Dict]) -> Dict:
+        """从文件系统获取章节树（降级方案）"""
+        # 读取所有章节（已包含 order 字段）
+        all_chapters = self.reader.list_chapters(self.project_path, use_registry=False)
         
-        支持格式：
-        - 第X章
-        - 第X话
-        - Chapter X
-        - X章
-        - 序章、楔子等特殊章节返回 0
+        if not all_chapters:
+            return self._build_empty_tree(work_id, work_name)
         
-        Args:
-            title: 章节标题
+        # 直接按 order 排序（从文件名提取）
+        all_chapters.sort(key=lambda x: x["order"])
+        
+        # 为每个章节添加基本信息（不读取内容，提高性能）
+        for ch in all_chapters:
+            # 从 chapter_id 提取标题（如果有）
+            # 格式: chapter_001_标题.md -> 标题
+            parts = ch["chapter_id"].split("_", 2)
+            if len(parts) >= 3:
+                ch["title"] = parts[2]
+            else:
+                ch["title"] = f"第 {ch['order']} 章"
             
-        Returns:
-            章节序号，如果无法提取则返回 None
-        """
-        if not title:
-            return None
+            # 添加其他字段
+            ch["chapter_number"] = ch["order"]
+            ch["has_content"] = ch["size"] > 0
+            ch["word_count"] = ch["size"]  # 使用文件大小作为近似值
         
-        # 特殊章节
-        special_chapters = ['序章', '楔子', '引子', '序言', '前言', 'prologue']
-        for special in special_chapters:
-            if special in title.lower():
-                return 0
+        # 构建简化的章节树（不依赖 volumes）
+        tree = {
+            "work_id": work_id,
+            "work_title": work_name,
+            "total_volumes": 1,
+            "total_chapters": len(all_chapters),
+            "volumes": [{
+                "volume_id": None,
+                "title": "正文",
+                "order": 1,
+                "chapter_count": len(all_chapters),
+                "chapters": all_chapters
+            }]
+        }
         
-        # 正则匹配章节序号
-        patterns = [
-            r'第(\d+)章',
-            r'第(\d+)话',
-            r'Chapter\s*(\d+)',
-            r'chapter\s*(\d+)',
-            r'(\d+)章',
-        ]
-        
-        for pattern in patterns:
-            match = re.search(pattern, title, re.IGNORECASE)
-            if match:
-                return int(match.group(1))
-        
-        return None
+        logger.debug(f"从文件系统获取章节树: {len(all_chapters)} 章")
+        return tree

@@ -4,9 +4,20 @@ from pathlib import Path
 from typing import Optional
 import re
 import time
+from datetime import datetime
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+# 🔥 延迟导入，避免循环依赖
+def _get_registry(project_path: Path):
+    """获取章节映射表实例（延迟导入）"""
+    try:
+        from app.services.chapter import ChapterRegistry
+        return ChapterRegistry(project_path)
+    except Exception as e:
+        logger.debug(f"无法加载章节映射表: {e}")
+        return None
 
 
 class ChapterWriter:
@@ -49,12 +60,39 @@ class ChapterWriter:
                 chapter_id_with_ts = f"{chapter_id}_{timestamp}"
                 chapter_file = chapters_dir / f"{chapter_id_with_ts}.md"
                 logger.warning(f"章节文件已存在，使用新ID: {chapter_id_with_ts}")
+                chapter_id = chapter_id_with_ts
             
             # 写入文件
             with open(chapter_file, 'w', encoding='utf-8') as f:
                 f.write(f"# {title}\n\n{content}")
             
             logger.info(f"创建章节文件: {chapter_file.name}")
+            
+            # 🔥 更新章节映射表
+            try:
+                project_path = chapters_dir.parent
+                registry = _get_registry(project_path)
+                if registry:
+                    # 从chapter_id提取序号
+                    import re
+                    match = re.match(r'chapter_(\d+)', chapter_id)
+                    if match:
+                        order = int(match.group(1))
+                        registry.add_chapter({
+                            "order": order,
+                            "chapter_id": chapter_id,
+                            "title": title,
+                            "file_path": f"chapters/{chapter_id}.md",
+                            "word_count": len(content.strip()),
+                            "has_content": bool(content.strip()),
+                            "has_l1_index": False,
+                            "created_at": datetime.now().isoformat(),
+                            "updated_at": datetime.now().isoformat()
+                        })
+                        logger.debug(f"✅ 已更新映射表: order={order}")
+            except Exception as e:
+                logger.warning(f"⚠️ 更新映射表失败: {e}")
+            
             return True
         
         except Exception as e:
@@ -106,6 +144,27 @@ class ChapterWriter:
                 f.write(f"# {title}\n\n{new_content}")
             
             logger.info(f"更新章节文件: {chapter_file.name}, mode={mode}")
+            
+            # 🔥 更新章节映射表
+            try:
+                project_path = chapters_dir.parent
+                registry = _get_registry(project_path)
+                if registry:
+                    # 从chapter_id提取序号
+                    import re
+                    match = re.match(r'chapter_(\d+)', chapter_id)
+                    if match:
+                        order = int(match.group(1))
+                        registry.update_chapter(order, {
+                            "title": title,
+                            "word_count": len(new_content.strip()),
+                            "has_content": bool(new_content.strip()),
+                            "updated_at": datetime.now().isoformat()
+                        })
+                        logger.debug(f"✅ 已更新映射表: order={order}")
+            except Exception as e:
+                logger.warning(f"⚠️ 更新映射表失败: {e}")
+            
             return True
         
         except Exception as e:
@@ -132,6 +191,22 @@ class ChapterWriter:
             
             chapter_file.unlink()
             logger.info(f"删除章节文件: {chapter_file.name}")
+            
+            # 🔥 更新章节映射表
+            try:
+                project_path = chapters_dir.parent
+                registry = _get_registry(project_path)
+                if registry:
+                    # 从chapter_id提取序号
+                    import re
+                    match = re.match(r'chapter_(\d+)', chapter_id)
+                    if match:
+                        order = int(match.group(1))
+                        registry.delete_chapter(order)
+                        logger.debug(f"✅ 已从映射表删除: order={order}")
+            except Exception as e:
+                logger.warning(f"⚠️ 更新映射表失败: {e}")
+            
             return True
         
         except Exception as e:

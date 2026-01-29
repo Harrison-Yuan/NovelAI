@@ -1,4 +1,4 @@
-"""L1索引读取器 - 纯IO，无业务逻辑"""
+"""L1索引读取器 - 使用 ChapterRegistry 定位索引"""
 
 from pathlib import Path
 from typing import Optional, Dict
@@ -14,7 +14,7 @@ class L1IndexReader:
     
     职责：
     - 读取L1索引JSON文件
-    - 不包含任何业务逻辑
+    - 支持按章节序号或ID查询
     """
     
     def __init__(self, project_path: Path):
@@ -23,8 +23,37 @@ class L1IndexReader:
         Args:
             project_path: 项目路径
         """
-        # 🔥 使用StorageConfig统一管理路径
+        self.project_path = project_path  # 🔥 保存项目路径
         self.index_dir = StorageConfig.get_l1_index_dir(project_path)
+    
+    def read_l1_by_order(self, order: int) -> Optional[Dict]:
+        """根据章节序号读取 L1 索引
+        
+        Args:
+            order: 章节序号（1-based）
+            
+        Returns:
+            L1索引数据字典，不存在返回 None
+        """
+        from app.novel_tools import chapter_utils
+        
+        l1_path = chapter_utils.get_l1_index_path(self.project_path, order)
+        if l1_path and l1_path.exists():
+            return self._read_l1_file(l1_path)
+        
+        logger.debug(f"L1索引不存在: order={order}")
+        return None
+    
+    def _read_l1_file(self, file_path: Path) -> Optional[Dict]:
+        """读取 L1 索引文件内容"""
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            logger.debug(f"读取L1索引: {file_path.name}")
+            return data
+        except Exception as e:
+            logger.error(f"读取L1索引失败: {e}")
+            return None
     
     def read_l1(self, chapter_id: str) -> Optional[Dict]:
         """读取L1索引数据
@@ -39,20 +68,19 @@ class L1IndexReader:
         if chapter_id.endswith('.md'):
             chapter_id = chapter_id[:-3]
         
+        # 🔥 优先使用 Registry 获取路径
+        from app.novel_tools import chapter_utils
+        l1_path = chapter_utils.get_l1_index_path_by_id(self.project_path, chapter_id)
+        if l1_path and l1_path.exists():
+            return self._read_l1_file(l1_path)
+        
+        # 降级：直接用 chapter_id 作为文件名
         index_file = self.index_dir / f"{chapter_id}.json"
+        if index_file.exists():
+            return self._read_l1_file(index_file)
         
-        if not index_file.exists():
-            logger.debug(f"L1索引文件不存在: {index_file.name}")
-            return None
-        
-        try:
-            with open(index_file, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            logger.debug(f"读取L1索引: {index_file.name}")
-            return data
-        except Exception as e:
-            logger.error(f"读取L1索引失败: {e}")
-            return None
+        logger.debug(f"L1索引文件不存在: {chapter_id}")
+        return None
     
     def exists(self, chapter_id: str) -> bool:
         """检查L1索引是否存在

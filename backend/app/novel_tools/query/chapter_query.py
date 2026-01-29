@@ -1,10 +1,10 @@
-"""章节查询服务 - 纯业务逻辑，无IO操作"""
+"""章节查询服务 - 纯业务逻辑，使用 ChapterRegistry"""
 
 from pathlib import Path
 from typing import Dict, Optional
-import re
 from app.novel_tools.data.chapter_reader import ChapterFileReader
 from app.novel_tools.data.l1_reader import L1IndexReader
+from app.novel_tools import chapter_utils
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -67,7 +67,7 @@ class ChapterQueryService:
         # 提取基本信息
         title = self.file_reader.extract_title(content)
         word_count = len(content)
-        chapter_num = self._extract_chapter_num(chapter_id)
+        chapter_num = self._get_chapter_order(chapter_id)
         
         # 2. 尝试读取L1索引
         l1_data = self.l1_reader.read_l1(chapter_id)
@@ -234,14 +234,14 @@ class ChapterQueryService:
             "note": "L1索引不存在，显示原文摘要"
         }
     
-    def _extract_chapter_num(self, chapter_id: str) -> Optional[int]:
-        """从章节ID中提取章节序号
+    def _get_chapter_order(self, chapter_id: str) -> Optional[int]:
+        """从 Registry 获取章节序号
         
         Args:
-            chapter_id: 章节ID（如 chapter_001）
+            chapter_id: 章节ID（如 chapter_00001）
             
         Returns:
-            章节序号，提取失败返回 None
+            章节序号，不存在返回 None
         """
-        match = re.search(r'chapter_(\d+)', chapter_id)
-        return int(match.group(1)) if match else None
+        return chapter_utils.get_order_by_id(self.project_path, chapter_id)
+

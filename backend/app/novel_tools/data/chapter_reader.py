@@ -6,6 +6,16 @@ from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+# 🔥 延迟导入，避免循环依赖
+def _get_registry(project_path: Path):
+    """获取章节映射表实例（延迟导入）"""
+    try:
+        from app.services.chapter import ChapterRegistry
+        return ChapterRegistry(project_path)
+    except Exception as e:
+        logger.debug(f"无法加载章节映射表: {e}")
+        return None
+
 
 class ChapterFileReader:
     """章节文件读取器
@@ -67,15 +77,36 @@ class ChapterFileReader:
         return None
     
     @staticmethod
-    def list_chapters(project_path: Path) -> List[Dict]:
+    def list_chapters(project_path: Path, use_registry: bool = True) -> List[Dict]:
         """列出所有章节文件
         
         Args:
             project_path: 项目路径
+            use_registry: 是否使用章节映射表（默认True）
             
         Returns:
             [{"chapter_id": "chapter_001", "order": 1, "path": Path, "size": 1234}, ...]
         """
+        # 🔥 优先使用章节映射表
+        if use_registry:
+            registry = _get_registry(project_path)
+            if registry and registry.exists():
+                try:
+                    all_chapters = registry.get_all_chapters(sort_by="order")
+                    result = []
+                    for ch in all_chapters:
+                        result.append({
+                            "chapter_id": ch["chapter_id"],
+                            "order": ch["order"],
+                            "path": project_path / ch["file_path"],
+                            "size": ch.get("word_count", 0)
+                        })
+                    logger.debug(f"从映射表获取 {len(result)} 个章节")
+                    return result
+                except Exception as e:
+                    logger.warning(f"从映射表读取失败，降级到文件系统扫描: {e}")
+        
+        # 降级方案：扫描文件系统
         chapters_dir = project_path / "chapters"
         if not chapters_dir.exists():
             logger.warning(f"章节目录不存在: {chapters_dir}")
@@ -104,7 +135,7 @@ class ChapterFileReader:
                 "size": file.stat().st_size
             })
         
-        logger.debug(f"找到 {len(chapters)} 个章节文件")
+        logger.debug(f"从文件系统找到 {len(chapters)} 个章节文件")
         return chapters
     
     @staticmethod
