@@ -22,6 +22,7 @@ from app.langgraph_agent.subagents.base import BaseSubagent, SubagentResult, Sub
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
+from app.core.log_utils import summarize_tool_result, truncate_string
 
 logger = get_logger(__name__)
 
@@ -162,7 +163,8 @@ class LoreKeeperSubagent(BaseSubagent):
         
         try:
             plan = json.loads(content)
-            self.logger.info(f"✅ 战术计划: {plan.get('query_sequence', [])}")
+            self.logger.info(f"✅ 战术计划: {len(plan.get('query_sequence', []))} 个查询步骤")
+            self.logger.debug(f"完整战术计划: {plan}")
             return plan
         except json.JSONDecodeError as e:
             self.logger.error(f"❌ 解析战术计划失败: {e}")
@@ -202,7 +204,8 @@ class LoreKeeperSubagent(BaseSubagent):
         tool_name = query_step.get("tool_name")
         parameters = query_step.get("parameters", {})
         
-        self.logger.info(f"🔧 调用工具: {tool_name}({parameters})")
+        self.logger.info(f"🔧 调用工具: {tool_name}")
+        self.logger.debug(f"工具参数: {parameters}")
         
         try:
             registry = get_tool_registry()
@@ -216,14 +219,23 @@ class LoreKeeperSubagent(BaseSubagent):
             tool_result = await tool.execute(**parameters)
             
             if tool_result.success:
-                self.logger.info(f"✅ 工具调用成功: {tool_name}")
+                # 🔥 使用摘要日志
+                result_dict = {
+                    "tool_name": tool_name,
+                    "success": True,
+                    "data": tool_result.data,
+                    "observation": tool_result.message
+                }
+                self.logger.info(summarize_tool_result(result_dict))
+                self.logger.debug(f"完整工具结果: {tool_result.data}")
+                
                 return {
                     "result": tool_result.data or tool_result.message,
                     "tool": tool_name,
                     "extractable_values": tool_result.extractable_values
                 }
             else:
-                self.logger.warning(f"⚠️ 工具执行失败: {tool_result.error}")
+                self.logger.warning(f"⚠️ 工具执行失败: {truncate_string(tool_result.error, 100)}")
                 return {
                     "error": tool_result.error,
                     "tool": tool_name
@@ -258,7 +270,11 @@ class LoreKeeperSubagent(BaseSubagent):
         
         # 🔥 推送 Subagent 启动事件
         from app.langgraph_agent.sse_helper import push_subagent_start
-        await push_subagent_start("lore_keeper", objective, "step_lore_keeper")
+        await push_subagent_start(
+            subagent_type="lore_keeper",
+            objective=objective,
+            step_id="step_lore_keeper"
+        )
         
         try:
             # 1. 战术规划

@@ -516,21 +516,22 @@ async def push_main_all_steps_done(total_steps: int):
 
 # ==================== Subagent 事件推送（战术层）====================
 
-async def push_subagent_start(
-    subagent_name: str,
-    task_description: str
-):
-    """
-    推送 Subagent 启动事件
-    
-    Args:
-        subagent_name: Subagent 名称（如 "LoreKeeper", "Ghostwriter"）
-        task_description: 任务描述
-    """
-    await push_sse_event(SubagentEvent.START, {
-        "subagent_name": subagent_name,
-        "task_description": task_description
-    })
+# 🔥 已废弃：此函数被下方的三流架构版本替代
+# async def push_subagent_start(
+#     subagent_name: str,
+#     task_description: str
+# ):
+#     """
+#     推送 Subagent 启动事件
+#     
+#     Args:
+#         subagent_name: Subagent 名称（如 "LoreKeeper", "Ghostwriter"）
+#         task_description: 任务描述
+#     """
+#     await push_sse_event(SubagentEvent.START, {
+#         "subagent_name": subagent_name,
+#         "task_description": task_description
+#     })
 
 
 async def push_subagent_thinking(content: str, is_delta: bool = True):
@@ -639,22 +640,23 @@ async def push_subagent_result(
     await push_sse_event(SubagentEvent.RESULT, data)
 
 
-async def push_subagent_end(
-    success: bool,
-    duration_ms: Optional[int] = None
-):
-    """
-    推送 Subagent 结束事件
-    
-    Args:
-        success: 是否成功
-        duration_ms: 总执行耗时
-    """
-    data = {"success": success}
-    if duration_ms is not None:
-        data["duration_ms"] = duration_ms
-    
-    await push_sse_event(SubagentEvent.END, data)
+# 🔥 已废弃：此函数被下方的三流架构版本替代
+# async def push_subagent_end(
+#     success: bool,
+#     duration_ms: Optional[int] = None
+# ):
+#     """
+#     推送 Subagent 结束事件
+#     
+#     Args:
+#         success: 是否成功
+#         duration_ms: 总执行耗时
+#     """
+#     data = {"success": success}
+#     if duration_ms is not None:
+#         data["duration_ms"] = duration_ms
+#     
+#     await push_sse_event(SubagentEvent.END, data)
 
 
 async def push_task_block(
@@ -1008,3 +1010,88 @@ async def push_subagent_progress(
         "description": step_description
     })
     logger.info(f"📊 [THOUGHT_STREAM] {subagent_type} 进度: {current_step}/{total_steps} ({percentage}%)")
+
+
+# ==================== 新增：任务级交互事件 ====================
+
+async def push_task_progress(
+    step_index: int,
+    step: Dict[str, Any],
+    total_steps: int
+):
+    """
+    推送任务执行进度
+    
+    Args:
+        step_index: 当前步骤索引
+        step: 步骤信息
+        total_steps: 总步骤数
+    """
+    await push_sse_event("task_progress", {
+        "step_index": step_index,
+        "step_id": step.get("step_id"),
+        "description": step.get("description"),
+        "type": step.get("type"),
+        "total_steps": total_steps,
+        "percentage": int(((step_index + 1) / total_steps) * 100) if total_steps > 0 else 0
+    })
+    logger.info(f"📊 [TASK_PROGRESS] 步骤 {step_index + 1}/{total_steps}: {step.get('description')}")
+
+
+async def push_task_review_request(
+    step_index: int,
+    step: Dict[str, Any],
+    result: Dict[str, Any],
+    total_steps: int,
+    completed_steps: int
+):
+    """
+    推送任务审核请求（需要用户决策）
+    
+    Args:
+        step_index: 步骤索引
+        step: 步骤信息
+        result: 执行结果
+        total_steps: 总步骤数
+        completed_steps: 已完成步骤数
+    """
+    # 构建结果摘要
+    result_summary = ""
+    if result.get("success"):
+        result_data = result.get("result", "")
+        if isinstance(result_data, str):
+            result_summary = result_data[:500]  # 限制长度
+        elif isinstance(result_data, dict):
+            result_summary = str(result_data)[:500]
+        else:
+            result_summary = "执行成功"
+    else:
+        result_summary = result.get("error", "执行失败")
+    
+    await push_sse_event("task_review_request", {
+        "step_index": step_index,
+        "step": {
+            "step_id": step.get("step_id"),
+            "description": step.get("description"),
+            "type": step.get("type"),
+            "objective": step.get("objective")
+        },
+        "result": {
+            "success": result.get("success", False),
+            "summary": result_summary,
+            "error": result.get("error")
+        },
+        "progress": {
+            "completed": completed_steps,
+            "total": total_steps,
+            "percentage": int((completed_steps / total_steps) * 100) if total_steps > 0 else 0
+        },
+        "review_reason": step.get("review_reason", "需要用户确认"),
+        "options": [
+            {"id": "continue", "label": "继续执行"},
+            {"id": "adjust", "label": "调整后继续"},
+            {"id": "skip", "label": "跳过此步骤"},
+            {"id": "terminate", "label": "终止执行"}
+        ]
+    })
+    logger.info(f"⏸️ [TASK_REVIEW] 步骤 {step_index + 1} 需要用户审核")

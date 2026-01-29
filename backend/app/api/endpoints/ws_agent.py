@@ -788,56 +788,78 @@ async def sse_event_generator(
         graph = get_agent_graph()
         config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
         
-        # 🔥 关键新增：检查是否在等待审批状态
+        # 🔥 关键：检查是否有未完成的状态
         state = await graph.aget_state(config)
-        should_continue_from_approval = False
-        existing_plan = None
         
-        if state and state.values.get("core", {}).get("mode") == "awaiting_approval":
-            logger.info(f"📋 检测到等待审批状态，处理用户输入: {user_input[:50]}...")
+        # 🔥 检测意图变化（在任务执行过程中，用户输入无关内容）
+        from app.langgraph_agent.intent_change_detector import get_intent_change_detector
+        
+        intent_detector = get_intent_change_detector()
+        intent_change_result = await intent_detector.detect_intent_change(
+            state, 
+            user_input,
+            novel_context=context_data  # 传递上下文
+        )
+        
+        # 🔥 如果检测到意图变化，强制创建新对话
+        force_new_conversation = intent_change_result["should_interrupt"]
+        
+        if force_new_conversation:
+            logger.info(f"⚠️ 检测到意图变化，将中断当前任务并创建新对话")
+            logger.info(f"   原因: {intent_change_result['reason']}")
             
-            # 🔥 保存当前计划数据
-            existing_plan = state.values.get("core", {}).get("high_level_plan", [])
-            logger.info(f"📋 保存现有计划: {len(existing_plan)} 步骤")
+            # 推送中断通知
+            yield sse_event(
+                "task_interrupted",
+                reason=intent_change_result["reason"],
+                message="已中断当前任务，开始处理新请求"
+            )
             
-            # 处理用户审批响应
-            result = await handle_plan_approval(
-                user_input=user_input,
+            # 强制设置为创建新对话
+            should_resume = False
+            should_create_new = True
+            response_gen = None
+        else:
+            # 🔥 使用统一的 checkpoint 决策逻辑
+            from app.langgraph_agent.checkpoint_decision import determine_execution_mode
+            
+            should_resume, should_create_new, response_gen = await determine_execution_mode(
                 state=state,
+                user_input=user_input,
                 session_id=session_id,
                 db=db
             )
-            
-            if result["action"] == "approve":
-                # 用户批准，恢复执行
-                logger.info("✅ 用户批准计划，恢复Graph执行")
-                # 🔥 推送确认消息给用户
-                yield sse_event("content", content="✅ 收到，正在按计划执行...\n\n")
-                # 🔥 标记需要继续执行（使用已有状态）
-                should_continue_from_approval = True
-            
-            elif result["action"] == "replan":
-                # 用户要求修改，推送新计划并等待
-                logger.info("✏️ 用户要求修改计划，推送新计划")
-                # 🔥 推送确认消息
-                yield sse_event("content", content="📝 已根据您的要求调整计划，请查看：\n\n")
-                yield sse_event("plan_generated", plan=result["new_plan"], requires_approval=True)
-                yield sse_event("session_end", reason="awaiting_approval")
-                return
-            
-            elif result["action"] == "reject":
-                # 用户拒绝
-                logger.info("❌ 用户拒绝计划")
-                # 🔥 推送确认消息
-                yield sse_event("content", content="❌ 已取消计划，如需重新开始请告诉我。")
-                yield sse_event("session_end", reason="user_rejected")
-                return
         
-        # 🔥 如果是从批准状态继续，使用已有状态；否则创建新状态
-        if should_continue_from_approval:
-            logger.info("🔄 使用已有状态继续执行（保留计划数据）")
-            initial_state = None  # 不需要创建新状态
-        else:
+        # 🔥 根据决策结果执行
+        initial_state = None
+        existing_plan = None
+        
+        if should_resume:
+            # 读档：恢复执行
+            logger.info("🔄 读档：从 Checkpoint 恢复执行")
+            
+            # 🔥 如果有响应生成器，先推送确认消息
+            if response_gen:
+                async for event_str in response_gen:
+                    yield event_str
+            
+            # 🔥 保存现有计划数据（如果存在）
+            if state and state.values:
+                existing_plan = state.values.get("core", {}).get("high_level_plan", [])
+                if existing_plan:
+                    logger.info(f"📋 使用已有计划数据: {len(existing_plan)} 步骤")
+                    logger.info(f"   计划内容: {existing_plan}")
+                    
+                    # 🔥 不再推送 plan_generated 事件，避免重复显示计划卡片
+                    # 计划已经在第一次生成时推送过了，用户批准后不需要再次推送
+                    logger.info(f"✅ 已有计划数据将用于执行（不重复推送）")
+            
+            # initial_state 保持为 None，表示从 checkpoint 恢复
+        
+        elif should_create_new:
+            # 新建：创建新对话
+            logger.info("🆕 新建：创建新对话")
+            
             # 创建初始状态（不包含 db 和 user）
             initial_state = create_initial_state(
                 user_input=user_input,
@@ -850,7 +872,17 @@ async def sse_event_generator(
             # 🔥 将会话上下文放入 state（关键修复！）
             initial_state["core"]["context_data"] = session_context_data.to_dict()
         
-        graph = get_agent_graph()
+        else:
+            # 不执行（已推送响应）
+            logger.info("⏸️ 不执行：已推送响应给用户")
+            
+            # 🔥 推送响应生成器的内容
+            if response_gen:
+                async for event_str in response_gen:
+                    yield event_str
+            
+            # 🔥 提前返回，不执行 Graph
+            return
                 
         # 🔥 三流架构：不推送 session_start（不做兼容）
         # 前端通过第一个实际事件（plan_generated/content）判断开始
@@ -996,6 +1028,8 @@ async def sse_event_generator(
         
         # ✅ 保存AI回复到项目本地文件（包含结构化数据）
         work_id = project_context.get_work_id()
+        saved_message_id = None  # 🔥 记录保存的消息ID
+        
         if work_id:  # 🔥 移除 `and final_output` 条件，只要有结构化数据就保存
             try:
                 # 🔥 构建完整的消息数据（包含结构化数据）
@@ -1044,6 +1078,19 @@ async def sse_event_generator(
                         message=message_data
                     )
                     logger.info(f"✅ AI回复已保存（包含结构化数据）")
+                    
+                    # 🔥 生成消息ID（使用timestamp）
+                    saved_message_id = message_data.get("timestamp", isoformat(datetime.now()))
+                    
+                    # 🔥 推送 message_saved 事件，通知前端重新加载该消息
+                    yield sse_event(
+                        "message_saved",
+                        message_id=saved_message_id,
+                        session_id=session_id,
+                        has_plan=bool(structured_data["plan"]),
+                        has_subagent_logs=bool(structured_data["subagent_logs"]),
+                        has_tool_calls=bool(structured_data["tool_calls"])
+                    )
                 else:
                     logger.info(f"⚠️  跳过保存：无内容且无结构化数据")
             except Exception as save_error:

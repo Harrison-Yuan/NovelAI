@@ -15,6 +15,7 @@ interface TokenStats {
 
 interface UseAgentChatOptions {
     onMessageComplete?: (content: string, tokenStats?: TokenStats) => void;
+    onMessageSaved?: (sessionId: string, messageId: string) => void;  // 🔥 新增：消息保存回调
     onError?: (error: Error) => void;
 }
 
@@ -28,7 +29,7 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
 
     // 🔥 将实时状态转换为 ChatMessage 格式（用于统一渲染）
     const streamingMessage = useMemo<ChatMessage | null>(() => {
-        if (!isStreaming && !state.waitingForApproval) {
+        if (!isStreaming && !state.waitingForApproval && !state.waitingForTaskReview) {
             return null;
         }
 
@@ -41,6 +42,8 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
             isStreaming: isStreaming,
             // 🔥 结构化数据
             plan: state.generatedPlan || undefined,
+            executionSteps: state.executionSteps.length > 0 ? state.executionSteps : undefined,
+            totalSteps: state.totalSteps > 0 ? state.totalSteps : undefined,
             subagent_logs: state.subagentLogs.map(log => ({
                 type: log.status === 'running' ? 'start' : 'end' as 'start' | 'end',
                 subagent_type: log.subagent_type,
@@ -66,7 +69,10 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
                 thought_type: thought.thought_type,
                 content: thought.content,
                 timestamp: thought.timestamp
-            }))
+            })),
+            // 🔥 任务审核数据
+            taskReviewRequest: state.taskReviewRequest || undefined,
+            currentTaskProgress: state.currentTaskProgress || undefined
         };
     }, [state, isStreaming]);
 
@@ -86,6 +92,15 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
 
                 // 使用统一的事件处理函数
                 handleSSEEvent(messageEvent, dispatch);
+
+                // 🔥 处理 message_saved 事件（后端保存消息后推送）
+                if (event.type === 'message_saved') {
+                    console.log('📥 收到 message_saved 事件:', event);
+                    // 通知前端重新加载该消息
+                    if (options.onMessageSaved) {
+                        options.onMessageSaved(event.session_id, event.message_id);
+                    }
+                }
 
                 // 处理session_end
                 if (event.type === 'session_end') {

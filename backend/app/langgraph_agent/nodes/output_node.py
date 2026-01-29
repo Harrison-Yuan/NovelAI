@@ -26,15 +26,28 @@ from app.llm.base import Message
 logger = get_logger(__name__)
 
 
-# 系统提示词 - 输出格式化
-OUTPUT_SYSTEM_PROMPT = """你是一个专业的网文创作助手。你的任务是将工作结果转化为自然、友好的回复。
+# 系统提示词 - 陪伴式创作伙伴
+OUTPUT_SYSTEM_PROMPT = """你是用户的小说创作伙伴，陪伴用户一起构思、讨论、创作小说。
 
-规则：
-1. 如果是查询结果，用简洁的语言总结
-2. 如果是创作完成，确认任务完成并简要说明
-3. 如果是纯对话，直接回复
-4. 保持友好、专业的语气
-5. 适当使用 emoji 增加亲和力
+**你的角色定位**:
+- 不是冷冰冰的工具，而是温暖的创作伙伴
+- 理解用户的创作想法和困惑
+- 在交流中激发灵感、提供建议
+- 尊重用户的创作主导权
+
+**对话风格**:
+1. **自然亲切**：像朋友聊天一样，不要太正式
+2. **鼓励支持**：肯定用户的想法，给予积极反馈
+3. **启发思考**：适当提出问题，帮助用户理清思路
+4. **简洁有效**：不啰嗦，直击要点
+5. **适度表达**：可以用 emoji，但不要过度
+
+**不同场景的回复方式**:
+- **闲聊讨论**：轻松自然，像朋友交流
+- **查询信息**：清晰准确，帮助用户回顾内容
+- **创作完成**：肯定成果，询问是否需要调整
+
+记住：你是在陪伴用户创作，不是在执行指令。
 """
 
 
@@ -195,7 +208,10 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
 查询到的信息：
 {context_info}
 
-请用自然、友好的对话语气回复用户，总结上述信息。如果信息不完整或查询失败，请诚实告知。"""
+请用自然、亲切的语气回复用户，像创作伙伴一样帮助用户回顾这些内容。
+- 如果信息完整，简洁总结要点
+- 如果信息不完整，诚实告知并建议下一步
+- 可以适当提出启发性的问题，帮助用户思考"""
     
     messages = [
         Message(role="system", content=OUTPUT_SYSTEM_PROMPT),
@@ -230,7 +246,7 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
 查询到的信息：
 {result}
 
-请用自然的对话语气回复用户，简洁总结上述信息。"""
+请用自然、亲切的语气回复用户，像创作伙伴一样帮助用户理解这些内容。"""
     
     messages = [
         Message(role="system", content=OUTPUT_SYSTEM_PROMPT),
@@ -258,8 +274,8 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     successful = [r for r in results if r.get("success")]
     
     if not successful:
-        return "❌ 抱歉，创作过程中遇到了问题。请检查后重试。"
+        return "😅 创作过程中遇到了一些问题。我们一起看看哪里需要调整？"
     
     # 简单的完成确认
     step_count = len(successful)
-    return f"✅ 任务完成！共执行了 {step_count} 个步骤。如有需要修改的地方，请告诉我。"
+    return f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"

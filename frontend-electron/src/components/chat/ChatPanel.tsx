@@ -64,26 +64,42 @@ export function ChatPanel() {
     streamingMessage  // 🔥 新增：统一格式的流式消息
   } = useAgentChat({
     onMessageComplete: (content, tokenStats) => {
-      // 🔥 只有当有实际内容时才添加消息（避免空消息导致 undefined 显示）
-      if (!content || content.trim().length === 0) {
-        console.log('⚠️ 跳过空消息，不添加到历史记录')
-        return
-      }
-
-      const newMessage = {
-        id: `msg_${Date.now()}`,
-        role: 'assistant' as const,
-        content,
-        timestamp: new Date().toISOString(),
-        tokens_used: tokenStats?.tokens_used || 0,
-        prompt_tokens: tokenStats?.prompt_tokens || 0,
-        completion_tokens: tokenStats?.completion_tokens || 0,
-        cache_hit_tokens: tokenStats?.cache_hit_tokens || 0,
-        cache_hit_rate: tokenStats?.cache_hit_rate || 0,
-        tokens_saved: tokenStats?.tokens_saved || 0,
-      };
+      // 🔥 不再在这里添加消息，等待 onMessageSaved 事件
+      // 因为后端保存的消息才是完整的、权威的数据源
+      console.log('✅ 消息流式传输完成，等待后端保存...')
+    },
+    onMessageSaved: async (sessionId, messageId) => {
+      // 🔥 收到后端保存消息的通知，重新加载该会话的历史
+      console.log('📥 收到 message_saved 事件，重新加载会话历史:', sessionId)
       
-      setMessages(prev => [...prev, newMessage])
+      try {
+        const response = await getChatHistory(sessionId)
+        if (response.success && response.data.messages.length > 0) {
+          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
+            id: `${sessionId}_${index}`,
+            role: msg.role,
+            content: msg.content,
+            timestamp: msg.timestamp,
+            tokens_used: msg.tokens_used,
+            prompt_tokens: msg.prompt_tokens,
+            completion_tokens: msg.completion_tokens,
+            cache_hit_tokens: msg.cache_hit_tokens,
+            cache_hit_rate: msg.cache_hit_rate,
+            tokens_saved: msg.tokens_saved,
+            plan: msg.plan,
+            subagent_logs: msg.subagent_logs,
+            tool_calls: msg.tool_calls,
+            internal_thoughts: msg.internal_thoughts,
+            isStreaming: false
+          }))
+          
+          // 🔥 完全替换消息列表，确保与后端数据同步
+          setMessages(historyMessages)
+          console.log('✅ 会话历史已同步:', historyMessages.length, '条消息')
+        }
+      } catch (error) {
+        console.error('❌ 重新加载会话历史失败:', error)
+      }
     },
     onError: (error) => {
       console.error('Chat error:', error)

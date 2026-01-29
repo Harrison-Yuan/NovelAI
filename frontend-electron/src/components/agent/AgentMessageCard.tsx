@@ -11,9 +11,12 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { PlanCard } from './PlanCard';
+import { TaskReviewCard } from './TaskReviewCard';
 import { SubagentLogViewer } from './SubagentLogViewer';
+import { ExecutionStepsViewer } from './ExecutionStepsViewer';
 import { TokenStats } from '../chat/TokenStats';
 import type { ChatMessage } from '@/types/chat.types';
+import type { TaskReviewRequestEvent } from '@/types/agent';
 
 interface AgentMessageCardProps {
   message: ChatMessage;
@@ -32,9 +35,14 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
     tokens_saved = 0,
     // 🔥 结构化数据
     plan,
+    executionSteps,
+    totalSteps,
     subagent_logs,
     tool_calls,
-    internal_thoughts
+    internal_thoughts,
+    // 🔥 任务审核数据
+    taskReviewRequest,
+    currentTaskProgress
   } = message;
 
   // 🔥 转换数据格式以适配现有组件
@@ -113,8 +121,11 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
   // 🔥 计算是否有任何内容需要显示
   const hasContent = content || 
     (plan && plan.length > 0) ||
+    (executionSteps && executionSteps.length > 0) ||
     (subagentLogs.length > 0) ||
-    (toolCallLogs.length > 0);
+    (toolCallLogs.length > 0) ||
+    taskReviewRequest ||
+    currentTaskProgress;
 
   if (!hasContent) {
     return null;
@@ -133,6 +144,39 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
               objective: step.objective
             }))}
             waitingForApproval={!isStreaming && !content}  // 只有在非流式且无内容时才等待审批
+          />
+        )}
+
+        {/* 🔥 1.5 任务进度指示器 */}
+        {currentTaskProgress && (
+          <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
+            <div className="flex items-center gap-3">
+              <div className="flex-1">
+                <div className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400 mb-2">
+                  <span>正在执行：{currentTaskProgress.description}</span>
+                  <span className="font-medium">{currentTaskProgress.percentage}%</span>
+                </div>
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                  <div 
+                    className="bg-blue-500 h-2 rounded-full transition-all duration-300"
+                    style={{ width: `${currentTaskProgress.percentage}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 🔥 1.6 任务审核卡片 */}
+        {taskReviewRequest && (
+          <TaskReviewCard reviewRequest={taskReviewRequest as TaskReviewRequestEvent} />
+        )}
+
+        {/* 🔥 1.7 执行步骤可视化（战略层） */}
+        {executionSteps && executionSteps.length > 0 && (
+          <ExecutionStepsViewer 
+            steps={executionSteps}
+            totalSteps={totalSteps || executionSteps.length}
           />
         )}
 

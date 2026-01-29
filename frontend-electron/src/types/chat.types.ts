@@ -131,6 +131,50 @@ export interface ChatMessage {
     content: string
     timestamp: string
   }>
+  
+  // 🔥 任务审核数据
+  taskReviewRequest?: {
+    step_index: number
+    step: {
+      step_id: string
+      description: string
+      type: string
+      objective: string
+    }
+    result: {
+      success: boolean
+      summary: string
+      error?: string
+    }
+    progress: {
+      completed: number
+      total: number
+      percentage: number
+    }
+    review_reason: string
+    options: Array<{
+      id: string
+      label: string
+    }>
+    timestamp: string
+  }
+  currentTaskProgress?: {
+    step_index: number
+    description: string
+    percentage: number
+  }
+
+  // 🔥 执行步骤（战略层）
+  executionSteps?: Array<{
+    step_index: number
+    step_name: string
+    status: 'pending' | 'running' | 'completed' | 'failed'
+    result_summary?: string
+    duration_ms?: number
+    startTime?: string
+    endTime?: string
+  }>
+  totalSteps?: number
 }
 
 // 🔥 思考步骤（分步展示）- 旧版，将被 ExecutionBlock 替代

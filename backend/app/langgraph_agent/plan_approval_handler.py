@@ -5,7 +5,7 @@
 import asyncio
 from typing import Dict, Any
 from app.core.logging_config import get_logger
-from app.langgraph_agent.intent_classifier import classify_user_intent, llm_understand_intent
+from app.langgraph_agent.intent_classifier import classify_user_intent
 from app.langgraph_agent.graph import get_agent_graph
 
 logger = get_logger(__name__)
@@ -28,28 +28,21 @@ async def handle_plan_approval(
     
     Returns:
         {
-            "action": "approve" | "modify" | "reject",
-            "new_plan": [...] // 如果是 modify
+            "action": "approve" | "replan" | "reject",
+            "new_plan": [...] // 如果是 replan
         }
     """
     current_plan = state.values.get("core", {}).get("high_level_plan", [])
     current_mode = state.values.get("core", {}).get("mode", "")
     
-    # 🔥 构建上下文信息
-    context = {
-        "mode": current_mode,
-        "plan": current_plan,
-        "last_action": "plan_generated"
-    }
-    
     logger.info(f"📋 处理计划审批: mode={current_mode}, plan_steps={len(current_plan)}")
     
-    # 1. 快速路径：关键词匹配（带上下文）
-    intent, modification = classify_user_intent(user_input, context=context)
+    # 使用意图分类器
+    intent = classify_user_intent(user_input)
     
     logger.info(f"🔍 意图识别结果: {intent}")
     
-    # 2. 处理不同意图
+    # 处理不同意图
     if intent == "approve":
         # 直接批准
         await update_state_approved(session_id)
@@ -57,35 +50,23 @@ async def handle_plan_approval(
     
     elif intent == "reject":
         # 拒绝
+        await update_state_cancelled(session_id)
         return {"action": "reject"}
     
     elif intent == "modify":
         # 需要修改计划
         new_plan = await regenerate_plan_with_feedback(
             current_plan=current_plan,
-            user_feedback=modification,
+            user_feedback=user_input,
             session_id=session_id
         )
         return {"action": "replan", "new_plan": new_plan}
     
-    else:  # unclear
-        # 使用 LLM 理解
-        from app.llm.factory import get_llm_provider
-        llm_client = get_llm_provider("deepseek")
-        
-        llm_intent, modified_plan, response = await llm_understand_intent(
-            user_input, current_plan, llm_client
-        )
-        
-        if llm_intent == "approve":
-            await update_state_approved(session_id)
-            return {"action": "approve"}
-        elif llm_intent == "modify" and modified_plan:
-            return {"action": "replan", "new_plan": modified_plan}
-        else:
-            # 默认批准
-            await update_state_approved(session_id)
-            return {"action": "approve"}
+    else:
+        # 未知意图，默认批准
+        logger.warning(f"⚠️ 未知意图，默认批准: {intent}")
+        await update_state_approved(session_id)
+        return {"action": "approve"}
 
 
 async def update_state_approved(session_id: str):
@@ -98,11 +79,13 @@ async def update_state_approved(session_id: str):
         logger.error(f"Session not found: {session_id}")
         return
     
-    # 更新状态
+    # 🔥 关键修复：更新 review_status 为 approved
     new_core = {
         **state.values["core"],
         "plan_approved": True,
-        "mode": "execution"
+        "mode": "executing",
+        "review_status": "approved",  # 🔥 添加这个字段
+        "awaiting_confirmation": False  # 🔥 不再等待确认
     }
     
     new_state = {
@@ -111,7 +94,35 @@ async def update_state_approved(session_id: str):
     }
     
     await graph.aupdate_state(config, new_state)
-    logger.info(f"✅ 状态已更新，plan_approved=True, mode=execution")
+    logger.info(f"✅ 状态已更新，plan_approved=True, mode=executing, review_status=approved")
+
+
+async def update_state_cancelled(session_id: str):
+    """更新Graph状态为已取消"""
+    graph = get_agent_graph()
+    config = {"configurable": {"thread_id": session_id}}
+    
+    state = await graph.aget_state(config)
+    if not state:
+        logger.error(f"Session not found: {session_id}")
+        return
+    
+    # 🔥 更新状态为已拒绝
+    new_core = {
+        **state.values["core"],
+        "mode": "cancelled",
+        "review_status": "rejected",  # 🔥 添加这个字段
+        "plan_approved": False,
+        "awaiting_confirmation": False
+    }
+    
+    new_state = {
+        **state.values,
+        "core": new_core
+    }
+    
+    await graph.aupdate_state(config, new_state)
+    logger.info(f"✅ 状态已更新，mode=cancelled, review_status=rejected")
 
 
 async def regenerate_plan_with_feedback(

@@ -124,6 +124,23 @@ class ProjectContext:
             # 🔥 保存状态到文件
             self._save_state()
             
+            # 🔥 自动同步章节映射表
+            try:
+                from app.services.chapter.chapter_registry_sync import ChapterRegistrySync
+                
+                sync = ChapterRegistrySync(project_path)
+                result = sync.auto_sync(
+                    work_id=config.get("work_id", ""),
+                    work_name=config.get("work_name", "")
+                )
+                
+                if result["success"]:
+                    logger.info(f"✅ 章节映射表同步完成: {result.get('total_chapters', 0)} 章")
+                else:
+                    logger.warning(f"⚠️ 章节映射表同步失败: {result.get('error', 'unknown')}")
+            except Exception as e:
+                logger.warning(f"⚠️ 章节映射表同步异常: {e}")
+            
             logger.info(f"📂 项目已打开: {config['work_name']}")
             logger.info(f"   路径: {project_path}")
             logger.info(f"   work_id: {config['work_id']}")
