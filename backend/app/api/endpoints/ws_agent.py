@@ -939,7 +939,7 @@ async def sse_event_generator(
         
         try:
             # 🔥 从流管理器实时获取 SSE 事件
-            logger.info("🔥 [DEBUG_HTTP] 开始从stream_manager获取事件")
+            logger.debug("从stream_manager获取事件")  # 🔥 改为 debug 级别
             async for event_str in stream_manager.stream():
                 # 🔥 检查取消状态
                 if cancel_mgr.is_cancelled(session_id):
@@ -948,7 +948,8 @@ async def sse_event_generator(
                     yield sse_event("cancelled", reason=reason or "用户取消")
                     break
                 
-                logger.info(f"🔥 [DEBUG_HTTP] Yielding to HTTP: {event_str[:100]}...")
+                # 🔥 移除详细日志，只在 debug 级别记录
+                logger.debug(f"Yielding SSE event: {event_str[:50]}...")
                 
                 # 🔥 解析事件并收集结构化数据
                 try:

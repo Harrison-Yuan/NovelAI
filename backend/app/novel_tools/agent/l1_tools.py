@@ -16,7 +16,8 @@ logger = get_logger(__name__)
     description="查询章节的 L1 图数据（实体、事件、关系、因果、冲突、状态）"
 )
 async def query_chapter_l1_data(
-    chapter_id: str,
+    chapter_id: Optional[str] = None,
+    chapter_order: Optional[int] = None,
     data_type: Optional[str] = None,
     filter_name: Optional[str] = None,
     limit: int = 20,
@@ -25,7 +26,8 @@ async def query_chapter_l1_data(
     """查询章节的 L1 图数据
     
     Args:
-        chapter_id: 章节 ID
+        chapter_id: 章节 ID（如 chapter_0001）
+        chapter_order: 章节序号（如 1, 201），会自动转换为 chapter_id
         data_type: 数据类型（可选）
             - entities: 实体（人物、地点、物品）
             - events: 事件
@@ -49,7 +51,27 @@ async def query_chapter_l1_data(
                 error="未打开项目，无法查询 L1 数据"
             )
         
-        # 2. 读取 L1 JSON 文件
+        # 🔥 2. 处理 chapter_order → chapter_id 转换
+        if chapter_id is None and chapter_order is not None:
+            from app.novel_tools.chapter_utils import get_chapter_by_order
+            chapter_info = get_chapter_by_order(project_path, chapter_order)
+            if chapter_info:
+                chapter_id = chapter_info.get("chapter_id")
+                logger.info(f"🔄 章节序号 {chapter_order} → {chapter_id}")
+            else:
+                return ToolResult(
+                    success=False,
+                    error=f"章节序号 {chapter_order} 在映射表中不存在"
+                )
+        
+        # 🔥 检查 chapter_id 是否有效
+        if not chapter_id:
+            return ToolResult(
+                success=False,
+                error="必须提供 chapter_id 或 chapter_order 参数"
+            )
+        
+        # 3. 读取 L1 JSON 文件
         # 🔥 使用 StorageConfig 获取路径
         from app.services.summary.storage_config import StorageConfig
         l1_dir = StorageConfig.get_l1_data_dir(project_path)
