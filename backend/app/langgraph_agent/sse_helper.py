@@ -1012,6 +1012,288 @@ async def push_subagent_progress(
     logger.info(f"📊 [THOUGHT_STREAM] {subagent_type} 进度: {current_step}/{total_steps} ({percentage}%)")
 
 
+# ==================== 🔥 新增：步骤结果 Markdown 推送 ====================
+
+async def push_step_result_content(
+    step_index: int,
+    step_type: str,
+    objective: str,
+    result: Any,
+    success: bool = True
+):
+    """
+    🔥 推送步骤执行结果的 Markdown 内容
+    
+    让用户看到每个步骤的具体执行结果，而不仅仅是成功/失败状态。
+    这样用户可以及时发现问题并纠正。
+    
+    Args:
+        step_index: 步骤索引
+        step_type: 步骤类型 (query/generation/editing/consistency)
+        objective: 步骤目标
+        result: 执行结果（dict/str/ToolResult）
+        success: 是否成功
+    """
+    # 将结果转换为 Markdown 格式
+    markdown_content = _format_result_to_markdown(step_type, objective, result, success)
+    
+    # 推送内容事件
+    await push_sse_event("step_result_content", {
+        "step_index": step_index,
+        "step_type": step_type,
+        "objective": objective,
+        "success": success,
+        "content": markdown_content,
+        "content_type": "markdown"
+    })
+    
+    logger.info(f"📄 [STEP_RESULT] 推送步骤 {step_index + 1} 结果 ({step_type}), 长度: {len(markdown_content)} 字符")
+
+
+def _format_result_to_markdown(step_type: str, objective: str, result: Any, success: bool) -> str:
+    """
+    将执行结果格式化为 Markdown
+    
+    Args:
+        step_type: 步骤类型
+        objective: 步骤目标
+        result: 执行结果
+        success: 是否成功
+        
+    Returns:
+        Markdown 格式的结果
+    """
+    lines = []
+    
+    # 标题
+    status_emoji = "✅" if success else "❌"
+    type_labels = {
+        "query": "📚 查询结果",
+        "generation": "✍️ 生成内容",
+        "editing": "🛠️ 编辑结果",
+        "consistency": "🔍 检查结果"
+    }
+    type_label = type_labels.get(step_type, f"📋 {step_type}")
+    
+    lines.append(f"### {status_emoji} {type_label}")
+    lines.append(f"**目标**: {objective}")
+    lines.append("")
+    
+    if not success:
+        # 失败情况
+        if isinstance(result, dict) and result.get("error"):
+            lines.append(f"**错误**: {result.get('error')}")
+        elif isinstance(result, str):
+            lines.append(f"**错误**: {result}")
+        else:
+            lines.append("**错误**: 执行失败")
+        return "\n".join(lines)
+    
+    # 成功情况 - 根据类型格式化
+    if step_type == "query":
+        lines.extend(_format_query_result(result))
+    elif step_type == "generation":
+        lines.extend(_format_generation_result(result))
+    elif step_type == "editing":
+        lines.extend(_format_editing_result(result))
+    elif step_type == "consistency":
+        lines.extend(_format_consistency_result(result))
+    else:
+        # 通用格式
+        lines.extend(_format_generic_result(result))
+    
+    return "\n".join(lines)
+
+
+def _format_query_result(result: Any) -> List[str]:
+    """格式化查询结果"""
+    lines = []
+    
+    if isinstance(result, dict):
+        # 实体查询结果
+        if "entities" in result:
+            entities = result["entities"]
+            lines.append(f"**找到 {len(entities)} 个实体**")
+            lines.append("")
+            for i, entity in enumerate(entities[:5], 1):
+                name = entity.get("name", "未知")
+                entity_type = entity.get("type", "")
+                desc = entity.get("description", "")[:80]
+                lines.append(f"{i}. **{name}** ({entity_type})")
+                if desc:
+                    lines.append(f"   > {desc}...")
+            if len(entities) > 5:
+                lines.append(f"   ... 还有 {len(entities) - 5} 个")
+        
+        # 关系查询结果
+        elif "relationships" in result:
+            rels = result["relationships"]
+            lines.append(f"**找到 {len(rels)} 个关系**")
+            lines.append("")
+            for i, rel in enumerate(rels[:5], 1):
+                source = rel.get("source", "?")
+                target = rel.get("target", "?")
+                rel_type = rel.get("type", "关联")
+                lines.append(f"{i}. {source} —[{rel_type}]→ {target}")
+            if len(rels) > 5:
+                lines.append(f"   ... 还有 {len(rels) - 5} 个")
+        
+        # 事件查询结果
+        elif "events" in result:
+            events = result["events"]
+            lines.append(f"**找到 {len(events)} 个事件**")
+            lines.append("")
+            for i, event in enumerate(events[:5], 1):
+                summary = event.get("summary", "未知事件")[:60]
+                participants = event.get("participants", [])
+                lines.append(f"{i}. **{summary}**")
+                if participants:
+                    lines.append(f"   参与者: {', '.join(participants[:3])}")
+            if len(events) > 5:
+                lines.append(f"   ... 还有 {len(events) - 5} 个")
+        
+        # 章节内容
+        elif "content" in result:
+            content = result.get("content", "")
+            title = result.get("title", "")
+            if title:
+                lines.append(f"**章节**: {title}")
+            if content:
+                preview = content[:500]
+                lines.append("")
+                lines.append("```")
+                lines.append(preview)
+                if len(content) > 500:
+                    lines.append(f"... (共 {len(content)} 字)")
+                lines.append("```")
+        
+        # L1 数据
+        elif any(k in result for k in ["entities", "events", "relationships", "causality", "conflicts", "states"]):
+            for key in ["entities", "events", "relationships"]:
+                if key in result and result[key]:
+                    lines.append(f"- **{key}**: {len(result[key])} 条")
+        
+        else:
+            # 通用字典
+            for key, value in list(result.items())[:5]:
+                if isinstance(value, list):
+                    lines.append(f"- **{key}**: {len(value)} 项")
+                elif isinstance(value, str) and len(value) > 100:
+                    lines.append(f"- **{key}**: {value[:100]}...")
+                else:
+                    lines.append(f"- **{key}**: {value}")
+    
+    elif isinstance(result, str):
+        lines.append(result[:800])
+        if len(result) > 800:
+            lines.append(f"... (共 {len(result)} 字)")
+    
+    else:
+        lines.append(f"结果: {str(result)[:500]}")
+    
+    return lines
+
+
+def _format_generation_result(result: Any) -> List[str]:
+    """格式化生成结果"""
+    lines = []
+    
+    if isinstance(result, dict):
+        content = result.get("content") or result.get("generated_content") or result.get("text", "")
+        word_count = result.get("word_count", len(content) if content else 0)
+        
+        if content:
+            lines.append(f"**生成内容** ({word_count} 字)")
+            lines.append("")
+            # 显示前 600 字符
+            preview = content[:600]
+            lines.append("---")
+            lines.append(preview)
+            if len(content) > 600:
+                lines.append(f"\n... (剩余 {len(content) - 600} 字)")
+            lines.append("---")
+    
+    elif isinstance(result, str):
+        lines.append(f"**生成内容** ({len(result)} 字)")
+        lines.append("")
+        lines.append("---")
+        lines.append(result[:600])
+        if len(result) > 600:
+            lines.append(f"\n... (剩余 {len(result) - 600} 字)")
+        lines.append("---")
+    
+    return lines
+
+
+def _format_editing_result(result: Any) -> List[str]:
+    """格式化编辑结果"""
+    lines = []
+    
+    if isinstance(result, dict):
+        changes = result.get("changes", [])
+        if changes:
+            lines.append(f"**执行了 {len(changes)} 处修改**")
+            lines.append("")
+            for i, change in enumerate(changes[:5], 1):
+                change_type = change.get("type", "修改")
+                description = change.get("description", "")
+                lines.append(f"{i}. [{change_type}] {description}")
+        
+        new_content = result.get("new_content") or result.get("content", "")
+        if new_content:
+            lines.append("")
+            lines.append("**修改后内容预览**")
+            lines.append("```")
+            lines.append(new_content[:400])
+            if len(new_content) > 400:
+                lines.append(f"... (共 {len(new_content)} 字)")
+            lines.append("```")
+    
+    return lines
+
+
+def _format_consistency_result(result: Any) -> List[str]:
+    """格式化一致性检查结果"""
+    lines = []
+    
+    if isinstance(result, dict):
+        issues = result.get("issues", [])
+        passed = result.get("passed", len(issues) == 0)
+        
+        if passed:
+            lines.append("**✅ 一致性检查通过**")
+        else:
+            lines.append(f"**⚠️ 发现 {len(issues)} 个问题**")
+            lines.append("")
+            for i, issue in enumerate(issues[:5], 1):
+                issue_type = issue.get("type", "问题")
+                description = issue.get("description", str(issue))
+                severity = issue.get("severity", "warning")
+                emoji = "🔴" if severity == "error" else "🟡"
+                lines.append(f"{i}. {emoji} [{issue_type}] {description}")
+    
+    return lines
+
+
+def _format_generic_result(result: Any) -> List[str]:
+    """格式化通用结果"""
+    lines = []
+    
+    if isinstance(result, dict):
+        for key, value in list(result.items())[:8]:
+            if isinstance(value, (list, dict)):
+                lines.append(f"- **{key}**: {type(value).__name__}({len(value) if hasattr(value, '__len__') else '...'})")
+            else:
+                val_str = str(value)[:100]
+                lines.append(f"- **{key}**: {val_str}")
+    elif isinstance(result, str):
+        lines.append(result[:500])
+    else:
+        lines.append(str(result)[:500])
+    
+    return lines
+
+
 # ==================== 新增：任务级交互事件 ====================
 
 async def push_task_progress(

@@ -345,6 +345,16 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
+    # 🔥 推送步骤结果的 Markdown 详情（让用户看到具体查询了什么）
+    from app.langgraph_agent.sse_helper import push_step_result_content
+    await push_step_result_content(
+        step_index=current_index,
+        step_type="query",
+        objective=objective,
+        result=result.result,
+        success=result.success
+    )
+    
     # 记录结果
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
@@ -436,6 +446,16 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
+    # 🔥 推送步骤结果的 Markdown 详情（让用户看到生成了什么内容）
+    from app.langgraph_agent.sse_helper import push_step_result_content
+    await push_step_result_content(
+        step_index=current_index,
+        step_type="generation",
+        objective=objective,
+        result=result.result,
+        success=result.success
+    )
+    
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
@@ -517,6 +537,16 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
+    # 🔥 推送步骤结果的 Markdown 详情
+    from app.langgraph_agent.sse_helper import push_step_result_content
+    await push_step_result_content(
+        step_index=current_index,
+        step_type="editing",
+        objective=objective,
+        result=result.result,
+        success=result.success
+    )
+    
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
@@ -596,6 +626,16 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         subagent_type="consistency",
         success=result.success,
         summary=result_summary[:100]
+    )
+    
+    # 🔥 推送步骤结果的 Markdown 详情
+    from app.langgraph_agent.sse_helper import push_step_result_content
+    await push_step_result_content(
+        step_index=current_index,
+        step_type="consistency",
+        objective=objective,
+        result=result.result,
+        success=result.success
     )
     
     subagent_results = core.get("subagent_results", [])
