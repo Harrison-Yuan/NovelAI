@@ -70,7 +70,8 @@ export type SSEEventType =
     | 'task_card'
     | 'task_boundary'
     | 'execution_block'
-    | 'subagent_progress';
+    | 'subagent_progress'
+    | 'step_result_content';  // 🔥 步骤结果 Markdown 内容
 
 // ==================== 事件数据结构 ====================
 
@@ -190,6 +191,18 @@ export interface InternalThoughtEvent {
     content?: string;
     delta?: string;
     timestamp: string;
+}
+
+// 🔥 步骤结果 Markdown 内容（让用户看到具体查询/生成结果）
+export interface StepResultContentEvent {
+    type: 'step_result_content';
+    step_index: number;
+    step_type: 'query' | 'generation' | 'editing' | 'consistency';
+    objective: string;
+    success: boolean;
+    content: string;       // Markdown 格式的详细结果
+    content_type: 'markdown';
+    timestamp?: string;
 }
 
 export interface SubagentToolStartEvent {
@@ -480,7 +493,9 @@ export type AgentAction =
     | { type: 'APPEND_CONTENT'; payload: string }
     // 🔥 结果审核事件
     | { type: 'RESULT_REVIEW_REQUEST'; event: ResultReviewRequestEvent }
-    | { type: 'TASK_COMPLETE'; event: TaskCompleteEvent };
+    | { type: 'TASK_COMPLETE'; event: TaskCompleteEvent }
+    // 🔥 步骤结果 Markdown 内容
+    | { type: 'STEP_RESULT_CONTENT'; event: StepResultContentEvent };
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
     switch (action.type) {
@@ -708,6 +723,17 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
                 content: state.content + action.payload,
             };
 
+        // 🔥 步骤结果 Markdown 内容（让用户看到具体查询/生成结果）
+        case 'STEP_RESULT_CONTENT': {
+            const stepResult = action.event;
+            // 将 Markdown 结果追加到 content，用户可以在消息中看到
+            const separator = state.content ? '\n\n' : '';
+            return {
+                ...state,
+                content: state.content + separator + stepResult.content,
+            };
+        }
+
         case 'CANCELLED':
             return {
                 ...state,
@@ -819,6 +845,12 @@ export function handleSSEEvent(
 
             case 'content':
                 dispatch({ type: 'CONTENT', event: data });
+                break;
+
+            // 🔥 步骤结果 Markdown 内容（让用户看到具体查询/生成结果）
+            case 'step_result_content':
+                console.log('📄 [Step Result] 步骤结果内容:', (data as StepResultContentEvent).objective);
+                dispatch({ type: 'STEP_RESULT_CONTENT', event: data as StepResultContentEvent });
                 break;
 
             // 🔥 Main Agent Events - 更新执行步骤状态
