@@ -16,6 +16,8 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.mode_manager import ModeManager
 from app.langgraph_agent.state import WorkMode
+# 🔥 工具结果压缩器
+from app.langgraph_agent.tool_result_compressor import compress_all_results_to_md
 
 # SSE 事件推送
 from app.langgraph_agent.sse_helper import push_task_progress
@@ -34,6 +36,7 @@ def prepare_subagent_context(
     准备 Subagent 执行所需的上下文
     
     🔥 这个函数现在由 graph.py 的 sub_*_node 调用
+    🔥 使用压缩后的工具结果减少 token 消耗
     
     Args:
         state: 当前状态
@@ -44,6 +47,10 @@ def prepare_subagent_context(
         Subagent 上下文字典
     """
     core = state["core"]
+    
+    # 🔥 压缩之前的执行结果为 MD 格式
+    previous_results = core.get("subagent_results", [])
+    previous_results_md = compress_all_results_to_md(previous_results) if previous_results else ""
     
     context = {
         "work_id": core.get("work_id"),
@@ -58,8 +65,9 @@ def prepare_subagent_context(
         # 步骤要求的上下文
         "required_context": current_step.get("requires_context", []),
         
-        # 之前步骤的结果
-        "previous_results": core.get("subagent_results", []),
+        # 🔥 压缩后的之前步骤结果（MD 格式）
+        "previous_results": previous_results,  # 原始数据（向后兼容）
+        "previous_results_md": previous_results_md,  # 🔥 压缩后的 MD
         
         # 对话历史
         "context_data": core.get("context_data", {}),
