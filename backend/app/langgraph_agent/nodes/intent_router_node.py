@@ -4,6 +4,7 @@ Intent Router Node - 入口意图路由（使用 LLM）
 职责：
 1. 🔥 使用 LLM 识别用户意图类型 (chat/query/creation)
 2. 路由到对应的处理节点
+3. 🔥 集成滑动窗口加载上下文
 
 意图类型：
 - chat: 纯对话（问候、闲聊、通用问答）→ output (直接输出)
@@ -156,27 +157,68 @@ async def intent_router_node(
     """
     Intent Router Node - 入口意图路由节点（使用 LLM）
     
+    🔥 集成滑动窗口：在入口处加载上下文消息
+    
     Args:
         state: 当前状态
         runtime: 运行时上下文
         
     Returns:
-        更新后的状态，包含 intent 字段
+        更新后的状态，包含 intent 字段和 context_data
     """
     logger.info("🚦 Intent Router Node: 识别用户意图...")
     
     core = state["core"]
     user_input = core["user_input"]
     novel_context = core.get("novel_context", {})
+    session_id = core.get("session_id", "")
+    
+    # 🔥 加载滑动窗口上下文（对话历史 + 压缩摘要）
+    context_data = {}
+    if session_id:
+        try:
+            from app.langgraph_agent.sliding_window import get_sliding_window_manager
+            import time
+            
+            manager = get_sliding_window_manager()
+            context_messages = await manager.get_context_messages(session_id)
+            
+            # 分离摘要和最近消息
+            summary = None
+            recent_messages = []
+            for msg in context_messages:
+                if msg.get("role") == "summary":
+                    summary = msg.get("content", "")
+                else:
+                    recent_messages.append(msg)
+            
+            context_data = {
+                "compressed_summary": summary,
+                "recent_messages": recent_messages,
+                "loaded_at": time.time(),
+                "message_count": len(recent_messages),
+            }
+            
+            logger.info(
+                f"📚 滑动窗口上下文加载: "
+                f"摘要={bool(summary)}, "
+                f"最近消息={len(recent_messages)}条"
+            )
+        except Exception as e:
+            logger.warning(f"⚠️ 滑动窗口加载失败: {e}")
+            context_data = {"error": str(e)}
     
     # 🔥 使用 LLM 分类意图
     intent = await classify_intent_with_llm(user_input, novel_context)
     
     logger.info(f"🎯 意图识别结果: {intent}")
     
-    # 更新状态
+    # 更新状态（🔥 同时填充 context_data）
     updated_state = update_runtime(state,
         intent=intent
+    )
+    updated_state = update_core(updated_state,
+        context_data=context_data
     )
     
     return updated_state
@@ -204,4 +246,3 @@ def get_next_node(state: AgentState) -> str:
     logger.info(f"🔀 路由到: {next_node}")
     
     return next_node
-

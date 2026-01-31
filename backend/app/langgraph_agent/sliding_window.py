@@ -6,6 +6,7 @@
 2. 增量压缩（只压缩新消息）
 3. 冷却期机制（5 分钟）
 4. 单一滚动摘要
+5. 🔥 精确 Token 计数（使用 tiktoken）
 """
 
 import time
@@ -15,6 +16,27 @@ from app.langgraph_agent.context_compressor import get_context_compressor
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+# 🔥 tiktoken 编码器缓存（避免重复加载）
+_tiktoken_encoding = None
+
+
+def _get_tiktoken_encoding():
+    """获取 tiktoken 编码器（带缓存）"""
+    global _tiktoken_encoding
+    if _tiktoken_encoding is None:
+        try:
+            import tiktoken
+            # 使用 cl100k_base 编码（GPT-4/Claude 通用）
+            _tiktoken_encoding = tiktoken.get_encoding("cl100k_base")
+            logger.info("✅ tiktoken 编码器初始化成功 (cl100k_base)")
+        except ImportError:
+            logger.warning("⚠️ tiktoken 未安装，将使用估算方法")
+            _tiktoken_encoding = False  # 标记为不可用
+        except Exception as e:
+            logger.warning(f"⚠️ tiktoken 初始化失败: {e}，将使用估算方法")
+            _tiktoken_encoding = False
+    return _tiktoken_encoding if _tiktoken_encoding else None
 
 
 class SlidingWindowManager:
@@ -54,9 +76,32 @@ class SlidingWindowManager:
         self._compressing_sessions: set = set()
         self._last_compress_time: Dict[str, float] = {}
     
-    def _estimate_tokens(self, text: str) -> int:
-        """估算 token 数（中文约 2 字符/token）"""
+    def _count_tokens(self, text: str) -> int:
+        """🔥 精确计算 token 数（使用 tiktoken）
+        
+        Args:
+            text: 输入文本
+            
+        Returns:
+            token 数量
+        """
+        if not text:
+            return 0
+        
+        encoding = _get_tiktoken_encoding()
+        
+        if encoding is not None:
+            try:
+                return len(encoding.encode(text))
+            except Exception as e:
+                logger.debug(f"tiktoken 编码失败: {e}，使用估算")
+        
+        # 回退：中英文混合估算（约 2 字符/token）
         return len(text) // 2
+    
+    def _estimate_tokens(self, text: str) -> int:
+        """估算 token 数（🔥 兼容旧接口，内部调用 _count_tokens）"""
+        return self._count_tokens(text)
     
     async def should_compress(
         self,
