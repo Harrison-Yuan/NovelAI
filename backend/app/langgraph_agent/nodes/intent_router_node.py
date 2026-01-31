@@ -24,6 +24,8 @@ from app.langgraph_agent.context import AgentContext
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
+# 🔥 使用缓存优化的 PromptBuilder
+from app.langgraph_agent.prompt_builder import create_intent_classifier_prompt
 
 logger = get_logger(__name__)
 
@@ -48,48 +50,11 @@ async def classify_intent_with_llm(
     model = context.get("model", "deepseek") if context else "deepseek"
     llm = get_llm_provider(model)
     
-    # 构建 prompt（🔥 陪伴式创作定位）
-    prompt = f"""你是用户的小说创作伙伴，陪伴用户一起构思、讨论、创作小说。
-
-**用户说**: {user_input}
-
-**你的角色定位**:
-- 不是工具，而是创作伙伴
-- 陪伴用户在交流中不断调整需求、激发灵感
-- 理解用户的创作意图，提供恰当的支持
-
-**识别用户的交流意图**（只能选择一个）:
-
-1. **chat** - 日常交流/讨论灵感
-   - 问候寒暄："你好"、"在吗"
-   - 讨论想法："我在想..."、"你觉得..."
-   - 征求意见："这样好不好"、"有什么建议"
-   - 闲聊创作："最近没灵感"、"写不下去了"
-   
-2. **query** - 查询作品信息
-   - 回顾内容："第201章讲了什么"、"主角现在在哪"
-   - 查询设定："这个角色的性格"、"世界观设定"
-   - 检查细节："之前提到过吗"、"有没有矛盾"
-   
-3. **creation** - 明确的创作任务
-   - 续写内容："继续写"、"续写第202章"
-   - 重写改写："重写201章"、"改一下这段"
-   - 生成大纲："设计大纲"、"规划剧情"
-   - 创作新内容："帮我写一个开头"
-
-**判断原则**:
-- 如果用户在**讨论、交流、征求意见** → chat（陪伴交流）
-- 如果用户想**了解、查询、回顾**已有内容 → query（查询信息）
-- 如果用户有**明确的创作任务**（写、改、生成）→ creation（执行创作）
-
-**输出格式**（只输出一个单词）:
-chat 或 query 或 creation
-
-现在请识别用户的交流意图，只输出一个单词。"""
-
+    # 🔥 使用 PromptBuilder 构建缓存友好的消息
+    messages = create_intent_classifier_prompt(user_input)
+    
     try:
         # 调用 LLM
-        messages = [Message(role="user", content=prompt)]
         response = await llm.chat(messages)
         
         # 提取响应

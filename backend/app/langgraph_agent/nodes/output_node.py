@@ -22,6 +22,8 @@ from app.langgraph_agent.sse_helper import push_content
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
+# 🔥 使用缓存优化的 PromptBuilder
+from app.langgraph_agent.prompt_builder import create_companion_prompt, SYSTEM_PROMPTS
 
 logger = get_logger(__name__)
 
@@ -124,7 +126,7 @@ def _is_conversational(text: str) -> bool:
 
 
 async def _generate_chat_response(user_input: str, state: AgentState) -> str:
-    """生成纯对话回复"""
+    """生成纯对话回复（🔥 使用 PromptBuilder 缓存优化）"""
     core = state["core"]
     novel_context = core.get("novel_context", {})
     context_data = core.get("context_data", {})
@@ -132,25 +134,15 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
     
-    # 构建消息列表
-    messages = [Message(role="system", content=OUTPUT_SYSTEM_PROMPT)]
-    
-    # 添加历史上下文（保持正确顺序）
-    if context_data and isinstance(context_data, dict):
-        recent_messages = context_data.get("recent_messages", [])
-        for msg in recent_messages[-3:]:  # 最近3条消息
-            if msg.get("role") != "summary":  # 跳过摘要消息
-                messages.append(Message(
-                    role=msg.get("role", "user"),
-                    content=msg.get("content", "")
-                ))
-    
-    # 添加当前用户输入
-    messages.append(Message(role="user", content=user_input))
+    # 🔥 使用 PromptBuilder 构建缓存友好的消息
+    messages = create_companion_prompt(
+        user_input=user_input,
+        context_data=context_data if isinstance(context_data, dict) else None
+    )
     
     try:
         full_response = ""
-        logger.info(f"🎤 开始流式生成回复...")
+        logger.info(f"🎤 开始流式生成回复...（消息数: {len(messages)}）")
         async for chunk in llm.stream_chat(messages):
             if chunk:
                 full_response += chunk
