@@ -198,13 +198,66 @@ class ContextEngine:
     def _load_session_context(self, session_id: str) -> str:
         """加载会话上下文（L3）
         
+        🔥 使用 SlidingWindowManager 加载对话历史
+        
         包含：
-        - 对话历史
-        - 工具调用结果
+        - 压缩摘要（历史对话的精简版）
+        - 最近 K 条消息
+        - 工具调用结果（在消息中）
         """
-        # TODO: 实现会话上下文加载
-        logger.debug(f"会话上下文加载（待实现）: session_id={session_id}")
-        return ""
+        if not session_id:
+            return ""
+        
+        try:
+            from app.langgraph_agent.sliding_window import get_sliding_window_manager
+            import asyncio
+            
+            manager = get_sliding_window_manager()
+            
+            # 在同步函数中运行异步方法
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+            
+            context_messages = loop.run_until_complete(
+                manager.get_context_messages(session_id)
+            )
+            
+            if not context_messages:
+                logger.debug(f"会话无历史消息: {session_id}")
+                return ""
+            
+            # 格式化为可读文本
+            parts = []
+            
+            for msg in context_messages:
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                
+                if role == "summary":
+                    parts.append(f"## 历史对话摘要\n{content}")
+                elif role == "user":
+                    preview = content[:200] + "..." if len(content) > 200 else content
+                    parts.append(f"**用户**: {preview}")
+                elif role == "assistant":
+                    preview = content[:300] + "..." if len(content) > 300 else content
+                    parts.append(f"**助手**: {preview}")
+            
+            result = "\n\n".join(parts)
+            
+            logger.info(
+                f"📚 L3 会话上下文加载: session={session_id[:8]}..., "
+                f"消息数={len(context_messages)}, "
+                f"长度={len(result)} 字符"
+            )
+            
+            return result
+        
+        except Exception as e:
+            logger.warning(f"⚠️ 会话上下文加载失败: {e}")
+            return ""
     
     def _load_document(self, doc_path: str) -> str:
         """加载文档（支持缓存）
