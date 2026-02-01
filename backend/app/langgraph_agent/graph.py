@@ -222,13 +222,20 @@ def route_executor_to_subagent(state: AgentState) -> str:
 
 
 def route_after_result_review(state: AgentState) -> str:
-    """结果审核后的路由"""
+    """结果审核后的路由
+    
+    🔥 新增：支持新对话处理
+    """
     core = state["core"]
     review_status = core.get("review_status", "pending")
+    has_new_conversation = core.get("has_new_conversation", False)
     
-    logger.info(f"📝 结果审核: {review_status}")
+    logger.info(f"📝 结果审核: {review_status}, 新对话: {has_new_conversation}")
     
     if review_status in ["approved", "modified"]:
+        if has_new_conversation:
+            # 🔥 有新对话：应用结果后处理新对话
+            return "applier_then_output"
         return "applier"
     else:
         return "loop_manager_result"
@@ -664,12 +671,86 @@ async def human_review_plan_node(state: AgentState, runtime) -> Dict[str, Any]:
     return await human_review_node(state, runtime)
 
 
-async def human_review_result_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """结果审核节点 - Subagent 执行后的第二次审核"""
-    logger.info("👤 Human Review (Result): 等待用户审核结果...")
+def _detect_review_intent(user_input: str) -> str:
+    """检测用户输入是否是审核指令
     
-    # 复用 human_review 逻辑
-    return await human_review_node(state, runtime)
+    Returns:
+        "approve" | "reject" | "modify" | "new_conversation"
+    """
+    if not user_input:
+        return "new_conversation"
+    
+    text = user_input.lower().strip()
+    
+    # 短消息 + 关键词 才算审核指令
+    approve_keywords = ["确认", "同意", "批准", "通过", "好的", "可以", "没问题", "approve", "yes", "ok"]
+    reject_keywords = ["拒绝", "不要", "取消", "重来", "不行", "reject", "no", "cancel"]
+    modify_keywords = ["修改", "调整", "改一下", "modify"]
+    
+    # 只有短消息才认为是审核指令
+    if len(text) < 30:
+        for kw in approve_keywords:
+            if kw in text:
+                return "approve"
+        for kw in reject_keywords:
+            if kw in text:
+                return "reject"
+        for kw in modify_keywords:
+            if kw in text:
+                return "modify"
+    
+    return "new_conversation"
+
+
+async def human_review_result_node(state: AgentState, runtime) -> Dict[str, Any]:
+    """结果审核节点 - 🔥 智能处理用户输入
+    
+    检测用户输入是审核指令还是新对话：
+    - 审核指令 → 执行审核操作
+    - 新对话 → 自动 approve + 保存新对话内容
+    """
+    logger.info("👤 Human Review (Result): 处理用户输入...")
+    
+    core = state["core"]
+    user_input = core.get("user_input", "")
+    review_status = core.get("review_status", "pending")
+    
+    # 如果已经审核过，直接返回
+    if review_status in ["approved", "rejected", "modified"]:
+        logger.info(f"✅ 审核已完成: {review_status}")
+        return state
+    
+    # 🔥 检测用户输入意图
+    review_intent = _detect_review_intent(user_input)
+    logger.info(f"📝 检测到用户意图: {review_intent}")
+    
+    if review_intent == "approve":
+        return update_core(state, review_status="approved")
+    
+    elif review_intent == "reject":
+        return update_core(state, review_status="rejected")
+    
+    elif review_intent == "modify":
+        return update_core(state, 
+            review_status="modified",
+            review_feedback=user_input
+        )
+    
+    else:
+        # 🔥 新对话：自动 approve + 标记新对话
+        logger.info("💬 用户发送新对话，自动确认当前任务")
+        
+        # 生成任务完成摘要
+        subagent_results = core.get("subagent_results", [])
+        success_count = sum(1 for r in subagent_results if r.get("success"))
+        task_summary = f"✨ 已完成 {success_count}/{len(subagent_results)} 个步骤"
+        
+        return update_core(state,
+            review_status="approved",
+            has_new_conversation=True,
+            new_user_input=user_input,
+            task_completion_summary=task_summary
+        )
 
 
 # ==================== 两个 Loop Manager 节点 ====================
@@ -704,6 +785,47 @@ async def loop_manager_result_node(state: AgentState, runtime) -> Dict[str, Any]
     }
 
 
+async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]:
+    """🔥 应用结果后处理新对话
+    
+    场景：用户在等待审核时发送了新对话
+    处理：
+    1. 先执行 applier 应用结果
+    2. 重置状态为新对话
+    3. 路由到 output 处理新对话
+    """
+    logger.info("🔀 Applier Then Output: 应用结果后处理新对话...")
+    
+    # 1. 先执行 applier 逻辑
+    state = await applier_node(state, runtime)
+    
+    # 2. 获取新对话信息
+    core = state["core"]
+    new_user_input = core.get("new_user_input", "")
+    task_summary = core.get("task_completion_summary", "")
+    
+    if new_user_input:
+        logger.info(f"💬 准备处理新对话: {new_user_input[:50]}...")
+        
+        # 重置状态为新对话
+        return update_core(state,
+            user_input=new_user_input,
+            has_new_conversation=False,
+            new_user_input="",
+            # 保留任务摘要供 output_node 使用
+            task_completion_summary=task_summary,
+            # 重置模式
+            mode="completed",
+            # 重置执行状态
+            high_level_plan=[],
+            current_step_index=0,
+            subagent_results=[],
+            review_status="pending"
+        )
+    
+    return state
+
+
 # ==================== 主图构建 ====================
 
 def create_agent_graph() -> CompiledStateGraph:
@@ -732,6 +854,7 @@ def create_agent_graph() -> CompiledStateGraph:
     workflow.add_node("loop_manager", loop_manager_plan_node)
     workflow.add_node("loop_manager_result", loop_manager_result_node)
     workflow.add_node("applier", applier_node)
+    workflow.add_node("applier_then_output", applier_then_output_node)  # 🔥 新增：新对话处理
     workflow.add_node("output", output_node)  # 统一输出节点
     
     # B组：专家层 (4个)
@@ -801,12 +924,13 @@ def create_agent_graph() -> CompiledStateGraph:
     #     }
     # )
     
-    # 9. Human Review (Result) → Applier / Loop Manager
+    # 9. Human Review (Result) → Applier / Loop Manager / Applier Then Output
     workflow.add_conditional_edges(
         "human_review_result",
         route_after_result_review,
         {
             "applier": "applier",
+            "applier_then_output": "applier_then_output",  # 🔥 新增：新对话处理
             "loop_manager_result": "loop_manager_result"
         }
     )
@@ -833,6 +957,7 @@ def create_agent_graph() -> CompiledStateGraph:
     
     # 11. Applier → Output → END
     workflow.add_edge("applier", "output")
+    workflow.add_edge("applier_then_output", "output")  # 🔥 新增：新对话处理后到输出
     
     # 12. Output → END (统一出口)
     workflow.add_edge("output", END)

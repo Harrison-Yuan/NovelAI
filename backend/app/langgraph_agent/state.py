@@ -124,6 +124,11 @@ class CoreState(TypedDict, total=False):
     review_status: str  # pending, approved, rejected, modified
     review_feedback: Optional[str]  # 用户反馈
     
+    # ==================== 🔥 新增：新对话处理 (3个) ====================
+    has_new_conversation: bool  # 审核期间用户发送了新对话
+    new_user_input: str  # 新对话内容
+    task_completion_summary: str  # 任务完成摘要
+    
     # ==================== 🔥 已废弃：任务级审核 (3个) ====================
     # 三阶段模式下不再使用，保留字段向后兼容
     pending_task_review: bool  # [DEPRECATED] 是否有待审核的任务

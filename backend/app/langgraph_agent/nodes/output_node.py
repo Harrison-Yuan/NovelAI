@@ -61,6 +61,7 @@ async def output_node(
     Output Node - 统一输出节点
     
     根据前置节点的结果，生成格式化的回复。
+    🔥 新增：支持任务完成摘要 + 新对话处理
     
     Args:
         state: 当前状态
@@ -79,6 +80,15 @@ async def output_node(
     final_output = core.get("final_output") or ""
     user_input = core.get("user_input", "")
     subagent_results = core.get("subagent_results", [])
+    
+    # 🔥 检查是否有任务完成摘要（来自 applier_then_output）
+    task_summary = core.get("task_completion_summary", "")
+    if task_summary:
+        logger.info(f"📝 发送任务完成摘要: {task_summary}")
+        await push_content(f"{task_summary}\n\n---\n\n")
+        # 清除摘要，避免重复发送
+        state = update_core(state, task_completion_summary="")
+        core = state["core"]
     
     logger.info(f"📊 来源意图: {intent}, 已有输出: {len(final_output) if final_output else 0} 字符")
     
