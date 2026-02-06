@@ -245,10 +245,16 @@ def get_next_node(state: AgentState) -> str:
     用于 graph 的条件边
     
     Returns:
-        "output" | "sub_lore_keeper" | "planner"
+        "output" | "sub_lore_keeper" | "planner" | "executor"
     """
     runtime = state.get("runtime", {})
+    core = state.get("core", {})
     intent = runtime.get("intent", "chat")
+    
+    # 🔥 处理 resume 意图：继续执行当前任务
+    if intent == "resume":
+        logger.info("🔀 Resume: 继续执行当前任务 → executor")
+        return "executor"
     
     route_map = {
         "chat": "output",  # 纯对话直接到 output 节点

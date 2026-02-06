@@ -868,14 +868,15 @@ def create_agent_graph() -> CompiledStateGraph:
     
     # ==================== 添加边 ====================
     
-    # 1. Intent Router 分流 (chat 直接到 output，query 到 sub_lore_keeper，creation 到 planner)
+    # 1. Intent Router 分流 (chat 直接到 output，query 到 sub_lore_keeper，creation 到 planner, resume 到 executor)
     workflow.add_conditional_edges(
         "intent_router",
         get_next_node,
         {
             "output": "output",
             "sub_lore_keeper": "sub_lore_keeper",
-            "planner": "planner"
+            "planner": "planner",
+            "executor": "executor"  # 🔥 新增：支持 resume 意图
         }
     )
     
