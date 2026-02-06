@@ -240,83 +240,41 @@ async def _create_strategic_plan(
     
     logger.info(f"🧠 使用 {model} 进行战略规划...")
     
-    # 构建 prompt（🔥 战略规划师角色定位 + 阶段感知原子化）
-    strategic_prompt = f"""你是网文创作团队的战略规划师，负责协调各个专业子团队完成作者的创作任务。
+    # 🔥 根据最佳实践重写的提示词
+    # 参考: Chain of Thought, Few-Shot, 明确任务分解
+    strategic_prompt = f"""你是一位专业的任务规划师。你的职责是将复杂任务分解为具体、可执行的步骤序列。
 
-**作者的创作需求**: {user_input}
+## 用户请求
+{user_input}
 
-**当前创作状态**:
+## 上下文信息
 - 作品ID: {context.get('work_id', '未知')}
 - 当前章节: {context.get('current_chapter', '未知')}
 
-**🔥 网文创作四阶段**:
-1. 设定期 (Foundation): 脑洞、世界观、人设
-2. 架构期 (Structure): 总纲、卷纲、章纲
-3. 爆发期 (Execution Loop): 日更正文、即时润色 ⚡ 主战场
-4. 维护期 (Polish): 一致性检查、伏笔回收
+## 任务分解规则
 
-**可用的专业子团队**（Subagents）:
+**请一步一步思考，然后输出计划：**
 
-1. **LoreKeeper（知识管理专家）** - type: "query"
-   - 能力：查询作品设定、角色信息、章节内容、情节线索
-   - 适用阶段：设定期、爆发期、维护期
+1. 首先，分析用户真正想要什么
+2. 然后，确定需要哪些信息和操作
+3. 最后，按逻辑顺序组织步骤
 
-2. **Architect（大纲设计师）** - type: "outline"  
-   - 能力：设计章节结构、规划情节走向、构思冲突高潮
-   - 适用阶段：架构期
+**每个步骤必须：**
+- 有明确的输出物（不能只是"分析"或"思考"）
+- 可在 10 秒内完成
+- 使用正确的步骤类型
 
-3. **Ghostwriter（内容创作者）** - type: "draft"
-   - 能力：根据大纲创作正文、生成对话、描写场景
-   - 适用阶段：爆发期
+**步骤类型说明：**
+- `query`: 查询信息（章节内容、角色设定、大纲等）
+- `outline`: 设计大纲或结构
+- `draft`: 创作正文内容
+- `polish`: 润色或检查一致性
 
-4. **Polisher（文本润色师）** - type: "polish"
-   - 能力：优化文风、润色语言、调整节奏、检查细节
-   - 适用阶段：爆发期、维护期
+## Few-Shot 示例
 
-**🔥 原子化规则 (必须遵守)**:
+**示例1**: 用户说"重写第201章"
 
-每个步骤必须满足以下条件：
-1. **时间约束**: 单步执行时间 ≤ 10秒
-2. **明确输出**: 必须有可验证的输出物（不能只是"分析"或"思考"）
-3. **业务边界**: 按小说创作的自然边界切分
-
-**各阶段的原子化标准**:
-
-| 阶段 | 任务类型 | 原子粒度 | 最大耗时 |
-|-----|---------|---------|---------|
-| 设定期 | query/lore_write | 单个设定项/人物卡片 | 10s |
-| 架构期 | outline | 单卷节拍/单章事件序列 | 10s |
-| 爆发期 | draft | 单个段落 (200-400字) | 8s |
-| 维护期 | polish/query | 单章扫描/单段润色 | 10s |
-
-**错误示例 ❌**:
-- "创作第201章正文" (太大，应拆分为多个段落)
-- "分析任务需求" (没有明确输出)
-
-**正确示例 ✅**:
-- "创作第201章开头段落(约300字)"
-- "查询主角张三的性格设定"
-- "设计第201章的开头场景大纲"
-
-**输出格式**（JSON）:
-```json
-{{
-  "phase": "execution_loop",
-  "plan": [
-    {{
-      "step_id": "1",
-      "description": "具体的任务描述",
-      "type": "query|outline|draft|polish",
-      "objective": "任务目标",
-      "estimated_sec": 5,
-      "output_type": "text|json|markdown",
-      "awaits_user_confirm": false
-    }}
-  ]
-}}
-```
-
-**爆发期示例**（作者说"续写第201章"）:
+思考过程：重写章节需要先了解上下文，再设计新大纲，最后写内容。
 
 ```json
 {{
@@ -324,49 +282,85 @@ async def _create_strategic_plan(
   "plan": [
     {{
       "step_id": "1",
-      "description": "查询第201章章纲节拍",
       "type": "query",
-      "objective": "获取章节大纲指导",
-      "estimated_sec": 3,
-      "output_type": "json",
-      "awaits_user_confirm": false
+      "description": "查询第200章和第202章的内容摘要，了解上下文衔接",
+      "objective": "获取前后章节信息"
     }},
     {{
       "step_id": "2",
-      "description": "查询前文500字上下文",
-      "type": "query", 
-      "objective": "确保续写衔接自然",
-      "estimated_sec": 2,
-      "output_type": "text",
-      "awaits_user_confirm": false
+      "type": "query",
+      "description": "查询第201章的原始内容",
+      "objective": "了解需要重写的内容"
     }},
     {{
       "step_id": "3",
-      "description": "创作第1个段落(约300字)",
-      "type": "draft",
-      "objective": "生成续写内容",
-      "estimated_sec": 6,
-      "output_type": "text",
-      "awaits_user_confirm": true
+      "type": "query",
+      "description": "查询相关角色的设定信息",
+      "objective": "确保人物一致性"
     }},
     {{
       "step_id": "4",
-      "description": "创作第2个段落(约300字)",
+      "type": "outline",
+      "description": "设计第201章的新大纲结构",
+      "objective": "规划重写方向"
+    }},
+    {{
+      "step_id": "5",
       "type": "draft",
-      "objective": "继续生成内容",
-      "estimated_sec": 6,
-      "output_type": "text",
-      "awaits_user_confirm": true
+      "description": "根据新大纲创作第201章正文",
+      "objective": "生成重写内容"
+    }},
+    {{
+      "step_id": "6",
+      "type": "polish",
+      "description": "检查一致性并润色文本",
+      "objective": "优化最终输出"
     }}
   ]
 }}
 ```
 
-现在，请作为战略规划师，为作者的创作需求"{user_input}"规划子团队的工作。
-记住：
-1. 判断属于哪个创作阶段
-2. 严格遵守原子化规则
-3. 爆发期的 draft 步骤必须设置 awaits_user_confirm: true"""
+**示例2**: 用户说"续写当前章节500字"
+
+```json
+{{
+  "phase": "execution_loop",
+  "plan": [
+    {{
+      "step_id": "1",
+      "type": "query",
+      "description": "查询当前章节最后500字作为上下文",
+      "objective": "获取续写起点"
+    }},
+    {{
+      "step_id": "2",
+      "type": "query",
+      "description": "查询章节大纲中接下来的情节点",
+      "objective": "确定续写方向"
+    }},
+    {{
+      "step_id": "3",
+      "type": "draft",
+      "description": "创作续写内容约500字",
+      "objective": "生成续写段落"
+    }}
+  ]
+}}
+```
+
+## 你的任务
+
+现在，请为用户的请求「{user_input}」创建执行计划。
+
+**先思考**：这个请求需要什么信息？需要什么操作？顺序是什么？
+
+**然后输出 JSON 格式的计划**（只输出 JSON，不要其他内容）：
+```json
+{{
+  "phase": "execution_loop",
+  "plan": [...]
+}}
+```"""
 
     try:
         # 调用 LLM
