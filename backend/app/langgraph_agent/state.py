@@ -25,6 +25,21 @@ class WorkMode(str, Enum):
     IDLE = "idle"
 
 
+class CreationPhase(str, Enum):
+    """
+    🔥 网文创作四阶段
+    
+    FOUNDATION: 设定期 - 脑洞、世界观、人设
+    STRUCTURE: 架构期 - 总纲、卷纲、章纲
+    EXECUTION_LOOP: 爆发期 - 日更正文、即时润色 (主战场)
+    POLISH: 维护期 - 一致性检查、伏笔回收
+    """
+    FOUNDATION = "foundation"
+    STRUCTURE = "structure"
+    EXECUTION_LOOP = "execution_loop"
+    POLISH = "polish"
+
+
 # ==================== Pydantic模型(用于验证) ====================
 
 class NovelContext(BaseModel):
@@ -134,6 +149,17 @@ class CoreState(TypedDict, total=False):
     pending_task_review: bool  # [DEPRECATED] 是否有待审核的任务
     pending_task_index: Optional[int]  # [DEPRECATED] 待审核的任务索引
     task_review_action: Optional[str]  # [DEPRECATED] 继续/调整/跳过/终止
+    
+    # ==================== 🔥 新增：Time Slicing 状态 (7个) ====================
+    creation_phase: str  # 当前创作阶段: foundation, structure, execution_loop, polish
+    step_execution_status: str  # pending, running, completed, awaiting_resume
+    awaiting_resume: bool  # 是否等待前端 Resume
+    last_completed_step: int  # 最后完成的步骤索引
+    
+    # 🔥 爆发期专用字段
+    in_burst_mode: bool  # 是否在爆发期（高频交互模式）
+    burst_auto_resume_delay_ms: Optional[int]  # 自动 Resume 延迟（毫秒）
+    suspended_for_chat: bool  # 是否因 Chat 中断而暂停任务
 
 
 class RuntimeState(TypedDict, total=False):
@@ -349,7 +375,18 @@ def create_initial_state(
             # 任务级审核
             pending_task_review=False,
             pending_task_index=None,
-            task_review_action=None
+            task_review_action=None,
+            
+            # 🔥 Time Slicing 状态
+            creation_phase=CreationPhase.FOUNDATION.value,  # 默认设定期
+            step_execution_status="pending",
+            awaiting_resume=False,
+            last_completed_step=-1,  # -1 表示尚未开始
+            
+            # 爆发期专用
+            in_burst_mode=False,
+            burst_auto_resume_delay_ms=None,
+            suspended_for_chat=False
         ),
         runtime=RuntimeState(
             # 当前执行

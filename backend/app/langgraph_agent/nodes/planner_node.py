@@ -121,6 +121,8 @@ async def planner_node(
     logger.info(f"📊 任务复杂度: {complexity}")
     
     # 2. 根据复杂度选择规划策略
+    creation_phase = "foundation"  # 默认阶段
+    
     if complexity == "simple":
         # 简单任务：直接生成单步计划
         high_level_plan = await _create_simple_plan(user_input, novel_context)
@@ -128,13 +130,14 @@ async def planner_node(
         # 复杂任务：使用 LLM 进行战略规划
         await push_status("planning", "📋 正在生成执行计划...")
         
-        high_level_plan = await _create_strategic_plan(
+        # 🔥 现在返回 (phase, plan) 元组
+        creation_phase, high_level_plan = await _create_strategic_plan(
             user_input, 
             novel_context,
             complexity
         )
     
-    logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤")
+    logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤，阶段: {creation_phase}")
     
     # 3. 推送计划到前端（Plan Stream）
     from app.langgraph_agent.sse_helper import push_plan_generated
@@ -149,13 +152,21 @@ async def planner_node(
     # 4. 清除状态提示
     await push_status("plan_ready", "")
     
+    # 🔥 判断是否为爆发期（高频交互模式）
+    in_burst_mode = creation_phase == "execution_loop"
+    
     # 5. 更新状态，标记等待用户批准
     updated_state = update_core(state,
         high_level_plan=high_level_plan,
         current_step_index=0,
         mode="awaiting_approval",
-        work_mode=WorkMode.PLANNING.value,  # 🔥 三阶段模式
-        phase_summary="已完成需求分析，请审核执行计划"  # 🔥 阶段摘要
+        work_mode=WorkMode.PLANNING.value,
+        phase_summary="已完成需求分析，请审核执行计划",
+        # 🔥 Time Slicing 状态
+        creation_phase=creation_phase,
+        in_burst_mode=in_burst_mode,
+        step_execution_status="pending",
+        awaiting_resume=False
     )
     
     return updated_state
@@ -219,8 +230,8 @@ async def _create_strategic_plan(
     
     logger.info(f"🧠 使用 {model} 进行战略规划...")
     
-    # 构建 prompt（🔥 战略规划师角色定位）
-    strategic_prompt = f"""你是小说创作团队的战略规划师，负责协调各个专业子团队完成作者的创作任务。
+    # 构建 prompt（🔥 战略规划师角色定位 + 阶段感知原子化）
+    strategic_prompt = f"""你是网文创作团队的战略规划师，负责协调各个专业子团队完成作者的创作任务。
 
 **作者的创作需求**: {user_input}
 
@@ -228,98 +239,124 @@ async def _create_strategic_plan(
 - 作品ID: {context.get('work_id', '未知')}
 - 当前章节: {context.get('current_chapter', '未知')}
 
-**你的职责**:
-作为战略规划师，你需要：
-1. 理解作者的创作需求和目标
-2. 评估需要哪些专业子团队参与
-3. 规划各子团队的工作顺序和目标
-4. 确保团队协作高效、有序
+**🔥 网文创作四阶段**:
+1. 设定期 (Foundation): 脑洞、世界观、人设
+2. 架构期 (Structure): 总纲、卷纲、章纲
+3. 爆发期 (Execution Loop): 日更正文、即时润色 ⚡ 主战场
+4. 维护期 (Polish): 一致性检查、伏笔回收
 
 **可用的专业子团队**（Subagents）:
 
 1. **LoreKeeper（知识管理专家）** - type: "query"
    - 能力：查询作品设定、角色信息、章节内容、情节线索
-   - 适用场景：需要回顾已有内容、查询设定、检查一致性
-   - 示例任务："查询第200章结尾"、"查询主角的性格设定"
-   
-2. **Architect（大纲设计师）** - type: "outline"
+   - 适用阶段：设定期、爆发期、维护期
+
+2. **Architect（大纲设计师）** - type: "outline"  
    - 能力：设计章节结构、规划情节走向、构思冲突高潮
-   - 适用场景：需要构思大纲、规划结构、设计情节
-   - 示例任务："设计第201章大纲"、"规划三幕结构"
-   
-3. **Ghostwriter（内容创作者）** - type: "generation"
+   - 适用阶段：架构期
+
+3. **Ghostwriter（内容创作者）** - type: "draft"
    - 能力：根据大纲创作正文、生成对话、描写场景
-   - 适用场景：需要创作具体文字内容
-   - 示例任务："根据大纲创作第201章正文"、"生成开头段落"
-   
+   - 适用阶段：爆发期
+
 4. **Polisher（文本润色师）** - type: "polish"
    - 能力：优化文风、润色语言、调整节奏、检查细节
-   - 适用场景：需要提升文本质量、优化表达
-   - 示例任务："润色第201章文本"、"优化对话节奏"
+   - 适用阶段：爆发期、维护期
 
-**规划原则**:
-1. **按需调度**：根据任务需求选择合适的子团队，不做无用功
-2. **顺序合理**：先查询了解情况，再设计大纲，然后创作，最后润色
-3. **目标明确**：每个子团队的任务目标要清晰具体
-4. **协作高效**：确保子团队之间的工作能够衔接
+**🔥 原子化规则 (必须遵守)**:
+
+每个步骤必须满足以下条件：
+1. **时间约束**: 单步执行时间 ≤ 10秒
+2. **明确输出**: 必须有可验证的输出物（不能只是"分析"或"思考"）
+3. **业务边界**: 按小说创作的自然边界切分
+
+**各阶段的原子化标准**:
+
+| 阶段 | 任务类型 | 原子粒度 | 最大耗时 |
+|-----|---------|---------|---------|
+| 设定期 | query/lore_write | 单个设定项/人物卡片 | 10s |
+| 架构期 | outline | 单卷节拍/单章事件序列 | 10s |
+| 爆发期 | draft | 单个段落 (200-400字) | 8s |
+| 维护期 | polish/query | 单章扫描/单段润色 | 10s |
+
+**错误示例 ❌**:
+- "创作第201章正文" (太大，应拆分为多个段落)
+- "分析任务需求" (没有明确输出)
+
+**正确示例 ✅**:
+- "创作第201章开头段落(约300字)"
+- "查询主角张三的性格设定"
+- "设计第201章的开头场景大纲"
 
 **输出格式**（JSON）:
 ```json
 {{
+  "phase": "execution_loop",
   "plan": [
     {{
       "step_id": "1",
-      "description": "具体的任务描述（明确说明让哪个子团队做什么）",
-      "type": "query|outline|generation|polish",
-      "objective": "这个任务的目标（说明为什么需要这个子团队）"
+      "description": "具体的任务描述",
+      "type": "query|outline|draft|polish",
+      "objective": "任务目标",
+      "estimated_sec": 5,
+      "output_type": "text|json|markdown",
+      "awaits_user_confirm": false
     }}
   ]
 }}
 ```
 
-**规划示例**（作者说"重写第201章"）:
-
-作为战略规划师，你会这样协调子团队：
+**爆发期示例**（作者说"续写第201章"）:
 
 ```json
 {{
+  "phase": "execution_loop",
   "plan": [
     {{
       "step_id": "1",
-      "description": "让 LoreKeeper 查询第200章结尾和第202章开头",
+      "description": "查询第201章章纲节拍",
       "type": "query",
-      "objective": "了解前后文，确保重写内容能够自然衔接"
+      "objective": "获取章节大纲指导",
+      "estimated_sec": 3,
+      "output_type": "json",
+      "awaits_user_confirm": false
     }},
     {{
       "step_id": "2",
-      "description": "让 LoreKeeper 查询第201章涉及的主要角色和事件",
-      "type": "query",
-      "objective": "掌握角色设定和事件逻辑，保持一致性"
+      "description": "查询前文500字上下文",
+      "type": "query", 
+      "objective": "确保续写衔接自然",
+      "estimated_sec": 2,
+      "output_type": "text",
+      "awaits_user_confirm": false
     }},
     {{
       "step_id": "3",
-      "description": "让 Architect 设计第201章的新大纲（开头-发展-高潮-结尾）",
-      "type": "outline",
-      "objective": "明确重写方向，设计更紧凑的情节和冲突"
+      "description": "创作第1个段落(约300字)",
+      "type": "draft",
+      "objective": "生成续写内容",
+      "estimated_sec": 6,
+      "output_type": "text",
+      "awaits_user_confirm": true
     }},
     {{
       "step_id": "4",
-      "description": "让 Ghostwriter 根据新大纲创作第201章正文（约3000字）",
-      "type": "generation",
-      "objective": "实现大纲构思，创作出完整的章节内容"
-    }},
-    {{
-      "step_id": "5",
-      "description": "让 Polisher 润色文本，优化语言和节奏",
-      "type": "polish",
-      "objective": "提升文本质量，让文字更流畅生动"
+      "description": "创作第2个段落(约300字)",
+      "type": "draft",
+      "objective": "继续生成内容",
+      "estimated_sec": 6,
+      "output_type": "text",
+      "awaits_user_confirm": true
     }}
   ]
 }}
 ```
 
 现在，请作为战略规划师，为作者的创作需求"{user_input}"规划子团队的工作。
-记住：你是在协调专业团队，要根据各子团队的能力合理分配任务！"""
+记住：
+1. 判断属于哪个创作阶段
+2. 严格遵守原子化规则
+3. 爆发期的 draft 步骤必须设置 awaits_user_confirm: true"""
 
     try:
         # 调用 LLM
@@ -344,20 +381,26 @@ async def _create_strategic_plan(
         if json_match:
             result = json.loads(json_match.group(1))
             high_level_plan = result.get("plan", [])
+            # 🔥 提取创作阶段
+            creation_phase = result.get("phase", "execution_loop")
             
             if high_level_plan:
-                logger.info(f"📝 战略计划: {len(high_level_plan)} 步骤")
+                logger.info(f"📝 战略计划: {len(high_level_plan)} 步骤, 阶段: {creation_phase}")
                 for i, step in enumerate(high_level_plan, 1):
                     logger.info(f"   步骤{i} [{step.get('type')}]: {step.get('description')}")
-                    logger.info(f"           目标: {step.get('objective')}")
+                    logger.info(f"           预估: {step.get('estimated_sec', '?')}s, 需确认: {step.get('awaits_user_confirm', False)}")
                 
-                return high_level_plan
+                # 🔥 返回 (phase, plan) 元组
+                return (creation_phase, high_level_plan)
         
         # 解析失败，降级为简单计划
         logger.warning("⚠️ LLM 规划结果解析失败，降级为简单计划")
-        return await _create_simple_plan(user_input, context)
+        simple_plan = await _create_simple_plan(user_input, context)
+        return ("foundation", simple_plan)  # 简单计划默认 foundation 阶段
         
     except Exception as e:
         logger.error(f"❌ 战略规划失败: {e}", exc_info=True)
         # 降级为简单计划
-        return await _create_simple_plan(user_input, context)
+        simple_plan = await _create_simple_plan(user_input, context)
+        return ("foundation", simple_plan)
+

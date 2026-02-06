@@ -1320,6 +1320,46 @@ async def push_task_progress(
     logger.info(f"📊 [TASK_PROGRESS] 步骤 {step_index + 1}/{total_steps}: {step.get('description')}")
 
 
+async def push_step_completed(
+    step_index: int,
+    step: Dict[str, Any],
+    total_steps: int,
+    awaits_user_confirm: bool = False,
+    auto_resume_delay_ms: Optional[int] = None
+):
+    """
+    🔥 推送步骤完成事件 (Time Slicing)
+    
+    用于通知前端当前步骤已完成，等待 Resume。
+    
+    Args:
+        step_index: 完成的步骤索引
+        step: 步骤信息
+        total_steps: 总步骤数
+        awaits_user_confirm: 是否需要用户确认才能继续
+        auto_resume_delay_ms: 自动 Resume 延迟（毫秒），None 表示不自动 Resume
+    """
+    await push_sse_event("step_completed", {
+        "step_index": step_index,
+        "step_id": step.get("step_id"),
+        "description": step.get("description"),
+        "type": step.get("type"),
+        "total_steps": total_steps,
+        "percentage": int(((step_index + 1) / total_steps) * 100) if total_steps > 0 else 0,
+        # 🔥 Time Slicing 控制字段
+        "awaits_user_confirm": awaits_user_confirm,
+        "auto_resume_delay_ms": auto_resume_delay_ms,
+        "can_auto_resume": auto_resume_delay_ms is not None and not awaits_user_confirm
+    })
+    
+    if awaits_user_confirm:
+        logger.info(f"⏸️ [STEP_COMPLETED] 步骤 {step_index + 1}/{total_steps} 完成，等待用户确认")
+    elif auto_resume_delay_ms:
+        logger.info(f"✅ [STEP_COMPLETED] 步骤 {step_index + 1}/{total_steps} 完成，{auto_resume_delay_ms}ms 后自动 Resume")
+    else:
+        logger.info(f"✅ [STEP_COMPLETED] 步骤 {step_index + 1}/{total_steps} 完成，等待手动 Resume")
+
+
 async def push_task_review_request(
     step_index: int,
     step: Dict[str, Any],

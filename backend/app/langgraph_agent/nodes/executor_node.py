@@ -81,16 +81,18 @@ async def executor_node(
     runtime: Runtime[AgentContext]
 ) -> Dict[str, Any]:
     """
-    Executor Node - 纯调度器
+    Executor Node - 步进式调度器 (Time Slicing)
     
-    🔥 修复后架构：只负责调度和进度推送，不执行 Subagent
+    🔥 Time Slicing 架构：单步执行后 Yield，等待前端 Resume
     
     流程：
-    1. 检查计划是否批准
-    2. 首次进入时切换到 EXECUTION 模式
-    3. 检查是否所有步骤完成
-    4. 推送当前步骤进度
-    5. 返回状态（不执行 subagent，由路由决定）
+    1. 检查是否正在等待 Resume（如果是，表示准备执行下一步）
+    2. 检查计划是否批准
+    3. 首次进入时切换到 EXECUTION 模式
+    4. 检查是否所有步骤完成
+    5. 推送当前步骤进度
+    6. 调度 Subagent 执行当前步骤
+    7. 设置 awaiting_resume = True，Yield 给前端
     
     Args:
         state: 当前状态
@@ -99,9 +101,14 @@ async def executor_node(
     Returns:
         更新后的状态
     """
-    logger.info("🎯 Executor Node: 调度器启动...")
+    logger.info("🎯 Executor Node: 步进式调度器启动...")
     
     core = state["core"]
+    
+    # 🔥 检查是否因 Chat 中断而暂停
+    if core.get("suspended_for_chat", False):
+        logger.info("⏸️ 任务因 Chat 中断而暂停，等待 Chat 处理完成...")
+        return state
     
     # 检查计划是否已批准
     plan_approved = core.get("plan_approved", False)
@@ -114,18 +121,20 @@ async def executor_node(
     # 获取计划和当前索引
     high_level_plan = core.get("high_level_plan", [])
     current_step_index = core.get("current_step_index", 0)
+    in_burst_mode = core.get("in_burst_mode", False)
     
     # 🔥 首次进入 EXECUTION 阶段时切换模式
     if current_step_index == 0 and mode != "execution":
-        await ModeManager.transition_to(WorkMode.EXECUTION, "计划已确认，开始自动执行")
+        await ModeManager.transition_to(WorkMode.EXECUTION, "计划已确认，开始执行")
         
         state = update_core(state,
             mode="execution",
             work_mode=WorkMode.EXECUTION.value,
-            phase_summary=f"正在执行 {len(high_level_plan)} 个步骤..."
+            phase_summary=f"正在执行 {len(high_level_plan)} 个步骤...",
+            step_execution_status="running"
         )
         core = state["core"]
-        logger.info(f"🚀 进入 EXECUTION 模式，共 {len(high_level_plan)} 步")
+        logger.info(f"🚀 进入 EXECUTION 模式，共 {len(high_level_plan)} 步，爆发期: {in_burst_mode}")
     
     # 检查是否所有步骤都已完成
     if current_step_index >= len(high_level_plan):
@@ -134,7 +143,12 @@ async def executor_node(
         # 切换到 REVIEW 模式
         await ModeManager.transition_to(WorkMode.REVIEW, "执行完成，等待审核")
         
-        return update_runtime(state,
+        updated_state = update_core(state,
+            step_execution_status="completed",
+            awaiting_resume=False,
+            last_completed_step=current_step_index - 1
+        )
+        return update_runtime(updated_state,
             plan_completed=True,
             current_subagent=None
         )
@@ -143,21 +157,83 @@ async def executor_node(
     current_step = high_level_plan[current_step_index]
     step_type = current_step.get("type", "query")
     objective = current_step.get("objective", current_step.get("description", ""))
-    feedback_level = current_step.get("feedback_level", "progress")
+    awaits_user_confirm = current_step.get("awaits_user_confirm", False)
+    estimated_sec = current_step.get("estimated_sec", 5)
     
     logger.info(f"📋 当前步骤 {current_step_index + 1}/{len(high_level_plan)}: [{step_type}] {truncate_string(objective, 80)}")
+    logger.info(f"   预估: {estimated_sec}s, 需确认: {awaits_user_confirm}")
     
-    # 🔥 推送任务进度（只在这里推一次）
-    if feedback_level != "silent":
-        await push_task_progress(
-            step_index=current_step_index,
-            step=current_step,
-            total_steps=len(high_level_plan)
-        )
+    # 🔥 推送任务进度
+    await push_task_progress(
+        step_index=current_step_index,
+        step=current_step,
+        total_steps=len(high_level_plan)
+    )
     
-    # 🔥 不执行 Subagent，只更新状态
-    # Subagent 执行由 graph.py 的 sub_*_node 负责
+    # 🔥 计算自动 Resume 延迟
+    # 爆发期且不需要用户确认 -> 短延迟自动 Resume
+    # 需要用户确认 -> 无自动 Resume，等待用户操作
+    auto_resume_delay_ms = None
+    if in_burst_mode and not awaits_user_confirm:
+        auto_resume_delay_ms = 500  # 500ms 后自动 Resume
+    
+    # 🔥 更新状态，设置 Subagent 类型，准备 Yield
+    # 注意：实际的 Subagent 执行由 graph.py 的路由决定
+    state = update_core(state,
+        step_execution_status="running",
+        burst_auto_resume_delay_ms=auto_resume_delay_ms
+    )
+    
     return update_runtime(state,
         current_subagent=step_type,
         plan_completed=False
     )
+
+
+async def executor_step_complete(
+    state: AgentState,
+    runtime: Runtime[AgentContext]
+) -> Dict[str, Any]:
+    """
+    🔥 步骤完成后的处理 - 由 Subagent 执行完毕后调用
+    
+    职责：
+    1. 更新步骤索引
+    2. 设置 awaiting_resume = True
+    3. 推送 step_completed 事件
+    
+    Args:
+        state: 当前状态
+        runtime: 运行时上下文
+        
+    Returns:
+        更新后的状态
+    """
+    core = state["core"]
+    current_step_index = core.get("current_step_index", 0)
+    high_level_plan = core.get("high_level_plan", [])
+    in_burst_mode = core.get("in_burst_mode", False)
+    
+    current_step = high_level_plan[current_step_index] if current_step_index < len(high_level_plan) else {}
+    awaits_user_confirm = current_step.get("awaits_user_confirm", False)
+    
+    logger.info(f"✅ 步骤 {current_step_index + 1} 执行完成，准备 Yield")
+    
+    # 🔥 推送 step_completed 事件
+    from app.langgraph_agent.sse_helper import push_step_completed
+    await push_step_completed(
+        step_index=current_step_index,
+        step=current_step,
+        total_steps=len(high_level_plan),
+        awaits_user_confirm=awaits_user_confirm,
+        auto_resume_delay_ms=core.get("burst_auto_resume_delay_ms")
+    )
+    
+    # 🔥 更新状态：步骤索引 +1，设置等待 Resume
+    return update_core(state,
+        current_step_index=current_step_index + 1,
+        last_completed_step=current_step_index,
+        step_execution_status="awaiting_resume",
+        awaiting_resume=True
+    )
+

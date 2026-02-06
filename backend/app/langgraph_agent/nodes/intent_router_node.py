@@ -122,7 +122,9 @@ async def intent_router_node(
     """
     Intent Router Node - 入口意图路由节点（使用 LLM）
     
-    🔥 集成滑动窗口：在入口处加载上下文消息
+    🔥 Time Slicing 增强：支持双模式路由
+    - Chat 优先级最高，可中断正在执行的任务
+    - 检测是否有 awaiting_resume 的任务
     
     Args:
         state: 当前状态
@@ -137,6 +139,53 @@ async def intent_router_node(
     user_input = core["user_input"]
     novel_context = core.get("novel_context", {})
     session_id = core.get("session_id", "")
+    
+    # 🔥 检测是否有正在执行的任务（等待 Resume）
+    awaiting_resume = core.get("awaiting_resume", False)
+    in_burst_mode = core.get("in_burst_mode", False)
+    
+    if awaiting_resume:
+        logger.info("🔄 检测到正在执行的任务，检查新消息类型...")
+        
+        # 快速分类意图
+        intent = await classify_intent_with_llm(user_input, novel_context)
+        
+        if intent == "chat":
+            # 🔥 Chat 最高优先级：挂起当前任务
+            logger.info("⏸️ Chat 中断：挂起当前任务")
+            
+            updated_state = update_core(state,
+                suspended_for_chat=True,
+                new_user_input=user_input
+            )
+            updated_state = update_runtime(updated_state,
+                intent="chat"
+            )
+            return updated_state
+        
+        elif intent == "creation":
+            # 新的创作任务：追加到队列（未来实现），现在先处理当前任务
+            logger.info("📝 检测到新创作任务，当前任务继续执行")
+            # 可以考虑将新任务加入队列
+            updated_state = update_runtime(state,
+                intent="resume"  # 特殊意图：继续执行
+            )
+            return updated_state
+        
+        else:
+            # 查询类：可以并行处理（爆发期），或排队等待
+            if in_burst_mode:
+                logger.info("📚 爆发期查询：并行处理")
+                updated_state = update_runtime(state,
+                    intent="query"
+                )
+                return updated_state
+            else:
+                logger.info("📚 查询任务：继续执行当前任务")
+                updated_state = update_runtime(state,
+                    intent="resume"
+                )
+                return updated_state
     
     # 🔥 加载滑动窗口上下文（对话历史 + 压缩摘要）
     context_data = {}
