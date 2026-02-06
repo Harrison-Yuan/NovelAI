@@ -140,9 +140,19 @@ async def planner_node(
     logger.info(f"✅ 规划完成，共 {len(high_level_plan)} 个高层步骤，阶段: {creation_phase}")
     
     # 3. 推送计划到前端（Plan Stream）
-    from app.langgraph_agent.sse_helper import push_plan_generated
+    from app.langgraph_agent.sse_helper import push_plan_generated, push_content
     
     logger.info(f"📤 [PLANNER] 推送计划到前端，步骤数: {len(high_level_plan)}")
+    
+    # 🔥 推送计划文本摘要给用户
+    plan_summary = f"📋 **执行计划** (共 {len(high_level_plan)} 步)\n\n"
+    for i, step in enumerate(high_level_plan, 1):
+        step_type = step.get("type", "unknown")
+        description = step.get("description", step.get("objective", ""))
+        plan_summary += f"{i}. **[{step_type}]** {description}\n"
+    plan_summary += "\n请确认后开始执行，或告诉我需要调整的地方。\n"
+    
+    await push_content(plan_summary)
     
     await push_plan_generated(
         plan=high_level_plan,

@@ -163,6 +163,11 @@ async def executor_node(
     logger.info(f"📋 当前步骤 {current_step_index + 1}/{len(high_level_plan)}: [{step_type}] {truncate_string(objective, 80)}")
     logger.info(f"   预估: {estimated_sec}s, 需确认: {awaits_user_confirm}")
     
+    # 🔥 推送步骤进度文本给用户
+    from app.langgraph_agent.sse_helper import push_content
+    step_text = f"\n⏳ **步骤 {current_step_index + 1}/{len(high_level_plan)}**: [{step_type}] {objective}\n"
+    await push_content(step_text)
+    
     # 🔥 推送任务进度
     await push_task_progress(
         step_index=current_step_index,
