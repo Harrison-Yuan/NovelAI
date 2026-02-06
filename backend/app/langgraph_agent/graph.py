@@ -258,7 +258,7 @@ def route_loop_manager_result(state: AgentState) -> str:
     
     if retry_count >= 3:
         return "end"
-    return "executor"
+    return "supervisor"  # 🔥 Supervisor 架构：回到 supervisor 而不是 executor
 
 
 # 🔥 已废弃：三阶段模式不再需要 task_review
@@ -1032,12 +1032,12 @@ def create_agent_graph() -> CompiledStateGraph:
         }
     )
     
-    # 10. Loop Manager (Result) → Executor / END
+    # 10. Loop Manager (Result) → Supervisor / END
     workflow.add_conditional_edges(
         "loop_manager_result",
         route_loop_manager_result,
         {
-            "executor": "executor",
+            "supervisor": "supervisor",  # 🔥 Supervisor 架构
             "end": END
         }
     )
