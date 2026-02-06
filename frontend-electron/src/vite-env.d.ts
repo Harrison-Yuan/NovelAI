@@ -28,6 +28,11 @@ interface ElectronAPI {
     chrome: string
     electron: string
   }
+  openDirectory: () => Promise<{
+    canceled: boolean
+    filePaths: string[]
+    error?: string
+  }>
 }
 
 declare global {
@@ -36,5 +41,5 @@ declare global {
   }
 }
 
-export {}
+export { }
 

@@ -31,14 +31,14 @@ export interface GraphNode {
 }
 
 export interface GraphEdge {
-    id: string
+    id?: string  // 🔥 设为可选，因为 inferCausalityFromOrder 生成的边没有 id
     source: string
     target: string
-    type: 'interact' | 'participated' | 'causality'  // ✅ 移除 located_at 和 has_state(已废弃)
-    relationship_type: 'family' | 'friend' | 'enemy' | 'mentor' | 'lover' | 'causality' | 'other'  // ✅ 新增 causality
-    relationship_label: string
-    description: string
-    strength: number
+    type: 'interact' | 'participated' | 'causality' | 'sequence'  // 🔥 新增 'sequence' 用于推断的顺序边
+    relationship_type?: 'family' | 'friend' | 'enemy' | 'mentor' | 'lover' | 'causality' | 'other' | 'sequence'  // 🔥 设为可选，新增 'sequence'
+    relationship_label?: string  // 🔥 设为可选
+    description?: string  // 🔥 设为可选
+    strength?: number  // 🔥 设为可选
 }
 
 export interface GraphCombo {

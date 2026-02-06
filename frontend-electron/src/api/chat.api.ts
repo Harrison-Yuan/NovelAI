@@ -14,6 +14,11 @@ export interface ChatHistoryMessage {
   cache_miss_tokens?: number
   cache_hit_rate?: number
   tokens_saved?: number
+  // 🔥 结构化数据（计划、子代理日志、工具调用、内部思考）
+  plan?: any
+  subagent_logs?: any[]
+  tool_calls?: any[]
+  internal_thoughts?: any[]
 }
 
 export interface ChatHistoryResponse {
@@ -66,6 +71,26 @@ export async function getChatSessions(): Promise<ChatSessionsResponse> {
 export interface SSEEvent {
   type: string
   [key: string]: any
+}
+
+// 🔥 以下类型被 chat.types.ts 使用
+export type Phase = 'analyzing' | 'planning' | 'executing' | 'reviewing' | 'generating' | 'summarizing'
+
+export interface ReasoningStep {
+  step: number
+  thought: string
+  action?: string
+  action_display?: string
+  observation?: string
+  status?: 'pending' | 'running' | 'completed' | 'failed'
+}
+
+export interface ToolCorrection {
+  original_error: string
+  correction_strategy: string
+  corrected_args?: Record<string, any>
+  reasoning?: string        // 🔥 修正推理
+  retry_status?: 'success' | 'failed'  // 🔥 重试状态
 }
 
 /**

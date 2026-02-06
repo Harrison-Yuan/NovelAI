@@ -76,7 +76,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
 
             {/* 🔥 3. Subagent 执行日志 */}
             {state.subagentLogs && state.subagentLogs.length > 0 && (
-                <SubagentLogViewer logs={state.subagentLogs} />
+                <SubagentLogViewer logs={state.subagentLogs} toolCalls={state.toolCalls} />
             )}
 
             {/* 🔥 4. 结果审核卡片 (REVIEW 阶段) */}
@@ -93,8 +93,8 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
                 />
             )}
 
-            {/* 4. 思考过程（旧版，兼容） */}
-            {state.thought && (
+            {/* 4. 思考过程（旧版，兼容） - 已废弃，使用 internalThoughts 替代 */}
+            {state.internalThoughts && state.internalThoughts.length > 0 && (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
                     <button
                         onClick={() => setThoughtExpanded(!thoughtExpanded)}
@@ -106,38 +106,40 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
                             <ChevronRight className="w-4 h-4" />
                         )}
                         <span className="text-sm text-gray-600 dark:text-gray-400">
-                            Thinking...
+                            Thinking... ({state.internalThoughts.length} steps)
                         </span>
                     </button>
 
                     {thoughtExpanded && (
                         <div className="p-3 bg-gray-50 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700">
                             <pre className="text-xs text-gray-600 dark:text-gray-400 whitespace-pre-wrap font-mono">
-                                {state.thought}
+                                {state.internalThoughts.map(t => t.content).join('\n')}
                             </pre>
                         </div>
                     )}
                 </div>
             )}
 
-            {/* 5. 任务规划列表（旧版，兼容） */}
-            {state.plannedTasks && state.plannedTasks.length > 0 && (
+            {/* 5. 任务规划列表（旧版，兼容） - 使用 generatedPlan 替代 */}
+            {state.generatedPlan && state.generatedPlan.length > 0 && !state.waitingForApproval && (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3">
                     <h3 className="font-medium text-sm mb-3 flex items-center gap-2">
                         <span>📋</span>
                         <span>任务规划</span>
                     </h3>
                     <div className="space-y-2">
-                        {state.plannedTasks.map((task, index) => (
-                            <div key={task.id} className="flex items-start gap-2 text-sm">
+                        {state.generatedPlan.map((task, index) => (
+                            <div key={task.step_id} className="flex items-start gap-2 text-sm">
                                 <span className="text-gray-500 flex-shrink-0">{index + 1}.</span>
                                 <div className="flex-1 min-w-0">
                                     <div className="font-medium truncate">{task.description}</div>
                                     <div className="text-xs text-gray-500 mt-0.5">
-                                        工具: {task.name}
+                                        类型: {task.type}
                                     </div>
                                 </div>
-                                <TaskStatusIcon status={task.status} />
+                                {state.executionSteps[index] && (
+                                    <TaskStatusIcon status={state.executionSteps[index].status} />
+                                )}
                             </div>
                         ))}
                     </div>
@@ -166,7 +168,7 @@ export const AgentStatus: React.FC<AgentStatusProps> = ({ state, sessionId }) =>
 // ==================== 工具卡片组件 ====================
 
 interface ToolCallCardProps {
-    tool: ToolCall;
+    tool: ToolCallLog;
 }
 
 const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
@@ -177,7 +179,7 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
         running: <Loader2 className="w-4 h-4 animate-spin text-blue-500" />,
         success: <CheckCircle2 className="w-4 h-4 text-green-500" />,
         failed: <XCircle className="w-4 h-4 text-red-500" />,
-    }[tool.status];
+    }[tool.status] || <Clock className="w-4 h-4 text-gray-400" />;
 
     // 状态颜色
     const statusColor = {
@@ -185,7 +187,7 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
         running: 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950',
         success: 'border-green-200 dark:border-green-800',
         failed: 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950',
-    }[tool.status];
+    }[tool.status] || 'border-gray-200 dark:border-gray-700';
 
     return (
         <div className={`flex items-center gap-2 px-3 py-2 rounded-md border ${statusColor} max-h-10`}>
@@ -199,7 +201,7 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
 
             {/* 工具名称 */}
             <span className="text-sm font-medium text-gray-900 dark:text-gray-100 flex-shrink-0">
-                {tool.display}
+                {tool.tool_display_name}
             </span>
 
             {/* 持续时间 */}
@@ -217,9 +219,9 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
             )}
 
             {/* 错误信息（仅失败时显示）*/}
-            {tool.status === 'failed' && tool.error && (
+            {tool.status === 'failed' && (
                 <div className="flex-1 min-w-0 text-sm text-red-600 dark:text-red-400 truncate">
-                    {tool.error}
+                    执行失败
                 </div>
             )}
         </div>
@@ -229,7 +231,7 @@ const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
 // ==================== 任务状态图标组件 ====================
 
 interface TaskStatusIconProps {
-    status: 'pending' | 'running' | 'success' | 'failed';
+    status: 'pending' | 'running' | 'success' | 'failed' | 'completed';
 }
 
 const TaskStatusIcon: React.FC<TaskStatusIconProps> = ({ status }) => {
@@ -237,6 +239,7 @@ const TaskStatusIcon: React.FC<TaskStatusIconProps> = ({ status }) => {
         pending: <Clock className="w-4 h-4 text-gray-400 flex-shrink-0" />,
         running: <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />,
         success: <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />,
+        completed: <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />,  // 🔥 'completed' 等同于 'success'
         failed: <XCircle className="w-4 h-4 text-red-500 flex-shrink-0" />,
     };
 

@@ -223,13 +223,13 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                         }
                     }),
                     edges: edges.map(edge => ({
-                        id: edge.id,
+                        id: edge.id || `${edge.source}-${edge.target}`,  // 🔥 边 id 可能为空
                         source: edge.source,
                         target: edge.target,
                         data: {
                             label: edge.relationship_label || edge.type,
                             type: edge.type,
-                            color: RELATIONSHIP_COLORS[edge.relationship_type] || RELATIONSHIP_COLORS.other,
+                            color: RELATIONSHIP_COLORS[edge.relationship_type || 'other'] || RELATIONSHIP_COLORS.other,  // 🔥 添加默认值
                             strength: edge.strength || 5
                         },
                     })),

@@ -783,11 +783,12 @@ export function handleSSEEvent(
     dispatch: React.Dispatch<AgentAction>
 ): void {
     try {
-        const data: SSEEvent = JSON.parse(event.data);
+        // 🔥 使用 any 避免 GenericEvent 的 type: string 破坏类型窄化
+        const data = JSON.parse(event.data) as any;
 
         switch (data.type) {
             case 'status':
-                dispatch({ type: 'STATUS', event: data });
+                dispatch({ type: 'STATUS', event: data as StatusEvent });
                 break;
 
             // 🔥 三阶段模式变更
@@ -796,19 +797,19 @@ export function handleSSEEvent(
                 break;
 
             case 'plan_generated':
-                dispatch({ type: 'PLAN_GENERATED', event: data });
+                dispatch({ type: 'PLAN_GENERATED', event: data as PlanGeneratedEvent });
                 break;
 
             case 'plan_approved':
-                dispatch({ type: 'PLAN_APPROVED', event: data });
+                dispatch({ type: 'PLAN_APPROVED', event: data as PlanApprovedEvent });
                 break;
 
             case 'task_progress':
-                dispatch({ type: 'TASK_PROGRESS', event: data });
+                dispatch({ type: 'TASK_PROGRESS', event: data as TaskProgressEvent });
                 break;
 
             case 'task_review_request':
-                dispatch({ type: 'TASK_REVIEW_REQUEST', event: data });
+                dispatch({ type: 'TASK_REVIEW_REQUEST', event: data as TaskReviewRequestEvent });
                 break;
 
             // 🔥 结果审核请求 (EXECUTION 完成后)
@@ -824,27 +825,27 @@ export function handleSSEEvent(
                 break;
 
             case 'subagent_start':
-                dispatch({ type: 'SUBAGENT_START', event: data });
+                dispatch({ type: 'SUBAGENT_START', event: data as SubagentStartEvent });
                 break;
 
             case 'subagent_end':
-                dispatch({ type: 'SUBAGENT_END', event: data });
+                dispatch({ type: 'SUBAGENT_END', event: data as SubagentEndEvent });
                 break;
 
             case 'internal_thought':
-                dispatch({ type: 'INTERNAL_THOUGHT', event: data });
+                dispatch({ type: 'INTERNAL_THOUGHT', event: data as InternalThoughtEvent });
                 break;
 
             case 'sub:tool_start':
-                dispatch({ type: 'TOOL_START', event: data });
+                dispatch({ type: 'TOOL_START', event: data as SubagentToolStartEvent });
                 break;
 
             case 'sub:tool_result':
-                dispatch({ type: 'TOOL_RESULT', event: data });
+                dispatch({ type: 'TOOL_RESULT', event: data as SubagentToolResultEvent });
                 break;
 
             case 'content':
-                dispatch({ type: 'CONTENT', event: data });
+                dispatch({ type: 'CONTENT', event: data as ContentEvent });
                 break;
 
             // 🔥 步骤结果 Markdown 内容（让用户看到具体查询/生成结果）
@@ -878,11 +879,11 @@ export function handleSSEEvent(
                 break;
 
             case 'error':
-                dispatch({ type: 'ERROR', event: data });
+                dispatch({ type: 'ERROR', event: data as ErrorEvent });
                 break;
 
             case 'session_end':
-                dispatch({ type: 'SESSION_END', event: data });
+                dispatch({ type: 'SESSION_END', event: data as SessionEndEvent });
                 break;
 
             // 🔥 其他事件类型 - 记录到控制台但不报错

@@ -44,12 +44,16 @@ export interface Volume {
   order: number
   createdAt: string
   updatedAt: string
+  pending?: boolean  // 是否待同步
 }
 
 // 状态接口
 interface NovelState {
   // 已打开的作品列表
   openedNovels: Novel[]
+
+  // 🔥 每个卷的当前页码（用于分页加载）
+  volumeChapterPages: Record<string, number>
 
   // 当前激活的作品
   currentNovel: Novel | null
@@ -105,6 +109,7 @@ export const useNovelStore = create<NovelState>()(
       (set, get) => ({
         // 初始状态
         openedNovels: [],
+        volumeChapterPages: {},  // 🔥 每个卷的当前页码
         currentNovel: null,
         currentChapter: null,
         currentView: 'dashboard' as 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail',
