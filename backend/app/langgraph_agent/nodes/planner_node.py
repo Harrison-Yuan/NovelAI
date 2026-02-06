@@ -386,25 +386,53 @@ async def _create_strategic_plan(
         import json
         import re
         
-        # 提取 JSON
-        json_match = re.search(r'```json\s*(\{.*?\})\s*```', response_text, re.DOTALL)
+        # 🔥 增加调试日志
+        logger.debug(f"📄 LLM 原始响应:\n{response_text[:500]}...")
+        
+        # 🔥 改进的 JSON 提取逻辑
+        high_level_plan = None
+        creation_phase = "execution_loop"
+        
+        # 方法1: 尝试提取 ```json ... ``` 代码块
+        json_match = re.search(r'```json\s*([\s\S]*?)\s*```', response_text)
         if json_match:
-            result = json.loads(json_match.group(1))
-            high_level_plan = result.get("plan", [])
-            # 🔥 提取创作阶段
-            creation_phase = result.get("phase", "execution_loop")
+            json_str = json_match.group(1).strip()
+            logger.debug(f"📄 提取到 JSON 块: {json_str[:200]}...")
+            try:
+                result = json.loads(json_str)
+                high_level_plan = result.get("plan", [])
+                creation_phase = result.get("phase", "execution_loop")
+            except json.JSONDecodeError as e:
+                logger.warning(f"⚠️ JSON 块解析失败: {e}")
+        
+        # 方法2: 尝试直接找 { 开头到 } 结尾的 JSON
+        if not high_level_plan:
+            # 找到第一个 { 和最后一个 }
+            first_brace = response_text.find('{')
+            last_brace = response_text.rfind('}')
+            if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+                json_str = response_text[first_brace:last_brace + 1]
+                logger.debug(f"📄 尝试直接解析 JSON: {json_str[:200]}...")
+                try:
+                    result = json.loads(json_str)
+                    high_level_plan = result.get("plan", [])
+                    creation_phase = result.get("phase", "execution_loop")
+                except json.JSONDecodeError as e:
+                    logger.warning(f"⚠️ 直接 JSON 解析失败: {e}")
+        
+        # 成功解析
+        if high_level_plan:
+            logger.info(f"📝 战略计划: {len(high_level_plan)} 步骤, 阶段: {creation_phase}")
+            for i, step in enumerate(high_level_plan, 1):
+                logger.info(f"   步骤{i} [{step.get('type')}]: {step.get('description')}")
+                logger.info(f"           预估: {step.get('estimated_sec', '?')}s, 需确认: {step.get('awaits_user_confirm', False)}")
             
-            if high_level_plan:
-                logger.info(f"📝 战略计划: {len(high_level_plan)} 步骤, 阶段: {creation_phase}")
-                for i, step in enumerate(high_level_plan, 1):
-                    logger.info(f"   步骤{i} [{step.get('type')}]: {step.get('description')}")
-                    logger.info(f"           预估: {step.get('estimated_sec', '?')}s, 需确认: {step.get('awaits_user_confirm', False)}")
-                
-                # 🔥 返回 (phase, plan) 元组
-                return (creation_phase, high_level_plan)
+            # 🔥 返回 (phase, plan) 元组
+            return (creation_phase, high_level_plan)
         
         # 解析失败，降级为简单计划
-        logger.warning("⚠️ LLM 规划结果解析失败，降级为简单计划")
+        logger.warning(f"⚠️ LLM 规划结果解析失败，降级为简单计划")
+        logger.warning(f"⚠️ LLM 原始响应: {response_text[:300]}...")
         simple_plan = await _create_simple_plan(user_input, context)
         return ("foundation", simple_plan)  # 简单计划默认 foundation 阶段
         
@@ -413,4 +441,3 @@ async def _create_strategic_plan(
         # 降级为简单计划
         simple_plan = await _create_simple_plan(user_input, context)
         return ("foundation", simple_plan)
-
