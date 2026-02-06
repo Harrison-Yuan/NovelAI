@@ -130,7 +130,12 @@ async def supervisor_node(
     """
     Supervisor 节点 - 动态决策下一步
     
-    使用 LLM + structured_output 输出结构化决策
+    使用 LLM + function calling 输出结构化决策
+    
+    职责：
+    1. 检查上一个 Worker 的执行结果
+    2. 根据结果决定是否推进 step_index
+    3. 决策下一步交给谁
     
     Args:
         state: 当前状态
@@ -142,6 +147,25 @@ async def supervisor_node(
     logger.info("🤵 Supervisor 决策中...")
     
     core = state["core"]
+    runtime_state = state.get("runtime", {})
+    
+    # 获取当前状态
+    high_level_plan = core.get("high_level_plan", [])
+    current_step_index = core.get("current_step_index", 0)
+    subagent_results = core.get("subagent_results", [])
+    last_worker = runtime_state.get("current_subagent", None)
+    
+    # 🔥 检查上一个 Worker 的结果，推进 step_index
+    if last_worker and subagent_results:
+        last_result = subagent_results[-1] if subagent_results else None
+        if last_result and last_result.get("success", False):
+            # Worker 成功完成，推进到下一步
+            current_step_index = last_result.get("step_index", current_step_index) + 1
+            logger.info(f"📈 Worker 成功，step_index 推进到 {current_step_index}")
+        elif last_result and not last_result.get("success", True):
+            # Worker 失败，记录但继续
+            logger.warning(f"⚠️ Worker 失败，但继续执行: {last_result.get('error', 'Unknown')}")
+            current_step_index = last_result.get("step_index", current_step_index) + 1
     
     # 首次进入时切换到 EXECUTION 模式
     current_mode = core.get("work_mode", WorkMode.IDLE.value)
@@ -149,20 +173,19 @@ async def supervisor_node(
         await ModeManager.transition_to(WorkMode.EXECUTION, "开始执行任务")
     
     # 检查是否应该直接结束（已完成所有步骤）
-    high_level_plan = core.get("high_level_plan", [])
-    current_step_index = core.get("current_step_index", 0)
-    
     if current_step_index >= len(high_level_plan) and high_level_plan:
         logger.info("✅ 所有计划步骤已完成，进入 REVIEW")
         
         await push_content("\n\n✅ **任务执行完成**，正在准备结果审核...\n")
         
         updated_state = update_core(state,
+            current_step_index=current_step_index,  # 🔥 保存更新后的 index
             step_execution_status="completed"
         )
         updated_state = update_runtime(updated_state,
             supervisor_decision="FINISH",
-            plan_completed=True
+            plan_completed=True,
+            current_subagent=None  # 清空
         )
         return updated_state
     
@@ -261,51 +284,87 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
     """
     获取结构化决策
     
-    使用 JSON 模式或解析 LLM 输出
+    使用 Function Calling 获取稳健的结构化输出
     """
-    # 添加 JSON 输出指令
-    json_instruction = """
-请以 JSON 格式输出你的决策：
-```json
-{
-    "next_worker": "LoreKeeper|Ghostwriter|Architect|Polisher|FINISH",
-    "instruction": "给专家的具体指令",
-    "reasoning": "为什么选择这个专家（一句话）"
-}
-```
-只输出 JSON，不要其他内容。
-"""
-    messages.append(Message(role="user", content=json_instruction))
+    # 定义 function calling 的工具
+    decision_tool = {
+        "type": "function",
+        "function": {
+            "name": "route_to_worker",
+            "description": "决定下一步交给哪个专家执行",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "next_worker": {
+                        "type": "string",
+                        "enum": ["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "FINISH"],
+                        "description": "下一步交给哪个专家，或 FINISH 表示任务完成"
+                    },
+                    "instruction": {
+                        "type": "string",
+                        "description": "给专家的具体指令，要求明确、可执行"
+                    },
+                    "reasoning": {
+                        "type": "string",
+                        "description": "为什么选择这个专家（一句话）"
+                    }
+                },
+                "required": ["next_worker", "instruction"]
+            }
+        }
+    }
     
-    # 调用 LLM
-    response = await llm.chat(messages, temperature=0.3, max_tokens=500)
-    
-    # 解析 JSON
-    import json
-    import re
-    
-    content = response.content
-    
-    # 尝试提取 JSON
-    json_match = re.search(r'\{[^{}]*\}', content, re.DOTALL)
-    if json_match:
-        try:
-            data = json.loads(json_match.group())
-            return SupervisorDecision(
-                next_worker=data.get("next_worker", "FINISH"),
-                instruction=data.get("instruction", ""),
-                reasoning=data.get("reasoning", "")
-            )
-        except json.JSONDecodeError:
-            pass
-    
-    # 解析失败，使用默认值
-    logger.warning(f"⚠️ 无法解析 Supervisor 决策: {content[:100]}")
-    return SupervisorDecision(
-        next_worker="FINISH",
-        instruction="无法解析决策，结束任务",
-        reasoning="解析失败"
-    )
+    try:
+        # 使用 chat_with_tools 调用
+        response = await llm.chat_with_tools(
+            messages=messages,
+            tools=[decision_tool],
+            temperature=0.3,
+            max_tokens=500
+        )
+        
+        # 检查是否有 tool_calls
+        if response.tool_calls and len(response.tool_calls) > 0:
+            tool_call = response.tool_calls[0]
+            if tool_call.name == "route_to_worker":
+                args = tool_call.arguments
+                return SupervisorDecision(
+                    next_worker=args.get("next_worker", "FINISH"),
+                    instruction=args.get("instruction", ""),
+                    reasoning=args.get("reasoning", "")
+                )
+        
+        # 如果没有 tool_calls，尝试从 content 解析 JSON（兼容降级）
+        if response.content:
+            import json
+            import re
+            json_match = re.search(r'\{[^{}]*\}', response.content, re.DOTALL)
+            if json_match:
+                try:
+                    data = json.loads(json_match.group())
+                    return SupervisorDecision(
+                        next_worker=data.get("next_worker", "FINISH"),
+                        instruction=data.get("instruction", ""),
+                        reasoning=data.get("reasoning", "")
+                    )
+                except json.JSONDecodeError:
+                    pass
+        
+        # 都失败了，返回默认
+        logger.warning(f"⚠️ 无法解析 Supervisor 决策，返回 FINISH")
+        return SupervisorDecision(
+            next_worker="FINISH",
+            instruction="无法解析决策，结束任务",
+            reasoning="解析失败"
+        )
+        
+    except Exception as e:
+        logger.error(f"❌ Supervisor 决策调用失败: {e}", exc_info=True)
+        return SupervisorDecision(
+            next_worker="FINISH",
+            instruction=f"决策调用失败: {str(e)}",
+            reasoning="异常"
+        )
 
 
 def route_supervisor(state: AgentState) -> str:

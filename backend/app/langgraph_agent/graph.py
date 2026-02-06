@@ -283,7 +283,7 @@ def route_loop_manager_result(state: AgentState) -> str:
 async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     """> LoreKeeper 节点 - 设定/知识查询
     
-    🔥 修复后：添加 SSE 事件推送
+    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
     """
     from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
@@ -294,19 +294,28 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     plan = core.get("high_level_plan", [])
     current_index = core.get("current_step_index", 0)
     
+    # 🔥 优先使用 Supervisor 的指令
+    supervisor_instruction = core.get("current_worker_instruction", "")
+    
     # 获取当前步骤目标
     objective = ""
     step_id = str(current_index)
-    if current_index < len(plan):
+    
+    if supervisor_instruction:
+        # Supervisor 架构：使用 Supervisor 给的指令
+        objective = supervisor_instruction
+        logger.info(f"📚 LoreKeeper (Supervisor指令): {objective[:50]}...")
+    elif current_index < len(plan):
+        # 降级：从计划获取
         step = plan[current_index]
         objective = step.get("objective", step.get("description", ""))
         step_id = step.get("step_id", str(current_index))
+        logger.info(f"📚 LoreKeeper (计划步骤): {objective[:50]}...")
     else:
         objective = core.get("user_input", "")
+        logger.info(f"📚 LoreKeeper (用户输入): {objective[:50]}...")
     
-    logger.info(f"📚 LoreKeeper 查询: {objective[:50]}...")
-    
-    # 🔥 推送 Subagent 启动事件
+    # 推送 Subagent 启动事件
     await push_subagent_start(
         subagent_type="query",
         objective=objective,
@@ -319,8 +328,18 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     if subagent is None:
         logger.error("❌ LoreKeeper 未注册")
         await push_subagent_end(subagent_type="query", success=False, summary="LoreKeeper 未注册")
+        # 🔥 不更新 step_index，让 Supervisor 处理
+        subagent_results = core.get("subagent_results", [])
+        subagent_results.append({
+            "step_index": current_index,
+            "worker": "LoreKeeper",  # 🔥 添加 worker 标识
+            "type": "query",
+            "success": False,
+            "result": None,
+            "error": "LoreKeeper 未注册"
+        })
         return update_core(state,
-            current_step_index=current_index + 1,
+            subagent_results=subagent_results,
             error="LoreKeeper 未注册"
         )
     
@@ -344,7 +363,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
-    # 🔥 推送 Subagent 完成事件
+    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
     await push_subagent_end(
         subagent_type="query",
@@ -352,7 +371,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
-    # 🔥 推送步骤结果的 Markdown 详情（让用户看到具体查询了什么）
+    # 推送步骤结果的 Markdown 详情
     from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
         step_index=current_index,
@@ -362,13 +381,15 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         success=result.success
     )
     
-    # 记录结果
+    # 🔥 记录结果（添加 worker 标识，供 Supervisor 读取）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
+        "worker": "LoreKeeper",  # 🔥 添加 worker 标识
         "type": "query",
         "success": result.success,
         "result": result.result,
+        "summary": summary,
         "reasoning": result.reasoning,
         "error": result.error
     })
@@ -377,21 +398,21 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     if intent == "query" and len(plan) == 0:
         logger.info("📤 简单查询完成，准备输出")
         return update_core(state,
-            current_step_index=current_index + 1,
             subagent_results=subagent_results,
             mode="completed"
         )
     
+    # 🔥 不更新 step_index，让 Supervisor 处理
     return update_core(state,
-        current_step_index=current_index + 1,
-        subagent_results=subagent_results
+        subagent_results=subagent_results,
+        current_worker_instruction=""  # 🔥 清空指令，避免下次重复使用
     )
 
 
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     """> Ghostwriter 节点 - 写作生成
     
-    🔥 修复后：添加 SSE 事件推送
+    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
     """
     from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
@@ -400,17 +421,26 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     current_index = core.get("current_step_index", 0)
     plan = core.get("high_level_plan", [])
     
+    # 🔥 优先使用 Supervisor 的指令
+    supervisor_instruction = core.get("current_worker_instruction", "")
+    
     # 获取当前步骤
     objective = ""
     step_id = str(current_index)
-    if current_index < len(plan):
+    
+    if supervisor_instruction:
+        objective = supervisor_instruction
+        logger.info(f"✍️ Ghostwriter (Supervisor指令): {objective[:50]}...")
+    elif current_index < len(plan):
         step = plan[current_index]
         objective = step.get("objective", step.get("description", ""))
         step_id = step.get("step_id", str(current_index))
+        logger.info(f"✍️ Ghostwriter (计划步骤): {objective[:50]}...")
+    else:
+        objective = core.get("user_input", "")
+        logger.info(f"✍️ Ghostwriter (用户输入): {objective[:50]}...")
     
-    logger.info(f"✍️ Ghostwriter 写作: {objective[:50]}...")
-    
-    # 🔥 推送 Subagent 启动事件
+    # 推送 Subagent 启动事件
     await push_subagent_start(
         subagent_type="generation",
         objective=objective,
@@ -423,7 +453,16 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     if subagent is None:
         logger.error("❌ Ghostwriter 未注册")
         await push_subagent_end(subagent_type="generation", success=False, summary="Ghostwriter 未注册")
-        return update_core(state, current_step_index=current_index + 1, error="Ghostwriter 未注册")
+        subagent_results = core.get("subagent_results", [])
+        subagent_results.append({
+            "step_index": current_index,
+            "worker": "Ghostwriter",
+            "type": "generation",
+            "success": False,
+            "result": None,
+            "error": "Ghostwriter 未注册"
+        })
+        return update_core(state, subagent_results=subagent_results, error="Ghostwriter 未注册")
     
     context = {
         "work_id": core.get("work_id"),
@@ -445,7 +484,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
-    # 🔥 推送 Subagent 完成事件
+    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
     await push_subagent_end(
         subagent_type="generation",
@@ -453,7 +492,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
-    # 🔥 推送步骤结果的 Markdown 详情（让用户看到生成了什么内容）
+    # 推送步骤结果
     from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
         step_index=current_index,
@@ -463,26 +502,30 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         success=result.success
     )
     
+    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
+        "worker": "Ghostwriter",
         "type": "generation",
         "success": result.success,
         "result": result.result,
+        "summary": summary,
         "reasoning": result.reasoning,
         "error": result.error
     })
     
+    # 🔥 不更新 step_index，让 Supervisor 处理
     return update_core(state,
-        current_step_index=current_index + 1,
-        subagent_results=subagent_results
+        subagent_results=subagent_results,
+        current_worker_instruction=""
     )
 
 
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     """> Architect 节点 - 大纲设计
     
-    🔥 修复后：添加 SSE 事件推送
+    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
     """
     from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
@@ -491,17 +534,26 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     current_index = core.get("current_step_index", 0)
     plan = core.get("high_level_plan", [])
     
+    # 🔥 优先使用 Supervisor 的指令
+    supervisor_instruction = core.get("current_worker_instruction", "")
+    
     # 获取当前步骤
     objective = ""
     step_id = str(current_index)
-    if current_index < len(plan):
+    
+    if supervisor_instruction:
+        objective = supervisor_instruction
+        logger.info(f"🏗️ Architect (Supervisor指令): {objective[:50]}...")
+    elif current_index < len(plan):
         step = plan[current_index]
         objective = step.get("objective", step.get("description", ""))
         step_id = step.get("step_id", str(current_index))
+        logger.info(f"🏗️ Architect (计划步骤): {objective[:50]}...")
+    else:
+        objective = core.get("user_input", "")
+        logger.info(f"🏗️ Architect (用户输入): {objective[:50]}...")
     
-    logger.info(f"🏗️ Architect 设计: {objective[:50]}...")
-    
-    # 🔥 推送 Subagent 启动事件
+    # 推送 Subagent 启动事件
     await push_subagent_start(
         subagent_type="editing",
         objective=objective,
@@ -514,7 +566,16 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     if subagent is None:
         logger.error("❌ Architect 未注册")
         await push_subagent_end(subagent_type="editing", success=False, summary="Architect 未注册")
-        return update_core(state, current_step_index=current_index + 1, error="Architect 未注册")
+        subagent_results = core.get("subagent_results", [])
+        subagent_results.append({
+            "step_index": current_index,
+            "worker": "Architect",
+            "type": "editing",
+            "success": False,
+            "result": None,
+            "error": "Architect 未注册"
+        })
+        return update_core(state, subagent_results=subagent_results, error="Architect 未注册")
     
     context = {
         "work_id": core.get("work_id"),
@@ -536,7 +597,7 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
-    # 🔥 推送 Subagent 完成事件
+    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
     await push_subagent_end(
         subagent_type="editing",
@@ -544,7 +605,7 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
-    # 🔥 推送步骤结果的 Markdown 详情
+    # 推送步骤结果
     from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
         step_index=current_index,
@@ -554,26 +615,30 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         success=result.success
     )
     
+    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
+        "worker": "Architect",
         "type": "editing",
         "success": result.success,
         "result": result.result,
+        "summary": summary,
         "reasoning": result.reasoning,
         "error": result.error
     })
     
+    # 🔥 不更新 step_index，让 Supervisor 处理
     return update_core(state,
-        current_step_index=current_index + 1,
-        subagent_results=subagent_results
+        subagent_results=subagent_results,
+        current_worker_instruction=""
     )
 
 
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     """> Polisher 节点 - 润色检查
     
-    🔥 修复后：添加 SSE 事件推送
+    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
     """
     from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
@@ -582,17 +647,26 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     current_index = core.get("current_step_index", 0)
     plan = core.get("high_level_plan", [])
     
+    # 🔥 优先使用 Supervisor 的指令
+    supervisor_instruction = core.get("current_worker_instruction", "")
+    
     # 获取当前步骤
     objective = ""
     step_id = str(current_index)
-    if current_index < len(plan):
+    
+    if supervisor_instruction:
+        objective = supervisor_instruction
+        logger.info(f"✨ Polisher (Supervisor指令): {objective[:50]}...")
+    elif current_index < len(plan):
         step = plan[current_index]
         objective = step.get("objective", step.get("description", ""))
         step_id = step.get("step_id", str(current_index))
+        logger.info(f"✨ Polisher (计划步骤): {objective[:50]}...")
+    else:
+        objective = core.get("user_input", "")
+        logger.info(f"✨ Polisher (用户输入): {objective[:50]}...")
     
-    logger.info(f"✨ Polisher 润色: {objective[:50]}...")
-    
-    # 🔥 推送 Subagent 启动事件
+    # 推送 Subagent 启动事件
     await push_subagent_start(
         subagent_type="consistency",
         objective=objective,
@@ -605,7 +679,16 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     if subagent is None:
         logger.error("❌ Polisher 未注册")
         await push_subagent_end(subagent_type="consistency", success=False, summary="Polisher 未注册")
-        return update_core(state, current_step_index=current_index + 1, error="Polisher 未注册")
+        subagent_results = core.get("subagent_results", [])
+        subagent_results.append({
+            "step_index": current_index,
+            "worker": "Polisher",
+            "type": "consistency",
+            "success": False,
+            "result": None,
+            "error": "Polisher 未注册"
+        })
+        return update_core(state, subagent_results=subagent_results, error="Polisher 未注册")
     
     context = {
         "work_id": core.get("work_id"),
@@ -627,7 +710,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     logger.debug(f"   详细结果: {result.result}")
     
-    # 🔥 推送 Subagent 完成事件
+    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
     await push_subagent_end(
         subagent_type="consistency",
@@ -635,7 +718,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         summary=result_summary[:100]
     )
     
-    # 🔥 推送步骤结果的 Markdown 详情
+    # 推送步骤结果
     from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
         step_index=current_index,
@@ -645,19 +728,23 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         success=result.success
     )
     
+    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
         "step_index": current_index,
+        "worker": "Polisher",
         "type": "consistency",
         "success": result.success,
         "result": result.result,
+        "summary": summary,
         "reasoning": result.reasoning,
         "error": result.error
     })
     
+    # 🔥 不更新 step_index，让 Supervisor 处理
     return update_core(state,
-        current_step_index=current_index + 1,
-        subagent_results=subagent_results
+        subagent_results=subagent_results,
+        current_worker_instruction=""
     )
 
 
