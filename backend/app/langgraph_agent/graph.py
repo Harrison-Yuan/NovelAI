@@ -38,7 +38,6 @@ from app.langgraph_agent.nodes import (
     get_next_node,
     output_node,
     planner_node,
-    executor_node,
     supervisor_node,
     route_supervisor,
     human_review_node,
@@ -849,8 +848,7 @@ def create_agent_graph() -> CompiledStateGraph:
     workflow.add_node("intent_router", intent_router_node)
     workflow.add_node("planner", planner_node)
     workflow.add_node("human_review_plan", human_review_plan_node)  # PLANNING → EXECUTION
-    workflow.add_node("executor", executor_node)  # 保留用于兼容
-    workflow.add_node("supervisor", supervisor_node)  # 🔥 Supervisor 架构：动态决策
+    workflow.add_node("supervisor", supervisor_node)  # Supervisor 架构：动态决策
     workflow.add_node("human_review_result", human_review_result_node)  # EXECUTION → REVIEW
     workflow.add_node("loop_manager", loop_manager_plan_node)
     workflow.add_node("loop_manager_result", loop_manager_result_node)
