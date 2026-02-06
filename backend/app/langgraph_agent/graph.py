@@ -39,10 +39,11 @@ from app.langgraph_agent.nodes import (
     output_node,
     planner_node,
     executor_node,
+    supervisor_node,
+    route_supervisor,
     human_review_node,
     loop_manager_node,
     applier_node,
-    # task_review_node,  # 🔥 已废弃：三阶段模式不需要
 )
 from app.langgraph_agent.subagents import get_subagent_registry
 from app.core.logging_config import get_logger
@@ -848,16 +849,16 @@ def create_agent_graph() -> CompiledStateGraph:
     workflow.add_node("intent_router", intent_router_node)
     workflow.add_node("planner", planner_node)
     workflow.add_node("human_review_plan", human_review_plan_node)  # PLANNING → EXECUTION
-    workflow.add_node("executor", executor_node)
-    # workflow.add_node("task_review", task_review_node)  # 🔥 已移除：三阶段模式不需要
+    workflow.add_node("executor", executor_node)  # 保留用于兼容
+    workflow.add_node("supervisor", supervisor_node)  # 🔥 Supervisor 架构：动态决策
     workflow.add_node("human_review_result", human_review_result_node)  # EXECUTION → REVIEW
     workflow.add_node("loop_manager", loop_manager_plan_node)
     workflow.add_node("loop_manager_result", loop_manager_result_node)
     workflow.add_node("applier", applier_node)
-    workflow.add_node("applier_then_output", applier_then_output_node)  # 🔥 新增：新对话处理
+    workflow.add_node("applier_then_output", applier_then_output_node)
     workflow.add_node("output", output_node)  # 统一输出节点
     
-    # B组：专家层 (4个)
+    # B组：专家层 (4个 Workers)
     workflow.add_node("sub_lore_keeper", sub_lore_keeper_node)
     workflow.add_node("sub_ghostwriter", sub_ghostwriter_node)
     workflow.add_node("sub_architect", sub_architect_node)
@@ -868,51 +869,51 @@ def create_agent_graph() -> CompiledStateGraph:
     
     # ==================== 添加边 ====================
     
-    # 1. Intent Router 分流 (chat 直接到 output，query 到 sub_lore_keeper，creation 到 planner, resume 到 executor)
+    # 1. Intent Router 分流 (chat 直接到 output，query 到 sub_lore_keeper，creation 到 planner)
     workflow.add_conditional_edges(
         "intent_router",
         get_next_node,
         {
             "output": "output",
             "sub_lore_keeper": "sub_lore_keeper",
-            "planner": "planner",
-            "executor": "executor"  # 🔥 新增：支持 resume 意图
+            "planner": "planner"
         }
     )
     
     # 2. Planner → Human Review (Plan)
     workflow.add_edge("planner", "human_review_plan")
     
-    # 5. Human Review (Plan) → Executor / Loop Manager
+    # 5. Human Review (Plan) → Supervisor / Loop Manager
+    # 🔥 Supervisor 架构：批准后进入 Supervisor 动态决策
     workflow.add_conditional_edges(
         "human_review_plan",
         route_after_plan_review,
         {
-            "executor": "executor",
+            "executor": "supervisor",  # 🔥 改为 Supervisor
             "loop_manager": "loop_manager"
         }
     )
     
-    # 6. Executor → 4 个 Subagent 节点 或 直接输出（🔥 移除 task_review 分支）
+    # 6. Supervisor → 动态路由到 Worker 或结束
+    # 🔥 Supervisor 架构核心：LLM 决定下一个 Worker
     workflow.add_conditional_edges(
-        "executor",
-        route_executor_to_subagent,
+        "supervisor",
+        route_supervisor,
         {
             "sub_lore_keeper": "sub_lore_keeper",
             "sub_ghostwriter": "sub_ghostwriter",
             "sub_architect": "sub_architect",
             "sub_polisher": "sub_polisher",
-            # "task_review": "task_review",  # 🔥 已移除
-            "human_review_result": "human_review_result",  # 所有步骤完成 → REVIEW 阶段
-            "output": "output"  # 简单查询直接输出
+            "human_review_result": "human_review_result"  # FINISH → 结果审核
         }
     )
     
-    # 7. 4 个 Subagent → 回到 Executor（循环执行下一步）
-    workflow.add_edge("sub_lore_keeper", "executor")
-    workflow.add_edge("sub_ghostwriter", "executor")
-    workflow.add_edge("sub_architect", "executor")
-    workflow.add_edge("sub_polisher", "executor")
+    # 7. 4 个 Worker → 回到 Supervisor 汇报
+    # 🔥 Supervisor 架构：Workers 干完活必须回到 Supervisor
+    workflow.add_edge("sub_lore_keeper", "supervisor")
+    workflow.add_edge("sub_ghostwriter", "supervisor")
+    workflow.add_edge("sub_architect", "supervisor")
+    workflow.add_edge("sub_polisher", "supervisor")
     
     # 🔥 8. Task Review - 已移除（三阶段模式不需要逐步审核）
     # workflow.add_conditional_edges(

@@ -9,8 +9,9 @@ from pydantic import BaseModel
 
 class Message(BaseModel):
     """消息模型"""
-    role: str  # system, user, assistant
+    role: str  # system, user, assistant, tool
     content: str
+    tool_call_id: Optional[str] = None  # 用于 tool 消息
 
 
 class ToolCall(BaseModel):
@@ -57,7 +58,29 @@ class LLMProvider(ABC):
         """流式聊天完成"""
         pass
     
+    async def chat_with_tools(
+        self,
+        messages: List[Message],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+        **kwargs
+    ) -> LLMResponse:
+        """
+        带工具调用的聊天完成
+        
+        Args:
+            messages: 消息列表
+            tools: 工具定义列表（OpenAI function calling 格式）
+            temperature: 温度
+            max_tokens: 最大 token 数
+            
+        Returns:
+            LLMResponse: 包含 content 或 tool_calls
+        """
+        # 默认实现：不支持工具调用，直接调用 chat
+        return await self.chat(messages, temperature, max_tokens, **kwargs)
+    
     def get_model(self):
         """获取模型实例（用于 LangChain 集成）"""
         return None
-

@@ -129,10 +129,11 @@ class CoreState(TypedDict, total=False):
     awaiting_confirmation: bool  # 是否正在等待用户确认
     confirmation_prompt: Optional[str]  # 确认提示信息
     
-    # ==================== 新增：Subagent 相关 (3个) ====================
+    # ==================== Supervisor 架构 (4个) ====================
     high_level_plan: List[Dict[str, Any]]  # 高层计划（来自 Planner）
     current_step_index: int  # 当前步骤索引
     subagent_results: List[Dict[str, Any]]  # Subagent 结果列表
+    current_worker_instruction: Optional[str]  # 🔥 Supervisor 给 Worker 的指令
     
     # ==================== 新增：审核相关 (3个) ====================
     review_required: bool  # 是否需要人工审核
@@ -149,17 +150,6 @@ class CoreState(TypedDict, total=False):
     pending_task_review: bool  # [DEPRECATED] 是否有待审核的任务
     pending_task_index: Optional[int]  # [DEPRECATED] 待审核的任务索引
     task_review_action: Optional[str]  # [DEPRECATED] 继续/调整/跳过/终止
-    
-    # ==================== 🔥 新增：Time Slicing 状态 (7个) ====================
-    creation_phase: str  # 当前创作阶段: foundation, structure, execution_loop, polish
-    step_execution_status: str  # pending, running, completed, awaiting_resume
-    awaiting_resume: bool  # 是否等待前端 Resume
-    last_completed_step: int  # 最后完成的步骤索引
-    
-    # 🔥 爆发期专用字段
-    in_burst_mode: bool  # 是否在爆发期（高频交互模式）
-    burst_auto_resume_delay_ms: Optional[int]  # 自动 Resume 延迟（毫秒）
-    suspended_for_chat: bool  # 是否因 Chat 中断而暂停任务
 
 
 class RuntimeState(TypedDict, total=False):
@@ -171,7 +161,7 @@ class RuntimeState(TypedDict, total=False):
     2. 会话恢复时重新计算
     3. 不占用checkpoint空间
     
-    字段数: 8个
+    字段数: 9个
     """
     # ==================== 当前执行 (4个) ====================
     current_thought: Optional[str]  # 当前思考
@@ -185,7 +175,8 @@ class RuntimeState(TypedDict, total=False):
     replan_reason: Optional[str]
     needs_clarification: bool
     
-    # ==================== 新增：Subagent 执行 (3个) ====================
+    # ==================== Supervisor 架构 (4个) ====================
+    supervisor_decision: Optional[str]  # 🔥 Supervisor 决策的下一个 Worker
     current_subagent: Optional[str]  # 当前 Subagent 类型
     subagent_context: Dict[str, Any]  # Subagent 上下文
     plan_completed: bool  # 计划是否完成
@@ -375,18 +366,7 @@ def create_initial_state(
             # 任务级审核
             pending_task_review=False,
             pending_task_index=None,
-            task_review_action=None,
-            
-            # 🔥 Time Slicing 状态
-            creation_phase=CreationPhase.FOUNDATION.value,  # 默认设定期
-            step_execution_status="pending",
-            awaiting_resume=False,
-            last_completed_step=-1,  # -1 表示尚未开始
-            
-            # 爆发期专用
-            in_burst_mode=False,
-            burst_auto_resume_delay_ms=None,
-            suspended_for_chat=False
+            task_review_action=None
         ),
         runtime=RuntimeState(
             # 当前执行

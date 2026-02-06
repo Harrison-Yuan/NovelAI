@@ -2,8 +2,8 @@
 DeepSeek LLM 提供商
 """
 
-from typing import List, AsyncGenerator
-from app.llm.base import LLMProvider, LLMResponse, Message
+from typing import List, AsyncGenerator, Optional, Dict, Any
+from app.llm.base import LLMProvider, LLMResponse, Message, ToolCall
 import httpx
 import json
 
@@ -91,6 +91,107 @@ class DeepSeekProvider(LLMProvider):
         
         return LLMResponse(
             content=content,
+            finish_reason=finish_reason
+        )
+    
+    async def chat_with_tools(
+        self,
+        messages: List[Message],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+        **kwargs
+    ) -> LLMResponse:
+        """DeepSeek 带工具调用的聊天完成"""
+        
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        from app.core.logging_config import get_logger
+        
+        logger = get_logger(__name__)
+        session_id = get_current_session()
+        
+        # 转换消息格式
+        api_messages = []
+        for msg in messages:
+            api_msg = {"role": msg.role, "content": msg.content}
+            # 处理 tool 消息
+            if msg.tool_call_id:
+                api_msg["tool_call_id"] = msg.tool_call_id
+            api_messages.append(api_msg)
+        
+        # 构建请求
+        payload = {
+            "model": self.model,
+            "messages": api_messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            **kwargs
+        }
+        
+        # 添加工具定义
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+            logger.info(f"🔧 携带 {len(tools)} 个工具定义")
+        
+        # 调用 API
+        estimated_time = max(max_tokens / 1000 * 15, 60)
+        timeout_seconds = min(estimated_time, 300)
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json"
+                },
+                timeout=timeout_seconds
+            )
+            response.raise_for_status()
+            data = response.json()
+        
+        # 记录 token 使用
+        usage = data.get("usage")
+        if usage and session_id:
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+            get_token_tracker().add_tokens(
+                session_id, 
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cache_hit=cache_hit,
+                cache_miss=cache_miss
+            )
+        
+        # 解析响应
+        choice = data["choices"][0]
+        message = choice["message"]
+        content = message.get("content", "") or ""
+        finish_reason = choice.get("finish_reason")
+        
+        # 解析工具调用
+        tool_calls = None
+        if "tool_calls" in message and message["tool_calls"]:
+            tool_calls = []
+            for tc in message["tool_calls"]:
+                try:
+                    args = json.loads(tc["function"]["arguments"])
+                except json.JSONDecodeError:
+                    args = {}
+                
+                tool_calls.append(ToolCall(
+                    id=tc["id"],
+                    name=tc["function"]["name"],
+                    arguments=args
+                ))
+            logger.info(f"🔧 LLM 请求调用 {len(tool_calls)} 个工具: {[tc.name for tc in tool_calls]}")
+        
+        return LLMResponse(
+            content=content,
+            tool_calls=tool_calls,
             finish_reason=finish_reason
         )
     
