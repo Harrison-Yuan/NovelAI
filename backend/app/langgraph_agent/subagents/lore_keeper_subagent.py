@@ -93,9 +93,11 @@ class LoreKeeperSubagent(BaseSubagent):
 
 ### 章节工具
 - **get_chapter**: 获取章节信息
-  - mode='detail': 获取章节详情
-  - mode='content': 获取章节内容
-  - mode='tree': 获取章节树
+  - chapter_order: 章节顺序（必需，例如：1, 2, 201）
+  - mode='summary': 获取章节摘要（默认）
+  - mode='tail': 获取章节尾部内容（用于续写）
+  - mode='tree': 获取章节树（不需要 chapter_order）
+  - 示例：{"chapter_order": 201, "mode": "summary"}
 
 ### 上下文工具
 - **get_writing_context**: 获取写作上下文

@@ -66,57 +66,109 @@ WORKER_TO_NODE = {
     "Ghostwriter": "sub_ghostwriter",
     "Architect": "sub_architect",
     "Polisher": "sub_polisher",
-    "FINISH": "human_review_result"  # 完成时进入结果审核
+    "FINISH": "output"  # 完成时进入输出节点
 }
 
 
 def _build_supervisor_prompt(state: AgentState) -> str:
-    """构建 Supervisor 系统提示词"""
+    """构建 Supervisor 系统提示词（动态决策版）"""
     
     core = state["core"]
-    high_level_plan = core.get("high_level_plan", [])
+    user_input = core.get("user_input", "")
     subagent_results = core.get("subagent_results", [])
-    current_step_index = core.get("current_step_index", 0)
-    
-    # 计划摘要
-    plan_section = ""
-    if high_level_plan:
-        plan_section = "\n## 用户批准的执行计划\n"
-        for i, step in enumerate(high_level_plan):
-            status = "✅" if i < current_step_index else ("⏳" if i == current_step_index else "⬜")
-            step_type = step.get("type", "unknown")
-            description = step.get("description", step.get("objective", ""))
-            plan_section += f"{status} {i+1}. [{step_type}] {description}\n"
+    supervisor_history = core.get("supervisor_history", [])
     
     # 已完成的结果摘要
     results_section = ""
+    failed_workers = []  # 🔥 记录失败的 Worker
     if subagent_results:
         results_section = "\n## 已完成的工作\n"
         for i, result in enumerate(subagent_results[-5:], 1):  # 只取最近5个
             worker = result.get("worker", "Unknown")
-            success = "✅" if result.get("success", False) else "❌"
+            success = result.get("success", False)
+            status = "✅" if success else "❌"
             summary = truncate_string(str(result.get("summary", "")), 100)
-            results_section += f"{i}. [{worker}] {success} {summary}\n"
+            error = result.get("error", "")
+            
+            results_section += f"{i}. [{worker}] {status} {summary}\n"
+            if not success and error:
+                results_section += f"   错误: {truncate_string(error, 80)}\n"
+                failed_workers.append(worker)
     
-    system_prompt = f"""你是小说项目的主编（Supervisor）。你的职责是调度专家团队完成用户的任务。
+    # 决策历史
+    history_section = ""
+    if supervisor_history:
+        history_section = "\n## 你的决策历史\n"
+        for i, decision in enumerate(supervisor_history[-3:], 1):  # 只取最近3个
+            worker = decision.get("worker", "Unknown")
+            reasoning = decision.get("reasoning", "")
+            history_section += f"{i}. 调度了 {worker}: {reasoning}\n"
+    
+    # 🔥 失败警告
+    failure_warning = ""
+    if failed_workers:
+        unique_failed = list(set(failed_workers))
+        failure_warning = f"\n## ⚠️ 重要提醒\n以下专家刚刚执行失败：{', '.join(unique_failed)}\n**不要再次调用相同的专家做相同的事情！**\n- 如果查询失败，可能是信息不存在，考虑换个思路或直接开始创作\n- 如果多次失败，考虑返回 FINISH 并向用户说明情况\n"
+    
+    system_prompt = f"""你是小说项目的主编（Supervisor）。你的职责是**动态决策**，根据当前情况调度专家团队。
 
-## 你的角色
+## 🎯 你的角色
 - 你**不干活**，你只负责**决策和调度**
-- 根据当前进度，决定下一步交给哪个专家
-- 当任务全部完成时，返回 FINISH
+- **每走一步看一步**（Step-by-Step Reasoning）
+- 根据专家反馈，**动态调整**策略
+- 当任务完成时，返回 FINISH
 
-## 可用的专家团队
-- **LoreKeeper**: 知识管理专家。负责查询设定、角色信息、前情提要、章节内容。需要获取信息时调用。
-- **Ghostwriter**: 剧情写作专家。负责正文创作、段落生成、续写扩写。需要生成内容时调用。
-- **Architect**: 结构设计专家。负责大纲规划、章节结构设计。需要设计架构时调用。
-- **Polisher**: 风格润色专家。负责文本润色、一致性检查、语病修正。需要优化文本时调用。
-{plan_section}
+## 👥 可用的专家团队
+- **LoreKeeper**: 知识管理专家
+  - 能力：查询设定、角色信息、前情提要、章节内容
+  - 何时调用：需要获取信息、了解上下文时
+  
+- **Ghostwriter**: 剧情写作专家
+  - 能力：正文创作、段落生成、续写扩写、对话生成
+  - 何时调用：需要生成内容时
+  
+- **Architect**: 结构设计专家
+  - 能力：大纲规划、章节结构设计、情节设计
+  - 何时调用：需要设计架构、规划结构时
+  
+- **Polisher**: 风格润色专家
+  - 能力：文本润色、一致性检查、语病修正、风格优化
+  - 何时调用：需要优化文本时
+
+## 📋 用户需求
+{user_input}
 {results_section}
-## 决策规则
-1. 按计划顺序推进，但可以根据实际情况灵活调整
-2. 如果需要先了解上下文，先调用 LoreKeeper
-3. 如果所有计划步骤都已完成，返回 FINISH
-4. 每次只派一个专家，等结果返回后再决定下一步
+{history_section}
+{failure_warning}
+
+## 🤔 决策思路
+1. **分析当前状态**：用户想要什么？已经完成了什么？还缺什么？
+2. **检查完成条件**（优先判断）：
+   - 如果是**查询任务**：LoreKeeper 已经查询到信息 → 返回 FINISH
+   - 如果是**创作任务**：Ghostwriter 已经生成内容 → 返回 FINISH（或调用 Polisher 润色一次）
+   - 如果 Polisher 已经润色过 → 返回 FINISH（不要重复润色）
+   - 如果同一个专家被调用超过 2 次 → 返回 FINISH
+3. **检查失败情况**：如果某个专家失败了，分析原因：
+   - 查询失败 → 可能信息不存在，换个思路或直接创作
+   - 工具失败 → 换个专家或调整指令
+   - 多次失败 → 考虑结束任务，向用户说明
+4. **选择下一步**（只有在未完成时）：
+   - 如果信息不足且未失败 → 调用 LoreKeeper 查询
+   - 如果需要生成内容 → 调用 Ghostwriter
+   - 如果需要设计结构 → 调用 Architect
+   - 如果需要优化文本 → 调用 Polisher（只调用一次）
+5. **给出明确指令**：告诉专家具体要做什么（不是"帮我查一下"，而是"查询第201章的内容"）
+
+## ⚠️ 注意事项
+- 每次只派一个专家，等结果返回后再决定下一步
+- **如果专家失败了，不要重复调用！换个专家或调整策略**
+- 如果同一个专家连续失败2次，必须换其他专家或返回 FINISH
+- **如果同一个专家已经被调用2次或以上，必须返回 FINISH**（防止死循环）
+- 不要重复做已经完成的工作
+- 给专家的指令要**具体、明确、可执行**
+- 如果查询不到信息，不要一直查询，可以直接开始创作
+- **查询任务：LoreKeeper 查询成功后立即返回 FINISH**
+- **创作任务：Ghostwriter 生成内容后，最多润色一次就返回 FINISH**
 
 现在，根据当前状态，决定下一步行动。
 """
@@ -128,14 +180,20 @@ async def supervisor_node(
     runtime: Runtime[AgentContext]
 ) -> Dict[str, Any]:
     """
-    Supervisor 节点 - 动态决策下一步
+    Supervisor 节点 - 唯一的大脑（动态决策）
     
-    使用 LLM + function calling 输出结构化决策
+    🔥 激进改造：不依赖静态计划，完全动态决策
     
     职责：
-    1. 检查上一个 Worker 的执行结果
-    2. 根据结果决定是否推进 step_index
-    3. 决策下一步交给谁
+    1. 📋 规划：根据用户需求和当前进度，决定下一步做什么
+    2. 🎯 执行：调度 Worker 执行任务
+    3. 🔄 循环：根据 Worker 反馈，动态调整策略
+    4. ✅ 决策：判断任务是否完成
+    
+    特点：
+    - 每走一步看一步（Step-by-Step Reasoning）
+    - 根据反馈动态调整
+    - 不需要预先生成完整计划
     
     Args:
         state: 当前状态
@@ -150,58 +208,72 @@ async def supervisor_node(
     runtime_state = state.get("runtime", {})
     
     # 获取当前状态
-    high_level_plan = core.get("high_level_plan", [])
-    current_step_index = core.get("current_step_index", 0)
+    user_input = core.get("user_input", "")
     subagent_results = core.get("subagent_results", [])
+    supervisor_history = core.get("supervisor_history", [])
     last_worker = runtime_state.get("current_subagent", None)
     
-    # 🔥 检查上一个 Worker 的结果，推进 step_index
+    # 🔥 检查是否有连续失败（安全机制）
+    if len(subagent_results) >= 3:
+        recent_failures = [r for r in subagent_results[-3:] if not r.get("success", False)]
+        if len(recent_failures) >= 3:
+            logger.warning("⚠️ 连续3次失败，强制结束任务")
+            await push_content("\n\n⚠️ **多次尝试失败，任务终止**\n")
+            await push_content("可能的原因：\n")
+            await push_content("- 查询的信息不存在\n")
+            await push_content("- 工具调用失败\n")
+            await push_content("- 需要更明确的指令\n\n")
+            
+            updated_state = update_core(state,
+                supervisor_history=supervisor_history,
+                mode="completed",
+                final_output="任务执行失败：连续多次尝试未成功"
+            )
+            updated_state = update_runtime(updated_state,
+                supervisor_decision="FINISH",
+                current_subagent=None
+            )
+            return updated_state
+    
+    # 🔥 检查是否有重复调用同一个 Worker（防止死循环）
+    if len(supervisor_history) >= 3:
+        recent_workers = [h.get("worker") for h in supervisor_history[-3:]]
+        # 如果最近3次都是同一个 Worker，强制结束
+        if len(set(recent_workers)) == 1 and recent_workers[0] != "FINISH":
+            repeated_worker = recent_workers[0]
+            logger.warning(f"⚠️ {repeated_worker} 被连续调用3次，强制结束任务")
+            await push_content(f"\n\n⚠️ **{repeated_worker} 已经执行多次，任务完成**\n")
+            
+            updated_state = update_core(state,
+                supervisor_history=supervisor_history,
+                mode="completed"
+            )
+            updated_state = update_runtime(updated_state,
+                supervisor_decision="FINISH",
+                current_subagent=None
+            )
+            return updated_state
+    
+    # 🔥 记录上一个 Worker 的结果
     if last_worker and subagent_results:
         last_result = subagent_results[-1] if subagent_results else None
-        if last_result and last_result.get("success", False):
-            # Worker 成功完成，推进到下一步
-            current_step_index = last_result.get("step_index", current_step_index) + 1
-            logger.info(f"📈 Worker 成功，step_index 推进到 {current_step_index}")
-        elif last_result and not last_result.get("success", True):
-            # Worker 失败，记录但继续
-            logger.warning(f"⚠️ Worker 失败，但继续执行: {last_result.get('error', 'Unknown')}")
-            current_step_index = last_result.get("step_index", current_step_index) + 1
+        if last_result:
+            if last_result.get("success", False):
+                logger.info(f"✅ {last_result.get('worker')} 成功完成")
+            else:
+                logger.warning(f"⚠️ {last_result.get('worker')} 失败: {last_result.get('error', 'Unknown')}")
     
     # 首次进入时切换到 EXECUTION 模式
     current_mode = core.get("work_mode", WorkMode.IDLE.value)
     if current_mode != WorkMode.EXECUTION.value:
-        await ModeManager.transition_to(WorkMode.EXECUTION, "开始执行任务")
-    
-    # 检查是否应该直接结束（已完成所有步骤）
-    if current_step_index >= len(high_level_plan) and high_level_plan:
-        logger.info("✅ 所有计划步骤已完成，进入 REVIEW")
-        
-        await push_content("\n\n✅ **任务执行完成**，正在准备结果审核...\n")
-        
-        updated_state = update_core(state,
-            current_step_index=current_step_index,  # 🔥 保存更新后的 index
-            step_execution_status="completed"
-        )
-        updated_state = update_runtime(updated_state,
-            supervisor_decision="FINISH",
-            plan_completed=True,
-            current_subagent=None  # 清空
-        )
-        return updated_state
+        await ModeManager.transition_to(WorkMode.EXECUTION, "Supervisor 开始动态决策")
     
     # 构建消息
     system_prompt = _build_supervisor_prompt(state)
     
-    # 当前任务描述
-    if high_level_plan and current_step_index < len(high_level_plan):
-        current_step = high_level_plan[current_step_index]
-        task_desc = f"当前需要执行步骤 {current_step_index + 1}: {current_step.get('description', current_step.get('objective', ''))}"
-    else:
-        task_desc = f"用户原始请求: {core.get('user_input', '')}"
-    
     messages = [
         Message(role="system", content=system_prompt),
-        Message(role="user", content=task_desc)
+        Message(role="user", content="请根据当前状态，决定下一步行动。")
     ]
     
     # 获取 LLM
@@ -209,37 +281,53 @@ async def supervisor_node(
     llm = get_llm_provider(model)
     
     # 推送状态
-    await push_status("deciding", "Supervisor 正在决策...")
+    await push_status("deciding", "🤵 Supervisor 正在决策...")
     
     try:
         # 调用 LLM 获取结构化决策
-        # 这里使用普通 chat，然后解析 JSON
-        # 因为 DeepSeek 支持 function calling 格式
         decision = await _get_structured_decision(llm, messages, core)
         
         logger.info(f"🤵 Supervisor 决策: {decision.next_worker}")
         logger.info(f"   指令: {truncate_string(decision.instruction, 80)}")
         logger.info(f"   理由: {decision.reasoning}")
         
+        # 🔥 记录决策历史
+        from datetime import datetime
+        supervisor_history.append({
+            "worker": decision.next_worker,
+            "instruction": decision.instruction,
+            "reasoning": decision.reasoning,
+            "timestamp": datetime.now().isoformat()
+        })
+        
         # 推送决策信息
         await push_content(f"\n📋 **调度**: {decision.next_worker}\n")
         if decision.reasoning:
             await push_content(f"💭 {decision.reasoning}\n")
         
-        # 推送进度
-        if high_level_plan:
-            await push_task_progress(
-                step_index=current_step_index,
-                step=high_level_plan[current_step_index] if current_step_index < len(high_level_plan) else {},
-                total_steps=len(high_level_plan)
+        # 检查是否完成
+        if decision.next_worker == "FINISH":
+            logger.info("✅ Supervisor 判断任务已完成")
+            await push_content("\n\n✅ **任务执行完成**，正在准备结果审核...\n")
+            
+            updated_state = update_core(state,
+                supervisor_history=supervisor_history,
+                mode="completed"
             )
+            updated_state = update_runtime(updated_state,
+                supervisor_decision="FINISH",
+                current_subagent=None
+            )
+            return updated_state
         
         # 更新状态
         updated_state = update_core(state,
-            current_worker_instruction=decision.instruction
+            worker_instruction=decision.instruction,
+            supervisor_history=supervisor_history
         )
         updated_state = update_runtime(updated_state,
             supervisor_decision=decision.next_worker,
+            current_worker=decision.next_worker,
             current_subagent=WORKER_TO_NODE.get(decision.next_worker, "output")
         )
         
@@ -248,34 +336,24 @@ async def supervisor_node(
     except Exception as e:
         logger.error(f"❌ Supervisor 决策失败: {e}", exc_info=True)
         
-        # 降级处理：按计划顺序执行
-        if high_level_plan and current_step_index < len(high_level_plan):
-            current_step = high_level_plan[current_step_index]
-            step_type = current_step.get("type", "query")
-            
-            # 类型到 Worker 的映射
-            type_to_worker = {
-                "query": "LoreKeeper",
-                "generation": "Ghostwriter",
-                "draft": "Ghostwriter",
-                "outline": "Architect",
-                "consistency": "Polisher",
-                "polish": "Polisher"
-            }
-            fallback_worker = type_to_worker.get(step_type, "LoreKeeper")
-            
-            logger.warning(f"⚠️ 降级到按计划执行: {fallback_worker}")
-            
-            updated_state = update_runtime(state,
-                supervisor_decision=fallback_worker,
-                current_subagent=WORKER_TO_NODE.get(fallback_worker, "sub_lore_keeper")
+        # 🔥 降级处理：如果没有任何结果，默认先查询
+        if not subagent_results:
+            logger.warning("⚠️ 降级：默认先调用 LoreKeeper 查询")
+            updated_state = update_core(state,
+                worker_instruction=user_input
+            )
+            updated_state = update_runtime(updated_state,
+                supervisor_decision="LoreKeeper",
+                current_worker="LoreKeeper",
+                current_subagent="sub_lore_keeper"
             )
             return updated_state
         
-        # 无计划时直接结束
+        # 如果已有结果，直接结束
+        logger.warning("⚠️ 降级：直接结束任务")
         updated_state = update_runtime(state,
             supervisor_decision="FINISH",
-            plan_completed=True
+            current_subagent=None
         )
         return updated_state
 
@@ -380,7 +458,7 @@ def route_supervisor(state: AgentState) -> str:
     decision = runtime.get("supervisor_decision", "FINISH")
     
     # 映射到图节点
-    node = WORKER_TO_NODE.get(decision, "human_review_result")
+    node = WORKER_TO_NODE.get(decision, "output")  # 默认到 output 节点
     
     logger.info(f"🔀 Supervisor 路由: {decision} → {node}")
     

@@ -219,8 +219,7 @@ async def handle_executing_mode(
     intent = classify_user_intent(user_input, context=context)
     logger.info(f"🎯 用户意图：{intent}")
     
-    # 🔥 特殊处理：如果当前步骤是 0，说明刚生成计划，用户发送任何消息都视为"继续执行"
-    # 除非明确表示取消、拒绝或询问状态
+    # 🔥 特殊处理：如果当前步骤是 0，说明刚生成计划
     if current_step_index == 0:
         if intent in ["cancel", "reject"]:
             # 用户明确拒绝 → 取消任务
@@ -260,10 +259,48 @@ async def handle_executing_mode(
             
             return (False, False, response_gen())
         
-        else:
-            # 其他任何消息都视为"继续执行"
-            logger.info(f"✅ 步骤0，用户发送消息 → 视为批准，继续执行")
+        elif intent == "new_task":
+            # 🔥 用户提出新任务 → 创建新对话，不继续旧计划
+            logger.info(f"🆕 步骤0，检测到新任务 → 创建新对话")
+            
+            # 取消旧任务
+            from app.langgraph_agent.graph import get_agent_graph
+            
+            graph = get_agent_graph()
+            config = {"configurable": {"thread_id": session_id}}
+            
+            await graph.aupdate_state(config, {
+                "core": {
+                    **state.values.get("core", {}),
+                    "mode": "cancelled"
+                }
+            })
+            
+            return (False, True, None)
+        
+        elif intent in ["continue", "approve"]:
+            # 用户明确批准 → 继续执行
+            logger.info(f"✅ 步骤0，用户批准 → 继续执行")
             return (True, False, None)
+        
+        else:
+            # 🔥 未知意图，默认视为新任务（避免答非所问）
+            logger.info(f"⚠️ 步骤0，未知意图 → 创建新对话")
+            
+            # 取消旧任务
+            from app.langgraph_agent.graph import get_agent_graph
+            
+            graph = get_agent_graph()
+            config = {"configurable": {"thread_id": session_id}}
+            
+            await graph.aupdate_state(config, {
+                "core": {
+                    **state.values.get("core", {}),
+                    "mode": "cancelled"
+                }
+            })
+            
+            return (False, True, None)
     
     # 非步骤0的情况，按原有逻辑处理
     if intent in ["continue", "approve"]:

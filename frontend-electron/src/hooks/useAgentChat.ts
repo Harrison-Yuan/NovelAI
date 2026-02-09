@@ -105,6 +105,8 @@ export function useAgentChat(options: UseAgentChatOptions = {}) {
                 // 处理session_end
                 if (event.type === 'session_end') {
                     setIsStreaming(false);
+                    // 🔥 清空 state，确保 streamingMessage 变为 null
+                    dispatch({ type: 'RESET' });
                     if (options.onMessageComplete) {
                         const currentState = stateRef.current;
                         // 🔥 直接从 event 中获取 token 数据，而不是从 state

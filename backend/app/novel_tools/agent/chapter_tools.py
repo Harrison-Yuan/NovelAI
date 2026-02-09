@@ -439,7 +439,7 @@ def _format_chapter_detail(
 async def get_chapter(
     chapter_order: Optional[int] = None,
     chapter_id: Optional[str] = None,
-    mode: str = "detail",
+    mode: str = "summary",
     tail_chars: int = 500,
     **kwargs
 ) -> ToolResult:

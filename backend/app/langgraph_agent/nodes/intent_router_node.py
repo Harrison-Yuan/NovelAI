@@ -252,8 +252,8 @@ def get_next_node(state: AgentState) -> str:
     
     route_map = {
         "chat": "output",  # 纯对话直接到 output 节点
-        "query": "sub_lore_keeper",
-        "creation": "planner"
+        "query": "sub_lore_keeper",  # 简单查询到 Lore Keeper
+        "creation": "supervisor"  # 🔥 复杂创作到 Supervisor（动态决策）
     }
     
     next_node = route_map.get(intent, "output")

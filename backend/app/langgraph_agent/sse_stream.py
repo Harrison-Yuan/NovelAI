@@ -140,6 +140,24 @@ class SSEStreamManager:
             try:
                 # 使用短超时避免永久阻塞
                 sse_event_str = await asyncio.wait_for(sse_queue.get(), timeout=0.1)
+                
+                # 🔥 解析 SSE 事件，提取 content 事件中的 delta 字段
+                try:
+                    if sse_event_str.startswith("event: content\n"):
+                        # 提取 data 行
+                        lines = sse_event_str.split("\n")
+                        for line in lines:
+                            if line.startswith("data: "):
+                                import json
+                                data = json.loads(line[6:])  # 去掉 "data: " 前缀
+                                if "delta" in data:
+                                    delta_content = data["delta"]
+                                    self.final_output += delta_content
+                                    logger.debug(f"📝 累积 content delta: +{len(delta_content)} 字符, 总长度={len(self.final_output)}")
+                                break
+                except Exception as parse_error:
+                    logger.warning(f"⚠️ 解析 SSE content 事件失败: {parse_error}")
+                
                 await self.output_queue.put(("sse", sse_event_str))
             except asyncio.TimeoutError:
                 continue
@@ -151,15 +169,39 @@ class SSEStreamManager:
         while not sse_queue.empty():
             try:
                 sse_event_str = sse_queue.get_nowait()
+                
+                # 🔥 同样处理剩余事件中的 content
+                try:
+                    if sse_event_str.startswith("event: content\n"):
+                        lines = sse_event_str.split("\n")
+                        for line in lines:
+                            if line.startswith("data: "):
+                                import json
+                                data = json.loads(line[6:])
+                                if "delta" in data:
+                                    delta_content = data["delta"]
+                                    self.final_output += delta_content
+                                    logger.debug(f"📝 累积剩余 content delta: +{len(delta_content)} 字符, 总长度={len(self.final_output)}")
+                                break
+                except Exception as parse_error:
+                    logger.warning(f"⚠️ 解析剩余 SSE content 事件失败: {parse_error}")
+                
                 await self.output_queue.put(("sse", sse_event_str))
             except asyncio.QueueEmpty:
                 break
+        
+        logger.info(f"✅ SSE 队列消费完成，final_output 总长度: {len(self.final_output)}")
     
     async def _consume_content_queue(self, content_queue: asyncio.Queue):
         """后台任务：持续消费内容流队列"""
         while not self.graph_done:
             try:
                 content_event = await asyncio.wait_for(content_queue.get(), timeout=0.1)
+                
+                # 🔥 累积内容到 final_output
+                if content_event.get("type") == "content" and content_event.get("content"):
+                    self.final_output += content_event["content"]
+                
                 await self.output_queue.put(("content", content_event))
             except asyncio.TimeoutError:
                 continue

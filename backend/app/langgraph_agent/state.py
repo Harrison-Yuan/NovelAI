@@ -120,24 +120,30 @@ class CoreState(TypedDict, total=False):
     status: str  # running, completed, failed, needs_clarification
     error: Optional[str]
     
-    # ==================== 模式管理 (6个) ====================
-    mode: str  # planning, execution, review (兼容旧值)
-    work_mode: str  # 🔥 新增：使用 WorkMode 枚举值
-    phase_summary: str  # 🔥 新增：当前阶段摘要（给用户看的）
-    plan_document: Optional[str]  # Markdown 格式的计划文档
-    plan_approved: bool  # 用户是否已批准计划
-    awaiting_confirmation: bool  # 是否正在等待用户确认
-    confirmation_prompt: Optional[str]  # 确认提示信息
+    # ==================== 模式管理 (3个) ====================
+    mode: str  # running, completed, failed (简化)
+    work_mode: str  # 🔥 使用 WorkMode 枚举值
+    phase_summary: str  # 🔥 当前阶段摘要（给用户看的）
+    
+    # ❌ 已删除：静态计划相关
+    # plan_document: Optional[str]
+    # plan_approved: bool
+    # awaiting_confirmation: bool
+    # confirmation_prompt: Optional[str]
     
     # ==================== Supervisor 架构 (4个) ====================
-    high_level_plan: List[Dict[str, Any]]  # 高层计划（来自 Planner）
-    current_step_index: int  # 当前步骤索引
-    subagent_results: List[Dict[str, Any]]  # Subagent 结果列表
-    current_worker_instruction: Optional[str]  # 🔥 Supervisor 给 Worker 的指令
+    # ❌ 已删除：静态计划相关（Planner 已移除）
+    # high_level_plan: List[Dict[str, Any]]
+    # current_step_index: int
     
-    # ==================== 新增：审核相关 (3个) ====================
-    review_required: bool  # 是否需要人工审核
-    review_status: str  # pending, approved, rejected, modified
+    # ✅ Supervisor 动态决策
+    supervisor_history: List[Dict[str, Any]]  # Supervisor 的决策历史
+    subagent_results: List[Dict[str, Any]]  # Subagent 结果列表
+    current_worker: Optional[str]  # 当前工作的 Worker
+    worker_instruction: str  # 给 Worker 的指令
+    
+    # ==================== 审核相关 (2个) ====================
+    review_status: str  # pending, approved, rejected
     review_feedback: Optional[str]  # 用户反馈
     
     # ==================== 🔥 新增：新对话处理 (3个) ====================

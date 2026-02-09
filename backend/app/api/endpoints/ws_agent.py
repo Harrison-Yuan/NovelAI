@@ -284,298 +284,6 @@ async def verify_websocket_token(token: str, db: Session) -> TokenUser:
         raise
 
 
-@router.websocket("/ws/agent/{session_id}")
-async def agent_websocket(
-    websocket: WebSocket,
-    session_id: str,
-    token: str = Query(...),
-    db: Session = Depends(get_db)
-):
-    """
-    Agent WebSocket 端点
-    
-    ⚠️ **已弃用**: 请使用 SSE 端点 `/api/agent/chat` 代替
-    
-    客户端连接: ws://localhost:8000/api/ws/agent/{session_id}?token={jwt_token}
-    
-    客户端消息格式:
-    {
-        "type": "message",
-        "content": "用户输入",
-        "context": {
-            "work_id": "work_123",
-            "current_chapter": 1,
-            "selected_text": "...",
-            ...
-        }
-    }
-    
-    服务端消息格式:
-    {
-        "type": "chunk|status|tool_call|edit|error|complete",
-        "content": "...",
-        "timestamp": "2024-01-01T12:00:00"
-    }
-    """
-    
-    # 🔥 WebSocket 已弃用，建议使用 SSE
-    logger.warning("⚠️ WebSocket 端点已弃用，请使用 SSE 端点 /api/agent/chat")
-    
-    # 确保工具已注册
-    ensure_tools_registered()
-    
-    # 验证 token
-    try:
-        user = await verify_websocket_token(token, db)
-        user_id = user.id
-        logger.info(f"WebSocket auth successful: user_id={user_id}, session={session_id}")
-    except Exception as e:
-        logger.error(f"WebSocket auth failed: {e}")
-        await websocket.close(code=1008, reason="Authentication failed")
-        return
-    
-    # 建立连接
-    await connection_manager.connect(websocket, session_id, user_id)
-    
-    try:
-        # 主循环：接收和处理消息
-        while True:
-            # 接收客户端消息
-            data = await websocket.receive_text()
-            
-            try:
-                message = json.loads(data)
-                message_type = message.get('type')
-                
-                if message_type == 'message':
-                    # 处理用户消息
-                    await handle_agent_message(
-                        session_id,
-                        user_id,
-                        message.get('content', ''),
-                        message.get('context', {}),
-                        db
-                    )
-                    
-                elif message_type == 'ping':
-                    # 心跳响应
-                    await websocket.send_json({"type": "pong"})
-                    
-                elif message_type == 'confirm_preview':
-                    # 确认预览
-                    await handle_confirm_preview(
-                        session_id,
-                        user_id,
-                        message.get('preview_id'),
-                        db
-                    )
-                    
-                elif message_type == 'reject_preview':
-                    # 拒绝预览
-                    await handle_reject_preview(
-                        session_id,
-                        user_id,
-                        message.get('preview_id')
-                    )
-                    
-                else:
-                    logger.warning(f"Unknown message type: {message_type}")
-                    
-            except json.JSONDecodeError as e:
-                logger.error(f"Invalid JSON: {e}")
-                await connection_manager.send_error(
-                    session_id,
-                    "Invalid message format"
-                )
-            except Exception as e:
-                logger.error(f"Message handling error: {e}")
-                await connection_manager.send_error(
-                    session_id,
-                    f"处理消息时出错: {str(e)}"
-                )
-                
-    except WebSocketDisconnect:
-        connection_manager.disconnect(session_id, user_id)
-        logger.info(f"Client disconnected: session={session_id}")
-        
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
-        await connection_manager.send_error(session_id, str(e))
-        connection_manager.disconnect(session_id, user_id)
-
-
-async def handle_agent_message(
-    session_id: str,
-    user_id: str,  # 6位UUID字符串
-    user_input: str,
-    context_data: Dict[str, Any],
-    db: Session
-):
-    """
-    处理用户消息并执行 Agent
-    
-    Args:
-        session_id: 会话 ID
-        user_id: 用户 ID
-        user_input: 用户输入
-        context_data: 上下文数据
-        db: 数据库会话
-    """
-    # 🔥 获取会话锁，确保同一会话的消息按顺序处理
-    session_lock = await session_lock_manager.get_lock(session_id)
-    
-    async with session_lock:
-        try:
-            logger.info(f"Handling message: session={session_id}, input={user_input[:50]}...")
-            
-            # ✅ 验证 work_id（必须）
-            work_id = context_data.get('work_id', '')
-            if not work_id:
-                error_msg = (
-                    "❌ **缺少作品上下文**\n\n"
-                    "请在作品编辑页中使用 Agent。\n\n"
-                    "**如何使用：**\n"
-                    "1. 打开一个作品\n"
-                    "2. 在作品编辑页中打开 Agent 对话\n"
-                    "3. 开始对话\n\n"
-                    "💡 提示：每个作品都有独立的 Agent 对话，互不干扰。"
-                )
-                await connection_manager.send_error(session_id, error_msg)
-                logger.warning(f"No work_id in context for session: {session_id}, user: {user_id}")
-                return  # ✅ 提前返回，不执行 Agent
-        
-            logger.info(f"Agent working on work_id: {work_id}, session: {session_id}")
-        
-            # ✅ 保存用户消息到项目本地文件
-            logger.info(f"💾 准备保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
-            try:
-                project_context.save_chat_message(
-                    session_id=session_id,
-                    message={
-                        "role": "user",
-                        "content": user_input
-                    }
-                )
-                logger.info(f"✅ 用户消息已保存到项目本地")
-            except Exception as save_error:
-                logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
-
-
-        
-            # 发送处理中状态
-            await connection_manager.send_status(
-                session_id,
-                "processing",
-                "正在思考..."
-            )
-        
-
-
-            # 构建小说上下文
-            novel_context = NovelContext(
-                work_id=context_data.get('work_id', ''),
-                user_id=user_id,
-                current_chapter=context_data.get('current_chapter'),
-                current_position=context_data.get('current_position'),
-                selected_text=context_data.get('selected_text'),
-                characters=context_data.get('characters', []),
-                outline=context_data.get('outline'),
-                worldbuilding=context_data.get('worldbuilding'),
-                writing_style=context_data.get('writing_style'),
-                novel_genre=context_data.get('novel_genre'),
-                model=context_data.get('model'),  # 传递模型选择
-            )
-        
-            # 注意：不再查询数据库获取用户对象
-            # 用户数据现在在独立的 auth-service 数据库中
-            # 创建一个轻量级用户对象用于 context_store
-            from dataclasses import dataclass
-            user = TokenUser(id=user_id)  # dataclass只需要id参数
-        
-            # 存储 db 和 user 到全局存储
-            context_store.set(session_id, db, user)
-        
-            # ✅ 使用统一的上下文加载器（历史 + 摘要）
-            from app.langgraph_agent.context_loader import load_session_context
-            context_data = await load_session_context(session_id, max_messages=10)
-        
-            # 创建初始状态（不包含 db 和 user）
-            initial_state = create_initial_state(
-                user_input=user_input,
-                user_id=user_id,
-                session_id=session_id,
-                context=novel_context,
-                max_iterations=10
-            )
-        
-            # 🔥 统一放入 context_data（新架构，不做兼容）
-            initial_state["core"]["context_data"] = context_data.to_dict()
-        
-            # 获取 Agent 图
-            graph = get_agent_graph()
-        
-            # 流式执行图
-            final_output = None
-            async for event in graph.astream(
-                initial_state,
-                config={"configurable": {"thread_id": session_id}}
-            ):
-                # 处理每个节点的输出
-                await process_graph_event(session_id, event)
-            
-                # 保存最终输出
-                for node_output in event.values():
-                    if isinstance(node_output, dict) and "final_output" in node_output:
-                        final_output = node_output["final_output"]
-        
-            # ✅ 保存 AI 回复到项目本地文件
-            if final_output:
-                try:
-                    project_context.save_chat_message(
-                        session_id=session_id,
-                        message={
-                            "role": "assistant",
-                            "content": final_output
-                        }
-                    )
-                    logger.info(f"✅ AI回复已保存到项目本地")
-                except Exception as save_error:
-                    logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
-
-        
-            # 发送完成消息
-            await connection_manager.send_complete(
-                session_id,
-                summary={
-                    "message": "任务完成",
-                    "session_id": session_id
-                }
-                    )
-        
-            logger.info(f"Message handled successfully: session={session_id}")
-            
-        except Exception as e:
-            # 忽略序列化错误（这是 LangGraph 内部的问题）
-            if "not msgpack serializable" in str(e) or "not JSON serializable" in str(e):
-                logger.warning(f"Ignoring serialization error: {e}")
-                # 仍然发送完成消息
-                await connection_manager.send_complete(
-                    session_id,
-                    summary={"message": "任务完成", "session_id": session_id}
-                )
-            else:
-                logger.error(f"Agent execution error: {e}", exc_info=True)
-                await connection_manager.send_error(
-                    session_id,
-                    f"执行出错: {str(e)}"
-                )
-        
-        finally:
-            # 清理 context store
-            context_store.remove(session_id)
-            # 清理上下文
-
-
 async def process_graph_event(
     session_id: str,
     event: Dict[str, Any]
@@ -701,7 +409,7 @@ async def process_graph_event(
 
 # ==================== SSE Chat 端点 ====================
 
-async def sse_event_generator(
+async def async_sse_event_generator(
     user_input: str,
     user_id: str,  # 6位UUID字符串
     session_id: str,
@@ -709,7 +417,13 @@ async def sse_event_generator(
     db: Session
 ) -> AsyncGenerator[str, None]:
     """
-    SSE 事件生成器
+    异步 SSE 事件生成器（新架构）
+    
+    🔥 核心改进：
+    1. 立即订阅事件总线
+    2. 提交后台任务执行 Agent
+    3. 从事件总线实时接收并推送事件
+    4. 不阻塞 API 线程
     
     Args:
         user_input: 用户输入
@@ -721,417 +435,127 @@ async def sse_event_generator(
     Yields:
         SSE 格式的事件字符串
     """
-    # 🔥 集成取消机制
-    from app.langgraph_agent.cancellation_manager import get_cancellation_manager
-    cancel_mgr = get_cancellation_manager()
+    from app.services.background_task_manager import get_task_manager
+    from app.services.agent_executor import get_agent_executor
     
-    # 创建取消令牌
-    cancel_token = cancel_mgr.create_token(session_id)
+    task_manager = get_task_manager()
+    agent_executor = get_agent_executor()
+    
+    # 🔥 立即订阅事件总线
+    event_queue = await task_manager.event_bus.subscribe(session_id)
     
     try:
-        logger.info(f"Starting SSE stream: session={session_id}, user={user_id}")
-        logger.info(f"🔥 取消令牌已创建: {session_id}")
+        logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
         
-        # 🔥 设置当前session用于token统计
-        from app.llm.token_tracker import get_token_tracker, set_current_session, clear_current_session
-        set_current_session(session_id)
-        get_token_tracker().start_session(session_id)
+        # 🔥 用户消息的保存由 agent_executor.py 统一处理，避免重复保存
         
-        # 确保工具已注册
-        ensure_tools_registered()
+        # 🔥 定义事件回调函数
+        async def event_callback(event_type: str, event_data: dict):
+            """将事件推送到事件总线"""
+            await task_manager.event_bus.publish(session_id, {
+                "type": event_type,
+                "data": event_data,
+                "timestamp": datetime.now().isoformat()
+            })
         
-        # 构建小说上下文
-        novel_context = NovelContext(
-            work_id=context_data.get('work_id', ''),
-            user_id=user_id,
-            current_chapter=context_data.get('current_chapter'),
-            current_position=context_data.get('current_position'),
-            selected_text=context_data.get('selected_text'),
-            characters=context_data.get('characters', []),
-            outline=context_data.get('outline'),
-            worldbuilding=context_data.get('worldbuilding'),
-            writing_style=context_data.get('writing_style'),
-            novel_genre=context_data.get('novel_genre'),
-            model=context_data.get('model')  # 传递模型选择
+        # 🔥 提交后台任务（立即返回，不等待）
+        # submit_task 会将 args/kwargs 传递给 task_func
+        # 注意：session_id 和 user_id 作为位置参数传给 submit_task，
+        # 然后 submit_task 会将剩余的参数传递给 agent_executor.execute
+        task_id = await task_manager.submit_task(
+            session_id,  # 给 submit_task 的 session_id
+            user_id,     # 给 submit_task 的 user_id
+            agent_executor.execute,  # task_func
+            # 以下是传递给 agent_executor.execute 的参数
+            user_input,  # 位置参数
+            user_id,     # 位置参数
+            session_id,  # 位置参数
+            context_data,  # 位置参数
+            db,  # 位置参数
+            event_callback  # 位置参数
         )
         
-        # 注意：不再查询数据库获取用户对象
-        # 用户数据现在在独立的 auth-service 数据库中
-        # 创建一个轻量级用户对象用于 AgentContext
-        user = TokenUser(id=user_id, email=None, name=None)
+        logger.info(f"🚀 后台任务已提交: task_id={task_id}, 开始监听事件...")
         
-        # ✅ 保存用户消息到项目本地文件
-        # 从当前打开的项目获取work_id(不依赖前端传递)
-        work_id = project_context.get_work_id()
-        if work_id:
+        # 🔥 从事件队列实时接收并推送事件
+        task_completed = False
+        
+        while not task_completed:
             try:
-                logger.info(f"💾 保存用户消息: user_id={user_id}, work_id={work_id}, session_id={session_id}")
-                project_context.save_chat_message(
-                    session_id=session_id,
-                    message={
-                        "role": "user",
-                        "content": user_input
-                    }
-                )
-                logger.info(f"✅ 用户消息已保存到项目本地")
-            except Exception as save_error:
-                logger.error(f"❌ 保存用户消息失败: {save_error}", exc_info=True)
-        else:
-            logger.warning(f"⚠️  项目未打开，跳过保存消息")
-        
-        # 🔥 加载会话上下文（历史消息 + 压缩摘要）
-        from app.langgraph_agent.context_loader import load_session_context
-        session_context_data = await load_session_context(session_id, max_messages=10)
-        logger.info(f"📚 已加载会话上下文: {len(session_context_data.recent_messages)} 条消息")
-        
-        # 获取 Agent 图
-        graph = get_agent_graph()
-        config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
-        
-        # 🔥 关键：检查是否有未完成的状态
-        state = await graph.aget_state(config)
-        
-        # 🔥 检测意图变化（在任务执行过程中，用户输入无关内容）
-        from app.langgraph_agent.intent_change_detector import get_intent_change_detector
-        
-        intent_detector = get_intent_change_detector()
-        intent_change_result = await intent_detector.detect_intent_change(
-            state, 
-            user_input,
-            novel_context=context_data  # 传递上下文
-        )
-        
-        # 🔥 如果检测到意图变化，强制创建新对话
-        force_new_conversation = intent_change_result["should_interrupt"]
-        
-        if force_new_conversation:
-            logger.info(f"⚠️ 检测到意图变化，将中断当前任务并创建新对话")
-            logger.info(f"   原因: {intent_change_result['reason']}")
-            
-            # 推送中断通知
-            yield sse_event(
-                "task_interrupted",
-                reason=intent_change_result["reason"],
-                message="已中断当前任务，开始处理新请求"
-            )
-            
-            # 强制设置为创建新对话
-            should_resume = False
-            should_create_new = True
-            response_gen = None
-        else:
-            # 🔥 使用统一的 checkpoint 决策逻辑
-            from app.langgraph_agent.checkpoint_decision import determine_execution_mode
-            
-            should_resume, should_create_new, response_gen = await determine_execution_mode(
-                state=state,
-                user_input=user_input,
-                session_id=session_id,
-                db=db
-            )
-        
-        # 🔥 根据决策结果执行
-        initial_state = None
-        existing_plan = None
-        
-        if should_resume:
-            # 读档：恢复执行
-            logger.info("🔄 读档：从 Checkpoint 恢复执行")
-            
-            # 🔥 如果有响应生成器，先推送确认消息
-            if response_gen:
-                async for event_str in response_gen:
-                    yield event_str
-            
-            # 🔥 保存现有计划数据（如果存在）
-            if state and state.values:
-                existing_plan = state.values.get("core", {}).get("high_level_plan", [])
-                if existing_plan:
-                    logger.info(f"📋 使用已有计划数据: {len(existing_plan)} 步骤")
-                    logger.info(f"   计划内容: {existing_plan}")
-                    
-                    # 🔥 不再推送 plan_generated 事件，避免重复显示计划卡片
-                    # 计划已经在第一次生成时推送过了，用户批准后不需要再次推送
-                    logger.info(f"✅ 已有计划数据将用于执行（不重复推送）")
-            
-            # initial_state 保持为 None，表示从 checkpoint 恢复
-        
-        elif should_create_new:
-            # 新建：创建新对话
-            logger.info("🆕 新建：创建新对话")
-            
-            # 创建初始状态（不包含 db 和 user）
-            initial_state = create_initial_state(
-                user_input=user_input,
-                user_id=user_id,
-                session_id=session_id,
-                context=novel_context,
-                max_iterations=10
-            )
-            
-            # 🔥 将会话上下文放入 state（关键修复！）
-            initial_state["core"]["context_data"] = session_context_data.to_dict()
-        
-        else:
-            # 不执行（已推送响应）
-            logger.info("⏸️ 不执行：已推送响应给用户")
-            
-            # 🔥 推送响应生成器的内容
-            if response_gen:
-                async for event_str in response_gen:
-                    yield event_str
-            
-            # 🔥 提前返回，不执行 Graph
-            return
+                # 等待事件（带超时）
+                event = await asyncio.wait_for(event_queue.get(), timeout=30.0)
                 
-        # 🔥 三流架构：不推送 session_start（不做兼容）
-        # 前端通过第一个实际事件（plan_generated/content）判断开始
-        
-        
-        # 跟踪当前阶段
-        current_phase = None
-        phase_start_time = None
-        
-        # ✅ 收集最终输出和结构化数据用于保存
-        final_output = ""
-        # 🔥 收集所有结构化数据
-        structured_data = {
-            "plan": existing_plan if existing_plan else None,  # 🔥 如果是从批准继续，使用已有计划
-            "subagent_logs": [],  # 子代理执行日志
-            "tool_calls": [],  # 工具调用记录
-            "internal_thoughts": []  # 内部思考
-        }
-        
-        # 🔥 如果有已存在的计划，记录日志
-        if existing_plan:
-            logger.info(f"📋 使用已有计划数据: {len(existing_plan)} 步骤")
-            logger.info(f"   计划内容: {existing_plan}")
-        
-        # 导入 AgentContext
-        from app.langgraph_agent.context import AgentContext
-        
-        # 创建内容流队列
-        from app.novel_tools.agent.generation_tools import set_content_stream_queue
-        content_queue = asyncio.Queue()
-        set_content_stream_queue(content_queue)
-        
-        # 创建 SSE 事件队列
-        from app.langgraph_agent.sse_helper import set_sse_queue
-        sse_queue = asyncio.Queue()
-        set_sse_queue(sse_queue)
-        
-        # 🔥 使用 SSEStreamManager 实现实时推送
-        from app.langgraph_agent.sse_stream import SSEStreamManager
-        stream_manager = SSEStreamManager()
-        
-        # 启动后台任务
-        await stream_manager.start(
-            graph=graph,
-            initial_state=initial_state,
-            context=AgentContext(db=db, user=user, session_id=session_id),
-            config={
-                "configurable": {"thread_id": session_id},
-                "recursion_limit": 100
-            },
-            sse_queue=sse_queue,
-            content_queue=content_queue
-        )
-        
-        try:
-            # 🔥 从流管理器实时获取 SSE 事件
-            logger.debug("从stream_manager获取事件")  # 🔥 改为 debug 级别
-            async for event_str in stream_manager.stream():
-                # 🔥 检查取消状态
-                if cancel_mgr.is_cancelled(session_id):
-                    reason = cancel_mgr.get_cancel_reason(session_id)
-                    logger.info(f"⚠️  请求已取消: {session_id}, 原因: {reason}")
-                    yield sse_event("cancelled", reason=reason or "用户取消")
-                    break
+                event_type = event.get("type")
+                event_data = event.get("data", {})
                 
-                # 🔥 移除详细日志，只在 debug 级别记录
-                logger.debug(f"Yielding SSE event: {event_str[:50]}...")
+                # 检查是否是任务完成事件
+                if event_type in ["task_completed", "task_failed", "task_cancelled"]:
+                    task_completed = True
                 
-                # 🔥 解析事件并收集结构化数据
-                try:
-                    # 提取事件类型和数据
-                    if event_str.startswith("event: "):
-                        lines = event_str.split("\n")
-                        event_type = lines[0].replace("event: ", "").strip()
-                        data_line = next((l for l in lines if l.startswith("data: ")), None)
-                        
-                        if data_line:
-                            import json
-                            event_data = json.loads(data_line.replace("data: ", ""))
-                            
-                            # 收集不同类型的结构化数据
-                            if event_type == "plan_generated":
-                                structured_data["plan"] = event_data.get("plan", [])
-                                logger.info(f"📋 收集计划数据: {len(structured_data['plan'])} 步骤")
-                            
-                            elif event_type == "subagent_start":
-                                structured_data["subagent_logs"].append({
-                                    "type": "start",
-                                    "subagent_type": event_data.get("subagent_type"),
-                                    "subagent_display": event_data.get("subagent_display"),
-                                    "objective": event_data.get("objective"),
-                                    "step_id": event_data.get("step_id"),
-                                    "timestamp": event_data.get("timestamp")
-                                })
-                            
-                            elif event_type == "subagent_end":
-                                structured_data["subagent_logs"].append({
-                                    "type": "end",
-                                    "subagent_type": event_data.get("subagent_type"),
-                                    "success": event_data.get("success"),
-                                    "summary": event_data.get("summary"),
-                                    "timestamp": event_data.get("timestamp")
-                                })
-                            
-                            elif event_type == "sub:tool_start":
-                                structured_data["tool_calls"].append({
-                                    "type": "start",
-                                    "tool_name": event_data.get("tool_name"),
-                                    "tool_display_name": event_data.get("tool_display_name"),
-                                    "args": event_data.get("args"),
-                                    "timestamp": event_data.get("timestamp")
-                                })
-                            
-                            elif event_type == "sub:tool_result":
-                                structured_data["tool_calls"].append({
-                                    "type": "result",
-                                    "tool_name": event_data.get("tool_name"),
-                                    "success": event_data.get("success"),
-                                    "result_summary": event_data.get("result_summary"),
-                                    "duration_ms": event_data.get("duration_ms"),
-                                    "timestamp": event_data.get("timestamp")
-                                })
-                            
-                            elif event_type == "internal_thought":
-                                structured_data["internal_thoughts"].append({
-                                    "subagent": event_data.get("subagent"),
-                                    "thought_type": event_data.get("thought_type"),
-                                    "content": event_data.get("content") or event_data.get("delta"),
-                                    "timestamp": event_data.get("timestamp")
-                                })
+                # 🔥 转换为 SSE 格式并推送
+                if event_type == "task_submitted":
+                    yield sse_event("task_submitted", task_id=task_id, session_id=session_id)
                 
-                except Exception as parse_error:
-                    logger.warning(f"解析事件数据失败: {parse_error}")
+                elif event_type == "task_started":
+                    yield sse_event("task_started", task_id=task_id, session_id=session_id)
                 
-                yield event_str
-        finally:
-            await stream_manager.cleanup()
-        
-        # 获取最终输出
-        final_output = stream_manager.get_final_output()
-        
-        # 🔥 获取token统计
-        token_stats = get_token_tracker().get_stats(session_id)
-        
-        # ✅ 保存AI回复到项目本地文件（包含结构化数据）
-        work_id = project_context.get_work_id()
-        saved_message_id = None  # 🔥 记录保存的消息ID
-        
-        if work_id:  # 🔥 移除 `and final_output` 条件，只要有结构化数据就保存
-            try:
-                # 🔥 构建完整的消息数据（包含结构化数据）
-                message_data = {
-                    "role": "assistant",
-                    "content": final_output or "",  # 🔥 允许空内容
-                    "tokens_used": token_stats.total_tokens,
-                    "prompt_tokens": token_stats.prompt_tokens,
-                    "completion_tokens": token_stats.completion_tokens,
-                    "cache_hit_tokens": token_stats.cache_hit_tokens,
-                    "cache_miss_tokens": token_stats.cache_miss_tokens,
-                    "cache_hit_rate": round(token_stats.cache_hit_rate, 1),
-                    "tokens_saved": token_stats.tokens_saved
-                }
+                elif event_type == "task_completed":
+                    yield sse_event("task_completed", task_id=task_id, session_id=session_id)
                 
-                # 🔥 添加结构化数据（如果存在）
-                has_structured_data = False
+                elif event_type == "task_failed":
+                    yield sse_event("error", error=event_data.get("error", "Unknown error"))
                 
-                if structured_data["plan"]:
-                    message_data["plan"] = structured_data["plan"]
-                    logger.info(f"   - 保存计划: {len(structured_data['plan'])} 步骤")
-                    has_structured_data = True
+                elif event_type == "task_cancelled":
+                    yield sse_event("cancelled", reason="任务已取消")
                 
-                if structured_data["subagent_logs"]:
-                    message_data["subagent_logs"] = structured_data["subagent_logs"]
-                    logger.info(f"   - 保存子代理日志: {len(structured_data['subagent_logs'])} 条")
-                    has_structured_data = True
-                
-                if structured_data["tool_calls"]:
-                    message_data["tool_calls"] = structured_data["tool_calls"]
-                    logger.info(f"   - 保存工具调用: {len(structured_data['tool_calls'])} 条")
-                    has_structured_data = True
-                
-                if structured_data["internal_thoughts"]:
-                    message_data["internal_thoughts"] = structured_data["internal_thoughts"]
-                    logger.info(f"   - 保存内部思考: {len(structured_data['internal_thoughts'])} 条")
-                    has_structured_data = True
-                
-                # 🔥 只有当有内容或有结构化数据时才保存
-                if final_output or has_structured_data:
-                    logger.info(f"💾 保存AI回复: session_id={session_id}, 内容长度={len(final_output)}, 有结构化数据={has_structured_data}")
-                    
-                    # 保存到文件
-                    project_context.save_chat_message(
-                        session_id=session_id,
-                        message=message_data
-                    )
-                    logger.info(f"✅ AI回复已保存（包含结构化数据）")
-                    
-                    # 🔥 生成消息ID（使用timestamp）
-                    saved_message_id = message_data.get("timestamp", isoformat(datetime.now()))
-                    
-                    # 🔥 推送 message_saved 事件，通知前端重新加载该消息
-                    yield sse_event(
-                        "message_saved",
-                        message_id=saved_message_id,
-                        session_id=session_id,
-                        has_plan=bool(structured_data["plan"]),
-                        has_subagent_logs=bool(structured_data["subagent_logs"]),
-                        has_tool_calls=bool(structured_data["tool_calls"])
-                    )
                 else:
-                    logger.info(f"⚠️  跳过保存：无内容且无结构化数据")
-            except Exception as save_error:
-                logger.error(f"❌ 保存AI回复失败: {save_error}", exc_info=True)
+                    # 其他事件直接转发
+                    yield sse_event(event_type, **event_data)
+                
+            except asyncio.TimeoutError:
+                # 发送心跳
+                yield sse_event("heartbeat", timestamp=datetime.now().isoformat())
+                
+                # 检查任务状态
+                task = await task_manager.get_task(task_id)
+                if task and task.status.value in ["completed", "failed", "cancelled"]:
+                    logger.info(f"✅ 任务已完成: {task_id}, status={task.status.value}")
+                    task_completed = True
+                    break
         
-        # 发送 session_end 事件
-        yield sse_event(
-            "session_end", 
-            tokens_used=token_stats.total_tokens,
-            prompt_tokens=token_stats.prompt_tokens,
-            completion_tokens=token_stats.completion_tokens,
-            cache_hit_tokens=token_stats.cache_hit_tokens,
-            cache_miss_tokens=token_stats.cache_miss_tokens,
-            cache_hit_rate=round(token_stats.cache_hit_rate, 1),
-            tokens_saved=token_stats.tokens_saved
-        )
+        logger.info(f"✅ SSE 流结束: session={session_id}")
         
-        
-        logger.info(f"SSE stream completed: session={session_id}")
-    
     except Exception as e:
-        logger.error(f"SSE stream error: {e}", exc_info=True)  # 添加exc_info=True输出完整堆栈
-        import traceback
-        logger.error(f"Full traceback: {traceback.format_exc()}")  # 额外输出完整traceback
+        logger.error(f"❌ SSE stream error: {e}", exc_info=True)
         yield sse_event("error", error=str(e))
-
     
     finally:
-        # 清理 context store
-        context_store.remove(session_id)
-        # 🔥 清理token追踪
-        try:
-            get_token_tracker().end_session(session_id)
-            clear_current_session()
-        except Exception as cleanup_error:
-            logger.warning(f"Token tracker cleanup error: {cleanup_error}")
-        # 🔥 清理取消令牌
-        cancel_mgr.cleanup(session_id)
-        logger.debug(f"Cleaned up context for session: {session_id}")
+        # 取消订阅
+        await task_manager.event_bus.unsubscribe(session_id, event_queue)
+        logger.info(f"📡 SSE 连接已关闭: session={session_id}")
 
+
+async def sse_event_generator(
+    user_input: str,
+    user_id: str,
+    session_id: str,
+    context_data: Dict[str, Any],
+    db: Session
+) -> AsyncGenerator[str, None]:
+    """
+    SSE 事件生成器（旧版本 - 已弃用）
+    
+    ⚠️ 此函数已被 async_sse_event_generator 替代
+    保留用于向后兼容
+    """
+    logger.warning("⚠️ 使用了旧版 sse_event_generator，建议迁移到 async_sse_event_generator")
+    
+    # 转发到新版本
+    async for event in async_sse_event_generator(user_input, user_id, session_id, context_data, db):
+        yield event
+
+
+# ==================== SSE Chat 端点 ====================
 
 @router.post("/chat")
 async def chat_with_agent(
@@ -1140,7 +564,12 @@ async def chat_with_agent(
     db: Session = Depends(get_db)
 ):
     """
-    Chat with Agent (SSE 流式响应)
+    Chat with Agent (SSE 流式响应 - 完全异步版本)
+    
+    🔥 新架构：
+    1. 立即返回 SSE 连接（不阻塞）
+    2. Agent 在后台任务中执行
+    3. 通过事件总线实时推送结果
     
     Request Body:
     {
@@ -1166,10 +595,11 @@ async def chat_with_agent(
         if not user_input:
             raise HTTPException(status_code=400, detail="Message is required")
         
-        logger.info(f"Chat request: user={current_user.id}, session={session_id}")
+        logger.info(f"💬 Chat request: user={current_user.id}, session={session_id}")
         
+        # 🔥 使用新的异步架构
         return StreamingResponse(
-            sse_event_generator(
+            async_sse_event_generator(
                 user_input=user_input,
                 user_id=current_user.id,
                 session_id=session_id,

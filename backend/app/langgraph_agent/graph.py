@@ -1,24 +1,28 @@
 """
-LangGraph Agent Main Graph - 11 Node Architecture
+LangGraph Agent Main Graph - Supervisor 架构（激进改造版）
 
-架构图匹配：
+🔥 架构升级：从流水线到指挥官
+- 删除：Planner、Executor、Loop_Manager
+- 保留：Supervisor 作为唯一的大脑
+- 拓扑：星形结构（Supervisor 居中，Workers 环绕）
+
+架构图：
                     用户输入
                        ↓
                  intent_router
                  ↓    ↓    ↓
               chat query creation
                ↓     ↓      ↓
-            output  sub_  planner
+            output  sub_  supervisor ⭐
                ↓   lore     ↓
-               ↓   keeper  human_review_plan
-               ↓     ↓      ↓ approved  ↓ rejected
-               ↓     ↓   executor   loop_manager
-               ↓     ↓      ↓           ↓
-               ↓     ↓   subagents     回到 planner
+               ↓   keeper   ↓ (动态决策)
                ↓     ↓      ↓
-               ↓     ↓   human_review_result
+               ↓     ↓   4个 Workers
+               ↓     ↓   (环绕 Supervisor)
+               ↓     ↓      ↓
+               ↓     ↓   human_review
                ↓     ↓      ↓ approved  ↓ rejected
-               ↓     ↓   applier    loop_manager
+               ↓     ↓   applier    supervisor
                ↓     ↓      ↓
                └─────┴──────┴──→ END
 """
@@ -33,16 +37,26 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.nodes import (
-    # 管理层
+    # 入口层
     intent_router_node,
     get_next_node,
-    output_node,
-    planner_node,
+    
+    # 核心层（唯一大脑）
     supervisor_node,
     route_supervisor,
+    
+    # 专家层（4个 Workers）
+    lore_keeper_node,
+    ghostwriter_node,
+    architect_node,
+    polisher_node,
+    
+    # 交互层
     human_review_node,
-    loop_manager_node,
     applier_node,
+    
+    # 输出层
+    output_node,
 )
 from app.langgraph_agent.subagents import get_subagent_registry
 from app.core.logging_config import get_logger
@@ -165,161 +179,50 @@ def reset_checkpointer():
 
 # ==================== 路由函数 ====================
 
-def route_after_plan_review(state: AgentState) -> str:
-    """计划审核后的路由"""
-    core = state["core"]
-    review_status = core.get("review_status", "pending")
+def route_after_review(state: AgentState) -> str:
+    """审核后的路由
     
-    logger.info(f"📋 计划审核结果: {review_status}")
-    
-    if review_status in ["approved", "modified"]:
-        return "executor"
-    else:
-        return "loop_manager"
-
-
-def route_executor_to_subagent(state: AgentState) -> str:
-    """
-    根据当前步骤类型路由到对应 Subagent
-    
-    🔥 三阶段模式：EXECUTION 阶段自动执行所有步骤，不中断
-    """
-    core = state["core"]
-    plan = core.get("high_level_plan", [])
-    current_index = core.get("current_step_index", 0)
-    runtime_state = state.get("runtime", {})
-    intent = runtime_state.get("intent", "")
-    
-    # 🔥 移除 task_review 分支，三阶段模式下自动执行
-    
-    if current_index >= len(plan):
-        logger.info("✅ 所有步骤完成，进入 REVIEW 阶段")
-        
-        # 如果是简单查询，直接输出，跳过审核
-        if intent == "query" and len(plan) == 0:
-            logger.info("   → 简单查询，跳过审核，直接输出")
-            return "output"
-        
-        # 其他情况进入 REVIEW 阶段
-        logger.info("   → 进入结果审核")
-        return "human_review_result"
-    
-    current_step = plan[current_index]
-    step_type = current_step.get("type", "query")
-    
-    # 路由映射
-    route_map = {
-        "query": "sub_lore_keeper",
-        "generation": "sub_ghostwriter",
-        "editing": "sub_architect",
-        "consistency": "sub_polisher",
-    }
-    
-    next_node = route_map.get(step_type, "sub_lore_keeper")
-    logger.info(f"📌 步骤 {current_index + 1}/{len(plan)}: {step_type} → {next_node}")
-    
-    return next_node
-
-
-def route_after_result_review(state: AgentState) -> str:
-    """结果审核后的路由
-    
-    🔥 新增：支持新对话处理
+    🔥 简化：只有 approved 和 rejected 两种情况
     """
     core = state["core"]
     review_status = core.get("review_status", "pending")
-    has_new_conversation = core.get("has_new_conversation", False)
     
-    logger.info(f"📝 结果审核: {review_status}, 新对话: {has_new_conversation}")
+    logger.info(f"📋 审核结果: {review_status}")
     
-    if review_status in ["approved", "modified"]:
-        if has_new_conversation:
-            # 🔥 有新对话：应用结果后处理新对话
-            return "applier_then_output"
+    if review_status == "approved":
         return "applier"
     else:
-        return "loop_manager_result"
-
-
-def route_loop_manager_plan(state: AgentState) -> str:
-    """计划回滚后的路由"""
-    metrics = state.get("metrics", {})
-    retry_count = metrics.get("retry_count", 0)
-    
-    if retry_count >= 3:
-        return "end"
-    return "planner"
-
-
-def route_loop_manager_result(state: AgentState) -> str:
-    """结果回滚后的路由"""
-    metrics = state.get("metrics", {})
-    retry_count = metrics.get("retry_count", 0)
-    
-    if retry_count >= 3:
-        return "end"
-    return "supervisor"  # 🔥 Supervisor 架构：回到 supervisor 而不是 executor
-
-
-# 🔥 已废弃：三阶段模式不再需要 task_review
-# def route_after_task_review(state: AgentState) -> str:
-#     """任务审核后的路由"""
-#     core = state["core"]
-#     task_review_action = core.get("task_review_action", "continue")
-#     mode = core.get("mode", "")
-#     
-#     logger.info(f"📝 任务审核动作: {task_review_action}, 模式: {mode}")
-#     
-#     if mode == "adjusting_plan":
-#         return "planner"
-#     elif mode == "terminated":
-#         return "output"
-#     else:
-#         return "executor"
+        # 拒绝后回到 Supervisor 重新决策
+        return "supervisor"
 
 
 # ==================== Subagent 节点包装器 ====================
 
 async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """> LoreKeeper 节点 - 设定/知识查询
+    """LoreKeeper 节点 - 设定/知识查询
     
-    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
+    🔥 激进改造：只使用 Supervisor 指令，不依赖静态计划
     """
     from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
-    runtime_state = state.get("runtime", {})
-    intent = runtime_state.get("intent", "")
-    plan = core.get("high_level_plan", [])
-    current_index = core.get("current_step_index", 0)
     
-    # 🔥 优先使用 Supervisor 的指令
-    supervisor_instruction = core.get("current_worker_instruction", "")
+    # 🔥 只使用 Supervisor 的指令
+    instruction = core.get("worker_instruction", "")
     
-    # 获取当前步骤目标
-    objective = ""
-    step_id = str(current_index)
+    if not instruction:
+        # 降级：使用用户输入
+        instruction = core.get("user_input", "")
+        logger.warning(f"⚠️ LoreKeeper 没有收到 Supervisor 指令，使用用户输入")
     
-    if supervisor_instruction:
-        # Supervisor 架构：使用 Supervisor 给的指令
-        objective = supervisor_instruction
-        logger.info(f"📚 LoreKeeper (Supervisor指令): {objective[:50]}...")
-    elif current_index < len(plan):
-        # 降级：从计划获取
-        step = plan[current_index]
-        objective = step.get("objective", step.get("description", ""))
-        step_id = step.get("step_id", str(current_index))
-        logger.info(f"📚 LoreKeeper (计划步骤): {objective[:50]}...")
-    else:
-        objective = core.get("user_input", "")
-        logger.info(f"📚 LoreKeeper (用户输入): {objective[:50]}...")
+    logger.info(f"📚 LoreKeeper 执行: {instruction[:80]}...")
     
     # 推送 Subagent 启动事件
     await push_subagent_start(
         subagent_type="query",
-        objective=objective,
-        step_id=step_id
+        objective=instruction,
+        step_id="dynamic"
     )
     
     registry = get_subagent_registry()
@@ -328,11 +231,10 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     if subagent is None:
         logger.error("❌ LoreKeeper 未注册")
         await push_subagent_end(subagent_type="query", success=False, summary="LoreKeeper 未注册")
-        # 🔥 不更新 step_index，让 Supervisor 处理
+        
         subagent_results = core.get("subagent_results", [])
         subagent_results.append({
-            "step_index": current_index,
-            "worker": "LoreKeeper",  # 🔥 添加 worker 标识
+            "worker": "LoreKeeper",
             "type": "query",
             "success": False,
             "result": None,
@@ -352,7 +254,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         "user": runtime.context.user if hasattr(runtime, 'context') else None,
     }
     
-    result = await subagent.execute(objective=objective, context=context)
+    result = await subagent.execute(objective=instruction, context=context)
     
     # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
@@ -374,18 +276,17 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     # 推送步骤结果的 Markdown 详情
     from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
-        step_index=current_index,
+        step_index=len(core.get("subagent_results", [])),
         step_type="query",
-        objective=objective,
+        objective=instruction,
         result=result.result,
         success=result.success
     )
     
-    # 🔥 记录结果（添加 worker 标识，供 Supervisor 读取）
+    # 🔥 记录结果（供 Supervisor 读取）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
-        "step_index": current_index,
-        "worker": "LoreKeeper",  # 🔥 添加 worker 标识
+        "worker": "LoreKeeper",
         "type": "query",
         "success": result.success,
         "result": result.result,
@@ -394,58 +295,27 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         "error": result.error
     })
     
-    # 如果是简单查询（intent=query 且无计划），标记为完成
-    if intent == "query" and len(plan) == 0:
-        logger.info("📤 简单查询完成，准备输出")
-        return update_core(state,
-            subagent_results=subagent_results,
-            mode="completed"
-        )
-    
-    # 🔥 不更新 step_index，让 Supervisor 处理
+    # 🔥 清空指令，避免下次重复使用
     return update_core(state,
         subagent_results=subagent_results,
-        current_worker_instruction=""  # 🔥 清空指令，避免下次重复使用
+        worker_instruction=""
     )
 
 
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """> Ghostwriter 节点 - 写作生成
+    """Ghostwriter 节点 - 内容生成
     
-    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
+    🔥 激进改造：只使用 Supervisor 指令
     """
     from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
     
     core = state["core"]
-    current_index = core.get("current_step_index", 0)
-    plan = core.get("high_level_plan", [])
+    instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    # 🔥 优先使用 Supervisor 的指令
-    supervisor_instruction = core.get("current_worker_instruction", "")
+    logger.info(f"✍️ Ghostwriter 执行: {instruction[:80]}...")
     
-    # 获取当前步骤
-    objective = ""
-    step_id = str(current_index)
-    
-    if supervisor_instruction:
-        objective = supervisor_instruction
-        logger.info(f"✍️ Ghostwriter (Supervisor指令): {objective[:50]}...")
-    elif current_index < len(plan):
-        step = plan[current_index]
-        objective = step.get("objective", step.get("description", ""))
-        step_id = step.get("step_id", str(current_index))
-        logger.info(f"✍️ Ghostwriter (计划步骤): {objective[:50]}...")
-    else:
-        objective = core.get("user_input", "")
-        logger.info(f"✍️ Ghostwriter (用户输入): {objective[:50]}...")
-    
-    # 推送 Subagent 启动事件
-    await push_subagent_start(
-        subagent_type="generation",
-        objective=objective,
-        step_id=step_id
-    )
+    await push_subagent_start(subagent_type="generation", objective=instruction, step_id="dynamic")
     
     registry = get_subagent_registry()
     subagent = registry.get("generation")
@@ -455,7 +325,6 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         await push_subagent_end(subagent_type="generation", success=False, summary="Ghostwriter 未注册")
         subagent_results = core.get("subagent_results", [])
         subagent_results.append({
-            "step_index": current_index,
             "worker": "Ghostwriter",
             "type": "generation",
             "success": False,
@@ -473,39 +342,24 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         "user": runtime.context.user if hasattr(runtime, 'context') else None,
     }
     
-    result = await subagent.execute(objective=objective, context=context)
+    result = await subagent.execute(objective=instruction, context=context)
     
-    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
-    if result.success:
-        logger.info(f"   ✅ {summary}")
-    else:
-        logger.error(f"   ❌ {result.error or '写作失败'}")
+    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
     
-    logger.debug(f"   详细结果: {result.result}")
-    
-    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(
-        subagent_type="generation",
-        success=result.success,
-        summary=result_summary[:100]
-    )
+    await push_subagent_end(subagent_type="generation", success=result.success, summary=result_summary[:100])
     
-    # 推送步骤结果
-    from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
-        step_index=current_index,
+        step_index=len(core.get("subagent_results", [])),
         step_type="generation",
-        objective=objective,
+        objective=instruction,
         result=result.result,
         success=result.success
     )
     
-    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
-        "step_index": current_index,
         "worker": "Ghostwriter",
         "type": "generation",
         "success": result.success,
@@ -515,50 +369,23 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         "error": result.error
     })
     
-    # 🔥 不更新 step_index，让 Supervisor 处理
-    return update_core(state,
-        subagent_results=subagent_results,
-        current_worker_instruction=""
-    )
+    return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """> Architect 节点 - 大纲设计
+    """Architect 节点 - 大纲设计
     
-    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
+    🔥 激进改造：只使用 Supervisor 指令
     """
     from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
     
     core = state["core"]
-    current_index = core.get("current_step_index", 0)
-    plan = core.get("high_level_plan", [])
+    instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    # 🔥 优先使用 Supervisor 的指令
-    supervisor_instruction = core.get("current_worker_instruction", "")
+    logger.info(f"🏗️ Architect 执行: {instruction[:80]}...")
     
-    # 获取当前步骤
-    objective = ""
-    step_id = str(current_index)
-    
-    if supervisor_instruction:
-        objective = supervisor_instruction
-        logger.info(f"🏗️ Architect (Supervisor指令): {objective[:50]}...")
-    elif current_index < len(plan):
-        step = plan[current_index]
-        objective = step.get("objective", step.get("description", ""))
-        step_id = step.get("step_id", str(current_index))
-        logger.info(f"🏗️ Architect (计划步骤): {objective[:50]}...")
-    else:
-        objective = core.get("user_input", "")
-        logger.info(f"🏗️ Architect (用户输入): {objective[:50]}...")
-    
-    # 推送 Subagent 启动事件
-    await push_subagent_start(
-        subagent_type="editing",
-        objective=objective,
-        step_id=step_id
-    )
+    await push_subagent_start(subagent_type="editing", objective=instruction, step_id="dynamic")
     
     registry = get_subagent_registry()
     subagent = registry.get("editing")
@@ -568,7 +395,6 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         await push_subagent_end(subagent_type="editing", success=False, summary="Architect 未注册")
         subagent_results = core.get("subagent_results", [])
         subagent_results.append({
-            "step_index": current_index,
             "worker": "Architect",
             "type": "editing",
             "success": False,
@@ -586,39 +412,24 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         "user": runtime.context.user if hasattr(runtime, 'context') else None,
     }
     
-    result = await subagent.execute(objective=objective, context=context)
+    result = await subagent.execute(objective=instruction, context=context)
     
-    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
-    if result.success:
-        logger.info(f"   ✅ {summary}")
-    else:
-        logger.error(f"   ❌ {result.error or '设计失败'}")
+    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
     
-    logger.debug(f"   详细结果: {result.result}")
-    
-    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(
-        subagent_type="editing",
-        success=result.success,
-        summary=result_summary[:100]
-    )
+    await push_subagent_end(subagent_type="editing", success=result.success, summary=result_summary[:100])
     
-    # 推送步骤结果
-    from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
-        step_index=current_index,
+        step_index=len(core.get("subagent_results", [])),
         step_type="editing",
-        objective=objective,
+        objective=instruction,
         result=result.result,
         success=result.success
     )
     
-    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
-        "step_index": current_index,
         "worker": "Architect",
         "type": "editing",
         "success": result.success,
@@ -628,50 +439,23 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         "error": result.error
     })
     
-    # 🔥 不更新 step_index，让 Supervisor 处理
-    return update_core(state,
-        subagent_results=subagent_results,
-        current_worker_instruction=""
-    )
+    return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """> Polisher 节点 - 润色检查
+    """Polisher 节点 - 润色检查
     
-    🔥 Supervisor 架构：使用 Supervisor 指令，不更新 step_index
+    🔥 激进改造：只使用 Supervisor 指令
     """
     from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
     
     core = state["core"]
-    current_index = core.get("current_step_index", 0)
-    plan = core.get("high_level_plan", [])
+    instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    # 🔥 优先使用 Supervisor 的指令
-    supervisor_instruction = core.get("current_worker_instruction", "")
+    logger.info(f"✨ Polisher 执行: {instruction[:80]}...")
     
-    # 获取当前步骤
-    objective = ""
-    step_id = str(current_index)
-    
-    if supervisor_instruction:
-        objective = supervisor_instruction
-        logger.info(f"✨ Polisher (Supervisor指令): {objective[:50]}...")
-    elif current_index < len(plan):
-        step = plan[current_index]
-        objective = step.get("objective", step.get("description", ""))
-        step_id = step.get("step_id", str(current_index))
-        logger.info(f"✨ Polisher (计划步骤): {objective[:50]}...")
-    else:
-        objective = core.get("user_input", "")
-        logger.info(f"✨ Polisher (用户输入): {objective[:50]}...")
-    
-    # 推送 Subagent 启动事件
-    await push_subagent_start(
-        subagent_type="consistency",
-        objective=objective,
-        step_id=step_id
-    )
+    await push_subagent_start(subagent_type="consistency", objective=instruction, step_id="dynamic")
     
     registry = get_subagent_registry()
     subagent = registry.get("consistency")
@@ -681,7 +465,6 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         await push_subagent_end(subagent_type="consistency", success=False, summary="Polisher 未注册")
         subagent_results = core.get("subagent_results", [])
         subagent_results.append({
-            "step_index": current_index,
             "worker": "Polisher",
             "type": "consistency",
             "success": False,
@@ -699,39 +482,24 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         "user": runtime.context.user if hasattr(runtime, 'context') else None,
     }
     
-    result = await subagent.execute(objective=objective, context=context)
+    result = await subagent.execute(objective=instruction, context=context)
     
-    # 打印简洁的结果摘要
     summary = create_result_summary(result.result, result.success)
-    if result.success:
-        logger.info(f"   ✅ {summary}")
-    else:
-        logger.error(f"   ❌ {result.error or '润色失败'}")
+    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
     
-    logger.debug(f"   详细结果: {result.result}")
-    
-    # 推送 Subagent 完成事件
     result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(
-        subagent_type="consistency",
-        success=result.success,
-        summary=result_summary[:100]
-    )
+    await push_subagent_end(subagent_type="consistency", success=result.success, summary=result_summary[:100])
     
-    # 推送步骤结果
-    from app.langgraph_agent.sse_helper import push_step_result_content
     await push_step_result_content(
-        step_index=current_index,
+        step_index=len(core.get("subagent_results", [])),
         step_type="consistency",
-        objective=objective,
+        objective=instruction,
         result=result.result,
         success=result.success
     )
     
-    # 🔥 记录结果（添加 worker 标识）
     subagent_results = core.get("subagent_results", [])
     subagent_results.append({
-        "step_index": current_index,
         "worker": "Polisher",
         "type": "consistency",
         "success": result.success,
@@ -741,11 +509,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         "error": result.error
     })
     
-    # 🔥 不更新 step_index，让 Supervisor 处理
-    return update_core(state,
-        subagent_results=subagent_results,
-        current_worker_instruction=""
-    )
+    return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 # ==================== 两个 Human Review 节点 ====================
@@ -917,12 +681,14 @@ async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]
 
 def create_agent_graph() -> CompiledStateGraph:
     """
-    创建 Agent Graph - 三阶段模式
+    创建 Agent Graph - Supervisor 架构（激进改造版）
     
-    🔥 重构：移除 task_review，简化为 2 个中断点
-    PLANNING → EXECUTION → REVIEW
+    🔥 架构升级：从流水线到指挥官
+    - 删除：Planner、Executor、Loop_Manager
+    - 保留：Supervisor 作为唯一的大脑
+    - 拓扑：星形结构（Supervisor 居中，Workers 环绕）
     """
-    logger.info("🔧 创建 Agent Graph（三阶段模式）...")
+    logger.info("🔧 创建 Agent Graph（Supervisor 架构）...")
     
     workflow = StateGraph(
         state_schema=AgentState,
@@ -931,55 +697,45 @@ def create_agent_graph() -> CompiledStateGraph:
     
     # ==================== 添加节点 ====================
     
-    # A组：管理层（🔥 移除 task_review）
+    # 入口层
     workflow.add_node("intent_router", intent_router_node)
-    workflow.add_node("planner", planner_node)
-    workflow.add_node("human_review_plan", human_review_plan_node)  # PLANNING → EXECUTION
-    workflow.add_node("supervisor", supervisor_node)  # Supervisor 架构：动态决策
-    workflow.add_node("human_review_result", human_review_result_node)  # EXECUTION → REVIEW
-    workflow.add_node("loop_manager", loop_manager_plan_node)
-    workflow.add_node("loop_manager_result", loop_manager_result_node)
-    workflow.add_node("applier", applier_node)
-    workflow.add_node("applier_then_output", applier_then_output_node)
-    workflow.add_node("output", output_node)  # 统一输出节点
     
-    # B组：专家层 (4个 Workers)
-    workflow.add_node("sub_lore_keeper", sub_lore_keeper_node)
-    workflow.add_node("sub_ghostwriter", sub_ghostwriter_node)
-    workflow.add_node("sub_architect", sub_architect_node)
-    workflow.add_node("sub_polisher", sub_polisher_node)
+    # 核心层（唯一大脑）
+    workflow.add_node("supervisor", supervisor_node)
+    
+    # 专家层（4个 Workers）
+    workflow.add_node("sub_lore_keeper", lore_keeper_node)
+    workflow.add_node("sub_ghostwriter", ghostwriter_node)
+    workflow.add_node("sub_architect", architect_node)
+    workflow.add_node("sub_polisher", polisher_node)
+    
+    # 交互层
+    workflow.add_node("human_review", human_review_node)
+    workflow.add_node("applier", applier_node)
+    
+    # 输出层
+    workflow.add_node("output", output_node)
     
     # ==================== 设置入口 ====================
     workflow.set_entry_point("intent_router")
     
     # ==================== 添加边 ====================
     
-    # 1. Intent Router 分流 (chat 直接到 output，query 到 sub_lore_keeper，creation 到 planner)
+    # 1. Intent Router 分流
+    # - chat: 直接输出
+    # - query: 简单查询 → sub_lore_keeper → output
+    # - creation: 复杂创作 → supervisor（动态决策）
     workflow.add_conditional_edges(
         "intent_router",
         get_next_node,
         {
             "output": "output",
             "sub_lore_keeper": "sub_lore_keeper",
-            "planner": "planner"
+            "supervisor": "supervisor"
         }
     )
     
-    # 2. Planner → Human Review (Plan)
-    workflow.add_edge("planner", "human_review_plan")
-    
-    # 5. Human Review (Plan) → Supervisor / Loop Manager
-    # 🔥 Supervisor 架构：批准后进入 Supervisor 动态决策
-    workflow.add_conditional_edges(
-        "human_review_plan",
-        route_after_plan_review,
-        {
-            "executor": "supervisor",  # 🔥 改为 Supervisor
-            "loop_manager": "loop_manager"
-        }
-    )
-    
-    # 6. Supervisor → 动态路由到 Worker 或结束
+    # 2. Supervisor → 动态路由到 Worker 或结束
     # 🔥 Supervisor 架构核心：LLM 决定下一个 Worker
     workflow.add_conditional_edges(
         "supervisor",
@@ -989,81 +745,58 @@ def create_agent_graph() -> CompiledStateGraph:
             "sub_ghostwriter": "sub_ghostwriter",
             "sub_architect": "sub_architect",
             "sub_polisher": "sub_polisher",
-            "human_review_result": "human_review_result"  # FINISH → 结果审核
+            "output": "output",  # 🔥 FINISH → output 节点
+            "human_review": "human_review"
         }
     )
     
-    # 7. 4 个 Worker → 回到 Supervisor 汇报
+    # 3. 4 个 Worker → 回到 Supervisor 汇报
     # 🔥 Supervisor 架构：Workers 干完活必须回到 Supervisor
     workflow.add_edge("sub_lore_keeper", "supervisor")
     workflow.add_edge("sub_ghostwriter", "supervisor")
     workflow.add_edge("sub_architect", "supervisor")
     workflow.add_edge("sub_polisher", "supervisor")
     
-    # 🔥 8. Task Review - 已移除（三阶段模式不需要逐步审核）
-    # workflow.add_conditional_edges(
-    #     "task_review",
-    #     route_after_task_review,
-    #     {
-    #         "executor": "executor",
-    #         "planner": "planner",
-    #         "output": "output"
-    #     }
-    # )
+    # 4. Human Review → Applier / Supervisor
+    # - approved: 应用结果 → output
+    # - rejected: 回到 Supervisor 重新决策
+    def route_after_human_review(state: AgentState) -> Literal["applier", "supervisor"]:
+        """人工审核后的路由"""
+        if state.get("human_approved"):
+            return "applier"
+        else:
+            return "supervisor"
     
-    # 9. Human Review (Result) → Applier / Loop Manager / Applier Then Output
     workflow.add_conditional_edges(
-        "human_review_result",
-        route_after_result_review,
+        "human_review",
+        route_after_human_review,
         {
             "applier": "applier",
-            "applier_then_output": "applier_then_output",  # 🔥 新增：新对话处理
-            "loop_manager_result": "loop_manager_result"
+            "supervisor": "supervisor"
         }
     )
     
-    # 9. Loop Manager (Plan) → Planner / END
-    workflow.add_conditional_edges(
-        "loop_manager",
-        route_loop_manager_plan,
-        {
-            "planner": "planner",
-            "end": END
-        }
-    )
-    
-    # 10. Loop Manager (Result) → Supervisor / END
-    workflow.add_conditional_edges(
-        "loop_manager_result",
-        route_loop_manager_result,
-        {
-            "supervisor": "supervisor",  # 🔥 Supervisor 架构
-            "end": END
-        }
-    )
-    
-    # 11. Applier → Output → END
+    # 5. Applier → Output → END
     workflow.add_edge("applier", "output")
-    workflow.add_edge("applier_then_output", "output")  # 🔥 新增：新对话处理后到输出
-    
-    # 12. Output → END (统一出口)
     workflow.add_edge("output", END)
     
     # ==================== 编译 ====================
-    # 🔥 使用 AsyncSqliteSaver 替代 MemorySaver
     checkpointer = get_checkpointer_sync()
     
     compiled_graph = workflow.compile(
-        checkpointer=checkpointer,  # ✅ SQLite 持久化
-        interrupt_before=["human_review_plan", "human_review_result"],  # 🔥 只有 2 个中断点
+        checkpointer=checkpointer,
+        interrupt_before=["human_review"],  # 🔥 只有 1 个中断点
         debug=True
     )
     
-    logger.info("✅ LangGraph Agent 状态图创建完成（三阶段模式）")
-    logger.info("   管理层: intent_router, output, planner, human_review_plan, executor, human_review_result, loop_manager, applier")
+    logger.info("✅ LangGraph Agent 状态图创建完成（Supervisor 架构）")
+    logger.info("   入口层: intent_router")
+    logger.info("   核心层: supervisor (唯一大脑)")
     logger.info("   专家层: sub_lore_keeper, sub_ghostwriter, sub_architect, sub_polisher")
-    logger.info(f"   Checkpointer: AsyncSqliteSaver (持久化, JsonPlusSerializer)")
-    logger.info(f"   交互点: human_review_plan (PLANNING→EXECUTION), human_review_result (EXECUTION→REVIEW)")
+    logger.info("   交互层: human_review, applier")
+    logger.info("   输出层: output")
+    logger.info(f"   Checkpointer: AsyncSqliteSaver (持久化)")
+    logger.info(f"   中断点: human_review")
     
     return compiled_graph
 
