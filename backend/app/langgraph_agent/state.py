@@ -131,16 +131,20 @@ class CoreState(TypedDict, total=False):
     # awaiting_confirmation: bool
     # confirmation_prompt: Optional[str]
     
-    # ==================== Supervisor 架构 (4个) ====================
-    # ❌ 已删除：静态计划相关（Planner 已移除）
-    # high_level_plan: List[Dict[str, Any]]
-    # current_step_index: int
-    
+    # ==================== Supervisor 架构 ====================
     # ✅ Supervisor 动态决策
     supervisor_history: List[Dict[str, Any]]  # Supervisor 的决策历史
     subagent_results: List[Dict[str, Any]]  # Subagent 结果列表
     current_worker: Optional[str]  # 当前工作的 Worker
     worker_instruction: str  # 给 Worker 的指令
+    
+    # ==================== 🔥 Scratchpad - 子图↔主图数据交换 ====================
+    # 设计铁律：子图输出必须回到主图 State 的 scratchpad
+    # Supervisor 读取 scratchpad，自然地将资料递给下一个 Worker
+    lore_scratchpad: str           # LoreKeeper 输出：查询到的设定/前文/角色信息
+    architect_scratchpad: str      # Architect 输出：大纲/结构设计/节拍表
+    draft_scratchpad: str          # Ghostwriter 输出：初稿/正文
+    polisher_scratchpad: str       # Polisher 输出：润色后的文本
     
     # ==================== 审核相关 (2个) ====================
     review_status: str  # pending, approved, rejected
@@ -181,11 +185,10 @@ class RuntimeState(TypedDict, total=False):
     replan_reason: Optional[str]
     needs_clarification: bool
     
-    # ==================== Supervisor 架构 (4个) ====================
+    # ==================== Supervisor 架构 (2个) ====================
     supervisor_decision: Optional[str]  # 🔥 Supervisor 决策的下一个 Worker
     current_subagent: Optional[str]  # 当前 Subagent 类型
-    subagent_context: Dict[str, Any]  # Subagent 上下文
-    plan_completed: bool  # 计划是否完成
+    # ❌ 已删除：subagent_context, plan_completed（子图内部状态不应泄露到主图）
 
 
 class MetricsState(TypedDict, total=False):
@@ -340,8 +343,8 @@ def create_initial_state(
             reasoning_chain=[],
             
             # 上下文
-            conversation_history=[],  # 🔥 向后兼容
-            context_data={},  # 🔥 新增：由 ws_agent.py 填充
+            conversation_history=[],
+            context_data={},
             novel_context=context_dict,
             
             # 控制
@@ -351,25 +354,32 @@ def create_initial_state(
             error=None,
             
             # 模式管理
-            mode="idle",  # 🔥 改为 idle
-            work_mode=WorkMode.IDLE.value,  # 🔥 新增：三阶段模式
-            phase_summary="",  # 🔥 新增：阶段摘要
-            plan_document=None,
-            plan_approved=False,
-            awaiting_confirmation=False,
-            confirmation_prompt=None,
+            mode="idle",
+            work_mode=WorkMode.IDLE.value,
+            phase_summary="",
             
-            # Subagent 相关
-            high_level_plan=[],
-            current_step_index=0,
+            # Supervisor 架构
+            supervisor_history=[],
             subagent_results=[],
+            current_worker=None,
+            worker_instruction="",
+            
+            # 🔥 Scratchpad - 子图↔主图数据交换
+            lore_scratchpad="",
+            architect_scratchpad="",
+            draft_scratchpad="",
+            polisher_scratchpad="",
             
             # 审核相关
-            review_required=False,
             review_status="pending",
             review_feedback=None,
             
-            # 任务级审核
+            # 新对话处理
+            has_new_conversation=False,
+            new_user_input="",
+            task_completion_summary="",
+            
+            # [DEPRECATED] 任务级审核
             pending_task_review=False,
             pending_task_index=None,
             task_review_action=None
@@ -387,10 +397,9 @@ def create_initial_state(
             replan_reason=None,
             needs_clarification=False,
             
-            # Subagent 执行
+            # Supervisor 架构
             current_subagent=None,
-            subagent_context={},
-            plan_completed=False
+            supervisor_decision=None
         ),
         metrics=MetricsState(
             # 性能指标

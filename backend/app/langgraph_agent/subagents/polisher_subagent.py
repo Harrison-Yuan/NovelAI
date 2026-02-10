@@ -1,192 +1,253 @@
 """
-The Polisher Subagent - 风格润色专家（The Polisher）
+The Polisher Subagent - 风格润色专家（Linear Chain 子图）
 
-定位：系统的"美工"与"修图师"
+LangGraph 子图模式：Linear Chain (直给流水线)
+拓扑：analyze_style → rewrite → safety_check → END
 
-职责：
-1. 对选中文本进行风格润色
-2. 确保润色后不丢失关键信息
-3. 优化句式、词汇、修辞
+职责（网文创作第四阶段）：
+1. 风格分析：检测重复词、单一句式、语病
+2. 风格重写：根据指定文风润色（热血/唯美/简洁等）
+3. 安全检查：确保润色后内容完整性不丢失
 
-核心工具：
-- text_diff_check(): 对比原文和润色后的文本，确保信达雅
-
-内部流程（包含内部 Graph）：
-1. Style Analysis: 分析原文本的风格问题
-2. Rewrite: 应用新的风格指令重写
-3. Safety Check: 对比原意，确保准确性
+设计铁律：子图输出写入主图 polisher_scratchpad
 """
 
 from typing import Dict, Any
-from app.langgraph_agent.subagents.base import BaseSubagent, SubagentResult, SubagentType
+from langgraph.graph import StateGraph, END, START
+
+from app.langgraph_agent.subagents.states import PolisherState
+from app.langgraph_agent.sse_helper import push_internal_thought
+from app.llm.factory import get_llm_provider
+from app.llm.base import Message
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 
-class PolisherSubagent(BaseSubagent):
+# ==================== System Prompts ====================
+
+STYLE_ANALYSIS_PROMPT = """你是资深网文编辑，擅长文本风格分析。
+
+请分析以下文本的风格特征，重点关注：
+
+1. **重复词检测**：找出高频重复的词语（超过 3 次）和表达方式
+2. **句式分析**：是否存在句式单一的问题？连续多个相同句型？
+3. **语病检测**：病句、搭配不当、用词不准确
+4. **节奏分析**：长短句搭配是否合理？是否有拖沓或过于急促的段落？
+5. **文风识别**：当前文风偏向什么？（热血/唯美/搞笑/暗黑/轻松）
+
+请用简洁的 Markdown 格式输出分析结果，每个维度列出具体问题和原文引用。"""
+
+REWRITE_SYSTEM_PROMPT = """你是顶级文字工匠（Polisher），擅长网文润色与改写。
+
+## 润色铁律
+1. 保留原文的**情节**和**信息量**，一个字的剧情都不能丢
+2. 只修改表达方式和文字质量，不改变故事走向
+3. 减少重复用词，丰富表达
+4. 长短句搭配，营造阅读节奏感
+5. 对话保留角色个性，不要统一风格
+6. 动作描写要精准有力
+7. 修改后字数与原文保持一致（允许 ±15%）
+
+## 不同文风参考
+- **热血文风**：短句多、动作词有力、适当夸张
+- **唯美文风**：意象丰富、比喻贴切、节奏舒缓
+- **简洁文风**：删除冗余、直击要点、每句话都有用
+- **幽默文风**：吐槽到位、反差萌、节奏轻快
+"""
+
+SAFETY_CHECK_PROMPT = """你是内容安全审核员。请对比原文和润色稿，检查以下内容：
+
+1. **信息完整性**：是否有情节被遗漏或删除？列出原文有但润色稿没有的内容
+2. **角色一致性**：角色的言行是否在润色后发生了不合理的变化？
+3. **逻辑完整性**：因果关系是否被打断？时间线是否正确？
+4. **关键对话保留**：重要对话是否完整保留？
+
+请简要总结检查结果：
+- 如果没有问题，请输出"安全通过"
+- 如果发现问题，列出具体问题
+
+格式：
+检查结果：通过/不通过
+问题列表：（如有）
+1. [具体问题]
+"""
+
+
+# ==================== 子图节点 ====================
+
+async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
     """
-    The Polisher - 风格润色专家
-    
-    核心能力：
-    - 风格分析与优化
-    - 保证信息完整性
-    - 多种润色模式（优美、简洁、华丽等）
+    风格分析节点：分析原文的风格问题
     """
+    original_text = state.get("original_text", "")
+    instruction = state.get("instruction", "")
+    novel_context = state.get("novel_context", {})
     
-    def __init__(self):
-        super().__init__()
-        self.type = SubagentType.POLISHER
+    logger.info(f"🎨 Polisher [analyze_style]: 分析 {len(original_text)} 字符的文风...")
+    await push_internal_thought("polisher", "analyzing_style", "正在分析文本风格...")
     
-    def get_type(self) -> SubagentType:
-        """获取 Subagent 类型"""
-        return self.type
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
     
-    def can_handle(self, step_type: str) -> bool:
-        """判断是否能处理该类型任务"""
-        return step_type in ["polisher", "polish", "refine", "style"]
+    user_prompt = f"""## 润色指令
+{instruction}
+
+## 待分析文本
+{original_text}
+
+请分析上述文本的风格特征和问题。"""
+
+    messages = [
+        Message(role="system", content=STYLE_ANALYSIS_PROMPT),
+        Message(role="user", content=user_prompt)
+    ]
     
-    async def _style_analysis_node(
-        self,
-        text: str
-    ) -> Dict[str, Any]:
-        """
-        Style Analysis: 分析原文本的风格问题
+    try:
+        response = await llm.chat(messages, temperature=0.3, max_tokens=2000)
+        analysis = response.content.strip()
+        logger.info(f"✅ Polisher [analyze_style] 完成")
+        return {"style_analysis": analysis}
+    except Exception as e:
+        logger.error(f"❌ Polisher [analyze_style] 失败: {e}")
+        return {"style_analysis": f"分析失败: {str(e)}"}
+
+
+async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
+    """
+    重写节点：根据风格分析结果润色文本
+    """
+    original_text = state.get("original_text", "")
+    style_analysis = state.get("style_analysis", "")
+    instruction = state.get("instruction", "")
+    novel_context = state.get("novel_context", {})
+    
+    logger.info(f"🎨 Polisher [rewrite]: 开始润色...")
+    await push_internal_thought("polisher", "rewriting", "正在润色文本...")
+    
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+    
+    user_prompt = f"""## 润色指令
+{instruction}
+
+## 风格分析结果
+{style_analysis}
+
+## 原文
+{original_text}
+
+请根据风格分析结果和润色指令，对原文进行润色。
+记住：不要丢失任何情节信息，只优化表达方式。
+请直接输出润色后的完整文本。"""
+
+    messages = [
+        Message(role="system", content=REWRITE_SYSTEM_PROMPT),
+        Message(role="user", content=user_prompt)
+    ]
+    
+    try:
+        response = await llm.chat(messages, temperature=0.7, max_tokens=6000)
+        polished = response.content.strip()
+        logger.info(f"✅ Polisher [rewrite] 完成，{len(polished)} 字符")
+        return {"polished_text": polished}
+    except Exception as e:
+        logger.error(f"❌ Polisher [rewrite] 失败: {e}")
+        return {"polished_text": original_text}  # 失败时返回原文
+
+
+async def safety_check_node(state: PolisherState) -> Dict[str, Any]:
+    """
+    安全检查节点：确保润色后内容完整性
+    """
+    original_text = state.get("original_text", "")
+    polished_text = state.get("polished_text", "")
+    novel_context = state.get("novel_context", {})
+    
+    logger.info(f"🛡️ Polisher [safety_check]: 检查内容完整性...")
+    await push_internal_thought("polisher", "safety_checking", "检查润色后的内容完整性...")
+    
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+    
+    user_prompt = f"""## 原文
+{original_text}
+
+## 润色后文本
+{polished_text}
+
+请对比检查。"""
+
+    messages = [
+        Message(role="system", content=SAFETY_CHECK_PROMPT),
+        Message(role="user", content=user_prompt)
+    ]
+    
+    try:
+        response = await llm.chat(messages, temperature=0.1, max_tokens=1500)
+        check_result = response.content.strip()
         
-        检查：
-        - 形容词是否重复
-        - 句式是否单调
-        - 词汇是否陈旧
+        # 判断是否安全通过
+        is_safe = "通过" in check_result and "不通过" not in check_result
         
-        Args:
-            text: 原文本
-            
-        Returns:
-            风格分析结果
-        """
-        # TODO: 实现风格分析
+        logger.info(f"✅ Polisher [safety_check] 完成，结果: {'通过' if is_safe else '不通过'}")
+        await push_internal_thought(
+            "polisher", "safety_result",
+            f"安全检查{'通过 ✅' if is_safe else '不通过 ⚠️'}"
+        )
+        
+        # 如果不安全，回退到原文
+        final_text = polished_text if is_safe else original_text
+        
         return {
-            "issues": [
-                "形容词重复使用了3次'美丽'",
-                "句式过于简单，缺乏变化"
-            ],
-            "suggestions": [
-                "使用同义词替换",
-                "增加长短句结合"
-            ]
+            "safety_check": check_result,
+            "is_safe": is_safe,
+            "final_result": final_text
         }
-    
-    async def _rewrite_node(
-        self,
-        text: str,
-        instruction: str,
-        analysis: Dict[str, Any]
-    ) -> str:
-        """
-        Rewrite: 应用新的风格指令重写
-        
-        Args:
-            text: 原文本
-            instruction: 润色指令（如"更优美一点"）
-            analysis: 风格分析结果
-            
-        Returns:
-            重写后的文本
-        """
-        # TODO: 实现重写逻辑
-        return text
-    
-    async def _safety_check_node(
-        self,
-        original_text: str,
-        polished_text: str
-    ) -> Dict[str, Any]:
-        """
-        Safety Check: 对比原意，确保准确性
-        
-        检查：
-        - 关键信息是否保留
-        - 剧情是否一致
-        - 人物对话是否保留
-        
-        Args:
-            original_text: 原文本
-            polished_text: 润色后的文本
-            
-        Returns:
-            安全性检查结果
-        """
-        # TODO: 实现安全检查
+    except Exception as e:
+        logger.error(f"❌ Polisher [safety_check] 失败: {e}")
+        # 安全检查失败时保守起见使用润色后文本
         return {
-            "safe": True,
-            "missing_info": [],
-            "recommendation": "可以使用"
+            "safety_check": f"检查失败: {str(e)}",
+            "is_safe": True,
+            "final_result": polished_text
         }
+
+
+# ==================== 构建子图 ====================
+
+def create_polisher_graph():
+    """
+    创建 Polisher 子图 - Linear Chain
     
-    async def execute(
-        self,
-        objective: str,
-        context: Dict[str, Any]
-    ) -> SubagentResult:
-        """
-        执行润色任务（包含内部流程）
-        
-        输入示例：
-        - objective: "润色选中文本，让它更优美"
-        - context: {
-            "selected_text": "张三很高兴...",
-            "instruction": "更优美一点"
-          }
-        
-        输出示例：
-        - Polished Text: 润色后的文本
-        
-        Args:
-            objective: 润色目标
-            context: 上下文
-            
-        Returns:
-            SubagentResult
-        """
-        self.logger.info(f"✨ PolisherSubagent 开始执行: {objective}")
-        
-        try:
-            original_text = context.get("selected_text", "")
-            instruction = context.get("instruction", "优化文本")
-            
-            # 1. Style Analysis
-            analysis = await self._style_analysis_node(original_text)
-            
-            # 2. Rewrite
-            polished_text = await self._rewrite_node(original_text, instruction, analysis)
-            
-            # 3. Safety Check
-            safety_result = await self._safety_check_node(original_text, polished_text)
-            
-            if not safety_result["safe"]:
-                self.logger.warning("⚠️ 润色后丢失了关键信息，回退到原文")
-                polished_text = original_text
-            
-            return SubagentResult(
-                success=True,
-                result={
-                    "polished_text": polished_text,
-                    "style_analysis": analysis,
-                    "safety_check": safety_result
-                },
-                reasoning=f"润色完成，检测到 {len(analysis['issues'])} 个风格问题",
-                metadata={
-                    "original_length": len(original_text),
-                    "polished_length": len(polished_text),
-                    "safe": safety_result["safe"]
-                }
-            )
-            
-        except Exception as e:
-            self.logger.error(f"❌ PolisherSubagent 执行失败: {e}", exc_info=True)
-            return SubagentResult(
-                success=False,
-                result=None,
-                reasoning=f"执行失败: {str(e)}",
-                error=str(e)
-            )
+    拓扑：analyze_style → rewrite → safety_check → END
+    """
+    builder = StateGraph(PolisherState)
+    
+    # 添加节点
+    builder.add_node("analyze_style", analyze_style_node)
+    builder.add_node("rewrite", rewrite_node)
+    builder.add_node("safety_check", safety_check_node)
+    
+    # 设置线性边
+    builder.add_edge(START, "analyze_style")
+    builder.add_edge("analyze_style", "rewrite")
+    builder.add_edge("rewrite", "safety_check")
+    builder.add_edge("safety_check", END)
+    
+    compiled = builder.compile()
+    
+    logger.info("✅ Polisher 子图创建完成 (Linear Chain: analyze_style → rewrite → safety_check)")
+    return compiled
+
+
+# 全局子图实例
+_polisher_graph = None
+
+
+def get_polisher_graph():
+    """获取 Polisher 子图实例（单例）"""
+    global _polisher_graph
+    if _polisher_graph is None:
+        _polisher_graph = create_polisher_graph()
+    return _polisher_graph

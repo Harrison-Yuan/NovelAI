@@ -45,12 +45,6 @@ from app.langgraph_agent.nodes import (
     supervisor_node,
     route_supervisor,
     
-    # 专家层（4个 Workers）
-    lore_keeper_node,
-    ghostwriter_node,
-    architect_node,
-    polisher_node,
-    
     # 交互层
     human_review_node,
     applier_node,
@@ -58,7 +52,11 @@ from app.langgraph_agent.nodes import (
     # 输出层
     output_node,
 )
-from app.langgraph_agent.subagents import get_subagent_registry
+# 🔥 子图工厂函数（替代旧的 SubagentRegistry）
+from app.langgraph_agent.subagents.lore_keeper_subagent import get_lore_keeper_graph
+from app.langgraph_agent.subagents.ghostwriter_subagent import get_ghostwriter_graph
+from app.langgraph_agent.subagents.architect_subagent import get_architect_graph
+from app.langgraph_agent.subagents.polisher_subagent import get_polisher_graph
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -196,320 +194,264 @@ def route_after_review(state: AgentState) -> str:
         return "supervisor"
 
 
-# ==================== Subagent 节点包装器 ====================
+# ==================== 🔥 子图 State Transform 包装器 ====================
+# 设计铁律：子图输出必须回到主图 State 的 scratchpad
+# Supervisor 读取 scratchpad，自然地将资料递给下一个 Worker
 
 async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """LoreKeeper 节点 - 设定/知识查询
+    """LoreKeeper 子图包装器 - ReAct 模式
     
-    🔥 激进改造：只使用 Supervisor 指令，不依赖静态计划
+    主图 → 子图状态转换 → invoke 子图 → 子图结果回写主图 scratchpad
     """
-    from app.core.log_utils import create_result_summary
     from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
+    instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    # 🔥 只使用 Supervisor 的指令
-    instruction = core.get("worker_instruction", "")
+    logger.info(f"📚 LoreKeeper 子图执行: {instruction[:80]}...")
+    await push_subagent_start(subagent_type="query", objective=instruction, step_id="dynamic")
     
-    if not instruction:
-        # 降级：使用用户输入
-        instruction = core.get("user_input", "")
-        logger.warning(f"⚠️ LoreKeeper 没有收到 Supervisor 指令，使用用户输入")
-    
-    logger.info(f"📚 LoreKeeper 执行: {instruction[:80]}...")
-    
-    # 推送 Subagent 启动事件
-    await push_subagent_start(
-        subagent_type="query",
-        objective=instruction,
-        step_id="dynamic"
-    )
-    
-    registry = get_subagent_registry()
-    subagent = registry.get("query")
-    
-    if subagent is None:
-        logger.error("❌ LoreKeeper 未注册")
-        await push_subagent_end(subagent_type="query", success=False, summary="LoreKeeper 未注册")
+    try:
+        # 主图 → 子图状态转换
+        subgraph_input = {
+            "instruction": instruction,
+            "work_id": core.get("work_id", ""),
+            "user_id": core.get("user_id", ""),
+            "novel_context": core.get("novel_context", {}),
+            "query_plan": [],
+            "current_step": 0,
+            "tool_results": [],
+            "needs_more": False,
+            "iteration": 0,
+            "max_iterations": 3,
+            "final_result": ""
+        }
         
-        subagent_results = core.get("subagent_results", [])
+        # 调用子图
+        graph = get_lore_keeper_graph()
+        result = await graph.ainvoke(subgraph_input)
+        
+        final_result = result.get("final_result", "")
+        success = bool(final_result and "未找到" not in final_result)
+        
+        logger.info(f"   {'✅' if success else '❌'} LoreKeeper 子图完成，{len(final_result)} 字符")
+        await push_subagent_end(subagent_type="query", success=success, summary=final_result[:100])
+        
+        # 🔥 子图结果回写主图 scratchpad
+        subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "LoreKeeper",
             "type": "query",
-            "success": False,
-            "result": None,
-            "error": "LoreKeeper 未注册"
+            "success": success,
+            "result": final_result,
+            "summary": final_result[:200]
         })
+        
         return update_core(state,
+            lore_scratchpad=final_result,  # 🔥 写入 scratchpad
             subagent_results=subagent_results,
-            error="LoreKeeper 未注册"
+            worker_instruction=""
         )
-    
-    context = {
-        "work_id": core.get("work_id"),
-        "user_id": core.get("user_id"),
-        "session_id": core.get("session_id"),
-        "novel_context": core.get("novel_context", {}),
-        "db": runtime.context.db if hasattr(runtime, 'context') else None,
-        "user": runtime.context.user if hasattr(runtime, 'context') else None,
-    }
-    
-    result = await subagent.execute(objective=instruction, context=context)
-    
-    # 打印简洁的结果摘要
-    summary = create_result_summary(result.result, result.success)
-    if result.success:
-        logger.info(f"   ✅ {summary}")
-    else:
-        logger.error(f"   ❌ {result.error or '查询失败'}")
-    
-    logger.debug(f"   详细结果: {result.result}")
-    
-    # 推送 Subagent 完成事件
-    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(
-        subagent_type="query",
-        success=result.success,
-        summary=result_summary[:100]
-    )
-    
-    # 推送步骤结果的 Markdown 详情
-    from app.langgraph_agent.sse_helper import push_step_result_content
-    await push_step_result_content(
-        step_index=len(core.get("subagent_results", [])),
-        step_type="query",
-        objective=instruction,
-        result=result.result,
-        success=result.success
-    )
-    
-    # 🔥 记录结果（供 Supervisor 读取）
-    subagent_results = core.get("subagent_results", [])
-    subagent_results.append({
-        "worker": "LoreKeeper",
-        "type": "query",
-        "success": result.success,
-        "result": result.result,
-        "summary": summary,
-        "reasoning": result.reasoning,
-        "error": result.error
-    })
-    
-    # 🔥 清空指令，避免下次重复使用
-    return update_core(state,
-        subagent_results=subagent_results,
-        worker_instruction=""
-    )
+    except Exception as e:
+        logger.error(f"❌ LoreKeeper 子图失败: {e}", exc_info=True)
+        await push_subagent_end(subagent_type="query", success=False, summary=str(e)[:100])
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "LoreKeeper", "type": "query",
+            "success": False, "error": str(e)
+        })
+        return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Ghostwriter 节点 - 内容生成
+    """Ghostwriter 子图包装器 - Reflection 模式
     
-    🔥 激进改造：只使用 Supervisor 指令
+    🔥 关键：从 scratchpad 中读取 LoreKeeper 和 Architect 的输出作为上下文
     """
-    from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    logger.info(f"✍️ Ghostwriter 执行: {instruction[:80]}...")
-    
+    logger.info(f"✍️ Ghostwriter 子图执行: {instruction[:80]}...")
     await push_subagent_start(subagent_type="generation", objective=instruction, step_id="dynamic")
     
-    registry = get_subagent_registry()
-    subagent = registry.get("generation")
-    
-    if subagent is None:
-        logger.error("❌ Ghostwriter 未注册")
-        await push_subagent_end(subagent_type="generation", success=False, summary="Ghostwriter 未注册")
-        subagent_results = core.get("subagent_results", [])
+    try:
+        # 🔥 从 scratchpad 读取上游资料
+        subgraph_input = {
+            "instruction": instruction,
+            "work_id": core.get("work_id", ""),
+            "user_id": core.get("user_id", ""),
+            "novel_context": core.get("novel_context", {}),
+            "lore_context": core.get("lore_scratchpad", ""),      # ← LoreKeeper 资料
+            "outline": core.get("architect_scratchpad", ""),       # ← Architect 大纲
+            "draft": "",
+            "critic_score": 0,
+            "critic_feedback": "",
+            "iteration": 0,
+            "max_iterations": 3,
+            "final_result": ""
+        }
+        
+        graph = get_ghostwriter_graph()
+        result = await graph.ainvoke(subgraph_input)
+        
+        final_result = result.get("final_result", "")
+        score = result.get("critic_score", 0)
+        success = bool(final_result)
+        
+        logger.info(f"   {'✅' if success else '❌'} Ghostwriter 子图完成，{len(final_result)} 字符，评分: {score}")
+        await push_subagent_end(
+            subagent_type="generation", success=success,
+            summary=f"创作完成，{len(final_result)} 字符，评分: {score}/100"
+        )
+        
+        subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Ghostwriter",
             "type": "generation",
-            "success": False,
-            "result": None,
-            "error": "Ghostwriter 未注册"
+            "success": success,
+            "result": {"text": final_result, "score": score},
+            "summary": f"创作完成，评分: {score}/100"
         })
-        return update_core(state, subagent_results=subagent_results, error="Ghostwriter 未注册")
-    
-    context = {
-        "work_id": core.get("work_id"),
-        "user_id": core.get("user_id"),
-        "session_id": core.get("session_id"),
-        "novel_context": core.get("novel_context", {}),
-        "db": runtime.context.db if hasattr(runtime, 'context') else None,
-        "user": runtime.context.user if hasattr(runtime, 'context') else None,
-    }
-    
-    result = await subagent.execute(objective=instruction, context=context)
-    
-    summary = create_result_summary(result.result, result.success)
-    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
-    
-    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(subagent_type="generation", success=result.success, summary=result_summary[:100])
-    
-    await push_step_result_content(
-        step_index=len(core.get("subagent_results", [])),
-        step_type="generation",
-        objective=instruction,
-        result=result.result,
-        success=result.success
-    )
-    
-    subagent_results = core.get("subagent_results", [])
-    subagent_results.append({
-        "worker": "Ghostwriter",
-        "type": "generation",
-        "success": result.success,
-        "result": result.result,
-        "summary": summary,
-        "reasoning": result.reasoning,
-        "error": result.error
-    })
-    
-    return update_core(state, subagent_results=subagent_results, worker_instruction="")
+        
+        return update_core(state,
+            draft_scratchpad=final_result,  # 🔥 写入 scratchpad
+            subagent_results=subagent_results,
+            worker_instruction=""
+        )
+    except Exception as e:
+        logger.error(f"❌ Ghostwriter 子图失败: {e}", exc_info=True)
+        await push_subagent_end(subagent_type="generation", success=False, summary=str(e)[:100])
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "Ghostwriter", "type": "generation",
+            "success": False, "error": str(e)
+        })
+        return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Architect 节点 - 大纲设计
+    """Architect 子图包装器 - Linear Chain 模式
     
-    🔥 激进改造：只使用 Supervisor 指令
+    🔥 关键：从 lore_scratchpad 读取设定资料
     """
-    from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    logger.info(f"🏗️ Architect 执行: {instruction[:80]}...")
-    
+    logger.info(f"🏗️ Architect 子图执行: {instruction[:80]}...")
     await push_subagent_start(subagent_type="editing", objective=instruction, step_id="dynamic")
     
-    registry = get_subagent_registry()
-    subagent = registry.get("editing")
-    
-    if subagent is None:
-        logger.error("❌ Architect 未注册")
-        await push_subagent_end(subagent_type="editing", success=False, summary="Architect 未注册")
-        subagent_results = core.get("subagent_results", [])
+    try:
+        subgraph_input = {
+            "instruction": instruction,
+            "work_id": core.get("work_id", ""),
+            "user_id": core.get("user_id", ""),
+            "novel_context": core.get("novel_context", {}),
+            "lore_context": core.get("lore_scratchpad", ""),  # ← LoreKeeper 资料
+            "analysis": "",
+            "final_result": ""
+        }
+        
+        graph = get_architect_graph()
+        result = await graph.ainvoke(subgraph_input)
+        
+        final_result = result.get("final_result", "")
+        success = bool(final_result)
+        
+        logger.info(f"   {'✅' if success else '❌'} Architect 子图完成，{len(final_result)} 字符")
+        await push_subagent_end(subagent_type="editing", success=success, summary=final_result[:100])
+        
+        subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Architect",
             "type": "editing",
-            "success": False,
-            "result": None,
-            "error": "Architect 未注册"
+            "success": success,
+            "result": final_result,
+            "summary": final_result[:200]
         })
-        return update_core(state, subagent_results=subagent_results, error="Architect 未注册")
-    
-    context = {
-        "work_id": core.get("work_id"),
-        "user_id": core.get("user_id"),
-        "session_id": core.get("session_id"),
-        "novel_context": core.get("novel_context", {}),
-        "db": runtime.context.db if hasattr(runtime, 'context') else None,
-        "user": runtime.context.user if hasattr(runtime, 'context') else None,
-    }
-    
-    result = await subagent.execute(objective=instruction, context=context)
-    
-    summary = create_result_summary(result.result, result.success)
-    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
-    
-    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(subagent_type="editing", success=result.success, summary=result_summary[:100])
-    
-    await push_step_result_content(
-        step_index=len(core.get("subagent_results", [])),
-        step_type="editing",
-        objective=instruction,
-        result=result.result,
-        success=result.success
-    )
-    
-    subagent_results = core.get("subagent_results", [])
-    subagent_results.append({
-        "worker": "Architect",
-        "type": "editing",
-        "success": result.success,
-        "result": result.result,
-        "summary": summary,
-        "reasoning": result.reasoning,
-        "error": result.error
-    })
-    
-    return update_core(state, subagent_results=subagent_results, worker_instruction="")
+        
+        return update_core(state,
+            architect_scratchpad=final_result,  # 🔥 写入 scratchpad
+            subagent_results=subagent_results,
+            worker_instruction=""
+        )
+    except Exception as e:
+        logger.error(f"❌ Architect 子图失败: {e}", exc_info=True)
+        await push_subagent_end(subagent_type="editing", success=False, summary=str(e)[:100])
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "Architect", "type": "editing",
+            "success": False, "error": str(e)
+        })
+        return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
-    """Polisher 节点 - 润色检查
+    """Polisher 子图包装器 - Linear Chain 模式
     
-    🔥 激进改造：只使用 Supervisor 指令
+    🔥 关键：从 draft_scratchpad 读取待润色文本
     """
-    from app.core.log_utils import create_result_summary
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end, push_step_result_content
+    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
     core = state["core"]
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
-    logger.info(f"✨ Polisher 执行: {instruction[:80]}...")
-    
+    logger.info(f"✨ Polisher 子图执行: {instruction[:80]}...")
     await push_subagent_start(subagent_type="consistency", objective=instruction, step_id="dynamic")
     
-    registry = get_subagent_registry()
-    subagent = registry.get("consistency")
-    
-    if subagent is None:
-        logger.error("❌ Polisher 未注册")
-        await push_subagent_end(subagent_type="consistency", success=False, summary="Polisher 未注册")
-        subagent_results = core.get("subagent_results", [])
+    try:
+        subgraph_input = {
+            "instruction": instruction,
+            "work_id": core.get("work_id", ""),
+            "user_id": core.get("user_id", ""),
+            "novel_context": core.get("novel_context", {}),
+            "original_text": core.get("draft_scratchpad", ""),  # ← Ghostwriter 输出
+            "style_analysis": "",
+            "polished_text": "",
+            "safety_check": "",
+            "is_safe": False,
+            "final_result": ""
+        }
+        
+        graph = get_polisher_graph()
+        result = await graph.ainvoke(subgraph_input)
+        
+        final_result = result.get("final_result", "")
+        is_safe = result.get("is_safe", True)
+        success = bool(final_result)
+        
+        logger.info(f"   {'✅' if success else '❌'} Polisher 子图完成，{len(final_result)} 字符，安全: {is_safe}")
+        await push_subagent_end(
+            subagent_type="consistency", success=success,
+            summary=f"润色完成，{len(final_result)} 字符{'' if is_safe else '(安全检查未通过，已回退原文)'}"
+        )
+        
+        subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Polisher",
             "type": "consistency",
-            "success": False,
-            "result": None,
-            "error": "Polisher 未注册"
+            "success": success,
+            "result": {"text": final_result, "is_safe": is_safe},
+            "summary": f"润色完成，安全: {is_safe}"
         })
-        return update_core(state, subagent_results=subagent_results, error="Polisher 未注册")
-    
-    context = {
-        "work_id": core.get("work_id"),
-        "user_id": core.get("user_id"),
-        "session_id": core.get("session_id"),
-        "novel_context": core.get("novel_context", {}),
-        "db": runtime.context.db if hasattr(runtime, 'context') else None,
-        "user": runtime.context.user if hasattr(runtime, 'context') else None,
-    }
-    
-    result = await subagent.execute(objective=instruction, context=context)
-    
-    summary = create_result_summary(result.result, result.success)
-    logger.info(f"   {'✅' if result.success else '❌'} {summary}")
-    
-    result_summary = result.reasoning or (summary if result.success else result.error or "未知错误")
-    await push_subagent_end(subagent_type="consistency", success=result.success, summary=result_summary[:100])
-    
-    await push_step_result_content(
-        step_index=len(core.get("subagent_results", [])),
-        step_type="consistency",
-        objective=instruction,
-        result=result.result,
-        success=result.success
-    )
-    
-    subagent_results = core.get("subagent_results", [])
-    subagent_results.append({
-        "worker": "Polisher",
-        "type": "consistency",
-        "success": result.success,
-        "result": result.result,
-        "summary": summary,
-        "reasoning": result.reasoning,
-        "error": result.error
-    })
-    
-    return update_core(state, subagent_results=subagent_results, worker_instruction="")
+        
+        return update_core(state,
+            polisher_scratchpad=final_result,  # 🔥 写入 scratchpad
+            subagent_results=subagent_results,
+            worker_instruction=""
+        )
+    except Exception as e:
+        logger.error(f"❌ Polisher 子图失败: {e}", exc_info=True)
+        await push_subagent_end(subagent_type="consistency", success=False, summary=str(e)[:100])
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "Polisher", "type": "consistency",
+            "success": False, "error": str(e)
+        })
+        return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
 # ==================== 两个 Human Review 节点 ====================
@@ -625,9 +567,13 @@ async def loop_manager_result_node(state: AgentState, runtime) -> Dict[str, Any]
         **state,
         "core": {
             **core,
-            "current_step_index": 0,
             "subagent_results": [],
             "review_status": "pending",
+            # 🔥 清空 scratchpad
+            "lore_scratchpad": "",
+            "architect_scratchpad": "",
+            "draft_scratchpad": "",
+            "polisher_scratchpad": "",
         },
         "metrics": {
             **metrics,
@@ -668,10 +614,13 @@ async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]
             # 重置模式
             mode="completed",
             # 重置执行状态
-            high_level_plan=[],
-            current_step_index=0,
             subagent_results=[],
-            review_status="pending"
+            review_status="pending",
+            # 🔥 清空 scratchpad
+            lore_scratchpad="",
+            architect_scratchpad="",
+            draft_scratchpad="",
+            polisher_scratchpad=""
         )
     
     return state
@@ -703,11 +652,11 @@ def create_agent_graph() -> CompiledStateGraph:
     # 核心层（唯一大脑）
     workflow.add_node("supervisor", supervisor_node)
     
-    # 专家层（4个 Workers）
-    workflow.add_node("sub_lore_keeper", lore_keeper_node)
-    workflow.add_node("sub_ghostwriter", ghostwriter_node)
-    workflow.add_node("sub_architect", architect_node)
-    workflow.add_node("sub_polisher", polisher_node)
+    # 专家层（4个 Workers - 🔥 子图 State Transform 包装器）
+    workflow.add_node("sub_lore_keeper", sub_lore_keeper_node)
+    workflow.add_node("sub_ghostwriter", sub_ghostwriter_node)
+    workflow.add_node("sub_architect", sub_architect_node)
+    workflow.add_node("sub_polisher", sub_polisher_node)
     
     # 交互层
     workflow.add_node("human_review", human_review_node)
@@ -789,10 +738,14 @@ def create_agent_graph() -> CompiledStateGraph:
         debug=True
     )
     
-    logger.info("✅ LangGraph Agent 状态图创建完成（Supervisor 架构）")
+    logger.info("✅ LangGraph Agent 状态图创建完成（Supervisor + 子图架构）")
     logger.info("   入口层: intent_router")
     logger.info("   核心层: supervisor (唯一大脑)")
-    logger.info("   专家层: sub_lore_keeper, sub_ghostwriter, sub_architect, sub_polisher")
+    logger.info("   专家层 (独立子图):")
+    logger.info("     - sub_lore_keeper  (ReAct: plan → execute → observe)")
+    logger.info("     - sub_ghostwriter  (Reflection: draft → critic ⇄ refine)")
+    logger.info("     - sub_architect    (Linear: analyze → design)")
+    logger.info("     - sub_polisher     (Linear: analyze → rewrite → safety)")
     logger.info("   交互层: human_review, applier")
     logger.info("   输出层: output")
     logger.info(f"   Checkpointer: AsyncSqliteSaver (持久化)")
