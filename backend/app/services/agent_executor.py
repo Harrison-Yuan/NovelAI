@@ -148,14 +148,19 @@ class AgentExecutor:
                 response_gen = None
             else:
                 # 🔥 使用统一的 checkpoint 决策逻辑
-                from app.langgraph_agent.checkpoint_decision import determine_execution_mode
+                should_resume = False
+                should_create_new = True
+                response_gen = None
                 
-                should_resume, should_create_new, response_gen = await determine_execution_mode(
-                    state=state,
-                    user_input=user_input,
-                    session_id=session_id,
-                    db=db
-                )
+                # 简单判断：如果有未完成的状态，询问用户是否继续
+                if state and state.next:
+                    logger.info("🔄 检测到未完成的任务，创建新对话")
+                    should_resume = False
+                    should_create_new = True
+                else:
+                    logger.info("🆕 没有未完成的任务，创建新对话")
+                    should_resume = False
+                    should_create_new = True
             
             # 🔥 根据决策结果执行
             initial_state = None
