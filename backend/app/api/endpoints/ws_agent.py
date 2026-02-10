@@ -405,13 +405,21 @@ async def sse_event_generator(
                         "timestamp": event_data.get("timestamp")
                     })
                 elif event_type == 'stream' and event_data:
+                    # 🔥 收集流式内容记录
                     collected_events["stream_records"].append({
                         "id": f"stream_{len(collected_events['stream_records'])}",
                         "agent": event_data.get("agent"),
                         "content": event_data.get("content"),
                         "timestamp": event_data.get("timestamp")
                     })
+                    # 🔥 累积所有流式内容
                     collected_events["content"] += event_data.get("content", "")
+                elif event_type == 'complete' and event_data:
+                    # 🔥 完成事件：如果有 summary，也添加到内容中
+                    summary = event_data.get("metadata", {}).get("summary")
+                    if summary and summary not in collected_events["content"]:
+                        collected_events["content"] += f"\n\n{summary}"
+                    logger.info(f"✅ 收到完成事件: {event_data.get('agent')}")
             except Exception as parse_error:
                 logger.warning(f"解析SSE事件失败: {parse_error}")
             

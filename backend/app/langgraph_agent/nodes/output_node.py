@@ -274,6 +274,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     """总结创作结果
     
     🔥 优先展示 scratchpad 中的实际内容，而不是简单的完成提示
+    🔥 修复：使用 push_stream 推送内容，确保前端能收到并保存
     """
     core = state["core"]
     
@@ -286,14 +287,16 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     successful = [r for r in results if r.get("success")]
     
     if not successful:
-        return "😅 创作过程中遇到了一些问题。我们一起看看哪里需要调整？"
+        error_msg = "😅 创作过程中遇到了一些问题。我们一起看看哪里需要调整？"
+        await push_stream("Supervisor", error_msg)
+        return error_msg
     
     # 🔥 根据 scratchpad 内容决定展示什么
+    response = ""
     if polisher_scratchpad:
         # 有润色稿，展示润色后的内容
         logger.info(f"📝 展示润色稿: {len(polisher_scratchpad)} 字")
-        content_preview = polisher_scratchpad[:500] + "..." if len(polisher_scratchpad) > 500 else polisher_scratchpad
-        return f"""✨ 创作完成！经过润色优化，内容如下：
+        response = f"""✨ 创作完成！经过润色优化，内容如下：
 
 ---
 
@@ -306,7 +309,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     elif draft_scratchpad:
         # 有初稿，展示初稿内容
         logger.info(f"📝 展示初稿: {len(draft_scratchpad)} 字")
-        return f"""✨ 创作完成！内容如下：
+        response = f"""✨ 创作完成！内容如下：
 
 ---
 
@@ -319,7 +322,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     elif architect_scratchpad:
         # 有大纲，展示大纲内容
         logger.info(f"📝 展示大纲: {len(architect_scratchpad)} 字")
-        return f"""✨ 大纲设计完成！
+        response = f"""✨ 大纲设计完成！
 
 ---
 
@@ -333,4 +336,8 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
         # 没有 scratchpad 内容，返回简单确认
         step_count = len(successful)
         logger.warning(f"⚠️ 没有 scratchpad 内容，返回简单确认（完成 {step_count} 步）")
-        return f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"
+        response = f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"
+    
+    # 🔥 推送到前端
+    await push_stream("Supervisor", response)
+    return response
