@@ -16,6 +16,9 @@ import {
   History,
   StopCircle,
   Clock,
+  Lightbulb,
+  Wand2,
+  Users,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
@@ -204,7 +207,7 @@ export function ChatPanel() {
       setMessages(prev => [...prev, {
         id: `system_${Date.now()}`,
         role: 'assistant',
-        content: '💡 请先在左侧选择一部作品，然后我才能帮助您进行创作。',
+        content: '请先在左侧选择一部作品，然后我才能帮助您进行创作。',
         timestamp: new Date().toISOString()
       }])
       return
@@ -391,14 +394,17 @@ export function ChatPanel() {
               </p>
             </div>
             <div className="grid grid-cols-1 gap-2 w-full max-w-sm text-xs">
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button">
-                💡 帮我优化选中的文本
+              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
+                <Lightbulb className="h-3.5 w-3.5 text-yellow-500" />
+                帮我优化选中的文本
               </button>
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button">
-                ✨ 生成一段场景描写
+              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
+                <Wand2 className="h-3.5 w-3.5 text-purple-500" />
+                生成一段场景描写
               </button>
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button">
-                🎭 设计一个角色
+              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
+                <Users className="h-3.5 w-3.5 text-blue-500" />
+                设计一个角色
               </button>
             </div>
           </div>

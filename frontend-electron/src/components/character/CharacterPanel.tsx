@@ -11,7 +11,8 @@ import {
   FolderPlus,
   Edit,
   Trash2,
-  Pencil
+  Pencil,
+  Lightbulb
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -567,8 +568,9 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
 
         {/* 底部提示 */}
         <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
-          <p className="text-xs text-gray-500 text-center">
-            💡 右键菜单管理分类和角色
+          <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
+            <Lightbulb className="h-3 w-3" />
+            右键菜单管理分类和角色
           </p>
         </div>
       </div>

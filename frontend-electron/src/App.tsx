@@ -20,6 +20,7 @@ import { OutlineDetail } from './pages/OutlineDetail'
 import { OAuthCallback } from './pages/OAuthCallback'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
+import { FileText } from 'lucide-react'
 
 function App() {
   const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
@@ -402,7 +403,7 @@ function App() {
           ) : currentNovel ? (
             <div className="flex-1 flex items-center justify-center bg-[#f5f5f5]">
               <div className="text-center space-y-4">
-                <div className="text-6xl">📝</div>
+                <FileText className="w-16 h-16 text-gray-400 mx-auto" />
                 <h2 className="text-2xl font-semibold">欢迎使用 AINovel Editor</h2>
                 <p className="text-muted-foreground">请从左侧选择一个章节开始编辑</p>
               </div>

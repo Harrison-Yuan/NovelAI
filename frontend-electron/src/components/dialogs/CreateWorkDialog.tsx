@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
 import { Button } from '@/components/ui/button'
-import { X, Upload } from 'lucide-react'
+import { X, Upload, Lightbulb } from 'lucide-react'
 import { GenreSelector } from '@/components/selectors/GenreSelector'
 import { StyleSelector } from '@/components/selectors/StyleSelector'
 
@@ -262,8 +262,9 @@ export function CreateWorkDialog({ open, onOpenChange }: CreateWorkDialogProps) 
 
           {/* 提示信息 */}
           <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
-            <p className="text-sm text-blue-800">
-              💡 创建后将自动构建作品索引，方便AI更好地理解您的作品
+            <p className="text-sm text-blue-800 flex items-center gap-2">
+              <Lightbulb className="h-4 w-4 flex-shrink-0" />
+              创建后将自动构建作品索引，方便AI更好地理解您的作品
             </p>
           </div>
 

@@ -12,7 +12,8 @@ import {
   Trash2,
   Pencil,
   RefreshCw,
-  ChevronRight
+  ChevronRight,
+  Lightbulb
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -500,8 +501,9 @@ export function SettingPanel(_props: SettingPanelProps) {
             <RefreshCw className={`w-3 h-3 mr-1 ${rebuilding ? 'animate-spin' : ''}`} />
             {rebuilding ? '刷新中...' : '从素材刷新设定'}
           </Button>
-          <p className="text-xs text-gray-500 text-center">
-            💡 右键菜单管理分类和设定
+          <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
+            <Lightbulb className="h-3 w-3" />
+            右键菜单管理分类和设定
           </p>
         </div>
       </div>

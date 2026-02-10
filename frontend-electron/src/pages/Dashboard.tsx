@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useAuthStore } from '@/stores/auth.store'
-import { Sparkles, User, Upload, FolderOpen } from 'lucide-react'
+import { Sparkles, User, Upload, FolderOpen, Lightbulb } from 'lucide-react'
 import { apiClient } from '@/api/client'
 import { ImportNovelDialog } from '@/components/dialogs/ImportNovelDialog'
 
@@ -268,8 +268,9 @@ export function Dashboard() {
 
             {/* 快捷功能提示 */}
             <div className="mt-12 p-6 bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-3">
-                💡 快捷提示
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+                <Lightbulb className="h-5 w-5 text-yellow-500" />
+                快捷提示
               </h3>
               <ul className="space-y-2 text-gray-600 dark:text-gray-400">
                 <li className="flex items-start gap-2">

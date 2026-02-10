@@ -3,7 +3,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
-import { X, BookOpen } from 'lucide-react'
+import { X, BookOpen, Lightbulb } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -144,8 +144,9 @@ export function SettingEditPanel({
 
       {/* 底部提示 */}
       <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
-        <p className="text-xs text-gray-500 text-center">
-          💡 修改会自动保存
+        <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
+          <Lightbulb className="h-3 w-3" />
+          修改会自动保存
         </p>
       </div>
     </div>

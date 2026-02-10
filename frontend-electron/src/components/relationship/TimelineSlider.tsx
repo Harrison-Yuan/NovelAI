@@ -1,4 +1,5 @@
 import { Slider } from 'antd'
+import { Calendar } from 'lucide-react'
 import './TimelineSlider.css'
 
 interface Chapter {
@@ -39,7 +40,7 @@ export function TimelineSlider({
         <div className="timeline-slider-container">
             <div className="timeline-header">
                 <div className="timeline-title">
-                    <span className="timeline-icon">📅</span>
+                    <Calendar className="timeline-icon" size={16} />
                     <span>时间轴</span>
                 </div>
                 <div className="timeline-info">

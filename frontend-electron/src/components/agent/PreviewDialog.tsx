@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
 import { useOperationHistoryStore } from '@/stores/operation-history.store'
-import { BookOpen, FileText, Plus, Minus, Edit } from 'lucide-react'
+import { BookOpen, FileText, Plus, Minus, Edit, Bot } from 'lucide-react'
 
 // 卷和章节预览
 interface VolumeChapterPreview {
@@ -55,7 +55,7 @@ export function PreviewDialog() {
       <DialogContent className="max-w-3xl max-h-[80vh]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <span className="text-2xl">🤖</span>
+            <Bot className="h-6 w-6 text-blue-600" />
             <span>Agent 建议的操作</span>
             <Badge variant="outline">{getOperationLabel(operation.type)}</Badge>
           </DialogTitle>
@@ -95,8 +95,14 @@ function VolumeChapterPreviewContent({ data }: { data: VolumeChapterPreview }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-400">
-        <span>📚 {data.volumes.length} 个卷</span>
-        <span>📄 {totalChapters} 个章节</span>
+        <span className="flex items-center gap-1">
+          <BookOpen className="h-4 w-4" />
+          {data.volumes.length} 个卷
+        </span>
+        <span className="flex items-center gap-1">
+          <FileText className="h-4 w-4" />
+          {totalChapters} 个章节
+        </span>
       </div>
 
       <div className="space-y-4">

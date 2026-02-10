@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import { Network } from 'lucide-react'
+import { Network, Lightbulb } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
@@ -186,8 +186,9 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
             placeholder="输入角色名称"
             className="text-sm"
           />
-          <p className="text-xs text-gray-500 mt-1">
-            💡 修改名称会自动更新提及关系，但不会修改章节内容
+          <p className="text-xs text-gray-500 mt-1 flex items-center gap-1">
+            <Lightbulb className="h-3 w-3" />
+            修改名称会自动更新提及关系，但不会修改章节内容
           </p>
         </div>
 

@@ -397,7 +397,15 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                                     const stateInfo = data.state ? `
                                         <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
-                                            <div style="font-weight: bold; color: #9333EA; margin-bottom: 4px;">📊 当前状态</div>
+                                            <div style="font-weight: bold; color: #9333EA; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <path d="M3 3v18h18"/>
+                                                    <path d="M18 17V9"/>
+                                                    <path d="M13 17V5"/>
+                                                    <path d="M8 17v-3"/>
+                                                </svg>
+                                                当前状态
+                                            </div>
                                             <div style="font-size: 12px; line-height: 1.6;">
                                                 ${data.state.level ? `<div><strong>等级:</strong> ${parseJsonField(data.state.level)}</div>` : ''}
                                                 ${data.state.personality ? `<div><strong>性格:</strong> ${parseJsonField(data.state.personality)}</div>` : ''}

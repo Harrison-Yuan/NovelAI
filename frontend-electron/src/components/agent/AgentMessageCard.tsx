@@ -9,7 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { TokenStats } from '../chat/TokenStats';
 import type { ChatMessage } from '@/types/chat.types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, FileText, Brain, Sparkles } from 'lucide-react';
 
 interface AgentMessageCardProps {
   message: ChatMessage;
@@ -105,8 +105,9 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 key={index}
                 className="flex items-start gap-2 text-xs border-l-2 border-blue-400 pl-2 py-1 bg-blue-50/50 dark:bg-blue-950/30 rounded-r"
               >
+                <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                 <span className="font-medium text-blue-600 dark:text-blue-400 shrink-0">
-                  📋 {event.agent}:
+                  {event.agent}:
                 </span>
                 <span className="text-gray-700 dark:text-gray-300">
                   {event.content}
@@ -121,8 +122,9 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 key={index}
                 className="flex items-start gap-2 text-xs border-l-2 border-purple-400 pl-2 py-1 bg-purple-50/50 dark:bg-purple-950/30 rounded-r"
               >
+                <Brain className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
                 <span className="font-medium text-purple-600 dark:text-purple-400 shrink-0">
-                  💭 {event.agent}:
+                  {event.agent}:
                 </span>
                 <span className="text-gray-700 dark:text-gray-300">
                   {event.content}

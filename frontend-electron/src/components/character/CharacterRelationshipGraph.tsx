@@ -19,7 +19,7 @@ import ReactFlow, {
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import * as d3 from 'd3'
-import { Plus, Download } from 'lucide-react'
+import { Plus, Download, Lightbulb } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Character } from './CharacterPanel'
 import type { CharacterRelationship } from '@/api/character-relationship.api'
@@ -764,7 +764,10 @@ export function CharacterRelationshipGraph({
           ))}
         </div>
         <div className="text-xs text-gray-500 border-t pt-2">
-          <div className="mb-1">💡 <span className="font-medium">优化提示：</span></div>
+          <div className="mb-1 flex items-center gap-1">
+            <Lightbulb className="h-3.5 w-3.5" />
+            <span className="font-medium">优化提示：</span>
+          </div>
           <ul className="space-y-1 ml-4 text-[10px]">
             <li>• 虚线表示弱关系（强度 &lt; 5）</li>
             <li>• 多条连线会自动分散避免重叠</li>

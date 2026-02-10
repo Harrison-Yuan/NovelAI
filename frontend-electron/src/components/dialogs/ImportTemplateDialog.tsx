@@ -6,7 +6,7 @@
 import { useState, useEffect } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Download, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
+import { Download, Loader2, AlertCircle, CheckCircle, Lightbulb } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { novelApi } from '@/api/novel.api'
 
@@ -197,7 +197,10 @@ export function ImportTemplateDialog({
               className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
             />
             <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
-              <p className="font-medium mb-1">💡 使用说明</p>
+              <p className="font-medium mb-1 flex items-center gap-1">
+                <Lightbulb className="h-3.5 w-3.5" />
+                使用说明
+              </p>
               <ol className="list-decimal list-inside space-y-1">
                 <li>在浏览器中打开在线平台模板页面并登录</li>
                 <li>按 F12 打开开发者工具，切换到 Network 标签</li>
