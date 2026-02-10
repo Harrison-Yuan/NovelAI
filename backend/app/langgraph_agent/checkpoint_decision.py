@@ -6,7 +6,7 @@ Checkpoint 读档时机判断逻辑
 from typing import Any, Dict, Tuple, AsyncGenerator
 from app.core.logging_config import get_logger
 from app.langgraph_agent.intent_classifier import classify_user_intent
-from app.langgraph_agent.sse_helper import sse_event
+# sse_event 已废弃，使用新的 SSE 系统
 
 logger = get_logger(__name__)
 

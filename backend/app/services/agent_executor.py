@@ -214,9 +214,7 @@ class AgentExecutor:
             set_content_stream_queue(content_queue)
             
             # 创建 SSE 事件队列
-            from app.langgraph_agent.sse_helper import set_sse_queue
             sse_queue = asyncio.Queue()
-            set_sse_queue(sse_queue)
             
             # 🔥 使用 SSEStreamManager 实现实时推送
             from app.langgraph_agent.sse_stream import SSEStreamManager

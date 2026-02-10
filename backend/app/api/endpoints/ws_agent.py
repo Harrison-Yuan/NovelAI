@@ -11,7 +11,6 @@ import asyncio
 from typing import Dict, Any, AsyncGenerator
 from datetime import datetime
 
-from app.streaming.websocket_manager import connection_manager
 from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
@@ -23,8 +22,7 @@ from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
-from app.langgraph_agent.sse_helper import sse_event
-from app.langgraph_agent.plan_approval_handler import handle_plan_approval
+from app.langgraph_agent.sse import SSEStreamService
 
 logger = get_logger(__name__)
 
@@ -224,12 +222,14 @@ def sanitize_for_json(data: Any) -> Any:
 def get_phase_from_node(node_name: str) -> str:
     """根据节点名称获取阶段"""
     phase_mapping = {
-        "analyze_intent": "analyzing",
-        "plan_tasks": "planning",
-        "execute_tools": "executing",
-        "review_results": "reviewing",
-        "dynamic_plan": "replanning",
-        "stream_output": "summarizing"
+        "supervisor": "routing",
+        "ghostwriter": "writing",
+        "architect": "planning",
+        "polisher": "polishing",
+        "lore_keeper": "researching",
+        "human_review": "reviewing",
+        "applier": "applying",
+        "output": "outputting"
     }
     return phase_mapping.get(node_name, "executing")
 
@@ -237,13 +237,15 @@ def get_phase_from_node(node_name: str) -> str:
 def get_phase_display(phase: str) -> str:
     """获取阶段的显示名称"""
     display_mapping = {
-        "analyzing": "🤔 分析您的请求",
-        "planning": "📋 规划任务",
-        "executing": "🔧 执行工具",
-        "reviewing": "👀 审查结果",
-        "replanning": "🔄 重新规划",
-        "summarizing": "📝 生成总结",
-        "reflecting": "💭 反思"
+        "routing": "🔀 路由中",
+        "writing": "✍️ 创作中",
+        "planning": "📋 规划中",
+        "polishing": "✨ 润色中",
+        "researching": "📚 查询设定",
+        "reviewing": "👀 等待审核",
+        "applying": "💾 应用更改",
+        "outputting": "📤 输出结果",
+        "executing": "🔧 执行中"
     }
     return display_mapping.get(phase, phase)
 
@@ -284,146 +286,22 @@ async def verify_websocket_token(token: str, db: Session) -> TokenUser:
         raise
 
 
-async def process_graph_event(
-    session_id: str,
-    event: Dict[str, Any]
-):
-    """
-    处理图事件并发送给客户端
-    
-    Args:
-        session_id: 会话 ID
-        event: 图节点输出事件
-    """
-    # 获取节点名称和输出
-    node_name = list(event.keys())[0]
-    node_output = event[node_name]
-    
-    logger.debug(f"Processing event from node: {node_name}")
-    
-    # 确保 node_output 是字典类型
-    if not isinstance(node_output, dict):
-        logger.warning(f"Node output is not a dict: {type(node_output)}, skipping")
-        return
-    
-    # 🔍 调试：记录节点输出的完整结构
-    logger.info(f"🔍 节点 {node_name} 输出结构:")
-    logger.info(f"   - 顶层keys: {list(node_output.keys())}")
-    
-    # 🔥 正确提取AgentState的core和runtime
-    core = node_output.get("core", {})
-    runtime = node_output.get("runtime", {})
-    
-    logger.info(f"   - core存在: {bool(core)}")
-    logger.info(f"   - runtime存在: {bool(runtime)}")
-    
-    # 根据节点输出发送不同类型的消息
-    
-    # 0. 思考过程（从runtime中获取）
-    current_thought = runtime.get("current_thought")
-    if current_thought:
-        await connection_manager.send_status(
-            session_id,
-            "thinking",
-            current_thought,
-            {"node": node_name}
-        )
-    
-    # 1. 流式输出文本块（从 runtime.output_buffer 中提取）
-    output_buffer = runtime.get("output_buffer", [])
-    
-    logger.info(f"   - output_buffer长度: {len(output_buffer)}")
-    
-    if output_buffer:
-        logger.info(f"📤 发送流式输出: {len(output_buffer)} 个chunks")
-        for chunk in output_buffer:
-            if chunk:  # 跳过空chunk
-                await connection_manager.stream_chunk(session_id, chunk)
-                # 添加小延迟以模拟打字效果
-                await asyncio.sleep(0.05)
-    else:
-        # 🔥 如果没有chunks，检查是否有final_output
-        final_output = core.get("final_output")
-        if final_output:
-            logger.info(f"📤 从final_output发送完整回复: {len(final_output)} 字符 (节点: {node_name})")
-            # 分块发送final_output
-            chunk_size = 50
-            for i in range(0, len(final_output), chunk_size):
-                chunk = final_output[i:i+chunk_size]
-                await connection_manager.stream_chunk(session_id, chunk)
-                await asyncio.sleep(0.05)
-    
-    # 2. 工具调用信息（从core中获取）
-    tasks = core.get("tasks", [])
-    if tasks:
-        for task in tasks:
-            if isinstance(task, dict) and task.get("status") in ["completed", "failed"]:
-                # 只发送已完成或失败的任务
-                await connection_manager.send_tool_call(
-                    session_id,
-                    task.get("tool_name", "unknown"),
-                    task.get("parameters", {}),
-                    status=task.get("status"),
-                    result={"message": task.get("result", "")}
-                )
-    
-    # 3. 工具执行结果（从core.task_results中获取）
-    task_results = core.get("task_results", {})
-    if task_results and isinstance(task_results, dict):
-        for task_id, result in task_results.items():
-            if isinstance(result, dict):
-                # 发送工具结果
-                await connection_manager.send_json(session_id, {
-                    "type": "tool_result",
-                    "content": {
-                        "tool": result.get("tool_name"),
-                        "success": result.get("success"),
-                        "data": result.get("data"),
-                        "error": result.get("error"),
-                        "message": result.get("message", "")
-                    },
-                    "timestamp": datetime.now().isoformat()
-                })
-                
-                logger.info(f"Sent tool_result: {result.get('tool_name')}, success={result.get('success')}")
-    
-    # 4. 状态更新（从runtime中获取）
-    intent = runtime.get("intent")
-    if intent:
-        await connection_manager.send_status(
-            session_id,
-            "analyzing",
-            f"意图类型: {intent.get('type', 'unknown')}",
-            {"intent": intent}
-        )
-    
-    plan = core.get("tasks")
-    if plan and node_name == "plan_tasks":
-        await connection_manager.send_status(
-            session_id,
-            "planning",
-            f"已规划 {len(plan)} 个任务",
-            {"tasks": len(plan)}
-        )
+# ==================== SSE Chat 端点 ====================
 
 
 # ==================== SSE Chat 端点 ====================
 
-async def async_sse_event_generator(
+async def sse_event_generator(
     user_input: str,
-    user_id: str,  # 6位UUID字符串
+    user_id: str,
     session_id: str,
     context_data: Dict[str, Any],
     db: Session
 ) -> AsyncGenerator[str, None]:
     """
-    异步 SSE 事件生成器（新架构）
+    SSE 事件生成器 - 使用新的统一 SSE 架构
     
-    🔥 核心改进：
-    1. 立即订阅事件总线
-    2. 提交后台任务执行 Agent
-    3. 从事件总线实时接收并推送事件
-    4. 不阻塞 API 线程
+    基于 LangGraph astream_events + 智能事件映射
     
     Args:
         user_input: 用户输入
@@ -435,124 +313,44 @@ async def async_sse_event_generator(
     Yields:
         SSE 格式的事件字符串
     """
-    from app.services.background_task_manager import get_task_manager
-    from app.services.agent_executor import get_agent_executor
-    
-    task_manager = get_task_manager()
-    agent_executor = get_agent_executor()
-    
-    # 🔥 立即订阅事件总线
-    event_queue = await task_manager.event_bus.subscribe(session_id)
+    from app.langgraph_agent.graph import get_agent_graph
     
     try:
         logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
         
-        # 🔥 用户消息的保存由 agent_executor.py 统一处理，避免重复保存
+        # 初始化 Graph
+        graph = get_agent_graph()
+        config = {"configurable": {"thread_id": session_id}}
         
-        # 🔥 定义事件回调函数
-        async def event_callback(event_type: str, event_data: dict):
-            """将事件推送到事件总线"""
-            await task_manager.event_bus.publish(session_id, {
-                "type": event_type,
-                "data": event_data,
-                "timestamp": datetime.now().isoformat()
-            })
+        # 准备输入
+        input_data = {
+            "messages": [{"role": "user", "content": user_input}],
+            "context": context_data
+        }
         
-        # 🔥 提交后台任务（立即返回，不等待）
-        # submit_task 会将 args/kwargs 传递给 task_func
-        # 注意：session_id 和 user_id 作为位置参数传给 submit_task，
-        # 然后 submit_task 会将剩余的参数传递给 agent_executor.execute
-        task_id = await task_manager.submit_task(
-            session_id,  # 给 submit_task 的 session_id
-            user_id,     # 给 submit_task 的 user_id
-            agent_executor.execute,  # task_func
-            # 以下是传递给 agent_executor.execute 的参数
-            user_input,  # 位置参数
-            user_id,     # 位置参数
-            session_id,  # 位置参数
-            context_data,  # 位置参数
-            db,  # 位置参数
-            event_callback  # 位置参数
-        )
+        # 🔥 使用新的 SSEStreamService
+        sse_service = SSEStreamService()
         
-        logger.info(f"🚀 后台任务已提交: task_id={task_id}, 开始监听事件...")
-        
-        # 🔥 从事件队列实时接收并推送事件
-        task_completed = False
-        
-        while not task_completed:
-            try:
-                # 等待事件（带超时）
-                event = await asyncio.wait_for(event_queue.get(), timeout=30.0)
-                
-                event_type = event.get("type")
-                event_data = event.get("data", {})
-                
-                # 检查是否是任务完成事件
-                if event_type in ["task_completed", "task_failed", "task_cancelled"]:
-                    task_completed = True
-                
-                # 🔥 转换为 SSE 格式并推送
-                if event_type == "task_submitted":
-                    yield sse_event("task_submitted", task_id=task_id, session_id=session_id)
-                
-                elif event_type == "task_started":
-                    yield sse_event("task_started", task_id=task_id, session_id=session_id)
-                
-                elif event_type == "task_completed":
-                    yield sse_event("task_completed", task_id=task_id, session_id=session_id)
-                
-                elif event_type == "task_failed":
-                    yield sse_event("error", error=event_data.get("error", "Unknown error"))
-                
-                elif event_type == "task_cancelled":
-                    yield sse_event("cancelled", reason="任务已取消")
-                
-                else:
-                    # 其他事件直接转发
-                    yield sse_event(event_type, **event_data)
-                
-            except asyncio.TimeoutError:
-                # 发送心跳
-                yield sse_event("heartbeat", timestamp=datetime.now().isoformat())
-                
-                # 检查任务状态
-                task = await task_manager.get_task(task_id)
-                if task and task.status.value in ["completed", "failed", "cancelled"]:
-                    logger.info(f"✅ 任务已完成: {task_id}, status={task.status.value}")
-                    task_completed = True
-                    break
+        # 流式执行并推送事件
+        async for sse_message in sse_service.stream_graph_events(
+            graph=graph,
+            input_data=input_data,
+            config=config
+        ):
+            yield sse_message
         
         logger.info(f"✅ SSE 流结束: session={session_id}")
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)
-        yield sse_event("error", error=str(e))
-    
-    finally:
-        # 取消订阅
-        await task_manager.event_bus.unsubscribe(session_id, event_queue)
-        logger.info(f"📡 SSE 连接已关闭: session={session_id}")
-
-
-async def sse_event_generator(
-    user_input: str,
-    user_id: str,
-    session_id: str,
-    context_data: Dict[str, Any],
-    db: Session
-) -> AsyncGenerator[str, None]:
-    """
-    SSE 事件生成器（旧版本 - 已弃用）
-    
-    ⚠️ 此函数已被 async_sse_event_generator 替代
-    保留用于向后兼容
-    """
-    logger.warning("⚠️ 使用了旧版 sse_event_generator，建议迁移到 async_sse_event_generator")
-    
-    # 转发到新版本
-    async for event in async_sse_event_generator(user_input, user_id, session_id, context_data, db):
-        yield event
+        from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
+        
+        error_event = SSEEventBuilder.error(
+            agent="System",
+            content=str(e),
+            error_type=type(e).__name__
+        )
+        yield format_sse_message(error_event)
 
 
 # ==================== SSE Chat 端点 ====================
@@ -597,9 +395,9 @@ async def chat_with_agent(
         
         logger.info(f"💬 Chat request: user={current_user.id}, session={session_id}")
         
-        # 🔥 使用新的异步架构
+        # 🔥 使用新的统一 SSE 架构
         return StreamingResponse(
-            async_sse_event_generator(
+            sse_event_generator(
                 user_input=user_input,
                 user_id=current_user.id,
                 session_id=session_id,
