@@ -17,10 +17,8 @@ from pydantic import BaseModel, Field
 from enum import Enum
 from langgraph.runtime import Runtime
 
-from app.langgraph_agent.state import AgentState, update_core, update_runtime
+from app.langgraph_agent.state import AgentState, update_core, update_runtime, WorkMode
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.mode_manager import ModeManager
-from app.langgraph_agent.state import WorkMode
 from app.langgraph_agent.sse import (
     push_stream,
     push_status,
@@ -318,7 +316,9 @@ async def supervisor_node(
     # 首次进入时切换到 EXECUTION 模式
     current_mode = core.get("work_mode", WorkMode.IDLE.value)
     if current_mode != WorkMode.EXECUTION.value:
-        await ModeManager.transition_to(WorkMode.EXECUTION, "Supervisor 开始动态决策")
+        # 推送模式切换状态
+        await push_status("Supervisor", "开始动态决策", phase="execution")
+        core["work_mode"] = WorkMode.EXECUTION.value
     
     # 构建消息
     system_prompt = _build_supervisor_prompt(state)
