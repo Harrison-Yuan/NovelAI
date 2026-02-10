@@ -22,7 +22,6 @@ import {
   type ArtifactEvent,
   type InterruptEvent,
   type ErrorEvent,
-  type CompleteEvent
 } from '@/types/sse.types'
 import type { ChatMessage } from '@/types/chat.types'
 
