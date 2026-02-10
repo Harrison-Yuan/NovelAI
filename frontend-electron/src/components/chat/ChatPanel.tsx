@@ -25,7 +25,6 @@ export function ChatPanel() {
   const {
     currentInput,
     setCurrentInput,
-    toggleChatPanel,
     createSession,
     currentSessionId,
     selectedModel,
@@ -40,22 +39,6 @@ export function ChatPanel() {
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
-  // 为历史消息添加折叠状态控制
-  const handleToggleThinking = (messageId: string) => {
-    setMessages(prev => prev.map(msg =>
-      msg.id === messageId
-        ? { ...msg, isThinkingCollapsed: !msg.isThinkingCollapsed }
-        : msg
-    ))
-  }
-
-  const handleTogglePlanning = (messageId: string) => {
-    setMessages(prev => prev.map(msg =>
-      msg.id === messageId
-        ? { ...msg, isPlanningCollapsed: !msg.isPlanningCollapsed }
-        : msg
-    ))
-  }
 
   const {
     currentMessage,
