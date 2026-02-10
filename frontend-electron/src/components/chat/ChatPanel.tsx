@@ -44,9 +44,8 @@ export function ChatPanel() {
     currentMessage,
     isStreaming,
     send,
-    reset
   } = useChatStream({
-    onMessageComplete: async (message) => {
+    onMessageComplete: async () => {
       // 消息完成后，重新加载会话历史以获取完整数据
       console.log('✅ 消息流式传输完成，重新加载会话历史...')
       

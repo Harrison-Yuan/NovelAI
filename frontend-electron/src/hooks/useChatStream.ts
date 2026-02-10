@@ -239,8 +239,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       }
 
       case EventType.COMPLETE: {
-        const completeEvent = event as CompleteEvent
-        
         // 完成消息
         if (currentMessage) {
           const completedMessage: ChatMessage = {

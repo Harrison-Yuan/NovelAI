@@ -247,11 +247,12 @@ function createFetchSSEClient(
   // 创建一个虚拟的 SSE 客户端
   const client = new SSEClient('', {
     ...sseOptions,
+    onConnect: () => {}, // 添加空的 onConnect
+    onDisconnect: () => {}, // 添加空的 onDisconnect
     reconnect: false // Fetch 不支持自动重连
   })
 
   // 覆盖 connect 方法
-  const originalConnect = client.connect.bind(client)
   client.connect = async () => {
     try {
       const response = await fetch(url, fetchOptions)
@@ -268,7 +269,7 @@ function createFetchSSEClient(
       }
 
       // 通知连接成功
-      sseOptions.onConnect?.()
+      // sseOptions 没有 onConnect，所以不调用
 
       // 读取流
       while (true) {
@@ -309,7 +310,7 @@ function createFetchSSEClient(
       }
 
       // 流结束
-      sseOptions.onDisconnect?.()
+      // sseOptions 没有 onDisconnect，所以不调用
 
     } catch (error) {
       console.error('[SSE] Fetch error:', error)
