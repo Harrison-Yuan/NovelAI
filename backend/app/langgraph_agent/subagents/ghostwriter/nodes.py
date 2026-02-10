@@ -229,10 +229,13 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
         logger.info(f"✅ Ghostwriter [refine] 完成，{refined_len} 字符（原 {original_len}，变化 {change_ratio:.0%}）")
         await push_internal_thought("ghostwriter", "refine_done", f"修改完成，{refined_len} 字（变化 {change_ratio:.0%}）")
-        return {"draft": refined}
+        
+        # 🔥 关键修复：递增 iteration，防止死循环
+        return {"draft": refined, "iteration": iteration + 1}
     except Exception as e:
         logger.error(f"❌ Ghostwriter [refine] 失败: {e}")
-        return {}  # 保留原 draft
+        # 失败时也要递增 iteration，避免无限重试
+        return {"iteration": iteration + 1}
 
 
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
