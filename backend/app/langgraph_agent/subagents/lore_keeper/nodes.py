@@ -119,7 +119,13 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
 
 
 async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
-    """Observe 节点：分析已有查询结果，决定是否需要更多查询"""
+    """Observe 节点：分析已有查询结果，决定是否需要更多查询
+    
+    🔥 优化策略：
+    1. 如果第一轮查询成功，直接完成（不浪费资源）
+    2. 只有在查询失败或明确需要补充时才继续
+    3. 最多 2 轮迭代（降低资源消耗）
+    """
     instruction = state.get("instruction", "")
     tool_results = state.get("tool_results", [])
     iteration = state.get("iteration", 0)
@@ -129,14 +135,30 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
     logger.info(f"👀 LoreKeeper [observe]: 分析 {len(tool_results)} 条查询结果...")
     await push_thought("LoreKeeper", f"正在分析查询结果（已完成 {len(tool_results)} 条查询）...")
 
+    # 🔥 优化1：达到最大迭代次数，强制完成
     if iteration >= max_iterations:
         logger.warning(f"⚠️ 迭代次数已达上限 ({iteration}/{max_iterations})，强制完成")
         return {"needs_more": False}
 
     success_count = sum(1 for r in tool_results if r.get("success"))
+    
+    # 🔥 优化2：如果没有任何成功的查询，且未达上限，继续尝试
     if success_count == 0 and iteration < max_iterations:
+        logger.info("⚠️ 所有查询都失败，需要重新规划")
         return {"needs_more": True}
+    
+    # 🔥 优化3：如果第一轮就查询成功，直接完成（节省资源）
+    if iteration == 1 and success_count > 0:
+        logger.info(f"✅ 第一轮查询成功（{success_count} 个结果），直接完成")
+        return {"needs_more": False}
+    
+    # 🔥 优化4：如果已经有 2 轮或以上，且有成功结果，直接完成
+    if iteration >= 2 and success_count > 0:
+        logger.info(f"✅ 已完成 {iteration} 轮查询，有 {success_count} 个成功结果，直接完成")
+        return {"needs_more": False}
 
+    # 🔥 只有在特殊情况下才使用 LLM 判断（节省资源）
+    # 例如：第一轮查询部分成功，可能需要补充
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
 
@@ -167,7 +189,7 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
         response = await llm.chat(messages, temperature=0.1, max_tokens=200)
         answer = response.content.strip()
         needs_more = "需要更多" in answer or "不够" in answer or "不足" in answer
-        logger.info(f"✅ LoreKeeper [observe] 判断: {'需要更多查询' if needs_more else '结果已足够'}")
+        logger.info(f"✅ LoreKeeper [observe] LLM判断: {'需要更多查询' if needs_more else '结果已足够'}")
         return {"needs_more": needs_more}
     except Exception as e:
         logger.error(f"❌ LoreKeeper [observe] 失败: {e}")
