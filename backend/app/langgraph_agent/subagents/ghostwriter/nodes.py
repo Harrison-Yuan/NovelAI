@@ -200,8 +200,8 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
         critic_feedback = "\n\n".join(feedback_parts)
 
         logger.info(f"✅ Ghostwriter [critic] 评分: {overall}/100")
-        await push_internal_thought(
-            "ghostwriter", "critic_score",
+        await push_thought(
+            "Ghostwriter",
             f"评分: {overall}/100 | {'通过 ✅' if overall >= 85 else '需修改 ✏️'}"
         )
 
@@ -284,8 +284,8 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     iteration = state.get("iteration", 0)
 
     logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{len(draft)} 字，评分 {critic_score}，{iteration} 轮")
-    await push_internal_thought(
-        "ghostwriter", "result",
+    await push_thought(
+        "Ghostwriter",
         f"创作完成：{len(draft)} 字，评分 {critic_score}/100，经过 {iteration} 轮迭代"
     )
     return {"final_result": draft}

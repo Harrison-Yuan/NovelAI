@@ -333,7 +333,7 @@ async def supervisor_node(
     llm = get_llm_provider(model)
     
     # 推送状态
-    await push_status("deciding", "🤵 Supervisor 正在决策...")
+    await push_status("Supervisor", "🤵 Supervisor 正在决策...")
     
     try:
         # 调用 LLM 获取结构化决策

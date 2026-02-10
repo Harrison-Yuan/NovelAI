@@ -69,6 +69,14 @@ export interface ChatMessage {
     timestamp: string
   }>
 
+  // 流式内容记录（用于时间线展示）
+  stream_records?: Array<{
+    id: string
+    agent: string
+    content: string
+    timestamp: string
+  }>
+
   // 任务审核数据
   taskReviewRequest?: {
     step_index: number

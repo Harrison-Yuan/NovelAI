@@ -44,6 +44,7 @@ export function ChatPanel() {
     currentMessage,
     isStreaming,
     send,
+    cancel: cancelStream,
   } = useChatStream({
     onMessageComplete: async () => {
       // 消息完成后，重新加载会话历史以获取完整数据
@@ -294,7 +295,12 @@ export function ChatPanel() {
 
     setIsCancelling(true)
     try {
+      // 1. 断开前端 SSE 连接
+      cancelStream()
+      
+      // 2. 通知后端取消
       await chatApi.cancelSession(currentSessionId)
+      
       toast({
         title: '已取消',
         description: '当前操作已取消',

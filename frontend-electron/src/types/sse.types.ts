@@ -78,8 +78,7 @@ export interface ThoughtEvent extends SSEEvent {
  */
 export interface StreamEvent extends SSEEvent {
   type: EventType.STREAM
-  delta: string
-  content_type?: "text" | "code" | "markdown"
+  content: string  // 后端使用 content 字段
   metadata?: Record<string, any>
 }
 

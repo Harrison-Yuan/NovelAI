@@ -1,10 +1,10 @@
 /**
- * Agent 消息卡片 - 简化版本
+ * Agent 消息卡片 - 时间线式展示
  * 
- * 基于新的 SSE 架构，只显示核心内容
+ * 按时间顺序穿插显示 Agent 执行过程和内容
  */
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { TokenStats } from '../chat/TokenStats';
@@ -14,6 +14,15 @@ import { Loader2 } from 'lucide-react';
 interface AgentMessageCardProps {
   message: ChatMessage;
 }
+
+// 时间线事件类型
+type TimelineEvent = {
+  type: 'status' | 'thought' | 'content';
+  timestamp: string;
+  agent?: string;
+  content: string;
+  thoughtType?: string;
+};
 
 export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) => {
   const {
@@ -26,47 +35,121 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
     cache_hit_tokens = 0,
     cache_hit_rate = 0,
     tokens_saved = 0,
+    subagent_logs = [],
+    internal_thoughts = [],
+    stream_records = [],
   } = message;
 
-  // 如果没有内容，不显示
-  if (!content && !isStreaming) {
+  // 🔥 合并所有事件并按时间排序
+  const timeline = useMemo(() => {
+    const events: TimelineEvent[] = [];
+
+    // 添加 subagent 日志
+    subagent_logs.forEach(log => {
+      events.push({
+        type: 'status',
+        timestamp: log.timestamp,
+        agent: log.subagent_display || log.subagent_type,
+        content: log.summary || ''
+      });
+    });
+
+    // 添加内部思考
+    internal_thoughts.forEach(thought => {
+      events.push({
+        type: 'thought',
+        timestamp: thought.timestamp,
+        agent: thought.subagent,
+        content: thought.content,
+        thoughtType: thought.thought_type
+      });
+    });
+
+    // 🔥 添加流式内容记录（按时间穿插）
+    stream_records.forEach(record => {
+      events.push({
+        type: 'content',
+        timestamp: record.timestamp,
+        agent: record.agent,
+        content: record.content
+      });
+    });
+
+    // 按时间排序
+    return events.sort((a, b) => 
+      new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+    );
+  }, [subagent_logs, internal_thoughts, stream_records]);
+
+  // 如果没有任何内容，不显示
+  if (timeline.length === 0 && !isStreaming) {
     return null;
   }
 
   return (
     <div className="px-4 py-3 message-fade-in">
-      <div className="w-full space-y-3 message-animate-assistant">
+      <div className="w-full space-y-2 message-animate-assistant">
         {/* 流式状态指示器 */}
-        {isStreaming && !content && (
+        {isStreaming && timeline.length === 0 && (
           <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg px-3 py-2">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>AI 正在思考...</span>
           </div>
         )}
 
-        {/* 内容输出 */}
-        {content && (
-          <div>
-            {isStreaming ? (
-              /* 流式输出：纯文本渲染 */
-              <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
-                {content}
-                <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
+        {/* 🔥 时间线式展示 */}
+        {timeline.map((event, index) => {
+          if (event.type === 'status') {
+            return (
+              <div
+                key={index}
+                className="flex items-start gap-2 text-xs border-l-2 border-blue-400 pl-2 py-1 bg-blue-50/50 dark:bg-blue-950/30 rounded-r"
+              >
+                <span className="font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                  📋 {event.agent}:
+                </span>
+                <span className="text-gray-700 dark:text-gray-300">
+                  {event.content}
+                </span>
               </div>
-            ) : (
-              /* 流式结束：Markdown 渲染 */
-              <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:font-semibold prose-h1:text-lg prose-h2:text-base prose-h3:text-sm prose-h1:my-2 prose-h2:my-1.5 prose-h3:my-1">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {content}
-                </ReactMarkdown>
+            );
+          }
+
+          if (event.type === 'thought') {
+            return (
+              <div
+                key={index}
+                className="flex items-start gap-2 text-xs border-l-2 border-purple-400 pl-2 py-1 bg-purple-50/50 dark:bg-purple-950/30 rounded-r"
+              >
+                <span className="font-medium text-purple-600 dark:text-purple-400 shrink-0">
+                  💭 {event.agent}:
+                </span>
+                <span className="text-gray-700 dark:text-gray-300">
+                  {event.content}
+                </span>
               </div>
-            )}
-          </div>
-        )}
+            );
+          }
+
+          if (event.type === 'content') {
+            return (
+              <div key={index} className="pl-2">
+                <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
+                  {event.content}
+                  {isStreaming && index === timeline.length - 1 && (
+                    <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          return null;
+        })}
 
         {/* 时间戳和 Token 统计 */}
-        {!isStreaming && (
-          <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60 flex-wrap">
+        {!isStreaming && timeline.length > 0 && (
+          <div className="flex items-center gap-3 text-[10px] text-muted-foreground/60 flex-wrap pt-2">
             <span>{new Date(timestamp).toLocaleTimeString()}</span>
             <TokenStats
               tokens_used={tokens_used}

@@ -53,6 +53,16 @@ interface ThoughtRecord {
 }
 
 /**
+ * 流式内容记录
+ */
+interface StreamRecord {
+  id: string
+  agent: AgentType
+  content: string
+  timestamp: string
+}
+
+/**
  * Artifact 记录
  */
 interface ArtifactRecord {
@@ -73,6 +83,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   // 思考记录列表
   const [thoughts, setThoughts] = useState<ThoughtRecord[]>([])
   
+  // 流式内容记录列表
+  const [streamRecords, setStreamRecords] = useState<StreamRecord[]>([])
+  
   // Artifact 列表
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
   
@@ -91,6 +104,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   // Refs
   const messageIdRef = useRef<string>('')
   const sessionIdRef = useRef<string>('')
+  const sseClientRef = useRef<any>(null)  // 保存 SSE 客户端引用
 
   /**
    * 处理 SSE 事件
@@ -103,13 +117,32 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const statusEvent = event as StatusEvent
         
         // 添加状态记录
-        setAgentStatuses(prev => [...prev, {
+        const newStatus = {
           agent: statusEvent.agent,
           phase: statusEvent.phase || 'unknown',
           content: statusEvent.content,
           progress: statusEvent.progress,
           timestamp: statusEvent.timestamp
-        }])
+        }
+        
+        setAgentStatuses(prev => {
+          const updated = [...prev, newStatus]
+          
+          // 🔥 实时更新 currentMessage 的 subagent_logs
+          setCurrentMessage(current => current ? {
+            ...current,
+            subagent_logs: updated.map(status => ({
+              type: 'end' as const,
+              subagent_type: status.agent,
+              subagent_display: status.agent,
+              success: true,
+              summary: status.content,
+              timestamp: status.timestamp
+            }))
+          } : null)
+          
+          return updated
+        })
         
         // 如果是第一个事件，初始化消息
         if (!messageIdRef.current) {
@@ -122,11 +155,20 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             content: '',
             timestamp: statusEvent.timestamp,
             isStreaming: true,
-            session_id: sessionIdRef.current
+            session_id: sessionIdRef.current,
+            subagent_logs: [{
+              type: 'end' as const,
+              subagent_type: newStatus.agent,
+              subagent_display: newStatus.agent,
+              success: true,
+              summary: newStatus.content,
+              timestamp: newStatus.timestamp
+            }]
           })
           
           setIsStreaming(true)
         }
+        
         break
       }
 
@@ -134,27 +176,62 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const thoughtEvent = event as ThoughtEvent
         
         // 添加思考记录
-        setThoughts(prev => [...prev, {
+        const newThought = {
           id: `thought_${Date.now()}_${Math.random()}`,
           agent: thoughtEvent.agent,
           content: thoughtEvent.content,
           thought_type: thoughtEvent.thought_type || 'reasoning',
           timestamp: thoughtEvent.timestamp
-        }])
+        }
+        
+        setThoughts(prev => {
+          const updated = [...prev, newThought]
+          
+          // 🔥 实时更新 currentMessage 的 internal_thoughts
+          setCurrentMessage(current => current ? {
+            ...current,
+            internal_thoughts: updated.map(thought => ({
+              subagent: thought.agent,
+              thought_type: thought.thought_type,
+              content: thought.content,
+              timestamp: thought.timestamp
+            }))
+          } : null)
+          
+          return updated
+        })
         break
       }
 
       case EventType.STREAM: {
         const streamEvent = event as StreamEvent
         
-        // 累积流式内容
-        setStreamContent(prev => prev + streamEvent.delta)
+        // 🔥 记录流式内容（用于时间线展示）
+        const newStreamRecord = {
+          id: `stream_${Date.now()}_${Math.random()}`,
+          agent: streamEvent.agent,
+          content: streamEvent.content,
+          timestamp: streamEvent.timestamp
+        }
         
-        // 更新消息内容
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          content: prev.content + streamEvent.delta
-        } : null)
+        setStreamRecords(prev => {
+          const updated = [...prev, newStreamRecord]
+          
+          // 累积流式内容
+          const accumulatedContent = updated.map(r => r.content).join('')
+          setStreamContent(accumulatedContent)
+          
+          // 🔥 实时更新 currentMessage
+          setCurrentMessage(current => current ? {
+            ...current,
+            content: accumulatedContent,
+            // 🔥 添加流式记录到 subagent_logs（用于时间线展示）
+            stream_records: updated
+          } : null)
+          
+          return updated
+        })
+        
         break
       }
 
@@ -244,7 +321,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             ...currentMessage,
             isStreaming: false,
             content: streamContent || currentMessage.content,
-            // 添加元数据
+            // 🔥 添加完整的元数据（包含 stream_records）
             subagent_logs: agentStatuses.map(status => ({
               type: 'end' as const,
               subagent_type: status.agent,
@@ -258,6 +335,12 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               thought_type: thought.thought_type,
               content: thought.content,
               timestamp: thought.timestamp
+            })),
+            stream_records: streamRecords.map(record => ({
+              id: record.id,
+              agent: record.agent,
+              content: record.content,
+              timestamp: record.timestamp
             }))
           }
           
@@ -290,6 +373,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setCurrentMessage(null)
       setAgentStatuses([])
       setThoughts([])
+      setStreamRecords([])
       setArtifacts([])
       setInterruptRequest(null)
       setStreamContent('')
@@ -320,6 +404,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
       )
 
+      // 保存客户端引用
+      sseClientRef.current = client
+
       // 连接
       client.connect()
 
@@ -335,12 +422,37 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   }, [handleSSEEvent, options])
 
   /**
+   * 取消当前请求
+   */
+  const cancel = useCallback(() => {
+    // 断开 SSE 连接
+    if (sseClientRef.current) {
+      try {
+        sseClientRef.current.disconnect()
+        console.log('[SSE] Connection cancelled')
+      } catch (error) {
+        console.error('[SSE] Failed to disconnect:', error)
+      }
+      sseClientRef.current = null
+    }
+
+    // 重置状态
+    setIsStreaming(false)
+    setError(null)
+  }, [])
+
+  /**
    * 重置状态
    */
   const reset = useCallback(() => {
+    // 先取消连接
+    cancel()
+    
+    // 清空所有状态
     setCurrentMessage(null)
     setAgentStatuses([])
     setThoughts([])
+    setStreamRecords([])
     setArtifacts([])
     setInterruptRequest(null)
     setStreamContent('')
@@ -348,13 +460,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     setIsStreaming(false)
     messageIdRef.current = ''
     sessionIdRef.current = ''
-  }, [])
+  }, [cancel])
 
   return {
     // 核心状态
     currentMessage,
     agentStatuses,
     thoughts,
+    streamRecords,
     artifacts,
     interruptRequest,
     streamContent,
@@ -363,6 +476,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
     // 方法
     send,
+    cancel,
     reset
   }
 }

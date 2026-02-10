@@ -293,6 +293,118 @@ class SSEStreamService:
                 logger.error(f"❌ SSE 流生成失败: {e}")
                 break
     
+    async def stream_graph_events(
+        self,
+        graph,
+        input_data: Optional[Dict],
+        config: Dict
+    ) -> AsyncGenerator[str, None]:
+        """
+        流式执行图并返回 SSE 事件
+        
+        整合自动映射和手动推送的事件
+        
+        Args:
+            graph: LangGraph 图实例
+            input_data: 输入数据
+            config: 配置
+            
+        Yields:
+            格式化的 SSE 消息字符串
+        """
+        try:
+            # 🔥 启动后台任务执行图
+            graph_task = asyncio.create_task(
+                self._execute_graph_with_mapping(graph, input_data, config)
+            )
+            
+            # 🔥 从队列中读取事件（包含自动映射和手动推送的事件）
+            while True:
+                try:
+                    # 从队列获取事件
+                    sse_msg = await asyncio.wait_for(
+                        self.queue.get(),
+                        timeout=0.5
+                    )
+                    
+                    # None 表示结束
+                    if sse_msg is None:
+                        break
+                    
+                    yield sse_msg
+                
+                except asyncio.TimeoutError:
+                    # 超时检查是否完成
+                    if self.graph_done and self.queue.empty():
+                        break
+                    continue
+            
+            # 等待图执行完成
+            await graph_task
+            
+            # 🔥 推送完成事件
+            complete_event = SSEEventBuilder.complete(
+                agent="Supervisor",
+                content="任务完成",
+                success=True
+            )
+            yield format_sse_message(complete_event)
+            
+        except Exception as e:
+            logger.error(f"❌ 图执行失败: {e}", exc_info=True)
+            
+            # 推送错误事件
+            error_event = SSEEventBuilder.error(
+                agent="Supervisor",
+                content=f"执行失败: {str(e)}",
+                error_type=type(e).__name__
+            )
+            yield format_sse_message(error_event)
+        
+        finally:
+            # 清理队列
+            reset_sse_queue()
+    
+    async def _execute_graph_with_mapping(
+        self,
+        graph,
+        input_data: Optional[Dict],
+        config: Dict
+    ):
+        """
+        后台任务：执行图并映射事件
+        
+        将 LangGraph 事件和手动推送的事件都放入队列
+        """
+        try:
+            # 🔥 创建事件流生成器
+            async def event_stream():
+                async for event in graph.astream_events(
+                    input_data,
+                    config=config,
+                    version="v2"
+                ):
+                    yield event
+            
+            # 🔥 通过 mapper 转换为 SSE 事件并放入队列
+            async for sse_msg in self.mapper.map_events(event_stream()):
+                await self.queue.put(sse_msg)
+            
+        except Exception as e:
+            logger.error(f"❌ 图执行失败: {e}", exc_info=True)
+            
+            # 推送错误事件到队列
+            error_event = SSEEventBuilder.error(
+                agent="Supervisor",
+                content=f"执行失败: {str(e)}",
+                error_type=type(e).__name__
+            )
+            await self.queue.put(format_sse_message(error_event))
+        
+        finally:
+            self.graph_done = True
+            await self.queue.put(None)  # 结束标记
+    
     async def cleanup(self):
         """清理资源"""
         for task in self._tasks:

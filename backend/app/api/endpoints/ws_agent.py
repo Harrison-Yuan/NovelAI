@@ -314,19 +314,56 @@ async def sse_event_generator(
         SSE 格式的事件字符串
     """
     from app.langgraph_agent.graph import get_agent_graph
+    from app.langgraph_agent.state import create_initial_state, NovelContext
+    
+    # 🔥 用于收集完整的响应数据
+    collected_events = {
+        "subagent_logs": [],
+        "internal_thoughts": [],
+        "stream_records": [],
+        "content": "",
+        "tokens_used": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+    }
     
     try:
         logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
         
+        # 🔥 保存用户消息
+        project_context.save_chat_message(session_id, {
+            "role": "user",
+            "content": user_input,
+            "timestamp": datetime.now().isoformat()
+        })
+        
+        # 🔥 构建小说上下文
+        novel_context = NovelContext(
+            work_id=context_data.get('work_id', ''),
+            user_id=user_id,
+            current_chapter=context_data.get('current_chapter'),
+            current_position=context_data.get('current_position'),
+            selected_text=context_data.get('selected_text'),
+            characters=context_data.get('characters', []),
+            outline=context_data.get('outline'),
+            worldbuilding=context_data.get('worldbuilding'),
+            writing_style=context_data.get('writing_style'),
+            novel_genre=context_data.get('novel_genre'),
+            model=context_data.get('model')
+        )
+        
+        # 🔥 创建初始状态（使用正确的状态结构）
+        initial_state = create_initial_state(
+            user_input=user_input,
+            user_id=user_id,
+            session_id=session_id,
+            context=novel_context,
+            max_iterations=10
+        )
+        
         # 初始化 Graph
         graph = get_agent_graph()
-        config = {"configurable": {"thread_id": session_id}}
-        
-        # 准备输入
-        input_data = {
-            "messages": [{"role": "user", "content": user_input}],
-            "context": context_data
-        }
+        config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
         
         # 🔥 使用新的 SSEStreamService
         sse_service = SSEStreamService()
@@ -334,19 +371,74 @@ async def sse_event_generator(
         # 流式执行并推送事件
         async for sse_message in sse_service.stream_graph_events(
             graph=graph,
-            input_data=input_data,
+            input_data=initial_state,
             config=config
         ):
+            # 🔥 解析事件并收集数据
+            try:
+                # 提取事件类型和数据
+                lines = sse_message.strip().split('\n')
+                event_type = None
+                event_data = None
+                
+                for line in lines:
+                    if line.startswith('event: '):
+                        event_type = line[7:].strip()
+                    elif line.startswith('data: '):
+                        event_data = json.loads(line[6:])
+                
+                # 收集不同类型的事件
+                if event_type == 'status' and event_data:
+                    collected_events["subagent_logs"].append({
+                        "type": "end",
+                        "subagent_type": event_data.get("agent"),
+                        "subagent_display": event_data.get("agent"),
+                        "success": True,
+                        "summary": event_data.get("content"),
+                        "timestamp": event_data.get("timestamp")
+                    })
+                elif event_type == 'thought' and event_data:
+                    collected_events["internal_thoughts"].append({
+                        "subagent": event_data.get("agent"),
+                        "thought_type": event_data.get("metadata", {}).get("thought_type", "reasoning"),
+                        "content": event_data.get("content"),
+                        "timestamp": event_data.get("timestamp")
+                    })
+                elif event_type == 'stream' and event_data:
+                    collected_events["stream_records"].append({
+                        "id": f"stream_{len(collected_events['stream_records'])}",
+                        "agent": event_data.get("agent"),
+                        "content": event_data.get("content"),
+                        "timestamp": event_data.get("timestamp")
+                    })
+                    collected_events["content"] += event_data.get("content", "")
+            except Exception as parse_error:
+                logger.warning(f"解析SSE事件失败: {parse_error}")
+            
             yield sse_message
         
         logger.info(f"✅ SSE 流结束: session={session_id}")
+        
+        # 🔥 保存 AI 回复（包含完整的结构化数据）
+        project_context.save_chat_message(session_id, {
+            "role": "assistant",
+            "content": collected_events["content"],
+            "timestamp": datetime.now().isoformat(),
+            "subagent_logs": collected_events["subagent_logs"],
+            "internal_thoughts": collected_events["internal_thoughts"],
+            "stream_records": collected_events["stream_records"],
+            "tokens_used": collected_events["tokens_used"],
+            "prompt_tokens": collected_events["prompt_tokens"],
+            "completion_tokens": collected_events["completion_tokens"],
+        })
+        logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, {len(collected_events['subagent_logs'])} 个步骤")
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
         
         error_event = SSEEventBuilder.error(
-            agent="System",
+            agent="Supervisor",
             content=str(e),
             error_type=type(e).__name__
         )
