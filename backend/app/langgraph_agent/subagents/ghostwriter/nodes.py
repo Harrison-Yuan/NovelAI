@@ -34,7 +34,10 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     2. 从 outline（architect_scratchpad）作为 Beat 参照
     3. 动态注入文风设定（从 novel_context）
     4. 如果有前文内容，添加续写衔接段
+    5. 🔥 从 instruction 中提取用户指定的字数要求
     """
+    import re
+    
     instruction = state.get("instruction", "")
     lore_context = state.get("lore_context", "")
     outline = state.get("outline", "")
@@ -65,6 +68,27 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
         if prev_tail:
             continuation_context = f"\n## 前文衔接（续写请自然衔接以下内容）\n...{prev_tail[-500:]}\n"
 
+    # 🔥 提取用户指定的字数要求
+    target_word_count = None
+    word_count_patterns = [
+        r'(\d+)\s*字',  # "2000字"
+        r'字数[：:]\s*(\d+)',  # "字数：2000"
+        r'控制在\s*(\d+)\s*字',  # "控制在2000字"
+        r'(\d+)\s*words?',  # "2000 words"
+    ]
+    
+    for pattern in word_count_patterns:
+        match = re.search(pattern, instruction, re.IGNORECASE)
+        if match:
+            target_word_count = int(match.group(1))
+            logger.info(f"📏 从指令中提取字数要求: {target_word_count} 字")
+            break
+    
+    # 如果没有提取到，使用默认值 3000
+    if target_word_count is None:
+        target_word_count = 3000
+        logger.info(f"📏 使用默认字数: {target_word_count} 字")
+
     # 填充 prompt 模板
     system_prompt = DRAFT_SYSTEM_PROMPT.format(
         instruction=instruction,
@@ -73,19 +97,34 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
         style_context=style_context,
         continuation_context=continuation_context
     )
+    
+    # 🔥 动态替换硬编码的字数要求
+    system_prompt = re.sub(
+        r'目标字数：.*?（按照大纲的预估字数）',
+        f'目标字数：{target_word_count} 字（严格控制，不要超出±10%）',
+        system_prompt
+    )
 
     messages = [
         Message(role="system", content=system_prompt),
-        Message(role="user", content="请开始创作。直接输出小说正文内容，不要输出分析或大纲。")
+        Message(role="user", content=f"请开始创作。直接输出小说正文内容，不要输出分析或大纲。\n\n⚠️ 重要：严格控制字数在 {target_word_count} 字左右（误差不超过±10%）。")
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.8, max_tokens=6000)
+        # 🔥 根据目标字数动态调整 max_tokens（中文约 1.5 tokens/字）
+        max_tokens = min(int(target_word_count * 2), 8000)
+        
+        response = await llm.chat(messages, temperature=0.8, max_tokens=max_tokens)
         draft = response.content.strip()
         word_count = len(draft)
+        
+        # 检查字数是否符合要求
+        deviation = abs(word_count - target_word_count) / target_word_count
+        if deviation > 0.2:  # 超出20%
+            logger.warning(f"⚠️ 字数偏差较大: 目标 {target_word_count} 字，实际 {word_count} 字（偏差 {deviation:.0%}）")
 
-        logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 字符")
-        await push_internal_thought("ghostwriter", "draft_done", f"初稿完成，{word_count} 字")
+        logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 字符（目标 {target_word_count}）")
+        await push_internal_thought("ghostwriter", "draft_done", f"初稿完成，{word_count} 字（目标 {target_word_count}）")
         return {"draft": draft, "iteration": iteration + 1}
     except Exception as e:
         logger.error(f"❌ Ghostwriter [draft] 失败: {e}")
