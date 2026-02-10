@@ -93,11 +93,15 @@ class LangSmithDebugger:
                 print("\n❌ 错误:")
                 print(f"  {run.error}")
             
-            # 获取子运行
-            child_runs = list(self.client.list_runs(
-                project_name=self.project_name,
-                filter=f'parent_run_id = "{run_id}"'
-            ))
+            # 获取子运行 (使用 parent_run 参数避免 filter 转义问题)
+            try:
+                child_runs = list(self.client.list_runs(
+                    project_name=self.project_name,
+                    parent_run=run_id
+                ))
+            except Exception as e:
+                print(f"⚠️ 无法获取子运行: {e}")
+                child_runs = []
             
             if child_runs:
                 print(f"\n📊 子运行 ({len(child_runs)} 个):")
@@ -142,11 +146,15 @@ class LangSmithDebugger:
             if duration > 60:
                 issues.append(f"⏱️ 执行时间过长: {duration:.1f}秒")
         
-        # 检查子运行
-        child_runs = list(self.client.list_runs(
-            project_name=self.project_name,
-            filter=f'parent_run_id = "{run_id}"'
-        ))
+        # 检查子运行 (使用 parent_run 参数避免 filter 转义问题)
+        try:
+            child_runs = list(self.client.list_runs(
+                project_name=self.project_name,
+                parent_run=run_id
+            ))
+        except Exception as e:
+            print(f"⚠️ 无法获取子运行: {e}")
+            child_runs = []
         
         # 检查重复调用
         node_calls = {}
