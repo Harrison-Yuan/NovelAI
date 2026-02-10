@@ -52,11 +52,13 @@ from app.langgraph_agent.nodes import (
     # 输出层
     output_node,
 )
-# 🔥 子图工厂函数（替代旧的 SubagentRegistry）
-from app.langgraph_agent.subagents.lore_keeper_subagent import get_lore_keeper_graph
-from app.langgraph_agent.subagents.ghostwriter_subagent import get_ghostwriter_graph
-from app.langgraph_agent.subagents.architect_subagent import get_architect_graph
-from app.langgraph_agent.subagents.polisher_subagent import get_polisher_graph
+# 🔥 子图工厂函数（从子目录导入）
+from app.langgraph_agent.subagents import (
+    get_lore_keeper_graph,
+    get_ghostwriter_graph,
+    get_architect_graph,
+    get_polisher_graph,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

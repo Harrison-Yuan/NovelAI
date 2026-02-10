@@ -78,6 +78,12 @@ def _build_supervisor_prompt(state: AgentState) -> str:
     subagent_results = core.get("subagent_results", [])
     supervisor_history = core.get("supervisor_history", [])
     
+    # 🔥 新增：Scratchpad 数据感知
+    lore_scratchpad = core.get("lore_scratchpad", "")
+    architect_scratchpad = core.get("architect_scratchpad", "")
+    draft_scratchpad = core.get("draft_scratchpad", "")
+    polisher_scratchpad = core.get("polisher_scratchpad", "")
+    
     # 已完成的结果摘要
     results_section = ""
     failed_workers = []  # 🔥 记录失败的 Worker
@@ -94,6 +100,47 @@ def _build_supervisor_prompt(state: AgentState) -> str:
             if not success and error:
                 results_section += f"   错误: {truncate_string(error, 80)}\n"
                 failed_workers.append(worker)
+    
+    # 🔥 新增：Scratchpad 数据摘要
+    scratchpad_section = "\n## 📦 当前 Scratchpad 数据（专家已产出的资料）\n"
+    scratchpad_items = []
+    
+    if lore_scratchpad and len(lore_scratchpad.strip()) > 0:
+        word_count = len(lore_scratchpad)
+        preview = truncate_string(lore_scratchpad, 100)
+        scratchpad_items.append(f"- **LoreKeeper 资料**: ✅ 已有 {word_count} 字设定资料\n  预览: {preview}")
+    else:
+        scratchpad_items.append("- **LoreKeeper 资料**: （空）")
+    
+    if architect_scratchpad and len(architect_scratchpad.strip()) > 0:
+        word_count = len(architect_scratchpad)
+        # 尝试统计 Beat 数量
+        beat_count = architect_scratchpad.count("Beat") + architect_scratchpad.count("节拍")
+        preview = truncate_string(architect_scratchpad, 100)
+        scratchpad_items.append(f"- **Architect 大纲**: ✅ 已有结构设计 {word_count} 字{f'（约 {beat_count} 个节拍）' if beat_count > 0 else ''}\n  预览: {preview}")
+    else:
+        scratchpad_items.append("- **Architect 大纲**: （空）")
+    
+    if draft_scratchpad and len(draft_scratchpad.strip()) > 0:
+        word_count = len(draft_scratchpad)
+        preview = truncate_string(draft_scratchpad, 100)
+        scratchpad_items.append(f"- **Ghostwriter 初稿**: ✅ 已有初稿 {word_count} 字\n  预览: {preview}")
+    else:
+        scratchpad_items.append("- **Ghostwriter 初稿**: （空）")
+    
+    if polisher_scratchpad and len(polisher_scratchpad.strip()) > 0:
+        word_count = len(polisher_scratchpad)
+        preview = truncate_string(polisher_scratchpad, 100)
+        scratchpad_items.append(f"- **Polisher 润色稿**: ✅ 已有润色稿 {word_count} 字\n  预览: {preview}")
+    else:
+        scratchpad_items.append("- **Polisher 润色稿**: （空）")
+    
+    scratchpad_section += "\n".join(scratchpad_items)
+    scratchpad_section += "\n\n💡 **决策提示**：\n"
+    scratchpad_section += "- 如果 LoreKeeper 已有资料 → 不需要再查询，直接使用\n"
+    scratchpad_section += "- 如果 Architect 已有大纲 → 可以直接调用 Ghostwriter 创作\n"
+    scratchpad_section += "- 如果 Ghostwriter 已有初稿 → 可以调用 Polisher 润色或直接返回 FINISH\n"
+    scratchpad_section += "- 如果 Polisher 已有润色稿 → 必须返回 FINISH（不要重复润色）\n"
     
     # 决策历史
     history_section = ""
@@ -137,27 +184,33 @@ def _build_supervisor_prompt(state: AgentState) -> str:
 
 ## 📋 用户需求
 {user_input}
+{scratchpad_section}
 {results_section}
 {history_section}
 {failure_warning}
 
 ## 🤔 决策思路
-1. **分析当前状态**：用户想要什么？已经完成了什么？还缺什么？
-2. **检查完成条件**（优先判断）：
+1. **优先检查 Scratchpad**：看看专家已经产出了什么资料
+   - 如果 Polisher 已有润色稿 → 必须返回 FINISH
+   - 如果 Ghostwriter 已有初稿且用户只要求创作 → 可以返回 FINISH 或调用 Polisher 一次
+   - 如果 Architect 已有大纲 → 不需要再设计，直接用
+   - 如果 LoreKeeper 已有资料 → 不需要再查询，直接用
+2. **分析当前状态**：用户想要什么？已经完成了什么？还缺什么？
+3. **检查完成条件**（优先判断）：
    - 如果是**查询任务**：LoreKeeper 已经查询到信息 → 返回 FINISH
    - 如果是**创作任务**：Ghostwriter 已经生成内容 → 返回 FINISH（或调用 Polisher 润色一次）
    - 如果 Polisher 已经润色过 → 返回 FINISH（不要重复润色）
    - 如果同一个专家被调用超过 2 次 → 返回 FINISH
-3. **检查失败情况**：如果某个专家失败了，分析原因：
+4. **检查失败情况**：如果某个专家失败了，分析原因：
    - 查询失败 → 可能信息不存在，换个思路或直接创作
    - 工具失败 → 换个专家或调整指令
    - 多次失败 → 考虑结束任务，向用户说明
-4. **选择下一步**（只有在未完成时）：
+5. **选择下一步**（只有在未完成时）：
    - 如果信息不足且未失败 → 调用 LoreKeeper 查询
    - 如果需要生成内容 → 调用 Ghostwriter
    - 如果需要设计结构 → 调用 Architect
    - 如果需要优化文本 → 调用 Polisher（只调用一次）
-5. **给出明确指令**：告诉专家具体要做什么（不是"帮我查一下"，而是"查询第201章的内容"）
+6. **给出明确指令**：告诉专家具体要做什么（不是"帮我查一下"，而是"查询第201章的内容"）
 
 ## ⚠️ 注意事项
 - 每次只派一个专家，等结果返回后再决定下一步

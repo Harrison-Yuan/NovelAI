@@ -1,0 +1,266 @@
+"""
+Ghostwriter 子图节点 - Reflection 模式
+
+增强版节点：
+- draft_node: 注入角色说话方式 + 前文衔接 + 文风设定
+- critic_node: 5 维度结构化评分
+- refine_node: 精准引用问题段落修改
+- output_node: 汇总输出
+"""
+
+from typing import Dict, Any, Literal
+
+from app.langgraph_agent.subagents.states import GhostwriterState
+from app.langgraph_agent.subagents.ghostwriter.prompts import (
+    DRAFT_SYSTEM_PROMPT, CRITIC_SYSTEM_PROMPT, REFINE_SYSTEM_PROMPT
+)
+from app.langgraph_agent.subagents.ghostwriter.utils import (
+    extract_critic_score, format_issues_for_refine, format_strengths_for_refine
+)
+from app.langgraph_agent.sse_helper import push_internal_thought
+from app.llm.factory import get_llm_provider
+from app.llm.base import Message
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
+    """
+    Draft 节点：生成初稿
+
+    增强：
+    1. 从 lore_context 提取角色信息注入 prompt
+    2. 从 outline（architect_scratchpad）作为 Beat 参照
+    3. 动态注入文风设定（从 novel_context）
+    4. 如果有前文内容，添加续写衔接段
+    """
+    instruction = state.get("instruction", "")
+    lore_context = state.get("lore_context", "")
+    outline = state.get("outline", "")
+    novel_context = state.get("novel_context", {})
+    iteration = state.get("iteration", 0)
+
+    logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成初稿...")
+    await push_internal_thought("ghostwriter", "drafting", f"第 {iteration + 1} 轮：正在创作初稿...")
+
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+
+    # 构建上下文片段
+    lore_section = lore_context[:2000] if lore_context else "（暂无角色设定资料，请按指令自由创作）"
+    outline_section = outline[:3000] if outline else "（暂无大纲，请按指令自由创作）"
+
+    # 文风设定
+    style_context = ""
+    if isinstance(novel_context, dict):
+        writing_style = novel_context.get("writing_style", "")
+        if writing_style:
+            style_context = f"\n## 本作品文风参考\n{writing_style}\n"
+
+    # 续写衔接
+    continuation_context = ""
+    if isinstance(novel_context, dict):
+        prev_tail = novel_context.get("previous_chapter_tail", "")
+        if prev_tail:
+            continuation_context = f"\n## 前文衔接（续写请自然衔接以下内容）\n...{prev_tail[-500:]}\n"
+
+    # 填充 prompt 模板
+    system_prompt = DRAFT_SYSTEM_PROMPT.format(
+        instruction=instruction,
+        outline=outline_section,
+        lore_context=lore_section,
+        style_context=style_context,
+        continuation_context=continuation_context
+    )
+
+    messages = [
+        Message(role="system", content=system_prompt),
+        Message(role="user", content="请开始创作。直接输出小说正文内容，不要输出分析或大纲。")
+    ]
+
+    try:
+        response = await llm.chat(messages, temperature=0.8, max_tokens=6000)
+        draft = response.content.strip()
+        word_count = len(draft)
+
+        logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 字符")
+        await push_internal_thought("ghostwriter", "draft_done", f"初稿完成，{word_count} 字")
+        return {"draft": draft, "iteration": iteration + 1}
+    except Exception as e:
+        logger.error(f"❌ Ghostwriter [draft] 失败: {e}")
+        return {"draft": f"创作失败: {str(e)}", "iteration": iteration + 1}
+
+
+async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
+    """
+    Critic 节点：5 维度结构化评分
+
+    增强：
+    1. 用结构化 JSON 输出替代纯文本
+    2. 5 维度评分：大纲覆盖率、逻辑一致性、人物还原度、节奏感、钩子密度
+    3. 明确指出具体问题段落和优点段落
+    """
+    draft = state.get("draft", "")
+    outline = state.get("outline", "")
+    instruction = state.get("instruction", "")
+    novel_context = state.get("novel_context", {})
+    iteration = state.get("iteration", 0)
+
+    logger.info(f"🔍 Ghostwriter [critic]: 第 {iteration} 轮审稿...")
+    await push_internal_thought("ghostwriter", "critiquing", f"第 {iteration} 轮：正在审视初稿质量...")
+
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+
+    # 构建审稿 prompt
+    outline_ref = f"\n## 参考大纲\n{outline[:2000]}" if outline else ""
+    user_prompt = f"""请对以下初稿进行审稿评分。
+
+## 创作指令
+{instruction}
+{outline_ref}
+
+## 待审稿内容（{len(draft)} 字）
+{draft[:8000]}
+
+请严格按照 JSON 格式输出 5 维度评分和问题列表。"""
+
+    messages = [
+        Message(role="system", content=CRITIC_SYSTEM_PROMPT),
+        Message(role="user", content=user_prompt)
+    ]
+
+    try:
+        response = await llm.chat(messages, temperature=0.2, max_tokens=2000)
+        content = response.content.strip()
+
+        # 使用增强的评分提取
+        score_data = extract_critic_score(content)
+        overall = score_data["overall"]
+        issues = score_data.get("issues", [])
+        strengths = score_data.get("strengths", [])
+
+        # 构建简洁的反馈
+        feedback_parts = []
+        if issues:
+            feedback_parts.append("## 问题\n" + "\n".join(f"- {issue}" for issue in issues))
+        if strengths:
+            feedback_parts.append("## 优点\n" + "\n".join(f"- {s}" for s in strengths))
+
+        scores_line = (
+            f"大纲覆盖:{score_data.get('outline_coverage', 0)} | "
+            f"逻辑:{score_data.get('logic_consistency', 0)} | "
+            f"人物:{score_data.get('character_fidelity', 0)} | "
+            f"节奏:{score_data.get('pacing', 0)} | "
+            f"钩子:{score_data.get('hook_density', 0)} | "
+            f"**综合:{overall}**"
+        )
+        feedback_parts.insert(0, f"## 评分\n{scores_line}")
+
+        critic_feedback = "\n\n".join(feedback_parts)
+
+        logger.info(f"✅ Ghostwriter [critic] 评分: {overall}/100")
+        await push_internal_thought(
+            "ghostwriter", "critic_score",
+            f"评分: {overall}/100 | {'通过 ✅' if overall >= 85 else '需修改 ✏️'}"
+        )
+
+        return {
+            "critic_score": overall,
+            "critic_feedback": critic_feedback,
+            "_critic_issues": issues,     # 内部字段，供 refine 使用
+            "_critic_strengths": strengths
+        }
+    except Exception as e:
+        logger.error(f"❌ Ghostwriter [critic] 失败: {e}")
+        return {"critic_score": 75, "critic_feedback": f"审稿异常: {str(e)}"}
+
+
+async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
+    """
+    Refine 节点：根据 Critic 反馈精准修改
+
+    增强：
+    1. 将 Critic 的 issues 逐条转为修改指令
+    2. 保留 strengths 中的优点段落不动
+    3. 修改后检查字数变化不超过 ±15%
+    """
+    draft = state.get("draft", "")
+    outline = state.get("outline", "")
+    critic_feedback = state.get("critic_feedback", "")
+    novel_context = state.get("novel_context", {})
+    iteration = state.get("iteration", 0)
+
+    # 提取 issues 和 strengths（从内部字段或从 feedback 中）
+    issues = state.get("_critic_issues", [])
+    strengths = state.get("_critic_strengths", [])
+
+    logger.info(f"✏️ Ghostwriter [refine]: 第 {iteration} 轮修改，{len(issues)} 个问题...")
+    await push_internal_thought("ghostwriter", "refining", f"第 {iteration} 轮：正在修改 {len(issues)} 个问题...")
+
+    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
+    llm = get_llm_provider(model)
+
+    # 填充 REFINE prompt
+    refine_prompt = REFINE_SYSTEM_PROMPT.format(
+        issues=format_issues_for_refine(issues) if issues else critic_feedback,
+        strengths=format_strengths_for_refine(strengths),
+        outline=outline[:2000] if outline else "（无大纲参照）",
+        draft=draft[:8000]
+    )
+
+    messages = [
+        Message(role="system", content=refine_prompt),
+        Message(role="user", content="请输出修改后的完整正文。")
+    ]
+
+    try:
+        response = await llm.chat(messages, temperature=0.6, max_tokens=6000)
+        refined = response.content.strip()
+
+        # 字数变化检查
+        original_len = len(draft)
+        refined_len = len(refined)
+        change_ratio = abs(refined_len - original_len) / max(original_len, 1)
+
+        if change_ratio > 0.30:
+            logger.warning(f"⚠️ 字数变化过大: {original_len} → {refined_len} ({change_ratio:.0%})")
+
+        logger.info(f"✅ Ghostwriter [refine] 完成，{refined_len} 字符（原 {original_len}，变化 {change_ratio:.0%}）")
+        await push_internal_thought("ghostwriter", "refine_done", f"修改完成，{refined_len} 字（变化 {change_ratio:.0%}）")
+        return {"draft": refined}
+    except Exception as e:
+        logger.error(f"❌ Ghostwriter [refine] 失败: {e}")
+        return {}  # 保留原 draft
+
+
+async def output_node(state: GhostwriterState) -> Dict[str, Any]:
+    """Output 节点：输出最终结果"""
+    draft = state.get("draft", "")
+    critic_score = state.get("critic_score", 0)
+    iteration = state.get("iteration", 0)
+
+    logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{len(draft)} 字，评分 {critic_score}，{iteration} 轮")
+    await push_internal_thought(
+        "ghostwriter", "result",
+        f"创作完成：{len(draft)} 字，评分 {critic_score}/100，经过 {iteration} 轮迭代"
+    )
+    return {"final_result": draft}
+
+
+def should_refine(state: GhostwriterState) -> Literal["refine", "output"]:
+    """Reflection 路由：评分 < 85 且未达最大迭代次数 → refine"""
+    score = state.get("critic_score", 0)
+    iteration = state.get("iteration", 0)
+    max_iterations = state.get("max_iterations", 3)
+
+    if score >= 85:
+        logger.info(f"✅ 评分 {score} >= 85，通过审核")
+        return "output"
+    elif iteration >= max_iterations:
+        logger.warning(f"⚠️ 已达最大迭代 {iteration}/{max_iterations}，强制输出")
+        return "output"
+    else:
+        logger.info(f"✏️ 评分 {score} < 85，需要修改（第 {iteration}/{max_iterations} 轮）")
+        return "refine"

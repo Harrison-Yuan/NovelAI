@@ -1,11 +1,11 @@
 """
 Subagent 子图模块 - 四个专家子图
 
-🔥 架构升级：每个 Subagent 现在是独立的 LangGraph StateGraph
-   - LoreKeeper:  ReAct 模式 (plan → execute → observe)
-   - Architect:   Linear Chain (analyze → design)
-   - Ghostwriter: Reflection (draft → critic ⇄ refine)
-   - Polisher:    Linear Chain (analyze → rewrite → safety_check)
+🔥 目录结构：每个子图一个独立目录（graph.py + nodes.py + prompts.py）
+   - lore_keeper/: ReAct 模式 (plan → execute → observe)
+   - architect/:   Linear Chain (analyze → design)
+   - ghostwriter/: Reflection (draft → critic ⇄ refine)
+   - polisher/:    Linear Chain (analyze_style → rewrite → safety_check)
 """
 
 # 子图状态定义
@@ -16,11 +16,11 @@ from app.langgraph_agent.subagents.states import (
     PolisherState,
 )
 
-# 子图工厂函数
-from app.langgraph_agent.subagents.lore_keeper_subagent import get_lore_keeper_graph
-from app.langgraph_agent.subagents.architect_subagent import get_architect_graph
-from app.langgraph_agent.subagents.ghostwriter_subagent import get_ghostwriter_graph
-from app.langgraph_agent.subagents.polisher_subagent import get_polisher_graph
+# 子图工厂函数（从子目录导入）
+from app.langgraph_agent.subagents.lore_keeper import get_lore_keeper_graph
+from app.langgraph_agent.subagents.architect import get_architect_graph
+from app.langgraph_agent.subagents.ghostwriter import get_ghostwriter_graph
+from app.langgraph_agent.subagents.polisher import get_polisher_graph
 
 __all__ = [
     # 子图状态
@@ -28,7 +28,7 @@ __all__ = [
     "ArchitectState",
     "GhostwriterState",
     "PolisherState",
-    
+
     # 子图工厂
     "get_lore_keeper_graph",
     "get_architect_graph",
