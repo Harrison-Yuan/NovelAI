@@ -426,6 +426,11 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         success = bool(final_result)
         
         logger.info(f"   {'✅' if success else '❌'} Polisher 子图完成，{len(final_result)} 字符，安全: {is_safe}")
+        
+        # 🔥 调试日志：检查子图输出
+        logger.info(f"🔍 Polisher 子图输出 final_result: {len(final_result)} 字")
+        logger.info(f"🔍 当前 core.polisher_scratchpad: {len(core.get('polisher_scratchpad', ''))} 字")
+        
         await push_subagent_end(
             subagent_type="consistency", success=success,
             summary=f"润色完成，{len(final_result)} 字符{'' if is_safe else '(安全检查未通过，已回退原文)'}"
@@ -440,11 +445,19 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
             "summary": f"润色完成，安全: {is_safe}"
         })
         
-        return update_core(state,
+        # 🔥 调试日志：准备写入
+        logger.info(f"🔍 准备写入 polisher_scratchpad: {len(final_result)} 字")
+        
+        updated_state = update_core(state,
             polisher_scratchpad=final_result,  # 🔥 写入 scratchpad
             subagent_results=subagent_results,
             worker_instruction=""
         )
+        
+        # 🔥 调试日志：验证写入
+        logger.info(f"🔍 写入后 polisher_scratchpad: {len(updated_state['core'].get('polisher_scratchpad', ''))} 字")
+        
+        return updated_state
     except Exception as e:
         logger.error(f"❌ Polisher 子图失败: {e}", exc_info=True)
         await push_subagent_end(subagent_type="consistency", success=False, summary=str(e)[:100])

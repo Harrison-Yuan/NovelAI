@@ -271,13 +271,66 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
 
 
 async def _summarize_creation_results(results: list, user_input: str, state: AgentState) -> str:
-    """总结创作结果"""
+    """总结创作结果
+    
+    🔥 优先展示 scratchpad 中的实际内容，而不是简单的完成提示
+    """
+    core = state["core"]
+    
+    # 🔥 优先从 scratchpad 获取实际内容
+    polisher_scratchpad = core.get("polisher_scratchpad", "")
+    draft_scratchpad = core.get("draft_scratchpad", "")
+    architect_scratchpad = core.get("architect_scratchpad", "")
+    
     # 提取成功的结果
     successful = [r for r in results if r.get("success")]
     
     if not successful:
         return "😅 创作过程中遇到了一些问题。我们一起看看哪里需要调整？"
     
-    # 简单的完成确认
-    step_count = len(successful)
-    return f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"
+    # 🔥 根据 scratchpad 内容决定展示什么
+    if polisher_scratchpad:
+        # 有润色稿，展示润色后的内容
+        logger.info(f"📝 展示润色稿: {len(polisher_scratchpad)} 字")
+        content_preview = polisher_scratchpad[:500] + "..." if len(polisher_scratchpad) > 500 else polisher_scratchpad
+        return f"""✨ 创作完成！经过润色优化，内容如下：
+
+---
+
+{polisher_scratchpad}
+
+---
+
+总计 {len(polisher_scratchpad)} 字。你觉得效果怎么样？有需要调整的地方随时告诉我～"""
+    
+    elif draft_scratchpad:
+        # 有初稿，展示初稿内容
+        logger.info(f"📝 展示初稿: {len(draft_scratchpad)} 字")
+        return f"""✨ 创作完成！内容如下：
+
+---
+
+{draft_scratchpad}
+
+---
+
+总计 {len(draft_scratchpad)} 字。你觉得效果怎么样？有需要调整的地方随时告诉我～"""
+    
+    elif architect_scratchpad:
+        # 有大纲，展示大纲内容
+        logger.info(f"📝 展示大纲: {len(architect_scratchpad)} 字")
+        return f"""✨ 大纲设计完成！
+
+---
+
+{architect_scratchpad}
+
+---
+
+你觉得这个结构怎么样？需要调整吗？"""
+    
+    else:
+        # 没有 scratchpad 内容，返回简单确认
+        step_count = len(successful)
+        logger.warning(f"⚠️ 没有 scratchpad 内容，返回简单确认（完成 {step_count} 步）")
+        return f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"

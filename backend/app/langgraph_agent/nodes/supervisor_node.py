@@ -504,14 +504,31 @@ def route_supervisor(state: AgentState) -> str:
     
     根据 Supervisor 的决策返回下一个节点
     
+    🔥 智能路由：如果有创作结果（draft 或 polished），强制进入 human_review
+    
     Returns:
         节点名称
     """
     runtime = state.get("runtime", {})
+    core = state.get("core", {})
     decision = runtime.get("supervisor_decision", "FINISH")
     
+    # 🔥 如果决策是 FINISH，检查是否有创作结果需要审核
+    if decision == "FINISH":
+        draft_scratchpad = core.get("draft_scratchpad", "")
+        polisher_scratchpad = core.get("polisher_scratchpad", "")
+        
+        # 如果有创作内容，强制进入 human_review（需要写入数据库）
+        if draft_scratchpad or polisher_scratchpad:
+            logger.info(f"🔄 检测到创作结果（draft: {len(draft_scratchpad)} 字, polished: {len(polisher_scratchpad)} 字），重定向到 human_review")
+            return "human_review"
+        
+        # 纯查询任务，直接输出
+        logger.info("✅ 纯查询任务，直接输出")
+        return "output"
+    
     # 映射到图节点
-    node = WORKER_TO_NODE.get(decision, "output")  # 默认到 output 节点
+    node = WORKER_TO_NODE.get(decision, "output")
     
     logger.info(f"🔀 Supervisor 路由: {decision} → {node}")
     
