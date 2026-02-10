@@ -232,22 +232,25 @@ async def applier_node(
     
     # 🔥 执行编辑器操作
     applied_count = 0
-    if editor_updates and work_id:
-        # 获取项目路径
+    if editor_updates:
+        # 🔥 使用 project_context 获取项目路径
         try:
-            from app.services.project import ProjectService
-            project_service = ProjectService()
-            project_path = project_service.get_project_path(work_id)
+            from app.services.project.project_context import project_context
             
-            if project_path:
+            if not project_context.is_project_open():
+                logger.warning(f"⚠️ 项目未打开，无法应用变更")
+            else:
+                project_path = project_context.get_project_path()
+                logger.info(f"📂 项目路径: {project_path}")
+                
                 for update in editor_updates:
                     success = await execute_editor_update(update, project_path)
                     if success:
                         applied_count += 1
-            else:
-                logger.warning(f"⚠️ 无法获取项目路径: {work_id}")
+                        
+                logger.info(f"✅ 成功应用 {applied_count}/{len(editor_updates)} 个变更")
         except Exception as e:
-            logger.error(f"❌ 获取项目路径失败: {e}")
+            logger.error(f"❌ 应用变更失败: {e}", exc_info=True)
     
     # 生成最终响应
     final_response = generate_final_response(
