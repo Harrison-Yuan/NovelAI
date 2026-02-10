@@ -8,9 +8,10 @@
  * 2. 清晰的状态管理
  * 3. 完全对齐后端事件类型
  * 4. 删除所有旧的兼容代码
+ * 5. 🔥 使用全局 store 管理 SSE 状态，支持页面切换不断开连接
  */
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { connectToChatSSE } from '@/api/sse.client'
 import {
   type AnySSEEvent,
@@ -24,6 +25,7 @@ import {
   type ErrorEvent,
 } from '@/types/sse.types'
 import type { ChatMessage } from '@/types/chat.types'
+import { useSSEStore } from '@/stores/sse.store'
 
 interface UseChatStreamOptions {
   onMessageComplete?: (message: ChatMessage) => void
@@ -74,8 +76,18 @@ interface ArtifactRecord {
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
-  // 当前消息
-  const [currentMessage, setCurrentMessage] = useState<ChatMessage | null>(null)
+  // 🔥 从全局 store 获取状态
+  const {
+    currentMessage,
+    isStreaming,
+    error,
+    setCurrentMessage,
+    setIsStreaming,
+    setError,
+    updateCurrentMessage,
+    sseClient: globalSSEClient,
+    setSSEClient
+  } = useSSEStore()
   
   // Agent 状态列表（按时间顺序）
   const [agentStatuses, setAgentStatuses] = useState<AgentStatus[]>([])
@@ -94,17 +106,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   
   // 流式内容累积
   const [streamContent, setStreamContent] = useState<string>('')
-  
-  // 是否正在流式传输
-  const [isStreaming, setIsStreaming] = useState<boolean>(false)
-  
-  // 错误信息
-  const [error, setError] = useState<Error | null>(null)
 
   // Refs
   const messageIdRef = useRef<string>('')
   const sessionIdRef = useRef<string>('')
-  const sseClientRef = useRef<any>(null)  // 保存 SSE 客户端引用
 
   /**
    * 处理 SSE 事件
@@ -129,7 +134,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           const updated = [...prev, newStatus]
           
           // 🔥 实时更新 currentMessage 的 subagent_logs
-          setCurrentMessage(current => current ? {
+          updateCurrentMessage(current => current ? {
             ...current,
             subagent_logs: updated.map(status => ({
               type: 'end' as const,
@@ -188,7 +193,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           const updated = [...prev, newThought]
           
           // 🔥 实时更新 currentMessage 的 internal_thoughts
-          setCurrentMessage(current => current ? {
+          updateCurrentMessage(current => current ? {
             ...current,
             internal_thoughts: updated.map(thought => ({
               subagent: thought.agent,
@@ -222,7 +227,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           setStreamContent(accumulatedContent)
           
           // 🔥 实时更新 currentMessage
-          setCurrentMessage(current => current ? {
+          updateCurrentMessage(current => current ? {
             ...current,
             content: accumulatedContent,
             // 🔥 添加流式记录到 subagent_logs（用于时间线展示）
@@ -249,7 +254,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         
         // 如果是计划类型的 Artifact，更新消息
         if (artifactEvent.artifact_type === 'plan') {
-          setCurrentMessage(prev => prev ? {
+          updateCurrentMessage(prev => prev ? {
             ...prev,
             plan: artifactEvent.artifact_data.steps || []
           } : null)
@@ -264,7 +269,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         setInterruptRequest(interruptEvent)
         
         // 更新消息状态
-        setCurrentMessage(prev => prev ? {
+        updateCurrentMessage(prev => prev ? {
           ...prev,
           taskReviewRequest: {
             step_index: 0,
@@ -304,7 +309,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         
         // 更新消息状态
-        setCurrentMessage(prev => prev ? {
+        updateCurrentMessage(prev => prev ? {
           ...prev,
           isStreaming: false,
           content: prev.content || `❌ 错误: ${errorEvent.content}`
@@ -425,8 +430,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
       )
 
-      // 保存客户端引用
-      sseClientRef.current = client
+      // 🔥 保存客户端引用到全局 store
+      setSSEClient(client)
 
       // 连接
       client.connect()
@@ -446,21 +451,24 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    * 取消当前请求
    */
   const cancel = useCallback(() => {
+    // 🔥 从全局 store 获取客户端引用
+    const client = useSSEStore.getState().sseClient
+    
     // 断开 SSE 连接
-    if (sseClientRef.current) {
+    if (client) {
       try {
-        sseClientRef.current.disconnect()
+        client.disconnect()
         console.log('[SSE] Connection cancelled')
       } catch (error) {
         console.error('[SSE] Failed to disconnect:', error)
       }
-      sseClientRef.current = null
+      setSSEClient(null)
     }
 
     // 重置状态
     setIsStreaming(false)
     setError(null)
-  }, [])
+  }, [setSSEClient, setIsStreaming, setError])
 
   /**
    * 重置状态
@@ -481,7 +489,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     setIsStreaming(false)
     messageIdRef.current = ''
     sessionIdRef.current = ''
-  }, [cancel])
+  }, [cancel, setCurrentMessage, setError, setIsStreaming])
 
   return {
     // 核心状态
