@@ -279,11 +279,19 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     """Output 节点：输出最终结果"""
+    from app.langgraph_agent.sse import push_stream
+    
     draft = state.get("draft", "")
     critic_score = state.get("critic_score", 0)
     iteration = state.get("iteration", 0)
 
     logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{len(draft)} 字，评分 {critic_score}，{iteration} 轮")
+    
+    # 🔥 流式推送创作结果
+    await push_stream("Ghostwriter", f"\n\n✍️ **创作完成**\n\n")
+    await push_stream("Ghostwriter", f"📊 评分: {critic_score}/100 | 字数: {len(draft)} | 迭代: {iteration} 轮\n\n")
+    await push_stream("Ghostwriter", f"---\n\n{draft}\n\n")
+    
     await push_thought(
         "Ghostwriter",
         f"创作完成：{len(draft)} 字，评分 {critic_score}/100，经过 {iteration} 轮迭代"

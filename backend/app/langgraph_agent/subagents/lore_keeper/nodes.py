@@ -176,6 +176,8 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
 
 async def output_node(state: LoreKeeperState) -> Dict[str, Any]:
     """Output 节点：汇总所有查询结果，生成最终摘要"""
+    from app.langgraph_agent.sse import push_stream
+    
     instruction = state.get("instruction", "")
     tool_results = state.get("tool_results", [])
     iteration = state.get("iteration", 0)
@@ -185,18 +187,29 @@ async def output_node(state: LoreKeeperState) -> Dict[str, Any]:
 
     logger.info(f"✅ LoreKeeper [output]: 汇总 {total_count} 条结果（{success_count} 成功），{iteration} 轮迭代")
 
+    # 🔥 流式推送查询结果
+    await push_stream("LoreKeeper", f"\n\n📚 **查询结果**\n\n")
+    
     result_parts = []
     for r in tool_results:
         if r.get("success"):
             tool = r.get("tool", "unknown")
             result_data = r.get("result", "")
-            result_parts.append(f"### {tool} 查询结果\n{result_data}")
+            result_part = f"### {tool} 查询结果\n{result_data}"
+            result_parts.append(result_part)
+            
+            # 🔥 实时推送每个查询结果
+            await push_stream("LoreKeeper", f"{result_part}\n\n")
 
     if result_parts:
         final_text = f"## 查询报告\n\n查询目标：{instruction}\n\n" + "\n\n".join(result_parts)
         final_text += f"\n\n---\n执行了 {total_count} 个查询，成功 {success_count} 个（{iteration} 轮迭代）"
+        
+        # 🔥 推送统计信息
+        await push_stream("LoreKeeper", f"---\n✅ 执行了 {total_count} 个查询，成功 {success_count} 个\n\n")
     else:
         final_text = f"查询未找到相关信息（查询目标：{instruction}）"
+        await push_stream("LoreKeeper", f"⚠️ 查询未找到相关信息\n\n")
 
     await push_thought("LoreKeeper", f"查询完成，{success_count}/{total_count} 个查询成功")
     return {"final_result": final_text}

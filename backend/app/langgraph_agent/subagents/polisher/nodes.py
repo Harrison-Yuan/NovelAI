@@ -148,6 +148,8 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     2. 对话段落特殊处理：保留角色说话风格
     3. 保留原文的段落结构
     """
+    from app.langgraph_agent.sse import push_stream
+    
     original_text = state.get("original_text", "")
     style_analysis = state.get("style_analysis", "")
     instruction = state.get("instruction", "")
@@ -175,6 +177,12 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
         polished = response.content.strip()
 
         logger.info(f"✅ Polisher [rewrite] 完成，{len(polished)} 字（原 {len(original_text)}）")
+        
+        # 🔥 流式推送润色结果
+        await push_stream("Polisher", f"\n\n✨ **润色完成**\n\n")
+        await push_stream("Polisher", f"📊 原文: {len(original_text)} 字 → 润色后: {len(polished)} 字\n\n")
+        await push_stream("Polisher", f"---\n\n{polished}\n\n")
+        
         await push_thought("Polisher", f"润色完成，{len(polished)} 字")
         
         # 🔥 直接输出润色结果

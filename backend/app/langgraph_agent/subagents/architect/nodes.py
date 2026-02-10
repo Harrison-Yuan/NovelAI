@@ -85,6 +85,8 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     3. 细纲输出包含 Beat 编号、情绪标记、预估字数、冲突类型
     4. 网文专属：检查爽点密度
     """
+    from app.langgraph_agent.sse import push_stream
+    
     instruction = state.get("instruction", "")
     analysis = state.get("analysis", "")
     lore_context = state.get("lore_context", "")
@@ -124,6 +126,11 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
         response = await llm.chat(messages, temperature=0.7, max_tokens=4000)
         design = response.content.strip()
         logger.info(f"✅ Architect [design] 完成，{len(design)} 字符")
+        
+        # 🔥 流式推送设计结果
+        await push_stream("Architect", f"\n\n🏗️ **结构设计完成**\n\n")
+        await push_stream("Architect", f"{design}\n\n")
+        
         await push_thought("Architect", f"结构设计完成，{len(design)} 字符")
         return {"final_result": design}
     except Exception as e:
