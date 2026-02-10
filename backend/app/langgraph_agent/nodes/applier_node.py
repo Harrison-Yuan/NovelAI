@@ -14,7 +14,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse_helper import push_status, push_task_complete
+from app.langgraph_agent.sse import push_status, push_complete
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -221,7 +221,7 @@ async def applier_node(
     work_id = core.get("work_id")
     
     # 推送状态
-    await push_status("applying", "正在应用变更...")
+    await push_status("Supervisor", "正在应用变更...", phase="applying")
     
     # 生成编辑器更新
     editor_updates = generate_editor_updates(
@@ -260,13 +260,15 @@ async def applier_node(
     logger.info(f"✅ 最终响应: {final_response}")
     
     # 🔥 推送 task_complete 事件
-    await push_task_complete(
+    await push_complete(
+        agent="Supervisor",
+        content=final_response[:200],
         success=True,
         summary=final_response[:200]
     )
     
     # 推送完成状态
-    await push_status("completed", final_response)
+    await push_status("Supervisor", final_response, phase="completed")
     
     # 更新状态
     updated_state = update_core(state,

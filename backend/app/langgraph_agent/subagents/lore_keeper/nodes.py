@@ -10,11 +10,8 @@ from typing import Dict, Any, Literal
 
 from app.langgraph_agent.subagents.states import LoreKeeperState
 from app.langgraph_agent.subagents.lore_keeper.prompts import PLAN_SYSTEM_PROMPT
-from app.langgraph_agent.sse_helper import (
-    push_internal_thought,
-    push_subagent_tool_start,
-    push_subagent_tool_result
-)
+from app.langgraph_agent.sse import push_thought
+# 注意：工具调用事件由 astream_events 自动捕获，无需手动推送
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -31,7 +28,7 @@ async def plan_node(state: LoreKeeperState) -> Dict[str, Any]:
     iteration = state.get("iteration", 0)
 
     logger.info(f"🧠 LoreKeeper [plan]: 第 {iteration + 1} 轮规划...")
-    await push_internal_thought("lore_keeper", "planning", f"第 {iteration + 1} 轮：正在分析查询需求...")
+    await push_thought("LoreKeeper", f"第 {iteration + 1} 轮：正在分析查询需求...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -64,7 +61,7 @@ async def plan_node(state: LoreKeeperState) -> Dict[str, Any]:
         query_plan = plan.get("query_sequence", [])
 
         logger.info(f"✅ LoreKeeper [plan] 完成，{len(query_plan)} 个查询步骤")
-        await push_internal_thought("lore_keeper", "plan_ready", f"查询计划已制定，共 {len(query_plan)} 个步骤")
+        await push_thought("LoreKeeper", f"查询计划已制定，共 {len(query_plan)} 个步骤")
 
         return {"query_plan": query_plan, "current_step": 0, "iteration": iteration + 1}
     except (json.JSONDecodeError, Exception) as e:
@@ -90,7 +87,6 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
         parameters = query_step.get("parameters", {})
 
         logger.info(f"📋 执行查询 {i + 1}/{len(query_plan)}: {tool_name}")
-        await push_subagent_tool_start(tool_name=tool_name, args=parameters)
 
         try:
             registry = get_tool_registry()
@@ -99,7 +95,6 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
             if not tool:
                 logger.warning(f"⚠️ 工具未找到: {tool_name}")
                 result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": f"工具未找到: {tool_name}", "result_summary": f"工具 {tool_name} 不存在"}
-                await push_subagent_tool_result(tool_name=tool_name, success=False, result_summary=f"工具 {tool_name} 不存在")
                 tool_results.append(result_entry)
                 continue
 
@@ -109,18 +104,15 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
                 result_summary = str(tool_result.data or tool_result.message)[:300]
                 result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": True, "result": tool_result.data or tool_result.message, "result_summary": result_summary}
                 logger.info(summarize_tool_result(result_entry))
-                await push_subagent_tool_result(tool_name=tool_name, success=True, result_summary=result_summary)
             else:
                 result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": tool_result.error, "result_summary": truncate_string(tool_result.error or "", 200)}
                 logger.warning(f"⚠️ 工具执行失败: {truncate_string(tool_result.error, 100)}")
-                await push_subagent_tool_result(tool_name=tool_name, success=False, result_summary=tool_result.error or "未知错误")
 
             tool_results.append(result_entry)
 
         except Exception as e:
             logger.error(f"❌ 工具调用异常: {e}", exc_info=True)
             result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": str(e), "result_summary": f"异常: {str(e)[:200]}"}
-            await push_subagent_tool_result(tool_name=tool_name, success=False, result_summary=f"异常: {str(e)[:100]}")
             tool_results.append(result_entry)
 
     return {"tool_results": tool_results}
@@ -135,7 +127,7 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"👀 LoreKeeper [observe]: 分析 {len(tool_results)} 条查询结果...")
-    await push_internal_thought("lore_keeper", "observing", f"正在分析查询结果（已完成 {len(tool_results)} 条查询）...")
+    await push_thought("LoreKeeper", f"正在分析查询结果（已完成 {len(tool_results)} 条查询）...")
 
     if iteration >= max_iterations:
         logger.warning(f"⚠️ 迭代次数已达上限 ({iteration}/{max_iterations})，强制完成")
@@ -206,7 +198,7 @@ async def output_node(state: LoreKeeperState) -> Dict[str, Any]:
     else:
         final_text = f"查询未找到相关信息（查询目标：{instruction}）"
 
-    await push_internal_thought("lore_keeper", "result", f"查询完成，{success_count}/{total_count} 个查询成功")
+    await push_thought("LoreKeeper", f"查询完成，{success_count}/{total_count} 个查询成功")
     return {"final_result": final_text}
 
 

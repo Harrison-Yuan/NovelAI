@@ -21,11 +21,10 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.mode_manager import ModeManager
 from app.langgraph_agent.state import WorkMode
-from app.langgraph_agent.sse_helper import (
-    push_content,
+from app.langgraph_agent.sse import (
+    push_stream,
     push_status,
-    push_sse_event,
-    push_task_progress
+    push_thought
 )
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -271,11 +270,11 @@ async def supervisor_node(
         recent_failures = [r for r in subagent_results[-3:] if not r.get("success", False)]
         if len(recent_failures) >= 3:
             logger.warning("⚠️ 连续3次失败，强制结束任务")
-            await push_content("\n\n⚠️ **多次尝试失败，任务终止**\n")
-            await push_content("可能的原因：\n")
-            await push_content("- 查询的信息不存在\n")
-            await push_content("- 工具调用失败\n")
-            await push_content("- 需要更明确的指令\n\n")
+            await push_stream("Supervisor", "\n\n⚠️ **多次尝试失败，任务终止**\n")
+            await push_stream("Supervisor", "可能的原因：\n")
+            await push_stream("Supervisor", "- 查询的信息不存在\n")
+            await push_stream("Supervisor", "- 工具调用失败\n")
+            await push_stream("Supervisor", "- 需要更明确的指令\n\n")
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -295,7 +294,7 @@ async def supervisor_node(
         if len(set(recent_workers)) == 1 and recent_workers[0] != "FINISH":
             repeated_worker = recent_workers[0]
             logger.warning(f"⚠️ {repeated_worker} 被连续调用3次，强制结束任务")
-            await push_content(f"\n\n⚠️ **{repeated_worker} 已经执行多次，任务完成**\n")
+            await push_stream("Supervisor", f"\n\n⚠️ **{repeated_worker} 已经执行多次，任务完成**\n")
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -354,14 +353,14 @@ async def supervisor_node(
         })
         
         # 推送决策信息
-        await push_content(f"\n📋 **调度**: {decision.next_worker}\n")
+        await push_stream("Supervisor", f"\n📋 **调度**: {decision.next_worker}\n")
         if decision.reasoning:
-            await push_content(f"💭 {decision.reasoning}\n")
+            await push_stream("Supervisor", f"💭 {decision.reasoning}\n")
         
         # 检查是否完成
         if decision.next_worker == "FINISH":
             logger.info("✅ Supervisor 判断任务已完成")
-            await push_content("\n\n✅ **任务执行完成**，正在准备结果审核...\n")
+            await push_stream("Supervisor", "\n\n✅ **任务执行完成**，正在准备结果审核...\n")
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,

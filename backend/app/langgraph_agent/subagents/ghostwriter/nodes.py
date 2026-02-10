@@ -17,7 +17,7 @@ from app.langgraph_agent.subagents.ghostwriter.prompts import (
 from app.langgraph_agent.subagents.ghostwriter.utils import (
     extract_critic_score, format_issues_for_refine, format_strengths_for_refine
 )
-from app.langgraph_agent.sse_helper import push_internal_thought
+from app.langgraph_agent.sse import push_thought
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -45,7 +45,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     iteration = state.get("iteration", 0)
 
     logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成初稿...")
-    await push_internal_thought("ghostwriter", "drafting", f"第 {iteration + 1} 轮：正在创作初稿...")
+    await push_thought("Ghostwriter", f"第 {iteration + 1} 轮：正在创作初稿...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -124,7 +124,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
             logger.warning(f"⚠️ 字数偏差较大: 目标 {target_word_count} 字，实际 {word_count} 字（偏差 {deviation:.0%}）")
 
         logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 字符（目标 {target_word_count}）")
-        await push_internal_thought("ghostwriter", "draft_done", f"初稿完成，{word_count} 字（目标 {target_word_count}）")
+        await push_thought("Ghostwriter", f"初稿完成，{word_count} 字（目标 {target_word_count}）")
         return {"draft": draft, "iteration": iteration + 1}
     except Exception as e:
         logger.error(f"❌ Ghostwriter [draft] 失败: {e}")
@@ -147,7 +147,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
     iteration = state.get("iteration", 0)
 
     logger.info(f"🔍 Ghostwriter [critic]: 第 {iteration} 轮审稿...")
-    await push_internal_thought("ghostwriter", "critiquing", f"第 {iteration} 轮：正在审视初稿质量...")
+    await push_thought("Ghostwriter", f"第 {iteration} 轮：正在审视初稿质量...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -236,7 +236,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     strengths = state.get("_critic_strengths", [])
 
     logger.info(f"✏️ Ghostwriter [refine]: 第 {iteration} 轮修改，{len(issues)} 个问题...")
-    await push_internal_thought("ghostwriter", "refining", f"第 {iteration} 轮：正在修改 {len(issues)} 个问题...")
+    await push_thought("Ghostwriter", f"第 {iteration} 轮：正在修改 {len(issues)} 个问题...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -267,7 +267,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
             logger.warning(f"⚠️ 字数变化过大: {original_len} → {refined_len} ({change_ratio:.0%})")
 
         logger.info(f"✅ Ghostwriter [refine] 完成，{refined_len} 字符（原 {original_len}，变化 {change_ratio:.0%}）")
-        await push_internal_thought("ghostwriter", "refine_done", f"修改完成，{refined_len} 字（变化 {change_ratio:.0%}）")
+        await push_thought("Ghostwriter", f"修改完成，{refined_len} 字（变化 {change_ratio:.0%}）")
         
         # 🔥 关键修复：递增 iteration，防止死循环
         return {"draft": refined, "iteration": iteration + 1}

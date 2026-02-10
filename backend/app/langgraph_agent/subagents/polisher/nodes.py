@@ -15,7 +15,7 @@ from app.langgraph_agent.subagents.states import PolisherState
 from app.langgraph_agent.subagents.polisher.prompts import (
     STYLE_ANALYSIS_PROMPT, REWRITE_PROMPT
 )
-from app.langgraph_agent.sse_helper import push_internal_thought
+from app.langgraph_agent.sse import push_thought
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -84,7 +84,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
         return {"style_analysis": "无待润色文本", "final_result": ""}
 
     logger.info(f"� Polisher [analyze]: 分析 {len(original_text)} 字文本...")
-    await push_internal_thought("polisher", "analyzing", f"正在分析文本风格（{len(original_text)} 字）...")
+    await push_thought("Polisher", f"正在分析文本风格（{len(original_text)} 字）...")
 
     # 1. 程序化统计
     high_freq_words = _count_word_frequency(original_text)
@@ -132,7 +132,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
         full_analysis = f"{programmatic_report}\n### LLM 分析\n{llm_analysis}"
 
         logger.info(f"✅ Polisher [analyze] 完成")
-        await push_internal_thought("polisher", "analysis_done", f"风格分析完成，发现 {len(high_freq_words)} 个高频词")
+        await push_thought("Polisher", f"风格分析完成，发现 {len(high_freq_words)} 个高频词")
         return {"style_analysis": full_analysis}
     except Exception as e:
         logger.error(f"❌ Polisher [analyze] LLM 分析失败: {e}")
@@ -154,7 +154,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"✨ Polisher [rewrite]: 正在润色 {len(original_text)} 字...")
-    await push_internal_thought("polisher", "rewriting", "正在进行文本润色...")
+    await push_thought("Polisher", "正在进行文本润色...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -175,7 +175,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
         polished = response.content.strip()
 
         logger.info(f"✅ Polisher [rewrite] 完成，{len(polished)} 字（原 {len(original_text)}）")
-        await push_internal_thought("polisher", "result", f"润色完成，{len(polished)} 字")
+        await push_thought("Polisher", f"润色完成，{len(polished)} 字")
         
         # 🔥 直接输出润色结果
         return {

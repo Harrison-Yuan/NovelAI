@@ -14,7 +14,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse_helper import push_status
+from app.langgraph_agent.sse import push_status, push_interrupt
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -133,17 +133,15 @@ async def human_review_node(
     logger.debug(preview[:500] + "..." if len(preview) > 500 else preview)
     
     # 🔥 推送结果审核信息（仅供查看，不需要用户操作）
-    from app.langgraph_agent.sse_helper import push_result_review_request
-    success_count = sum(1 for r in subagent_results if r.get("success"))
-    await push_result_review_request(
-        total_steps=len(subagent_results),
-        success_count=success_count,
-        subagent_results=subagent_results,
-        preview=preview
+    await push_interrupt(
+        agent="Supervisor",
+        content="创作完成，自动批准中...",
+        reason="自动批准模式",
+        requires_input=False
     )
     
     # 推送状态更新
-    await push_status("reviewing", "📖 创作完成，自动批准中...")
+    await push_status("Supervisor", "📖 创作完成，自动批准中...", phase="reviewing")
     
     # 🔥 自动批准
     logger.info("✅ 自动批准，继续执行到 applier")

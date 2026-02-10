@@ -10,7 +10,7 @@ from typing import Dict, Any
 
 from app.langgraph_agent.subagents.states import ArchitectState
 from app.langgraph_agent.subagents.architect.prompts import ANALYSIS_PROMPT, ARCHITECT_SYSTEM_PROMPT
-from app.langgraph_agent.sse_helper import push_internal_thought
+from app.langgraph_agent.sse import push_thought
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -47,7 +47,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"🏗️ Architect [analyze]: {instruction[:80]}...")
-    await push_internal_thought("architect", "analyzing", "正在分析创作需求，识别任务类型...")
+    await push_thought("Architect", "正在分析创作需求，识别任务类型...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -68,7 +68,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
         response = await llm.chat(messages, temperature=0.3, max_tokens=1500)
         analysis = response.content.strip()
         logger.info(f"✅ Architect [analyze] 完成，{len(analysis)} 字符")
-        await push_internal_thought("architect", "analysis_done", f"需求分析完成")
+        await push_thought("Architect", f"需求分析完成")
         return {"analysis": analysis}
     except Exception as e:
         logger.error(f"❌ Architect [analyze] 失败: {e}")
@@ -91,7 +91,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"🏗️ Architect [design]: 正在设计结构...")
-    await push_internal_thought("architect", "designing", "正在设计章节结构和情节节拍...")
+    await push_thought("Architect", "正在设计章节结构和情节节拍...")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -124,7 +124,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
         response = await llm.chat(messages, temperature=0.7, max_tokens=4000)
         design = response.content.strip()
         logger.info(f"✅ Architect [design] 完成，{len(design)} 字符")
-        await push_internal_thought("architect", "result", f"结构设计完成，{len(design)} 字符")
+        await push_thought("Architect", f"结构设计完成，{len(design)} 字符")
         return {"final_result": design}
     except Exception as e:
         logger.error(f"❌ Architect [design] 失败: {e}")

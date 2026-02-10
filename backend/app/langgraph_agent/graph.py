@@ -204,14 +204,13 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     """LoreKeeper 子图包装器 - ReAct 模式
     
     主图 → 子图状态转换 → invoke 子图 → 子图结果回写主图 scratchpad
-    """
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
+    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    """
     core = state["core"]
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
     logger.info(f"📚 LoreKeeper 子图执行: {instruction[:80]}...")
-    await push_subagent_start(subagent_type="query", objective=instruction, step_id="dynamic")
     
     try:
         # 主图 → 子图状态转换
@@ -246,7 +245,6 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         success = bool(final_result and "未找到" not in final_result)
         
         logger.info(f"   {'✅' if success else '❌'} LoreKeeper 子图完成，{len(final_result)} 字符")
-        await push_subagent_end(subagent_type="query", success=success, summary=final_result[:100])
         
         # 🔥 子图结果回写主图 scratchpad
         subagent_results = list(core.get("subagent_results", []))
@@ -265,7 +263,6 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         )
     except Exception as e:
         logger.error(f"❌ LoreKeeper 子图失败: {e}", exc_info=True)
-        await push_subagent_end(subagent_type="query", success=False, summary=str(e)[:100])
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "LoreKeeper", "type": "query",
@@ -278,8 +275,9 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Ghostwriter 子图包装器 - Reflection 模式
     
     🔥 关键：从 scratchpad 中读取 LoreKeeper 和 Architect 的输出作为上下文
+    
+    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
     """
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     import re
     
     core = state["core"]
@@ -287,7 +285,6 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     user_input = core.get("user_input", "")
     
     logger.info(f"✍️ Ghostwriter 子图执行: {instruction[:80]}...")
-    await push_subagent_start(subagent_type="generation", objective=instruction, step_id="dynamic")
     
     # 🔥 提取 chapter_id
     chapter_id = None
@@ -361,10 +358,6 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         success = bool(final_result)
         
         logger.info(f"   {'✅' if success else '❌'} Ghostwriter 子图完成，{len(final_result)} 字符，评分: {score}")
-        await push_subagent_end(
-            subagent_type="generation", success=success,
-            summary=f"创作完成，{len(final_result)} 字符，评分: {score}/100"
-        )
         
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
@@ -387,7 +380,6 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         )
     except Exception as e:
         logger.error(f"❌ Ghostwriter 子图失败: {e}", exc_info=True)
-        await push_subagent_end(subagent_type="generation", success=False, summary=str(e)[:100])
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Ghostwriter", "type": "generation",
@@ -400,14 +392,13 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Architect 子图包装器 - Linear Chain 模式
     
     🔥 关键：从 lore_scratchpad 读取设定资料
-    """
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     
+    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    """
     core = state["core"]
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     
     logger.info(f"🏗️ Architect 子图执行: {instruction[:80]}...")
-    await push_subagent_start(subagent_type="editing", objective=instruction, step_id="dynamic")
     
     try:
         subgraph_input = {
@@ -438,7 +429,6 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         success = bool(final_result)
         
         logger.info(f"   {'✅' if success else '❌'} Architect 子图完成，{len(final_result)} 字符")
-        await push_subagent_end(subagent_type="editing", success=success, summary=final_result[:100])
         
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
@@ -456,7 +446,6 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         )
     except Exception as e:
         logger.error(f"❌ Architect 子图失败: {e}", exc_info=True)
-        await push_subagent_end(subagent_type="editing", success=False, summary=str(e)[:100])
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Architect", "type": "editing",
@@ -469,8 +458,9 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Polisher 子图包装器 - Linear Chain 模式
     
     🔥 关键：从 draft_scratchpad 读取待润色文本
+    
+    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
     """
-    from app.langgraph_agent.sse_helper import push_subagent_start, push_subagent_end
     import re
     
     core = state["core"]
@@ -478,7 +468,6 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     user_input = core.get("user_input", "")
     
     logger.info(f"✨ Polisher 子图执行: {instruction[:80]}...")
-    await push_subagent_start(subagent_type="consistency", objective=instruction, step_id="dynamic")
     
     # 🔥 提取 chapter_id (与Ghostwriter相同的逻辑)
     chapter_id = None
@@ -541,11 +530,6 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         
         logger.info(f"   {'✅' if success else '❌'} Polisher 子图完成，{len(final_result)} 字符")
         
-        await push_subagent_end(
-            subagent_type="consistency", success=success,
-            summary=f"润色完成，{len(final_result)} 字符"
-        )
-        
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Polisher",
@@ -574,7 +558,6 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         return updated_state
     except Exception as e:
         logger.error(f"❌ Polisher 子图失败: {e}", exc_info=True)
-        await push_subagent_end(subagent_type="consistency", success=False, summary=str(e)[:100])
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Polisher", "type": "consistency",

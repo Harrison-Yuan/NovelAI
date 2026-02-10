@@ -18,7 +18,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse_helper import push_content
+from app.langgraph_agent.sse import push_stream
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -85,7 +85,7 @@ async def output_node(
     task_summary = core.get("task_completion_summary", "")
     if task_summary:
         logger.info(f"📝 发送任务完成摘要: {task_summary}")
-        await push_content(f"{task_summary}\n\n---\n\n")
+        await push_stream("Supervisor", f"{task_summary}\n\n---\n\n")
         # 清除摘要，避免重复发送
         state = update_core(state, task_completion_summary="")
         core = state["core"]
@@ -157,7 +157,7 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_content(chunk)
+                await push_stream("Supervisor", chunk)
         logger.info(f"✅ 流式生成完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
@@ -227,7 +227,7 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_content(chunk)
+                await push_stream("Supervisor", chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
@@ -262,7 +262,7 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_content(chunk)
+                await push_stream("Supervisor", chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
