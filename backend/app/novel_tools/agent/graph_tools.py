@@ -921,11 +921,13 @@ async def query_graph(
     # 🔥 扩展：L1 数据查询
     elif query_type == "l1":
         from app.novel_tools.agent.l1_tools import query_chapter_l1_data
+        # 🔥 修复：避免重复传递 chapter_order 参数
+        chapter_order_value = kwargs.pop("chapter_order", None)
         return await query_chapter_l1_data(
-            chapter_order=kwargs.get("chapter_order"),
+            chapter_order=chapter_order_value,
             chapter_id=chapter_id,
             data_type=entity_type,  # 复用 entity_type 作为 data_type
-            entity_name=name,
+            filter_name=name,  # 使用 filter_name 而不是 entity_name
             limit=limit,
             **kwargs
         )
