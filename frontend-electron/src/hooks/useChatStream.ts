@@ -317,10 +317,21 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       case EventType.COMPLETE: {
         // 完成消息
         if (currentMessage) {
+          // 🔥 从 COMPLETE 事件的 metadata 中提取 Token 统计
+          const completeEvent = event as any
+          const metadata = completeEvent.metadata || {}
+          
           const completedMessage: ChatMessage = {
             ...currentMessage,
             isStreaming: false,
             content: streamContent || currentMessage.content,
+            // 🔥 添加 Token 统计
+            tokens_used: metadata.tokens_used || 0,
+            prompt_tokens: metadata.prompt_tokens || 0,
+            completion_tokens: metadata.completion_tokens || 0,
+            cache_hit_tokens: metadata.cache_hit_tokens || 0,
+            cache_hit_rate: metadata.cache_hit_rate || 0,
+            tokens_saved: metadata.tokens_saved || 0,
             // 🔥 添加完整的元数据（包含 stream_records）
             subagent_logs: agentStatuses.map(status => ({
               type: 'end' as const,
@@ -344,13 +355,23 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             }))
           }
           
+          console.log('[SSE] 消息完成，Token 统计:', {
+            tokens_used: completedMessage.tokens_used,
+            prompt_tokens: completedMessage.prompt_tokens,
+            completion_tokens: completedMessage.completion_tokens,
+            cache_hit_rate: completedMessage.cache_hit_rate
+          })
+          
           // 通知消息完成
           if (options.onMessageComplete) {
             options.onMessageComplete(completedMessage)
           }
           
-          // 清空当前消息
+          // 🔥 清空当前消息并重置流式状态
           setCurrentMessage(null)
+          setIsStreaming(false)
+        } else {
+          // 🔥 即使没有 currentMessage，也要重置流式状态
           setIsStreaming(false)
         }
         break

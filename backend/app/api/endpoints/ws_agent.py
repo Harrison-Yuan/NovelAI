@@ -449,8 +449,17 @@ async def sse_event_generator(
                            f"prompt={collected_events['prompt_tokens']}, "
                            f"completion={collected_events['completion_tokens']}, "
                            f"缓存命中率={cache_hit_rate:.1f}%")
+            else:
+                cache_hit = 0
+                cache_miss = 0
+                cache_hit_rate = 0
+                tokens_saved = 0
         except Exception as e:
             logger.warning(f"⚠️ 获取 Token 统计失败: {e}")
+            cache_hit = 0
+            cache_miss = 0
+            cache_hit_rate = 0
+            tokens_saved = 0
         
         # 🔥 保存 AI 回复（包含完整的结构化数据）
         project_context.save_chat_message(session_id, {
@@ -463,13 +472,34 @@ async def sse_event_generator(
             "tokens_used": collected_events["tokens_used"],
             "prompt_tokens": collected_events["prompt_tokens"],
             "completion_tokens": collected_events["completion_tokens"],
-            "cache_hit_tokens": cache_hit if 'cache_hit' in locals() else 0,
-            "cache_hit_rate": cache_hit_rate if 'cache_hit_rate' in locals() else 0,
-            "tokens_saved": tokens_saved if 'tokens_saved' in locals() else 0,
+            "cache_hit_tokens": cache_hit,
+            "cache_hit_rate": cache_hit_rate,
+            "tokens_saved": tokens_saved,
         })
         logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
                    f"{len(collected_events['subagent_logs'])} 个步骤, "
                    f"{collected_events['tokens_used']} tokens")
+        
+        # 🔥 发送最终的 COMPLETE 事件（包含 Token 统计）
+        from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
+        
+        complete_event = SSEEventBuilder.complete(
+            agent="Supervisor",
+            content="任务完成",
+            success=True,
+            summary=f"已完成，消耗 {collected_events['tokens_used']} tokens"
+        )
+        # 🔥 在 metadata 中添加 Token 统计
+        complete_event.metadata = {
+            "success": True,
+            "tokens_used": collected_events["tokens_used"],
+            "prompt_tokens": collected_events["prompt_tokens"],
+            "completion_tokens": collected_events["completion_tokens"],
+            "cache_hit_tokens": cache_hit,
+            "cache_hit_rate": cache_hit_rate,
+            "tokens_saved": tokens_saved,
+        }
+        yield format_sse_message(complete_event)
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)

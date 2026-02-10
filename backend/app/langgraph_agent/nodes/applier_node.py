@@ -151,7 +151,8 @@ def generate_final_response(
     subagent_results: List[Dict[str, Any]],
     review_status: str,
     editor_updates: List[Dict[str, Any]],
-    applied_count: int = 0
+    applied_count: int = 0,
+    failed_updates: List[Dict[str, Any]] = None
 ) -> str:
     """
     生成最终响应消息
@@ -161,6 +162,7 @@ def generate_final_response(
         review_status: 审核状态
         editor_updates: 编辑器更新
         applied_count: 成功应用的变更数量
+        failed_updates: 失败的更新列表
         
     Returns:
         响应消息
@@ -177,8 +179,17 @@ def generate_final_response(
     # 添加编辑器操作摘要
     if applied_count > 0:
         lines.append(f"\n💾 成功应用了 {applied_count} 个变更")
-    elif editor_updates:
-        lines.append(f"\n📝 准备了 {len(editor_updates)} 个变更（待应用）")
+    
+    # 🔥 如果有失败的更新，明确告知用户
+    if failed_updates:
+        lines.append(f"\n❌ {len(failed_updates)} 个变更应用失败：")
+        for update in failed_updates[:3]:  # 最多显示3个
+            reason = update.get('reason', 'Unknown error')
+            chapter_id = update.get('chapter_id', '')
+            if chapter_id:
+                lines.append(f"- 章节 {chapter_id}: {reason}")
+            else:
+                lines.append(f"- {reason}")
     
     # 添加失败步骤
     failed_results = [r for r in subagent_results if not r.get("success")]
@@ -232,13 +243,16 @@ async def applier_node(
     
     # 🔥 执行编辑器操作
     applied_count = 0
+    failed_updates = []
     if editor_updates:
         # 🔥 使用 project_context 获取项目路径
         try:
             from app.services.project.project_context import project_context
             
             if not project_context.is_project_open():
-                logger.warning(f"⚠️ 项目未打开，无法应用变更")
+                error_msg = "项目未打开，无法应用变更"
+                logger.warning(f"⚠️ {error_msg}")
+                failed_updates = [{"action": "all", "reason": error_msg}]
             else:
                 project_path = project_context.get_project_path()
                 logger.info(f"📂 项目路径: {project_path}")
@@ -247,17 +261,26 @@ async def applier_node(
                     success = await execute_editor_update(update, project_path)
                     if success:
                         applied_count += 1
+                    else:
+                        failed_updates.append({
+                            "action": update.get("action"),
+                            "chapter_id": update.get("chapter_id"),
+                            "reason": "写入失败"
+                        })
                         
                 logger.info(f"✅ 成功应用 {applied_count}/{len(editor_updates)} 个变更")
         except Exception as e:
-            logger.error(f"❌ 应用变更失败: {e}", exc_info=True)
+            error_msg = f"应用变更失败: {str(e)}"
+            logger.error(f"❌ {error_msg}", exc_info=True)
+            failed_updates = [{"action": "all", "reason": error_msg}]
     
     # 生成最终响应
     final_response = generate_final_response(
         subagent_results,
         review_status,
         editor_updates,
-        applied_count
+        applied_count,
+        failed_updates
     )
     
     logger.info(f"✅ 最终响应: {final_response}")
