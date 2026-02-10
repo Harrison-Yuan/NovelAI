@@ -65,6 +65,11 @@ class DeepSeekProvider(LLMProvider):
         
         # 🔥 记录 token 使用（与 stream_chat 保持一致）
         usage = data.get("usage")
+        prompt_tokens = 0
+        completion_tokens = 0
+        cache_hit = 0
+        cache_miss = 0
+        
         if usage and session_id:
             prompt_tokens = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
@@ -91,7 +96,12 @@ class DeepSeekProvider(LLMProvider):
         
         return LLMResponse(
             content=content,
-            finish_reason=finish_reason
+            finish_reason=finish_reason,
+            tokens_used=prompt_tokens + completion_tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cache_hit_tokens=cache_hit,
+            cache_miss_tokens=cache_miss
         )
     
     async def chat_with_tools(
@@ -153,6 +163,11 @@ class DeepSeekProvider(LLMProvider):
         
         # 记录 token 使用
         usage = data.get("usage")
+        prompt_tokens = 0
+        completion_tokens = 0
+        cache_hit = 0
+        cache_miss = 0
+        
         if usage and session_id:
             prompt_tokens = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
@@ -192,7 +207,12 @@ class DeepSeekProvider(LLMProvider):
         return LLMResponse(
             content=content,
             tool_calls=tool_calls,
-            finish_reason=finish_reason
+            finish_reason=finish_reason,
+            tokens_used=prompt_tokens + completion_tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cache_hit_tokens=cache_hit,
+            cache_miss_tokens=cache_miss
         )
     
     async def stream_chat(

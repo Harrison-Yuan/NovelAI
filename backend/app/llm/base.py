@@ -26,6 +26,12 @@ class LLMResponse(BaseModel):
     content: str
     tool_calls: Optional[List[ToolCall]] = None
     finish_reason: Optional[str] = None
+    # 🔥 Token 统计
+    tokens_used: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
 
 
 class LLMProvider(ABC):

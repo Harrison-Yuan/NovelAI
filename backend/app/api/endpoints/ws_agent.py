@@ -419,6 +419,31 @@ async def sse_event_generator(
         
         logger.info(f"✅ SSE 流结束: session={session_id}")
         
+        # 🔥 从 token_tracker 获取 Token 统计
+        try:
+            from app.llm.token_tracker import get_token_tracker
+            tracker = get_token_tracker()
+            token_stats = tracker.get_session_stats(session_id)
+            
+            if token_stats:
+                collected_events["tokens_used"] = token_stats.get("total_tokens", 0)
+                collected_events["prompt_tokens"] = token_stats.get("prompt_tokens", 0)
+                collected_events["completion_tokens"] = token_stats.get("completion_tokens", 0)
+                
+                # 🔥 计算缓存命中率
+                cache_hit = token_stats.get("cache_hit_tokens", 0)
+                cache_miss = token_stats.get("cache_miss_tokens", 0)
+                total_cache = cache_hit + cache_miss
+                cache_hit_rate = (cache_hit / total_cache * 100) if total_cache > 0 else 0
+                tokens_saved = cache_hit  # 缓存命中的 token 就是节省的 token
+                
+                logger.info(f"📊 Token 统计: 总计={collected_events['tokens_used']}, "
+                           f"prompt={collected_events['prompt_tokens']}, "
+                           f"completion={collected_events['completion_tokens']}, "
+                           f"缓存命中率={cache_hit_rate:.1f}%")
+        except Exception as e:
+            logger.warning(f"⚠️ 获取 Token 统计失败: {e}")
+        
         # 🔥 保存 AI 回复（包含完整的结构化数据）
         project_context.save_chat_message(session_id, {
             "role": "assistant",
@@ -430,8 +455,13 @@ async def sse_event_generator(
             "tokens_used": collected_events["tokens_used"],
             "prompt_tokens": collected_events["prompt_tokens"],
             "completion_tokens": collected_events["completion_tokens"],
+            "cache_hit_tokens": cache_hit if 'cache_hit' in locals() else 0,
+            "cache_hit_rate": cache_hit_rate if 'cache_hit_rate' in locals() else 0,
+            "tokens_saved": tokens_saved if 'tokens_saved' in locals() else 0,
         })
-        logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, {len(collected_events['subagent_logs'])} 个步骤")
+        logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
+                   f"{len(collected_events['subagent_logs'])} 个步骤, "
+                   f"{collected_events['tokens_used']} tokens")
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)
