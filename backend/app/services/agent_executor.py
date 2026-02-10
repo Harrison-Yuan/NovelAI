@@ -208,29 +208,10 @@ class AgentExecutor:
                     "no_execution": True
                 }
             
-            # 创建内容流队列
-            from app.novel_tools.agent.generation_tools import set_content_stream_queue
-            content_queue = asyncio.Queue()
-            set_content_stream_queue(content_queue)
+            # 🔥 使用新的统一 SSE 架构
+            from app.langgraph_agent.sse import SSEStreamService
             
-            # 创建 SSE 事件队列
-            sse_queue = asyncio.Queue()
-            
-            # 🔥 使用 SSEStreamManager 实现实时推送
-            from app.langgraph_agent.sse_stream import SSEStreamManager
-            from app.langgraph_agent.context import AgentContext
-            
-            stream_manager = SSEStreamManager()
-            
-            # 启动后台任务
-            await stream_manager.start(
-                graph=graph,
-                initial_state=initial_state,
-                context=AgentContext(db=db, user=user, session_id=session_id),
-                config=config,
-                sse_queue=sse_queue,
-                content_queue=content_queue
-            )
+            sse_service = SSEStreamService()
             
             # 收集结构化数据
             structured_data = {
@@ -240,9 +221,15 @@ class AgentExecutor:
                 "internal_thoughts": []
             }
             
+            final_output = ""
+            
             try:
-                # 🔥 从流管理器实时获取事件
-                async for event_str in stream_manager.stream():
+                # 🔥 流式执行并推送事件
+                async for sse_message in sse_service.stream_graph_events(
+                    graph=graph,
+                    input_data=initial_state,
+                    config=config
+                ):
                     # 🔥 检查取消状态
                     if cancel_mgr.is_cancelled(session_id):
                         reason = cancel_mgr.get_cancel_reason(session_id)
@@ -253,17 +240,27 @@ class AgentExecutor:
                     
                     # 🔥 解析事件并回调
                     if event_callback:
-                        await self._parse_and_callback(event_str, event_callback)
+                        await self._parse_and_callback(sse_message, event_callback)
                     
                     # 🔥 收集结构化数据
-                    await self._collect_structured_data(event_str, structured_data)
+                    await self._collect_structured_data(sse_message, structured_data)
                     
-            finally:
-                await stream_manager.cleanup()
+                    # 🔥 收集流式内容
+                    if "event: stream" in sse_message:
+                        lines = sse_message.split("\n")
+                        data_line = next((l for l in lines if l.startswith("data: ")), None)
+                        if data_line:
+                            import json
+                            event_data = json.loads(data_line.replace("data: ", ""))
+                            delta = event_data.get("delta", "")
+                            if delta:
+                                final_output += delta
+                    
+            except Exception as stream_error:
+                logger.error(f"❌ 流式执行失败: {stream_error}", exc_info=True)
+                raise
             
-            # 获取最终输出
-            final_output = stream_manager.get_final_output()
-            logger.info(f"📊 从 stream_manager 获取 final_output: 长度={len(final_output)}, 预览={final_output[:100] if final_output else '(空)'}")
+            logger.info(f"📊 收集到 final_output: 长度={len(final_output)}, 预览={final_output[:100] if final_output else '(空)'}")
             
             # 🔥 获取token统计
             token_stats = get_token_tracker().get_stats(session_id)
