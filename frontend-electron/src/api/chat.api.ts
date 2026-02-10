@@ -1,20 +1,33 @@
+/**
+ * Chat API - 完全重构版本
+ * 
+ * 基于新的 SSE 架构
+ */
+
 import apiClient from './client'
+import { connectToChatSSE } from './sse.client'
+import type { AnySSEEvent } from '@/types/sse.types'
+
+// ==================== 历史消息类型 ====================
 
 export interface ChatHistoryMessage {
   role: 'user' | 'assistant'
   content: string
   timestamp: string
   session_id?: string
-  // 🔥 Token消耗统计
+  
+  // Token 消耗统计
   tokens_used?: number
   prompt_tokens?: number
   completion_tokens?: number
-  // 🔥 缓存统计
+  
+  // 缓存统计
   cache_hit_tokens?: number
   cache_miss_tokens?: number
   cache_hit_rate?: number
   tokens_saved?: number
-  // 🔥 结构化数据（计划、子代理日志、工具调用、内部思考）
+  
+  // 结构化数据
   plan?: any
   subagent_logs?: any[]
   tool_calls?: any[]
@@ -30,9 +43,11 @@ export interface ChatHistoryResponse {
   }
 }
 
+// ==================== 会话类型 ====================
+
 export interface ChatSession {
   session_id: string
-  title?: string  // 会话标题
+  title?: string
   created_at: string
   updated_at: string
   message_count: number
@@ -46,8 +61,10 @@ export interface ChatSessionsResponse {
   }
 }
 
+// ==================== API 函数 ====================
+
 /**
- * 获取对话历史（本地 API）
+ * 获取对话历史
  */
 export async function getChatHistory(
   sessionId: string
@@ -59,7 +76,7 @@ export async function getChatHistory(
 }
 
 /**
- * 获取所有会话列表（本地 API）
+ * 获取所有会话列表
  */
 export async function getChatSessions(): Promise<ChatSessionsResponse> {
   const response = await apiClient.get<ChatSessionsResponse>(
@@ -68,98 +85,30 @@ export async function getChatSessions(): Promise<ChatSessionsResponse> {
   return response.data
 }
 
-export interface SSEEvent {
-  type: string
-  [key: string]: any
-}
-
-// 🔥 以下类型被 chat.types.ts 使用
-export type Phase = 'analyzing' | 'planning' | 'executing' | 'reviewing' | 'generating' | 'summarizing'
-
-export interface ReasoningStep {
-  step: number
-  thought: string
-  action?: string
-  action_display?: string
-  observation?: string
-  status?: 'pending' | 'running' | 'completed' | 'failed'
-}
-
-export interface ToolCorrection {
-  original_error: string
-  correction_strategy: string
-  corrected_args?: Record<string, any>
-  reasoning?: string        // 🔥 修正推理
-  retry_status?: 'success' | 'failed'  // 🔥 重试状态
-}
-
 /**
  * Chat API 对象
  */
 export const chatApi = {
   /**
    * 发送消息到 Agent（SSE 流式响应）
+   * 
+   * @deprecated 使用 connectToChatSSE 替代
    */
   async sendMessage(
     message: string,
     context: Record<string, any> = {},
-    onEvent: (event: SSEEvent) => void
+    onEvent: (event: AnySSEEvent) => void
   ): Promise<void> {
-    // 使用统一的 API 配置
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
-    const token = localStorage.getItem('authToken') || localStorage.getItem('token')
-
-    console.log('🔥 [DEBUG_FRONTEND] chatApi.sendMessage called');
-    console.log('🔥 [DEBUG_FRONTEND] URL:', `${API_BASE_URL}/api/ws-agent/chat`);
-
-    console.log('🔥 [DEBUG_FRONTEND] chatApi.sendMessage called');
-    console.log('🔥 [DEBUG_FRONTEND] URL:', `${API_BASE_URL}/api/ws-agent/chat`);
-
-    const response = await fetch(`${API_BASE_URL}/api/ws-agent/chat`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({
-        message,
-        ...context
-      })
-    })
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-
-    const reader = response.body?.getReader()
-    const decoder = new TextDecoder()
-
-    if (!reader) {
-      throw new Error('No response body')
-    }
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        const chunk = decoder.decode(value, { stream: true })
-        const lines = chunk.split('\n')
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6))
-              onEvent(data)
-            } catch (e) {
-              console.error('Failed to parse SSE data:', e, 'Line:', line)
-            }
-          }
-        }
+    console.warn('[chatApi.sendMessage] This method is deprecated, use connectToChatSSE instead')
+    
+    const client = connectToChatSSE(message, context, {
+      onEvent,
+      onError: (error) => {
+        console.error('[chatApi] SSE error:', error)
       }
-    } finally {
-      reader.releaseLock()
-    }
+    })
+    
+    client.connect()
   },
 
   /**
@@ -255,3 +204,4 @@ export const chatApi = {
     return response.data
   }
 }
+

@@ -1,509 +1,285 @@
 /**
- * Chat 流式处理 Hook - 重构版本
- * 支持完整的对话历史、可折叠的推理过程、按顺序展示的工具执行
+ * Chat 流式处理 Hook - 完全重构版本
+ * 
+ * 基于新的 SSE 架构（7 种事件类型）
+ * 
+ * 核心改进：
+ * 1. 类型安全的事件处理
+ * 2. 清晰的状态管理
+ * 3. 完全对齐后端事件类型
+ * 4. 删除所有旧的兼容代码
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react'
-import { chatApi, type SSEEvent } from '@/api/chat.api'
-import { type ChatMessage, type PhaseInfo } from '@/types/chat.types'
+import { useState, useCallback, useRef } from 'react'
+import { connectToChatSSE } from '@/api/sse.client'
+import {
+  type AnySSEEvent,
+  EventType,
+  AgentType,
+  type StatusEvent,
+  type ThoughtEvent,
+  type StreamEvent,
+  type ArtifactEvent,
+  type InterruptEvent,
+  type ErrorEvent,
+  type CompleteEvent
+} from '@/types/sse.types'
+import type { ChatMessage } from '@/types/chat.types'
 
 interface UseChatStreamOptions {
   onMessageComplete?: (message: ChatMessage) => void
-  onError?: (error: any) => void
-  onChapterUpdate?: () => void  // 章节更新回调
-  onContentStream?: (chapterId: string, content: string, isComplete: boolean) => void  // 内容流回调
+  onError?: (error: Error) => void
+}
+
+/**
+ * Agent 状态
+ */
+interface AgentStatus {
+  agent: AgentType
+  phase: string
+  content: string
+  progress?: number
+  timestamp: string
+}
+
+/**
+ * 思考记录
+ */
+interface ThoughtRecord {
+  id: string
+  agent: AgentType
+  content: string
+  thought_type: string
+  timestamp: string
+}
+
+/**
+ * Artifact 记录
+ */
+interface ArtifactRecord {
+  id: string
+  agent: AgentType
+  artifact_type: string
+  artifact_data: Record<string, any>
+  timestamp: string
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
-  // 当前正在流式输出的消息
+  // 当前消息
   const [currentMessage, setCurrentMessage] = useState<ChatMessage | null>(null)
+  
+  // Agent 状态列表（按时间顺序）
+  const [agentStatuses, setAgentStatuses] = useState<AgentStatus[]>([])
+  
+  // 思考记录列表
+  const [thoughts, setThoughts] = useState<ThoughtRecord[]>([])
+  
+  // Artifact 列表
+  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
+  
+  // 中断请求
+  const [interruptRequest, setInterruptRequest] = useState<InterruptEvent | null>(null)
+  
+  // 流式内容累积
+  const [streamContent, setStreamContent] = useState<string>('')
+  
+  // 是否正在流式传输
+  const [isStreaming, setIsStreaming] = useState<boolean>(false)
+  
+  // 错误信息
+  const [error, setError] = useState<Error | null>(null)
 
-  // 任务列表（独立展示，不属于消息）
-  const [tasks, setTasks] = useState<Array<{
-    id: string
-    description: string
-    tool_name?: string
-    status: 'pending' | 'running' | 'completed' | 'failed'
-  }>>([])
-
-  // 章节内容流状态
-  const [streamingChapter, setStreamingChapter] = useState<{
-    chapterId: string
-    title: string
-    content: string
-  } | null>(null)
-
-  const eventsRef = useRef<SSEEvent[]>([])
-  const currentPhaseRef = useRef<PhaseInfo | null>(null)
-  const currentMessageRef = useRef<ChatMessage | null>(null)
-  const idCounterRef = useRef(0)  // 🔥 唯一 ID 计数器
-
-  // 同步 currentMessage 到 ref
-  useEffect(() => {
-    currentMessageRef.current = currentMessage
-  }, [currentMessage])
+  // Refs
+  const messageIdRef = useRef<string>('')
+  const sessionIdRef = useRef<string>('')
 
   /**
-   * 处理单个 SSE 事件
+   * 处理 SSE 事件
    */
-  const handleEvent = useCallback((event: SSEEvent) => {
-    eventsRef.current.push(event)
+  const handleSSEEvent = useCallback((event: AnySSEEvent) => {
+    console.log('[SSE Event]', event.type, event)
 
     switch (event.type) {
-      // ==================== 新格式事件 (来自新节点架构) ====================
-
-      case 'status':
-        // 新格式：状态更新事件
-        if (!currentMessageRef.current) {
-          // 如果还没有消息，创建一个
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
+      case EventType.STATUS: {
+        const statusEvent = event as StatusEvent
+        
+        // 添加状态记录
+        setAgentStatuses(prev => [...prev, {
+          agent: statusEvent.agent,
+          phase: statusEvent.phase || 'unknown',
+          content: statusEvent.content,
+          progress: statusEvent.progress,
+          timestamp: statusEvent.timestamp
+        }])
+        
+        // 如果是第一个事件，初始化消息
+        if (!messageIdRef.current) {
+          messageIdRef.current = `msg_${Date.now()}`
+          sessionIdRef.current = statusEvent.session_id || ''
+          
+          setCurrentMessage({
+            id: messageIdRef.current,
             role: 'assistant',
             content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
+            timestamp: statusEvent.timestamp,
             isStreaming: true,
-            phases: [],
-            toolExecutions: [],
-            thinkingSteps: []
-          }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        // 转换为phase格式
-        const phase = (event as any).phase
-        const message = (event as any).message
-
-        if (phase) {
-          // 检查是否已有相同phase
-          const existingPhase = currentMessageRef.current.phases?.find(p => p.name === phase && p.status === 'running')
-
-          if (!existingPhase) {
-            const newPhase: PhaseInfo = {
-              name: phase,
-              display: message || phase,
-              status: 'running',
-              startTime: event.timestamp,
-              tools: [],
-              reasoningSteps: [],
-              id: `${phase}_${Date.now()}_${idCounterRef.current++}`
-            }
-
-            currentPhaseRef.current = newPhase
-
-            setCurrentMessage(prev => prev ? {
-              ...prev,
-              phases: [...(prev.phases || []), newPhase]
-            } : prev)
-          }
+            session_id: sessionIdRef.current
+          })
+          
+          setIsStreaming(true)
         }
         break
+      }
 
-      // 🔥 旧版 thought 事件已废弃，统一使用 thinking_step
-      // case 'thought' 已删除
+      case EventType.THOUGHT: {
+        const thoughtEvent = event as ThoughtEvent
+        
+        // 添加思考记录
+        setThoughts(prev => [...prev, {
+          id: `thought_${Date.now()}_${Math.random()}`,
+          agent: thoughtEvent.agent,
+          content: thoughtEvent.content,
+          thought_type: thoughtEvent.thought_type || 'reasoning',
+          timestamp: thoughtEvent.timestamp
+        }])
+        break
+      }
 
-      case 'planning':
-        // 新格式：任务规划
-        if (!currentMessageRef.current) break
+      case EventType.STREAM: {
+        const streamEvent = event as StreamEvent
+        
+        // 累积流式内容
+        setStreamContent(prev => prev + streamEvent.delta)
+        
+        // 更新消息内容
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          content: prev.content + streamEvent.delta
+        } : null)
+        break
+      }
 
-        const tasks = (event as any).tasks
-        if (tasks && Array.isArray(tasks)) {
-          const newTasks = tasks.map((task: any) => ({
-            id: task.id || task.task_id || `task_${Date.now()}`,
-            description: task.description || task.name || task.display || '',
-            tool_name: task.tool_name,
-            status: task.status || 'pending'
-          }))
-          setTasks(newTasks)
-        }
-
-        // 🔥 检查是否包含 Artifact（Planning Mode）
-        const artifactData = (event as any).artifact
-        const eventMode = (event as any).mode
-        if (artifactData && eventMode === 'planning') {
-          console.log('📋 Received artifact:', artifactData.artifact_id)
+      case EventType.ARTIFACT: {
+        const artifactEvent = event as ArtifactEvent
+        
+        // 添加 Artifact 记录
+        setArtifacts(prev => [...prev, {
+          id: `artifact_${Date.now()}_${Math.random()}`,
+          agent: artifactEvent.agent,
+          artifact_type: artifactEvent.artifact_type,
+          artifact_data: artifactEvent.artifact_data,
+          timestamp: artifactEvent.timestamp
+        }])
+        
+        // 如果是计划类型的 Artifact，更新消息
+        if (artifactEvent.artifact_type === 'plan') {
           setCurrentMessage(prev => prev ? {
             ...prev,
-            artifact: artifactData,
-            mode: 'planning',
-            content: prev.content || '📋 已生成创作计划，请确认后回复"好"开始创作，或输入修改建议。'
-          } : prev)
+            plan: artifactEvent.artifact_data.steps || []
+          } : null)
         }
         break
+      }
 
-      case 'progress':
-        // 🔥 进度更新
-        if (currentMessageRef.current) {
-          const progressData = event as any
-          currentMessageRef.current.progress = {
-            current: progressData.current,
-            total: progressData.total,
-            percentage: progressData.percentage,
-            message: progressData.message,
-            phase: progressData.phase
-          }
-          setCurrentMessage(prev => prev ? {
-            ...prev,
+      case EventType.INTERRUPT: {
+        const interruptEvent = event as InterruptEvent
+        
+        // 设置中断请求
+        setInterruptRequest(interruptEvent)
+        
+        // 更新消息状态
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          taskReviewRequest: {
+            step_index: 0,
+            step: {
+              step_id: '',
+              description: interruptEvent.reason,
+              type: 'review',
+              objective: interruptEvent.reason
+            },
+            result: {
+              success: false,
+              summary: ''
+            },
             progress: {
-              current: progressData.current,
-              total: progressData.total,
-              percentage: progressData.percentage,
-              message: progressData.message,
-              phase: progressData.phase
-            }
-          } : prev)
-        }
-        break
-
-      case 'execution_block':
-        // 🔥 执行块事件（顺序独立展示）
-        console.log('📦 [execution_block] 收到事件:', event)
-
-        if (!currentMessageRef.current) {
-          console.log('📦 [execution_block] 创建新消息')
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            executionBlocks: [],
-            phases: [],
-            toolExecutions: []
+              completed: 0,
+              total: 1,
+              percentage: 0
+            },
+            review_reason: interruptEvent.reason,
+            options: interruptEvent.options || [],
+            timestamp: interruptEvent.timestamp
           }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        const execBlockData = event as any
-        console.log('📦 [execution_block] 块数据:', execBlockData.block_id, execBlockData.type, execBlockData.status)
-        setCurrentMessage(prev => {
-          if (!prev) return prev
-
-          const blocks = [...(prev.executionBlocks || [])]
-          const existingIdx = blocks.findIndex(b => b.id === execBlockData.block_id)
-
-          if (existingIdx >= 0) {
-            // 🔥 更新现有块（同ID = 状态更新）
-            const existing = blocks[existingIdx]
-            blocks[existingIdx] = {
-              ...existing,
-              status: execBlockData.status || existing.status,
-              content: execBlockData.delta
-                ? existing.content + execBlockData.delta  // 增量追加
-                : execBlockData.content || existing.content,
-              tool_result: execBlockData.tool_result || existing.tool_result
-            }
-          } else {
-            // 🔥 添加新块（新ID = 新的执行步骤）
-            blocks.push({
-              id: execBlockData.block_id,
-              type: execBlockData.block_type,  // 🔥 使用 block_type 字段
-              title: execBlockData.title,
-              content: execBlockData.content || execBlockData.delta || '',
-              status: execBlockData.status || 'running',
-              timestamp: execBlockData.timestamp || new Date().toISOString(),
-              tool_name: execBlockData.tool_name,
-              tool_args: execBlockData.tool_args,
-              tool_result: execBlockData.tool_result
-            })
-          }
-
-          const newMessage = { ...prev, executionBlocks: blocks }
-          currentMessageRef.current = newMessage
-          return newMessage
-        })
+        } : null)
         break
+      }
 
-      case 'mode_change':
-        // 🔥 模式切换
-        const modeData = event as any
-        console.log(`🔄 模式切换: ${modeData.mode}`, modeData.reason)
-        if (currentMessageRef.current) {
-          currentMessageRef.current.mode = modeData.mode
-          setCurrentMessage(prev => prev ? {
-            ...prev,
-            mode: modeData.mode
-          } : prev)
-        }
-        break
-
-      case 'stage_summary':
-        // 🔥 阶段性思考结果
-        if (!currentMessageRef.current) {
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            thinkingSteps: [],
-            phases: [],
-            toolExecutions: []
-          }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        const summaryData = event as any
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          stageSummary: summaryData.summary
-        } : prev)
-        break
-
-      case 'task_card':
-        // 🔥 任务卡片
-        if (!currentMessageRef.current) {
-          const newMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            thinkingSteps: [],
-            phases: [],
-            toolExecutions: []
-          }
-          setCurrentMessage(newMessage)
-          currentMessageRef.current = newMessage
-        }
-
-        const cardData = event as any
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          taskCard: {
-            title: cardData.title,
-            summary: cardData.summary,
-            files_edited: cardData.files_edited
-          }
-        } : prev)
-        break
-
-      // 🔥 tool_start 和 tool_result 已废弃，改用 execution_block
-
-      case 'content':
-        // 新格式：内容输出
-        // 🔥 修复：如果还没有消息对象，自动创建一个（避免丢弃 content 事件）
-        if (!currentMessageRef.current) {
-          console.warn('⚠️ Content event received before message init, creating message...')
-          const contentMessage: ChatMessage = {
-            id: `msg_${Date.now()}`,
-            role: 'assistant',
-            content: '',
-            timestamp: event.timestamp || new Date().toISOString(),
-            isStreaming: true,
-            phases: [],
-            toolExecutions: [],
-            thinkingSteps: []
-          }
-          currentMessageRef.current = contentMessage
-          setCurrentMessage(contentMessage)
-        }
-
-        const contentDelta = (event as any).delta
-        if (contentDelta && currentMessageRef.current) {
-          // 🔥 修复：直接操作 ref（同步），然后触发 state 更新
-          const updated = {
-            ...currentMessageRef.current,
-            content: currentMessageRef.current.content + contentDelta
-          }
-          currentMessageRef.current = updated
-          setCurrentMessage(updated)
-        }
-        break
-
-      // ==================== 会话管理事件 ====================
-
-      case 'session_start':
-        // 开始新会话 - 创建新的消息对象
-        // console.log('🚀 Session started, creating new message. Previous message:', currentMessageRef.current?.id)
-        const newMessage: ChatMessage = {
-          id: event.session_id || `msg_${Date.now()}`,
-          role: 'assistant',
-          content: '',
-          timestamp: event.timestamp || new Date().toISOString(),
-          isStreaming: true,
-          phases: [],
-          toolExecutions: [],
-          thinkingSteps: [],
-          session_id: event.session_id
-        }
-        setCurrentMessage(newMessage)
-        setTasks([])
-        setStreamingChapter(null)
-        currentPhaseRef.current = null
-        eventsRef.current = [event]
-        // console.log('✅ New message created:', newMessage.id)
-        break
-
-      case 'phase_start':
-        // 开始新阶段
-        if (!currentMessageRef.current) break
-
-        const oldPhase: PhaseInfo = {
-          name: event.phase!,
-          display: event.phase_display || event.phase!,
-          status: 'running',
-          startTime: event.timestamp,
-          tools: [],
-          reasoningSteps: [],
-          id: `${event.phase}_${Date.now()}_${idCounterRef.current++}`
-        }
-
-        currentPhaseRef.current = oldPhase
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          phases: [...(prev.phases || []), oldPhase]
-        } : prev)
-        break
-
-      case 'phase_complete':
-        // 完成当前阶段
-        if (!currentMessageRef.current || !currentPhaseRef.current) break
-
-        setCurrentMessage(prev => {
-          if (!prev) return prev
-          return {
-            ...prev,
-            phases: (prev.phases || []).map(phase =>
-              phase.id === currentPhaseRef.current?.id
-                ? { ...phase, status: event.status as any || 'success', endTime: event.timestamp }
-                : phase
-            )
-          }
-        })
-
-        currentPhaseRef.current = null
-        break
-
-      case 'thinking_chunk':
-      case 'planning_chunk':
-        // 🔥 旧版事件，已迁移到 thinking_step
-        console.log('⚠️ 收到旧版 chunk 事件，已迁移到 thinking_step')
-        break
-
-      case 'final_summary_chunk':
-        // 最终总结块（逐字显示）
-        if (!currentMessageRef.current || !event.content) {
-          console.warn('⚠️ Skipping final_summary_chunk: no currentMessage or content')
-          break
-        }
-        // console.log('📝 Appending final summary chunk:', event.content.substring(0, 50))
-
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          content: prev.content + event.content
-        } : prev)
-        break
-
-      // 🔥 tool_complete 已废弃，改用 execution_block
-
-      case 'task_list_update':
-        // 任务列表更新
-        // console.log('📋 Task list update received:', event.tasks)
-        if (event.tasks) {
-          const newTasks = event.tasks.map((task: any) => ({
-            id: task.task_id || task.id || `task_${Date.now()}`,
-            description: task.description || task.task || '',
-            tool_name: task.tool_name,
-            status: task.status || 'pending'
-          }))
-          // console.log('📋 Setting tasks:', newTasks)
-          setTasks(newTasks)
-        }
-        break
-
-      case 'content_stream_start':
-        // 章节内容流开始
-        if (event.chapter_id && event.chapter_title) {
-          setStreamingChapter({
-            chapterId: event.chapter_id,
-            title: event.chapter_title,
-            content: ''
-          })
-        }
-        break
-
-      case 'content_stream_chunk':
-        // 章节内容流块
-        if (event.chapter_id && event.content) {
-          const chapterId = event.chapter_id
-          setStreamingChapter(prev => {
-            if (!prev) return prev
-
-            const newContent = prev.content + event.content
-
-            // 传递累积的完整内容，而不是单个 chunk
-            if (options.onContentStream) {
-              options.onContentStream(chapterId, newContent, false)
-            }
-
-            return {
-              ...prev,
-              content: newContent
-            }
-          })
-        }
-        break
-
-      case 'content_stream_end':
-        // 章节内容流结束
-        if (event.chapter_id && options.onContentStream && streamingChapter) {
-          options.onContentStream(event.chapter_id, streamingChapter.content, true)
-        }
-        setStreamingChapter(null)
-        break
-
-      case 'session_end':
-        // 会话结束 - 完成当前消息
-        if (!currentMessageRef.current) break
-
-        const completedMessage: ChatMessage = {
-          ...currentMessageRef.current,
-          isStreaming: false,
-          duration_ms: event.total_duration_ms || 0,
-          // 🔥 添加token消耗统计
-          tokens_used: (event as any).tokens_used || 0,
-          prompt_tokens: (event as any).prompt_tokens || 0,
-          completion_tokens: (event as any).completion_tokens || 0,
-          // 🔥 缓存统计
-          cache_hit_tokens: (event as any).cache_hit_tokens || 0,
-          cache_hit_rate: (event as any).cache_hit_rate || 0,
-          tokens_saved: (event as any).tokens_saved || 0
-        }
-
-        // 通知消息完成
-        if (options.onMessageComplete) {
-          options.onMessageComplete(completedMessage)
-        }
-
-        // 清空当前消息，避免重复显示
-        setCurrentMessage(null)
-        // console.log('✅ Session ended, message completed and cleared')
-        break
-
-      case 'error':
-        // 错误处理
+      case EventType.ERROR: {
+        const errorEvent = event as ErrorEvent
+        
+        // 设置错误
+        const err = new Error(errorEvent.content)
+        setError(err)
+        
+        // 通知错误处理器
         if (options.onError) {
-          options.onError(event.error || 'Unknown error')
+          options.onError(err)
         }
+        
+        // 更新消息状态
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          isStreaming: false,
+          content: prev.content || `❌ 错误: ${errorEvent.content}`
+        } : null)
+        
+        setIsStreaming(false)
+        break
+      }
 
-        // 标记当前消息为错误状态
-        if (currentMessageRef.current) {
-          setCurrentMessage(prev => prev ? {
-            ...prev,
+      case EventType.COMPLETE: {
+        const completeEvent = event as CompleteEvent
+        
+        // 完成消息
+        if (currentMessage) {
+          const completedMessage: ChatMessage = {
+            ...currentMessage,
             isStreaming: false,
-            content: prev.content || '抱歉，处理过程中出现了错误。'
-          } : prev)
+            content: streamContent || currentMessage.content,
+            // 添加元数据
+            subagent_logs: agentStatuses.map(status => ({
+              type: 'end' as const,
+              subagent_type: status.agent,
+              subagent_display: status.agent,
+              success: true,
+              summary: status.content,
+              timestamp: status.timestamp
+            })),
+            internal_thoughts: thoughts.map(thought => ({
+              subagent: thought.agent,
+              thought_type: thought.thought_type,
+              content: thought.content,
+              timestamp: thought.timestamp
+            }))
+          }
+          
+          // 通知消息完成
+          if (options.onMessageComplete) {
+            options.onMessageComplete(completedMessage)
+          }
+          
+          // 清空当前消息
+          setCurrentMessage(null)
+          setIsStreaming(false)
         }
         break
+      }
 
       default:
-        console.warn('Unknown event type:', event.type)
+        console.warn('[SSE] Unknown event type:', event.type)
     }
-  }, [streamingChapter, options])
+  }, [currentMessage, streamContent, agentStatuses, thoughts, options])
 
   /**
    * 发送消息
@@ -513,68 +289,84 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
+      // 重置状态
+      setCurrentMessage(null)
+      setAgentStatuses([])
+      setThoughts([])
+      setArtifacts([])
+      setInterruptRequest(null)
+      setStreamContent('')
+      setError(null)
+      messageIdRef.current = ''
+      sessionIdRef.current = ''
+
       // 从 chat store 获取当前 session_id
       const { currentSessionId } = await import('@/stores/chat.store').then(m => m.useChatStore.getState())
 
-      // 将 session_id 添加到 context 中
-      const contextWithSession = {
-        ...context,
-        session_id: currentSessionId
-      }
+      // 连接 SSE
+      const client = connectToChatSSE(
+        message,
+        {
+          ...context,
+          session_id: currentSessionId
+        },
+        {
+          onEvent: handleSSEEvent,
+          onError: (error) => {
+            console.error('[SSE] Connection error:', error)
+            setError(error)
+            setIsStreaming(false)
+            if (options.onError) {
+              options.onError(error)
+            }
+          }
+        }
+      )
 
-      await chatApi.sendMessage(message, contextWithSession, handleEvent)
+      // 连接
+      client.connect()
+
     } catch (error) {
-      console.error('Failed to send message:', error)
+      console.error('[SSE] Failed to send message:', error)
+      const err = error as Error
+      setError(err)
+      setIsStreaming(false)
       if (options.onError) {
-        options.onError(error)
+        options.onError(err)
       }
     }
-  }, [handleEvent, options])
+  }, [handleSSEEvent, options])
 
   /**
    * 重置状态
    */
   const reset = useCallback(() => {
     setCurrentMessage(null)
-    setTasks([])
-    setStreamingChapter(null)
-    currentPhaseRef.current = null
-    eventsRef.current = []
-  }, [])
-
-  /**
-   * 切换思考过程折叠状态
-   */
-  const toggleThinkingCollapsed = useCallback(() => {
-    setCurrentMessage(prev => prev ? {
-      ...prev,
-      isThinkingCollapsed: !prev.isThinkingCollapsed
-    } : prev)
-  }, [])
-
-  /**
-   * 切换规划过程折叠状态
-   */
-  const togglePlanningCollapsed = useCallback(() => {
-    setCurrentMessage(prev => prev ? {
-      ...prev,
-      isPlanningCollapsed: !prev.isPlanningCollapsed
-    } : prev)
+    setAgentStatuses([])
+    setThoughts([])
+    setArtifacts([])
+    setInterruptRequest(null)
+    setStreamContent('')
+    setError(null)
+    setIsStreaming(false)
+    messageIdRef.current = ''
+    sessionIdRef.current = ''
   }, [])
 
   return {
     // 核心状态
     currentMessage,
-    tasks,
-    streamingChapter,
-
-    // 计算属性
-    isStreaming: currentMessage?.isStreaming || false,
+    agentStatuses,
+    thoughts,
+    artifacts,
+    interruptRequest,
+    streamContent,
+    isStreaming,
+    error,
 
     // 方法
     send,
-    reset,
-    toggleThinkingCollapsed,
-    togglePlanningCollapsed
+    reset
   }
 }
+
