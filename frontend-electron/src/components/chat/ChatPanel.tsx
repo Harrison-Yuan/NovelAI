@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '@/stores/chat.store'
-import { useAgentChat } from '@/hooks/useAgentChat'
+import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
@@ -58,25 +58,20 @@ export function ChatPanel() {
   }
 
   const {
-    state,
+    currentMessage,
     isStreaming,
     send,
-    streamingMessage  // 🔥 新增：统一格式的流式消息
-  } = useAgentChat({
-    onMessageComplete: (content, tokenStats) => {
-      // 🔥 不再在这里添加消息，等待 onMessageSaved 事件
-      // 因为后端保存的消息才是完整的、权威的数据源
-      console.log('✅ 消息流式传输完成，等待后端保存...')
-    },
-    onMessageSaved: async (sessionId, messageId) => {
-      // 🔥 收到后端保存消息的通知，重新加载该会话的历史
-      console.log('📥 收到 message_saved 事件，重新加载会话历史:', sessionId)
+    reset
+  } = useChatStream({
+    onMessageComplete: async (message) => {
+      // 消息完成后，重新加载会话历史以获取完整数据
+      console.log('✅ 消息流式传输完成，重新加载会话历史...')
       
       try {
-        const response = await getChatHistory(sessionId)
+        const response = await getChatHistory(currentSessionId!)
         if (response.success && response.data.messages.length > 0) {
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `${sessionId}_${index}`,
+            id: `${currentSessionId}_${index}`,
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
@@ -93,7 +88,6 @@ export function ChatPanel() {
             isStreaming: false
           }))
           
-          // 🔥 完全替换消息列表，确保与后端数据同步
           setMessages(historyMessages)
           console.log('✅ 会话历史已同步:', historyMessages.length, '条消息')
         }
@@ -103,6 +97,11 @@ export function ChatPanel() {
     },
     onError: (error) => {
       console.error('Chat error:', error)
+      toast({
+        title: '错误',
+        description: error.message || '发送消息失败',
+        variant: 'destructive',
+      })
     }
   })
 
@@ -438,19 +437,9 @@ export function ChatPanel() {
               </div>
             ))}
 
-            {/* 🔥 状态提示（analyzing, planning 等） - 只在有消息时显示 */}
-            {state.currentPhase && state.currentPhaseMessage && (
-              <div className="px-4 py-2 message-fade-in">
-                <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg px-3 py-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{state.currentPhaseMessage}</span>
-                </div>
-              </div>
-            )}
-
-            {/* 🔥 当前流式消息 - 使用相同的 AgentMessageCard 组件 */}
-            {streamingMessage && (
-              <AgentMessageCard message={streamingMessage} />
+            {/* 当前流式消息 */}
+            {currentMessage && (
+              <AgentMessageCard message={currentMessage} />
             )}
 
             <div ref={messagesEndRef} />
