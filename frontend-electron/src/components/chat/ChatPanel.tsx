@@ -106,12 +106,17 @@ export function ChatPanel() {
   // 🔥 组件挂载时，如果有 currentSessionId 且 messages 为空，重新加载历史
   useEffect(() => {
     const loadHistoryOnMount = async () => {
-      // 如果没有会话ID，或者已经加载过这个会话，跳过
-      if (!currentSessionId || lastLoadedSessionRef.current === currentSessionId) {
+      // 如果没有会话ID，跳过
+      if (!currentSessionId) {
         return
       }
 
-      // 如果 messages 不为空且是当前会话的消息，跳过
+      // 如果已经加载过这个会话，跳过
+      if (lastLoadedSessionRef.current === currentSessionId) {
+        return
+      }
+
+      // 如果 messages 不为空且是当前会话的消息，标记为已加载并跳过
       if (messages.length > 0 && messages[0]?.id?.startsWith(currentSessionId)) {
         lastLoadedSessionRef.current = currentSessionId
         return
@@ -149,7 +154,8 @@ export function ChatPanel() {
     }
 
     loadHistoryOnMount()
-  }, [currentSessionId, messages])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSessionId])
 
   // 初始化会话 - 自动加载最后一次会话
   useEffect(() => {
