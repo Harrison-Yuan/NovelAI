@@ -71,6 +71,7 @@ export function ChatPanel() {
             subagent_logs: msg.subagent_logs,
             tool_calls: msg.tool_calls,
             internal_thoughts: msg.internal_thoughts,
+            stream_records: msg.stream_records,
             isStreaming: false
           }))
           
@@ -95,11 +96,60 @@ export function ChatPanel() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const lastLoadedSessionRef = useRef<string | null>(null)
 
   // 自动滚动到底部
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, isStreaming])
+
+  // 🔥 组件挂载时，如果有 currentSessionId 且 messages 为空，重新加载历史
+  useEffect(() => {
+    const loadHistoryOnMount = async () => {
+      // 如果没有会话ID，或者已经加载过这个会话，跳过
+      if (!currentSessionId || lastLoadedSessionRef.current === currentSessionId) {
+        return
+      }
+
+      // 如果 messages 不为空且是当前会话的消息，跳过
+      if (messages.length > 0 && messages[0]?.id?.startsWith(currentSessionId)) {
+        lastLoadedSessionRef.current = currentSessionId
+        return
+      }
+
+      console.log('🔄 组件重新挂载，恢复会话历史:', currentSessionId)
+      try {
+        const historyResponse = await getChatHistory(currentSessionId)
+        if (historyResponse.success && historyResponse.data.messages.length > 0) {
+          const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
+            id: `${currentSessionId}_${index}`,
+            role: msg.role,
+            content: msg.content,
+            timestamp: msg.timestamp,
+            tokens_used: msg.tokens_used,
+            prompt_tokens: msg.prompt_tokens,
+            completion_tokens: msg.completion_tokens,
+            cache_hit_tokens: msg.cache_hit_tokens,
+            cache_hit_rate: msg.cache_hit_rate,
+            tokens_saved: msg.tokens_saved,
+            plan: msg.plan,
+            subagent_logs: msg.subagent_logs,
+            tool_calls: msg.tool_calls,
+            internal_thoughts: msg.internal_thoughts,
+            stream_records: msg.stream_records,
+            isStreaming: false
+          }))
+          setMessages(historyMessages)
+          lastLoadedSessionRef.current = currentSessionId
+          console.log('✅ 已恢复会话历史:', historyMessages.length, '条消息')
+        }
+      } catch (error) {
+        console.error('恢复会话历史失败:', error)
+      }
+    }
+
+    loadHistoryOnMount()
+  }, [currentSessionId, messages])
 
   // 初始化会话 - 自动加载最后一次会话
   useEffect(() => {
@@ -108,31 +158,8 @@ export function ChatPanel() {
       if (!currentNovel?.id) return
 
       try {
-        // 🔥 如果已经有 currentSessionId（页面刷新恢复），直接加载该会话的历史
+        // 🔥 如果已经有 currentSessionId（页面刷新恢复），跳过初始化（由上面的 useEffect 处理）
         if (currentSessionId) {
-          console.log('🔄 检测到已有会话ID，加载历史:', currentSessionId)
-          const historyResponse = await getChatHistory(currentSessionId)
-          if (historyResponse.success && historyResponse.data.messages.length > 0) {
-            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
-              id: `${currentSessionId}_${index}`,
-              role: msg.role,
-              content: msg.content,
-              timestamp: msg.timestamp,
-              tokens_used: msg.tokens_used,
-              prompt_tokens: msg.prompt_tokens,
-              completion_tokens: msg.completion_tokens,
-              cache_hit_tokens: msg.cache_hit_tokens,
-              cache_hit_rate: msg.cache_hit_rate,
-              tokens_saved: msg.tokens_saved,
-              plan: msg.plan,
-              subagent_logs: msg.subagent_logs,
-              tool_calls: msg.tool_calls,
-              internal_thoughts: msg.internal_thoughts,
-              isStreaming: false
-            }))
-            setMessages(historyMessages)
-            console.log('✅ 已恢复会话历史:', historyMessages.length, '条消息')
-          }
           return
         }
 
@@ -167,6 +194,7 @@ export function ChatPanel() {
               subagent_logs: msg.subagent_logs,
               tool_calls: msg.tool_calls,
               internal_thoughts: msg.internal_thoughts,
+              stream_records: msg.stream_records,
               isStreaming: false
             }))
             setMessages(historyMessages)
@@ -243,6 +271,8 @@ export function ChatPanel() {
   const handleNewSession = () => {
     // 清空当前消息
     setMessages([])
+    // 重置加载标记
+    lastLoadedSessionRef.current = null
     // 创建新会话
     createSession()
   }
@@ -258,6 +288,8 @@ export function ChatPanel() {
 
     // 清空当前消息
     setMessages([])
+    // 重置加载标记
+    lastLoadedSessionRef.current = null
 
     // 如果选择了会话，加载该会话的历史
     if (sessionId) {
@@ -281,9 +313,11 @@ export function ChatPanel() {
             subagent_logs: msg.subagent_logs,
             tool_calls: msg.tool_calls,
             internal_thoughts: msg.internal_thoughts,
+            stream_records: msg.stream_records,
             isStreaming: false
           }))
           setMessages(historyMessages)
+          lastLoadedSessionRef.current = sessionId
           console.log('✅ 加载会话历史:', historyMessages.length, '条消息')
         }
       } catch (error) {

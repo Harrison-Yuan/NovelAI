@@ -32,6 +32,7 @@ export interface ChatHistoryMessage {
   subagent_logs?: any[]
   tool_calls?: any[]
   internal_thoughts?: any[]
+  stream_records?: any[]
 }
 
 export interface ChatHistoryResponse {
