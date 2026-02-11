@@ -76,36 +76,34 @@ interface ArtifactRecord {
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
-  // 🔥 从全局 store 获取状态
+  // 🔥 从全局 store 获取所有状态
   const {
     currentMessage,
     isStreaming,
     error,
+    agentStatuses,
+    thoughts,
+    streamRecords,
+    streamContent,
     setCurrentMessage,
     setIsStreaming,
     setError,
     updateCurrentMessage,
-    sseClient: globalSSEClient,
-    setSSEClient
+    setSSEClient,
+    addAgentStatus,
+    addThought,
+    addStreamRecord,
+    setAgentStatuses,
+    setThoughts,
+    setStreamRecords,
+    setStreamContent
   } = useSSEStore()
   
-  // Agent 状态列表（按时间顺序）
-  const [agentStatuses, setAgentStatuses] = useState<AgentStatus[]>([])
-  
-  // 思考记录列表
-  const [thoughts, setThoughts] = useState<ThoughtRecord[]>([])
-  
-  // 流式内容记录列表
-  const [streamRecords, setStreamRecords] = useState<StreamRecord[]>([])
-  
-  // Artifact 列表
+  // 🔥 Artifact 列表（保留本地状态，因为不需要跨组件共享）
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
   
-  // 中断请求
+  // 🔥 中断请求（保留本地状态）
   const [interruptRequest, setInterruptRequest] = useState<InterruptEvent | null>(null)
-  
-  // 流式内容累积
-  const [streamContent, setStreamContent] = useState<string>('')
 
   // Refs
   const messageIdRef = useRef<string>('')
@@ -130,13 +128,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           timestamp: statusEvent.timestamp
         }
         
-        setAgentStatuses(prev => {
-          const updated = [...prev, newStatus]
-          
-          // 🔥 实时更新 currentMessage 的 subagent_logs
-          updateCurrentMessage(current => current ? {
+        // 🔥 添加到全局 store
+        addAgentStatus(newStatus)
+        
+        // 🔥 实时更新 currentMessage 的 subagent_logs
+        updateCurrentMessage(current => {
+          if (!current) return null
+          const allStatuses = [...agentStatuses, newStatus]
+          return {
             ...current,
-            subagent_logs: updated.map(status => ({
+            subagent_logs: allStatuses.map(status => ({
               type: 'end' as const,
               subagent_type: status.agent,
               subagent_display: status.agent,
@@ -144,9 +145,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               summary: status.content,
               timestamp: status.timestamp
             }))
-          } : null)
-          
-          return updated
+          }
         })
         
         // 如果是第一个事件，初始化消息
@@ -189,21 +188,22 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           timestamp: thoughtEvent.timestamp
         }
         
-        setThoughts(prev => {
-          const updated = [...prev, newThought]
-          
-          // 🔥 实时更新 currentMessage 的 internal_thoughts
-          updateCurrentMessage(current => current ? {
+        // 🔥 添加到全局 store
+        addThought(newThought)
+        
+        // 🔥 实时更新 currentMessage 的 internal_thoughts
+        updateCurrentMessage(current => {
+          if (!current) return null
+          const allThoughts = [...thoughts, newThought]
+          return {
             ...current,
-            internal_thoughts: updated.map(thought => ({
+            internal_thoughts: allThoughts.map(thought => ({
               subagent: thought.agent,
               thought_type: thought.thought_type,
               content: thought.content,
               timestamp: thought.timestamp
             }))
-          } : null)
-          
-          return updated
+          }
         })
         break
       }
@@ -219,22 +219,19 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           timestamp: streamEvent.timestamp
         }
         
-        setStreamRecords(prev => {
-          const updated = [...prev, newStreamRecord]
-          
-          // 累积流式内容
-          const accumulatedContent = updated.map(r => r.content).join('')
-          setStreamContent(accumulatedContent)
-          
-          // 🔥 实时更新 currentMessage
-          updateCurrentMessage(current => current ? {
+        // 🔥 添加到全局 store（会自动累积 streamContent）
+        addStreamRecord(newStreamRecord)
+        
+        // 🔥 实时更新 currentMessage
+        updateCurrentMessage(current => {
+          if (!current) return null
+          const allRecords = [...streamRecords, newStreamRecord]
+          const accumulatedContent = allRecords.map(r => r.content).join('')
+          return {
             ...current,
             content: accumulatedContent,
-            // 🔥 添加流式记录到 subagent_logs（用于时间线展示）
-            stream_records: updated
-          } : null)
-          
-          return updated
+            stream_records: allRecords
+          }
         })
         
         break
@@ -395,15 +392,12 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
-      // 重置状态
-      setCurrentMessage(null)
-      setAgentStatuses([])
-      setThoughts([])
-      setStreamRecords([])
+      // 🔥 重置全局状态
+      useSSEStore.getState().reset()
+      
+      // 重置本地状态
       setArtifacts([])
       setInterruptRequest(null)
-      setStreamContent('')
-      setError(null)
       messageIdRef.current = ''
       sessionIdRef.current = ''
 
@@ -445,7 +439,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         options.onError(err)
       }
     }
-  }, [handleSSEEvent, options])
+  }, [handleSSEEvent, options, setError, setIsStreaming, setSSEClient])
 
   /**
    * 取消当前请求
@@ -477,19 +471,15 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     // 先取消连接
     cancel()
     
-    // 清空所有状态
-    setCurrentMessage(null)
-    setAgentStatuses([])
-    setThoughts([])
-    setStreamRecords([])
+    // 🔥 重置全局状态
+    useSSEStore.getState().reset()
+    
+    // 重置本地状态
     setArtifacts([])
     setInterruptRequest(null)
-    setStreamContent('')
-    setError(null)
-    setIsStreaming(false)
     messageIdRef.current = ''
     sessionIdRef.current = ''
-  }, [cancel, setCurrentMessage, setError, setIsStreaming])
+  }, [cancel])
 
   return {
     // 核心状态
