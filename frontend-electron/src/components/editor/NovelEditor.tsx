@@ -39,6 +39,7 @@ export function NovelEditor() {
   // 🔥 版本预览状态
   const [previewContent, setPreviewContent] = useState<string | null>(null)
   const isPreviewMode = previewContent !== null
+  const savedContentRef = useRef<string>('')  // 进入预览前缓存当前编辑器内容
 
   const editor = useEditor({
     extensions: [
@@ -108,7 +109,7 @@ export function NovelEditor() {
     }
   }, [editor, setEditor])
 
-  // 旧的高亮逻辑已移除，现在使用动态高亮方案（见下方章节变化时的 useEffect）
+  // 现在使用动态高亮方案（见下方章节变化时的 useEffect）
 
   // 添加鼠标事件监听
   useEffect(() => {
@@ -284,15 +285,17 @@ export function NovelEditor() {
     setPreviewContent(content)
 
     if (content !== null) {
+      // 🔥 进入预览前，先缓存当前编辑器内容（含未保存的编辑）
+      savedContentRef.current = editor.storage.markdown.getMarkdown()
       // 进入预览模式：替换编辑器内容为版本内容，设为只读
       isLoadingChapterRef.current = true
       editor.commands.setContent(content)
       editor.setEditable(false)
       isLoadingChapterRef.current = false
     } else {
-      // 退出预览模式：恢复当前章节内容，恢复可编辑
+      // 🔥 退出预览模式：从缓存恢复（而非 store，避免丢失未保存编辑）
       isLoadingChapterRef.current = true
-      editor.commands.setContent(currentChapter?.content || '')
+      editor.commands.setContent(savedContentRef.current || currentChapter?.content || '')
       editor.setEditable(true)
       // 重新应用角色高亮
       setTimeout(() => {
