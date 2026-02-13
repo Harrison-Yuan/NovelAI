@@ -40,7 +40,6 @@ export function NovelEditor() {
   // 🔥 版本预览状态
   const [previewContent, setPreviewContent] = useState<string | null>(null)
   const isPreviewMode = previewContent !== null
-  const savedContentRef = useRef<string>('')  // 进入预览前缓存当前编辑器内容
   const [showSearch, setShowSearch] = useState(false)  // 🔥 查找/替换浮层
 
   const editor = useEditor({
@@ -280,24 +279,38 @@ export function NovelEditor() {
     return countWords(currentChapter.content)
   }, [currentChapter?.content])
 
-  // 🔥 版本预览处理：切换编辑器内容为历史版本（只读）或恢复当前内容
-  const handlePreviewContent = useCallback((content: string | null) => {
+  // 🔥 版本预览处理：
+  // - 传入 content → 进入只读预览
+  // - 传入 null → 从磁盘重新读取当前版本（确保数据不丢失）
+  const handlePreviewContent = useCallback(async (content: string | null) => {
     if (!editor) return
 
     setPreviewContent(content)
 
     if (content !== null) {
-      // 🔥 进入预览前，先缓存当前编辑器内容（含未保存的编辑）
-      savedContentRef.current = editor.storage.markdown.getMarkdown()
       // 进入预览模式：替换编辑器内容为版本内容，设为只读
       isLoadingChapterRef.current = true
       editor.commands.setContent(content)
       editor.setEditable(false)
       isLoadingChapterRef.current = false
     } else {
-      // 🔥 退出预览模式：从缓存恢复（而非 store，避免丢失未保存编辑）
+      // 🔥 退出预览模式：从磁盘重新读取当前文件内容
       isLoadingChapterRef.current = true
-      editor.commands.setContent(savedContentRef.current || currentChapter?.content || '')
+      try {
+        if (currentChapter?.id) {
+          const { projectApi } = await import('@/api/project.api')
+          const res = await projectApi.getChapter(currentChapter.id)
+          if (res.success && res.chapter) {
+            editor.commands.setContent(res.chapter.content || '')
+            // 同步更新 store
+            updateChapterContent(currentChapter.id, res.chapter.content || '')
+          }
+        }
+      } catch (err) {
+        console.error('[Editor] 从磁盘恢复当前版本失败:', err)
+        // fallback: 用 store 中的内容
+        editor.commands.setContent(currentChapter?.content || '')
+      }
       editor.setEditable(true)
       // 重新应用角色高亮
       setTimeout(() => {
@@ -305,7 +318,7 @@ export function NovelEditor() {
         isLoadingChapterRef.current = false
       }, 100)
     }
-  }, [editor, currentChapter?.content, currentChapter?.mentionedCharacters])
+  }, [editor, currentChapter?.id, currentChapter?.content, currentChapter?.mentionedCharacters, updateChapterContent])
 
   if (!editor || !currentChapter) {
     return null
