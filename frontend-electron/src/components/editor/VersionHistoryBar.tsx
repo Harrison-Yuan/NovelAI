@@ -1,13 +1,11 @@
 /**
  * 章节版本历史切换栏
  * 
- * 嵌入 NovelEditor 底部状态栏，提供版本浏览功能。
- * - 默认折叠：显示版本数
- * - 展开后：横向版本列表，点击切换只读预览
- * - 点击「回到当前」恢复编辑
+ * 点击「N 个版本」按钮向上弹出版本菜单浮窗
+ * 可点击切换到任意历史版本或回到当前版本
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { projectApi } from '@/api/project.api'
 
@@ -19,16 +17,17 @@ interface VersionInfo {
 }
 
 interface VersionHistoryBarProps {
-    /** 当预览版本内容时的回调 */
     onPreviewContent?: (content: string | null) => void
 }
 
 export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) {
     const { currentChapter } = useNovelStore()
     const [versions, setVersions] = useState<VersionInfo[]>([])
-    const [isExpanded, setIsExpanded] = useState(false)
+    const [isMenuOpen, setIsMenuOpen] = useState(false)
     const [activeVersion, setActiveVersion] = useState<number | null>(null)
     const [isLoading, setIsLoading] = useState(false)
+    const menuRef = useRef<HTMLDivElement>(null)
+    const btnRef = useRef<HTMLButtonElement>(null)
 
     // 加载版本列表
     const loadVersions = useCallback(async () => {
@@ -44,24 +43,32 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
         }
     }, [currentChapter?.id])
 
-    // 章节切换时加载版本列表
+    // 章节切换时重置
     useEffect(() => {
         setActiveVersion(null)
-        setIsExpanded(false)
+        setIsMenuOpen(false)
         onPreviewContent?.(null)
         loadVersions()
     }, [currentChapter?.id, loadVersions, onPreviewContent])
 
-    // 点击版本：加载该版本内容进行只读预览
+    // 点击外部关闭菜单
+    useEffect(() => {
+        if (!isMenuOpen) return
+        const handleClickOutside = (e: MouseEvent) => {
+            if (
+                menuRef.current && !menuRef.current.contains(e.target as Node) &&
+                btnRef.current && !btnRef.current.contains(e.target as Node)
+            ) {
+                setIsMenuOpen(false)
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        return () => document.removeEventListener('mousedown', handleClickOutside)
+    }, [isMenuOpen])
+
+    // 选择版本
     const handleSelectVersion = async (version: number) => {
         if (!currentChapter?.id || isLoading) return
-
-        if (activeVersion === version) {
-            // 再次点击同一版本 → 取消预览
-            setActiveVersion(null)
-            onPreviewContent?.(null)
-            return
-        }
 
         setIsLoading(true)
         try {
@@ -69,6 +76,7 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
             if (res.success) {
                 setActiveVersion(version)
                 onPreviewContent?.(res.content)
+                setIsMenuOpen(false)
             }
         } catch (err) {
             console.error('[VersionHistory] 加载版本内容失败:', err)
@@ -81,12 +89,13 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
     const handleBackToCurrent = () => {
         setActiveVersion(null)
         onPreviewContent?.(null)
+        setIsMenuOpen(false)
     }
 
     // 格式化时间
     const formatTime = (timestamp: string) => {
         try {
-            const date = new Date(timestamp)
+            const date = new Date(Number(timestamp) * 1000)
             const now = new Date()
             const diffMs = now.getTime() - date.getTime()
             const diffMins = Math.floor(diffMs / 60000)
@@ -99,92 +108,127 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
             if (diffDays < 7) return `${diffDays}天前`
             return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
         } catch {
-            return timestamp
+            return ''
         }
     }
 
     // 来源标签
     const sourceLabel = (source: string) => {
-        const labels: Record<string, string> = {
-            'pre_write_backup': '写入前',
-            'manual': '手动',
-            'auto': '自动',
+        const labels: Record<string, { text: string; color: string }> = {
+            'pre_write_backup': { text: 'AI写入前', color: 'text-purple-500' },
+            'manual_save': { text: '手动保存', color: 'text-blue-500' },
+            'user_edit': { text: '自动保存', color: 'text-gray-400' },
+            'pre_rollback': { text: '回滚前', color: 'text-amber-500' },
+            'pre_polish': { text: '润色前', color: 'text-green-500' },
         }
-        return labels[source] || source
+        return labels[source] || { text: source || '未知', color: 'text-gray-400' }
     }
 
     if (versions.length === 0) return null
 
     return (
-        <div className="flex items-center gap-2">
-            {/* 折叠状态：显示版本数量 */}
+        <div className="relative">
+            {/* 触发按钮 */}
             <button
-                onClick={() => setIsExpanded(!isExpanded)}
+                ref={btnRef}
+                onClick={() => setIsMenuOpen(!isMenuOpen)}
                 className={`
           flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors
-          ${isExpanded
-                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                        : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500'
+          ${activeVersion !== null
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+                        : isMenuOpen
+                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
+                            : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500'
                     }
         `}
-                title="展开/折叠版本历史"
             >
                 <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <span>{versions.length} 个版本</span>
+                <span>
+                    {activeVersion !== null ? `预览 v${activeVersion}` : `${versions.length} 个版本`}
+                </span>
                 <svg
-                    className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                    className={`w-3 h-3 transition-transform ${isMenuOpen ? '' : 'rotate-180'}`}
                     fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
                 >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
                 </svg>
             </button>
 
-            {/* 展开状态：版本列表 */}
-            {isExpanded && (
-                <div className="flex items-center gap-1 overflow-x-auto max-w-[500px]">
-                    {/* 当前预览中 → 显示回到当前按钮 */}
-                    {activeVersion !== null && (
+            {/* 向上弹出的版本菜单 */}
+            {isMenuOpen && (
+                <div
+                    ref={menuRef}
+                    className="absolute bottom-full left-0 mb-2 w-64 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden z-50"
+                    style={{ maxHeight: '320px' }}
+                >
+                    {/* 菜单头部 */}
+                    <div className="px-3 py-2 bg-gray-50 border-b border-gray-100 text-xs font-medium text-gray-500">
+                        版本历史
+                    </div>
+
+                    {/* 版本列表（可滚动） */}
+                    <div className="overflow-y-auto" style={{ maxHeight: '268px' }}>
+                        {/* 当前版本 */}
                         <button
                             onClick={handleBackToCurrent}
-                            className="flex-shrink-0 px-2 py-0.5 rounded text-xs bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-400 dark:hover:bg-green-900/50 transition-colors"
-                        >
-                            ✦ 当前版本
-                        </button>
-                    )}
-
-                    {/* 版本按钮（从新到旧） */}
-                    {[...versions].reverse().map((v) => (
-                        <button
-                            key={v.version}
-                            onClick={() => handleSelectVersion(v.version)}
-                            disabled={isLoading}
                             className={`
-                flex-shrink-0 px-2 py-0.5 rounded text-xs transition-colors
-                ${activeVersion === v.version
-                                    ? 'bg-blue-500 text-white'
-                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600'
+                w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors
+                border-b border-gray-50
+                ${activeVersion === null
+                                    ? 'bg-blue-50 text-blue-700'
+                                    : 'hover:bg-gray-50 text-gray-700'
                                 }
-                ${isLoading ? 'opacity-50 cursor-wait' : 'cursor-pointer'}
               `}
-                            title={`${sourceLabel(v.source)} · ${formatTime(v.timestamp)}${v.word_count ? ` · ${v.word_count}字` : ''}`}
                         >
-                            v{v.version}
+                            <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === null ? 'bg-blue-500' : 'bg-gray-300'}`} />
+                            <div className="flex-1 min-w-0">
+                                <div className="font-medium">当前版本</div>
+                                <div className="text-xs text-gray-400">最新编辑内容</div>
+                            </div>
+                            {activeVersion === null && (
+                                <span className="text-xs text-blue-500">✓</span>
+                            )}
                         </button>
-                    ))}
-                </div>
-            )}
 
-            {/* 预览提示 */}
-            {activeVersion !== null && (
-                <span className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                    </svg>
-                    预览 v{activeVersion}（只读）
-                </span>
+                        {/* 历史版本（从新到旧） */}
+                        {[...versions].reverse().map((v) => {
+                            const src = sourceLabel(v.source)
+                            return (
+                                <button
+                                    key={v.version}
+                                    onClick={() => handleSelectVersion(v.version)}
+                                    disabled={isLoading}
+                                    className={`
+                    w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors
+                    border-b border-gray-50 last:border-0
+                    ${activeVersion === v.version
+                                            ? 'bg-amber-50 text-amber-700'
+                                            : 'hover:bg-gray-50 text-gray-700'
+                                        }
+                    ${isLoading ? 'opacity-50 cursor-wait' : ''}
+                  `}
+                                >
+                                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === v.version ? 'bg-amber-500' : 'bg-gray-300'}`} />
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-medium">v{v.version}</span>
+                                            <span className={`text-xs ${src.color}`}>{src.text}</span>
+                                        </div>
+                                        <div className="text-xs text-gray-400 flex items-center gap-2">
+                                            <span>{formatTime(v.timestamp)}</span>
+                                            {v.word_count !== undefined && <span>{v.word_count.toLocaleString()} 字</span>}
+                                        </div>
+                                    </div>
+                                    {activeVersion === v.version && (
+                                        <span className="text-xs text-amber-500">预览中</span>
+                                    )}
+                                </button>
+                            )
+                        })}
+                    </div>
+                </div>
             )}
         </div>
     )
