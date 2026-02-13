@@ -72,16 +72,13 @@ export function NovelEditor() {
       const content = editor.storage.markdown.getMarkdown()
       if (!currentChapter) return
 
-      // 更新本地内容
-      updateChapterContent(currentChapter.id, content)
-
-      // 跳过保存的情况：
-      // 1. 正在加载章节
-      // 2. 程序操作（如角色高亮）
-      // 3. 文档未变化
+      // 🔥 跳过程序操作（加载章节、版本预览、角色高亮等）
       if (isLoadingChapterRef.current || transaction.getMeta('preventSave') || !transaction.docChanged) {
         return
       }
+
+      // 更新本地内容（仅用户手动编辑时）
+      updateChapterContent(currentChapter.id, content)
 
       // 清除之前的定时器
       if (saveTimerRef.current) {
