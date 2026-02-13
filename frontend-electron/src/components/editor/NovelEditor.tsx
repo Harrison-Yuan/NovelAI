@@ -41,6 +41,7 @@ export function NovelEditor() {
   const [previewContent, setPreviewContent] = useState<string | null>(null)
   const isPreviewMode = previewContent !== null
   const [showSearch, setShowSearch] = useState(false)  // 🔥 查找/替换浮层
+  const [versionRefreshKey, setVersionRefreshKey] = useState(0)  // 🔥 版本列表刷新触发器
 
   const editor = useEditor({
     extensions: [
@@ -344,6 +345,7 @@ export function NovelEditor() {
           import('@/api/project.api').then(({ projectApi }) => {
             projectApi.saveChapter(currentChapter.id, content, true).then(() => {
               console.log('[Editor] ⌘S 保存成功（含版本备份）')
+              setVersionRefreshKey(k => k + 1)  // 🔥 刷新版本列表
             }).catch(err => {
               console.error('[Editor] ⌘S 保存失败:', err)
             })
@@ -458,7 +460,7 @@ export function NovelEditor() {
           <span>字数: {wordCount.toLocaleString()}</span>
           <IndexProgressBar />
           {/* 🔥 版本历史栏 */}
-          <VersionHistoryBar onPreviewContent={handlePreviewContent} />
+          <VersionHistoryBar onPreviewContent={handlePreviewContent} refreshKey={versionRefreshKey} />
         </div>
         <div className="flex items-center gap-4">
           <TokensDisplay />

@@ -18,9 +18,10 @@ interface VersionInfo {
 
 interface VersionHistoryBarProps {
     onPreviewContent?: (content: string | null) => void
+    refreshKey?: number  // 变化时刷新版本列表
 }
 
-export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) {
+export function VersionHistoryBar({ onPreviewContent, refreshKey }: VersionHistoryBarProps) {
     const { currentChapter } = useNovelStore()
     const [versions, setVersions] = useState<VersionInfo[]>([])
     const [isMenuOpen, setIsMenuOpen] = useState(false)
@@ -54,6 +55,13 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
         onPreviewRef.current?.(null)
         loadVersions()
     }, [currentChapter?.id, loadVersions])
+
+    // 🔥 refreshKey 变化时仅刷新版本列表（不重置预览状态）
+    useEffect(() => {
+        if (refreshKey !== undefined && refreshKey > 0) {
+            loadVersions()
+        }
+    }, [refreshKey, loadVersions])
 
     // 点击外部关闭菜单
     useEffect(() => {
