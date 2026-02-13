@@ -29,6 +29,72 @@ def _get_project_path() -> Optional[Path]:
     return None
 
 
+def _extract_title_from_content(content: str, chapter_id: str) -> tuple:
+    """从 AI 生成的内容中自动提取章节标题，并返回清理后的正文
+    
+    匹配规则（按优先级）：
+    1. 第X章 标题名 → 提取"标题名"
+    2. # 标题名 （markdown一级标题）→ 提取"标题名"
+    3. 第X章 标题名 后可能紧跟的 markdown 标题 → 同时移除
+    
+    Returns:
+        (extracted_title, cleaned_content)
+        如果未匹配到标题，返回 ("", original_content)
+    """
+    import re
+    
+    lines = content.split('\n')
+    extracted_title = ""
+    lines_to_remove = set()
+    
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        
+        # 🔥 匹配 "第X章 标题名" 或 "第X章：标题名"
+        chapter_match = re.match(
+            r'^第\s*[\d一二三四五六七八九十百千零]+\s*章\s*[：:\s]\s*(.+)$',
+            stripped
+        )
+        if chapter_match:
+            extracted_title = chapter_match.group(1).strip()
+            lines_to_remove.add(i)
+            logger.info(f"📖 从内容中提取标题: '{extracted_title}'（第{i+1}行）")
+            break
+        
+        # 🔥 匹配 "# 标题名"（markdown 一级标题）
+        md_match = re.match(r'^#\s+(.+)$', stripped)
+        if md_match:
+            extracted_title = md_match.group(1).strip()
+            # 如果 markdown 标题本身包含 "第X章"，进一步提取纯标题
+            inner_match = re.match(
+                r'^第\s*[\d一二三四五六七八九十百千零]+\s*章\s*[：:\s]\s*(.+)$',
+                extracted_title
+            )
+            if inner_match:
+                extracted_title = inner_match.group(1).strip()
+            lines_to_remove.add(i)
+            logger.info(f"📖 从 markdown 标题提取: '{extracted_title}'（第{i+1}行）")
+            break
+        
+        # 只检查前5行，避免误匹配正文
+        if i >= 4:
+            break
+    
+    if lines_to_remove:
+        # 移除标题行，并清理标题后的空行
+        cleaned_lines = [line for i, line in enumerate(lines) if i not in lines_to_remove]
+        # 去掉开头的空行
+        while cleaned_lines and not cleaned_lines[0].strip():
+            cleaned_lines.pop(0)
+        cleaned_content = '\n'.join(cleaned_lines)
+    else:
+        cleaned_content = content
+    
+    return extracted_title, cleaned_content
+
+
 async def _write_chapter_fn(
     chapter_id: str,
     content: str,
@@ -37,8 +103,9 @@ async def _write_chapter_fn(
     """写入章节内容（自动备份 + 智能 create/update）
     
     内部流程：
-    1. 如果文件已存在 → 先备份旧版本 → update
-    2. 如果文件不存在 → 直接 create
+    1. 自动从内容中提取标题（避免标题写入正文导致重复）
+    2. 如果文件已存在 → 先备份旧版本 → update
+    3. 如果文件不存在 → 直接 create
     """
     project_path = _get_project_path()
     if not project_path:
@@ -53,11 +120,19 @@ async def _write_chapter_fn(
     version_mgr = ChapterVersionManager(project_path)
     writer = ChapterWriter()
     
+    # 🔥 自动提取标题，并从内容中移除标题行
+    extracted_title, cleaned_content = _extract_title_from_content(content, chapter_id)
+    if extracted_title:
+        logger.info(f"📖 标题提取结果: '{extracted_title}'，正文 {len(cleaned_content)} 字")
+    
+    # 确定最终标题：优先使用显式传入的 title，其次提取的，最后默认
+    final_title = title or extracted_title or f"第{_extract_chapter_number(chapter_id)}章"
+    
     try:
         version_info = None
         
         if chapter_file.exists():
-            # 文件已存在 → 备份旧版本 → update
+            # 文件已存在 → 备份旧版本 → update（带标题更新）
             old_content = chapter_file.read_text(encoding="utf-8")
             version_info = version_mgr.save_version(
                 chapter_id=chapter_id,
@@ -68,29 +143,30 @@ async def _write_chapter_fn(
             success = writer.update_chapter(
                 chapters_dir=chapters_dir,
                 chapter_id=chapter_id,
-                content=content,
-                mode="replace"
+                content=cleaned_content,
+                mode="replace",
+                new_title=final_title if extracted_title else None
             )
         else:
             # 文件不存在 → create
-            chapter_title = title or f"第{_extract_chapter_number(chapter_id)}章"
             success = writer.create_chapter(
                 chapters_dir=chapters_dir,
                 chapter_id=chapter_id,
-                title=chapter_title,
-                content=content
+                title=final_title,
+                content=cleaned_content
             )
         
         if success:
             backup_msg = f"（旧版本备份为 v{version_info['version']}）" if version_info else "（新建章节）"
-            msg = f"✅ 已写入 {chapter_id}，{len(content)} 字{backup_msg}"
+            msg = f"✅ 已写入 {chapter_id}，标题「{final_title}」，{len(cleaned_content)} 字{backup_msg}"
             logger.info(msg)
             return ToolResult(
                 success=True,
                 message=msg,
                 data={
                     "chapter_id": chapter_id,
-                    "word_count": len(content),
+                    "title": final_title,
+                    "word_count": len(cleaned_content),
                     "backup_version": version_info["version"] if version_info else None,
                     "action": "update" if chapter_file.exists() else "create",
                 }

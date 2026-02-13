@@ -104,7 +104,8 @@ class ChapterWriter:
         chapters_dir: Path,
         chapter_id: str,
         content: str,
-        mode: str = "replace"
+        mode: str = "replace",
+        new_title: str = None
     ) -> bool:
         """更新章节文件
         
@@ -113,6 +114,7 @@ class ChapterWriter:
             chapter_id: 章节ID
             content: 新内容
             mode: 更新模式（replace=替换，append=追加）
+            new_title: 新标题（如果提供，同时更新文件头部标题）
             
         Returns:
             是否更新成功
@@ -131,6 +133,10 @@ class ChapterWriter:
             title = "未命名章节"
             if lines and lines[0].startswith('# '):
                 title = lines[0][2:].strip()
+            
+            # 🔥 如果提供了新标题，使用新标题
+            if new_title:
+                title = new_title
             
             # 根据模式更新内容
             if mode == "append":
