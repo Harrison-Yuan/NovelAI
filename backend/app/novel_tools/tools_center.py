@@ -332,6 +332,22 @@ TOOL_METADATA_REGISTRY: Dict[str, ToolMetadata] = {
         ]
     ),
     
+    # === 章节版本层（2个）===
+    "write_chapter": ToolMetadata(
+        name="write_chapter",
+        display_name="写入章节",
+        description="写入章节内容到文件，自动备份旧版本。文件不存在时自动创建",
+        category="章节版本层",
+        examples=["写入第202章", "保存生成的章节内容"]
+    ),
+    "rollback_chapter": ToolMetadata(
+        name="rollback_chapter",
+        display_name="回滚章节",
+        description="将章节回滚到历史版本",
+        category="章节版本层",
+        examples=["撤销上次修改", "回滚到第3个版本"]
+    ),
+    
     # === 续写上下文层（2个）===
     "get_continuation_context": ToolMetadata(
         name="get_continuation_context",
@@ -395,8 +411,12 @@ def register_all_tools():
     from app.novel_tools.agent.output_tools import read_tool_output_tool, list_tool_outputs_tool
     from app.novel_tools.agent.consistency_tools import check_consistency_tool
     from app.novel_tools.agent.context_tools import get_continuation_context_tool, get_chapter_tail_tool, get_writing_context_tool
+    from app.tools.chapter.chapter_tools import register_chapter_tools
     
     registry = get_tool_registry()
+    
+    # 🔥 注册章节版本写入工具（独立注册，非 @tool 装饰器）
+    register_chapter_tools()
     
     # 🔥 最终精简工具列表（9个）
     # 原则：统一工具优先，独立核心功能保留

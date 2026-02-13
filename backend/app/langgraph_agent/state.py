@@ -189,6 +189,11 @@ class RuntimeState(TypedDict, total=False):
     supervisor_decision: Optional[str]  # 🔥 Supervisor 决策的下一个 Worker
     current_subagent: Optional[str]  # 当前 Subagent 类型
     # ❌ 已删除：subagent_context, plan_completed（子图内部状态不应泄露到主图）
+    
+    # ==================== 🔥 结构化决策扩展 (3个) ====================
+    scenario: Optional[str]          # 场景类型: rewrite, continuation, polish, ...
+    chapter_meta: Optional[Dict[str, Any]]  # 章节元数据: {chapter_id, chapter_order}
+    context_needs: Optional[List[str]]  # 上下文需求列表: ["current_chapter_l1", "character_states", ...]
 
 
 class MetricsState(TypedDict, total=False):
@@ -399,7 +404,12 @@ def create_initial_state(
             
             # Supervisor 架构
             current_subagent=None,
-            supervisor_decision=None
+            supervisor_decision=None,
+            
+            # 🔥 结构化决策扩展
+            scenario=None,
+            chapter_meta=None,
+            context_needs=None
         ),
         metrics=MetricsState(
             # 性能指标

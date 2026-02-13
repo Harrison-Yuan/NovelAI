@@ -88,7 +88,7 @@ class StreamMetadata(BaseModel):
 
 class ArtifactMetadata(BaseModel):
     """产物元数据"""
-    artifact_type: Literal["outline", "character", "worldview", "chapter"] = Field(..., description="产物类型")
+    artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written"] = Field(..., description="产物类型")
     artifact_id: Optional[str] = Field(None, description="产物ID")
     format: Literal["json", "markdown", "text"] = Field("markdown", description="格式")
 
@@ -177,7 +177,7 @@ class SSEEventBuilder:
     def artifact(
         agent: AgentType,
         content: str,
-        artifact_type: Literal["outline", "character", "worldview", "chapter"],
+        artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written"],
         artifact_id: Optional[str] = None,
         format: Literal["json", "markdown", "text"] = "markdown"
     ) -> SSEEvent:

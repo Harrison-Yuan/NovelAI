@@ -314,4 +314,16 @@ class StorageConfig:
         """
         checkpoints_dir = StorageConfig.get_checkpoints_dir(project_path)
         return checkpoints_dir / "agent.db"
+    
+    @staticmethod
+    def get_chapter_versions_dir(project_path: Path) -> Path:
+        """获取章节版本历史存储目录
+        
+        路径：{project_path}/.novelai/chapter_versions/
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        versions_dir = storage_dir / "chapter_versions"
+        versions_dir.mkdir(parents=True, exist_ok=True)
+        return versions_dir
+
 

@@ -82,38 +82,49 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
 
     logger.info(f"🔧 LoreKeeper [execute]: 执行 {len(query_plan)} 个查询步骤...")
 
-    for i, query_step in enumerate(query_plan):
+    # 🔥 并发执行所有查询步骤
+    async def _execute_single(query_step: dict, index: int) -> dict:
+        """执行单个查询步骤"""
         tool_name = query_step.get("tool_name", "unknown")
         parameters = query_step.get("parameters", {})
-
-        logger.info(f"📋 执行查询 {i + 1}/{len(query_plan)}: {tool_name}")
-
+        
+        logger.info(f"📋 开始查询 {index + 1}/{len(query_plan)}: {tool_name}")
+        
         try:
             registry = get_tool_registry()
             tool = registry.get(tool_name)
-
+            
             if not tool:
                 logger.warning(f"⚠️ 工具未找到: {tool_name}")
-                result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": f"工具未找到: {tool_name}", "result_summary": f"工具 {tool_name} 不存在"}
-                tool_results.append(result_entry)
-                continue
-
+                return {"step": index + 1, "tool": tool_name, "success": False, "error": f"工具未找到: {tool_name}", "result_summary": f"工具 {tool_name} 不存在"}
+            
             tool_result = await tool.execute(**parameters)
-
+            
             if tool_result.success:
                 result_summary = str(tool_result.data or tool_result.message)[:300]
-                result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": True, "result": tool_result.data or tool_result.message, "result_summary": result_summary}
-                logger.info(summarize_tool_result(result_entry))
+                entry = {"step": index + 1, "tool": tool_name, "success": True, "result": tool_result.data or tool_result.message, "result_summary": result_summary}
+                logger.info(summarize_tool_result(entry))
+                return entry
             else:
-                result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": tool_result.error, "result_summary": truncate_string(tool_result.error or "", 200)}
+                entry = {"step": index + 1, "tool": tool_name, "success": False, "error": tool_result.error, "result_summary": truncate_string(tool_result.error or "", 200)}
                 logger.warning(f"⚠️ 工具执行失败: {truncate_string(tool_result.error, 100)}")
-
-            tool_results.append(result_entry)
-
+                return entry
         except Exception as e:
             logger.error(f"❌ 工具调用异常: {e}", exc_info=True)
-            result_entry = {"step": len(tool_results) + 1, "tool": tool_name, "success": False, "error": str(e), "result_summary": f"异常: {str(e)[:200]}"}
-            tool_results.append(result_entry)
+            return {"step": index + 1, "tool": tool_name, "success": False, "error": str(e), "result_summary": f"异常: {str(e)[:200]}"}
+
+    if query_plan:
+        import asyncio
+        tasks = [_execute_single(step, i) for i, step in enumerate(query_plan)]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        for result in results:
+            if isinstance(result, Exception):
+                tool_results.append({"step": len(tool_results) + 1, "tool": "unknown", "success": False, "error": str(result), "result_summary": f"异常: {str(result)[:200]}"})
+            else:
+                tool_results.append(result)
+        
+        logger.info(f"✅ 并发执行完成: {sum(1 for r in results if isinstance(r, dict) and r.get('success'))}/{len(results)} 成功")
 
     return {"tool_results": tool_results}
 

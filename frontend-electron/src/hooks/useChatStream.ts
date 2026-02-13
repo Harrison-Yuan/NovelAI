@@ -98,10 +98,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     setStreamRecords,
     setStreamContent
   } = useSSEStore()
-  
+
   // 🔥 Artifact 列表（保留本地状态，因为不需要跨组件共享）
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
-  
+
   // 🔥 中断请求（保留本地状态）
   const [interruptRequest, setInterruptRequest] = useState<InterruptEvent | null>(null)
 
@@ -118,7 +118,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     switch (event.type) {
       case EventType.STATUS: {
         const statusEvent = event as StatusEvent
-        
+
         // 添加状态记录
         const newStatus = {
           agent: statusEvent.agent,
@@ -127,10 +127,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           progress: statusEvent.progress,
           timestamp: statusEvent.timestamp
         }
-        
+
         // 🔥 添加到全局 store
         addAgentStatus(newStatus)
-        
+
         // 🔥 实时更新 currentMessage 的 subagent_logs
         updateCurrentMessage(current => {
           if (!current) return null
@@ -147,12 +147,12 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             }))
           }
         })
-        
+
         // 如果是第一个事件，初始化消息
         if (!messageIdRef.current) {
           messageIdRef.current = `msg_${Date.now()}`
           sessionIdRef.current = statusEvent.session_id || ''
-          
+
           setCurrentMessage({
             id: messageIdRef.current,
             role: 'assistant',
@@ -169,16 +169,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               timestamp: newStatus.timestamp
             }]
           })
-          
+
           setIsStreaming(true)
         }
-        
+
         break
       }
 
       case EventType.THOUGHT: {
         const thoughtEvent = event as ThoughtEvent
-        
+
         // 添加思考记录
         const newThought = {
           id: `thought_${Date.now()}_${Math.random()}`,
@@ -187,10 +187,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           thought_type: thoughtEvent.thought_type || 'reasoning',
           timestamp: thoughtEvent.timestamp
         }
-        
+
         // 🔥 添加到全局 store
         addThought(newThought)
-        
+
         // 🔥 实时更新 currentMessage 的 internal_thoughts
         updateCurrentMessage(current => {
           if (!current) return null
@@ -210,7 +210,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.STREAM: {
         const streamEvent = event as StreamEvent
-        
+
         // 🔥 记录流式内容（用于时间线展示）
         const newStreamRecord = {
           id: `stream_${Date.now()}_${Math.random()}`,
@@ -218,10 +218,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           content: streamEvent.content,
           timestamp: streamEvent.timestamp
         }
-        
+
         // 🔥 添加到全局 store（会自动累积 streamContent）
         addStreamRecord(newStreamRecord)
-        
+
         // 🔥 实时更新 currentMessage
         updateCurrentMessage(current => {
           if (!current) return null
@@ -233,13 +233,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             stream_records: allRecords
           }
         })
-        
+
         break
       }
 
       case EventType.ARTIFACT: {
         const artifactEvent = event as ArtifactEvent
-        
+
         // 添加 Artifact 记录
         setArtifacts(prev => [...prev, {
           id: `artifact_${Date.now()}_${Math.random()}`,
@@ -248,7 +248,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           artifact_data: artifactEvent.artifact_data,
           timestamp: artifactEvent.timestamp
         }])
-        
+
         // 如果是计划类型的 Artifact，更新消息
         if (artifactEvent.artifact_type === 'plan') {
           updateCurrentMessage(prev => prev ? {
@@ -261,10 +261,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.INTERRUPT: {
         const interruptEvent = event as InterruptEvent
-        
+
         // 设置中断请求
         setInterruptRequest(interruptEvent)
-        
+
         // 更新消息状态
         updateCurrentMessage(prev => prev ? {
           ...prev,
@@ -295,23 +295,23 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.ERROR: {
         const errorEvent = event as ErrorEvent
-        
+
         // 设置错误
         const err = new Error(errorEvent.content)
         setError(err)
-        
+
         // 通知错误处理器
         if (options.onError) {
           options.onError(err)
         }
-        
+
         // 更新消息状态
         updateCurrentMessage(prev => prev ? {
           ...prev,
           isStreaming: false,
           content: prev.content || `❌ 错误: ${errorEvent.content}`
         } : null)
-        
+
         setIsStreaming(false)
         break
       }
@@ -322,7 +322,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           // 🔥 从 COMPLETE 事件的 metadata 中提取 Token 统计
           const completeEvent = event as any
           const metadata = completeEvent.metadata || {}
-          
+
           const completedMessage: ChatMessage = {
             ...currentMessage,
             isStreaming: false,
@@ -356,19 +356,32 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               timestamp: record.timestamp
             }))
           }
-          
+
           console.log('[SSE] 消息完成，Token 统计:', {
             tokens_used: completedMessage.tokens_used,
             prompt_tokens: completedMessage.prompt_tokens,
             completion_tokens: completedMessage.completion_tokens,
             cache_hit_rate: completedMessage.cache_hit_rate
           })
-          
+
+          // 🔥 检测 chapter_written 通知，自动刷新前端章节
+          if (metadata.chapter_written) {
+            const { chapter_id } = metadata.chapter_written
+            if (chapter_id) {
+              console.log('[SSE] 📡 检测到章节写入，刷新章节:', chapter_id)
+              import('@/stores/novel.store').then(({ useNovelStore }) => {
+                useNovelStore.getState().refreshChapter(chapter_id)
+              }).catch(err => {
+                console.error('[SSE] 刷新章节失败:', err)
+              })
+            }
+          }
+
           // 通知消息完成
           if (options.onMessageComplete) {
             options.onMessageComplete(completedMessage)
           }
-          
+
           // 🔥 清空当前消息并重置流式状态
           setCurrentMessage(null)
           setIsStreaming(false)
@@ -394,7 +407,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     try {
       // 🔥 重置全局状态
       useSSEStore.getState().reset()
-      
+
       // 重置本地状态
       setArtifacts([])
       setInterruptRequest(null)
@@ -447,7 +460,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const cancel = useCallback(() => {
     // 🔥 从全局 store 获取客户端引用
     const client = useSSEStore.getState().sseClient
-    
+
     // 断开 SSE 连接
     if (client) {
       try {
@@ -470,10 +483,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const reset = useCallback(() => {
     // 先取消连接
     cancel()
-    
+
     // 🔥 重置全局状态
     useSSEStore.getState().reset()
-    
+
     // 重置本地状态
     setArtifacts([])
     setInterruptRequest(null)

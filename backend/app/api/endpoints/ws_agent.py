@@ -414,6 +414,15 @@ async def sse_event_generator(
                     })
                     # 🔥 累积所有流式内容
                     collected_events["content"] += event_data.get("content", "")
+                elif event_type == 'artifact' and event_data:
+                    # 🔥 收集 artifact 事件中的 chapter_written 信息
+                    artifact_meta = event_data.get("metadata", {})
+                    if artifact_meta.get("artifact_type") == "chapter_written":
+                        collected_events["chapter_written"] = {
+                            "chapter_id": artifact_meta.get("artifact_id"),
+                            "action": artifact_meta.get("action", "update")
+                        }
+                        logger.info(f"📡 收到 chapter_written artifact: {collected_events['chapter_written']}")
                 elif event_type == 'complete' and event_data:
                     # 🔥 完成事件：如果有 summary，也添加到内容中
                     summary = event_data.get("metadata", {}).get("summary")
@@ -431,16 +440,16 @@ async def sse_event_generator(
         try:
             from app.llm.token_tracker import get_token_tracker
             tracker = get_token_tracker()
-            token_stats = tracker.get_session_stats(session_id)
+            token_stats = tracker.get_stats(session_id)
             
-            if token_stats:
-                collected_events["tokens_used"] = token_stats.get("total_tokens", 0)
-                collected_events["prompt_tokens"] = token_stats.get("prompt_tokens", 0)
-                collected_events["completion_tokens"] = token_stats.get("completion_tokens", 0)
+            if token_stats and token_stats.total_tokens > 0:
+                collected_events["tokens_used"] = token_stats.total_tokens
+                collected_events["prompt_tokens"] = token_stats.prompt_tokens
+                collected_events["completion_tokens"] = token_stats.completion_tokens
                 
                 # 🔥 计算缓存命中率
-                cache_hit = token_stats.get("cache_hit_tokens", 0)
-                cache_miss = token_stats.get("cache_miss_tokens", 0)
+                cache_hit = token_stats.cache_hit_tokens
+                cache_miss = token_stats.cache_miss_tokens
                 total_cache = cache_hit + cache_miss
                 cache_hit_rate = (cache_hit / total_cache * 100) if total_cache > 0 else 0
                 tokens_saved = cache_hit  # 缓存命中的 token 就是节省的 token
@@ -499,6 +508,12 @@ async def sse_event_generator(
             "cache_hit_rate": cache_hit_rate,
             "tokens_saved": tokens_saved,
         }
+        
+        # 🔥 如果有章节写入信息，添加到 metadata
+        if "chapter_written" in collected_events:
+            complete_event.metadata["chapter_written"] = collected_events["chapter_written"]
+            logger.info(f"📡 complete 事件包含 chapter_written: {collected_events['chapter_written']}")
+        
         yield format_sse_message(complete_event)
         
     except Exception as e:

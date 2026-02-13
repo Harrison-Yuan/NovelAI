@@ -19,10 +19,15 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core, update_runtime, WorkMode
 from app.langgraph_agent.context import AgentContext
+from app.langgraph_agent.subagents.scenario_config import (
+    Scenario, SCENARIO_LABELS, SCENARIO_DEFAULT_NEEDS, CONTEXT_CATEGORY_LABELS,
+    get_default_context_needs, get_scenario_label,
+)
 from app.langgraph_agent.sse import (
     push_stream,
     push_status,
-    push_thought
+    push_thought,
+    push_artifact
 )
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -54,6 +59,21 @@ class SupervisorDecision(BaseModel):
     reasoning: str = Field(
         default="",
         description="决策理由（简短说明为什么选择这个 Worker）"
+    )
+    # 🔥 新增：场景类型
+    scenario: Optional[str] = Field(
+        default=None,
+        description="任务场景类型，帮助 Worker 选择最优策略"
+    )
+    # 🔥 新增：章节元数据
+    chapter_meta: Optional[Dict] = Field(
+        default=None,
+        description="如果涉及具体章节，提供章节信息"
+    )
+    # 🔥 新增：上下文需求声明
+    context_needs: Optional[List[str]] = Field(
+        default=None,
+        description="声明此 Worker 需要的上下文（按需填充）"
     )
 
 
@@ -138,6 +158,7 @@ def _build_supervisor_prompt(state: AgentState) -> str:
     scratchpad_section += "- 如果 Architect 已有大纲 → 可以直接调用 Ghostwriter 创作\n"
     scratchpad_section += "- 如果 Ghostwriter 已有初稿 → 可以调用 Polisher 润色或直接返回 FINISH\n"
     scratchpad_section += "- 如果 Polisher 已有润色稿 → 必须返回 FINISH（不要重复润色）\n"
+    scratchpad_section += "- **返回 FINISH 时如果有创作内容，系统会自动将内容写入章节文件（旧版本自动备份）**\n"
     
     # 决策历史
     history_section = ""
@@ -219,6 +240,38 @@ def _build_supervisor_prompt(state: AgentState) -> str:
 - 如果查询不到信息，不要一直查询，可以直接开始创作
 - **查询任务：LoreKeeper 查询成功后立即返回 FINISH**
 - **创作任务：Ghostwriter 生成内容后，最多润色一次就返回 FINISH**
+
+## 🎯 场景识别与上下文声明
+当你调度专家时，请同时提供：
+- **scenario**（场景类型）：帮助专家选择最优策略
+  - rewrite: 重写指定章节
+  - continuation: 续写下一章/段
+  - new_novel: 从零开始创建小说
+  - inspiration: 提供创意灵感
+  - outline_design: 设计/调整大纲
+  - entity_query: 查角色/地点/物品
+  - relation_query: 查人物关系
+  - plot_query: 查事件/伏笔/冲突
+  - polish: 润色优化
+  - consistency_check: 一致性检查
+  - general: 其他
+
+- **chapter_meta**（章节信息）：如果涉及具体章节，提供 `chapter_id` 和 `chapter_order`
+  - 例：{{"chapter_id": "chapter_00201", "chapter_order": 201}}
+
+- **context_needs**（上下文需求）：声明专家需要的上下文，系统会自动并发预填充
+  - current_chapter_l1: 当前章节摘要
+  - prev_chapters_l1: 前文摘要
+  - character_states: 角色状态
+  - world_settings: 世界设定
+  - continuation_context: 续写上下文
+  - plot_summary: 情节进展
+  - plot_events: 伏笔与冲突
+
+💡 场景示例：
+- 重写第201章 → scenario="rewrite", chapter_meta={{chapter_order: 201}}, context_needs=["current_chapter_l1", "prev_chapters_l1", "character_states"]
+- 续写 → scenario="continuation", context_needs=["latest_chapter_tail", "continuation_context", "character_states"]
+- 查询张三的设定 → scenario="entity_query" (无需 context_needs，LoreKeeper 自行处理)
 
 现在，根据当前状态，决定下一步行动。
 """
@@ -349,18 +402,28 @@ async def supervisor_node(
             "worker": decision.next_worker,
             "instruction": decision.instruction,
             "reasoning": decision.reasoning,
+            "scenario": decision.scenario,
             "timestamp": datetime.now().isoformat()
         })
         
         # 推送决策信息
-        await push_stream("Supervisor", f"\n📋 **调度**: {decision.next_worker}\n")
+        scenario_label = get_scenario_label(decision.scenario) if decision.scenario else ""
+        await push_stream("Supervisor", f"\n📋 **调度**: {decision.next_worker}")
+        if scenario_label:
+            await push_stream("Supervisor", f" ({scenario_label})")
+        await push_stream("Supervisor", "\n")
         if decision.reasoning:
             await push_stream("Supervisor", f"💭 {decision.reasoning}\n")
         
         # 检查是否完成
         if decision.next_worker == "FINISH":
             logger.info("✅ Supervisor 判断任务已完成")
-            await push_stream("Supervisor", "\n\n✅ **任务执行完成**，正在准备结果审核...\n")
+            await push_stream("Supervisor", "\n\n✅ **任务执行完成**，正在准备结果...\n")
+            
+            # 🔥 自动写入章节文件（如果有创作内容）
+            write_result = await _auto_write_chapter_on_finish(state, decision)
+            if write_result:
+                await push_stream("Supervisor", write_result["message"])
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -372,6 +435,12 @@ async def supervisor_node(
             )
             return updated_state
         
+        # 🔥 填充默认 context_needs（如果 Supervisor 没有显式指定）
+        context_needs = decision.context_needs
+        if not context_needs and decision.scenario:
+            context_needs = get_default_context_needs(decision.scenario)
+            logger.info(f"📦 使用场景默认 context_needs: {context_needs}")
+        
         # 更新状态
         updated_state = update_core(state,
             worker_instruction=decision.instruction,
@@ -380,7 +449,11 @@ async def supervisor_node(
         updated_state = update_runtime(updated_state,
             supervisor_decision=decision.next_worker,
             current_worker=decision.next_worker,
-            current_subagent=WORKER_TO_NODE.get(decision.next_worker, "output")
+            current_subagent=WORKER_TO_NODE.get(decision.next_worker, "output"),
+            # 🔥 传递结构化决策信息
+            scenario=decision.scenario,
+            chapter_meta=decision.chapter_meta,
+            context_needs=context_needs,
         )
         
         return updated_state
@@ -437,6 +510,30 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                     "reasoning": {
                         "type": "string",
                         "description": "为什么选择这个专家（一句话）"
+                    },
+                    "scenario": {
+                        "type": "string",
+                        "enum": ["rewrite", "continuation", "new_novel", "inspiration", "outline_design",
+                                 "entity_query", "relation_query", "plot_query", "polish", "consistency_check", "general"],
+                        "description": "任务场景类型，帮助 Worker 选择最优策略"
+                    },
+                    "chapter_meta": {
+                        "type": "object",
+                        "properties": {
+                            "chapter_id": {"type": "string", "description": "章节ID，如 chapter_00201"},
+                            "chapter_order": {"type": "integer", "description": "章节序号，如 201"}
+                        },
+                        "description": "如果涉及具体章节，提供章节信息"
+                    },
+                    "context_needs": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["current_chapter_l1", "prev_chapters_l1", "latest_chapter_tail",
+                                     "current_chapter_content", "character_states", "world_settings",
+                                     "continuation_context", "plot_summary", "plot_events"]
+                        },
+                        "description": "声明此 Worker 需要的上下文（系统会自动并发预填充）"
                     }
                 },
                 "required": ["next_worker", "instruction"]
@@ -461,7 +558,10 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                 return SupervisorDecision(
                     next_worker=args.get("next_worker", "FINISH"),
                     instruction=args.get("instruction", ""),
-                    reasoning=args.get("reasoning", "")
+                    reasoning=args.get("reasoning", ""),
+                    scenario=args.get("scenario"),
+                    chapter_meta=args.get("chapter_meta"),
+                    context_needs=args.get("context_needs"),
                 )
         
         # 如果没有 tool_calls，尝试从 content 解析 JSON（兼容降级）
@@ -503,7 +603,7 @@ def route_supervisor(state: AgentState) -> str:
     
     根据 Supervisor 的决策返回下一个节点
     
-    🔥 智能路由：如果有创作结果（draft 或 polished），强制进入 human_review
+    🔥 升级：创作内容已在 FINISH 时自动写入文件，human_review 改为可选
     
     Returns:
         节点名称
@@ -512,18 +612,10 @@ def route_supervisor(state: AgentState) -> str:
     core = state.get("core", {})
     decision = runtime.get("supervisor_decision", "FINISH")
     
-    # 🔥 如果决策是 FINISH，检查是否有创作结果需要审核
     if decision == "FINISH":
-        draft_scratchpad = core.get("draft_scratchpad", "")
-        polisher_scratchpad = core.get("polisher_scratchpad", "")
-        
-        # 如果有创作内容，强制进入 human_review（需要写入数据库）
-        if draft_scratchpad or polisher_scratchpad:
-            logger.info(f"🔄 检测到创作结果（draft: {len(draft_scratchpad)} 字, polished: {len(polisher_scratchpad)} 字），重定向到 human_review")
-            return "human_review"
-        
-        # 纯查询任务，直接输出
-        logger.info("✅ 纯查询任务，直接输出")
+        # 🔥 升级：直接进入 output。写入已在 supervisor_node 的 FINISH 分支中完成。
+        # human_review 保留为可选路径（Supervisor 可显式路由到 human_review）
+        logger.info("✅ FINISH → output")
         return "output"
     
     # 映射到图节点
@@ -532,3 +624,83 @@ def route_supervisor(state: AgentState) -> str:
     logger.info(f"🔀 Supervisor 路由: {decision} → {node}")
     
     return node
+
+
+async def _auto_write_chapter_on_finish(state: AgentState, decision: SupervisorDecision) -> str:
+    """
+    🔥 FINISH 时自动写入章节文件
+    
+    检查 draft_scratchpad / polisher_scratchpad 中的创作内容，
+    自动调用 write_chapter 工具写入文件。
+    
+    Returns:
+        写入结果消息（展示给用户），无写入时返回空字符串
+    """
+    core = state["core"]
+    runtime = state.get("runtime", {})
+    
+    # 确定写入内容（优先润色稿，其次初稿）
+    polisher_scratchpad = core.get("polisher_scratchpad", "")
+    draft_scratchpad = core.get("draft_scratchpad", "")
+    
+    content = polisher_scratchpad.strip() if polisher_scratchpad else draft_scratchpad.strip()
+    if not content:
+        return None
+    
+    # 确定 chapter_id
+    chapter_id = None
+    chapter_meta = decision.chapter_meta or runtime.get("chapter_meta")
+    if chapter_meta and isinstance(chapter_meta, dict):
+        chapter_id = chapter_meta.get("chapter_id")
+        if not chapter_id and chapter_meta.get("chapter_order"):
+            chapter_id = f"chapter_{int(chapter_meta['chapter_order']):05d}"
+    
+    # 从 subagent_results 中尝试提取 chapter_id
+    if not chapter_id:
+        for result in reversed(core.get("subagent_results", [])):
+            r = result.get("result", {})
+            if isinstance(r, dict) and r.get("chapter_id"):
+                chapter_id = r["chapter_id"]
+                break
+    
+    if not chapter_id:
+        logger.warning("⚠️ FINISH 时有创作内容但无法确定 chapter_id，跳过自动写入")
+        return {"message": "\n⚠️ 无法确定章节ID，内容未自动写入文件。请手动保存。\n"}
+    
+    # 调用 write_chapter 工具
+    try:
+        from app.tools.chapter.chapter_tools import _write_chapter_fn
+        
+        source = "polisher" if polisher_scratchpad.strip() else "ghostwriter"
+        result = await _write_chapter_fn(
+            chapter_id=chapter_id,
+            content=content
+        )
+        
+        if result.success:
+            logger.info(f"💾 自动写入成功: {result.message}")
+            
+            # 🔥 推送 artifact 事件通知前端刷新章节
+            action = "create" if "创建" in result.message else "update"
+            await push_artifact(
+                agent="Supervisor",
+                content=f"章节 {chapter_id} 已写入",
+                artifact_type="chapter_written",
+                artifact_id=chapter_id
+            )
+            logger.info(f"📡 已推送 chapter_written artifact: chapter_id={chapter_id}, action={action}")
+            
+            return {
+                "message": f"\n{result.message}\n",
+                "chapter_written": {
+                    "chapter_id": chapter_id,
+                    "action": action,
+                    "source": source
+                }
+            }
+        else:
+            logger.error(f"❌ 自动写入失败: {result.error}")
+            return {"message": f"\n❌ 写入失败: {result.error}\n"}
+    except Exception as e:
+        logger.error(f"❌ 自动写入异常: {e}", exc_info=True)
+        return {"message": f"\n❌ 写入异常: {str(e)}\n"}

@@ -59,6 +59,9 @@ from app.langgraph_agent.subagents import (
     get_architect_graph,
     get_polisher_graph,
 )
+from app.langgraph_agent.subagents.context_prefiller import (
+    prefill_context, format_categorized_context, merge_with_existing_context,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -205,12 +208,17 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     
     主图 → 子图状态转换 → invoke 子图 → 子图结果回写主图 scratchpad
     
-    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    🔥 升级：传递 scenario 和 chapter_meta 给子图
     """
     core = state["core"]
+    runtime_state = state.get("runtime", {})
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
+    scenario = runtime_state.get("scenario")
+    chapter_meta = runtime_state.get("chapter_meta")
     
     logger.info(f"📚 LoreKeeper 子图执行: {instruction[:80]}...")
+    if scenario:
+        logger.info(f"   场景: {scenario}, 章节: {chapter_meta}")
     
     try:
         # 主图 → 子图状态转换
@@ -219,6 +227,8 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
             "novel_context": core.get("novel_context", {}),
+            "scenario": scenario,
+            "chapter_meta": chapter_meta,
             "query_plan": [],
             "current_step": 0,
             "tool_results": [],
@@ -228,7 +238,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "final_result": ""
         }
         
-        # 调用子图 (with_config 设置追踪信息)
+        # 调用子图
         graph = get_lore_keeper_graph()
         result = await graph.with_config(
             run_name=f"LoreKeeper - {instruction[:50]}",
@@ -237,7 +247,8 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
                 "subagent_type": "query",
                 "work_id": core.get("work_id", ""),
                 "user_id": core.get("user_id", ""),
-                "instruction": instruction[:200]
+                "instruction": instruction[:200],
+                "scenario": scenario,
             }
         ).ainvoke(subgraph_input)
         
@@ -274,57 +285,90 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Ghostwriter 子图包装器 - Reflection 模式
     
-    🔥 关键：从 scratchpad 中读取 LoreKeeper 和 Architect 的输出作为上下文
+    🔥 升级：上下文预填充 + 场景感知 + 结构化 chapter_meta
     
-    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    核心改动：
+    - 检测 context_needs，若 lore_scratchpad 为空则自动并发预填充上下文
+    - 从 chapter_meta 直接读取章节ID（替代正则提取）
+    - 传递 scenario 给子图节点
     """
     import re
     
     core = state["core"]
+    runtime_state = state.get("runtime", {})
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     user_input = core.get("user_input", "")
+    scenario = runtime_state.get("scenario")
+    chapter_meta = runtime_state.get("chapter_meta") or {}
+    context_needs = runtime_state.get("context_needs", [])
     
     logger.info(f"✍️ Ghostwriter 子图执行: {instruction[:80]}...")
+    if scenario:
+        logger.info(f"   场景: {scenario}, 章节: {chapter_meta}, 上下文需求: {context_needs}")
     
-    # 🔥 提取 chapter_id
-    chapter_id = None
+    # 🔥 提取 chapter_id：优先从 chapter_meta 读取
+    chapter_id = chapter_meta.get("chapter_id")
+    chapter_order = chapter_meta.get("chapter_order")
     
-    # 方法1: 从用户输入中提取章节号 (如 "重写201章" → "chapter_00201")
-    chapter_match = re.search(r'(\d{1,4})章', user_input)
-    if chapter_match:
-        chapter_num = int(chapter_match.group(1))
-        chapter_id = f"chapter_{chapter_num:05d}"
-        logger.info(f"📖 从用户输入提取章节ID: {chapter_id}")
+    # 降级：正则提取（向后兼容）
+    if not chapter_id:
+        chapter_match = re.search(r'(\d{1,4})章', user_input)
+        if chapter_match:
+            chapter_num = int(chapter_match.group(1))
+            chapter_id = f"chapter_{chapter_num:05d}"
+            chapter_order = chapter_num
+            logger.info(f"📖 降级：从用户输入正则提取章节ID: {chapter_id}")
     
-    # 方法2: 从 novel_context 中获取当前章节
     if not chapter_id:
         novel_context = core.get("novel_context", {})
         if isinstance(novel_context, dict):
             current_chapter = novel_context.get("current_chapter")
             if current_chapter:
                 chapter_id = f"chapter_{current_chapter:05d}"
-                logger.info(f"📖 从novel_context获取章节ID: {chapter_id}")
+                chapter_order = current_chapter
     
-    # 方法3: 尝试从 worker_instruction 中提取
     if not chapter_id:
         instruction_match = re.search(r'chapter[_\s]*(\d{1,5})', instruction, re.IGNORECASE)
         if instruction_match:
             chapter_num = int(instruction_match.group(1))
             chapter_id = f"chapter_{chapter_num:05d}"
-            logger.info(f"📖 从instruction提取章节ID: {chapter_id}")
+            chapter_order = chapter_num
+    
+    # 重新组装 chapter_meta（确保完整）
+    if chapter_id:
+        chapter_meta = {"chapter_id": chapter_id, "chapter_order": chapter_order}
     
     if not chapter_id:
         logger.warning("⚠️ 无法提取章节ID，生成的内容可能无法写入文件")
     
     try:
-        # 🔥 从 scratchpad 读取上游资料
+        # 🔥 上下文预填充：若有 context_needs 且 lore_scratchpad 为空
+        lore_context = core.get("lore_scratchpad", "")
+        if context_needs and not lore_context.strip():
+            logger.info(f"🔄 触发上下文预填充: {context_needs}")
+            prefill_result = await prefill_context(
+                context_needs=context_needs,
+                chapter_meta=chapter_meta if chapter_id else None,
+                core=core,
+            )
+            lore_context = prefill_result.get("formatted", "")
+            logger.info(
+                f"📦 预填充完成: {prefill_result['success_count']}/{prefill_result['total_count']} 成功"
+                f"，{len(lore_context)} 字符"
+            )
+        elif lore_context.strip():
+            logger.info(f"📦 使用已有 lore_scratchpad: {len(lore_context)} 字符")
+        
+        # 构建子图输入
         subgraph_input = {
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
             "novel_context": core.get("novel_context", {}),
-            "lore_context": core.get("lore_scratchpad", ""),      # ← LoreKeeper 资料
-            "outline": core.get("architect_scratchpad", ""),       # ← Architect 大纲
+            "lore_context": lore_context,
+            "outline": core.get("architect_scratchpad", ""),
+            "scenario": scenario,
+            "chapter_meta": chapter_meta if chapter_id else None,
             "draft": "",
             "critic_score": 0,
             "critic_feedback": "",
@@ -333,23 +377,19 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "final_result": ""
         }
         
-        # 调用子图 (with_config 设置追踪信息)
         graph = get_ghostwriter_graph()
         result = await graph.with_config(
             run_name=f"Ghostwriter - {instruction[:50]}",
-            tags=[
-                "subagent", 
-                "ghostwriter", 
-                "generation",
-                f"work_{core.get('work_id', 'unknown')}"
-            ],
+            tags=["subagent", "ghostwriter", "generation", f"work_{core.get('work_id', 'unknown')}"],
             metadata={
                 "subagent_type": "generation",
                 "work_id": core.get("work_id", ""),
                 "user_id": core.get("user_id", ""),
                 "instruction": instruction[:200],
-                "has_lore_context": bool(core.get("lore_scratchpad")),
-                "has_outline": bool(core.get("architect_scratchpad"))
+                "scenario": scenario,
+                "has_lore_context": bool(lore_context),
+                "has_outline": bool(core.get("architect_scratchpad")),
+                "prefilled": bool(context_needs and not core.get("lore_scratchpad", "").strip()),
             }
         ).ainvoke(subgraph_input)
         
@@ -364,20 +404,25 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "worker": "Ghostwriter",
             "type": "generation",
             "success": success,
-            "result": {  # 🔥 修正格式: content而不是text, 添加chapter_id
-                "content": final_result,      # applier需要"content"字段
-                "chapter_id": chapter_id,     # applier需要chapter_id才能写入文件
+            "result": {
+                "content": final_result,
+                "chapter_id": chapter_id,
                 "score": score,
                 "word_count": len(final_result)
             },
             "summary": f"创作完成，评分: {score}/100{f', 章节: {chapter_id}' if chapter_id else ''}"
         })
         
-        return update_core(state,
-            draft_scratchpad=final_result,  # 🔥 写入 scratchpad
-            subagent_results=subagent_results,
-            worker_instruction=""
-        )
+        # 🔥 如果执行了预填充，同时更新 lore_scratchpad
+        update_kwargs = {
+            "draft_scratchpad": final_result,
+            "subagent_results": subagent_results,
+            "worker_instruction": "",
+        }
+        if context_needs and not core.get("lore_scratchpad", "").strip() and lore_context:
+            update_kwargs["lore_scratchpad"] = lore_context
+        
+        return update_core(state, **update_kwargs)
     except Exception as e:
         logger.error(f"❌ Ghostwriter 子图失败: {e}", exc_info=True)
         subagent_results = list(core.get("subagent_results", []))
@@ -391,27 +436,44 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Architect 子图包装器 - Linear Chain 模式
     
-    🔥 关键：从 lore_scratchpad 读取设定资料
-    
-    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    🔥 升级：上下文预填充 + 场景感知 + chapter_meta
     """
     core = state["core"]
+    runtime_state = state.get("runtime", {})
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
+    scenario = runtime_state.get("scenario")
+    chapter_meta = runtime_state.get("chapter_meta") or {}
+    context_needs = runtime_state.get("context_needs", [])
     
     logger.info(f"🏗️ Architect 子图执行: {instruction[:80]}...")
+    if scenario:
+        logger.info(f"   场景: {scenario}, 上下文需求: {context_needs}")
     
     try:
+        # 🔥 上下文预填充
+        lore_context = core.get("lore_scratchpad", "")
+        if context_needs and not lore_context.strip():
+            logger.info(f"🔄 Architect 触发上下文预填充: {context_needs}")
+            prefill_result = await prefill_context(
+                context_needs=context_needs,
+                chapter_meta=chapter_meta if chapter_meta else None,
+                core=core,
+            )
+            lore_context = prefill_result.get("formatted", "")
+            logger.info(f"📦 预填充完成: {prefill_result['success_count']}/{prefill_result['total_count']}")
+        
         subgraph_input = {
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
             "novel_context": core.get("novel_context", {}),
-            "lore_context": core.get("lore_scratchpad", ""),  # ← LoreKeeper 资料
+            "lore_context": lore_context,
+            "scenario": scenario,
+            "chapter_meta": chapter_meta if chapter_meta else None,
             "analysis": "",
             "final_result": ""
         }
         
-        # 调用子图 (with_config 设置追踪信息)
         graph = get_architect_graph()
         result = await graph.with_config(
             run_name=f"Architect - {instruction[:50]}",
@@ -421,7 +483,8 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
                 "work_id": core.get("work_id", ""),
                 "user_id": core.get("user_id", ""),
                 "instruction": instruction[:200],
-                "has_lore_context": bool(core.get("lore_scratchpad"))
+                "scenario": scenario,
+                "has_lore_context": bool(lore_context),
             }
         ).ainvoke(subgraph_input)
         
@@ -439,11 +502,15 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
             "summary": final_result[:200]
         })
         
-        return update_core(state,
-            architect_scratchpad=final_result,  # 🔥 写入 scratchpad
-            subagent_results=subagent_results,
-            worker_instruction=""
-        )
+        update_kwargs = {
+            "architect_scratchpad": final_result,
+            "subagent_results": subagent_results,
+            "worker_instruction": "",
+        }
+        if context_needs and not core.get("lore_scratchpad", "").strip() and lore_context:
+            update_kwargs["lore_scratchpad"] = lore_context
+        
+        return update_core(state, **update_kwargs)
     except Exception as e:
         logger.error(f"❌ Architect 子图失败: {e}", exc_info=True)
         subagent_results = list(core.get("subagent_results", []))
@@ -457,44 +524,41 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Polisher 子图包装器 - Linear Chain 模式
     
-    🔥 关键：从 draft_scratchpad 读取待润色文本
-    
-    注意：节点启动和完成事件由 astream_events 自动捕获，无需手动推送
+    🔥 升级：从 chapter_meta 直接读取章节ID + 场景传递
     """
     import re
     
     core = state["core"]
+    runtime_state = state.get("runtime", {})
     instruction = core.get("worker_instruction", "") or core.get("user_input", "")
     user_input = core.get("user_input", "")
+    scenario = runtime_state.get("scenario")
+    chapter_meta = runtime_state.get("chapter_meta") or {}
     
     logger.info(f"✨ Polisher 子图执行: {instruction[:80]}...")
     
-    # 🔥 提取 chapter_id (与Ghostwriter相同的逻辑)
-    chapter_id = None
+    # 🔥 提取 chapter_id：优先从 chapter_meta
+    chapter_id = chapter_meta.get("chapter_id")
     
-    # 方法1: 从用户输入中提取
-    chapter_match = re.search(r'(\d{1,4})章', user_input)
-    if chapter_match:
-        chapter_num = int(chapter_match.group(1))
-        chapter_id = f"chapter_{chapter_num:05d}"
-        logger.info(f"📖 从用户输入提取章节ID: {chapter_id}")
+    # 降级：正则提取
+    if not chapter_id:
+        chapter_match = re.search(r'(\d{1,4})章', user_input)
+        if chapter_match:
+            chapter_num = int(chapter_match.group(1))
+            chapter_id = f"chapter_{chapter_num:05d}"
     
-    # 方法2: 从 novel_context 中获取
     if not chapter_id:
         novel_context = core.get("novel_context", {})
         if isinstance(novel_context, dict):
             current_chapter = novel_context.get("current_chapter")
             if current_chapter:
                 chapter_id = f"chapter_{current_chapter:05d}"
-                logger.info(f"📖 从novel_context获取章节ID: {chapter_id}")
     
-    # 方法3: 从 instruction 中提取
     if not chapter_id:
         instruction_match = re.search(r'chapter[_\s]*(\d{1,5})', instruction, re.IGNORECASE)
         if instruction_match:
             chapter_num = int(instruction_match.group(1))
             chapter_id = f"chapter_{chapter_num:05d}"
-            logger.info(f"📖 从instruction提取章节ID: {chapter_id}")
     
     if not chapter_id:
         logger.warning("⚠️ 无法提取章节ID，润色的内容可能无法写入文件")
@@ -505,13 +569,14 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
             "novel_context": core.get("novel_context", {}),
-            "original_text": core.get("draft_scratchpad", ""),  # ← Ghostwriter 输出
+            "original_text": core.get("draft_scratchpad", ""),
+            "scenario": scenario,
+            "chapter_meta": chapter_meta if chapter_id else None,
             "style_analysis": "",
             "polished_text": "",
             "final_result": ""
         }
         
-        # 调用子图 (with_config 设置追踪信息)
         graph = get_polisher_graph()
         result = await graph.with_config(
             run_name=f"Polisher - {instruction[:50]}",
@@ -521,6 +586,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
                 "work_id": core.get("work_id", ""),
                 "user_id": core.get("user_id", ""),
                 "instruction": instruction[:200],
+                "scenario": scenario,
                 "original_text_length": len(core.get("draft_scratchpad", ""))
             }
         ).ainvoke(subgraph_input)
@@ -533,7 +599,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Polisher",
-            "type": "generation",  # 🔥 改为generation让applier能处理
+            "type": "generation",
             "success": success,
             "result": {
                 "content": final_result,
@@ -543,16 +609,14 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
             "summary": f"润色完成，{len(final_result)} 字{f', 章节: {chapter_id}' if chapter_id else ''}"
         })
         
-        # 🔥 调试日志：准备写入
         logger.info(f"🔍 准备写入 polisher_scratchpad: {len(final_result)} 字")
         
         updated_state = update_core(state,
-            polisher_scratchpad=final_result,  # 🔥 写入 scratchpad
+            polisher_scratchpad=final_result,
             subagent_results=subagent_results,
             worker_instruction=""
         )
         
-        # 🔥 调试日志：验证写入
         logger.info(f"🔍 写入后 polisher_scratchpad: {len(updated_state['core'].get('polisher_scratchpad', ''))} 字")
         
         return updated_state

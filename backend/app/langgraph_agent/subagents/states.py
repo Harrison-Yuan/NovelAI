@@ -30,6 +30,8 @@ class LoreKeeperState(TypedDict, total=False):
     work_id: str               # 作品ID
     user_id: str               # 用户ID
     novel_context: Dict[str, Any]  # 小说上下文（含 model 字段）
+    scenario: Optional[str]    # 🔥 场景类型: rewrite, continuation, query, ...
+    chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据: {chapter_id, chapter_order}
     
     # ReAct 内部状态
     query_plan: List[Dict[str, Any]]   # 战术规划：查询步骤列表
@@ -57,6 +59,8 @@ class ArchitectState(TypedDict, total=False):
     user_id: str
     novel_context: Dict[str, Any]
     lore_context: str          # 来自 lore_scratchpad 的设定/前文资料
+    scenario: Optional[str]    # 🔥 场景类型
+    chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据
     
     # 内部状态
     analysis: str              # 需求分析结果
@@ -80,6 +84,8 @@ class GhostwriterState(TypedDict, total=False):
     novel_context: Dict[str, Any]
     lore_context: str          # 来自 lore_scratchpad 的设定/前文资料
     outline: str               # 来自 architect_scratchpad 的大纲
+    scenario: Optional[str]    # 🔥 场景类型: rewrite, continuation, ...
+    chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据: {chapter_id, chapter_order}
     
     # Reflection 内部状态
     draft: str                 # 当前初稿
@@ -106,6 +112,8 @@ class PolisherState(TypedDict, total=False):
     user_id: str
     novel_context: Dict[str, Any]
     original_text: str         # 待润色的原文（来自 draft_scratchpad 或用户选中文本）
+    scenario: Optional[str]    # 🔥 场景类型
+    chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据
     
     # 内部状态
     style_analysis: str        # 风格分析结果
