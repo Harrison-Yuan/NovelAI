@@ -507,6 +507,7 @@ class SaveChapterRequest(BaseModel):
     """保存章节请求"""
     chapter_id: str
     content: str
+    force_version: bool = False  # 🔥 ⌘S 手动保存时强制创建版本
 
 
 class RenameChapterRequest(BaseModel):
@@ -551,12 +552,14 @@ async def save_chapter_content(request: SaveChapterRequest):
                     title = lines[0][2:].strip()
                 old_content = full_content
         
-        # 🔥 用户编辑保存前，备份旧版本（带去重：5分钟内不重复备份）
+        # 🔥 用户编辑保存前，备份旧版本（带去重：1分钟内不重复备份）
+        # force_version=True 时跳过去重（⌘S 手动保存）
         if old_content.strip():
             try:
                 from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
                 version_mgr = ChapterVersionManager(project_path)
-                if version_mgr.should_save_version(request.chapter_id, "user_edit"):
+                source = "manual_save" if request.force_version else "user_edit"
+                if request.force_version or version_mgr.should_save_version(request.chapter_id, source):
                     version_mgr.save_version(
                         chapter_id=request.chapter_id,
                         content=old_content,

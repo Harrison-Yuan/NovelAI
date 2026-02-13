@@ -13,6 +13,7 @@ import { CharacterTooltip } from '@/components/character/CharacterTooltip'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
+import { SearchBar } from '@/components/editor/SearchBar'
 import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
@@ -40,6 +41,7 @@ export function NovelEditor() {
   const [previewContent, setPreviewContent] = useState<string | null>(null)
   const isPreviewMode = previewContent !== null
   const savedContentRef = useRef<string>('')  // 进入预览前缓存当前编辑器内容
+  const [showSearch, setShowSearch] = useState(false)  // 🔥 查找/替换浮层
 
   const editor = useEditor({
     extensions: [
@@ -309,8 +311,44 @@ export function NovelEditor() {
     return null
   }
 
+  // 🔥 全局快捷键：⌘F 查找, ⌘H 替换, ⌘S 保存
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.metaKey || e.ctrlKey
+
+      if (isMod && e.key === 'f') {
+        e.preventDefault()
+        setShowSearch(true)
+      } else if (isMod && e.key === 'h') {
+        e.preventDefault()
+        setShowSearch(true)
+      } else if (isMod && e.key === 's') {
+        e.preventDefault()
+        // 🔥 ⌘S 手动保存：立即保存 + 强制创建版本
+        if (currentChapter && editor) {
+          const content = editor.storage.markdown.getMarkdown()
+          updateChapterContent(currentChapter.id, content)
+          import('@/api/project.api').then(({ projectApi }) => {
+            projectApi.saveChapter(currentChapter.id, content, true).then(() => {
+              console.log('[Editor] ⌘S 保存成功（含版本备份）')
+            }).catch(err => {
+              console.error('[Editor] ⌘S 保存失败:', err)
+            })
+          })
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [currentChapter, editor, updateChapterContent])
+
   return (
-    <div className="flex flex-col h-full bg-[#f5f5f5]">
+    <div className="flex flex-col h-full bg-[#f5f5f5] relative">
+      {/* 🔥 查找/替换浮层 */}
+      {showSearch && editor && (
+        <SearchBar editor={editor} onClose={() => setShowSearch(false)} />
+      )}
+
       {/* 编辑区域 */}
       <div ref={scrollContainerRef} className="flex-1 overflow-auto">
         <div

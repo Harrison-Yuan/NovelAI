@@ -26,10 +26,11 @@ export const projectApi = {
     /**
      * 保存章节内容到本地文件
      */
-    saveChapter: async (chapterId: string, content: string) => {
+    saveChapter: async (chapterId: string, content: string, forceVersion: boolean = false) => {
         const response = await apiClient.post('/api/project/chapters/save', {
             chapter_id: chapterId,
-            content: content
+            content: content,
+            force_version: forceVersion
         })
         return response.data
     },
