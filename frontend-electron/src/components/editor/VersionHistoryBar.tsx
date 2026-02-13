@@ -29,6 +29,10 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
     const menuRef = useRef<HTMLDivElement>(null)
     const btnRef = useRef<HTMLButtonElement>(null)
 
+    // 🔥 用 ref 稳定 callback 引用，避免 useEffect 循环触发
+    const onPreviewRef = useRef(onPreviewContent)
+    onPreviewRef.current = onPreviewContent
+
     // 加载版本列表
     const loadVersions = useCallback(async () => {
         if (!currentChapter?.id) return
@@ -47,9 +51,9 @@ export function VersionHistoryBar({ onPreviewContent }: VersionHistoryBarProps) 
     useEffect(() => {
         setActiveVersion(null)
         setIsMenuOpen(false)
-        onPreviewContent?.(null)
+        onPreviewRef.current?.(null)
         loadVersions()
-    }, [currentChapter?.id, loadVersions, onPreviewContent])
+    }, [currentChapter?.id, loadVersions])
 
     // 点击外部关闭菜单
     useEffect(() => {
