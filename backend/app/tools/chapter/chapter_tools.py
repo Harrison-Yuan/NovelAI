@@ -219,6 +219,20 @@ async def _rollback_chapter_fn(
                 error=f"无法回滚 {chapter_id} 到 {target_desc}，版本不存在"
             )
         
+        # 🔥 回滚前备份当前版本（让回滚操作可以再撤销）
+        chapter_file = chapters_dir / f"{chapter_id}.md"
+        if chapter_file.exists():
+            try:
+                current_content = chapter_file.read_text(encoding="utf-8")
+                if current_content.strip():
+                    version_mgr.save_version(
+                        chapter_id=chapter_id,
+                        content=current_content,
+                        source="pre_rollback"
+                    )
+            except Exception as ve:
+                logger.warning(f"⚠️ 回滚前版本备份失败（不影响回滚）: {ve}")
+        
         # 写回文件
         chapter_file = chapters_dir / f"{chapter_id}.md"
         if chapter_file.exists():

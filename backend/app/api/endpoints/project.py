@@ -542,11 +542,28 @@ async def save_chapter_content(request: SaveChapterRequest):
         
         # 读取现有文件以获取标题
         title = "未命名章节"
+        old_content = ""
         if chapter_file.exists():
             with open(chapter_file, 'r', encoding='utf-8') as f:
-                lines = f.read().split('\n')
+                full_content = f.read()
+                lines = full_content.split('\n')
                 if lines and lines[0].startswith('# '):
                     title = lines[0][2:].strip()
+                old_content = full_content
+        
+        # 🔥 用户编辑保存前，备份旧版本（带去重：5分钟内不重复备份）
+        if old_content.strip():
+            try:
+                from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+                version_mgr = ChapterVersionManager(project_path)
+                if version_mgr.should_save_version(request.chapter_id, "user_edit"):
+                    version_mgr.save_version(
+                        chapter_id=request.chapter_id,
+                        content=old_content,
+                        source="user_edit"
+                    )
+            except Exception as ve:
+                logger.warning(f"⚠️ 版本备份失败（不影响保存）: {ve}")
         
         # 写入文件（保留标题）
         with open(chapter_file, 'w', encoding='utf-8') as f:

@@ -173,6 +173,46 @@ class ChapterVersionManager:
         manifest = self._load_manifest(chapter_id)
         return len(manifest.get("versions", []))
     
+    # 🔥 去重阈值（秒），按 source 分类
+    _DEDUP_THRESHOLDS = {
+        "user_edit": 300,        # 用户编辑：5 分钟内不重复备份
+        "pre_write_backup": 0,   # AI 写入前：始终备份
+        "pre_rollback": 0,       # 回滚前：始终备份
+        "pre_polish": 0,         # 润色前：始终备份
+    }
+    
+    def should_save_version(self, chapter_id: str, source: str = "") -> bool:
+        """判断是否应该保存新版本（去重逻辑）
+        
+        - user_edit: 5 分钟内已有同 source 的版本则跳过
+        - 其他 source: 始终保存
+        
+        Returns:
+            True 表示应该保存
+        """
+        threshold = self._DEDUP_THRESHOLDS.get(source, 0)
+        if threshold <= 0:
+            return True
+        
+        manifest = self._load_manifest(chapter_id)
+        versions = manifest.get("versions", [])
+        
+        if not versions:
+            return True
+        
+        # 检查最近一个版本的时间
+        latest = versions[-1]
+        elapsed = int(time.time()) - latest.get("timestamp", 0)
+        
+        if elapsed < threshold:
+            logger.debug(
+                f"⏭️ 跳过版本备份: {chapter_id} ({source})，"
+                f"距上次仅 {elapsed}s < {threshold}s"
+            )
+            return False
+        
+        return True
+    
     # ==================== 内部方法 ====================
     
     def _get_chapter_dir(self, chapter_id: str) -> Path:
