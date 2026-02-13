@@ -415,6 +415,93 @@ async def get_chapter(chapter_id: str):
         logger.error(f"获取章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
+# ==================== 章节版本历史 API ====================
+
+@router.get("/chapter/versions")
+async def get_chapter_versions(chapter_id: str):
+    """
+    获取章节的版本历史列表
+    
+    Args:
+        chapter_id: 章节ID
+        
+    Returns:
+        版本列表
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+        version_mgr = ChapterVersionManager(project_path)
+        versions = version_mgr.list_versions(chapter_id)
+        
+        return {
+            "success": True,
+            "chapter_id": chapter_id,
+            "versions": versions,
+            "total": len(versions)
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取版本历史失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/chapter/version-content")
+async def get_chapter_version_content(chapter_id: str, version: int):
+    """
+    获取章节某个版本的完整内容
+    
+    Args:
+        chapter_id: 章节ID
+        version: 版本号
+        
+    Returns:
+        版本内容
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+        
+        from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+        version_mgr = ChapterVersionManager(project_path)
+        
+        content = version_mgr.get_version_content(chapter_id, version)
+        if content is None:
+            raise HTTPException(status_code=404, detail=f"版本 v{version} 不存在")
+        
+        # 从版本列表中获取该版本的元数据
+        versions = version_mgr.list_versions(chapter_id)
+        version_meta = next((v for v in versions if v["version"] == version), {})
+        
+        return {
+            "success": True,
+            "chapter_id": chapter_id,
+            "version": version,
+            "content": content,
+            "word_count": len(content.strip()),
+            "timestamp": version_meta.get("timestamp"),
+            "source": version_meta.get("source")
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取版本内容失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 
 class SaveChapterRequest(BaseModel):
     """保存章节请求"""

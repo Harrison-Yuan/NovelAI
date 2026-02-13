@@ -11,7 +11,8 @@ import { countWords } from '@/utils/wordCount'
 import { CharacterHighlight } from '@/extensions/CharacterHighlight'
 import { CharacterTooltip } from '@/components/character/CharacterTooltip'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
-import { TokensDisplay } from '@/components/editor/TokensDisplay'  // 🔥 新增
+import { TokensDisplay } from '@/components/editor/TokensDisplay'
+import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
 import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
@@ -34,6 +35,10 @@ export function NovelEditor() {
     position: { x: number; y: number }
   } | null>(null)
   const tooltipCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // 🔥 版本预览状态
+  const [previewContent, setPreviewContent] = useState<string | null>(null)
+  const isPreviewMode = previewContent !== null
 
   const editor = useEditor({
     extensions: [
@@ -275,6 +280,31 @@ export function NovelEditor() {
     return countWords(currentChapter.content)
   }, [currentChapter?.content])
 
+  // 🔥 版本预览处理：切换编辑器内容为历史版本（只读）或恢复当前内容
+  const handlePreviewContent = useCallback((content: string | null) => {
+    if (!editor) return
+
+    setPreviewContent(content)
+
+    if (content !== null) {
+      // 进入预览模式：替换编辑器内容为版本内容，设为只读
+      isLoadingChapterRef.current = true
+      editor.commands.setContent(content)
+      editor.setEditable(false)
+      isLoadingChapterRef.current = false
+    } else {
+      // 退出预览模式：恢复当前章节内容，恢复可编辑
+      isLoadingChapterRef.current = true
+      editor.commands.setContent(currentChapter?.content || '')
+      editor.setEditable(true)
+      // 重新应用角色高亮
+      setTimeout(() => {
+        updateCharacterHighlights(editor, currentChapter?.mentionedCharacters || [])
+        isLoadingChapterRef.current = false
+      }, 100)
+    }
+  }, [editor, currentChapter?.content, currentChapter?.mentionedCharacters])
+
   if (!editor || !currentChapter) {
     return null
   }
@@ -372,14 +402,14 @@ export function NovelEditor() {
       </div>
 
       {/* 底部状态栏 */}
-      <div className="flex items-center justify-between px-6 py-2 border-t bg-white text-xs text-gray-500">
+      <div className={`flex items-center justify-between px-6 py-2 border-t text-xs text-gray-500 ${isPreviewMode ? 'bg-amber-50 border-amber-200' : 'bg-white'}`}>
         <div className="flex items-center gap-4">
           <span>字数: {wordCount.toLocaleString()}</span>
-          {/* 索引进度条 */}
           <IndexProgressBar />
+          {/* 🔥 版本历史栏 */}
+          <VersionHistoryBar onPreviewContent={handlePreviewContent} />
         </div>
         <div className="flex items-center gap-4">
-          {/* 🔥 显示 L1 提取消耗的 tokens（实时统计）*/}
           <TokensDisplay />
         </div>
       </div>

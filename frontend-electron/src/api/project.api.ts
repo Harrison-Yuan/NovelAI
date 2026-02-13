@@ -106,5 +106,27 @@ export const projectApi = {
             title: title
         })
         return response.data
+    },
+
+    // ==================== 章节版本历史 ====================
+
+    /**
+     * 获取章节的版本历史列表
+     */
+    getChapterVersions: async (chapterId: string) => {
+        const response = await apiClient.get('/api/project/chapter/versions', {
+            params: { chapter_id: chapterId }
+        })
+        return response.data
+    },
+
+    /**
+     * 获取章节某个版本的完整内容
+     */
+    getChapterVersionContent: async (chapterId: string, version: number) => {
+        const response = await apiClient.get('/api/project/chapter/version-content', {
+            params: { chapter_id: chapterId, version }
+        })
+        return response.data
     }
 }
