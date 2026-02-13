@@ -175,7 +175,7 @@ class ChapterVersionManager:
     
     # 🔥 去重阈值（秒），按 source 分类
     _DEDUP_THRESHOLDS = {
-        "user_edit": 300,        # 用户编辑：5 分钟内不重复备份
+        "user_edit": 60,         # 用户编辑：1 分钟内不重复备份（防3秒自动保存刷屏）
         "pre_write_backup": 0,   # AI 写入前：始终备份
         "pre_rollback": 0,       # 回滚前：始终备份
         "pre_polish": 0,         # 润色前：始终备份
