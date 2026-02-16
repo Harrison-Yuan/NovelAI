@@ -151,8 +151,10 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
           if (event.type === 'content') {
             return (
               <div key={index} className="pl-2">
-                <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
-                  {event.content}
+                <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 prose prose-sm max-w-none dark:prose-invert break-words">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {event.content}
+                  </ReactMarkdown>
                   {isStreaming && index === timeline.length - 1 && (
                     <span className="inline-block w-1.5 h-4 ml-1 bg-blue-500 rounded-sm animate-pulse" />
                   )}
