@@ -41,13 +41,13 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
     stream_records = [],
   } = message;
 
-  // 🔥 合并所有事件并按时间排序
+  // 🔥 合并所有事件并按时间排序，连续 content 事件合并为一条
   const timeline = useMemo(() => {
-    const events: TimelineEvent[] = [];
+    const rawEvents: TimelineEvent[] = [];
 
     // 添加 subagent 日志
     subagent_logs.forEach(log => {
-      events.push({
+      rawEvents.push({
         type: 'status',
         timestamp: log.timestamp,
         agent: log.subagent_display || log.subagent_type,
@@ -57,7 +57,7 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
 
     // 添加内部思考
     internal_thoughts.forEach(thought => {
-      events.push({
+      rawEvents.push({
         type: 'thought',
         timestamp: thought.timestamp,
         agent: thought.subagent,
@@ -68,7 +68,7 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
 
     // 🔥 添加流式内容记录（按时间穿插）
     stream_records.forEach(record => {
-      events.push({
+      rawEvents.push({
         type: 'content',
         timestamp: record.timestamp,
         agent: record.agent,
@@ -77,9 +77,23 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
     });
 
     // 按时间排序
-    return events.sort((a, b) =>
+    rawEvents.sort((a, b) =>
       new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
     );
+
+    // 🔥 合并连续的 content 事件为一条，避免逐 token 换行
+    const merged: TimelineEvent[] = [];
+    for (const event of rawEvents) {
+      const last = merged[merged.length - 1];
+      if (event.type === 'content' && last?.type === 'content') {
+        // 合并到上一条
+        last.content += event.content;
+      } else {
+        merged.push({ ...event });
+      }
+    }
+
+    return merged;
   }, [subagent_logs, internal_thoughts, stream_records]);
 
   // 如果没有任何内容，不显示
