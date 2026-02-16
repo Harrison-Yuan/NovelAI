@@ -140,6 +140,29 @@ async def push_artifact(
     await push_sse_event(event)
 
 
+async def push_result_ref(
+    agent: AgentType,
+    content: str,
+    result_ref: dict
+):
+    """推送结果文件链接事件
+    
+    Args:
+        agent: 发送方 Agent
+        content: 描述文本（如 "人物查询结果（12 个角色）"）
+        result_ref: ResultRef 字典
+    """
+    event = SSEEventBuilder.artifact(
+        agent=agent,
+        content=content,
+        artifact_type="result_ref",
+        artifact_id=result_ref.get("result_id"),
+        format="markdown",
+        extra_metadata={"result_ref": result_ref}
+    )
+    await push_sse_event(event)
+
+
 async def push_interrupt(
     agent: AgentType,
     content: str,

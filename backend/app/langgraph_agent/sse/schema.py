@@ -177,9 +177,10 @@ class SSEEventBuilder:
     def artifact(
         agent: AgentType,
         content: str,
-        artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written"],
+        artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written", "result_ref"],
         artifact_id: Optional[str] = None,
-        format: Literal["json", "markdown", "text"] = "markdown"
+        format: Literal["json", "markdown", "text"] = "markdown",
+        extra_metadata: Optional[Dict[str, Any]] = None
     ) -> SSEEvent:
         """构建产物事件"""
         metadata = ArtifactMetadata(
@@ -187,6 +188,10 @@ class SSEEventBuilder:
             artifact_id=artifact_id,
             format=format
         ).model_dump(exclude_none=True)
+        
+        # 🔥 合并额外元数据（如 result_ref）
+        if extra_metadata:
+            metadata.update(extra_metadata)
         
         return SSEEvent(
             type="artifact",

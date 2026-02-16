@@ -19,6 +19,8 @@ from langgraph.runtime import Runtime
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.sse import push_stream
+from app.langgraph_agent.sse.service import push_result_ref
+from app.langgraph_agent.result_materializer import ResultMaterializer
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -229,6 +231,20 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
                 await push_stream("Supervisor", chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
+        
+        # 🔥 物化大结果并发送文件链接
+        materializer = ResultMaterializer()
+        session_id = core.get("session_id", "default")
+        if materializer.should_materialize(full_response):
+            ref = materializer.materialize(
+                content=full_response,
+                result_type="query_result",
+                title=_extract_query_title(user_input),
+                session_id=session_id,
+            )
+            await push_result_ref("LoreKeeper", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+            logger.info(f"📄 查询结果已物化为文件链接: {ref.title}")
+        
         return full_response
     except Exception as e:
         logger.error(f"❌ 格式化失败: {e}", exc_info=True)
@@ -264,6 +280,20 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
                 await push_stream("Supervisor", chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
+        
+        # 🔥 物化大结果并发送文件链接
+        materializer = ResultMaterializer()
+        session_id = core.get("session_id", "default")
+        if materializer.should_materialize(full_response):
+            ref = materializer.materialize(
+                content=full_response,
+                result_type="query_result",
+                title=_extract_query_title(user_input),
+                session_id=session_id,
+            )
+            await push_result_ref("LoreKeeper", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+            logger.info(f"📄 查询结果已物化为文件链接: {ref.title}")
+        
         return full_response
     except Exception as e:
         logger.error(f"❌ 格式化失败: {e}", exc_info=True)
@@ -340,4 +370,37 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     
     # 🔥 推送到前端
     await push_stream("Supervisor", response)
+    
+    # 🔥 物化大结果并发送文件链接
+    materializer = ResultMaterializer()
+    session_id = core.get("session_id", "default")
+    if materializer.should_materialize(response):
+        result_type = "chapter_draft"
+        title = "创作结果"
+        if polisher_scratchpad:
+            title = "润色稿"
+        elif draft_scratchpad:
+            title = "初稿"
+        elif architect_scratchpad:
+            title = "大纲"
+            result_type = "outline"
+        
+        ref = materializer.materialize(
+            content=response,
+            result_type=result_type,
+            title=title,
+            session_id=session_id,
+        )
+        await push_result_ref("Ghostwriter", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+        logger.info(f"📄 创作结果已物化为文件链接: {ref.title}")
+    
     return response
+
+
+def _extract_query_title(user_input: str) -> str:
+    """从用户输入提取查询标题"""
+    # 简单启发式：取前20个字
+    title = user_input.strip()[:20]
+    if len(user_input) > 20:
+        title += "…"
+    return f"{title} 查询结果"
