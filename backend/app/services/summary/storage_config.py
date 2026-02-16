@@ -326,4 +326,18 @@ class StorageConfig:
         versions_dir.mkdir(parents=True, exist_ok=True)
         return versions_dir
 
+    @staticmethod
+    def get_agent_results_dir(project_path: Path) -> Path:
+        """获取 Agent 中间结果存储目录
+        
+        路径：{project_path}/.novelai/agent/results/
+        
+        存储 Agent 产出的查询结果、草稿等中间产物，
+        以文件形式保存，在聊天中以链接卡片展示。
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        results_dir = storage_dir / "agent" / "results"
+        results_dir.mkdir(parents=True, exist_ok=True)
+        return results_dir
+
 

@@ -249,6 +249,18 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           timestamp: artifactEvent.timestamp
         }])
 
+        // 📄 处理 result_ref 类型 — 文件链接卡片
+        if (artifactEvent.artifact_type === 'result_ref' ||
+          (artifactEvent.metadata as any)?.artifact_type === 'result_ref') {
+          const resultRef = (artifactEvent.metadata as any)?.result_ref || artifactEvent.artifact_data
+          if (resultRef) {
+            updateCurrentMessage(prev => prev ? {
+              ...prev,
+              inline_results: [...(prev.inline_results || []), resultRef]
+            } : null)
+          }
+        }
+
         // 如果是计划类型的 Artifact，更新消息
         if (artifactEvent.artifact_type === 'plan') {
           updateCurrentMessage(prev => prev ? {

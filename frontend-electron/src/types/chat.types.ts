@@ -39,7 +39,7 @@ export interface ChatMessage {
     type: string
     objective: string
   }>
-  
+
   subagent_logs?: Array<{
     type: 'start' | 'end'
     subagent_type?: string
@@ -50,7 +50,7 @@ export interface ChatMessage {
     summary?: string
     timestamp: string
   }>
-  
+
   tool_calls?: Array<{
     type: 'start' | 'result'
     tool_name: string
@@ -61,7 +61,7 @@ export interface ChatMessage {
     duration_ms?: number
     timestamp: string
   }>
-  
+
   internal_thoughts?: Array<{
     subagent: string
     thought_type: string
@@ -103,6 +103,23 @@ export interface ChatMessage {
     }>
     timestamp: string
   }
+
+  // 📄 结果文件链接（File Index + Selective Read）
+  inline_results?: ResultRef[]
+}
+
+/**
+ * 结果文件引用
+ */
+export interface ResultRef {
+  result_id: string
+  title: string
+  result_type: string    // query_result / chapter_draft / analysis / outline
+  preview: string
+  word_count: number
+  created_at: string
+  session_id: string
+  file_name: string
 }
 
 /**

@@ -158,7 +158,7 @@ export function VersionHistoryBar({ onPreviewContent, refreshKey }: VersionHisto
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <span>
-                    {activeVersion !== null ? `预览 v${activeVersion}` : `${versions.length} 个版本`}
+                    {activeVersion !== null ? `v${activeVersion}` : '当前版本'}
                 </span>
                 <svg
                     className={`w-3 h-3 transition-transform ${isMenuOpen ? '' : 'rotate-180'}`}

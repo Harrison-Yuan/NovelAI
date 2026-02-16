@@ -199,15 +199,20 @@ class ContextEngine:
         """加载会话上下文（L3）
         
         🔥 使用 SlidingWindowManager 加载对话历史
+        🔥 注入 ResultMaterializer 的文件索引（File Index + Selective Read）
         
         包含：
         - 压缩摘要（历史对话的精简版）
         - 最近 K 条消息
         - 工具调用结果（在消息中）
+        - 📋 可用参考文件索引
         """
         if not session_id:
             return ""
         
+        parts = []
+        
+        # 1. 加载对话历史
         try:
             from app.langgraph_agent.sliding_window import get_sliding_window_manager
             import asyncio
@@ -225,39 +230,48 @@ class ContextEngine:
                 manager.get_context_messages(session_id)
             )
             
-            if not context_messages:
-                logger.debug(f"会话无历史消息: {session_id}")
-                return ""
-            
-            # 格式化为可读文本
-            parts = []
-            
-            for msg in context_messages:
-                role = msg.get("role", "unknown")
-                content = msg.get("content", "")
+            if context_messages:
+                msg_parts = []
+                for msg in context_messages:
+                    role = msg.get("role", "unknown")
+                    content = msg.get("content", "")
+                    
+                    if role == "summary":
+                        msg_parts.append(f"## 历史对话摘要\n{content}")
+                    elif role == "user":
+                        preview = content[:200] + "..." if len(content) > 200 else content
+                        msg_parts.append(f"**用户**: {preview}")
+                    elif role == "assistant":
+                        preview = content[:300] + "..." if len(content) > 300 else content
+                        msg_parts.append(f"**助手**: {preview}")
                 
-                if role == "summary":
-                    parts.append(f"## 历史对话摘要\n{content}")
-                elif role == "user":
-                    preview = content[:200] + "..." if len(content) > 200 else content
-                    parts.append(f"**用户**: {preview}")
-                elif role == "assistant":
-                    preview = content[:300] + "..." if len(content) > 300 else content
-                    parts.append(f"**助手**: {preview}")
-            
-            result = "\n\n".join(parts)
-            
-            logger.info(
-                f"📚 L3 会话上下文加载: session={session_id[:8]}..., "
-                f"消息数={len(context_messages)}, "
-                f"长度={len(result)} 字符"
-            )
-            
-            return result
+                parts.extend(msg_parts)
+                
+                logger.info(
+                    f"📚 L3 会话上下文加载: session={session_id[:8]}..., "
+                    f"消息数={len(context_messages)}"
+                )
+            else:
+                logger.debug(f"会话无历史消息: {session_id}")
         
         except Exception as e:
             logger.warning(f"⚠️ 会话上下文加载失败: {e}")
-            return ""
+        
+        # 2. 🔥 注入结果文件索引（File Index + Selective Read）
+        try:
+            from app.langgraph_agent.result_materializer import ResultMaterializer
+            
+            materializer = ResultMaterializer()
+            file_index = materializer.generate_context_index(session_id)
+            
+            if file_index:
+                parts.append(file_index)
+                logger.info(f"📋 结果文件索引已注入上下文: session={session_id[:8]}...")
+        
+        except Exception as e:
+            logger.warning(f"⚠️ 结果文件索引注入失败: {e}")
+        
+        return "\n\n".join(parts)
     
     def _load_document(self, doc_path: str) -> str:
         """加载文档（支持缓存）

@@ -5,7 +5,8 @@ from app.api.endpoints import (
     novel_import, auto_detection,
     filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, conflicts, plots, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
-    artifacts  # 🔥 Artifact 审批 API
+    artifacts,  # 🔥 Artifact 审批 API
+    agent_results,  # 📄 Agent 结果文件链接
 )
 
 
@@ -52,3 +53,4 @@ api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
 api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2
+api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接

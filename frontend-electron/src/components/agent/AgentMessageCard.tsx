@@ -8,6 +8,7 @@ import React, { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { TokenStats } from '../chat/TokenStats';
+import { ResultCardList } from '../chat/ResultCard';
 import type { ChatMessage } from '@/types/chat.types';
 import { Loader2, FileText, Brain, Sparkles } from 'lucide-react';
 
@@ -76,7 +77,7 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
     });
 
     // 按时间排序
-    return events.sort((a, b) => 
+    return events.sort((a, b) =>
       new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
     );
   }, [subagent_logs, internal_thoughts, stream_records]);
@@ -148,6 +149,11 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
 
           return null;
         })}
+
+        {/* 📄 结果文件链接卡片 */}
+        {message.inline_results && message.inline_results.length > 0 && (
+          <ResultCardList results={message.inline_results} />
+        )}
 
         {/* 时间戳和 Token 统计 */}
         {!isStreaming && timeline.length > 0 && (
