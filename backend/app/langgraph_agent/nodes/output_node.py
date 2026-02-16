@@ -181,31 +181,48 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
     
     # 获取第一个结果（通常只有一个 LoreKeeper 结果）
     first_result = results[0]
-    result_data = first_result.get("result", {})
     
-    # 提取查询结果
-    query_results = result_data.get("query_results", [])
-    
-    if not query_results:
-        return "抱歉，查询没有返回任何结果。"
-    
-    # 构建上下文信息
-    context_parts = []
-    for qr in query_results:
-        if qr.get("success"):
-            tool_name = qr.get("tool", "unknown")
-            tool_result = qr.get("result", {})
+    # 🔥 safe: first_result 可能是 str 或 dict
+    if isinstance(first_result, str):
+        # 结果本身就是文本
+        context_info = first_result
+    elif isinstance(first_result, dict):
+        result_data = first_result.get("result", {})
+        
+        # 🔥 safe: result_data 也可能是 str 或 dict
+        if isinstance(result_data, str):
+            context_info = result_data
+        elif isinstance(result_data, dict):
+            # 提取查询结果
+            query_results = result_data.get("query_results", [])
             
-            # 提取实际结果
-            if "result" in tool_result:
-                context_parts.append(f"工具 {tool_name} 返回：\n{tool_result['result']}")
+            if not query_results:
+                # 没有 query_results 字段，用整个 result_data
+                context_info = str(result_data)
             else:
-                context_parts.append(f"工具 {tool_name} 返回：\n{tool_result}")
-    
-    if not context_parts:
-        return "抱歉，所有查询都失败了。可能是因为：\n- 数据尚未提取\n- 查询的内容不存在\n- 系统配置问题"
-    
-    context_info = "\n\n".join(context_parts)
+                # 构建上下文信息
+                context_parts = []
+                for qr in query_results:
+                    if isinstance(qr, str):
+                        context_parts.append(qr)
+                    elif isinstance(qr, dict) and qr.get("success"):
+                        tool_name = qr.get("tool", "unknown")
+                        tool_result = qr.get("result", {})
+                        
+                        # 提取实际结果
+                        if isinstance(tool_result, dict) and "result" in tool_result:
+                            context_parts.append(f"工具 {tool_name} 返回：\n{tool_result['result']}")
+                        else:
+                            context_parts.append(f"工具 {tool_name} 返回：\n{tool_result}")
+                
+                if not context_parts:
+                    return "抱歉，所有查询都失败了。可能是因为：\n- 数据尚未提取\n- 查询的内容不存在\n- 系统配置问题"
+                
+                context_info = "\n\n".join(context_parts)
+        else:
+            context_info = str(result_data)
+    else:
+        context_info = str(first_result)
     
     prompt = f"""用户问：{user_input}
 
