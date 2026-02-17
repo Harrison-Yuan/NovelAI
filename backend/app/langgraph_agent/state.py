@@ -146,6 +146,11 @@ class CoreState(TypedDict, total=False):
     draft_scratchpad: str          # Ghostwriter 输出：初稿/正文
     polisher_scratchpad: str       # Polisher 输出：润色后的文本
     
+    # ==================== 🔥 Plan-and-Execute 一致性校验 ====================
+    outline_scratchpad: str        # Ghostwriter 输出：章节细纲（100-300字事件列表）
+    outline_approved: bool         # 细纲是否通过 LoreKeeper 一致性校验
+    consistency_feedback: str      # LoreKeeper 的校验反馈（不通过时的修改意见）
+    
     # ==================== 审核相关 (2个) ====================
     review_status: str  # pending, approved, rejected
     review_feedback: Optional[str]  # 用户反馈
@@ -374,6 +379,11 @@ def create_initial_state(
             architect_scratchpad="",
             draft_scratchpad="",
             polisher_scratchpad="",
+            
+            # Plan-and-Execute 一致性校验
+            outline_scratchpad="",
+            outline_approved=False,
+            consistency_feedback="",
             
             # 审核相关
             review_status="pending",

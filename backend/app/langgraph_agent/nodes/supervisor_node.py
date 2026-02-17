@@ -101,6 +101,11 @@ def _build_supervisor_prompt(state: AgentState) -> str:
     draft_scratchpad = core.get("draft_scratchpad", "")
     polisher_scratchpad = core.get("polisher_scratchpad", "")
     
+    # 🔥 Plan-and-Execute 状态
+    outline_scratchpad = core.get("outline_scratchpad", "")
+    outline_approved = core.get("outline_approved", False)
+    consistency_feedback = core.get("consistency_feedback", "")
+    
     # 已完成的结果摘要
     results_section = ""
     failed_workers = []  # 🔥 记录失败的 Worker
@@ -153,9 +158,23 @@ def _build_supervisor_prompt(state: AgentState) -> str:
         scratchpad_items.append("- **Polisher 润色稿**: （空）")
     
     scratchpad_section += "\n".join(scratchpad_items)
-    scratchpad_section += "\n\n💡 **决策提示**：\n"
+    
+    # 🔥 Plan-and-Execute 状态显示
+    scratchpad_section += "\n\n### 📝 细纲与一致性校验\n"
+    if outline_scratchpad and len(outline_scratchpad.strip()) > 0:
+        word_count = len(outline_scratchpad)
+        preview = truncate_string(outline_scratchpad, 150)
+        status = "✅ 已通过校验" if outline_approved else "⚠️ 待校验"
+        scratchpad_section += f"- **章节细纲**: {status}（{word_count} 字）\n  预览: {preview}\n"
+        if consistency_feedback:
+            scratchpad_section += f"- **校验反馈**: {truncate_string(consistency_feedback, 200)}\n"
+    else:
+        scratchpad_section += "- **章节细纲**: （空）\n"
+    
+    scratchpad_section += "\n💡 **决策提示**：\n"
     scratchpad_section += "- 如果 LoreKeeper 已有资料 → 不需要再查询，直接使用\n"
-    scratchpad_section += "- 如果 Architect 已有大纲 → 可以直接调用 Ghostwriter 创作\n"
+    scratchpad_section += "- 如果 Architect 已有大纲 → 可以直接调用 Ghostwriter 写细纲\n"
+    scratchpad_section += "- **创作任务必须遵守 Plan-and-Execute 流程（见下方）**\n"
     scratchpad_section += "- 如果 Ghostwriter 已有初稿 → 可以调用 Polisher 润色或直接返回 FINISH\n"
     scratchpad_section += "- 如果 Polisher 已有润色稿 → 必须返回 FINISH（不要重复润色）\n"
     scratchpad_section += "- **返回 FINISH 时如果有创作内容，系统会自动将内容写入章节文件（旧版本自动备份）**\n"
@@ -230,16 +249,32 @@ def _build_supervisor_prompt(state: AgentState) -> str:
    - 如果需要优化文本 → 调用 Polisher（只调用一次）
 6. **给出明确指令**：告诉专家具体要做什么（不是"帮我查一下"，而是"查询第201章的内容"）
 
-## ⚠️ 注意事项
-- 每次只派一个专家，等结果返回后再决定下一步
-- **如果专家失败了，不要重复调用！换个专家或调整策略**
-- 如果同一个专家连续失败2次，必须换其他专家或返回 FINISH
-- **如果同一个专家已经被调用2次或以上，必须返回 FINISH**（防止死循环）
-- 不要重复做已经完成的工作
-- 给专家的指令要**具体、明确、可执行**
-- 如果查询不到信息，不要一直查询，可以直接开始创作
-- **查询任务：LoreKeeper 查询成功后立即返回 FINISH**
-- **创作任务：Ghostwriter 生成内容后，最多润色一次就返回 FINISH**
+## 📝 创作任务的 Plan-and-Execute 流程（必须遵守！）
+
+**续写/重写等创作任务，必须按以下顺序执行：**
+
+1⃣ **写细纲**（先规划再执行）
+   - 调度 Ghostwriter，指令中必须包含「细纲」关键词
+   - 产出 100-300 字的事件梗概（写入 outline_scratchpad）
+   - ⚠ 如果 outline_scratchpad 为空，绝对不能直接写正文！
+
+2⃣ **校验细纲**（一致性 Gate）
+   - 调度 LoreKeeper，scenario="consistency_check"
+   - 指令中包含细纲内容，要求校验人物、关系、时间线、世界观、伏笔一致性
+   - context_needs: ["character_states", "world_settings", "plot_events", "prev_chapters_l1"]
+   - ⚠ 如果 outline_approved 为 False，绝对不能跳过校验！
+
+3⃣ **处理校验结果**
+   - 通过（Pass）→ outline_approved=True，进入步骤 4
+   - 拒绝（Reject）→ 将 consistency_feedback 传给 Ghostwriter 修改细纲，再次校验
+   - 最多重试 2 次，之后强制通过
+
+4⃣ **按细纲写正文**
+   - 调度 Ghostwriter，指令中包含「按照已审核细纲扩写正文」
+   - context_needs: ["latest_chapter_tail"]  ← 只需细纲+上章结尾
+   - 产出写入 draft_scratchpad
+
+5⃣ **可选润色** → Polisher → FINISH
 
 ## 🎯 场景识别与上下文声明
 当你调度专家时，请同时提供：

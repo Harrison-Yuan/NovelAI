@@ -62,6 +62,8 @@ from app.langgraph_agent.subagents import (
 from app.langgraph_agent.subagents.context_prefiller import (
     prefill_context, format_categorized_context, merge_with_existing_context,
 )
+from app.langgraph_agent.result_materializer import ResultMaterializer
+from app.langgraph_agent.sse.service import push_result_ref
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -267,11 +269,42 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "summary": final_result[:200]
         })
         
-        return update_core(state,
-            lore_scratchpad=final_result,  # 🔥 写入 scratchpad
-            subagent_results=subagent_results,
-            worker_instruction=""
-        )
+        # 🔥 File Index: 物化大结果
+        if final_result and ResultMaterializer().should_materialize(final_result):
+            session_id = core.get("session_id", "default")
+            r_type = "consistency_check" if scenario == "consistency_check" else "query_result"
+            r_title = "一致性校验报告" if scenario == "consistency_check" else f"查询结果: {instruction[:20]}"
+            ref = ResultMaterializer().materialize(final_result, r_type, r_title, session_id)
+            await push_result_ref("LoreKeeper", r_title, ref.to_dict())
+        
+        # 🔥 一致性校验 Gate：如果是 consistency_check 场景
+        update_kwargs = {
+            "lore_scratchpad": final_result,
+            "subagent_results": subagent_results,
+            "worker_instruction": "",
+        }
+        if scenario == "consistency_check":
+            # 解析校验结果：检查是否包含通过/拒绝关键词
+            result_lower = final_result.lower() if final_result else ""
+            is_pass = any(kw in result_lower for kw in [
+                "通过", "pass", "一致", "没有发现", "没有矛盾", "没有问题",
+                "未发现", "无矛盾", "无问题", "符合", "吻合"
+            ])
+            is_reject = any(kw in result_lower for kw in [
+                "不一致", "矛盾", "冲突", "错误", "问题", "reject",
+                "不符", "需要修改", "建议修改"
+            ])
+            
+            if is_pass and not is_reject:
+                logger.info("✅ 一致性校验通过 → outline_approved = True")
+                update_kwargs["outline_approved"] = True
+                update_kwargs["consistency_feedback"] = ""
+            else:
+                logger.info(f"❌ 一致性校验未通过 → 反馈: {final_result[:100]}")
+                update_kwargs["outline_approved"] = False
+                update_kwargs["consistency_feedback"] = final_result
+        
+        return update_core(state, **update_kwargs)
     except Exception as e:
         logger.error(f"❌ LoreKeeper 子图失败: {e}", exc_info=True)
         subagent_results = list(core.get("subagent_results", []))
@@ -359,6 +392,17 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         elif lore_context.strip():
             logger.info(f"📦 使用已有 lore_scratchpad: {len(lore_context)} 字符")
         
+        # 🔥 检测 outline 模式
+        is_outline_mode = "细纲" in instruction
+        
+        # 🔥 确定 outline 来源：
+        # - 正文模式 + 有已审核细纲 → 用 outline_scratchpad 作为 Guardrails
+        # - 其他 → 用 architect_scratchpad
+        outline_content = core.get("architect_scratchpad", "")
+        if not is_outline_mode and core.get("outline_approved") and core.get("outline_scratchpad", ""):
+            outline_content = core.get("outline_scratchpad", "")
+            logger.info(f"📋 正文模式：注入已审核细纲 ({len(outline_content)} 字) 作为 Guardrails")
+        
         # 构建子图输入
         subgraph_input = {
             "instruction": instruction,
@@ -366,7 +410,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "user_id": core.get("user_id", ""),
             "novel_context": core.get("novel_context", {}),
             "lore_context": lore_context,
-            "outline": core.get("architect_scratchpad", ""),
+            "outline": outline_content,
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
             "draft": "",
@@ -397,28 +441,48 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         score = result.get("critic_score", 0)
         success = bool(final_result)
         
-        logger.info(f"   {'✅' if success else '❌'} Ghostwriter 子图完成，{len(final_result)} 字符，评分: {score}")
+        # 🔥 检测 outline 模式 vs 正文模式
+        is_outline_mode = "细纲" in instruction
+        target_scratchpad = "outline_scratchpad" if is_outline_mode else "draft_scratchpad"
+        mode_label = "细纲" if is_outline_mode else "正文"
+        
+        logger.info(f"   {'✅' if success else '❌'} Ghostwriter [{mode_label}] 完成，{len(final_result)} 字符，评分: {score}")
         
         subagent_results = list(core.get("subagent_results", []))
         subagent_results.append({
             "worker": "Ghostwriter",
-            "type": "generation",
+            "type": "outline" if is_outline_mode else "generation",
             "success": success,
             "result": {
                 "content": final_result,
                 "chapter_id": chapter_id,
                 "score": score,
-                "word_count": len(final_result)
+                "word_count": len(final_result),
+                "mode": mode_label,
             },
-            "summary": f"创作完成，评分: {score}/100{f', 章节: {chapter_id}' if chapter_id else ''}"
+            "summary": f"{mode_label}完成，{len(final_result)}字{f'，评分:{score}' if not is_outline_mode else ''}{f', 章节: {chapter_id}' if chapter_id else ''}"
         })
         
-        # 🔥 如果执行了预填充，同时更新 lore_scratchpad
+        # 🔥 File Index: 物化大结果
+        if final_result and ResultMaterializer().should_materialize(final_result):
+            session_id = core.get("session_id", "default")
+            r_type = "outline" if is_outline_mode else "chapter_draft"
+            r_title = f"{mode_label}: {instruction[:20]}"
+            ref = ResultMaterializer().materialize(final_result, r_type, r_title, session_id)
+            await push_result_ref("Ghostwriter", r_title, ref.to_dict())
+        
+        # 🔥 写入对应的 scratchpad
         update_kwargs = {
-            "draft_scratchpad": final_result,
+            target_scratchpad: final_result,
             "subagent_results": subagent_results,
             "worker_instruction": "",
         }
+        
+        # 🔥 细纲模式：重置 outline_approved（需要重新校验）
+        if is_outline_mode:
+            update_kwargs["outline_approved"] = False
+            update_kwargs["consistency_feedback"] = ""
+        
         if context_needs and not core.get("lore_scratchpad", "").strip() and lore_context:
             update_kwargs["lore_scratchpad"] = lore_context
         
@@ -501,6 +565,12 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
             "result": final_result,
             "summary": final_result[:200]
         })
+        
+        # 🔥 File Index: 物化大结果
+        if final_result and ResultMaterializer().should_materialize(final_result):
+            session_id = core.get("session_id", "default")
+            ref = ResultMaterializer().materialize(final_result, "outline", f"大纲: {instruction[:20]}", session_id)
+            await push_result_ref("Architect", f"大纲: {instruction[:20]}", ref.to_dict())
         
         update_kwargs = {
             "architect_scratchpad": final_result,
@@ -610,6 +680,12 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         })
         
         logger.info(f"🔍 准备写入 polisher_scratchpad: {len(final_result)} 字")
+        
+        # 🔥 File Index: 物化大结果
+        if final_result and ResultMaterializer().should_materialize(final_result):
+            session_id = core.get("session_id", "default")
+            ref = ResultMaterializer().materialize(final_result, "chapter_draft", f"润色稿: {instruction[:20]}", session_id)
+            await push_result_ref("Polisher", f"润色稿: {instruction[:20]}", ref.to_dict())
         
         updated_state = update_core(state,
             polisher_scratchpad=final_result,
@@ -750,6 +826,10 @@ async def loop_manager_result_node(state: AgentState, runtime) -> Dict[str, Any]
             "architect_scratchpad": "",
             "draft_scratchpad": "",
             "polisher_scratchpad": "",
+            # 🔥 清空 Plan-and-Execute 状态
+            "outline_scratchpad": "",
+            "outline_approved": False,
+            "consistency_feedback": "",
         },
         "metrics": {
             **metrics,
@@ -796,7 +876,11 @@ async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]
             lore_scratchpad="",
             architect_scratchpad="",
             draft_scratchpad="",
-            polisher_scratchpad=""
+            polisher_scratchpad="",
+            # 🔥 清空 Plan-and-Execute 状态
+            outline_scratchpad="",
+            outline_approved=False,
+            consistency_feedback="",
         )
     
     return state
