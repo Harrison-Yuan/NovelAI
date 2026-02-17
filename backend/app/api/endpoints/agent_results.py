@@ -14,7 +14,7 @@ from app.api.deps import get_current_user, TokenUser
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/agent/results", tags=["agent-results"])
+router = APIRouter(prefix="/agent/results", tags=["agent-results"])
 
 
 @router.get("/{result_id}")
@@ -26,10 +26,18 @@ async def get_result(
     """获取完整结果内容"""
     try:
         materializer = ResultMaterializer()
+        
+        # 🔥 Debug: log the resolved path
+        results_dir = materializer._get_results_dir(session_id)
+        expected_file = results_dir / f"result_{result_id}.md"
+        logger.info(f"📄 查找结果: result_id={result_id}, session_id={session_id}")
+        logger.info(f"   目录: {results_dir}")
+        logger.info(f"   文件: {expected_file}, 存在: {expected_file.exists()}")
+        
         content = materializer.get_result(result_id, session_id)
         
         if content is None:
-            raise HTTPException(status_code=404, detail="结果不存在或已过期")
+            raise HTTPException(status_code=404, detail=f"结果不存在或已过期: {expected_file}")
         
         meta = materializer.get_result_meta(result_id, session_id)
         
