@@ -269,13 +269,11 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "summary": final_result[:200]
         })
         
-        # 🔥 File Index: 物化大结果
-        if final_result and ResultMaterializer().should_materialize(final_result):
+        # 🔥 File Index: 只对 consistency_check 物化（普通查询由 output_node 物化，避免重复）
+        if scenario == "consistency_check" and final_result and ResultMaterializer().should_materialize(final_result):
             session_id = core.get("session_id", "default")
-            r_type = "consistency_check" if scenario == "consistency_check" else "query_result"
-            r_title = "一致性校验报告" if scenario == "consistency_check" else f"查询结果: {instruction[:20]}"
-            ref = ResultMaterializer().materialize(final_result, r_type, r_title, session_id)
-            await push_result_ref("LoreKeeper", r_title, ref.to_dict())
+            ref = ResultMaterializer().materialize(final_result, "consistency_check", "一致性校验报告", session_id)
+            await push_result_ref("LoreKeeper", "一致性校验报告", ref.to_dict())
         
         # 🔥 一致性校验 Gate：如果是 consistency_check 场景
         update_kwargs = {
