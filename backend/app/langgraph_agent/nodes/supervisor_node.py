@@ -674,6 +674,17 @@ async def _auto_write_chapter_on_finish(state: AgentState, decision: SupervisorD
     core = state["core"]
     runtime = state.get("runtime", {})
     
+    # 🔥 只有创作场景才自动写入章节（分析报告、查询结果等不写入）
+    WRITE_SCENARIOS = {"rewrite", "continuation", "new_novel"}
+    # 从 supervisor_history 中提取最近使用的场景
+    supervisor_history = core.get("supervisor_history", [])
+    scenarios_used = {h.get("scenario") for h in supervisor_history if h.get("scenario")}
+    
+    # 如果所有使用的场景都不是创作场景，跳过写入
+    if scenarios_used and not scenarios_used.intersection(WRITE_SCENARIOS):
+        logger.info(f"⏭️ 跳过自动写入：场景 {scenarios_used} 不属于创作任务")
+        return None
+    
     # 确定写入内容（优先润色稿，其次初稿）
     polisher_scratchpad = core.get("polisher_scratchpad", "")
     draft_scratchpad = core.get("draft_scratchpad", "")
