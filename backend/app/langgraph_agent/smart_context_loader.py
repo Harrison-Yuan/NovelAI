@@ -118,11 +118,27 @@ def _load_core_rules() -> str:
     if cached:
         return cached
     
-    # 从 memory-bank 加载
+    # 直接从 memory-bank 加载
     try:
-        from app.langgraph_agent.context_engine import get_context_engine
-        engine = get_context_engine()
-        rules = engine.load_context(layers=["core"])
+        backend_root = Path(__file__).parent.parent.parent
+        memory_bank_dir = backend_root / 'memory-bank' / 'core'
+        
+        core_docs = [
+            '@agent-rules.md',
+            '@data-sources.md',
+            '@tool-contracts.md',
+            '@task-planning.md',
+        ]
+        
+        parts = []
+        for doc_name in core_docs:
+            doc_path = memory_bank_dir / doc_name
+            if doc_path.exists():
+                with open(doc_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                    parts.append(f"## {doc_name}\n\n{content}")
+        
+        rules = "\n\n".join(parts)
         
         # 缓存
         cache.set(cache_key, rules, ttl=300)
@@ -148,23 +164,22 @@ def _load_domain_knowledge(domain: str) -> str:
     if cached:
         return cached
     
-    # 从 memory-bank 加载
+    # 直接从 memory-bank 加载
     try:
-        from app.langgraph_agent.context_engine import get_context_engine
-        engine = get_context_engine()
+        backend_root = Path(__file__).parent.parent.parent
+        domain_dir = backend_root / 'memory-bank' / 'domains' / domain
         
-        # 映射任务类型到领域
-        task_type_map = {
-            "writing": "chapter_writing",
-            "analysis": "semantic_search",
-            "characters": "character_query"
-        }
+        if not domain_dir.exists():
+            logger.debug(f"领域目录不存在: {domain_dir}")
+            return ""
         
-        task_type = task_type_map.get(domain, "general")
-        knowledge = engine.load_context(
-            task_type=task_type,
-            layers=["domain"]
-        )
+        parts = []
+        for doc_path in domain_dir.glob('*.md'):
+            with open(doc_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                parts.append(f"## {doc_path.name}\n\n{content}")
+        
+        knowledge = "\n\n".join(parts)
         
         # 缓存
         cache.set(cache_key, knowledge, ttl=300)

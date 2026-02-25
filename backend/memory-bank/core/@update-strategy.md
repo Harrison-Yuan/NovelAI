@@ -97,7 +97,7 @@ graph TD
 
 ```bash
 # 检查 memory-bank 加载
-python -c "from app.langgraph_agent.context_engine import get_context_engine; print(get_context_engine().load_context())"
+python -c "from app.langgraph_agent.smart_context_loader import load_hierarchical_context; import asyncio; print(asyncio.run(load_hierarchical_context({'core': {'user_input': 'test'}})))"
 
 # 运行 Agent 测试
 pytest tests/agent/ -v
