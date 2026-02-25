@@ -143,6 +143,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
     draft = state.get("draft", "")
     outline = state.get("outline", "")
     instruction = state.get("instruction", "")
+    lore_context = state.get("lore_context", "")  # 🔥 角色与设定参考
     novel_context = state.get("novel_context", {})
     iteration = state.get("iteration", 0)
 
@@ -154,16 +155,22 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
 
     # 构建审稿 prompt
     outline_ref = f"\n## 参考大纲\n{outline[:2000]}" if outline else ""
+    # 🔥 注入 lore_context 供 Critic 对比设定
+    lore_ref = (
+        f"\n## 角色与设定参考（用于核查第 6 维度：设定一致性）\n{lore_context[:3000]}"
+        if lore_context else ""
+    )
     user_prompt = f"""请对以下初稿进行审稿评分。
 
 ## 创作指令
 {instruction}
 {outline_ref}
+{lore_ref}
 
 ## 待审稿内容（{len(draft)} 字）
 {draft[:8000]}
 
-请严格按照 JSON 格式输出 5 维度评分和问题列表。"""
+请严格按照 JSON 格式输出 6 维度评分和问题列表（新增 setting_consistency 维度）。"""
 
     messages = [
         Message(role="system", content=CRITIC_SYSTEM_PROMPT),
@@ -193,6 +200,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
             f"人物:{score_data.get('character_fidelity', 0)} | "
             f"节奏:{score_data.get('pacing', 0)} | "
             f"钩子:{score_data.get('hook_density', 0)} | "
+            f"设定:{score_data.get('setting_consistency', 0)} | "
             f"**综合:{overall}**"
         )
         feedback_parts.insert(0, f"## 评分\n{scores_line}")

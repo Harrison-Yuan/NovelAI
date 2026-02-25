@@ -65,6 +65,7 @@ def extract_critic_score(content: str) -> Dict[str, Any]:
                     "character_fidelity": score,
                     "pacing": score,
                     "hook_density": score,
+                    "setting_consistency": score,
                     "overall": score,
                     "issues": [content[:200]],
                     "strengths": []
@@ -78,6 +79,7 @@ def extract_critic_score(content: str) -> Dict[str, Any]:
         "character_fidelity": 70,
         "pacing": 70,
         "hook_density": 70,
+        "setting_consistency": 70,
         "overall": 70,
         "issues": ["评分提取失败，原始内容：" + content[:200]],
         "strengths": []
@@ -92,6 +94,7 @@ def _normalize_score(result: Dict[str, Any]) -> Dict[str, Any]:
         "character_fidelity": 70,
         "pacing": 70,
         "hook_density": 70,
+        "setting_consistency": 85,  # 无设定参考时默认 85
         "overall": 70,
         "issues": [],
         "strengths": []

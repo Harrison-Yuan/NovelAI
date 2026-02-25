@@ -42,39 +42,47 @@ class Scenario(str, Enum):
 SCENARIO_DEFAULT_NEEDS: Dict[str, List[str]] = {
     # 创作类 - 需要丰富上下文
     "rewrite": [
-        "current_chapter_l1",     # 当前章节的 L1 摘要
-        "prev_chapters_l1",       # 前一章的 L1 摘要
-        "character_states",       # 活跃角色最新状态
-        "world_settings",         # 世界设定
+        "current_chapter_l1",       # 当前章节的 L1 摘要
+        "prev_chapters_l1",         # 前一章的 L1 摘要
+        "character_states",         # 活跃角色最新状态
+        "world_settings",           # 世界设定
+        "active_conflicts",         # 🔥 当前活跃矛盾冲突线
+        "plot_events",              # 🔥 伏笔与情节线索
     ],
     "continuation": [
-        "latest_chapter_tail",    # 最新章节尾部内容（用于衔接）
-        "continuation_context",   # 续写专用上下文
-        "character_states",       # 活跃角色最新状态
+        "latest_chapter_tail",      # 最新章节尾部内容（用于衔接）
+        "continuation_context",     # 续写专用上下文（前5章摘要+语义检索）
+        "character_states",         # 活跃角色最新状态
+        "world_settings",           # 🔥 世界设定（续写必须遵守设定规则）
+        "active_conflicts",         # 🔥 当前活跃矛盾冲突线
+        "plot_events",              # 🔥 伏笔与情节线索
     ],
     "new_novel": [
-        "world_settings",         # 世界设定（如果已有）
+        "world_settings",           # 世界设定（如果已有）
     ],
     "inspiration": [
-        "world_settings",         # 世界设定
-        "character_states",       # 已有角色（避免重复创意）
+        "world_settings",           # 世界设定
+        "character_states",         # 已有角色（避免重复创意）
     ],
     
     # 结构类
     "outline_design": [
-        "world_settings",         # 世界设定
-        "character_states",       # 角色状态
-        "plot_summary",           # 主线情节进展
+        "world_settings",           # 世界设定
+        "character_states",         # 角色状态
+        "plot_summary",             # 主线情节进展
+        "active_conflicts",         # 🔥 当前活跃矛盾（大纲需基于冲突推进）
     ],
     
     # 优化类
     "polish": [
-        "current_chapter_content", # 当前章节内容
+        "current_chapter_content",  # 当前章节内容
     ],
     "consistency_check": [
-        "character_states",       # 角色状态
-        "world_settings",         # 世界设定
-        "plot_events",            # 伏笔与冲突线索
+        "character_states",         # 角色状态
+        "world_settings",           # 世界设定
+        "plot_events",              # 伏笔与冲突线索
+        "active_conflicts",         # 🔥 活跃矛盾线
+        "prev_chapters_l1",         # 🔥 前文摘要（used for timeline check）
     ],
     
     # 查询类 - 由 LoreKeeper 自行处理，不需要预填充
@@ -144,6 +152,19 @@ CONTEXT_NEED_TOOL_MAP: Dict[str, Dict[str, Any]] = {
         "requires_chapter": False,
         "description": "查询伏笔和冲突线索",
     },
+    # 🔥 新增
+    "active_conflicts": {
+        "tool": "query_graph",
+        "params_template": {"query_type": "conflicts", "limit": 10},
+        "requires_chapter": False,
+        "description": "查询当前所有活跃矛盾冲突线",
+    },
+    "character_relationships": {
+        "tool": "query_graph",
+        "params_template": {"query_type": "relationships", "limit": 15},
+        "requires_chapter": False,
+        "description": "查询主要角色关系网",
+    },
 }
 
 
@@ -158,7 +179,9 @@ CONTEXT_CATEGORY_LABELS: Dict[str, str] = {
     "world_settings": "🌍 世界设定",
     "continuation_context": "🔗 续写上下文",
     "plot_summary": "📊 情节进展",
-    "plot_events": "🧩 伏笔与冲突",
+    "plot_events": "🧩 伏笔与情节",
+    "active_conflicts": "⚔️ 活跃矛盾冲突",
+    "character_relationships": "🔗 角色关系网",
 }
 
 
