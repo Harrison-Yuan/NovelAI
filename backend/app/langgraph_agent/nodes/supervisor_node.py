@@ -33,6 +33,13 @@ from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
 from app.core.log_utils import truncate_string
+# 🔥 新增：智能上下文加载
+from app.langgraph_agent.smart_context_loader import (
+    load_hierarchical_context,
+    select_relevant_scratchpads,
+    build_results_section_compressed,
+    detect_task_type,
+)
 
 logger = get_logger(__name__)
 
@@ -87,114 +94,98 @@ WORKER_TO_NODE = {
 }
 
 
-def _build_supervisor_prompt(state: AgentState) -> str:
-    """构建 Supervisor 系统提示词（动态决策版）"""
+async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict[str, str]) -> str:
+    """构建 Supervisor 系统提示词（智能上下文注入版）
+    
+    Args:
+        state: 当前状态
+        hierarchical_context: 分层上下文 {L0_core, L1_domain, L2_project, L3_session}
+    """
     
     core = state["core"]
     user_input = core.get("user_input", "")
-    subagent_results = core.get("subagent_results", [])
-    supervisor_history = core.get("supervisor_history", [])
     
-    # 🔥 新增：Scratchpad 数据感知
-    lore_scratchpad = core.get("lore_scratchpad", "")
-    architect_scratchpad = core.get("architect_scratchpad", "")
-    draft_scratchpad = core.get("draft_scratchpad", "")
-    polisher_scratchpad = core.get("polisher_scratchpad", "")
+    # 🔥 检测任务类型
+    task_type = detect_task_type(user_input, state)
     
-    # 🔥 Plan-and-Execute 状态
-    outline_scratchpad = core.get("outline_scratchpad", "")
-    outline_approved = core.get("outline_approved", False)
-    consistency_feedback = core.get("consistency_feedback", "")
+    # 🔥 智能选择相关的 scratchpad（按需加载）
+    scratchpad_section = select_relevant_scratchpads(state, task_type)
     
-    # 已完成的结果摘要
-    results_section = ""
-    failed_workers = []  # 🔥 记录失败的 Worker
-    if subagent_results:
-        results_section = "\n## 已完成的工作\n"
-        for i, result in enumerate(subagent_results[-5:], 1):  # 只取最近5个
-            worker = result.get("worker", "Unknown")
-            success = result.get("success", False)
-            status = "✅" if success else "❌"
-            summary = truncate_string(str(result.get("summary", "")), 100)
-            error = result.get("error", "")
-            
-            results_section += f"{i}. [{worker}] {status} {summary}\n"
-            if not success and error:
-                results_section += f"   错误: {truncate_string(error, 80)}\n"
-                failed_workers.append(worker)
-    
-    # 🔥 新增：Scratchpad 数据摘要
-    scratchpad_section = "\n## 📦 当前 Scratchpad 数据（专家已产出的资料）\n"
-    scratchpad_items = []
-    
-    if lore_scratchpad and len(lore_scratchpad.strip()) > 0:
-        word_count = len(lore_scratchpad)
-        preview = truncate_string(lore_scratchpad, 100)
-        scratchpad_items.append(f"- **LoreKeeper 资料**: ✅ 已有 {word_count} 字设定资料\n  预览: {preview}")
-    else:
-        scratchpad_items.append("- **LoreKeeper 资料**: （空）")
-    
-    if architect_scratchpad and len(architect_scratchpad.strip()) > 0:
-        word_count = len(architect_scratchpad)
-        # 尝试统计 Beat 数量
-        beat_count = architect_scratchpad.count("Beat") + architect_scratchpad.count("节拍")
-        preview = truncate_string(architect_scratchpad, 100)
-        scratchpad_items.append(f"- **Architect 大纲**: ✅ 已有结构设计 {word_count} 字{f'（约 {beat_count} 个节拍）' if beat_count > 0 else ''}\n  预览: {preview}")
-    else:
-        scratchpad_items.append("- **Architect 大纲**: （空）")
-    
-    if draft_scratchpad and len(draft_scratchpad.strip()) > 0:
-        word_count = len(draft_scratchpad)
-        preview = truncate_string(draft_scratchpad, 100)
-        scratchpad_items.append(f"- **Ghostwriter 初稿**: ✅ 已有初稿 {word_count} 字\n  预览: {preview}")
-    else:
-        scratchpad_items.append("- **Ghostwriter 初稿**: （空）")
-    
-    if polisher_scratchpad and len(polisher_scratchpad.strip()) > 0:
-        word_count = len(polisher_scratchpad)
-        preview = truncate_string(polisher_scratchpad, 100)
-        scratchpad_items.append(f"- **Polisher 润色稿**: ✅ 已有润色稿 {word_count} 字\n  预览: {preview}")
-    else:
-        scratchpad_items.append("- **Polisher 润色稿**: （空）")
-    
-    scratchpad_section += "\n".join(scratchpad_items)
-    
-    # 🔥 Plan-and-Execute 状态显示
-    scratchpad_section += "\n\n### 📝 细纲与一致性校验\n"
-    if outline_scratchpad and len(outline_scratchpad.strip()) > 0:
-        word_count = len(outline_scratchpad)
-        preview = truncate_string(outline_scratchpad, 150)
-        status = "✅ 已通过校验" if outline_approved else "⚠️ 待校验"
-        scratchpad_section += f"- **章节细纲**: {status}（{word_count} 字）\n  预览: {preview}\n"
-        if consistency_feedback:
-            scratchpad_section += f"- **校验反馈**: {truncate_string(consistency_feedback, 200)}\n"
-    else:
-        scratchpad_section += "- **章节细纲**: （空）\n"
-    
-    scratchpad_section += "\n💡 **决策提示**：\n"
-    scratchpad_section += "- 如果 LoreKeeper 已有资料 → 不需要再查询，直接使用\n"
-    scratchpad_section += "- 如果 Architect 已有大纲 → 可以直接调用 Ghostwriter 写细纲\n"
-    scratchpad_section += "- **创作任务必须遵守 Plan-and-Execute 流程（见下方）**\n"
-    scratchpad_section += "- 如果 Ghostwriter 已有初稿 → 可以调用 Polisher 润色或直接返回 FINISH\n"
-    scratchpad_section += "- 如果 Polisher 已有润色稿 → 必须返回 FINISH（不要重复润色）\n"
-    scratchpad_section += "- **返回 FINISH 时如果有创作内容，系统会自动将内容写入章节文件（旧版本自动备份）**\n"
-    
-    # 决策历史
-    history_section = ""
-    if supervisor_history:
-        history_section = "\n## 你的决策历史\n"
-        for i, decision in enumerate(supervisor_history[-3:], 1):  # 只取最近3个
-            worker = decision.get("worker", "Unknown")
-            reasoning = decision.get("reasoning", "")
-            history_section += f"{i}. 调度了 {worker}: {reasoning}\n"
+    # 🔥 压缩的结果历史（动态数量）
+    results_section = build_results_section_compressed(state, max_tokens=1200)
     
     # 🔥 失败警告
+    subagent_results = core.get("subagent_results", [])
+    failed_workers = [r.get("worker") for r in subagent_results if not r.get("success", False)]
     failure_warning = ""
     if failed_workers:
         unique_failed = list(set(failed_workers))
         failure_warning = f"\n## ⚠️ 重要提醒\n以下专家刚刚执行失败：{', '.join(unique_failed)}\n**不要再次调用相同的专家做相同的事情！**\n- 如果查询失败，可能是信息不存在，考虑换个思路或直接开始创作\n- 如果多次失败，考虑返回 FINISH 并向用户说明情况\n"
     
-    system_prompt = f"""你是小说项目的主编（Supervisor）。你的职责是**动态决策**，根据当前情况调度专家团队。
+    # 🔥 组装分层上下文
+    context_sections = []
+    
+    # L0: 核心规则
+    if hierarchical_context.get("L0_core"):
+        context_sections.append(hierarchical_context["L0_core"])
+    
+    # L1: 领域知识
+    if hierarchical_context.get("L1_domain"):
+        context_sections.append(hierarchical_context["L1_domain"])
+    
+    # L2: 项目上下文
+    if hierarchical_context.get("L2_project"):
+        context_sections.append(hierarchical_context["L2_project"])
+    
+    # 🔥 可用上下文工具列表
+    available_context_tools = """
+## 🛠️ 可用的上下文工具
+
+当你调度 Worker 时，可以声明 `context_needs`，系统会自动并发预填充：
+
+**章节相关**:
+- `current_chapter_l1`: 当前章节摘要（L1 数据）
+- `prev_chapters_l1`: 前文摘要（最近 3-5 章）
+- `latest_chapter_tail`: 最新章节尾部（用于续写衔接）
+- `current_chapter_content`: 当前章节完整内容
+
+**角色与世界观**:
+- `character_states`: 角色状态（性格、关系、能力）
+- `world_settings`: 世界设定（等级体系、势力、规则）
+
+**剧情相关**:
+- `continuation_context`: 续写上下文（文风+伏笔+冲突）
+- `plot_summary`: 情节进展摘要
+- `plot_events`: 伏笔与冲突列表
+
+💡 **使用示例**:
+- 续写任务 → `context_needs: ["latest_chapter_tail", "continuation_context", "character_states"]`
+- 重写任务 → `context_needs: ["current_chapter_l1", "prev_chapters_l1", "character_states"]`
+- 查询任务 → 无需声明（LoreKeeper 自行处理）
+
+⚠️ **注意**: 只声明真正需要的上下文，避免浪费 token！
+"""
+    
+    # 组装完整 prompt
+    system_prompt = f"""{'
+
+'.join(context_sections)}
+
+{available_context_tools}
+
+## 📋 当前任务
+**用户需求**: {user_input}
+**任务类型**: {task_type}
+
+{scratchpad_section}
+
+{results_section}
+
+{hierarchical_context.get('L3_session', '')}
+
+{failure_warning}
+
+你是小说项目的主编（Supervisor）。你的职责是**动态决策**，根据当前情况调度专家团队。
 
 ## 🎯 你的角色
 - 你**不干活**，你只负责**决策和调度**
@@ -408,8 +399,11 @@ async def supervisor_node(
         await push_status("Supervisor", "开始动态决策", phase="execution")
         core["work_mode"] = WorkMode.EXECUTION.value
     
-    # 构建消息
-    system_prompt = _build_supervisor_prompt(state)
+    # 🔥 新增：分层加载上下文（智能按需加载）
+    hierarchical_context = await load_hierarchical_context(state)
+    
+    # 构建消息（注入分层上下文）
+    system_prompt = await _build_supervisor_prompt(state, hierarchical_context)
     
     messages = [
         Message(role="system", content=system_prompt),
