@@ -172,15 +172,23 @@ class LnRecursiveBuilder:
         
         # 🔥 保存所有层级结果到 ln_index 目录
         self._save_all_layers(all_layers)
-        
-        # 🔥 填充 World Bible timeline
-        self._sync_to_world_bible(all_layers, top_layer, top_unit)
-        
-        # 🔥 混合策略：L2 阶段写入高质量关系边到 KuzuDB
+
+        # 🔥 写入 LnVectorIndex（替换旧 WB 向量化）
+        try:
+            from app.services.summary.ln_vector_index import LnVectorIndex
+            ln_vec = LnVectorIndex(self.project_path)
+            for layer_name, units in all_layers.items():
+                if layer_name == "L1":
+                    continue  # L1 在 unified_index_extractor 中已单独索引
+                for unit in units:
+                    await ln_vec.index_ln_unit(unit, layer_name)
+            logger.info("✅ LnVectorIndex Ln 层写入完成")
+        except Exception as e:
+            logger.warning(f"⚠️ LnVectorIndex Ln 写入失败（不影响主流程）: {e}")
+
+        # 🔥 混合策略：L2 阶段写入高质量关系边到 KuzuDB（保留）
         await self._sync_relationships_to_kuzu(all_layers)
-        
-        # 🔥 向量化 World Bible（用于续写时的语义检索）
-        await self._vectorize_world_bible()
+
         
         return {
             "top_layer": top_layer,
@@ -227,154 +235,37 @@ class LnRecursiveBuilder:
         except Exception as e:
             logger.warning(f"⚠️ 保存 Ln 结果失败（不影响主流程）: {e}")
     
-    def _sync_to_world_bible(
-        self, 
-        all_layers: Dict[str, List[Dict]], 
-        top_layer: str, 
-        top_unit: Dict
-    ) -> None:
-        """
-        填充 World Bible timeline
-        
-        策略：
-        - L2 → timeline.arcs + timeline.events（续写用）
-        - L3+ → timeline.sections（篇章结构）
-        - 顶层 → timeline.book_summary（全局概述）
-        """
-        try:
-            from app.services.world_bible import WorldBibleStore, Arc, Section, TimelineEvent
-            
-            store = WorldBibleStore(str(self.project_path))
-            wb = store.load()
-            
-            if not wb:
-                # 创建新的 World Bible
-                from app.services.world_bible import WorldBible
-                wb = WorldBible.create_empty(self.project_path.name)
-            
-            # 1. 填充 book_summary（顶层）
-            if top_unit:
-                # 🔥 修复：顶层单元结构也是 unit.tree_data.summary.plot_flow
-                tree_data = top_unit.get("tree_data", {})
-                summary = tree_data.get("summary", {})
-                wb.timeline.book_summary = summary.get("plot_flow", "")
-                logger.info(f"  📝 填充 book_summary")
-            
-            # 2. 填充 arcs（L2 层）- 🔥 修复：更新已存在的 arcs
-            l2_units = all_layers.get("L2", [])
-            for idx, unit in enumerate(l2_units):
-                arc_id = unit.get("unit_id", f"L2_arc_{idx+1:04d}")
-                
-                # 🔥 修复：L2 单元结构是 unit.tree_data.summary.plot_flow
-                tree_data = unit.get("tree_data", {})
-                summary = tree_data.get("summary", {})
-                
-                # 查找是否已存在
-                existing_arc = next((a for a in wb.timeline.arcs if a.id == arc_id), None)
-                
-                if existing_arc:
-                    # 更新已存在的 arc
-                    existing_arc.summary = summary.get("plot_flow", "")
-                    existing_arc.key_events = [e.get("summary", "")[:50] for e in tree_data.get("events", [])[:5]]
-                else:
-                    # 追加新的 arc
-                    arc = Arc(
-                        id=arc_id,
-                        name=f"剧情弧 {idx+1}",
-                        summary=summary.get("plot_flow", ""),
-                        chapter_range=unit.get("chapter_range", []),
-                        key_events=[e.get("summary", "")[:50] for e in tree_data.get("events", [])[:5]],
-                        status="completed"
-                    )
-                    wb.timeline.arcs.append(arc)
-            
-            if l2_units:
-                logger.info(f"  📝 填充 arcs: {len(l2_units)} 个")
-            
-            # 3. 填充 events（L2 压缩后的关键事件）
-            for unit in l2_units:
-                for evt in unit.get("events", []):
-                    event_id = f"evt_{unit.get('unit_id', 'unknown')}_{evt.get('summary', '')[:10]}"
-                    
-                    if not any(e.id == event_id for e in wb.timeline.events):
-                        event = TimelineEvent(
-                            id=event_id,
-                            summary=evt.get("summary", ""),
-                            type=evt.get("type", "Setup"),
-                            importance=evt.get("importance", 5),
-                            participants=evt.get("participants", []),
-                            chapter_range=unit.get("chapter_range", [])
-                        )
-                        wb.timeline.events.append(event)
-            
-            # 4. 填充 sections（L3+ 层）
-            for layer_name, units in all_layers.items():
-                if layer_name.startswith("L") and layer_name not in ("L1", "L2"):
-                    layer_num = int(layer_name[1:])
-                    
-                    for idx, unit in enumerate(units):
-                        section_id = unit.get("unit_id", f"{layer_name}_section_{idx+1:04d}")
-                        
-                        # 🔥 修复：使用 tree_data.summary.plot_flow
-                        tree_data = unit.get("tree_data", {})
-                        summary_data = tree_data.get("summary", {})
-                        
-                        # 查找是否已存在
-                        existing_section = next((s for s in wb.timeline.sections if s.id == section_id), None)
-                        
-                        if existing_section:
-                            # 更新已存在的 section
-                            existing_section.summary = summary_data.get("plot_flow", "")
-                        else:
-                            # 追加新的 section
-                            section = Section(
-                                id=section_id,
-                                name=f"篇章 {idx+1}" if layer_num >= 3 else section_id,
-                                summary=summary_data.get("plot_flow", ""),
-                                arc_ids=[],
-                                status="completed"
-                            )
-                            wb.timeline.sections.append(section)
-                    
-                    logger.info(f"  📝 填充 sections ({layer_name}): {len(units)} 个")
-            
-            # 保存
-            store.save(wb)
-            logger.info(f"  ✅ World Bible timeline 填充完成")
-            
-        except Exception as e:
-            logger.warning(f"⚠️ World Bible timeline 填充失败（不影响主流程）: {e}")
-    
+
     async def _sync_relationships_to_kuzu(self, all_layers: Dict[str, List[Dict]]) -> None:
         """
         从 L2 聚合结果写入高质量关系边到 KuzuDB
-        
+
         L2 的 relationships 经过 LLM 聚合，比 L1 共现推断更准确
         """
         try:
             from app.services.knowledge_graph.kuzu_client import get_kuzu_client
-            
+
             kuzu_client = await get_kuzu_client(self.project_path)
-            
+
             l2_units = all_layers.get("L2", [])
             relationship_count = 0
-            
+
             for unit in l2_units:
                 # 从 graph_data.relationships 获取聚合后的关系
                 graph_data = unit.get("graph_data", {})
                 relationships = graph_data.get("relationships", [])
-                
+
                 for rel in relationships:
                     source = rel.get("source", "")
                     target = rel.get("target", "")
                     rel_type = rel.get("relation_type", "互动")
-                    
+
                     if source and target:
                         try:
                             # 先确保节点存在
                             await kuzu_client.merge_person(name=source, gender="未知", description="")
                             await kuzu_client.merge_person(name=target, gender="未知", description="")
-                            
+
                             # 写入关系边
                             await kuzu_client.add_person_relationship(
                                 source_name=source,
@@ -385,79 +276,13 @@ class LnRecursiveBuilder:
                             relationship_count += 1
                         except Exception as e:
                             logger.warning(f"写入关系失败: {source}->{target}, {e}")
-            
+
             logger.info(f"  ✅ L2 关系边写入 KuzuDB: {relationship_count} 条")
-            
-            # 🔥 从 KuzuDB 导出到 World Bible relations.json（确保一致性）
-            await self._export_relations_to_json(kuzu_client)
-            
+
         except Exception as e:
             logger.warning(f"⚠️ L2 关系边写入 KuzuDB 失败（不影响主流程）: {e}")
     
-    async def _export_relations_to_json(self, kuzu_client) -> None:
-        """
-        从 KuzuDB 导出关系数据到 World Bible relations.json
-        
-        这确保 JSON 数据与 KuzuDB 保持一致
-        """
-        try:
-            # 查询所有人物关系
-            results = await kuzu_client.execute_query("""
-                MATCH (a:Person)-[r:Interact]->(b:Person)
-                RETURN a.name AS source, b.name AS target, r.type AS type, r.intensity AS strength
-            """)
-            
-            # 构建 JSON 结构
-            edges = []
-            for row in results:
-                edges.append({
-                    "source": row.get("source", ""),
-                    "target": row.get("target", ""),
-                    "type": row.get("type", "互动"),
-                    "strength": row.get("strength", 5)
-                })
-            
-            # 写入 World Bible relations.json
-            from app.services.world_bible import WorldBibleStore
-            from app.services.world_bible.models import Relations, Relation
-            
-            store = WorldBibleStore(str(self.project_path))
-            wb = store.load()
-            
-            if wb:
-                # 清空旧数据，用 KuzuDB 数据替换
-                wb.relations = Relations(edges=[
-                    Relation(
-                        source=e["source"],
-                        target=e["target"],
-                        type=e["type"],
-                        frequency=1,
-                        sentiment=0.0
-                    ) for e in edges
-                ])
-                store.save(wb)
-                logger.info(f"  ✅ 从 KuzuDB 导出 {len(edges)} 条关系到 relations.json")
-            
-        except Exception as e:
-            logger.warning(f"⚠️ 导出关系 JSON 失败: {e}")
-    
-    async def _vectorize_world_bible(self) -> None:
-        """
-        向量化 World Bible 数据
-        
-        用于续写时的语义检索
-        """
-        try:
-            from app.services.world_bible.vectorizer import WorldBibleVectorizer
-            
-            vectorizer = WorldBibleVectorizer(self.project_path)
-            count = await vectorizer.vectorize_all()
-            logger.info(f"  ✅ World Bible 向量化完成: {count} 个文档")
-            
-        except Exception as e:
-            logger.warning(f"⚠️ World Bible 向量化失败（不影响主流程）: {e}")
-    
-    
+
     async def _build_layer(
         self,
         source_units: List[Dict],

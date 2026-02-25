@@ -381,84 +381,7 @@ async def rebuild_kuzu(project_path: str = Query(..., description="项目根目�
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/rebuild-state")
-async def rebuild_state(project_path: str = Query(..., description="项目根目录路径")):
-    """
-    基于现有 L1 数据重建 state.json
-    
-    用途：修复 state.json 为空的问题（不需要重新提取 L1）
-    """
-    try:
-        path = _validate_project_path(project_path)
-        
-        # 后台执行
-        import asyncio
-        asyncio.create_task(_rebuild_state_task(project_path))
-        
-        return {
-            "message": "State 重建已启动",
-            "project_path": project_path
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
-
-@router.post("/vectorize-world-bible")
-async def vectorize_world_bible(project_path: str = Query(..., description="项目根目录路径")):
-    """
-    向量化 World Bible 数据
-    
-    用途：将 entities/relations/hooks/concepts 等数据向量化，用于续写时的语义检索
-    """
-    try:
-        path = _validate_project_path(project_path)
-        
-        from app.services.world_bible.vectorizer import WorldBibleVectorizer
-        
-        vectorizer = WorldBibleVectorizer(path)
-        count = await vectorizer.vectorize_all()
-        
-        return {
-            "message": f"向量化完成: {count} 个文档",
-            "project_path": project_path,
-            "document_count": count
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/search-world-bible")
-async def search_world_bible_api(
-    project_path: str = Query(..., description="项目根目录路径"),
-    query: str = Query(..., description="搜索查询"),
-    top_k: int = Query(default=10, description="返回数量")
-):
-    """
-    语义搜索 World Bible
-    
-    用途：测试向量化后的语义检索效果
-    """
-    try:
-        path = _validate_project_path(project_path)
-        
-        from app.services.world_bible.vectorizer import WorldBibleVectorizer
-        
-        vectorizer = WorldBibleVectorizer(path)
-        results = await vectorizer.search(query, top_k)
-        
-        return {
-            "query": query,
-            "results": results,
-            "count": len(results)
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.delete("/rebuild/{work_id}")
@@ -895,80 +818,10 @@ async def _rebuild_kuzu_task(project_path: str):
                             pass
         
         logger.info(f"✅ L2 关系写入完成: {relationship_count} 条")
-        
-        # 4. 导出到 relations.json
-        try:
-            results = await kuzu_client.execute_query("""
-                MATCH (a:Person)-[r:Interact]->(b:Person)
-                RETURN a.name AS source, b.name AS target, r.type AS type
-            """)
-            
-            from app.services.world_bible import WorldBibleStore
-            from app.services.world_bible.models import Relations, Relation
-            
-            store = WorldBibleStore(str(path))
-            wb = store.load()
-            
-            if wb:
-                wb.relations = Relations(edges=[
-                    Relation(
-                        source=row.get("source", ""),
-                        target=row.get("target", ""),
-                        type=row.get("type", "互动"),
-                        frequency=1,
-                        sentiment=0.0
-                    ) for row in results
-                ])
-                store.save(wb)
-                logger.info(f"✅ 导出 {len(results)} 条关系到 relations.json")
-        except Exception as e:
-            logger.warning(f"⚠️ 导出 relations.json 失败: {e}")
-        
+
         logger.info(f"🎉 KuzuDB 重建完成!")
-        
+
     except Exception as e:
         logger.error(f"❌ KuzuDB 重建失败: {e}", exc_info=True)
 
 
-async def _rebuild_state_task(project_path: str):
-    """
-    后台任务：基于现有 L1 数据重建 state.json
-    """
-    try:
-        path = Path(project_path)
-        logger.info(f"🔄 开始重建 State: {path}")
-        
-        from app.services.summary.l1_index_store import L1IndexStore
-        from app.services.world_bible.sync_service import WorldBibleSyncService
-        
-        l1_store = L1IndexStore(path)
-        l1_list = l1_store.get_all_l1()
-        
-        if not l1_list:
-            logger.warning("❌ 没有 L1 数据")
-            return
-        
-        logger.info(f"📚 加载 {len(l1_list)} 个 L1 单元")
-        
-        # 按章节号排序，确保顺序正确
-        l1_list.sort(key=lambda x: x.get("metadata", {}).get("chapter_num", 0))
-        
-        wb_sync = WorldBibleSyncService(path)
-        state_changes_count = 0
-        
-        for l1 in l1_list:
-            metadata = l1.get("metadata", {})
-            chapter_num = metadata.get("chapter_num", 0)
-            
-            # 调用状态更新
-            if wb_sync.update_state_from_latest_chapter(l1, chapter_num):
-                # 统计状态变更数
-                graph_data = l1.get("graph_data", {})
-                edges = graph_data.get("edges", [])
-                changes = len([e for e in edges if e.get("label") == "CHANGES_STATE"])
-                state_changes_count += changes
-        
-        logger.info(f"✅ State 重建完成: {state_changes_count} 个状态变更")
-        
-    except Exception as e:
-        logger.error(f"❌ State 重建失败: {e}", exc_info=True)

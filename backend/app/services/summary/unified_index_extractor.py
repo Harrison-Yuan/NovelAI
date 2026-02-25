@@ -318,42 +318,37 @@ class UnifiedIndexExtractor:
             
             # 6. 保存原子单元到项目目录
             self.l1_store.save_l1(atomic_unit)
-            
-            # 🔥 6.1 同步到 World Bible
+
+            # 🔥 6.1 WB 派生数据同步已废弃（改由 NovelContextService 直读 L1）
+            # 仅保留文风统计同步（style.json 仍由 WB 持有）
             try:
                 from app.services.world_bible import WorldBibleSyncService
                 wb_sync = WorldBibleSyncService(str(self.project_path))
-                
-                # 构建 L1 数据用于同步
-                l1_for_sync = {
-                    "entities": entities,
-                    "relations": relations,
-                    "concepts": l1_data.get("concepts", []),
-                    "open_loops": l1_data.get("open_loops", []),
-                    "conflicts": l1_data.get("conflicts", []),
+                l1_for_style = {
                     "style_features": l1_data.get("style_features", {}),
-                    "events": l1_data.get("events", []),  # 🔥 添加 events 用于状态更新
                 }
-                wb_sync.sync_from_l1(l1_for_sync, chapter_order)
-                
-                # 🔥 6.2 更新角色状态（从 events.effects 提取）
-                wb_sync.update_state_from_latest_chapter(l1_for_sync, chapter_order)
-                
-                logger.info(f"   ✅ World Bible 同步成功: 第{chapter_order}章")
+                wb_sync.sync_style_only(l1_for_style, chapter_order)
+                logger.info(f"   ✅ WB style 同步: 第{chapter_order}章")
             except Exception as wb_error:
-                # World Bible 同步失败不影响 L1 提取流程
-                logger.warning(f"   ⚠️ World Bible 同步失败（不影响提取）: {wb_error}")
-            
-            # 🔥 7. 自动向量化L1摘要（新增功能）
+                logger.warning(f"   ⚠️ WB style 同步失败（不影响提取）: {wb_error}")
+
+            # 🔥 7. 写入 LnVectorIndex（L1/Ln 统一向量索引，替换旧 WB 向量）
             try:
-                await self._vectorize_l1_summary(
-                    l1_data=atomic_unit,
-                    chapter_id=chapter_id,
-                    chapter_order=chapter_order
-                )
+                from app.services.summary.ln_vector_index import LnVectorIndex
+                ln_vec = LnVectorIndex(self.project_path)
+                await ln_vec.index_l1(atomic_unit)
             except Exception as vec_error:
-                # 向量化失败不影响L1提取流程
-                logger.warning(f"⚠️  L1向量化失败（不影响提取）: {vec_error}")
+                logger.warning(f"⚠️  LnVectorIndex 写入失败（不影响提取）: {vec_error}")
+
+            # 7.1 旧 WB 向量化（已废弃，保留注释便于回滚）
+            # try:
+            #     await self._vectorize_l1_summary(
+            #         l1_data=atomic_unit,
+            #         chapter_id=chapter_id,
+            #         chapter_order=chapter_order
+            #     )
+            # except Exception as vec_error:
+            #     logger.warning(f"⚠️  L1向量化失败（不影响提取）: {vec_error}")
             
             # 8. 写入KuzuDB（骨架数据，用于查询）- 🔥 移除 state_changes
             await self._write_skeleton_to_kuzu(

@@ -51,11 +51,13 @@ class StorageConfig:
     
     @staticmethod
     def get_l3_global_dir(project_path: Path) -> Path:
-        """获取 L3 全局大纲目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l3_dir = storage_dir / "indexes" / "l3_global"
-        l3_dir.mkdir(parents=True, exist_ok=True)
-        return l3_dir
+        """[已废弃] 请使用 get_ln_index_dir() 读取 ln_index/ 目录。
+        
+        L3 不是全局层，Ln 是纯递归架构（L1→L2→L3→L4...→顶层），
+        所有 Ln 层结果均保存在 ln_index/{LN}/ 子目录中。
+        此方法保留仅为向后兼容，勿在新代码中使用。
+        """
+        return StorageConfig.get_ln_index_dir(project_path)
     
     @staticmethod
     def get_l2_errors_dir(project_path: Path) -> Path:
@@ -135,11 +137,35 @@ class StorageConfig:
     
     @staticmethod
     def get_world_bible_vector_dir(project_path: Path) -> Path:
-        """获取 World Bible 向量索引目录"""
+        """[已废弃] World Bible 向量索引目录，改用 get_ln_vector_dir()"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
         vector_dir = storage_dir / "world_bible" / "faiss_vectors"
         vector_dir.mkdir(parents=True, exist_ok=True)
         return vector_dir
+
+    @staticmethod
+    def get_ln_vector_dir(project_path: Path) -> Path:
+        """L1/Ln 统一向量索引目录（替代旧 World Bible 向量索引）
+        
+        路径：{project_path}/.novelai/indexes/ln_vector/
+        包含 L1 章节摘要、L1 事件、L1 概念、Ln 弧摘要等向量
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        d = storage_dir / "indexes" / "ln_vector"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @staticmethod
+    def get_creation_dir(project_path: Path) -> Path:
+        """创作规划容器目录（用户手动维护，非提取派生）
+        
+        路径：{project_path}/.novelai/creation/
+        包含 outline.json（创作大纲）和未来的 characters.json（角色卡）
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        d = storage_dir / "creation"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
     
     @staticmethod
     def get_vector_index_dir(project_path: Path) -> Path:

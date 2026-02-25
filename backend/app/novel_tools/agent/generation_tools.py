@@ -268,46 +268,32 @@ async def generate_chapter_content_local_tool(
 
 
 async def _get_world_bible_context(project_path: Path) -> str:
-    """获取 World Bible 上下文"""
+    """获取 World Bible 上下文（仅读取 style.json）"""
     try:
         store = WorldBibleStore(str(project_path))
-        wb = store.load()
-        
+        style = store.load_style()
+
         parts = []
-        
+
         # 文风特征
-        if wb.style:
-            style = wb.style
+        if style and style.features:
+            feat = style.features
             style_parts = []
-            if style.pov:
-                style_parts.append(f"视角:{style.pov}")
-            if style.tone:
-                style_parts.append(f"语气:{style.tone}")
-            if style.pace:
-                style_parts.append(f"节奏:{style.pace}")
+            if feat.pov:
+                style_parts.append(f"视角:{feat.pov}")
+            if feat.tone:
+                style_parts.append(f"语气:{feat.tone}")
+            if feat.pace:
+                style_parts.append(f"节奏:{feat.pace}")
             if style_parts:
                 parts.append("【文风】" + "，".join(style_parts))
-        
-        # 主要人物
-        if wb.entities:
-            persons = [e for e in wb.entities if e.type == "Person"]
-            sorted_persons = sorted(persons, key=lambda x: x.appearance_count, reverse=True)[:5]
-            if sorted_persons:
-                names = [f"{p.name}({p.role or '角色'})" for p in sorted_persons]
-                parts.append("【主要人物】" + "、".join(names))
-        
-        # 活跃伏笔
-        if wb.hooks and wb.hooks.open_loops:
-            active_hooks = [h for h in wb.hooks.open_loops if h.status == "active"][:3]
-            if active_hooks:
-                hooks_text = "；".join([h.description[:30] for h in active_hooks])
-                parts.append("【活跃伏笔】" + hooks_text)
-        
+
         return "\n".join(parts) if parts else ""
-    
+
     except Exception as e:
         logger.warning(f"获取 World Bible 上下文失败: {e}")
         return ""
+
 
 
 async def _get_previous_context(chapter_service: ChapterQueryService, chapter_order: int) -> str:

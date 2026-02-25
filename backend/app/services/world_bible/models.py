@@ -206,12 +206,19 @@ class Arc(BaseModel):
 
 class Section(BaseModel):
     """
-    篇章 - L3 层级（100章 → 1篇）
+    高层聚合单元 - L3 及以上层级（由章节总量动态决定层数）
+    
+    Ln 是纯递归架构（10:1），层数由数据量决定：
+    - 1-10章:   L2 即顶层
+    - 11-100章: L3 为顶层
+    - 101-1000章: L4 为顶层
+    - 1001-10000章: L5 为顶层
+    不预设"篇章"语义，Section 只是更高层级的聚合摘要单元。
     """
-    id: str = Field(..., description="篇ID（如 L3_section_001）")
-    name: str = Field(default="", description="篇名称（如：人界篇）")
-    summary: str = Field(default="", description="篇摘要（L3 聚合生成）")
-    arc_ids: List[str] = Field(default_factory=list, description="包含的弧ID")
+    id: str = Field(..., description="单元ID（如 L3_arc_001）")
+    name: str = Field(default="", description="单元名称（如 L3 单元 1）")
+    summary: str = Field(default="", description="单元摘要（该层级 LLM 聚合生成）")
+    arc_ids: List[str] = Field(default_factory=list, description="包含的下层单元ID")
     status: str = Field(default="active", description="状态")
 
 
@@ -223,10 +230,10 @@ class Timeline(BaseModel):
     
     更新策略：增量
     """
-    book_summary: str = Field(default="", description="全书概述（顶层聚合）")
-    sections: List[Section] = Field(default_factory=list, description="篇章列表（L3+）")
-    arcs: List[Arc] = Field(default_factory=list, description="剧情弧列表（L2）")
-    events: List[TimelineEvent] = Field(default_factory=list, description="关键事件（L2 压缩）")
+    book_summary: str = Field(default="", description="全书概述（Ln 顶层聚合，层数动态决定）")
+    sections: List[Section] = Field(default_factory=list, description="高层聚合单元（L3及以上，Ln递归架构）")
+    arcs: List[Arc] = Field(default_factory=list, description="剧情弧列表（L2 层，每10章1弧）")
+    events: List[TimelineEvent] = Field(default_factory=list, description="关键事件（L2 聚合压缩）")
 
 
 # ==================== Outline 大纲（创作规划）====================

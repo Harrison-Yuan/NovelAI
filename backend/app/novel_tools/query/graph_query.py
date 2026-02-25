@@ -26,27 +26,12 @@ class GraphQueryService:
         self._use_world_bible = False
     
     async def initialize(self) -> bool:
-        """初始化数据读取器
-        
-        优先使用 World Bible，回退到 KuzuDB
-        
+        """初始化数据读取器（直接使用 KuzuDB）
+
         Returns:
             是否初始化成功
         """
-        # 1. 尝试使用 World Bible
-        if self.project_path:
-            try:
-                from app.novel_tools.data.world_bible_reader import WorldBibleReader
-                wb_reader = WorldBibleReader(self.project_path)
-                if await wb_reader.initialize():
-                    self.graph_reader = wb_reader
-                    self._use_world_bible = True
-                    logger.info(f"✅ 使用 World Bible 数据源: {self.project_path}")
-                    return True
-            except Exception as e:
-                logger.warning(f"World Bible 初始化失败，回退到 KuzuDB: {e}")
-        
-        # 2. 回退到 KuzuDB
+        # WB 层不再存储 entities/relations，直接使用 KuzuDB
         try:
             from app.novel_tools.data.graph_reader import GraphReader
             self.graph_reader = GraphReader()
@@ -56,8 +41,9 @@ class GraphQueryService:
                 return True
         except Exception as e:
             logger.error(f"KuzuDB 初始化失败: {e}")
-        
+
         return False
+
     
     
     async def query_entities(
