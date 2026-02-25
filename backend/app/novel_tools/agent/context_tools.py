@@ -56,179 +56,114 @@ async def get_continuation_context_tool(
     include_events: bool = True,
     **kwargs
 ) -> ToolResult:
-    """获取续写所需的完整上下文"""
-    
+    """获取续写所需的完整上下文（使用 NovelContextService 直读 L1/Ln）"""
+
     try:
         if not project_context.is_project_open():
-            return ToolResult(
-                success=False,
-                error="请先打开一个作品项目"
-            )
-        
+            return ToolResult(success=False, error="请先打开一个作品项目")
+
+        from pathlib import Path
+        from app.services.summary.novel_context_service import NovelContextService
+        from app.novel_tools.query.chapter_query import ChapterQueryService
+
         project_path = project_context.get_project_path()
-        
         logger.info(f"📚 获取续写上下文: 章节={current_chapter}, 摘要数={summary_count}")
-        
-        # 检查 current_chapter 有效性
+
         if current_chapter is None:
-            return ToolResult(
-                success=False,
-                error="请提供当前章节序号 (current_chapter)"
-            )
-        
-        # 初始化服务
-        l1_reader = L1IndexReader(project_path)
+            return ToolResult(success=False, error="请提供当前章节序号 (current_chapter)")
+
+        ctx_service = NovelContextService(Path(project_path))
         chapter_service = ChapterQueryService(str(project_path))
-        
-        # 结果容器
+
         context_parts = []
-        data = {
-            "chapter_summaries": [],
-            "events": [],
-            "tail_content": ""
-        }
-        
-        # 1. 获取前 N 章的 L1 摘要
-        start_chapter = max(1, current_chapter - summary_count)
-        end_chapter = current_chapter - 1
-        
-        context_parts.append(f"## 前文摘要（第{start_chapter}-{end_chapter}章）\n")
-        
-        for order in range(start_chapter, end_chapter + 1):
-            chapter_info = await chapter_service.get_chapter_by_order(order)
-            if not chapter_info:
-                continue
-            
-            chapter_id = chapter_info.get("chapter_id", "")
-            chapter_title = chapter_info.get("title", f"第{order}章")
-            
-            # 读取 L1 索引
-            l1_data = l1_reader.read_l1(chapter_id)
-            
-            if l1_data:
-                summary = l1_data.get("summary", "")
-                
-                # 提取关键事件
-                events = []
-                if include_events:
-                    graph_data = l1_data.get("graph_data", {})
-                    for node in graph_data.get("nodes", []):
-                        if node.get("label") == "Event":
-                            props = node.get("properties", {})
-                            if props.get("importance", 0) >= 7:  # 只取重要事件
-                                events.append({
-                                    "summary": props.get("summary", ""),
-                                    "type": props.get("type", ""),
-                                    "participants": props.get("persons", [])
-                                })
-                                data["events"].extend(events)
-                
-                # 构建摘要文本
-                summary_text = summary[:200] if len(summary) > 200 else summary
-                context_parts.append(f"**第{order}章《{chapter_title}》**：{summary_text}")
-                
-                if events:
-                    event_strs = [f"- {e['summary'][:50]}" for e in events[:2]]
-                    context_parts.append(f"  关键事件：{''.join(event_strs)}")
-                
+        data = {"chapter_summaries": [], "events": [], "tail_content": ""}
+
+        # 1. 从 L1 直读前 N 章精确上下文（替代旧的手动 l1_reader 循环）
+        chapters = await ctx_service.get_recent_chapters(
+            n=summary_count, before_chapter=current_chapter
+        )
+
+        if chapters:
+            start_ord = chapters[0].order
+            end_ord = chapters[-1].order
+            context_parts.append(f"## 前文摘要（第{start_ord}-{end_ord}章）\n")
+            for ch in chapters:
+                summary_text = ch.summary[:300] if len(ch.summary) > 300 else ch.summary
+                context_parts.append(f"**第{ch.order}章《{ch.title}》**：{summary_text}")
+                if include_events and ch.key_events:
+                    for evt in ch.key_events[:2]:
+                        context_parts.append(f"  - {evt[:80]}")
                 data["chapter_summaries"].append({
-                    "order": order,
-                    "title": chapter_title,
-                    "summary": summary,
-                    "has_l1": True
+                    "order": ch.order,
+                    "title": ch.title,
+                    "summary": ch.summary,
+                    "has_l1": True,
                 })
-            else:
-                # 无 L1 索引，使用原文摘要
-                content = chapter_info.get("content", "")
-                preview = content[:200] if content else "（无内容）"
-                context_parts.append(f"**第{order}章《{chapter_title}》**：{preview}...")
-                data["chapter_summaries"].append({
-                    "order": order,
-                    "title": chapter_title,
-                    "summary": preview,
-                    "has_l1": False
-                })
-        
+                data["events"].extend(ch.key_events)
+        else:
+            # 降级：无 L1 时读原文标题
+            start_chapter = max(1, current_chapter - summary_count)
+            context_parts.append(f"## 前文摘要（第{start_chapter}-{current_chapter-1}章）\n")
+            for order in range(start_chapter, current_chapter):
+                chapter_info = await chapter_service.get_chapter_by_order(order)
+                if chapter_info:
+                    content = chapter_info.get("content", "")
+                    preview = content[:200] if content else "（无内容）"
+                    context_parts.append(f"**第{order}章**：{preview}...")
+                    data["chapter_summaries"].append({
+                        "order": order, "title": chapter_info.get("title", ""),
+                        "summary": preview, "has_l1": False,
+                    })
+
         # 2. 获取前一章最后 N 字符（文字衔接）
-        prev_chapter = await chapter_service.get_chapter_by_order(end_chapter)
+        prev_order = current_chapter - 1
+        prev_chapter = await chapter_service.get_chapter_by_order(prev_order)
         if prev_chapter:
             content = prev_chapter.get("content", "")
             tail = content[-tail_chars:] if len(content) > tail_chars else content
-            
             context_parts.append(f"\n## 前文衔接（最后 {len(tail)} 字）\n")
             context_parts.append(f"...{tail}")
             data["tail_content"] = tail
-        
-        # 3. 🔥 语义检索相关上下文（使用 World Bible 向量索引）
-        semantic_context = []
-        try:
-            from app.services.world_bible.vectorizer import WorldBibleVectorizer
-            from pathlib import Path
-            
-            vectorizer = WorldBibleVectorizer(Path(project_path))
-            
-            # 使用尾部内容作为查询，检索相关实体/伏笔/设定
-            query_text = data["tail_content"][:500] if data["tail_content"] else ""
-            
-            if query_text:
-                results = await vectorizer.search(query_text, top_k=10)
-                
-                if results:
-                    context_parts.append(f"\n## 相关世界设定（语义检索）\n")
-                    
-                    # 按类型分组
-                    entities = [r for r in results if r.get("type") == "entity"]
-                    hooks = [r for r in results if r.get("type") == "hook"]
-                    concepts = [r for r in results if r.get("type") == "concept"]
-                    relations = [r for r in results if r.get("type") == "relation"]
-                    
-                    if entities:
-                        context_parts.append("**相关人物/地点**：")
-                        for e in entities[:5]:
-                            context_parts.append(f"- {e.get('text', '')[:100]}")
-                    
-                    if hooks:
-                        context_parts.append("**活跃伏笔**：")
-                        for h in hooks[:3]:
-                            context_parts.append(f"- {h.get('text', '')[:80]}")
-                    
-                    if concepts:
-                        context_parts.append("**相关设定**：")
-                        for c in concepts[:3]:
-                            context_parts.append(f"- {c.get('text', '')[:80]}")
-                    
-                    if relations:
-                        context_parts.append("**人物关系**：")
-                        for r in relations[:3]:
-                            context_parts.append(f"- {r.get('text', '')[:80]}")
-                    
-                    semantic_context = results
-                    data["semantic_context"] = results
-                    logger.info(f"  ✅ 语义检索到 {len(results)} 条相关上下文")
-        except Exception as e:
-            logger.warning(f"⚠️ 语义检索失败（不影响主流程）: {e}")
-        
+
+        # 3. 语义检索（LnVectorIndex，替代旧 WorldBibleVectorizer）
+        from app.services.summary.ln_vector_index import LnCollection
+        query_text = data["tail_content"][:500] or " ".join(
+            [ch.summary[:50] for ch in chapters[-1:]]
+        )
+        semantic_results = []
+        if query_text:
+            semantic_results = await ctx_service.search_semantic(
+                query_text, top_k=8,
+                collections=LnCollection.CONTINUATION_FAST
+            )
+            if semantic_results:
+                context_parts.append("\n## 相关设定（语义检索）\n")
+                for r in semantic_results[:5]:
+                    context_parts.append(f"- [{r.collection}] {r.text[:100]}")
+                logger.info(f"  ✅ 语义检索到 {len(semantic_results)} 条")
+
         # 组装结果
         context_text = "\n".join(context_parts)
-        
-        logger.info(f"✅ 续写上下文获取完成: {len(data['chapter_summaries'])} 章摘要, {len(semantic_context)} 条语义检索, {len(context_text)} 字符")
-        
+        logger.info(
+            f"✅ 续写上下文: {len(data['chapter_summaries'])} 章摘要, "
+            f"{len(semantic_results)} 条语义检索, {len(context_text)} 字符"
+        )
+
         return ToolResult(
             success=True,
             data=data,
-            message=f"📚 获取到续写上下文（{len(data['chapter_summaries'])} 章摘要 + 前文衔接 + {len(semantic_context)} 条语义检索）",
+            message=f"📚 获取到续写上下文（{len(data['chapter_summaries'])} 章 L1 摘要 + 衔接 + {len(semantic_results)} 条语义检索）",
             extractable_values={
                 "CONTINUATION_CONTEXT": context_text,
-                "PREV_CHAPTER_ORDER": end_chapter
-            }
+                "PREV_CHAPTER_ORDER": prev_order,
+            },
         )
-    
+
     except Exception as e:
         logger.error(f"❌ 获取续写上下文失败: {e}", exc_info=True)
-        return ToolResult(
-            success=False,
-            error=f"获取续写上下文失败: {str(e)}"
-        )
+        return ToolResult(success=False, error=f"获取续写上下文失败: {str(e)}")
+
+
 
 
 @tool(

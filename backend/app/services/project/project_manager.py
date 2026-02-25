@@ -32,7 +32,7 @@ class ProjectManager:
         ".novelai/indexes",                   # 索引数据
         ".novelai/indexes/l1_atomic_units",   # L1 原子单元
         ".novelai/indexes/l2_arcs",           # L2 剧情弧
-        ".novelai/indexes/l3_sections",       # L3 篇章
+        ".novelai/indexes/ln_index",          # Ln 递归聚合结果（L2/L3/.../顶层）
         ".novelai/cache",                     # 缓存
         ".novelai/chat_history",              # 聊天历史
         ".novelai/tasks",                     # 任务规划记录
