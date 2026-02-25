@@ -167,9 +167,9 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 """
     
     # 组装完整 prompt
-    system_prompt = f"""{'
-
-'.join(context_sections)}
+    context_text = '\n\n'.join(context_sections)
+    
+    system_prompt = f"""{context_text}
 
 {available_context_tools}
 
@@ -209,13 +209,6 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 - **Polisher**: 风格润色专家
   - 能力：文本润色、一致性检查、语病修正、风格优化
   - 何时调用：需要优化文本时
-
-## 📋 用户需求
-{user_input}
-{scratchpad_section}
-{results_section}
-{history_section}
-{failure_warning}
 
 ## 🤔 决策思路
 1. **优先检查 Scratchpad**：看看专家已经产出了什么资料
