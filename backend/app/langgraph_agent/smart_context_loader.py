@@ -125,8 +125,8 @@ def _load_core_rules() -> str:
         
         core_docs = [
             '@agent-rules.md',
+            '@architecture.md',
             '@data-sources.md',
-            '@tool-contracts.md',
             '@task-planning.md',
         ]
         
