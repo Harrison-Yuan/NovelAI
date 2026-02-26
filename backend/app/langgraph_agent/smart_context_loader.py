@@ -17,6 +17,26 @@ from app.core.log_utils import truncate_string
 logger = get_logger(__name__)
 
 
+# ==================== Token 精确估算（修复 2：中文兼容）====================
+
+def estimate_tokens(text: str) -> int:
+    """精确估算文本的 token 数
+
+    优先使用 tiktoken（DeepSeek 使用 cl100k_base 分词），
+    降级到字符类型混合估算（中文每字 ≈ 1 token，英文每 4 字符 ≈ 1 token）。
+    注意：旧的 len(text) // 4 对中文会严重低估（低估 2-4 倍）。
+    """
+    try:
+        import tiktoken
+        enc = tiktoken.get_encoding("cl100k_base")
+        return len(enc.encode(text))
+    except Exception:
+        # 降级：按字符类型混合估算
+        cn_chars = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
+        en_chars = len(text) - cn_chars
+        return cn_chars + en_chars // 4  # 中文 1字=1token，英文 4字=1token
+
+
 # Token 预算配置
 MAX_TOTAL_TOKENS = 8000
 TOKEN_BUDGET = {
@@ -29,25 +49,59 @@ TOKEN_BUDGET = {
 }
 
 
+# Scenario → 任务类型映射（单一数据源，与 scenario_config.py 的 Scenario 枚举一致）
+_SCENARIO_TO_TASK: Dict[str, str] = {
+    "rewrite":            "creation",
+    "continuation":       "creation",
+    "new_novel":          "creation",
+    "inspiration":        "creation",
+    "outline_design":     "outline",
+    "entity_query":       "query",
+    "relation_query":     "query",
+    "plot_query":         "query",
+    "polish":             "polish",
+    "consistency_check":  "query",
+    "general":            "general",
+}
+
+
 def detect_task_type(user_input: str, state: AgentState) -> str:
-    """检测任务类型
-    
+    """检测任务类型（升级版：优先使用 Supervisor 的 LLM 级别 scenario 分类）
+
+    策略优先级：
+    1. runtime.scenario（Supervisor LLM 已分类，最准确）
+    2. 关键字匹配降级（仅在 scenario 为空时使用，处理歧义词）
+
     Returns:
         "creation" | "query" | "polish" | "outline" | "general"
     """
+    # 优先：使用 Supervisor 已识别的 scenario（LLM 级别准确性）
+    runtime = state.get("runtime", {})
+    scenario = runtime.get("scenario")
+    if scenario and scenario in _SCENARIO_TO_TASK:
+        task_type = _SCENARIO_TO_TASK[scenario]
+        logger.debug(f"📊 任务类型 (via scenario={scenario}): {task_type}")
+        return task_type
+
+    # 降级：关键字匹配（改进歧义词处理，"写" 必须是明确动词）
     text = user_input.lower()
-    
-    # 简单规则匹配
-    if any(kw in text for kw in ["续写", "写", "生成", "创作", "扩写"]):
-        return "creation"
-    elif any(kw in text for kw in ["查询", "查找", "搜索", "谁是", "什么是"]):
-        return "query"
-    elif any(kw in text for kw in ["润色", "优化", "修改", "改写"]):
-        return "polish"
-    elif any(kw in text for kw in ["大纲", "结构", "规划", "设计"]):
-        return "outline"
+    if any(kw in text for kw in ["续写", "创作", "扩写", "生成"]):
+        task_type = "creation"
+    elif "写" in text and not any(neg in text for neg in ["写得", "写的", "写了什么", "写了哪"]):
+        task_type = "creation"
+    elif any(kw in text for kw in ["查询", "查找", "搜索", "谁是", "什么是", "告诉我"]):
+        task_type = "query"
+    elif any(kw in text for kw in ["润色", "优化", "改写"]):
+        task_type = "polish"
+    elif "修改" in text and any(kw in text for kw in ["风格", "文字", "语气", "措辞"]):
+        task_type = "polish"
+    elif any(kw in text for kw in ["大纲", "结构", "规划", "章节设计"]):
+        task_type = "outline"
     else:
-        return "general"
+        task_type = "general"
+
+    logger.debug(f"📊 任务类型 (via keyword fallback): {task_type}")
+    return task_type
 
 
 async def load_hierarchical_context(state: AgentState) -> Dict[str, str]:
@@ -91,18 +145,18 @@ async def load_hierarchical_context(state: AgentState) -> Dict[str, str]:
     # L3: 会话上下文（压缩的决策历史）
     context["L3_session"] = _load_session_context_compressed(state)
     
-    # 🔥 Token 预算控制
-    total_tokens = sum(len(v) // 4 for v in context.values())
+    # 🔥 Token 预算控制（使用精确 estimate_tokens，修复中文低估问题）
+    total_tokens = sum(estimate_tokens(v) for v in context.values())
     if total_tokens > MAX_TOTAL_TOKENS:
         logger.warning(f"⚠️ 分层上下文超出预算: {total_tokens} > {MAX_TOTAL_TOKENS} tokens，进行修剪")
         context = _prune_hierarchical_context(context, MAX_TOTAL_TOKENS)
-    
+
     logger.info(
         f"📊 分层上下文加载完成: "
-        f"L0={len(context['L0_core'])//4}t, "
-        f"L1={len(context.get('L1_domain',''))//4}t, "
-        f"L2={len(context.get('L2_project',''))//4}t, "
-        f"L3={len(context.get('L3_session',''))//4}t"
+        f"L0={estimate_tokens(context['L0_core'])}t, "
+        f"L1={estimate_tokens(context.get('L1_domain',''))}t, "
+        f"L2={estimate_tokens(context.get('L2_project',''))}t, "
+        f"L3={estimate_tokens(context.get('L3_session',''))}t"
     )
     
     return context
@@ -257,10 +311,11 @@ def _load_session_context_compressed(state: AgentState) -> str:
 
 def _prune_hierarchical_context(context: Dict[str, str], max_tokens: int) -> Dict[str, str]:
     """修剪分层上下文到指定 token 数
-    
+
     优先级: L0(核心规则) > L2(项目上下文) > L1(领域知识) > L3(会话上下文)
+    使用 estimate_tokens 进行精确 token 计数。
     """
-    max_chars = max_tokens * 4
+    max_chars = max_tokens * 2  # 保守字符估算，中文 2 字 ≈ 2 token（估算用于截断）
     
     # 优先级排序
     priority = ["L0_core", "L2_project", "L1_domain", "L3_session"]
@@ -273,26 +328,28 @@ def _prune_hierarchical_context(context: Dict[str, str], max_tokens: int) -> Dic
             continue
         
         content = context[key]
-        content_len = len(content)
-        
-        if current_chars + content_len <= max_chars:
+        content_tokens = estimate_tokens(content)
+
+        if current_chars + content_tokens <= max_tokens:
             # 完整保留
             result[key] = content
-            current_chars += content_len
+            current_chars += content_tokens
         else:
-            # 部分保留
-            remaining = max_chars - current_chars
-            if remaining > 500:  # 至少保留 500 字符
-                result[key] = content[:remaining] + "\n...(已截断)"
-                logger.warning(f"⚠️ {key} 被截断: {content_len} → {remaining} 字符")
+            # 部分保留（按字符截断，中文2字≈2token）
+            remaining_tokens = max_tokens - current_chars
+            remaining_chars = remaining_tokens * 2
+            if remaining_chars > 500:  # 至少保留 500 字符
+                result[key] = content[:remaining_chars] + "\n...(已截断)"
+                logger.warning(f"⚠️ {key} 被截断: {content_tokens} → {remaining_tokens} tokens")
                 break
             else:
                 # 空间不足，跳过
                 logger.warning(f"⚠️ {key} 被跳过（空间不足）")
                 break
-    
-    total_chars = sum(len(v) for v in result.values())
-    logger.info(f"🔪 上下文修剪完成: {sum(len(v) for v in context.values())} → {total_chars} 字符")
+
+    before_tokens = sum(estimate_tokens(v) for v in context.values())
+    after_tokens = sum(estimate_tokens(v) for v in result.values())
+    logger.info(f"🔪 上下文修剪完成: {before_tokens} → {after_tokens} tokens")
     
     return result
 

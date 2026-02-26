@@ -5,6 +5,7 @@
 - 伏笔/冲突/世界观/弧摘要 → NovelContextService（直读 L1/Ln）
 """
 
+import asyncio
 from typing import Optional
 from pathlib import Path
 from app.core.logging_config import get_logger
@@ -127,18 +128,32 @@ class DynamicContextGenerator:
         return "\n".join(parts)
 
     async def generate_full_context(self) -> str:
-        """生成完整的项目上下文（~800 tokens）"""
+        """生成完整的项目上下文（~800 tokens）
+
+        🔥 升级：使用 asyncio.gather 并发执行 4 个独立子生成器，
+        耗时 = max(T1, T2, T3, T4) 而非顺序 T1+T2+T3+T4。
+        """
+        results = await asyncio.gather(
+            self.generate_style_context(),
+            self.generate_work_summary(),
+            self.generate_hooks_context(),
+            self.generate_conflicts_context(),
+            return_exceptions=True,
+        )
+
         parts = []
-        for gen in [
-            self.generate_style_context,
-            self.generate_work_summary,
-            self.generate_hooks_context,
-            self.generate_conflicts_context,
-        ]:
-            text = await gen()
-            if text:
-                parts.append(text)
+        for i, r in enumerate(results):
+            if isinstance(r, Exception):
+                logger.warning(f"⚠️ generate_full_context 子生成器[{i}] 失败: {r}")
+            elif isinstance(r, str) and r.strip():
+                parts.append(r)
 
         full_context = "\n\n".join(parts)
-        logger.info(f"📊 生成上下文: {len(full_context)} 字符, ~{len(full_context) // 4} tokens")
+        # 精确 token 估算（中文友好）
+        try:
+            from app.langgraph_agent.smart_context_loader import estimate_tokens
+            token_count = estimate_tokens(full_context)
+        except Exception:
+            token_count = len(full_context) // 2  # 降级
+        logger.info(f"📊 生成上下文: {len(full_context)} 字符, ~{token_count} tokens")
         return full_context

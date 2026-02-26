@@ -6,9 +6,11 @@ Context Pre-filler - 上下文并发预填充模块
 - 根据 scenario 的 context_needs 并发查询所有上下文
 - 结果按类别组织，输出结构化文本供 subagent 使用
 - 查询失败不阻塞整体流程（优雅降级）
+- 相同参数的查询结果缓存 30 秒（避免热任务期间重复 IO）
 """
 
 import asyncio
+import json
 from typing import Dict, Any, List, Optional, Tuple
 from app.langgraph_agent.subagents.scenario_config import (
     CONTEXT_NEED_TOOL_MAP,
@@ -20,6 +22,23 @@ from app.core.logging_config import get_logger
 from app.core.log_utils import truncate_string
 
 logger = get_logger(__name__)
+
+
+# ==================== 上下文输出优先级顺序 ====================
+# 从最关键到最不关键排列，限马 token 时优先保留前面的
+CONTEXT_PRIORITY_ORDER: List[str] = [
+    "latest_chapter_tail",      # 续写衔接最关键
+    "current_chapter_l1",       # 当前章节摘要
+    "character_states",         # 角色状态
+    "active_conflicts",         # 活跃冲突 (必不可少)
+    "world_settings",           # 世界设定
+    "character_relationships",  # 角色关系网
+    "prev_chapters_l1",         # 前文摘要
+    "plot_events",              # 伏笔事件
+    "continuation_context",     # 续写上下文
+    "plot_summary",             # 情节进展
+    "current_chapter_content",  # 最长，最后
+]
 
 
 async def prefill_context(
@@ -55,6 +74,20 @@ async def prefill_context(
 
     chapter_meta = chapter_meta or {}
     core = core or {}
+
+    # 🔥 结果缓存（相同 context_needs + chapter_id 的查询结果缓存 30 秒）
+    chapter_id = chapter_meta.get("chapter_id") or chapter_meta.get("chapter_order", "none")
+    cache_key = f"prefill:{hash(frozenset(context_needs))}:{chapter_id}"
+    try:
+        from app.langgraph_agent.context_cache import get_context_cache
+        _cache = get_context_cache()
+        cached = _cache.get(cache_key)  # expire_at 由 set() 时确定
+        if cached:
+            result = json.loads(cached)
+            logger.info(f"✅ 预填充缓存命中: {cache_key[:60]}")
+            return result
+    except Exception as exc:
+        logger.debug(f"缓存读取失败，继续执行查询: {exc}")
 
     logger.info(
         f"🔄 Context Pre-fill: 并发查询 {len(context_needs)} 个上下文 → {context_needs}"
@@ -134,13 +167,22 @@ async def prefill_context(
         f"{'，' + str(len(errors)) + ' 个错误' if errors else ''}"
     )
 
-    return {
+    final_result = {
         "categorized": categorized,
         "formatted": formatted,
         "success_count": success_count,
         "total_count": len(task_names),
         "errors": errors,
     }
+
+    # 🔥 写入 30 秒短期缓存（热任务期间避免重复 IO）
+    try:
+        _cache.set(cache_key, json.dumps(final_result, ensure_ascii=False), ttl=30)
+        logger.debug(f"💾 预填充结果已写入缓存: {cache_key[:60]} (30s)")
+    except Exception as exc:
+        logger.debug(f"缓存写入失败，不影响返回结果: {exc}")
+
+    return final_result
 
 
 async def _execute_single_query(
@@ -211,6 +253,9 @@ def format_categorized_context(
     """
     将分类的上下文结果格式化为结构化文本
 
+    🔥 升级：按 CONTEXT_PRIORITY_ORDER 对输出进行排序，
+    确保续写衔接最关键的内容在 System Prompt 输出真正被安置在优先位置。
+
     输出格式：
     ## 📖 当前章节摘要
     <内容>
@@ -223,7 +268,14 @@ def format_categorized_context(
         return ""
 
     sections = []
-    for category, content in categorized.items():
+    # 按优先级顺序输出（先写入优先级高的）
+    ordered_keys = [
+        k for k in CONTEXT_PRIORITY_ORDER if k in categorized
+    ] + [
+        k for k in categorized if k not in CONTEXT_PRIORITY_ORDER
+    ]
+    for category in ordered_keys:
+        content = categorized[category]
         label = get_context_label(category)
         # 截断过长的内容
         truncated = content[:max_per_category] if len(content) > max_per_category else content

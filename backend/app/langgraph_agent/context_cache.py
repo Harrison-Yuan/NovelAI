@@ -4,6 +4,9 @@
 - 核心规则（memory-bank/core）
 - 领域知识（memory-bank/domains）
 - 项目上下文（World Bible）
+
+修复记录:
+- 2026-02-26: 修复 TTL Bug - 改为在 set() 时计算 expire_at，get() 不再接受 ttl 参数到逻辑，确保缓存过期时间与写入时一致
 """
 
 import time
@@ -14,7 +17,11 @@ logger = get_logger(__name__)
 
 
 class ContextCache:
-    """上下文缓存（避免重复加载）"""
+    """上下文缓存（避免重复加载）
+    
+    内部存储格式: {key: (content, expire_at)}
+    expire_at = 写入时 time.time() + ttl，在 set() 时确定，get() 不接受覆盖 TTL
+    """
     
     def __init__(self):
         self.cache: Dict[str, Tuple[str, float]] = {}
@@ -26,16 +33,16 @@ class ContextCache:
         
         Args:
             key: 缓存键
-            ttl: 过期时间（秒），默认 5 分钟
+            ttl: 保留参数（向后兼容），但实际过期时间由 set() 时决定，此参数已不生效
             
         Returns:
             缓存内容，如果不存在或过期返回 None
         """
         if key in self.cache:
-            content, timestamp = self.cache[key]
-            if time.time() - timestamp < ttl:
+            content, expire_at = self.cache[key]
+            if time.time() < expire_at:
                 self.hit_count += 1
-                logger.debug(f"✅ 缓存命中: {key}")
+                logger.debug(f"✅ 缓存命中: {key} (剩余 {expire_at - time.time():.0f}s)")
                 return content
             else:
                 # 过期，删除
@@ -53,9 +60,11 @@ class ContextCache:
             key: 缓存键
             content: 缓存内容
             ttl: 过期时间（秒），默认 5 分钟
+                 ⚠️ TTL 在 set() 时确定（存储 expire_at），get() 调用的 ttl 参数不会覆盖此值
         """
-        self.cache[key] = (content, time.time())
-        logger.debug(f"💾 缓存设置: {key} ({len(content)} 字符)")
+        expire_at = time.time() + ttl
+        self.cache[key] = (content, expire_at)
+        logger.debug(f"💾 缓存设置: {key} ({len(content)} 字符, TTL={ttl}s, expire_at={expire_at:.0f})")
     
     def clear(self):
         """清空缓存"""

@@ -21,6 +21,7 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime, W
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.subagents.scenario_config import (
     Scenario, SCENARIO_LABELS, SCENARIO_DEFAULT_NEEDS, CONTEXT_CATEGORY_LABELS,
+    CONTEXT_NEED_TOOL_MAP,
     get_default_context_needs, get_scenario_label,
 )
 from app.langgraph_agent.sse import (
@@ -137,30 +138,22 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
     if hierarchical_context.get("L2_project"):
         context_sections.append(hierarchical_context["L2_project"])
     
-    # 🔥 可用上下文工具列表
-    available_context_tools = """
+    # 🔥 可用上下文工具列表（动态生成，与 CONTEXT_NEED_TOOL_MAP 保持同步）
+    from app.langgraph_agent.subagents.scenario_config import CONTEXT_NEED_TOOL_MAP, CONTEXT_CATEGORY_LABELS
+    context_tool_lines = "\n".join(
+        f"- `{k}`: {v.get('description', CONTEXT_CATEGORY_LABELS.get(k, k))}"
+        for k, v in CONTEXT_NEED_TOOL_MAP.items()
+    )
+    available_context_tools = f"""\
 ## 🛠️ 可用的上下文工具
 
 当你调度 Worker 时，可以声明 `context_needs`，系统会自动并发预填充：
 
-**章节相关**:
-- `current_chapter_l1`: 当前章节摘要（L1 数据）
-- `prev_chapters_l1`: 前文摘要（最近 3-5 章）
-- `latest_chapter_tail`: 最新章节尾部（用于续写衔接）
-- `current_chapter_content`: 当前章节完整内容
-
-**角色与世界观**:
-- `character_states`: 角色状态（性格、关系、能力）
-- `world_settings`: 世界设定（等级体系、势力、规则）
-
-**剧情相关**:
-- `continuation_context`: 续写上下文（文风+伏笔+冲突）
-- `plot_summary`: 情节进展摘要
-- `plot_events`: 伏笔与冲突列表
+{context_tool_lines}
 
 💡 **使用示例**:
-- 续写任务 → `context_needs: ["latest_chapter_tail", "continuation_context", "character_states"]`
-- 重写任务 → `context_needs: ["current_chapter_l1", "prev_chapters_l1", "character_states"]`
+- 续写任务 → `context_needs: ["latest_chapter_tail", "continuation_context", "character_states", "active_conflicts"]`
+- 重写任务 → `context_needs: ["current_chapter_l1", "prev_chapters_l1", "character_states", "active_conflicts"]`
 - 查询任务 → 无需声明（LoreKeeper 自行处理）
 
 ⚠️ **注意**: 只声明真正需要的上下文，避免浪费 token！
@@ -286,10 +279,12 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
   - continuation_context: 续写上下文
   - plot_summary: 情节进展
   - plot_events: 伏笔与冲突
+  - active_conflicts: 活跃矛盾冲突线（⭐ 创作必备）
+  - character_relationships: 角色关系网
 
 💡 场景示例：
-- 重写第201章 → scenario="rewrite", chapter_meta={{chapter_order: 201}}, context_needs=["current_chapter_l1", "prev_chapters_l1", "character_states"]
-- 续写 → scenario="continuation", context_needs=["latest_chapter_tail", "continuation_context", "character_states"]
+- 重写第201章 → scenario="rewrite", chapter_meta={{chapter_order: 201}}, context_needs=["current_chapter_l1", "prev_chapters_l1", "character_states", "active_conflicts"]
+- 续写 → scenario="continuation", context_needs=["latest_chapter_tail", "continuation_context", "character_states", "active_conflicts"]
 - 查询张三的设定 → scenario="entity_query" (无需 context_needs，LoreKeeper 自行处理)
 
 现在，根据当前状态，决定下一步行动。
@@ -551,9 +546,8 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                         "type": "array",
                         "items": {
                             "type": "string",
-                            "enum": ["current_chapter_l1", "prev_chapters_l1", "latest_chapter_tail",
-                                     "current_chapter_content", "character_states", "world_settings",
-                                     "continuation_context", "plot_summary", "plot_events"]
+                            # 🔥 动态生成 enum，与 CONTEXT_NEED_TOOL_MAP 保持同步（单一数据源）
+                            "enum": list(CONTEXT_NEED_TOOL_MAP.keys())
                         },
                         "description": "声明此 Worker 需要的上下文（系统会自动并发预填充）"
                     }
