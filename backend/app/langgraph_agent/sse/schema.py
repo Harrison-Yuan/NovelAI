@@ -69,6 +69,7 @@ class StatusMetadata(BaseModel):
     progress: Optional[int] = Field(None, ge=0, le=100, description="进度百分比")
     node_id: Optional[str] = Field(None, description="LangGraph 节点名")
     phase: Optional[str] = Field(None, description="当前阶段")
+    content_type: str = Field("text", description="内容类型：text | json")
 
 
 class ThoughtMetadata(BaseModel):
@@ -111,13 +112,15 @@ class SSEEventBuilder:
         content: str,
         progress: Optional[int] = None,
         node_id: Optional[str] = None,
-        phase: Optional[str] = None
+        phase: Optional[str] = None,
+        content_type: str = "text"
     ) -> SSEEvent:
         """构建状态事件"""
         metadata = StatusMetadata(
             progress=progress,
             node_id=node_id,
-            phase=phase
+            phase=phase,
+            content_type=content_type
         ).model_dump(exclude_none=True)
         
         return SSEEvent(

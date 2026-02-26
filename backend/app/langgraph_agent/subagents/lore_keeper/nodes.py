@@ -209,8 +209,9 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
 
 async def output_node(state: LoreKeeperState) -> Dict[str, Any]:
     """Output 节点：汇总所有查询结果，生成最终摘要"""
+    import json as _json
     from app.langgraph_agent.sse import push_stream
-    
+
     instruction = state.get("instruction", "")
     tool_results = state.get("tool_results", [])
     iteration = state.get("iteration", 0)
@@ -222,22 +223,42 @@ async def output_node(state: LoreKeeperState) -> Dict[str, Any]:
 
     # 🔥 流式推送查询结果
     await push_stream("LoreKeeper", f"\n\n📚 **查询结果**\n\n")
-    
+
     result_parts = []
     for r in tool_results:
         if r.get("success"):
             tool = r.get("tool", "unknown")
             result_data = r.get("result", "")
-            result_part = f"### {tool} 查询结果\n{result_data}"
+
+            # 🔥 将结构化数据（dict/list）格式化为 JSON 代码块，而非原始 repr
+            if isinstance(result_data, (dict, list)):
+                try:
+                    data_str = _json.dumps(result_data, ensure_ascii=False, indent=2)
+                    # 生成人可读摘要行
+                    if isinstance(result_data, dict):
+                        title = (result_data.get("work_title") or result_data.get("title")
+                                 or result_data.get("name") or "")
+                        total_ch = result_data.get("total_chapters")
+                        summary_parts = [p for p in [title, f"共 {total_ch} 章" if total_ch else ""] if p]
+                        summary_line = " · ".join(summary_parts) if summary_parts else f"{len(result_data)} 个字段"
+                    else:
+                        summary_line = f"{len(result_data)} 条记录"
+                    formatted_data = f"> {summary_line}\n\n```json\n{data_str}\n```"
+                except Exception:
+                    formatted_data = f"```\n{result_data}\n```"
+            else:
+                formatted_data = str(result_data)
+
+            result_part = f"### {tool} 查询结果\n{formatted_data}"
             result_parts.append(result_part)
-            
+
             # 🔥 实时推送每个查询结果
             await push_stream("LoreKeeper", f"{result_part}\n\n")
 
     if result_parts:
         final_text = f"## 查询报告\n\n查询目标：{instruction}\n\n" + "\n\n".join(result_parts)
         final_text += f"\n\n---\n执行了 {total_count} 个查询，成功 {success_count} 个（{iteration} 轮迭代）"
-        
+
         # 🔥 推送统计信息
         await push_stream("LoreKeeper", f"---\n✅ 执行了 {total_count} 个查询，成功 {success_count} 个\n\n")
     else:

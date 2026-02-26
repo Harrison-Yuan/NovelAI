@@ -48,6 +48,7 @@ export interface ChatMessage {
     step_id?: string
     success?: boolean
     summary?: string
+    content_type?: string    // 'text' | 'json' — from backend StatusMetadata
     timestamp: string
   }>
 

@@ -63,7 +63,8 @@ from app.langgraph_agent.subagents.context_prefiller import (
     prefill_context, format_categorized_context, merge_with_existing_context,
 )
 from app.langgraph_agent.result_materializer import ResultMaterializer
-from app.langgraph_agent.sse.service import push_result_ref
+from app.langgraph_agent.sse.service import push_result_ref, push_stream
+from app.langgraph_agent.task_state_manager import get_task_state_manager, TaskPhase
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -222,6 +223,23 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     if scenario:
         logger.info(f"   场景: {scenario}, 章节: {chapter_meta}")
     
+    # 🔥 新章节短路：consistency_check 的目标章节不存在 → 直接通过
+    if scenario == "consistency_check" and chapter_meta:
+        chapter_order = chapter_meta.get("chapter_order")
+        if chapter_order:
+            try:
+                from app.services.chapter.chapter_registry import get_chapter_registry
+                registry = get_chapter_registry()
+                if not registry.chapter_exists(chapter_order):
+                    logger.info(f"⏭️ 新章节 {chapter_order}：跳过 consistency_check（章节尚不存在，自动通过）")
+                    return update_core(state,
+                        outline_approved=True,
+                        consistency_feedback="",
+                        worker_instruction="",
+                    )
+            except Exception as e:
+                logger.warning(f"⚠️ 章节存在性检查失败: {e}，继续执行 consistency_check")
+    
     try:
         # 主图 → 子图状态转换
         subgraph_input = {
@@ -337,6 +355,19 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     if scenario:
         logger.info(f"   场景: {scenario}, 章节: {chapter_meta}, 上下文需求: {context_needs}")
     
+    # 🔥 TaskStateManager: 更新 worker + phase
+    session_id = core.get("session_id", "")
+    task_mgr = get_task_state_manager()
+    is_outline_instruction = "细纲" in instruction
+    task_mgr.update(
+        session_id,
+        current_worker="Ghostwriter",
+        phase=TaskPhase.GENERATING_OUTLINE if is_outline_instruction else TaskPhase.GENERATING_DRAFT,
+        scenario=scenario,
+        chapter_id=chapter_meta.get("chapter_id") if chapter_meta else None,
+        progress=30 if is_outline_instruction else 50,
+    )
+    
     # 🔥 提取 chapter_id：优先从 chapter_meta 读取
     chapter_id = chapter_meta.get("chapter_id")
     chapter_order = chapter_meta.get("chapter_order")
@@ -400,6 +431,18 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         if not is_outline_mode and core.get("outline_approved") and core.get("outline_scratchpad", ""):
             outline_content = core.get("outline_scratchpad", "")
             logger.info(f"📋 正文模式：注入已审核细纲 ({len(outline_content)} 字) 作为 Guardrails")
+        elif not is_outline_mode and not outline_content:
+            # 🔥 降级：从 subagent_results 中查找 Ghostwriter 的细纲输出
+            for r in reversed(core.get("subagent_results", [])):
+                if r.get("worker") == "Ghostwriter" and r.get("type") == "outline":
+                    result = r.get("result", {})
+                    if isinstance(result, dict):
+                        outline_content = result.get("content", "")
+                    elif isinstance(result, str):
+                        outline_content = result
+                    if outline_content:
+                        logger.info(f"📋 正文模式：从 subagent_results 提取细纲 ({len(outline_content)} 字)")
+                        break
         
         # 构建子图输入
         subgraph_input = {
@@ -480,7 +523,14 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         if is_outline_mode:
             update_kwargs["outline_approved"] = False
             update_kwargs["consistency_feedback"] = ""
-        
+            # 🔥 告知用户细纲已完成，系统即将暂停等待审核
+            await push_stream("Ghostwriter", f"\n\n📋 **细纲已生成** ({len(final_result)} 字)\n\n")
+            await push_stream("Ghostwriter", f"{final_result}\n\n")
+            await push_stream("Ghostwriter", "⏸️ **等待您审核** —— 请回复：\n")
+            await push_stream("Ghostwriter", "- `确认` / `好的` → 继续写正文\n")
+            await push_stream("Ghostwriter", "- `重写` / `重新生成` → 重新生成细纲\n")
+            await push_stream("Ghostwriter", "- 其他内容 → 视为修改意见，根据反馈调整细纲\n\n")
+
         if context_needs and not core.get("lore_scratchpad", "").strip() and lore_context:
             update_kwargs["lore_scratchpad"] = lore_context
         
@@ -960,7 +1010,36 @@ def create_agent_graph() -> CompiledStateGraph:
     # 3. 4 个 Worker → 回到 Supervisor 汇报
     # 🔥 Supervisor 架构：Workers 干完活必须回到 Supervisor
     workflow.add_edge("sub_lore_keeper", "supervisor")
-    workflow.add_edge("sub_ghostwriter", "supervisor")
+    # 🔥 Ghostwriter 特殊：细纲完成后路由到 human_review，其他情况回 Supervisor
+    def route_after_ghostwriter(state: AgentState) -> str:
+        """判断 Ghostwriter 完成后的路由
+        
+        细纲写完且未审核 → human_review（触发 interrupt_before 暂停）
+        正文/其他  → supervisor（继续决策）
+        """
+        core = state["core"]
+        outline = core.get("outline_scratchpad", "")
+        outline_approved = core.get("outline_approved", False)
+        if outline and not outline_approved:
+            logger.info("📋 Ghostwriter 细纲已完成且未审核 → 路由到 human_review")
+            # 🔥 TaskStateManager: 标记等待细纲审核
+            session_id = core.get("session_id", "")
+            if session_id:
+                get_task_state_manager().set_awaiting(
+                    session_id, TaskPhase.AWAITING_OUTLINE_REVIEW
+                )
+            return "human_review"
+        logger.info("✍️ Ghostwriter 非细纲或已审核 → 路由回 supervisor")
+        return "supervisor"
+    
+    workflow.add_conditional_edges(
+        "sub_ghostwriter",
+        route_after_ghostwriter,
+        {
+            "human_review": "human_review",
+            "supervisor": "supervisor",
+        }
+    )
     workflow.add_edge("sub_architect", "supervisor")
     workflow.add_edge("sub_polisher", "supervisor")
     
@@ -970,23 +1049,33 @@ def create_agent_graph() -> CompiledStateGraph:
     def route_after_human_review(state: AgentState) -> Literal["applier", "supervisor"]:
         """人工审核后的路由
         
-        🔥 修复: 使用正确的状态字段 review_status
+        🔥 区分细纲审核 vs 普通审核：
+        - 细纲审核通过（无正文）→ 回 Supervisor 写正文
+        - 普通审核通过（有正文）→ applier 写入文件
+        - 拒绝/修改 → 回 Supervisor 重新决策
         """
         core = state.get("core", {})
         review_status = core.get("review_status", "pending")
+        outline_approved = core.get("outline_approved", False)
+        draft = core.get("draft_scratchpad", "")
         
-        logger.info(f"🔀 Human Review 路由: review_status={review_status}")
+        logger.info(f"🔀 Human Review 路由: review_status={review_status}, outline_approved={outline_approved}, has_draft={bool(draft)}")
+        
+        # 🔥 细纲审核通过，但还没有正文 → 回到 Supervisor 写正文
+        if review_status == "approved" and outline_approved and not draft.strip():
+            logger.info("📋 细纲审核通过，路由回 Supervisor 写正文")
+            return "supervisor"
         
         if review_status == "approved":
             logger.info("✅ 审核通过，路由到 applier")
             return "applier"
-        elif review_status == "rejected":
-            logger.info("❌ 审核拒绝，路由回 supervisor")
+        elif review_status in ["rejected", "modified"]:
+            logger.info(f"🔄 审核{review_status}，路由回 supervisor")
             return "supervisor"
         else:
-            # 默认通过（包括 pending/modified 等）
-            logger.info(f"📝 review_status={review_status}，默认路由到 applier")
-            return "applier"
+            # pending 或其他 → 默认回 supervisor
+            logger.info(f"📝 review_status={review_status}，默认路由到 supervisor")
+            return "supervisor"
     
     workflow.add_conditional_edges(
         "human_review",
@@ -1006,8 +1095,8 @@ def create_agent_graph() -> CompiledStateGraph:
     
     compiled_graph = workflow.compile(
         checkpointer=checkpointer,
-        # 🔥 移除 interrupt，让流程自动执行到底（一条消息完成整个流程）
-        # interrupt_before=["human_review"],
+        # 🔥 启用 interrupt：细纲完成后暂停在 human_review，等待用户审核
+        interrupt_before=["human_review"],
         debug=True
     )
     

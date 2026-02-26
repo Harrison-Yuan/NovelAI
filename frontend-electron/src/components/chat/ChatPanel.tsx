@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, startTransition } from 'react'
 import { useChatStore } from '@/stores/chat.store'
 import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
@@ -52,7 +52,7 @@ export function ChatPanel() {
     onMessageComplete: async () => {
       // 消息完成后，重新加载会话历史以获取完整数据
       console.log('✅ 消息流式传输完成，重新加载会话历史...')
-      
+
       try {
         const response = await getChatHistory(currentSessionId!)
         if (response.success && response.data.messages.length > 0) {
@@ -74,8 +74,10 @@ export function ChatPanel() {
             stream_records: msg.stream_records,
             isStreaming: false
           }))
-          
-          setMessages(historyMessages)
+
+          startTransition(() => {
+            setMessages(historyMessages)
+          })
           console.log('✅ 会话历史已同步:', historyMessages.length, '条消息')
         }
       } catch (error) {
@@ -144,7 +146,9 @@ export function ChatPanel() {
             stream_records: msg.stream_records,
             isStreaming: false
           }))
-          setMessages(historyMessages)
+          startTransition(() => {
+            setMessages(historyMessages)
+          })
           lastLoadedSessionRef.current = currentSessionId
           console.log('✅ 已恢复会话历史:', historyMessages.length, '条消息')
         }
@@ -203,7 +207,9 @@ export function ChatPanel() {
               stream_records: msg.stream_records,
               isStreaming: false
             }))
-            setMessages(historyMessages)
+            startTransition(() => {
+              setMessages(historyMessages)
+            })
             console.log('✅ 加载最后会话历史:', historyMessages.length, '条消息')
           }
         } else {
@@ -322,7 +328,9 @@ export function ChatPanel() {
             stream_records: msg.stream_records,
             isStreaming: false
           }))
-          setMessages(historyMessages)
+          startTransition(() => {
+            setMessages(historyMessages)
+          })
           lastLoadedSessionRef.current = sessionId
           console.log('✅ 加载会话历史:', historyMessages.length, '条消息')
         }
@@ -340,10 +348,10 @@ export function ChatPanel() {
     try {
       // 1. 断开前端 SSE 连接
       cancelStream()
-      
+
       // 2. 通知后端取消
       await chatApi.cancelSession(currentSessionId)
-      
+
       toast({
         title: '已取消',
         description: '当前操作已取消',

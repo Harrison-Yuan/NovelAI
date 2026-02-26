@@ -27,6 +27,7 @@ logger = get_logger(__name__)
 # ==================== 上下文输出优先级顺序 ====================
 # 从最关键到最不关键排列，限马 token 时优先保留前面的
 CONTEXT_PRIORITY_ORDER: List[str] = [
+    "novel_outline",            # 🔥 全局大纲架构（续写必须先知道全文走向，首位）
     "latest_chapter_tail",      # 续写衔接最关键
     "current_chapter_l1",       # 当前章节摘要
     "character_states",         # 角色状态
@@ -191,9 +192,15 @@ async def _execute_single_query(
     """
     执行单个工具查询
 
+    🔥 特殊处理：novel_outline 直接调用 NovelContextService，不走工具注册表
+
     Returns:
         {"success": True, "data": "..."} 或 {"success": False, "error": "..."}
     """
+    # 🔥 novel_outline 特殊处理：直接调用 NovelContextService
+    if context_need == "novel_outline":
+        return await _fetch_novel_outline_context(params)
+
     try:
         from app.tools.registry import get_tool_registry
 
@@ -214,6 +221,109 @@ async def _execute_single_query(
         return {"success": False, "error": str(e)}
 
 
+async def _fetch_novel_outline_context(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    直接调用 NovelContextService 获取 LN 层次化全局大纲：
+      1. outline.json        — 作者手写创作大纲（最权威）
+      2. L2 弧摘要（最近5个）— AI 聚合的章节组摘要
+      3. 最近 3 章 L1 摘要  — 最新进展快照
+
+    不走工具注册表，避免工具不存在问题。结果供 Ghostwriter 写细纲时参照。
+    """
+    try:
+        from pathlib import Path
+        from app.services.summary.novel_context_service import NovelContextService
+        from app.services.project.project_context import project_context
+
+        project_path = project_context.get_project_path()
+        if not project_path:
+            return {"success": False, "error": "项目未打开", "result_summary": "项目未打开"}
+
+        svc = NovelContextService(Path(project_path))
+        parts = []
+        has_data = False
+
+        # 1. outline.json（作者手写大纲，最权威）
+        try:
+            outline = svc.get_outline()
+            if outline:
+                parts.append("## 📐 创作大纲 (outline.json)\n" + _format_outline(outline))
+                has_data = True
+        except Exception as e:
+            logger.warning(f"⚠️ 读取 outline.json 失败: {e}")
+
+        # 2. L2 弧摘要（最近 5 个弧，了解宏观走向）
+        try:
+            arcs = await svc.get_arc_summaries(limit=5)
+            if arcs:
+                arc_text = svc.format_for_agent(arcs, max_chars=2000)
+                parts.append("## 🗺️ 剧情弧摘要 (L2)\n" + arc_text)
+                has_data = True
+        except Exception as e:
+            logger.warning(f"⚠️ 读取 L2 弧摘要失败: {e}")
+
+        # 3. 最近 3 章 L1 精确上下文
+        try:
+            recent = await svc.get_recent_chapters(n=3)
+            if recent:
+                recent_text = svc.format_for_agent(recent, max_chars=1500)
+                parts.append("## 📖 最近章节进展 (L1)\n" + recent_text)
+                has_data = True
+        except Exception as e:
+            logger.warning(f"⚠️ 读取最近 L1 章节失败: {e}")
+
+        if not has_data:
+            # 尚无任何索引数据（新项目）
+            return {
+                "success": True,
+                "data": "暂无全局大纲数据（outline/L1/L2 均为空，可能是新项目）",
+                "result_summary": "暂无全局大纲数据",
+            }
+
+        result_text = "\n\n".join(parts)
+        summary = (
+            f"全局大纲已加载: "
+            f"outline={'有' if outline else '无'}, "
+            f"{len(arcs) if 'arcs' in dir() else 0}个弧摘要, "
+            f"{len(recent) if 'recent' in dir() else 0}章L1"
+        )
+        logger.info(f"📐 {summary}，共 {len(result_text)} 字符")
+        return {"success": True, "data": result_text, "result_summary": summary}
+
+    except Exception as e:
+        logger.error(f"❌ novel_outline 上下文加载失败: {e}", exc_info=True)
+        return {"success": False, "error": str(e), "result_summary": f"加载失败: {str(e)[:100]}"}
+
+
+def _format_outline(outline: dict) -> str:
+    """将 outline.json dict 格式化为 Agent 可读的 Markdown 文本"""
+    if not outline:
+        return ""
+    lines = []
+    # 常见顶层字段
+    for key in ["title", "genre", "theme", "premise", "synopsis", "protagonist"]:
+        val = outline.get(key)
+        if val and isinstance(val, str):
+            lines.append(f"- **{key}**: {val}")
+    # 列表类字段（卷/弧/情节点等）
+    for key in ["volumes", "arcs", "chapters", "plot_points", "acts"]:
+        val = outline.get(key)
+        if val and isinstance(val, list) and len(val) > 0:
+            lines.append(f"\n### {key}")
+            for item in val[:10]:  # 最多显示10条
+                if isinstance(item, dict):
+                    title = item.get("title") or item.get("name") or ""
+                    desc = item.get("summary") or item.get("desc") or item.get("description") or ""
+                    lines.append(f"  - **{title}**: {str(desc)[:120]}")
+                else:
+                    lines.append(f"  - {str(item)[:120]}")
+    if not lines:
+        # 无法解析结构，直接序列化前 500 字符
+        import json as _json
+        return _json.dumps(outline, ensure_ascii=False)[:500]
+    return "\n".join(lines)
+
+
 def _resolve_params(
     params_template: Dict[str, Any], chapter_meta: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -231,6 +341,22 @@ def _resolve_params(
         "chapter_id", f"chapter_{chapter_order:05d}" if chapter_order else ""
     )
 
+    # 🔥 如果 chapter_order 未指定（=0），从 ChapterRegistry 自动查最新章节
+    # 避免 {prev_chapter_order} 始终计算为 max(0-1, 1)=1（第一章）
+    if chapter_order == 0:
+        try:
+            from app.services.project.project_context import project_context
+            from app.novel_tools.chapter_utils import get_total_chapters
+            project_path = project_context.get_project_path()
+            if project_path:
+                total = get_total_chapters(project_path)
+                if total > 0:
+                    chapter_order = total  # 把"当前章节"定为最后一章
+                    logger.info(f"📚 chapter_order 未指定，自动推断为最新章节: order={chapter_order}")
+        except Exception as e:
+            logger.warning(f"⚠️ 自动推断最新章节失败，回退到1: {e}")
+            chapter_order = 1
+
     for key, value in params_template.items():
         if isinstance(value, str):
             value = value.replace("{chapter_id}", str(chapter_id))
@@ -245,6 +371,7 @@ def _resolve_params(
             resolved[key] = value
 
     return resolved
+
 
 
 def format_categorized_context(

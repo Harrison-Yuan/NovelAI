@@ -74,14 +74,49 @@ async def push_status(
     agent: AgentType,
     content: str,
     progress: Optional[int] = None,
-    phase: Optional[str] = None
+    phase: Optional[str] = None,
+    content_type: str = "text"
 ):
     """推送状态事件"""
     event = SSEEventBuilder.status(
         agent=agent,
         content=content,
         progress=progress,
-        phase=phase
+        phase=phase,
+        content_type=content_type
+    )
+    await push_sse_event(event)
+
+
+async def push_status_json(
+    agent: AgentType,
+    data: Any,
+    label: Optional[str] = None,
+    phase: Optional[str] = None
+):
+    """推送 JSON 结构化数据状态事件
+
+    专门用于推送工具返回的结构化数据，自动序列化为 JSON 并标记 content_type="json"
+    以便前端识别并递进折叠展示。
+
+    Args:
+        agent: 发送方 Agent
+        data: 数据（dict / list / any JSON-serializable）
+        label: 可选标签，作为 content 内容的人可读前缀
+        phase: 阶段标记
+    """
+    import json as _json
+    try:
+        json_str = _json.dumps(data, ensure_ascii=False)
+    except Exception:
+        json_str = str(data)
+
+    content = f"{label}: {json_str}" if label else json_str
+    event = SSEEventBuilder.status(
+        agent=agent,
+        content=content,
+        phase=phase,
+        content_type="json"
     )
     await push_sse_event(event)
 

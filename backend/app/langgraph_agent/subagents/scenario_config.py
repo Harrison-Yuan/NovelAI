@@ -42,6 +42,7 @@ class Scenario(str, Enum):
 SCENARIO_DEFAULT_NEEDS: Dict[str, List[str]] = {
     # 创作类 - 需要丰富上下文
     "rewrite": [
+        "novel_outline",            # 🔥 全局大纲架构（重写时必须了解全文走向），首位
         "current_chapter_l1",       # 当前章节的 L1 摘要
         "prev_chapters_l1",         # 前一章的 L1 摘要
         "character_states",         # 活跃角色最新状态
@@ -50,6 +51,7 @@ SCENARIO_DEFAULT_NEEDS: Dict[str, List[str]] = {
         "plot_events",              # 🔥 伏笔与情节线索
     ],
     "continuation": [
+        "novel_outline",            # 🔥 全局大纲架构（LN→L2→L1）续写导航核心，首位
         "latest_chapter_tail",      # 最新章节尾部内容（用于衔接）
         "continuation_context",     # 续写专用上下文（前5章摘要+语义检索）
         "character_states",         # 活跃角色最新状态
@@ -112,9 +114,9 @@ CONTEXT_NEED_TOOL_MAP: Dict[str, Dict[str, Any]] = {
     },
     "latest_chapter_tail": {
         "tool": "get_chapter",
-        "params_template": {"chapter_order": "{chapter_order}", "mode": "tail"},
+        "params_template": {"chapter_order": "{prev_chapter_order}", "mode": "tail"},
         "requires_chapter": True,
-        "description": "获取最新章节尾部内容（续写衔接用）",
+        "description": "获取前一章尾部内容（续写衔接用）",
     },
     "current_chapter_content": {
         "tool": "get_chapter",
@@ -165,12 +167,20 @@ CONTEXT_NEED_TOOL_MAP: Dict[str, Dict[str, Any]] = {
         "requires_chapter": False,
         "description": "查询主要角色关系网",
     },
+    # 🔥 全局大纲架构：不走工具注册表，直接调用 NovelContextService
+    "novel_outline": {
+        "tool": "_direct_service",   # 标记为直连服务，context_prefiller 特殊处理
+        "params_template": {},
+        "requires_chapter": False,
+        "description": "获取小说全局大纲架构（outline.json + L2弧摘要 + 最近L1），续写/重写必备",
+    },
 }
 
 
 # ==================== 上下文类别中文标签 ====================
 
 CONTEXT_CATEGORY_LABELS: Dict[str, str] = {
+    "novel_outline": "📐 全局大纲架构",
     "current_chapter_l1": "📖 当前章节摘要",
     "prev_chapters_l1": "📚 前文摘要",
     "latest_chapter_tail": "📝 最新章节尾部（续写衔接）",

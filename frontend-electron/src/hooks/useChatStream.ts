@@ -124,6 +124,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           agent: statusEvent.agent,
           phase: statusEvent.phase || 'unknown',
           content: statusEvent.content,
+          content_type: (statusEvent.metadata?.content_type as string) || 'text',
           progress: statusEvent.progress,
           timestamp: statusEvent.timestamp
         }
@@ -144,8 +145,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               subagent_display: status.agent,
               success: true,
               summary: status.content,
+              content_type: (status as any).content_type || 'text',
               timestamp: status.timestamp
             }))
+
           }
         })
 
@@ -384,6 +387,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               subagent_display: status.agent,
               success: true,
               summary: status.content,
+              content_type: (status as any).content_type || 'text',
               timestamp: status.timestamp
             })),
             internal_thoughts: latestThoughts.map(thought => ({
