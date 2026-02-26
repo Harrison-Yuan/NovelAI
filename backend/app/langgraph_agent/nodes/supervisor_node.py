@@ -159,12 +159,28 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 ⚠️ **注意**: 只声明真正需要的上下文，避免浪费 token！
 """
     
+    # 🔥 注入章节总数（帮助 Supervisor 判断新/旧章节）
+    total_chapters = 0
+    try:
+        from app.services.chapter.chapter_registry import get_chapter_registry
+        registry = get_chapter_registry()
+        total_chapters = registry.get_total_chapters()
+    except Exception:
+        pass
+    
+    chapter_info = ""
+    if total_chapters > 0:
+        chapter_info = f"\n## 📊 章节信息\n当前作品共 **{total_chapters}** 章。\n"
+        chapter_info += "> 如果用户要操作的章节号 > 当前总章节数，说明是**创建新章节**，不需要对新章节做 consistency_check。\n"
+    
     # 组装完整 prompt
     context_text = '\n\n'.join(context_sections)
     
     system_prompt = f"""{context_text}
 
 {available_context_tools}
+
+{chapter_info}
 
 ## 📋 当前任务
 **用户需求**: {user_input}
@@ -228,14 +244,28 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 
 ## 📝 创作任务的 Plan-and-Execute 流程（必须遵守！）
 
-**续写/重写等创作任务，必须按以下顺序执行：**
+### ⚠️ 新章节 vs 已有章节
+如果目标章节号 > 已有章节总数（例如"续写203章"但只有202章），这是**新章节**：
+- ❌ **跳过 consistency_check**（章节不存在，无法校验内容）
+- ✅ 使用前一章作为续写上下文
+- ✅ 细纲写完后直接进入正文阶段（步骤 2/3 跳过）
+
+**续写/重写等创作任务，按以下顺序执行：**
 
 1⃣ **写细纲**（先规划再执行）
    - 调度 Ghostwriter，指令中必须包含「细纲」关键词
-   - 产出 100-300 字的事件梗概（写入 outline_scratchpad）
-   - ⚠ 如果 outline_scratchpad 为空，绝对不能直接写正文！
+   - ⚠️ **context_needs 必须包含 `novel_outline`**，系统会自动注入全局大纲（outline.json + L2弧摘要 + 最近L1章节）
+   - Ghostwriter 基于全局大纲生成 100-300 字的事件梗概（写入 outline_scratchpad）
+   - ⚠️ 如果 outline_scratchpad 为空，绝对不能直接写正文！
 
-2⃣ **校验细纲**（一致性 Gate）
+1.5⃣ **用户审核细纲**（⚠️ 系统自动处理，你无需任何操作！）
+   - 细纲完成后，**系统会自动路由到审核节点**，SSE 流暂停，用户看到细纲
+   - 用户确认后 outline_approved=True，系统自动恢复并回到你这里
+   - **你不需要**主动 FINISH 或路由到 human_review，直接等待系统继续
+   - 收到用户确认后，继续步骤 2 或 4
+
+2⃣ **校验细纲**（一致性 Gate）— ⚠️ 仅对已有章节执行
+   - 如果是**新章节**（章节号 > 总章节数），**跳过此步骤**，直接进入步骤 4
    - 调度 LoreKeeper，scenario="consistency_check"
    - 指令中包含细纲内容，要求校验人物、关系、时间线、世界观、伏笔一致性
    - context_needs: ["character_states", "world_settings", "plot_events", "prev_chapters_l1"]
@@ -605,10 +635,12 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
         )
         
     except Exception as e:
-        logger.error(f"❌ Supervisor 决策调用失败: {e}", exc_info=True)
+        # 🔥 修复：记录完整的异常信息，包括类型和堆栈
+        error_msg = f"{type(e).__name__}: {str(e)}" if str(e) else type(e).__name__
+        logger.error(f"❌ Supervisor 决策调用失败: {error_msg}", exc_info=True)
         return SupervisorDecision(
             next_worker="FINISH",
-            instruction=f"决策调用失败: {str(e)}",
+            instruction=f"决策调用失败: {error_msg}",
             reasoning="异常"
         )
 

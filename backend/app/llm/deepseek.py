@@ -45,10 +45,9 @@ class DeepSeekProvider(LLMProvider):
         }
         
         # 调用 API
-        # 根据 max_tokens 动态设置超时时间
-        # 估算：每 1000 tokens 约需 10-15 秒
-        estimated_time = max(max_tokens / 1000 * 15, 60)  # 至少 60 秒
-        timeout_seconds = min(estimated_time, 300)  # 最多 5 分钟
+        # 🔥 修复：增加超时时间，特别是对于大上下文场景
+        estimated_time = max(max_tokens / 1000 * 20, 120)  # 至少 120 秒
+        timeout_seconds = min(estimated_time, 600)  # 最多 10 分钟
         
         async with httpx.AsyncClient() as client:
             response = await client.post(
@@ -145,21 +144,34 @@ class DeepSeekProvider(LLMProvider):
             logger.info(f"🔧 携带 {len(tools)} 个工具定义")
         
         # 调用 API
-        estimated_time = max(max_tokens / 1000 * 15, 60)
-        timeout_seconds = min(estimated_time, 300)
+        # 🔥 修复：增加超时时间，特别是对于大上下文场景（如 Supervisor 决策）
+        estimated_time = max(max_tokens / 1000 * 20, 120)  # 至少 120 秒
+        timeout_seconds = min(estimated_time, 600)  # 最多 10 分钟
         
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{self.base_url}/chat/completions",
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json"
-                },
-                timeout=timeout_seconds
-            )
-            response.raise_for_status()
-            data = response.json()
+        logger.debug(f"🕐 API 超时设置: {timeout_seconds}s (max_tokens={max_tokens})")
+        
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json"
+                    },
+                    timeout=timeout_seconds
+                )
+                response.raise_for_status()
+                data = response.json()
+        except httpx.TimeoutException as e:
+            logger.error(f"❌ DeepSeek API 超时 ({timeout_seconds}s): {e}")
+            raise Exception(f"API 调用超时（{timeout_seconds}秒），请稍后重试或减少上下文长度")
+        except httpx.HTTPStatusError as e:
+            logger.error(f"❌ DeepSeek API HTTP 错误: {e.response.status_code} - {e.response.text}")
+            raise Exception(f"API 返回错误: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"❌ DeepSeek API 调用失败: {type(e).__name__}: {e}")
+            raise
         
         # 记录 token 使用
         usage = data.get("usage")
