@@ -134,10 +134,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // 🔥 实时更新 currentMessage 的 subagent_logs
         updateCurrentMessage(current => {
           if (!current) return null
-          const allStatuses = [...agentStatuses, newStatus]
+          // ✅ 从 store 获取最新状态
+          const latestStatuses = useSSEStore.getState().agentStatuses
           return {
             ...current,
-            subagent_logs: allStatuses.map(status => ({
+            subagent_logs: latestStatuses.map(status => ({
               type: 'end' as const,
               subagent_type: status.agent,
               subagent_display: status.agent,
@@ -194,10 +195,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // 🔥 实时更新 currentMessage 的 internal_thoughts
         updateCurrentMessage(current => {
           if (!current) return null
-          const allThoughts = [...thoughts, newThought]
+          // ✅ 从 store 获取最新状态
+          const latestThoughts = useSSEStore.getState().thoughts
           return {
             ...current,
-            internal_thoughts: allThoughts.map(thought => ({
+            internal_thoughts: latestThoughts.map(thought => ({
               subagent: thought.agent,
               thought_type: thought.thought_type,
               content: thought.content,
@@ -210,6 +212,25 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.STREAM: {
         const streamEvent = event as StreamEvent
+
+        // 🔥 如果 currentMessage 尚未初始化（没有先收到 STATUS 事件），自动初始化
+        // 场景：chat 意图直接走 output_node → push_stream，没有 push_status
+        if (!messageIdRef.current) {
+          messageIdRef.current = `msg_${Date.now()}`
+          sessionIdRef.current = streamEvent.session_id || ''
+
+          setCurrentMessage({
+            id: messageIdRef.current,
+            role: 'assistant',
+            content: '',
+            timestamp: streamEvent.timestamp,
+            isStreaming: true,
+            session_id: sessionIdRef.current,
+            subagent_logs: [],
+          })
+
+          setIsStreaming(true)
+        }
 
         // 🔥 记录流式内容（用于时间线展示）
         const newStreamRecord = {
@@ -225,12 +246,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // 🔥 实时更新 currentMessage
         updateCurrentMessage(current => {
           if (!current) return null
-          const allRecords = [...streamRecords, newStreamRecord]
-          const accumulatedContent = allRecords.map(r => r.content).join('')
+          // ✅ 从 store 获取最新状态
+          const latestRecords = useSSEStore.getState().streamRecords
+          const latestContent = useSSEStore.getState().streamContent
           return {
             ...current,
-            content: accumulatedContent,
-            stream_records: allRecords
+            content: latestContent,
+            stream_records: latestRecords
           }
         })
 
@@ -330,15 +352,24 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.COMPLETE: {
         // 完成消息
-        if (currentMessage) {
+        // ✅ 从 store 获取最新的 currentMessage
+        const latestMessage = useSSEStore.getState().currentMessage
+
+        if (latestMessage) {
           // 🔥 从 COMPLETE 事件的 metadata 中提取 Token 统计
           const completeEvent = event as any
           const metadata = completeEvent.metadata || {}
 
+          // ✅ 从 store 获取最新状态
+          const latestStatuses = useSSEStore.getState().agentStatuses
+          const latestThoughts = useSSEStore.getState().thoughts
+          const latestRecords = useSSEStore.getState().streamRecords
+          const latestContent = useSSEStore.getState().streamContent
+
           const completedMessage: ChatMessage = {
-            ...currentMessage,
+            ...latestMessage,
             isStreaming: false,
-            content: streamContent || currentMessage.content,
+            content: latestContent || latestMessage.content,
             // 🔥 添加 Token 统计
             tokens_used: metadata.tokens_used || 0,
             prompt_tokens: metadata.prompt_tokens || 0,
@@ -347,7 +378,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             cache_hit_rate: metadata.cache_hit_rate || 0,
             tokens_saved: metadata.tokens_saved || 0,
             // 🔥 添加完整的元数据（包含 stream_records）
-            subagent_logs: agentStatuses.map(status => ({
+            subagent_logs: latestStatuses.map(status => ({
               type: 'end' as const,
               subagent_type: status.agent,
               subagent_display: status.agent,
@@ -355,13 +386,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               summary: status.content,
               timestamp: status.timestamp
             })),
-            internal_thoughts: thoughts.map(thought => ({
+            internal_thoughts: latestThoughts.map(thought => ({
               subagent: thought.agent,
               thought_type: thought.thought_type,
               content: thought.content,
               timestamp: thought.timestamp
             })),
-            stream_records: streamRecords.map(record => ({
+            stream_records: latestRecords.map(record => ({
               id: record.id,
               agent: record.agent,
               content: record.content,
@@ -407,7 +438,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       default:
         console.warn('[SSE] Unknown event type:', event.type)
     }
-  }, [currentMessage, streamContent, agentStatuses, thoughts, options])
+  }, [options])
 
   /**
    * 发送消息

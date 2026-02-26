@@ -272,23 +272,30 @@ function createFetchSSEClient(
       // sseOptions 没有 onConnect，所以不调用
 
       // 读取流
+      let buffer = ''
+      let currentEvent = ''
+      let currentData = ''
+
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
 
-        const chunk = decoder.decode(value, { stream: true })
-        const lines = chunk.split('\n')
-
-        let currentEvent = ''
-        let currentData = ''
+        // 将新数据追加到缓冲区
+        buffer += decoder.decode(value, { stream: true })
+        
+        // 按行分割（保留未完成的行在缓冲区）
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || '' // 最后一行可能不完整，保留在缓冲区
 
         for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            currentEvent = line.slice(7).trim()
-          } else if (line.startsWith('data: ')) {
-            currentData = line.slice(6).trim()
-            
-            // 解析并触发事件
+          const trimmedLine = line.trim()
+          
+          if (trimmedLine.startsWith('event: ')) {
+            currentEvent = trimmedLine.slice(7).trim()
+          } else if (trimmedLine.startsWith('data: ')) {
+            currentData = trimmedLine.slice(6).trim()
+          } else if (trimmedLine === '') {
+            // 空行表示一个完整的 SSE 消息结束
             if (currentData) {
               try {
                 const parsedData = JSON.parse(currentData)
@@ -306,6 +313,20 @@ function createFetchSSEClient(
             currentEvent = ''
             currentData = ''
           }
+        }
+      }
+
+      // 处理缓冲区中剩余的数据
+      if (currentData) {
+        try {
+          const parsedData = JSON.parse(currentData)
+          const sseEvent: AnySSEEvent = {
+            type: parsedData.type || currentEvent || EventType.STREAM,
+            ...parsedData
+          }
+          sseOptions.onEvent(sseEvent)
+        } catch (e) {
+          console.error('[SSE] Failed to parse final data:', e, 'Data:', currentData)
         }
       }
 
