@@ -23,6 +23,7 @@ from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
 from app.langgraph_agent.sse import SSEStreamService
+from app.langgraph_agent.task_state_manager import get_task_state_manager, TaskPhase
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,23 @@ session_lock_manager = SessionLockManager()
 
 router = APIRouter()
 
+
+@router.get("/task-status/{session_id}")
+async def get_task_status(
+    session_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取指定 session 的任务状态
+
+    前端重连后可主动 poll 一次获取当前 phase，
+    而不必依赖 SSE 历史。
+    """
+    task_mgr = get_task_state_manager()
+    record = task_mgr.get_dict(session_id)
+    if record is None:
+        return {"session_id": session_id, "phase": "idle", "awaiting_input": False}
+    return record
 
 @router.get("/chat/history")
 async def get_chat_history(
@@ -365,13 +383,69 @@ async def sse_event_generator(
         graph = get_agent_graph()
         config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
         
+        # 🔥 TaskStateManager: 注册新任务
+        task_mgr = get_task_state_manager()
+        task_mgr.update(
+            session_id,
+            phase=TaskPhase.ROUTING,
+            work_id=context_data.get('work_id', ''),
+        )
+        
+        # 🔥 检查是否有待恢复的中断（如细纲审核暂停）
+        input_data = initial_state
+        try:
+            graph_state = await graph.aget_state(config)
+            if graph_state and graph_state.next:
+                # 有待执行的节点 → 表示从 interrupt 恢复
+                logger.info(f"🔄 检测到中断恢复，待执行节点: {graph_state.next}")
+                logger.info(f"   用户新输入: {user_input[:80]}...")
+                
+                # 🔥 TaskStateManager: 标记恢复
+                task_mgr.set_resumed(session_id)
+                
+                # 🔥 修复：从 checkpoint 读取完整状态，只更新必要字段
+                # 保留 outline_scratchpad、draft_scratchpad、supervisor_history 等关键状态
+                current_state = graph_state.values
+                if current_state and "core" in current_state:
+                    # 只更新用户输入和上下文，保留所有 scratchpad 和历史记录
+                    current_state["core"]["user_input"] = user_input
+                    current_state["core"]["work_id"] = novel_context.work_id or context_data.get('work_id', '')
+                    current_state["core"]["novel_context"] = novel_context.model_dump() if hasattr(novel_context, 'model_dump') else {}
+                    
+                    # 🔥 关键：保留 outline_approved 状态（如果用户确认了细纲）
+                    if "确认" in user_input or "同意" in user_input or "ok" in user_input.lower():
+                        current_state["core"]["outline_approved"] = True
+                        logger.info("✅ 用户确认细纲，设置 outline_approved=True")
+                    
+                    resume_state = current_state
+                    logger.info(f"✅ 保留完整状态（outline_scratchpad={len(current_state['core'].get('outline_scratchpad', ''))} 字符）")
+                else:
+                    # 降级：如果无法读取状态，只更新基本字段
+                    resume_state = {
+                        "core": {
+                            "user_input": user_input,
+                            "work_id": novel_context.work_id or context_data.get('work_id', ''),
+                            "user_id": user_id,
+                            "session_id": session_id,
+                            "novel_context": novel_context.model_dump() if hasattr(novel_context, 'model_dump') else {},
+                        }
+                    }
+                    logger.warning("⚠️ 无法读取完整状态，使用降级方案")
+                
+                await graph.aupdate_state(config, resume_state)
+                input_data = None  # 传 None 让 LangGraph 从 checkpoint 恢复
+                logger.info(f"✅ 状态已更新（含 work_id={novel_context.work_id}），准备从中断处恢复")
+        except Exception as e:
+            logger.debug(f"检查中断状态失败（正常首次运行）: {e}")
+            input_data = initial_state
+        
         # 🔥 使用新的 SSEStreamService
         sse_service = SSEStreamService()
         
         # 流式执行并推送事件
         async for sse_message in sse_service.stream_graph_events(
             graph=graph,
-            input_data=initial_state,
+            input_data=input_data,
             config=config
         ):
             # 🔥 解析事件并收集数据
@@ -395,6 +469,7 @@ async def sse_event_generator(
                         "subagent_display": event_data.get("agent"),
                         "success": True,
                         "summary": event_data.get("content"),
+                        "content_type": event_data.get("metadata", {}).get("content_type", "text"),
                         "timestamp": event_data.get("timestamp")
                     })
                 elif event_type == 'thought' and event_data:
@@ -435,6 +510,9 @@ async def sse_event_generator(
             yield sse_message
         
         logger.info(f"✅ SSE 流结束: session={session_id}")
+        
+        # 🔥 TaskStateManager: 标记完成
+        task_mgr.set_completed(session_id)
         
         # 🔥 从 token_tracker 获取 Token 统计
         try:
