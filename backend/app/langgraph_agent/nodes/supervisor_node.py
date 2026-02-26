@@ -521,6 +521,26 @@ async def supervisor_node(
             context_needs=context_needs,
         )
         
+        # 🔥 TaskStateManager: 记录 dispatch 事件 + phase_intent
+        try:
+            from app.langgraph_agent.task_state_manager import get_task_state_manager
+            session_id = core.get("session_id", "")
+            if session_id and decision.next_worker != "FINISH":
+                task_mgr = get_task_state_manager()
+                task_mgr.update(
+                    session_id,
+                    current_worker=decision.next_worker,
+                    phase_intent=decision.instruction[:100] if decision.instruction else "",
+                    phase_summary=f"已完成 {len(supervisor_history)} 轮调度",
+                    scenario=decision.scenario,
+                )
+                task_mgr.log_event(
+                    session_id, "dispatch",
+                    f"{decision.next_worker}: {decision.instruction[:80]}"
+                )
+        except Exception as e:
+            logger.debug(f"TaskStateManager 更新失败（非关键）: {e}")
+        
         return updated_state
         
     except Exception as e:

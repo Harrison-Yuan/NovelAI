@@ -422,7 +422,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             logger.info(f"📦 使用已有 lore_scratchpad: {len(lore_context)} 字符")
         
         # 🔥 检测 outline 模式
-        is_outline_mode = "细纲" in instruction
+        is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
         
         # 🔥 确定 outline 来源：
         # - 正文模式 + 有已审核细纲 → 用 outline_scratchpad 作为 Guardrails
@@ -483,7 +483,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         success = bool(final_result)
         
         # 🔥 检测 outline 模式 vs 正文模式
-        is_outline_mode = "细纲" in instruction
+        is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
         target_scratchpad = "outline_scratchpad" if is_outline_mode else "draft_scratchpad"
         mode_label = "细纲" if is_outline_mode else "正文"
         
@@ -523,13 +523,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         if is_outline_mode:
             update_kwargs["outline_approved"] = False
             update_kwargs["consistency_feedback"] = ""
-            # 🔥 告知用户细纲已完成，系统即将暂停等待审核
-            await push_stream("Ghostwriter", f"\n\n📋 **细纲已生成** ({len(final_result)} 字)\n\n")
-            await push_stream("Ghostwriter", f"{final_result}\n\n")
-            await push_stream("Ghostwriter", "⏸️ **等待您审核** —— 请回复：\n")
-            await push_stream("Ghostwriter", "- `确认` / `好的` → 继续写正文\n")
-            await push_stream("Ghostwriter", "- `重写` / `重新生成` → 重新生成细纲\n")
-            await push_stream("Ghostwriter", "- 其他内容 → 视为修改意见，根据反馈调整细纲\n\n")
+            # 细纲推送和审核提示已移至 human_review_node（interrupt() 模式）
 
         if context_needs and not core.get("lore_scratchpad", "").strip() and lore_context:
             update_kwargs["lore_scratchpad"] = lore_context
@@ -1095,8 +1089,8 @@ def create_agent_graph() -> CompiledStateGraph:
     
     compiled_graph = workflow.compile(
         checkpointer=checkpointer,
-        # 🔥 启用 interrupt：细纲完成后暂停在 human_review，等待用户审核
-        interrupt_before=["human_review"],
+        # 🔥 Tier2: 不再使用 interrupt_before
+        # human_review_node 内部主动调用 interrupt() 暂停
         debug=True
     )
     

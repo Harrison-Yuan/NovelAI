@@ -17,7 +17,7 @@ Task State Manager - 任务状态注册表
 
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, List, Callable
 from datetime import datetime
 import asyncio
 
@@ -62,6 +62,9 @@ class TaskRecord:
     scenario: Optional[str] = None
     chapter_id: Optional[str] = None
     error_message: Optional[str] = None
+    phase_intent: str = ""           # 🆕 前瞻性："下一步做什么"（参考 Antigravity TaskStatus）
+    phase_summary: str = ""          # 🆕 累积性："已完成什么"（参考 Antigravity TaskSummary）
+    event_log: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 事件日志
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
 
     def to_dict(self) -> Dict[str, Any]:
@@ -75,8 +78,67 @@ class TaskRecord:
             "scenario": self.scenario,
             "chapter_id": self.chapter_id,
             "error_message": self.error_message,
+            "phase_intent": self.phase_intent,
+            "phase_summary": self.phase_summary,
+            "event_count": len(self.event_log),
             "updated_at": self.updated_at,
         }
+
+
+# ==================== 合法转换表 ====================
+# from_phase → {to_phase: guard_fn(record) -> bool}
+VALID_TRANSITIONS: Dict[TaskPhase, Dict[TaskPhase, Callable[[Optional[TaskRecord]], bool]]] = {
+    TaskPhase.IDLE: {
+        TaskPhase.ROUTING: lambda _: True,
+    },
+    TaskPhase.ROUTING: {
+        TaskPhase.GATHERING_CONTEXT: lambda _: True,
+        TaskPhase.GENERATING_OUTLINE: lambda _: True,
+        TaskPhase.GENERATING_DRAFT: lambda _: True,
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.GATHERING_CONTEXT: {
+        TaskPhase.GENERATING_OUTLINE: lambda _: True,
+        TaskPhase.GENERATING_DRAFT: lambda _: True,
+        TaskPhase.GATHERING_CONTEXT: lambda _: True,  # 多轮查询
+        TaskPhase.DESIGNING: lambda _: True,
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.GENERATING_OUTLINE: {
+        TaskPhase.AWAITING_OUTLINE_REVIEW: lambda _: True,
+        TaskPhase.GATHERING_CONTEXT: lambda _: True,  # 回退查资料
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.AWAITING_OUTLINE_REVIEW: {
+        TaskPhase.GENERATING_DRAFT: lambda _: True,    # 确认 → 正文
+        TaskPhase.GENERATING_OUTLINE: lambda _: True,  # 重写
+        TaskPhase.COMPLETED: lambda _: True,           # 跳过
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.GENERATING_DRAFT: {
+        TaskPhase.POLISHING: lambda _: True,
+        TaskPhase.APPLYING: lambda _: True,
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.DESIGNING: {
+        TaskPhase.GENERATING_OUTLINE: lambda _: True,
+        TaskPhase.GENERATING_DRAFT: lambda _: True,
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.POLISHING: {
+        TaskPhase.APPLYING: lambda _: True,
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+    TaskPhase.APPLYING: {
+        TaskPhase.COMPLETED: lambda _: True,
+        TaskPhase.ERROR: lambda _: True,
+    },
+}
 
 
 class TaskStateManager:
@@ -199,6 +261,70 @@ class TaskStateManager:
             r.to_dict() for r in self._registry.values()
             if r.phase not in (TaskPhase.IDLE, TaskPhase.COMPLETED, TaskPhase.ERROR)
         ]
+
+    def log_event(
+        self,
+        session_id: str,
+        event_type: str,
+        details: str = "",
+    ):
+        """记录事件到日志
+        
+        event_type: dispatch / complete / interrupt / resume / error / transition
+        """
+        record = self._registry.get(session_id)
+        if record is None:
+            return
+        record.event_log.append({
+            "ts": datetime.now().isoformat(),
+            "type": event_type,
+            "phase": record.phase.value,
+            "worker": record.current_worker,
+            "details": details[:200],
+        })
+        # 控制日志大小（保留最近 100 条）
+        if len(record.event_log) > 100:
+            record.event_log = record.event_log[-100:]
+
+    def transition(
+        self,
+        session_id: str,
+        to_phase: TaskPhase,
+        trigger: str = "",
+        **kwargs,
+    ) -> Optional[TaskRecord]:
+        """带 Guard 的状态转换
+        
+        Args:
+            session_id: 会话 ID
+            to_phase: 目标阶段
+            trigger: 触发原因（记入事件日志）
+            **kwargs: 传给 update 的额外参数
+        """
+        record = self._registry.get(session_id)
+        from_phase = record.phase if record else TaskPhase.IDLE
+
+        allowed = VALID_TRANSITIONS.get(from_phase, {})
+        if to_phase not in allowed:
+            logger.warning(
+                f"⛔ TaskState [{session_id[:12]}]: "
+                f"非法转换 {from_phase.value} → {to_phase.value} (trigger={trigger})"
+            )
+            # 降级：仍然允许转换（不强制阻止），但记录 warning
+            self.log_event(session_id, "invalid_transition",
+                           f"{from_phase.value}→{to_phase.value} trigger={trigger}")
+
+        result = self.update(session_id, phase=to_phase, **kwargs)
+        self.log_event(session_id, "transition",
+                       f"{from_phase.value}→{to_phase.value} trigger={trigger}")
+        return result
+
+    def get_events(self, session_id: str, limit: int = 50) -> list:
+        """获取事件日志（最近 N 条）"""
+        record = self._registry.get(session_id)
+        if record is None:
+            return []
+        return record.event_log[-limit:]
 
 
 # ==================== 全局单例 ====================

@@ -76,6 +76,17 @@ async def get_task_status(
         return {"session_id": session_id, "phase": "idle", "awaiting_input": False}
     return record
 
+
+@router.get("/task-events/{session_id}")
+async def get_task_events(
+    session_id: str,
+    limit: int = Query(50, description="返回事件数量"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取指定 session 的任务事件日志"""
+    task_mgr = get_task_state_manager()
+    return {"session_id": session_id, "events": task_mgr.get_events(session_id, limit)}
+
 @router.get("/chat/history")
 async def get_chat_history(
     work_id: str = Query(..., description="作品ID"),
@@ -403,38 +414,13 @@ async def sse_event_generator(
                 # 🔥 TaskStateManager: 标记恢复
                 task_mgr.set_resumed(session_id)
                 
-                # 🔥 修复：从 checkpoint 读取完整状态，只更新必要字段
-                # 保留 outline_scratchpad、draft_scratchpad、supervisor_history 等关键状态
-                current_state = graph_state.values
-                if current_state and "core" in current_state:
-                    # 只更新用户输入和上下文，保留所有 scratchpad 和历史记录
-                    current_state["core"]["user_input"] = user_input
-                    current_state["core"]["work_id"] = novel_context.work_id or context_data.get('work_id', '')
-                    current_state["core"]["novel_context"] = novel_context.model_dump() if hasattr(novel_context, 'model_dump') else {}
-                    
-                    # 🔥 关键：保留 outline_approved 状态（如果用户确认了细纲）
-                    if "确认" in user_input or "同意" in user_input or "ok" in user_input.lower():
-                        current_state["core"]["outline_approved"] = True
-                        logger.info("✅ 用户确认细纲，设置 outline_approved=True")
-                    
-                    resume_state = current_state
-                    logger.info(f"✅ 保留完整状态（outline_scratchpad={len(current_state['core'].get('outline_scratchpad', ''))} 字符）")
-                else:
-                    # 降级：如果无法读取状态，只更新基本字段
-                    resume_state = {
-                        "core": {
-                            "user_input": user_input,
-                            "work_id": novel_context.work_id or context_data.get('work_id', ''),
-                            "user_id": user_id,
-                            "session_id": session_id,
-                            "novel_context": novel_context.model_dump() if hasattr(novel_context, 'model_dump') else {},
-                        }
-                    }
-                    logger.warning("⚠️ 无法读取完整状态，使用降级方案")
-                
-                await graph.aupdate_state(config, resume_state)
-                input_data = None  # 传 None 让 LangGraph 从 checkpoint 恢复
-                logger.info(f"✅ 状态已更新（含 work_id={novel_context.work_id}），准备从中断处恢复")
+                # 🔥 Tier2: 使用 Command(resume=) 恢复
+                # user_input 会直接传给 interrupt() 的返回值
+                # 无需 aupdate_state，无需手动注入 work_id/novel_context
+                # checkpoint 中的完整状态自动保留
+                from langgraph.types import Command
+                input_data = Command(resume=user_input)
+                logger.info(f"✅ 使用 Command(resume=) 恢复，用户输入将直接传给 interrupt()")
         except Exception as e:
             logger.debug(f"检查中断状态失败（正常首次运行）: {e}")
             input_data = initial_state

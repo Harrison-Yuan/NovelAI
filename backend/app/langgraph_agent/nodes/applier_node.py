@@ -21,15 +21,17 @@ logger = get_logger(__name__)
 
 
 def generate_editor_updates(
-    subagent_results: List[Dict[str, Any]],
+    state: AgentState,
     review_status: str,
     review_feedback: str = None
 ) -> List[Dict[str, Any]]:
     """
     生成编辑器更新操作列表
     
+    🔥 修复：直接从 scratchpad 读取内容，而不是依赖 subagent_results
+    
     Args:
-        subagent_results: Subagent 执行结果
+        state: 完整的 Agent 状态
         review_status: 审核状态
         review_feedback: 用户反馈
         
@@ -40,44 +42,53 @@ def generate_editor_updates(
         logger.info("❌ 用户拒绝，不应用任何变更")
         return []
     
+    core = state["core"]
+    runtime_state = state.get("runtime", {})
     updates = []
     
-    for result in subagent_results:
-        if not result.get("success"):
-            continue  # 跳过失败的步骤
+    # 🔥 优先级：polisher_scratchpad > draft_scratchpad
+    # 如果有润色稿，使用润色稿；否则使用草稿
+    content = core.get("polisher_scratchpad", "").strip()
+    source = "polisher"
+    
+    if not content:
+        content = core.get("draft_scratchpad", "").strip()
+        source = "draft"
+    
+    if content:
+        # 🔥 从 runtime 或 subagent_results 中提取 chapter_id
+        chapter_id = None
+        chapter_meta = runtime_state.get("chapter_meta")
         
-        step_type = result.get("type")
-        step_result = result.get("result")
+        if chapter_meta and isinstance(chapter_meta, dict):
+            chapter_id = chapter_meta.get("chapter_id")
+            logger.info(f"📖 从 runtime.chapter_meta 提取 chapter_id: {chapter_id}")
         
-        # 根据步骤类型生成相应的编辑器操作
-        if step_type == "generation":
-            # 生成类型：创建或更新内容
-            if isinstance(step_result, dict):
-                # 🔥 支持 draft_text 字段（Ghostwriter 输出）
-                content = step_result.get("content") or step_result.get("draft_text", "")
-                chapter_id = step_result.get("chapter_id")
-                
-                if content and chapter_id:
-                    updates.append({
-                        "action": "update_chapter",
-                        "chapter_id": chapter_id,
-                        "content": content,
-                        "metadata": step_result.get("metadata", {})
-                    })
-                elif content:
-                    # 有内容但无 chapter_id，记录警告
-                    logger.warning(f"⚠️ generation 结果有内容但无 chapter_id")
+        # 降级：从 subagent_results 中查找
+        if not chapter_id:
+            subagent_results = core.get("subagent_results", [])
+            for result in reversed(subagent_results):
+                if result.get("success") and result.get("type") in ["generation", "outline"]:
+                    step_result = result.get("result")
+                    if isinstance(step_result, dict):
+                        chapter_id = step_result.get("chapter_id")
+                        if chapter_id:
+                            logger.info(f"📖 从 subagent_results 提取 chapter_id: {chapter_id}")
+                            break
         
-        elif step_type == "editing":
-            # 编辑类型：修改现有内容
-            if isinstance(step_result, dict):
-                updates.append({
-                    "action": "edit_content",
-                    "target_id": step_result.get("target_id"),
-                    "changes": step_result.get("changes", [])
-                })
-        
-        # query 和 consistency 类型通常不需要编辑器操作
+        if chapter_id:
+            updates.append({
+                "action": "update_chapter",
+                "chapter_id": chapter_id,
+                "content": content,
+                "source": source,
+                "word_count": len(content)
+            })
+            logger.info(f"📝 准备写入章节: {chapter_id} ({len(content)} 字，来源: {source})")
+        else:
+            logger.warning(f"⚠️ 有内容 ({len(content)} 字) 但无法提取 chapter_id，无法写入文件")
+    else:
+        logger.info("ℹ️ 没有需要写入的内容 (draft_scratchpad 和 polisher_scratchpad 都为空)")
     
     logger.info(f"📝 生成 {len(updates)} 个编辑器操作")
     return updates
@@ -234,9 +245,9 @@ async def applier_node(
     # 推送状态
     await push_status("Supervisor", "正在应用变更...", phase="applying")
     
-    # 生成编辑器更新
+    # 🔥 生成编辑器更新（传入完整 state）
     editor_updates = generate_editor_updates(
-        subagent_results,
+        state,
         review_status,
         review_feedback
     )
