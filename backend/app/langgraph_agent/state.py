@@ -44,7 +44,6 @@ class CreationPhase(str, Enum):
 
 class NovelContext(BaseModel):
     """小说上下文信息"""
-    work_id: Optional[str] = Field(None, description="作品ID")
     user_id: str = Field(..., description="用户ID（6位UUID字符串）")
     current_chapter: Optional[str] = Field(None, description="当前章节ID (6位UUID)")
     current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
@@ -92,10 +91,9 @@ class CoreState(TypedDict, total=False):
     
     字段数: 19个
     """
-    # ==================== 会话标识 (3个) ====================
+    # ==================== 会话标识 (2个) ====================
     user_id: str  # 6位UUID
     session_id: str
-    work_id: Optional[str]  # 单一work_id来源,从context提取
     
     # ==================== 输入输出 (2个) ====================
     user_input: str
@@ -331,14 +329,12 @@ def create_initial_state(
         context = NovelContext(user_id=user_id)
     
     context_dict = context.dict()
-    work_id = context_dict.get("work_id")
     
     return AgentState(
         core=CoreState(
             # 会话标识
             user_id=user_id,
             session_id=session_id,
-            work_id=work_id,
             
             # 输入输出
             user_input=user_input,

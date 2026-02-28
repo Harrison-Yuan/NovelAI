@@ -368,7 +368,6 @@ async def sse_event_generator(
         
         # 🔥 构建小说上下文
         novel_context = NovelContext(
-            work_id=context_data.get('work_id', ''),
             user_id=user_id,
             current_chapter=context_data.get('current_chapter'),
             current_position=context_data.get('current_position'),
@@ -399,7 +398,6 @@ async def sse_event_generator(
         task_mgr.update(
             session_id,
             phase=TaskPhase.ROUTING,
-            work_id=context_data.get('work_id', ''),
         )
         
         # 🔥 检查是否有待恢复的中断（如细纲审核暂停）

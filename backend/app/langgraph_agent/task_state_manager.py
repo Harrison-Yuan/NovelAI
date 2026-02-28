@@ -58,10 +58,6 @@ class TaskRecord:
     current_worker: Optional[str] = None
     progress: int = 0                # 0-100
     awaiting_input: bool = False     # True = graph 已 interrupt，等待用户
-    work_id: str = ""
-    scenario: Optional[str] = None
-    chapter_id: Optional[str] = None
-    error_message: Optional[str] = None
     phase_intent: str = ""           # 🆕 前瞻性："下一步做什么"（参考 Antigravity TaskStatus）
     phase_summary: str = ""          # 🆕 累积性："已完成什么"（参考 Antigravity TaskSummary）
     event_log: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 事件日志
@@ -74,7 +70,6 @@ class TaskRecord:
             "current_worker": self.current_worker,
             "progress": self.progress,
             "awaiting_input": self.awaiting_input,
-            "work_id": self.work_id,
             "scenario": self.scenario,
             "chapter_id": self.chapter_id,
             "error_message": self.error_message,
@@ -174,10 +169,11 @@ class TaskStateManager:
         phase: Optional[TaskPhase] = None,
         current_worker: Optional[str] = None,
         progress: Optional[int] = None,
-        work_id: Optional[str] = None,
         scenario: Optional[str] = None,
         chapter_id: Optional[str] = None,
         error_message: Optional[str] = None,
+        phase_intent: Optional[str] = None,
+        phase_summary: Optional[str] = None,
     ) -> TaskRecord:
         """更新或创建任务记录"""
         record = self._registry.get(session_id)
@@ -195,8 +191,6 @@ class TaskStateManager:
                 record.phase = WORKER_PHASE_MAP[current_worker]
         if progress is not None:
             record.progress = min(max(progress, 0), 100)
-        if work_id is not None:
-            record.work_id = work_id
         if scenario is not None:
             record.scenario = scenario
         if chapter_id is not None:
