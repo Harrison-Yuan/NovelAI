@@ -1,49 +1,65 @@
 """
-Ghostwriter 子图定义 - Reflection 模式
+Ghostwriter 子图定义 - 直出模式 + 字数检查
 
-拓扑：draft → critic → [refine → critic] → output
+拓扑：draft → check_word_count → [retry_draft] → output
 
-🔥 恢复 critic-refine 循环：
-- 确保生成内容符合字数要求（3000字左右）
-- 质量评分机制（6维度评分）
-- 最多3轮迭代优化
-- 评分>=85分或达到最大迭代次数后输出
+🔥 设计理念：
+- 同模型自评效果有限（质量评分不可靠）
+- 只做字数检查：如果字数严重不足（<60%），重试1次
+- 质量把控交给 human_review（用户审核细纲）和 Polisher（可选润色）
 """
 
 from langgraph.graph import StateGraph, END, START
 from app.langgraph_agent.subagents.states import GhostwriterState
 from app.langgraph_agent.subagents.ghostwriter.nodes import (
-    draft_node, critic_node, refine_node, output_node, should_refine
+    draft_node, output_node
 )
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 
+def should_retry_draft(state: GhostwriterState) -> str:
+    """检查字数是否需要重试"""
+    import re
+    draft = state.get("draft", "")
+    target_word_count = state.get("target_word_count", 3000)
+    iteration = state.get("iteration", 0)
+    max_iterations = 2  # 最多重试1次（总共2轮）
+    
+    # 统计中文字数
+    chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
+    actual_word_count = len(chinese_chars)
+    
+    # 如果字数严重不足（<60%）且未达最大迭代次数，重试
+    if actual_word_count < target_word_count * 0.6 and iteration < max_iterations:
+        logger.warning(f"⚠️ 字数不足 {actual_word_count}/{target_word_count}，重试第 {iteration} 次")
+        return "draft"  # 重新生成
+    else:
+        logger.info(f"✅ 字数检查通过或已达最大重试次数，输出结果")
+        return "output"
+
+
 def create_ghostwriter_graph():
-    """创建 Ghostwriter 子图 - Reflection 模式（draft → critic → refine → output）"""
+    """创建 Ghostwriter 子图 - 直出模式 + 字数检查"""
     builder = StateGraph(GhostwriterState)
 
     builder.add_node("draft", draft_node)
-    builder.add_node("critic", critic_node)
-    builder.add_node("refine", refine_node)
     builder.add_node("output", output_node)
 
     builder.add_edge(START, "draft")
-    builder.add_edge("draft", "critic")
     builder.add_conditional_edges(
-        "critic",
-        should_refine,
+        "draft",
+        should_retry_draft,
         {
-            "refine": "refine",
-            "output": "output"
+            "draft": "draft",  # 字数不足，重试
+            "output": "output"  # 字数OK或已重试，输出
         }
     )
-    builder.add_edge("refine", "critic")
     builder.add_edge("output", END)
 
     compiled = builder.compile()
-    logger.info("✅ Ghostwriter 子图创建完成 (Reflection: draft → critic → refine → output)")
+    logger.info("✅ Ghostwriter 子图创建完成 (直出+字数检查: draft → check → output)")
     return compiled
 
 

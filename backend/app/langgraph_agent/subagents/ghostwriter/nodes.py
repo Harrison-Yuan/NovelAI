@@ -342,7 +342,6 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     import re
     
     draft = state.get("draft", "")
-    critic_score = state.get("critic_score", 0)
     iteration = state.get("iteration", 0)
     target_word_count = state.get("target_word_count", 3000)
     
@@ -350,16 +349,16 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
     actual_word_count = len(chinese_chars)
 
-    logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），评分 {critic_score}，{iteration} 轮")
+    logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），{iteration} 轮")
     
     # 🔥 流式推送创作结果
     await push_stream("Ghostwriter", f"\n\n✍️ **创作完成**\n\n")
-    await push_stream("Ghostwriter", f"📊 评分: {critic_score}/100 | 字数: {actual_word_count}/{target_word_count} | 迭代: {iteration} 轮\n\n")
+    await push_stream("Ghostwriter", f"📊 字数: {actual_word_count}/{target_word_count} | 尝试: {iteration} 次\n\n")
     await push_stream("Ghostwriter", f"---\n\n{draft}\n\n")
     
     await push_thought(
         "Ghostwriter",
-        f"创作完成：{actual_word_count} 字（目标 {target_word_count}），评分 {critic_score}/100，经过 {iteration} 轮迭代"
+        f"创作完成：{actual_word_count} 字（目标 {target_word_count}），尝试 {iteration} 次"
     )
     return {"final_result": draft}
 
