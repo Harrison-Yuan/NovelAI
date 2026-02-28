@@ -228,16 +228,17 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 
 ## 🤔 决策思路
 1. **优先检查 Scratchpad**：看看专家已经产出了什么资料
-   - 如果 Polisher 已有润色稿 → 必须返回 FINISH
-   - 如果 Ghostwriter 已有初稿且用户只要求创作 → 可以返回 FINISH 或调用 Polisher 一次
+   - 如果 Polisher 已有润色稿 → 调用 IDEEditor 写入文件，然后返回 FINISH
+   - 如果 Ghostwriter 已有初稿且用户只要求创作 → 调用 IDEEditor 写入文件，然后返回 FINISH（或先调用 Polisher 润色一次）
    - 如果 Architect 已有大纲 → 不需要再设计，直接用
    - 如果 LoreKeeper 已有资料 → 不需要再查询，直接用
    - ⚠️ **如果章节细纲显示"✅ 已通过校验"** → 说明细纲已完成且用户已确认，**必须直接写正文，不要重新生成细纲！**
 2. **分析当前状态**：用户想要什么？已经完成了什么？还缺什么？
 3. **检查完成条件**（优先判断）：
    - 如果是**查询任务**：LoreKeeper 已经查询到信息 → 返回 FINISH
-   - 如果是**创作任务**：Ghostwriter 已经生成内容 → 返回 FINISH（或调用 Polisher 润色一次）
-   - 如果 Polisher 已经润色过 → 返回 FINISH（不要重复润色）
+   - 如果是**创作任务**：Ghostwriter 已经生成内容 → **必须先调用 IDEEditor 写入文件**，然后返回 FINISH
+   - 如果 Polisher 已经润色过 → **必须先调用 IDEEditor 写入文件**，然后返回 FINISH
+   - 如果 IDEEditor 已经写入文件 → 返回 FINISH
    - 如果同一个专家被调用超过 2 次 → 返回 FINISH
 4. **检查失败情况**：如果某个专家失败了，分析原因：
    - 查询失败 → 可能信息不存在，换个思路或直接创作
@@ -248,7 +249,15 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
    - 如果需要生成内容 → 调用 Ghostwriter
    - 如果需要设计结构 → 调用 Architect
    - 如果需要优化文本 → 调用 Polisher（只调用一次）
+   - 如果内容已生成但未写入文件 → 调用 IDEEditor 写入文件
 6. **给出明确指令**：告诉专家具体要做什么（不是"帮我查一下"，而是"查询第201章的内容"）
+
+## ⚠️ 重要：创作任务必须写入文件！
+**所有创作任务（续写、重写、新建章节）完成后，必须调用 IDEEditor 写入文件！**
+- Ghostwriter 生成内容后 → 调用 IDEEditor 写入 draft_scratchpad 到章节文件
+- Polisher 润色完成后 → 调用 IDEEditor 写入 polisher_scratchpad 到章节文件
+- 指令示例："将 draft_scratchpad 中的第204章内容写入文件 chapters/chapter_00204.md"
+- **不要在内容未写入文件的情况下返回 FINISH！**
 
 ## 📝 创作任务的 Plan-and-Execute 流程（必须遵守！）
 
