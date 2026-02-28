@@ -112,20 +112,30 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
 
     try:
         # 🔥 根据目标字数动态调整 max_tokens（中文约 1.5 tokens/字）
-        max_tokens = min(int(target_word_count * 2), 8000)
+        # 为了确保生成足够的内容，给予更大的token空间
+        max_tokens = min(int(target_word_count * 2.5), 12000)
         
         response = await llm.chat(messages, temperature=0.8, max_tokens=max_tokens)
         draft = response.content.strip()
-        word_count = len(draft)
+        
+        # 统计中文字数（更准确）
+        import re
+        chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
+        word_count = len(chinese_chars)
+        total_chars = len(draft)
         
         # 检查字数是否符合要求
         deviation = abs(word_count - target_word_count) / target_word_count
-        if deviation > 0.2:  # 超出20%
+        if deviation > 0.3:  # 超出30%
             logger.warning(f"⚠️ 字数偏差较大: 目标 {target_word_count} 字，实际 {word_count} 字（偏差 {deviation:.0%}）")
+            # 如果字数严重不足（少于50%），标记需要重写
+            if word_count < target_word_count * 0.5:
+                logger.error(f"❌ 字数严重不足: {word_count}/{target_word_count}，需要重新生成")
+                await push_thought("Ghostwriter", f"⚠️ 字数不足（{word_count}/{target_word_count}），需要扩写")
 
-        logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 字符（目标 {target_word_count}）")
+        logger.info(f"✅ Ghostwriter [draft] 完成，{word_count} 中文字（总字符 {total_chars}，目标 {target_word_count}）")
         await push_thought("Ghostwriter", f"初稿完成，{word_count} 字（目标 {target_word_count}）")
-        return {"draft": draft, "iteration": iteration + 1}
+        return {"draft": draft, "iteration": iteration + 1, "target_word_count": target_word_count}
     except Exception as e:
         logger.error(f"❌ Ghostwriter [draft] 失败: {e}")
         return {"draft": f"创作失败: {str(e)}", "iteration": iteration + 1}
@@ -146,9 +156,29 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
     lore_context = state.get("lore_context", "")  # 🔥 角色与设定参考
     novel_context = state.get("novel_context", {})
     iteration = state.get("iteration", 0)
+    target_word_count = state.get("target_word_count", 3000)  # 🔥 获取目标字数
 
     logger.info(f"🔍 Ghostwriter [critic]: 第 {iteration} 轮审稿...")
     await push_thought("Ghostwriter", f"第 {iteration} 轮：正在审视初稿质量...")
+
+    # 🔥 统计实际中文字数
+    import re
+    chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
+    actual_word_count = len(chinese_chars)
+    
+    # 🔥 字数检查：如果严重不足，直接要求重写
+    word_count_ratio = actual_word_count / target_word_count
+    if word_count_ratio < 0.6:  # 少于60%
+        logger.warning(f"⚠️ 字数严重不足: {actual_word_count}/{target_word_count} ({word_count_ratio:.0%})")
+        await push_thought("Ghostwriter", f"字数不足（{actual_word_count}/{target_word_count}），需要扩写")
+        
+        # 返回低分，强制进入refine
+        return {
+            "critic_score": 50,
+            "critic_feedback": f"## 问题\n- 字数严重不足：实际 {actual_word_count} 字，目标 {target_word_count} 字，仅完成 {word_count_ratio:.0%}\n- 需要大幅扩写内容，补充更多细节、对话和场景描写",
+            "_critic_issues": [f"字数不足：{actual_word_count}/{target_word_count}，需要扩写至目标字数"],
+            "_critic_strengths": []
+        }
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -238,6 +268,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     critic_feedback = state.get("critic_feedback", "")
     novel_context = state.get("novel_context", {})
     iteration = state.get("iteration", 0)
+    target_word_count = state.get("target_word_count", 3000)  # 🔥 获取目标字数
 
     # 提取 issues 和 strengths（从内部字段或从 feedback 中）
     issues = state.get("_critic_issues", [])
@@ -245,6 +276,18 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
     logger.info(f"✏️ Ghostwriter [refine]: 第 {iteration} 轮修改，{len(issues)} 个问题...")
     await push_thought("Ghostwriter", f"第 {iteration} 轮：正在修改 {len(issues)} 个问题...")
+
+    # 🔥 检查是否需要扩写
+    import re
+    chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
+    current_word_count = len(chinese_chars)
+    needs_expansion = current_word_count < target_word_count * 0.8
+    
+    if needs_expansion:
+        logger.info(f"📝 需要扩写: {current_word_count} → {target_word_count} 字")
+        expansion_instruction = f"\n\n⚠️ **重要**: 当前字数 {current_word_count} 字，需要扩写至 {target_word_count} 字左右。请通过以下方式扩充内容：\n- 增加更多对话和人物互动\n- 补充场景细节和环境描写\n- 展开人物内心活动\n- 添加更多动作和情节推进\n"
+    else:
+        expansion_instruction = ""
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -256,26 +299,34 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
         outline=outline[:2000] if outline else "（无大纲参照）",
         draft=draft[:8000]
     )
+    
+    # 🔥 添加扩写指令
+    refine_prompt += expansion_instruction
 
     messages = [
         Message(role="system", content=refine_prompt),
-        Message(role="user", content="请输出修改后的完整正文。")
+        Message(role="user", content=f"请输出修改后的完整正文。{f'目标字数: {target_word_count} 字' if needs_expansion else ''}")
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.6, max_tokens=6000)
+        # 🔥 如果需要扩写，增加max_tokens
+        max_tokens = min(int(target_word_count * 2.5), 12000) if needs_expansion else 6000
+        
+        response = await llm.chat(messages, temperature=0.6, max_tokens=max_tokens)
         refined = response.content.strip()
 
-        # 字数变化检查
+        # 字数统计
+        refined_chinese = re.findall(r'[\u4e00-\u9fff]', refined)
+        refined_word_count = len(refined_chinese)
         original_len = len(draft)
         refined_len = len(refined)
         change_ratio = abs(refined_len - original_len) / max(original_len, 1)
 
-        if change_ratio > 0.30:
-            logger.warning(f"⚠️ 字数变化过大: {original_len} → {refined_len} ({change_ratio:.0%})")
+        if change_ratio > 0.50:
+            logger.warning(f"⚠️ 字数变化过大: {current_word_count} → {refined_word_count} 字 ({change_ratio:.0%})")
 
-        logger.info(f"✅ Ghostwriter [refine] 完成，{refined_len} 字符（原 {original_len}，变化 {change_ratio:.0%}）")
-        await push_thought("Ghostwriter", f"修改完成，{refined_len} 字（变化 {change_ratio:.0%}）")
+        logger.info(f"✅ Ghostwriter [refine] 完成，{refined_word_count} 字（原 {current_word_count}，目标 {target_word_count}）")
+        await push_thought("Ghostwriter", f"修改完成，{refined_word_count} 字（目标 {target_word_count}）")
         
         # 🔥 关键修复：递增 iteration，防止死循环
         return {"draft": refined, "iteration": iteration + 1}
@@ -288,21 +339,27 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     """Output 节点：输出最终结果"""
     from app.langgraph_agent.sse import push_stream
+    import re
     
     draft = state.get("draft", "")
     critic_score = state.get("critic_score", 0)
     iteration = state.get("iteration", 0)
+    target_word_count = state.get("target_word_count", 3000)
+    
+    # 统计中文字数
+    chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
+    actual_word_count = len(chinese_chars)
 
-    logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{len(draft)} 字，评分 {critic_score}，{iteration} 轮")
+    logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），评分 {critic_score}，{iteration} 轮")
     
     # 🔥 流式推送创作结果
     await push_stream("Ghostwriter", f"\n\n✍️ **创作完成**\n\n")
-    await push_stream("Ghostwriter", f"📊 评分: {critic_score}/100 | 字数: {len(draft)} | 迭代: {iteration} 轮\n\n")
+    await push_stream("Ghostwriter", f"📊 评分: {critic_score}/100 | 字数: {actual_word_count}/{target_word_count} | 迭代: {iteration} 轮\n\n")
     await push_stream("Ghostwriter", f"---\n\n{draft}\n\n")
     
     await push_thought(
         "Ghostwriter",
-        f"创作完成：{len(draft)} 字，评分 {critic_score}/100，经过 {iteration} 轮迭代"
+        f"创作完成：{actual_word_count} 字（目标 {target_word_count}），评分 {critic_score}/100，经过 {iteration} 轮迭代"
     )
     return {"final_result": draft}
 
