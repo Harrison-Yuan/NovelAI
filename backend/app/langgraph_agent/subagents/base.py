@@ -19,8 +19,9 @@ logger = get_logger(__name__)
 
 
 class SubagentType(str, Enum):
-    """Subagent 类型枚举 - 四个专家系统"""
+    """Subagent 类型枚举 - 五个专家系统"""
     ARCHITECT = "architect"           # 结构与大纲专家
     LORE_KEEPER = "lore_keeper"       # 知识管理专家
     GHOSTWRITER = "ghostwriter"       # 剧情写作专家
     POLISHER = "polisher"             # 风格润色专家
+    IDE_EDITOR = "ide_editor"         # IDE/文件操作专家

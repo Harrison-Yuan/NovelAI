@@ -143,6 +143,7 @@ class CoreState(TypedDict, total=False):
     architect_scratchpad: str      # Architect 输出：大纲/结构设计/节拍表
     draft_scratchpad: str          # Ghostwriter 输出：初稿/正文
     polisher_scratchpad: str       # Polisher 输出：润色后的文本
+    ide_editor_scratchpad: Dict[str, Any]  # 🔥 IDEEditor 输出：{success, chapter_id, is_new, word_count}
     
     # ==================== 🔥 Plan-and-Execute 一致性校验 ====================
     outline_scratchpad: str        # Ghostwriter 输出：章节细纲（100-300字事件列表）
@@ -375,6 +376,7 @@ def create_initial_state(
             architect_scratchpad="",
             draft_scratchpad="",
             polisher_scratchpad="",
+            ide_editor_scratchpad={},
             
             # Plan-and-Execute 一致性校验
             outline_scratchpad="",

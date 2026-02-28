@@ -413,18 +413,24 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
           // 🔥 检测 chapter_written 通知，自动刷新前端章节
           if (metadata.chapter_written) {
-            const { chapter_id } = metadata.chapter_written
+            const { chapter_id, is_new } = metadata.chapter_written
             if (chapter_id) {
-              console.log('[SSE] 📡 检测到章节写入，刷新章节:', chapter_id)
+              console.log('[SSE] 📡 检测到章节写入，刷新章节:', chapter_id, '是否新建:', is_new)
               import('@/stores/novel.store').then(({ useNovelStore }) => {
-                useNovelStore.getState().refreshChapter(chapter_id)
+                if (is_new) {
+                  // 新建章节 → 重新加载完整章节列表
+                  useNovelStore.getState().refreshChapterList()
+                } else {
+                  // 更新现有章节 → 只刷新该章节内容
+                  useNovelStore.getState().refreshChapter(chapter_id)
+                }
               }).catch(err => {
                 console.error('[SSE] 刷新章节失败:', err)
               })
             }
           }
 
-          // 通知消息完成
+          // 通知消息完成（携带 inline_results 以便前端在历史重载时可以保留结果卡片）
           if (options.onMessageComplete) {
             options.onMessageComplete(completedMessage)
           }

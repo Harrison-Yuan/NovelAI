@@ -28,7 +28,6 @@ from app.langgraph_agent.sse import (
     push_stream,
     push_status,
     push_thought,
-    push_artifact
 )
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -51,12 +50,13 @@ class WorkerType(str, Enum):
     GHOSTWRITER = "Ghostwriter"      # 正文写作
     ARCHITECT = "Architect"          # 大纲设计
     POLISHER = "Polisher"            # 润色检查
+    IDE_EDITOR = "IDEEditor"         # 🔥 IDE/文件操作
     FINISH = "FINISH"                # 任务完成
 
 
 class SupervisorDecision(BaseModel):
     """Supervisor 的决策输出（结构化）"""
-    next_worker: Literal["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "FINISH"] = Field(
+    next_worker: Literal["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "IDEEditor", "FINISH"] = Field(
         ...,
         description="下一步交给哪个专家执行，或 FINISH 表示任务完成"
     )
@@ -91,6 +91,7 @@ WORKER_TO_NODE = {
     "Ghostwriter": "sub_ghostwriter",
     "Architect": "sub_architect",
     "Polisher": "sub_polisher",
+    "IDEEditor": "sub_ide_editor",      # 🔥 新增
     "FINISH": "output"  # 完成时进入输出节点
 }
 
@@ -484,11 +485,8 @@ async def supervisor_node(
         if decision.next_worker == "FINISH":
             logger.info("✅ Supervisor 判断任务已完成")
             await push_stream("Supervisor", "\n\n✅ **任务执行完成**，正在准备结果...\n")
-            
-            # 🔥 自动写入章节文件（如果有创作内容）
-            write_result = await _auto_write_chapter_on_finish(state, decision)
-            if write_result:
-                await push_stream("Supervisor", write_result["message"])
+            # 🔥 不再在 FINISH 分支内直接写入文件
+            # 文件写入统一由 sub_ide_editor_node → applier_node 路由处理
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -585,7 +583,7 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                 "properties": {
                     "next_worker": {
                         "type": "string",
-                        "enum": ["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "FINISH"],
+                        "enum": ["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "IDEEditor", "FINISH"],
                         "description": "下一步交给哪个专家，或 FINISH 表示任务完成"
                     },
                     "instruction": {
@@ -712,92 +710,7 @@ def route_supervisor(state: AgentState) -> str:
     return node
 
 
-async def _auto_write_chapter_on_finish(state: AgentState, decision: SupervisorDecision) -> str:
-    """
-    🔥 FINISH 时自动写入章节文件
-    
-    检查 draft_scratchpad / polisher_scratchpad 中的创作内容，
-    自动调用 write_chapter 工具写入文件。
-    
-    Returns:
-        写入结果消息（展示给用户），无写入时返回空字符串
-    """
-    core = state["core"]
-    runtime = state.get("runtime", {})
-    
-    # 🔥 只有创作场景才自动写入章节（分析报告、查询结果等不写入）
-    WRITE_SCENARIOS = {"rewrite", "continuation", "new_novel"}
-    # 从 supervisor_history 中提取最近使用的场景
-    supervisor_history = core.get("supervisor_history", [])
-    scenarios_used = {h.get("scenario") for h in supervisor_history if h.get("scenario")}
-    
-    # 如果所有使用的场景都不是创作场景，跳过写入
-    if scenarios_used and not scenarios_used.intersection(WRITE_SCENARIOS):
-        logger.info(f"⏭️ 跳过自动写入：场景 {scenarios_used} 不属于创作任务")
-        return None
-    
-    # 确定写入内容（优先润色稿，其次初稿）
-    polisher_scratchpad = core.get("polisher_scratchpad", "")
-    draft_scratchpad = core.get("draft_scratchpad", "")
-    
-    content = polisher_scratchpad.strip() if polisher_scratchpad else draft_scratchpad.strip()
-    if not content:
-        return None
-    
-    # 确定 chapter_id
-    chapter_id = None
-    chapter_meta = decision.chapter_meta or runtime.get("chapter_meta")
-    if chapter_meta and isinstance(chapter_meta, dict):
-        chapter_id = chapter_meta.get("chapter_id")
-        if not chapter_id and chapter_meta.get("chapter_order"):
-            chapter_id = f"chapter_{int(chapter_meta['chapter_order']):05d}"
-    
-    # 从 subagent_results 中尝试提取 chapter_id
-    if not chapter_id:
-        for result in reversed(core.get("subagent_results", [])):
-            r = result.get("result", {})
-            if isinstance(r, dict) and r.get("chapter_id"):
-                chapter_id = r["chapter_id"]
-                break
-    
-    if not chapter_id:
-        logger.warning("⚠️ FINISH 时有创作内容但无法确定 chapter_id，跳过自动写入")
-        return {"message": "\n⚠️ 无法确定章节ID，内容未自动写入文件。请手动保存。\n"}
-    
-    # 调用 write_chapter 工具
-    try:
-        from app.tools.chapter.chapter_tools import _write_chapter_fn
-        
-        source = "polisher" if polisher_scratchpad.strip() else "ghostwriter"
-        result = await _write_chapter_fn(
-            chapter_id=chapter_id,
-            content=content
-        )
-        
-        if result.success:
-            logger.info(f"💾 自动写入成功: {result.message}")
-            
-            # 🔥 推送 artifact 事件通知前端刷新章节
-            action = "create" if "创建" in result.message else "update"
-            await push_artifact(
-                agent="Supervisor",
-                content=f"章节 {chapter_id} 已写入",
-                artifact_type="chapter_written",
-                artifact_id=chapter_id
-            )
-            logger.info(f"📡 已推送 chapter_written artifact: chapter_id={chapter_id}, action={action}")
-            
-            return {
-                "message": f"\n{result.message}\n",
-                "chapter_written": {
-                    "chapter_id": chapter_id,
-                    "action": action,
-                    "source": source
-                }
-            }
-        else:
-            logger.error(f"❌ 自动写入失败: {result.error}")
-            return {"message": f"\n❌ 写入失败: {result.error}\n"}
-    except Exception as e:
-        logger.error(f"❌ 自动写入异常: {e}", exc_info=True)
-        return {"message": f"\n❌ 写入异常: {str(e)}\n"}
+# 🔥 _auto_write_chapter_on_finish 已移除
+# 文件写入统一由 IDEEditor 子图处理（sub_ide_editor_node → applier_node）
+# 详见 subagents/ide_editor/nodes.py
+

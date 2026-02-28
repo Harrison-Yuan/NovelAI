@@ -236,14 +236,16 @@ async def push_complete(
     agent: AgentType,
     content: str,
     success: bool = True,
-    summary: Optional[str] = None
+    summary: Optional[str] = None,
+    chapter_written: Optional[Dict[str, Any]] = None
 ):
     """推送完成事件"""
     event = SSEEventBuilder.complete(
         agent=agent,
         content=content,
         success=success,
-        summary=summary
+        summary=summary,
+        chapter_written=chapter_written
     )
     await push_sse_event(event)
 

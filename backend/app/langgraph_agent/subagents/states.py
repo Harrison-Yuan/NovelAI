@@ -123,3 +123,37 @@ class PolisherState(TypedDict, total=False):
     
     # 输出
     final_result: str          # 最终润色文本（回写到主图 polisher_scratchpad）
+
+
+# ==================== IDEEditor 子图状态 (Pure Python 执行) ====================
+
+class IDEEditorState(TypedDict, total=False):
+    """
+    IDEEditor 子图状态 - Pure Python 执行层
+
+    职责：接收已定稿的纯文本内容 + 目标章节元数据，
+             将其精确写入项目文件，并完成自闭环错误恢复。
+
+    与内容生成 Agent（Ghostwriter/Polisher）严格解耦：
+    - 本子图不做任何文本创作
+    - 内容生成 Agent 不关心文件路径、写入状态
+    """
+    # ==== 输入（从主图注入） ====
+    instruction: str           # 操作指令描述（人可读的）
+    content: str               # 待写入的纯文本内容
+    chapter_id: str            # 目标章节 ID（如 chapter_00001）
+    chapter_title: str         # 章节标题（新建时使用）
+    is_new: bool               # True = 新建章节，False = 更新现有章节
+    project_path: str          # 项目根路径（绝对路径字符串）
+
+    # ==== 内部状态 ====
+    edit_plan: Dict[str, Any]  # 操作计划 {action, chapter_file, word_count, is_new}
+    attempt: int               # 当前已尝试次数
+    max_attempts: int          # 最大重试次数（默认3）
+    error_log: List[str]       # 错误历史（自我纠错使用）
+
+    # ==== 输出 ====
+    success: bool              # 是否写入成功
+    written_chapter_id: str    # 成功写入的章节 ID
+    written_word_count: int    # 实际写入的字数
+    error_message: str         # 失败时的错误信息

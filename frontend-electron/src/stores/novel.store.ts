@@ -81,6 +81,7 @@ interface NovelState {
   setCurrentNovel: (novel: Novel | null) => void
   setCurrentChapter: (chapter: Chapter | null) => void
   refreshChapter: (chapterId: string) => Promise<void>
+  refreshChapterList: () => Promise<void>
   setCurrentView: (view: 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
@@ -187,6 +188,45 @@ export const useNovelStore = create<NovelState>()(
             }
           } catch (error) {
             console.error('加载章节失败:', error)
+          }
+        },
+
+        refreshChapterList: async () => {
+          const { currentNovel } = get()
+          if (!currentNovel) return
+
+          try {
+            const { projectApi } = await import('@/api/project.api')
+            const response = await projectApi.getChapters()
+
+            if (response.success && response.chapters) {
+              const chapters: Chapter[] = response.chapters.map((ch: any) => ({
+                id: ch.id,
+                title: ch.title,
+                content: ch.content || '',
+                order: ch.order,
+                wordCount: ch.word_count || 0,
+                createdAt: ch.created_at || new Date().toISOString(),
+                updatedAt: ch.updated_at || new Date().toISOString(),
+                volumeId: ch.volume_id || null,
+                pending: false,
+              }))
+
+              set((state) => {
+                if (!state.currentNovel) return state
+                return {
+                  currentNovel: {
+                    ...state.currentNovel,
+                    chapters,
+                    total_words: chapters.reduce((sum, c) => sum + c.wordCount, 0),
+                  }
+                }
+              })
+
+              console.log('📖 章节列表已刷新:', chapters.length, '个章节')
+            }
+          } catch (error) {
+            console.error('刷新章节列表失败:', error)
           }
         },
 

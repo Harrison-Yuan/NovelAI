@@ -251,14 +251,17 @@ class SSEEventBuilder:
         agent: AgentType,
         content: str,
         success: bool = True,
-        summary: Optional[str] = None
+        summary: Optional[str] = None,
+        chapter_written: Optional[Dict[str, Any]] = None
     ) -> SSEEvent:
         """构建完成事件"""
-        metadata = {
+        metadata: Dict[str, Any] = {
             "success": success
         }
         if summary:
             metadata["summary"] = summary
+        if chapter_written:
+            metadata["chapter_written"] = chapter_written
         
         return SSEEvent(
             type="complete",

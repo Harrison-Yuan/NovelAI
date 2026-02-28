@@ -49,7 +49,7 @@ export function ChatPanel() {
     send,
     cancel: cancelStream,
   } = useChatStream({
-    onMessageComplete: async () => {
+    onMessageComplete: async (completedMessage) => {
       // 消息完成后，重新加载会话历史以获取完整数据
       console.log('✅ 消息流式传输完成，重新加载会话历史...')
 
@@ -74,6 +74,21 @@ export function ChatPanel() {
             stream_records: msg.stream_records,
             isStreaming: false
           }))
+
+          // 🔥 保留流式传输期间产生的 inline_results（结果卡片）
+          // 服务器返回的历史消息中不含 inline_results（前端运行时字段），
+          // 因此从 completedMessage 中取出 inline_results 并合并到最后一条 AI 消息中
+          if (completedMessage?.inline_results && completedMessage.inline_results.length > 0) {
+            const lastAssistantIdx = [...historyMessages].reverse().findIndex(m => m.role === 'assistant')
+            if (lastAssistantIdx !== -1) {
+              const realIdx = historyMessages.length - 1 - lastAssistantIdx
+              historyMessages[realIdx] = {
+                ...historyMessages[realIdx],
+                inline_results: completedMessage.inline_results
+              }
+              console.log('✅ 已保留结果卡片:', completedMessage.inline_results.length, '个')
+            }
+          }
 
           startTransition(() => {
             setMessages(historyMessages)

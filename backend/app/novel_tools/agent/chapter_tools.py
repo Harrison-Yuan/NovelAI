@@ -187,36 +187,43 @@ async def get_chapter_content(
     description="创建新章节"
 )
 async def create_chapter(title: str, content: str = "", **kwargs) -> ToolResult:
-    """创建章节（Agent工具接口）"""
+    """创建章节（Agent工具接口）
+
+    使用 write_chapter_to_disk 统一写入 + SSE 通知，与 IDEEditor 共享同一底层。
+    """
     try:
         if not project_context.is_project_open():
             return ToolResult(success=False, error="项目未打开")
-        
-        config = project_context.get_config()
-        work_id = config.get("work_id")
-        work_name = config.get("work_name")
-        
+
+        from app.services.chapter.chapter_registry import get_chapter_registry
+        from app.langgraph_agent.subagents.ide_editor.utils import write_chapter_to_disk
+
         project_path = project_context.get_project_path()
-        management_service = ChapterManagementService(project_path)
-        
-        result = management_service.create_chapter(title, content, work_id, work_name)
-        
-        message = f"✅ 成功创建章节\n"
-        message += f"- 标题: {result['title']}\n"
-        message += f"- 序号: 第 {result['order']} 章\n"
-        message += f"- 字数: {result['word_count']} 字"
-        
+
+        # 分配序号 + 生成 chapter_id
+        registry = get_chapter_registry()
+        next_order = registry.get_total_chapters() + 1
+        chapter_id = f"chapter_{next_order:05d}"
+
+        result = await write_chapter_to_disk(
+            chapter_id=chapter_id,
+            content=content,
+            project_path=project_path,
+            chapter_title=title,
+            push_sse=True,  # 工具调用直接推送 SSE
+        )
+
+        if not result["success"]:
+            return ToolResult(success=False, error=result["error"])
+
+        message = f"✅ 成功创建章节\n- 标题: {title}\n- 序号: 第 {next_order} 章\n- 字数: {result['word_count']} 字"
         return ToolResult(
             success=True,
-            data=result,
+            data={"chapter_id": chapter_id, "title": title, "order": next_order, "word_count": result["word_count"]},
             message=message,
-            extractable_values={
-                "CHAPTER_ID": result["chapter_id"],
-                "CHAPTER_ORDER": result["order"],
-                "CHAPTER_TITLE": result["title"]
-            }
+            extractable_values={"CHAPTER_ID": chapter_id, "CHAPTER_ORDER": next_order, "CHAPTER_TITLE": title}
         )
-    
+
     except Exception as e:
         logger.error(f"创建章节失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"创建章节失败: {str(e)}")
@@ -232,34 +239,49 @@ async def update_chapter_content(
     mode: str = "replace",
     **kwargs
 ) -> ToolResult:
-    """更新章节内容（Agent工具接口）"""
+    """更新章节内容（Agent工具接口）
+
+    使用 write_chapter_to_disk 统一写入 + SSE 通知，与 IDEEditor 共享同一底层。
+    注意：mode="append" 时需先读取原内容再拼接（write_chapter_to_disk 仅支持 replace）。
+    """
     try:
         if not project_context.is_project_open():
             return ToolResult(success=False, error="项目未打开")
-        
+
+        from app.langgraph_agent.subagents.ide_editor.utils import write_chapter_to_disk
+
         project_path = project_context.get_project_path()
-        management_service = ChapterManagementService(project_path)
-        
-        result = management_service.update_chapter(chapter_id, content, mode)
-        
-        message = f"✅ 已更新章节\n"
-        message += f"- 标题: {result['title']}\n"
-        message += f"- 当前字数: {result['word_count']} 字\n"
-        message += f"- 模式: {mode}"
-        
+
+        # append 模式：先读取原内容
+        final_content = content
+        if mode == "append":
+            from app.novel_tools.data.chapter_reader import ChapterFileReader
+            reader = ChapterFileReader()
+            existing = reader.read_chapter(project_path, chapter_id) or ""
+            final_content = existing + "\n\n" + content
+
+        result = await write_chapter_to_disk(
+            chapter_id=chapter_id,
+            content=final_content,
+            project_path=project_path,
+            push_sse=True,  # 工具调用直接推送 SSE
+        )
+
+        if not result["success"]:
+            return ToolResult(success=False, error=result["error"])
+
+        message = f"✅ 已更新章节\n- 当前字数: {result['word_count']} 字\n- 模式: {mode}"
         return ToolResult(
             success=True,
-            data=result,
+            data={"chapter_id": chapter_id, "word_count": result["word_count"], "mode": mode},
             message=message,
-            extractable_values={
-                "CHAPTER_ID": result["chapter_id"],
-                "WORD_COUNT": result["word_count"]
-            }
+            extractable_values={"CHAPTER_ID": chapter_id, "WORD_COUNT": result["word_count"]}
         )
-    
+
     except Exception as e:
         logger.error(f"更新章节失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"更新章节失败: {str(e)}")
+
 
 
 @tool(

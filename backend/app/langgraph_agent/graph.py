@@ -58,6 +58,7 @@ from app.langgraph_agent.subagents import (
     get_ghostwriter_graph,
     get_architect_graph,
     get_polisher_graph,
+    get_ide_editor_graph,
 )
 from app.langgraph_agent.subagents.context_prefiller import (
     prefill_context, format_categorized_context, merge_with_existing_context,
@@ -748,6 +749,149 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
+async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
+    """唐 IDEEditor 子图包装器 - Pure Python 执行层
+
+    主图 → 子图状态转换 → invoke 子图 → 子图结果回写主图 ide_editor_scratchpad
+
+    输入来源：
+      - 优先 polisher_scratchpad，其次 draft_scratchpad
+      - runtime.chapter_meta 确定目标章节
+      - project_context 获取项目路径
+    """
+    core = state["core"]
+    runtime_state = state.get("runtime", {})
+    chapter_meta = runtime_state.get("chapter_meta") or {}
+
+    logger.info("💾 IDEEditor 子图包装器启动...")
+
+    # 1. 确定内容源
+    content = core.get("polisher_scratchpad", "").strip()
+    content_source = "polisher"
+    if not content:
+        content = core.get("draft_scratchpad", "").strip()
+        content_source = "ghostwriter"
+
+    # 2. 确定 chapter_id
+    chapter_id = chapter_meta.get("chapter_id")
+    chapter_order = chapter_meta.get("chapter_order")
+    if not chapter_id:
+        # 从 subagent_results 降级查找
+        for r in reversed(core.get("subagent_results", [])):
+            result = r.get("result", {})
+            if isinstance(result, dict) and result.get("chapter_id"):
+                chapter_id = result["chapter_id"]
+                break
+
+    if not content or not chapter_id:
+        warn = f"无效输入: content={bool(content)}, chapter_id={chapter_id}"
+        logger.warning(f"⚠️ IDEEditor 子图跳过: {warn}")
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "IDEEditor", "type": "write",
+            "success": False, "error": warn
+        })
+        return update_core(state,
+            ide_editor_scratchpad={"success": False, "error": warn},
+            subagent_results=subagent_results,
+        )
+
+    # 3. 获取项目路径
+    try:
+        from app.services.project.project_context import project_context
+        project_path_obj = project_context.get_project_path()
+        project_path_str = str(project_path_obj)
+    except Exception as e:
+        logger.error(f"❌无法获取项目路径: {e}")
+        return update_core(state,
+            ide_editor_scratchpad={"success": False, "error": f"项目路径获取失败: {e}"}
+        )
+
+    # 4. 判断是否新建
+    from pathlib import Path as _Path
+    chapter_file = _Path(project_path_str) / "chapters" / f"{chapter_id}.md"
+    is_new = not chapter_file.exists()
+    logger.info(f"   content_source={content_source}, chapter_id={chapter_id}, is_new={is_new}, {len(content)}字")
+
+    # 5. 构建子图输入
+    subgraph_input = {
+        "instruction": f"{'create' if is_new else 'update'} chapter {chapter_id} ({len(content)}字)",
+        "content": content,
+        "chapter_id": chapter_id,
+        "chapter_title": "",
+        "is_new": is_new,
+        "project_path": project_path_str,
+        "edit_plan": {},
+        "attempt": 0,
+        "max_attempts": 3,
+        "error_log": [],
+        "success": False,
+        "written_chapter_id": "",
+        "written_word_count": 0,
+        "error_message": "",
+    }
+
+    try:
+        graph = get_ide_editor_graph()
+        result = await graph.with_config(
+            run_name=f"IDEEditor - {chapter_id}",
+            tags=["subagent", "ide_editor", "write", f"chapter_{chapter_id}"],
+            metadata={
+                "subagent_type": "ide_editor",
+                "chapter_id": chapter_id,
+                "is_new": is_new,
+                "content_source": content_source,
+                "word_count": len(content),
+            }
+        ).ainvoke(subgraph_input)
+
+        success = result.get("success", False)
+        written_id = result.get("written_chapter_id", "")
+        word_count = result.get("written_word_count", 0)
+        error_message = result.get("error_message", "")
+
+        logger.info(f"   {'✅' if success else '❌'} IDEEditor 子图完成: success={success}, {word_count}字")
+
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "IDEEditor",
+            "type": "write",
+            "success": success,
+            "result": {
+                "chapter_id": written_id or chapter_id,
+                "is_new": is_new,
+                "word_count": word_count,
+            },
+            "summary": (
+                f"{'新建' if is_new else '更新'}章节 {chapter_id} 成功 ({word_count}字)"
+                if success else f"写入失败: {error_message}"
+            )
+        })
+
+        return update_core(state,
+            ide_editor_scratchpad={
+                "success": success,
+                "chapter_id": written_id or chapter_id,
+                "is_new": is_new,
+                "word_count": word_count,
+                "error": error_message if not success else "",
+            },
+            subagent_results=subagent_results,
+        )
+
+    except Exception as e:
+        logger.error(f"❌ IDEEditor 子图异常: {e}", exc_info=True)
+        subagent_results = list(core.get("subagent_results", []))
+        subagent_results.append({
+            "worker": "IDEEditor", "type": "write",
+            "success": False, "error": str(e)
+        })
+        return update_core(state,
+            ide_editor_scratchpad={"success": False, "error": str(e)},
+            subagent_results=subagent_results,
+        )
+
+
 # ==================== 两个 Human Review 节点 ====================
 
 async def human_review_plan_node(state: AgentState, runtime) -> Dict[str, Any]:
@@ -868,6 +1012,7 @@ async def loop_manager_result_node(state: AgentState, runtime) -> Dict[str, Any]
             "architect_scratchpad": "",
             "draft_scratchpad": "",
             "polisher_scratchpad": "",
+            "ide_editor_scratchpad": {},      # 🔥 新增
             # 🔥 清空 Plan-and-Execute 状态
             "outline_scratchpad": "",
             "outline_approved": False,
@@ -907,11 +1052,8 @@ async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]
             user_input=new_user_input,
             has_new_conversation=False,
             new_user_input="",
-            # 保留任务摘要供 output_node 使用
             task_completion_summary=task_summary,
-            # 重置模式
             mode="completed",
-            # 重置执行状态
             subagent_results=[],
             review_status="pending",
             # 🔥 清空 scratchpad
@@ -919,6 +1061,7 @@ async def applier_then_output_node(state: AgentState, runtime) -> Dict[str, Any]
             architect_scratchpad="",
             draft_scratchpad="",
             polisher_scratchpad="",
+            ide_editor_scratchpad={},     # 🔥 新增
             # 🔥 清空 Plan-and-Execute 状态
             outline_scratchpad="",
             outline_approved=False,
@@ -954,11 +1097,12 @@ def create_agent_graph() -> CompiledStateGraph:
     # 核心层（唯一大脑）
     workflow.add_node("supervisor", supervisor_node)
     
-    # 专家层（4个 Workers - 🔥 子图 State Transform 包装器）
+    # 专家层（5个 Workers - 🔥 子图 State Transform 包装器）
     workflow.add_node("sub_lore_keeper", sub_lore_keeper_node)
     workflow.add_node("sub_ghostwriter", sub_ghostwriter_node)
     workflow.add_node("sub_architect", sub_architect_node)
     workflow.add_node("sub_polisher", sub_polisher_node)
+    workflow.add_node("sub_ide_editor", sub_ide_editor_node)  # 🔥 新增
     
     # 交互层
     workflow.add_node("human_review", human_review_node)
@@ -996,6 +1140,7 @@ def create_agent_graph() -> CompiledStateGraph:
             "sub_ghostwriter": "sub_ghostwriter",
             "sub_architect": "sub_architect",
             "sub_polisher": "sub_polisher",
+            "sub_ide_editor": "sub_ide_editor",   # 🔥 新增
             "output": "output",  # 🔥 FINISH → output 节点
             "human_review": "human_review"
         }
@@ -1036,16 +1181,17 @@ def create_agent_graph() -> CompiledStateGraph:
     )
     workflow.add_edge("sub_architect", "supervisor")
     workflow.add_edge("sub_polisher", "supervisor")
+    workflow.add_edge("sub_ide_editor", "applier")  # 🔥 ide_editor 完成后→ applier 只做SSE推送
     
     # 4. Human Review → Applier / Supervisor
     # - approved: 应用结果 → output
     # - rejected: 回到 Supervisor 重新决策
-    def route_after_human_review(state: AgentState) -> Literal["applier", "supervisor"]:
+    def route_after_human_review(state: AgentState) -> Literal["sub_ide_editor", "supervisor"]:
         """人工审核后的路由
         
         🔥 区分细纲审核 vs 普通审核：
         - 细纲审核通过（无正文）→ 回 Supervisor 写正文
-        - 普通审核通过（有正文）→ applier 写入文件
+        - 普通审核通过（有正文）→ IDEEditor 写入文件
         - 拒绝/修改 → 回 Supervisor 重新决策
         """
         core = state.get("core", {})
@@ -1061,8 +1207,8 @@ def create_agent_graph() -> CompiledStateGraph:
             return "supervisor"
         
         if review_status == "approved":
-            logger.info("✅ 审核通过，路由到 applier")
-            return "applier"
+            logger.info("✅ 审核通过，路由到 IDEEditor 写入文件")
+            return "sub_ide_editor"
         elif review_status in ["rejected", "modified"]:
             logger.info(f"🔄 审核{review_status}，路由回 supervisor")
             return "supervisor"
@@ -1075,7 +1221,7 @@ def create_agent_graph() -> CompiledStateGraph:
         "human_review",
         route_after_human_review,
         {
-            "applier": "applier",
+            "sub_ide_editor": "sub_ide_editor",  # 🔥 审核通过→ IDEEditor 执行写入
             "supervisor": "supervisor"
         }
     )
@@ -1102,7 +1248,8 @@ def create_agent_graph() -> CompiledStateGraph:
     logger.info("     - sub_ghostwriter  (Reflection: draft → critic ⇄ refine)")
     logger.info("     - sub_architect    (Linear: analyze → design)")
     logger.info("     - sub_polisher     (Linear: analyze → rewrite → safety)")
-    logger.info("   交互层: human_review, applier")
+    logger.info("     - sub_ide_editor   (Pure-Python: plan → execute → verify)")
+    logger.info("   交互层: human_review, applier (pure-SSE)")
     logger.info("   输出层: output")
     logger.info(f"   Checkpointer: AsyncSqliteSaver (持久化)")
     logger.info(f"   中断点: 无（自动执行到底）")
