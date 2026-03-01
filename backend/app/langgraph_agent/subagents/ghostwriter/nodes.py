@@ -334,17 +334,14 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
 
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
-    """Output 节点：输出最终结果
-    
-    🔥 修复：不再推送内容到前端，避免重复输出
-    内容应该在生成时就流式推送，这里只做日志记录
-    """
-    from app.langgraph_agent.sse import push_log
+    """Output 节点：输出最终结果"""
+    from app.langgraph_agent.sse import push_content, push_log
     import re
     
     draft = state.get("draft", "")
     iteration = state.get("iteration", 0)
     target_word_count = state.get("target_word_count", 3000)
+    instruction = state.get("instruction", "")
     
     # 统计中文字数
     chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
@@ -352,8 +349,16 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
 
     logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），{iteration} 轮")
     
-    # 🔥 只推送日志，不推送内容（避免重复）
-    await push_log(f"创作完成：{actual_word_count} 字（目标 {target_word_count}），尝试 {iteration} 次", log_type="thought", internal_agent="Ghostwriter")
+    # 🔥 检测是否是细纲模式
+    is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+    mode_label = "细纲" if is_outline_mode else "正文"
+    
+    # 🔥 推送创作结果
+    await push_content(f"\n\n✍️ **{mode_label}创作完成**\n\n")
+    await push_content(f"📊 字数: {actual_word_count}/{target_word_count} | 尝试: {iteration} 次\n\n")
+    await push_content(f"---\n\n{draft}\n\n")
+    
+    await push_log(f"{mode_label}创作完成：{actual_word_count} 字（目标 {target_word_count}），尝试 {iteration} 次", log_type="thought", internal_agent="Ghostwriter")
     
     return {"final_result": draft}
 

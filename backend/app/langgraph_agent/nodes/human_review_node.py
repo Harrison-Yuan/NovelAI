@@ -154,12 +154,22 @@ async def human_review_node(
         if intent == "approve":
             logger.info("✅ 细纲已确认，静默更新状态")
             
+            # 🔥 关键修复：给 Supervisor 明确的指令，避免重复生成细纲
+            # 从原始用户输入中提取章节信息
+            original_input = core.get("user_input", "")
+            chapter_hint = ""
+            import re
+            chapter_match = re.search(r'(\d{1,4})章', original_input)
+            if chapter_match:
+                chapter_num = chapter_match.group(1)
+                chapter_hint = f"第{chapter_num}章"
+            
             updated_state = update_core(state,
                 outline_approved=True,
                 review_status="approved",
                 awaiting_confirmation=False,
                 mode="execution",
-                worker_instruction="",
+                worker_instruction=f"细纲已通过用户审核。现在请按照 outline_scratchpad 中的细纲，扩写{chapter_hint}正文内容。要求：严格按照细纲的情节发展，补充细节、对话和场景描写，目标字数3000字左右。",
                 current_phase="generating_draft",
                 phase_intent="按照已审核细纲写正文",
                 # 🔥 标记：从审核恢复，后续节点应静默执行
