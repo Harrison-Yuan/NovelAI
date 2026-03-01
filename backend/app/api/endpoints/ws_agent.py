@@ -544,6 +544,15 @@ async def sse_event_generator(
     try:
         logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
         
+        # 🔥 设置当前 session_id 到 ContextVar（用于 Token 统计）
+        from app.llm.token_tracker import set_current_session, get_token_tracker
+        set_current_session(session_id)
+        
+        # 🔥 初始化 Token 统计
+        tracker = get_token_tracker()
+        tracker.start_session(session_id)
+        logger.info(f"🎯 Token 统计已初始化: session={session_id}")
+        
         # 🔥 保存用户消息
         project_context.save_chat_message(session_id, {
             "role": "user",
@@ -763,6 +772,12 @@ async def sse_event_generator(
             error_type=type(e).__name__
         )
         yield format_sse_message(error_event)
+    
+    finally:
+        # 🔥 清理 session_id ContextVar
+        from app.llm.token_tracker import clear_current_session
+        clear_current_session()
+        logger.debug(f"🧹 已清理 session ContextVar: session={session_id}")
 
 
 # ==================== SSE Chat 端点 ====================
