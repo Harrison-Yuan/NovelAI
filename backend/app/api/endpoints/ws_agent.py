@@ -670,6 +670,8 @@ async def sse_event_generator(
             tracker = get_token_tracker()
             token_stats = tracker.get_stats(session_id)
             
+            logger.info(f"📊 Token 统计查询: session_id={session_id}, token_stats={token_stats}")
+            
             if token_stats and token_stats.total_tokens > 0:
                 collected_events["tokens_used"] = token_stats.total_tokens
                 collected_events["prompt_tokens"] = token_stats.prompt_tokens
@@ -687,12 +689,13 @@ async def sse_event_generator(
                            f"completion={collected_events['completion_tokens']}, "
                            f"缓存命中率={cache_hit_rate:.1f}%")
             else:
+                logger.warning(f"⚠️ Token 统计为空或为 0: token_stats={token_stats}")
                 cache_hit = 0
                 cache_miss = 0
                 cache_hit_rate = 0
                 tokens_saved = 0
         except Exception as e:
-            logger.warning(f"⚠️ 获取 Token 统计失败: {e}")
+            logger.warning(f"⚠️ 获取 Token 统计失败: {e}", exc_info=True)
             cache_hit = 0
             cache_miss = 0
             cache_hit_rate = 0
