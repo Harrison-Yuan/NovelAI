@@ -44,8 +44,12 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
     iteration = state.get("iteration", 0)
 
-    logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成初稿...")
-    await push_log(f"第 {iteration + 1} 轮：正在创作初稿...", log_type="thought", internal_agent="Ghostwriter")
+    # 🔥 检测是否是细纲模式
+    is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+    mode_label = "细纲" if is_outline_mode else "初稿"
+    
+    logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成{mode_label}...")
+    await push_log(f"第 {iteration + 1} 轮：正在创作{mode_label}...", log_type="thought", internal_agent="Ghostwriter")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -84,39 +88,125 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
             logger.info(f"📏 从指令中提取字数要求: {target_word_count} 字")
             break
     
-    # 如果没有提取到，使用默认值 3000
+    # 🔥 细纲模式：默认 100-300 字，正文模式：默认 3000 字
     if target_word_count is None:
-        target_word_count = 3000
-        logger.info(f"📏 使用默认字数: {target_word_count} 字")
+        target_word_count = 200 if is_outline_mode else 3000
+        logger.info(f"📏 使用默认字数: {target_word_count} 字 (模式: {mode_label})")
 
-    # 填充 prompt 模板
-    system_prompt = DRAFT_SYSTEM_PROMPT.format(
-        instruction=instruction,
-        outline=outline_section,
-        lore_context=lore_section,
-        style_context=style_context,
-        continuation_context=continuation_context
-    )
-    
-    # 🔥 动态替换硬编码的字数要求
-    system_prompt = re.sub(
-        r'目标字数：.*?（按照大纲的预估字数）',
-        f'目标字数：{target_word_count} 字（严格控制，不要超出±10%）',
-        system_prompt
-    )
+    # 🔥 根据模式选择不同的 system prompt
+    if is_outline_mode:
+        # 细纲模式：简洁的梗概生成
+        system_prompt = f"""你是顶级网文策划（Ghostwriter），擅长规划引人入胜的章节细纲。
+
+## 细纲创作要求
+1. **字数控制**：严格控制在 {target_word_count} 字左右（误差不超过±20%）
+2. **内容要求**：
+   - 列出本章的主要情节发展（3-5个关键事件）
+   - 标注主要角色出场和互动
+   - 指出关键转折点和悬念设置
+   - 说明与前文的衔接和对后文的铺垫
+3. **格式要求**：
+   - 使用简洁的叙述性语言
+   - 不要写成对话或场景描写
+   - 重点突出情节推进和冲突设置
+
+## 创作任务
+{instruction}
+
+## 大纲参考
+{outline_section}
+
+## 角色与设定参考
+{lore_section}
+
+{style_context}
+
+{continuation_context}
+
+## 输出要求
+- 直接输出细纲内容（事件梗概）
+- 不要输出完整的正文或对话
+- 字数：{target_word_count} 字左右
+"""
+    else:
+        # 正文模式：使用原有的 DRAFT_SYSTEM_PROMPT
+        system_prompt = DRAFT_SYSTEM_PROMPT.format(
+            instruction=instruction,
+            outline=outline_section,
+            lore_context=lore_section,
+            style_context=style_context,
+            continuation_context=continuation_context
+        )
+        
+        # 🔥 动态替换硬编码的字数要求
+        system_prompt = re.sub(
+            r'目标字数：.*?（按照大纲的预估字数）',
+            f'目标字数：{target_word_count} 字（严格控制，不要超出±10%）',
+            system_prompt
+        )
 
     messages = [
         Message(role="system", content=system_prompt),
-        Message(role="user", content=f"请开始创作。直接输出小说正文内容，不要输出分析或大纲。\n\n⚠️ 重要：严格控制字数在 {target_word_count} 字左右（误差不超过±10%）。")
+        Message(role="user", content=f"请开始创作。直接输出{'细纲梗概' if is_outline_mode else '小说正文'}内容，不要输出分析。\n\n⚠️ 重要：严格控制字数在 {target_word_count} 字左右（误差不超过±{'20' if is_outline_mode else '10'}%）。")
     ]
 
     try:
-        # 🔥 根据目标字数动态调整 max_tokens（中文约 1.5 tokens/字）
-        # 为了确保生成足够的内容，给予更大的token空间
-        max_tokens = min(int(target_word_count * 2.5), 12000)
+        # 🔥 根据目标字数动态调整 max_tokens
+        max_tokens = min(int(target_word_count * 2.5), 12000 if not is_outline_mode else 1000)
         
-        response = await llm.chat(messages, temperature=0.8, max_tokens=max_tokens)
-        draft = response.content.strip()
+        # 🔥 使用结构化输出，明确区分细纲和正文
+        if is_outline_mode:
+            # 细纲模式：使用 JSON 结构化输出
+            outline_tool = {
+                "type": "function",
+                "function": {
+                    "name": "submit_outline",
+                    "description": "提交章节细纲（事件梗概）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "content_type": {
+                                "type": "string",
+                                "enum": ["outline"],
+                                "description": "内容类型：细纲"
+                            },
+                            "content": {
+                                "type": "string",
+                                "description": f"细纲内容（{target_word_count}字左右的事件梗概）"
+                            },
+                            "key_events": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "关键事件列表（3-5个）"
+                            }
+                        },
+                        "required": ["content_type", "content", "key_events"]
+                    }
+                }
+            }
+            
+            response = await llm.chat_with_tools(messages, tools=[outline_tool], temperature=0.7, max_tokens=max_tokens)
+            
+            # 解析结构化输出
+            if response.tool_calls and len(response.tool_calls) > 0:
+                tool_call = response.tool_calls[0]
+                if tool_call.name == "submit_outline":
+                    args = tool_call.arguments
+                    draft = args.get("content", "")
+                    content_type = args.get("content_type", "outline")
+                    logger.info(f"✅ 结构化输出: content_type={content_type}, {len(draft)} 字符")
+                else:
+                    # 降级：直接使用 response.content
+                    draft = response.content.strip()
+                    logger.warning("⚠️ 未使用工具调用，降级使用 content")
+            else:
+                # 降级：直接使用 response.content
+                draft = response.content.strip()
+                logger.warning("⚠️ 未使用工具调用，降级使用 content")
+        else:
+            # 正文模式：直接生成文本
+            response = await llm.chat(messages, temperature=0.8, max_tokens=max_tokens)
+            draft = response.content.strip()
         
         # 统计中文字数（更准确）
         import re
