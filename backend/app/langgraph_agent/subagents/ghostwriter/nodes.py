@@ -334,11 +334,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
 
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
-    """Output 节点：输出最终结果
-    
-    🔥 细纲模式：不推送内容（human_review_node 会推送）
-    🔥 正文模式：推送内容
-    """
+    """Output 节点：输出最终结果"""
     from app.langgraph_agent.sse import push_content, push_log
     import re
     
@@ -357,11 +353,10 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
     mode_label = "细纲" if is_outline_mode else "正文"
     
-    # 🔥 只在正文模式下推送内容（细纲由 human_review_node 推送）
-    if not is_outline_mode:
-        await push_content(f"\n\n✍️ **{mode_label}创作完成**\n\n")
-        await push_content(f"📊 字数: {actual_word_count}/{target_word_count} | 尝试: {iteration} 次\n\n")
-        await push_content(f"---\n\n{draft}\n\n")
+    # 🔥 推送创作结果（细纲和正文都推送，让用户看到）
+    await push_content(f"\n\n✍️ **{mode_label}创作完成**\n\n")
+    await push_content(f"📊 字数: {actual_word_count}/{target_word_count} | 尝试: {iteration} 次\n\n")
+    await push_content(f"---\n\n{draft}\n\n")
     
     await push_log(f"{mode_label}创作完成：{actual_word_count} 字（目标 {target_word_count}），尝试 {iteration} 次", log_type="thought", internal_agent="Ghostwriter")
     

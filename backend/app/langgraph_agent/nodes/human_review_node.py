@@ -113,10 +113,8 @@ async def human_review_node(
             phase_intent="等待用户审核细纲",
         )
         
-        # 推送细纲给用户
-        await push_content(f"\n\n📋 **细纲已生成** ({len(outline)} 字)\n\n")
-        await push_content(f"{outline}\n\n")
-        await push_content("⏸️ **等待您审核** —— 请回复：\n")
+        # 🔥 只推送审核提示，不重复推送细纲内容（output_node 已经推送过了）
+        await push_content("\n⏸️ **等待您审核细纲** —— 请回复：\n")
         await push_content("- `确认` / `好的` → 继续写正文\n")
         await push_content("- `重写` / `重新生成` → 重新生成细纲\n")
         await push_content("- 其他内容 → 视为修改意见，根据反馈调整细纲\n\n")
