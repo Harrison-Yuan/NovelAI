@@ -221,6 +221,10 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 - **Ghostwriter**: 剧情写作专家
   - 能力：正文创作、段落生成、续写扩写、对话生成
   - 何时调用：需要生成内容时
+  - ⚠️ **重要**：调度 Ghostwriter 时必须指定 `content_type`：
+    - `content_type="outline"`: 生成细纲（100-300字事件梗概）
+    - `content_type="draft"`: 生成正文（3000字完整章节）
+    - `content_type="polish"`: 润色优化（基于已有草稿）
   
 - **Architect**: 结构设计专家
   - 能力：大纲规划、章节结构设计、情节设计
@@ -274,7 +278,8 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 **续写/重写等创作任务，按以下顺序执行：**
 
 1⃣ **写细纲**（先规划再执行）
-   - 调度 Ghostwriter，指令中必须包含「细纲」关键词
+   - 调度 Ghostwriter，**必须指定 content_type="outline"**
+   - 指令示例："生成第203章的细纲"
    - ⚠️ **context_needs 必须包含 `novel_outline`**，系统会自动注入全局大纲（outline.json + L2弧摘要 + 最近L1章节）
    - Ghostwriter 基于全局大纲生成 100-300 字的事件梗概（写入 outline_scratchpad）
    - ⚠️ 如果 outline_scratchpad 为空，绝对不能直接写正文！
@@ -302,7 +307,8 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
      - 必须有 outline_scratchpad（细纲内容）
      - 必须 outline_approved=True（用户已确认）
      - 如果这两个条件都满足，说明细纲阶段已完成，**直接写正文，不要重新生成细纲！**
-   - 调度 Ghostwriter，指令中包含「按照已审核细纲扩写正文」或「根据细纲写正文」
+   - 调度 Ghostwriter，**必须指定 content_type="draft"**
+   - 指令示例："按照已审核细纲扩写第203章正文"
    - context_needs: ["latest_chapter_tail"]  ← 只需细纲+上章结尾
    - 产出写入 draft_scratchpad
 

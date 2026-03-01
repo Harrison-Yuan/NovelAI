@@ -433,8 +433,8 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         elif lore_context.strip():
             logger.info(f"📦 使用已有 lore_scratchpad: {len(lore_context)} 字符")
         
-        # 🔥 检测 outline 模式
-        is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+        # 🔥 使用 content_type 判断模式（不再使用关键词匹配）
+        is_outline_mode = (content_type == "outline")
         
         # 🔥 确定 outline 来源：
         # - 正文模式 + 有已审核细纲 → 用 outline_scratchpad 作为 Guardrails
@@ -495,8 +495,8 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         score = result.get("critic_score", 0)
         success = bool(final_result)
         
-        # 🔥 检测 outline 模式 vs 正文模式
-        is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+        # 🔥 使用 content_type 判断模式（不再使用关键词匹配）
+        is_outline_mode = (content_type == "outline")
         target_scratchpad = "outline_scratchpad" if is_outline_mode else "draft_scratchpad"
         mode_label = "细纲" if is_outline_mode else "正文"
         
