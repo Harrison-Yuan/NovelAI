@@ -251,12 +251,13 @@ def create_app() -> FastAPI:
         # 全局索引服务已移除，只保留双通道索引
         # 双通道索引会在需要时自动初始化
         
-        # 注册小说工具
+        # 🔥 使用统一的工具加载器（兼容旧系统 + 新架构）
         try:
-            from app.novel_tools.tools_center import register_all_tools
-            register_all_tools()
+            from app.tools.loader import auto_load_tools
+            tool_count = auto_load_tools()
+            logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
         except Exception as e:
-            logger.error(f"❌ 工具注册失败: {e}", exc_info=True)
+            logger.error(f"❌ 工具加载失败: {e}", exc_info=True)
         
         logger.info("应用启动完成")
     

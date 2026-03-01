@@ -25,33 +25,96 @@ class WorkerRole(str, Enum):
 # 格式：{"tool_name": {允许使用的 Worker 角色集合}}
 
 TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
-    # ==================== Lore 工具（知识查询）====================
-    # 仅 LoreKeeper 可用
-    "query_character": {WorkerRole.LORE_KEEPER},
-    "query_chapter": {WorkerRole.LORE_KEEPER},
-    "query_graph": {WorkerRole.LORE_KEEPER},
-    "query_plot_events": {WorkerRole.LORE_KEEPER},
-    "query_relationships": {WorkerRole.LORE_KEEPER},
+    # ==================== 小说工具（novel_tools）====================
     
-    # ==================== Worldbuilding 工具 ====================
-    # Architect 和 LoreKeeper 可用（设计大纲时需要查询世界观）
+    # === 图查询层 ===
+    "query_entities": {WorkerRole.LORE_KEEPER},
+    "query_relationships": {WorkerRole.LORE_KEEPER},
+    "query_events": {WorkerRole.LORE_KEEPER},
+    "query_conflicts": {WorkerRole.LORE_KEEPER},
+    "query_graph": {WorkerRole.LORE_KEEPER},
+    "query_chapter_l1_data": {WorkerRole.LORE_KEEPER},
+    
+    # === 章节工具 ===
+    "get_chapter": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
+    "get_chapter_tree": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
+    "get_chapter_content": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
+    "get_chapter_summary": {WorkerRole.LORE_KEEPER},
+    "edit_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    "create_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    "update_chapter_content": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    "delete_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    "move_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    
+    # === 章节版本工具 ===
+    "write_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    "rollback_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    
+    # === 搜索工具 ===
+    "search_chapters_semantic": {WorkerRole.LORE_KEEPER},
+    "search_context_tool": {WorkerRole.LORE_KEEPER},
+    
+    # === 生成工具 ===
+    "generate_chapter_content_local_tool": {WorkerRole.GHOSTWRITER},
+    
+    # === 上下文工具 ===
+    "get_writing_context_tool": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "get_continuation_context_tool": {WorkerRole.GHOSTWRITER},
+    "get_world_bible_context_tool": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "get_chapter_tail_tool": {WorkerRole.GHOSTWRITER, WorkerRole.LORE_KEEPER},
+    
+    # === 一致性检查 ===
+    "check_consistency_tool": {WorkerRole.POLISHER, WorkerRole.GHOSTWRITER},
+    
+    # === 辅助工具 ===
+    "web_search_tool": {WorkerRole.LORE_KEEPER, WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "code_interpreter_tool": {WorkerRole.LORE_KEEPER},
+    
+    # === 工具发现 ===
+    "discover_tools_tool": {
+        WorkerRole.LORE_KEEPER, 
+        WorkerRole.GHOSTWRITER, 
+        WorkerRole.ARCHITECT, 
+        WorkerRole.POLISHER
+    },
+    "get_tool_description_tool": {
+        WorkerRole.LORE_KEEPER, 
+        WorkerRole.GHOSTWRITER, 
+        WorkerRole.ARCHITECT, 
+        WorkerRole.POLISHER
+    },
+    "list_tools_by_category_tool": {
+        WorkerRole.LORE_KEEPER, 
+        WorkerRole.GHOSTWRITER, 
+        WorkerRole.ARCHITECT, 
+        WorkerRole.POLISHER
+    },
+    
+    # === 历史和记忆 ===
+    "search_chat_history_tool": {WorkerRole.LORE_KEEPER},
+    "read_chat_history_tool": {WorkerRole.LORE_KEEPER},
+    "search_memory_bank_tool": {WorkerRole.LORE_KEEPER},
+    "read_memory_bank_tool": {WorkerRole.LORE_KEEPER},
+    "list_memory_bank_files_tool": {WorkerRole.LORE_KEEPER},
+    
+    # === 工具输出 ===
+    "read_tool_output_tool": {WorkerRole.LORE_KEEPER},
+    "list_tool_outputs_tool": {WorkerRole.LORE_KEEPER},
+    
+    # === 编辑器 API ===
+    "editor_api_tool": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
+    
+    # ==================== 通用工具（app/tools）====================
+    
+    # === Worldbuilding 工具 ===
     "query_worldbuilding": {WorkerRole.ARCHITECT, WorkerRole.LORE_KEEPER},
     "query_worldbuilding_local": {WorkerRole.ARCHITECT, WorkerRole.LORE_KEEPER},
     
-    # ==================== Search 工具 ====================
-    # 仅 LoreKeeper 可用
+    # === Search 工具 ===
     "semantic_search": {WorkerRole.LORE_KEEPER},
     "exact_search": {WorkerRole.LORE_KEEPER},
     
-    # ==================== Chapter 工具（文件操作）====================
-    # IDEEditor 和 Supervisor 可用
-    # 注意：Supervisor 只在特殊情况下直接写入（如紧急修复）
-    "write_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
-    "rollback_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
-    "read_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.LORE_KEEPER},
-    
-    # ==================== File 工具 ====================
-    # 仅 IDEEditor 可用
+    # === File 工具 ===
     "create_file": {WorkerRole.IDE_EDITOR},
     "update_file": {WorkerRole.IDE_EDITOR},
     "delete_file": {WorkerRole.IDE_EDITOR},

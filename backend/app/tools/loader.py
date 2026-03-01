@@ -18,28 +18,36 @@ logger = get_logger(__name__)
 
 
 def auto_load_tools() -> int:
-    """自动扫描并加载所有工具
+    """自动扫描并加载所有工具（兼容旧系统）
     
-    扫描规则：
-    1. 扫描 app/tools/ 下的所有 Python 模块
-    2. 查找使用 @tool 装饰器的函数
-    3. 查找定义的 Tool 对象
-    4. 调用模块的 register_*_tools() 函数（如果存在）
+    加载顺序：
+    1. 加载 novel_tools（旧系统，优先）
+    2. 扫描 app/tools/ 下的新工具
     
     Returns:
         加载的工具数量
     """
     registry = get_tool_registry()
-    tools_dir = Path(__file__).parent
-    
     loaded_count = 0
     
     logger.info("🔧 开始自动加载工具...")
     
-    # 扫描所有子模块
+    # 🔥 方法 1: 加载 novel_tools（旧系统，优先）
+    try:
+        from app.novel_tools.tools_center import register_all_tools
+        count = register_all_tools()
+        loaded_count += count
+        logger.info(f"✅ 从 novel_tools 加载 {count} 个工具")
+    except Exception as e:
+        logger.error(f"❌ 加载 novel_tools 失败: {e}", exc_info=True)
+    
+    # 方法 2: 扫描 app/tools/ 目录（新架构）
+    tools_dir = Path(__file__).parent
+    new_tools_count = 0
+    
     for importer, modname, ispkg in pkgutil.walk_packages([str(tools_dir)]):
         # 跳过私有模块和基础模块
-        if modname.startswith('_') or modname in ['base', 'registry', 'decorators', 'permissions', 'tracing', 'loader']:
+        if modname.startswith('_') or modname in ['base', 'registry', 'decorators', 'permissions', 'tracing', 'loader', 'examples']:
             continue
         
         try:
@@ -49,7 +57,7 @@ def auto_load_tools() -> int:
             
             module_loaded = 0
             
-            # 方法1: 查找使用 @tool 装饰器的函数
+            # 方法2.1: 查找使用 @tool 装饰器的函数
             for attr_name in dir(module):
                 if attr_name.startswith('_'):
                     continue
@@ -62,7 +70,7 @@ def auto_load_tools() -> int:
                         module_loaded += 1
                         logger.debug(f"  ✅ 加载工具: {tool_obj.name} (from @tool decorator)")
             
-            # 方法2: 查找模块级别的 Tool 对象
+            # 方法2.2: 查找模块级别的 Tool 对象
             for attr_name in dir(module):
                 if attr_name.endswith('_tool') and not attr_name.startswith('_'):
                     attr = getattr(module, attr_name)
@@ -72,7 +80,7 @@ def auto_load_tools() -> int:
                         module_loaded += 1
                         logger.debug(f"  ✅ 加载工具: {attr.name} (from Tool object)")
             
-            # 方法3: 调用模块的注册函数（如 register_chapter_tools）
+            # 方法2.3: 调用模块的注册函数（如 register_chapter_tools）
             for attr_name in dir(module):
                 if attr_name.startswith('register_') and attr_name.endswith('_tools'):
                     register_func = getattr(module, attr_name)
@@ -86,16 +94,22 @@ def auto_load_tools() -> int:
             
             if module_loaded > 0:
                 logger.info(f"  📦 模块 {modname}: 加载 {module_loaded} 个工具")
-                loaded_count += module_loaded
+                new_tools_count += module_loaded
             
         except Exception as e:
             logger.warning(f"⚠️ 加载模块失败: {modname}, error: {e}")
+    
+    loaded_count += new_tools_count
+    
+    if new_tools_count > 0:
+        logger.info(f"✅ 从 app/tools/ 加载 {new_tools_count} 个新工具")
     
     logger.info(f"🔧 自动加载工具完成，共 {loaded_count} 个工具")
     
     # 打印工具分类统计
     categories = registry.list_categories()
-    logger.info(f"📊 工具分类: {', '.join(categories)}")
+    if categories:
+        logger.info(f"📊 工具分类: {', '.join(categories)}")
     
     return loaded_count
 
