@@ -15,7 +15,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse import push_status, push_complete
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -82,7 +82,7 @@ async def applier_node(
     review_status = core.get("review_status", "approved")
 
     # 推送状态
-    await push_status("Supervisor", "正在汇总结果...", phase="applying")
+    await push_log("正在汇总结果...", log_type="phase_change", internal_agent="Supervisor", phase="applying")
 
     # 🔥 读取 IDEEditor 写入结果
     ide_result: Dict[str, Any] = core.get("ide_editor_scratchpad", {}) or {}
@@ -115,12 +115,9 @@ async def applier_node(
     )
     logger.info(f"✅ 最终响应: {final_response}")
 
-    # 🔥 推送 task_complete 事件（携带章节写入信息以便前端刷新）
-    await push_complete(
-        agent="Supervisor",
-        content=final_response[:200],
+    # 🔥 推送元数据（携带章节写入信息以便前端刷新）
+    await push_metadata(
         success=True,
-        summary=final_response[:200],
         chapter_written=chapter_written_meta,
     )
 

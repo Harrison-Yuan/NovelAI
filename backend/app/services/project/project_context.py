@@ -222,11 +222,11 @@ class ProjectContext:
             message: 消息内容，支持以下字段：
                 - role: "user" | "assistant"
                 - content: 文本内容
-                - plan: 计划数据（可选）
-                - subagent_logs: 子代理执行日志（可选）
-                - tool_calls: 工具调用记录（可选）
-                - tokens_used: token统计（可选）
-                - ... 其他字段
+                - metadata: 元数据（Token统计、缓存命中率等）
+                - logs: 执行日志（阶段切换、思考过程、工具调用）
+                - debug: 调试信息（可选）
+                - inline_results: 结果文件链接（可选）
+                - taskReviewRequest: 任务审核请求（可选）
         """
         logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
         

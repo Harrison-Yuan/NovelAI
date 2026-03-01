@@ -111,56 +111,56 @@ class SSEEventMapper:
             self.current_node = name
             self.current_agent = NODE_TO_AGENT[name]
             
-            # 🚦 推送状态切换事件
+            # 🚦 推送状态切换事件（使用 log 事件）
             if name == "supervisor":
-                event = SSEEventBuilder.status(
-                    agent="Supervisor",
+                event = SSEEventBuilder.log(
                     content="正在调度任务...",
-                    node_id=name,
+                    log_type="phase_change",
+                    agent="Supervisor",
                     phase="dispatching"
                 )
                 yield format_sse_message(event)
-                logger.info("🚦 [STATUS] Supervisor 开始调度")
+                logger.info("🚦 [LOG] Supervisor 开始调度")
             
             elif name == "sub_ghostwriter":
-                event = SSEEventBuilder.status(
-                    agent="Ghostwriter",
+                event = SSEEventBuilder.log(
                     content="正在创作内容...",
-                    node_id=name,
+                    log_type="phase_change",
+                    agent="Ghostwriter",
                     phase="writing"
                 )
                 yield format_sse_message(event)
-                logger.info("🚦 [STATUS] Ghostwriter 开始创作")
+                logger.info("🚦 [LOG] Ghostwriter 开始创作")
             
             elif name == "sub_lore_keeper":
-                event = SSEEventBuilder.status(
-                    agent="LoreKeeper",
+                event = SSEEventBuilder.log(
                     content="正在查询知识库...",
-                    node_id=name,
+                    log_type="phase_change",
+                    agent="LoreKeeper",
                     phase="querying"
                 )
                 yield format_sse_message(event)
-                logger.info("🚦 [STATUS] LoreKeeper 开始查询")
+                logger.info("🚦 [LOG] LoreKeeper 开始查询")
             
             elif name == "sub_architect":
-                event = SSEEventBuilder.status(
-                    agent="Architect",
+                event = SSEEventBuilder.log(
                     content="正在设计结构...",
-                    node_id=name,
+                    log_type="phase_change",
+                    agent="Architect",
                     phase="designing"
                 )
                 yield format_sse_message(event)
-                logger.info("🚦 [STATUS] Architect 开始设计")
+                logger.info("🚦 [LOG] Architect 开始设计")
             
             elif name == "sub_polisher":
-                event = SSEEventBuilder.status(
-                    agent="Polisher",
+                event = SSEEventBuilder.log(
                     content="正在润色文本...",
-                    node_id=name,
+                    log_type="phase_change",
+                    agent="Polisher",
                     phase="polishing"
                 )
                 yield format_sse_message(event)
-                logger.info("🚦 [STATUS] Polisher 开始润色")
+                logger.info("🚦 [LOG] Polisher 开始润色")
         
         # 检测 Supervisor 内部的 LLM 调用（路由决策）
         elif "supervisor" in name.lower() and "chat_model" in name.lower():
@@ -179,15 +179,15 @@ class SSEEventMapper:
         if name in NODE_TO_AGENT and name.startswith("sub_"):
             agent = NODE_TO_AGENT[name]
             
-            # 🧠 推送思考完成事件
-            event = SSEEventBuilder.thought(
-                agent=agent,
+            # 🧠 推送思考完成事件（使用 log 事件）
+            event = SSEEventBuilder.log(
                 content=f"{agent} 执行完成",
-                node_id=name,
-                step_name="完成"
+                log_type="phase_change",
+                agent=agent,
+                phase="completed"
             )
             yield format_sse_message(event)
-            logger.info(f"🧠 [THOUGHT] {agent} 完成")
+            logger.info(f"🧠 [LOG] {agent} 完成")
         
         # Architect 产出大纲
         if name == "sub_architect":
@@ -195,15 +195,16 @@ class SSEEventMapper:
             if isinstance(output, dict):
                 final_result = output.get("final_result", "")
                 if final_result:
-                    # 📄 推送产物事件
-                    event = SSEEventBuilder.artifact(
-                        agent="Architect",
+                    # 📄 推送产物事件（使用 content 事件）
+                    event = SSEEventBuilder.content(
                         content=final_result,
-                        artifact_type="outline",
-                        format="markdown"
+                        agent="Architect",
+                        is_streaming=False,
+                        is_final=True,
+                        content_type="markdown"
                     )
                     yield format_sse_message(event)
-                    logger.info(f"📄 [ARTIFACT] Architect 产出大纲，{len(final_result)} 字符")
+                    logger.info(f"📄 [CONTENT] Architect 产出大纲，{len(final_result)} 字符")
         
         # Supervisor 路由决策完成
         if self.is_supervisor_routing and "supervisor" in name.lower():
@@ -240,24 +241,25 @@ class SSEEventMapper:
         
         # 检测当前是否在 Sub-agent 内部
         if self.current_agent in ["Ghostwriter", "Polisher"]:
-            # 🌊 推送正文流
-            event = SSEEventBuilder.stream(
-                agent=self.current_agent,
+            # 🌊 推送正文流（使用 content 事件）
+            event = SSEEventBuilder.content(
                 content=content,
-                chunk_id=f"chunk_{id(chunk)}"
+                agent=self.current_agent,
+                is_streaming=True,
+                is_final=False
             )
             yield format_sse_message(event)
-            logger.debug(f"🌊 [STREAM] {self.current_agent} 流式输出: {len(content)} 字符")
+            logger.debug(f"🌊 [CONTENT] {self.current_agent} 流式输出: {len(content)} 字符")
         
         elif self.current_agent in ["LoreKeeper", "Architect"]:
-            # 🧠 推送思考过程（流式）
-            event = SSEEventBuilder.thought(
-                agent=self.current_agent,
+            # 🧠 推送思考过程（使用 log 事件）
+            event = SSEEventBuilder.log(
                 content=content,
-                is_streaming=True
+                log_type="thought",
+                agent=self.current_agent
             )
             yield format_sse_message(event)
-            logger.debug(f"🧠 [THOUGHT] {self.current_agent} 思考流: {len(content)} 字符")
+            logger.debug(f"🧠 [LOG] {self.current_agent} 思考流: {len(content)} 字符")
     
     async def _handle_tool_start(
         self,
@@ -273,15 +275,15 @@ class SSEEventMapper:
         tool_name = name.split(".")[-1] if "." in name else name
         display_name = TOOL_DISPLAY_NAMES.get(tool_name, tool_name)
         
-        # 🧠 推送工具调用开始
-        event = SSEEventBuilder.thought(
-            agent=self.current_agent,
+        # 🧠 推送工具调用开始（使用 log 事件）
+        event = SSEEventBuilder.log(
             content=f"正在调用工具：{display_name}",
-            tool_name=tool_name,
-            step_name="工具调用"
+            log_type="tool_call",
+            agent=self.current_agent,
+            tool_name=tool_name
         )
         yield format_sse_message(event)
-        logger.info(f"🧠 [THOUGHT] {self.current_agent} 调用工具: {display_name}")
+        logger.info(f"🧠 [LOG] {self.current_agent} 调用工具: {display_name}")
     
     async def _handle_tool_end(
         self,
@@ -300,15 +302,15 @@ class SSEEventMapper:
         output = data.get("output", {})
         summary = self._extract_tool_result_summary(output)
         
-        # 🧠 推送工具调用结果
-        event = SSEEventBuilder.thought(
-            agent=self.current_agent,
+        # 🧠 推送工具调用结果（使用 log 事件）
+        event = SSEEventBuilder.log(
             content=f"工具 {display_name} 完成：{summary}",
-            tool_name=tool_name,
-            step_name="工具结果"
+            log_type="tool_call",
+            agent=self.current_agent,
+            tool_name=tool_name
         )
         yield format_sse_message(event)
-        logger.info(f"🧠 [THOUGHT] {self.current_agent} 工具完成: {display_name} - {summary}")
+        logger.info(f"🧠 [LOG] {self.current_agent} 工具完成: {display_name} - {summary}")
     
     def _extract_tool_result_summary(self, output: Any) -> str:
         """提取工具结果摘要"""

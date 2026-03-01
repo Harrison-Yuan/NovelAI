@@ -18,8 +18,7 @@ from langgraph.runtime import Runtime
 
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.context import AgentContext
-from app.langgraph_agent.sse import push_stream
-from app.langgraph_agent.sse.service import push_result_ref
+from app.langgraph_agent.sse import push_content, push_metadata
 from app.langgraph_agent.result_materializer import ResultMaterializer
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
@@ -87,7 +86,7 @@ async def output_node(
     task_summary = core.get("task_completion_summary", "")
     if task_summary:
         logger.info(f"📝 发送任务完成摘要: {task_summary}")
-        await push_stream("Supervisor", f"{task_summary}\n\n---\n\n")
+        await push_content(f"{task_summary}\n\n---\n\n")
         # 清除摘要，避免重复发送
         state = update_core(state, task_completion_summary="")
         core = state["core"]
@@ -159,7 +158,7 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_stream("Supervisor", chunk)
+                await push_content(chunk)
         logger.info(f"✅ 流式生成完成，总长度: {len(full_response)} 字符")
         return full_response
     except Exception as e:
@@ -246,7 +245,7 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_stream("Supervisor", chunk)
+                await push_content(chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
         
         # 🔥 物化大结果并发送文件链接
@@ -259,7 +258,10 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
                 title=_extract_query_title(user_input),
                 session_id=session_id,
             )
-            await push_result_ref("LoreKeeper", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+            await push_metadata(
+                result_ref=ref.to_dict(),
+                file_written=ref.file_name
+            )
             logger.info(f"📄 查询结果已物化为文件链接: {ref.title}")
         
         return full_response
@@ -295,7 +297,7 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
             if chunk:
                 full_response += chunk
                 logger.debug(f"📤 推送内容块: {len(chunk)} 字符")
-                await push_stream("Supervisor", chunk)
+                await push_content(chunk)
         logger.info(f"✅ 格式化完成，总长度: {len(full_response)} 字符")
         
         # 🔥 物化大结果并发送文件链接
@@ -308,7 +310,10 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
                 title=_extract_query_title(user_input),
                 session_id=session_id,
             )
-            await push_result_ref("LoreKeeper", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+            await push_metadata(
+                result_ref=ref.to_dict(),
+                file_written=ref.file_name
+            )
             logger.info(f"📄 查询结果已物化为文件链接: {ref.title}")
         
         return full_response
@@ -321,7 +326,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     """总结创作结果
     
     🔥 优先展示 scratchpad 中的实际内容，而不是简单的完成提示
-    🔥 修复：使用 push_stream 推送内容，确保前端能收到并保存
+    🔥 修复：使用 push_content 推送内容，确保前端能收到并保存
     """
     core = state["core"]
     
@@ -335,7 +340,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
     
     if not successful:
         error_msg = "😅 创作过程中遇到了一些问题。我们一起看看哪里需要调整？"
-        await push_stream("Supervisor", error_msg)
+        await push_content(error_msg)
         return error_msg
     
     # 🔥 根据 scratchpad 内容决定展示什么
@@ -386,7 +391,7 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
         response = f"✨ 完成啦！我们一起完成了 {step_count} 个步骤。你觉得效果怎么样？有需要调整的地方随时告诉我～"
     
     # 🔥 推送到前端
-    await push_stream("Supervisor", response)
+    await push_content(response)
     
     # 🔥 物化大结果并发送文件链接
     materializer = ResultMaterializer()
@@ -408,7 +413,10 @@ async def _summarize_creation_results(results: list, user_input: str, state: Age
             title=title,
             session_id=session_id,
         )
-        await push_result_ref("Ghostwriter", f"{ref.title}（{ref.word_count} 字）", ref.to_dict())
+        await push_metadata(
+            result_ref=ref.to_dict(),
+            file_written=ref.file_name
+        )
         logger.info(f"📄 创作结果已物化为文件链接: {ref.title}")
     
     return response

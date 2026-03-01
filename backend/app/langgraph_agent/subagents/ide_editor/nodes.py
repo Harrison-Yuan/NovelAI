@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, Any
 
 from app.langgraph_agent.subagents.states import IDEEditorState
-from app.langgraph_agent.sse.service import push_status
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -80,9 +80,10 @@ async def plan_edit_node(state: IDEEditorState) -> Dict[str, Any]:
         "is_new": is_new,
     }
 
-    await push_status(
-        "Supervisor",
+    await push_log(
         f"📝 准备{'创建' if is_new else '更新'}章节 {chapter_id}（{len(content)} 字）",
+        log_type="phase_change",
+        internal_agent="Supervisor",
         phase="ide_planning"
     )
 

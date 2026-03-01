@@ -12,24 +12,34 @@ from datetime import datetime
 # ==================== Agent 类型定义 ====================
 
 AgentType = Literal[
-    "Supervisor",      # 调度层
-    "Ghostwriter",     # 内容创作
-    "LoreKeeper",      # 知识查询
-    "Architect",       # 结构设计
-    "Polisher"         # 风格润色
+    "Assistant",       # 🔥 统一身份：AI 助手（对用户）
+    "Supervisor",      # 调度层（内部）
+    "Ghostwriter",     # 内容创作（内部）
+    "LoreKeeper",      # 知识查询（内部）
+    "Architect",       # 结构设计（内部）
+    "Polisher"         # 风格润色（内部）
 ]
 
 
-# ==================== 事件类型定义 ====================
+# ==================== 事件类型定义（2026 最佳实践）====================
 
 EventType = Literal[
-    "status",          # 🚦 状态切换（顶部进度条）
-    "thought",         # 🧠 思考日志（折叠的思考过程）
-    "stream",          # 🌊 正文流（小说内容）
-    "artifact",        # 📄 产物交付（大纲、人设卡等）
+    # 🔥 L0: 核心内容（默认展示）
+    "content",         # 核心内容：章节、代码、回答（流式推送）
+    
+    # 🔥 L1: 元数据（底部折叠）
+    "metadata",        # 元数据：Token 统计、耗时、文件保存等
+    
+    # 🔥 L2: 执行日志（可选展开）
+    "log",             # 执行日志：调度决策、工具调用、思考过程
+    
+    # 🔥 L3: 调试信息（开发者模式）
+    "debug",           # 调试信息：完整事件流、状态快照
+    
+    # 特殊事件
     "interrupt",       # ⏸️ 中断等待（需要用户输入）
     "error",           # ❌ 错误事件
-    "complete"         # ✅ 任务完成
+    
 ]
 
 
@@ -62,36 +72,76 @@ class SSEEvent(BaseModel):
         }
 
 
-# ==================== 元数据类型定义 ====================
+# ==================== 元数据类型定义（2026 最佳实践）====================
 
-class StatusMetadata(BaseModel):
-    """状态事件元数据"""
-    progress: Optional[int] = Field(None, ge=0, le=100, description="进度百分比")
-    node_id: Optional[str] = Field(None, description="LangGraph 节点名")
-    phase: Optional[str] = Field(None, description="当前阶段")
-    content_type: str = Field("text", description="内容类型：text | json")
-
-
-class ThoughtMetadata(BaseModel):
-    """思考事件元数据"""
-    node_id: Optional[str] = Field(None, description="节点名")
-    step_name: Optional[str] = Field(None, description="步骤名称")
-    is_streaming: bool = Field(False, description="是否为流式输出")
-    tool_name: Optional[str] = Field(None, description="工具名称（如果是工具调用）")
-
-
-class StreamMetadata(BaseModel):
-    """流式内容元数据"""
-    chunk_id: Optional[str] = Field(None, description="流式块ID")
+class ContentMetadata(BaseModel):
+    """核心内容元数据"""
+    word_count: Optional[int] = Field(None, description="字数")
+    is_streaming: bool = Field(True, description="是否流式推送")
     is_final: bool = Field(False, description="是否为最后一块")
-    word_count: Optional[int] = Field(None, description="当前字数")
+    content_type: str = Field("text", description="内容类型：text | markdown | code")
 
 
-class ArtifactMetadata(BaseModel):
-    """产物元数据"""
-    artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written", "result_ref"] = Field(..., description="产物类型")
-    artifact_id: Optional[str] = Field(None, description="产物ID")
-    format: Literal["json", "markdown", "text"] = Field("markdown", description="格式")
+class MetadataInfo(BaseModel):
+    """元数据信息（底部显示）"""
+    tokens: Optional[int] = Field(None, description="总 Token 数")
+    prompt_tokens: Optional[int] = Field(None, description="输入 Token 数")
+    completion_tokens: Optional[int] = Field(None, description="输出 Token 数")
+    cache_hit_rate: Optional[float] = Field(None, description="缓存命中率")
+    duration: Optional[float] = Field(None, description="耗时（秒）")
+    file_written: Optional[str] = Field(None, description="写入的文件路径")
+    chapter_id: Optional[str] = Field(None, description="章节 ID")
+
+
+class LogMetadata(BaseModel):
+    """执行日志元数据"""
+    log_type: Literal["dispatch", "tool_call", "thought", "phase_change"] = Field(..., description="日志类型")
+    internal_agent: Optional[str] = Field(None, description="内部 Agent 名称")
+    tool_name: Optional[str] = Field(None, description="工具名称")
+    phase: Optional[str] = Field(None, description="阶段")
+
+
+class DebugMetadata(BaseModel):
+    """调试信息元数据"""
+    event_type: Optional[str] = Field(None, description="原始事件类型")
+    node_id: Optional[str] = Field(None, description="节点 ID")
+    state_snapshot: Optional[Dict[str, Any]] = Field(None, description="状态快照")
+
+
+# ==================== 元数据类型定义（2026 最佳实践）====================
+
+class ContentMetadata(BaseModel):
+    """核心内容元数据"""
+    word_count: Optional[int] = Field(None, description="字数")
+    is_streaming: bool = Field(True, description="是否流式推送")
+    is_final: bool = Field(False, description="是否为最后一块")
+    content_type: str = Field("text", description="内容类型：text | markdown | code")
+
+
+class MetadataInfo(BaseModel):
+    """元数据信息（底部显示）"""
+    tokens: Optional[int] = Field(None, description="总 Token 数")
+    prompt_tokens: Optional[int] = Field(None, description="输入 Token 数")
+    completion_tokens: Optional[int] = Field(None, description="输出 Token 数")
+    cache_hit_rate: Optional[float] = Field(None, description="缓存命中率")
+    duration: Optional[float] = Field(None, description="耗时（秒）")
+    file_written: Optional[str] = Field(None, description="写入的文件路径")
+    chapter_id: Optional[str] = Field(None, description="章节 ID")
+
+
+class LogMetadata(BaseModel):
+    """执行日志元数据"""
+    log_type: Literal["dispatch", "tool_call", "thought", "phase_change"] = Field(..., description="日志类型")
+    internal_agent: Optional[str] = Field(None, description="内部 Agent 名称")
+    tool_name: Optional[str] = Field(None, description="工具名称")
+    phase: Optional[str] = Field(None, description="阶段")
+
+
+class DebugMetadata(BaseModel):
+    """调试信息元数据"""
+    event_type: Optional[str] = Field(None, description="原始事件类型")
+    node_id: Optional[str] = Field(None, description="节点 ID")
+    state_snapshot: Optional[Dict[str, Any]] = Field(None, description="状态快照")
 
 
 class InterruptMetadata(BaseModel):
@@ -99,105 +149,133 @@ class InterruptMetadata(BaseModel):
     reason: str = Field(..., description="中断原因")
     requires_input: bool = Field(True, description="是否需要用户输入")
     options: Optional[List[Dict[str, str]]] = Field(None, description="可选操作")
+    """中断元数据"""
+    reason: str = Field(..., description="中断原因")
+    requires_input: bool = Field(True, description="是否需要用户输入")
+    options: Optional[List[Dict[str, str]]] = Field(None, description="可选操作")
 
 
-# ==================== 事件构建器 ====================
+# ==================== 事件构建器（2026 最佳实践）====================
 
 class SSEEventBuilder:
     """SSE 事件构建器 - 提供类型安全的事件创建方法"""
     
     @staticmethod
-    def status(
-        agent: AgentType,
+    def content(
         content: str,
-        progress: Optional[int] = None,
-        node_id: Optional[str] = None,
-        phase: Optional[str] = None,
+        agent: AgentType = "Assistant",
+        word_count: Optional[int] = None,
+        is_streaming: bool = True,
+        is_final: bool = False,
         content_type: str = "text"
     ) -> SSEEvent:
-        """构建状态事件"""
-        metadata = StatusMetadata(
-            progress=progress,
-            node_id=node_id,
-            phase=phase,
+        """
+        构建核心内容事件（L0：默认展示）
+        
+        用于推送章节、代码、回答等核心内容
+        """
+        metadata = ContentMetadata(
+            word_count=word_count,
+            is_streaming=is_streaming,
+            is_final=is_final,
             content_type=content_type
         ).model_dump(exclude_none=True)
         
         return SSEEvent(
-            type="status",
+            type="content",
             agent=agent,
             content=content,
             metadata=metadata if metadata else None
         )
     
     @staticmethod
-    def thought(
-        agent: AgentType,
+    def metadata_info(
+        agent: AgentType = "Assistant",
+        tokens: Optional[int] = None,
+        prompt_tokens: Optional[int] = None,
+        completion_tokens: Optional[int] = None,
+        cache_hit_rate: Optional[float] = None,
+        duration: Optional[float] = None,
+        file_written: Optional[str] = None,
+        chapter_id: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None
+    ) -> SSEEvent:
+        """
+        构建元数据事件（L1：底部折叠）
+        
+        用于推送 Token 统计、耗时、文件保存等信息
+        """
+        metadata = MetadataInfo(
+            tokens=tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cache_hit_rate=cache_hit_rate,
+            duration=duration,
+            file_written=file_written,
+            chapter_id=chapter_id
+        ).model_dump(exclude_none=True)
+        
+        # 合并额外元数据
+        if extra:
+            metadata.update(extra)
+        
+        # content 为空字符串（前端不显示）
+        return SSEEvent(
+            type="metadata",
+            agent=agent,
+            content="",
+            metadata=metadata if metadata else None
+        )
+    
+    @staticmethod
+    def log(
         content: str,
+        log_type: Literal["dispatch", "tool_call", "thought", "phase_change"],
+        agent: AgentType = "Assistant",
+        internal_agent: Optional[str] = None,
+        tool_name: Optional[str] = None,
+        phase: Optional[str] = None
+    ) -> SSEEvent:
+        """
+        构建执行日志事件（L2：可选展开）
+        
+        用于记录调度决策、工具调用、思考过程等
+        """
+        metadata = LogMetadata(
+            log_type=log_type,
+            internal_agent=internal_agent,
+            tool_name=tool_name,
+            phase=phase
+        ).model_dump(exclude_none=True)
+        
+        return SSEEvent(
+            type="log",
+            agent=agent,
+            content=content,
+            metadata=metadata if metadata else None
+        )
+    
+    @staticmethod
+    def debug_info(
+        content: str,
+        agent: AgentType = "Assistant",
+        event_type: Optional[str] = None,
         node_id: Optional[str] = None,
-        step_name: Optional[str] = None,
-        is_streaming: bool = False,
-        tool_name: Optional[str] = None
+        state_snapshot: Optional[Dict[str, Any]] = None
     ) -> SSEEvent:
-        """构建思考事件"""
-        metadata = ThoughtMetadata(
+        """
+        构建调试信息事件（L3：开发者模式）
+        
+        用于记录完整事件流、状态快照等调试信息
+        """
+        metadata = DebugMetadata(
+            event_type=event_type,
             node_id=node_id,
-            step_name=step_name,
-            is_streaming=is_streaming,
-            tool_name=tool_name
+            state_snapshot=state_snapshot
         ).model_dump(exclude_none=True)
         
         return SSEEvent(
-            type="thought",
-            agent=agent,
-            content=content,
-            metadata=metadata if metadata else None
-        )
-    
-    @staticmethod
-    def stream(
-        agent: AgentType,
-        content: str,
-        chunk_id: Optional[str] = None,
-        is_final: bool = False,
-        word_count: Optional[int] = None
-    ) -> SSEEvent:
-        """构建流式内容事件"""
-        metadata = StreamMetadata(
-            chunk_id=chunk_id,
-            is_final=is_final,
-            word_count=word_count
-        ).model_dump(exclude_none=True)
-        
-        return SSEEvent(
-            type="stream",
-            agent=agent,
-            content=content,
-            metadata=metadata if metadata else None
-        )
-    
-    @staticmethod
-    def artifact(
-        agent: AgentType,
-        content: str,
-        artifact_type: Literal["outline", "character", "worldview", "chapter", "chapter_written", "result_ref"],
-        artifact_id: Optional[str] = None,
-        format: Literal["json", "markdown", "text"] = "markdown",
-        extra_metadata: Optional[Dict[str, Any]] = None
-    ) -> SSEEvent:
-        """构建产物事件"""
-        metadata = ArtifactMetadata(
-            artifact_type=artifact_type,
-            artifact_id=artifact_id,
-            format=format
-        ).model_dump(exclude_none=True)
-        
-        # 🔥 合并额外元数据（如 result_ref）
-        if extra_metadata:
-            metadata.update(extra_metadata)
-        
-        return SSEEvent(
-            type="artifact",
+            type="debug",
             agent=agent,
             content=content,
             metadata=metadata if metadata else None
@@ -241,30 +319,6 @@ class SSEEventBuilder:
         
         return SSEEvent(
             type="error",
-            agent=agent,
-            content=content,
-            metadata=metadata if metadata else None
-        )
-    
-    @staticmethod
-    def complete(
-        agent: AgentType,
-        content: str,
-        success: bool = True,
-        summary: Optional[str] = None,
-        chapter_written: Optional[Dict[str, Any]] = None
-    ) -> SSEEvent:
-        """构建完成事件"""
-        metadata: Dict[str, Any] = {
-            "success": success
-        }
-        if summary:
-            metadata["summary"] = summary
-        if chapter_written:
-            metadata["chapter_written"] = chapter_written
-        
-        return SSEEvent(
-            type="complete",
             agent=agent,
             content=content,
             metadata=metadata if metadata else None

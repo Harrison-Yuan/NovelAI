@@ -64,8 +64,8 @@ from app.langgraph_agent.subagents.context_prefiller import (
     prefill_context, format_categorized_context, merge_with_existing_context,
 )
 from app.langgraph_agent.result_materializer import ResultMaterializer
-from app.langgraph_agent.sse.service import push_result_ref, push_stream
-from app.langgraph_agent.task_state_manager import get_task_state_manager, TaskPhase
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
+from app.langgraph_agent.task_state_manager import get_task_state_manager
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -224,6 +224,14 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     if scenario:
         logger.info(f"   场景: {scenario}, 章节: {chapter_meta}")
     
+    # 🔥 更新进度元数据
+    state = update_core(state,
+        current_worker="LoreKeeper",
+        current_phase="gathering_context",
+        progress_percent=20,
+        scenario=scenario,
+    )
+    
     # 🔥 新章节短路：consistency_check 的目标章节不存在 → 直接通过
     if scenario == "consistency_check" and chapter_meta:
         chapter_order = chapter_meta.get("chapter_order")
@@ -292,7 +300,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         if scenario == "consistency_check" and final_result and ResultMaterializer().should_materialize(final_result):
             session_id = core.get("session_id", "default")
             ref = ResultMaterializer().materialize(final_result, "consistency_check", "一致性校验报告", session_id)
-            await push_result_ref("LoreKeeper", "一致性校验报告", ref.to_dict())
+            await push_metadata(result_ref=ref.to_dict(), file_written=ref.file_name)
         
         # 🔥 一致性校验 Gate：如果是 consistency_check 场景
         update_kwargs = {
@@ -356,17 +364,19 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     if scenario:
         logger.info(f"   场景: {scenario}, 章节: {chapter_meta}, 上下文需求: {context_needs}")
     
-    # 🔥 TaskStateManager: 更新 worker + phase
+    # 🔥 更新进度元数据到 AgentState.core（唯一真相源）
     session_id = core.get("session_id", "")
-    task_mgr = get_task_state_manager()
     is_outline_instruction = "细纲" in instruction
-    task_mgr.update(
-        session_id,
+    phase_str = "generating_outline" if is_outline_instruction else "generating_draft"
+    progress = 30 if is_outline_instruction else 50
+    
+    # 通过 update_core 更新状态（会自动写入 checkpoint）
+    state = update_core(state,
         current_worker="Ghostwriter",
-        phase=TaskPhase.GENERATING_OUTLINE if is_outline_instruction else TaskPhase.GENERATING_DRAFT,
+        current_phase=phase_str,
+        progress_percent=progress,
         scenario=scenario,
         chapter_id=chapter_meta.get("chapter_id") if chapter_meta else None,
-        progress=30 if is_outline_instruction else 50,
     )
     
     # 🔥 提取 chapter_id：优先从 chapter_meta 读取
@@ -511,7 +521,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             r_type = "outline" if is_outline_mode else "chapter_draft"
             r_title = f"{mode_label}: {instruction[:20]}"
             ref = ResultMaterializer().materialize(final_result, r_type, r_title, session_id)
-            await push_result_ref("Ghostwriter", r_title, ref.to_dict())
+            await push_metadata(result_ref=ref.to_dict(), file_written=ref.file_name)
         
         # 🔥 写入对应的 scratchpad
         update_kwargs = {
@@ -555,6 +565,14 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     logger.info(f"🏗️ Architect 子图执行: {instruction[:80]}...")
     if scenario:
         logger.info(f"   场景: {scenario}, 上下文需求: {context_needs}")
+    
+    # 🔥 更新进度元数据
+    state = update_core(state,
+        current_worker="Architect",
+        current_phase="designing",
+        progress_percent=40,
+        scenario=scenario,
+    )
     
     try:
         # 🔥 上下文预填充
@@ -613,7 +631,7 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         if final_result and ResultMaterializer().should_materialize(final_result):
             session_id = core.get("session_id", "default")
             ref = ResultMaterializer().materialize(final_result, "outline", f"大纲: {instruction[:20]}", session_id)
-            await push_result_ref("Architect", f"大纲: {instruction[:20]}", ref.to_dict())
+            await push_metadata(result_ref=ref.to_dict(), file_written=ref.file_name)
         
         update_kwargs = {
             "architect_scratchpad": final_result,
@@ -649,6 +667,14 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     chapter_meta = runtime_state.get("chapter_meta") or {}
     
     logger.info(f"✨ Polisher 子图执行: {instruction[:80]}...")
+    
+    # 🔥 更新进度元数据
+    state = update_core(state,
+        current_worker="Polisher",
+        current_phase="polishing",
+        progress_percent=60,
+        scenario=scenario,
+    )
     
     # 🔥 提取 chapter_id：优先从 chapter_meta
     chapter_id = chapter_meta.get("chapter_id")
@@ -728,7 +754,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         if final_result and ResultMaterializer().should_materialize(final_result):
             session_id = core.get("session_id", "default")
             ref = ResultMaterializer().materialize(final_result, "chapter_draft", f"润色稿: {instruction[:20]}", session_id)
-            await push_result_ref("Polisher", f"润色稿: {instruction[:20]}", ref.to_dict())
+            await push_metadata(result_ref=ref.to_dict(), file_written=ref.file_name)
         
         updated_state = update_core(state,
             polisher_scratchpad=final_result,
@@ -764,6 +790,13 @@ async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
     chapter_meta = runtime_state.get("chapter_meta") or {}
 
     logger.info("💾 IDEEditor 子图包装器启动...")
+    
+    # 🔥 更新进度元数据
+    state = update_core(state,
+        current_worker="IDEEditor",
+        current_phase="applying",
+        progress_percent=80,
+    )
 
     # 1. 确定内容源
     content = core.get("polisher_scratchpad", "").strip()
@@ -868,6 +901,7 @@ async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
             )
         })
 
+        # 🔥 更新 phase：写入完成
         return update_core(state,
             ide_editor_scratchpad={
                 "success": success,
@@ -877,6 +911,8 @@ async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
                 "error": error_message if not success else "",
             },
             subagent_results=subagent_results,
+            current_phase="completed" if success else "error",
+            progress_percent=100 if success else 80,
         )
 
     except Exception as e:
@@ -889,6 +925,7 @@ async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state,
             ide_editor_scratchpad={"success": False, "error": str(e)},
             subagent_results=subagent_results,
+            current_phase="error",
         )
 
 
@@ -1161,12 +1198,8 @@ def create_agent_graph() -> CompiledStateGraph:
         outline_approved = core.get("outline_approved", False)
         if outline and not outline_approved:
             logger.info("📋 Ghostwriter 细纲已完成且未审核 → 路由到 human_review")
-            # 🔥 TaskStateManager: 标记等待细纲审核
-            session_id = core.get("session_id", "")
-            if session_id:
-                get_task_state_manager().set_awaiting(
-                    session_id, TaskPhase.AWAITING_OUTLINE_REVIEW
-                )
+            # 🔥 更新进度元数据：标记等待细纲审核
+            # 注意：这里只是路由决策，实际状态更新在 human_review_node 中完成
             return "human_review"
         logger.info("✍️ Ghostwriter 非细纲或已审核 → 路由回 supervisor")
         return "supervisor"

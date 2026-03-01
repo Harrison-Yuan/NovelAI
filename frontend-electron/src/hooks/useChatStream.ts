@@ -1,113 +1,45 @@
 /**
- * Chat 流式处理 Hook - 完全重构版本
+ * Chat 流式处理 Hook - 2026 最佳实践
  * 
- * 基于新的 SSE 架构（7 种事件类型）
+ * 基于新的 SSE 架构（6 种事件类型）
  * 
  * 核心改进：
- * 1. 类型安全的事件处理
- * 2. 清晰的状态管理
- * 3. 完全对齐后端事件类型
- * 4. 删除所有旧的兼容代码
- * 5. 🔥 使用全局 store 管理 SSE 状态，支持页面切换不断开连接
+ * 1. 适配新的事件类型（content, metadata, log, debug, interrupt, error）
+ * 2. 分层信息管理（L0-L3）
+ * 3. 类型安全的事件处理
+ * 4. 不做向后兼容
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { connectToChatSSE } from '@/api/sse.client'
 import {
   type AnySSEEvent,
   EventType,
-  AgentType,
-  type StatusEvent,
-  type ThoughtEvent,
-  type StreamEvent,
-  type ArtifactEvent,
+  type ContentEvent,
+  type MetadataEvent,
+  type LogEvent,
+  type DebugEvent,
   type InterruptEvent,
   type ErrorEvent,
+  type DoneEvent,
 } from '@/types/sse.types'
 import type { ChatMessage } from '@/types/chat.types'
-import { useSSEStore } from '@/stores/sse.store'
 
 interface UseChatStreamOptions {
   onMessageComplete?: (message: ChatMessage) => void
   onError?: (error: Error) => void
 }
 
-/**
- * Agent 状态
- */
-interface AgentStatus {
-  agent: AgentType
-  phase: string
-  content: string
-  progress?: number
-  timestamp: string
-}
-
-/**
- * 思考记录
- */
-interface ThoughtRecord {
-  id: string
-  agent: AgentType
-  content: string
-  thought_type: string
-  timestamp: string
-}
-
-/**
- * 流式内容记录
- */
-interface StreamRecord {
-  id: string
-  agent: AgentType
-  content: string
-  timestamp: string
-}
-
-/**
- * Artifact 记录
- */
-interface ArtifactRecord {
-  id: string
-  agent: AgentType
-  artifact_type: string
-  artifact_data: Record<string, any>
-  timestamp: string
-}
-
 export function useChatStream(options: UseChatStreamOptions = {}) {
-  // 🔥 从全局 store 获取所有状态
-  const {
-    currentMessage,
-    isStreaming,
-    error,
-    agentStatuses,
-    thoughts,
-    streamRecords,
-    streamContent,
-    setCurrentMessage,
-    setIsStreaming,
-    setError,
-    updateCurrentMessage,
-    setSSEClient,
-    addAgentStatus,
-    addThought,
-    addStreamRecord,
-    setAgentStatuses,
-    setThoughts,
-    setStreamRecords,
-    setStreamContent
-  } = useSSEStore()
-
-  // 🔥 Artifact 列表（保留本地状态，因为不需要跨组件共享）
-  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([])
-
-  // 🔥 中断请求（保留本地状态）
-  const [interruptRequest, setInterruptRequest] = useState<InterruptEvent | null>(null)
+  // 当前消息状态
+  const [currentMessage, setCurrentMessage] = useState<ChatMessage | null>(null)
+  const [isStreaming, setIsStreaming] = useState(false)
+  const [error, setError] = useState<Error | null>(null)
 
   // Refs
   const messageIdRef = useRef<string>('')
   const sessionIdRef = useRef<string>('')
+  const sseClientRef = useRef<any>(null)
 
   /**
    * 处理 SSE 事件
@@ -116,183 +48,188 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     console.log('[SSE Event]', event.type, event)
 
     switch (event.type) {
-      case EventType.STATUS: {
-        const statusEvent = event as StatusEvent
+      case EventType.CONTENT: {
+        const contentEvent = event as ContentEvent
 
-        // 添加状态记录
-        const newStatus = {
-          agent: statusEvent.agent,
-          phase: statusEvent.phase || 'unknown',
-          content: statusEvent.content,
-          content_type: (statusEvent.metadata?.content_type as string) || 'text',
-          progress: statusEvent.progress,
-          timestamp: statusEvent.timestamp
-        }
-
-        // 🔥 添加到全局 store
-        addAgentStatus(newStatus)
-
-        // 🔥 实时更新 currentMessage 的 subagent_logs
-        updateCurrentMessage(current => {
-          if (!current) return null
-          // ✅ 从 store 获取最新状态
-          const latestStatuses = useSSEStore.getState().agentStatuses
-          return {
-            ...current,
-            subagent_logs: latestStatuses.map(status => ({
-              type: 'end' as const,
-              subagent_type: status.agent,
-              subagent_display: status.agent,
-              success: true,
-              summary: status.content,
-              content_type: (status as any).content_type || 'text',
-              timestamp: status.timestamp
-            }))
-
-          }
-        })
-
-        // 如果是第一个事件，初始化消息
+        // 如果 currentMessage 尚未初始化，自动初始化
         if (!messageIdRef.current) {
           messageIdRef.current = `msg_${Date.now()}`
-          sessionIdRef.current = statusEvent.session_id || ''
+          sessionIdRef.current = (event.metadata as any)?.session_id || ''
 
           setCurrentMessage({
             id: messageIdRef.current,
             role: 'assistant',
-            content: '',
-            timestamp: statusEvent.timestamp,
+            content: contentEvent.content,
+            timestamp: contentEvent.timestamp,
             isStreaming: true,
             session_id: sessionIdRef.current,
-            subagent_logs: [{
-              type: 'end' as const,
-              subagent_type: newStatus.agent,
-              subagent_display: newStatus.agent,
-              success: true,
-              summary: newStatus.content,
-              timestamp: newStatus.timestamp
-            }]
+            metadata: {},
+            logs: [],
+            debug: []
           })
 
           setIsStreaming(true)
-        }
-
-        break
-      }
-
-      case EventType.THOUGHT: {
-        const thoughtEvent = event as ThoughtEvent
-
-        // 添加思考记录
-        const newThought = {
-          id: `thought_${Date.now()}_${Math.random()}`,
-          agent: thoughtEvent.agent,
-          content: thoughtEvent.content,
-          thought_type: thoughtEvent.thought_type || 'reasoning',
-          timestamp: thoughtEvent.timestamp
-        }
-
-        // 🔥 添加到全局 store
-        addThought(newThought)
-
-        // 🔥 实时更新 currentMessage 的 internal_thoughts
-        updateCurrentMessage(current => {
-          if (!current) return null
-          // ✅ 从 store 获取最新状态
-          const latestThoughts = useSSEStore.getState().thoughts
-          return {
-            ...current,
-            internal_thoughts: latestThoughts.map(thought => ({
-              subagent: thought.agent,
-              thought_type: thought.thought_type,
-              content: thought.content,
-              timestamp: thought.timestamp
-            }))
-          }
-        })
-        break
-      }
-
-      case EventType.STREAM: {
-        const streamEvent = event as StreamEvent
-
-        // 🔥 如果 currentMessage 尚未初始化（没有先收到 STATUS 事件），自动初始化
-        // 场景：chat 意图直接走 output_node → push_stream，没有 push_status
-        if (!messageIdRef.current) {
-          messageIdRef.current = `msg_${Date.now()}`
-          sessionIdRef.current = streamEvent.session_id || ''
-
-          setCurrentMessage({
-            id: messageIdRef.current,
-            role: 'assistant',
-            content: '',
-            timestamp: streamEvent.timestamp,
-            isStreaming: true,
-            session_id: sessionIdRef.current,
-            subagent_logs: [],
-          })
-
-          setIsStreaming(true)
-        }
-
-        // 🔥 记录流式内容（用于时间线展示）
-        const newStreamRecord = {
-          id: `stream_${Date.now()}_${Math.random()}`,
-          agent: streamEvent.agent,
-          content: streamEvent.content,
-          timestamp: streamEvent.timestamp
-        }
-
-        // 🔥 添加到全局 store（会自动累积 streamContent）
-        addStreamRecord(newStreamRecord)
-
-        // 🔥 实时更新 currentMessage
-        updateCurrentMessage(current => {
-          if (!current) return null
-          // ✅ 从 store 获取最新状态
-          const latestRecords = useSSEStore.getState().streamRecords
-          const latestContent = useSSEStore.getState().streamContent
-          return {
-            ...current,
-            content: latestContent,
-            stream_records: latestRecords
-          }
-        })
-
-        break
-      }
-
-      case EventType.ARTIFACT: {
-        const artifactEvent = event as ArtifactEvent
-
-        // 添加 Artifact 记录
-        setArtifacts(prev => [...prev, {
-          id: `artifact_${Date.now()}_${Math.random()}`,
-          agent: artifactEvent.agent,
-          artifact_type: artifactEvent.artifact_type,
-          artifact_data: artifactEvent.artifact_data,
-          timestamp: artifactEvent.timestamp
-        }])
-
-        // 📄 处理 result_ref 类型 — 文件链接卡片
-        if (artifactEvent.artifact_type === 'result_ref' ||
-          (artifactEvent.metadata as any)?.artifact_type === 'result_ref') {
-          const resultRef = (artifactEvent.metadata as any)?.result_ref || artifactEvent.artifact_data
-          if (resultRef) {
-            updateCurrentMessage(prev => prev ? {
-              ...prev,
-              inline_results: [...(prev.inline_results || []), resultRef]
-            } : null)
-          }
-        }
-
-        // 如果是计划类型的 Artifact，更新消息
-        if (artifactEvent.artifact_type === 'plan') {
-          updateCurrentMessage(prev => prev ? {
+        } else {
+          // 追加内容
+          setCurrentMessage(prev => prev ? {
             ...prev,
-            plan: artifactEvent.artifact_data.steps || []
+            content: prev.content + contentEvent.content
           } : null)
         }
+
+        // 检查是否为最后一块
+        if (contentEvent.metadata?.is_final) {
+          setCurrentMessage(prev => {
+            if (!prev) return null
+            
+            const completedMessage: ChatMessage = {
+              ...prev,
+              isStreaming: false
+            }
+
+            // 通知消息完成
+            if (options.onMessageComplete) {
+              options.onMessageComplete(completedMessage)
+            }
+
+            // 🔥 立即返回 null，避免重复显示
+            return null
+          })
+
+          setIsStreaming(false)
+          
+          // 清空引用
+          messageIdRef.current = ''
+          sessionIdRef.current = ''
+        }
+
+        break
+      }
+
+      case EventType.METADATA: {
+        const metadataEvent = event as MetadataEvent
+
+        console.log('[SSE] Metadata event:', metadataEvent.metadata)
+
+        // 如果消息未初始化，先初始化
+        if (!messageIdRef.current) {
+          messageIdRef.current = `msg_${Date.now()}`
+          sessionIdRef.current = (event.metadata as any)?.session_id || ''
+
+          setCurrentMessage({
+            id: messageIdRef.current,
+            role: 'assistant',
+            content: '',
+            timestamp: metadataEvent.timestamp,
+            isStreaming: true,
+            session_id: sessionIdRef.current,
+            metadata: metadataEvent.metadata || {},
+            logs: [],
+            debug: []
+          })
+
+          setIsStreaming(true)
+        } else {
+          // 合并元数据
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            metadata: {
+              ...prev.metadata,
+              ...metadataEvent.metadata
+            }
+          } : null)
+        }
+
+        // 🔥 检查是否标记为完成
+        if (metadataEvent.metadata?.completed) {
+          console.log('[SSE] Session completed (metadata.completed=true)')
+          console.log('[SSE] Final metadata:', metadataEvent.metadata)
+          
+          // ✅ 只标记为非流式状态，不清空消息（等待 done 事件）
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            isStreaming: false
+          } : null)
+
+          setIsStreaming(false)
+          
+          // ❌ 不要在这里清空！等待 done 事件或后续 content 事件
+          console.log('[SSE] Waiting for done event to complete...')
+        }
+
+        break
+      }
+
+      case EventType.LOG: {
+        const logEvent = event as LogEvent
+
+        // 如果消息未初始化，先初始化
+        if (!messageIdRef.current) {
+          messageIdRef.current = `msg_${Date.now()}`
+          sessionIdRef.current = (event.metadata as any)?.session_id || ''
+
+          setCurrentMessage({
+            id: messageIdRef.current,
+            role: 'assistant',
+            content: '',
+            timestamp: logEvent.timestamp,
+            isStreaming: true,
+            session_id: sessionIdRef.current,
+            metadata: {},
+            logs: [{
+              id: `log_${Date.now()}_${Math.random()}`,
+              log_type: logEvent.metadata?.log_type || 'thought',
+              content: logEvent.content,
+              internal_agent: logEvent.metadata?.internal_agent,
+              tool_name: logEvent.metadata?.tool_name,
+              phase: logEvent.metadata?.phase,
+              timestamp: logEvent.timestamp
+            }],
+            debug: []
+          })
+
+          setIsStreaming(true)
+        } else {
+          // 添加日志记录
+          setCurrentMessage(prev => prev ? {
+            ...prev,
+            logs: [
+              ...(prev.logs || []),
+              {
+                id: `log_${Date.now()}_${Math.random()}`,
+                log_type: logEvent.metadata?.log_type || 'thought',
+                content: logEvent.content,
+                internal_agent: logEvent.metadata?.internal_agent,
+                tool_name: logEvent.metadata?.tool_name,
+                phase: logEvent.metadata?.phase,
+                timestamp: logEvent.timestamp
+              }
+            ]
+          } : null)
+        }
+
+        break
+      }
+
+      case EventType.DEBUG: {
+        const debugEvent = event as DebugEvent
+
+        // 添加调试信息
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          debug: [
+            ...(prev.debug || []),
+            {
+              id: `debug_${Date.now()}_${Math.random()}`,
+              content: debugEvent.content,
+              event_type: debugEvent.metadata?.event_type,
+              node_id: debugEvent.metadata?.node_id,
+              state_snapshot: debugEvent.metadata?.state_snapshot,
+              timestamp: debugEvent.timestamp
+            }
+          ]
+        } : null)
+
         break
       }
 
@@ -300,33 +237,17 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const interruptEvent = event as InterruptEvent
 
         // 设置中断请求
-        setInterruptRequest(interruptEvent)
-
-        // 更新消息状态
-        updateCurrentMessage(prev => prev ? {
+        setCurrentMessage(prev => prev ? {
           ...prev,
           taskReviewRequest: {
-            step_index: 0,
-            step: {
-              step_id: '',
-              description: interruptEvent.reason,
-              type: 'review',
-              objective: interruptEvent.reason
-            },
-            result: {
-              success: false,
-              summary: ''
-            },
-            progress: {
-              completed: 0,
-              total: 1,
-              percentage: 0
-            },
-            review_reason: interruptEvent.reason,
-            options: interruptEvent.options || [],
+            reason: interruptEvent.metadata.reason,
+            options: interruptEvent.metadata.options || [],
             timestamp: interruptEvent.timestamp
-          }
+          },
+          isStreaming: false
         } : null)
+
+        setIsStreaming(false)
         break
       }
 
@@ -343,7 +264,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
 
         // 更新消息状态
-        updateCurrentMessage(prev => prev ? {
+        setCurrentMessage(prev => prev ? {
           ...prev,
           isStreaming: false,
           content: prev.content || `❌ 错误: ${errorEvent.content}`
@@ -353,100 +274,38 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         break
       }
 
-      case EventType.COMPLETE: {
-        // 完成消息
-        // ✅ 从 store 获取最新的 currentMessage
-        const latestMessage = useSSEStore.getState().currentMessage
-
-        if (latestMessage) {
-          // 🔥 从 COMPLETE 事件的 metadata 中提取 Token 统计
-          const completeEvent = event as any
-          const metadata = completeEvent.metadata || {}
-
-          // ✅ 从 store 获取最新状态
-          const latestStatuses = useSSEStore.getState().agentStatuses
-          const latestThoughts = useSSEStore.getState().thoughts
-          const latestRecords = useSSEStore.getState().streamRecords
-          const latestContent = useSSEStore.getState().streamContent
-
+      case EventType.DONE: {
+        // 🔥 会话结束事件
+        console.log('[SSE] Session done')
+        
+        setCurrentMessage(prev => {
+          if (!prev) return null
+          
           const completedMessage: ChatMessage = {
-            ...latestMessage,
-            isStreaming: false,
-            content: latestContent || latestMessage.content,
-            // 🔥 添加 Token 统计
-            tokens_used: metadata.tokens_used || 0,
-            prompt_tokens: metadata.prompt_tokens || 0,
-            completion_tokens: metadata.completion_tokens || 0,
-            cache_hit_tokens: metadata.cache_hit_tokens || 0,
-            cache_hit_rate: metadata.cache_hit_rate || 0,
-            tokens_saved: metadata.tokens_saved || 0,
-            // 🔥 添加完整的元数据（包含 stream_records）
-            subagent_logs: latestStatuses.map(status => ({
-              type: 'end' as const,
-              subagent_type: status.agent,
-              subagent_display: status.agent,
-              success: true,
-              summary: status.content,
-              content_type: (status as any).content_type || 'text',
-              timestamp: status.timestamp
-            })),
-            internal_thoughts: latestThoughts.map(thought => ({
-              subagent: thought.agent,
-              thought_type: thought.thought_type,
-              content: thought.content,
-              timestamp: thought.timestamp
-            })),
-            stream_records: latestRecords.map(record => ({
-              id: record.id,
-              agent: record.agent,
-              content: record.content,
-              timestamp: record.timestamp
-            }))
+            ...prev,
+            isStreaming: false
           }
 
-          console.log('[SSE] 消息完成，Token 统计:', {
-            tokens_used: completedMessage.tokens_used,
-            prompt_tokens: completedMessage.prompt_tokens,
-            completion_tokens: completedMessage.completion_tokens,
-            cache_hit_rate: completedMessage.cache_hit_rate
-          })
-
-          // 🔥 检测 chapter_written 通知，自动刷新前端章节
-          if (metadata.chapter_written) {
-            const { chapter_id, is_new } = metadata.chapter_written
-            if (chapter_id) {
-              console.log('[SSE] 📡 检测到章节写入，刷新章节:', chapter_id, '是否新建:', is_new)
-              import('@/stores/novel.store').then(({ useNovelStore }) => {
-                if (is_new) {
-                  // 新建章节 → 重新加载完整章节列表
-                  useNovelStore.getState().refreshChapterList()
-                } else {
-                  // 更新现有章节 → 只刷新该章节内容
-                  useNovelStore.getState().refreshChapter(chapter_id)
-                }
-              }).catch(err => {
-                console.error('[SSE] 刷新章节失败:', err)
-              })
-            }
-          }
-
-          // 通知消息完成（携带 inline_results 以便前端在历史重载时可以保留结果卡片）
+          // 通知消息完成
           if (options.onMessageComplete) {
             options.onMessageComplete(completedMessage)
           }
 
-          // 🔥 清空当前消息并重置流式状态
-          setCurrentMessage(null)
-          setIsStreaming(false)
-        } else {
-          // 🔥 即使没有 currentMessage，也要重置流式状态
-          setIsStreaming(false)
-        }
+          // 🔥 立即返回 null，避免重复显示
+          return null
+        })
+
+        setIsStreaming(false)
+        
+        // 清空引用
+        messageIdRef.current = ''
+        sessionIdRef.current = ''
+        
         break
       }
 
       default:
-        console.warn('[SSE] Unknown event type:', event.type)
+        console.warn('[SSE] Unknown event type:', (event as any).type)
     }
   }, [options])
 
@@ -458,12 +317,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
-      // 🔥 重置全局状态
-      useSSEStore.getState().reset()
-
-      // 重置本地状态
-      setArtifacts([])
-      setInterruptRequest(null)
+      // 重置状态
+      setCurrentMessage(null)
+      setError(null)
       messageIdRef.current = ''
       sessionIdRef.current = ''
 
@@ -490,8 +346,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
       )
 
-      // 🔥 保存客户端引用到全局 store
-      setSSEClient(client)
+      // 保存客户端引用
+      sseClientRef.current = client
 
       // 连接
       client.connect()
@@ -505,30 +361,27 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         options.onError(err)
       }
     }
-  }, [handleSSEEvent, options, setError, setIsStreaming, setSSEClient])
+  }, [handleSSEEvent, options])
 
   /**
    * 取消当前请求
    */
   const cancel = useCallback(() => {
-    // 🔥 从全局 store 获取客户端引用
-    const client = useSSEStore.getState().sseClient
-
     // 断开 SSE 连接
-    if (client) {
+    if (sseClientRef.current) {
       try {
-        client.disconnect()
+        sseClientRef.current.disconnect()
         console.log('[SSE] Connection cancelled')
       } catch (error) {
         console.error('[SSE] Failed to disconnect:', error)
       }
-      setSSEClient(null)
+      sseClientRef.current = null
     }
 
     // 重置状态
     setIsStreaming(false)
     setError(null)
-  }, [setSSEClient, setIsStreaming, setError])
+  }, [])
 
   /**
    * 重置状态
@@ -537,12 +390,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     // 先取消连接
     cancel()
 
-    // 🔥 重置全局状态
-    useSSEStore.getState().reset()
-
-    // 重置本地状态
-    setArtifacts([])
-    setInterruptRequest(null)
+    // 重置状态
+    setCurrentMessage(null)
+    setError(null)
     messageIdRef.current = ''
     sessionIdRef.current = ''
   }, [cancel])
@@ -550,12 +400,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   return {
     // 核心状态
     currentMessage,
-    agentStatuses,
-    thoughts,
-    streamRecords,
-    artifacts,
-    interruptRequest,
-    streamContent,
     isStreaming,
     error,
 
@@ -565,4 +409,3 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     reset
   }
 }
-

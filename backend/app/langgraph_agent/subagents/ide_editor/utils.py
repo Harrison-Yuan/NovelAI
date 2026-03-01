@@ -105,12 +105,9 @@ async def write_chapter_to_disk(
         # ── 推送 SSE 通知（前端章节列表自动刷新）──
         if push_sse:
             try:
-                from app.langgraph_agent.sse.service import push_complete
-                await push_complete(
-                    agent="Supervisor",
-                    content=f"章节 {chapter_id} 已{op}",
+                from app.langgraph_agent.sse import push_content, push_metadata, push_log
+                await push_metadata(
                     success=True,
-                    summary=f"章节 {chapter_id} 已{op}（{word_count} 字）",
                     chapter_written={
                         "chapter_id": chapter_id,
                         "is_new": is_new,

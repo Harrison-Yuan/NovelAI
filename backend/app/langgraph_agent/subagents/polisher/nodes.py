@@ -15,7 +15,7 @@ from app.langgraph_agent.subagents.states import PolisherState
 from app.langgraph_agent.subagents.polisher.prompts import (
     STYLE_ANALYSIS_PROMPT, REWRITE_PROMPT
 )
-from app.langgraph_agent.sse import push_thought
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -84,7 +84,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
         return {"style_analysis": "无待润色文本", "final_result": ""}
 
     logger.info(f"� Polisher [analyze]: 分析 {len(original_text)} 字文本...")
-    await push_thought("Polisher", f"正在分析文本风格（{len(original_text)} 字）...")
+    await push_log(f"正在分析文本风格（{len(original_text)} 字）...", log_type="thought", internal_agent="Polisher")
 
     # 1. 程序化统计
     high_freq_words = _count_word_frequency(original_text)
@@ -132,7 +132,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
         full_analysis = f"{programmatic_report}\n### LLM 分析\n{llm_analysis}"
 
         logger.info(f"✅ Polisher [analyze] 完成")
-        await push_thought("Polisher", f"风格分析完成，发现 {len(high_freq_words)} 个高频词")
+        await push_log(f"风格分析完成，发现 {len(high_freq_words)} 个高频词", log_type="thought", internal_agent="Polisher")
         return {"style_analysis": full_analysis}
     except Exception as e:
         logger.error(f"❌ Polisher [analyze] LLM 分析失败: {e}")
@@ -148,7 +148,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     2. 对话段落特殊处理：保留角色说话风格
     3. 保留原文的段落结构
     """
-    from app.langgraph_agent.sse import push_stream
+    from app.langgraph_agent.sse import push_content, push_metadata, push_log
     
     original_text = state.get("original_text", "")
     style_analysis = state.get("style_analysis", "")
@@ -156,7 +156,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"✨ Polisher [rewrite]: 正在润色 {len(original_text)} 字...")
-    await push_thought("Polisher", "正在进行文本润色...")
+    await push_log("正在进行文本润色...", log_type="thought", internal_agent="Polisher")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -179,11 +179,11 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
         logger.info(f"✅ Polisher [rewrite] 完成，{len(polished)} 字（原 {len(original_text)}）")
         
         # 🔥 流式推送润色结果
-        await push_stream("Polisher", f"\n\n✨ **润色完成**\n\n")
-        await push_stream("Polisher", f"📊 原文: {len(original_text)} 字 → 润色后: {len(polished)} 字\n\n")
-        await push_stream("Polisher", f"---\n\n{polished}\n\n")
+        await push_content(f"\n\n✨ **润色完成**\n\n")
+        await push_content(f"📊 原文: {len(original_text)} 字 → 润色后: {len(polished)} 字\n\n")
+        await push_content(f"---\n\n{polished}\n\n")
         
-        await push_thought("Polisher", f"润色完成，{len(polished)} 字")
+        await push_log(f"润色完成，{len(polished)} 字", log_type="thought", internal_agent="Polisher")
         
         # 🔥 直接输出润色结果
         return {

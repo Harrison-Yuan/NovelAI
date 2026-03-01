@@ -1,42 +1,42 @@
 /**
- * SSE 事件类型定义 - 完全对齐后端新架构
+ * SSE 事件类型定义 - 2026 最佳实践
  * 
  * 基于后端 backend/app/langgraph_agent/sse/schema.py
  * 
- * 7 种标准事件类型：
- * - status: 状态更新
- * - thought: 内部思考
- * - stream: 流式内容
- * - artifact: 结构化数据
- * - interrupt: 中断请求
+ * 6 种标准事件类型（分层信息披露）：
+ * - content: L0 核心内容（默认展示）
+ * - metadata: L1 元数据（底部折叠）
+ * - log: L2 执行日志（可选展开）
+ * - debug: L3 调试信息（开发者模式）
+ * - interrupt: 中断请求（需要用户输入）
  * - error: 错误信息
- * - complete: 完成通知
  */
 
 // ==================== 枚举类型 ====================
 
 /**
- * Agent 类型
+ * Agent 类型（统一身份）
  */
 export enum AgentType {
-  SUPERVISOR = "Supervisor",
-  GHOSTWRITER = "Ghostwriter",
-  ARCHITECT = "Architect",
-  POLISHER = "Polisher",
-  LORE_KEEPER = "LoreKeeper"
+  ASSISTANT = "Assistant",      // 统一对外身份
+  SUPERVISOR = "Supervisor",     // 内部角色（仅在 metadata 中）
+  GHOSTWRITER = "Ghostwriter",   // 内部角色
+  ARCHITECT = "Architect",       // 内部角色
+  POLISHER = "Polisher",         // 内部角色
+  LORE_KEEPER = "LoreKeeper"     // 内部角色
 }
 
 /**
- * 事件类型
+ * 事件类型（2026 最佳实践）
  */
 export enum EventType {
-  STATUS = "status",
-  THOUGHT = "thought",
-  STREAM = "stream",
-  ARTIFACT = "artifact",
-  INTERRUPT = "interrupt",
-  ERROR = "error",
-  COMPLETE = "complete"
+  CONTENT = "content",       // L0: 核心内容
+  METADATA = "metadata",     // L1: 元数据
+  LOG = "log",               // L2: 执行日志
+  DEBUG = "debug",           // L3: 调试信息
+  INTERRUPT = "interrupt",   // 特殊事件：中断
+  ERROR = "error",           // 特殊事件：错误
+  DONE = "done"              // 特殊事件：会话结束
 }
 
 // ==================== 基础事件结构 ====================
@@ -47,84 +47,105 @@ export enum EventType {
 export interface SSEEvent {
   type: EventType
   agent: AgentType
+  content: string
+  metadata?: Record<string, any>
   timestamp: string
-  session_id?: string
-  node_id?: string
 }
 
 /**
- * 状态事件 - 节点状态更新
+ * 核心内容事件（L0：默认展示）
  */
-export interface StatusEvent extends SSEEvent {
-  type: EventType.STATUS
+export interface ContentEvent extends SSEEvent {
+  type: EventType.CONTENT
   content: string
-  phase?: string
-  progress?: number
-  metadata?: Record<string, any>
+  metadata?: {
+    word_count?: number
+    is_streaming?: boolean
+    is_final?: boolean
+    content_type?: 'text' | 'markdown' | 'code'
+  }
 }
 
 /**
- * 思考事件 - 内部推理过程
+ * 元数据事件（L1：底部折叠）
  */
-export interface ThoughtEvent extends SSEEvent {
-  type: EventType.THOUGHT
+export interface MetadataEvent extends SSEEvent {
+  type: EventType.METADATA
+  content: ""  // 元数据事件 content 为空
+  metadata: {
+    tokens?: number
+    prompt_tokens?: number
+    completion_tokens?: number
+    cache_hit_rate?: number
+    duration?: number
+    file_written?: string
+    chapter_id?: string
+    [key: string]: any  // 支持额外字段
+  }
+}
+
+/**
+ * 执行日志事件（L2：可选展开）
+ */
+export interface LogEvent extends SSEEvent {
+  type: EventType.LOG
   content: string
-  thought_type?: "reasoning" | "planning" | "reflection"
-  metadata?: Record<string, any>
+  metadata?: {
+    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
+    internal_agent?: string
+    tool_name?: string
+    phase?: string
+  }
 }
 
 /**
- * 流式事件 - 增量内容输出
+ * 调试信息事件（L3：开发者模式）
  */
-export interface StreamEvent extends SSEEvent {
-  type: EventType.STREAM
-  content: string  // 后端使用 content 字段
-  metadata?: Record<string, any>
+export interface DebugEvent extends SSEEvent {
+  type: EventType.DEBUG
+  content: string
+  metadata?: {
+    event_type?: string
+    node_id?: string
+    state_snapshot?: Record<string, any>
+  }
 }
 
 /**
- * Artifact 事件 - 结构化数据
- */
-export interface ArtifactEvent extends SSEEvent {
-  type: EventType.ARTIFACT
-  artifact_type: string
-  artifact_data: Record<string, any>
-  metadata?: Record<string, any>
-}
-
-/**
- * 中断事件 - 需要用户交互
+ * 中断事件（需要用户输入）
  */
 export interface InterruptEvent extends SSEEvent {
   type: EventType.INTERRUPT
-  reason: string
-  options?: Array<{
-    id: string
-    label: string
-    description?: string
-  }>
-  metadata?: Record<string, any>
+  content: string
+  metadata: {
+    reason: string
+    requires_input: boolean
+    options?: Array<{
+      id: string
+      label: string
+      description?: string
+    }>
+  }
 }
 
 /**
- * 错误事件 - 错误信息
+ * 错误事件
  */
 export interface ErrorEvent extends SSEEvent {
   type: EventType.ERROR
   content: string
-  error_type?: string
-  traceback?: string
-  metadata?: Record<string, any>
+  metadata?: {
+    error_type?: string
+    traceback?: string
+  }
 }
 
 /**
- * 完成事件 - 任务完成通知
+ * 会话结束事件
  */
-export interface CompleteEvent extends SSEEvent {
-  type: EventType.COMPLETE
+export interface DoneEvent extends SSEEvent {
+  type: EventType.DONE
   content: string
-  success: boolean
-  summary?: string
   metadata?: Record<string, any>
 }
 
@@ -134,13 +155,13 @@ export interface CompleteEvent extends SSEEvent {
  * 所有 SSE 事件的联合类型
  */
 export type AnySSEEvent =
-  | StatusEvent
-  | ThoughtEvent
-  | StreamEvent
-  | ArtifactEvent
+  | ContentEvent
+  | MetadataEvent
+  | LogEvent
+  | DebugEvent
   | InterruptEvent
   | ErrorEvent
-  | CompleteEvent
+  | DoneEvent
 
 // ==================== 辅助类型 ====================
 

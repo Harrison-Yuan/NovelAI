@@ -19,7 +19,7 @@ from typing import Dict, Any
 from langgraph.types import interrupt
 
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
-from app.langgraph_agent.sse import push_status, push_stream, push_interrupt
+from app.langgraph_agent.sse import push_content, push_interrupt
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -105,13 +105,21 @@ async def human_review_node(
     if outline and not outline_approved:
         logger.info(f"📋 细纲审核模式: outline={len(outline)} 字符")
         
+        # 🔥 更新进度元数据：标记等待细纲审核
+        state = update_core(state,
+            current_phase="awaiting_outline_review",
+            awaiting_input=True,
+            progress_percent=min(core.get("progress_percent", 0), 95),
+            phase_intent="等待用户审核细纲",
+        )
+        
         # 推送细纲给用户
-        await push_stream("Ghostwriter", f"\n\n📋 **细纲已生成** ({len(outline)} 字)\n\n")
-        await push_stream("Ghostwriter", f"{outline}\n\n")
-        await push_stream("Ghostwriter", "⏸️ **等待您审核** —— 请回复：\n")
-        await push_stream("Ghostwriter", "- `确认` / `好的` → 继续写正文\n")
-        await push_stream("Ghostwriter", "- `重写` / `重新生成` → 重新生成细纲\n")
-        await push_stream("Ghostwriter", "- 其他内容 → 视为修改意见，根据反馈调整细纲\n\n")
+        await push_content(f"\n\n📋 **细纲已生成** ({len(outline)} 字)\n\n")
+        await push_content(f"{outline}\n\n")
+        await push_content("⏸️ **等待您审核** —— 请回复：\n")
+        await push_content("- `确认` / `好的` → 继续写正文\n")
+        await push_content("- `重写` / `重新生成` → 重新生成细纲\n")
+        await push_content("- 其他内容 → 视为修改意见，根据反馈调整细纲\n\n")
         
         # 🔥 主动中断，等待用户反馈
         # Command(resume=user_input) 会让 interrupt() 返回 user_input
@@ -124,6 +132,11 @@ async def human_review_node(
         # 恢复后 — user_feedback 就是用户发送的消息
         logger.info(f"📋 细纲审核恢复: 用户反馈='{str(user_feedback)[:50]}...'")
         
+        # 🔥 更新进度元数据：恢复执行
+        state = update_core(state,
+            awaiting_input=False,
+        )
+        
         # 兼容处理：user_feedback 可能是 str 或 dict
         if isinstance(user_feedback, dict):
             user_input = user_feedback.get("user_input", str(user_feedback))
@@ -134,9 +147,12 @@ async def human_review_node(
         intent = detect_review_intent(user_input)
         logger.info(f"🎯 审核意图: {intent}")
         
+        # 🔥 根本解决：审核节点是"静默的状态机"
+        # 不推送任何消息，只更新状态，让后续节点自然执行
+        # 用户会直接看到执行结果，而不是看到"已确认"、"正在处理"等冗余消息
+        
         if intent == "approve":
-            await push_stream("Supervisor", "\n\n✅ **细纲已确认**，开始正文创作...\n\n")
-            await push_status("Supervisor", "细纲已确认，准备写正文", phase="execution")
+            logger.info("✅ 细纲已确认，静默更新状态")
             
             updated_state = update_core(state,
                 outline_approved=True,
@@ -144,6 +160,10 @@ async def human_review_node(
                 awaiting_confirmation=False,
                 mode="execution",
                 worker_instruction="",
+                current_phase="generating_draft",
+                phase_intent="按照已审核细纲写正文",
+                # 🔥 标记：从审核恢复，后续节点应静默执行
+                resume_from_review=True,
             )
             updated_state = update_runtime(updated_state,
                 supervisor_decision=None,
@@ -152,7 +172,7 @@ async def human_review_node(
             return updated_state
             
         elif intent == "reject":
-            await push_stream("Supervisor", "\n\n🔄 **重新生成细纲**...\n\n")
+            logger.info("🔄 用户拒绝细纲，静默更新状态")
             
             updated_state = update_core(state,
                 outline_scratchpad="",
@@ -161,6 +181,10 @@ async def human_review_node(
                 awaiting_confirmation=False,
                 mode="execution",
                 worker_instruction="",
+                current_phase="generating_outline",
+                phase_intent="重新生成细纲",
+                # 🔥 标记：从审核恢复
+                resume_from_review=True,
             )
             updated_state = update_runtime(updated_state,
                 supervisor_decision=None,
@@ -170,8 +194,7 @@ async def human_review_node(
             
         else:
             # 用户有修改意见
-            await push_stream("Supervisor", f"\n\n✏️ **收到修改意见**：{user_input}\n\n")
-            await push_stream("Supervisor", "正在根据反馈调整细纲...\n\n")
+            logger.info(f"✏️ 用户提出修改意见，静默更新状态")
             
             updated_state = update_core(state,
                 outline_approved=False,
@@ -180,6 +203,10 @@ async def human_review_node(
                 awaiting_confirmation=False,
                 mode="execution",
                 worker_instruction=f"用户对细纲有修改意见：{user_input}。请调度 Ghostwriter 根据用户意见修改细纲。",
+                current_phase="generating_outline",
+                phase_intent="根据用户反馈修改细纲",
+                # 🔥 标记：从审核恢复
+                resume_from_review=True,
             )
             updated_state = update_runtime(updated_state,
                 supervisor_decision=None,

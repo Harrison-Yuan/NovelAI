@@ -25,9 +25,8 @@ from app.langgraph_agent.subagents.scenario_config import (
     get_default_context_needs, get_scenario_label,
 )
 from app.langgraph_agent.sse import (
-    push_stream,
-    push_status,
-    push_thought,
+    push_content,
+    push_log,
 )
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -393,11 +392,11 @@ async def supervisor_node(
         recent_failures = [r for r in subagent_results[-3:] if not r.get("success", False)]
         if len(recent_failures) >= 3:
             logger.warning("⚠️ 连续3次失败，强制结束任务")
-            await push_stream("Supervisor", "\n\n⚠️ **多次尝试失败，任务终止**\n")
-            await push_stream("Supervisor", "可能的原因：\n")
-            await push_stream("Supervisor", "- 查询的信息不存在\n")
-            await push_stream("Supervisor", "- 工具调用失败\n")
-            await push_stream("Supervisor", "- 需要更明确的指令\n\n")
+            await push_content("\n\n⚠️ **多次尝试失败，任务终止**\n")
+            await push_content("可能的原因：\n")
+            await push_content("- 查询的信息不存在\n")
+            await push_content("- 工具调用失败\n")
+            await push_content("- 需要更明确的指令\n\n")
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -417,7 +416,7 @@ async def supervisor_node(
         if len(set(recent_workers)) == 1 and recent_workers[0] != "FINISH":
             repeated_worker = recent_workers[0]
             logger.warning(f"⚠️ {repeated_worker} 被连续调用3次，强制结束任务")
-            await push_stream("Supervisor", f"\n\n⚠️ **{repeated_worker} 已经执行多次，任务完成**\n")
+            await push_content(f"\n\n⚠️ **{repeated_worker} 已经执行多次，任务完成**\n")
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,
@@ -441,8 +440,8 @@ async def supervisor_node(
     # 首次进入时切换到 EXECUTION 模式
     current_mode = core.get("work_mode", WorkMode.IDLE.value)
     if current_mode != WorkMode.EXECUTION.value:
-        # 推送模式切换状态
-        await push_status("Supervisor", "开始动态决策", phase="execution")
+        # 🔥 不推送状态切换消息（静默）
+        logger.info("🔀 切换到 EXECUTION 模式")
         core["work_mode"] = WorkMode.EXECUTION.value
     
     # 🔥 新增：分层加载上下文（智能按需加载）
@@ -460,8 +459,8 @@ async def supervisor_node(
     model = core.get("novel_context", {}).get("model", "deepseek")
     llm = get_llm_provider(model)
     
-    # 推送状态
-    await push_status("Supervisor", "🤵 Supervisor 正在决策...")
+    # 🔥 不推送"正在决策"状态（静默）
+    logger.info("🤵 Supervisor 正在决策...")
     
     try:
         # 调用 LLM 获取结构化决策
@@ -481,21 +480,36 @@ async def supervisor_node(
             "timestamp": datetime.now().isoformat()
         })
         
-        # 推送决策信息
-        scenario_label = get_scenario_label(decision.scenario) if decision.scenario else ""
-        await push_stream("Supervisor", f"\n📋 **调度**: {decision.next_worker}")
-        if scenario_label:
-            await push_stream("Supervisor", f" ({scenario_label})")
-        await push_stream("Supervisor", "\n")
-        if decision.reasoning:
-            await push_stream("Supervisor", f"💭 {decision.reasoning}\n")
+        # 🔥 根本解决：检测是否从审核恢复（完全静默）
+        # 审核恢复时，用户已经知道要做什么（他们刚刚确认了细纲）
+        # 不需要任何"正在调度"、"正在处理"的消息
+        # 直接让 Worker 执行，用户会看到实际结果
+        is_resume_from_review = core.get("resume_from_review", False)
+        
+        if is_resume_from_review:
+            # 清除标记，避免影响后续流程
+            core["resume_from_review"] = False
+            logger.info("🔇 从审核恢复，完全静默执行（用户直接看到结果）")
+        else:
+            # 正常流程：推送执行日志（L2：可选展开）
+            scenario_label = get_scenario_label(decision.scenario) if decision.scenario else ""
+            log_content = f"调度 {decision.next_worker}"
+            if scenario_label:
+                log_content += f" ({scenario_label})"
+            if decision.reasoning:
+                log_content += f"\n💭 {decision.reasoning}"
+            
+            await push_log(
+                content=log_content,
+                log_type="dispatch",
+                internal_agent=decision.next_worker,
+                phase=decision.scenario
+            )
         
         # 检查是否完成
         if decision.next_worker == "FINISH":
             logger.info("✅ Supervisor 判断任务已完成")
-            await push_stream("Supervisor", "\n\n✅ **任务执行完成**，正在准备结果...\n")
-            # 🔥 不再在 FINISH 分支内直接写入文件
-            # 文件写入统一由 sub_ide_editor_node → applier_node 路由处理
+            # 🔥 不推送"任务完成"消息（由 output_node 或 metadata 处理）
             
             updated_state = update_core(state,
                 supervisor_history=supervisor_history,

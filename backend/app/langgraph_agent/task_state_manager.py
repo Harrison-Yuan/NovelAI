@@ -1,18 +1,19 @@
 """
-Task State Manager - 任务状态注册表
+Task State Manager - 任务状态只读视图
 
-轻量级的内存任务注册表，用于跟踪每个 session 的执行阶段、
-当前 worker、进度等状态信息。
+🔥 重构：从内存注册表改造为 Checkpoint 只读视图
 
-核心用途：
-1. 让前端重连后可以主动 poll 当前 phase（不依赖 SSE 历史）
-2. 区分"等待细纲审核" / "正在生成" / "已完成" 等业务状态
-3. 内部 debug：快速查看任意 session 正在做什么
+核心变化：
+1. 不再维护独立的内存状态（避免数据不同步）
+2. 所有状态从 AgentState.core 读取（唯一真相源）
+3. update/set_* 方法改为直接更新 checkpoint
+4. get 方法从 checkpoint 读取最新状态
 
-设计决策：
-- 纯内存，不持久化（重启后任务状态来自 LangGraph checkpoint）
-- 单例模式，全局访问
-- 线程安全（使用 asyncio 锁）
+设计原则：
+- AgentState.core 是唯一真相源
+- TaskStateManager 只是便捷的读取接口
+- 状态更新通过 LangGraph 节点完成
+- 前端 poll 时从 checkpoint 获取最新状态
 """
 
 from enum import Enum
@@ -43,24 +44,26 @@ class TaskPhase(str, Enum):
 
 # Worker → Phase 映射（supervisor 调度时自动推断 phase）
 WORKER_PHASE_MAP = {
-    "LoreKeeper": TaskPhase.GATHERING_CONTEXT,
-    "Ghostwriter": TaskPhase.GENERATING_DRAFT,    # 默认，细纲模式由调用方覆盖
-    "Architect": TaskPhase.DESIGNING,
-    "Polisher": TaskPhase.POLISHING,
+    "LoreKeeper": "gathering_context",
+    "Ghostwriter": "generating_draft",    # 默认，细纲模式由调用方覆盖
+    "Architect": "designing",
+    "Polisher": "polishing",
 }
 
 
 @dataclass
 class TaskRecord:
-    """单个 session 的任务记录"""
+    """单个 session 的任务记录（从 checkpoint 读取）"""
     session_id: str
     phase: TaskPhase = TaskPhase.IDLE
     current_worker: Optional[str] = None
     progress: int = 0                # 0-100
     awaiting_input: bool = False     # True = graph 已 interrupt，等待用户
-    phase_intent: str = ""           # 🆕 前瞻性："下一步做什么"（参考 Antigravity TaskStatus）
-    phase_summary: str = ""          # 🆕 累积性："已完成什么"（参考 Antigravity TaskSummary）
-    event_log: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 事件日志
+    phase_intent: str = ""           # 前瞻性："下一步做什么"
+    phase_summary: str = ""          # 累积性："已完成什么"
+    scenario: Optional[str] = None   # 场景类型
+    chapter_id: Optional[str] = None # 当前章节ID
+    error_message: str = ""          # 错误信息
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
 
     def to_dict(self) -> Dict[str, Any]:
@@ -75,7 +78,6 @@ class TaskRecord:
             "error_message": self.error_message,
             "phase_intent": self.phase_intent,
             "phase_summary": self.phase_summary,
-            "event_count": len(self.event_log),
             "updated_at": self.updated_at,
         }
 
@@ -138,32 +140,83 @@ VALID_TRANSITIONS: Dict[TaskPhase, Dict[TaskPhase, Callable[[Optional[TaskRecord
 
 class TaskStateManager:
     """
-    任务状态注册表（内存单例）
+    任务状态只读视图（从 Checkpoint 读取）
+
+    🔥 重构：不再维护独立的内存状态
+    - get(): 从 checkpoint 读取 AgentState.core
+    - update(): 通过 LangGraph 节点更新 checkpoint
+    - 前端 poll 时获取最新状态
 
     用法::
 
         from app.langgraph_agent.task_state_manager import get_task_state_manager
 
         mgr = get_task_state_manager()
-        mgr.update("session-123", phase=TaskPhase.GENERATING_OUTLINE, progress=30)
-        mgr.set_awaiting("session-123", TaskPhase.AWAITING_OUTLINE_REVIEW)
-        record = mgr.get("session-123")
+        record = await mgr.get("session-123")  # 从 checkpoint 读取
+        await mgr.update("session-123", phase=TaskPhase.GENERATING_OUTLINE, progress=30)
     """
 
     def __init__(self):
-        self._registry: Dict[str, TaskRecord] = {}
         self._lock = asyncio.Lock()
 
-    def get(self, session_id: str) -> Optional[TaskRecord]:
-        """获取任务记录（同步）"""
-        return self._registry.get(session_id)
+    async def _get_checkpoint_state(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """从 checkpoint 读取最新状态"""
+        try:
+            from app.langgraph_agent.graph import get_checkpointer
+            checkpointer = await get_checkpointer()
+            
+            # 构造 thread_id
+            config = {"configurable": {"thread_id": session_id}}
+            
+            # 获取最新 checkpoint
+            checkpoint_tuple = await checkpointer.aget_tuple(config)
+            if checkpoint_tuple is None:
+                return None
+            
+            checkpoint = checkpoint_tuple.checkpoint
+            if checkpoint is None or "channel_values" not in checkpoint:
+                return None
+            
+            # 提取 AgentState
+            channel_values = checkpoint["channel_values"]
+            return channel_values.get("core")
+        except Exception as e:
+            logger.error(f"❌ 读取 checkpoint 失败 [{session_id[:12]}]: {e}")
+            return None
 
-    def get_dict(self, session_id: str) -> Optional[Dict[str, Any]]:
+    async def get(self, session_id: str) -> Optional[TaskRecord]:
+        """从 checkpoint 获取任务记录"""
+        core = await self._get_checkpoint_state(session_id)
+        if core is None:
+            return None
+        
+        # 从 core 构造 TaskRecord
+        phase_str = core.get("current_phase", "idle")
+        try:
+            phase = TaskPhase(phase_str)
+        except ValueError:
+            phase = TaskPhase.IDLE
+        
+        return TaskRecord(
+            session_id=session_id,
+            phase=phase,
+            current_worker=core.get("current_worker"),
+            progress=core.get("progress_percent", 0),
+            awaiting_input=core.get("awaiting_input", False),
+            phase_intent=core.get("phase_intent", ""),
+            phase_summary=core.get("phase_summary", ""),
+            scenario=core.get("scenario"),
+            chapter_id=core.get("chapter_id"),
+            error_message=core.get("error", ""),
+            updated_at=datetime.now().isoformat(),
+        )
+
+    async def get_dict(self, session_id: str) -> Optional[Dict[str, Any]]:
         """获取任务记录的字典形式"""
-        record = self._registry.get(session_id)
+        record = await self.get(session_id)
         return record.to_dict() if record else None
 
-    def update(
+    async def update(
         self,
         session_id: str,
         phase: Optional[TaskPhase] = None,
@@ -175,150 +228,172 @@ class TaskStateManager:
         phase_intent: Optional[str] = None,
         phase_summary: Optional[str] = None,
     ) -> TaskRecord:
-        """更新或创建任务记录"""
-        record = self._registry.get(session_id)
+        """
+        更新任务状态（通过 checkpoint）
+        
+        注意：这个方法会直接修改 checkpoint，应该只在 LangGraph 节点内部调用
+        外部调用应该通过 graph.update_state() 或在节点中返回更新
+        """
+        async with self._lock:
+            try:
+                from app.langgraph_agent.graph import get_checkpointer
+                checkpointer = await get_checkpointer()
+                
+                config = {"configurable": {"thread_id": session_id}}
+                
+                # 读取当前状态
+                checkpoint_tuple = await checkpointer.aget_tuple(config)
+                if checkpoint_tuple is None:
+                    logger.warning(f"⚠️ Checkpoint 不存在 [{session_id[:12]}]，无法更新")
+                    # 返回默认记录
+                    return TaskRecord(session_id=session_id)
+                
+                checkpoint = checkpoint_tuple.checkpoint
+                channel_values = checkpoint.get("channel_values", {})
+                core = channel_values.get("core", {})
+                
+                # 更新字段
+                if phase is not None:
+                    core["current_phase"] = phase.value
+                if current_worker is not None:
+                    core["current_worker"] = current_worker
+                    # 自动推断 phase（如果调用方没有显式指定）
+                    if phase is None and current_worker in WORKER_PHASE_MAP:
+                        core["current_phase"] = WORKER_PHASE_MAP[current_worker]
+                if progress is not None:
+                    core["progress_percent"] = min(max(progress, 0), 100)
+                if scenario is not None:
+                    core["scenario"] = scenario
+                if chapter_id is not None:
+                    core["chapter_id"] = chapter_id
+                if error_message is not None:
+                    core["error"] = error_message
+                    core["current_phase"] = TaskPhase.ERROR.value
+                if phase_intent is not None:
+                    core["phase_intent"] = phase_intent
+                if phase_summary is not None:
+                    core["phase_summary"] = phase_summary
+                
+                core["awaiting_input"] = False
+                
+                # 写回 checkpoint
+                channel_values["core"] = core
+                checkpoint["channel_values"] = channel_values
+                
+                # 保存 checkpoint
+                await checkpointer.aput(
+                    config,
+                    checkpoint,
+                    {"source": "update", "step": -1, "writes": {}},
+                    checkpoint_tuple.checkpoint_id
+                )
+                
+                logger.debug(
+                    f"📋 TaskState 更新 [{session_id[:12]}]: "
+                    f"phase={core.get('current_phase')}, worker={core.get('current_worker')}, "
+                    f"progress={core.get('progress_percent')}%"
+                )
+                
+                # 返回更新后的记录
+                return await self.get(session_id)
+            except Exception as e:
+                logger.error(f"❌ 更新 checkpoint 失败 [{session_id[:12]}]: {e}", exc_info=True)
+                return TaskRecord(session_id=session_id)
 
-        if record is None:
-            record = TaskRecord(session_id=session_id)
-            self._registry[session_id] = record
-
-        if phase is not None:
-            record.phase = phase
-        if current_worker is not None:
-            record.current_worker = current_worker
-            # 自动推断 phase（如果调用方没有显式指定）
-            if phase is None and current_worker in WORKER_PHASE_MAP:
-                record.phase = WORKER_PHASE_MAP[current_worker]
-        if progress is not None:
-            record.progress = min(max(progress, 0), 100)
-        if scenario is not None:
-            record.scenario = scenario
-        if chapter_id is not None:
-            record.chapter_id = chapter_id
-        if error_message is not None:
-            record.error_message = error_message
-            record.phase = TaskPhase.ERROR
-
-        record.updated_at = datetime.now().isoformat()
-        record.awaiting_input = False
-
-        logger.debug(
-            f"📋 TaskState [{session_id[:12]}]: "
-            f"phase={record.phase.value}, worker={record.current_worker}, "
-            f"progress={record.progress}%"
-        )
-        return record
-
-    def set_awaiting(self, session_id: str, phase: TaskPhase) -> TaskRecord:
+    async def set_awaiting(self, session_id: str, phase: TaskPhase) -> TaskRecord:
         """标记任务正在等待用户输入（interrupt 暂停）"""
-        record = self.update(session_id, phase=phase)
-        record.awaiting_input = True
-        record.progress = min(record.progress, 95)  # 等待中不到 100
-        logger.info(
-            f"⏸️ TaskState [{session_id[:12]}]: "
-            f"等待用户输入 phase={phase.value}"
-        )
-        return record
+        async with self._lock:
+            try:
+                from app.langgraph_agent.graph import get_checkpointer
+                checkpointer = await get_checkpointer()
+                
+                config = {"configurable": {"thread_id": session_id}}
+                checkpoint_tuple = await checkpointer.aget_tuple(config)
+                if checkpoint_tuple is None:
+                    return TaskRecord(session_id=session_id)
+                
+                checkpoint = checkpoint_tuple.checkpoint
+                channel_values = checkpoint.get("channel_values", {})
+                core = channel_values.get("core", {})
+                
+                core["current_phase"] = phase.value
+                core["awaiting_input"] = True
+                core["progress_percent"] = min(core.get("progress_percent", 0), 95)
+                
+                channel_values["core"] = core
+                checkpoint["channel_values"] = channel_values
+                
+                await checkpointer.aput(
+                    config,
+                    checkpoint,
+                    {"source": "update", "step": -1, "writes": {}},
+                    checkpoint_tuple.checkpoint_id
+                )
+                
+                logger.info(
+                    f"⏸️ TaskState 等待输入 [{session_id[:12]}]: phase={phase.value}"
+                )
+                
+                return await self.get(session_id)
+            except Exception as e:
+                logger.error(f"❌ set_awaiting 失败: {e}", exc_info=True)
+                return TaskRecord(session_id=session_id)
 
-    def set_resumed(self, session_id: str) -> TaskRecord:
+    async def set_resumed(self, session_id: str) -> TaskRecord:
         """标记任务已从中断恢复"""
-        record = self._registry.get(session_id)
-        if record is None:
-            record = TaskRecord(session_id=session_id)
-            self._registry[session_id] = record
+        async with self._lock:
+            try:
+                from app.langgraph_agent.graph import get_checkpointer
+                checkpointer = await get_checkpointer()
+                
+                config = {"configurable": {"thread_id": session_id}}
+                checkpoint_tuple = await checkpointer.aget_tuple(config)
+                if checkpoint_tuple is None:
+                    return TaskRecord(session_id=session_id)
+                
+                checkpoint = checkpoint_tuple.checkpoint
+                channel_values = checkpoint.get("channel_values", {})
+                core = channel_values.get("core", {})
+                
+                core["awaiting_input"] = False
+                
+                channel_values["core"] = core
+                checkpoint["channel_values"] = channel_values
+                
+                await checkpointer.aput(
+                    config,
+                    checkpoint,
+                    {"source": "update", "step": -1, "writes": {}},
+                    checkpoint_tuple.checkpoint_id
+                )
+                
+                logger.info(
+                    f"▶️ TaskState 恢复执行 [{session_id[:12]}]: phase={core.get('current_phase')}"
+                )
+                
+                return await self.get(session_id)
+            except Exception as e:
+                logger.error(f"❌ set_resumed 失败: {e}", exc_info=True)
+                return TaskRecord(session_id=session_id)
 
-        record.awaiting_input = False
-        record.updated_at = datetime.now().isoformat()
-        logger.info(
-            f"▶️ TaskState [{session_id[:12]}]: "
-            f"恢复执行 phase={record.phase.value}"
-        )
-        return record
-
-    def set_completed(self, session_id: str) -> TaskRecord:
+    async def set_completed(self, session_id: str) -> TaskRecord:
         """标记任务完成"""
-        record = self.update(session_id, phase=TaskPhase.COMPLETED, progress=100)
-        record.awaiting_input = False
-        return record
+        return await self.update(session_id, phase=TaskPhase.COMPLETED, progress=100)
 
-    def set_error(self, session_id: str, error: str) -> TaskRecord:
+    async def set_error(self, session_id: str, error: str) -> TaskRecord:
         """标记任务失败"""
-        return self.update(session_id, error_message=error)
+        return await self.update(session_id, error_message=error)
 
-    def remove(self, session_id: str):
-        """移除任务记录（session 结束时清理）"""
-        self._registry.pop(session_id, None)
-
-    def list_active(self) -> list:
-        """列出所有活跃（非 IDLE/COMPLETED/ERROR）的任务"""
-        return [
-            r.to_dict() for r in self._registry.values()
-            if r.phase not in (TaskPhase.IDLE, TaskPhase.COMPLETED, TaskPhase.ERROR)
-        ]
-
-    def log_event(
-        self,
-        session_id: str,
-        event_type: str,
-        details: str = "",
-    ):
-        """记录事件到日志
-        
-        event_type: dispatch / complete / interrupt / resume / error / transition
+    async def list_active(self) -> list:
         """
-        record = self._registry.get(session_id)
-        if record is None:
-            return
-        record.event_log.append({
-            "ts": datetime.now().isoformat(),
-            "type": event_type,
-            "phase": record.phase.value,
-            "worker": record.current_worker,
-            "details": details[:200],
-        })
-        # 控制日志大小（保留最近 100 条）
-        if len(record.event_log) > 100:
-            record.event_log = record.event_log[-100:]
-
-    def transition(
-        self,
-        session_id: str,
-        to_phase: TaskPhase,
-        trigger: str = "",
-        **kwargs,
-    ) -> Optional[TaskRecord]:
-        """带 Guard 的状态转换
+        列出所有活跃任务
         
-        Args:
-            session_id: 会话 ID
-            to_phase: 目标阶段
-            trigger: 触发原因（记入事件日志）
-            **kwargs: 传给 update 的额外参数
+        注意：这个方法需要遍历所有 checkpoint，性能较差
+        建议只在管理后台使用
         """
-        record = self._registry.get(session_id)
-        from_phase = record.phase if record else TaskPhase.IDLE
-
-        allowed = VALID_TRANSITIONS.get(from_phase, {})
-        if to_phase not in allowed:
-            logger.warning(
-                f"⛔ TaskState [{session_id[:12]}]: "
-                f"非法转换 {from_phase.value} → {to_phase.value} (trigger={trigger})"
-            )
-            # 降级：仍然允许转换（不强制阻止），但记录 warning
-            self.log_event(session_id, "invalid_transition",
-                           f"{from_phase.value}→{to_phase.value} trigger={trigger}")
-
-        result = self.update(session_id, phase=to_phase, **kwargs)
-        self.log_event(session_id, "transition",
-                       f"{from_phase.value}→{to_phase.value} trigger={trigger}")
-        return result
-
-    def get_events(self, session_id: str, limit: int = 50) -> list:
-        """获取事件日志（最近 N 条）"""
-        record = self._registry.get(session_id)
-        if record is None:
-            return []
-        return record.event_log[-limit:]
+        # TODO: 实现遍历所有 checkpoint 的逻辑
+        logger.warning("⚠️ list_active() 暂未实现（需要遍历所有 checkpoint）")
+        return []
 
 
 # ==================== 全局单例 ====================

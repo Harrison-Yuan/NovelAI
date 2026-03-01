@@ -10,7 +10,7 @@ from typing import Dict, Any
 
 from app.langgraph_agent.subagents.states import ArchitectState
 from app.langgraph_agent.subagents.architect.prompts import ANALYSIS_PROMPT, ARCHITECT_SYSTEM_PROMPT
-from app.langgraph_agent.sse import push_thought
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -47,7 +47,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"🏗️ Architect [analyze]: {instruction[:80]}...")
-    await push_thought("Architect", "正在分析创作需求，识别任务类型...")
+    await push_log("正在分析创作需求，识别任务类型...", log_type="thought", internal_agent="Architect")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -68,7 +68,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
         response = await llm.chat(messages, temperature=0.3, max_tokens=1500)
         analysis = response.content.strip()
         logger.info(f"✅ Architect [analyze] 完成，{len(analysis)} 字符")
-        await push_thought("Architect", f"需求分析完成")
+        await push_log(f"需求分析完成", log_type="thought", internal_agent="Architect")
         return {"analysis": analysis}
     except Exception as e:
         logger.error(f"❌ Architect [analyze] 失败: {e}")
@@ -85,7 +85,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     3. 细纲输出包含 Beat 编号、情绪标记、预估字数、冲突类型
     4. 网文专属：检查爽点密度
     """
-    from app.langgraph_agent.sse import push_stream
+    from app.langgraph_agent.sse import push_content, push_metadata, push_log
     
     instruction = state.get("instruction", "")
     analysis = state.get("analysis", "")
@@ -93,7 +93,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     novel_context = state.get("novel_context", {})
 
     logger.info(f"🏗️ Architect [design]: 正在设计结构...")
-    await push_thought("Architect", "正在设计章节结构和情节节拍...")
+    await push_log("正在设计章节结构和情节节拍...", log_type="thought", internal_agent="Architect")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
@@ -128,10 +128,10 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
         logger.info(f"✅ Architect [design] 完成，{len(design)} 字符")
         
         # 🔥 流式推送设计结果
-        await push_stream("Architect", f"\n\n🏗️ **结构设计完成**\n\n")
-        await push_stream("Architect", f"{design}\n\n")
+        await push_content(f"\n\n🏗️ **结构设计完成**\n\n")
+        await push_content(f"{design}\n\n")
         
-        await push_thought("Architect", f"结构设计完成，{len(design)} 字符")
+        await push_log(f"结构设计完成，{len(design)} 字符", log_type="thought", internal_agent="Architect")
         return {"final_result": design}
     except Exception as e:
         logger.error(f"❌ Architect [design] 失败: {e}")

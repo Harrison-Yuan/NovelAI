@@ -10,7 +10,7 @@ SSE 推送服务 - 基于 astream_events 的统一推送层
 """
 
 import asyncio
-from typing import Optional, AsyncGenerator, Dict, Any
+from typing import Optional, AsyncGenerator, Dict, Any, Literal
 from app.langgraph_agent.sse.schema import (
     SSEEvent, SSEEventBuilder, AgentType, format_sse_message
 )
@@ -68,135 +68,143 @@ async def push_sse_event(event: SSEEvent):
         logger.error(f"❌ 推送 SSE 事件失败: {e}")
 
 
-# ==================== 便捷推送函数 ====================
+# ==================== 新版推送函数（2026 最佳实践）====================
 
-async def push_status(
-    agent: AgentType,
+async def push_content(
     content: str,
-    progress: Optional[int] = None,
-    phase: Optional[str] = None,
+    agent: AgentType = "Assistant",
+    word_count: Optional[int] = None,
+    is_streaming: bool = True,
+    is_final: bool = False,
     content_type: str = "text"
 ):
-    """推送状态事件"""
-    event = SSEEventBuilder.status(
-        agent=agent,
+    """
+    推送核心内容（L0：默认展示）
+    
+    用于推送章节、代码、回答等核心内容
+    
+    Args:
+        content: 内容文本
+        agent: Agent 名称（默认 "Assistant"）
+        word_count: 字数
+        is_streaming: 是否流式推送
+        is_final: 是否为最后一块
+        content_type: 内容类型
+    """
+    event = SSEEventBuilder.content(
         content=content,
-        progress=progress,
-        phase=phase,
+        agent=agent,
+        word_count=word_count,
+        is_streaming=is_streaming,
+        is_final=is_final,
         content_type=content_type
     )
     await push_sse_event(event)
 
 
-async def push_status_json(
-    agent: AgentType,
-    data: Any,
-    label: Optional[str] = None,
-    phase: Optional[str] = None
+async def push_metadata(
+    agent: AgentType = "Assistant",
+    tokens: Optional[int] = None,
+    prompt_tokens: Optional[int] = None,
+    completion_tokens: Optional[int] = None,
+    cache_hit_rate: Optional[float] = None,
+    duration: Optional[float] = None,
+    file_written: Optional[str] = None,
+    chapter_id: Optional[str] = None,
+    **extra
 ):
-    """推送 JSON 结构化数据状态事件
-
-    专门用于推送工具返回的结构化数据，自动序列化为 JSON 并标记 content_type="json"
-    以便前端识别并递进折叠展示。
-
-    Args:
-        agent: 发送方 Agent
-        data: 数据（dict / list / any JSON-serializable）
-        label: 可选标签，作为 content 内容的人可读前缀
-        phase: 阶段标记
     """
-    import json as _json
-    try:
-        json_str = _json.dumps(data, ensure_ascii=False)
-    except Exception:
-        json_str = str(data)
-
-    content = f"{label}: {json_str}" if label else json_str
-    event = SSEEventBuilder.status(
-        agent=agent,
-        content=content,
-        phase=phase,
-        content_type="json"
-    )
-    await push_sse_event(event)
-
-
-async def push_thought(
-    agent: AgentType,
-    content: str,
-    step_name: Optional[str] = None,
-    is_streaming: bool = False,
-    tool_name: Optional[str] = None
-):
-    """推送思考事件"""
-    event = SSEEventBuilder.thought(
-        agent=agent,
-        content=content,
-        step_name=step_name,
-        is_streaming=is_streaming,
-        tool_name=tool_name
-    )
-    await push_sse_event(event)
-
-
-async def push_stream(
-    agent: AgentType,
-    content: str,
-    chunk_id: Optional[str] = None,
-    is_final: bool = False,
-    word_count: Optional[int] = None
-):
-    """推送流式内容"""
-    event = SSEEventBuilder.stream(
-        agent=agent,
-        content=content,
-        chunk_id=chunk_id,
-        is_final=is_final,
-        word_count=word_count
-    )
-    await push_sse_event(event)
-
-
-async def push_artifact(
-    agent: AgentType,
-    content: str,
-    artifact_type: str,
-    artifact_id: Optional[str] = None,
-    format: str = "markdown"
-):
-    """推送产物事件"""
-    event = SSEEventBuilder.artifact(
-        agent=agent,
-        content=content,
-        artifact_type=artifact_type,
-        artifact_id=artifact_id,
-        format=format
-    )
-    await push_sse_event(event)
-
-
-async def push_result_ref(
-    agent: AgentType,
-    content: str,
-    result_ref: dict
-):
-    """推送结果文件链接事件
+    推送元数据（L1：底部折叠）
+    
+    用于推送 Token 统计、耗时、文件保存等信息
     
     Args:
-        agent: 发送方 Agent
-        content: 描述文本（如 "人物查询结果（12 个角色）"）
-        result_ref: ResultRef 字典
+        agent: Agent 名称
+        tokens: 总 Token 数
+        prompt_tokens: 输入 Token 数
+        completion_tokens: 输出 Token 数
+        cache_hit_rate: 缓存命中率
+        duration: 耗时（秒）
+        file_written: 写入的文件路径
+        chapter_id: 章节 ID
+        **extra: 额外的元数据
     """
-    event = SSEEventBuilder.artifact(
+    event = SSEEventBuilder.metadata_info(
         agent=agent,
-        content=content,
-        artifact_type="result_ref",
-        artifact_id=result_ref.get("result_id"),
-        format="markdown",
-        extra_metadata={"result_ref": result_ref}
+        tokens=tokens,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cache_hit_rate=cache_hit_rate,
+        duration=duration,
+        file_written=file_written,
+        chapter_id=chapter_id,
+        extra=extra if extra else None
     )
     await push_sse_event(event)
 
+
+async def push_log(
+    content: str,
+    log_type: Literal["dispatch", "tool_call", "thought", "phase_change"],
+    agent: AgentType = "Assistant",
+    internal_agent: Optional[str] = None,
+    tool_name: Optional[str] = None,
+    phase: Optional[str] = None
+):
+    """
+    推送执行日志（L2：可选展开）
+    
+    用于记录调度决策、工具调用、思考过程等
+    
+    Args:
+        content: 日志内容
+        log_type: 日志类型
+        agent: Agent 名称
+        internal_agent: 内部 Agent 名称
+        tool_name: 工具名称
+        phase: 阶段
+    """
+    event = SSEEventBuilder.log(
+        content=content,
+        log_type=log_type,
+        agent=agent,
+        internal_agent=internal_agent,
+        tool_name=tool_name,
+        phase=phase
+    )
+    await push_sse_event(event)
+
+
+async def push_debug(
+    content: str,
+    agent: AgentType = "Assistant",
+    event_type: Optional[str] = None,
+    node_id: Optional[str] = None,
+    state_snapshot: Optional[Dict[str, Any]] = None
+):
+    """
+    推送调试信息（L3：开发者模式）
+    
+    用于记录完整事件流、状态快照等调试信息
+    
+    Args:
+        content: 调试信息
+        agent: Agent 名称
+        event_type: 原始事件类型
+        node_id: 节点 ID
+        state_snapshot: 状态快照
+    """
+    event = SSEEventBuilder.debug_info(
+        content=content,
+        agent=agent,
+        event_type=event_type,
+        node_id=node_id,
+        state_snapshot=state_snapshot
+    )
+    await push_sse_event(event)
+
+
+# ==================== 特殊事件推送函数 ====================
 
 async def push_interrupt(
     agent: AgentType,
@@ -228,24 +236,6 @@ async def push_error(
         content=content,
         error_type=error_type,
         traceback=traceback
-    )
-    await push_sse_event(event)
-
-
-async def push_complete(
-    agent: AgentType,
-    content: str,
-    success: bool = True,
-    summary: Optional[str] = None,
-    chapter_written: Optional[Dict[str, Any]] = None
-):
-    """推送完成事件"""
-    event = SSEEventBuilder.complete(
-        agent=agent,
-        content=content,
-        success=success,
-        summary=summary,
-        chapter_written=chapter_written
     )
     await push_sse_event(event)
 
@@ -402,13 +392,12 @@ class SSEStreamService:
             # 等待图执行完成
             await graph_task
             
-            # 🔥 推送完成事件
-            complete_event = SSEEventBuilder.complete(
-                agent="Supervisor",
-                content="任务完成",
-                success=True
+            # 🔥 推送元数据：任务完成
+            await push_metadata(
+                agent="Assistant",
+                success=True,
+                summary="任务完成"
             )
-            yield format_sse_message(complete_event)
             
         except Exception as e:
             logger.error(f"❌ 图执行失败: {e}", exc_info=True)

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { devtools, persist, createJSONStorage } from 'zustand/middleware'
+import type { ChatMessage } from '@/types/chat.types'
 
 // 编辑操作类型
 export interface EditOperation {
@@ -13,32 +14,6 @@ export interface EditOperation {
   new_text?: string
   reasoning?: string
   confidence?: number
-}
-
-// 消息类型
-export interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  timestamp: Date
-  streaming?: boolean
-  error?: boolean
-  editOperations?: EditOperation[]  // AI 建议的编辑操作
-  metadata?: {
-    tokens?: number
-    model?: string
-    toolCalls?: Array<{
-      tool: string
-      parameters?: any
-      status: 'running' | 'completed' | 'failed'
-      result?: any
-    }>
-    thinking?: string       // AI 的思考过程
-    thinkingNode?: string   // 当前思考的节点名称
-    status?: string         // 当前状态 (analyzing, planning, executing, etc.)
-    statusMessage?: string  // 状态消息
-    [key: string]: any
-  }
 }
 
 // 作品会话类型（按作品隔离）
@@ -123,7 +98,6 @@ interface ChatState {
   deleteMessage: (sessionId: string, messageId: string) => void
   setMessageStreaming: (sessionId: string, messageId: string, streaming: boolean) => void
   appendToMessage: (sessionId: string, messageId: string, chunk: string) => void
-  addEditOperation: (sessionId: string, messageId: string, operation: EditOperation) => void
   updateMessageMetadata: (sessionId: string, messageId: string, metadata: any) => void
   
   // Connection status
@@ -196,7 +170,7 @@ export const useChatStore = create<ChatState>()(
           const newMessage: ChatMessage = {
             ...message,
             id: messageId,
-            timestamp: new Date(),
+            timestamp: new Date().toISOString(),
           }
 
           set((state) => {
@@ -349,7 +323,7 @@ export const useChatStore = create<ChatState>()(
         const newMessage: ChatMessage = {
           ...message,
           id: messageId,
-          timestamp: new Date(),
+          timestamp: new Date().toISOString(),
         }
 
         set((state) => ({
@@ -424,7 +398,7 @@ export const useChatStore = create<ChatState>()(
           ),
         })),
 
-      addEditOperation: (sessionId, messageId, operation) =>
+      addEditOperation: (sessionId: string, messageId: string) =>
         set((state) => ({
           sessions: state.sessions.map((s) =>
             s.id === sessionId
@@ -434,7 +408,7 @@ export const useChatStore = create<ChatState>()(
                     m.id === messageId
                       ? {
                           ...m,
-                          editOperations: [...(m.editOperations || []), operation],
+                          // editOperations 字段已废弃，不再使用
                         }
                       : m
                   ),

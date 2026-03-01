@@ -50,53 +50,11 @@ export function ChatPanel() {
     cancel: cancelStream,
   } = useChatStream({
     onMessageComplete: async (completedMessage) => {
-      // 消息完成后，重新加载会话历史以获取完整数据
-      console.log('✅ 消息流式传输完成，重新加载会话历史...')
-
-      try {
-        const response = await getChatHistory(currentSessionId!)
-        if (response.success && response.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `${currentSessionId}_${index}`,
-            role: msg.role,
-            content: msg.content,
-            timestamp: msg.timestamp,
-            tokens_used: msg.tokens_used,
-            prompt_tokens: msg.prompt_tokens,
-            completion_tokens: msg.completion_tokens,
-            cache_hit_tokens: msg.cache_hit_tokens,
-            cache_hit_rate: msg.cache_hit_rate,
-            tokens_saved: msg.tokens_saved,
-            plan: msg.plan,
-            subagent_logs: msg.subagent_logs,
-            tool_calls: msg.tool_calls,
-            internal_thoughts: msg.internal_thoughts,
-            stream_records: msg.stream_records,
-            isStreaming: false
-          }))
-
-          // 🔥 保留流式传输期间产生的 inline_results（结果卡片）
-          // 服务器返回的历史消息中不含 inline_results（前端运行时字段），
-          // 因此从 completedMessage 中取出 inline_results 并合并到最后一条 AI 消息中
-          if (completedMessage?.inline_results && completedMessage.inline_results.length > 0) {
-            const lastAssistantIdx = [...historyMessages].reverse().findIndex(m => m.role === 'assistant')
-            if (lastAssistantIdx !== -1) {
-              const realIdx = historyMessages.length - 1 - lastAssistantIdx
-              historyMessages[realIdx] = {
-                ...historyMessages[realIdx],
-                inline_results: completedMessage.inline_results
-              }
-              console.log('✅ 已保留结果卡片:', completedMessage.inline_results.length, '个')
-            }
-          }
-
-          startTransition(() => {
-            setMessages(historyMessages)
-          })
-          console.log('✅ 会话历史已同步:', historyMessages.length, '条消息')
-        }
-      } catch (error) {
-        console.error('❌ 重新加载会话历史失败:', error)
+      // 消息完成后，添加到消息列表
+      console.log('✅ 消息流式传输完成')
+      
+      if (completedMessage) {
+        setMessages(prev => [...prev, completedMessage])
       }
     },
     onError: (error) => {
@@ -148,17 +106,11 @@ export function ChatPanel() {
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
-            tokens_used: msg.tokens_used,
-            prompt_tokens: msg.prompt_tokens,
-            completion_tokens: msg.completion_tokens,
-            cache_hit_tokens: msg.cache_hit_tokens,
-            cache_hit_rate: msg.cache_hit_rate,
-            tokens_saved: msg.tokens_saved,
-            plan: msg.plan,
-            subagent_logs: msg.subagent_logs,
-            tool_calls: msg.tool_calls,
-            internal_thoughts: msg.internal_thoughts,
-            stream_records: msg.stream_records,
+            metadata: msg.metadata,
+            logs: msg.logs,
+            debug: msg.debug,
+            inline_results: msg.inline_results,
+            taskReviewRequest: msg.taskReviewRequest,
             isStreaming: false
           }))
           startTransition(() => {
@@ -203,23 +155,15 @@ export function ChatPanel() {
           const historyResponse = await getChatHistory(lastSession.session_id)
           if (historyResponse.success && historyResponse.data.messages.length > 0) {
             const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
-              id: `${lastSession.session_id}_${index}`,  // 🔥 使用 session_id + index 确保唯一
+              id: `${lastSession.session_id}_${index}`,
               role: msg.role,
               content: msg.content,
               timestamp: msg.timestamp,
-              // 🔥 Token统计
-              tokens_used: msg.tokens_used,
-              prompt_tokens: msg.prompt_tokens,
-              completion_tokens: msg.completion_tokens,
-              cache_hit_tokens: msg.cache_hit_tokens,
-              cache_hit_rate: msg.cache_hit_rate,
-              tokens_saved: msg.tokens_saved,
-              // 🔥 结构化数据（计划、子代理日志、工具调用）
-              plan: msg.plan,
-              subagent_logs: msg.subagent_logs,
-              tool_calls: msg.tool_calls,
-              internal_thoughts: msg.internal_thoughts,
-              stream_records: msg.stream_records,
+              metadata: msg.metadata,
+              logs: msg.logs,
+              debug: msg.debug,
+              inline_results: msg.inline_results,
+              taskReviewRequest: msg.taskReviewRequest,
               isStreaming: false
             }))
             startTransition(() => {
@@ -324,23 +268,15 @@ export function ChatPanel() {
         const response = await getChatHistory(sessionId)
         if (response.success && response.data.messages.length > 0) {
           const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `${sessionId}_${index}`,  // 🔥 使用 session_id + index 确保唯一
+            id: `${sessionId}_${index}`,
             role: msg.role,
             content: msg.content,
             timestamp: msg.timestamp,
-            // 🔥 Token统计
-            tokens_used: msg.tokens_used,
-            prompt_tokens: msg.prompt_tokens,
-            completion_tokens: msg.completion_tokens,
-            cache_hit_tokens: msg.cache_hit_tokens,
-            cache_hit_rate: msg.cache_hit_rate,
-            tokens_saved: msg.tokens_saved,
-            // 🔥 结构化数据（计划、子代理日志、工具调用）
-            plan: msg.plan,
-            subagent_logs: msg.subagent_logs,
-            tool_calls: msg.tool_calls,
-            internal_thoughts: msg.internal_thoughts,
-            stream_records: msg.stream_records,
+            metadata: msg.metadata,
+            logs: msg.logs,
+            debug: msg.debug,
+            inline_results: msg.inline_results,
+            taskReviewRequest: msg.taskReviewRequest,
             isStreaming: false
           }))
           startTransition(() => {

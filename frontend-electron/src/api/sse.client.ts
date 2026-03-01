@@ -300,7 +300,7 @@ function createFetchSSEClient(
               try {
                 const parsedData = JSON.parse(currentData)
                 const sseEvent: AnySSEEvent = {
-                  type: parsedData.type || currentEvent || EventType.STREAM,
+                  type: parsedData.type || currentEvent || EventType.CONTENT,
                   ...parsedData
                 }
                 sseOptions.onEvent(sseEvent)
@@ -321,7 +321,7 @@ function createFetchSSEClient(
         try {
           const parsedData = JSON.parse(currentData)
           const sseEvent: AnySSEEvent = {
-            type: parsedData.type || currentEvent || EventType.STREAM,
+            type: parsedData.type || currentEvent || EventType.CONTENT,
             ...parsedData
           }
           sseOptions.onEvent(sseEvent)

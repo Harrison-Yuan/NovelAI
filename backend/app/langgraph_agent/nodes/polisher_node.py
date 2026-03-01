@@ -7,7 +7,7 @@ Polisher Worker Node - 内容润色专家节点
 from typing import Dict, Any
 from app.langgraph_agent.state import AgentState
 from app.langgraph_agent.subagents.polisher_subagent import PolisherSubagent
-from app.langgraph_agent.sse import push_stream, push_status
+from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -22,7 +22,7 @@ async def polisher_node(state: AgentState) -> Dict[str, Any]:
     logger.info("✨ Polisher 节点开始执行")
     
     # 🔥 推送状态给用户
-    await push_status("working", "✨ Polisher 正在润色...")
+    await push_log("✨ Polisher 正在润色...", log_type="phase_change", internal_agent="working")
     
     # 获取任务指令（从 core 中获取）
     core = state.get("core", {})
@@ -55,12 +55,12 @@ async def polisher_node(state: AgentState) -> Dict[str, Any]:
         
         # 🔥 推送结果给用户
         if result.success:
-            await push_stream("Supervisor", f"\n✅ **Polisher 润色完成**\n")
+            await push_content(f"\n✅ **Polisher 润色完成**\n")
             summary = result.reasoning if hasattr(result, 'reasoning') else str(result.result)[:300]
-            await push_stream("Supervisor", f"✨ {summary}\n")
+            await push_content(f"✨ {summary}\n")
         else:
-            await push_stream("Supervisor", f"\n❌ **Polisher 润色失败**\n")
-            await push_stream("Supervisor", f"⚠️ 错误: {result.error}\n")
+            await push_content(f"\n❌ **Polisher 润色失败**\n")
+            await push_content(f"⚠️ 错误: {result.error}\n")
         
         # 🔥 记录结果到 subagent_results
         from datetime import datetime
@@ -88,8 +88,8 @@ async def polisher_node(state: AgentState) -> Dict[str, Any]:
         traceback.print_exc()
         
         # 🔥 推送错误给用户
-        await push_stream("Supervisor", f"\n❌ **Polisher 执行异常**\n")
-        await push_stream("Supervisor", f"⚠️ 错误: {str(e)}\n")
+        await push_content(f"\n❌ **Polisher 执行异常**\n")
+        await push_content(f"⚠️ 错误: {str(e)}\n")
         
         # 🔥 记录失败结果
         from datetime import datetime

@@ -1,7 +1,7 @@
 /**
- * Chat 相关的类型定义 - 完全重构版本
+ * Chat 相关的类型定义 - 2026 最佳实践
  * 
- * 基于新的 SSE 架构（7 种事件类型）
+ * 基于新的 SSE 架构（分层信息披露）
  */
 
 import type { AgentType } from './sse.types'
@@ -9,98 +9,60 @@ import type { AgentType } from './sse.types'
 // ==================== 展示相关类型 ====================
 
 /**
- * Chat 消息
+ * Chat 消息（2026 最佳实践）
  */
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
-  content: string
+  content: string           // L0: 核心内容（默认展示）
   timestamp: string
 
-  // Token 消耗统计
-  tokens_used?: number
-  prompt_tokens?: number
-  completion_tokens?: number
-  cache_hit_tokens?: number
-  cache_hit_rate?: number
-  tokens_saved?: number
+  // L1: 元数据（底部折叠）
+  metadata?: {
+    tokens?: number
+    prompt_tokens?: number
+    completion_tokens?: number
+    cache_hit_rate?: number
+    duration?: number
+    file_written?: string
+    chapter_id?: string
+    [key: string]: any
+  }
+
+  // L2: 执行日志（可选展开）
+  logs?: Array<{
+    id: string
+    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
+    content: string
+    internal_agent?: string
+    tool_name?: string
+    phase?: string
+    timestamp: string
+  }>
+
+  // L3: 调试信息（开发者模式）
+  debug?: Array<{
+    id: string
+    content: string
+    event_type?: string
+    node_id?: string
+    state_snapshot?: Record<string, any>
+    timestamp: string
+  }>
 
   // 流式状态
   isStreaming?: boolean
 
   // 会话信息
   session_id?: string
-  duration_ms?: number
-
-  // 结构化数据（用于历史消息回显）
-  plan?: Array<{
-    step_id: string
-    description: string
-    type: string
-    objective: string
-  }>
-
-  subagent_logs?: Array<{
-    type: 'start' | 'end'
-    subagent_type?: string
-    subagent_display?: string
-    objective?: string
-    step_id?: string
-    success?: boolean
-    summary?: string
-    content_type?: string    // 'text' | 'json' — from backend StatusMetadata
-    timestamp: string
-  }>
-
-  tool_calls?: Array<{
-    type: 'start' | 'result'
-    tool_name: string
-    tool_display_name?: string
-    args?: Record<string, any>
-    success?: boolean
-    result_summary?: string
-    duration_ms?: number
-    timestamp: string
-  }>
-
-  internal_thoughts?: Array<{
-    subagent: string
-    thought_type: string
-    content: string
-    timestamp: string
-  }>
-
-  // 流式内容记录（用于时间线展示）
-  stream_records?: Array<{
-    id: string
-    agent: string
-    content: string
-    timestamp: string
-  }>
 
   // 任务审核数据
   taskReviewRequest?: {
-    step_index: number
-    step: {
-      step_id: string
-      description: string
-      type: string
-      objective: string
-    }
-    result: {
-      success: boolean
-      summary: string
-      error?: string
-    }
-    progress: {
-      completed: number
-      total: number
-      percentage: number
-    }
-    review_reason: string
+    reason: string
     options: Array<{
       id: string
       label: string
+      description?: string
     }>
     timestamp: string
   }
@@ -121,39 +83,6 @@ export interface ResultRef {
   created_at: string
   session_id: string
   file_name: string
-}
-
-/**
- * Agent 状态信息
- */
-export interface AgentStatusInfo {
-  agent: AgentType
-  phase: string
-  content: string
-  progress?: number
-  timestamp: string
-}
-
-/**
- * 思考记录
- */
-export interface ThoughtRecord {
-  id: string
-  agent: AgentType
-  content: string
-  thought_type: 'reasoning' | 'planning' | 'reflection'
-  timestamp: string
-}
-
-/**
- * Artifact 记录
- */
-export interface ArtifactRecord {
-  id: string
-  agent: AgentType
-  artifact_type: string
-  artifact_data: Record<string, any>
-  timestamp: string
 }
 
 // ==================== 工具函数 ====================

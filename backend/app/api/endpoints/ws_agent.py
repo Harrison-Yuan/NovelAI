@@ -23,7 +23,7 @@ from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
 from app.langgraph_agent.sse import SSEStreamService
-from app.langgraph_agent.task_state_manager import get_task_state_manager, TaskPhase
+from app.langgraph_agent.task_state_manager import get_task_state_manager
 
 logger = get_logger(__name__)
 
@@ -71,7 +71,7 @@ async def get_task_status(
     而不必依赖 SSE 历史。
     """
     task_mgr = get_task_state_manager()
-    record = task_mgr.get_dict(session_id)
+    record = await task_mgr.get_dict(session_id)
     if record is None:
         return {"session_id": session_id, "phase": "idle", "awaiting_input": False}
     return record
@@ -83,9 +83,195 @@ async def get_task_events(
     limit: int = Query(50, description="返回事件数量"),
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """获取指定 session 的任务事件日志"""
-    task_mgr = get_task_state_manager()
-    return {"session_id": session_id, "events": task_mgr.get_events(session_id, limit)}
+    """
+    获取指定 session 的任务事件日志
+    
+    🔥 新版：从 checkpoint 读取事件日志（事件溯源）
+    """
+    try:
+        from app.langgraph_agent.graph import get_checkpointer
+        checkpointer = await get_checkpointer()
+        
+        config = {"configurable": {"thread_id": session_id}}
+        checkpoint_tuple = await checkpointer.aget_tuple(config)
+        
+        if checkpoint_tuple is None:
+            return {"session_id": session_id, "events": []}
+        
+        checkpoint = checkpoint_tuple.checkpoint
+        if "channel_values" not in checkpoint:
+            return {"session_id": session_id, "events": []}
+        
+        core = checkpoint["channel_values"].get("core", {})
+        events = core.get("events", [])
+        
+        # 返回最近 N 条事件
+        return {
+            "session_id": session_id,
+            "events": events[-limit:] if len(events) > limit else events,
+            "total_count": len(events),
+        }
+    except Exception as e:
+        logger.error(f"❌ 获取事件日志失败: {e}", exc_info=True)
+        return {"session_id": session_id, "events": [], "error": str(e)}
+
+
+@router.get("/scratchpad-versions/{session_id}/{key}")
+async def get_scratchpad_versions(
+    session_id: str,
+    key: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取 Scratchpad 版本历史
+    
+    Args:
+        session_id: 会话ID
+        key: scratchpad 键名（outline_scratchpad, draft_scratchpad, polisher_scratchpad）
+    """
+    try:
+        from app.langgraph_agent.graph import get_checkpointer
+        checkpointer = await get_checkpointer()
+        
+        config = {"configurable": {"thread_id": session_id}}
+        checkpoint_tuple = await checkpointer.aget_tuple(config)
+        
+        if checkpoint_tuple is None:
+            return {"session_id": session_id, "key": key, "versions": []}
+        
+        checkpoint = checkpoint_tuple.checkpoint
+        if "channel_values" not in checkpoint:
+            return {"session_id": session_id, "key": key, "versions": []}
+        
+        core = checkpoint["channel_values"].get("core", {})
+        version_key = f"{key}_versions"
+        versions = core.get(version_key, [])
+        
+        # 返回版本列表（不包含完整内容，只包含元数据）
+        version_list = [
+            {
+                "version": v.get("version"),
+                "created_at": v.get("created_at"),
+                "created_by": v.get("created_by"),
+                "word_count": v.get("word_count"),
+            }
+            for v in versions
+        ]
+        
+        return {
+            "session_id": session_id,
+            "key": key,
+            "versions": version_list,
+            "current_version": len(versions),
+        }
+    except Exception as e:
+        logger.error(f"❌ 获取版本历史失败: {e}", exc_info=True)
+        return {"session_id": session_id, "key": key, "versions": [], "error": str(e)}
+
+
+@router.get("/scratchpad-versions/{session_id}/{key}/{version}")
+async def get_scratchpad_version_content(
+    session_id: str,
+    key: str,
+    version: int,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    获取指定版本的 Scratchpad 内容
+    
+    Args:
+        session_id: 会话ID
+        key: scratchpad 键名
+        version: 版本号
+    """
+    try:
+        from app.langgraph_agent.graph import get_checkpointer
+        checkpointer = await get_checkpointer()
+        
+        config = {"configurable": {"thread_id": session_id}}
+        checkpoint_tuple = await checkpointer.aget_tuple(config)
+        
+        if checkpoint_tuple is None:
+            return {"error": "Session not found"}
+        
+        checkpoint = checkpoint_tuple.checkpoint
+        if "channel_values" not in checkpoint:
+            return {"error": "Invalid checkpoint"}
+        
+        core = checkpoint["channel_values"].get("core", {})
+        version_key = f"{key}_versions"
+        versions = core.get(version_key, [])
+        
+        # 查找指定版本
+        for v in versions:
+            if v.get("version") == version:
+                return {
+                    "session_id": session_id,
+                    "key": key,
+                    "version": version,
+                    "content": v.get("content"),
+                    "created_at": v.get("created_at"),
+                    "created_by": v.get("created_by"),
+                    "word_count": v.get("word_count"),
+                }
+        
+        return {"error": f"Version {version} not found"}
+    except Exception as e:
+        logger.error(f"❌ 获取版本内容失败: {e}", exc_info=True)
+        return {"error": str(e)}
+
+
+@router.post("/scratchpad-rollback/{session_id}/{key}/{version}")
+async def rollback_scratchpad_version(
+    session_id: str,
+    key: str,
+    version: int,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """
+    回滚 Scratchpad 到指定版本
+    
+    Args:
+        session_id: 会话ID
+        key: scratchpad 键名
+        version: 目标版本号
+    """
+    try:
+        from app.langgraph_agent.graph import get_agent_graph
+        from app.langgraph_agent.state import get_scratchpad_version
+        
+        graph = get_agent_graph()
+        config = {"configurable": {"thread_id": session_id}}
+        
+        # 获取当前状态
+        state = await graph.aget_state(config)
+        if state is None or state.values is None:
+            return {"error": "Session not found"}
+        
+        # 获取指定版本的内容
+        content = get_scratchpad_version(state.values, key, version)
+        if content is None:
+            return {"error": f"Version {version} not found"}
+        
+        # 更新状态（回滚）
+        await graph.aupdate_state(
+            config,
+            {key: content},
+            as_node="__start__"
+        )
+        
+        logger.info(f"🔄 回滚成功: {session_id} {key} → v{version}")
+        
+        return {
+            "success": True,
+            "session_id": session_id,
+            "key": key,
+            "version": version,
+            "message": f"已回滚到版本 {version}",
+        }
+    except Exception as e:
+        logger.error(f"❌ 回滚失败: {e}", exc_info=True)
+        return {"error": str(e)}
 
 @router.get("/chat/history")
 async def get_chat_history(
@@ -345,12 +531,11 @@ async def sse_event_generator(
     from app.langgraph_agent.graph import get_agent_graph
     from app.langgraph_agent.state import create_initial_state, NovelContext
     
-    # 🔥 用于收集完整的响应数据
+    # 🔥 用于收集完整的响应数据（新版结构 - 2026 最佳实践）
     collected_events = {
-        "subagent_logs": [],
-        "internal_thoughts": [],
-        "stream_records": [],
         "content": "",
+        "logs": [],              # L2: 执行日志（合并 phase_change + thought + tool_call）
+        "metadata": {},          # L1: 元数据（Token 统计等）
         "tokens_used": 0,
         "prompt_tokens": 0,
         "completion_tokens": 0,
@@ -393,12 +578,10 @@ async def sse_event_generator(
         graph = get_agent_graph()
         config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
         
-        # 🔥 TaskStateManager: 注册新任务
-        task_mgr = get_task_state_manager()
-        task_mgr.update(
-            session_id,
-            phase=TaskPhase.ROUTING,
-        )
+        # 🔥 更新进度元数据到 AgentState.core（通过 initial_state）
+        initial_state["core"]["current_phase"] = "routing"
+        initial_state["core"]["progress_percent"] = 0
+        initial_state["core"]["awaiting_input"] = False
         
         # 🔥 检查是否有待恢复的中断（如细纲审核暂停）
         input_data = initial_state
@@ -408,9 +591,6 @@ async def sse_event_generator(
                 # 有待执行的节点 → 表示从 interrupt 恢复
                 logger.info(f"🔄 检测到中断恢复，待执行节点: {graph_state.next}")
                 logger.info(f"   用户新输入: {user_input[:80]}...")
-                
-                # 🔥 TaskStateManager: 标记恢复
-                task_mgr.set_resumed(session_id)
                 
                 # 🔥 Tier2: 使用 Command(resume=) 恢复
                 # user_input 会直接传给 interrupt() 的返回值
@@ -445,49 +625,33 @@ async def sse_event_generator(
                     elif line.startswith('data: '):
                         event_data = json.loads(line[6:])
                 
-                # 收集不同类型的事件
-                if event_type == 'status' and event_data:
-                    collected_events["subagent_logs"].append({
-                        "type": "end",
-                        "subagent_type": event_data.get("agent"),
-                        "subagent_display": event_data.get("agent"),
-                        "success": True,
-                        "summary": event_data.get("content"),
-                        "content_type": event_data.get("metadata", {}).get("content_type", "text"),
-                        "timestamp": event_data.get("timestamp")
+                # 🔥 收集新版事件类型（2026 最佳实践）
+                if event_type == 'content' and event_data:
+                    # 核心内容事件：累积流式内容
+                    content_chunk = event_data.get("content", "")
+                    if content_chunk:
+                        collected_events["content"] += content_chunk
+                
+                elif event_type == 'log' and event_data:
+                    # 执行日志事件：直接收集到 logs 数组
+                    log_meta = event_data.get("metadata", {})
+                    collected_events["logs"].append({
+                        "id": f"log_{len(collected_events['logs'])}",
+                        "log_type": log_meta.get("log_type", "thought"),
+                        "content": event_data.get("content", ""),
+                        "internal_agent": log_meta.get("internal_agent"),
+                        "tool_name": log_meta.get("tool_name"),
+                        "phase": log_meta.get("phase"),
+                        "timestamp": event_data.get("timestamp", datetime.now().isoformat())
                     })
-                elif event_type == 'thought' and event_data:
-                    collected_events["internal_thoughts"].append({
-                        "subagent": event_data.get("agent"),
-                        "thought_type": event_data.get("metadata", {}).get("thought_type", "reasoning"),
-                        "content": event_data.get("content"),
-                        "timestamp": event_data.get("timestamp")
-                    })
-                elif event_type == 'stream' and event_data:
-                    # 🔥 收集流式内容记录
-                    collected_events["stream_records"].append({
-                        "id": f"stream_{len(collected_events['stream_records'])}",
-                        "agent": event_data.get("agent"),
-                        "content": event_data.get("content"),
-                        "timestamp": event_data.get("timestamp")
-                    })
-                    # 🔥 累积所有流式内容
-                    collected_events["content"] += event_data.get("content", "")
-                elif event_type == 'artifact' and event_data:
-                    # 🔥 收集 artifact 事件中的 chapter_written 信息
-                    artifact_meta = event_data.get("metadata", {})
-                    if artifact_meta.get("artifact_type") == "chapter_written":
-                        collected_events["chapter_written"] = {
-                            "chapter_id": artifact_meta.get("artifact_id"),
-                            "action": artifact_meta.get("action", "update")
-                        }
-                        logger.info(f"📡 收到 chapter_written artifact: {collected_events['chapter_written']}")
-                elif event_type == 'complete' and event_data:
-                    # 🔥 完成事件：如果有 summary，也添加到内容中
-                    summary = event_data.get("metadata", {}).get("summary")
-                    if summary and summary not in collected_events["content"]:
-                        collected_events["content"] += f"\n\n{summary}"
-                    logger.info(f"✅ 收到完成事件: {event_data.get('agent')}")
+                
+                elif event_type == 'metadata' and event_data:
+                    # 元数据事件：提取 chapter_written 等信息
+                    metadata = event_data.get("metadata", {})
+                    if "chapter_id" in metadata:
+                        collected_events["metadata"]["chapter_id"] = metadata.get("chapter_id")
+                        collected_events["metadata"]["action"] = metadata.get("action", "update")
+                        logger.info(f"📡 收到 chapter_written metadata: chapter_id={metadata.get('chapter_id')}")
             except Exception as parse_error:
                 logger.warning(f"解析SSE事件失败: {parse_error}")
             
@@ -496,6 +660,8 @@ async def sse_event_generator(
         logger.info(f"✅ SSE 流结束: session={session_id}")
         
         # 🔥 TaskStateManager: 标记完成
+        from app.langgraph_agent.task_state_manager import get_task_state_manager
+        task_mgr = get_task_state_manager()
         task_mgr.set_completed(session_id)
         
         # 🔥 从 token_tracker 获取 Token 统计
@@ -532,51 +698,57 @@ async def sse_event_generator(
             cache_hit_rate = 0
             tokens_saved = 0
         
-        # 🔥 保存 AI 回复（包含完整的结构化数据）
+        # 🔥 保存 AI 回复（使用新版数据结构 - 2026 最佳实践）
+        # 构建完整的 metadata
+        metadata = {
+            "tokens": collected_events["tokens_used"],
+            "prompt_tokens": collected_events["prompt_tokens"],
+            "completion_tokens": collected_events["completion_tokens"],
+            "cache_hit_rate": cache_hit_rate,
+        }
+        
+        # 合并已收集的 metadata（如 chapter_id）
+        metadata.update(collected_events["metadata"])
+        
         project_context.save_chat_message(session_id, {
             "role": "assistant",
             "content": collected_events["content"],
             "timestamp": datetime.now().isoformat(),
-            "subagent_logs": collected_events["subagent_logs"],
-            "internal_thoughts": collected_events["internal_thoughts"],
-            "stream_records": collected_events["stream_records"],
-            "tokens_used": collected_events["tokens_used"],
-            "prompt_tokens": collected_events["prompt_tokens"],
-            "completion_tokens": collected_events["completion_tokens"],
-            "cache_hit_tokens": cache_hit,
-            "cache_hit_rate": cache_hit_rate,
-            "tokens_saved": tokens_saved,
+            "metadata": metadata,
+            "logs": collected_events["logs"],
         })
         logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
-                   f"{len(collected_events['subagent_logs'])} 个步骤, "
+                   f"{len(collected_events['logs'])} 条日志, "
                    f"{collected_events['tokens_used']} tokens")
         
-        # 🔥 发送最终的 COMPLETE 事件（包含 Token 统计）
+        # 🔥 发送最终的元数据事件（包含 Token 统计）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
         
-        complete_event = SSEEventBuilder.complete(
-            agent="Supervisor",
-            content="任务完成",
-            success=True,
-            summary=f"已完成，消耗 {collected_events['tokens_used']} tokens"
+        # 🔥 使用 metadata_info 事件替代 complete 事件
+        complete_event = SSEEventBuilder.metadata_info(
+            agent="Assistant",
+            tokens=collected_events["tokens_used"],
+            prompt_tokens=collected_events["prompt_tokens"],
+            completion_tokens=collected_events["completion_tokens"],
+            cache_hit_rate=cache_hit_rate,
+            extra={
+                "success": True,
+                "completed": True,  # 🔥 明确标记会话已完成
+                "cache_hit_tokens": cache_hit,
+                "tokens_saved": tokens_saved,
+            }
         )
-        # 🔥 在 metadata 中添加 Token 统计
-        complete_event.metadata = {
-            "success": True,
-            "tokens_used": collected_events["tokens_used"],
-            "prompt_tokens": collected_events["prompt_tokens"],
-            "completion_tokens": collected_events["completion_tokens"],
-            "cache_hit_tokens": cache_hit,
-            "cache_hit_rate": cache_hit_rate,
-            "tokens_saved": tokens_saved,
-        }
         
         # 🔥 如果有章节写入信息，添加到 metadata
         if "chapter_written" in collected_events:
             complete_event.metadata["chapter_written"] = collected_events["chapter_written"]
-            logger.info(f"📡 complete 事件包含 chapter_written: {collected_events['chapter_written']}")
+            logger.info(f"📡 metadata 事件包含 chapter_written: {collected_events['chapter_written']}")
         
         yield format_sse_message(complete_event)
+        
+        # 🔥 发送 SSE 结束信号（前端需要这个来关闭连接）
+        yield "event: done\ndata: {}\n\n"
+        logger.info(f"📡 已发送会话结束信号: session={session_id}")
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)

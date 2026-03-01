@@ -16,18 +16,66 @@ export interface ChatHistoryMessage {
   timestamp: string
   session_id?: string
   
-  // Token 消耗统计
+  // 新版字段（2026 最佳实践）
+  metadata?: {
+    tokens?: number
+    prompt_tokens?: number
+    completion_tokens?: number
+    cache_hit_rate?: number
+    duration?: number
+    file_written?: string
+    chapter_id?: string
+    [key: string]: any
+  }
+  
+  logs?: Array<{
+    id: string
+    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
+    content: string
+    internal_agent?: string
+    tool_name?: string
+    phase?: string
+    timestamp: string
+  }>
+  
+  debug?: Array<{
+    id: string
+    content: string
+    event_type?: string
+    node_id?: string
+    state_snapshot?: Record<string, any>
+    timestamp: string
+  }>
+  
+  inline_results?: Array<{
+    result_id: string
+    title: string
+    result_type: string
+    preview: string
+    word_count: number
+    created_at: string
+    session_id: string
+    file_name: string
+  }>
+  
+  taskReviewRequest?: {
+    reason: string
+    options: Array<{
+      id: string
+      label: string
+      description?: string
+    }>
+    timestamp: string
+  }
+  
+  // 旧版字段（向后兼容，后端可能还在返回）
   tokens_used?: number
   prompt_tokens?: number
   completion_tokens?: number
-  
-  // 缓存统计
   cache_hit_tokens?: number
   cache_miss_tokens?: number
   cache_hit_rate?: number
   tokens_saved?: number
-  
-  // 结构化数据
   plan?: any
   subagent_logs?: any[]
   tool_calls?: any[]
