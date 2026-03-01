@@ -43,12 +43,13 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     outline = state.get("outline", "")
     novel_context = state.get("novel_context", {})
     iteration = state.get("iteration", 0)
+    content_type = state.get("content_type", "draft")  # 🔥 从状态获取内容类型，默认为 draft
 
-    # 🔥 检测是否是细纲模式
-    is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+    # 🔥 根据 content_type 确定模式（不再使用关键词匹配）
+    is_outline_mode = (content_type == "outline")
     mode_label = "细纲" if is_outline_mode else "初稿"
     
-    logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成{mode_label}...")
+    logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成{mode_label}（content_type={content_type}）...")
     await push_log(f"第 {iteration + 1} 轮：正在创作{mode_label}...", log_type="thought", internal_agent="Ghostwriter")
 
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
@@ -431,7 +432,7 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
     draft = state.get("draft", "")
     iteration = state.get("iteration", 0)
     target_word_count = state.get("target_word_count", 3000)
-    instruction = state.get("instruction", "")
+    content_type = state.get("content_type", "draft")  # 🔥 从状态获取内容类型
     
     # 统计中文字数
     chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
@@ -439,8 +440,8 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
 
     logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），{iteration} 轮")
     
-    # 🔥 检测是否是细纲模式
-    is_outline_mode = bool(re.search(r'(撰写|生成|写|创建|规划)(.*?)细纲', instruction))
+    # 🔥 根据 content_type 确定模式（不再使用关键词匹配）
+    is_outline_mode = (content_type == "outline")
     mode_label = "细纲" if is_outline_mode else "正文"
     
     # 🔥 推送创作结果（细纲和正文都推送，让用户看到）

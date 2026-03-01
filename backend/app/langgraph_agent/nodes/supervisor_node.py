@@ -82,6 +82,11 @@ class SupervisorDecision(BaseModel):
         default=None,
         description="声明此 Worker 需要的上下文（按需填充）"
     )
+    # 🔥 新增：内容类型（仅用于 Ghostwriter）
+    content_type: Optional[Literal["outline", "draft", "polish"]] = Field(
+        default=None,
+        description="内容类型：outline=细纲(100-300字梗概)，draft=正文(3000字)，polish=润色稿。仅在调度 Ghostwriter 时需要指定"
+    )
 
 
 # Worker 类型到图节点名的映射
@@ -540,6 +545,7 @@ async def supervisor_node(
             scenario=decision.scenario,
             chapter_meta=decision.chapter_meta,
             context_needs=context_needs,
+            content_type=decision.content_type,  # 🔥 新增：传递内容类型
         )
         
         # 🔥 TaskStateManager: 记录 dispatch 事件 + phase_intent
@@ -639,6 +645,11 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                             "enum": list(CONTEXT_NEED_TOOL_MAP.keys())
                         },
                         "description": "声明此 Worker 需要的上下文（系统会自动并发预填充）"
+                    },
+                    "content_type": {
+                        "type": "string",
+                        "enum": ["outline", "draft", "polish"],
+                        "description": "内容类型（仅用于 Ghostwriter）：outline=细纲(100-300字梗概)，draft=正文(3000字)，polish=润色稿"
                     }
                 },
                 "required": ["next_worker", "instruction"]
@@ -667,6 +678,7 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                     scenario=args.get("scenario"),
                     chapter_meta=args.get("chapter_meta"),
                     context_needs=args.get("context_needs"),
+                    content_type=args.get("content_type"),
                 )
         
         # 如果没有 tool_calls，尝试从 content 解析 JSON（兼容降级）

@@ -359,10 +359,11 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     scenario = runtime_state.get("scenario")
     chapter_meta = runtime_state.get("chapter_meta") or {}
     context_needs = runtime_state.get("context_needs", [])
+    content_type = runtime_state.get("content_type")  # 🔥 新增：获取内容类型
     
     logger.info(f"✍️ Ghostwriter 子图执行: {instruction[:80]}...")
     if scenario:
-        logger.info(f"   场景: {scenario}, 章节: {chapter_meta}, 上下文需求: {context_needs}")
+        logger.info(f"   场景: {scenario}, 章节: {chapter_meta}, 上下文需求: {context_needs}, 内容类型: {content_type}")
     
     # 🔥 更新进度元数据到 AgentState.core（唯一真相源）
     session_id = core.get("session_id", "")
@@ -455,9 +456,6 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
                         logger.info(f"📋 正文模式：从 subagent_results 提取细纲 ({len(outline_content)} 字)")
                         break
         
-        # 🔥 检测是否从审核恢复（用户刚确认细纲）
-        is_resume_from_review = core.get("resume_from_review", False)
-        
         # 构建子图输入
         subgraph_input = {
             "instruction": instruction,
@@ -468,6 +466,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "outline": outline_content,
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
+            "content_type": content_type,  # 🔥 新增：传递内容类型
             "draft": "",  # 🔥 始终从空 draft 开始，避免重复输出旧内容
             "critic_score": 0,
             "critic_feedback": "",

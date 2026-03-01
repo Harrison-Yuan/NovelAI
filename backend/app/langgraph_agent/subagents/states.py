@@ -86,6 +86,7 @@ class GhostwriterState(TypedDict, total=False):
     outline: str               # 来自 architect_scratchpad 的大纲
     scenario: Optional[str]    # 🔥 场景类型: rewrite, continuation, ...
     chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据: {chapter_id, chapter_order}
+    content_type: Optional[str]  # 🔥 内容类型: outline=细纲, draft=正文, polish=润色稿
     
     # Reflection 内部状态
     draft: str                 # 当前初稿
