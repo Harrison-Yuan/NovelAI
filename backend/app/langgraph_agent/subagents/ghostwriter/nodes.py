@@ -334,8 +334,12 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
 
 
 async def output_node(state: GhostwriterState) -> Dict[str, Any]:
-    """Output 节点：输出最终结果"""
-    from app.langgraph_agent.sse import push_content, push_metadata, push_log
+    """Output 节点：输出最终结果
+    
+    🔥 修复：不再推送内容到前端，避免重复输出
+    内容应该在生成时就流式推送，这里只做日志记录
+    """
+    from app.langgraph_agent.sse import push_log
     import re
     
     draft = state.get("draft", "")
@@ -348,12 +352,9 @@ async def output_node(state: GhostwriterState) -> Dict[str, Any]:
 
     logger.info(f"✅ Ghostwriter [output]: 输出最终结果，{actual_word_count} 字（目标 {target_word_count}），{iteration} 轮")
     
-    # 🔥 流式推送创作结果
-    await push_content(f"\n\n✍️ **创作完成**\n\n")
-    await push_content(f"📊 字数: {actual_word_count}/{target_word_count} | 尝试: {iteration} 次\n\n")
-    await push_content(f"---\n\n{draft}\n\n")
-    
+    # 🔥 只推送日志，不推送内容（避免重复）
     await push_log(f"创作完成：{actual_word_count} 字（目标 {target_word_count}），尝试 {iteration} 次", log_type="thought", internal_agent="Ghostwriter")
+    
     return {"final_result": draft}
 
 

@@ -455,6 +455,9 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
                         logger.info(f"📋 正文模式：从 subagent_results 提取细纲 ({len(outline_content)} 字)")
                         break
         
+        # 🔥 检测是否从审核恢复（用户刚确认细纲）
+        is_resume_from_review = core.get("resume_from_review", False)
+        
         # 构建子图输入
         subgraph_input = {
             "instruction": instruction,
@@ -465,7 +468,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "outline": outline_content,
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
-            "draft": "",
+            "draft": "",  # 🔥 始终从空 draft 开始，避免重复输出旧内容
             "critic_score": 0,
             "critic_feedback": "",
             "iteration": 0,
