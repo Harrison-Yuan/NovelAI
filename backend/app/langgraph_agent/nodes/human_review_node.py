@@ -91,15 +91,15 @@ async def human_review_node(
     core = state["core"]
     
     review_status = core.get("review_status", "pending")
+    outline_approved = core.get("outline_approved", False)
     
-    # 如果已经审核过，直接通过
-    if review_status in ["approved", "rejected"]:
-        logger.info(f"✅ 审核已完成: {review_status}")
+    # 🔥 如果已经审核过，直接通过（检查 review_status 或 outline_approved）
+    if review_status in ["approved", "rejected"] or outline_approved:
+        logger.info(f"✅ 审核已完成: review_status={review_status}, outline_approved={outline_approved}")
         return state
     
     # 获取细纲内容
     outline = core.get("outline_scratchpad", "")
-    outline_approved = core.get("outline_approved", False)
     
     # ==================== 细纲审核场景 ====================
     if outline and not outline_approved:
