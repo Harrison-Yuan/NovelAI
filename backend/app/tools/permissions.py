@@ -35,6 +35,9 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "query_graph": {WorkerRole.LORE_KEEPER},
     "query_chapter_l1_data": {WorkerRole.LORE_KEEPER},
     
+    # === LLM 直接回答 ===
+    "llm_answer": {WorkerRole.LORE_KEEPER},
+    
     # === 章节工具 ===
     "get_chapter": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
     "get_chapter_tree": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
@@ -52,23 +55,23 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     
     # === 搜索工具 ===
     "search_chapters_semantic": {WorkerRole.LORE_KEEPER},
-    "search_context_tool": {WorkerRole.LORE_KEEPER},
+    "search_context": {WorkerRole.LORE_KEEPER},
     
     # === 生成工具 ===
-    "generate_chapter_content_local_tool": {WorkerRole.GHOSTWRITER},
+    "generate_chapter_content_local": {WorkerRole.GHOSTWRITER},
     
     # === 上下文工具 ===
-    "get_writing_context_tool": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
-    "get_continuation_context_tool": {WorkerRole.GHOSTWRITER},
-    "get_world_bible_context_tool": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
-    "get_chapter_tail_tool": {WorkerRole.GHOSTWRITER, WorkerRole.LORE_KEEPER},
+    "get_writing_context": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "get_continuation_context": {WorkerRole.GHOSTWRITER},
+    "get_world_bible_context": {WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "get_chapter_tail": {WorkerRole.GHOSTWRITER, WorkerRole.LORE_KEEPER},
     
     # === 一致性检查 ===
-    "check_consistency_tool": {WorkerRole.POLISHER, WorkerRole.GHOSTWRITER},
+    "check_consistency": {WorkerRole.POLISHER, WorkerRole.GHOSTWRITER},
     
     # === 辅助工具 ===
-    "web_search_tool": {WorkerRole.LORE_KEEPER, WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
-    "code_interpreter_tool": {WorkerRole.LORE_KEEPER},
+    "web_search": {WorkerRole.LORE_KEEPER, WorkerRole.GHOSTWRITER, WorkerRole.ARCHITECT},
+    "code_interpreter": {WorkerRole.LORE_KEEPER},
     
     # === 工具发现 ===
     "discover_tools_tool": {
@@ -91,15 +94,15 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     },
     
     # === 历史和记忆 ===
-    "search_chat_history_tool": {WorkerRole.LORE_KEEPER},
-    "read_chat_history_tool": {WorkerRole.LORE_KEEPER},
-    "search_memory_bank_tool": {WorkerRole.LORE_KEEPER},
-    "read_memory_bank_tool": {WorkerRole.LORE_KEEPER},
-    "list_memory_bank_files_tool": {WorkerRole.LORE_KEEPER},
+    "search_chat_history": {WorkerRole.LORE_KEEPER},
+    "read_chat_history": {WorkerRole.LORE_KEEPER},
+    "search_memory_bank": {WorkerRole.LORE_KEEPER},
+    "read_memory_bank": {WorkerRole.LORE_KEEPER},
+    "list_memory_bank_files": {WorkerRole.LORE_KEEPER},
     
     # === 工具输出 ===
-    "read_tool_output_tool": {WorkerRole.LORE_KEEPER},
-    "list_tool_outputs_tool": {WorkerRole.LORE_KEEPER},
+    "read_tool_output": {WorkerRole.LORE_KEEPER},
+    "list_tool_outputs": {WorkerRole.LORE_KEEPER},
     
     # === 编辑器 API ===
     "editor_api_tool": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
