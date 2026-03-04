@@ -20,9 +20,9 @@ from langgraph.runtime import Runtime
 from app.langgraph_agent.state import AgentState, update_core, update_runtime, WorkMode
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.subagents.scenario_config import (
-    Scenario, SCENARIO_LABELS, SCENARIO_DEFAULT_NEEDS, CONTEXT_CATEGORY_LABELS,
-    CONTEXT_NEED_TOOL_MAP,
-    get_default_context_needs, get_scenario_label,
+    Scenario, PrimaryScenario, SCENARIO_LABELS, SCENARIO_DEFAULT_NEEDS, 
+    CONTEXT_CATEGORY_LABELS, CONTEXT_NEED_TOOL_MAP,
+    get_default_context_needs, get_scenario_label, get_primary_scenario,
 )
 from app.langgraph_agent.sse import (
     push_content,
@@ -67,22 +67,35 @@ class SupervisorDecision(BaseModel):
         default="",
         description="决策理由（简短说明为什么选择这个 Worker）"
     )
-    # 🔥 新增：场景类型
-    scenario: Optional[str] = Field(
+    
+    # 🔥 场景类型（12个新场景）
+    scenario: Optional[Literal[
+        # 筹备期
+        "worldbuilding", "character", "outline",
+        # 创作期
+        "unblock", "expand", "knowledge",
+        # 精修期
+        "debug", "polish", "proofread",
+        # 支撑期
+        "companion", "reader", "marketing"
+    ]] = Field(
         default=None,
-        description="任务场景类型，帮助 Worker 选择最优策略"
+        description="任务场景类型（12选1），帮助 Worker 选择最优策略"
     )
-    # 🔥 新增：章节元数据
+    
+    # 🔥 章节元数据
     chapter_meta: Optional[Dict] = Field(
         default=None,
         description="如果涉及具体章节，提供章节信息"
     )
-    # 🔥 新增：上下文需求声明
+    
+    # 🔥 上下文需求声明
     context_needs: Optional[List[str]] = Field(
         default=None,
         description="声明此 Worker 需要的上下文（按需填充）"
     )
-    # 🔥 新增：内容类型（仅用于 Ghostwriter）
+    
+    # 🔥 内容类型（仅用于 Ghostwriter）
     content_type: Optional[Literal["outline", "draft", "polish"]] = Field(
         default=None,
         description="内容类型：outline=细纲(100-300字梗概)，draft=正文(3000字)，polish=润色稿。仅在调度 Ghostwriter 时需要指定"
@@ -321,39 +334,52 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 - **有细纲，显示"✅ 已通过校验"** → outline_approved=True，用户已确认，**直接执行步骤 4（写正文）**
 - **有细纲 + 有草稿** → 正文已完成，可以润色或 FINISH
 
-## 🎯 场景识别与上下文声明
+## 🎯 场景识别与上下文声明（基于 MECE 原则）
+
 当你调度专家时，请同时提供：
-- **scenario**（场景类型）：帮助专家选择最优策略
-  - rewrite: 重写指定章节
-  - continuation: 续写下一章/段
-  - new_novel: 从零开始创建小说
-  - inspiration: 提供创意灵感
-  - outline_design: 设计/调整大纲
-  - entity_query: 查角色/地点/物品
-  - relation_query: 查人物关系
-  - plot_query: 查事件/伏笔/冲突
-  - polish: 润色优化
-  - consistency_check: 一致性检查
-  - general: 其他
 
-- **chapter_meta**（章节信息）：如果涉及具体章节，提供 `chapter_id` 和 `chapter_order`
-  - 例：{{"chapter_id": "chapter_00201", "chapter_order": 201}}
+### 📋 12 个场景类型（创作生命周期）
 
-- **context_needs**（上下文需求）：声明专家需要的上下文，系统会自动并发预填充
-  - current_chapter_l1: 当前章节摘要
-  - prev_chapters_l1: 前文摘要
-  - character_states: 角色状态
-  - world_settings: 世界设定
-  - continuation_context: 续写上下文
-  - plot_summary: 情节进展
-  - plot_events: 伏笔与冲突
-  - active_conflicts: 活跃矛盾冲突线（⭐ 创作必备）
-  - character_relationships: 角色关系网
+**🏗️ 筹备期（PREPARE）- 写前基建**
+- **worldbuilding**（世界观演算）：构建力量体系、经济系统、防崩坏逻辑推演
+- **character**（角色图谱）：建立角色档案（MBTI、核心动机）、生成人物关系网
+- **outline**（大纲沙盘）：拆解卷章纲、多分支剧情推演（What-if 测试）
 
-💡 场景示例：
-- 重写第201章 → scenario="rewrite", chapter_meta={{chapter_order: 201}}, context_needs=["current_chapter_l1", "prev_chapters_l1", "character_states", "active_conflicts"]
-- 续写 → scenario="continuation", context_needs=["latest_chapter_tail", "continuation_context", "character_states", "active_conflicts"]
-- 查询张三的设定 → scenario="entity_query" (无需 context_needs，LoreKeeper 自行处理)
+**✍️ 创作期（CREATE）- 写中生产**
+- **unblock**（卡文破局）：预测后续走向，提供 3-5 种破局方案
+- **expand**（细节扩写）：基于"五感"扩写，增强画面感
+- **knowledge**（知识外脑）：即时提供专业知识（历史官职、法庭术语）
+
+**🔍 精修期（REFINE）- 写后品控**
+- **debug**（逻辑排查）：跨章节记忆比对，时间线冲突检测
+- **polish**（文风润色）：消除口水话，统一文风，优化节奏
+- **proofread**（校对排版）：错别字纠正、标点误用修正、违禁词排查
+
+**💝 支撑期（SUPPORT）- 全程外围**
+- **companion**（情绪陪伴）：扮演死忠粉或编辑，提供正向反馈、心理疏导
+- **reader**（读者视角）：模拟不同读者试读（考据党/爽文党），毒点预警
+- **marketing**（运营物料）：生成引流文案、内容简介、角色立绘脚本
+
+### 💡 场景识别示例
+
+- **世界观演算**："帮我设计一个修仙世界的力量体系" → scenario="worldbuilding"
+- **卡文破局**："我不知道接下来怎么写了" → scenario="unblock"
+- **细节扩写**："把这段打斗场面写得更有画面感" → scenario="expand"
+- **逻辑排查**："检查前后章节的时间线是否一致" → scenario="debug"
+- **情绪陪伴**："我写不下去了，好累" → scenario="companion"
+- **读者视角**："这段会不会让读者弃书？" → scenario="reader"
+
+### 📦 章节元数据（chapter_meta）
+
+如果涉及具体章节，提供章节信息。
+
+示例：
+- chapter_id: "chapter_00201"
+- chapter_order: 201
+
+### 🔗 上下文需求（context_needs）
+
+声明专家需要的上下文，系统会自动并发预填充。参考"🛠️ 可用的上下文工具"部分。
 
 现在，根据当前状态，决定下一步行动。
 """
@@ -631,9 +657,17 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                     },
                     "scenario": {
                         "type": "string",
-                        "enum": ["rewrite", "continuation", "new_novel", "inspiration", "outline_design",
-                                 "entity_query", "relation_query", "plot_query", "polish", "consistency_check", "general"],
-                        "description": "任务场景类型，帮助 Worker 选择最优策略"
+                        "enum": [
+                            # 筹备期
+                            "worldbuilding", "character", "outline",
+                            # 创作期
+                            "unblock", "expand", "knowledge",
+                            # 精修期
+                            "debug", "polish", "proofread",
+                            # 支撑期
+                            "companion", "reader", "marketing"
+                        ],
+                        "description": "任务场景类型（12选1），帮助 Worker 选择最优策略"
                     },
                     "chapter_meta": {
                         "type": "object",

@@ -2,13 +2,12 @@
 工具自动加载器
 
 功能：
-1. 自动扫描 app/tools/ 下的所有模块
+1. 自动扫描 app/tools/ 下的所有模块（递归）
 2. 查找使用 @tool 装饰器的函数
 3. 自动注册到 ToolRegistry
 """
 
 import importlib
-import pkgutil
 from pathlib import Path
 from app.tools.registry import get_tool_registry
 from app.tools.decorators import get_tool_from_function
@@ -18,11 +17,9 @@ logger = get_logger(__name__)
 
 
 def auto_load_tools() -> int:
-    """自动扫描并加载所有工具（兼容旧系统）
+    """自动扫描并加载所有工具
     
-    加载顺序：
-    1. 加载 novel_tools（旧系统，优先）
-    2. 扫描 app/tools/ 下的新工具
+    递归扫描 app/tools/ 下的所有模块，自动注册工具
     
     Returns:
         加载的工具数量
@@ -32,77 +29,80 @@ def auto_load_tools() -> int:
     
     logger.info("🔧 开始自动加载工具...")
     
-    # 🔥 方法 1: 加载 novel_tools（旧系统，优先）
-    try:
-        from app.novel_tools.tools_center import register_all_tools
-        count = register_all_tools()
-        loaded_count += count
-        logger.info(f"✅ 从 novel_tools 加载 {count} 个工具")
-    except Exception as e:
-        logger.error(f"❌ 加载 novel_tools 失败: {e}", exc_info=True)
-    
-    # 方法 2: 扫描 app/tools/ 目录（新架构）
+    # 扫描 app/tools/ 目录（递归）
     tools_dir = Path(__file__).parent
-    new_tools_count = 0
     
-    for importer, modname, ispkg in pkgutil.walk_packages([str(tools_dir)]):
-        # 跳过私有模块和基础模块
-        if modname.startswith('_') or modname in ['base', 'registry', 'decorators', 'permissions', 'tracing', 'loader', 'examples']:
-            continue
+    # 🔥 递归扫描所有子目录
+    def scan_directory(base_path: Path, prefix: str = ""):
+        """递归扫描目录"""
+        nonlocal loaded_count
         
-        try:
-            # 导入模块
-            module_path = f"app.tools.{modname}"
-            module = importlib.import_module(module_path)
+        for item in sorted(base_path.iterdir()):
+            if item.name.startswith('_') or item.name.startswith('.'):
+                continue
             
-            module_loaded = 0
-            
-            # 方法2.1: 查找使用 @tool 装饰器的函数
-            for attr_name in dir(module):
-                if attr_name.startswith('_'):
+            if item.is_dir():
+                # 递归扫描子目录
+                subprefix = f"{prefix}.{item.name}" if prefix else item.name
+                scan_directory(item, subprefix)
+            elif item.suffix == '.py':
+                # 加载 Python 文件
+                modname = f"{prefix}.{item.stem}" if prefix else item.stem
+                
+                # 跳过基础模块
+                if item.stem in ['base', 'registry', 'decorators', 'permissions', 'tracing', 'loader', 'examples', 'tools_center', '__init__']:
                     continue
                 
-                attr = getattr(module, attr_name)
-                if callable(attr):
-                    tool_obj = get_tool_from_function(attr)
-                    if tool_obj:
-                        registry.register(tool_obj)
-                        module_loaded += 1
-                        logger.debug(f"  ✅ 加载工具: {tool_obj.name} (from @tool decorator)")
-            
-            # 方法2.2: 查找模块级别的 Tool 对象
-            for attr_name in dir(module):
-                if attr_name.endswith('_tool') and not attr_name.startswith('_'):
-                    attr = getattr(module, attr_name)
-                    from app.tools.base import Tool
-                    if isinstance(attr, Tool):
-                        registry.register(attr)
-                        module_loaded += 1
-                        logger.debug(f"  ✅ 加载工具: {attr.name} (from Tool object)")
-            
-            # 方法2.3: 调用模块的注册函数（如 register_chapter_tools）
-            for attr_name in dir(module):
-                if attr_name.startswith('register_') and attr_name.endswith('_tools'):
-                    register_func = getattr(module, attr_name)
-                    if callable(register_func):
-                        try:
-                            register_func()
-                            logger.debug(f"  ✅ 调用注册函数: {attr_name}")
-                            # 注意：这里不增加 module_loaded，因为函数内部会注册
-                        except Exception as e:
-                            logger.warning(f"  ⚠️ 注册函数调用失败: {attr_name}, error: {e}")
-            
-            if module_loaded > 0:
-                logger.info(f"  📦 模块 {modname}: 加载 {module_loaded} 个工具")
-                new_tools_count += module_loaded
-            
-        except Exception as e:
-            logger.warning(f"⚠️ 加载模块失败: {modname}, error: {e}")
+                try:
+                    # 导入模块
+                    module_path = f"app.tools.{modname}"
+                    module = importlib.import_module(module_path)
+                    
+                    module_loaded = 0
+                    
+                    # 方法1: 查找使用 @tool 装饰器的函数
+                    for attr_name in dir(module):
+                        if attr_name.startswith('_'):
+                            continue
+                        
+                        attr = getattr(module, attr_name)
+                        if callable(attr):
+                            tool_obj = get_tool_from_function(attr)
+                            if tool_obj:
+                                registry.register(tool_obj)
+                                module_loaded += 1
+                                logger.debug(f"  ✅ 加载工具: {tool_obj.name} (from @tool decorator)")
+                    
+                    # 方法2: 查找模块级别的 Tool 对象
+                    for attr_name in dir(module):
+                        if attr_name.endswith('_tool') and not attr_name.startswith('_'):
+                            attr = getattr(module, attr_name)
+                            from app.tools.base import Tool
+                            if isinstance(attr, Tool):
+                                registry.register(attr)
+                                module_loaded += 1
+                                logger.debug(f"  ✅ 加载工具: {attr.name} (from Tool object)")
+                    
+                    # 方法3: 调用模块的注册函数（如 register_chapter_tools）
+                    for attr_name in dir(module):
+                        if attr_name.startswith('register_') and attr_name.endswith('_tools'):
+                            register_func = getattr(module, attr_name)
+                            if callable(register_func):
+                                try:
+                                    register_func()
+                                    logger.debug(f"  ✅ 调用注册函数: {attr_name}")
+                                except Exception as e:
+                                    logger.warning(f"  ⚠️ 注册函数调用失败: {attr_name}, error: {e}")
+                    
+                    if module_loaded > 0:
+                        logger.info(f"  📦 模块 {modname}: 加载 {module_loaded} 个工具")
+                        loaded_count += module_loaded
+                    
+                except Exception as e:
+                    logger.warning(f"⚠️ 加载模块失败: {modname}, error: {e}")
     
-    loaded_count += new_tools_count
-    
-    if new_tools_count > 0:
-        logger.info(f"✅ 从 app/tools/ 加载 {new_tools_count} 个新工具")
+    # 开始递归扫描
+    scan_directory(tools_dir)
     
     logger.info(f"🔧 自动加载工具完成，共 {loaded_count} 个工具")
     
@@ -160,4 +160,3 @@ def reload_tools():
     
     # 重新加载
     return auto_load_tools()
-

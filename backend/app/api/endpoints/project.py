@@ -436,7 +436,7 @@ async def get_chapter_versions(chapter_id: str):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
         version_mgr = ChapterVersionManager(project_path)
         versions = version_mgr.list_versions(chapter_id)
         
@@ -474,7 +474,7 @@ async def get_chapter_version_content(chapter_id: str, version: int):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
         version_mgr = ChapterVersionManager(project_path)
         
         content = version_mgr.get_version_content(chapter_id, version)
@@ -556,7 +556,7 @@ async def save_chapter_content(request: SaveChapterRequest):
         # force_version=True 时跳过去重（⌘S 手动保存）
         if old_content.strip():
             try:
-                from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
+                from app.novel_services.data.chapter_version_manager import ChapterVersionManager
                 version_mgr = ChapterVersionManager(project_path)
                 source = "manual_save" if request.force_version else "user_edit"
                 if request.force_version or version_mgr.should_save_version(request.chapter_id, source):

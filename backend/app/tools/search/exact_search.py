@@ -7,7 +7,7 @@
 import re
 from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
-from app.models.chapter import Chapter
+from app.models import Chapter
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

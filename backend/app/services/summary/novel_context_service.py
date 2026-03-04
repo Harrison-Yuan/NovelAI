@@ -21,7 +21,7 @@ from typing import List, Dict, Optional, Tuple, Any
 
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
-from app.novel_tools.data.l1_reader import L1IndexReader
+from app.novel_services.data.l1_reader import L1IndexReader
 
 logger = get_logger(__name__)
 

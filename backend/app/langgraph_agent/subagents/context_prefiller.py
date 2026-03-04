@@ -346,7 +346,7 @@ def _resolve_params(
     if chapter_order == 0:
         try:
             from app.services.project.project_context import project_context
-            from app.novel_tools.chapter_utils import get_total_chapters
+            from app.novel_services.chapter_utils import get_total_chapters
             project_path = project_context.get_project_path()
             if project_path:
                 total = get_total_chapters(project_path)

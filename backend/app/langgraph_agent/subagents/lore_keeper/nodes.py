@@ -101,8 +101,27 @@ async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
             tool_result = await tool.execute(**parameters)
             
             if tool_result.success:
-                result_summary = str(tool_result.data or tool_result.message)[:300]
-                entry = {"step": index + 1, "tool": tool_name, "success": True, "result": tool_result.data or tool_result.message, "result_summary": result_summary}
+                # 🔥 特殊处理：llm_answer 返回的是 dict，需要提取 answer 字段
+                if tool_name == "llm_answer" and isinstance(tool_result.data, dict):
+                    answer = tool_result.data.get("answer", "")
+                    result_summary = answer[:300] if answer else str(tool_result.data)[:300]
+                    entry = {
+                        "step": index + 1,
+                        "tool": tool_name,
+                        "success": True,
+                        "result": answer,  # 直接使用 answer 字段
+                        "result_summary": result_summary
+                    }
+                else:
+                    result_summary = str(tool_result.data or tool_result.message)[:300]
+                    entry = {
+                        "step": index + 1,
+                        "tool": tool_name,
+                        "success": True,
+                        "result": tool_result.data or tool_result.message,
+                        "result_summary": result_summary
+                    }
+                
                 logger.info(summarize_tool_result(entry))
                 return entry
             else:
@@ -153,7 +172,16 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
 
     success_count = sum(1 for r in tool_results if r.get("success"))
     
-    # 🔥 优化2：如果没有任何成功的查询，且未达上限，继续尝试
+    # 🔥 优化2：检查是否有"工具未找到"的错误
+    tool_not_found = any("工具未找到" in str(r.get("error", "")) or "Tool not found" in str(r.get("error", "")) 
+                         for r in tool_results if not r.get("success"))
+    
+    # 如果是工具未找到，直接完成，不要重试
+    if tool_not_found:
+        logger.warning("⚠️ 工具未找到，停止查询")
+        return {"needs_more": False}
+    
+    # 如果没有任何成功的查询，且未达上限，继续尝试
     if success_count == 0 and iteration < max_iterations:
         logger.info("⚠️ 所有查询都失败，需要重新规划")
         return {"needs_more": True}

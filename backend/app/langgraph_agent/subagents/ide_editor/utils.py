@@ -59,7 +59,7 @@ async def write_chapter_to_disk(
     is_new = not chapter_file.exists()
 
     try:
-        from app.novel_tools.data.chapter_writer import ChapterWriter
+        from app.novel_services.data.chapter_writer import ChapterWriter
         writer = ChapterWriter()
 
         if is_new:

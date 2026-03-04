@@ -17,7 +17,7 @@ from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
 
 from app.api.deps import get_db, get_current_user, TokenUser
-from app.novel_tools.tools_center import register_all_tools
+from app.tools.loader import auto_load_tools as register_all_tools
 from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry

@@ -14,7 +14,7 @@ from app.langgraph_agent.graph import get_agent_graph
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
-from app.novel_tools.tools_center import register_all_tools
+from app.tools.loader import auto_load_tools as register_all_tools
 from app.api.deps import TokenUser
 from app.core.timezone import isoformat
 

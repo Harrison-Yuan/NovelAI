@@ -11,8 +11,8 @@ from typing import Optional
 
 from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType
 from app.tools.registry import get_tool_registry
-from app.novel_tools.data.chapter_version_manager import ChapterVersionManager
-from app.novel_tools.data.chapter_writer import ChapterWriter
+from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+from app.novel_services.data.chapter_writer import ChapterWriter
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

@@ -24,7 +24,7 @@ class ToolRegistry:
     def register(self, tool: Tool):
         """注册工具"""
         if tool.name in self._tools:
-            logger.warning(f"Tool '{tool.name}' already registered, overwriting")
+            logger.debug(f"Tool '{tool.name}' already registered, overwriting")
         
         self._tools[tool.name] = tool
         
