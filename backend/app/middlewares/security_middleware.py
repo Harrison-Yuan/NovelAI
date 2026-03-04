@@ -113,10 +113,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             if not re.match(r"^\d+$", param_value.strip()):
                 return True
         
-        # 检查哈希ID参数（6位字母数字组合）
+        # 检查哈希ID参数（6-8位字母数字组合）
         if param_name in {"id", "work_id", "character_id", "volume_id", "category_id", "outline_id"}:
-            # 这些参数应该是6位字母数字组合
-            if not re.match(r"^[a-zA-Z0-9]{6}$", param_value.strip()):
+            # 这些参数应该是6-8位字母数字组合
+            if not re.match(r"^[a-zA-Z0-9]{6,8}$", param_value.strip()):
                 return True
         
         # chapter_id 特殊处理：允许 chapter_xxx_标题 格式
