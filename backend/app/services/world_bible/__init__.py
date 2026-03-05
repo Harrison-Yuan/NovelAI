@@ -17,6 +17,7 @@ from .models import (
     Foreshadowing,
 )
 from .storage import WorldBibleStorage
+from .manager import WorldBible, WorldBibleManager
 
 __all__ = [
     "WorldBibleMeta",
@@ -30,4 +31,6 @@ __all__ = [
     "Conflict",
     "Foreshadowing",
     "WorldBibleStorage",
+    "WorldBible",
+    "WorldBibleManager",
 ]
