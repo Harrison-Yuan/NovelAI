@@ -7,6 +7,7 @@ from app.api.endpoints import (
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
+    world_bible,  # 🌍 世界圣经 API
 )
 
 
@@ -53,3 +54,4 @@ api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
 api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2
 api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接
+api_router.include_router(world_bible.router, prefix="/world-bible", tags=["world-bible"])  # 🌍 世界圣经
