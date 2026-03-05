@@ -12,7 +12,6 @@ import { CharacterPanel } from './components/character/CharacterPanel'
 import { SettingPanel } from './components/setting/SettingPanel'
 import { OutlinePanel } from './components/outline/OutlinePanel'
 import { ConflictPanel } from './components/conflict/ConflictPanel'
-import { PlotPanel } from './components/plot/PlotPanel'
 import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
@@ -420,9 +419,6 @@ function App() {
         )}
         {currentView === 'editor' && activeTool === 'conflicts' && currentNovel && (
           <ConflictPanel workId={currentNovel.id} />
-        )}
-        {currentView === 'editor' && activeTool === 'plots' && currentNovel && (
-          <PlotPanel workId={currentNovel.id} />
         )}
         {currentView === 'editor' && activeTool === 'foreshadowing' && currentNovel && (
           <ForeshadowingPanel
