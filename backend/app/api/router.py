@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, characters, character_relationships,
     novel_import, auto_detection,
-    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, conflicts, plots, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
+    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, conflicts, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
@@ -40,7 +40,6 @@ api_router.include_router(settings.router, tags=["settings"])
 api_router.include_router(character_relationships.router, tags=["character-relationships"])
 api_router.include_router(auto_detection.router, tags=["auto-detection"])
 api_router.include_router(conflicts.router, prefix="/works", tags=["conflicts"])
-api_router.include_router(plots.router, prefix="/works", tags=["plots"])
 api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
 # knowledge_graph.router 已废弃，移至 _deprecated_backup_20260109/
