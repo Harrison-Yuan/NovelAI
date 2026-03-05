@@ -429,17 +429,8 @@ class LnRecursiveBuilder:
     ) -> Dict:
         """构建统一的Ln结构（与L1一致）"""
         
-        # 🔥 增强：确保 first_chapter 和 last_chapter 正确
+        # 从源单元的 unit_id 提取章节范围
         first_chapter, last_chapter = self._get_chapter_range(source_units)
-        
-        # 如果还是 0，尝试从 unit_id 解析（备用方案）
-        if first_chapter == 0 or last_chapter == 0:
-            parsed_first = self._parse_chapter_from_unit_id(unit_id, "first")
-            parsed_last = self._parse_chapter_from_unit_id(unit_id, "last")
-            if parsed_first > 0:
-                first_chapter = parsed_first
-            if parsed_last > 0:
-                last_chapter = parsed_last
         
         return {
             "unit_id": unit_id,
@@ -495,13 +486,15 @@ class LnRecursiveBuilder:
     
     def _get_chapter_range(self, source_units: List[Dict]) -> tuple:
         """
-        获取源单元覆盖的章节范围（增强版）
+        从源单元的 unit_id 提取章节范围（简化版）
         
-        优先级：
-        1. metadata.first_chapter / last_chapter
-        2. 从 unit_id 解析（如 L2_001-010）
-        3. metadata.chapter_num（L1 单元）
-        4. 返回 (0, 0)
+        逻辑：
+        - 第一个单元的 unit_id 提取起始章节
+        - 最后一个单元的 unit_id 提取结束章节
+        
+        示例：
+        - L2→L3: [L2_001-010, ..., L2_091-100] → (1, 100)
+        - L3→L4: [L3_001-100, L3_101-200] → (1, 200)
         
         Returns:
             (first_chapter, last_chapter)
@@ -509,61 +502,33 @@ class LnRecursiveBuilder:
         if not source_units:
             return (0, 0)
         
-        # 尝试从第一个单元获取起始章节
-        first_meta = source_units[0].get("metadata", {})
-        first_chapter = first_meta.get("first_chapter", 0)
-        
-        # 如果没有，尝试从 unit_id 解析
-        if first_chapter == 0:
-            first_unit_id = source_units[0].get("unit_id", "")
-            first_chapter = self._parse_chapter_from_unit_id(first_unit_id, position="first")
-        
-        # 如果还是没有，尝试 chapter_num（L1 单元）
-        if first_chapter == 0:
-            first_chapter = first_meta.get("chapter_num", 0)
-        
-        # 尝试从最后一个单元获取结束章节
-        last_meta = source_units[-1].get("metadata", {})
-        last_chapter = last_meta.get("last_chapter", 0)
-        
-        # 如果没有，尝试从 unit_id 解析
-        if last_chapter == 0:
-            last_unit_id = source_units[-1].get("unit_id", "")
-            last_chapter = self._parse_chapter_from_unit_id(last_unit_id, position="last")
-        
-        # 如果还是没有，尝试 chapter_num（L1 单元）
-        if last_chapter == 0:
-            last_chapter = last_meta.get("chapter_num", 0)
-        
-        return (first_chapter, last_chapter)
-    
-    def _parse_chapter_from_unit_id(self, unit_id: str, position: str = "first") -> int:
-        """
-        从 unit_id 解析章节号
-        
-        Args:
-            unit_id: 单元 ID（如 "L2_001-010" 或 "chapter_0001"）
-            position: "first" 或 "last"
-        
-        Returns:
-            章节号，解析失败返回 0
-        """
         import re
         
-        # 尝试匹配 Ln 格式：L2_001-010
-        match = re.match(r'L\d+_(\d+)-(\d+)', unit_id)
-        if match:
-            if position == "first":
-                return int(match.group(1))
-            else:
-                return int(match.group(2))
+        # 从第一个单元的 unit_id 提取起始章节
+        first_unit_id = source_units[0].get("unit_id", "")
         
-        # 尝试匹配 L1 格式：chapter_0001
-        match = re.match(r'chapter_0*(\d+)', unit_id)
+        # 匹配 Ln 格式：L2_001-010
+        match = re.match(r'L\d+_(\d+)-\d+', first_unit_id)
         if match:
-            return int(match.group(1))
+            first_chapter = int(match.group(1))
+        else:
+            # 匹配 L1 格式：chapter_0001
+            match = re.match(r'chapter_0*(\d+)', first_unit_id)
+            first_chapter = int(match.group(1)) if match else 0
         
-        return 0
+        # 从最后一个单元的 unit_id 提取结束章节
+        last_unit_id = source_units[-1].get("unit_id", "")
+        
+        # 匹配 Ln 格式：L2_091-100
+        match = re.match(r'L\d+_\d+-(\d+)', last_unit_id)
+        if match:
+            last_chapter = int(match.group(1))
+        else:
+            # 匹配 L1 格式：chapter_0100
+            match = re.match(r'chapter_0*(\d+)', last_unit_id)
+            last_chapter = int(match.group(1)) if match else 0
+        
+        return (first_chapter, last_chapter)
     
     def _format_chapter_num(self, num: int) -> str:
         """格式化章节编号（自动判断位数）"""
