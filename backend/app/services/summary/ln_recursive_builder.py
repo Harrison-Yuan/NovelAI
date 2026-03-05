@@ -109,6 +109,7 @@ class LnRecursiveBuilder:
         self.work_id = work_id
         self.llm_service = None
         self.batch_size = 10  # 10:1聚合
+        self.total_chapters = 0  # 总章节数（用于格式化）
     
     async def initialize(self):
         """初始化LLM服务"""
@@ -134,10 +135,16 @@ class LnRecursiveBuilder:
         if not self.llm_service:
             await self.initialize()
         
+        # 🔥 计算总章节数（用于命名格式化）
+        if l1_list:
+            last_meta = l1_list[-1].get("metadata", {})
+            self.total_chapters = last_meta.get("last_chapter", last_meta.get("chapter_num", len(l1_list)))
+        
         # 计算需要的层级数
         total_layers = self._calculate_layers(len(l1_list))
         logger.info(f"📊 总计需要构建 {total_layers-1} 层聚合（L2~L{total_layers}）")
         logger.info(f"   L1数量: {len(l1_list)} → 最终: 1个L{total_layers}")
+        logger.info(f"   总章节数: {self.total_chapters}")
         
         current_layer = l1_list
         current_layer_num = 1
@@ -290,7 +297,7 @@ class LnRecursiveBuilder:
         target_layer: str,
         progress_callback: callable = None
     ) -> List[Dict]:
-        """构建单层聚合（缓存预热 + 并发提取）"""
+        """构建单层聚合（使用新命名规则：缓存预热 + 并发提取）"""
         import asyncio
         
         # 分批
@@ -300,9 +307,11 @@ class LnRecursiveBuilder:
         if not batches:
             return target_units
         
-        # 🔥 缓存预热：先提取第一批，成功后再并发提取剩余批次
+        # 🔥 缓存预热：先提取第一批
         first_batch = batches[0]
-        first_unit_id = f"{target_layer}_arc_001"
+        first_chapter, last_chapter = self._get_chapter_range(first_batch)
+        first_unit_id = self._generate_unit_id(target_layer, first_chapter, last_chapter)
+        
         logger.info(f"  🔥 缓存预热: {first_unit_id} ({len(first_batch)}个{source_layer})")
         
         try:
@@ -328,7 +337,10 @@ class LnRecursiveBuilder:
             remaining_batches = batches[1:]
             
             async def extract_batch(batch_idx: int, batch: List[Dict]) -> Dict:
-                unit_id = f"{target_layer}_arc_{batch_idx + 2:04d}"  # +2 因为第一批已处理
+                # 🔥 使用新命名规则
+                first_ch, last_ch = self._get_chapter_range(batch)
+                unit_id = self._generate_unit_id(target_layer, first_ch, last_ch)
+                
                 logger.info(f"  📖 处理 {unit_id}: {len(batch)}个{source_layer}")
                 
                 try:
@@ -472,6 +484,54 @@ class LnRecursiveBuilder:
         if l1_count <= 1:
             return 1
         return 1 + math.ceil(math.log(l1_count, self.batch_size))
+    
+    def _get_chapter_range(self, source_units: List[Dict]) -> tuple:
+        """
+        获取源单元覆盖的章节范围
+        
+        Returns:
+            (first_chapter, last_chapter)
+        """
+        if not source_units:
+            return (0, 0)
+        
+        # 从第一个单元获取起始章节
+        first_meta = source_units[0].get("metadata", {})
+        first_chapter = first_meta.get("first_chapter", first_meta.get("chapter_num", 0))
+        
+        # 从最后一个单元获取结束章节
+        last_meta = source_units[-1].get("metadata", {})
+        last_chapter = last_meta.get("last_chapter", last_meta.get("chapter_num", 0))
+        
+        return (first_chapter, last_chapter)
+    
+    def _format_chapter_num(self, num: int) -> str:
+        """格式化章节编号（自动判断位数）"""
+        if self.total_chapters >= 1000:
+            return f"{num:04d}"
+        else:
+            return f"{num:03d}"
+    
+    def _generate_unit_id(
+        self, 
+        layer: str, 
+        first_chapter: int, 
+        last_chapter: int
+    ) -> str:
+        """
+        生成单元 ID（新命名规则）
+        
+        Args:
+            layer: 层级（如 "L2"）
+            first_chapter: 起始章节号
+            last_chapter: 结束章节号
+        
+        Returns:
+            单元 ID（如 "L2_001-010"）
+        """
+        first_str = self._format_chapter_num(first_chapter)
+        last_str = self._format_chapter_num(last_chapter)
+        return f"{layer}_{first_str}-{last_str}"
     
     def _parse_json_response(self, response: str) -> Dict:
         """解析LLM JSON响应"""
