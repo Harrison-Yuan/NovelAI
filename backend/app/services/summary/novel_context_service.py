@@ -325,6 +325,7 @@ class NovelContextService:
             logger.warning(f"L2 索引目录不存在: {l2_dir}")
             return arcs
 
+        # 🔥 按文件名排序（新格式：L2_001-010.json 会自然排序）
         for filepath in sorted(l2_dir.glob("*.json")):
             if len(arcs) >= limit:
                 break
@@ -344,6 +345,55 @@ class NovelContextService:
 
         logger.info(f"📚 剧情弧: {len(arcs)} 个")
         return arcs
+    
+    def get_ln_stats(self) -> Dict:
+        """
+        获取 Ln 索引统计信息
+        
+        Returns:
+            {
+                "layers": ["L1", "L2", "L3"],
+                "counts": {"L1": 100, "L2": 10, "L3": 1},
+                "top_layer": "L3"
+            }
+        """
+        stats = {
+            "layers": [],
+            "counts": {},
+            "top_layer": None
+        }
+        
+        # 统计 L1
+        if self._l1_index_dir.exists():
+            l1_files = list(self._l1_index_dir.glob("chapter_*.json"))
+            if l1_files:
+                stats["layers"].append("L1")
+                stats["counts"]["L1"] = len(l1_files)
+        
+        # 统计 L2+
+        for layer_num in range(2, 10):  # 最多检查到 L9
+            layer_name = f"L{layer_num}"
+            layer_dir = self._ln_index_dir / layer_name
+            if layer_dir.exists():
+                files = list(layer_dir.glob("*.json"))
+                if files:
+                    stats["layers"].append(layer_name)
+                    stats["counts"][layer_name] = len(files)
+                    stats["top_layer"] = layer_name
+            else:
+                break  # 没有更高层级了
+        
+        # 尝试从 layers_summary.json 读取
+        summary_file = self._ln_index_dir / "layers_summary.json"
+        if summary_file.exists():
+            try:
+                with open(summary_file, "r", encoding="utf-8") as f:
+                    summary_data = json.load(f)
+                    stats["top_layer"] = summary_data.get("top_layer", stats["top_layer"])
+            except Exception:
+                pass
+        
+        return stats
 
     # ==================== 语义检索 ====================
 
@@ -545,7 +595,7 @@ class NovelContextService:
         )
 
     def _parse_arc_context(self, ln_unit: Dict) -> Optional[ArcContext]:
-        """从 Ln 单元解析 ArcContext"""
+        """从 Ln 单元解析 ArcContext（兼容新旧命名格式）"""
         unit_id = ln_unit.get("unit_id", "")
         tree_data = ln_unit.get("tree_data", {})
         summary_obj = tree_data.get("summary", {})
@@ -559,11 +609,29 @@ class NovelContextService:
         if not summary:
             return None
 
-        source_range = ln_unit.get("source_range", {})
+        # 🔥 优先从 metadata 读取章节范围（新格式）
+        metadata = ln_unit.get("metadata", {})
+        chapter_start = metadata.get("first_chapter", 0)
+        chapter_end = metadata.get("last_chapter", 0)
+        
+        # 🔥 兼容旧格式：从 source_range 读取
+        if chapter_start == 0 and chapter_end == 0:
+            source_range = ln_unit.get("source_range", {})
+            chapter_start = source_range.get("start", 0)
+            chapter_end = source_range.get("end", 0)
+        
+        # 🔥 兼容新格式：从 unit_id 解析（如 L2_001-010）
+        if chapter_start == 0 and chapter_end == 0 and unit_id:
+            import re
+            match = re.match(r'L\d+_(\d+)-(\d+)', unit_id)
+            if match:
+                chapter_start = int(match.group(1))
+                chapter_end = int(match.group(2))
+
         return ArcContext(
             unit_id=unit_id,
-            chapter_start=source_range.get("start", 0),
-            chapter_end=source_range.get("end", 0),
+            chapter_start=chapter_start,
+            chapter_end=chapter_end,
             summary=summary,
             core_conflict=core_conflict,
         )
