@@ -1,27 +1,33 @@
 """
-World Bible 服务模块
+世界圣经服务模块
 
-WB 层：仅提供 outline（创作大纲）和 style（文风）的读写支持。
+提供世界圣经的数据模型、存储和同步功能
 """
 
-from app.services.world_bible.models import (
+from .models import (
+    WorldBibleMeta,
     Outline,
-    ChapterOutline,
-    VolumeOutline,
-    Style,
-    StyleFeatures,
+    Characters,
+    Conflicts,
+    ForeshadowingCollection,
+    Worldbuilding,
     DataSource,
+    Character,
+    Conflict,
+    Foreshadowing,
 )
-from app.services.world_bible.world_bible_store import WorldBibleStore
-from app.services.world_bible.sync_service import WorldBibleSyncService
+from .storage import WorldBibleStorage
 
 __all__ = [
+    "WorldBibleMeta",
     "Outline",
-    "ChapterOutline",
-    "VolumeOutline",
-    "Style",
-    "StyleFeatures",
+    "Characters",
+    "Conflicts",
+    "ForeshadowingCollection",
+    "Worldbuilding",
     "DataSource",
-    "WorldBibleStore",
-    "WorldBibleSyncService",
+    "Character",
+    "Conflict",
+    "Foreshadowing",
+    "WorldBibleStorage",
 ]
