@@ -6,7 +6,6 @@ import {
   Lightbulb,
   Sparkles,
   Zap,
-  TrendingUp,
   GitBranch,
   Network
 } from 'lucide-react'
@@ -30,7 +29,6 @@ export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
     { id: 'outline', label: '大纲', icon: <Map className="w-5 h-5" /> },
     { id: 'characters', label: '角色', icon: <Users className="w-5 h-5" /> },
     { id: 'conflicts', label: '矛盾', icon: <Zap className="w-5 h-5" /> },
-    { id: 'plots', label: '情节', icon: <TrendingUp className="w-5 h-5" /> },
     { id: 'foreshadowing', label: '伏笔', icon: <GitBranch className="w-5 h-5" /> },
     { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
     { id: 'inspiration', label: '灵感', icon: <Lightbulb className="w-5 h-5" /> },
