@@ -77,8 +77,32 @@ async def rebuild_ln_index(project_path: str):
     # 准备章节数据
     chapters = []
     for ch_data in chapters_data:
-        # 读取章节内容
-        chapter_file = project_path / "chapters" / f"{ch_data['id']}.txt"
+        # 兼容不同的数据格式
+        chapter_id = ch_data.get('chapter_id') or ch_data.get('id', '')
+        if not chapter_id:
+            logger.warning(f"  ⚠️  章节数据缺少 ID: {ch_data}")
+            continue
+        
+        # 读取章节内容（支持 .txt 和 .md）
+        chapter_file_txt = project_path / "chapters" / f"{chapter_id}.txt"
+        chapter_file_md = project_path / "chapters" / f"{chapter_id}.md"
+        
+        # 尝试从 file_path 读取
+        if 'file_path' in ch_data:
+            chapter_file = project_path / ch_data['file_path']
+            if not chapter_file.exists():
+                # 尝试去掉文件名中的标题部分
+                import re
+                base_name = re.sub(r'_.*', '', chapter_file.stem)
+                chapter_file = chapter_file.parent / f"{base_name}{chapter_file.suffix}"
+        elif chapter_file_txt.exists():
+            chapter_file = chapter_file_txt
+        elif chapter_file_md.exists():
+            chapter_file = chapter_file_md
+        else:
+            logger.warning(f"  ⚠️  章节文件不存在: {chapter_id}")
+            continue
+        
         if not chapter_file.exists():
             logger.warning(f"  ⚠️  章节文件不存在: {chapter_file}")
             continue
@@ -86,7 +110,7 @@ async def rebuild_ln_index(project_path: str):
         content = chapter_file.read_text(encoding='utf-8')
         
         chapters.append({
-            "id": ch_data["id"],
+            "id": chapter_id,
             "title": ch_data.get("title", ""),
             "content": content,
             "order": ch_data.get("order", 0)
