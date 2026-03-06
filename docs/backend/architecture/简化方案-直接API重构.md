@@ -33,6 +33,13 @@ WorldBibleManager
 
 ### 阶段 1：API 重构（1周）
 
+**需要重构的模块**：
+1. ✅ 角色 API（characters）
+2. ✅ 矛盾 API（conflicts）
+3. ✅ 伏笔 API（foreshadowing）
+4. ✅ 设定 API（worldbuilding）
+5. ✅ 大纲 API（outline）
+
 #### 1.1 统一参数：projectPath
 
 ```python
@@ -146,6 +153,194 @@ async def delete_character(
     wb.save_module("characters")
     
     return ApiResponse(success=True, message="删除成功")
+```
+
+#### 1.2 矛盾 API
+
+```python
+# backend/app/api/endpoints/conflicts.py
+
+@router.get("/conflicts")
+async def get_conflicts(
+    project_path: str = Query(...),
+    status_filter: Optional[str] = Query(None),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取矛盾列表"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    conflicts = wb.conflicts.conflicts
+    
+    # 过滤状态
+    if status_filter:
+        conflicts = [c for c in conflicts if c.status.value == status_filter]
+    
+    return ApiResponse(
+        success=True,
+        data={
+            "conflicts": [c.dict() for c in conflicts],
+            "total": len(conflicts)
+        }
+    )
+
+@router.post("/conflicts")
+async def create_conflict(
+    project_path: str = Query(...),
+    conflict_data: ConflictCreateRequest,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """创建矛盾"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    from app.services.world_bible.models import Conflict, ConflictType, ConflictStatus
+    
+    new_conflict = Conflict(
+        id=f"conflict_{uuid.uuid4().hex[:8]}",
+        name=conflict_data.name,
+        type=ConflictType[conflict_data.type],
+        description=conflict_data.description,
+        status=ConflictStatus.PLANNING,
+        intensity=5,
+        participants=[],
+        timeline=[],
+        source=DataSource.USER,
+        created_at=datetime.now(),
+        updated_at=datetime.now()
+    )
+    
+    wb.conflicts.conflicts.append(new_conflict)
+    wb.save_module("conflicts")
+    
+    return ApiResponse(success=True, data=new_conflict.dict())
+```
+
+#### 1.3 伏笔 API
+
+```python
+# backend/app/api/endpoints/foreshadowing.py
+
+@router.get("/foreshadowing")
+async def get_foreshadowing(
+    project_path: str = Query(...),
+    status_filter: Optional[str] = Query(None),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取伏笔列表"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    foreshadowing = wb.foreshadowing.foreshadowing
+    
+    # 过滤状态
+    if status_filter:
+        foreshadowing = [f for f in foreshadowing if f.status.value == status_filter]
+    
+    return ApiResponse(
+        success=True,
+        data={
+            "foreshadowing": [f.dict() for f in foreshadowing],
+            "total": len(foreshadowing)
+        }
+    )
+
+@router.post("/foreshadowing")
+async def create_foreshadowing(
+    project_path: str = Query(...),
+    foreshadowing_data: ForeshadowingCreateRequest,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """创建伏笔"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    from app.services.world_bible.models import Foreshadowing, ForeshadowingStatus
+    
+    new_foreshadowing = Foreshadowing(
+        id=f"hook_{uuid.uuid4().hex[:8]}",
+        title=foreshadowing_data.title,
+        description=foreshadowing_data.description,
+        planted_at=foreshadowing_data.planted_at,
+        planted_context=foreshadowing_data.planted_context or "",
+        status=ForeshadowingStatus.ACTIVE,
+        importance=foreshadowing_data.importance or 5,
+        hints=[],
+        source=DataSource.USER,
+        created_at=datetime.now(),
+        updated_at=datetime.now()
+    )
+    
+    wb.foreshadowing.foreshadowing.append(new_foreshadowing)
+    wb.save_module("foreshadowing")
+    
+    return ApiResponse(success=True, data=new_foreshadowing.dict())
+```
+
+#### 1.4 设定 API
+
+```python
+# backend/app/api/endpoints/worldbuilding.py
+
+@router.get("/worldbuilding")
+async def get_worldbuilding(
+    project_path: str = Query(...),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取世界设定"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    return ApiResponse(
+        success=True,
+        data=wb.worldbuilding.dict()
+    )
+
+@router.put("/worldbuilding")
+async def update_worldbuilding(
+    project_path: str = Query(...),
+    worldbuilding_data: dict,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """更新世界设定"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    from app.services.world_bible.models import Worldbuilding
+    wb._worldbuilding = Worldbuilding(**worldbuilding_data)
+    
+    wb.save_module("worldbuilding")
+    
+    return ApiResponse(success=True, message="更新成功")
+```
+
+#### 1.5 大纲 API
+
+```python
+# backend/app/api/endpoints/outline.py
+
+@router.get("/outline")
+async def get_outline(
+    project_path: str = Query(...),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取大纲"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    return ApiResponse(
+        success=True,
+        data=wb.outline.dict()
+    )
+
+@router.put("/outline")
+async def update_outline(
+    project_path: str = Query(...),
+    outline_data: dict,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """更新大纲"""
+    wb = WorldBibleManager.get_instance(Path(project_path))
+    
+    from app.services.world_bible.models import Outline
+    wb._outline = Outline(**outline_data)
+    
+    wb.save_module("outline")
+    
+    return ApiResponse(success=True, message="更新成功")
 ```
 
 ---
@@ -392,20 +587,25 @@ const traits = personalityStr.split(",").map(t => t.trim());
 ## 📅 实施时间表
 
 ```
-Week 1: API 重构
-  Day 1-2: 角色 API
-  Day 3-4: 矛盾 API
-  Day 5: 伏笔 API
+Week 1: API 重构（后端）
+  Day 1: 角色 API
+  Day 2: 矛盾 API
+  Day 3: 伏笔 API
+  Day 4: 设定 API
+  Day 5: 大纲 API
 
 Week 2: 前端适配
-  Day 1-2: 更新 API 调用
-  Day 3-4: 更新组件
-  Day 5: 测试验证
+  Day 1: 角色模块
+  Day 2: 矛盾模块
+  Day 3: 伏笔模块
+  Day 4: 设定模块
+  Day 5: 大纲模块
 
-Week 3: 清理和文档
-  Day 1-2: 删除旧代码
-  Day 3: 更新文档
-  Day 4-5: 全面测试
+Week 3: 测试和清理
+  Day 1-2: 全面测试
+  Day 3: 删除旧代码
+  Day 4: 更新文档
+  Day 5: 最终验证
 
 总计: 3周
 ```
