@@ -317,6 +317,20 @@ class StorageConfig:
         l1_data_dir = storage_dir / "l1_data"
         l1_data_dir.mkdir(parents=True, exist_ok=True)
         return l1_data_dir
+
+    @staticmethod
+    def get_l1_extracted_dir(project_path: Path) -> Path:
+        """获取 L1 提取数据目录（Agent 维护，与世界圣经完全隔离）
+
+        路径：{project_path}/.novelai/l1_extracted/
+
+        此目录只由 Agent/L1 提取流程写入，用户数据（world_bible/）
+        永远不会写入此目录。合并层读取两个目录后再决定展示内容。
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        extracted_dir = storage_dir / "l1_extracted"
+        extracted_dir.mkdir(parents=True, exist_ok=True)
+        return extracted_dir
     
     @staticmethod
     def get_checkpoints_dir(project_path: Path) -> Path:
