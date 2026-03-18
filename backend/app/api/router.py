@@ -7,6 +7,8 @@ from app.api.endpoints import (
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
+    # 世界圣经 API（新）
+    characters_new, conflicts_new, foreshadowing, worldbuilding, outline,
 )
 
 
@@ -29,7 +31,8 @@ api_router.include_router(materials.router, prefix="/materials", tags=["material
 # - outlines.router
 # - outline_import.router
 # - outline.router
-api_router.include_router(characters.router, prefix="/characters", tags=["characters"])
+# 旧角色 API 迁移至 /characters-legacy（新 API 在世界圣经部分注册）
+api_router.include_router(characters.router, prefix="/characters-legacy", tags=["characters-legacy"])
 api_router.include_router(conflict_systems.router, prefix="/conflict-systems", tags=["conflict-systems"])
 api_router.include_router(payments.router, prefix="/payment", tags=["payment"]) 
 api_router.include_router(storage.router, prefix="/storage", tags=["storage"])
@@ -53,3 +56,12 @@ api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
 api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2
 api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接
+
+# ==================== 世界圣经 API（新）====================
+# 这些路由使用文件系统存储，不依赖数据库
+# 前端 world-bible.api.ts 调用这些路由
+api_router.include_router(characters_new.router, prefix="/characters", tags=["world-bible-characters"])
+api_router.include_router(conflicts_new.router, prefix="/conflicts", tags=["world-bible-conflicts"])
+api_router.include_router(foreshadowing.router, prefix="/foreshadowing", tags=["world-bible-foreshadowing"])
+api_router.include_router(worldbuilding.router, prefix="/worldbuilding", tags=["world-bible-worldbuilding"])
+api_router.include_router(outline.router, prefix="/outline", tags=["world-bible-outline"])

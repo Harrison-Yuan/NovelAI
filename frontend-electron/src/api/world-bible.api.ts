@@ -82,7 +82,7 @@ export const characterApi = {
     const params: any = { project_path: projectPath };
     if (source) params.source = source;
     
-    const response = await apiClient.get('/characters', { params });
+    const response = await apiClient.get('/api/characters', { params });
     return response.data;
   },
 
@@ -90,7 +90,7 @@ export const characterApi = {
    * 获取角色详情
    */
   async getCharacter(projectPath: string, characterId: string) {
-    const response = await apiClient.get(`/characters/${characterId}`, {
+    const response = await apiClient.get(`/api/characters/${characterId}`, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -111,7 +111,7 @@ export const characterApi = {
     family?: string;
     education?: string;
   }) {
-    const response = await apiClient.post('/characters', data, {
+    const response = await apiClient.post('/api/characters', data, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -135,7 +135,7 @@ export const characterApi = {
     location?: string;
     status?: string;
   }) {
-    const response = await apiClient.put(`/characters/${characterId}`, data, {
+    const response = await apiClient.put(`/api/characters/${characterId}`, data, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -145,7 +145,7 @@ export const characterApi = {
    * 删除角色
    */
   async deleteCharacter(projectPath: string, characterId: string) {
-    const response = await apiClient.delete(`/characters/${characterId}`, {
+    const response = await apiClient.delete(`/api/characters/${characterId}`, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -155,47 +155,31 @@ export const characterApi = {
 // ==================== 矛盾 API ====================
 
 export const conflictApi = {
-  /**
-   * 获取矛盾列表
-   */
   async getConflicts(projectPath: string, statusFilter?: string) {
     const params: any = { project_path: projectPath };
     if (statusFilter) params.status_filter = statusFilter;
-    
-    const response = await apiClient.get('/conflicts', { params });
+    const response = await apiClient.get('/api/conflicts', { params });
     return response.data;
   },
-
-  /**
-   * 创建矛盾
-   */
   async createConflict(projectPath: string, data: {
     name: string;
     type: string;
     description: string;
     intensity?: number;
   }) {
-    const response = await apiClient.post('/conflicts', data, {
+    const response = await apiClient.post('/api/conflicts', data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 更新矛盾
-   */
   async updateConflict(projectPath: string, conflictId: string, data: any) {
-    const response = await apiClient.put(`/conflicts/${conflictId}`, data, {
+    const response = await apiClient.put(`/api/conflicts/${conflictId}`, data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 删除矛盾
-   */
   async deleteConflict(projectPath: string, conflictId: string) {
-    const response = await apiClient.delete(`/conflicts/${conflictId}`, {
+    const response = await apiClient.delete(`/api/conflicts/${conflictId}`, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -205,20 +189,12 @@ export const conflictApi = {
 // ==================== 伏笔 API ====================
 
 export const foreshadowingApi = {
-  /**
-   * 获取伏笔列表
-   */
   async getForeshadowing(projectPath: string, statusFilter?: string) {
     const params: any = { project_path: projectPath };
     if (statusFilter) params.status_filter = statusFilter;
-    
-    const response = await apiClient.get('/foreshadowing', { params });
+    const response = await apiClient.get('/api/foreshadowing', { params });
     return response.data;
   },
-
-  /**
-   * 创建伏笔
-   */
   async createForeshadowing(projectPath: string, data: {
     title: string;
     description: string;
@@ -226,27 +202,19 @@ export const foreshadowingApi = {
     planted_context?: string;
     importance?: number;
   }) {
-    const response = await apiClient.post('/foreshadowing', data, {
+    const response = await apiClient.post('/api/foreshadowing', data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 更新伏笔
-   */
   async updateForeshadowing(projectPath: string, foreshadowingId: string, data: any) {
-    const response = await apiClient.put(`/foreshadowing/${foreshadowingId}`, data, {
+    const response = await apiClient.put(`/api/foreshadowing/${foreshadowingId}`, data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 删除伏笔
-   */
   async deleteForeshadowing(projectPath: string, foreshadowingId: string) {
-    const response = await apiClient.delete(`/foreshadowing/${foreshadowingId}`, {
+    const response = await apiClient.delete(`/api/foreshadowing/${foreshadowingId}`, {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -256,41 +224,26 @@ export const foreshadowingApi = {
 // ==================== 世界设定 API ====================
 
 export const worldbuildingApi = {
-  /**
-   * 获取世界设定
-   */
   async getWorldbuilding(projectPath: string) {
-    const response = await apiClient.get('/worldbuilding', {
+    const response = await apiClient.get('/api/worldbuilding', {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 更新世界设定
-   */
   async updateWorldbuilding(projectPath: string, data: any) {
-    const response = await apiClient.put('/worldbuilding', data, {
+    const response = await apiClient.put('/api/worldbuilding', data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 获取力量体系列表
-   */
   async getPowerSystems(projectPath: string) {
-    const response = await apiClient.get('/worldbuilding/power-systems', {
+    const response = await apiClient.get('/api/worldbuilding/power-systems', {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 获取地点列表
-   */
   async getLocations(projectPath: string) {
-    const response = await apiClient.get('/worldbuilding/locations', {
+    const response = await apiClient.get('/api/worldbuilding/locations', {
       params: { project_path: projectPath }
     });
     return response.data;
@@ -300,45 +253,30 @@ export const worldbuildingApi = {
 // ==================== 大纲 API ====================
 
 export const outlineApi = {
-  /**
-   * 获取大纲
-   */
   async getOutline(projectPath: string) {
-    const response = await apiClient.get('/outline', {
+    const response = await apiClient.get('/api/outline', {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 更新大纲
-   */
   async updateOutline(projectPath: string, data: any) {
-    const response = await apiClient.put('/outline', data, {
+    const response = await apiClient.put('/api/outline', data, {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 获取卷列表
-   */
   async getVolumes(projectPath: string) {
-    const response = await apiClient.get('/outline/volumes', {
+    const response = await apiClient.get('/api/outline/volumes', {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-
-  /**
-   * 创建卷
-   */
   async createVolume(projectPath: string, data: {
     title: string;
     description?: string;
     order: number;
   }) {
-    const response = await apiClient.post('/outline/volumes', data, {
+    const response = await apiClient.post('/api/outline/volumes', data, {
       params: { project_path: projectPath }
     });
     return response.data;
