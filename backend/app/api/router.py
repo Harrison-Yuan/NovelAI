@@ -1,13 +1,13 @@
 from fastapi import APIRouter
 
 from app.api.endpoints import (
-    users, works, characters, character_relationships,
+    users, works, character_relationships,
     novel_import, auto_detection,
-    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, conflicts, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
+    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
-    # 世界圣经 API（新）
+    # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline,
 )
 
@@ -27,12 +27,6 @@ api_router.include_router(works_simple.router, prefix="/works-simple", tags=["wo
 api_router.include_router(works.router, prefix="/works", tags=["works"])
 
 api_router.include_router(materials.router, prefix="/materials", tags=["materials"])
-# 旧大纲 API 已迁移至 World Bible，移除以下路由：
-# - outlines.router
-# - outline_import.router
-# - outline.router
-# 旧角色 API 迁移至 /characters-legacy（新 API 在世界圣经部分注册）
-api_router.include_router(characters.router, prefix="/characters-legacy", tags=["characters-legacy"])
 api_router.include_router(conflict_systems.router, prefix="/conflict-systems", tags=["conflict-systems"])
 api_router.include_router(payments.router, prefix="/payment", tags=["payment"]) 
 api_router.include_router(storage.router, prefix="/storage", tags=["storage"])
@@ -42,7 +36,6 @@ api_router.include_router(name_generator.router, prefix="/name-generator", tags=
 api_router.include_router(settings.router, tags=["settings"])
 api_router.include_router(character_relationships.router, tags=["character-relationships"])
 api_router.include_router(auto_detection.router, tags=["auto-detection"])
-api_router.include_router(conflicts.router, prefix="/works", tags=["conflicts"])
 api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
 # knowledge_graph.router 已废弃，移至 _deprecated_backup_20260109/
