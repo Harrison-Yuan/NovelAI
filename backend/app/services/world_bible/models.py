@@ -30,10 +30,12 @@ class EntityType(str, Enum):
 
 class ConflictType(str, Enum):
     """冲突类型"""
-    INTERNAL = "内心冲突"
-    EXTERNAL = "外部冲突"
-    SOCIAL = "社会冲突"
-    IDEOLOGICAL = "理念冲突"
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+    PERSON_VS_PERSON = "person_vs_person"
+    PERSON_VS_SOCIETY = "person_vs_society"
+    PERSON_VS_NATURE = "person_vs_nature"
+    PERSON_VS_SELF = "person_vs_self"
 
 
 class ConflictStatus(str, Enum):
@@ -76,8 +78,50 @@ class WorldBibleMeta(BaseModel):
 
 # ==================== Outline 大纲 ====================
 
+class PlotPoint(BaseModel):
+    """情节点"""
+    id: str = Field(..., description="情节点ID")
+    title: str = Field(..., description="标题")
+    description: str = Field(default="", description="描述")
+    arc_id: str = Field(..., description="所属篇章ID")
+    chapter_range: str = Field(default="", description="章节范围，如 '1-5'")
+    order: int = Field(default=0, description="排序")
+    # 元数据
+    source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+
+
+class Arc(BaseModel):
+    """篇章"""
+    id: str = Field(..., description="篇章ID")
+    title: str = Field(..., description="标题")
+    description: str = Field(default="", description="描述")
+    volume_id: str = Field(..., description="所属卷ID")
+    order: int = Field(default=0, description="排序")
+    plot_points: List[PlotPoint] = Field(default_factory=list, description="情节点列表")
+    # 元数据
+    source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+
+
+class Volume(BaseModel):
+    """卷"""
+    id: str = Field(..., description="卷ID")
+    title: str = Field(..., description="标题")
+    description: str = Field(default="", description="描述")
+    order: int = Field(default=0, description="排序")
+    arcs: List[Arc] = Field(default_factory=list, description="篇章列表")
+    # 元数据
+    source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+
+
+# 向后兼容别名
 class Act(BaseModel):
-    """幕/篇章"""
+    """幕/篇章（兼容旧数据）"""
     id: str = Field(..., description="幕ID")
     act_num: int = Field(..., description="幕序号")
     title: str = Field(..., description="标题")
@@ -88,7 +132,7 @@ class Act(BaseModel):
 
 
 class PlotThread(BaseModel):
-    """情节线"""
+    """情节线（兼容旧数据）"""
     id: str = Field(..., description="情节线ID")
     name: str = Field(..., description="名称")
     type: str = Field(..., description="类型: main/sub/background")
@@ -104,9 +148,13 @@ class Outline(BaseModel):
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     updated_by: DataSource = Field(default=DataSource.USER, description="更新者")
-    
-    acts: List[Act] = Field(default_factory=list, description="幕列表")
-    plot_threads: List[PlotThread] = Field(default_factory=list, description="情节线列表")
+
+    # 新结构：卷 → 篇章 → 情节点
+    volumes: List[Volume] = Field(default_factory=list, description="卷列表")
+
+    # 旧结构（兼容）
+    acts: List[Act] = Field(default_factory=list, description="幕列表（旧）")
+    plot_threads: List[PlotThread] = Field(default_factory=list, description="情节线列表（旧）")
 
 
 # ==================== Character 角色 ====================
@@ -203,7 +251,11 @@ class ConflictTimeline(BaseModel):
     """冲突时间线"""
     chapter: int = Field(..., description="章节号")
     event: str = Field(..., description="事件")
-    action: str = Field(..., description="动作: escalate/resolve/maintain")
+    action: str = Field(..., description="动作: introduced/escalated/resolved")
+
+
+# 别名，保持 API 兼容
+ConflictTimelineEvent = ConflictTimeline
 
 
 class Conflict(BaseModel):

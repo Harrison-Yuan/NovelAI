@@ -303,6 +303,7 @@ async def create_arc(
             id=f"arc_{uuid.uuid4().hex[:8]}",
             title=arc_data.title,
             description=arc_data.description,
+            volume_id=arc_data.volume_id,
             order=arc_data.order,
             plot_points=[]
         )
@@ -386,6 +387,7 @@ async def create_plot_point(
             id=f"plot_{uuid.uuid4().hex[:8]}",
             title=plot_point_data.title,
             description=plot_point_data.description,
+            arc_id=plot_point_data.arc_id,
             chapter_range=plot_point_data.chapter_range,
             order=plot_point_data.order
         )

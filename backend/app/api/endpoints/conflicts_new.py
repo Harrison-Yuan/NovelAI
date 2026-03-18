@@ -19,6 +19,7 @@ from app.services.world_bible.models import (
     ConflictType,
     ConflictStatus,
     ConflictParticipant,
+    ConflictTimeline,
     ConflictTimelineEvent,
     DataSource,
 )
@@ -156,7 +157,7 @@ async def create_conflict(
         new_conflict = Conflict(
             id=f"conflict_{uuid.uuid4().hex[:8]}",
             name=conflict_data.name,
-            type=ConflictType[conflict_data.type.upper()],
+            type=conflict_data.type,
             description=conflict_data.description,
             status=ConflictStatus.PLANNING,
             intensity=conflict_data.intensity,
@@ -217,7 +218,7 @@ async def update_conflict(
         if conflict_data.name is not None:
             conflict.name = conflict_data.name
         if conflict_data.type is not None:
-            conflict.type = ConflictType[conflict_data.type.upper()]
+            conflict.type = conflict_data.type
         if conflict_data.description is not None:
             conflict.description = conflict_data.description
         if conflict_data.status is not None:
