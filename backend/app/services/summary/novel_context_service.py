@@ -404,7 +404,7 @@ class NovelContextService:
         collections: Optional[List[str]] = None,
     ) -> List[SearchResult]:
         """
-        语义检索（LnVectorIndex，L1+Ln 混合）
+        语义检索（LnVectorIndex，L1+Ln+WB_USER 混合）
 
         Ln 索引不存在时优雅降级为"仅 L1 检索"
         """
@@ -412,6 +412,8 @@ class NovelContextService:
             from app.services.summary.ln_vector_index import LnVectorIndex, LnCollection
 
             index = LnVectorIndex(self.project_path)
+            if collections is None:
+                collections = LnCollection.CONTINUATION_FAST
             raw = await index.search(query, top_k=top_k, collections=collections)
 
             results = []
