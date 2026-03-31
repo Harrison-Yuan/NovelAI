@@ -12,7 +12,7 @@ LN 向量索引 - 以 L1/Ln 为核心数据源
 import json
 import hashlib
 from pathlib import Path
-from typing import List, Dict, Optional, Any
+from typing import Optional, Dict, Any
 from datetime import datetime
 
 from app.core.logging_config import get_logger
@@ -30,13 +30,14 @@ class LnCollection:
     L1_CONCEPTS = "l1_concepts"     # L1 世界观概念/设定
     LN_ARCS = "ln_arcs"            # L2 剧情弧摘要（宏观）
     LN_GLOBAL = "ln_global"        # L3+ 高层摘要
+    WB_USER = "wb_user"            # 用户维护的 World Bible 数据
 
     # 续写常用集合（快速路径）
-    CONTINUATION_FAST = [L1_SUMMARY, LN_ARCS]
+    CONTINUATION_FAST = [L1_SUMMARY, LN_ARCS, WB_USER]
     # 一致性检查集合（覆盖更广）
-    CONSISTENCY_CHECK = [L1_SUMMARY, L1_EVENTS, L1_CONCEPTS, LN_ARCS]
+    CONSISTENCY_CHECK = [L1_SUMMARY, L1_EVENTS, L1_CONCEPTS, LN_ARCS, WB_USER]
     # 全量检索
-    ALL = [L1_SUMMARY, L1_EVENTS, L1_CONCEPTS, LN_ARCS, LN_GLOBAL]
+    ALL = [L1_SUMMARY, L1_EVENTS, L1_CONCEPTS, LN_ARCS, LN_GLOBAL, WB_USER]
 
 
 # ID 空间划分（每个集合独立区间，避免碰撞）
@@ -47,6 +48,7 @@ _COLLECTION_BASE_IDS = {
     LnCollection.L1_CONCEPTS: 200_000_000,    # 2亿起
     LnCollection.LN_ARCS:     300_000_000,    # 3亿起
     LnCollection.LN_GLOBAL:   400_000_000,    # 4亿起
+    LnCollection.WB_USER:     500_000_000,    # 5亿起
 }
 
 
@@ -230,6 +232,135 @@ class LnVectorIndex:
         for unit in all_ln_units:
             total += await self.index_ln_unit(unit, layer)
         return total
+
+    # ==================== World Bible 用户数据入口 ====================
+
+    async def index_wb_characters(self, characters: Any) -> int:
+        """索引用户维护角色数据（world_bible/characters.json）"""
+        docs = []
+        for char in getattr(characters, "characters", []):
+            traits = "、".join(getattr(char.personality, "traits", [])[:5])
+            occupation = getattr(char.basic_info, "occupation", "") or ""
+            desc = getattr(char.personality, "description", "") or ""
+            state = getattr(char.current_state, "status", "") or ""
+            text = f"角色：{char.name}。职业：{occupation}。性格：{traits}。描述：{desc}。状态：{state}".strip()
+            if len(text) < 12:
+                continue
+            docs.append({
+                "id": f"wb_char_{char.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "character",
+                "name": char.name,
+                "source": getattr(char.source, "value", str(getattr(char, "source", "user"))),
+            })
+
+        if not docs:
+            return 0
+        return await self._upsert(docs)
+
+    async def index_wb_conflicts(self, conflicts: Any) -> int:
+        """索引用户维护矛盾数据（world_bible/conflicts.json）"""
+        docs = []
+        for conflict in getattr(conflicts, "conflicts", []):
+            participants = "、".join([p.entity for p in getattr(conflict, "participants", [])[:5]])
+            text = (
+                f"矛盾：{conflict.name}。类型：{getattr(conflict.type, 'value', conflict.type)}。"
+                f"描述：{conflict.description}。参与者：{participants}。"
+                f"状态：{getattr(conflict.status, 'value', conflict.status)}。"
+            )
+            if len(text) < 12:
+                continue
+            docs.append({
+                "id": f"wb_conflict_{conflict.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "conflict",
+                "name": conflict.name,
+                "source": getattr(conflict.source, "value", str(getattr(conflict, "source", "user"))),
+            })
+
+        if not docs:
+            return 0
+        return await self._upsert(docs)
+
+    async def index_wb_foreshadowing(self, foreshadowing: Any) -> int:
+        """索引用户维护伏笔数据（world_bible/foreshadowing.json）"""
+        docs = []
+        for hook in getattr(foreshadowing, "foreshadowing", []):
+            text = (
+                f"伏笔：{hook.title}。描述：{hook.description}。"
+                f"埋设章节：{hook.planted_at}。"
+                f"状态：{getattr(hook.status, 'value', hook.status)}。"
+            )
+            if len(text) < 12:
+                continue
+            docs.append({
+                "id": f"wb_hook_{hook.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "foreshadowing",
+                "name": hook.title,
+                "source": getattr(hook.source, "value", str(getattr(hook, "source", "user"))),
+            })
+
+        if not docs:
+            return 0
+        return await self._upsert(docs)
+
+    async def index_wb_worldbuilding(self, worldbuilding: Any) -> int:
+        """索引用户维护设定数据（world_bible/worldbuilding.json）"""
+        docs = []
+
+        for p in getattr(worldbuilding, "power_systems", []):
+            levels = "、".join([lvl.name for lvl in getattr(p, "levels", [])[:6]])
+            text = f"力量体系：{p.name}。类型：{p.type}。等级：{levels}"
+            docs.append({
+                "id": f"wb_power_{p.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "power_system",
+                "name": p.name,
+                "source": getattr(p.source, "value", str(getattr(p, "source", "user"))),
+            })
+
+        for loc in getattr(worldbuilding, "locations", []):
+            text = f"地点：{loc.name}。类型：{loc.type}。描述：{loc.description}"
+            docs.append({
+                "id": f"wb_location_{loc.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "location",
+                "name": loc.name,
+                "source": getattr(loc.source, "value", str(getattr(loc, "source", "user"))),
+            })
+
+        for org in getattr(worldbuilding, "organizations", []):
+            text = f"组织：{org.name}。类型：{org.type}。描述：{org.description}"
+            docs.append({
+                "id": f"wb_org_{org.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "organization",
+                "name": org.name,
+                "source": getattr(org.source, "value", str(getattr(org, "source", "user"))),
+            })
+
+        for concept in getattr(worldbuilding, "concepts", []):
+            text = f"设定概念：{concept.name}。分类：{concept.category}。描述：{concept.description}"
+            docs.append({
+                "id": f"wb_concept_{concept.id}",
+                "collection": LnCollection.WB_USER,
+                "text": text,
+                "wb_type": "concept",
+                "name": concept.name,
+                "source": getattr(concept.source, "value", str(getattr(concept, "source", "user"))),
+            })
+
+        docs = [d for d in docs if len(d.get("text", "").strip()) >= 12]
+        if not docs:
+            return 0
+        return await self._upsert(docs)
 
     # ==================== 搜索 ====================
 
