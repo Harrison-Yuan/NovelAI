@@ -5,6 +5,22 @@ const BackendManager = require('./backend-manager')
 // 是否为开发环境
 const isDev = !app.isPackaged
 
+// 🔥 修复：开发模式下对 auth.cosvast.com 的过期证书忽略验证
+// 原因：auth.cosvast.com SSL 证书已过期，Electron 会拒绝跳转并显示白屏
+// 生产模式不受影响（已打包后 isPackaged=true，此代码块不执行）
+if (isDev) {
+  app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
+    if (url.includes('auth.cosvast.com') || url.includes('cosvast.com')) {
+      // 忽略该域名的证书错误，允许继续加载
+      event.preventDefault()
+      callback(true)
+    } else {
+      // 其他域名保持默认行为（阻止）
+      callback(false)
+    }
+  })
+}
+
 let mainWindow
 const editorWindows = new Map() // 存储编辑器窗口
 const backendManager = new BackendManager() // 后端管理器
@@ -36,8 +52,8 @@ function createWindow(route = '/', title = '作家助手') {
     // 不要使用 window.location.href 进行导航
     win.loadFile(path.join(__dirname, '../dist/index.html'))
   }
-  
-  
+
+
   // 快捷键：Command/Ctrl + Shift + I 打开/关闭开发者工具
   win.webContents.on('before-input-event', (event, input) => {
     if (input.key === 'I' && input.shift && (input.meta || input.control)) {
@@ -75,7 +91,7 @@ app.whenReady().then(async () => {
   // 开发环境默认不自动启动后端（需要手动启动）
   // 生产环境仍然自动启动后端
   const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND === 'true'
-  
+
   if (!shouldAutoStartBackend) {
     console.log('ℹ️  开发模式：不自动启动后端服务')
     console.log('💡 提示：请手动启动后端服务（cd backend && ./start-dev.sh）')
@@ -83,12 +99,12 @@ app.whenReady().then(async () => {
     createMainWindow()
     return
   }
-  
+
   try {
     // 1. 启动后端服务
     console.log('🚀 正在启动后端服务...')
     await backendManager.start()
-    
+
     // 2. 等待后端就绪（不阻塞，超时后继续）
     console.log('⏳ 等待后端服务就绪...')
     try {
@@ -98,10 +114,10 @@ app.whenReady().then(async () => {
       console.warn('⚠️  后端服务启动超时，但应用将继续运行')
       console.warn('💡 提示：如果后端服务未运行，请手动启动后端服务')
     }
-    
+
     // 3. 创建主窗口
     createMainWindow()
-    
+
   } catch (error) {
     console.error('❌ 后端启动失败:', error.message)
     console.warn('⚠️  应用将继续运行，但后端服务可能不可用')
@@ -109,7 +125,7 @@ app.whenReady().then(async () => {
     // 即使后端启动失败，也创建窗口（可能用户想查看错误或手动启动后端）
     createMainWindow()
   }
-  
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow()
@@ -179,7 +195,7 @@ const { dialog } = require('electron')
 ipcMain.handle('file:create', async (event, { filename, content, needConfirm = true }) => {
   try {
     let filePath
-    
+
     if (needConfirm) {
       // 让用户选择保存位置
       const result = await dialog.showSaveDialog(mainWindow, {
@@ -187,33 +203,33 @@ ipcMain.handle('file:create', async (event, { filename, content, needConfirm = t
         defaultPath: filename,
         buttonLabel: '创建',
       })
-      
+
       if (result.canceled) {
         return { success: false, error: '用户取消操作' }
       }
-      
+
       filePath = result.filePath
     } else {
       // 保存到用户数据目录（安全）
       const userDataPath = app.getPath('userData')
       filePath = path.join(userDataPath, 'novels', filename)
-      
+
       // 确保目录存在
       await fs.mkdir(path.dirname(filePath), { recursive: true })
     }
-    
+
     // 写入文件
     await fs.writeFile(filePath, content, 'utf8')
-    
-    return { 
-      success: true, 
+
+    return {
+      success: true,
       filePath,
       message: `文件已创建: ${filePath}`
     }
   } catch (error) {
-    return { 
-      success: false, 
-      error: error.message 
+    return {
+      success: false,
+      error: error.message
     }
   }
 })
@@ -250,7 +266,7 @@ ipcMain.handle('file:delete', async (event, { filePath }) => {
       defaultId: 0,
       cancelId: 0,
     })
-    
+
     if (result.response === 1) {
       await fs.unlink(filePath)
       return { success: true, message: '文件已删除' }
@@ -267,17 +283,17 @@ ipcMain.handle('file:list', async (event, { dirPath }) => {
   try {
     const userDataPath = app.getPath('userData')
     const safeDirPath = dirPath || path.join(userDataPath, 'novels')
-    
+
     // 确保目录存在
     await fs.mkdir(safeDirPath, { recursive: true })
-    
+
     const files = await fs.readdir(safeDirPath, { withFileTypes: true })
     const fileList = files.map(file => ({
       name: file.name,
       isDirectory: file.isDirectory(),
       path: path.join(safeDirPath, file.name)
     }))
-    
+
     return { success: true, files: fileList }
   } catch (error) {
     return { success: false, error: error.message }
@@ -292,7 +308,7 @@ ipcMain.handle('dialog:openDirectory', async () => {
       title: '选择项目目录',
       buttonLabel: '打开'
     })
-    
+
     return {
       canceled: result.canceled,
       filePaths: result.filePaths

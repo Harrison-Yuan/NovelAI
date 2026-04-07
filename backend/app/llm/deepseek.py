@@ -1,12 +1,12 @@
 """
 DeepSeek LLM 提供商
+支持：OpenAI-compatible API + 自动前缀缓存（无需额外配置）
 """
 
-from typing import List, AsyncGenerator, Optional, Dict, Any
+from typing import List, AsyncGenerator, Optional, Dict, Any, Union
 from app.llm.base import LLMProvider, LLMResponse, Message, ToolCall
 import httpx
 import json
-
 
 class DeepSeekProvider(LLMProvider):
     """DeepSeek LLM 提供商"""
@@ -14,10 +14,36 @@ class DeepSeekProvider(LLMProvider):
     def __init__(self, api_key: str, model: str = "deepseek-chat", **kwargs):
         super().__init__(api_key, model, **kwargs)
         self.base_url = "https://api.deepseek.com/v1"
-    
+
+    @staticmethod
+    def _serialize_messages(
+        messages: List[Union[Message, Dict[str, Any]]]
+    ) -> List[Dict[str, Any]]:
+        """
+        统一序列化消息列表。
+
+        支持两种格式：
+        - Message 对象（旧接口向后兼容）
+        - dict（build_messages_for_deepseek 返回的范式，缓存优化新接口）
+        """
+        result = []
+        for msg in messages:
+            if isinstance(msg, dict):
+                result.append(msg)
+            else:
+                # Message 模型
+                item: Dict[str, Any] = {
+                    "role": msg.role,
+                    "content": msg.content,
+                }
+                if msg.tool_call_id:
+                    item["tool_call_id"] = msg.tool_call_id
+                result.append(item)
+        return result
+
     async def chat(
         self,
-        messages: List[Message],
+        messages: List[Union[Message, Dict[str, Any]]],
         temperature: float = 0.7,
         max_tokens: int = 1000,
         **kwargs
@@ -25,15 +51,10 @@ class DeepSeekProvider(LLMProvider):
         """DeepSeek 聊天完成"""
         
         from app.llm.token_tracker import get_token_tracker, get_current_session
+        from app.llm.prompt_cache_utils import record_cache_usage
         
-        # 获取当前session_id用于token统计
         session_id = get_current_session()
-        
-        # 转换消息格式
-        api_messages = [
-            {"role": msg.role, "content": msg.content}
-            for msg in messages
-        ]
+        api_messages = self._serialize_messages(messages)
         
         # 构建请求
         payload = {
@@ -72,16 +93,11 @@ class DeepSeekProvider(LLMProvider):
         if usage and session_id:
             prompt_tokens = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
-            # 🔥 DeepSeek 缓存监控
             cache_hit = usage.get("prompt_cache_hit_tokens", 0)
             cache_miss = usage.get("prompt_cache_miss_tokens", 0)
-            if cache_hit > 0 or cache_miss > 0:
-                hit_rate = cache_hit / (cache_hit + cache_miss) * 100 if (cache_hit + cache_miss) > 0 else 0
-                from app.core.logging_config import get_logger
-                logger = get_logger(__name__)
-                logger.info(f"📊 DeepSeek Cache: hit={cache_hit}, miss={cache_miss}, rate={hit_rate:.1f}%")
+            record_cache_usage(cache_hit, cache_miss)  # 🔥 汇总统计
             get_token_tracker().add_tokens(
-                session_id, 
+                session_id,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cache_hit=cache_hit,
@@ -105,7 +121,7 @@ class DeepSeekProvider(LLMProvider):
     
     async def chat_with_tools(
         self,
-        messages: List[Message],
+        messages: List[Union[Message, Dict[str, Any]]],
         tools: Optional[List[Dict[str, Any]]] = None,
         temperature: float = 0.7,
         max_tokens: int = 1000,
@@ -114,19 +130,13 @@ class DeepSeekProvider(LLMProvider):
         """DeepSeek 带工具调用的聊天完成"""
         
         from app.llm.token_tracker import get_token_tracker, get_current_session
+        from app.llm.prompt_cache_utils import record_cache_usage
         from app.core.logging_config import get_logger
         
         logger = get_logger(__name__)
         session_id = get_current_session()
         
-        # 转换消息格式
-        api_messages = []
-        for msg in messages:
-            api_msg = {"role": msg.role, "content": msg.content}
-            # 处理 tool 消息
-            if msg.tool_call_id:
-                api_msg["tool_call_id"] = msg.tool_call_id
-            api_messages.append(api_msg)
+        api_messages = self._serialize_messages(messages)
         
         # 构建请求
         payload = {
@@ -185,8 +195,9 @@ class DeepSeekProvider(LLMProvider):
             completion_tokens = usage.get("completion_tokens", 0)
             cache_hit = usage.get("prompt_cache_hit_tokens", 0)
             cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+            record_cache_usage(cache_hit, cache_miss)  # 🔥 汇总统计
             get_token_tracker().add_tokens(
-                session_id, 
+                session_id,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cache_hit=cache_hit,
@@ -229,7 +240,7 @@ class DeepSeekProvider(LLMProvider):
     
     async def stream_chat(
         self,
-        messages: List[Message],
+        messages: List[Union[Message, Dict[str, Any]]],
         temperature: float = 0.7,
         max_tokens: int = 1000,
         **kwargs
@@ -237,15 +248,10 @@ class DeepSeekProvider(LLMProvider):
         """DeepSeek 流式聊天完成"""
         
         from app.llm.token_tracker import get_token_tracker, get_current_session
+        from app.llm.prompt_cache_utils import record_cache_usage
         
-        # 获取当前session_id用于token统计
         session_id = get_current_session()
-        
-        # 转换消息格式
-        api_messages = [
-            {"role": msg.role, "content": msg.content}
-            for msg in messages
-        ]
+        api_messages = self._serialize_messages(messages)
         
         # 构建请求
         payload = {
@@ -306,8 +312,9 @@ class DeepSeekProvider(LLMProvider):
                                     from app.core.logging_config import get_logger
                                     logger = get_logger(__name__)
                                     logger.info(f"📊 DeepSeek Cache: hit={cache_hit}, miss={cache_miss}, rate={hit_rate:.1f}%")
+                                record_cache_usage(cache_hit, cache_miss)  # 🔥 汇总统计
                                 get_token_tracker().add_tokens(
-                                    session_id, 
+                                    session_id,
                                     prompt_tokens=prompt_tokens,
                                     completion_tokens=completion_tokens,
                                     cache_hit=cache_hit,

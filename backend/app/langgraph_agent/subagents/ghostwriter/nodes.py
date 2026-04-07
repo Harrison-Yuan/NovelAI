@@ -6,13 +6,21 @@ Ghostwriter 子图节点 - Reflection 模式
 - critic_node: 5 维度结构化评分
 - refine_node: 精准引用问题段落修改
 - output_node: 汇总输出
+
+🔥 缓存优化：使用 prompt_cache_utils.build_messages_for_deepseek()
+  静态 system = DRAFT_STATIC_RULES（每次字节相同→自动命中 DeepSeek 前缀缓存）
+  动态 context = 本次任务的 lore/outline/instruction 等变量
 """
 
 from typing import Dict, Any, Literal
 
 from app.langgraph_agent.subagents.states import GhostwriterState
 from app.langgraph_agent.subagents.ghostwriter.prompts import (
-    DRAFT_SYSTEM_PROMPT, CRITIC_SYSTEM_PROMPT, REFINE_SYSTEM_PROMPT
+    DRAFT_STATIC_RULES, DRAFT_DYNAMIC_CONTEXT_TPL,
+    CRITIC_SYSTEM_PROMPT,
+    REFINE_STATIC_RULES, REFINE_DYNAMIC_CONTEXT_TPL,
+    # 向后兼容名（逐步迁移）
+    DRAFT_SYSTEM_PROMPT, REFINE_SYSTEM_PROMPT,
 )
 from app.langgraph_agent.subagents.ghostwriter.utils import (
     extract_critic_score, format_issues_for_refine, format_strengths_for_refine
@@ -20,9 +28,18 @@ from app.langgraph_agent.subagents.ghostwriter.utils import (
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
+from app.llm.prompt_cache_utils import (
+    build_messages_for_deepseek,
+    register_static_block,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+# 启动时注册静态块，让内容变化时能输出警告
+_draft_static_block = register_static_block("ghostwriter:draft", DRAFT_STATIC_RULES)
+_refine_static_block = register_static_block("ghostwriter:refine", REFINE_STATIC_RULES)
+_critic_static_block = register_static_block("ghostwriter:critic", CRITIC_SYSTEM_PROMPT)
 
 
 async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
@@ -94,62 +111,55 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
         target_word_count = 200 if is_outline_mode else 3000
         logger.info(f"📏 使用默认字数: {target_word_count} 字 (模式: {mode_label})")
 
-    # 🔥 根据模式选择不同的 system prompt
+    # ─── 构建 API 消息（🔥 缓存优化版）───────────────────────────────
+    # 原则：静态规则永远放 system message（保持字节不变→命中 DeepSeek prefix cache）
+    #       动态上下文（任务/大纲/设定）放 user message（build_messages_for_deepseek 自动处理）
     if is_outline_mode:
-        # 细纲模式：简洁的梗概生成
-        system_prompt = f"""你是顶级网文策划（Ghostwriter），擅长规划引人入胜的章节细纲。
+        # 细纲模式：静态规则部分（字数无关的原则）
+        outline_static = """你是顶级网文策划（Ghostwriter），擅长规划引人入胜的章节细纲。
 
 ## 细纲创作要求
-1. **字数控制**：严格控制在 {target_word_count} 字左右（误差不超过±20%）
-2. **内容要求**：
-   - 列出本章的主要情节发展（3-5个关键事件）
-   - 标注主要角色出场和互动
-   - 指出关键转折点和悬念设置
-   - 说明与前文的衔接和对后文的铺垫
-3. **格式要求**：
-   - 使用简洁的叙述性语言
-   - 不要写成对话或场景描写
-   - 重点突出情节推进和冲突设置
+1. 列出本章的主要情节发展（3-5 个关键事件）
+2. 标注主要角色出场和互动
+3. 指出关键转折点和悬念设置
+4. 说明与前文的衔接和对后文的铺垫
 
-## 创作任务
-{instruction}
-
-## 大纲参考
-{outline_section}
-
-## 角色与设定参考
-{lore_section}
-
-{style_context}
-
-{continuation_context}
+## 格式要求
+- 使用简洁的叙述性语言
+- 不要写成对话或场景描写
+- 重点突出情节推进和冲突设置
 
 ## 输出要求
-- 直接输出细纲内容（事件梗概）
-- 不要输出完整的正文或对话
-- 字数：{target_word_count} 字左右
-"""
+- 直接输出细纲内容（事件梗概），不要输出完整正文"""
+
+        dynamic_ctx = (
+            f"## 创作任务\n{instruction}\n\n"
+            f"## 目标字数\n{target_word_count} 字左右（误差不超过±20%）\n\n"
+            f"## 大纲参考\n{outline_section}\n\n"
+            f"## 角色与设定参考\n{lore_section}\n"
+            f"{style_context}{continuation_context}"
+        )
+        api_messages = build_messages_for_deepseek(
+            static_system=outline_static,
+            dynamic_user_context=dynamic_ctx,
+            user_input="请开始创作细纲。",
+        )
     else:
-        # 正文模式：使用原有的 DRAFT_SYSTEM_PROMPT
-        system_prompt = DRAFT_SYSTEM_PROMPT.format(
+        # 正文模式：DRAFT_STATIC_RULES 完全固定，动态内容通过 DRAFT_DYNAMIC_CONTEXT_TPL 注入
+        dynamic_ctx = DRAFT_DYNAMIC_CONTEXT_TPL.format(
             instruction=instruction,
+            target_word_count=target_word_count,
             outline=outline_section,
             lore_context=lore_section,
             style_context=style_context,
-            continuation_context=continuation_context
+            continuation_context=continuation_context,
         )
-        
-        # 🔥 动态替换硬编码的字数要求
-        system_prompt = re.sub(
-            r'目标字数：.*?（按照大纲的预估字数）',
-            f'目标字数：{target_word_count} 字（严格控制，不要超出±10%）',
-            system_prompt
+        api_messages = build_messages_for_deepseek(
+            static_system=DRAFT_STATIC_RULES,
+            dynamic_user_context=dynamic_ctx,
+            user_input="请开始创作。直接输出小说正文内容，不要输出分析。",
         )
 
-    messages = [
-        Message(role="system", content=system_prompt),
-        Message(role="user", content=f"请开始创作。直接输出{'细纲梗概' if is_outline_mode else '小说正文'}内容，不要输出分析。\n\n⚠️ 重要：严格控制字数在 {target_word_count} 字左右（误差不超过±{'20' if is_outline_mode else '10'}%）。")
-    ]
 
     try:
         # 🔥 根据目标字数动态调整 max_tokens
@@ -186,7 +196,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
                 }
             }
             
-            response = await llm.chat_with_tools(messages, tools=[outline_tool], temperature=0.7, max_tokens=max_tokens)
+            response = await llm.chat_with_tools(api_messages, tools=[outline_tool], temperature=0.7, max_tokens=max_tokens)
             
             # 解析结构化输出
             if response.tool_calls and len(response.tool_calls) > 0:
@@ -206,7 +216,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
                 logger.warning("⚠️ 未使用工具调用，降级使用 content")
         else:
             # 正文模式：直接生成文本
-            response = await llm.chat(messages, temperature=0.8, max_tokens=max_tokens)
+            response = await llm.chat(api_messages, temperature=0.8, max_tokens=max_tokens)
             draft = response.content.strip()
         
         # 统计中文字数（更准确）
@@ -380,27 +390,26 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
     llm = get_llm_provider(model)
 
-    # 填充 REFINE prompt
-    refine_prompt = REFINE_SYSTEM_PROMPT.format(
+    refine_ctx = REFINE_DYNAMIC_CONTEXT_TPL.format(
         issues=format_issues_for_refine(issues) if issues else critic_feedback,
         strengths=format_strengths_for_refine(strengths),
         outline=outline[:2000] if outline else "（无大纲参照）",
-        draft=draft[:8000]
+        draft=draft[:8000],
     )
-    
-    # 🔥 添加扩写指令
-    refine_prompt += expansion_instruction
+    if needs_expansion:
+        refine_ctx += expansion_instruction
 
-    messages = [
-        Message(role="system", content=refine_prompt),
-        Message(role="user", content=f"请输出修改后的完整正文。{f'目标字数: {target_word_count} 字' if needs_expansion else ''}")
-    ]
+    api_messages = build_messages_for_deepseek(
+        static_system=REFINE_STATIC_RULES,
+        dynamic_user_context=refine_ctx,
+        user_input=f"请输出修改后的完整正文。{f'目标字数: {target_word_count} 字' if needs_expansion else ''}",
+    )
 
     try:
         # 🔥 如果需要扩写，增加max_tokens
         max_tokens = min(int(target_word_count * 2.5), 12000) if needs_expansion else 6000
         
-        response = await llm.chat(messages, temperature=0.6, max_tokens=max_tokens)
+        response = await llm.chat(api_messages, temperature=0.6, max_tokens=max_tokens)
         refined = response.content.strip()
 
         # 字数统计

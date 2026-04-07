@@ -56,6 +56,7 @@ class CasdoorValidator:
         org_name: str = "built-in",
         app_name: str = "app-built-in",
         certificate: Optional[str] = None,
+        skip_ssl_verify: bool = False,
     ):
         """
         初始化 Casdoor 验证器
@@ -67,6 +68,7 @@ class CasdoorValidator:
             org_name: 组织名称
             app_name: 应用名称
             certificate: JWT 验证证书 (PEM 格式，可选，会自动获取)
+            skip_ssl_verify: 是否跳过 SSL 证书验证（证书过期时开启，仅开发环境）
         """
         self.endpoint = endpoint.rstrip("/")
         self.client_id = client_id
@@ -75,6 +77,9 @@ class CasdoorValidator:
         self.app_name = app_name
         self._certificate = certificate
         self._jwks = None
+        self.skip_ssl_verify = skip_ssl_verify
+        if skip_ssl_verify:
+            logger.warning("⚠️ Casdoor SSL 验证已禁用（CASDOOR_SKIP_SSL_VERIFY=true），仅用于开发环境！")
     
     @property
     def certificate(self) -> str:
@@ -85,10 +90,11 @@ class CasdoorValidator:
     
     def _fetch_certificate(self) -> str:
         """从 Casdoor 获取 JWT 验证证书"""
+        ssl_verify = not self.skip_ssl_verify
         try:
             # 尝试从 JWKS 端点获取
             jwks_url = f"{self.endpoint}/.well-known/jwks"
-            response = httpx.get(jwks_url, timeout=10.0)
+            response = httpx.get(jwks_url, timeout=10.0, verify=ssl_verify)
             if response.status_code == 200:
                 self._jwks = response.json()
                 logger.info(f"✅ 从 {jwks_url} 获取 JWKS 成功")
@@ -96,7 +102,7 @@ class CasdoorValidator:
             
             # 尝试获取应用证书
             cert_url = f"{self.endpoint}/api/get-application?id={self.org_name}/{self.app_name}"
-            response = httpx.get(cert_url, timeout=10.0)
+            response = httpx.get(cert_url, timeout=10.0, verify=ssl_verify)
             if response.status_code == 200:
                 data = response.json()
                 if data.get("data") and data["data"].get("cert"):
@@ -222,7 +228,8 @@ class CasdoorValidator:
             response = httpx.get(
                 userinfo_url,
                 headers={"Authorization": f"Bearer {token}"},
-                timeout=10.0
+                timeout=10.0,
+                verify=not self.skip_ssl_verify,
             )
             
             if response.status_code == 200:
@@ -356,7 +363,8 @@ class CasdoorValidator:
                 "code": code,
                 "redirect_uri": redirect_uri
             },
-            timeout=10.0
+            timeout=10.0,
+            verify=not self.skip_ssl_verify,
         )
         
         if response.status_code == 200:
@@ -388,7 +396,8 @@ class CasdoorValidator:
                 "client_secret": self.client_secret,
                 "refresh_token": refresh_token
             },
-            timeout=10.0
+            timeout=10.0,
+            verify=not self.skip_ssl_verify,
         )
         
         if response.status_code == 200:
@@ -402,6 +411,7 @@ class CasdoorValidator:
 
 def create_casdoor_validator_from_env() -> CasdoorValidator:
     """从环境变量创建 Casdoor 验证器"""
+    import os
     from app.core.settings import (
         CASDOOR_ENDPOINT,
         CASDOOR_CLIENT_ID,
@@ -410,10 +420,14 @@ def create_casdoor_validator_from_env() -> CasdoorValidator:
         CASDOOR_APP_NAME
     )
     
+    # 🔥 支持通过环境变量跳过 SSL 验证（证书过期时的临时解决方案）
+    skip_ssl = os.getenv("CASDOOR_SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes")
+    
     return CasdoorValidator(
         endpoint=CASDOOR_ENDPOINT,
         client_id=CASDOOR_CLIENT_ID,
         client_secret=CASDOOR_CLIENT_SECRET,
         org_name=CASDOOR_ORG_NAME,
-        app_name=CASDOOR_APP_NAME
+        app_name=CASDOOR_APP_NAME,
+        skip_ssl_verify=skip_ssl,
     )
