@@ -175,9 +175,19 @@ class Personality(BaseModel):
 
 class Background(BaseModel):
     """背景"""
+    summary: str = Field(default="", description="背景摘要（前端文本字段）")
     birthplace: Optional[str] = Field(default=None, description="出生地")
     family: Optional[str] = Field(default=None, description="家庭")
     education: Optional[str] = Field(default=None, description="教育")
+
+
+class CharacterCategory(BaseModel):
+    """角色分类"""
+    id: str = Field(..., description="分类ID")
+    name: str = Field(..., description="分类名称")
+    order: int = Field(default=0, description="排序")
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
 class CurrentState(BaseModel):
@@ -208,6 +218,13 @@ class Character(BaseModel):
     name: str = Field(..., description="名称")
     aliases: List[str] = Field(default_factory=list, description="别名")
     
+    # 前端兼容字段
+    category_id: Optional[str] = Field(default=None, description="分类ID")
+    description: Optional[str] = Field(default=None, description="简介")
+    appearance: Optional[str] = Field(default=None, description="外貌")
+    other: Optional[str] = Field(default=None, description="其他")
+    relationship: Optional[str] = Field(default=None, description="与主角的关系")
+
     basic_info: BasicInfo = Field(default_factory=BasicInfo, description="基本信息")
     personality: Personality = Field(default_factory=Personality, description="性格")
     background: Background = Field(default_factory=Background, description="背景")
@@ -235,6 +252,7 @@ class Characters(BaseModel):
     """角色集合"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+    categories: List[CharacterCategory] = Field(default_factory=list, description="角色分类列表")
     characters: List[Character] = Field(default_factory=list, description="角色列表")
 
 

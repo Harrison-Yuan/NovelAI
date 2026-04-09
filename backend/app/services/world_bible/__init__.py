@@ -13,6 +13,7 @@ from .models import (
     Worldbuilding,
     DataSource,
     Character,
+    CharacterCategory,
     Conflict,
     Foreshadowing,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "Worldbuilding",
     "DataSource",
     "Character",
+    "CharacterCategory",
     "Conflict",
     "Foreshadowing",
     "WorldBibleStorage",

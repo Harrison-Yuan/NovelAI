@@ -1,12 +1,11 @@
 """
-角色 API 端点（重构版 - 使用世界圣经）
+角色 API 端点（世界圣经版）
 
-不再使用数据库，直接使用世界圣经存储
+完全匹配前端 character.api.ts 的接口规范，使用世界圣经文件存储。
 """
 
 from typing import Optional
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
 from pydantic import BaseModel
 from datetime import datetime
 import uuid
@@ -16,12 +15,14 @@ from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Character,
+    CharacterCategory,
     BasicInfo,
     Personality,
     Background,
     CurrentState,
     DataSource,
 )
+from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -29,291 +30,335 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-# ==================== Request Models ====================
+# ==================== 工具函数 ====================
 
-class CharacterCreateRequest(BaseModel):
-    """创建角色请求"""
-    name: str
-    aliases: list[str] = []
-    age: Optional[int] = None
-    gender: Optional[str] = None
-    occupation: Optional[str] = None
-    personality_traits: list[str] = []
-    personality_description: str = ""
-    birthplace: Optional[str] = None
-    family: Optional[str] = None
-    education: Optional[str] = None
-
-
-class CharacterUpdateRequest(BaseModel):
-    """更新角色请求"""
-    name: Optional[str] = None
-    aliases: Optional[list[str]] = None
-    age: Optional[int] = None
-    gender: Optional[str] = None
-    occupation: Optional[str] = None
-    personality_traits: Optional[list[str]] = None
-    personality_description: Optional[str] = None
-    birthplace: Optional[str] = None
-    family: Optional[str] = None
-    education: Optional[str] = None
-    power_level: Optional[str] = None
-    location: Optional[str] = None
-    status: Optional[str] = None
-
-
-# ==================== API Endpoints ====================
-
-@router.get("")
-async def get_characters(
-    project_path: str = Query(..., description="项目路径"),
-    source: Optional[str] = Query(None, description="过滤数据来源: user/l1_extracted/agent"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """获取角色列表"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        characters = wb.characters.characters
-        
-        # 过滤数据来源
-        if source:
-            characters = [c for c in characters if c.source.value == source]
-        
-        return ApiResponse(
-            success=True,
-            data={
-                "characters": [c.dict() for c in characters],
-                "total": len(characters)
-            }
-        )
-    except Exception as e:
-        logger.error(f"获取角色列表失败: {e}")
+def _get_wb():
+    """获取世界圣经实例（使用当前打开的项目）"""
+    project_path = project_context.get_project_path()
+    if not project_path:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="未打开项目"
         )
+    return WorldBibleManager.get_instance(project_path)
 
 
-@router.get("/{character_id}")
-async def get_character(
-    character_id: str,
-    project_path: str = Query(..., description="项目路径"),
+def _char_to_list_item(char: Character, work_id: str = "") -> dict:
+    """将 Character 转换为列表项格式（匹配 CharacterListItem）"""
+    return {
+        "id": char.id,
+        "name": char.name,
+        "work_id": work_id,
+        "category_id": char.category_id,
+        "description": char.description,
+        "personality": char.personality.description,
+        "background": char.background.summary,
+        "appearance": char.appearance,
+        "other": char.other,
+        "character_relationship": char.relationship,
+        "character_status": char.current_state.status,
+        "chapter_ids": [],
+        "created_at": char.created_at.isoformat() if char.created_at else None,
+        "updated_at": char.updated_at.isoformat() if char.updated_at else None,
+    }
+
+
+def _char_to_detail(char: Character, work_id: str = "") -> dict:
+    """将 Character 转换为详情格式（匹配 CharacterDetail）"""
+    return {
+        "id": char.id,
+        "name": char.name,
+        "work_id": work_id,
+        "category_id": char.category_id,
+        "description": char.description,
+        "personality": char.personality.description,
+        "background": char.background.summary,
+        "appearance": char.appearance,
+        "other": char.other,
+        "relationship": char.relationship,
+        "status": char.current_state.status,
+        "chapter_ids": [],
+        "created_at": char.created_at.isoformat() if char.created_at else None,
+        "updated_at": char.updated_at.isoformat() if char.updated_at else None,
+    }
+
+
+# ==================== 分类接口 ====================
+
+@router.get("/categories/list")
+async def list_categories(
+    work_id: Optional[str] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """获取角色详情"""
+    """获取角色分类列表"""
     try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        character = next(
-            (c for c in wb.characters.characters if c.id == character_id),
-            None
-        )
-        
-        if not character:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="角色不存在"
-            )
-        
+        wb = _get_wb()
+        cats = wb.characters.categories
         return ApiResponse(
             success=True,
-            data=character.dict()
+            data=[
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "work_id": work_id or "",
+                    "order": c.order,
+                    "created_at": c.created_at.isoformat() if c.created_at else None,
+                    "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+                }
+                for c in sorted(cats, key=lambda x: x.order)
+            ]
         )
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"获取角色详情失败: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+        logger.error(f"获取分类列表失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/categories/create")
+async def create_category(
+    name: str = Query(...),
+    work_id: Optional[str] = Query(None),
+    order: Optional[int] = Query(None),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """创建角色分类"""
+    try:
+        wb = _get_wb()
+        cats = wb.characters.categories
+        new_order = order if order is not None else (len(cats) + 1)
+        cat = CharacterCategory(
+            id=f"cat_{uuid.uuid4().hex[:8]}",
+            name=name,
+            order=new_order,
+            created_at=datetime.now(),
+            updated_at=datetime.now(),
         )
+        cats.append(cat)
+        wb.save_module("characters")
+        return ApiResponse(
+            success=True,
+            message="创建分类成功",
+            data={"id": cat.id, "name": cat.name, "order": cat.order}
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"创建分类失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("")
+@router.put("/categories/{category_id}")
+async def update_category(
+    category_id: str,
+    name: str = Query(...),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """更新角色分类名称"""
+    try:
+        wb = _get_wb()
+        cat = next((c for c in wb.characters.categories if c.id == category_id), None)
+        if not cat:
+            raise HTTPException(status_code=404, detail="分类不存在")
+        cat.name = name
+        cat.updated_at = datetime.now()
+        wb.save_module("characters")
+        return ApiResponse(success=True, message="更新分类成功")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"更新分类失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/categories/{category_id}")
+async def delete_category(
+    category_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """删除角色分类"""
+    try:
+        wb = _get_wb()
+        cat = next((c for c in wb.characters.categories if c.id == category_id), None)
+        if not cat:
+            raise HTTPException(status_code=404, detail="分类不存在")
+        wb.characters.categories.remove(cat)
+        wb.save_module("characters")
+        return ApiResponse(success=True, message="删除分类成功")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除分类失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 角色接口 ====================
+
+@router.get("/list")
+async def list_characters(
+    work_id: Optional[str] = Query(None),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取角色列表"""
+    try:
+        wb = _get_wb()
+        chars = wb.characters.characters
+        return ApiResponse(
+            success=True,
+            data={
+                "items": [_char_to_list_item(c, work_id or "") for c in chars],
+                "total": len(chars),
+            }
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取角色列表失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/create")
 async def create_character(
-    project_path: str = Query(..., description="项目路径"),
-    character_data: CharacterCreateRequest = ...,
+    body: dict = Body(...),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """创建角色"""
     try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        # 检查同名角色
-        existing = next(
-            (c for c in wb.characters.characters if c.name == character_data.name),
-            None
-        )
-        
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"角色名称「{character_data.name}」已存在"
-            )
-        
-        # 创建角色
-        new_character = Character(
+        name = body.get("name", "新角色")
+        work_id = body.get("work_id", "")
+        category_id = body.get("category_id")
+        description = body.get("description")
+
+        wb = _get_wb()
+
+        char = Character(
             id=f"char_{uuid.uuid4().hex[:8]}",
-            name=character_data.name,
-            aliases=character_data.aliases,
-            basic_info=BasicInfo(
-                age=character_data.age,
-                gender=character_data.gender,
-                occupation=character_data.occupation
-            ),
-            personality=Personality(
-                traits=character_data.personality_traits,
-                description=character_data.personality_description
-            ),
-            background=Background(
-                birthplace=character_data.birthplace,
-                family=character_data.family,
-                education=character_data.education
-            ),
-            current_state=CurrentState(
-                status="active"
-            ),
+            name=name,
+            category_id=category_id,
+            description=description,
             source=DataSource.USER,
             created_at=datetime.now(),
-            updated_at=datetime.now()
+            updated_at=datetime.now(),
         )
-        
-        # 添加到列表
-        wb.characters.characters.append(new_character)
-        
-        # 保存
+        wb.characters.characters.append(char)
         wb.save_module("characters")
-        
-        logger.info(f"创建角色成功: {character_data.name}")
-        
+
+        logger.info(f"创建角色成功: {name}")
         return ApiResponse(
             success=True,
             message="创建角色成功",
-            data=new_character.dict()
+            data={"id": char.id, "name": char.name}
         )
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"创建角色失败: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.put("/{character_id}")
-async def update_character(
-    character_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    character_data: CharacterUpdateRequest = ...,
+@router.post("/works/{work_id}/rescan-mentions")
+async def rescan_mentions(
+    work_id: str,
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """更新角色"""
+    """重新扫描作品的角色提及（世界圣经版，暂返回 stub）"""
+    return ApiResponse(success=True, message="世界圣经模式暂不支持重新扫描角色提及", data=None)
+
+
+@router.patch("/{character_id}/field")
+async def update_character_field(
+    character_id: str,
+    field: str = Query(...),
+    value: str = Query(...),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """更新角色单个字段（自动保存）"""
     try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        # 查找角色
-        character = next(
-            (c for c in wb.characters.characters if c.id == character_id),
-            None
-        )
-        
-        if not character:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="角色不存在"
-            )
-        
-        # 更新字段
-        if character_data.name is not None:
-            character.name = character_data.name
-        if character_data.aliases is not None:
-            character.aliases = character_data.aliases
-        if character_data.age is not None:
-            character.basic_info.age = character_data.age
-        if character_data.gender is not None:
-            character.basic_info.gender = character_data.gender
-        if character_data.occupation is not None:
-            character.basic_info.occupation = character_data.occupation
-        if character_data.personality_traits is not None:
-            character.personality.traits = character_data.personality_traits
-        if character_data.personality_description is not None:
-            character.personality.description = character_data.personality_description
-        if character_data.birthplace is not None:
-            character.background.birthplace = character_data.birthplace
-        if character_data.family is not None:
-            character.background.family = character_data.family
-        if character_data.education is not None:
-            character.background.education = character_data.education
-        if character_data.power_level is not None:
-            character.current_state.power_level = character_data.power_level
-        if character_data.location is not None:
-            character.current_state.location = character_data.location
-        if character_data.status is not None:
-            character.current_state.status = character_data.status
-        
-        character.updated_at = datetime.now()
-        
-        # 保存
+        wb = _get_wb()
+        char = next((c for c in wb.characters.characters if c.id == character_id), None)
+        if not char:
+            raise HTTPException(status_code=404, detail="角色不存在")
+
+        # 字段映射：支持前端字段名和后端字段名
+        if field == "name":
+            char.name = value
+        elif field == "description":
+            char.description = value
+        elif field == "personality":
+            char.personality.description = value
+        elif field == "background":
+            char.background.summary = value
+        elif field == "appearance":
+            char.appearance = value
+        elif field == "other":
+            char.other = value
+        elif field in ("relationship", "character_relationship"):
+            char.relationship = value
+        elif field in ("status", "character_status"):
+            char.current_state.status = value
+        else:
+            logger.warning(f"未知字段: {field}")
+
+        char.updated_at = datetime.now()
         wb.save_module("characters")
-        
-        logger.info(f"更新角色成功: {character.name}")
-        
-        return ApiResponse(
-            success=True,
-            message="更新角色成功",
-            data=character.dict()
-        )
+
+        return ApiResponse(success=True, message="保存成功")
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"更新角色失败: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        logger.error(f"更新字段失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{character_id}/chapters")
+async def get_character_chapters(
+    character_id: str,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取角色提及的章节列表（世界圣经暂不追踪章节提及）"""
+    return ApiResponse(
+        success=True,
+        data={"items": [], "total": 0}
+    )
+
+
+@router.get("/{character_id}")
+async def get_character(
+    character_id: str,
+    work_id: Optional[str] = Query(None),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """获取角色详情"""
+    try:
+        wb = _get_wb()
+        char = next((c for c in wb.characters.characters if c.id == character_id), None)
+        if not char:
+            raise HTTPException(status_code=404, detail="角色不存在")
+        return ApiResponse(success=True, data=_char_to_detail(char, work_id or ""))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取角色详情失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.delete("/{character_id}")
 async def delete_character(
     character_id: str,
-    project_path: str = Query(..., description="项目路径"),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """删除角色"""
     try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        # 查找角色
-        character = next(
-            (c for c in wb.characters.characters if c.id == character_id),
-            None
-        )
-        
-        if not character:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="角色不存在"
-            )
-        
-        # 删除角色
-        wb.characters.characters.remove(character)
-        
-        # 保存
+        wb = _get_wb()
+        char = next((c for c in wb.characters.characters if c.id == character_id), None)
+        if not char:
+            raise HTTPException(status_code=404, detail="角色不存在")
+        wb.characters.characters.remove(char)
         wb.save_module("characters")
-        
-        logger.info(f"删除角色成功: {character.name}")
-        
-        return ApiResponse(
-            success=True,
-            message="删除角色成功"
-        )
+        logger.info(f"删除角色成功: {char.name}")
+        return ApiResponse(success=True, message="删除角色成功")
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"删除角色失败: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=500, detail=str(e))

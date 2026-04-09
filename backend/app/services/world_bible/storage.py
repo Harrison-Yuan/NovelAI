@@ -7,7 +7,6 @@
 from pathlib import Path
 import json
 import shutil
-import asyncio
 from typing import Optional, Dict, Any
 from datetime import datetime
 
@@ -137,8 +136,14 @@ class WorldBibleStorage:
             logger.error(f"加载角色失败: {e}")
             return Characters()
     
-    def save_characters(self, characters: Characters, create_version: bool = True):
-        """保存角色"""
+    def save_characters(self, characters: Characters, create_version: bool = True, sync_vector: bool = False):
+        """保存角色
+        
+        Args:
+            sync_vector: 是否同步向量索引。默认 False。
+                字段编辑时设为 False（避免调用 Embedding API）；
+                全量重建时设为 True。
+        """
         characters_file = self.wb_dir / "characters.json"
         
         try:
@@ -151,7 +156,11 @@ class WorldBibleStorage:
             with open(characters_file, "w", encoding="utf-8") as f:
                 json.dump(characters.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            self._sync_vector_index_async("characters", characters)
+            if sync_vector:
+                from app.services.async_task_service import get_async_task_service
+                get_async_task_service().enqueue_wb_vector_sync(
+                    str(self.project_path), "characters", characters
+                )
             
             logger.info(f"保存角色成功: {characters_file}")
         except Exception as e:
@@ -175,8 +184,12 @@ class WorldBibleStorage:
             logger.error(f"加载矛盾失败: {e}")
             return Conflicts()
     
-    def save_conflicts(self, conflicts: Conflicts, create_version: bool = True):
-        """保存矛盾"""
+    def save_conflicts(self, conflicts: Conflicts, create_version: bool = True, sync_vector: bool = False):
+        """保存矛盾
+        
+        Args:
+            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
+        """
         conflicts_file = self.wb_dir / "conflicts.json"
         
         try:
@@ -189,7 +202,11 @@ class WorldBibleStorage:
             with open(conflicts_file, "w", encoding="utf-8") as f:
                 json.dump(conflicts.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            self._sync_vector_index_async("conflicts", conflicts)
+            if sync_vector:
+                from app.services.async_task_service import get_async_task_service
+                get_async_task_service().enqueue_wb_vector_sync(
+                    str(self.project_path), "conflicts", conflicts
+                )
             
             logger.info(f"保存矛盾成功: {conflicts_file}")
         except Exception as e:
@@ -213,8 +230,12 @@ class WorldBibleStorage:
             logger.error(f"加载伏笔失败: {e}")
             return ForeshadowingCollection()
     
-    def save_foreshadowing(self, foreshadowing: ForeshadowingCollection, create_version: bool = True):
-        """保存伏笔"""
+    def save_foreshadowing(self, foreshadowing: ForeshadowingCollection, create_version: bool = True, sync_vector: bool = False):
+        """保存伏笔
+        
+        Args:
+            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
+        """
         foreshadowing_file = self.wb_dir / "foreshadowing.json"
         
         try:
@@ -227,7 +248,11 @@ class WorldBibleStorage:
             with open(foreshadowing_file, "w", encoding="utf-8") as f:
                 json.dump(foreshadowing.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            self._sync_vector_index_async("foreshadowing", foreshadowing)
+            if sync_vector:
+                from app.services.async_task_service import get_async_task_service
+                get_async_task_service().enqueue_wb_vector_sync(
+                    str(self.project_path), "foreshadowing", foreshadowing
+                )
             
             logger.info(f"保存伏笔成功: {foreshadowing_file}")
         except Exception as e:
@@ -251,8 +276,12 @@ class WorldBibleStorage:
             logger.error(f"加载设定失败: {e}")
             return Worldbuilding()
     
-    def save_worldbuilding(self, worldbuilding: Worldbuilding, create_version: bool = True):
-        """保存设定"""
+    def save_worldbuilding(self, worldbuilding: Worldbuilding, create_version: bool = True, sync_vector: bool = False):
+        """保存设定
+        
+        Args:
+            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
+        """
         worldbuilding_file = self.wb_dir / "worldbuilding.json"
         
         try:
@@ -265,40 +294,17 @@ class WorldBibleStorage:
             with open(worldbuilding_file, "w", encoding="utf-8") as f:
                 json.dump(worldbuilding.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            self._sync_vector_index_async("worldbuilding", worldbuilding)
+            if sync_vector:
+                from app.services.async_task_service import get_async_task_service
+                get_async_task_service().enqueue_wb_vector_sync(
+                    str(self.project_path), "worldbuilding", worldbuilding
+                )
             
             logger.info(f"保存设定成功: {worldbuilding_file}")
         except Exception as e:
             logger.error(f"保存设定失败: {e}")
             raise
     
-    def _sync_vector_index_async(self, module: str, data: Any):
-        """异步同步用户维护数据到 LnVectorIndex（不阻塞主保存流程）"""
-        try:
-            from app.services.summary.ln_vector_index import LnVectorIndex
-
-            async def _sync():
-                try:
-                    ln_vec = LnVectorIndex(self.project_path)
-                    if module == "characters":
-                        await ln_vec.index_wb_characters(data)
-                    elif module == "conflicts":
-                        await ln_vec.index_wb_conflicts(data)
-                    elif module == "foreshadowing":
-                        await ln_vec.index_wb_foreshadowing(data)
-                    elif module == "worldbuilding":
-                        await ln_vec.index_wb_worldbuilding(data)
-                except Exception as e:
-                    logger.warning(f"WB 向量同步失败 [{module}]: {e}")
-
-            try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(_sync())
-            except RuntimeError:
-                asyncio.run(_sync())
-        except Exception as e:
-            logger.warning(f"初始化 WB 向量同步失败 [{module}]: {e}")
-
     # ==================== 版本控制 ====================
     
     def _create_version(self, module: str):
