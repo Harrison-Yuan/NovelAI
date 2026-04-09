@@ -39,6 +39,10 @@ from app.langgraph_agent.smart_context_loader import (
     build_results_section_compressed,
     detect_task_type,
 )
+# 🔥 新增：上下文预算监控（AutoCompact + 熔断）
+from app.langgraph_agent.context_budget_monitor import get_context_budget_monitor
+# 🔥 跨会话记忆注入
+from app.services.agent_memory.memory_store import get_memory_summary
 
 logger = get_logger(__name__)
 
@@ -156,14 +160,28 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
     if hierarchical_context.get("L2_project"):
         context_sections.append(hierarchical_context["L2_project"])
     
-    # 🔥 可用上下文工具列表（动态生成，与 CONTEXT_NEED_TOOL_MAP 保持同步）
+    # 🔥 可用上下文工具列表（按 scenario 延迟注入 Top-5，参考 ClaudeCode lazy tool loading）
     from app.langgraph_agent.subagents.scenario_config import CONTEXT_NEED_TOOL_MAP, CONTEXT_CATEGORY_LABELS
-    context_tool_lines = "\n".join(
-        f"- `{k}`: {v.get('description', CONTEXT_CATEGORY_LABELS.get(k, k))}"
-        for k, v in CONTEXT_NEED_TOOL_MAP.items()
-    )
+    from app.langgraph_agent.smart_context_loader import get_top_tools_for_scenario
+
+    # 从 runtime 读取当前 scenario（Supervisor 第一次调用时可能为 None）
+    current_scenario = state.get("runtime", {}).get("scenario")
+    top_tools = get_top_tools_for_scenario(current_scenario, CONTEXT_NEED_TOOL_MAP, top_k=5)
+
+    if top_tools:
+        context_tool_lines = "\n".join(
+            f"- `{k}`: {v.get('description', CONTEXT_CATEGORY_LABELS.get(k, k))}"
+            for k, v in top_tools.items()
+        )
+        total_tools = len(CONTEXT_NEED_TOOL_MAP)
+        shown_tools = len(top_tools)
+        tool_note = f"（当前场景 `{current_scenario or '通用'}` 最相关 {shown_tools}/{total_tools} 个）"
+    else:
+        context_tool_lines = "（当前场景无需声明上下文工具）"
+        tool_note = ""
+
     available_context_tools = f"""\
-## 🛠️ 可用的上下文工具
+## 🛠️ 可用的上下文工具 {tool_note}
 
 当你调度 Worker 时，可以声明 `context_needs`，系统会自动并发预填充：
 
@@ -191,6 +209,12 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
         chapter_info = f"\n## 📊 章节信息\n当前作品共 **{total_chapters}** 章。\n"
         chapter_info += "> 如果用户要操作的章节号 > 当前总章节数，说明是**创建新章节**，不需要对新章节做 consistency_check。\n"
     
+    # 🔥 跨会话记忆注入
+    memory_summary = get_memory_summary()   # 默认从 project_context 获取项目路径
+    memory_section = ""
+    if memory_summary:
+        memory_section = f"\n## 🧠 创作记忆（上次会话遗留）\n{memory_summary}\n"
+
     # 组装完整 prompt
     context_text = '\n\n'.join(context_sections)
     
@@ -199,7 +223,7 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 {available_context_tools}
 
 {chapter_info}
-
+{memory_section}
 ## 📋 当前任务
 **用户需求**: {user_input}
 **任务类型**: {task_type}
@@ -481,6 +505,18 @@ async def supervisor_node(
         logger.info("🔀 切换到 EXECUTION 模式")
         core["work_mode"] = WorkMode.EXECUTION.value
     
+    # 🔥 新增：上下文预算检查（ClaudeCode AutoCompact 等价）
+    # 在分层加载之前先检查 token 占用，按需触发 MicroCompact / AutoCompact
+    try:
+        monitor = get_context_budget_monitor()
+        state, compacted = await monitor.check_and_compact(state)
+        if compacted:
+            # 刷新 core 引用（压缩后 state 可能已更新）
+            core = state["core"]
+            logger.info("🗃️ 上下文压缩完成，继续决策")
+    except Exception as e:
+        logger.warning(f"⚠️ ContextBudgetMonitor 失败（非关键）: {e}")
+
     # 🔥 新增：分层加载上下文（智能按需加载）
     hierarchical_context = await load_hierarchical_context(state)
     

@@ -468,3 +468,70 @@ def build_results_section_compressed(state: AgentState, max_tokens: int = 1200) 
     
     return result
 
+
+# ==================== 工具按 Scenario 延迟注入（参考 ClaudeCode 延迟加载策略）====================
+
+# Scenario → 最相关工具的优先级列表（Top-5）
+_SCENARIO_TOOL_PRIORITY: Dict[str, list] = {
+    "worldbuilding": ["world_settings", "character_states", "novel_outline", "plot_events", "active_conflicts"],
+    "character":     ["character_states", "world_settings", "active_conflicts", "plot_events", "prev_chapters_l1"],
+    "outline":       ["novel_outline", "prev_chapters_l1", "character_states", "plot_events", "world_settings"],
+    "expand":        ["latest_chapter_tail", "prev_chapters_l1", "character_states", "active_conflicts", "novel_outline"],
+    "unblock":       ["latest_chapter_tail", "character_states", "active_conflicts", "novel_outline", "plot_events"],
+    "knowledge":     ["world_settings", "character_states", "plot_events", "novel_outline", "prev_chapters_l1"],
+    "debug":         ["plot_events", "character_states", "world_settings", "prev_chapters_l1", "novel_outline"],
+    "polish":        ["latest_chapter_tail", "character_states", "world_settings", "prev_chapters_l1", "current_chapter_l1"],
+    "proofread":     ["current_chapter_l1", "latest_chapter_tail", "prev_chapters_l1", "character_states", "world_settings"],
+    "companion":     [],
+    "reader":        ["latest_chapter_tail", "prev_chapters_l1", "character_states", "novel_outline", "plot_events"],
+    "marketing":     ["novel_outline", "character_states", "latest_chapter_tail", "world_settings", "plot_events"],
+}
+
+_DEFAULT_TOOLS = ["latest_chapter_tail", "character_states", "novel_outline", "prev_chapters_l1", "world_settings"]
+
+
+def get_top_tools_for_scenario(
+    scenario: Optional[str],
+    all_tools: dict,
+    top_k: int = 5
+) -> dict:
+    """根据当前 scenario 返回最相关的工具子集（延迟加载）
+
+    参考 ClaudeCode 的 lazy tool loading：初始只暴露最相关工具，减少 Supervisor prompt token。
+    NovelAI 适配：15+ context_needs 工具按 scenario 只展示 Top-5。
+
+    Args:
+        scenario: 当前场景类型（12个之一），None 时使用默认工具集
+        all_tools: 完整工具字典 {tool_key: tool_config}（来自 CONTEXT_NEED_TOOL_MAP）
+        top_k: 每个 scenario 展示的工具数量
+
+    Returns:
+        筛选后的工具子集字典
+    """
+    if not all_tools:
+        return {}
+
+    priority_keys = _SCENARIO_TOOL_PRIORITY.get(scenario or "", _DEFAULT_TOOLS)
+
+    if not priority_keys:
+        logger.debug(f"🔧 scenario={scenario}: 无需上下文工具")
+        return {}
+
+    result = {}
+    for key in priority_keys[:top_k]:
+        if key in all_tools:
+            result[key] = all_tools[key]
+
+    # 不足 3 个时从全量补充
+    if len(result) < min(3, len(all_tools)):
+        for key, val in all_tools.items():
+            if key not in result:
+                result[key] = val
+            if len(result) >= top_k:
+                break
+
+    logger.debug(
+        f"🔧 工具延迟注入: scenario={scenario}, "
+        f"展示 {len(result)}/{len(all_tools)} 个工具"
+    )
+    return result

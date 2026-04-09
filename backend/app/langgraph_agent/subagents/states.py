@@ -40,6 +40,7 @@ class LoreKeeperState(TypedDict, total=False):
     needs_more: bool                   # 是否需要更多查询
     iteration: int                     # ReAct 循环次数
     max_iterations: int                # 最大循环次数
+    max_tool_calls: int                # 🔥 硬上限：工具调用总次数（默认 9 = 3轮×3步）
     
     # 输出
     final_result: str          # 最终汇总结果（回写到主图 lore_scratchpad）

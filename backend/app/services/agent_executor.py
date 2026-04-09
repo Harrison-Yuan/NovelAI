@@ -381,6 +381,40 @@ class AgentExecutor:
             except Exception as cleanup_error:
                 logger.warning(f"Token tracker cleanup error: {cleanup_error}")
             cancel_mgr.cleanup(session_id)
+
+            # 🔥 跨会话记忆：记录会话快照 + 触发后台整合
+            try:
+                from app.services.agent_memory.session_recorder import record_session_snapshot
+                from app.services.agent_memory.consolidator import try_consolidate
+
+                # 获取最终 state 用于快照提取
+                _final_state = {}
+                try:
+                    _final_state = (await graph.aget_state(config)).values or {}
+                except Exception:
+                    pass
+
+                _token_stats_dict = {}
+                try:
+                    _ts = get_token_tracker().get_stats(session_id)
+                    _token_stats_dict = {
+                        "total_tokens": _ts.total_tokens,
+                        "completion_tokens": _ts.completion_tokens,
+                    }
+                except Exception:
+                    pass
+
+                # 同步写快照（轻量，不阻塞）
+                record_session_snapshot(
+                    session_id=session_id,
+                    state=_final_state,
+                    token_stats=_token_stats_dict,
+                )
+
+                # 后台触发整合（不阻塞主流程）
+                asyncio.create_task(try_consolidate())
+            except Exception as mem_err:
+                logger.debug(f"记忆钩子执行失败（非致命）: {mem_err}")
     
     async def _parse_and_callback(self, event_str: str, callback: callable):
         """解析 SSE 事件字符串并调用回调"""

@@ -221,6 +221,10 @@ class CoreState(TypedDict, total=False):
     pending_task_index: Optional[int]
     task_review_action: Optional[str]
 
+    # 🔥 上下文管理：AutoCompact + 熔断
+    compact_failures: int          # 连续压缩失败次数（熔断计数器）
+    results_compact_summary: str   # AutoCompact 嫹 subagent_results 生成的摘要
+
 
 class HistoricalState(TypedDict, total=False):
     """
@@ -493,7 +497,11 @@ def create_initial_state(
             # [DEPRECATED] 任务级审核
             pending_task_review=False,
             pending_task_index=None,
-            task_review_action=None
+            task_review_action=None,
+
+            # 🔥 上下文管理 - AutoCompact + 熔断
+            compact_failures=0,
+            results_compact_summary="",
         ),
         runtime=RuntimeState(
             # 控制标志

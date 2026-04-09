@@ -67,6 +67,13 @@ from app.langgraph_agent.subagents.context_prefiller import (
 from app.langgraph_agent.result_materializer import ResultMaterializer
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.langgraph_agent.task_state_manager import get_task_state_manager
+# 🔥 子图隔离工具
+from app.langgraph_agent.subagents.isolation_utils import (
+    sanitize_novel_context_for_subagent,
+    truncate_lore_context,
+    trim_subagent_result_for_checkpoint,
+    wrap_with_timeout,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -251,12 +258,17 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
                 logger.warning(f"⚠️ 章节存在性检查失败: {e}，继续执行 consistency_check")
     
     try:
+        # 🔥 雔离防护 1：净化 novel_context，只保留 LoreKeeper 真正需要的字段
+        safe_novel_context = sanitize_novel_context_for_subagent(
+            core.get("novel_context", {}), "LoreKeeper"
+        )
+
         # 主图 → 子图状态转换
         subgraph_input = {
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
-            "novel_context": core.get("novel_context", {}),
+            "novel_context": safe_novel_context,   # 🔥 净化后的小 dict
             "scenario": scenario,
             "chapter_meta": chapter_meta,
             "query_plan": [],
@@ -265,22 +277,26 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "needs_more": False,
             "iteration": 0,
             "max_iterations": 3,
+            "max_tool_calls": 9,    # 🔥 硬上限：最多 9 次工具调用
             "final_result": ""
         }
         
-        # 调用子图
+        # 🔥 雔离防护 2：超时硬上限包装
         graph = get_lore_keeper_graph()
-        result = await graph.with_config(
-            run_name=f"LoreKeeper - {instruction[:50]}",
-            tags=["subagent", "lore_keeper", "query", f"work_{core.get('work_id', 'unknown')}"],
-            metadata={
-                "subagent_type": "query",
-                "work_id": core.get("work_id", ""),
-                "user_id": core.get("user_id", ""),
-                "instruction": instruction[:200],
-                "scenario": scenario,
-            }
-        ).ainvoke(subgraph_input)
+        result = await wrap_with_timeout(
+            graph.with_config(
+                run_name=f"LoreKeeper - {instruction[:50]}",
+                tags=["subagent", "lore_keeper", "query", f"work_{core.get('work_id', 'unknown')}"],
+                metadata={
+                    "subagent_type": "query",
+                    "work_id": core.get("work_id", ""),
+                    "user_id": core.get("user_id", ""),
+                    "instruction": instruction[:200],
+                    "scenario": scenario,
+                }
+            ).ainvoke(subgraph_input),
+            subagent_name="LoreKeeper",
+        )
         
         final_result = result.get("final_result", "")
         success = bool(final_result and "未找到" not in final_result)
@@ -289,13 +305,15 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         
         # 🔥 子图结果回写主图 scratchpad
         subagent_results = list(core.get("subagent_results", []))
-        subagent_results.append({
+        raw_entry = {
             "worker": "LoreKeeper",
             "type": "query",
             "success": success,
             "result": final_result,
             "summary": final_result[:200]
-        })
+        }
+        # 🔥 雔离防护 3：出口截断大 result，防止 checkpoint 膌胀
+        subagent_results.append(trim_subagent_result_for_checkpoint(raw_entry))
         
         # 🔥 File Index: 只对 consistency_check 物化（普通查询由 output_node 物化，避免重复）
         if scenario == "consistency_check" and final_result and ResultMaterializer().should_materialize(final_result):
@@ -417,7 +435,12 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         logger.warning("⚠️ 无法提取章节ID，生成的内容可能无法写入文件")
     
     try:
-        # 🔥 上下文预填充：若有 context_needs 且 lore_scratchpad 为空
+        # 🔥 雔离防护 1：净化 novel_context
+        safe_novel_context = sanitize_novel_context_for_subagent(
+            core.get("novel_context", {}), "Ghostwriter"
+        )
+
+        # 🔥 雔离防护 2：上下文预填充（如需）
         lore_context = core.get("lore_scratchpad", "")
         if context_needs and not lore_context.strip():
             logger.info(f"🔄 触发上下文预填充: {context_needs}")
@@ -433,6 +456,9 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             )
         elif lore_context.strip():
             logger.info(f"📦 使用已有 lore_scratchpad: {len(lore_context)} 字符")
+
+        # 🔥 雔离防护 2b：截断过大的 lore_context
+        lore_context = truncate_lore_context(lore_context)
         
         # 🔥 使用 content_type 判断模式（不再使用关键词匹配）
         is_outline_mode = (content_type == "outline")
@@ -462,13 +488,13 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
-            "novel_context": core.get("novel_context", {}),
+            "novel_context": safe_novel_context,  # 🔥 净化后的小 dict
             "lore_context": lore_context,
             "outline": outline_content,
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
-            "content_type": content_type,  # 🔥 新增：传递内容类型
-            "draft": "",  # 🔥 始终从空 draft 开始，避免重复输出旧内容
+            "content_type": content_type,
+            "draft": "",
             "critic_score": 0,
             "critic_feedback": "",
             "iteration": 0,
@@ -476,21 +502,25 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "final_result": ""
         }
         
+        # 🔥 雔离防护 3：超时硬上限包装
         graph = get_ghostwriter_graph()
-        result = await graph.with_config(
-            run_name=f"Ghostwriter - {instruction[:50]}",
-            tags=["subagent", "ghostwriter", "generation", f"work_{core.get('work_id', 'unknown')}"],
-            metadata={
-                "subagent_type": "generation",
-                "work_id": core.get("work_id", ""),
-                "user_id": core.get("user_id", ""),
-                "instruction": instruction[:200],
-                "scenario": scenario,
-                "has_lore_context": bool(lore_context),
-                "has_outline": bool(core.get("architect_scratchpad")),
-                "prefilled": bool(context_needs and not core.get("lore_scratchpad", "").strip()),
-            }
-        ).ainvoke(subgraph_input)
+        result = await wrap_with_timeout(
+            graph.with_config(
+                run_name=f"Ghostwriter - {instruction[:50]}",
+                tags=["subagent", "ghostwriter", "generation", f"work_{core.get('work_id', 'unknown')}"],
+                metadata={
+                    "subagent_type": "generation",
+                    "work_id": core.get("work_id", ""),
+                    "user_id": core.get("user_id", ""),
+                    "instruction": instruction[:200],
+                    "scenario": scenario,
+                    "has_lore_context": bool(lore_context),
+                    "has_outline": bool(core.get("architect_scratchpad")),
+                    "prefilled": bool(context_needs and not core.get("lore_scratchpad", "").strip()),
+                }
+            ).ainvoke(subgraph_input),
+            subagent_name="Ghostwriter",
+        )
         
         final_result = result.get("final_result", "")
         score = result.get("critic_score", 0)
@@ -504,7 +534,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         logger.info(f"   {'✅' if success else '❌'} Ghostwriter [{mode_label}] 完成，{len(final_result)} 字符，评分: {score}")
         
         subagent_results = list(core.get("subagent_results", []))
-        subagent_results.append({
+        raw_entry = {
             "worker": "Ghostwriter",
             "type": "outline" if is_outline_mode else "generation",
             "success": success,
@@ -516,7 +546,9 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
                 "mode": mode_label,
             },
             "summary": f"{mode_label}完成，{len(final_result)}字{f'，评分:{score}' if not is_outline_mode else ''}{f', 章节: {chapter_id}' if chapter_id else ''}"
-        })
+        }
+        # 🔥 雔离防护 4：出口截断大 result
+        subagent_results.append(trim_subagent_result_for_checkpoint(raw_entry))
         
         # 🔥 File Index: 物化大结果
         if final_result and ResultMaterializer().should_materialize(final_result):
@@ -578,7 +610,12 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     )
     
     try:
-        # 🔥 上下文预填充
+        # 🔥 雔离防护 1：净化 novel_context
+        safe_novel_context = sanitize_novel_context_for_subagent(
+            core.get("novel_context", {}), "Architect"
+        )
+
+        # 🔥 雔离防护 2：上下文预填充
         lore_context = core.get("lore_scratchpad", "")
         if context_needs and not lore_context.strip():
             logger.info(f"🔄 Architect 触发上下文预填充: {context_needs}")
@@ -589,12 +626,14 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
             )
             lore_context = prefill_result.get("formatted", "")
             logger.info(f"📦 预填充完成: {prefill_result['success_count']}/{prefill_result['total_count']}")
-        
+
+        lore_context = truncate_lore_context(lore_context)  # 🔥 截断
+
         subgraph_input = {
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
-            "novel_context": core.get("novel_context", {}),
+            "novel_context": safe_novel_context,   # 🔥 净化后的小 dict
             "lore_context": lore_context,
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_meta else None,
@@ -602,19 +641,23 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
             "final_result": ""
         }
         
+        # 🔥 超时包装
         graph = get_architect_graph()
-        result = await graph.with_config(
-            run_name=f"Architect - {instruction[:50]}",
-            tags=["subagent", "architect", "editing", f"work_{core.get('work_id', 'unknown')}"],
-            metadata={
-                "subagent_type": "editing",
-                "work_id": core.get("work_id", ""),
-                "user_id": core.get("user_id", ""),
-                "instruction": instruction[:200],
-                "scenario": scenario,
-                "has_lore_context": bool(lore_context),
-            }
-        ).ainvoke(subgraph_input)
+        result = await wrap_with_timeout(
+            graph.with_config(
+                run_name=f"Architect - {instruction[:50]}",
+                tags=["subagent", "architect", "editing", f"work_{core.get('work_id', 'unknown')}"],
+                metadata={
+                    "subagent_type": "editing",
+                    "work_id": core.get("work_id", ""),
+                    "user_id": core.get("user_id", ""),
+                    "instruction": instruction[:200],
+                    "scenario": scenario,
+                    "has_lore_context": bool(lore_context),
+                }
+            ).ainvoke(subgraph_input),
+            subagent_name="Architect",
+        )
         
         final_result = result.get("final_result", "")
         success = bool(final_result)
@@ -622,13 +665,14 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         logger.info(f"   {'✅' if success else '❌'} Architect 子图完成，{len(final_result)} 字符")
         
         subagent_results = list(core.get("subagent_results", []))
-        subagent_results.append({
+        raw_entry = {
             "worker": "Architect",
             "type": "editing",
             "success": success,
             "result": final_result,
             "summary": final_result[:200]
-        })
+        }
+        subagent_results.append(trim_subagent_result_for_checkpoint(raw_entry))  # 🔥 截断
         
         # 🔥 File Index: 物化大结果
         if final_result and ResultMaterializer().should_materialize(final_result):
@@ -706,11 +750,16 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         logger.warning("⚠️ 无法提取章节ID，润色的内容可能无法写入文件")
     
     try:
+        # 🔥 雔离防护：净化 novel_context + 超时包装
+        safe_novel_context = sanitize_novel_context_for_subagent(
+            core.get("novel_context", {}), "Polisher"
+        )
+
         subgraph_input = {
             "instruction": instruction,
             "work_id": core.get("work_id", ""),
             "user_id": core.get("user_id", ""),
-            "novel_context": core.get("novel_context", {}),
+            "novel_context": safe_novel_context,   # 🔥 净化后的小 dict
             "original_text": core.get("draft_scratchpad", ""),
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
@@ -720,18 +769,21 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         }
         
         graph = get_polisher_graph()
-        result = await graph.with_config(
-            run_name=f"Polisher - {instruction[:50]}",
-            tags=["subagent", "polisher", "consistency", f"work_{core.get('work_id', 'unknown')}"],
-            metadata={
-                "subagent_type": "consistency",
-                "work_id": core.get("work_id", ""),
-                "user_id": core.get("user_id", ""),
-                "instruction": instruction[:200],
-                "scenario": scenario,
-                "original_text_length": len(core.get("draft_scratchpad", ""))
-            }
-        ).ainvoke(subgraph_input)
+        result = await wrap_with_timeout(
+            graph.with_config(
+                run_name=f"Polisher - {instruction[:50]}",
+                tags=["subagent", "polisher", "consistency", f"work_{core.get('work_id', 'unknown')}"],
+                metadata={
+                    "subagent_type": "consistency",
+                    "work_id": core.get("work_id", ""),
+                    "user_id": core.get("user_id", ""),
+                    "instruction": instruction[:200],
+                    "scenario": scenario,
+                    "original_text_length": len(core.get("draft_scratchpad", ""))
+                }
+            ).ainvoke(subgraph_input),
+            subagent_name="Polisher",
+        )
         
         final_result = result.get("final_result", "")
         success = bool(final_result)

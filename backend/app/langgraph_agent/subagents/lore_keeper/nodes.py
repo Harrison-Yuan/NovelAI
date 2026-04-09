@@ -165,9 +165,15 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
     logger.info(f"👀 LoreKeeper [observe]: 分析 {len(tool_results)} 条查询结果...")
     await push_log(f"正在分析查询结果（已完成 {len(tool_results)} 条查询）...", log_type="thought", internal_agent="LoreKeeper")
 
-    # 🔥 优化1：达到最大迭代次数，强制完成
+    # 🔥 硬上限 1：达到最大迭代次数，强制完成
     if iteration >= max_iterations:
         logger.warning(f"⚠️ 迭代次数已达上限 ({iteration}/{max_iterations})，强制完成")
+        return {"needs_more": False}
+
+    # 🔥 硬上限 2：工具调用总次数超限（防止 LLM 误判导致无限循环）
+    max_tool_calls = state.get("max_tool_calls", 9)
+    if len(tool_results) >= max_tool_calls:
+        logger.warning(f"⚠️ 工具调用次数已达硬上限 ({len(tool_results)}/{max_tool_calls})，强制完成")
         return {"needs_more": False}
 
     success_count = sum(1 for r in tool_results if r.get("success"))
