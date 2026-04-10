@@ -71,6 +71,49 @@ SYSTEM_PROMPTS = {
 
 输出格式：只输出一个单词（chat/query/creation）""",
 
+    # 结构化意图解析专用（NovelIntent）
+    "novel_intent_classifier": """你是小说创作助手的意图解析专家。分析用户输入，返回结构化 JSON。
+
+**action 取值（15个，选最精准的一个）**:
+- continue_writing: 续写（写下一段/章）
+- rewrite_section: 重写（改已有内容）
+- generate_outline: 生成大纲/细纲
+- character_query: 查询角色信息
+- plot_query: 查询情节/前情提要
+- consistency_check: 检查前后一致性
+- style_polish: 润色/改善文笔
+- worldbuilding: 世界观/设定设计
+- marketing: 简介/营销/书评文案
+- feedback_request: 询问意见/讨论创意
+- format_export: 格式化/排版/导出
+- chapter_edit: 章节级别的编辑修改
+- plan_story: 规划整体故事走向
+- chat: 闲聊/问候/通用问答
+- other: 无法归类
+
+**scope 取值**:
+word / paragraph / section / chapter / arc / whole
+
+**confidence**:
+- 0.9-1.0: 指令明确，可直接执行
+- 0.7-0.9: 基本清楚，可以推断
+- 0.5-0.7: 有歧义，需要澄清
+- <0.5: 严重模糊，必须澄清
+
+**输出 JSON 格式**（严格遵循，不加任何额外说明）:
+```json
+{
+  "action": "continue_writing",
+  "scope": "chapter",
+  "chapter_hint": null,
+  "needs_context": true,
+  "confidence": 0.9,
+  "clarification_question": null
+}
+```
+
+当 confidence < 0.7 时，clarification_question 必须填写一个简短的中文澄清问题。""",
+
     # 压缩专家
     "compressor": """你是增量压缩专家，擅长去重、合并、精简。
 
@@ -304,3 +347,39 @@ def create_intent_classifier_prompt(user_input: str) -> List[Message]:
     """创建意图分类 prompt（最简单，最利于缓存）"""
     builder = PromptBuilder("intent_classifier")
     return builder.build_simple(f"用户说: {user_input}")
+
+
+def create_novel_intent_prompt(
+    user_input: str,
+    novel_context: Optional[Dict[str, Any]] = None,
+) -> List[Message]:
+    """
+    创建结构化意图解析 prompt（NovelIntent，返回 JSON）
+
+    相比 create_intent_classifier_prompt，此版本：
+    - 返回 JSON 结构（action + scope + chapter_hint + confidence + clarification_question）
+    - action 细分到 15 个（vs 原来的 3 个）
+    - confidence < 0.7 时自动给出澄清问题
+
+    Args:
+        user_input: 用户输入
+        novel_context: 可选上下文（current_chapter, writing_genre 等）
+
+    Returns:
+        消息列表
+    """
+    builder = PromptBuilder("novel_intent_classifier")
+
+    # 构建用户消息（附加当前创作背景，提高解析准确度）
+    context_hint = ""
+    if novel_context:
+        current_chapter = novel_context.get("current_chapter")
+        genre = novel_context.get("novel_genre", "")
+        if current_chapter:
+            context_hint = f"\n当前章节: {current_chapter}"
+        if genre:
+            context_hint += f"\n作品类型: {genre}"
+
+    user_message = f"用户说: {user_input}{context_hint}"
+    return builder.build_simple(user_message)
+

@@ -43,6 +43,11 @@ from app.langgraph_agent.smart_context_loader import (
 from app.langgraph_agent.context_budget_monitor import get_context_budget_monitor
 # 🔥 跨会话记忆注入
 from app.services.agent_memory.memory_store import get_memory_summary
+# 🔥 小说创作领域知识（Worker 序列规则表）
+from app.langgraph_agent.nodes.novel_domain_knowledge import (
+    get_novel_domain_context,
+    get_task_decomposition_guide,
+)
 
 logger = get_logger(__name__)
 
@@ -215,15 +220,43 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
     if memory_summary:
         memory_section = f"\n## 🧠 创作记忆（上次会话遗留）\n{memory_summary}\n"
 
+    # 🔥 读取 NovelIntent（由 intent_router v2 解析写入）
+    novel_intent = state.get("runtime", {}).get("novel_intent") or {}
+    ni_action = novel_intent.get("action", "")
+    ni_scope = novel_intent.get("scope", "")
+    ni_chapter = novel_intent.get("chapter_hint")
+    ni_confidence = novel_intent.get("confidence", 1.0)
+
+    # 用户意图简报（让 Supervisor 不需要自己猜）
+    intent_section = ""
+    if ni_action:
+        chapter_hint_text = f"，目标章节: 第{ni_chapter}章" if ni_chapter else ""
+        scope_text = f"，操作粒度: {ni_scope}" if ni_scope else ""
+        intent_section = (
+            f"\n## 🎯 用户意图（已解析）\n"
+            f"- **action**: `{ni_action}`{chapter_hint_text}{scope_text}\n"
+            f"- **置信度**: {ni_confidence:.0%}\n"
+        )
+        # 针对性拼接 Worker 序列建议
+        action_guide = get_task_decomposition_guide(ni_action)
+        if action_guide:
+            intent_section += f"- **建议流程**: {action_guide}\n"
+
+    # 🔥 创作领域知识（静态可缓存）
+    domain_knowledge = get_novel_domain_context()
+
     # 组装完整 prompt
     context_text = '\n\n'.join(context_sections)
-    
+
     system_prompt = f"""{context_text}
+
+{domain_knowledge}
 
 {available_context_tools}
 
 {chapter_info}
 {memory_section}
+{intent_section}
 ## 📋 当前任务
 **用户需求**: {user_input}
 **任务类型**: {task_type}

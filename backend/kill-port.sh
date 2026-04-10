@@ -22,12 +22,6 @@ if ! lsof -i :${PORT} >/dev/null 2>&1; then
   exit 0
 fi
 
-echo -e "${YELLOW}⚠️  检测到端口 ${PORT} 被占用${NC}"
-echo ""
-echo "占用进程信息:"
-lsof -i :${PORT}
-echo ""
-
 # 获取占用端口的进程 PID
 PIDS=$(lsof -ti:${PORT})
 
@@ -36,24 +30,26 @@ if [ -z "$PIDS" ]; then
   exit 0
 fi
 
-echo -e "${YELLOW}🧹 正在清理端口 ${PORT}...${NC}"
-echo "杀死进程: $PIDS"
+echo -e "${YELLOW}⚠️  端口 ${PORT} 被占用，正在自动清理...${NC}"
 
-# 杀死进程
-kill -9 $PIDS 2>/dev/null
+# 先尝试 SIGTERM（优雅退出）
+kill -15 $PIDS 2>/dev/null
+sleep 1
 
-# 等待进程完全退出
-sleep 2
-
-# 再次检查
+# 再次检查，若还在则强制 SIGKILL
 if lsof -i :${PORT} >/dev/null 2>&1; then
-  echo -e "${RED}❌ 端口清理失败${NC}"
-  echo ""
-  echo "请手动执行:"
-  echo "  kill -9 \$(lsof -ti:${PORT})"
-  exit 1
-else
-  echo -e "${GREEN}✅ 端口已成功清理${NC}"
-  exit 0
+  kill -9 $PIDS 2>/dev/null
 fi
 
+# 循环等待端口释放（最多 3 秒）
+for i in 1 2 3; do
+  sleep 1
+  if ! lsof -i :${PORT} >/dev/null 2>&1; then
+    echo -e "${GREEN}✅ 端口 ${PORT} 已成功清理${NC}"
+    exit 0
+  fi
+done
+
+# 超时：端口可能处于 TIME_WAIT 状态，不阻断启动
+echo -e "${YELLOW}⚠️  端口 ${PORT} 进程已终止，等待系统回收（TIME_WAIT），继续启动...${NC}"
+exit 0

@@ -43,8 +43,6 @@ if ! command -v uv &> /dev/null; then
 fi
 echo -e "${GREEN}  ✅ uv: $(uv --version)${NC}"
 
-echo -e "${GREEN}  ✅ uv: $(uv --version)${NC}"
-
 # 限制线程数（使用一半核心）
 if [[ "$OSTYPE" == "darwin"* ]]; then
     CORES=$(sysctl -n hw.ncpu)
@@ -110,14 +108,18 @@ echo -e "${BLUE}📦 同步项目依赖...${NC}"
 uv sync
 echo ""
 
-# 修复 greenlet 兼容性问题（macOS ARM64）
-echo -e "${BLUE}🔧 修复 greenlet 兼容性...${NC}"
-if uv pip install --reinstall greenlet --no-binary greenlet > /dev/null 2>&1; then
-    echo -e "${GREEN}  ✅ greenlet 已从源码重新编译${NC}"
-else
-    echo -e "${YELLOW}  ⚠️  greenlet 重新编译失败，尝试继续...${NC}"
+# greenlet 必须在 uv sync 之后从源码重编译（macOS ARM64）
+# 原因：uv sync 每次都会把二进制 wheel 装回来，但 ARM64 需要源码编译版本
+if [[ "$OSTYPE" == "darwin"* ]] && [[ "$(uname -m)" == "arm64" ]]; then
+  echo -e "${BLUE}🔧 修复 greenlet ARM64 兼容性...${NC}"
+  if uv pip install --reinstall greenlet --no-binary greenlet > /dev/null 2>&1; then
+    echo -e "${GREEN}  ✅ greenlet ARM64 版本就绪${NC}"
+  else
+    echo -e "${YELLOW}  ⚠️  greenlet 重编译失败，尝试继续...${NC}"
+  fi
+  echo ""
 fi
-echo ""
+
 
 # 自动执行数据库迁移
 echo -e "${BLUE}📊 执行数据库迁移...${NC}"
@@ -165,25 +167,25 @@ echo ""
 echo -e "${BLUE}════════════════════════════════════════════${NC}"
 echo ""
 
-# 检查并清理端口占用
+# ============================================
+# 端口清理（自动，失败不阻断启动）
+# ============================================
 BACKEND_PORT=8888
 KILL_PORT_SCRIPT="$(dirname "$0")/kill-port.sh"
 
-# 调用端口清理脚本
 if [ -f "$KILL_PORT_SCRIPT" ]; then
-  "$KILL_PORT_SCRIPT" ${BACKEND_PORT}
-  if [ $? -ne 0 ]; then
-    echo -e "${RED}❌ 端口清理失败，请手动执行:${NC}"
-    echo "  ./kill-port.sh ${BACKEND_PORT}"
-    echo "或"
-    echo "  kill -9 \$(lsof -ti:${BACKEND_PORT})"
-    exit 1
-  fi
+  # 使用专用脚本清理（失败会警告但不 exit）
+  "$KILL_PORT_SCRIPT" ${BACKEND_PORT} || true
   echo ""
 else
-  echo -e "${YELLOW}⚠️  端口清理脚本不存在: ${KILL_PORT_SCRIPT}${NC}"
-  echo "端口占用时请手动执行:"
-  echo "  kill -9 \$(lsof -ti:${BACKEND_PORT})"
+  # 内联清理（脚本不存在时的兜底）
+  PIDS=$(lsof -ti:${BACKEND_PORT} 2>/dev/null || true)
+  if [ -n "$PIDS" ]; then
+    echo -e "${YELLOW}⚠️  端口 ${BACKEND_PORT} 被占用，正在自动清理...${NC}"
+    kill -9 $PIDS 2>/dev/null || true
+    sleep 1
+    echo -e "${GREEN}✅ 已尝试清理端口${NC}"
+  fi
   echo ""
 fi
 
@@ -195,19 +197,19 @@ AUTH_SERVICE_DIR="$PROJECT_ROOT/auth-service"
 
 echo -e "${BLUE}🚀 检查认证服务端口...${NC}"
 if [ -f "$KILL_PORT_SCRIPT" ]; then
-  "$KILL_PORT_SCRIPT" ${AUTH_PORT}
+  "$KILL_PORT_SCRIPT" ${AUTH_PORT} || true
 fi
 
 if [ -d "$AUTH_SERVICE_DIR" ]; then
     echo -e "${GREEN}🚀 启动认证服务 (后台)...${NC}"
     mkdir -p "$AUTH_SERVICE_DIR/logs"
-    
+
     # 在后台启动认证服务
     (cd "$AUTH_SERVICE_DIR" && ENV=development AINOVEL_DATABASE_TYPE=sqlite uv run uvicorn app.main:app --host 0.0.0.0 --port $AUTH_PORT) > "$AUTH_SERVICE_DIR/logs/embedded.log" 2>&1 &
     AUTH_PID=$!
-    
+
     echo -e "${GREEN}  ✅ Auth Service 已启动 (PID: $AUTH_PID)${NC}"
-    
+
     # 确保退出时清理所有子进程
     trap "kill $AUTH_PID 2>/dev/null; exit" INT TERM EXIT
 else
@@ -215,7 +217,6 @@ else
 fi
 
 echo ""
-
 
 # 启动后端服务
 echo -e "${GREEN}🚀 启动后端服务...${NC}"

@@ -265,8 +265,10 @@ class RuntimeState(TypedDict, total=False):
     needs_replan: bool
     replan_reason: Optional[str]
     needs_clarification: bool
-    intent: Optional[str]  # 当前意图
+    intent: Optional[str]  # 当前意图（legacy: chat/query/creation）
+    novel_intent: Optional[Dict[str, Any]]  # 🔥 结构化意图（NovelIntent dict，含 action/scope/confidence）
     
+
     # ==================== Supervisor 架构 ====================
     supervisor_decision: Optional[str]  # Supervisor 决策的下一个 Worker
     current_subagent: Optional[str]  # 当前 Subagent 类型
