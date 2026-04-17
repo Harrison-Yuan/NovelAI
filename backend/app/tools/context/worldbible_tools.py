@@ -141,6 +141,24 @@ async def get_world_bible_context_tool(
                 context_parts.extend(arc_lines)
                 data["arcs"] = [{"unit_id": a.unit_id, "summary": a.summary} for a in arcs]
 
+        # 5. 从 WorldBibleStorage 补充角色名单 + 力量体系（轻量级摘要）
+        try:
+            from app.services.world_bible.storage import WorldBibleStorage
+            wb_storage = WorldBibleStorage(Path(project_path))
+            # 角色姓名列表（仅列名，详细档案由 world_bible_characters 负责）
+            chars_data = wb_storage.load_characters()
+            if chars_data.characters:
+                char_names = "、".join(c.name for c in chars_data.characters[:15])
+                context_parts.append(f"\n## 已设定角色（共{len(chars_data.characters)}个）\n{char_names}")
+                data["wb_character_count"] = len(chars_data.characters)
+            # 力量体系名称（仅列名）
+            wb_data = wb_storage.load_worldbuilding()
+            if wb_data.power_systems:
+                ps_names = "、".join(ps.name for ps in wb_data.power_systems[:5])
+                context_parts.append(f"\n## 力量体系\n{ps_names}")
+        except Exception as _wb_err:
+            logger.debug(f"补充 World Bible 摘要失败（非关键）: {_wb_err}")
+
         # 组装结果
         context_text = "\n".join(context_parts)
         logger.info(f"✅ 全局上下文生成完成: {len(context_text)} 字符")
@@ -155,3 +173,4 @@ async def get_world_bible_context_tool(
     except Exception as e:
         logger.error(f"❌ 获取全局上下文失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"获取全局上下文失败: {str(e)}")
+

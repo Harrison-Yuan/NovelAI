@@ -277,6 +277,8 @@ class RuntimeState(TypedDict, total=False):
     scenario: Optional[str]          # 场景类型
     chapter_meta: Optional[Dict[str, Any]]  # 章节元数据
     context_needs: Optional[List[str]]  # 上下文需求列表
+    content_type: Optional[str]       # 内容类型：outline/draft/polish
+    writing_spec: Optional[Dict[str, Any]]  # 🔥 结构化写作规格（WritingSpec）
 
 
 class MetricsState(TypedDict, total=False):

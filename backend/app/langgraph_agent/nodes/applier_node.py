@@ -115,11 +115,29 @@ async def applier_node(
     )
     logger.info(f"✅ 最终响应: {final_response}")
 
-    # 🔥 推送元数据（携带章节写入信息以便前端刷新）
-    await push_metadata(
-        success=True,
-        chapter_written=chapter_written_meta,
-    )
+    # 🔥 [Harness] 推送结构化 metadata 事件（对应 Claurst Structured ContentBlocks）
+    # 携带 file_written/chapter_id/word_count/backup_version，
+    # 激活前端 AgentMessageCard L1 区域的章节写入摘要。
+    if chapter_written_meta:
+        chapter_id = chapter_written_meta.get("chapter_id", "")
+        word_count = chapter_written_meta.get("word_count", 0)
+        # ide_result 中含 backup_version（ChapterVersionManager 写入前备份的版本号）
+        backup_version = ide_result.get("backup_version")
+        await push_metadata(
+            success=True,
+            file_written=f"chapters/{chapter_id}.md",
+            chapter_id=chapter_id,
+            extra={
+                "word_count": word_count,
+                "backup_version": backup_version,   # 前端可据此渲染"回滚"入口
+            },
+            chapter_written=chapter_written_meta,
+        )
+    else:
+        await push_metadata(
+            success=True,
+            chapter_written=None,
+        )
 
     return update_core(
         state,

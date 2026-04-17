@@ -113,9 +113,27 @@ async def _write_chapter_fn(
             success=False,
             error="项目未打开，无法写入章节"
         )
-    
+
     chapters_dir = project_path / "chapters"
     chapter_file = chapters_dir / f"{chapter_id}.md"
+
+    # 🔥 [Harness] 路径沙盒校验（Path Sandbox）
+    # 不依赖 chapter_id 格式，通过 resolve() 解析绝对路径后
+    # 检查最终路径是否在 chapters/ 目录边界内，防止路径穿越攻击。
+    try:
+        resolved_file = chapter_file.resolve()
+        resolved_chapters_dir = chapters_dir.resolve()
+        if not str(resolved_file).startswith(str(resolved_chapters_dir) + "/"):
+            logger.error(
+                f"❌ [PathSandbox] 路径越界拒绝: chapter_id={chapter_id!r} "
+                f"→ {resolved_file} 超出 {resolved_chapters_dir}"
+            )
+            return ToolResult(
+                success=False,
+                error=f"[PathSandbox] 非法路径：chapter_id {chapter_id!r} 解析后超出项目 chapters/ 目录边界。"
+            )
+    except Exception as path_err:
+        return ToolResult(success=False, error=f"路径解析失败: {path_err}")
     
     version_mgr = ChapterVersionManager(project_path)
     writer = ChapterWriter()

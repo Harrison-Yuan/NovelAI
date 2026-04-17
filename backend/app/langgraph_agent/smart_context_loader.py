@@ -430,43 +430,69 @@ def select_relevant_scratchpads(state: AgentState, task_type: str) -> str:
 
 
 def build_results_section_compressed(state: AgentState, max_tokens: int = 1200) -> str:
-    """构建结果历史（动态压缩）"""
-    subagent_results = state["core"].get("subagent_results", [])
+    """构建结果历史（动态压缩）
     
+    🔥 [Harness] 参考 Claurst apply_tool_result_budget 机制：
+    对旧的 subagent_results.output 字段做原地截断，防止多轮后
+    Supervisor prompt 因累积的 Worker 输出而持续膨胀。
+    
+    策略：最近 1 条结果完整保留（供 Supervisor 决策）；
+          更早的结果仅保留摘要 summary，output 截断为 200 字符。
+    """
+    subagent_results = state["core"].get("subagent_results", [])
+
     if not subagent_results:
         return ""
-    
-    # 🔥 动态计算可以显示多少个结果
+
+    MAX_RESULT_OUTPUT_CHARS = 200   # 旧结果 output 截断阈值
     max_chars = max_tokens * 4
     current_chars = 0
     results_to_show = []
-    
-    # 从最新的开始
-    for result in reversed(subagent_results):
+    total = len(subagent_results)
+
+    # 从最新的开始（reversed），最近 1 条完整展示，其余截断 output
+    for idx, result in enumerate(reversed(subagent_results)):
         worker = result.get("worker", "Unknown")
         success = result.get("success", False)
         summary = str(result.get("summary", ""))
-        
-        # 估算这个结果的字符数
-        result_str = f"[{worker}] {'✅' if success else '❌'} {truncate_string(summary, 80)}"
+        output = str(result.get("output", ""))
+        is_latest = (idx == 0)  # 最新一条
+
+        if is_latest:
+            # 最新结果：完整展示 summary，output 截断到 400 字符
+            display_output = output[:400] + "…" if len(output) > 400 else output
+            detail = truncate_string(summary, 80)
+            if display_output:
+                detail += f"\n   output: {display_output}"
+        else:
+            # 旧结果：只展示 summary，output 超限替换为占位符
+            detail = truncate_string(summary, 60)
+            if len(output) > MAX_RESULT_OUTPUT_CHARS:
+                detail += f"\n   output: {output[:MAX_RESULT_OUTPUT_CHARS]}…[已截断 {len(output)} 字符]"
+
+        result_str = f"[{worker}] {'✅' if success else '❌'} {detail}"
         result_chars = len(result_str)
-        
+
         if current_chars + result_chars > max_chars:
             break
-        
+
         results_to_show.insert(0, result_str)
         current_chars += result_chars
-    
+
     if not results_to_show:
         return ""
-    
+
     result = "\n## 已完成的工作\n" + "\n".join(
         f"{i}. {r}" for i, r in enumerate(results_to_show, 1)
     )
-    
-    logger.info(f"📊 结果历史: 显示 {len(results_to_show)}/{len(subagent_results)} 个")
-    
+
+    logger.info(
+        f"📊 结果历史: 显示 {len(results_to_show)}/{total} 个"
+        f"（最新1条完整，其余 output 截断至 {MAX_RESULT_OUTPUT_CHARS} 字符）"
+    )
+
     return result
+
 
 
 # ==================== 工具按 Scenario 延迟注入（参考 ClaudeCode 延迟加载策略）====================

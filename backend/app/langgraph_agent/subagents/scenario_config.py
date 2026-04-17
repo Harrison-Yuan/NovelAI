@@ -31,10 +31,13 @@ class Scenario(str, Enum):
     CHARACTER = "character"            # 角色图谱
     OUTLINE = "outline"                # 大纲沙盘
     
-    # 创作期（3个）
+    # 创作期（3个 + 2个新增）
     UNBLOCK = "unblock"                # 卡文破局
     EXPAND = "expand"                  # 细节扩写
     KNOWLEDGE = "knowledge"            # 知识外脑
+    # 🔥 [改造三] 新增最高频的两个创作场景
+    REWRITE = "rewrite"                # 重写已有章节
+    CONTINUATION = "continuation"      # 续写新章节
     
     # 精修期（3个）
     DEBUG = "debug"                    # 逻辑排查
@@ -51,7 +54,7 @@ class Scenario(str, Enum):
 
 SCENARIO_HIERARCHY = {
     "prepare": ["worldbuilding", "character", "outline"],
-    "create": ["unblock", "expand", "knowledge"],
+    "create": ["unblock", "expand", "knowledge", "rewrite", "continuation"],  # 🔥 新增
     "refine": ["debug", "polish", "proofread"],
     "support": ["companion", "reader", "marketing"]
 }
@@ -62,43 +65,66 @@ SCENARIO_HIERARCHY = {
 SCENARIO_DEFAULT_NEEDS: Dict[str, List[str]] = {
     # ========== 筹备期 ==========
     "worldbuilding": [
-        "author_preferences",      # 作者偏好
-        "reference_styles",        # 参考风格
-        "existing_worldview",      # 已有世界观（如果有）
+        "author_preferences",          # 作者偏好
+        "reference_styles",            # 参考风格
+        "existing_worldview",          # 已有世界观（如果有）
+        "world_bible_worldbuilding",   # 🔥 World Bible 设定（力量体系/地点/组织）
     ],
     "character": [
-        "novel_outline",           # 全局大纲
-        "world_settings",          # 世界设定
-        "existing_characters",     # 已有角色
+        "novel_outline",               # 全局大纲
+        "world_settings",              # 世界设定
+        "world_bible_characters",      # 🔥 World Bible 角色档案（替代 existing_characters）
+        "world_bible_worldbuilding",   # 🔥 World Bible 设定
     ],
     "outline": [
-        "novel_concept",           # 小说概念
-        "world_settings",          # 世界设定
-        "character_profiles",      # 角色档案
+        "novel_concept",               # 小说概念
+        "world_settings",              # 世界设定
+        "world_bible_characters",      # 🔥 World Bible 角色档案（替代 character_profiles）
+        "world_bible_worldbuilding",   # 🔥 World Bible 设定
     ],
     
     # ========== 创作期 ==========
     "unblock": [
-        "novel_outline",           # 全局大纲
-        "latest_chapter_tail",     # 最新章节尾部
-        "character_states",        # 角色状态
-        "active_conflicts",        # 活跃矛盾
-        "plot_events",             # 伏笔线索
+        "novel_outline",               # 全局大纲
+        "latest_chapter_tail",         # 最新章节尾部
+        "world_bible_characters",      # 🔥 World Bible 角色档案（主要来源）
+        "active_conflicts",            # 活跃矛盾
+        "plot_events",                 # 伏笔线索
     ],
     "expand": [
-        "current_draft",           # 当前草稿
-        "scene_context",           # 场景上下文
-        "character_states",        # 角色状态
-        "world_settings",          # 世界设定
+        "current_draft",               # 当前草稿
+        "scene_context",               # 场景上下文
+        "world_bible_characters",      # 🔥 World Bible 角色档案
+        "world_settings",              # 世界设定（文风/伏笔/冲突）
+        "world_bible_worldbuilding",   # 🔥 World Bible 设定
     ],
     "knowledge": [],               # 按需查询，不预填充
+
+    # 🔥 [改造三] 重写已有章节（最高频任务）
+    "rewrite": [
+        "novel_outline",              # 全局大纲（了解宏观走向）
+        "current_chapter_full",       # 被重写章节的原文（核心）
+        "prev_chapters_l1",           # 前一章摘要（防止衔接断裂）
+        "latest_chapter_tail",        # 前一章尾部（精确衔接）
+        "world_bible_characters",     # 🔥 World Bible 角色档案（替代 character_states）
+        "world_settings",             # 世界设定（文风/伏笔/冲突）
+    ],
+    # 🔥 [改造三] 续写新章节（第二高频任务）
+    "continuation": [
+        "novel_outline",              # 全局大纲（必须知道全文走向）
+        "latest_chapter_tail",        # 上章尾部（续写第一需求）
+        "prev_chapters_l1",           # 前文摘要
+        "active_conflicts",           # 活跃矛盾（续写要推进）
+        "world_bible_characters",     # 🔥 World Bible 角色档案（替代 character_states）
+    ],
     
     # ========== 精修期 ==========
     "debug": [
-        "novel_outline",           # 全局大纲
-        "all_chapters_summary",    # 全章节摘要
-        "character_timeline",      # 角色时间线
-        "world_settings",          # 世界设定
+        "novel_outline",              # 全局大纲
+        "all_chapters_summary",       # 全章节摘要
+        "character_timeline",         # 角色时间线
+        "world_bible_characters",     # 🔥 World Bible 角色档案
+        "world_settings",             # 世界设定
     ],
     "polish": [
         "current_chapter_full",    # 当前章节全文
@@ -194,7 +220,14 @@ CONTEXT_NEED_TOOL_MAP: Dict[str, Dict[str, Any]] = {
         "tool": "query_graph",
         "params_template": {"query_type": "entities", "query": "已有角色列表"},
         "requires_chapter": False,
-        "description": "查询已有角色列表",
+        "description": "查询已有角色列表（L1图，仅含已写章节中提取的角色状态）",
+    },
+    # 🔥 直读 World Bible 角色档案（用户手动维护的设定）
+    "world_bible_characters": {
+        "tool": "get_writing_context",
+        "params_template": {"mode": "characters"},
+        "requires_chapter": False,
+        "description": "获取 World Bible 中用户设定的角色档案（姓名/性格/背景/外貌/关系）",
     },
     
     # ========== 世界观相关 ==========
@@ -202,13 +235,20 @@ CONTEXT_NEED_TOOL_MAP: Dict[str, Dict[str, Any]] = {
         "tool": "get_writing_context",
         "params_template": {"mode": "worldbible"},
         "requires_chapter": False,
-        "description": "获取 World Bible 世界设定信息",
+        "description": "获取 World Bible 文风特征、活跃伏笔、冲突等信息",
     },
     "existing_worldview": {
         "tool": "get_writing_context",
         "params_template": {"mode": "worldbible"},
         "requires_chapter": False,
-        "description": "获取已有世界观设定",
+        "description": "获取已有世界观设定（文风/伏笔/冲突）",
+    },
+    # 🔥 直读 World Bible 世界设定（力量体系/地点/组织/概念）
+    "world_bible_worldbuilding": {
+        "tool": "get_writing_context",
+        "params_template": {"mode": "worldbuilding"},
+        "requires_chapter": False,
+        "description": "获取 World Bible 中用户设定的世界设定（力量体系/地点/组织/概念）",
     },
     
     # ========== 剧情相关 ==========
@@ -325,6 +365,8 @@ SCENARIO_LABELS: Dict[str, str] = {
     "unblock": "🔓 卡文破局",
     "expand": "📝 细节扩写",
     "knowledge": "🧠 知识外脑",
+    "rewrite": "✍️ 重写章节",          # 🔥 新增
+    "continuation": "📜 续写新章",       # 🔥 新增
     
     # 精修期
     "debug": "🐛 逻辑排查",
@@ -351,15 +393,17 @@ CONTEXT_CATEGORY_LABELS: Dict[str, str] = {
     "all_chapters_summary": "📚 全章节摘要",
     
     # 角色
-    "character_states": "👤 角色状态",
+    "character_states": "👤 角色状态（L1图）",
     "character_profiles": "👤 角色档案",
     "character_timeline": "⏱️ 角色时间线",
     "character_relationships": "🔗 角色关系网",
-    "existing_characters": "👥 已有角色",
+    "existing_characters": "👥 已有角色（L1图）",
+    "world_bible_characters": "👤 World Bible 角色档案",    # 🔥 新增
     
     # 世界观
-    "world_settings": "🌍 世界设定",
+    "world_settings": "🌍 世界设定（文风/伏笔/冲突）",
     "existing_worldview": "🌍 已有世界观",
+    "world_bible_worldbuilding": "🏔️ World Bible 世界设定",  # 🔥 新增
     
     # 剧情
     "plot_events": "🧩 伏笔与情节",

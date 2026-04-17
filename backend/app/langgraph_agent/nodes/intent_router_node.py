@@ -34,6 +34,30 @@ _DIRECT_LORE_ACTIONS = {"character_query", "plot_query", "consistency_check"}
 # 不需要创作 Worker 的 action：Supervisor 自己回答或输出
 _CHAT_ACTIONS = {"chat", "feedback_request", "format_export"}
 
+# 🔥 [改造一] action → scenario 确定性映射表
+# 用规则层替代让 LLM "猜" scenario，确保调度链路可靠
+_ACTION_TO_SCENARIO: Dict[str, str] = {
+    # 创作期
+    "continue_writing":    "continuation",   # 续写新章节
+    "rewrite_section":     "rewrite",         # 重写已有章节
+    "rewrite_chapter":     "rewrite",
+    "generate_outline":    "outline",         # 大纲设计
+    "style_polish":        "polish",          # 文风润色
+    "expand_content":      "expand",          # 细节扩写
+    "unblock":             "unblock",         # 卡文破局
+    # 查询类
+    "character_query":     "knowledge",
+    "plot_query":          "knowledge",
+    "consistency_check":   "debug",
+    # 筹备期
+    "worldbuilding":       "worldbuilding",
+    "character_design":    "character",
+    # 支撑期
+    "chat":                "companion",
+    "feedback_request":    "companion",
+    "marketing":           "marketing",
+}
+
 
 @dataclass
 class NovelIntent:
@@ -60,7 +84,13 @@ def _parse_novel_intent(response_text: str) -> Optional[NovelIntent]:
         return NovelIntent(
             action=data.get("action", "other"),
             scope=data.get("scope", "chapter"),
-            chapter_hint=data.get("chapter_hint"),
+            # 🔥 Bug 修复：LLM 返回的 chapter_hint 可能是字符串（如 "204"）而非整数
+            # dataclass 不会自动强转，必须在此层就转为 int
+            chapter_hint=(
+                int(data["chapter_hint"])
+                if data.get("chapter_hint") is not None
+                else None
+            ),
             needs_context=bool(data.get("needs_context", True)),
             confidence=float(data.get("confidence", 0.8)),
             clarification_question=data.get("clarification_question"),
@@ -232,7 +262,44 @@ async def intent_router_node(
     legacy_intent = _novel_intent_to_legacy_intent(novel_intent)
     logger.info(f"🎯 意图路由: {novel_intent.action} → legacy={legacy_intent}")
 
-    updated = update_runtime(state, intent=legacy_intent, novel_intent=novel_intent.to_dict())
+    # 🔥 [改造一] 提取结构化 chapter_meta + scenario，写入 runtime state
+    # 以 chapter_hint（LLM 已解析的整数章节号）为基础，构建 chapter_meta 供下游全程使用
+    chapter_meta = None
+    if novel_intent.chapter_hint:
+        try:
+            chapter_num = int(novel_intent.chapter_hint)
+            chapter_meta = {
+                "chapter_id": f"chapter_{chapter_num:05d}",
+                "chapter_order": chapter_num,
+            }
+            logger.info(f"📖 [IntentParser] chapter_meta = {chapter_meta}")
+        except (TypeError, ValueError) as e:
+            logger.warning(f"⚠️ chapter_hint 转换失败: {novel_intent.chapter_hint!r} → {e}")
+    elif not novel_intent.chapter_hint:
+        # 降级：从用户输入用规则正则提取（LLM 未给出 chapter_hint 时兜底）
+        chapter_match = re.search(
+            r'第\s*(\d+)\s*章|(?<![\d])(\d{1,4})\s*章|chapter[_\s]*(\d+)',
+            user_input, re.IGNORECASE
+        )
+        if chapter_match:
+            num = int(next(g for g in chapter_match.groups() if g is not None))
+            chapter_meta = {"chapter_id": f"chapter_{num:05d}", "chapter_order": num}
+            logger.info(f"📖 [IntentParser 降级正则] chapter_meta = {chapter_meta}")
+
+    # 将 action 映射到 scenario（确定性规则层）
+    scenario = _ACTION_TO_SCENARIO.get(novel_intent.action)
+    if not scenario:
+        # 无法映射 → 根据 legacy_intent 给默认值
+        scenario = {"creation": "continuation", "query": "knowledge", "chat": "companion"}.get(legacy_intent, "companion")
+    logger.info(f"🗺️ [IntentParser] scenario = {scenario}（action={novel_intent.action}）")
+
+    updated = update_runtime(
+        state,
+        intent=legacy_intent,
+        novel_intent=novel_intent.to_dict(),
+        chapter_meta=chapter_meta,       # 🔥 统一传播 chapter_meta
+        scenario=scenario,               # 🔥 确定性 scenario
+    )
     updated = update_core(updated, context_data=context_data)
     return updated
 

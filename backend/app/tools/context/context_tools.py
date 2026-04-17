@@ -358,8 +358,278 @@ async def get_writing_context_tool(
             extractable_values=ext_values
         )
     
+    elif mode == "characters":
+        # 🔥 直读 World Bible characters.json（用户手动设定的角色档案）
+        try:
+            from pathlib import Path as _Path
+            from app.services.world_bible.storage import WorldBibleStorage
+            project_path = project_context.get_project_path()
+            if not project_path:
+                return ToolResult(success=False, error="项目未打开")
+
+            storage = WorldBibleStorage(_Path(project_path))
+            characters_data = storage.load_characters()
+            chars = characters_data.characters
+
+            if not chars:
+                return ToolResult(
+                    success=True,
+                    data="（World Bible 暂无角色档案，请先在角色管理中创建角色）",
+                    message="World Bible 暂无角色档案",
+                )
+
+            lines = [f"## 角色档案（World Bible，共 {len(chars)} 个）"]
+            for char in chars:
+                lines.append(f"\n### {char.name}")
+                if char.description:
+                    lines.append(f"- 简介：{char.description}")
+                if char.appearance:
+                    lines.append(f"- 外貌：{char.appearance}")
+                if char.personality and char.personality.description:
+                    lines.append(f"- 性格：{char.personality.description}")
+                if char.personality and char.personality.traits:
+                    lines.append(f"- 性格特征：{'、'.join(char.personality.traits)}")
+                if char.background and char.background.summary:
+                    lines.append(f"- 背景：{char.background.summary}")
+                if char.relationship:
+                    lines.append(f"- 与主角关系：{char.relationship}")
+                if char.basic_info:
+                    bi = char.basic_info
+                    info_parts = []
+                    if bi.age: info_parts.append(f"年龄:{bi.age}")
+                    if bi.gender: info_parts.append(f"性别:{bi.gender}")
+                    if bi.occupation: info_parts.append(f"职业:{bi.occupation}")
+                    if info_parts:
+                        lines.append(f"- 基本信息：{'，'.join(info_parts)}")
+                if char.current_state:
+                    cs = char.current_state
+                    if cs.power_level:
+                        lines.append(f"- 当前实力：{cs.power_level}")
+                    if cs.location:
+                        lines.append(f"- 所在地：{cs.location}")
+                if char.aliases:
+                    lines.append(f"- 别名：{'、'.join(char.aliases)}")
+                if char.other:
+                    lines.append(f"- 其他：{char.other}")
+
+            result_text = "\n".join(lines)
+            logger.info(f"✅ World Bible 角色档案已加载: {len(chars)} 个角色，{len(result_text)} 字符")
+            return ToolResult(
+                success=True,
+                data=result_text,
+                message=f"📚 World Bible 角色档案：{len(chars)} 个角色",
+                extractable_values={"WORLD_BIBLE_CHARACTERS": result_text},
+            )
+        except Exception as e:
+            logger.error(f"❌ 读取 World Bible 角色档案失败: {e}", exc_info=True)
+            return ToolResult(success=False, error=f"读取角色档案失败: {str(e)}")
+
+    elif mode == "worldbuilding":
+        # 🔥 直读 World Bible worldbuilding.json（力量体系/地点/组织/概念）
+        try:
+            from pathlib import Path as _Path
+            from app.services.world_bible.storage import WorldBibleStorage
+            project_path = project_context.get_project_path()
+            if not project_path:
+                return ToolResult(success=False, error="项目未打开")
+
+            storage = WorldBibleStorage(_Path(project_path))
+            wb = storage.load_worldbuilding()
+
+            lines = ["## 世界设定（World Bible）"]
+            has_data = False
+
+            if wb.power_systems:
+                lines.append(f"\n### ⚡ 力量体系（{len(wb.power_systems)} 个）")
+                for ps in wb.power_systems:
+                    lines.append(f"\n**{ps.name}**（{ps.type}）")
+                    if ps.levels:
+                        level_names = " → ".join(lv.name for lv in ps.levels[:8])
+                        lines.append(f"- 等级：{level_names}")
+                has_data = True
+
+            if wb.locations:
+                lines.append(f"\n### 📍 重要地点（{len(wb.locations)} 个）")
+                for loc in wb.locations[:10]:
+                    desc = f"：{loc.description[:60]}" if loc.description else ""
+                    lines.append(f"- **{loc.name}**（{loc.type}）{desc}")
+                has_data = True
+
+            if wb.organizations:
+                lines.append(f"\n### 🏛️ 势力/组织（{len(wb.organizations)} 个）")
+                for org in wb.organizations[:10]:
+                    desc = f"：{org.description[:60]}" if org.description else ""
+                    leader = f"，领导：{org.leader}" if org.leader else ""
+                    lines.append(f"- **{org.name}**（{org.type}）{desc}{leader}")
+                has_data = True
+
+            if wb.concepts:
+                lines.append(f"\n### 💡 核心概念（{len(wb.concepts)} 个）")
+                for con in wb.concepts[:8]:
+                    desc = f"：{con.description[:80]}" if con.description else ""
+                    lines.append(f"- **{con.name}**（{con.category}）{desc}")
+                has_data = True
+
+            if not has_data:
+                return ToolResult(
+                    success=True,
+                    data="（World Bible 暂无世界设定，请先在世界观管理中创建设定）",
+                    message="World Bible 暂无世界设定",
+                )
+
+            result_text = "\n".join(lines)
+            logger.info(f"✅ World Bible 世界设定已加载: {len(result_text)} 字符")
+            return ToolResult(
+                success=True,
+                data=result_text,
+                message=f"🌍 World Bible 世界设定已加载",
+                extractable_values={"WORLD_BIBLE_WORLDBUILDING": result_text},
+            )
+        except Exception as e:
+            logger.error(f"❌ 读取 World Bible 世界设定失败: {e}", exc_info=True)
+            return ToolResult(success=False, error=f"读取世界设定失败: {str(e)}")
+
     else:
         return ToolResult(
             success=False,
-            error=f"未知模式: {mode}。支持的模式: all, continuation, worldbible"
+            error=f"未知模式: {mode}。支持的模式: all, continuation, worldbible, characters, worldbuilding"
         )
+
+
+# ==================== 章节内容读取工具（prefiller 专用）====================
+
+@tool(
+    name="get_chapter",
+    description="读取指定章节的内容，支持三种模式：full=全文、summary=L1摘要、tail=最后N字（续写衔接）",
+    category="context",
+    parameters=[
+        {
+            "name": "chapter_order",
+            "type": "integer",
+            "description": "章节序号（如 204）",
+            "required": True
+        },
+        {
+            "name": "mode",
+            "type": "string",
+            "description": "读取模式：full=返回完整正文（重写用）；summary=返回L1摘要（前文参考）；tail=返回最后500字（续写衔接）",
+            "required": False
+        },
+        {
+            "name": "tail_chars",
+            "type": "integer",
+            "description": "tail 模式下返回的字符数（默认 600）",
+            "required": False
+        }
+    ]
+)
+async def get_chapter_tool(
+    chapter_order: int,
+    mode: str = "full",
+    tail_chars: int = 600,
+    **kwargs
+) -> ToolResult:
+    """
+    统一章节内容读取工具（context_prefiller 专用）
+
+    修复了 context_prefiller 中以下 context_need 均指向此工具但工具不存在的问题：
+    - current_chapter_full  → mode=full
+    - current_chapter_content / prev_chapters_l1 → mode=summary
+    - latest_chapter_tail   → mode=tail
+    """
+    try:
+        if not project_context.is_project_open():
+            return ToolResult(success=False, error="请先打开一个作品项目")
+
+        from pathlib import Path
+        from app.novel_services.data.chapter_reader import ChapterFileReader
+        from app.novel_services import chapter_utils
+
+        project_path = project_context.get_project_path()
+        chapter_order = int(chapter_order)   # 防御性 int 转换
+
+        # 通过 Registry 获取章节元数据
+        chapter_info = chapter_utils.get_chapter_by_order(Path(project_path), chapter_order)
+        if not chapter_info:
+            return ToolResult(
+                success=False,
+                error=f"章节不存在：第 {chapter_order} 章（可能尚未创建或 Registry 未更新）"
+            )
+
+        chapter_id = chapter_info.get("chapter_id", f"chapter_{chapter_order:05d}")
+        file_reader = ChapterFileReader()
+        raw_content = file_reader.read_chapter(Path(project_path), chapter_id)
+
+        if not raw_content:
+            return ToolResult(
+                success=False,
+                error=f"第 {chapter_order} 章文件为空或不存在：{chapter_id}"
+            )
+
+        title = file_reader.extract_title(raw_content) or chapter_info.get("title", "")
+
+        # ---- full 模式：返回完整正文（重写任务的锚点）----
+        if mode == "full":
+            label = f"📄 第{chapter_order}章全文（{chapter_id}）"
+            text = f"## {label}\n\n**标题**：{title}\n**字数**：{len(raw_content)} 字\n\n{raw_content}"
+            logger.info(f"✅ [get_chapter/full] {chapter_id}，{len(raw_content)} 字")
+            return ToolResult(
+                success=True,
+                data=text,
+                message=label,
+                extractable_values={"CHAPTER_FULL": raw_content}
+            )
+
+        # ---- tail 模式：返回最后 N 字（续写衔接）----
+        elif mode == "tail":
+            tail = raw_content[-tail_chars:] if len(raw_content) > tail_chars else raw_content
+            label = f"📝 第{chapter_order}章尾部（最后{len(tail)}字）"
+            text = f"## {label}\n\n{tail}"
+            logger.info(f"✅ [get_chapter/tail] {chapter_id}，取最后 {len(tail)} 字")
+            return ToolResult(
+                success=True,
+                data=text,
+                message=label,
+                extractable_values={"CHAPTER_TAIL": tail}
+            )
+
+        # ---- summary 模式：L1摘要优先，降级原文前800字 ----
+        elif mode == "summary":
+            # 尝试读取 L1 摘要
+            l1_path = chapter_utils.get_l1_index_path(Path(project_path), chapter_order)
+            summary_text = ""
+            if l1_path and l1_path.exists():
+                try:
+                    import json as _json
+                    l1_data = _json.loads(l1_path.read_text(encoding="utf-8"))
+                    summary_text = (
+                        l1_data.get("tree_data", {}).get("detailed_summary")
+                        or l1_data.get("summary", "")
+                    )
+                except Exception:
+                    pass
+
+            if not summary_text:
+                # 降级：使用原文前 800 字作为摘要
+                preview = raw_content[:800] + ("..." if len(raw_content) > 800 else "")
+                summary_text = f"（L1摘要不存在，降级显示原文片段）\n{preview}"
+
+            label = f"📚 第{chapter_order}章摘要（{chapter_id}）"
+            text = f"## {label}\n\n**标题**：{title}\n\n{summary_text}"
+            logger.info(f"✅ [get_chapter/summary] {chapter_id}，{len(summary_text)} 字")
+            return ToolResult(
+                success=True,
+                data=text,
+                message=label,
+                extractable_values={"CHAPTER_SUMMARY": summary_text}
+            )
+
+        else:
+            return ToolResult(
+                success=False,
+                error=f"未知 mode：{mode}。支持 full / summary / tail"
+            )
+
+    except Exception as e:
+        logger.error(f"❌ get_chapter 工具异常: {e}", exc_info=True)
+        return ToolResult(success=False, error=f"读取章节失败: {str(e)}")

@@ -70,9 +70,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
           setIsStreaming(true)
         } else {
-          // 追加内容
+          // 追加内容（同时清除思考中状态）
           setCurrentMessage(prev => prev ? {
             ...prev,
+            isThinking: false,
             content: prev.content + contentEvent.content
           } : null)
         }
@@ -81,7 +82,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         if (contentEvent.metadata?.is_final) {
           setCurrentMessage(prev => {
             if (!prev) return null
-            
+
             const completedMessage: ChatMessage = {
               ...prev,
               isStreaming: false
@@ -97,7 +98,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           })
 
           setIsStreaming(false)
-          
+
           // 清空引用
           messageIdRef.current = ''
           sessionIdRef.current = ''
@@ -144,7 +145,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         if (metadataEvent.metadata?.completed) {
           console.log('[SSE] Session completed (metadata.completed=true)')
           console.log('[SSE] Final metadata:', metadataEvent.metadata)
-          
+
           // ✅ 只标记为非流式状态，不清空消息（等待 done 事件）
           setCurrentMessage(prev => prev ? {
             ...prev,
@@ -152,7 +153,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           } : null)
 
           setIsStreaming(false)
-          
+
           // ❌ 不要在这里清空！等待 done 事件或后续 content 事件
           console.log('[SSE] Waiting for done event to complete...')
         }
@@ -190,9 +191,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
           setIsStreaming(true)
         } else {
-          // 添加日志记录
+          // 添加日志记录（同时清除思考中状态）
           setCurrentMessage(prev => prev ? {
             ...prev,
+            isThinking: false,
             logs: [
               ...(prev.logs || []),
               {
@@ -277,10 +279,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       case EventType.DONE: {
         // 🔥 会话结束事件
         console.log('[SSE] Session done')
-        
+
         setCurrentMessage(prev => {
           if (!prev) return null
-          
+
           const completedMessage: ChatMessage = {
             ...prev,
             isStreaming: false
@@ -296,11 +298,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         })
 
         setIsStreaming(false)
-        
+
         // 清空引用
         messageIdRef.current = ''
         sessionIdRef.current = ''
-        
+
         break
       }
 
@@ -317,11 +319,28 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
-      // 重置状态
-      setCurrentMessage(null)
+      // 重置错误状态
       setError(null)
-      messageIdRef.current = ''
+
+      // 🔥 立即标记为 streaming，防止后续消息在首个 SSE 事件到来前绕过队列
+      setIsStreaming(true)
+
+      // 🔥 立即显示"思考中"占位消息，消除用户感知延迟
+      const thinkingId = `msg_${Date.now()}`
+      messageIdRef.current = thinkingId
       sessionIdRef.current = ''
+      setCurrentMessage({
+        id: thinkingId,
+        role: 'assistant',
+        content: '',
+        timestamp: new Date().toISOString(),
+        isStreaming: true,
+        isThinking: true,
+        session_id: '',
+        metadata: {},
+        logs: [],
+        debug: []
+      })
 
       // 从 chat store 获取当前 session_id
       const { currentSessionId } = await import('@/stores/chat.store').then(m => m.useChatStore.getState())

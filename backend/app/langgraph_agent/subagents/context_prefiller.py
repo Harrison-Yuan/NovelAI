@@ -76,16 +76,19 @@ async def prefill_context(
     chapter_meta = chapter_meta or {}
     core = core or {}
 
-    # 🔥 结果缓存（相同 context_needs + chapter_id 的查询结果缓存 30 秒）
+    # 🔥 结果缓存（相同 context_needs + chapter_id + scenario 的查询结果缓存 30 秒）
+    # Bug 修复：原版缓存 key 缺少 scenario 维度，导致「重写第203章」和「续写第203章」
+    # 命中同一个缓存，返回错误的上下文数据（缺少 current_chapter_full 等重写专属数据）
     chapter_id = chapter_meta.get("chapter_id") or chapter_meta.get("chapter_order", "none")
-    cache_key = f"prefill:{hash(frozenset(context_needs))}:{chapter_id}"
+    scenario_hint = core.get("scenario") or "default"
+    cache_key = f"prefill:{hash(frozenset(context_needs))}:{chapter_id}:{scenario_hint}"
     try:
         from app.langgraph_agent.context_cache import get_context_cache
         _cache = get_context_cache()
-        cached = _cache.get(cache_key)  # expire_at 由 set() 时确定
+        cached = _cache.get(cache_key)
         if cached:
             result = json.loads(cached)
-            logger.info(f"✅ 预填充缓存命中: {cache_key[:60]}")
+            logger.info(f"✅ 预填充缓存命中: {cache_key[:80]}")
             return result
     except Exception as exc:
         logger.debug(f"缓存读取失败，继续执行查询: {exc}")
@@ -336,7 +339,14 @@ def _resolve_params(
     - {prev_chapter_order}: 前一章序号，如 200
     """
     resolved = {}
-    chapter_order = chapter_meta.get("chapter_order", 0)
+    # 🔥 Bug 修复：chapter_order 跨节点传递时可能被 JSON 序列化为字符串
+    # 强制转 int，确保后续 f"{chapter_order:05d}" 不因类型错误而崩溃
+    _raw_order = chapter_meta.get("chapter_order", 0)
+    try:
+        chapter_order = int(_raw_order) if _raw_order else 0
+    except (TypeError, ValueError):
+        chapter_order = 0
+
     chapter_id = chapter_meta.get(
         "chapter_id", f"chapter_{chapter_order:05d}" if chapter_order else ""
     )

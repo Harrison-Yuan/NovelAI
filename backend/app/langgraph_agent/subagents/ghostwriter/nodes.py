@@ -73,7 +73,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     llm = get_llm_provider(model)
 
     # 构建上下文片段
-    lore_section = lore_context[:2000] if lore_context else "（暂无角色设定资料，请按指令自由创作）"
+    lore_section = lore_context[:4000] if lore_context else "（暂无角色设定资料，请按指令自由创作）"
     outline_section = outline[:3000] if outline else "（暂无大纲，请按指令自由创作）"
 
     # 文风设定
@@ -105,7 +105,27 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
             target_word_count = int(match.group(1))
             logger.info(f"📏 从指令中提取字数要求: {target_word_count} 字")
             break
-    
+
+    # 🔥 读取 WritingSpec，生成结构化约束区块
+    writing_spec_constraint = ""
+    writing_spec_raw = state.get("writing_spec")
+    if writing_spec_raw and isinstance(writing_spec_raw, dict):
+        try:
+            from app.langgraph_agent.subagents.writing_spec import WritingSpec
+            _spec = WritingSpec(**writing_spec_raw)
+            writing_spec_constraint = _spec.to_prompt_block()
+            # WritingSpec.target_word_count 优先级高于正则提取
+            if target_word_count is None:
+                target_word_count = _spec.target_word_count
+            logger.info(
+                f"📝 WritingSpec 已加载: "
+                f"locked={_spec.anchors.locked_characters}, "
+                f"must={_spec.anchors.must_events}, "
+                f"climax={_spec.style.climax_type}"
+            )
+        except Exception as spec_err:
+            logger.warning(f"⚠️ WritingSpec 解析失败（非致命）: {spec_err}")
+
     # 🔥 细纲模式：默认 100-300 字，正文模式：默认 3000 字
     if target_word_count is None:
         target_word_count = 200 if is_outline_mode else 3000
@@ -133,6 +153,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
 - 直接输出细纲内容（事件梗概），不要输出完整正文"""
 
         dynamic_ctx = (
+            f"{writing_spec_constraint + chr(10) + chr(10) if writing_spec_constraint else ''}"
             f"## 创作任务\n{instruction}\n\n"
             f"## 目标字数\n{target_word_count} 字左右（误差不超过±20%）\n\n"
             f"## 大纲参考\n{outline_section}\n\n"
@@ -154,6 +175,9 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
             style_context=style_context,
             continuation_context=continuation_context,
         )
+        # 🔥 在 dynamic_ctx 头部追加 WritingSpec 结构化约束区块
+        if writing_spec_constraint:
+            dynamic_ctx = writing_spec_constraint + "\n\n" + dynamic_ctx
         api_messages = build_messages_for_deepseek(
             static_system=DRAFT_STATIC_RULES,
             dynamic_user_context=dynamic_ctx,
@@ -288,7 +312,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
     outline_ref = f"\n## 参考大纲\n{outline[:2000]}" if outline else ""
     # 🔥 注入 lore_context 供 Critic 对比设定
     lore_ref = (
-        f"\n## 角色与设定参考（用于核查第 6 维度：设定一致性）\n{lore_context[:3000]}"
+        f"\n## 角色与设定参考（用于核查第 6 维度：设定一致性）\n{lore_context[:5000]}"
         if lore_context else ""
     )
     user_prompt = f"""请对以下初稿进行审稿评分。

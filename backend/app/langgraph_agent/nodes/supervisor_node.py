@@ -77,19 +77,20 @@ class SupervisorDecision(BaseModel):
         description="决策理由（简短说明为什么选择这个 Worker）"
     )
     
-    # 🔥 场景类型（12个新场景）
+    # 🔥 场景类型（12个原有 + rewrite/continuation 新增）
     scenario: Optional[Literal[
         # 筹备期
         "worldbuilding", "character", "outline",
         # 创作期
         "unblock", "expand", "knowledge",
+        "rewrite", "continuation",     # 🔥 新增
         # 精修期
         "debug", "polish", "proofread",
         # 支撑期
         "companion", "reader", "marketing"
     ]] = Field(
         default=None,
-        description="任务场景类型（12选1），帮助 Worker 选择最优策略"
+        description="任务场景类型（14选1），帮助 Worker 选择最优策略"
     )
     
     # 🔥 章节元数据
@@ -108,6 +109,22 @@ class SupervisorDecision(BaseModel):
     content_type: Optional[Literal["outline", "draft", "polish"]] = Field(
         default=None,
         description="内容类型：outline=细纲(100-300字梗概)，draft=正文(3000字)，polish=润色稿。仅在调度 Ghostwriter 时需要指定"
+    )
+
+    # 🔥 结构化写作规格（WritingSpec）— 确定性生成约束
+    writing_spec: Optional[Dict] = Field(
+        default=None,
+        description=(
+            "仅调度 Ghostwriter 时填写，提升生成精准度。可选，按需填写。\n"
+            "包含子字段：\n"
+            "  anchors.locked_characters: [必须出场角色]  anchors.absent_characters: [禁止出场角色]\n"
+            "  anchors.must_events: [必须发生的剧情点]  anchors.must_not_events: [禁止发生的事件]\n"
+            "  style.chapter_type: 战斗|日常|阴谋/布局|情感|转折/爆发|伏笔埋设|伏笔回收\n"
+            "  style.climax_type: 装逼打脸|实力突破|逆境翻盘|真相揭露|情感爆发|无双碾压|温情治愈\n"
+            "  style.tone: 紧张刺激|轻松欢快|沉重悲壮|热血燃情|温馨治愈|阴谋诡谲|浪漫甜蜜\n"
+            "  style.ending_hook: 悬念未解|突发危机|身份揭露|意外相遇|无钩子\n"
+            "  style.has_power_up: true/false  target_word_count: 目标字数（默认3000）"
+        )
     )
 
 
@@ -193,8 +210,8 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 {context_tool_lines}
 
 💡 **使用示例**:
-- 续写任务 → `context_needs: ["latest_chapter_tail", "continuation_context", "character_states", "active_conflicts"]`
-- 重写任务 → `context_needs: ["current_chapter_l1", "prev_chapters_l1", "character_states", "active_conflicts"]`
+- 续写任务 → `context_needs: ["latest_chapter_tail", "prev_chapters_l1", "world_bible_characters", "active_conflicts"]`
+- 重写任务 → `context_needs: ["current_chapter_full", "prev_chapters_l1", "world_bible_characters", "world_settings"]`
 - 查询任务 → 无需声明（LoreKeeper 自行处理）
 
 ⚠️ **注意**: 只声明真正需要的上下文，避免浪费 token！
@@ -286,7 +303,10 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 ## 👥 可用的专家团队
 - **LoreKeeper**: 知识管理专家
   - 能力：查询设定、角色信息、前情提要、章节内容
-  - 何时调用：需要获取信息、了解上下文时
+  - ✅ 何时调用：用户主动查询信息时（"xxx是谁"、"前三章发生了什么"）
+  - ✅ 何时调用：对细纲执行一致性校验（scenario="consistency_check"）
+  - ❌ **不要**在创作场景（续写/重写/扩写）前调用来“损取上下文”
+    → 这些场景的上下文已由系统通过 `context_needs` 自动预加载，无需手动加载
   
 - **Ghostwriter**: 剧情写作专家
   - 能力：正文创作、段落生成、续写扩写、对话生成
@@ -364,7 +384,7 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
    - 如果是**新章节**（章节号 > 总章节数），**跳过此步骤**，直接进入步骤 4
    - 调度 LoreKeeper，scenario="consistency_check"
    - 指令中包含细纲内容，要求校验人物、关系、时间线、世界观、伏笔一致性
-   - context_needs: ["character_states", "world_settings", "plot_events", "prev_chapters_l1"]
+   - context_needs: ["world_bible_characters", "world_settings", "plot_events", "prev_chapters_l1"]
    - ⚠ 如果 outline_approved 为 False，绝对不能跳过校验！
 
 3⃣ **处理校验结果**
@@ -534,9 +554,109 @@ async def supervisor_node(
     # 首次进入时切换到 EXECUTION 模式
     current_mode = core.get("work_mode", WorkMode.IDLE.value)
     if current_mode != WorkMode.EXECUTION.value:
-        # 🔥 不推送状态切换消息（静默）
         logger.info("🔀 切换到 EXECUTION 模式")
         core["work_mode"] = WorkMode.EXECUTION.value
+
+    # 🔥 [改造二修复版] 前置上下文注入门控 — 场景感知版
+    # 
+    # 原版 Bug：
+    #   (A) lore_is_empty 过于宽松：旧会话 lore_scratchpad 残留会让门控永远不触发
+    #   (B) is_first_dispatch 导致第 2+ 轮 Supervisor 绕过预加载
+    # 
+    # 修复方案：检查 lore_scratchpad 中是否有「当前章节/当前场景」的有效数据
+    # 如果 lore 数据与当前任务不匹配（场景切换 / 章节切换），则重新预填充
+    _CREATION_SCENARIOS = {
+        # 创作期（最高频，必须预加载）
+        "rewrite", "continuation", "unblock", "expand",
+        # 筹备期（也需要 World Bible 上下文）
+        "outline", "character", "worldbuilding",
+        # 精修期（需要角色/字间/大纲数据）
+        "debug", "polish",
+    }
+    current_scenario = runtime_state.get("scenario")
+    current_chapter_meta = runtime_state.get("chapter_meta") or {}
+    current_chapter_id = current_chapter_meta.get("chapter_id", "")
+
+    lore_scratchpad_raw = core.get("lore_scratchpad", "") or ""
+
+    def _lore_is_valid_for_current_task() -> bool:
+        """
+        判断 lore_scratchpad 是否仍适用于当前任务。
+        条件：lore 非空 且 包含当前场景/章节的关键指纹。
+        任何一个维度不匹配，则认为 lore 已过期，需要重新加载。
+        """
+        if not lore_scratchpad_raw.strip():
+            return False  # 完全为空，必须加载
+
+        # ---- 按场景做不同指纹匹配 ----
+        if current_scenario in ("rewrite", "polish", "proofread") and current_chapter_id:
+            # 重写/润色：lore 里必须包含当前章节 ID，否则是上一任务的残留
+            if current_chapter_id.replace("chapter_0", "").replace("chapter_", "").lstrip("0") not in lore_scratchpad_raw:
+                # 用章节序号整数来匹配（如「第203章」「203」都算命中）
+                chapter_order = current_chapter_meta.get("chapter_order", 0)
+                if chapter_order and str(chapter_order) not in lore_scratchpad_raw:
+                    return False  # 章节不匹配，需要重新加载
+
+        if current_scenario in ("continuation",) and current_chapter_id:
+            # 续写：lore 必须包含「章节尾部」或前一章节的章节号
+            chapter_order = current_chapter_meta.get("chapter_order", 0)
+            prev_order = max(chapter_order - 1, 1)
+            if str(prev_order) not in lore_scratchpad_raw and "章节尾部" not in lore_scratchpad_raw and "latest" not in lore_scratchpad_raw.lower():
+                return False
+
+        # World Bible 类场景：lore 必须包含角色档案
+        if current_scenario in ("continuation", "rewrite", "unblock", "expand", "outline", "character", "worldbuilding"):
+            has_character_data = (
+                "World Bible" in lore_scratchpad_raw
+                or "角色档案" in lore_scratchpad_raw
+                or "characters" in lore_scratchpad_raw.lower()
+            )
+            if not has_character_data:
+                return False
+
+        return True  # 所有检查通过，lore 有效
+
+    needs_prefill = (
+        current_scenario in _CREATION_SCENARIOS
+        and not _lore_is_valid_for_current_task()
+    )
+
+    if needs_prefill:
+        logger.info(
+            f"🔒 [前置门控] scenario={current_scenario}, chapter={current_chapter_id}, "
+            f"lore 无效或过期，触发强制上下文注入..."
+        )
+        try:
+            from app.langgraph_agent.subagents.context_prefiller import prefill_context
+            from app.langgraph_agent.subagents.scenario_config import get_default_context_needs
+
+            prefill_needs = get_default_context_needs(current_scenario)
+            if prefill_needs:
+                prefill_result = await prefill_context(
+                    context_needs=prefill_needs,
+                    chapter_meta=current_chapter_meta or None,
+                    core=core,
+                )
+                if prefill_result.get("formatted", "").strip():
+                    state = update_core(state, lore_scratchpad=prefill_result["formatted"])
+                    core = state["core"]  # 刷新 core 引用
+                    logger.info(
+                        f"✅ [前置门控] 上下文注入完成: "
+                        f"{prefill_result['success_count']}/{prefill_result['total_count']} 成功，"
+                        f"{len(prefill_result['formatted'])} 字符"
+                    )
+                    await push_log(
+                        f"📚 已预加载 {prefill_result['success_count']} 项上下文"
+                        f"（{current_scenario}）",
+                        log_type="phase_change",
+                        internal_agent="Supervisor",
+                        phase="context_prefill"
+                    )
+                else:
+                    logger.warning("⚠️ [前置门控] 预填充返回空结果，继续（可能章节数据不存在）")
+        except Exception as prefill_err:
+            logger.warning(f"⚠️ [前置门控] 上下文预填充失败（非致命）: {prefill_err}")
+            # 不阻断流程，后续以现有 lore_scratchpad 继续
     
     # 🔥 新增：上下文预算检查（ClaudeCode AutoCompact 等价）
     # 在分层加载之前先检查 token 占用，按需触发 MicroCompact / AutoCompact
@@ -646,7 +766,8 @@ async def supervisor_node(
             scenario=decision.scenario,
             chapter_meta=decision.chapter_meta,
             context_needs=context_needs,
-            content_type=decision.content_type,  # 🔥 新增：传递内容类型
+            content_type=decision.content_type,
+            writing_spec=decision.writing_spec,   # 🔥 WritingSpec
         )
         
         # 🔥 TaskStateManager: 记录 dispatch 事件 + phase_intent
@@ -731,12 +852,13 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
                             "worldbuilding", "character", "outline",
                             # 创作期
                             "unblock", "expand", "knowledge",
+                            "rewrite", "continuation",   # 🔥 新增
                             # 精修期
                             "debug", "polish", "proofread",
                             # 支撑期
                             "companion", "reader", "marketing"
                         ],
-                        "description": "任务场景类型（12选1），帮助 Worker 选择最优策略"
+                        "description": "任务场景类型（14选1），帮助 Worker 选择最优策略"
                     },
                     "chapter_meta": {
                         "type": "object",

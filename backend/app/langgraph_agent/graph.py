@@ -3,29 +3,10 @@
 LangGraph Agent Main Graph - Supervisor 架构（激进改造版）
 
 🔥 架构升级：从流水线到指挥官
-- 删除：Planner、Executor、Loop_Manager
-- 保留：Supervisor 作为唯一的大脑
+- 核心：Supervisor 作为唯一的大脑
 - 拓扑：星形结构（Supervisor 居中，Workers 环绕）
 
-架构图：
-                    用户输入
-                       ↓
-                 intent_router
-                 ↓    ↓    ↓
-              chat query creation
-               ↓     ↓      ↓
-            output  sub_  supervisor ⭐
-               ↓   lore     ↓
-               ↓   keeper   ↓ (动态决策)
-               ↓     ↓      ↓
-               ↓     ↓   4个 Workers
-               ↓     ↓   (环绕 Supervisor)
-               ↓     ↓      ↓
-               ↓     ↓   human_review
-               ↓     ↓      ↓ approved  ↓ rejected
-               ↓     ↓   applier    supervisor
-               ↓     ↓      ↓
-               └─────┴──────┴──→ END
+
 """
 
 from typing import Dict, Any, Literal
@@ -417,8 +398,12 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         if isinstance(novel_context, dict):
             current_chapter = novel_context.get("current_chapter")
             if current_chapter:
-                chapter_id = f"chapter_{current_chapter:05d}"
-                chapter_order = current_chapter
+                try:
+                    current_chapter = int(current_chapter)
+                    chapter_id = f"chapter_{current_chapter:05d}"
+                    chapter_order = current_chapter
+                except (TypeError, ValueError):
+                    pass
     
     if not chapter_id:
         instruction_match = re.search(r'chapter[_\s]*(\d{1,5})', instruction, re.IGNORECASE)
@@ -459,7 +444,55 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
 
         # 🔥 雔离防护 2b：截断过大的 lore_context
         lore_context = truncate_lore_context(lore_context)
-        
+
+        # 🔥 PreFlight：结构化预检（WritingSpec + 三级 BLOCK/WARN/AUTO）
+        writing_spec_dict = runtime_state.get("writing_spec")
+        writing_spec = None
+        if writing_spec_dict and chapter_id:
+            try:
+                from app.langgraph_agent.subagents.writing_spec import WritingSpec
+                from app.langgraph_agent.subagents.preflight import preflight_check, filter_lore_for_spec
+
+                writing_spec = WritingSpec(
+                    chapter_id=chapter_id,
+                    chapter_order=chapter_order or 0,
+                    content_type=content_type or "draft",
+                    **{k: v for k, v in writing_spec_dict.items()
+                       if k not in ("chapter_id", "chapter_order", "content_type")},
+                )
+
+                # 执行预检
+                preflight_result = await preflight_check(
+                    spec=writing_spec,
+                    state=state,
+                    chapter_meta=chapter_meta if chapter_id else None,
+                    core=core,
+                )
+
+                if not preflight_result.passed:
+                    logger.warning(f"⚠️ PreFlight 阻断: {preflight_result.block_reason}")
+                    # 可恢复性阻断：记录失败给 Supervisor，不直接抛出
+                    return update_core(state,
+                        subagent_results=core.get("subagent_results", []) + [{
+                            "worker": "Ghostwriter",
+                            "success": False,
+                            "error": f"PreFlight 阻断: {preflight_result.block_reason}",
+                            "type": content_type,
+                        }]
+                    )
+
+                if preflight_result.warnings:
+                    logger.warning(f"⚠️ PreFlight 警告: {preflight_result.warnings}")
+
+                # 精确角色过滤（只注入锁定角色的档案）
+                locked_chars = writing_spec.anchors.locked_characters
+                if locked_chars and lore_context:
+                    lore_context = filter_lore_for_spec(lore_context, locked_chars)
+
+            except Exception as pf_err:
+                logger.warning(f"⚠️ PreFlight / WritingSpec 异常（非致命，继续）: {pf_err}")
+                writing_spec = None
+
         # 🔥 使用 content_type 判断模式（不再使用关键词匹配）
         is_outline_mode = (content_type == "outline")
         
@@ -494,6 +527,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "scenario": scenario,
             "chapter_meta": chapter_meta if chapter_id else None,
             "content_type": content_type,
+            "writing_spec": writing_spec.to_dict() if writing_spec else None,  # 🔥 WritingSpec
             "draft": "",
             "critic_score": 0,
             "critic_feedback": "",
@@ -501,6 +535,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "max_iterations": 3,
             "final_result": ""
         }
+
         
         # 🔥 雔离防护 3：超时硬上限包装
         graph = get_ghostwriter_graph()
@@ -738,7 +773,10 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         if isinstance(novel_context, dict):
             current_chapter = novel_context.get("current_chapter")
             if current_chapter:
-                chapter_id = f"chapter_{current_chapter:05d}"
+                try:
+                    chapter_id = f"chapter_{int(current_chapter):05d}"
+                except (TypeError, ValueError):
+                    pass
     
     if not chapter_id:
         instruction_match = re.search(r'chapter[_\s]*(\d{1,5})', instruction, re.IGNORECASE)

@@ -26,6 +26,9 @@ export interface ChatMessage {
     duration?: number
     file_written?: string
     chapter_id?: string
+    // 🔥 [Harness] 章节版本信息（由 applier_node push_metadata 携带）
+    backup_version?: number     // ChapterVersionManager 写入前备份的版本号
+    word_count?: number         // 写入字数
     [key: string]: any
   }
 
@@ -52,6 +55,8 @@ export interface ChatMessage {
 
   // 流式状态
   isStreaming?: boolean
+  // 思考状态（已发送请求，等待首个 SSE 事件前的即时反馈）
+  isThinking?: boolean
 
   // 会话信息
   session_id?: string

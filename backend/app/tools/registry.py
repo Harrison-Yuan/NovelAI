@@ -11,6 +11,11 @@ from typing import Dict, List, Optional
 from app.tools.base import Tool, ToolResult
 from app.core.logging_config import get_logger
 
+# 🔥 [Harness] 章节路径安全校验
+# 防御策略已下移至工具层（chapter_tools._safe_chapter_path），
+# 通过 Path.resolve() 做沙盒边界校验，不依赖 ID 格式正则。
+# 此处无需在 registry 层做格式层面的预检查。
+
 logger = get_logger(__name__)
 
 

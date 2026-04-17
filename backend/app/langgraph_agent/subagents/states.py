@@ -88,6 +88,7 @@ class GhostwriterState(TypedDict, total=False):
     scenario: Optional[str]    # 🔥 场景类型: rewrite, continuation, ...
     chapter_meta: Optional[Dict[str, Any]]  # 🔥 章节元数据: {chapter_id, chapter_order}
     content_type: Optional[str]  # 🔥 内容类型: outline=细纲, draft=正文, polish=润色稿
+    writing_spec: Optional[Dict[str, Any]]  # 🔥 结构化写作规格（WritingSpec dict）
     
     # Reflection 内部状态
     draft: str                 # 当前初稿

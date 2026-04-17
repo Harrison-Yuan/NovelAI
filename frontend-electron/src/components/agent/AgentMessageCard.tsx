@@ -14,7 +14,7 @@ import remarkGfm from 'remark-gfm'
 import { TokenStats } from '../chat/TokenStats'
 import { ResultCardList } from '../chat/ResultCard'
 import type { ChatMessage } from '@/types/chat.types'
-import { Loader2, ChevronRight, Bug, Activity } from 'lucide-react'
+import { ChevronRight, Bug, Activity } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface AgentMessageCardProps {
@@ -24,26 +24,26 @@ interface AgentMessageCardProps {
 // 🔥 调试信息项组件（支持折叠）
 const DebugItem: React.FC<{ item: any }> = ({ item }) => {
   const [expanded, setExpanded] = useState(false)
-  
+
   return (
     <div className="text-xs px-2 py-1.5 rounded bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
       <button
         onClick={() => setExpanded(!expanded)}
         className="flex items-center gap-1.5 w-full text-left hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
       >
-        <ChevronRight 
+        <ChevronRight
           className={cn(
             "h-3 w-3 transition-transform shrink-0",
             expanded && "rotate-90"
-          )} 
+          )}
         />
         <span className="text-gray-700 dark:text-gray-300 truncate">
           {item.event_type || item.id || 'Debug Info'}
         </span>
       </button>
-      
+
       {expanded && (
-        <pre 
+        <pre
           className="mt-1.5 text-[10px] text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-all pl-5 overflow-y-auto"
           style={{ maxHeight: '200px' }}
         >
@@ -61,6 +61,7 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
   const {
     content,
     isStreaming = false,
+    isThinking = false,
     timestamp,
     metadata,
     logs = [],
@@ -72,10 +73,14 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
-        {/* 流式状态指示器 */}
-        {isStreaming && !content && (
+        {/* 思考中指示器：send() 后立即显示，首个 SSE 内容/日志事件到来后隐藏 */}
+        {isThinking && (
           <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg px-3 py-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <span className="flex gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '150ms' }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+            </span>
             <span>AI 正在思考...</span>
           </div>
         )}
@@ -130,8 +135,22 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
             {metadata.duration && (
               <span>⏱️ {metadata.duration.toFixed(1)}s</span>
             )}
+            {/* 🔥 [Harness] 章节写入摘要：file_written + word_count + backup_version */}
             {metadata.file_written && (
-              <span>📄 {metadata.file_written}</span>
+              <span className="flex items-center gap-1">
+                <span>📄 {metadata.file_written}</span>
+                {metadata.word_count != null && (
+                  <span className="text-muted-foreground/40">({metadata.word_count} 字)</span>
+                )}
+              </span>
+            )}
+            {metadata.backup_version != null && (
+              <span
+                className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border border-amber-200/50 dark:border-amber-800/50 cursor-default"
+                title={`写入前已自动备份版本 v${metadata.backup_version}`}
+              >
+                🔒 v{metadata.backup_version}
+              </span>
             )}
           </div>
         )}
@@ -143,16 +162,16 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
               onClick={() => setShowLogs(!showLogs)}
               className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
             >
-              <ChevronRight 
+              <ChevronRight
                 className={cn(
                   "h-3 w-3 transition-transform",
                   showLogs && "rotate-90"
-                )} 
+                )}
               />
               <Activity className="h-3 w-3" />
               <span>执行日志 ({logs.length})</span>
             </button>
-            
+
             {showLogs && (
               <div className="mt-2 space-y-1">
                 {logs.map(log => (
@@ -193,16 +212,16 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
               onClick={() => setShowDebug(!showDebug)}
               className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
             >
-              <ChevronRight 
+              <ChevronRight
                 className={cn(
                   "h-3 w-3 transition-transform",
                   showDebug && "rotate-90"
-                )} 
+                )}
               />
               <Bug className="h-3 w-3" />
               <span>调试信息 ({debug.length})</span>
             </button>
-            
+
             {showDebug && (
               <div className="mt-2 space-y-1">
                 {debug.map(item => (
