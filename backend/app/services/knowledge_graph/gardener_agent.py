@@ -122,7 +122,7 @@ class GardenerAgent:
         Returns:
             删除的节点总数
         """
-        orphans = await self.kuzu_client.detect_orphan_nodes()
+        orphans = await kuzu_client.detect_orphan_nodes()
         
         total_deleted = 0
         
@@ -159,13 +159,9 @@ class GardenerAgent:
         Returns:
             数据质量报告
         """
-        if not self.kuzu_client:
-            await self.initialize()
+        kuzu_client = await get_kuzu_client(work_id)
         
-        # 检测孤岛节点
-        orphans = await self.kuzu_client.detect_orphan_nodes()
-        
-        # 检测时空冲突
+        orphans = await kuzu_client.detect_orphan_nodes()
         conflicts = await kuzu_client.detect_temporal_conflicts()
         
         report = {

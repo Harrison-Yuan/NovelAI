@@ -34,37 +34,14 @@ async def search_chapters(
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    搜索章节（使用混合搜索：Faiss + BM25）
+    搜索章节
     
-    ⚠️ 此功能已移除，请使用双通道索引的 FAISS 搜索
-    
-    - **query**: 搜索查询
-    - **work_id**: 作品ID
-    - **max_results**: 最大结果数（默认5）
-    - **include_content**: 是否包含详细内容（默认False）
+    已废弃，使用 /api/search/semantic 或 /api/search/exact 替代
     """
-    try:
-        # 全局索引已移除，建议使用双通道索引
-        logger.warning("search_chapters API 已废弃，全局索引已移除")
-        
-        return {
-            "success": False,
-            "message": "此搜索功能已移除，请使用双通道索引的 FAISS 搜索",
-            "data": {
-                "query": request.query,
-                "results": [],
-                "results_count": 0,
-                "deprecated": True,
-                "alternative": "使用 /api/knowledge-graph/search 进行语义搜索"
-            }
-        }
-        
-    except Exception as e:
-        logger.error(f"搜索失败: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"搜索失败: {str(e)}"
-        )
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="此搜索端点已废弃，请使用 /api/search/semantic 或 /api/search/exact"
+    )
 
 
 @router.get("/search/analyze")
