@@ -40,16 +40,18 @@ def _build_system_prompt(state: AgentState) -> str:
     # 获取章节总数和最新章节信息
     chapter_info = ""
     try:
-        from app.services.chapter.chapter_registry import get_chapter_registry
-        registry = get_chapter_registry()
-        total = registry.get_total_chapters()
-        if total > 0:
-            last = registry.get_last_chapter()
-            chapter_info = (
-                f"\n## 📚 当前作品\n"
-                f"- 总章节数: {total}\n"
-                f"- 最后一章: 第{last['order']}章 「{last.get('title', '无标题')}」（{last.get('word_count', 0)}字）\n"
-            )
+        from app.services.project.project_context import project_context
+        from app.novel_services.chapter_utils import get_total_chapters, get_chapter_by_order
+        project_path = project_context.get_project_path()
+        if project_path:
+            total = get_total_chapters(project_path)
+            if total > 0:
+                last = get_chapter_by_order(project_path, total)
+                chapter_info = (
+                    f"\n## 📚 当前作品\n"
+                    f"- 总章节数: {total}\n"
+                    f"- 最后一章: 第{last['order']}章 「{last.get('title', '无标题')}」（{last.get('word_count', 0)}字）\n"
+                )
     except Exception as e:
         logger.warning(f"获取章节信息失败: {e}")
 

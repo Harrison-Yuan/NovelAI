@@ -900,7 +900,7 @@ async def query_graph(
     
     # 🔥 扩展：L1 数据查询
     elif query_type == "l1":
-        from app.novel_services.agent.l1_tools import query_chapter_l1_data
+        from app.tools.knowledge.l1_tools import query_chapter_l1_data
         # 🔥 修复：避免重复传递 chapter_order 参数
         chapter_order_value = kwargs.pop("chapter_order", None)
         return await query_chapter_l1_data(
@@ -914,7 +914,7 @@ async def query_graph(
     
     # 🔥 扩展：语义搜索
     elif query_type == "semantic":
-        from app.novel_services.agent.search_tools import search_chapters_semantic
+        from app.tools.knowledge.search_tools import search_chapters_semantic
         if not name:
             return ToolResult(success=False, error="语义搜索需要 name 参数作为查询内容")
         return await search_chapters_semantic(
@@ -948,7 +948,7 @@ async def query_graph(
         
         # 2. 语义章节搜索
         try:
-            from app.novel_services.agent.search_tools import search_chapters_semantic
+            from app.tools.knowledge.search_tools import search_chapters_semantic
             chapter_result = await search_chapters_semantic(query=name, limit=limit//2, **kwargs)
             if chapter_result.success and chapter_result.data:
                 chapters = chapter_result.data.get("results", [])

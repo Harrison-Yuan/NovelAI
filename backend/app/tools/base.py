@@ -77,7 +77,7 @@ class Tool(BaseModel):
         return ToolResult(success=False, error="Tool function not implemented")
     
     def to_schema(self) -> Dict[str, Any]:
-        """转换为 OpenAI function calling schema"""
+        """转换为 OpenAI/DeepSeek function calling schema"""
         properties = {}
         required = []
         
@@ -92,12 +92,15 @@ class Tool(BaseModel):
                 required.append(param.name)
         
         return {
-            "name": self.name,
-            "description": self.description,
-            "parameters": {
-                "type": "object",
-                "properties": properties,
-                "required": required
-            }
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                },
+            },
         }
 
