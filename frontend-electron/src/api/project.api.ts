@@ -81,32 +81,27 @@ export const projectApi = {
     },
 
     /**
-     * 创建新卷
+     * 创建新卷（已废弃，不再维护卷概念）
+     * @deprecated
      */
-    createVolume: async (title: string) => {
-        const response = await apiClient.post('/api/project/volumes/create', {
-            title: title
-        })
-        return response.data
+    createVolume: async (_title: string) => {
+        return { success: false, error: '卷概念已废弃' }
     },
 
     /**
-     * 删除卷
+     * 删除卷（已废弃）
+     * @deprecated
      */
-    deleteVolume: async (volumeId: string) => {
-        const response = await apiClient.delete(`/api/project/volumes/${volumeId}`)
-        return response.data
+    deleteVolume: async (_volumeId: string) => {
+        return { success: false, error: '卷概念已废弃' }
     },
 
     /**
-     * 重命名卷
+     * 重命名卷（已废弃）
+     * @deprecated
      */
-    renameVolume: async (volumeId: string, title: string) => {
-        const response = await apiClient.put('/api/project/volumes/rename', {
-            volume_id: volumeId,
-            title: title
-        })
-        return response.data
+    renameVolume: async (_volumeId: string, _title: string) => {
+        return { success: false, error: '卷概念已废弃' }
     },
 
     // ==================== 章节版本历史 ====================

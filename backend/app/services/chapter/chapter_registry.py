@@ -44,11 +44,8 @@ class ChapterRegistry:
                 "has_l1_index": true,
                 "created_at": "2025-12-01T10:00:00",
                 "updated_at": "2026-01-15T14:30:00",
-                "volume_id": null,
-                "volume_order": null
             }
         },
-        "volumes": {}
     }
     """
     
@@ -132,30 +129,6 @@ class ChapterRegistry:
                 return chapter
         
         return None
-    
-    def get_chapters_by_volume(self, volume_id: str) -> List[Dict]:
-        """根据卷ID查询章节列表
-        
-        Args:
-            volume_id: 卷ID
-            
-        Returns:
-            章节列表（按序号排序）
-        """
-        registry = self._load_registry()
-        if not registry:
-            return []
-        
-        chapters = registry.get("chapters", {})
-        result = []
-        
-        for chapter in chapters.values():
-            if chapter.get("volume_id") == volume_id:
-                result.append(chapter)
-        
-        # 按序号排序
-        result.sort(key=lambda x: x.get("order", 0))
-        return result
     
     def get_all_chapters(self, sort_by: str = "order") -> List[Dict]:
         """获取所有章节
@@ -286,8 +259,6 @@ class ChapterRegistry:
                 "has_l1_index": chapter_info.get("has_l1_index", False),
                 "created_at": chapter_info.get("created_at", datetime.now().isoformat()),
                 "updated_at": chapter_info.get("updated_at", datetime.now().isoformat()),
-                "volume_id": chapter_info.get("volume_id"),
-                "volume_order": chapter_info.get("volume_order")
             }
             
             # 添加到映射表
@@ -539,7 +510,6 @@ class ChapterRegistry:
             "last_updated": datetime.now().isoformat(),
             "total_chapters": 0,
             "chapters": {},
-            "volumes": {}
         }
     
     def clear_cache(self):

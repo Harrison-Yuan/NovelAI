@@ -266,34 +266,8 @@ export const outlineApi = {
     return response.data;
   },
 
-  // ── Volume ──
-  async getVolumes(projectPath: string) {
-    const response = await apiClient.get('/api/outline/volumes', {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async createVolume(projectPath: string, data: { title: string; description?: string; order: number }) {
-    const response = await apiClient.post('/api/outline/volumes', data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async updateVolume(projectPath: string, volumeId: string, data: { title?: string; description?: string; order?: number }) {
-    const response = await apiClient.put(`/api/outline/volumes/${volumeId}`, data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async deleteVolume(projectPath: string, volumeId: string) {
-    const response = await apiClient.delete(`/api/outline/volumes/${volumeId}`, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-
   // ── Arc ──
-  async createArc(projectPath: string, data: { title: string; description?: string; volume_id: string; order: number }) {
+  async createArc(projectPath: string, data: { title: string; description?: string; order: number }) {
     const response = await apiClient.post('/api/outline/arcs', data, {
       params: { project_path: projectPath }
     });

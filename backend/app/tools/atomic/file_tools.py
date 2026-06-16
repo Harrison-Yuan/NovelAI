@@ -220,26 +220,11 @@ async def _read_file_fn(
                 extra["l1_data"] = parsed
                 extra["is_l1_index"] = True
 
-                # 读取对应章节文件的标题作为权威来源（L1 JSON 标题可能过期）
-                chapter_title = parsed.get("title", "")
-                l1_filename = resolved.stem  # e.g. "chapter_00204"
-                chapter_md = project_path / "chapters" / f"{l1_filename}.md"
-                if chapter_md.exists():
-                    try:
-                        first_line = chapter_md.read_text(encoding="utf-8").splitlines()[0].strip()
-                        if first_line.startswith("# "):
-                            real_title = first_line[2:].strip()
-                            if real_title and real_title != chapter_title:
-                                chapter_title = f"{real_title}（L1索引记录: {chapter_title}）" if chapter_title else real_title
-                                extra["title_is_stale"] = True
-                    except Exception:
-                        pass
-
-                # 构建可读摘要给 LLM
                 l1_lines = []
                 if isinstance(parsed, dict):
-                    if chapter_title:
-                        l1_lines.append(f"标题: {chapter_title}")
+                    title = parsed.get("title", "")
+                    if title:
+                        l1_lines.append(f"标题: {title}")
                     summary = parsed.get("summary", parsed.get("brief", ""))
                     if summary:
                         l1_lines.append(f"概述: {summary}")

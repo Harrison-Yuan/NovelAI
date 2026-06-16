@@ -253,3 +253,46 @@ def get_order_by_db_id(project_path: Path, db_id: str) -> Optional[int]:
     if chapter:
         return chapter.get("order")
     return None
+
+
+# ==================== 权威元数据（从 .md 文件直接读，不使用快照）====================
+
+def get_chapter_metadata_fresh(project_path: Path, order: int) -> Optional[Dict]:
+    """从章节 .md 文件直接读权威元数据（标题、字数）
+
+    ChapterRegistry 是索引构建时的快照，章节文件被编辑后可能过期。
+    此函数以 .md 文件为权威来源，registry 仅用于定位文件路径。
+
+    Returns:
+        {"title": str, "word_count": int, "file_path": str, "exists": bool}
+    """
+    # 从 registry 获取文件路径（结构信息，不会过期）
+    chapter = get_chapter_by_order(project_path, order)
+    if not chapter:
+        md_path = project_path / "chapters" / f"chapter_{order:05d}.md"
+    else:
+        md_path = project_path / chapter["file_path"]
+
+    result = {
+        "order": order,
+        "file_path": str(chapter["file_path"]) if chapter else f"chapters/chapter_{order:05d}.md",
+        "exists": md_path.exists(),
+        "title": "",
+        "word_count": 0,
+    }
+
+    if not md_path.exists():
+        return result
+
+    try:
+        content = md_path.read_text(encoding="utf-8")
+    except Exception:
+        return result
+
+    result["word_count"] = len(content)
+
+    first_line = content.splitlines()[0].strip() if content else ""
+    if first_line.startswith("# "):
+        result["title"] = first_line[2:].strip()
+
+    return result

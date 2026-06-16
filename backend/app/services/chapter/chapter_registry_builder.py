@@ -86,7 +86,6 @@ class ChapterRegistryBuilder:
                 "last_updated": datetime.now().isoformat(),
                 "total_chapters": 0,
                 "chapters": {},
-                "volumes": {}
             }
             
             added = 0
@@ -211,8 +210,6 @@ class ChapterRegistryBuilder:
                             "has_l1_index": False,
                             "created_at": chapter.created_at.isoformat() if chapter.created_at else datetime.now().isoformat(),
                             "updated_at": chapter.updated_at.isoformat() if chapter.updated_at else datetime.now().isoformat(),
-                            "volume_id": chapter.volume_id,
-                            "volume_order": chapter.order_in_volume
                         }
                         registry_data["chapters"][str(order)] = chapter_info
                         synced += 1
@@ -416,8 +413,6 @@ class ChapterRegistryBuilder:
                 "has_l1_index": has_l1_index,
                 "created_at": created_at,
                 "updated_at": updated_at,
-                "volume_id": None,  # 需要从数据库同步
-                "volume_order": None
             }
         
         except Exception as e:

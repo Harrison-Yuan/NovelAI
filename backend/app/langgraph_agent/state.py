@@ -40,7 +40,7 @@ class CreationPhase(str, Enum):
     🔥 网文创作四阶段
     
     FOUNDATION: 设定期 - 脑洞、世界观、人设
-    STRUCTURE: 架构期 - 总纲、卷纲、章纲
+    STRUCTURE: 架构期 - 总纲、章纲
     EXECUTION_LOOP: 爆发期 - 日更正文、即时润色 (主战场)
     POLISH: 维护期 - 一致性检查、伏笔回收
     """
