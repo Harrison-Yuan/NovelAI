@@ -165,9 +165,6 @@ async def agent_node(state: AgentState, runtime) -> dict:
     user_input = core.get("user_input", "")
     session_id = core.get("session_id", "")
 
-    await push_log("正在分析任务...", log_type="thought")
-    await push_content(f"\n\n")
-
     # 1. 选择模型
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
@@ -188,19 +185,23 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     for round_num in range(MAX_TOOL_ROUNDS):
         try:
-            response = await llm.chat_with_tools(
+            stream = llm.stream_chat_with_tools(
                 messages=messages,
                 tools=tool_schemas,
                 max_tokens=4000,
             )
+
+            async for chunk in stream:
+                if chunk.startswith("#reasoning"):
+                    await push_log(chunk[10:], log_type="thought")
+                elif chunk.startswith("#content"):
+                    await push_content(chunk[8:], is_streaming=True)
+
+            response = llm._stream_result
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
             await push_content(f"\n❌ 处理失败: {e}\n")
             return update_core(state, final_output=f"处理失败: {e}", status="failed")
-
-        # 推送思考过程（DeepSeek V4 原生 reasoning_content）
-        if response.reasoning_content:
-            await push_log(response.reasoning_content, log_type="thought")
 
         # 解析响应
         if response.tool_calls:
@@ -235,23 +236,21 @@ async def agent_node(state: AgentState, runtime) -> dict:
                     tool_calls_made += 1
                     continue
 
-                await push_log(f"调用工具: {tool_name}", log_type="tool_call", tool_name=tool_name)
+                await push_log(f"调用: {tool_name}", log_type="tool_call", tool_name=tool_name)
                 result_text = await _execute_tool(tool_name, tool_args)
                 messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc.id))
                 tool_calls_made += 1
 
             continue
 
-        # 纯文本响应 → 完成
+        # 纯文本响应 → 完成（流式已推送内容，只标记结束）
         final_output = response.content or ""
-        await push_content(final_output)
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}")
         final_output = "处理超时，已执行了较多步骤但未能完成任务。请重新描述您的需求。"
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
-    await push_log(f"完成（{tool_calls_made} 次工具调用）", log_type="thought")
 
     return update_core(
         state,

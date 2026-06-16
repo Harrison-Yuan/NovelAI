@@ -73,17 +73,32 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
   return (
     <div className="px-4 py-3 message-fade-in">
       <div className="w-full space-y-3 message-animate-assistant">
-        {/* 思考中指示器：send() 后立即显示，首个 SSE 内容/日志事件到来后隐藏 */}
-        {isThinking && (
-          <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg px-3 py-2">
-            <span className="flex gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '300ms' }} />
-            </span>
-            <span>AI 正在思考...</span>
-          </div>
-        )}
+        {/* 思考过程：流式 reasoning chunks 拼接为一段文本 */}
+        {(() => {
+          const thoughtLogs = logs.filter(l => l.log_type === 'thought')
+          const thoughtText = thoughtLogs.map(l => l.content).join('')
+          if (!thoughtText && !isThinking) return null
+          return (
+            <div className="flex items-start gap-2 text-sm text-purple-600 bg-purple-50 dark:bg-purple-950 border border-purple-200 dark:border-purple-800 rounded-lg px-3 py-2">
+              <span className="mt-0.5 text-xs">🧠</span>
+              <span className="whitespace-pre-wrap break-words">
+                {thoughtText || (
+                  <span className="flex items-center gap-1">
+                    思考中
+                    <span className="flex gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '150ms' }} />
+                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+                    </span>
+                  </span>
+                )}
+                {isThinking && thoughtText && (
+                  <span className="inline-block w-1.5 h-4 ml-0.5 bg-purple-500 rounded-sm animate-pulse align-middle" />
+                )}
+              </span>
+            </div>
+          )
+        })()}
 
         {/* L0: 核心内容（默认展示） */}
         {content && (
@@ -155,8 +170,11 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
           </div>
         )}
 
-        {/* L2: 执行日志（可选展开） */}
-        {logs.length > 0 && (
+        {/* L2: 执行日志（可选展开，过滤掉已在上方展示的 thought） */}
+        {(() => {
+          const nonThoughtLogs = logs.filter(l => l.log_type !== 'thought')
+          if (nonThoughtLogs.length === 0) return null
+          return (
           <div className="border-t border-gray-200 dark:border-gray-700 pt-2">
             <button
               onClick={() => setShowLogs(!showLogs)}
@@ -169,19 +187,18 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 )}
               />
               <Activity className="h-3 w-3" />
-              <span>执行日志 ({logs.length})</span>
+              <span>执行日志 ({nonThoughtLogs.length})</span>
             </button>
 
             {showLogs && (
               <div className="mt-2 space-y-1">
-                {logs.map(log => (
+                {nonThoughtLogs.map(log => (
                   <div
                     key={log.id}
                     className={cn(
                       "text-xs px-2 py-1.5 rounded border-l-2",
                       log.log_type === 'dispatch' && "border-blue-400 bg-blue-50/50 dark:bg-blue-950/30",
                       log.log_type === 'tool_call' && "border-green-400 bg-green-50/50 dark:bg-green-950/30",
-                      log.log_type === 'thought' && "border-purple-400 bg-purple-50/50 dark:bg-purple-950/30",
                       log.log_type === 'phase_change' && "border-amber-400 bg-amber-50/50 dark:bg-amber-950/30"
                     )}
                   >
@@ -203,7 +220,8 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
               </div>
             )}
           </div>
-        )}
+          )
+        })()}
 
         {/* L3: 调试信息（开发者模式） */}
         {debug && debug.length > 0 && (

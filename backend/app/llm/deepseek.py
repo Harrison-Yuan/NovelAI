@@ -247,6 +247,122 @@ class DeepSeekProvider(LLMProvider):
             cache_miss_tokens=cache_miss
         )
     
+    async def stream_chat_with_tools(
+        self,
+        messages: List[Union[Message, Dict[str, Any]]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4000,
+        **kwargs
+    ) -> AsyncGenerator[str, None]:
+        """流式聊天 + 工具调用。yield "#reasoning text" 或 "#content text"。
+        流结束后通过 llm._stream_result 获取结构化结果。"""
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        from app.llm.prompt_cache_utils import record_cache_usage
+
+        session_id = get_current_session()
+        api_messages = self._serialize_messages(messages)
+
+        payload = {
+            "model": self.model,
+            "messages": api_messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            **kwargs,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        estimated_time = max(max_tokens / 1000 * 20, 120)
+        timeout_seconds = min(estimated_time, 600)
+
+        tool_call_buf: Dict[int, Dict] = {}
+        accumulated_content = ""
+        accumulated_reasoning = ""
+        finish_reason = None
+
+        async with httpx.AsyncClient() as client:
+            async with client.stream(
+                "POST", f"{self.base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                timeout=timeout_seconds,
+            ) as response:
+                response.raise_for_status()
+
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data: "):
+                        continue
+                    data_str = line[6:]
+                    if data_str.strip() == "[DONE]":
+                        break
+
+                    try:
+                        data = json.loads(data_str)
+                        usage = data.get("usage")
+                        if usage and session_id:
+                            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+                            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+                            record_cache_usage(cache_hit, cache_miss)
+                            get_token_tracker().add_tokens(
+                                session_id,
+                                prompt_tokens=usage.get("prompt_tokens", 0),
+                                completion_tokens=usage.get("completion_tokens", 0),
+                                cache_hit=cache_hit, cache_miss=cache_miss,
+                            )
+
+                        choices = data.get("choices")
+                        if not choices:
+                            continue
+                        choice = choices[0]
+                        delta = choice.get("delta", {})
+                        finish_reason = choice.get("finish_reason") or finish_reason
+
+                        reasoning = delta.get("reasoning_content", "")
+                        if reasoning:
+                            accumulated_reasoning += reasoning
+                            yield "#reasoning" + reasoning
+
+                        for tc_delta in delta.get("tool_calls") or []:
+                            idx = tc_delta.get("index", 0)
+                            if idx not in tool_call_buf:
+                                tool_call_buf[idx] = {"id": "", "name": "", "arguments": ""}
+                            if tc_delta.get("id"):
+                                tool_call_buf[idx]["id"] = tc_delta["id"]
+                            func = tc_delta.get("function", {})
+                            if func.get("name"):
+                                tool_call_buf[idx]["name"] = func["name"]
+                            if func.get("arguments"):
+                                tool_call_buf[idx]["arguments"] += func["arguments"]
+
+                        text = delta.get("content", "")
+                        if text:
+                            accumulated_content += text
+                            yield "#content" + text
+
+                    except json.JSONDecodeError:
+                        continue
+
+        parsed_tool_calls = []
+        for tc in sorted(tool_call_buf.values(), key=lambda x: x.get("id", "")):
+            try:
+                args = json.loads(tc.get("arguments", "{}"))
+            except json.JSONDecodeError:
+                args = {}
+            parsed_tool_calls.append(ToolCall(
+                id=tc.get("id", ""), name=tc.get("name", ""), arguments=args,
+            ))
+
+        self._stream_result = LLMResponse(
+            content=accumulated_content,
+            reasoning_content=accumulated_reasoning,
+            tool_calls=parsed_tool_calls if parsed_tool_calls else None,
+            finish_reason=finish_reason,
+        )
+
     async def stream_chat(
         self,
         messages: List[Union[Message, Dict[str, Any]]],

@@ -175,6 +175,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             content: '',
             timestamp: logEvent.timestamp,
             isStreaming: true,
+            isThinking: true,
             session_id: sessionIdRef.current,
             metadata: {},
             logs: [{
@@ -191,10 +192,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
           setIsStreaming(true)
         } else {
-          // 添加日志记录（同时清除思考中状态）
+          // 记录日志：thought 保持思考中状态，其他类型清除
+          const isThought = (logEvent.metadata?.log_type || 'thought') === 'thought'
           setCurrentMessage(prev => prev ? {
             ...prev,
-            isThinking: false,
+            isThinking: isThought ? prev.isThinking : false,
             logs: [
               ...(prev.logs || []),
               {

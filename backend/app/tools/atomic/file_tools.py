@@ -30,9 +30,10 @@ def _get_project_path() -> Optional[Path]:
 def _resolve_safe_path(project_path: Path, file_path: str) -> Path:
     """解析文件路径并验证在项目范围内"""
     resolved = (project_path / file_path).resolve()
-    project_resolved = project_path.resolve()
-    if not str(resolved).startswith(str(project_resolved) + "/"):
-        raise ValueError(f"路径越界: {file_path} → {resolved} 超出项目目录 {project_resolved}")
+    try:
+        resolved.relative_to(project_path.resolve())
+    except ValueError:
+        raise ValueError(f"路径越界: {file_path} → {resolved} 超出项目目录 {project_path.resolve()}")
     return resolved
 
 
@@ -181,10 +182,13 @@ async def _read_file_fn(
             items = sorted(resolved.iterdir())
             visible = [str(i.relative_to(project_path)) for i in items
                        if not i.name.startswith('.')]
+            file_list = "\n".join(f"  {v}" for v in visible[:50])
+            if len(visible) > 50:
+                file_list += f"\n  ... 还有 {len(visible) - 50} 项"
             return ToolResult(
                 success=True,
                 data={"type": "directory", "items": visible, "count": len(visible)},
-                message=f"目录 {file_path}，共 {len(visible)} 项",
+                message=f"目录 {file_path}，共 {len(visible)} 项:\n{file_list}",
             )
 
         # 文件：读取内容
@@ -209,12 +213,28 @@ async def _read_file_fn(
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
 
-        # 对 L1 索引文件直接解析
+        # 对 L1 索引文件：解析 JSON，提取可读摘要
         if ".novelai/indexes/l1_index/" in str(resolved) and resolved.suffix == ".json":
             try:
                 parsed = json.loads(content)
                 extra["l1_data"] = parsed
                 extra["is_l1_index"] = True
+                # 构建可读摘要给 LLM
+                l1_lines = []
+                if isinstance(parsed, dict):
+                    title = parsed.get("title", "")
+                    if title:
+                        l1_lines.append(f"标题: {title}")
+                    summary = parsed.get("summary", parsed.get("brief", ""))
+                    if summary:
+                        l1_lines.append(f"概述: {summary}")
+                    events = parsed.get("events", parsed.get("plot_points", []))
+                    if events:
+                        l1_lines.append(f"事件数: {len(events)}")
+                        for ev in (events if isinstance(events, list) else [])[:5]:
+                            if isinstance(ev, dict):
+                                l1_lines.append(f"  • {ev.get('description', str(ev))}")
+                result_text = "\n".join(l1_lines) if l1_lines else result_text[:3000]
             except json.JSONDecodeError:
                 pass
 
@@ -227,6 +247,8 @@ async def _read_file_fn(
             msg_parts.append(f" | 标题: {extra['title']}")
         if extra.get("word_count"):
             msg_parts.append(f" | {extra['word_count']}字")
+        if extra.get("is_l1_index") and result_text:
+            msg_parts.append(f"\n{result_text}")
 
         return ToolResult(
             success=True,
