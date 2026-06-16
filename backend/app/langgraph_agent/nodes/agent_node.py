@@ -47,10 +47,20 @@ def _build_system_prompt(state: AgentState) -> str:
             total = get_total_chapters(project_path)
             if total > 0:
                 last = get_chapter_by_order(project_path, total)
+                # 权威标题：从章节文件读取（registry 标题可能过期）
+                title = last.get('title', '无标题')
+                chapter_md = project_path / "chapters" / f"chapter_{total:05d}.md"
+                if chapter_md.exists():
+                    try:
+                        first_line = chapter_md.read_text(encoding="utf-8").splitlines()[0].strip()
+                        if first_line.startswith("# "):
+                            title = first_line[2:].strip()
+                    except Exception:
+                        pass
                 chapter_info = (
                     f"\n## 📚 当前作品\n"
                     f"- 总章节数: {total}\n"
-                    f"- 最后一章: 第{last['order']}章 「{last.get('title', '无标题')}」（{last.get('word_count', 0)}字）\n"
+                    f"- 最后一章: 第{last['order']}章 「{title}」（{last.get('word_count', 0)}字）\n"
                 )
     except Exception as e:
         logger.warning(f"获取章节信息失败: {e}")
