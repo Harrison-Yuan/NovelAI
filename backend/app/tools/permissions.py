@@ -1,7 +1,7 @@
-"""工具权限管理 - v3 单核 Agent（简化版）
+"""工具权限管理 - v3 单核 Agent
 
-v3 架构中单 Agent 拥有所有工具权限，RBAC 退化为工具清单。
-保留函数签名兼容旧调用方（registry.get_tools_for_worker）。
+v3 单 Agent 拥有全部工具权限。
+此文件作为工具清单，精确匹配已注册工具。
 """
 
 from typing import Dict, List, Set
@@ -9,19 +9,11 @@ from enum import Enum
 
 
 class WorkerRole(str, Enum):
-    """Worker 角色枚举（v3 仅保留 AGENT）"""
     AGENT = "Agent"
-    LORE_KEEPER = "LoreKeeper"      # 兼容旧引用
-    GHOSTWRITER = "Ghostwriter"      # 兼容旧引用
-    ARCHITECT = "Architect"          # 兼容旧引用
-    POLISHER = "Polisher"            # 兼容旧引用
-    IDE_EDITOR = "IDEEditor"         # 兼容旧引用
-    SUPERVISOR = "Supervisor"        # 兼容旧引用
 
 
-# 所有工具清单（v3 原子工具 + 底层基础设施）
+
 TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
-    # === 原子工具（v3 核心，Agent 使用）===
     "glob": {WorkerRole.AGENT},
     "grep": {WorkerRole.AGENT},
     "read_file": {WorkerRole.AGENT},
@@ -29,7 +21,6 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "search": {WorkerRole.AGENT},
     "ask_user": {WorkerRole.AGENT},
 
-    # === 知识仓库工具（search 依赖）===
     "query_graph": {WorkerRole.AGENT},
     "query_entities": {WorkerRole.AGENT},
     "query_relationships": {WorkerRole.AGENT},
@@ -38,17 +29,10 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "query_chapter_l1_data": {WorkerRole.AGENT},
     "llm_answer": {WorkerRole.AGENT},
     "search_chapters_semantic": {WorkerRole.AGENT},
-    "semantic_search": {WorkerRole.AGENT},
-    "exact_search": {WorkerRole.AGENT},
 
-    # === 外部工具 ===
     "web_search": {WorkerRole.AGENT},
     "code_interpreter": {WorkerRole.AGENT},
 
-    # === 元工具 ===
-    "discover_tools": {WorkerRole.AGENT},
-    "get_tool_description": {WorkerRole.AGENT},
-    "list_tools_by_category": {WorkerRole.AGENT},
     "read_tool_output": {WorkerRole.AGENT},
     "list_tool_outputs": {WorkerRole.AGENT},
     "search_chat_history": {WorkerRole.AGENT},

@@ -56,57 +56,16 @@ class ToolRegistry:
         """列出所有分类"""
         return list(self._categories.keys())
     
-    # 🔥 新增：获取 Worker 可用的工具
-    def get_tools_for_worker(self, worker: str) -> List[Tool]:
-        """获取指定 Worker 可用的工具列表
-        
-        Args:
-            worker: Worker 名称（如 "LoreKeeper"）
-        
-        Returns:
-            该 Worker 可用的工具列表
-        """
-        try:
-            from app.tools.permissions import WorkerRole, get_allowed_tools
-            
-            worker_role = WorkerRole(worker)
-            allowed_tool_names = get_allowed_tools(worker_role)
-            return [self._tools[name] for name in allowed_tool_names if name in self._tools]
-        except ValueError:
-            logger.warning(f"未知的 Worker: {worker}")
-            return []
-        except ImportError:
-            logger.warning("权限模块未加载，返回所有工具")
-            return list(self._tools.values())
-    
-    # 🔥 新增：生成 Function Calling Schema
-    def get_function_schemas_for_worker(self, worker: str) -> List[Dict]:
-        """获取 Worker 可用工具的 Function Calling Schema
-        
-        用于传递给 LLM 的 tools 参数
-        
-        Args:
-            worker: Worker 名称
-        
-        Returns:
-            Function Calling Schema 列表
-        """
-        tools = self.get_tools_for_worker(worker)
-        return [tool.to_schema() for tool in tools]
-    
-    # 🔥 增强：带权限检查的执行
     async def execute(
         self, 
         tool_name: str, 
         parameters: Dict,
-        worker: Optional[str] = None
     ) -> ToolResult:
-        """执行工具（带权限检查）
+        """执行工具
         
         Args:
             tool_name: 工具名称
             parameters: 工具参数
-            worker: 调用者（Worker 名称）
         
         Returns:
             ToolResult
@@ -118,26 +77,9 @@ class ToolRegistry:
         if not tool:
             return ToolResult(success=False, error=f"Tool not found: {tool_name}")
         
-        # 🔥 权限检查
-        if worker:
-            try:
-                from app.tools.permissions import WorkerRole, check_permission
-                
-                worker_role = WorkerRole(worker)
-                if not check_permission(tool_name, worker_role):
-                    logger.warning(f"⚠️ 权限拒绝: {worker} 尝试调用 {tool_name}")
-                    return ToolResult(
-                        success=False, 
-                        error=f"Permission denied: {worker} cannot use {tool_name}"
-                    )
-            except ValueError:
-                logger.warning(f"未知的 Worker: {worker}")
-            except ImportError:
-                logger.warning("权限模块未加载，跳过权限检查")
-        
         try:
             start_time = time.time()
-            logger.info(f"🔧 执行工具: {tool_name} (caller: {worker or 'unknown'})")
+            logger.info(f"🔧 执行工具: {tool_name}")
             
             result = await tool.execute(**parameters)
             
@@ -148,13 +90,13 @@ class ToolRegistry:
             else:
                 logger.warning(f"⚠️ 工具执行失败: {tool_name}, error: {result.error}")
             
-            # 🔥 记录执行追踪
+            # 记录执行追踪
             try:
                 from app.tools.tracing import get_tool_tracer
                 tracer = get_tool_tracer()
-                tracer.record_execution(tool_name, worker or "unknown", parameters, result, duration_ms)
+                tracer.record_execution(tool_name, "Agent", parameters, result, duration_ms)
             except ImportError:
-                pass  # 追踪模块未加载
+                pass
             
             return result
         except Exception as e:
