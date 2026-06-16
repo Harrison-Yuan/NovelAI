@@ -1,0 +1,380 @@
+"""文件系统原子工具 - 单核Agent的"手"和"眼"
+
+对标 Cursor 的 read_file / glob_file_search / grep_search / edit_file。
+每个工具只做一件事，参数精确，不包含自然语言解析。
+"""
+
+import re
+import json
+from pathlib import Path
+from typing import Optional, List
+
+from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType
+from app.tools.registry import get_tool_registry
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+def _get_project_path() -> Optional[Path]:
+    """获取当前打开的项目路径"""
+    try:
+        from app.services.project.project_context import project_context
+        if project_context.is_project_open():
+            return project_context.get_project_path()
+    except Exception as e:
+        logger.error(f"获取项目路径失败: {e}")
+    return None
+
+
+def _resolve_safe_path(project_path: Path, file_path: str) -> Path:
+    """解析文件路径并验证在项目范围内"""
+    resolved = (project_path / file_path).resolve()
+    project_resolved = project_path.resolve()
+    if not str(resolved).startswith(str(project_resolved) + "/"):
+        raise ValueError(f"路径越界: {file_path} → {resolved} 超出项目目录 {project_resolved}")
+    return resolved
+
+
+# ==================== glob ====================
+
+async def _glob_fn(
+    pattern: str = "",
+    path: str = ".",
+) -> ToolResult:
+    """按 glob 模式查找文件
+
+    Args:
+        pattern: glob 模式（如 "**/*.md", "chapters/chapter_*.md"）
+        path: 搜索起始目录（相对于项目根目录）
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    try:
+        search_dir = _resolve_safe_path(project_path, path)
+        matches = sorted(search_dir.glob(pattern))
+
+        # 排除隐藏文件和目录
+        files = [
+            m for m in matches
+            if m.is_file() and not any(part.startswith('.') for part in m.parts)
+        ]
+
+        # 返回相对于项目根目录的路径
+        rel_paths = [str(f.relative_to(project_path)) for f in files]
+
+        return ToolResult(
+            success=True,
+            data={"matches": rel_paths, "count": len(rel_paths)},
+            message=f"找到 {len(rel_paths)} 个匹配文件: {', '.join(rel_paths[:20])}"
+            + ("..." if len(rel_paths) > 20 else ""),
+        )
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+    except Exception as e:
+        logger.error(f"glob 执行失败: {e}")
+        return ToolResult(success=False, error=f"glob 失败: {e}")
+
+
+# ==================== grep ====================
+
+async def _grep_fn(
+    pattern: str = "",
+    path: str = ".",
+    glob_pattern: str = "*.md",
+    max_matches: int = 50,
+    case_sensitive: bool = False,
+) -> ToolResult:
+    """在文件中搜索文本模式
+
+    Args:
+        pattern: 搜索模式（支持正则表达式）
+        path: 搜索起始目录
+        glob_pattern: 文件名过滤
+        max_matches: 最大返回结果数
+        case_sensitive: 是否区分大小写
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    if not pattern:
+        return ToolResult(success=False, error="pattern 参数为必需")
+
+    try:
+        import re as _re
+        search_dir = _resolve_safe_path(project_path, path)
+
+        flags = 0 if case_sensitive else _re.IGNORECASE
+        try:
+            regex = _re.compile(pattern, flags)
+        except _re.error as e:
+            return ToolResult(success=False, error=f"正则表达式无效: {e}")
+
+        results = []
+        for file_path in sorted(search_dir.glob(glob_pattern)):
+            if file_path.is_file() and not any(p.startswith('.') for p in file_path.parts):
+                try:
+                    content = file_path.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+
+                for line_no, line in enumerate(content.splitlines(), 1):
+                    if regex.search(line):
+                        rel_path = str(file_path.relative_to(project_path))
+                        results.append({
+                            "file": rel_path,
+                            "line": line_no,
+                            "content": line.strip()[:200],
+                        })
+                        if len(results) >= max_matches:
+                            break
+                if len(results) >= max_matches:
+                    break
+
+        return ToolResult(
+            success=True,
+            data={"matches": results, "count": len(results)},
+            message=f"在 {len(results)} 处找到 '{pattern}' 的匹配",
+        )
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+    except Exception as e:
+        logger.error(f"grep 执行失败: {e}")
+        return ToolResult(success=False, error=f"grep 失败: {e}")
+
+
+# ==================== read_file ====================
+
+async def _read_file_fn(
+    file_path: str = "",
+    offset: int = 1,
+    limit: int = 500,
+) -> ToolResult:
+    """读取文件内容
+
+    对章节文件（chapters/chapter_*.md）自动提取标题和字数。
+    对 L1 索引文件（.novelai/indexes/l1_index/*.json）直接返回解析后的内容。
+
+    Args:
+        file_path: 相对于项目根目录的文件路径
+        offset: 起始行号（1-based）
+        limit: 最大读取行数
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    if not file_path:
+        return ToolResult(success=False, error="file_path 参数为必需")
+
+    try:
+        resolved = _resolve_safe_path(project_path, file_path)
+
+        if not resolved.exists():
+            return ToolResult(success=False, error=f"文件不存在: {file_path}")
+
+        if resolved.is_dir():
+            # 目录：列出内容
+            items = sorted(resolved.iterdir())
+            visible = [str(i.relative_to(project_path)) for i in items
+                       if not i.name.startswith('.')]
+            return ToolResult(
+                success=True,
+                data={"type": "directory", "items": visible, "count": len(visible)},
+                message=f"目录 {file_path}，共 {len(visible)} 项",
+            )
+
+        # 文件：读取内容
+        content = resolved.read_text(encoding="utf-8")
+        lines = content.splitlines()
+
+        # 行范围处理
+        total_lines = len(lines)
+        start = max(0, offset - 1)
+        end = min(total_lines, start + limit)
+        selected = lines[start:end]
+
+        result_text = "\n".join(selected)
+        truncated = end < total_lines
+
+        # 对章节文件自动提取元数据
+        extra = {}
+        if "chapters/chapter_" in str(resolved):
+            title_match = re.match(r'^#\s+(.+)$', content.strip())
+            extra["title"] = title_match.group(1).strip() if title_match else "(无标题)"
+            extra["word_count"] = len(content)
+            extra["line_count"] = total_lines
+            extra["is_chapter"] = True
+
+        # 对 L1 索引文件直接解析
+        if ".novelai/indexes/l1_index/" in str(resolved) and resolved.suffix == ".json":
+            try:
+                parsed = json.loads(content)
+                extra["l1_data"] = parsed
+                extra["is_l1_index"] = True
+            except json.JSONDecodeError:
+                pass
+
+        msg_parts = [f"读取 {file_path}"]
+        if truncated:
+            msg_parts.append(f"（第{offset}-{end}行/{total_lines}行）")
+        else:
+            msg_parts.append(f"（共{total_lines}行）")
+        if extra.get("title"):
+            msg_parts.append(f" | 标题: {extra['title']}")
+        if extra.get("word_count"):
+            msg_parts.append(f" | {extra['word_count']}字")
+
+        return ToolResult(
+            success=True,
+            data={
+                "file_path": str(resolved.relative_to(project_path)),
+                "content": result_text,
+                "line_range": [offset, end],
+                "total_lines": total_lines,
+                "truncated": truncated,
+                **extra,
+            },
+            message="".join(msg_parts),
+        )
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+    except Exception as e:
+        logger.error(f"read_file 执行失败: {e}")
+        return ToolResult(success=False, error=f"读取文件失败: {e}")
+
+
+# ==================== write_file ====================
+
+async def _write_file_fn(
+    file_path: str = "",
+    content: str = "",
+    mode: str = "replace",
+) -> ToolResult:
+    """写入或编辑文件
+
+    Args:
+        file_path: 相对于项目根目录的文件路径
+        content: 要写入的内容
+        mode: "replace"（覆盖）或 "append"（追加）
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    if not file_path:
+        return ToolResult(success=False, error="file_path 参数为必需")
+
+    try:
+        resolved = _resolve_safe_path(project_path, file_path)
+
+        # 确保父目录存在
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+
+        if mode == "append" and resolved.exists():
+            existing = resolved.read_text(encoding="utf-8")
+            content = existing + "\n" + content
+
+        # 🔥 自动备份（章节文件）
+        if resolved.exists() and "chapters/chapter_" in str(resolved):
+            from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+            version_mgr = ChapterVersionManager(project_path)
+            old_content = resolved.read_text(encoding="utf-8")
+            chapter_id = resolved.stem
+            version_mgr.save_version(
+                chapter_id=chapter_id,
+                content=old_content,
+                source="pre_write_backup",
+            )
+
+        resolved.write_text(content, encoding="utf-8")
+
+        return ToolResult(
+            success=True,
+            data={
+                "file_path": str(resolved.relative_to(project_path)),
+                "size": len(content),
+                "mode": mode,
+                "action": "update" if mode == "replace" and resolved.exists() else "create_or_append",
+            },
+            message=f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）",
+        )
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+    except Exception as e:
+        logger.error(f"write_file 执行失败: {e}")
+        return ToolResult(success=False, error=f"写入文件失败: {e}")
+
+
+# ==================== 工具定义 ====================
+
+glob_tool = Tool(
+    name="glob",
+    description=(
+        "按 glob 模式查找文件，返回匹配的文件路径列表。"
+        "典型用法: glob(pattern='chapters/chapter_*.md') 获取所有章节文件列表"
+    ),
+    category="file",
+    parameters=[
+        ToolParameter(name="pattern", type=ParameterType.STRING,
+                      description="glob 模式，如 '**/*.md', 'chapters/chapter_203.md'", required=True),
+        ToolParameter(name="path", type=ParameterType.STRING,
+                      description="搜索起始目录，相对于项目根目录，默认 '.'", required=False),
+    ],
+    function=_glob_fn,
+)
+
+grep_tool = Tool(
+    name="grep",
+    description="在项目文件中搜索文本模式（支持正则），返回匹配的文件、行号和内容",
+    category="file",
+    parameters=[
+        ToolParameter(name="pattern", type=ParameterType.STRING,
+                      description="搜索模式，支持正则表达式", required=True),
+        ToolParameter(name="path", type=ParameterType.STRING,
+                      description="搜索目录，默认 '.'", required=False),
+        ToolParameter(name="glob_pattern", type=ParameterType.STRING,
+                      description="文件名过滤，默认 '*.md'", required=False),
+        ToolParameter(name="max_matches", type=ParameterType.INTEGER,
+                      description="最大返回数，默认 50", required=False),
+        ToolParameter(name="case_sensitive", type=ParameterType.BOOLEAN,
+                      description="区分大小写，默认 false", required=False),
+    ],
+    function=_grep_fn,
+)
+
+read_file_tool = Tool(
+    name="read_file",
+    description=(
+        "读取文件内容。章节文件自动提取标题/字数，L1索引文件自动解析JSON。"
+        "目录路径返回文件列表。"
+    ),
+    category="file",
+    parameters=[
+        ToolParameter(name="file_path", type=ParameterType.STRING,
+                      description="文件路径，相对于项目根目录", required=True),
+        ToolParameter(name="offset", type=ParameterType.INTEGER,
+                      description="起始行号（1-based），默认 1", required=False),
+        ToolParameter(name="limit", type=ParameterType.INTEGER,
+                      description="最大读取行数，默认 500", required=False),
+    ],
+    function=_read_file_fn,
+)
+
+write_file_tool = Tool(
+    name="write_file",
+    description="写入/编辑文件。章节文件会自动备份旧版本。支持 replace 和 append 模式。",
+    category="file",
+    parameters=[
+        ToolParameter(name="file_path", type=ParameterType.STRING,
+                      description="文件路径，相对于项目根目录", required=True),
+        ToolParameter(name="content", type=ParameterType.STRING,
+                      description="要写入的内容", required=True),
+        ToolParameter(name="mode", type=ParameterType.STRING,
+                      description="写入模式: 'replace'(覆盖) 或 'append'(追加)，默认 'replace'", required=False),
+    ],
+    function=_write_file_fn,
+)
