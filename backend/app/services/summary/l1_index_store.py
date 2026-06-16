@@ -36,7 +36,7 @@ class L1IndexStore:
     
     def save_l1(self, l1_data: Dict):
         """
-        保存 L1 数据为 JSON 文件
+        保存 L1 数据为 JSON 文件，并同步 registry 缓存
         
         Args:
             l1_data: L1 数据（原子单元格式或优化后的骨架结构）
@@ -63,6 +63,28 @@ class L1IndexStore:
                 json.dump(l1_data, f, ensure_ascii=False, indent=2)
             
             logger.info(f"✅ L1 数据保存成功: {chapter_id}")
+            
+            # 🔥 清除 registry 缓存，确保后续查询拿到最新的 has_l1_index 等元数据
+            try:
+                from app.novel_services.chapter_utils import clear_cache
+                clear_cache(self.project_path)
+                logger.debug(f"✅ registry 缓存已清除: {chapter_id}")
+            except Exception:
+                pass
+
+            # 🔥 如果 registry 存在，更新 has_l1_index 标记
+            try:
+                from app.services.chapter import ChapterRegistry
+                reg = ChapterRegistry(self.project_path)
+                from pathlib import Path as _Path
+                import re as _re
+                m = _re.search(r'chapter_0*(\d+)', chapter_id)
+                if m:
+                    order = int(m.group(1))
+                    reg.update_chapter(order, {"has_l1_index": True})
+                    logger.debug(f"✅ registry has_l1_index 已更新: order={order}")
+            except Exception as e:
+                logger.debug(f"registry 更新略过: {e}")
             
         except Exception as e:
             logger.error(f"❌ L1 数据保存失败: {e}", exc_info=True)

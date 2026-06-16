@@ -40,6 +40,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const messageIdRef = useRef<string>('')
   const sessionIdRef = useRef<string>('')
   const sseClientRef = useRef<any>(null)
+  const completedRef = useRef(false)  // 防止 onMessageComplete 被多次调用
 
   /**
    * 处理 SSE 事件
@@ -79,7 +80,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
 
         // 检查是否为最后一块
-        if (contentEvent.metadata?.is_final) {
+        if (contentEvent.metadata?.is_final && !completedRef.current) {
+          completedRef.current = true
           setCurrentMessage(prev => {
             if (!prev) return null
 
@@ -280,6 +282,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.DONE: {
         // 🔥 会话结束事件
+        if (completedRef.current) break  // 已通过 is_final 完成，跳过
+        completedRef.current = true
         console.log('[SSE] Session done')
 
         setCurrentMessage(prev => {
@@ -321,8 +325,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     context?: Record<string, any>
   ) => {
     try {
-      // 重置错误状态
+      // 重置状态
       setError(null)
+      completedRef.current = false
 
       // 🔥 立即标记为 streaming，防止后续消息在首个 SSE 事件到来前绕过队列
       setIsStreaming(true)

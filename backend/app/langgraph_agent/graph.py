@@ -21,7 +21,6 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from app.langgraph_agent.state import AgentState
 from app.langgraph_agent.context import AgentContext
 from app.langgraph_agent.nodes.agent_node import agent_node
-from app.langgraph_agent.sse import push_content
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -92,13 +91,7 @@ def reset_checkpointer():
 # ==================== 输出节点 ====================
 
 async def output_node(state: AgentState, runtime) -> dict:
-    """输出节点 - SSE 推送最终结果"""
-    core = state["core"]
-    final_output = core.get("final_output", "")
-    if final_output:
-        await push_content(f"\n\n{final_output}\n\n")
-    else:
-        await push_content("\n\n任务已完成\n\n")
+    """输出节点 - 透传，不重复推送内容（agent_node 已流式推送）"""
     return state
 
 
@@ -107,8 +100,9 @@ async def output_node(state: AgentState, runtime) -> dict:
 def create_agent_graph() -> CompiledStateGraph:
     """创建单核 Agent 图
 
-    拓扑: START → agent_node → END
+    拓扑: START → agent_node → output → END
           agent_node 通过 interrupt() 暂停（ask_user 时）
+          output_node 仅透传，内容已在 agent_node 流式推送
     """
     logger.info("🔧 创建 Agent Graph（v3: 单核 + 原子工具）...")
 
