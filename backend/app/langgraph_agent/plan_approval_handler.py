@@ -143,6 +143,7 @@ async def regenerate_plan_with_feedback(
     """
     from app.llm.factory import get_llm_provider
     from app.llm.base import Message
+    from app.langgraph_agent.token_budget import get_supervisor_model
     
     # 格式化当前计划
     plan_text = "\n".join([
@@ -177,7 +178,7 @@ async def regenerate_plan_with_feedback(
 ]
 """
     
-    llm_client = get_llm_provider("deepseek")
+    llm_client = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     messages = [Message(role="user", content=prompt)]
     response = await llm_client.chat(messages)
     

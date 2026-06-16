@@ -265,18 +265,68 @@ export const outlineApi = {
     });
     return response.data;
   },
+
+  // ── Volume ──
   async getVolumes(projectPath: string) {
     const response = await apiClient.get('/api/outline/volumes', {
       params: { project_path: projectPath }
     });
     return response.data;
   },
-  async createVolume(projectPath: string, data: {
-    title: string;
-    description?: string;
-    order: number;
-  }) {
+  async createVolume(projectPath: string, data: { title: string; description?: string; order: number }) {
     const response = await apiClient.post('/api/outline/volumes', data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async updateVolume(projectPath: string, volumeId: string, data: { title?: string; description?: string; order?: number }) {
+    const response = await apiClient.put(`/api/outline/volumes/${volumeId}`, data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async deleteVolume(projectPath: string, volumeId: string) {
+    const response = await apiClient.delete(`/api/outline/volumes/${volumeId}`, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+
+  // ── Arc ──
+  async createArc(projectPath: string, data: { title: string; description?: string; volume_id: string; order: number }) {
+    const response = await apiClient.post('/api/outline/arcs', data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async updateArc(projectPath: string, arcId: string, data: { title?: string; description?: string; order?: number }) {
+    const response = await apiClient.put(`/api/outline/arcs/${arcId}`, data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async deleteArc(projectPath: string, arcId: string) {
+    const response = await apiClient.delete(`/api/outline/arcs/${arcId}`, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+
+  // ── PlotPoint ──
+  async createPlotPoint(projectPath: string, data: { title: string; description: string; arc_id: string; chapter_range?: string; order: number }) {
+    const response = await apiClient.post('/api/outline/plot-points', data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async updatePlotPoint(projectPath: string, plotPointId: string, data: { title?: string; description?: string; chapter_range?: string; order?: number }) {
+    const response = await apiClient.put(`/api/outline/plot-points/${plotPointId}`, data, {
+      params: { project_path: projectPath }
+    });
+    return response.data;
+  },
+  async deletePlotPoint(projectPath: string, plotPointId: string) {
+    const response = await apiClient.delete(`/api/outline/plot-points/${plotPointId}`, {
       params: { project_path: projectPath }
     });
     return response.data;

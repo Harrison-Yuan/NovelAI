@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from app.api.deps import get_current_user, TokenUser
 from app.models import User
-from app.core.settings import DEEPSEEK_API_KEY
+from app.core.settings import DEEPSEEK_API_KEY, DEEPSEEK_V4_FLASH_MODEL
 from app.config.name_config import get_surnames, get_category_config
 import httpx
 import logging
@@ -236,7 +236,7 @@ async def generate_names(
                     "Content-Type": "application/json"
                 },
                 json={
-                    "model": "deepseek-chat",
+                    "model": DEEPSEEK_V4_FLASH_MODEL,
                     "messages": [
                         {"role": "user", "content": prompt}
                     ],

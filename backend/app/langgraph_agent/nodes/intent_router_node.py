@@ -22,6 +22,7 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
+from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_model
 from app.llm.base import Message
 from app.langgraph_agent.prompt_builder import create_novel_intent_prompt, create_intent_classifier_prompt
 from app.langgraph_agent.sse import push_content
@@ -135,8 +136,7 @@ async def parse_novel_intent(
     """
     logger.info(f"🧠 [v2] 解析用户意图: '{user_input[:60]}'")
 
-    model = novel_context.get("model", "deepseek") if novel_context else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     messages = create_novel_intent_prompt(user_input, novel_context)
 
     try:
@@ -308,9 +308,8 @@ async def _fast_classify(
     user_input: str,
     novel_context: Optional[Dict[str, Any]] = None,
 ) -> Literal["chat", "query", "creation"]:
-    """awaiting_resume 时的快速三分类（保持 v1 行为，节省 token）"""
-    model = novel_context.get("model", "deepseek") if novel_context else "deepseek"
-    llm = get_llm_provider(model)
+    """awaiting_resume 时的快速三分类（V4 Flash 足够，仅区分 chat/query/creation）"""
+    llm = get_llm_provider(get_worker_model())
     messages = create_intent_classifier_prompt(user_input)
     try:
         response = await llm.chat(messages)

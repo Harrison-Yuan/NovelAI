@@ -16,6 +16,11 @@ from app.langgraph_agent.subagents.polisher.prompts import (
     STYLE_ANALYSIS_PROMPT, REWRITE_PROMPT
 )
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
+from app.langgraph_agent.token_budget import (
+    polisher_analyze_max_tokens,
+    polisher_rewrite_max_tokens,
+    get_worker_model,
+)
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -105,8 +110,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
             programmatic_report += f"- 「{item['word']}」出现 {item['count']} 次\n"
 
     # 2. LLM 分析
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     target_style = ""
     if isinstance(novel_context, dict):
@@ -125,7 +129,7 @@ async def analyze_style_node(state: PolisherState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.2, max_tokens=2000)
+        response = await llm.chat(messages, temperature=0.2, max_tokens=polisher_analyze_max_tokens())
         llm_analysis = response.content.strip()
 
         # 合并程序化 + LLM 分析
@@ -158,8 +162,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     logger.info(f"✨ Polisher [rewrite]: 正在润色 {len(original_text)} 字...")
     await push_log("正在进行文本润色...", log_type="thought", internal_agent="Polisher")
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     rewrite_prompt = REWRITE_PROMPT.format(
         style_analysis=style_analysis[:2000],
@@ -173,7 +176,7 @@ async def rewrite_node(state: PolisherState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.5, max_tokens=6000)
+        response = await llm.chat(messages, temperature=0.5, max_tokens=polisher_rewrite_max_tokens())
         polished = response.content.strip()
 
         logger.info(f"✅ Polisher [rewrite] 完成，{len(polished)} 字（原 {len(original_text)}）")

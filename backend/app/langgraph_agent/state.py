@@ -12,6 +12,7 @@ LangGraph Agent 状态定义 - 重构版
 from typing import List, Dict, Any, Optional, TypedDict
 from pydantic import BaseModel, Field
 from enum import Enum
+from app.langgraph_agent.token_budget import SUPERVISOR_MAX_ITERATIONS
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -394,7 +395,7 @@ def create_initial_state(
     user_id: str,  # 6位UUID字符串
     session_id: str,
     context: Optional[NovelContext] = None,
-    max_iterations: int = 10
+    max_iterations: int = SUPERVISOR_MAX_ITERATIONS
 ) -> AgentState:
     """
     创建初始状态

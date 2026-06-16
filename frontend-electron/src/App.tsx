@@ -22,7 +22,7 @@ import { ToastContainer } from './components/ui/toast'
 import { FileText } from 'lucide-react'
 
 function App() {
-  const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent } = useNovelStore()
+  const { currentNovel, currentChapter, currentView, isEditing, setIsSaving, setIsEditing, setLastSaved, setCurrentNovel, setCurrentChapter, setCurrentView, updateChapterContent, lastOpenedProjectPath } = useNovelStore()
   const { token } = useAuthStore()
 
   // 检查是否是 OAuth 回调
@@ -436,7 +436,7 @@ function App() {
           <SettingPanel workId={currentNovel.id} />
         )}
         {currentView === 'editor' && activeTool === 'outline' && (
-          <OutlinePanel onClose={() => setActiveTool(null)} />
+          <OutlinePanel projectPath={lastOpenedProjectPath || ''} onClose={() => setActiveTool(null)} />
         )}
 
         {/* 关系图谱弹窗 - 点击关系按钮时显示 */}

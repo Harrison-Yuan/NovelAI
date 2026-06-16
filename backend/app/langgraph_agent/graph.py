@@ -48,6 +48,11 @@ from app.langgraph_agent.subagents.context_prefiller import (
 from app.langgraph_agent.result_materializer import ResultMaterializer
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
 from app.langgraph_agent.task_state_manager import get_task_state_manager
+# 🔥 token 参数统一来源
+from app.langgraph_agent.token_budget import (
+    GHOSTWRITER_MAX_ITERATIONS,
+    LOREKEEPER_MAX_ITERATIONS,
+)
 # 🔥 子图隔离工具
 from app.langgraph_agent.subagents.isolation_utils import (
     sanitize_novel_context_for_subagent,
@@ -257,7 +262,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
             "tool_results": [],
             "needs_more": False,
             "iteration": 0,
-            "max_iterations": 3,
+            "max_iterations": LOREKEEPER_MAX_ITERATIONS,
             "max_tool_calls": 9,    # 🔥 硬上限：最多 9 次工具调用
             "final_result": ""
         }
@@ -532,7 +537,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
             "critic_score": 0,
             "critic_feedback": "",
             "iteration": 0,
-            "max_iterations": 3,
+            "max_iterations": GHOSTWRITER_MAX_ITERATIONS,
             "final_result": ""
         }
 

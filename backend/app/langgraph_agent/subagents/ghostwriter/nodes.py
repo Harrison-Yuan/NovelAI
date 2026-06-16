@@ -8,8 +8,7 @@ Ghostwriter 子图节点 - Reflection 模式
 - output_node: 汇总输出
 
 🔥 缓存优化：使用 prompt_cache_utils.build_messages_for_deepseek()
-  静态 system = DRAFT_STATIC_RULES（每次字节相同→自动命中 DeepSeek 前缀缓存）
-  动态 context = 本次任务的 lore/outline/instruction 等变量
+   token 参数统一来源: app.langgraph_agent.token_budget
 """
 
 from typing import Dict, Any, Literal
@@ -19,13 +18,22 @@ from app.langgraph_agent.subagents.ghostwriter.prompts import (
     DRAFT_STATIC_RULES, DRAFT_DYNAMIC_CONTEXT_TPL,
     CRITIC_SYSTEM_PROMPT,
     REFINE_STATIC_RULES, REFINE_DYNAMIC_CONTEXT_TPL,
-    # 向后兼容名（逐步迁移）
     DRAFT_SYSTEM_PROMPT, REFINE_SYSTEM_PROMPT,
 )
 from app.langgraph_agent.subagents.ghostwriter.utils import (
     extract_critic_score, format_issues_for_refine, format_strengths_for_refine
 )
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
+from app.langgraph_agent.token_budget import (
+    ghostwriter_draft_max_tokens,
+    ghostwriter_refine_max_tokens,
+    ghostwriter_critic_max_tokens,
+    GHOSTWRITER_MAX_ITERATIONS,
+    GHOSTWRITER_WORDCOUNT_MIN_RATIO,
+    GHOSTWRITER_WORDCOUNT_EXPAND_RATIO,
+    GHOSTWRITER_WORDCOUNT_TARGET_TOLERANCE,
+    get_worker_model,
+)
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.llm.prompt_cache_utils import (
@@ -69,8 +77,7 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     logger.info(f"✍️ Ghostwriter [draft]: 第 {iteration + 1} 轮，正在生成{mode_label}（content_type={content_type}）...")
     await push_log(f"第 {iteration + 1} 轮：正在创作{mode_label}...", log_type="thought", internal_agent="Ghostwriter")
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     # 构建上下文片段
     lore_section = lore_context[:4000] if lore_context else "（暂无角色设定资料，请按指令自由创作）"
@@ -186,8 +193,8 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
 
 
     try:
-        # 🔥 根据目标字数动态调整 max_tokens
-        max_tokens = min(int(target_word_count * 2.5), 12000 if not is_outline_mode else 1000)
+        # 🔥 根据目标字数动态调整 max_tokens（来自 token_budget）
+        max_tokens = ghostwriter_draft_max_tokens(target_word_count, is_outline_mode)
         
         # 🔥 使用结构化输出，明确区分细纲和正文
         if is_outline_mode:
@@ -251,10 +258,10 @@ async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
         
         # 检查字数是否符合要求
         deviation = abs(word_count - target_word_count) / target_word_count
-        if deviation > 0.3:  # 超出30%
+        if deviation > GHOSTWRITER_WORDCOUNT_TARGET_TOLERANCE:
             logger.warning(f"⚠️ 字数偏差较大: 目标 {target_word_count} 字，实际 {word_count} 字（偏差 {deviation:.0%}）")
-            # 如果字数严重不足（少于50%），标记需要重写
-            if word_count < target_word_count * 0.5:
+            # 如果字数严重不足，标记需要重写
+            if word_count < target_word_count * GHOSTWRITER_WORDCOUNT_MIN_RATIO:
                 logger.error(f"❌ 字数严重不足: {word_count}/{target_word_count}，需要重新生成")
                 await push_log(f"⚠️ 字数不足（{word_count}/{target_word_count}），需要扩写", log_type="thought", internal_agent="Ghostwriter")
 
@@ -305,8 +312,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
             "_critic_strengths": []
         }
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     # 构建审稿 prompt
     outline_ref = f"\n## 参考大纲\n{outline[:2000]}" if outline else ""
@@ -333,7 +339,7 @@ async def critic_node(state: GhostwriterState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.2, max_tokens=2000)
+        response = await llm.chat(messages, temperature=0.2, max_tokens=ghostwriter_critic_max_tokens())
         content = response.content.strip()
 
         # 使用增强的评分提取
@@ -403,7 +409,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     import re
     chinese_chars = re.findall(r'[\u4e00-\u9fff]', draft)
     current_word_count = len(chinese_chars)
-    needs_expansion = current_word_count < target_word_count * 0.8
+    needs_expansion = current_word_count < target_word_count * GHOSTWRITER_WORDCOUNT_EXPAND_RATIO
     
     if needs_expansion:
         logger.info(f"📝 需要扩写: {current_word_count} → {target_word_count} 字")
@@ -411,8 +417,7 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     else:
         expansion_instruction = ""
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     refine_ctx = REFINE_DYNAMIC_CONTEXT_TPL.format(
         issues=format_issues_for_refine(issues) if issues else critic_feedback,
@@ -430,8 +435,8 @@ async def refine_node(state: GhostwriterState) -> Dict[str, Any]:
     )
 
     try:
-        # 🔥 如果需要扩写，增加max_tokens
-        max_tokens = min(int(target_word_count * 2.5), 12000) if needs_expansion else 6000
+        # 🔥 refine max_tokens（来自 token_budget）
+        max_tokens = ghostwriter_refine_max_tokens(target_word_count, needs_expansion)
         
         response = await llm.chat(api_messages, temperature=0.6, max_tokens=max_tokens)
         refined = response.content.strip()
@@ -491,7 +496,7 @@ def should_refine(state: GhostwriterState) -> Literal["refine", "output"]:
     """Reflection 路由：评分 < 85 且未达最大迭代次数 → refine"""
     score = state.get("critic_score", 0)
     iteration = state.get("iteration", 0)
-    max_iterations = state.get("max_iterations", 3)
+    max_iterations = state.get("max_iterations", GHOSTWRITER_MAX_ITERATIONS)
 
     if score >= 85:
         logger.info(f"✅ 评分 {score} >= 85，通过审核")

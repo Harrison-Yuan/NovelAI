@@ -2,7 +2,7 @@
 
 from typing import List, Optional, Dict, Any
 import httpx
-from app.core.settings import DEEPSEEK_API_KEY, DEEPSEEK_API_BASE, DEEPSEEK_CHAT_MODEL, DEEPSEEK_EMBEDDING_MODEL
+from app.core.settings import DEEPSEEK_API_KEY, DEEPSEEK_API_BASE, DEEPSEEK_V4_FLASH_MODEL, DEEPSEEK_EMBEDDING_MODEL
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -14,7 +14,7 @@ class DeepSeekService:
     def __init__(self):
         self.api_key = DEEPSEEK_API_KEY
         self.api_base = DEEPSEEK_API_BASE
-        self.chat_model = DEEPSEEK_CHAT_MODEL
+        self.chat_model = DEEPSEEK_V4_FLASH_MODEL
         self.embedding_model = DEEPSEEK_EMBEDDING_MODEL
         self.headers = {
             "Authorization": f"Bearer {self.api_key}",

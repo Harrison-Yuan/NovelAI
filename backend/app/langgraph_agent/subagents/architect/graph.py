@@ -16,15 +16,15 @@ def create_architect_graph():
     """创建 Architect 子图 - Linear Chain"""
     builder = StateGraph(ArchitectState)
 
-    builder.add_node("analyze", analyze_node)
-    builder.add_node("design", design_node)
-
+    builder.add_sequence([
+        ("analyze", analyze_node),
+        ("design", design_node),
+    ])
     builder.add_edge(START, "analyze")
-    builder.add_edge("analyze", "design")
     builder.add_edge("design", END)
 
     compiled = builder.compile()
-    logger.info("✅ Architect 子图创建完成 (Linear Chain: analyze → design)")
+    logger.info("✅ Architect 子图创建完成 (analyze → design)")
     return compiled
 
 

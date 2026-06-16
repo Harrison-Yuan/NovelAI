@@ -11,6 +11,12 @@ from typing import Dict, Any, Literal
 from app.langgraph_agent.subagents.states import LoreKeeperState
 from app.langgraph_agent.subagents.lore_keeper.prompts import PLAN_SYSTEM_PROMPT
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
+from app.langgraph_agent.token_budget import (
+    lorekeeper_plan_max_tokens,
+    lorekeeper_observe_max_tokens,
+    LOREKEEPER_MAX_ITERATIONS,
+    get_worker_model,
+)
 # 注意：工具调用事件由 astream_events 自动捕获，无需手动推送
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -30,8 +36,7 @@ async def plan_node(state: LoreKeeperState) -> Dict[str, Any]:
     logger.info(f"🧠 LoreKeeper [plan]: 第 {iteration + 1} 轮规划...")
     await push_log(f"第 {iteration + 1} 轮：正在分析查询需求...", log_type="thought", internal_agent="LoreKeeper")
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     context_parts = [f"查询目标: {instruction}"]
     if tool_results:
@@ -50,7 +55,7 @@ async def plan_node(state: LoreKeeperState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.3, max_tokens=2048)
+        response = await llm.chat(messages, temperature=0.3, max_tokens=lorekeeper_plan_max_tokens())
         content = response.content.strip()
 
         if content.startswith("```"):
@@ -159,7 +164,7 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
     instruction = state.get("instruction", "")
     tool_results = state.get("tool_results", [])
     iteration = state.get("iteration", 0)
-    max_iterations = state.get("max_iterations", 3)
+    max_iterations = state.get("max_iterations", LOREKEEPER_MAX_ITERATIONS)
     novel_context = state.get("novel_context", {})
 
     logger.info(f"👀 LoreKeeper [observe]: 分析 {len(tool_results)} 条查询结果...")
@@ -204,8 +209,7 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
 
     # 🔥 只有在特殊情况下才使用 LLM 判断（节省资源）
     # 例如：第一轮查询部分成功，可能需要补充
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     results_summary = []
     for r in tool_results:
@@ -231,7 +235,7 @@ async def observe_node(state: LoreKeeperState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.1, max_tokens=200)
+        response = await llm.chat(messages, temperature=0.1, max_tokens=lorekeeper_observe_max_tokens())
         answer = response.content.strip()
         needs_more = "需要更多" in answer or "不够" in answer or "不足" in answer
         logger.info(f"✅ LoreKeeper [observe] LLM判断: {'需要更多查询' if needs_more else '结果已足够'}")

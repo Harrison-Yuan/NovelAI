@@ -11,7 +11,7 @@ import json
 class DeepSeekProvider(LLMProvider):
     """DeepSeek LLM 提供商"""
     
-    def __init__(self, api_key: str, model: str = "deepseek-chat", **kwargs):
+    def __init__(self, api_key: str, model: str = "deepseek-v4-flash", **kwargs):
         super().__init__(api_key, model, **kwargs)
         self.base_url = "https://api.deepseek.com/v1"
 

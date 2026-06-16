@@ -18,6 +18,7 @@ from typing import Literal, Optional, Dict, Any
 
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
+from app.langgraph_agent.token_budget import get_supervisor_model
 from app.llm.base import Message
 
 logger = get_logger(__name__)
@@ -250,7 +251,7 @@ def _classify_with_llm(user_input: str, context: Dict[str, Any]) -> IntentType:
         import asyncio
         
         async def _async_classify():
-            llm = get_llm_provider("deepseek")
+            llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
             messages = [Message(role="user", content=prompt)]
             response = await llm.chat(messages)
             

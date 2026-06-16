@@ -316,12 +316,15 @@ QDRANT_PORT = settings.get("QDRANT_PORT", 6333, int)
 QDRANT_COLLECTION_PREFIX = settings.get("QDRANT_COLLECTION_PREFIX", "ainovel", str)
 QDRANT_ENABLED = settings.get("QDRANT_ENABLED", True, bool)  # 是否启用向量索引
 
-# DeepSeek API 配置
+# DeepSeek API 配置（2026 年 V4 模型矩阵，来源 api-docs.deepseek.com）
+# deepseek-v4-flash  = V4 Flash, 1M ctx, 384K max out, $0.14/$0.28
+# deepseek-v4-pro    = V4 Pro,   1M ctx, 384K max out, $0.435/$0.87（限时 2.5 折至 2026/05/31）
 DEEPSEEK_API_KEY = settings.get("DEEPSEEK_API_KEY", "", str)
 DEEPSEEK_API_BASE = settings.get("DEEPSEEK_API_BASE", "https://api.deepseek.com/v1", str)
-DEEPSEEK_CHAT_MODEL = settings.get("DEEPSEEK_CHAT_MODEL", "deepseek-chat", str)
+DEEPSEEK_V4_FLASH_MODEL = settings.get("DEEPSEEK_V4_FLASH_MODEL", "deepseek-v4-flash", str)
+DEEPSEEK_V4_PRO_MODEL = settings.get("DEEPSEEK_V4_PRO_MODEL", "deepseek-v4-pro", str)
 DEEPSEEK_EMBEDDING_MODEL = settings.get("DEEPSEEK_EMBEDDING_MODEL", "deepseek-embedding", str)
-DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)  # 是否启用 DeepSeek 服务
+DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)
 
 # OpenAI Embedding 配置
 OPENAI_EMBEDDING_API_KEY = settings.get("OPENAI_API_KEY", "", str)  # 复用 OPENAI_API_KEY

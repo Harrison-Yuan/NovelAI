@@ -145,9 +145,9 @@ class IntentChangeDetector:
         # 2. 使用 LLM 判断新输入是否与当前任务相关
         from app.llm.factory import get_llm_provider
         from app.llm.base import Message
+        from app.langgraph_agent.token_budget import get_supervisor_model
         
-        model = novel_context.get("model", "deepseek")
-        llm = get_llm_provider(model)
+        llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
         
         prompt = f"""你是 AI 助手。判断用户的新输入是否与当前正在执行的任务相关。
 

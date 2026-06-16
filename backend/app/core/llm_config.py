@@ -1,115 +1,133 @@
 """
-LLM 配置管理
-统一管理所有 LLM 相关配置
+LLM 配置管理（2026 年 V4 模型矩阵）
+
+统一配置数据源：所有模型名/API Key/Base URL 来自 app.core.settings。
+本模块只做模型映射和工厂入口，不自行读取环境变量。
 """
 
-import os
 from typing import Literal
+from app.core.settings import (
+    DEEPSEEK_API_KEY,
+    DEEPSEEK_V4_FLASH_MODEL,
+    DEEPSEEK_V4_PRO_MODEL,
+    DEEPSEEK_API_BASE,
+)
 
 # 支持的模型类型
-LLMModel = Literal["deepseek", "gpt-4o", "gpt-4", "gpt-3.5-turbo"]
+LLMModel = Literal["deepseek-v4-flash", "deepseek-v4-pro", "gpt-4o", "gpt-4", "gpt-3.5-turbo"]
 
 
 class LLMConfig:
-    """LLM 配置类"""
-    
-    # 默认模型（可通过环境变量 DEFAULT_LLM_MODEL 配置）
-    DEFAULT_MODEL: LLMModel = os.getenv("DEFAULT_LLM_MODEL", "deepseek")
-    
-    # DeepSeek 配置
-    DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
-    DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
-    DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-    
-    # OpenAI 配置
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o")
-    OPENAI_BASE_URL: str = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-    
-    # 模型映射：前端模型名 -> 实际模型配置
+    """LLM 配置（配置数据源：app.core.settings）"""
+
+    DEFAULT_MODEL: LLMModel = "deepseek-v4-flash"
+
+    # 🔥 模型分层：Supervisor 用强推理模型，Worker 用性价比模型
+    SUPERVISOR_MODEL: LLMModel = "deepseek-v4-pro"    # 路由决策 → 需要全局理解能力
+    WORKER_MODEL: LLMModel = "deepseek-v4-flash"       # 内容生成/检索 → 量大需要便宜
+
+    # 模型映射：前端模型名 → 实际模型配置
     MODEL_MAPPING = {
-        "deepseek": {
+        "deepseek": {                                    # 向后兼容别名 → deepseek-v4-flash
             "provider": "deepseek",
-            "model": DEEPSEEK_MODEL,
+            "model": DEEPSEEK_V4_FLASH_MODEL,
             "api_key": DEEPSEEK_API_KEY,
-            "base_url": DEEPSEEK_BASE_URL,
+            "base_url": DEEPSEEK_API_BASE,
+            "context_length": 1_000_000,
+            "max_output_tokens": 384_000,
+        },
+        "deepseek-v4-flash": {
+            "provider": "deepseek",
+            "model": DEEPSEEK_V4_FLASH_MODEL,
+            "api_key": DEEPSEEK_API_KEY,
+            "base_url": DEEPSEEK_API_BASE,
+            "context_length": 1_000_000,
+            "max_output_tokens": 384_000,
+        },
+        "deepseek-v4-pro": {
+            "provider": "deepseek",
+            "model": DEEPSEEK_V4_PRO_MODEL,
+            "api_key": DEEPSEEK_API_KEY,
+            "base_url": DEEPSEEK_API_BASE,
+            "context_length": 1_000_000,
+            "max_output_tokens": 384_000,
         },
         "gpt-4o": {
             "provider": "openai",
             "model": "gpt-4o",
-            "api_key": OPENAI_API_KEY,
-            "base_url": OPENAI_BASE_URL,
+            "api_key": "",    # 由 factory 从 settings 读取
+            "base_url": "",
+            "context_length": 128_000,
+            "max_output_tokens": 16_000,
         },
         "gpt-4": {
             "provider": "openai",
             "model": "gpt-4",
-            "api_key": OPENAI_API_KEY,
-            "base_url": OPENAI_BASE_URL,
+            "api_key": "",
+            "base_url": "",
+            "context_length": 128_000,
+            "max_output_tokens": 4_000,
         },
         "gpt-3.5-turbo": {
             "provider": "openai",
             "model": "gpt-3.5-turbo",
-            "api_key": OPENAI_API_KEY,
-            "base_url": OPENAI_BASE_URL,
+            "api_key": "",
+            "base_url": "",
+            "context_length": 16_000,
+            "max_output_tokens": 4_000,
         },
     }
-    
+
     @classmethod
     def get_default_model(cls) -> str:
-        """获取默认模型"""
         return cls.DEFAULT_MODEL
-    
+
     @classmethod
-    def get_model_config(cls, model: str) -> dict:
+    def get_default_model_config(cls) -> dict:
+        """获取默认模型的完整配置"""
+        return cls.MODEL_MAPPING[cls.DEFAULT_MODEL]
+
+    @classmethod
+    def get_model_config(cls, model: str | None = None) -> dict:
         """
-        获取模型配置
-        
-        Args:
-            model: 模型名称
-            
-        Returns:
-            模型配置字典
+        获取模型配置，入参为 None 时返回默认模型配置
         """
+        model = model or cls.DEFAULT_MODEL
         if model not in cls.MODEL_MAPPING:
             raise ValueError(f"不支持的模型: {model}，支持的模型: {list(cls.MODEL_MAPPING.keys())}")
-        
         config = cls.MODEL_MAPPING[model]
-        
-        # 验证 API Key
         if not config["api_key"]:
             raise ValueError(f"模型 {model} 的 API Key 未配置")
-        
         return config
-    
+
+    @classmethod
+    def get_context_length(cls, model: str | None = None) -> int:
+        """获取模型上下文窗口大小"""
+        return cls.get_model_config(model)["context_length"]
+
+    @classmethod
+    def get_max_output_tokens(cls, model: str | None = None) -> int:
+        """获取模型最大输出 token 数"""
+        return cls.get_model_config(model)["max_output_tokens"]
+
+    @classmethod
+    def get_supervisor_context_budget(cls, model: str | None = None) -> int:
+        """
+        获取 Supervisor 上下文预算（模型 context 的 50%，上限 128K）
+        用于 context_budget_monitor 的 AutoCompact 阈值计算
+        """
+        raw = int(cls.get_context_length(model) * 0.5)
+        return min(raw, 128_000)
+
     @classmethod
     def is_model_available(cls, model: str) -> bool:
-        """
-        检查模型是否可用
-        
-        Args:
-            model: 模型名称
-            
-        Returns:
-            是否可用
-        """
         if model not in cls.MODEL_MAPPING:
             return False
-        
-        config = cls.MODEL_MAPPING[model]
-        return bool(config["api_key"])
-    
+        return bool(cls.MODEL_MAPPING[model]["api_key"])
+
     @classmethod
     def get_available_models(cls) -> list[str]:
-        """
-        获取所有可用的模型列表
-        
-        Returns:
-            可用模型列表
-        """
-        return [
-            model for model in cls.MODEL_MAPPING.keys()
-            if cls.is_model_available(model)
-        ]
+        return [m for m in cls.MODEL_MAPPING if cls.is_model_available(m)]
 
 
 # 全局配置实例

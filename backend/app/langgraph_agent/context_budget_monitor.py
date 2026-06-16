@@ -18,6 +18,7 @@ NovelAI 适配：
 from typing import Tuple
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.smart_context_loader import estimate_tokens
+from app.langgraph_agent.token_budget import get_supervisor_budget
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -25,15 +26,14 @@ logger = get_logger(__name__)
 
 # ==================== 配置常量 ====================
 
-# 两个阈值（参考 ClaudeCode autoCompact 的 90%，我们更保守：micro 在 60%，auto 在 80%）
-MICRO_COMPACT_THRESHOLD = 0.60   # 60% → 触发 MicroCompact（清旧 scratchpad）
-AUTO_COMPACT_THRESHOLD  = 0.80   # 80% → 触发 AutoCompact（LLM 摘要 results）
+# 两个阈值（Micro 60% / Auto 80%）
+MICRO_COMPACT_THRESHOLD = 0.60
+AUTO_COMPACT_THRESHOLD  = 0.80
 
-# Agent 整体 context window（Supervisor system_prompt + scratchpads + results + L0-L3 context）
-# DeepSeek V3 = 64K，Claude 3.5 = 200K；取 32K 作为 Supervisor 上下文预留空间的保守估算
-MAX_SUPERVISOR_TOKEN_BUDGET = 32_000
+# Supervisor 上下文预算（来自 llm_config → token_budget，模型感知）
+MAX_SUPERVISOR_TOKEN_BUDGET = get_supervisor_budget()
 
-# 熔断阈值（与 ClaudeCode 的 3 次一致）
+# 熔断阈值
 CIRCUIT_BREAKER_MAX_FAILURES = 3
 
 # MicroCompact 保留字段（核心创作内容，不清空）

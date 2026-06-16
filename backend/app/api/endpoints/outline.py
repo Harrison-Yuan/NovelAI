@@ -360,6 +360,38 @@ async def update_arc(
         raise HTTPException(500, str(e))
 
 
+@router.delete("/arcs/{arc_id}")
+async def delete_arc(
+    arc_id: str,
+    project_path: str = Query(..., description="项目路径"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """删除篇章"""
+    try:
+        wb = WorldBibleManager.get_instance(Path(project_path))
+        
+        arc = None
+        parent_volume = None
+        for volume in wb.outline.volumes:
+            arc = next((a for a in volume.arcs if a.id == arc_id), None)
+            if arc:
+                parent_volume = volume
+                break
+        
+        if not arc:
+            raise HTTPException(404, "篇章不存在")
+        
+        parent_volume.arcs.remove(arc)
+        wb.save_module("outline")
+        
+        return ApiResponse(success=True, message=f"篇章 '{arc.title}' 已删除")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除篇章失败: {e}")
+        raise HTTPException(500, str(e))
+
+
 # ==================== 情节点管理 ====================
 
 @router.post("/plot-points")
@@ -446,4 +478,39 @@ async def update_plot_point(
         raise
     except Exception as e:
         logger.error(f"更新情节点失败: {e}")
+        raise HTTPException(500, str(e))
+
+
+@router.delete("/plot-points/{plot_point_id}")
+async def delete_plot_point(
+    plot_point_id: str,
+    project_path: str = Query(..., description="项目路径"),
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """删除情节点"""
+    try:
+        wb = WorldBibleManager.get_instance(Path(project_path))
+        
+        plot_point = None
+        parent_arc = None
+        for volume in wb.outline.volumes:
+            for arc in volume.arcs:
+                plot_point = next((p for p in arc.plot_points if p.id == plot_point_id), None)
+                if plot_point:
+                    parent_arc = arc
+                    break
+            if plot_point:
+                break
+        
+        if not plot_point:
+            raise HTTPException(404, "情节点不存在")
+        
+        parent_arc.plot_points.remove(plot_point)
+        wb.save_module("outline")
+        
+        return ApiResponse(success=True, message=f"情节点 '{plot_point.title}' 已删除")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除情节点失败: {e}")
         raise HTTPException(500, str(e))

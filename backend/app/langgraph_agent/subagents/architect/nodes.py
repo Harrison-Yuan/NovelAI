@@ -11,6 +11,11 @@ from typing import Dict, Any
 from app.langgraph_agent.subagents.states import ArchitectState
 from app.langgraph_agent.subagents.architect.prompts import ANALYSIS_PROMPT, ARCHITECT_SYSTEM_PROMPT
 from app.langgraph_agent.sse import push_content, push_metadata, push_log
+from app.langgraph_agent.token_budget import (
+    architect_analyze_max_tokens,
+    architect_design_max_tokens,
+    get_worker_model,
+)
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
@@ -49,8 +54,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
     logger.info(f"🏗️ Architect [analyze]: {instruction[:80]}...")
     await push_log("正在分析创作需求，识别任务类型...", log_type="thought", internal_agent="Architect")
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     # 构建分析 prompt，注入 lore_context
     lore_summary = lore_context[:2000] if lore_context else "（暂无前置资料）"
@@ -65,7 +69,7 @@ async def analyze_node(state: ArchitectState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.3, max_tokens=1500)
+        response = await llm.chat(messages, temperature=0.3, max_tokens=architect_analyze_max_tokens())
         analysis = response.content.strip()
         logger.info(f"✅ Architect [analyze] 完成，{len(analysis)} 字符")
         await push_log(f"需求分析完成", log_type="thought", internal_agent="Architect")
@@ -95,8 +99,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     logger.info(f"🏗️ Architect [design]: 正在设计结构...")
     await push_log("正在设计章节结构和情节节拍...", log_type="thought", internal_agent="Architect")
 
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_worker_model())  # Worker 层统一用 V4 Flash
 
     # 注入角色上下文到 system prompt
     role_context = _extract_role_context(lore_context)
@@ -123,7 +126,7 @@ async def design_node(state: ArchitectState) -> Dict[str, Any]:
     ]
 
     try:
-        response = await llm.chat(messages, temperature=0.7, max_tokens=4000)
+        response = await llm.chat(messages, temperature=0.7, max_tokens=architect_design_max_tokens())
         design = response.content.strip()
         logger.info(f"✅ Architect [design] 完成，{len(design)} 字符")
         

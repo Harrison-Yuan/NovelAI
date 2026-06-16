@@ -22,6 +22,7 @@ from app.langgraph_agent.sse import push_content, push_metadata
 from app.langgraph_agent.result_materializer import ResultMaterializer
 from app.core.logging_config import get_logger
 from app.llm.factory import get_llm_provider
+from app.langgraph_agent.token_budget import get_supervisor_model
 from app.llm.base import Message
 # 🔥 使用缓存优化的 PromptBuilder
 from app.langgraph_agent.prompt_builder import create_companion_prompt, SYSTEM_PROMPTS
@@ -142,8 +143,7 @@ async def _generate_chat_response(user_input: str, state: AgentState) -> str:
     novel_context = core.get("novel_context", {})
     context_data = core.get("context_data", {})
     
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     
     # 🔥 使用 PromptBuilder 构建缓存友好的消息
     messages = create_companion_prompt(
@@ -171,8 +171,7 @@ async def _format_subagent_results(results: list, user_input: str, state: AgentS
     core = state["core"]
     novel_context = core.get("novel_context", {})
     
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     
     # 提取查询结果
     if not results:
@@ -275,8 +274,7 @@ async def _format_query_result(result: str, user_input: str, state: AgentState) 
     core = state["core"]
     novel_context = core.get("novel_context", {})
     
-    model = novel_context.get("model", "deepseek") if isinstance(novel_context, dict) else "deepseek"
-    llm = get_llm_provider(model)
+    llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     
     prompt = f"""用户问：{user_input}
 

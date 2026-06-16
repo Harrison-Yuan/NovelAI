@@ -6,6 +6,7 @@
 from typing import List, Dict
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
+from app.langgraph_agent.token_budget import context_compressor_max_tokens
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -133,7 +134,7 @@ class ContextCompressor:
         logger.info(f"🤖 开始调用 LLM 生成增量摘要...")
         
         # 限制输出 token 数
-        response = await self.llm.chat(messages, temperature=0.2, max_tokens=600)
+        response = await self.llm.chat(messages, temperature=0.2, max_tokens=context_compressor_max_tokens())
         
         logger.info(f"✅ LLM 响应完成")
         

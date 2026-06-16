@@ -32,6 +32,12 @@ from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.core.logging_config import get_logger
 from app.core.log_utils import truncate_string
+# 🔥 token 参数统一来源
+from app.langgraph_agent.token_budget import (
+    supervisor_compressed_result_max_tokens,
+    supervisor_decision_max_tokens,
+    get_supervisor_model,
+)
 # 🔥 新增：智能上下文加载
 from app.langgraph_agent.smart_context_loader import (
     load_hierarchical_context,
@@ -157,7 +163,7 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
     scratchpad_section = select_relevant_scratchpads(state, task_type)
     
     # 🔥 压缩的结果历史（动态数量）
-    results_section = build_results_section_compressed(state, max_tokens=1200)
+    results_section = build_results_section_compressed(state, max_tokens=supervisor_compressed_result_max_tokens())
     
     # 🔥 失败警告
     subagent_results = core.get("subagent_results", [])
@@ -682,10 +688,7 @@ async def supervisor_node(
     ]
     
     # 获取 LLM
-    model = core.get("novel_context", {}).get("model", "deepseek")
-    llm = get_llm_provider(model)
-    
-    # 🔥 不推送"正在决策"状态（静默）
+    llm = get_llm_provider(get_supervisor_model())  # Supervisor 层统一用 V4 Pro
     logger.info("🤵 Supervisor 正在决策...")
     
     try:
@@ -894,7 +897,7 @@ async def _get_structured_decision(llm, messages: List[Message], core: Dict[str,
             messages=messages,
             tools=[decision_tool],
             temperature=0.3,
-            max_tokens=500
+            max_tokens=supervisor_decision_max_tokens()
         )
         
         # 检查是否有 tool_calls

@@ -1,8 +1,7 @@
 """
 Polisher 子图定义 - Linear Chain
 
-🔥 简化流程：analyze_style → rewrite → END
-删除safety_check，由human_review环节审核
+拓扑：analyze_style → rewrite → END
 """
 
 from langgraph.graph import StateGraph, END, START
@@ -19,22 +18,21 @@ def create_polisher_graph():
     """创建 Polisher 子图 - Linear Chain"""
     builder = StateGraph(PolisherState)
 
-    builder.add_node("analyze_style", analyze_style_node)
-    builder.add_node("rewrite", rewrite_node)
-
+    builder.add_sequence([
+        ("analyze_style", analyze_style_node),
+        ("rewrite", rewrite_node),
+    ])
     builder.add_edge(START, "analyze_style")
-    builder.add_edge("analyze_style", "rewrite")
     builder.add_edge("rewrite", END)
 
     compiled = builder.compile()
-    logger.info("✅ Polisher 子图创建完成 (Linear: analyze_style → rewrite)")
+    logger.info("✅ Polisher 子图创建完成 (analyze_style → rewrite)")
     return compiled
 
 
 def get_polisher_graph():
     """获取 Polisher 子图实例
-    
+
     🔥 每次创建新实例，确保代码修改立即生效
     """
     return create_polisher_graph()
-

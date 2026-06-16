@@ -55,7 +55,7 @@ class DeepSeekService:
             os.getenv("DEEPSEEK_API_URL") or
             "https://api.deepseek.com"
         )
-        self.model_name = os.getenv("DEEPSEEK_MODEL_NAME", "deepseek-chat")
+        self.model_name = os.getenv("DEEPSEEK_MODEL_NAME", "deepseek-v4-flash")
         
         # 验证API配置
         if not self.api_key:

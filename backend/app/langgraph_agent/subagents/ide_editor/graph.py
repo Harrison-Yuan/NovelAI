@@ -1,7 +1,7 @@
 """
 IDEEditor Subagent - 子图定义
 
-拓扑：plan_edit → execute_write → verify_write → output_node
+拓扑：plan_edit → execute_write → verify_write → output
 
 设计铁律：
 - 此子图不调用任何 LLM（纯 Python 执行层）
@@ -25,22 +25,17 @@ logger = get_logger(__name__)
 
 def create_ide_editor_graph():
     """
-    创建 IDEEditor 子图
-
-    拓扑（全 Python，无 LLM）：
-        START → plan_edit → execute_write → verify_write → output → END
+    创建 IDEEditor 子图（全 Python，无 LLM）
     """
     builder = StateGraph(IDEEditorState)
 
-    builder.add_node("plan_edit", plan_edit_node)
-    builder.add_node("execute_write", execute_write_node)
-    builder.add_node("verify_write", verify_write_node)
-    builder.add_node("output", output_node)
-
+    builder.add_sequence([
+        ("plan_edit", plan_edit_node),
+        ("execute_write", execute_write_node),
+        ("verify_write", verify_write_node),
+        ("output", output_node),
+    ])
     builder.add_edge(START, "plan_edit")
-    builder.add_edge("plan_edit", "execute_write")
-    builder.add_edge("execute_write", "verify_write")
-    builder.add_edge("verify_write", "output")
     builder.add_edge("output", END)
 
     compiled = builder.compile()
