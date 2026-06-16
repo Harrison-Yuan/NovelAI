@@ -192,13 +192,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
 
-    # 2. 注入 ask_user 回调
-    from app.langgraph_agent.sse import get_sse_service
-    sse = get_sse_service()
-    if sse:
-        set_ask_user_callback(sse.push_metadata)
-
-    # 3. 构建消息
+    # 2. 构建消息
     llm = get_llm_provider(model)
     system_prompt = _build_system_prompt(state)
     tool_schemas = _tools_to_openai_schema()
@@ -224,19 +218,19 @@ async def agent_node(state: AgentState, runtime) -> dict:
             await push_content(f"\n❌ 处理失败: {e}\n")
             return update_core(state, final_output=f"处理失败: {e}", status="failed")
 
+        # 推送思考过程（DeepSeek V4 原生 reasoning_content）
+        if response.reasoning_content:
+            await push_log(response.reasoning_content, log_type="thought")
+
         # 解析响应
         if response.tool_calls:
-            # 添加 assistant 消息（含 tool_calls，用 dict 格式兼容 DeepSeek 序列化器）
             tool_calls_for_api = []
             for tc in response.tool_calls:
                 args_str = json.dumps(tc.arguments, ensure_ascii=False)
                 tool_calls_for_api.append({
                     "id": tc.id,
                     "type": "function",
-                    "function": {
-                        "name": tc.name,
-                        "arguments": args_str,
-                    }
+                    "function": {"name": tc.name, "arguments": args_str},
                 })
             messages.append({
                 "role": "assistant",
@@ -248,7 +242,6 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 tool_name = tc.name
                 tool_args = tc.arguments
 
-                # 处理 ask_user 特殊流程（LangGraph interrupt）
                 if tool_name == "ask_user":
                     content_text = tool_args.get("content", "")
                     await push_content(f"\n\n---\n{content_text}\n\n")
@@ -262,15 +255,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
                     tool_calls_made += 1
                     continue
 
-                # 普通工具调用
-                await push_log(f"调用工具: {tool_name}({str(tool_args)[:80]})", log_type="tool_call")
+                await push_log(f"调用工具: {tool_name}", log_type="tool_call", tool_name=tool_name)
                 result_text = await _execute_tool(tool_name, tool_args)
                 messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc.id))
                 tool_calls_made += 1
 
             continue
 
-        # 文本响应 → 完成
+        # 纯文本响应 → 完成
         final_output = response.content or ""
         await push_content(final_output)
         break
