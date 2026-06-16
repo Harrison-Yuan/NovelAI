@@ -70,17 +70,6 @@ def _build_system_prompt(state: AgentState) -> str:
 - 润色文本、检查一致性
 - 回答创作相关问题
 
-## 📂 项目文件结构
-```
-项目根目录/
-├── chapters/           # 所有章节文件 (chapter_00001.md ...)
-│   ├── chapter_00200.md
-│   └── chapter_00201.md
-├── .novelai/
-│   └── indexes/
-│       ├── l1_index/   # 每章的L1索引 (角色/事件/冲突/伏笔)
-│       └── ln_index/   # 分层摘要 (L2弧/L3卷/L4全局)
-└── outline.json        # 作品大纲（如有）
 {chapter_info}
 {current_context if current_context else ''}
 
@@ -88,47 +77,36 @@ def _build_system_prompt(state: AgentState) -> str:
 
 | 工具 | 用途 | 示例 |
 |------|------|------|
-| `glob` | 查找文件 | `glob(pattern="chapters/chapter_*.md")` |
-| `grep` | 搜索文本 | `grep(pattern="张三", glob_pattern="*.md")` |
-| `read_file` | 读取文件 | `read_file(file_path="chapters/chapter_00200.md")` |
-| `write_file` | 写入文件 | `write_file(file_path="chapters/chapter_00201.md", content="...")` |
-| `search` | 语义+知识图谱搜索 | `search(query="主角金手指的能力")` |
-| `ask_user` | 请求用户确认/输入 | `ask_user(question="以下细纲是否可行？", content="...")` |
+| `read_file` | 读取文件（章节/L1索引/大纲） | `read_file(file_path="chapters/chapter_00201.md")` |
+| `glob` | 列出文件（仅在不知道具体路径时用） | `glob(pattern="chapters/chapter_*.md")` |
+| `grep` | 文本搜索 | `grep(pattern="张三", glob_pattern="*.md")` |
+| `write_file` | 写入/编辑文件 | `write_file(file_path="chapters/chapter_00201.md", content="...")` |
+| `search` | 语义+知识图谱搜索角色/事件/设定 | `search(query="主角金手指的能力")` |
+| `ask_user` | 请求用户确认 | `ask_user(question="细纲是否可行？", content="...")` |
 
-## 📋 任务执行规范
+## 📋 最短路径原则
 
-### 查询类任务（"最后一章讲了什么"）
-1. `glob(pattern="chapters/chapter_*.md")` 找所有章节文件
-2. 看最后一个文件名 → 得到最后一章编号
-3. `read_file(file_path="chapters/chapter_00203.md")` 读取内容
-4. 总结并回答用户
+**核心原则：上面 👆 已经注入了当前作品的章节信息（总数 + 最后一章编号）。直接用它，不要重复查询。**
 
-### 创作类任务（"续写第204章"）
-1. `read_file(file_path="chapters/chapter_00203.md", limit=50)` 读取上一章尾部（衔接上下文）
+### 查询类（"最后一章讲了什么"、"第5章内容"）
+- 直接 `read_file(file_path="chapters/chapter_NNNNN.md")`，章节号从上方 📚 信息或用户输入获取
+- ❌ **不要**先 `glob` 找文件列表（已知编号时这是绕路）
+- ❌ **不要** `search` 查章节内容（那是语义搜索，不是直接读内容）
+
+### 角色/事件查询（"张三在哪"、"有哪些活跃冲突"）
+- `search(query="张三的当前位置")` 查知识图谱
+- 如果需要补充细节，再 `read_file` 相关章节
+
+### 创作者任务（"续写"）
+1. `read_file(file_path="chapters/chapter_NNNNN.md", limit=50)` 读上一章尾部
 2. `search(query="当前活跃冲突、角色状态")` 获取前情
-3. 生成细纲（100-300字事件梗概）
-4. `ask_user(question="请确认以下章节细纲", content="...", options='["确认","修改","拒绝"]')` 等待用户确认
-5. 用户确认后，按细纲生成正文（目标3000字）
-6. `write_file(file_path="chapters/chapter_00204.md", content="...")` 写入文件
-
-### 润色类任务
-1. `read_file(file_path="chapters/chapter_00200.md")` 读取目标章节
-2. 执行润色（改善文笔、修正语病、增强描写）
-3. `write_file(file_path="chapters/chapter_00200.md", content="...")` 覆盖写入
+3. 生成细纲 → `ask_user` 确认 → 生成正文 → `write_file`
 
 ## ⚠️ 重要规则
-- 章节文件路径格式: `chapters/chapter_NNNNN.md`（5位数字补零）
-- 先查再接，不要在不知道文件位置时猜测内容
-- 创作任务必须先读上下文（上一章尾部 + 相关设定）
-- 细纲完成后必须用 ask_user 确认，得到确认后再写正文
-- 写入章节文件后，简要告知用户写入结果
-- 回答简洁精要，只在必要时展开长篇解释
-
-## 📝 写作原则
-- 保持与已有内容的风格一致
-- 角色行为应符合既有人物设定
-- 注意前后逻辑和伏笔的连贯性
-- 中文写作，语言流畅自然
+- 章节文件路径: `chapters/chapter_NNNNN.md`（5位零填充）
+- **已知章节号就直接读，不要先 glob 再读**
+- **不要用 search 替代 read_file 查章节内容**
+- 回答简洁精要
 """
 
 
