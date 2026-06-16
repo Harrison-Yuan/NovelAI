@@ -38,7 +38,7 @@ def auto_load_tools() -> int:
         nonlocal loaded_count
         
         for item in sorted(base_path.iterdir()):
-            if item.name.startswith('_') or item.name.startswith('.'):
+            if item.name.startswith('_') or item.name.startswith('.') or item.name == 'deprecated':
                 continue
             
             if item.is_dir():
