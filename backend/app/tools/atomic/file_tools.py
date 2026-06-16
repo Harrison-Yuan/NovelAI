@@ -222,18 +222,37 @@ async def _read_file_fn(
 
                 l1_lines = []
                 if isinstance(parsed, dict):
-                    title = parsed.get("title", "")
+                    # 优先从 metadata/tree_data 中提取（L1索引的真实结构）
+                    meta = parsed.get("metadata", {})
+                    tree = parsed.get("tree_data", {})
+                    title = meta.get("chapter_title", parsed.get("title", ""))
                     if title:
-                        l1_lines.append(f"标题: {title}")
-                    summary = parsed.get("summary", parsed.get("brief", ""))
+                        l1_lines.append(f"章节: {title}")
+                    wc = meta.get("word_count")
+                    if wc:
+                        l1_lines.append(f"字数: {wc}")
+                    summary = tree.get("detailed_summary", parsed.get("summary", ""))
                     if summary:
-                        l1_lines.append(f"概述: {summary}")
-                    events = parsed.get("events", parsed.get("plot_points", []))
+                        l1_lines.append(f"概要: {summary}")
+                    events = tree.get("events", parsed.get("events", parsed.get("plot_points", [])))
                     if events:
                         l1_lines.append(f"事件数: {len(events)}")
                         for ev in (events if isinstance(events, list) else [])[:5]:
                             if isinstance(ev, dict):
-                                l1_lines.append(f"  • {ev.get('description', str(ev))}")
+                                l1_lines.append(f"  • {ev.get('description', ev.get('desc', str(ev)))}")
+                    conflicts = tree.get("conflicts", parsed.get("conflicts", []))
+                    if conflicts:
+                        l1_lines.append(f"冲突数: {len(conflicts)}")
+                        for c in (conflicts if isinstance(conflicts, list) else [])[:3]:
+                            if isinstance(c, dict):
+                                l1_lines.append(f"  • [{c.get('type','')}] {c.get('desc','')}")
+                    loops = tree.get("open_loops", [])
+                    if loops:
+                        l1_lines.append(f"活跃伏笔: {len(loops)}条")
+                    concepts = tree.get("concepts", [])
+                    if concepts:
+                        l1_lines.append(f"概念/设定: {len(concepts)}条")
+
                 result_text = "\n".join(l1_lines) if l1_lines else result_text[:3000]
             except json.JSONDecodeError:
                 pass

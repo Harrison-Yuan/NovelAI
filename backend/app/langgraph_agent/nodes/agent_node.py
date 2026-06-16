@@ -146,8 +146,12 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
     try:
         result = await tool.execute(**arguments)
         if result.success:
-            msg = result.message or str(result.data)[:2000]
-            return msg
+            lines = [result.message or ""]
+            data = result.data or {}
+            content = data.get("content", "")
+            if content and isinstance(content, str) and content.strip():
+                lines.append(content)
+            return "\n".join(lines)
         else:
             return f"错误: {result.error}"
     except Exception as e:
