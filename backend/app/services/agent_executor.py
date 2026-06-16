@@ -17,8 +17,29 @@ from app.services.project.project_context import project_context
 from app.tools.loader import auto_load_tools as register_all_tools
 from app.api.deps import TokenUser
 from app.core.timezone import isoformat
+from langsmith import traceable
+import traceback
+import json
+from pathlib import Path
 
 logger = get_logger(__name__)
+
+# 🔥 Agent 崩溃日志（供 diagnose_last_run.py 读取）
+_CRASH_LOG_PATH = Path("/tmp/ainovel_agent_crash.json")
+
+
+def _record_crash(session_id: str, error: str, stage: str):
+    """记录 Agent 初始化/执行阶段的崩溃"""
+    try:
+        _CRASH_LOG_PATH.write_text(json.dumps({
+            "session_id": session_id,
+            "error": error,
+            "stage": stage,
+            "timestamp": isoformat(),
+        }, ensure_ascii=False))
+    except Exception:
+        pass
+
 
 
 class AgentExecutor:
@@ -34,6 +55,7 @@ class AgentExecutor:
             self._tools_registered = True
             logger.info("✅ 工具已注册")
     
+    @traceable(name="agent_conversation", run_type="chain")
     async def execute(
         self,
         user_input: str,
@@ -362,6 +384,7 @@ class AgentExecutor:
             }
             
         except Exception as e:
+            _record_crash(session_id, f"{type(e).__name__}: {e}", "agent_execution")
             logger.error(f"❌ Agent 执行失败: {e}", exc_info=True)
             
             if event_callback:

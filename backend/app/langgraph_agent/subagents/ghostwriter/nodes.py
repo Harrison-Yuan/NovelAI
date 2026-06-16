@@ -34,6 +34,7 @@ from app.langgraph_agent.token_budget import (
     GHOSTWRITER_WORDCOUNT_TARGET_TOLERANCE,
     get_worker_model,
 )
+from langsmith import traceable
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.llm.prompt_cache_utils import (
@@ -50,6 +51,7 @@ _refine_static_block = register_static_block("ghostwriter:refine", REFINE_STATIC
 _critic_static_block = register_static_block("ghostwriter:critic", CRITIC_SYSTEM_PROMPT)
 
 
+@traceable(name="ghostwriter_draft", run_type="chain", metadata={"component": "ghostwriter"})
 async def draft_node(state: GhostwriterState) -> Dict[str, Any]:
     """
     Draft 节点：生成初稿

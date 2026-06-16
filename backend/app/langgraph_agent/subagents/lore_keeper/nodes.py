@@ -17,6 +17,7 @@ from app.langgraph_agent.token_budget import (
     LOREKEEPER_MAX_ITERATIONS,
     get_worker_model,
 )
+from langsmith import traceable
 # 注意：工具调用事件由 astream_events 自动捕获，无需手动推送
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -78,6 +79,7 @@ async def plan_node(state: LoreKeeperState) -> Dict[str, Any]:
         }
 
 
+@traceable(name="lorekeeper_tool_execution", run_type="tool", metadata={"component": "lore_keeper"})
 async def execute_tool_node(state: LoreKeeperState) -> Dict[str, Any]:
     """Execute 节点（Act）：执行当前查询步骤中的所有工具调用"""
     from app.tools.registry import get_tool_registry

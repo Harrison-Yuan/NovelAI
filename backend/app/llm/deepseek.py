@@ -48,7 +48,12 @@ class DeepSeekProvider(LLMProvider):
         max_tokens: int = 1000,
         **kwargs
     ) -> LLMResponse:
-        """DeepSeek 聊天完成"""
+        """DeepSeek 聊天完成
+        
+        🔥 支持 thinking 参数（kwargs 透传）：
+            - extra_body={"thinking": {"type": "enabled"}}
+            - reasoning_effort="high" / "max"
+        """
         
         from app.llm.token_tracker import get_token_tracker, get_current_session
         from app.llm.prompt_cache_utils import record_cache_usage
@@ -106,8 +111,11 @@ class DeepSeekProvider(LLMProvider):
         
         # 解析响应
         choice = data["choices"][0]
-        content = choice["message"]["content"]
+        message = choice["message"]
+        content = message.get("content", "") or ""
         finish_reason = choice.get("finish_reason")
+        # 🔥 思考模式：提取 reasoning_content（即使 None 也安全）
+        reasoning_content = message.get("reasoning_content", "") or ""
         
         return LLMResponse(
             content=content,
@@ -116,7 +124,8 @@ class DeepSeekProvider(LLMProvider):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_hit_tokens=cache_hit,
-            cache_miss_tokens=cache_miss
+            cache_miss_tokens=cache_miss,
+            reasoning_content=reasoning_content,
         )
     
     async def chat_with_tools(

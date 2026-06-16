@@ -32,6 +32,8 @@ class LLMResponse(BaseModel):
     completion_tokens: int = 0
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
+    # 🔥 DeepSeek V4 思考模式：思维链内容
+    reasoning_content: str = ""
 
 
 class LLMProvider(ABC):

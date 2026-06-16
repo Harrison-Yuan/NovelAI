@@ -108,8 +108,8 @@ def supervisor_compressed_result_max_tokens() -> int:
 
 
 def supervisor_decision_max_tokens() -> int:
-    """Supervisor 路由决策 max_tokens（结构化输出，500 足够）"""
-    return 500
+    """Supervisor 路由决策 max_tokens（1500，给 JSON+reasoning 足够空间）"""
+    return 1500
 
 
 # ==================== 其他服务 ====================

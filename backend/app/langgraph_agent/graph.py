@@ -18,6 +18,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.context import AgentContext
+from langsmith import traceable
 from app.langgraph_agent.nodes import (
     # 入口层
     intent_router_node,
@@ -201,6 +202,7 @@ def route_after_review(state: AgentState) -> str:
 # 设计铁律：子图输出必须回到主图 State 的 scratchpad
 # Supervisor 读取 scratchpad，自然地将资料递给下一个 Worker
 
+@traceable(name="sub_lore_keeper", run_type="chain", metadata={"component": "lore_keeper"})
 async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
     """LoreKeeper 子图包装器 - ReAct 模式
     
@@ -345,6 +347,7 @@ async def sub_lore_keeper_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
+@traceable(name="sub_ghostwriter", run_type="chain", metadata={"component": "ghostwriter"})
 async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Ghostwriter 子图包装器 - Reflection 模式
     
@@ -625,6 +628,7 @@ async def sub_ghostwriter_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
+@traceable(name="sub_architect", run_type="chain", metadata={"component": "architect"})
 async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Architect 子图包装器 - Linear Chain 模式
     
@@ -739,6 +743,7 @@ async def sub_architect_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
+@traceable(name="sub_polisher", run_type="chain", metadata={"component": "polisher"})
 async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
     """Polisher 子图包装器 - Linear Chain 模式
     
@@ -873,6 +878,7 @@ async def sub_polisher_node(state: AgentState, runtime) -> Dict[str, Any]:
         return update_core(state, subagent_results=subagent_results, worker_instruction="")
 
 
+@traceable(name="sub_ide_editor", run_type="chain", metadata={"component": "ide_editor"})
 async def sub_ide_editor_node(state: AgentState, runtime) -> Dict[str, Any]:
     """唐 IDEEditor 子图包装器 - Pure Python 执行层
 

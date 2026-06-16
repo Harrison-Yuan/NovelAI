@@ -33,6 +33,31 @@ def init_langsmith() -> None:
         print("⚠️  LangSmith API Key 未配置，追踪功能未启用")
 
 
+def get_current_trace_info() -> Optional[dict]:
+    """
+    获取当前 LangSmith trace 信息（run_id + trace_url）。
+    
+    用于 SSE 事件注入，让前端可以一键跳转到 LangSmith 查看完整追踪。
+    仅在 LANGCHAIN_TRACING_V2=true 时有效。
+    
+    Returns:
+        {"run_id": "...", "trace_url": "..."} 或 None
+    """
+    try:
+        from langsmith.run_helpers import get_current_run_tree
+        run_tree = get_current_run_tree()
+        if run_tree:
+            run_id = str(run_tree.id)
+            trace_id = str(run_tree.trace_id) if hasattr(run_tree, 'trace_id') else run_id
+            return {
+                "run_id": run_id,
+                "trace_url": f"https://smith.langchain.com/trace/{trace_id}",
+            }
+    except Exception:
+        pass
+    return None
+
+
 def get_langsmith_config() -> dict:
     """
     获取当前 LangSmith 配置

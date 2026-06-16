@@ -11,7 +11,9 @@ Context Pre-filler - 上下文并发预填充模块
 
 import asyncio
 import json
+import time
 from typing import Dict, Any, List, Optional, Tuple
+from langsmith import traceable
 from app.langgraph_agent.subagents.scenario_config import (
     CONTEXT_NEED_TOOL_MAP,
     CONTEXT_CATEGORY_LABELS,
@@ -42,6 +44,7 @@ CONTEXT_PRIORITY_ORDER: List[str] = [
 ]
 
 
+@traceable(name="context_prefill", run_type="tool", metadata={"component": "context"})
 async def prefill_context(
     context_needs: List[str],
     chapter_meta: Optional[Dict[str, Any]] = None,
@@ -87,9 +90,23 @@ async def prefill_context(
         _cache = get_context_cache()
         cached = _cache.get(cache_key)
         if cached:
-            result = json.loads(cached)
-            logger.info(f"✅ 预填充缓存命中: {cache_key[:80]}")
-            return result
+            cached_data = json.loads(cached)
+            cached_at = cached_data.get("_ts", 0)
+            # 🔥 WorldBible 变更检测：如果有模块在缓存写入后被修改，废弃缓存
+            try:
+                from app.services.project.project_context import project_context
+                wb_project_path = project_context.get_project_path()
+                if wb_project_path:
+                    from app.services.world_bible.manager import WorldBibleManager
+                    if WorldBibleManager.is_any_module_stale_since(wb_project_path, cached_at):
+                        logger.info(f"🔄 WorldBible 变更，刷新上下文缓存: {cache_key[:60]}")
+                    else:
+                        logger.info(f"✅ 预填充缓存命中: {cache_key[:80]}")
+                        return cached_data
+            except Exception as exc:
+                logger.debug(f"WorldBible 变更检测失败，使用缓存: {exc}")
+                logger.info(f"✅ 预填充缓存命中: {cache_key[:80]}")
+                return cached_data
     except Exception as exc:
         logger.debug(f"缓存读取失败，继续执行查询: {exc}")
 
@@ -177,6 +194,7 @@ async def prefill_context(
         "success_count": success_count,
         "total_count": len(task_names),
         "errors": errors,
+        "_ts": time.time(),  # 🔥 缓存写入时间戳，供 WorldBible 变更检测
     }
 
     # 🔥 写入 30 秒短期缓存（热任务期间避免重复 IO）

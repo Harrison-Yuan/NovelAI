@@ -26,6 +26,7 @@ from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_mo
 from app.llm.base import Message
 from app.langgraph_agent.prompt_builder import create_novel_intent_prompt, create_intent_classifier_prompt
 from app.langgraph_agent.sse import push_content
+from langsmith import traceable
 
 logger = get_logger(__name__)
 
@@ -171,6 +172,7 @@ def _novel_intent_to_legacy_intent(
     return "creation"
 
 
+@traceable(name="intent_router", run_type="chain", metadata={"component": "supervisor"})
 async def intent_router_node(
     state: AgentState,
     runtime: Runtime[AgentContext],

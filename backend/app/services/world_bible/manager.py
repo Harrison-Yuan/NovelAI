@@ -131,6 +131,9 @@ class WorldBible:
             self.storage.save_worldbuilding(self._worldbuilding)
         else:
             logger.warning(f"未知模块或未加载: {module}")
+            return
+        # 🔥 写入后刷新 mtime 追踪，供 context_prefiller 变更检测
+        WorldBibleManager._refresh_module_mtime(self.project_path, module)
     
     # ==================== 重载 ====================
     
@@ -235,6 +238,78 @@ class WorldBibleManager:
     
     _instances: Dict[str, WorldBible] = {}
     _current_project: Optional[str] = None
+    # 🔥 文件 mtime 追踪：{project_key: {module_name: last_known_mtime}}
+    # 用于轻量变更检测——context_prefiller 每次查询前检查，变更了才重新加载
+    _file_mtimes: Dict[str, Dict[str, float]] = {}
+    
+    _MODULE_FILES = {
+        "meta": "meta.json",
+        "outline": "outline.json",
+        "characters": "characters.json",
+        "conflicts": "conflicts.json",
+        "foreshadowing": "foreshadowing.json",
+        "worldbuilding": "worldbuilding.json",
+    }
+    
+    @classmethod
+    def _get_module_mtime(cls, project_path: Path, module: str) -> float:
+        """读取指定模块 JSON 文件的当前 mtime"""
+        from app.services.summary.storage_config import StorageConfig
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        wb_dir = storage_dir / "world_bible"
+        file_name = cls._MODULE_FILES.get(module)
+        if not file_name:
+            return 0.0
+        file_path = wb_dir / file_name
+        return file_path.stat().st_mtime if file_path.exists() else 0.0
+    
+    @classmethod
+    def _refresh_module_mtime(cls, project_path: Path, module: str):
+        """写入后刷新记录的 mtime"""
+        project_key = str(project_path)
+        if project_key not in cls._file_mtimes:
+            cls._file_mtimes[project_key] = {}
+        cls._file_mtimes[project_key][module] = cls._get_module_mtime(project_path, module)
+    
+    @classmethod
+    def _init_mtimes(cls, project_path: Path):
+        """首次加载时记录所有模块的 mtime"""
+        project_key = str(project_path)
+        if project_key in cls._file_mtimes:
+            return  # 已初始化
+        cls._file_mtimes[project_key] = {}
+        for module in cls._MODULE_FILES:
+            mtime = cls._get_module_mtime(project_path, module)
+            if mtime > 0:
+                cls._file_mtimes[project_key][module] = mtime
+    
+    @classmethod
+    def is_any_module_stale_since(cls, project_path: Path, since_timestamp: float) -> bool:
+        """
+        检查是否有任何 WorldBible 模块在 since_timestamp 之后被修改。
+        
+        用于 context_prefiller 判断是否需要刷新缓存：
+        - 快捷检查，不读文件内容，仅比较 mtime
+        - 返回 True 表示"缓存可能过期"，调用方应重新加载
+        """
+        project_key = str(project_path)
+        cls._init_mtimes(project_path)
+        for module in cls._MODULE_FILES:
+            current_mtime = cls._get_module_mtime(project_path, module)
+            if current_mtime > since_timestamp:
+                return True
+        return False
+    
+    @classmethod
+    def get_latest_module_mtime(cls, project_path: Path) -> float:
+        """获取所有模块中最新的 mtime（用于缓存键 timestamp）"""
+        cls._init_mtimes(project_path)
+        max_mtime = 0.0
+        for module in cls._MODULE_FILES:
+            mtime = cls._get_module_mtime(project_path, module)
+            if mtime > max_mtime:
+                max_mtime = mtime
+        return max_mtime
     
     @classmethod
     def get_instance(cls, project_path: Path) -> WorldBible:

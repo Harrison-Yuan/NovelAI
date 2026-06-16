@@ -41,8 +41,6 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     # === 章节工具 ===
     "get_chapter": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
     "get_chapter_tree": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
-    "get_chapter_content": {WorkerRole.LORE_KEEPER, WorkerRole.IDE_EDITOR},
-    "get_chapter_summary": {WorkerRole.LORE_KEEPER},
     "edit_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
     "create_chapter": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},
     "update_chapter_content": {WorkerRole.IDE_EDITOR, WorkerRole.SUPERVISOR},

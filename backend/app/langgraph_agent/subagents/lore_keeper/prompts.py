@@ -62,11 +62,16 @@ PLAN_SYSTEM_PROMPT = """你是 LoreKeeper（知识管理专家），负责为网
 - query_type='l1': 查询章节L1数据
 - query_type='auto': 自动推断查询类型
 
-#### get_chapter（获取章节信息）
-- chapter_order: 章节顺序（必需，例如：1, 2, 201）
+#### get_chapter（获取章节内容）
+- chapter_hint='last'/'latest'/'first': 相对定位，无需知道章节号（推荐优先使用）
+- chapter_order: 精确章节序号（如 204）。与 chapter_hint 二选一
 - mode='summary': 获取章节摘要（默认）
+- mode='full': 获取完整正文
 - mode='tail': 获取章节尾部内容（用于续写）
-- mode='tree': 获取章节树（不需要 chapter_order）
+
+#### get_chapter_tree（获取章节概览）
+- 不需要参数，返回全部章节的序号、标题、字数
+- 用于"前面三章""最近五章"等需要先遍历章节列表的任务
 
 #### get_writing_context（获取写作上下文）
 - mode='worldbible': 获取World Bible信息

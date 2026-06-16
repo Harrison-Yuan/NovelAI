@@ -286,6 +286,25 @@ class SSEStreamService:
     ):
         """后台任务：执行图并映射事件"""
         try:
+            # 🔥 注入 LangSmith trace URL，方便前端一键跳转排查
+            try:
+                from app.core.langsmith_config import get_current_trace_info
+                trace_info = get_current_trace_info()
+                if trace_info:
+                    await push_log(
+                        content="Agent 任务开始",
+                        log_type="thought",
+                        agent="Supervisor",
+                        internal_agent="Supervisor",
+                        phase="start",
+                    )
+                    await push_metadata(
+                        agent="Supervisor",
+                        langsmith_trace_url=trace_info.get("trace_url"),
+                    )
+            except ImportError:
+                pass
+            
             # 🔥 使用 astream_events 获取底层事件流
             async for event in graph.astream_events(
                 initial_state,
@@ -310,6 +329,17 @@ class SSEStreamService:
         
         finally:
             self.graph_done = True
+            # 🔥 推送 trace URL（流结束时，确保前端总能拿到）
+            try:
+                from app.core.langsmith_config import get_current_trace_info
+                trace_info = get_current_trace_info()
+                if trace_info:
+                    await push_metadata(
+                        agent="Supervisor",
+                        langsmith_trace_url=trace_info.get("trace_url"),
+                    )
+            except Exception:
+                pass
             await self.queue.put(None)  # 结束标记
     
     async def stream(self) -> AsyncGenerator[str, None]:
@@ -452,6 +482,17 @@ class SSEStreamService:
         
         finally:
             self.graph_done = True
+            # 🔥 推送 trace URL（流结束时，确保前端总能拿到）
+            try:
+                from app.core.langsmith_config import get_current_trace_info
+                trace_info = get_current_trace_info()
+                if trace_info:
+                    await push_metadata(
+                        agent="Supervisor",
+                        langsmith_trace_url=trace_info.get("trace_url"),
+                    )
+            except Exception:
+                pass
             await self.queue.put(None)  # 结束标记
     
     async def cleanup(self):

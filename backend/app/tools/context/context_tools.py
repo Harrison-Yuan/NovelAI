@@ -500,14 +500,25 @@ async def get_writing_context_tool(
 
 @tool(
     name="get_chapter",
-    description="读取指定章节的内容，支持三种模式：full=全文、summary=L1摘要、tail=最后N字（续写衔接）",
+    description=(
+        "读取章节内容。支持两种定位方式：\n"
+        "1) chapter_hint='last'/'latest'/'first'  — 相对定位，无需知道章节号\n"
+        "2) chapter_order=204 — 精确指定章节号\n"
+        "mode: full=全文 / summary=L1摘要 / tail=最后N字（续写衔接）"
+    ),
     category="context",
     parameters=[
         {
+            "name": "chapter_hint",
+            "type": "string",
+            "description": "相对章节引用的自然语言提示。'last' 或 'latest'=最后一章，'first'=第一章。（与 chapter_order 二选一）",
+            "required": False
+        },
+        {
             "name": "chapter_order",
             "type": "integer",
-            "description": "章节序号（如 204）",
-            "required": True
+            "description": "精确章节序号（如 204）。与 chapter_hint 二选一，后者优先。",
+            "required": False
         },
         {
             "name": "mode",
@@ -524,18 +535,19 @@ async def get_writing_context_tool(
     ]
 )
 async def get_chapter_tool(
-    chapter_order: int,
+    chapter_hint: str = "",
+    chapter_order: int = 0,
     mode: str = "full",
     tail_chars: int = 600,
     **kwargs
 ) -> ToolResult:
     """
-    统一章节内容读取工具（context_prefiller 专用）
+    统一章节内容读取工具
 
-    修复了 context_prefiller 中以下 context_need 均指向此工具但工具不存在的问题：
-    - current_chapter_full  → mode=full
-    - current_chapter_content / prev_chapters_l1 → mode=summary
-    - latest_chapter_tail   → mode=tail
+    支持两种定位方式：
+    - chapter_hint="last"/"latest" → 自动解析为最后一章
+    - chapter_hint="first" → 第一章
+    - chapter_order=204 → 直接指定章节号
     """
     try:
         if not project_context.is_project_open():
@@ -546,7 +558,36 @@ async def get_chapter_tool(
         from app.novel_services import chapter_utils
 
         project_path = project_context.get_project_path()
-        chapter_order = int(chapter_order)   # 防御性 int 转换
+
+        # 🔥 章节定位：chapter_hint 优先（LLM 无需翻译自然语言→数字）
+        if chapter_hint:
+            hint = chapter_hint.strip().lower()
+            from app.services.chapter.chapter_registry import get_chapter_registry
+            registry = get_chapter_registry()
+
+            if hint in ("last", "latest"):
+                last_ch = registry.get_last_chapter()
+                if not last_ch:
+                    return ToolResult(success=False, error="项目中暂无章节")
+                chapter_order = last_ch.get("order", 0)
+            elif hint == "first":
+                all_chapters = registry.get_all_chapters(sort_by="order")
+                if not all_chapters:
+                    return ToolResult(success=False, error="项目中暂无章节")
+                chapter_order = all_chapters[0].get("order", 0)
+            else:
+                return ToolResult(
+                    success=False,
+                    error=f"不支持的 chapter_hint：{chapter_hint}。支持：'last'/'latest'/'first'"
+                )
+
+        if not chapter_order:
+            return ToolResult(
+                success=False,
+                error="必须提供 chapter_hint 或 chapter_order 参数"
+            )
+
+        chapter_order = int(chapter_order)
 
         # 通过 Registry 获取章节元数据
         chapter_info = chapter_utils.get_chapter_by_order(Path(project_path), chapter_order)
@@ -633,3 +674,84 @@ async def get_chapter_tool(
     except Exception as e:
         logger.error(f"❌ get_chapter 工具异常: {e}", exc_info=True)
         return ToolResult(success=False, error=f"读取章节失败: {str(e)}")
+
+
+# ==================== 章节树概览工具（LoreKeeper 章节定位专用）====================
+
+@tool(
+    name="get_chapter_tree",
+    description=(
+        "获取所有章节的概览（序号 + 标题 + 字数 + L1索引状态）。"
+        '用于回答"最后一章讲了什么""前面三章是什么""哪些章有L1摘要"等需要章节定位的问题。'
+        "不需要任何参数，直接返回完整章节列表。"
+        "典型用法：先调用此工具获取章节总数和最后一章序号，再调 get_chapter 查具体内容。"
+    ),
+    category="context",
+)
+async def get_chapter_tree_tool(**kwargs) -> ToolResult:
+    """章节树概览——将 ChapterRegistry 暴露给 LLM 进行章节定位
+
+    解决"最后一章""倒数第三章"等自然语言章节定位需求。
+    ChapterRegistry 底层早已实现 get_all_chapters/get_last_chapter，
+    但之前没有任何工具把这份数据暴露给 LLM。
+    """
+    try:
+        from pathlib import Path
+        from app.novel_services.chapter_utils import get_total_chapters
+        from app.services.chapter.chapter_registry import get_chapter_registry
+
+        project_path_obj = project_context.get_project_path()
+        if not project_path_obj:
+            return ToolResult(success=False, error="请先打开项目")
+
+        total = get_total_chapters(project_path_obj)
+        if total == 0:
+            return ToolResult(
+                success=True,
+                data={"total": 0, "last_chapter": None, "chapters": []},
+                message="项目中暂无章节",
+            )
+
+        registry = get_chapter_registry()
+        all_chapters = registry.get_all_chapters(sort_by="order")
+
+        chapters_summary = []
+        for ch in all_chapters:
+            chapters_summary.append({
+                "order": ch.get("order"),
+                "title": ch.get("title", "(无标题)"),
+                "word_count": ch.get("word_count", 0),
+                "has_l1_index": ch.get("has_l1_index", False),
+            })
+
+        last = all_chapters[-1] if all_chapters else {}
+        last_info = {
+            "order": last.get("order"),
+            "title": last.get("title", ""),
+            "word_count": last.get("word_count", 0),
+        } if last else None
+
+        l1_count = sum(1 for c in all_chapters if c.get("has_l1_index"))
+
+        message = (
+            f"📚 共 {total} 章。"
+            f"最后一章：第{last_info['order']}章 {last_info['title']}（{last_info['word_count']}字）。"
+            f"有L1摘要：{l1_count}/{total}章。"
+        )
+
+        return ToolResult(
+            success=True,
+            data={
+                "total": total,
+                "last_chapter": last_info,
+                "chapters": chapters_summary,
+            },
+            message=message,
+            extractable_values={
+                "TOTAL_CHAPTERS": total,
+                "LAST_CHAPTER_ORDER": last_info.get("order") if last_info else 0,
+            },
+        )
+    except Exception as e:
+        logger.error(f"❌ get_chapter_tree 工具异常: {e}", exc_info=True)
+        return ToolResult(success=False, error=f"读取章节列表失败: {str(e)}")

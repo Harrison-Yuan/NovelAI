@@ -30,6 +30,7 @@ from app.langgraph_agent.sse import (
 )
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
+from langsmith import traceable
 from app.core.logging_config import get_logger
 from app.core.log_utils import truncate_string
 # 🔥 token 参数统一来源
@@ -165,13 +166,33 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
     # 🔥 压缩的结果历史（动态数量）
     results_section = build_results_section_compressed(state, max_tokens=supervisor_compressed_result_max_tokens())
     
-    # 🔥 失败警告
+    # 🔥 失败警告（上下文感知版）
     subagent_results = core.get("subagent_results", [])
     failed_workers = [r.get("worker") for r in subagent_results if not r.get("success", False)]
     failure_warning = ""
     if failed_workers:
         unique_failed = list(set(failed_workers))
-        failure_warning = f"\n## ⚠️ 重要提醒\n以下专家刚刚执行失败：{', '.join(unique_failed)}\n**不要再次调用相同的专家做相同的事情！**\n- 如果查询失败，可能是信息不存在，考虑换个思路或直接开始创作\n- 如果多次失败，考虑返回 FINISH 并向用户说明情况\n"
+        # 🔥 区分任务类型：查询失败 ≠ 创作失败
+        if task_type == "query":
+            # 查询任务：LoreKeeper 未找到信息本身就是答案，不要陷入重试循环
+            is_only_lore_keeper_failed = unique_failed == ["LoreKeeper"]
+            if is_only_lore_keeper_failed:
+                failure_warning = (
+                    "\n## ⚠️ 查询结果\n"
+                    'LoreKeeper 已查询但未找到相关信息。**这是正常情况——说明知识库中没有相关记录。**\n'
+                    '**直接返回 FINISH，告诉用户未找到相关信息，不需要重复查询。**\n'
+                )
+            else:
+                failure_warning = f"\n## ⚠️ 重要提醒\n以下专家刚刚执行失败：{', '.join(unique_failed)}\n- 查询任务：如果查询无结果，直接告诉用户并 FINISH\n- 不要重复调用失败的专家\n"
+        else:
+            # 创作/设计任务：防止重复调用同一个 Worker 做同样的事
+            failure_warning = (
+                f"\n## ⚠️ 重要提醒\n"
+                f"以下专家刚刚执行失败：{', '.join(unique_failed)}\n"
+                f"**不要再次调用相同的专家做相同的事情！**\n"
+                f"- 如果查询失败（LoreKeeper），可能是信息不存在，考虑换个思路或直接开始创作\n"
+                f"- 如果多次失败，考虑换个 Worker 或返回 FINISH\n"
+            )
     
     # 🔥 组装分层上下文
     context_sections = []
@@ -465,6 +486,14 @@ async def _build_supervisor_prompt(state: AgentState, hierarchical_context: Dict
 声明专家需要的上下文，系统会自动并发预填充。参考"🛠️ 可用的上下文工具"部分。
 
 现在，根据当前状态，决定下一步行动。
+
+## 输出格式（必须严格遵守）
+
+直接输出 JSON，不要附带任何解释或 markdown 代码块：
+
+{{"next_worker": "Ghostwriter", "instruction": "写第204章正文，约3000字", "reasoning": "用户明确要求写新章节"}}
+
+可选的 next_worker: Ghostwriter, LoreKeeper, Architect, Polisher, IDEEditor, FINISH
 """
     return system_prompt
 
@@ -709,6 +738,21 @@ async def supervisor_node(
             "timestamp": datetime.now().isoformat()
         })
         
+        # 🔥 P1: 决策写入 LangSmith feedback，方便按路由质量筛选 traces
+        try:
+            from app.core.langsmith_config import get_current_trace_info
+            trace_info = get_current_trace_info()
+            if trace_info:
+                from langsmith import Client
+                Client().create_feedback(
+                    run_id=trace_info["run_id"],
+                    key="supervisor_routing",
+                    score=1.0 if decision.next_worker != "FINISH" else 0.0,
+                    comment=f"→ {decision.next_worker}: {decision.reasoning}",
+                )
+        except Exception:
+            pass  # LangSmith 不可用时静默降级
+        
         # 🔥 根本解决：检测是否从审核恢复（完全静默）
         # 审核恢复时，用户已经知道要做什么（他们刚刚确认了细纲）
         # 不需要任何"正在调度"、"正在处理"的消息
@@ -820,123 +864,104 @@ async def supervisor_node(
         return updated_state
 
 
+@traceable(name="supervisor_decision", run_type="chain", metadata={"component": "supervisor"})
 async def _get_structured_decision(llm, messages: List[Message], core: Dict[str, Any]) -> SupervisorDecision:
     """
-    获取结构化决策
-    
-    使用 Function Calling 获取稳健的结构化输出
+    获取结构化决策 — DeepSeek V4 思考模式
+
+    启用 thinking=high，模型先推理再输出 JSON。reasoning_content
+    通过 SSE push_log 推送到前端 L2 折叠层，不干扰主内容流。
     """
-    # 定义 function calling 的工具
-    decision_tool = {
-        "type": "function",
-        "function": {
-            "name": "route_to_worker",
-            "description": "决定下一步交给哪个专家执行",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "next_worker": {
-                        "type": "string",
-                        "enum": ["LoreKeeper", "Ghostwriter", "Architect", "Polisher", "IDEEditor", "FINISH"],
-                        "description": "下一步交给哪个专家，或 FINISH 表示任务完成"
-                    },
-                    "instruction": {
-                        "type": "string",
-                        "description": "给专家的具体指令，要求明确、可执行"
-                    },
-                    "reasoning": {
-                        "type": "string",
-                        "description": "为什么选择这个专家（一句话）"
-                    },
-                    "scenario": {
-                        "type": "string",
-                        "enum": [
-                            # 筹备期
-                            "worldbuilding", "character", "outline",
-                            # 创作期
-                            "unblock", "expand", "knowledge",
-                            "rewrite", "continuation",   # 🔥 新增
-                            # 精修期
-                            "debug", "polish", "proofread",
-                            # 支撑期
-                            "companion", "reader", "marketing"
-                        ],
-                        "description": "任务场景类型（14选1），帮助 Worker 选择最优策略"
-                    },
-                    "chapter_meta": {
-                        "type": "object",
-                        "properties": {
-                            "chapter_id": {"type": "string", "description": "章节ID，如 chapter_00201"},
-                            "chapter_order": {"type": "integer", "description": "章节序号，如 201"}
-                        },
-                        "description": "如果涉及具体章节，提供章节信息"
-                    },
-                    "context_needs": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            # 🔥 动态生成 enum，与 CONTEXT_NEED_TOOL_MAP 保持同步（单一数据源）
-                            "enum": list(CONTEXT_NEED_TOOL_MAP.keys())
-                        },
-                        "description": "声明此 Worker 需要的上下文（系统会自动并发预填充）"
-                    },
-                    "content_type": {
-                        "type": "string",
-                        "enum": ["outline", "draft", "polish"],
-                        "description": "内容类型（仅用于 Ghostwriter）：outline=细纲(100-300字梗概)，draft=正文(3000字)，polish=润色稿"
-                    }
-                },
-                "required": ["next_worker", "instruction"]
-            }
-        }
-    }
-    
     try:
-        # 使用 chat_with_tools 调用
-        response = await llm.chat_with_tools(
+        # 🔥 启用思考模式：DeepSeek V4 先"想"再"写"
+        # thinking=high → 适中的推理深度；max_tokens=2000 → reasoning + JSON 共享
+        response = await llm.chat(
             messages=messages,
-            tools=[decision_tool],
             temperature=0.3,
-            max_tokens=supervisor_decision_max_tokens()
+            max_tokens=2000,
+            extra_body={"thinking": {"type": "enabled"}},
+            reasoning_effort="high",
         )
         
-        # 检查是否有 tool_calls
-        if response.tool_calls and len(response.tool_calls) > 0:
-            tool_call = response.tool_calls[0]
-            if tool_call.name == "route_to_worker":
-                args = tool_call.arguments
+        # 🔥 推送推理过程到 SSE L2（折叠层，默认不可见）
+        reasoning = getattr(response, 'reasoning_content', '') or ''
+        if reasoning:
+            # 截断过长的推理（避免 SSE 剧烈膨胀）
+            reasoning_preview = reasoning[:800] + ("…" if len(reasoning) > 800 else "")
+            from app.langgraph_agent.sse import push_log
+            await push_log(
+                content=reasoning_preview,
+                log_type="thought",
+                agent="Supervisor",
+                internal_agent="Supervisor",
+                phase="decision_reasoning",
+            )
+        
+        # 取出最终决策
+        finish_reason = getattr(response, 'finish_reason', 'unknown')
+        raw_content = response.content or ""
+        if not raw_content:
+            logger.warning(
+                f"⚠️ supervisor_decision: LLM 返回空内容, "
+                f"finish_reason={finish_reason}"
+            )
+            return SupervisorDecision(
+                next_worker="LoreKeeper",  # 🔥 降级：走查询路径，避免完全卡死
+                instruction="LLM 返回空内容，请用查询工具获取上下文后重新决策",
+                reasoning=f"LLM 空响应 (finish_reason={finish_reason})"
+            )
+        
+        # 尝试 JSON 解析
+        import json
+        import re
+        json_match = re.search(r'\{.*\}', raw_content, re.DOTALL)
+        if json_match:
+            try:
+                data = json.loads(json_match.group())
                 return SupervisorDecision(
-                    next_worker=args.get("next_worker", "FINISH"),
-                    instruction=args.get("instruction", ""),
-                    reasoning=args.get("reasoning", ""),
-                    scenario=args.get("scenario"),
-                    chapter_meta=args.get("chapter_meta"),
-                    context_needs=args.get("context_needs"),
-                    content_type=args.get("content_type"),
+                    next_worker=data.get("next_worker", "FINISH"),
+                    instruction=data.get("instruction", ""),
+                    reasoning=data.get("reasoning", "")
                 )
+            except json.JSONDecodeError:
+                pass
         
-        # 如果没有 tool_calls，尝试从 content 解析 JSON（兼容降级）
-        if response.content:
-            import json
-            import re
-            json_match = re.search(r'\{[^{}]*\}', response.content, re.DOTALL)
-            if json_match:
-                try:
-                    data = json.loads(json_match.group())
-                    return SupervisorDecision(
-                        next_worker=data.get("next_worker", "FINISH"),
-                        instruction=data.get("instruction", ""),
-                        reasoning=data.get("reasoning", "")
-                    )
-                except json.JSONDecodeError:
-                    pass
+        # 🔥 JSON 失败：关键词降级
+        text = raw_content.strip().lower()
+        if "ghostwriter" in text or "写作" in text or "续写" in text or "rewrite" in text:
+            logger.warning("⚠️ supervisor_decision: 关键词降级 → Ghostwriter")
+            return SupervisorDecision(
+                next_worker="Ghostwriter",
+                instruction="请根据上下文完成创作任务",
+                reasoning="关键词降级: Ghostwriter"
+            )
+        elif "lore" in text or "查询" in text or "search" in text or "knowledge" in text:
+            logger.warning("⚠️ supervisor_decision: 关键词降级 → LoreKeeper")
+            return SupervisorDecision(
+                next_worker="LoreKeeper",
+                instruction="请根据上下文完成知识查询",
+                reasoning="关键词降级: LoreKeeper"
+            )
+        elif "architect" in text or "大纲" in text or "design" in text:
+            logger.warning("⚠️ supervisor_decision: 关键词降级 → Architect")
+            return SupervisorDecision(
+                next_worker="Architect",
+                instruction="请根据上下文完成大纲设计",
+                reasoning="关键词降级: Architect"
+            )
         
-        # 都失败了，返回默认
-        logger.warning(f"⚠️ 无法解析 Supervisor 决策，返回 FINISH")
+        # 🔥 全部失败：记录 LLM 原始输出并降级到 LoreKeeper
+        #    （走查询路径比直接 FINISH 好——至少能推进流程）
+        logger.warning(
+            f"⚠️ supervisor_decision: 完全无法解析, "
+            f"finish_reason={finish_reason}, "
+            f"content_len={len(raw_content)}, "
+            f"content_preview={raw_content[:300]}"
+        )
         return SupervisorDecision(
-            next_worker="FINISH",
-            instruction="无法解析决策，结束任务",
-            reasoning="解析失败"
+            next_worker="LoreKeeper",
+            instruction="决策解析失败，请用查询工具获取上下文后判断下一步",
+            reasoning=f"降级: 无法解析 LLM 响应 (finish_reason={finish_reason})"
         )
         
     except Exception as e:
