@@ -107,7 +107,7 @@ def _select_model(instruction: str) -> str:
 
 
 def _tools_to_openai_schema() -> list:
-    """将已注册的原子工具转为 OpenAI function calling schema"""
+    """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
     atomic_names = {"glob", "grep", "read_file", "write_file", "search", "ask_user"}
     schemas = []
@@ -116,6 +116,21 @@ def _tools_to_openai_schema() -> list:
         if tool:
             schemas.append(tool.to_schema())
     return schemas
+
+
+# 🔥 Prompt Caching: 工具 Schema 预计算（静态，每次请求完全相同）
+# stream_chat_with_tools 的 tools 参数也会被 DeepSeek 前缀缓存
+_TOOL_SCHEMAS: list = []
+
+def _get_tool_schemas() -> list:
+    """获取工具 Schema（首次调用时初始化，后续复用静态缓存）"""
+    global _TOOL_SCHEMAS
+    if _TOOL_SCHEMAS:
+        return _TOOL_SCHEMAS
+    _TOOL_SCHEMAS = _tools_to_openai_schema()
+    if _TOOL_SCHEMAS:
+        logger.info(f"🔧 工具 Schema 已初始化: {len(_TOOL_SCHEMAS)} 个工具")
+    return _TOOL_SCHEMAS
 
 
 async def _execute_tool(tool_name: str, arguments: dict) -> str:
@@ -162,19 +177,19 @@ async def agent_node(state: AgentState, runtime) -> dict:
     llm = get_llm_provider(model)
     static_system = _STATIC_SYSTEM_PROMPT
     dynamic_context = _build_dynamic_context(state)
-    tool_schemas = _tools_to_openai_schema()
 
-    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx) → user(input)
+    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input)
     # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
-    from app.llm.prompt_cache_utils import build_messages_for_deepseek, register_static_block
-    register_static_block("agent_system", static_system)  # 指纹校验：检测意外修改
+    from app.llm.prompt_cache_utils import build_messages_for_deepseek
 
     messages: list = build_messages_for_deepseek(
         static_system=static_system,
         dynamic_user_context=dynamic_context,
         user_input=user_input,
     )
-    # build 返回的是 dict 列表，与 LLMMessage/stream_chat_with_tools 兼容
+
+    # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
+    tool_schemas = _get_tool_schemas()
 
     # 4. 工具使用循环
     final_output = ""
