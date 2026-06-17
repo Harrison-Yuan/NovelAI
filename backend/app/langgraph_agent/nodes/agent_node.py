@@ -28,17 +28,10 @@ logger = get_logger(__name__)
 # 最大工具调用轮次
 MAX_TOOL_ROUNDS = 20
 
-
-def _build_system_prompt(state: AgentState) -> str:
-    """构建 System Prompt — 注入项目上下文 + 分级记忆"""
-    from app.langgraph_agent.context_assembler import assemble_context_sections
-    novel_context = state["core"].get("novel_context", {}) or {}
-
-    context = assemble_context_sections(novel_context)
-
-    return f"""你是 NovelAI 智能写作助手，帮助用户创作和管理小说。
-
-{context}
+# 🔥 Prompt Caching: 静态 system prompt（角色规则 + 工具列表 + 路径规则）
+# 这段文本每次请求完全相同，DeepSeek 自动命中前缀缓存
+# 动态部分（章节/记忆/上下文）剥离到 build_messages_for_deepseek 的 dynamic_user_context
+_STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创作和管理小说。
 
 ## 📚 数据存档层次（查询时按此优先级）
 
@@ -81,6 +74,24 @@ def _build_system_prompt(state: AgentState) -> str:
 - L1 JSON 自动解析为结构化数据，`read_file` 返回其中 `l1_data` 字段
 - Ln 目录用 `glob` 列出后再 `read_file`
 """
+
+
+def _build_dynamic_context(state: AgentState) -> str:
+    """构建动态上下文（每次请求变化的部分，放在 user turn 中）
+
+    包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆
+    与 static system prompt 分离，确保 DeepSeek 前缀缓存命中
+    """
+    from app.langgraph_agent.context_assembler import assemble_context_sections
+    novel_context = state["core"].get("novel_context", {}) or {}
+
+    context = assemble_context_sections(novel_context)
+    return context if context else ""
+
+
+def _build_system_prompt(state: AgentState) -> str:
+    """构建 System Prompt — 保留向后兼容（返回静态部分）"""
+    return _STATIC_SYSTEM_PROMPT
 
 
 def _select_model(instruction: str) -> str:
@@ -147,15 +158,23 @@ async def agent_node(state: AgentState, runtime) -> dict:
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
 
-    # 2. 构建消息
+    # 2. 构建消息（Prompt Caching 优化：静态 system 与动态 context 分离）
     llm = get_llm_provider(model)
-    system_prompt = _build_system_prompt(state)
+    static_system = _STATIC_SYSTEM_PROMPT
+    dynamic_context = _build_dynamic_context(state)
     tool_schemas = _tools_to_openai_schema()
 
-    messages: list = [
-        LLMMessage(role="system", content=system_prompt),
-        LLMMessage(role="user", content=user_input),
-    ]
+    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx) → user(input)
+    # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
+    from app.llm.prompt_cache_utils import build_messages_for_deepseek, register_static_block
+    register_static_block("agent_system", static_system)  # 指纹校验：检测意外修改
+
+    messages: list = build_messages_for_deepseek(
+        static_system=static_system,
+        dynamic_user_context=dynamic_context,
+        user_input=user_input,
+    )
+    # build 返回的是 dict 列表，与 LLMMessage/stream_chat_with_tools 兼容
 
     # 4. 工具使用循环
     final_output = ""
