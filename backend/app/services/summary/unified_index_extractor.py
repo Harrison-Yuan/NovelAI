@@ -340,6 +340,17 @@ class UnifiedIndexExtractor:
             except Exception as vec_error:
                 logger.warning(f"⚠️  LnVectorIndex 写入失败（不影响提取）: {vec_error}")
 
+            # 🔥 8. 写入 L1实体向量索引（events/entities/relations 细粒度检索）
+            try:
+                from app.services.search.l1_entity_vector_store import get_l1_entity_store
+                entity_store = await get_l1_entity_store(self.project_path)
+                if entity_store:
+                    added = await entity_store.index_single_l1(atomic_unit)
+                    if added > 0:
+                        logger.info(f"   ✅ L1实体向量索引: +{added} 条")
+            except Exception as entity_vec_error:
+                logger.warning(f"⚠️  L1实体向量索引写入失败（不影响提取）: {entity_vec_error}")
+
             # 7.1 旧 WB 向量化（已废弃，保留注释便于回滚）
             # try:
             #     await self._vectorize_l1_summary(

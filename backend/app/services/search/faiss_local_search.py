@@ -331,29 +331,9 @@ class VectorIndexEngine:
             
             # 获取章节标题
             title = metadata.get('title', '') if metadata else ''
-            word_count = metadata.get('word_count', len(content)) if metadata else len(content)
             
-            # 生成章节分析（结构化元数据）
-            try:
-                from app.services.search.chapter_analyzer import get_chapter_analyzer
-                analyzer = await get_chapter_analyzer()
-                analysis = await analyzer.analyze_chapter(title, content, word_count)
-                
-                # 将分析结果添加到元数据
-                if metadata is None:
-                    metadata = {}
-                metadata['analysis'] = analysis
-                
-                logger.debug(f"章节分析完成: {title} - {analysis['summary'][:50]}...")
-            except Exception as e:
-                logger.warning(f"章节分析失败: {e}")
-                analysis = {}
-            
-            # 组合标题和内容用于索引（Cursor 策略：标题权重更高）
-            # 标题重复3次以提高权重
-            # 添加摘要以增强语义理解
-            summary = analysis.get('summary', '') if analysis else ''
-            indexable_text = f"{title} {title} {title}\n{summary}\n\n{content}" if title else content
+            # 组合标题和内容用于索引（标题重复3次提高权重）
+            indexable_text = f"{title} {title} {title}\n\n{content}" if title else content
             
             # 计算内容哈希（包含标题）
             content_hash = hashlib.sha256(indexable_text.encode()).hexdigest()
@@ -404,7 +384,6 @@ class VectorIndexEngine:
             if metadata:
                 meta_dict['title'] = metadata.get('title', '')
                 meta_dict['word_count'] = metadata.get('word_count', 0)
-                meta_dict['analysis'] = metadata.get('analysis', {})
                 # 保留原始 metadata 以防需要
                 meta_dict['_original_metadata'] = metadata
             
@@ -493,7 +472,6 @@ class VectorIndexEngine:
                     'metadata': {
                         'title': metadata.get('title', ''),
                         'word_count': metadata.get('word_count', 0),
-                        'analysis': metadata.get('analysis', {})
                     }
                 }
                 results.append(result)

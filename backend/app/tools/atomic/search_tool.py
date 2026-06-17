@@ -46,9 +46,10 @@ async def _search_fn(
     tasks = [
         _try_call("search_chapters_semantic", query=query, limit=limit),
         _try_call("query_graph", query_type="auto", query=query, limit=limit // 2),
+        _try_call("search_entities_events", query=query, search_type="all", limit=limit // 2),
     ]
 
-    semantic_result, graph_result = await asyncio.gather(*tasks)
+    semantic_result, graph_result, entity_result = await asyncio.gather(*tasks)
 
     if semantic_result and semantic_result.success:
         results["semantic"] = semantic_result.data
@@ -59,6 +60,11 @@ async def _search_fn(
         results["graph"] = graph_result.data
         results["sources"].append("graph")
         message_parts.append(f"\n### 知识图谱结果\n{graph_result.message or str(graph_result.data)[:2000]}")
+
+    if entity_result and entity_result.success:
+        results["entities"] = entity_result.data
+        results["sources"].append("entities")
+        message_parts.append(f"\n### 角色/事件结果\n{entity_result.message or str(entity_result.data)[:2000]}")
 
     if not results["sources"]:
         return ToolResult(

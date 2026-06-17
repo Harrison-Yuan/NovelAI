@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """
-LangSmith 诊断工具 — 拉取最近一次 Agent 对话 trace 并自动分析
+LangSmith 诊断工具 — 拉取最近一次 Agent 对话 trace 并自动分析 (v3 单核架构)
 
 运行方式：
   1. 正常执行一次 Agent 对话（通过前端或 API）
   2. cd backend && .venv/bin/python tests/diagnose_last_run.py
 
+架构 (v3):
+  START → agent_node (单LLM + 工具使用循环) → output → END
+  工具: glob / grep / read_file / write_file / search / ask_user
+
 输出：
-  - trace 整体耗时 / 模型 / session_id
+  - trace 整体耗时 / session_id
   - 每个 span 的耗时 + 状态（成功/失败/异常）
-  - 自动识别问题：LLM 超时、意图路由失败、Supervisor 错误路由、
-    Ghostwriter 评分不足、工具调用报错、上下文预填充空返回
+  - 自动识别问题：Agent 状态 failed、工具调用报错、LLM 超时、
+    达到最大工具轮次、工具调用过多/过少、耗时异常
 """
 
 import os
@@ -137,7 +141,16 @@ def _parse_span(run) -> SpanSummary:
     # 提取关键输出
     output_data = getattr(run, 'outputs', {}) or {}
     if isinstance(output_data, dict):
-        if 'final_result' in output_data:
+        # v3: agent_node 输出
+        if 'final_output' in output_data:
+            fo = str(output_data.get('final_output', ''))
+            status = output_data.get('status', '?')
+            out = f"status={status} output={len(fo)}chars"
+        elif 'status' in output_data:
+            out = f"status={output_data.get('status')}"
+        elif 'tool_calls' in output_data:
+            out = f"{output_data.get('tool_calls')} 次工具调用"
+        elif 'final_result' in output_data:
             out = f"final_result ({len(str(output_data.get('final_result', '')))} chars)"
         elif 'draft' in output_data:
             out = f"draft ({len(str(output_data.get('draft', '')))} chars)"
@@ -196,10 +209,9 @@ def print_diagnosis(trace: dict):
     print(f"  总耗时: {trace['total_duration_ms']:.0f}ms")
 
     _section("Span Tree")
-    # 🔥 检测：如果没有任何 supervisor/intent_router 相关 span，这是烟雾测试轨迹
-    # 或初始化崩溃，不是真实 Agent 交互
+    # v3: 检测是否有 agent_node span（单核 Agent 架构）
     span_names = [s.name for s in trace["spans"]]
-    has_supervisor = any("supervisor" in n.lower() or "intent" in n.lower() for n in span_names)
+    has_agent = any("agent_node" in n.lower() for n in span_names)
     
     if not trace["spans"]:
         print("  ⚠️ 无任何 span — Agent 在初始化阶段崩溃，未进入图执行")
@@ -223,15 +235,15 @@ def print_diagnosis(trace: dict):
         print(f"  或直接看 LangSmith: {trace['trace_url']}")
         return
     
-    if not has_supervisor:
-        print("  ⚠️ 无 supervisor/intent_router span — 这可能是烟雾测试或子图单独运行")
-        print("     （不是真实 Agent 交互。真实交互至少包含 intent_router + supervisor）")
+    if not has_agent:
+        print("  ⚠️ 无 agent_node span — 这可能是废弃架构的轨迹或子图单独运行")
+        print("     （v3 架构：START → agent_node → output → END）")
     
     _print_tree(trace["spans"], indent=0)
 
-    if not has_supervisor:
-        print("\n  💡 提示: 最近一次真实交互的 supervisor 失败请看后端日志")
-        print("     grep 'supervisor_decision' logs/app_*.log | tail -5")
+    if not has_agent:
+        print("\n  💡 提示: 最近一次真实交互的 Agent 失败请看后端日志")
+        print("     grep 'Agent' logs/app_*.log | tail -5")
         return
 
     _section("自动分析")
@@ -265,7 +277,7 @@ def _print_tree(spans: List[SpanSummary], indent: int = 0):
 # step 4: 自动诊断
 # ============================================================================
 def analyze_spans(spans: List[SpanSummary], path: str = "") -> list:
-    """递归扫描 span tree，自动识别问题"""
+    """递归扫描 span tree，自动识别问题（v3 单核架构）"""
     issues = []
 
     for s in spans:
@@ -287,15 +299,32 @@ def analyze_spans(spans: List[SpanSummary], path: str = "") -> list:
                 "detail": f"疑似 LLM 超时: {s.error_msg[:80]}",
             })
 
-        # 规则 3: Ghostwriter 评分 < 60（可能跳过 refine 导致低质量）
-        if "ghostwriter" in s.name.lower() and "critic" not in s.name.lower():
-            # 检查子节点中是否有 critic 且评分很低
-            for child in s.children:
-                if child.output_summary and "score" in child.output_summary:
-                    # try parse score
-                    pass  # simplified for now
+        # 规则 3: Agent 状态为 failed
+        if "agent_node" in s.name.lower() and s.output_summary:
+            if "status=failed" in s.output_summary:
+                issues.append({
+                    "level": "error",
+                    "span": full_name,
+                    "detail": f"Agent 执行失败: {s.output_summary[:80]}",
+                })
 
-        # 规则 4: 某个 span 耗时 > 30 秒（异常慢）
+        # 规则 4: 工具调用数异常（太少可能没干活，太多可能死循环）
+        if "agent_node" in s.name.lower() and s.output_summary:
+            # output_summary 格式: "status=completed output=XXXchars"
+            # 从子节点统计工具调用数
+            tool_spans = [c for c in s.children if _is_tool_span(c.name)]
+            tool_count = len(tool_spans)
+            if tool_count >= 18:
+                issues.append({
+                    "level": "warning",
+                    "span": full_name,
+                    "detail": f"工具调用 {tool_count} 次（接近上限 20），可能效率低或循环",
+                })
+            elif tool_count == 0 and s.output_summary:
+                # 如果输出非空但没有工具调用，可能是纯对话 - 正常
+                pass
+
+        # 规则 5: 某个 span 耗时 > 30 秒（异常慢）
         if s.duration_ms > 30000:
             issues.append({
                 "level": "warning",
@@ -303,37 +332,26 @@ def analyze_spans(spans: List[SpanSummary], path: str = "") -> list:
                 "detail": f"耗时 {s.duration_ms:.0f}ms (>30s)，可能是模型响应慢或 prompt 过长",
             })
 
-        # 规则 5: context_prefill success_count < total_count
-        if "context_prefill" in s.name.lower():
-            out = s.output_summary
-            if "成功" in out and "/" in out:
-                try:
-                    parts = out.split()
-                    ratio = parts[0]  # "3/9"
-                    nums = ratio.split("/")
-                    if len(nums) == 2 and int(nums[0]) < int(nums[1]):
-                        issues.append({
-                            "level": "warning",
-                            "span": full_name,
-                            "detail": f"上下文仅获取 {nums[0]}/{nums[1]}，缺少 {int(nums[1]) - int(nums[0])} 类",
-                        })
-                except Exception:
-                    pass
-
-        # 规则 6: supervisor decision 路由到 FINISH（没有调度任何 Worker）
-        if "supervisor" in s.name.lower() and s.output_summary:
-            out = s.output_summary
-            if "→ FINISH" in out:
-                issues.append({
-                    "level": "warning",
-                    "span": full_name,
-                    "detail": f"Supervisor 直接结束，未调度 Worker: {out[:80]}",
-                })
+        # 规则 6: 工具调用报错
+        if _is_tool_span(s.name) and s.status == "error":
+            issues.append({
+                "level": "error",
+                "span": full_name,
+                "detail": f"工具 '{s.name}' 执行失败: {s.error_msg[:80]}",
+            })
 
         # 递归子节点
         issues.extend(analyze_spans(s.children, full_name))
 
     return issues
+
+
+def _is_tool_span(name: str) -> bool:
+    """判断是否是工具调用 span"""
+    tool_names = {"glob", "grep", "read_file", "write_file", "search", "ask_user",
+                  "search_chapters_semantic", "search_entities_events", "query_graph"}
+    name_lower = name.lower()
+    return any(t in name_lower for t in tool_names)
 
 
 # ============================================================================

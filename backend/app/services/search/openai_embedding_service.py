@@ -9,7 +9,6 @@ from app.core.settings import (
     OPENAI_EMBEDDING_ENABLED
 )
 from app.core.logging_config import get_logger
-from app.services.search.text_compressor import get_text_compressor
 
 logger = get_logger(__name__)
 
@@ -26,8 +25,6 @@ class OpenAIEmbeddingService:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
         }
-        # 文本压缩器（text-embedding-3-large 最大8191 tokens，留余量使用8000）
-        self.compressor = get_text_compressor(max_tokens=8000)
         
         # 根据模型设置向量维度
         if "text-embedding-3-large" in self.model:
@@ -45,10 +42,6 @@ class OpenAIEmbeddingService:
         
         使用 OpenAI Embeddings API
         模型: text-embedding-3-small (1536维)
-        
-        Args:
-            text: 原始文本
-            content_type: 内容类型（chapter/character/relationship/abstract/general）
         """
         if not self.enabled:
             logger.warning("OpenAI Embedding 服务未启用")
@@ -59,8 +52,8 @@ class OpenAIEmbeddingService:
             return None
         
         try:
-            # 使用智能压缩器（保留关键信息）
-            compressed_text = self.compressor.compress_for_embedding(text, content_type)
+            # 截断超长文本（embedding 模型有 8191 token 上限）
+            truncated_text = text[:8000]
             
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
@@ -68,7 +61,7 @@ class OpenAIEmbeddingService:
                     headers=self.headers,
                     json={
                         "model": self.model,
-                        "input": compressed_text,
+                        "input": truncated_text,
                         "encoding_format": "float"
                     }
                 )

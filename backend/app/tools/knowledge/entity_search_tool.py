@@ -1,0 +1,107 @@
+"""实体/事件语义搜索工具 - 基于 L1 结构化数据的细粒度检索
+
+与 search_chapters_semantic（整章粗粒度）互补：
+- 本工具搜索 events、entities、relations 级别
+- 适合 "张三的实力变化"、"某某事件的起因" 等精确查询
+"""
+
+from typing import Optional
+from app.services.project.project_context import project_context
+from app.tools.base import ToolResult
+from app.tools.decorators import tool
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+@tool(
+    name="search_entities_events",
+    description="搜索角色的详细信息、具体事件、人物关系等结构化数据。适合查询人物、事件、关系。"
+)
+async def search_entities_events(
+    query: str,
+    search_type: str = "all",
+    limit: int = 10,
+    **kwargs
+) -> ToolResult:
+    """搜索实体/事件（Agent工具接口）
+
+    从 L1 提取的结构化数据中搜索：
+    - event: 章节事件摘要
+    - entity: 角色/物品/地点
+    - relation: 人物关系
+
+    Args:
+        query: 搜索内容
+        search_type: 类型过滤 ('event'|'entity'|'relation'|'all')
+        limit: 返回数量
+
+    Returns:
+        ToolResult
+    """
+    try:
+        if not query:
+            return ToolResult(success=False, error="搜索查询不能为空")
+
+        if not project_context.is_project_open():
+            return ToolResult(success=False, error="当前没有打开任何项目")
+
+        project_path = project_context.get_project_path()
+
+        from app.services.search.l1_entity_vector_store import get_l1_entity_store
+
+        store = await get_l1_entity_store(project_path)
+        if not store:
+            return ToolResult(
+                success=False,
+                error="L1 实体索引未初始化，请先生成 L1 索引。"
+            )
+
+        results = await store.search(
+            query=query,
+            search_type=search_type,
+            limit=limit,
+            score_threshold=0.3,
+        )
+
+        if not results:
+            return ToolResult(
+                success=True,
+                data={"results": [], "total": 0},
+                message=f"未找到与「{query}」相关的实体/事件"
+            )
+
+        message = _format_entity_results(query, results, search_type)
+
+        return ToolResult(
+            success=True,
+            data={
+                "results": results,
+                "total": len(results),
+            },
+            message=message,
+        )
+
+    except Exception as e:
+        logger.error(f"❌ 实体搜索失败: {e}", exc_info=True)
+        return ToolResult(success=False, error=f"实体搜索失败: {str(e)}")
+
+
+def _format_entity_results(query: str, results: list, search_type: str) -> str:
+    """格式化搜索结果为 Markdown"""
+    lines = [f"## 实体/事件搜索: {query}", ""]
+
+    type_label = {
+        "event": "📖 事件",
+        "entity": "👤 实体",
+        "relation": "🔗 关系",
+    }
+
+    for i, r in enumerate(results, 1):
+        label = type_label.get(r["entry_type"], "📌")
+        chapter = f"第{r['chapter_order']}章" if r.get("chapter_order") else ""
+        lines.append(f"{i}. {label} {r['text']}")
+        lines.append(f"   - 相关度: {r['score']:.2f} | {chapter}")
+        lines.append("")
+
+    return "\n".join(lines)
