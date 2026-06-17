@@ -51,8 +51,18 @@ def _build_current_context_section(novel_context: dict) -> str:
     return "\n".join(parts) if parts else ""
 
 
-def build_memory_context(max_chars: int = 600) -> str:
-    """L2 长期记忆：memory.md 的「写作偏好」+「进度里程碑」摘要"""
+def _build_session_context() -> str:
+    """L1 会话记忆：最近几次会话的回顾"""
+    try:
+        from app.services.agent_memory.session_recorder import get_recent_session_context
+        ctx = get_recent_session_context(n=3)
+        return ctx if ctx else ""
+    except Exception:
+        return ""
+
+
+def _build_memory_context(max_chars: int = 600) -> str:
+    """L2 长期记忆：结构化 memory.md 摘要（写作偏好/进度/决策）"""
     try:
         from app.services.agent_memory.memory_store import get_memory_summary
         summary = get_memory_summary(max_chars=max_chars)
@@ -66,11 +76,17 @@ def build_memory_context(max_chars: int = 600) -> str:
 def assemble_context_sections(novel_context: Optional[dict] = None) -> str:
     """聚合所有上下文段，返回注入 System Prompt 的文本块
 
+    分层：
+    - L0 项目上下文: 章节总数 + 最新章节
+    - L0 当前操作: 用户打开的章节 + 作品类型
+    - L1 会话记忆: 最近 3 次会话回顾
+    - L2 长期记忆: memory.md 结构化条目
+
     Args:
         novel_context: state["core"]["novel_context"] 或 {}
 
     Returns:
-        由空行分隔的上下文段字符串，无上下文时返回空字符串
+        由空行分隔的上下文段字符串
     """
     if novel_context is None:
         novel_context = {}
@@ -78,6 +94,7 @@ def assemble_context_sections(novel_context: Optional[dict] = None) -> str:
     sections = [
         _build_chapter_context(),
         _build_current_context_section(novel_context),
-        build_memory_context(),
+        _build_session_context(),
+        _build_memory_context(),
     ]
     return "\n".join(s for s in sections if s)

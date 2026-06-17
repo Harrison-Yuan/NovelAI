@@ -175,3 +175,67 @@ def count_new_snapshots_since(
         )
     except Exception:
         return 0
+
+
+# ==================== L1 会话记忆读取 ====================
+
+def get_recent_session_context(
+    n: int = 3,
+    max_chars: int = 400,
+    project_path: Optional[Path] = None,
+) -> str:
+    """读取最近 n 次会话摘要，注入 System Prompt
+
+    从 snapshot JSON 中提取 user_input_preview 和 task_summaries，
+    构建简洁的最近会话回顾。
+
+    Args:
+        n: 读取最近几次会话
+        max_chars: 最大输出字符数
+        project_path: 项目路径
+
+    Returns:
+        格式化会话回顾文本，无历史时返回空字符串
+    """
+    snapshots = list_recent_snapshots(n=n, project_path=project_path)
+    if not snapshots:
+        return ""
+
+    lines = ["## 📝 最近创作记录"]
+    total = 0
+
+    for snap in snapshots:
+        # 提取时间（只取日期部分）
+        ts = snap.get("timestamp", "")
+        date_str = ts[:10] if len(ts) >= 10 else ts
+
+        # 用户输入摘要
+        user_preview = snap.get("user_input_preview", "")
+        if user_preview:
+            entry = f"- {date_str}: {user_preview}"
+            # 任务摘要
+            tasks = snap.get("tasks_completed", [])
+            if tasks:
+                first_task = tasks[0] if tasks else ""
+                if first_task:
+                    entry += f" → {first_task[:60]}"
+
+            if total + len(entry) > max_chars:
+                lines.append(f"...（共 {len(snapshots)} 次会话，仅展示最近部分）")
+                break
+
+            lines.append(entry)
+            total += len(entry)
+
+    if len(lines) == 1:
+        return ""
+
+    return "\n".join(lines)
+
+
+def get_latest_session_snapshot(
+    project_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """获取最近一次会话快照（用于下一次会话初始化）"""
+    snapshots = list_recent_snapshots(n=1, project_path=project_path)
+    return snapshots[0] if snapshots else None
