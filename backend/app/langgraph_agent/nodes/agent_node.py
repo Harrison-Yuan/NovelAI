@@ -30,56 +30,15 @@ MAX_TOOL_ROUNDS = 20
 
 
 def _build_system_prompt(state: AgentState) -> str:
-    """构建 System Prompt — 注入项目上下文"""
-    core = state["core"]
-    user_input = core.get("user_input", "")
-    novel_context = core.get("novel_context", {}) or {}
+    """构建 System Prompt — 注入项目上下文 + 分级记忆"""
+    from app.langgraph_agent.context_assembler import assemble_context_sections
+    novel_context = state["core"].get("novel_context", {}) or {}
 
-    # 注入项目上下文
-    context = core.get("context_data", {}) or {}
-
-    # 获取章节总数和最新章节信息
-    chapter_info = ""
-    try:
-        from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters, get_chapter_metadata_fresh
-        project_path = project_context.get_project_path()
-        if project_path:
-            total = get_total_chapters(project_path)
-            if total > 0:
-                meta = get_chapter_metadata_fresh(project_path, total)
-                title = meta.get("title") or f"第{total}章"
-                wc = meta.get("word_count") or 0
-                chapter_info = (
-                    f"\n## 📚 当前作品\n"
-                    f"- 总章节数: {total}\n"
-                    f"- 最后一章: 第{total}章 「{title}」（{wc}字）\n"
-                )
-    except Exception as e:
-        logger.warning(f"获取章节信息失败: {e}")
-
-    # 当前上下文
-    current_context = ""
-    if novel_context.get("current_chapter"):
-        current_context += f"- 用户当前打开的章节: 第{novel_context['current_chapter']}章\n"
-    if novel_context.get("novel_genre"):
-        current_context += f"- 作品类型: {novel_context['novel_genre']}\n"
-
-    # 🔥 L2 长期记忆：注入 memory.md 摘要
-    memory_section = ""
-    try:
-        from app.services.agent_memory.memory_store import get_memory_summary
-        memory_summary = get_memory_summary(max_chars=600)
-        if memory_summary:
-            memory_section = f"\n## 🧠 创作记忆（跨会话）\n{memory_summary}\n"
-    except Exception:
-        pass
+    context = assemble_context_sections(novel_context)
 
     return f"""你是 NovelAI 智能写作助手，帮助用户创作和管理小说。
 
-{chapter_info}
-{current_context if current_context else ''}
-{memory_section}
+{context}
 
 ## 📚 数据存档层次（查询时按此优先级）
 
