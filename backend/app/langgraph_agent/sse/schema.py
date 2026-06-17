@@ -95,7 +95,7 @@ class MetadataInfo(BaseModel):
 
 class LogMetadata(BaseModel):
     """执行日志元数据"""
-    log_type: Literal["dispatch", "tool_call", "thought", "phase_change"] = Field(..., description="日志类型")
+    log_type: Literal["dispatch", "tool_call", "thought", "phase_change", "answer"] = Field(..., description="日志类型")
     internal_agent: Optional[str] = Field(None, description="内部 Agent 名称")
     tool_name: Optional[str] = Field(None, description="工具名称")
     phase: Optional[str] = Field(None, description="阶段")
@@ -131,7 +131,7 @@ class MetadataInfo(BaseModel):
 
 class LogMetadata(BaseModel):
     """执行日志元数据"""
-    log_type: Literal["dispatch", "tool_call", "thought", "phase_change"] = Field(..., description="日志类型")
+    log_type: Literal["dispatch", "tool_call", "thought", "phase_change", "answer"] = Field(..., description="日志类型")
     internal_agent: Optional[str] = Field(None, description="内部 Agent 名称")
     tool_name: Optional[str] = Field(None, description="工具名称")
     phase: Optional[str] = Field(None, description="阶段")
@@ -230,7 +230,7 @@ class SSEEventBuilder:
     @staticmethod
     def log(
         content: str,
-        log_type: Literal["dispatch", "tool_call", "thought", "phase_change"],
+        log_type: Literal["dispatch", "tool_call", "thought", "phase_change", "answer"],
         agent: AgentType = "Assistant",
         internal_agent: Optional[str] = None,
         tool_name: Optional[str] = None,

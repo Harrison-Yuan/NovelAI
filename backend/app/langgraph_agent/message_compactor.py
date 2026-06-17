@@ -171,7 +171,7 @@ async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
             f"轮次{i+1}:\n{summary}" for i, (summary, _) in enumerate(evicted_rounds)
         )
 
-        llm = get_llm_provider("deepseek-chat")  # Flash 模型，成本最低
+        llm = get_llm_provider("deepseek-v4-flash")  # Flash 模型，成本最低
         msgs = [
             LLMMessage(role="system", content=_L2_SUMMARY_PROMPT),
             LLMMessage(role="user", content=evicted_text[:2000]),
@@ -233,7 +233,7 @@ async def _generate_handoff(
 
         context = f"用户任务: {user_input[:200]}\n\nL2压缩状态: {compressed_state}\n\n最近交互:\n{recent_text}"
 
-        llm = get_llm_provider("deepseek-chat")
+        llm = get_llm_provider("deepseek-v4-flash")
         msgs = [
             LLMMessage(role="system", content=_HANDOFF_PROMPT),
             LLMMessage(role="user", content=context),

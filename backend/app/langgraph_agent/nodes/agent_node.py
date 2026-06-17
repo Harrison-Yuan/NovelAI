@@ -237,6 +237,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
         if was_handoff:
             await push_log("� 交接完成：Agent 上下文已重置", log_type="thought")
 
+        # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
+        round_content = ""
+
         try:
             stream = llm.stream_chat_with_tools(
                 messages=messages,
@@ -248,7 +251,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 if chunk.startswith("#reasoning"):
                     await push_log(chunk[10:], log_type="thought")
                 elif chunk.startswith("#content"):
-                    await push_content(chunk[8:], is_streaming=True)
+                    round_content += chunk[8:]
 
             response = llm._stream_result
         except Exception as e:
@@ -258,6 +261,10 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
         # 解析响应
         if response.tool_calls:
+            # 🔥 本轮有工具调用 → 将文本回答推入时间线（而非底部内容区）
+            if round_content.strip():
+                await push_log(round_content.strip(), log_type="answer")
+
             tool_calls_for_api = []
             for tc in response.tool_calls:
                 args_str = json.dumps(tc.arguments, ensure_ascii=False)
@@ -301,7 +308,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
             continue
 
-        # 纯文本响应 → 完成（流式已推送内容，只标记结束）
+        # 纯文本响应 → 完成，推送最终回答
+        if round_content.strip():
+            await push_content(round_content.strip(), is_streaming=False, is_final=True)
         final_output = response.content or ""
         break
     else:

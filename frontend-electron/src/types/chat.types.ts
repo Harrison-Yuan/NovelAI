@@ -35,7 +35,7 @@ export interface ChatMessage {
   // L2: 执行日志（可选展开）
   logs?: Array<{
     id: string
-    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
+    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change' | 'answer'
     content: string
     internal_agent?: string
     tool_name?: string

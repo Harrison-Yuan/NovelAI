@@ -91,7 +91,7 @@ export interface LogEvent extends SSEEvent {
   type: EventType.LOG
   content: string
   metadata?: {
-    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
+    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change' | 'answer'
     internal_agent?: string
     tool_name?: string
     phase?: string
