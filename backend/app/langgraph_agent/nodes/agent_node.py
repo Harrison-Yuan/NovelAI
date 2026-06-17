@@ -20,7 +20,7 @@ from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_mo
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
 from app.langgraph_agent.sse import push_content, push_log
-from app.langgraph_agent.message_compactor import compact_messages, estimate_messages_tokens, truncate_tool_result
+from app.langgraph_agent.message_compactor import compact_or_handoff, truncate_tool_result, reset_compactor_state, get_compactor_state
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -161,11 +161,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
     final_output = ""
     tool_calls_made = 0
 
+    # 🔥 重置压缩器状态（新会话从零开始）
+    reset_compactor_state()
+
     for round_num in range(MAX_TOOL_ROUNDS):
-        # 🔥 上下文预算管理：每轮 LLM 调用前压缩 messages
-        messages = compact_messages(messages, model)
-        msg_tokens = estimate_messages_tokens(messages)
-        logger.debug(f"📊 第{round_num+1}轮消息 token: ~{msg_tokens}")
+        # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查
+        messages, was_handoff = await compact_or_handoff(messages, model, user_input)
+        if was_handoff:
+            await push_log("� 交接完成：Agent 上下文已重置", log_type="thought")
 
         try:
             stream = llm.stream_chat_with_tools(
