@@ -20,6 +20,7 @@ from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_mo
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
 from app.langgraph_agent.sse import push_content, push_log
+from app.langgraph_agent.message_compactor import compact_messages, estimate_messages_tokens, truncate_tool_result
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -150,7 +151,8 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
             data = result.data or {}
             content = data.get("content", "")
             if content and isinstance(content, str) and content.strip():
-                lines.append(content)
+                # 🔥 工具结果截断：防止大文件（如章节全文）撑爆上下文
+                lines.append(truncate_tool_result(content))
             return "\n".join(lines)
         else:
             return f"错误: {result.error}"
@@ -190,6 +192,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
     tool_calls_made = 0
 
     for round_num in range(MAX_TOOL_ROUNDS):
+        # 🔥 上下文预算管理：每轮 LLM 调用前压缩 messages
+        messages = compact_messages(messages, model)
+        msg_tokens = estimate_messages_tokens(messages)
+        logger.debug(f"📊 第{round_num+1}轮消息 token: ~{msg_tokens}")
+
         try:
             stream = llm.stream_chat_with_tools(
                 messages=messages,
