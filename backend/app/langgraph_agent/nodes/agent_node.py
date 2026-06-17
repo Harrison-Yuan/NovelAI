@@ -145,6 +145,35 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
         if result.success:
             lines = [result.message or ""]
             data = result.data or {}
+
+            # 🔥 结构化 matches（grep/glob 等返回的详细匹配结果）
+            matches = data.get("matches")
+            if matches and isinstance(matches, list) and len(matches) > 0:
+                lines.append("")
+                for i, m in enumerate(matches[:20]):
+                    if isinstance(m, dict):
+                        parts = []
+                        if m.get("file"):
+                            parts.append(m["file"])
+                        if m.get("line"):
+                            parts.append(f"L{m['line']}")
+                        header = ":".join(parts) if parts else f"#{i+1}"
+                        lines.append(f"  {header}: {m.get('content', '')}")
+                    else:
+                        lines.append(f"  [{i+1}] {m}")
+
+            # 🔥 结构化 results（search 工具返回的结果列表）
+            search_results = data.get("results")
+            if search_results and isinstance(search_results, list) and len(search_results) > 0:
+                lines.append("")
+                for i, r in enumerate(search_results[:10]):
+                    if isinstance(r, dict):
+                        title = r.get("title", r.get("text", ""))
+                        score = r.get("score", "")
+                        lines.append(f"  [{i+1}] {title} (相关度: {score})")
+                    else:
+                        lines.append(f"  [{i+1}] {r}")
+
             content = data.get("content", "")
             if content and isinstance(content, str) and content.strip():
                 # 🔥 工具结果截断：防止大文件（如章节全文）撑爆上下文
