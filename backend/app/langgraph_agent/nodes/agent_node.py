@@ -240,14 +240,18 @@ async def agent_node(state: AgentState, runtime) -> dict:
     static_system = _STATIC_SYSTEM_PROMPT
     dynamic_context = _build_dynamic_context(state)
 
-    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input)
+    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
     # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
     from app.llm.prompt_cache_utils import build_messages_for_deepseek
+
+    # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
+    conversation_history = core.get("conversation_history", [])
 
     messages: list = build_messages_for_deepseek(
         static_system=static_system,
         dynamic_user_context=dynamic_context,
         user_input=user_input,
+        history=conversation_history,
     )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
@@ -286,7 +290,8 @@ async def agent_node(state: AgentState, runtime) -> dict:
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
             await push_content(f"\n❌ 处理失败: {e}\n")
-            return update_core(state, final_output=f"处理失败: {e}", status="failed")
+            return update_core(state, final_output=f"处理失败: {e}", status="failed",
+                              conversation_history=list(conversation_history) + [{"role": "user", "content": user_input}])
 
         # 解析响应
         if response.tool_calls:
@@ -367,12 +372,33 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
 
+    # 🔥 多轮对话：将本轮对话追加到历史（2026 最佳实践）
+    new_history = list(conversation_history)
+    # 添加用户输入
+    new_history.append({"role": "user", "content": user_input})
+    # 添加所有 assistant/tool 消息（跳过 system）
+    for msg in messages:
+        role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
+        content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
+        if role in ("assistant", "tool") and content:
+            entry = {"role": role, "content": str(content)[:2000]}
+            # 保留 tool_calls 结构（DeepSeek 需要知道调了哪个工具）
+            if isinstance(msg, dict) and msg.get("tool_calls"):
+                entry["tool_calls"] = msg["tool_calls"]
+            if isinstance(msg, dict) and msg.get("tool_call_id"):
+                entry["tool_call_id"] = msg["tool_call_id"]
+            new_history.append(entry)
+    # 最终回答
+    if final_output:
+        new_history.append({"role": "assistant", "content": final_output[:2000]})
+
     return update_core(
         state,
         final_output=final_output,
         status="completed",
         current_phase="completed",
         progress_percent=100,
+        conversation_history=new_history,
         subagent_results=[{
             "worker": "Agent",
             "success": True,

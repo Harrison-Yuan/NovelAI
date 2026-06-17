@@ -514,3 +514,62 @@ async def delete_plot_point(
     except Exception as e:
         logger.error(f"删除情节点失败: {e}")
         raise HTTPException(500, str(e))
+
+
+# ==================== 模板管理 ====================
+
+@router.get("/templates")
+async def get_outline_templates(
+    category: Optional[str] = Query(None, description="分类过滤"),
+):
+    """获取大纲模板列表"""
+    try:
+        from app.services.local_template_service import LocalTemplateService
+        
+        service = LocalTemplateService()
+        templates = service.get_all_templates(category=category)
+        
+        # 只返回前端需要的摘要字段
+        items = []
+        for t in templates:
+            items.append({
+                "id": t.get("id"),
+                "name": t.get("title", ""),
+                "title": t.get("title", ""),
+                "category": t.get("category", ""),
+                "description": t.get("description") or "",
+                "tags": t.get("tags") or [],
+            })
+        
+        return ApiResponse(success=True, data={"items": items, "total": len(items)})
+    except Exception as e:
+        logger.error(f"获取模板列表失败: {e}")
+        raise HTTPException(500, str(e))
+
+
+@router.get("/templates/{template_id}")
+async def get_outline_template_detail(
+    template_id: str,
+):
+    """获取单个大纲模板详情"""
+    try:
+        from app.services.local_template_service import LocalTemplateService
+        
+        service = LocalTemplateService()
+        template = service.get_template_by_id(template_id)
+        
+        if not template:
+            raise HTTPException(404, f"模板不存在: {template_id}")
+        
+        # 🔥 前端期望 camelCase 字段名（JSON 文件是 snake_case）
+        data = dict(template)
+        data["name"] = data.get("title", "")
+        data["mindMap"] = data.pop("mindmap", data.pop("mindMap", None))
+        data["usageCount"] = data.pop("usage_count", data.get("usageCount", 0))
+        
+        return ApiResponse(success=True, data=data)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取模板详情失败: {e}")
+        raise HTTPException(500, str(e))

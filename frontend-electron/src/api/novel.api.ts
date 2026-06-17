@@ -37,13 +37,13 @@ export const novelApi = {
 
   // 获取大纲模板列表
   async getOutlineTemplates(): Promise<any[]> {
-    const response = await apiClient.get('/api/outlines/templates')
+    const response = await apiClient.get('/api/outline/templates')
     return response.data.data.items
   },
 
   // 获取单个大纲模板详情
   async getOutlineTemplateDetail(templateId: string): Promise<any> {
-    const response = await apiClient.get(`/api/outlines/templates/${templateId}`)
+    const response = await apiClient.get(`/api/outline/templates/${templateId}`)
     return response.data.data
   },
 

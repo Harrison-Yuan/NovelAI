@@ -73,10 +73,12 @@ export function ChatPanel() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lastLoadedSessionRef = useRef<string | null>(null)
 
-  // 自动滚动到底部
+  // 自动滚动到底部 — 流式输出时跟随最新内容
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isStreaming])
+    if (messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'auto' })
+    }
+  }, [messages, currentMessage])
 
   // 🔥 组件挂载时，如果有 currentSessionId 且 messages 为空，重新加载历史
   useEffect(() => {

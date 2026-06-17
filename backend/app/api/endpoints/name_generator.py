@@ -6,7 +6,6 @@ from pydantic import BaseModel
 from typing import List, Optional
 from app.api.deps import get_current_user, TokenUser
 from app.models import User
-from app.core.settings import DEEPSEEK_API_KEY, DEEPSEEK_V4_FLASH_MODEL
 from app.config.name_config import get_surnames, get_category_config
 import httpx
 import logging
@@ -227,46 +226,37 @@ async def generate_names(
         
         prompt = "\n".join(prompt_parts)
         
-        # 调用 DeepSeek API
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                "https://api.deepseek.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": DEEPSEEK_V4_FLASH_MODEL,
-                    "messages": [
-                        {"role": "user", "content": prompt}
-                    ],
-                    "temperature": 0.8,
-                    "max_tokens": 500
-                }
-            )
-            
-            if response.status_code != 200:
-                logger.error(f"DeepSeek API 错误: {response.text}")
-                raise HTTPException(status_code=500, detail="生成名字失败")
-            
-            result = response.json()
-            content = result["choices"][0]["message"]["content"]
-            
-            # 解析名字列表
-            names = [
-                line.strip() 
-                for line in content.strip().split('\n') 
-                if line.strip() and not line.strip().startswith('#')
-            ]
-            
-            # 确保至少有一些名字
-            if not names:
-                raise HTTPException(status_code=500, detail="未能生成有效的名字")
-            
-            logger.info(f"成功生成 {len(names)} 个名字")
-            
-            return NameGenerateResponse(names=names)
-            
+        # 🔥 使用 LLM 工厂（DeepSeekProvider 自动处理 reasoning_content）
+        from app.llm.factory import get_llm_provider
+        from app.llm.base import Message
+
+        llm = get_llm_provider("deepseek-v4-flash")
+        response = await llm.chat(
+            messages=[Message(role="user", content=prompt)],
+            temperature=0.8,
+            max_tokens=500,
+        )
+
+        content = response.content
+        if not content:
+            logger.error(f"DeepSeek 返回空内容, reasoning: {response.reasoning_content[:200] if response.reasoning_content else '无'}")
+            raise HTTPException(status_code=500, detail="未能生成有效的名字")
+        
+        # 解析名字列表
+        names = [
+            line.strip() 
+            for line in content.strip().split('\n') 
+            if line.strip() and not line.strip().startswith('#')
+        ]
+
+        # 确保至少有一些名字
+        if not names:
+            raise HTTPException(status_code=500, detail="未能生成有效的名字")
+
+        logger.info(f"成功生成 {len(names)} 个名字")
+
+        return NameGenerateResponse(names=names)
+
     except httpx.TimeoutException:
         logger.error("DeepSeek API 超时")
         raise HTTPException(status_code=504, detail="生成名字超时，请重试")
