@@ -156,6 +156,39 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
         return f"工具执行异常: {e}"
 
 
+# ═══════════════════════════════════════════════════════════
+# 工具日志格式化（用户可读的工具调用和结果展示）
+# ═══════════════════════════════════════════════════════════
+
+def _format_tool_display(tool_name: str, args: dict) -> str:
+    """将工具调用格式化为用户可读的展示文本"""
+    displays = {
+        "read_file": lambda a: f"📖 读文件: {a.get('file_path', '?')}",
+        "write_file": lambda a: f"✏️ 写文件: {a.get('file_path', '?')} ({len(a.get('content', ''))} 字符)",
+        "glob": lambda a: f"🔍 查找文件: {a.get('pattern', '?')}",
+        "grep": lambda a: f"🔎 搜索文本: \"{_trunc(a.get('pattern', ''), 40)}\"",
+        "search": lambda a: f"🧠 语义搜索: \"{_trunc(a.get('query', ''), 50)}\"",
+        "ask_user": lambda a: f"💬 请求确认: {_trunc(a.get('question', ''), 40)}",
+    }
+    fn = displays.get(tool_name)
+    return fn(args) if fn else f"🔧 {tool_name}"
+
+
+def _format_result_summary(result_text: str) -> str:
+    """从工具结果中提取一行摘要"""
+    if not result_text or result_text.startswith("错误"):
+        return ""
+    for line in result_text.split("\n"):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return _trunc(stripped, 100)
+    return ""
+
+
+def _trunc(s: str, n: int) -> str:
+    return s[:n-1] + "…" if len(s) > n else s
+
+
 @traceable(name="agent_node", run_type="chain", metadata={"component": "agent_loop"})
 async def agent_node(state: AgentState, runtime) -> dict:
     """单核 Agent 节点 - 工具使用循环
@@ -256,8 +289,13 @@ async def agent_node(state: AgentState, runtime) -> dict:
                     tool_calls_made += 1
                     continue
 
-                await push_log(f"调用: {tool_name}", log_type="tool_call", tool_name=tool_name)
+                # 🔥 用户可读的工具调用日志（含参数和结果）
+                tool_display = _format_tool_display(tool_name, tool_args)
+                await push_log(tool_display, log_type="tool_call", tool_name=tool_name)
                 result_text = await _execute_tool(tool_name, tool_args)
+                result_summary = _format_result_summary(result_text)
+                if result_summary:
+                    await push_log(f"  → {result_summary}", log_type="thought", tool_name=tool_name)
                 messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc.id))
                 tool_calls_made += 1
 
