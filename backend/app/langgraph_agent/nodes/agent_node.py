@@ -267,8 +267,27 @@ async def agent_node(state: AgentState, runtime) -> dict:
         final_output = response.content or ""
         break
     else:
-        logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}")
-        final_output = "处理超时，已执行了较多步骤但未能完成任务。请重新描述您的需求。"
+        logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制总结")
+        # 🔥 用最后收集的上下文生成总结，而非静默返回
+        try:
+            summary_prompt = LLMMessage(
+                role="user",
+                content="你已经完成了上述工具调用。请基于获得的全部信息，给用户一个简洁的最终回答。"
+            )
+            messages.append(summary_prompt)
+            stream = llm.stream_chat_with_tools(
+                messages=messages,
+                tools=[],  # 不允许再调工具
+                max_tokens=2000,
+            )
+            async for chunk in stream:
+                if chunk.startswith("#content"):
+                    await push_content(chunk[8:], is_streaming=True)
+            response = llm._stream_result
+            final_output = response.content if hasattr(response, 'content') else str(response)
+        except Exception:
+            final_output = "处理超时，已执行了较多步骤但未能完成任务。请重新描述您的需求。"
+            await push_content(f"\n{final_output}\n")
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
 
