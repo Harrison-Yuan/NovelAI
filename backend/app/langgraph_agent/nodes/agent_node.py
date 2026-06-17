@@ -65,10 +65,21 @@ def _build_system_prompt(state: AgentState) -> str:
     if novel_context.get("novel_genre"):
         current_context += f"- 作品类型: {novel_context['novel_genre']}\n"
 
+    # 🔥 L2 长期记忆：注入 memory.md 摘要
+    memory_section = ""
+    try:
+        from app.services.agent_memory.memory_store import get_memory_summary
+        memory_summary = get_memory_summary(max_chars=600)
+        if memory_summary:
+            memory_section = f"\n## 🧠 创作记忆（跨会话）\n{memory_summary}\n"
+    except Exception:
+        pass
+
     return f"""你是 NovelAI 智能写作助手，帮助用户创作和管理小说。
 
 {chapter_info}
 {current_context if current_context else ''}
+{memory_section}
 
 ## 📚 数据存档层次（查询时按此优先级）
 
