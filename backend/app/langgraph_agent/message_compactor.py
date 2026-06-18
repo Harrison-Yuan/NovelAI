@@ -178,7 +178,10 @@ async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
         ]
 
         response = await llm.chat(msgs, max_tokens=150)
-        result = response.content.strip() if hasattr(response, 'content') else str(response).strip()
+        from app.llm.response_cleaner import clean as clean_response
+        result = clean_response(response.content) if hasattr(response, 'content') else ""
+        if not result:
+            result = str(response).strip()
         logger.info(f"🧠 L2 压缩完成: {len(evicted_text)} → {len(result)} 字符")
         return result[:COMPRESSED_STATE_MAX_CHARS]
 
@@ -240,7 +243,10 @@ async def _generate_handoff(
         ]
 
         response = await llm.chat(msgs, max_tokens=400)
-        handoff = response.content.strip() if hasattr(response, 'content') else str(response).strip()
+        from app.llm.response_cleaner import clean as clean_response
+        handoff = clean_response(response.content) if hasattr(response, 'content') else ""
+        if not handoff:
+            handoff = str(response).strip()
         logger.info(f"📋 交接协议已生成: {len(handoff)} 字符")
         return handoff
 

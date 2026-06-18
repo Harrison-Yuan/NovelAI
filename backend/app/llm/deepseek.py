@@ -359,17 +359,8 @@ class DeepSeekProvider(LLMProvider):
         # 🔥 清理内容中的虚构 tool_call XML（模型在 content 中角色扮演 tool_calls）
         # 仅在无真实 tool_calls 时执行 — 有真实调用时不误删
         if not parsed_tool_calls and accumulated_content:
-            import re
-            accumulated_content = re.sub(
-                r'<tool_calls>.*?</tool_calls>', '', accumulated_content, flags=re.DOTALL
-            )
-            accumulated_content = re.sub(
-                r'<\s*invoke\s+name\s*=\s*"[^"]*"\s*>.*?<\s*/\s*invoke\s*>', '', accumulated_content, flags=re.DOTALL
-            )
-            accumulated_content = re.sub(
-                r'<\s*parameter\s+name\s*=\s*"[^"]*"\s+string\s*=\s*"(?:true|false)"\s*>[^<]*<\s*/\s*parameter\s*>', '', accumulated_content, flags=re.DOTALL
-            )
-            accumulated_content = accumulated_content.strip()
+            from app.llm.response_cleaner import clean as clean_response
+            accumulated_content = clean_response(accumulated_content)
 
         self._stream_result = LLMResponse(
             content=accumulated_content,

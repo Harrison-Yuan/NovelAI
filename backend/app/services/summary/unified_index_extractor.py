@@ -351,6 +351,16 @@ class UnifiedIndexExtractor:
             except Exception as entity_vec_error:
                 logger.warning(f"⚠️  L1实体向量索引写入失败（不影响提取）: {entity_vec_error}")
 
+            # 🔥 9. 更新角色状态表（滚动融合 entities/events/relations）
+            try:
+                from app.services.character_state_service import CharacterStateService
+                state_service = CharacterStateService(self.project_path)
+                updated = await state_service.update_after_chapter(atomic_unit, chapter_order)
+                if updated:
+                    logger.info(f"   ✅ 角色状态已更新: 第{chapter_order}章")
+            except Exception as state_error:
+                logger.warning(f"⚠️  角色状态更新失败（不影响提取）: {state_error}")
+
             # 7.1 旧 WB 向量化（已废弃，保留注释便于回滚）
             # try:
             #     await self._vectorize_l1_summary(

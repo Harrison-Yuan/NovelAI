@@ -73,6 +73,24 @@ def _build_memory_context(max_chars: int = 600) -> str:
     return ""
 
 
+def _build_character_state_context(max_chars: int = 2000) -> str:
+    """L2 角色状态：滚动更新的角色档案（来自 .novelai/character_state.md）"""
+    try:
+        from app.services.project.project_context import project_context
+        from app.services.character_state_service import CharacterStateService
+        project_path = project_context.get_project_path()
+        if not project_path:
+            return ""
+        service = CharacterStateService(project_path)
+        state = service.get_state()
+        if state:
+            truncated = state[:max_chars]
+            return f"## 👤 角色当前状态\n{truncated}\n"
+    except Exception:
+        pass
+    return ""
+
+
 def assemble_context_sections(novel_context: Optional[dict] = None) -> str:
     """聚合所有上下文段，返回注入 System Prompt 的文本块
 
@@ -93,6 +111,7 @@ def assemble_context_sections(novel_context: Optional[dict] = None) -> str:
 
     sections = [
         _build_chapter_context(),
+        _build_character_state_context(),
         _build_current_context_section(novel_context),
         _build_session_context(),
         _build_memory_context(),

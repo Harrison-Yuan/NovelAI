@@ -6,6 +6,8 @@
 
 import re
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional, List
 
@@ -331,7 +333,36 @@ async def _write_file_fn(
                 source="pre_write_backup",
             )
 
-        resolved.write_text(content, encoding="utf-8")
+        # 🔥 原子写入：先写临时文件再 os.replace，防止写一半崩溃损坏文件
+        fd, tmp_path = tempfile.mkstemp(suffix=".tmp", dir=resolved.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(content)
+            os.replace(tmp_path, resolved)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+
+        # 🔥 章节标题同步：从写入内容中提取 # 标题并更新 ChapterRegistry
+        if "chapters/chapter_" in str(resolved):
+            try:
+                title_match = re.match(r'^#\s+(.+)$', content.strip().split('\n')[0]) if content.strip() else None
+                if title_match:
+                    title = title_match.group(1).strip()
+                    from app.services.chapter import ChapterRegistry
+                    reg = ChapterRegistry(project_path)
+                    match = re.search(r'chapter_0*(\d+)', resolved.stem)
+                    if match:
+                        order = int(match.group(1))
+                        reg.update_chapter(order, {
+                            "title": title,
+                            "word_count": len(content.strip()),
+                            "has_content": True,
+                        })
+                        logger.info(f"📝 章节标题已同步到映射表: order={order}, title={title}")
+            except Exception as e:
+                logger.warning(f"⚠️ 章节标题同步失败（不影响写入）: {e}")
 
         return ToolResult(
             success=True,

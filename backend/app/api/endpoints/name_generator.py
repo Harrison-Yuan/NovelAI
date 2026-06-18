@@ -237,7 +237,8 @@ async def generate_names(
             max_tokens=500,
         )
 
-        content = response.content
+        from app.llm.response_cleaner import clean as clean_response
+        content = clean_response(response.content) if response.content else ""
         if not content:
             logger.error(f"DeepSeek 返回空内容, reasoning: {response.reasoning_content[:200] if response.reasoning_content else '无'}")
             raise HTTPException(status_code=500, detail="未能生成有效的名字")
