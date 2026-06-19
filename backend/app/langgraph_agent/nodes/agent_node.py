@@ -90,6 +90,17 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 - **互不依赖的工具请并行调用**，减少 API 轮次和成本
 - L1 JSON 自动解析为结构化数据，`read_file` 返回其中 `l1_data` 字段
 - Ln 目录用 `glob` 列出后再 `read_file`
+
+### 🔢 章节号在路径中的正确格式
+
+章节文件名使用 **5 位零填充**：第 3 章 = `chapter_00003.md`，第 195 章 = `chapter_00195.md`
+
+❌ 错误: `glob(pattern="chapters/195")` → 不会匹配 `chapter_00195.md`
+✅ 正确: `glob(pattern="chapters/chapter_00195*")` → 匹配第 195 章
+
+**批量查找范围章节时，用一条 glob 替代多条**：
+- ❌ `glob("chapters/195") + glob("chapters/196") + ...`（6 条）
+- ✅ `glob(pattern="chapters/chapter_0019[5-9]*")` 匹配 195-199，再加 `glob(pattern="chapters/chapter_00200*")`（2 条）
 """
 
 
