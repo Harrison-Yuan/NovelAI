@@ -49,10 +49,17 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 | `read_file` | 读取文件（L1索引/Ln摘要/章节/大纲） | `read_file(file_path=".novelai/indexes/l1_index/chapter_00201.json")` |
 | `glob` | 列出文件（仅在不知道精确路径时用） | `glob(pattern=".novelai/indexes/ln_index/L2/*.md")` |
 | `grep` | 文本搜索 | `grep(pattern="张三", glob_pattern="*.md")` |
-| `write_file` | 写入/编辑文件 | `write_file(file_path="chapters/chapter_00201.md", content="...")` |
+| `write_file` | 写入/全量覆盖文件 | `write_file(file_path="chapters/chapter_00201.md", content="...")` |
+| `edit_file` | 精准替换文件中的指定文本（old_string→new_string） | `edit_file(file_path="...", old_string="张三说道", new_string="张三低声说")` |
 | `search` | 语义搜索角色/事件/世界观 | `search(query="主角金手指的能力")` |
 | `extract_chapter_l1` | 按需提取章节 L1 结构摘要（事件/实体/冲突/伏笔） | `extract_chapter_l1(chapter_order=201)` |
 | `ask_user` | 请求用户确认 | `ask_user(question="细纲是否可行？", content="...")` |
+
+### 📝 写入工具选择指南
+
+- **全文创建/全量替换**: 用 `write_file` — 建新章节、完全重写
+- **局部修改/润色**: 用 `edit_file` — 改一段对话、修正一行文字、润色一个段落
+- edit_file 的 old_string 必须唯一匹配文件内容（含空白字符），不唯一时扩大 old_string 使其唯一
 
 ## ⚡ 并行调用原则（减少轮次，降低成本）
 
@@ -170,7 +177,7 @@ def _select_model(instruction: str) -> str:
 def _tools_to_openai_schema() -> list:
     """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "search", "extract_chapter_l1", "ask_user"}
+    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user"}
     schemas = []
     for name in atomic_names:
         tool = registry.get(name)

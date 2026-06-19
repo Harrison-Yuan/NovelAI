@@ -450,3 +450,139 @@ write_file_tool = Tool(
     ],
     function=_write_file_fn,
 )
+
+
+# ==================== edit_file ====================
+
+async def _edit_file_fn(
+    file_path: str = "",
+    old_string: str = "",
+    new_string: str = "",
+) -> ToolResult:
+    """精准替换文件中的指定文本（对标 Cursor 的 edit_file）
+
+    在文件中查找 old_string 并替换为 new_string。
+    old_string 必须唯一匹配，否则返回多匹配位置供手动选择。
+
+    Args:
+        file_path: 相对于项目根目录的文件路径
+        old_string: 要被替换的原始文本（必须精确匹配，包括空白字符）
+        new_string: 替换后的新文本
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    if not file_path:
+        return ToolResult(success=False, error="file_path 参数为必需")
+    if not old_string:
+        return ToolResult(success=False, error="old_string 参数为必需")
+
+    try:
+        resolved = _resolve_safe_path(project_path, file_path)
+
+        if not resolved.exists():
+            return ToolResult(success=False, error=f"文件不存在: {file_path}")
+
+        # 读取文件
+        content = resolved.read_text(encoding="utf-8")
+
+        # 查找 old_string
+        count = content.count(old_string)
+        if count == 0:
+            # 尝试模糊匹配：去掉首尾空白
+            stripped = old_string.strip()
+            if stripped and content.count(stripped) > 0:
+                return ToolResult(
+                    success=False,
+                    error=f"未找到精确匹配（包括空白字符）。尝试去掉首尾空白后找到 {content.count(stripped)} 处匹配，请用 exact old_string 重试。"
+                )
+            return ToolResult(success=False, error=f"未找到匹配的文本。请用 read_file 确认文件内容后再试。")
+
+        if count > 1:
+            # 找到所有匹配位置的行号范围
+            lines = content.splitlines()
+            positions = []
+            idx = 0
+            for line_no, line in enumerate(lines, 1):
+                pos = line.find(old_string.split('\n')[0])
+                if pos >= 0:
+                    positions.append(f"  第{line_no}行: ...{line[max(0,pos-20):pos+len(old_string)+20]}...")
+                if len(positions) >= 5:
+                    break
+            return ToolResult(
+                success=False,
+                error=f"找到 {count} 处匹配，old_string 必须唯一。请扩大 old_string 使匹配唯一。匹配位置：\n" + "\n".join(positions[:5])
+            )
+
+        # 唯一匹配 → 替换
+        new_content = content.replace(old_string, new_string, 1)
+
+        # 自动备份（章节文件）
+        if "chapters/chapter_" in str(resolved):
+            from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+            version_mgr = ChapterVersionManager(project_path)
+            version_mgr.save_version(
+                chapter_id=resolved.stem,
+                content=content,
+                source="pre_edit_backup",
+            )
+
+        # 原子写入
+        fd, tmp_path = tempfile.mkstemp(suffix=".tmp", dir=resolved.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(new_content)
+            os.replace(tmp_path, resolved)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+
+        # 上下文摘要：替换处的上下文
+        idx = content.find(old_string)
+        line_start = content.rfind('\n', 0, idx) + 1
+        line_end = content.find('\n', idx + len(old_string))
+        if line_end == -1:
+            line_end = len(content)
+        context_line = content[line_start:line_end]
+
+        return ToolResult(
+            success=True,
+            data={
+                "file_path": str(resolved.relative_to(project_path)),
+                "old_size": len(content),
+                "new_size": len(new_content),
+                "replaced_at_context": context_line[:100],
+            },
+            message=(
+                f"✅ 已编辑 {file_path}\n"
+                f"   替换处: ...{context_line.strip()[:80]}...\n"
+                f"   文件大小: {len(content)} → {len(new_content)} 字"
+            ),
+        )
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+    except Exception as e:
+        logger.error(f"edit_file 执行失败: {e}")
+        return ToolResult(success=False, error=f"编辑文件失败: {e}")
+
+
+edit_file_tool = Tool(
+    name="edit_file",
+    description=(
+        "精准替换文件中的指定文本。"
+        "old_string 必须唯一匹配文件中的内容（保持空白字符一致）。"
+        "适合修改段落、润色对话、修正错误等局部改动，比 write_file 更高效。"
+    ),
+    category="file",
+    parameters=[
+        ToolParameter(name="file_path", type=ParameterType.STRING,
+                      description="文件路径，相对于项目根目录", required=True),
+        ToolParameter(name="old_string", type=ParameterType.STRING,
+                      description="要被替换的原始文本（必须精确匹配，保持缩进和空白字符一致）", required=True),
+        ToolParameter(name="new_string", type=ParameterType.STRING,
+                      description="替换后的新文本", required=True),
+    ],
+    function=_edit_file_fn,
+)

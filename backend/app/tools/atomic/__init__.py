@@ -11,6 +11,7 @@ from app.tools.atomic.file_tools import (
     grep_tool,
     read_file_tool,
     write_file_tool,
+    edit_file_tool,
 )
 from app.tools.atomic.search_tool import search_tool
 from app.tools.atomic.ask_user_tool import ask_user_tool
@@ -20,6 +21,7 @@ __all__ = [
     "grep_tool",
     "read_file_tool",
     "write_file_tool",
+    "edit_file_tool",
     "search_tool",
     "ask_user_tool",
 ]
