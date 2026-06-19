@@ -183,6 +183,15 @@ class CoreState(TypedDict, total=False):
     chapter_id: Optional[str]  # 当前操作的章节ID
     current_worker: Optional[str]  # 当前工作的 Worker
     
+    # ==================== 🔥 叙事追踪：情绪张力状态（Writing Rule Engine 驱动）====================
+    plot_phase: str              # 剧情阶段: exposition/suppression/crisis/release/aftermath
+    tension_level: int           # 情绪张力值 1-10
+    user_affinity: int           # 角色对用户好感度 0-100
+    current_conflict: str        # 当前活跃的矛盾简述
+    new_foreshadowing: List[str] # 当前会话中埋下的新伏笔列表
+    unresolved_conflict: str     # 当前未解决的矛盾或危机
+    character_hidden_state: str  # 角色当前心里真正想的（但没有说出口的内容）
+    
     # ==================== 事件溯源（轻量级）====================
     events: List[Dict[str, Any]]  # 状态变更事件日志（最近100条）
     
@@ -464,7 +473,16 @@ def create_initial_state(
             scenario=None,
             chapter_id=None,
             current_worker=None,
-            
+
+            # 🔥 叙事追踪：情绪张力状态
+            plot_phase="exposition",
+            tension_level=3,
+            user_affinity=50,
+            current_conflict="",
+            new_foreshadowing=[],
+            unresolved_conflict="",
+            character_hidden_state="",
+
             # 事件溯源（轻量级）
             events=[],
             

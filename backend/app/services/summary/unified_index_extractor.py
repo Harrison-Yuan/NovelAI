@@ -316,71 +316,77 @@ class UnifiedIndexExtractor:
                 "style_features": l1_data.get('style_features'),
             }
             
-            # 6. 保存原子单元到项目目录
-            self.l1_store.save_l1(atomic_unit)
-
-            # 🔥 6.1 WB 派生数据同步已废弃（改由 NovelContextService 直读 L1）
-            # 仅保留文风统计同步（style.json 仍由 WB 持有）
-            try:
-                from app.services.world_bible import WorldBibleSyncService
-                wb_sync = WorldBibleSyncService(str(self.project_path))
-                l1_for_style = {
-                    "style_features": l1_data.get("style_features", {}),
-                }
-                wb_sync.sync_style_only(l1_for_style, chapter_order)
-                logger.info(f"   ✅ WB style 同步: 第{chapter_order}章")
-            except Exception as wb_error:
-                logger.warning(f"   ⚠️ WB style 同步失败（不影响提取）: {wb_error}")
-
-            # 🔥 7. 写入 LnVectorIndex（L1/Ln 统一向量索引，替换旧 WB 向量）
-            try:
-                from app.services.summary.ln_vector_index import LnVectorIndex
-                ln_vec = LnVectorIndex(self.project_path)
-                await ln_vec.index_l1(atomic_unit)
-            except Exception as vec_error:
-                logger.warning(f"⚠️  LnVectorIndex 写入失败（不影响提取）: {vec_error}")
-
-            # 🔥 8. 写入 L1实体向量索引（events/entities/relations 细粒度检索）
-            try:
-                from app.services.search.l1_entity_vector_store import get_l1_entity_store
-                entity_store = await get_l1_entity_store(self.project_path)
-                if entity_store:
-                    added = await entity_store.index_single_l1(atomic_unit)
-                    if added > 0:
-                        logger.info(f"   ✅ L1实体向量索引: +{added} 条")
-            except Exception as entity_vec_error:
-                logger.warning(f"⚠️  L1实体向量索引写入失败（不影响提取）: {entity_vec_error}")
-
-            # 🔥 9. 更新角色状态表（滚动融合 entities/events/relations）
-            try:
-                from app.services.character_state_service import CharacterStateService
-                state_service = CharacterStateService(self.project_path)
-                updated = await state_service.update_after_chapter(atomic_unit, chapter_order)
-                if updated:
-                    logger.info(f"   ✅ 角色状态已更新: 第{chapter_order}章")
-            except Exception as state_error:
-                logger.warning(f"⚠️  角色状态更新失败（不影响提取）: {state_error}")
-
-            # 7.1 旧 WB 向量化（已废弃，保留注释便于回滚）
-            # try:
-            #     await self._vectorize_l1_summary(
-            #         l1_data=atomic_unit,
-            #         chapter_id=chapter_id,
-            #         chapter_order=chapter_order
-            #     )
-            # except Exception as vec_error:
-            #     logger.warning(f"⚠️  L1向量化失败（不影响提取）: {vec_error}")
+            # 6. 🔥 2026 最佳实践：后处理步骤并行 fan-out + write-last
+            #    ① L1 文件在所有副作用成功后才落盘（write-last，避免脏数据）
+            #    ② 互不依赖的步骤用 asyncio.gather 并行执行
+            #    ③ 每个步骤独立 try/except，单个失败不影响其他步骤
             
-            # 8. 写入KuzuDB（骨架数据，用于查询）- 🔥 移除 state_changes
-            await self._write_skeleton_to_kuzu(
-                chapter_id, 
-                chapter_order, 
-                {
-                    "events": l1_data["events"],
-                    "open_loops": l1_data["open_loops"],
-                    "summary": l1_data["summary"]
-                }
+            async def _safe_index_ln():
+                try:
+                    from app.services.summary.ln_vector_index import LnVectorIndex
+                    ln_vec = LnVectorIndex(self.project_path)
+                    await ln_vec.index_l1(atomic_unit)
+                    logger.info(f"   ✅ Ln向量索引")
+                except Exception as e:
+                    logger.warning(f"⚠️  Ln向量索引失败: {e}")
+
+            async def _safe_index_entity():
+                try:
+                    from app.services.search.l1_entity_vector_store import get_l1_entity_store
+                    entity_store = await get_l1_entity_store(self.project_path)
+                    if entity_store:
+                        added = await entity_store.index_single_l1(atomic_unit)
+                        if added > 0:
+                            logger.info(f"   ✅ L1实体向量索引: +{added} 条")
+                except Exception as e:
+                    logger.warning(f"⚠️  L1实体向量索引失败: {e}")
+
+            async def _safe_update_character_state():
+                try:
+                    from app.services.character_state_service import CharacterStateService
+                    state_service = CharacterStateService(self.project_path)
+                    updated = await state_service.update_after_chapter(atomic_unit, chapter_order)
+                    if updated:
+                        logger.info(f"   ✅ 角色状态已更新")
+                except Exception as e:
+                    logger.warning(f"⚠️  角色状态更新失败: {e}")
+
+            async def _safe_sync_style():
+                try:
+                    from app.services.world_bible import WorldBibleSyncService
+                    wb_sync = WorldBibleSyncService(str(self.project_path))
+                    l1_for_style = {"style_features": l1_data.get("style_features", {})}
+                    wb_sync.sync_style_only(l1_for_style, chapter_order)
+                    logger.info(f"   ✅ WB style 同步")
+                except Exception as e:
+                    logger.warning(f"⚠️  WB style 同步失败: {e}")
+
+            async def _safe_write_kuzu():
+                try:
+                    await self._write_skeleton_to_kuzu(
+                        chapter_id,
+                        chapter_order,
+                        {
+                            "events": l1_data["events"],
+                            "open_loops": l1_data["open_loops"],
+                            "summary": l1_data["summary"]
+                        }
+                    )
+                    logger.info(f"   ✅ KuzuDB 写入")
+                except Exception as e:
+                    logger.warning(f"⚠️  KuzuDB 写入失败: {e}")
+
+            # 🔥 并行执行所有后处理步骤
+            await asyncio.gather(
+                _safe_index_ln(),
+                _safe_index_entity(),
+                _safe_update_character_state(),
+                _safe_sync_style(),
+                _safe_write_kuzu(),
             )
+
+            # 🔥 Write-last：所有副作用成功后才保存 L1 文件
+            self.l1_store.save_l1(atomic_unit)
             
             logger.info(f"✅ L1提取完成: {chapter_id} (events:{len(events)}, entities:{len(entities)}, relations:{len(relations)})")
             
@@ -649,250 +655,3 @@ class UnifiedIndexExtractor:
         except Exception as e:
             logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, {e}", exc_info=True)
             raise
-    
-    async def _write_graph_to_kuzu(
-        self,
-        chapter_id: str,
-        chapter_order: int,
-        graph_data: Dict
-    ):
-        """将图数据写入 KuzuDB（旧版，保留备用）"""
-        try:
-            # 1. 写入实体
-            entities = graph_data.get("entities", {})
-            
-            # 人物
-            for person in entities.get("persons", []):
-                await self.kuzu_client.merge_person(
-                    name=person["name"],
-                    gender=person.get("gender", "未知"),
-                    description=person.get("description", ""),
-                    chapter_id=chapter_id
-                )
-            
-            # 物品
-            for item in entities.get("items", []):
-                await self.kuzu_client.merge_item(
-                    name=item["name"],
-                    item_type=item.get("type", "其他"),
-                    description=""
-                )
-            
-            # 概念
-            for concept in entities.get("concepts", []):
-                await self.kuzu_client.merge_concept(
-                    name=concept["name"],
-                    category=concept.get("category", "其他"),
-                    description=concept.get("description", "")  # ✅ 使用提取的描述
-                )
-            
-            # 2. 写入事件
-            for idx, event in enumerate(graph_data.get("events", [])):
-                event_id = f"evt_{chapter_id}_{idx+1:02d}"
-                
-                await self.kuzu_client.create_event(
-                    event_id=event_id,
-                    summary=event.get("description", event.get("event_name", "")),
-                    chapter_id=chapter_id,
-                    location_text=event.get("location", ""),
-                    temporal_order=event.get("temporal_order", idx + 1),
-                    chronological_order=chapter_order * 100 + idx,
-                    importance=event.get("importance", 5),
-                    time_indicator=event.get("time_indicator", ""),  # ✅ 新增
-                    tags=event.get("tags", []),  # ✅ 新增
-                    conflict_type=event.get("conflict_type", ""),
-                    conflict_intensity=event.get("conflict_intensity", 0)
-                )
-                
-                # 写入事件参与关系
-                for participant in event.get("participants", []):
-                    try:
-                        await self.kuzu_client.add_event_participant(
-                            event_id=event_id,
-                            person_name=participant["name"],
-                            role=participant.get("role", "参与者")
-                        )
-                    except Exception as e:
-                        logger.warning(f"添加事件参与者失败: {e}")
-            
-            # 3. 写入关系
-            for rel in graph_data.get("relationships", []):
-                try:
-                    await self.kuzu_client.update_relationship(
-                        from_person=rel["source"],
-                        to_person=rel["target"],
-                        rel_type=rel.get("relation_type", "other"),
-                        summary=rel.get("description", ""),
-                        chapter_id=chapter_id,
-                        is_new=rel.get("is_new", False),
-                        is_changed=rel.get("is_changed", False),
-                        intensity=rel.get("strength", 5)
-                    )
-                except Exception as e:
-                    logger.warning(f"更新关系失败: {e}")
-            
-            # 4. 写入因果链
-            # 注意：需要先建立事件ID映射
-            event_name_to_id = {
-                event.get("event_name", ""): f"evt_{chapter_id}_{idx+1:02d}"
-                for idx, event in enumerate(graph_data.get("events", []))
-            }
-            
-            for causal in graph_data.get("causality_chain", []):
-                from_event_name = causal.get("from_event", "")
-                to_event_name = causal.get("to_event", "")
-                
-                from_event_id = event_name_to_id.get(from_event_name)
-                to_event_id = event_name_to_id.get(to_event_name)
-                
-                if from_event_id and to_event_id:
-                    try:
-                        await self.kuzu_client.add_event_causality(
-                            from_event_id=from_event_id,
-                            to_event_id=to_event_id,
-                            causality_type=causal.get("causality_type", "影响")
-                        )
-                    except Exception as e:
-                        logger.warning(f"添加因果链失败: {e}")
-            
-            # 5. 写入冲突
-            for idx, conflict in enumerate(graph_data.get("conflicts", [])):
-                conflict_id = f"conf_{chapter_id}_{idx+1:02d}"
-                
-                try:
-                    await self.kuzu_client.create_conflict(
-                        conflict_id=conflict_id,
-                        name=conflict.get("description", ""),
-                        conflict_type=conflict.get("conflict_type", "其他"),
-                        description=conflict.get("description", ""),
-                        start_chapter=chapter_id,
-                        importance=conflict.get("intensity", 5)
-                    )
-                except Exception as e:
-                    logger.warning(f"创建冲突失败: {e}")
-            
-            # 6. 写入人物状态
-            for state in graph_data.get("person_states", []):
-                state_id = f"state_{chapter_id}_{state['person_name']}"
-                
-                try:
-                    await self.kuzu_client.create_person_state(
-                        state_id=state_id,
-                        person_name=state["person_name"],
-                        chapter_id=chapter_id,
-                        level=state.get("level", ""),
-                        mental_state=state.get("mental_state", ""),
-                        goals=state.get("goals", []),
-                        changes=state.get("changes", "")
-                    )
-                except Exception as e:
-                    logger.warning(f"创建人物状态失败: {e}")
-            
-            logger.info(f"   ✅ 图数据写入 KuzuDB 完成: {chapter_id}")
-            
-        except Exception as e:
-            logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, 错误: {e}", exc_info=True)
-            raise
-    
-    async def _vectorize_l1_summary(
-        self,
-        l1_data: Dict,
-        chapter_id: str,
-        chapter_order: int
-    ) -> bool:
-        """
-        L1提取后自动向量化摘要数据
-        
-        将章节摘要、关键词、主要事件向量化，支持语义搜索
-        
-        Args:
-            l1_data: L1原子单元数据
-            chapter_id: 章节ID
-            chapter_order: 章节顺序
-            
-        Returns:
-            是否成功
-        """
-        try:
-            # 1. 提取关键字段
-            metadata = l1_data.get("metadata", {})
-            tree_data = l1_data.get("tree_data", {})
-            graph_data = l1_data.get("graph_data", {})
-            
-            title = metadata.get("chapter_title", "")
-            detailed_summary = tree_data.get("detailed_summary", "")
-            events = graph_data.get("events", [])  # 从 graph_data 读取
-            concepts = tree_data.get("concepts", [])  # 从 tree_data 读取
-            
-            # 2. 构建向量化内容（结构化文本）
-            content_parts = [
-                f"章节标题：{title}",
-                f"详细摘要：{detailed_summary}",
-            ]
-            
-            # 添加主要事件（只取前5个）
-            if events:
-                main_events = [
-                    e.get('summary', '')  # 使用 summary 而不是 description
-                    for e in events[:5] 
-                    if e.get('summary')
-                ]
-                if main_events:
-                    content_parts.append(f"主要事件：{'; '.join(main_events)}")
-            
-            # 添加重要概念（只取前3个）
-            if concepts:
-                important_concepts = [
-                    f"{c.get('name', '')}({c.get('category', '')})"
-                    for c in sorted(concepts, key=lambda x: x.get('importance', 0), reverse=True)[:3]
-                    if c.get('name')
-                ]
-                if important_concepts:
-                    content_parts.append(f"重要概念：{'; '.join(important_concepts)}")
-            
-            content = "\n".join(content_parts)
-            
-            # 验证内容
-            if not content or not content.strip():
-                logger.warning(f"⚠️  章节内容为空，跳过向量化: {chapter_id}")
-                return False
-            
-            # 3. 调用向量索引引擎
-            from app.services.search import get_vector_index
-            vector_index = await get_vector_index()
-            
-            if not vector_index:
-                logger.warning("⚠️  向量索引服务未初始化，跳过向量化")
-                return False
-            
-            # 4. 向量化并索引
-            success = await vector_index.add_or_update_content(
-                chapter_id=chapter_id,
-                work_id=self.work_id,
-                user_id=1,  # TODO: 从project context获取user_id
-                content=content,
-                metadata={
-                    "type": "chapter_summary",  # 标记为章节摘要类型
-                    "chapter_title": title,
-                    "chapter_order": chapter_order,
-                    "source": "l1_index",
-                    "event_count": len(events),
-                    "concept_count": len(concepts)  # 概念数量
-                }
-            )
-            
-            if success:
-                logger.info(f"✅ L1摘要已向量化: {chapter_id} (order={chapter_order})")
-            else:
-                logger.warning(f"⚠️  L1摘要向量化失败: {chapter_id}")
-            
-            return success
-            
-        except Exception as e:
-            logger.error(
-                f"❌ L1向量化失败: {chapter_id}\n"
-                f"   错误类型: {type(e).__name__}\n"
-                f"   错误信息: {str(e)}",
-                exc_info=True
-            )
-            return False

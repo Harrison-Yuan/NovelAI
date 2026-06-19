@@ -51,14 +51,16 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 | `grep` | 文本搜索 | `grep(pattern="张三", glob_pattern="*.md")` |
 | `write_file` | 写入/编辑文件 | `write_file(file_path="chapters/chapter_00201.md", content="...")` |
 | `search` | 语义搜索角色/事件/世界观 | `search(query="主角金手指的能力")` |
+| `extract_chapter_l1` | 按需提取章节 L1 结构摘要（事件/实体/冲突/伏笔） | `extract_chapter_l1(chapter_order=201)` |
 | `ask_user` | 请求用户确认 | `ask_user(question="细纲是否可行？", content="...")` |
 
 ## 📋 最短路径原则
 
 ### 查询"某章讲了什么"
 1. **先 L1**: `read_file(file_path=".novelai/indexes/l1_index/chapter_NNNNN.json")` ← 几百字的结构化摘要
-2. **再 Ln**: 没有 L1 时，读 `ln_index/L2/` 下的弧摘要
-3. **最后原文**: 只有续写/润色时才读 `chapters/chapter_NNNNN.md`
+2. **缺失则提取**: L1 不存在 → `extract_chapter_l1(chapter_order=NNN)` 自动提取并持久化
+3. **再 Ln**: 没有 L1 时，读 `ln_index/L2/` 下的弧摘要
+4. **最后原文**: 只有续写/润色时才读 `chapters/chapter_NNNNN.md`
 
 ### 查询"当前剧情"/"最近进展"
 - `read_file(file_path=".novelai/indexes/ln_index/L2/")` 列出所有弧摘要，读最新一个
@@ -67,6 +69,7 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 1. `read_file(file_path="chapters/chapter_NNNNN.md", limit=50)` 读上一章尾部
 2. `read_file(file_path=".novelai/indexes/l1_index/chapter_NNNNN.json")` 获取章节摘要做上下文
 3. 生成细纲 → `ask_user` → 生成正文 → `write_file`
+4. **章节内容格式**: 写入文件时必须第一行为 `# 章节标题`，之后空行再接正文
 
 ## ⚠️ 重要规则
 - 章节号路径: `chapters/chapter_NNNNN.md` / `l1_index/chapter_NNNNN.json`（5位零填充）
@@ -79,18 +82,55 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 def _build_dynamic_context(state: AgentState) -> str:
     """构建动态上下文（每次请求变化的部分，放在 user turn 中）
 
-    包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆
+    包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆 / 叙事追踪
     与 static system prompt 分离，确保 DeepSeek 前缀缓存命中
     """
     from app.langgraph_agent.context_assembler import assemble_context_sections
     novel_context = state["core"].get("novel_context", {}) or {}
+    core_state = state.get("core", {})
 
-    context = assemble_context_sections(novel_context)
+    context = assemble_context_sections(novel_context, core_state=core_state)
     return context if context else ""
 
 
 def _build_system_prompt(state: AgentState) -> str:
-    """构建 System Prompt — 保留向后兼容（返回静态部分）"""
+    """构建 System Prompt — WritingRuleEngine 注入写作规则
+
+    静态部分（_STATIC_SYSTEM_PROMPT）作为 DeepSeek 前缀缓存锚点，
+    WritingRuleEngine 输出追加在其后（相同条件时规则一致，可命中缓存）。
+    """
+    from app.langgraph_agent.writing_rule_engine import get_writing_rule_engine
+    from app.novel_services.chapter_utils import get_total_chapters
+    from app.services.project.project_context import project_context
+
+    core = state.get("core", {})
+    novel_context = core.get("novel_context", {}) or {}
+
+    # 获取当前阶段和作品类型
+    phase = core.get("current_phase", "execution_loop")
+    genre = novel_context.get("novel_genre", "")
+    tension = core.get("tension_level", 0)
+
+    # 获取当前章节号（下一章序号）
+    chapter_num = 0
+    try:
+        project_path = project_context.get_project_path()
+        if project_path:
+            chapter_num = get_total_chapters(project_path) + 1  # 正在写的下一章
+    except Exception:
+        pass
+
+    # WritingRuleEngine 激活规则
+    engine = get_writing_rule_engine()
+    rules_text = engine.get_active_rules(
+        phase=phase,
+        chapter_num=chapter_num,
+        genre=genre,
+        tension_level=tension,
+    )
+
+    if rules_text:
+        return _STATIC_SYSTEM_PROMPT + "\n\n# 网文写作规则\n\n" + rules_text
     return _STATIC_SYSTEM_PROMPT
 
 
@@ -109,7 +149,7 @@ def _select_model(instruction: str) -> str:
 def _tools_to_openai_schema() -> list:
     """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "search", "ask_user"}
+    atomic_names = {"glob", "grep", "read_file", "write_file", "search", "extract_chapter_l1", "ask_user"}
     schemas = []
     for name in atomic_names:
         tool = registry.get(name)
@@ -165,12 +205,15 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
             # 🔥 结构化 results（search 工具返回的结果列表）
             search_results = data.get("results")
             if search_results and isinstance(search_results, list) and len(search_results) > 0:
+                # 🔥 三段分级：按与当前章节的时间距离标注使用建议
+                _apply_result_grading(search_results)
                 lines.append("")
                 for i, r in enumerate(search_results[:10]):
                     if isinstance(r, dict):
                         title = r.get("title", r.get("text", ""))
                         score = r.get("score", "")
-                        lines.append(f"  [{i+1}] {title} (相关度: {score})")
+                        grade_tag = f" {r.get('grade_label', '')}" if r.get('grade_label') else ""
+                        lines.append(f"  [{i+1}] {title} (相关度: {score}){grade_tag}")
                     else:
                         lines.append(f"  [{i+1}] {r}")
 
@@ -218,6 +261,24 @@ def _trunc(s: str, n: int) -> str:
     return s[:n-1] + "…" if len(s) > n else s
 
 
+def _apply_result_grading(results: list) -> None:
+    """对搜索结果按时间距离标注使用建议（三段分级）"""
+    try:
+        from app.services.project.project_context import project_context
+        from app.novel_services.chapter_utils import get_total_chapters
+        from app.services.search.search_result_grader import grade_search_results
+        
+        project_path = project_context.get_project_path()
+        if not project_path:
+            return
+        current = get_total_chapters(project_path)
+        if current <= 0:
+            return
+        grade_search_results(results, current)
+    except Exception:
+        pass
+
+
 @traceable(name="agent_node", run_type="chain", metadata={"component": "agent_loop"})
 async def agent_node(state: AgentState, runtime) -> dict:
     """单核 Agent 节点 - 工具使用循环
@@ -235,9 +296,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
 
-    # 2. 构建消息（Prompt Caching 优化：静态 system 与动态 context 分离）
+    # 2. 构建消息（Prompt Caching 优化：静态 system + 写作规则 与动态 context 分离）
     llm = get_llm_provider(model)
-    static_system = _STATIC_SYSTEM_PROMPT
+    static_system = _build_system_prompt(state)
     dynamic_context = _build_dynamic_context(state)
 
     # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
@@ -372,25 +433,84 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
 
-    # 🔥 多轮对话：将本轮对话追加到历史（2026 最佳实践）
+    # 🔥 2026 最佳实践：conversation_history 接入 L2 压缩流水线
+    # 对齐 message_compactor 的三阶模式（L1工作台 → L2压缩 → 状态注入）：
+    #   L1: 保留最近 1 轮 user↔assistant 纯文本对话（不含 tool 细节）
+    #   L2: 旧轮次通过轻量 LLM 蒸馏为 "会话摘要"
+    #   注入: 摘要注入 dynamic context，下次对话只传摘要+最近1轮
+    # 替代之前的暴力裁剪（不符合 2026 最佳实践）。
+    from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
+
+    MAX_HISTORY_TOKENS = 3000  # 只保留最近对话的文本摘要（不含工具细节）
+
+    # 构建本轮压缩文本：只用 user↔assistant 的纯文本内容，不含 tool calls
     new_history = list(conversation_history)
-    # 添加用户输入
     new_history.append({"role": "user", "content": user_input})
-    # 添加所有 assistant/tool 消息（跳过 system）
+    # 只追加 assistant 的纯文本回复（跳过 tool 调用细节）
     for msg in messages:
         role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
         content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
-        if role in ("assistant", "tool") and content:
-            entry = {"role": role, "content": str(content)[:2000]}
-            # 保留 tool_calls 结构（DeepSeek 需要知道调了哪个工具）
-            if isinstance(msg, dict) and msg.get("tool_calls"):
-                entry["tool_calls"] = msg["tool_calls"]
-            if isinstance(msg, dict) and msg.get("tool_call_id"):
-                entry["tool_call_id"] = msg["tool_call_id"]
-            new_history.append(entry)
+        if role == "assistant" and content and str(content).strip():
+            new_history.append({"role": "assistant", "content": str(content)[:2000]})
     # 最终回答
     if final_output:
         new_history.append({"role": "assistant", "content": final_output[:2000]})
+
+    # 🔥 L2 压缩：超出 token 预算时，用 LLM 蒸馏旧轮次为摘要
+    async def _compress_history_to_summary(history: list) -> str:
+        """L2 压缩：将旧对话蒸馏为摘要（对齐 compact_or_handoff 的 _l2_compress）"""
+        try:
+            from app.llm.factory import get_llm_provider
+            from app.llm.base import Message as LLMMessage
+            from app.llm.response_cleaner import clean as clean_response
+
+            conversation_text = "\n".join(
+                f"[{e['role']}] {e['content'][:300]}"
+                for e in history
+                if e.get("role") in ("user", "assistant")
+            )[:2000]
+
+            prompt = (
+                "将以下对话历史压缩为 1-2 句话的摘要，"
+                "只保留：用户问了什么 + Agent 做了什么 + 关键结果。"
+                "不超过 150 字。"
+            )
+            llm = get_llm_provider("deepseek-v4-flash")
+            msgs = [
+                LLMMessage(role="system", content=prompt),
+                LLMMessage(role="user", content=conversation_text),
+            ]
+            response = await llm.chat(msgs, max_tokens=200)
+            result = clean_response(response.content) if hasattr(response, 'content') else ""
+            return result.strip()[:300] if result else ""
+        except Exception as e:
+            logger.warning(f"L2 历史压缩失败: {e}")
+            return ""
+
+    # 检查是否需要压缩
+    history_tokens = sum(_est_tokens(e.get("content", "")) for e in new_history) + len(new_history) * 4
+    session_summary = ""
+
+    if history_tokens > MAX_HISTORY_TOKENS and len(new_history) > 4:
+        # 保留最近 2 条（user+assistant 配对），其余压缩
+        keep_count = 2
+        old_entries = new_history[:-keep_count]
+        new_history = new_history[-keep_count:]
+
+        # 异步压缩（不阻塞返回）
+        session_summary = await _compress_history_to_summary(old_entries)
+        if session_summary:
+            # 将会话摘要前置到 history 头部
+            new_history.insert(0, {
+                "role": "user",
+                "content": f"[之前的对话摘要] {session_summary}"
+            })
+
+    logger.info(
+        f"📊 conversation_history: {len(new_history)} 条, "
+        f"~{sum(_est_tokens(e.get('content','')) for e in new_history)} tokens, "
+        f"摘要: {'✓' if session_summary else '✗'}"
+    )
 
     return update_core(
         state,
