@@ -48,17 +48,7 @@ class StorageConfig:
         l2_dir = storage_dir / "indexes" / "l2_arcs"
         l2_dir.mkdir(parents=True, exist_ok=True)
         return l2_dir
-    
-    @staticmethod
-    def get_l3_global_dir(project_path: Path) -> Path:
-        """[已废弃] 请使用 get_ln_index_dir() 读取 ln_index/ 目录。
-        
-        L3 不是全局层，Ln 是纯递归架构（L1→L2→L3→L4...→顶层），
-        所有 Ln 层结果均保存在 ln_index/{LN}/ 子目录中。
-        此方法保留仅为向后兼容，勿在新代码中使用。
-        """
-        return StorageConfig.get_ln_index_dir(project_path)
-    
+
     @staticmethod
     def get_l2_errors_dir(project_path: Path) -> Path:
         """获取 L2 错误目录"""
@@ -134,14 +124,6 @@ class StorageConfig:
         wb_dir = storage_dir / "world_bible"
         wb_dir.mkdir(parents=True, exist_ok=True)
         return wb_dir
-    
-    @staticmethod
-    def get_world_bible_vector_dir(project_path: Path) -> Path:
-        """[已废弃] World Bible 向量索引目录，改用 get_ln_vector_dir()"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        vector_dir = storage_dir / "world_bible" / "faiss_vectors"
-        vector_dir.mkdir(parents=True, exist_ok=True)
-        return vector_dir
 
     @staticmethod
     def get_ln_vector_dir(project_path: Path) -> Path:
