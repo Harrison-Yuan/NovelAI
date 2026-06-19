@@ -1,6 +1,49 @@
 # 📚 NovelAI - AI 智能小说创作助手
 
-**NovelAI** 是一款基于 AI 的智能小说创作辅助系统，采用 **LangGraph Agent** 架构实现类似 Cursor 的实时交互体验。系统通过 **Supervisor + Subagents** 的星形拓扑，为作者提供从创意构思、世界观设定、大纲规划到正文写作、文本润色的全流程 AI 辅助。
+**NovelAI** 是一款面向商业化网文写作的 AI 创作辅助系统。基于 **LangGraph 单核 Agent + 原子工具** 架构（v3），对标 Cursor/Claude Code 的交互模式，将网文写作 know-how 体系化注入 Agent 决策链路。
+
+---
+
+## 🛡️ 技术壁垒
+
+### 1. 写作规则引擎（Writing Rule Engine）
+
+将网文创作 know-how 沉淀为可插拔的规则 JSON 文件，按创作阶段、章节号、作品类型、情绪张力等级自动激活注入 System Prompt。新增规则只需新增一个 JSON 文件，不改代码。
+
+**规则体系**：
+- 黄金三章铁律（第 1-3 章强制激活）：触点→压抑→爽点三段式结构
+- Show Don't Tell 描写规范：封杀抽象情绪词，强制感官映射，潜台词优先
+- 情绪节奏控制：波浪式推进、张力值指南（1-10）、先抑后扬原则
+
+### 2. 分层记忆与 Token 预算系统
+
+对标 Cursor/Claude Code 的三阶流水线模式：
+- **L1 工作台**：保留最近 4 轮工具交互，超出窗口滑出
+- **L2 压缩池**：Flash LLM 蒸馏旧轮次为进度状态，压缩比 ~20:1
+- **交接机制**：token 用量超过 85% 时断点存档→新实例接手
+- **conversation_history L2 压缩**：历史对话也接压缩流水线，暴力裁剪 → LLM 蒸馏
+
+### 3. 任务锚点与注意力保障（Lost in the Middle 防护）
+
+三层保障防止 LLM 在长工具循环中遗忘原始任务：
+- **① 周期性锚点**：每 4 轮工具调用注入 `🎯 当前任务` 锚点消息（~30 tokens）
+- **② 中断恢复锚点**：用户 `ask_user` 审批后重新锚定原始任务
+- **③ 优先级标记**：user_input 独立为最后一条消息 + `🔴 当前指令（最高优先级）` 标记 + 历史段边界隔离
+
+### 4. L1 结构化提取与数据飞轮
+
+一章文本 → 一次 LLM 调用 → 事件图谱 + 实体关系 + 冲突体系 + 伏笔追踪：
+- **原子单元格式**：tree_data（索引树层）+ graph_data（知识图谱层）+ chunk_map（原文层）
+- **并行 fan-out**：5 个后处理步骤（Ln 向量/L1 实体向量/角色状态/KuzuDB/WB 风格）`asyncio.gather` 并行
+- **Write-last 语义**：所有副作用成功后 L1 才落盘，零脏数据
+- **按需提取工具**：`extract_chapter_l1` 工具化，Agent 发现缺失时可自主触发提取
+
+### 5. Prompt Caching 经济模型
+
+针对 DeepSeek 前缀缓存优化的消息构建：
+- System Prompt 静态部分作为缓存锚点（命中后成本为 10%）
+- 动态上下文与用户输入分离，不破坏前缀匹配
+- 工具 Schema 预计算复用
 
 ---
 
@@ -53,17 +96,20 @@ novelai/
 │  │  Middleware  │ │  Middleware  │                       │
 │  └──────────────┘ └──────────────┘                       │
 ├─────────────────────────────────────────────────────────┤
-│                Agent Layer (LangGraph)                   │
+│                Agent Layer (LangGraph v3)                  │
 │  ┌─────────────────────────────────────────────────┐    │
-│  │              Supervisor (唯一大脑)               │    │
-│  │  ┌──────────┐ ┌──────────┐ ┌────────────────┐  │    │
-│  │  │LoreKeeper│ │Ghostwriter│ │   Architect   │  │    │
-│  │  │ (知识查询)│ │  (创作)   │ │    (大纲)     │  │    │
-│  │  └──────────┘ └──────────┘ └────────────────┘  │    │
-│  │  ┌──────────┐ ┌──────────┐                      │    │
-│  │  │ Polisher │ │IDE Editor│                      │    │
-│  │  │  (润色)  │ │(文件操作)│                      │    │
-│  │  └──────────┘ └──────────┘                      │    │
+│  │         单核 Agent (agent_node)                   │    │
+│  │  ┌──────────────────────────────────────────┐  │    │
+│  │  │  LLM (DeepSeek) + 工具使用循环 (≤20轮)    │  │    │
+│  │  │  • 自主决策调用工具                       │  │    │
+│  │  │  • ask_user → LangGraph interrupt()      │  │    │
+│  │  │  • 周期性任务锚点 + 三层优先级保障        │  │    │
+│  │  └──────────────────────────────────────────┘  │    │
+│  │  ┌──────────────────────────────────────────┐  │    │
+│  │  │  规则引擎: WritingRuleEngine             │  │    │
+│  │  │  上下文: 分层注入 (L0-L3)              │  │    │
+│  │  │  压缩: L2蒸馏 + 交接机制              │  │    │
+│  │  └──────────────────────────────────────────┘  │    │
 │  └─────────────────────────────────────────────────┘    │
 ├─────────────────────────────────────────────────────────┤
 │                    Service Layer                         │
@@ -86,34 +132,20 @@ novelai/
 │  │  Vector  │ │  LocalFS │                               │
 │  └──────────┘ └──────────┘                               │
 ├─────────────────────────────────────────────────────────┤
-│                    Tool System (Harness)                  │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────┐ │
-│  │ Chapter  │ │  Search  │ │  Context │ │  External  │ │
-│  │  Tools   │ │  Tools   │ │  Tools   │ │   Tools    │ │
-│  └──────────┘ └──────────┘ └──────────┘ └────────────┘ │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────┐ │
-│  │ Quality  │ │Knowledge │ │WorldBible│ │    Meta    │ │
-│  │  Tools   │ │  Tools   │ │  Tools   │ │   Tools    │ │
-│  └──────────┘ └──────────┘ └──────────┘ └────────────┘ │
+│                    Tool System (8 原子工具)                │
+│  ┌────────┐ ┌────────┐ ┌────────┐ ┌──────────┐ ┌──────┐ │
+│  │  glob  │ │  grep  │ │  read  │ │  write   │ │search│ │
+│  └────────┘ └────────┘ └────────┘ └──────────┘ └──────┘ │
+│  ┌───────────────────┐ ┌──────────────┐                  │
+│  │  extract_l1      │ │   ask_user   │                  │
+│  │  (按需L1提取)     │ │  (人工确认)   │                  │
+│  └───────────────────┘ └──────────────┘                  │
 └─────────────────────────────────────────────────────────┘
 ```
 
 ### 核心模块
 
 #### 1. 📊 数据索引体系（Ln 层级架构）
-
-```
-L0: 原始文本 (chapters/*.md)
-  ↓
-L1: 章节索引 (.novelai/indexes/l1_index/*.json)
-    - 事件、角色、关系、伏笔、冲突提取
-  ↓
-L2: 剧情弧 (.novelai/indexes/ln_index/L2/*.json)
-    - ~10 章聚合摘要
-  ↓
-L3: 篇章 (.novelai/indexes/ln_index/L3/*.json)
-  ↓
-L4: 全局大纲 (.novelai/indexes/ln_index/L4/*.json)
 ```
 
 - **L1 提取**: 对每个章节进行结构化信息提取（角色、事件、关系等）
@@ -121,26 +153,30 @@ L4: 全局大纲 (.novelai/indexes/ln_index/L4/*.json)
 - **向量索引**: 基于 FAISS 的语义向量索引，支持相似度搜索
 - **全局索引**: 跨作品的全局信息索引和查询
 
-#### 2. 🤖 LangGraph Agent 系统
+#### 2. 🤖 LangGraph Agent 系统（v3）
 
-基于 **Supervisor + Subagents** 星形拓扑的智能 Agent 架构：
+单核 Agent + 工具使用循环架构，对标 Cursor/Claude Code 的交互模式：
 
-| 组件 | 职责 |
+| 特性 | 说明 |
 |------|------|
-| **Supervisor** | 唯一决策者，动态调度 Subagents，管理对话流程 |
-| **LoreKeeper** | 知识管理专家，查询世界观、角色、设定等信息 |
-| **Ghostwriter** | 剧情写作专家，负责正文创作和剧情推进 |
-| **Architect** | 结构大纲专家，负责故事结构设计和章节规划 |
-| **Polisher** | 风格润色专家，负责文本润色和一致性检查 |
-| **IDE Editor** | 文件操作专家，负责章节文件读写和项目管理 |
+| **架构** | `START → agent_node (LLM + 工具循环) → END`，2 节点 |
+| **LLM** | DeepSeek，自主决策调用工具 |
+| **工具** | 8 个原子工具：glob / grep / read_file / write_file / search / extract_chapter_l1 / ask_user |
+| **人机协作** | ask_user → LangGraph `interrupt()` 暂停等待用户确认 |
+| **写作规则** | WritingRuleEngine 按 phase/chapter/genre/tension 自动激活注入 |
+| **注意力保障** | 周期性任务锚点 + 三层优先级标记（排序/标记/隔离） |
+| **Token 预算** | L1 滑出 + L2 Flash LLM 蒸馏 + 交接断点续传 |
+| **状态持久化** | AsyncSqliteSaver Checkpoint，支持中断恢复 |
+| **流式输出** | SSE 协议实时推送，WebSocket 管理会话 |
 
-**关键能力**:
-- 实时 WebSocket 通信，流式输出（SSE 协议）
-- 状态持久化（AsyncSqliteSaver Checkpoint），支持断点续传
-- 智能上下文加载（分层按需、预算监控）
-- 意图路由和变更检测
-- 计划审批和人工审核节点
-- 错误恢复和取消管理
+**v3 vs v2 对比**：
+
+| | v2 (已废弃) | v3 |
+|------|----------|-----|
+| 节点数 | 11 (Supervisor + 5 Worker + intent_router + ...) | 2 (START + agent_node) |
+| 工具数 | ~40 | 8 |
+| 决策方式 | Supervisor 硬编码调度 | LLM 自主决策 |
+| 维护成本 | 高（11 个节点各自的 prompt/state/校验） | 低（单一 prompt 构建器） |
 
 #### 3. 🌍 世界圣经（World Bible）
 
@@ -174,28 +210,24 @@ L4: 全局大纲 (.novelai/indexes/ln_index/L4/*.json)
 | 混合搜索 | 向量 + BM25 | 综合排名搜索 |
 | 全文搜索 | 正则 + 索引 | 精确文本定位 |
 
-#### 6. 🛠️ 工具体系（Harness）
+#### 6. 🛠️ 工具体系（8 原子工具）
 
-基于注册表模式的工具调用基础设施：
+对标 Cursor 的原子化工具设计，每个工具单一职责：
 
-| 工具分类 | 包含工具 |
-|----------|----------|
-| **章节工具** | 读写章节、生成内容、管理章节版本 |
-| **搜索工具** | 语义搜索、精确搜索 |
-| **上下文工具** | 上下文管理、Memory Bank、世界圣经查询 |
-| **知识工具** | 图谱查询、L1/Ln 索引查询、LLM 问答 |
-| **质量工具** | 一致性检查、内容质量评估 |
-| **外部工具** | Code Interpreter、Web 搜索 |
-| **元工具** | 工具发现、历史记录、输出管理 |
-| **世界观工具** | 世界观信息查询 |
+| 工具 | 用途 | LLM 可见 |
+|------|------|----------|
+| `read_file` | 读取 L1 索引 / Ln 摘要 / 章节 / 大纲 | ✅ OpenAI Schema |
+| `glob` | 列出文件（不知道精确路径时用） | ✅ |
+| `grep` | 文本搜索 | ✅ |
+| `write_file` | 写入/编辑章节文件 | ✅ |
+| `search` | 语义搜索（角色/事件/世界观） | ✅ |
+| `extract_chapter_l1` | 按需提取章节 L1 结构化摘要 | ✅ |
+| `ask_user` | 请求用户确认 → LangGraph interrupt() | ✅ |
 
-**支架能力**:
-- **工具注册表**: 统一注册、分类管理和延迟加载
-- **RBAC 权限**: 基于 Worker 角色的细粒度工具权限控制
+**基础设施**:
+- **工具注册表**: 统一注册、自动扫描加载（`@tool` 装饰器）
 - **自动 Schema**: 自动生成 OpenAI Function Calling Schema
-- **执行追踪**: 工具调用链路追踪和性能统计
-- **路径安全**: 沙盒路径校验，防止目录穿越攻击
-- **结果压缩**: 自动压缩工具结果为 Markdown 摘要，减少 Token 消耗
+- **结果截断**: 工具结果 >4000 字符时保留头尾，中间截断
 
 #### 7. 🛡️ 中间件体系
 
@@ -235,11 +267,9 @@ L4: 全局大纲 (.novelai/indexes/ln_index/L4/*.json)
 | **项目管理** | 本地项目创建、打开、文件管理 |
 | **章节服务** | 章节增删改查、版本管理、字数统计 |
 | **小说导入** | TXT/EPUB 导入、章节拆分、格式化 |
-| **质量检查** | 内容质量评估、迭代修复引擎 |
 | **异步任务** | 后台任务调度（索引构建、导入等） |
 | **LLM 服务** | DeepSeek / OpenAI / Qwen 多模型支持 |
-| **Agent 记忆** | 会话记忆存储、摘要合并 |
-| **分析服务** | 章节深度分析、分层内容分析、变更检测 |
+| **Agent 记忆** | 会话记忆存储、摘要合并、L2 压缩
 
 ### API 端点概览
 
@@ -426,37 +456,38 @@ novelai/
 ├── backend/                          # 🖥️ 后端服务
 │   ├── app/
 │   │   ├── api/endpoints/           # API 端点（30+ 路由模块）
-│   │   ├── core/                    # 核心配置（设置、日志、异常）
+│   │   ├── core/                    # 核心配置（设置、日志、异常、LLM配置）
 │   │   ├── db/                      # 数据库会话和查询
-│   │   ├── langgraph_agent/         # 🤖 LangGraph Agent 系统
-│   │   │   ├── nodes/              # Agent 节点（Supervisor, Worker）
-│   │   │   ├── subagents/          # 子图（Architect, Ghostwriter 等）
+│   │   ├── langgraph_agent/         # 🤖 LangGraph Agent 系统（v3 单核）
+│   │   │   ├── nodes/              # Agent 节点（agent_node）
 │   │   │   ├── sse/                # SSE 流式传输协议
-│   │   │   └── ...                 # 上下文、状态、规划、缓存
+│   │   │   ├── writing_rule_engine.py  # 写作规则引擎
+│   │   │   ├── context_assembler.py    # 上下文组装器
+│   │   │   ├── prompt_builder.py       # Prompt 构建器
+│   │   │   ├── message_compactor.py    # L1/L2 压缩 + 交接机制
+│   │   │   │── state.py / graph.py     # 状态定义 / 图定义
+│   │   │   └── ...
 │   │   ├── middlewares/             # 中间件（安全、认证、审计）
 │   │   ├── services/               # 业务服务层
-│   │   │   ├── summary/            # Ln 索引体系
-│   │   │   ├── search/             # 搜索服务
+│   │   │   ├── summary/            # L1/Ln 索引体系
+│   │   │   ├── search/             # 搜索服务（FAISS + BM25）
 │   │   │   ├── world_bible/        # 世界圣经
-│   │   │   ├── knowledge_graph/    # 知识图谱
+│   │   │   ├── knowledge_graph/    # 知识图谱（Kuzu）
 │   │   │   ├── chapter/            # 章节服务
 │   │   │   ├── project/            # 项目管理
-│   │   │   ├── creation/           # 创作辅助
-│   │   │   ├── quality/            # 质量检查
 │   │   │   └── novel_import/       # 小说导入
-│   │   ├── tools/                  # � 工具体系（Harness）
-│   │   │   ├── chapter/            # 章节工具
-│   │   │   ├── search/             # 搜索工具
-│   │   │   ├── context/            # 上下文工具
-│   │   │   ├── knowledge/          # 知识工具
-│   │   │   ├── quality/            # 质量工具
-│   │   │   ├── meta/               # 元工具
-│   │   │   └── external/           # 外部工具
+│   │   ├── tools/                  # 🛠️ 工具体系（8 原子工具）
+│   │   │   ├── atomic/            # 原子工具（read/write/glob/grep/search/ask_user）
+│   │   │   ├── knowledge/         # 知识工具（l1_tools/extract_chapter_l1）
+│   │   │   ├── registry.py        # 工具注册表
+│   │   │   └── loader.py          # 自动扫描加载器
+│   │   ├── data/                   # 静态数据
+│   │   │   └── writing_rules/     # 写作规则 JSON 文件
 │   │   ├── models/                 # 数据模型
 │   │   ├── schemas/                # Pydantic 验证模式
 │   │   ├── streaming/              # 流式通信协议
 │   │   ├── payment/                # 支付系统
-│   │   └── llm/                    # LLM 适配层
+│   │   └── llm/                    # LLM 适配层（DeepSeek + Prompt Cache）
 │   ├── docker/                     # Docker 部署配置
 │   ├── alembic/                    # 数据库迁移
 │   ├── memory-bank/                # 架构记忆库
@@ -524,4 +555,4 @@ MIT License
 
 ---
 
-**最后更新**: 2026-05-03
+**最后更新**: 2026-06-20
