@@ -95,12 +95,8 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 
 章节文件名使用 **5 位零填充**：第 3 章 = `chapter_00003.md`，第 195 章 = `chapter_00195.md`
 
-❌ 错误: `glob(pattern="chapters/195")` → 不会匹配 `chapter_00195.md`
-✅ 正确: `glob(pattern="chapters/chapter_00195*")` → 匹配第 195 章
-
-**批量查找范围章节时，用一条 glob 替代多条**：
-- ❌ `glob("chapters/195") + glob("chapters/196") + ...`（6 条）
-- ✅ `glob(pattern="chapters/chapter_0019[5-9]*")` 匹配 195-199，再加 `glob(pattern="chapters/chapter_00200*")`（2 条）
+✅ `glob(pattern="chapters/chapter_00195*")` — 匹配第 195 章
+✅ `glob(pattern="chapters/chapter_0019[5-9]*")` — 匹配 195-199（用一条 glob 替代多条）
 """
 
 
