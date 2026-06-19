@@ -18,7 +18,11 @@ logger = get_logger(__name__)
 
 
 def _build_chapter_context() -> str:
-    """L0 项目上下文：章节总数 + 最新章节标题/字数"""
+    """L0 项目上下文：章节总数 + 最新章节标题/字数
+    
+    🔥 只提供数据，不加"下一章是XX"的推断——让 LLM 自己根据用户指令判断方向。
+    避免在改写/查询场景下 LLM 被"总数205 → 下一章206"误导为续写模式。
+    """
     try:
         from app.services.project.project_context import project_context
         from app.novel_services.chapter_utils import get_total_chapters, get_chapter_metadata_fresh
@@ -32,9 +36,10 @@ def _build_chapter_context() -> str:
         title = meta.get("title") or f"第{total}章"
         wc = meta.get("word_count") or 0
         return (
-            f"## 📚 当前作品\n"
-            f"- 总章节数: {total}\n"
-            f"- 最后一章: 第{total}章 「{title}」（{wc}字）\n"
+            f"## 📚 当前作品状态\n"
+            f"- 已写章节数: {total}（最后一章为第{total}章「{title}」）\n"
+            f"- ⚠️ 这仅表示作品已有 {total} 章，不代表用户要写第 {total+1} 章。\n"
+            f"  用户可能要求：续写/重写/查询/润色某章，请严格按用户指令判断目标章节。\n"
         )
     except Exception as e:
         logger.warning(f"章节上下文获取失败: {e}")
