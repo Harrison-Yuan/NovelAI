@@ -429,8 +429,12 @@ async def agent_node(state: AgentState, runtime) -> dict:
                     })
                     resp_text = str(user_response) if not isinstance(user_response, dict) else user_response.get("response", str(user_response))
                     # 🔥 ask_user 中断返回后重新锚定任务（配合周期性锚点）
+                    # 🔥 回复消息必须包含问题上下文，防止短回复（如"需要"）脱离语境
+                    question_text = tool_args.get("question", "")
                     messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
-                    messages.append(LLMMessage(role="user", content=f"[用户回复]: {resp_text}"))
+                    messages.append(LLMMessage(role="user", content=(
+                        f"[用户回复你刚才的问题「{question_text}」]：{resp_text}"
+                    )))
                     tool_calls_made += 1
                     continue
 
