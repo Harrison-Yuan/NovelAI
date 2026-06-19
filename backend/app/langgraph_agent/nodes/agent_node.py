@@ -296,7 +296,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
 
-    # 2. 构建消息（Prompt Caching 优化：静态 system + 写作规则 与动态 context 分离）
+    # 2. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
     llm = get_llm_provider(model)
     static_system = _build_system_prompt(state)
     dynamic_context = _build_dynamic_context(state)

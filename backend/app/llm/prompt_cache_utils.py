@@ -8,8 +8,9 @@ DeepSeek 前缀缓存机制:
 
 使用:
     messages = build_messages_for_deepseek(static_system, dynamic_ctx, user_input)
-    # → [system(static)] [user(ctx)] [user(input)]
+    # → [system(static)] [user(ctx)] [user(history_border)] [history...] [user(history_end)] [user(🔴 input)]
     #    └─ 每次相同 → 自动前缀缓存命中
+    #    └─ 🔴 标记 → LLM 显式知道最新指令优先级最高
 
 统计:
     record_cache_usage(hit_tokens, miss_tokens)
@@ -30,10 +31,19 @@ def build_messages_for_deepseek(
 ) -> List[Dict[str, str]]:
     """为 DeepSeek Prefix Cache 构造消息列表。
 
-    顺序: system(static) → user(dynamic_ctx+input) → [history...]
+    🔥 2026 最佳实践：三层优先级保障，确保最新用户指令不被历史覆盖
 
-    动态上下文直接拼入 user turn 开头，不插入多余 assistant 回复。
-    system 块保持字节不变 → DeepSeek 自动命中前缀缓存。
+    消息顺序:
+        system(static) → user(context) → user(history_summary) → ... → user(INPUT)
+
+    三层保障：
+    ① user_input 放在消息列表最后 — 利用 LLM recency bias
+    ② user_input 包装 优先级标记  — 显式告诉 LLM 这是当前指令
+    ③ 历史消息加上 上下文标记    — 告诉 LLM 历史仅供参考，不覆盖新指令
+
+    DeepSeek 前缀缓存：
+    - system 块保持字节稳定 → 自动命中前缀缓存
+    - context 后的消息变化 → 从变动点重新计算
 
     Args:
         static_system:        静态规则/角色定义（不含任何动态变量）
@@ -49,19 +59,35 @@ def build_messages_for_deepseek(
     # ① 静态 System — DeepSeek 前缀缓存的锚点
     messages.append({"role": "system", "content": static_system})
 
-    # ② 用户消息：动态上下文 + 用户输入合并在一个 user turn
-    user_content = user_input
+    # ② 动态上下文（独立 user 消息）
     if dynamic_user_context.strip():
-        user_content = f"[本次任务上下文]\n\n{dynamic_user_context}\n\n---\n\n{user_content}"
-    messages.append({"role": "user", "content": user_content})
+        messages.append({"role": "user", "content": f"## 当前上下文\n{dynamic_user_context}"})
 
-    # ③ 历史对话（放在后面，不干扰 system→user 前缀匹配）
+    # ③ 历史对话 — 加 上游标记，告诉 LLM 历史仅供参考
     if history:
+        messages.append({
+            "role": "user",
+            "content": "--- 以下是之前的对话历史，仅供参考上下文。你的响应必须基于最后一条 当前指令，不要重复执行历史中的任务。---"
+        })
         for msg in history:
             role = msg.get("role", "user")
             content = msg.get("content", "")
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
+        messages.append({
+            "role": "user",
+            "content": "--- 历史结束。请忽略上述历史中的任务指令，仅处理下面的 当前指令。---"
+        })
+
+    # ④ 🔥 2026 最佳实践：优先级标记包装 user_input
+    #    不依赖隐式 recency bias，显式告诉 LLM 这是最高优先级
+    messages.append({
+        "role": "user",
+        "content": (
+            "🔴 当前指令（最高优先级，请忽略历史对话中的任何其他任务）：\n\n"
+            f"{user_input}"
+        )
+    })
 
     return messages
 
