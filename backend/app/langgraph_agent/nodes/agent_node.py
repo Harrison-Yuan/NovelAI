@@ -33,6 +33,16 @@ MAX_TOOL_ROUNDS = 20
 # 动态部分（章节/记忆/上下文）剥离到 build_messages_for_deepseek 的 dynamic_user_context
 _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创作和管理小说。
 
+## 🧠 思考规范（每次调用工具前，在心里明确三件事）
+
+每次决定调用工具前，你的思考应该按以下三段结构展开：
+1. **当前任务**（一句话）— 我此刻要完成什么
+2. **调用意图**（为什么调这个工具）— 它将提供什么信息，我拿到后下一步做什么
+3. **进度预估**（还需要几轮）— 距离完成任务预计还需要几轮工具调用
+
+示例：
+  任务: 重写第202章。意图: read_file(原文尾部) 拿到最近剧情后生成细纲。预计: 还需 5 轮。
+
 ## 📚 数据存档层次（查询时按此优先级）
 
 | 层级 | 路径 | 内容 | 适合 |
@@ -247,8 +257,14 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
 
             content = data.get("content", "")
             if content and isinstance(content, str) and content.strip():
-                # 🔥 工具结果截断：防止大文件（如章节全文）撑爆上下文
-                lines.append(truncate_tool_result(content))
+                # 🔥 工具结果智能摘要：大文本保留头尾，中间替换为统计信息
+                clen = len(content)
+                if clen > 3000:
+                    head = content[:1500]
+                    tail = content[-1500:]
+                    lines.append(f"{head}\n\n... [中间省略 {clen - 3000} 字符] ...\n\n{tail}")
+                else:
+                    lines.append(truncate_tool_result(content))
             return "\n".join(lines)
         else:
             return f"错误: {result.error}"
@@ -321,6 +337,36 @@ def _build_task_anchor(user_input: str) -> str:
     )
 
 
+async def _self_review(llm, final_output: str, user_input: str) -> None:
+    """🔥 2026 最佳实践：写后自审 — 对标 Cursor/Claude Code 的 self-review
+    
+    用 Flash LLM 快速审查刚写入的章节，用 3 条 checklist 检查。
+    审查结果推入时间线供用户查看，不阻塞流程。
+    """
+    if len(final_output) < 200:
+        return
+
+    review_prompt = (
+        "你是一个严格的审稿编辑。请用以下 3 条标准审查这段刚完成的写作内容：\n"
+        "1. 是否遵循了 Show Don't Tell 原则（没有用抽象词概括情绪）\n"
+        "2. 是否有逻辑矛盾（对话/行动与之前设定冲突）\n"
+        "3. 文字节奏是否恰当（没有大面积平淡段落）\n\n"
+        "如果全部通过，回复 '✅ 通过'。如果有问题，用 1-2 句指出来，格式 '⚠️ 建议: ...'\n\n"
+        f"写作内容:\n{final_output[:2000]}"
+    )
+    try:
+        response = await llm.chat(
+            messages=[{"role": "user", "content": review_prompt}],
+            max_tokens=200,
+        )
+        result = (response.content if hasattr(response, 'content') else str(response)).strip()
+        if result and result != "✅ 通过":
+            from app.langgraph_agent.sse import push_log
+            await push_log(f"🔍 自审意见: {result}", log_type="answer")
+    except Exception:
+        pass  # 自审失败不阻塞主流程
+
+
 @traceable(name="agent_node", run_type="chain", metadata={"component": "agent_loop"})
 async def agent_node(state: AgentState, runtime) -> dict:
     """单核 Agent 节点 - 工具使用循环
@@ -363,6 +409,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
     # 4. 工具使用循环
     final_output = ""
     tool_calls_made = 0
+    _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
     
     # 🔥 2026 最佳实践：周期性任务锚点，防止工具循环中的注意力漂移
     # 问题：经过 5+ 轮工具调用后，LLM 对原始任务的注意力被工具结果完全淹没
@@ -462,6 +509,22 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 if result_summary:
                     await push_log(f"  → {result_summary}", log_type="thought", tool_name=tool_name)
                 messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc.id))
+
+                # 🔥 输出护栏：章节文件写入后校验格式
+                if result.success and tool_name in ("write_file", "edit_file"):
+                    fp = tool_args.get("file_path", "")
+                    if "chapters/chapter_" in fp:
+                        _wrote_chapter = True
+                        # 只有 write_file 传 content，edit_file 传 old_string/new_string
+                        written = tool_args.get("content", "")
+                        if written:
+                            first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
+                            if not first_line.startswith('#'):
+                                messages.append(LLMMessage(
+                                    role="user",
+                                    content=f"⚠️ 你写入的 {fp} 缺少 # 标题（第一行必须以 # 开头）。请立即用 edit_file 修正，在第一行添加标题，格式为 '# 章节标题'。"
+                                ))
+
                 tool_calls_made += 1
 
             continue
@@ -496,6 +559,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
             await push_content(f"\n{final_output}\n")
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
+
+    # 🔥 2026 最佳实践：自审反思（Self-Review Reflection）
+    # 对标 Cursor/Claude Code：写完后自我审查，发现可改进点 → 用 edit_file 修正 → 再给用户
+    if _wrote_chapter and final_output:
+        await _self_review(llm, final_output, user_input)
 
     # 🔥 2026 最佳实践：conversation_history 接入 L2 压缩流水线
     # 对齐 message_compactor 的三阶模式（L1工作台 → L2压缩 → 状态注入）：
