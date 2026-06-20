@@ -62,6 +62,8 @@ backend/docker/.env.prod
 frontend/.env
 frontend/.env.local
 frontend/.env.production
+frontend-electron/.env
+frontend-electron/.env.local
 
 # Database
 *.db
