@@ -43,6 +43,16 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 示例：
   任务: 重写第202章。意图: read_file(原文尾部) 拿到最近剧情后生成细纲。预计: 还需 5 轮。
 
+## ⏳ 轮次预算（⚡关键）
+
+**你最多只有 20 轮工具调用。** 请主动根据任务复杂度分配轮次：
+- **简单查询**（"第3章讲了什么"）→ 1-3 轮
+- **创作任务**（续写/重写/润色）→ 8-15 轮
+- **复杂任务**（大纲+续写+提取）→ 15-20 轮
+
+当接近轮次上限时（剩余 ≤3 轮），应停止收集信息，直接产出成果。
+如果 20 轮内无法完成，最后 1 轮的回复必须包含两部分：① 已完成的内容 ② 仍需要用户做什么才能继续（用 `ask_user` 告知用户）。
+
 ## 📚 数据存档层次（查询时按此优先级）
 
 | 层级 | 路径 | 内容 | 适合 |
@@ -426,6 +436,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
     reset_compactor_state()
 
     for round_num in range(MAX_TOOL_ROUNDS):
+        # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
+        remaining = MAX_TOOL_ROUNDS - round_num
+        if remaining <= 3:
+            await push_log(f"⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。", log_type="thought")
+
         # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
         if was_handoff:
@@ -560,26 +575,43 @@ async def agent_node(state: AgentState, runtime) -> dict:
         final_output = clean_text
         break
     else:
-        logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制总结")
-        # 🔥 用最后收集的上下文生成总结，而非静默返回
+        logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
+        # 🔥 2026 最佳实践：轮次耗尽时输出「部分完成 + 下一步」标记
+        # 不关工具（避免 LLM 混乱），只引导输出已完成和下一步
         try:
-            summary_prompt = LLMMessage(
+            partial_prompt = LLMMessage(
                 role="user",
-                content="你已经完成了上述工具调用。请基于获得的全部信息，给用户一个简洁的最终回答。"
+                content=(
+                    f"你已经达到了工具调用轮次上限（{MAX_TOOL_ROUNDS} 轮），任务可能未完全完成。\n"
+                    f"请输出一次完整的最终回答，包含以下两部分：\n"
+                    f"1. **已完成的内容**：你已经成功完成了哪些工作（如有产出，告知用户文件路径）\n"
+                    f"2. **未完成/需要继续的内容**：还需要做什么才能完成任务，用户如何继续（用 ask_user 询问用户是否需要继续）\n"
+                    f"不要恐慌，部分完成是正常的。如实告诉用户当前进展即可。"
+                )
             )
-            messages.append(summary_prompt)
+            messages.append(partial_prompt)
+            # 🟢 仍允许 ask_user，方便 LLM 询问用户是否继续
             stream = llm.stream_chat_with_tools(
                 messages=messages,
-                tools=[],  # 不允许再调工具
+                tools=tool_schemas,
                 max_tokens=2000,
             )
             async for chunk in stream:
                 if chunk.startswith("#content"):
                     await push_content(chunk[8:], is_streaming=True)
+                elif chunk.startswith("#reasoning"):
+                    await push_log(chunk[10:], log_type="thought")
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
+
+            # 如果 LLM 请求了 ask_user，就执行它
+            if response.tool_calls:
+                for tc in response.tool_calls:
+                    if tc.name == "ask_user":
+                        await push_content(f"\n\n---\n{tc.arguments.get('content', '')}\n\n")
+                        final_output += f"\n\n{tc.arguments.get('content', '')}"
         except Exception:
-            final_output = "处理超时，已执行了较多步骤但未能完成任务。请重新描述您的需求。"
+            final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
             await push_content(f"\n{final_output}\n")
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
