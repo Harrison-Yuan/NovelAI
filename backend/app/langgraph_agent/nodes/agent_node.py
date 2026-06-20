@@ -5,9 +5,9 @@
 - LLM 自主决定何时调用什么工具
 - System Prompt 中已注入项目上下文，无需预填充
 """
-
 import json
 import time
+import asyncio
 from typing import Dict, Any
 
 from langgraph.types import interrupt, Command
@@ -71,19 +71,24 @@ _STATIC_SYSTEM_PROMPT = """你是 NovelAI 智能写作助手，帮助用户创�
 - **局部修改/润色**: 用 `edit_file` — 改一段对话、修正一行文字、润色一个段落
 - edit_file 的 old_string 必须唯一匹配文件内容（含空白字符），不唯一时扩大 old_string 使其唯一
 
-## ⚡ 并行调用原则（减少轮次，降低成本）
+## ⚡ 最短路径原则（⚡关键：每轮都是钱）
 
-**你可以在一轮中同时调用多个互不依赖的工具。** 每次工具循环都是一次 LLM API 调用（成本），越少轮次越快越便宜。
+**每轮工具循环 = 一次 LLM API 调用 = 成本。越少轮次越快越便宜。**
+你的核心指标是**轮次数最小化**，而不是工具调用数最小化。
 
-以下场景必须并行调用（同一轮同时发出）：
-- **信息收集**: `read_file(L1_A) + read_file(L1_B)` — 读两章 L1 无依赖
-- **文件发现 + 读取**: `glob(chapter_00300*) + read_file(l1_index/chapter_00300.json)` — 无依赖
-- **L1缺失应急**: L1 不存在 → 直接用 `extract_chapter_l1` 一步到位（它返回的 detailed_summary 就是摘要，不要再 read_file）
-- **上下文收集**: `search(角色) + read_file(大纲)` — 搜索和文件读取无依赖
+### 🚨 硬性约束
 
-❌ 禁止的串行模式：
-- `read_file(L1) → 不存在 → read_file(Ln) → 不存在 → read_file(原文)` — 应该第一轮就并行三路
-- `extract_chapter_l1 → read_file(L1)` — extract 返回的 detailed_summary 已经是摘要，冗余
+| 规则 | 原因 |
+|------|------|
+| **同一层数据必须一轮读齐** | 读 6 章 L1 → 1 轮发 6 个 `read_file`，不 glob 确认 |
+| **不确定文件存在？直接读** | `read_file("ch00195.md")` 报错后该轮再 `extract_chapter_l1`，不要先 glob |
+| **extract 后禁止 read_file** | `extract_chapter_l1` 返回的 `detailed_summary` 就是摘要，无需再读 |
+| **写后立即提取** | `write_file + extract_chapter_l1` 同一轮 |
+
+### 反例（不可接受）
+- ❌ `glob→read_file` 链：→用 `read_file` 直接读，失败就并行 `extract`
+- ❌ 6 轮 `glob("chapters/195~200")` → 1 轮 6 个 `read_file` 完成
+- ❌ `extract_chapter_l1→read_file(L1)` → extract 的 `detailed_summary` 即答案
 
 ## 📋 最短路径原则
 
@@ -478,53 +483,72 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 "tool_calls": tool_calls_for_api,
             })
 
-            for tc in response.tool_calls:
-                tool_name = tc.name
-                tool_args = tc.arguments
-
-                if tool_name == "ask_user":
-                    content_text = tool_args.get("content", "")
-                    await push_content(f"\n\n---\n{content_text}\n\n")
-                    user_response = interrupt({
-                        "question": tool_args.get("question", ""),
-                        "content": content_text,
-                        "options": tool_args.get("options", []),
-                    })
-                    resp_text = str(user_response) if not isinstance(user_response, dict) else user_response.get("response", str(user_response))
-                    # 🔥 ask_user 中断返回后重新锚定任务（配合周期性锚点）
-                    # 🔥 回复消息必须包含问题上下文，防止短回复（如"需要"）脱离语境
-                    question_text = tool_args.get("question", "")
-                    messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
-                    messages.append(LLMMessage(role="user", content=(
-                        f"[用户回复你刚才的问题「{question_text}」]：{resp_text}"
-                    )))
-                    tool_calls_made += 1
+            # 🔥 2026 最短路径：同轮工具并行执行
+            # 将非 ask_user 的工具用 asyncio.gather 并发执行，减少总延迟
+            # ask_user 单独串行处理（interrupt 需要暂停执行）
+            parallel_tasks = []  # (index, tool_name, tool_args, tc_id)
+            for i, tc in enumerate(response.tool_calls):
+                if tc.name == "ask_user":
                     continue
+                parallel_tasks.append((i, tc.name, tc.arguments, tc.id))
 
-                # 🔥 用户可读的工具调用日志（含参数和结果）
-                tool_display = _format_tool_display(tool_name, tool_args)
-                await push_log(tool_display, log_type="tool_call", tool_name=tool_name)
-                result_text = await _execute_tool(tool_name, tool_args)
-                result_summary = _format_result_summary(result_text)
-                if result_summary:
-                    await push_log(f"  → {result_summary}", log_type="thought", tool_name=tool_name)
-                messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc.id))
+            if parallel_tasks:
+                # 并行执行所有非 ask_user 工具
+                results = await asyncio.gather(*[
+                    _execute_tool(name, args)
+                    for _, name, args, _ in parallel_tasks
+                ], return_exceptions=True)
 
-                # 🔥 输出护栏：章节文件写入后校验格式
-                if result.success and tool_name in ("write_file", "edit_file"):
-                    fp = tool_args.get("file_path", "")
-                    if "chapters/chapter_" in fp:
-                        if tool_name == "write_file":
-                            _wrote_chapter = True  # 仅全量写入触发自审
-                        written = tool_args.get("content", "")
-                        if written:
-                            first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
-                            if not first_line.startswith('#'):
-                                messages.append(LLMMessage(
-                                    role="user",
-                                    content=f"⚠️ 你写入的 {fp} 缺少 # 标题（第一行必须以 # 开头）。请立即用 edit_file 修正，在第一行添加标题，格式为 '# 章节标题'。"
-                                ))
+                # 按序处理结果（推 log + 追加到 messages）
+                for (idx, tool_name, tool_args, tc_id), result in zip(parallel_tasks, results):
+                    if isinstance(result, Exception):
+                        result_text = f"工具执行异常: {result}"
+                    else:
+                        result_text = result
 
+                    tool_display = _format_tool_display(tool_name, tool_args)
+                    await push_log(tool_display, log_type="tool_call", tool_name=tool_name)
+                    result_summary = _format_result_summary(result_text)
+                    if result_summary:
+                        await push_log(f"  → {result_summary}", log_type="thought", tool_name=tool_name)
+                    messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc_id))
+
+                    # 🔥 输出护栏：章节文件写入后校验格式
+                    if tool_name in ("write_file", "edit_file") and not isinstance(result, Exception):
+                        if not result_text.startswith("错误:"):  # _execute_tool 成功返回非"错误:"开头
+                            fp = tool_args.get("file_path", "")
+                            if "chapters/chapter_" in fp:
+                                if tool_name == "write_file":
+                                    _wrote_chapter = True
+                                written = tool_args.get("content", "")
+                                if written:
+                                    first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
+                                    if not first_line.startswith('#'):
+                                        messages.append(LLMMessage(
+                                            role="user",
+                                            content=f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。"
+                                        ))
+
+                    tool_calls_made += 1
+
+            # 串行处理 ask_user（interrupt 必须暂停执行）
+            for tc in response.tool_calls:
+                if tc.name != "ask_user":
+                    continue
+                tool_args = tc.arguments
+                content_text = tool_args.get("content", "")
+                await push_content(f"\n\n---\n{content_text}\n\n")
+                user_response = interrupt({
+                    "question": tool_args.get("question", ""),
+                    "content": content_text,
+                    "options": tool_args.get("options", []),
+                })
+                resp_text = str(user_response) if not isinstance(user_response, dict) else user_response.get("response", str(user_response))
+                question_text = tool_args.get("question", "")
+                messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
+                messages.append(LLMMessage(role="user", content=(
+                    f"[用户回复你刚才的问题「{question_text}」]：{resp_text}"
+                )))
                 tool_calls_made += 1
 
             continue
