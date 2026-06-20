@@ -514,8 +514,8 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 if result.success and tool_name in ("write_file", "edit_file"):
                     fp = tool_args.get("file_path", "")
                     if "chapters/chapter_" in fp:
-                        _wrote_chapter = True
-                        # 只有 write_file 传 content，edit_file 传 old_string/new_string
+                        if tool_name == "write_file":
+                            _wrote_chapter = True  # 仅全量写入触发自审
                         written = tool_args.get("content", "")
                         if written:
                             first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
