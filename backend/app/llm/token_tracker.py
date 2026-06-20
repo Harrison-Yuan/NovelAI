@@ -36,6 +36,9 @@ class SessionTokenStats:
     """单个会话的token统计"""
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # 🔥 细分 completion：reasoning vs content
+    reasoning_tokens: int = 0
+    content_tokens: int = 0
     # 🔥 DeepSeek 缓存统计
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
@@ -43,6 +46,13 @@ class SessionTokenStats:
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+    
+    @property
+    def reasoning_ratio(self) -> float:
+        """思考 token 占 completion 的比例 (0-100)"""
+        if self.completion_tokens <= 0:
+            return 0.0
+        return self.reasoning_tokens / self.completion_tokens * 100
     
     @property
     def cache_hit_rate(self) -> float:
@@ -58,17 +68,22 @@ class SessionTokenStats:
         return int(self.cache_hit_tokens * 0.9)
     
     def add(self, prompt_tokens: int = 0, completion_tokens: int = 0, 
-            cache_hit: int = 0, cache_miss: int = 0):
+            cache_hit: int = 0, cache_miss: int = 0,
+            reasoning_tokens: int = 0):
         """累加tokens"""
         self.prompt_tokens += prompt_tokens
         self.completion_tokens += completion_tokens
         self.cache_hit_tokens += cache_hit
         self.cache_miss_tokens += cache_miss
+        self.reasoning_tokens += reasoning_tokens
+        self.content_tokens += (completion_tokens - reasoning_tokens)
     
     def reset(self):
         """重置统计"""
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.reasoning_tokens = 0
+        self.content_tokens = 0
         self.cache_hit_tokens = 0
         self.cache_miss_tokens = 0
 
@@ -99,7 +114,7 @@ class TokenTracker:
             logger.debug(f"🎯 Token统计开始: session={session_id}")
     
     def add_tokens(self, session_id: str = None, prompt_tokens: int = 0, completion_tokens: int = 0,
-                   cache_hit: int = 0, cache_miss: int = 0):
+                   cache_hit: int = 0, cache_miss: int = 0, reasoning_tokens: int = 0):
         """
         为指定会话累加tokens
         
@@ -109,6 +124,7 @@ class TokenTracker:
             completion_tokens: 输出tokens
             cache_hit: 缓存命中 tokens
             cache_miss: 缓存未命中 tokens
+            reasoning_tokens: 思考 tokens（由 deepseek.py 用 tiktoken 估算）
         """
         # 如果没有传session_id，使用ContextVar中的当前session
         if session_id is None:
@@ -121,9 +137,9 @@ class TokenTracker:
             if session_id not in self._sessions:
                 self._sessions[session_id] = SessionTokenStats()
             
-            self._sessions[session_id].add(prompt_tokens, completion_tokens, cache_hit, cache_miss)
+            self._sessions[session_id].add(prompt_tokens, completion_tokens, cache_hit, cache_miss, reasoning_tokens)
             stats = self._sessions[session_id]
-            logger.debug(f"💰 Token累加: session={session_id}, +{prompt_tokens}/{completion_tokens}, 缓存命中率={stats.cache_hit_rate:.1f}%")
+            logger.debug(f"💰 Token累加: session={session_id}, +{prompt_tokens}/{completion_tokens}, reasoning={reasoning_tokens}, 缓存命中率={stats.cache_hit_rate:.1f}%")
     
     def get_stats(self, session_id: str) -> SessionTokenStats:
         """获取会话的token统计"""

@@ -369,6 +369,20 @@ class DeepSeekProvider(LLMProvider):
         from app.llm.response_cleaner import clean as clean_response
         accumulated_content = clean_response(accumulated_content) if accumulated_content else ""
 
+        # 🔥 Reasoning 预算统计：估算思考 token 量并上报
+        if accumulated_reasoning and session_id:
+            try:
+                import tiktoken
+                enc = tiktoken.get_encoding("cl100k_base")
+                rt = len(enc.encode(accumulated_reasoning))
+            except Exception:
+                rt = len(accumulated_reasoning) // 2  # fallback
+            get_token_tracker().add_tokens(
+                session_id,
+                prompt_tokens=0, completion_tokens=0,
+                reasoning_tokens=rt,
+            )
+
         self._stream_result = LLMResponse(
             content=accumulated_content,
             reasoning_content=accumulated_reasoning,
