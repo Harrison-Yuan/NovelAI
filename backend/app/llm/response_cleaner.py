@@ -45,3 +45,48 @@ def clean(content: str) -> str:
         content = pattern.sub(replacement, content)
     
     return content.strip()
+
+
+# ─── 虚构 tool_call 提取（DeepSeek 有时在 content 中角色扮演工具调用）───
+
+_FAKE_TC_PATTERN = re.compile(
+    r'<\s*invoke\s+name\s*=\s*"([^"]*)"\s*>\s*'
+    r'(.*?)'
+    r'<\s*/\s*invoke\s*>',
+    re.DOTALL,
+)
+
+_PARAM_PATTERN = re.compile(
+    r'<\s*parameter\s+name\s*=\s*"([^"]*)"\s+string\s*=\s*"(?:true|false)"\s*>'
+    r'([^<]*)'
+    r'<\s*/\s*parameter\s*>',
+    re.DOTALL,
+)
+
+
+def extract_fake_tool_calls(content: str) -> list:
+    """从 content 文本中提取虚构的 <tool_calls> XML，转为结构化列表
+    
+    DeepSeek 有时不用标准 function calling，而是把工具调用作为 XML 文本写入 content。
+    此函数提取这些虚构调用，转换为标准 ToolCall 格式。
+    
+    Args:
+        content: LLM 返回的原始 content（含可能的虚构 tool_call XML）
+        
+    Returns:
+        [{"id": "fake_N", "name": "glob", "arguments": {"pattern": "..."}}, ...]
+        如果没有虚构调用，返回空列表
+    """
+    calls = []
+    for idx, match in enumerate(_FAKE_TC_PATTERN.finditer(content)):
+        name = match.group(1)
+        params_block = match.group(2)
+        args = {}
+        for param in _PARAM_PATTERN.finditer(params_block):
+            args[param.group(1)] = param.group(2).strip()
+        calls.append({
+            "id": f"fake_{idx}",
+            "name": name,
+            "arguments": args,
+        })
+    return calls

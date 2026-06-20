@@ -411,9 +411,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
         # 解析响应
         if response.tool_calls:
-            # 🔥 本轮有工具调用 → 将文本回答推入时间线（而非底部内容区）
-            if round_content.strip():
-                await push_log(round_content.strip(), log_type="answer")
+            # 🔥 本轮有工具调用 → 将文本回答推入时间线
+            # 使用 response.content（已净化），不是 round_content（可能含虚构 XML）
+            display_text = (response.content or "").strip()
+            if display_text:
+                await push_log(display_text, log_type="answer")
 
             tool_calls_for_api = []
             for tc in response.tool_calls:
@@ -464,10 +466,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
             continue
 
-        # 纯文本响应 → 完成，推送最终回答
-        if round_content.strip():
-            await push_content(round_content.strip(), is_streaming=False, is_final=True)
-        final_output = response.content or ""
+        # 纯文本响应 → 推送净化后的内容（response.content 已过 response_cleaner）
+        clean_text = (response.content or "").strip()
+        if clean_text:
+            await push_content(clean_text, is_streaming=False, is_final=True)
+        final_output = clean_text
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制总结")

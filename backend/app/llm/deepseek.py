@@ -356,11 +356,18 @@ class DeepSeekProvider(LLMProvider):
                 id=tc.get("id", ""), name=tc.get("name", ""), arguments=args,
             ))
 
-        # 🔥 清理内容中的虚构 tool_call XML（模型在 content 中角色扮演 tool_calls）
-        # 仅在无真实 tool_calls 时执行 — 有真实调用时不误删
+        # 🔥 降级恢复：DeepSeek 有时不在 structured tool_calls 中返回，
+        # 而是把 <tool_calls> XML 当文本写入 content。先提取再净化。
         if not parsed_tool_calls and accumulated_content:
-            from app.llm.response_cleaner import clean as clean_response
-            accumulated_content = clean_response(accumulated_content)
+            from app.llm.response_cleaner import extract_fake_tool_calls
+            fake_calls = extract_fake_tool_calls(accumulated_content)
+            if fake_calls:
+                parsed_tool_calls = [ToolCall(id=fc["id"], name=fc["name"], arguments=fc["arguments"]) for fc in fake_calls]
+                logger.info(f"🔄 从 content 恢复 {len(parsed_tool_calls)} 个工具调用")
+
+        # 🔥 净化 content：移除虚构 XML / 推理标签 / 无意义开头
+        from app.llm.response_cleaner import clean as clean_response
+        accumulated_content = clean_response(accumulated_content) if accumulated_content else ""
 
         self._stream_result = LLMResponse(
             content=accumulated_content,
