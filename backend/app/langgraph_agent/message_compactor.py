@@ -317,11 +317,11 @@ async def compact_or_handoff(
         state.total_rounds = 0
         return messages, False
 
-    # 获取上下文窗口
+    # 获取上下文窗口（硬上限 128K — 超过此值模型质量衰减，成本失控）
     if context_length is None:
         try:
             from app.core.llm_config import llm_config
-            context_length = llm_config.get_context_length(model)
+            context_length = min(llm_config.get_context_length(model), 128_000)
         except Exception:
             context_length = 128_000
 
