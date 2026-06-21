@@ -486,10 +486,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 })
                 resp_text = str(user_response) if not isinstance(user_response, dict) else user_response.get("response", str(user_response))
                 question_text = tool_args.get("question", "")
-                messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
+                # 🔥 问答关系优先：用户回复紧贴 assistant 问题，任务锚点最后（recency bias）
                 messages.append(LLMMessage(role="user", content=(
                     f"[用户回复你刚才的问题「{question_text}」]：{resp_text}"
                 )))
+                messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
                 tool_calls_made += 1
 
             continue
