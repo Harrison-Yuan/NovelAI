@@ -58,6 +58,14 @@ class WorldBibleSyncService:
         """批量同步多个章节"""
         for item in chapter_data_list:
             await self.sync_from_l1(item["chapter_id"], item["l1_data"])
+
+    def sync_style_only(self, l1_data: Dict[str, Any], chapter_order: int):
+        """仅同步文风特征（轻量调用，不触发完整 L1 同步）"""
+        style_features = l1_data.get("style_features", {})
+        if not style_features:
+            return
+        self.l1_storage.save_style_features(style_features, chapter_order)
+        logger.info(f"   ✅ WB style 同步: 第{chapter_order}章")
     
     # ==================== 角色同步 ====================
 

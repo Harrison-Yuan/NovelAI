@@ -229,6 +229,20 @@ class L1ExtractedStorage:
             items.append(item)
         self.save_worldbuilding(items)
 
+    # ==================== 文风特征 ====================
+
+    def save_style_features(self, features: Dict[str, Any], chapter_order: int):
+        """增量保存文风特征（追加到数组中）"""
+        styles = self._load_json("style", [])
+        styles.append({
+            "chapter_order": chapter_order,
+            "features": features,
+            "extracted_at": datetime.now().isoformat(),
+        })
+        if len(styles) > 20:
+            styles = styles[-20:]
+        self._save_json("style", styles)
+
     # ==================== 内部工具 ====================
 
     def _load_json(self, name: str, default: Any) -> Any:

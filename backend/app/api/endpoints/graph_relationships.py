@@ -28,7 +28,7 @@ async def get_chapters_with_graph(
     
     try:
         # 获取 KùzuDB 客户端
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         # 查询所有有事件节点的章节
         chapters_query = """
@@ -140,7 +140,7 @@ async def get_graph_relationships(
     
     try:
         # 获取 KùzuDB 客户端
-        kuzu_client = await get_kuzu_client(work_id)
+        kuzu_client = await get_kuzu_client()
         
         nodes = []
         edges = []

@@ -12,7 +12,7 @@ LN 向量索引 - 以 L1/Ln 为核心数据源
 import json
 import hashlib
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime
 
 from app.core.logging_config import get_logger

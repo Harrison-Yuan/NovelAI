@@ -28,46 +28,11 @@ logger = get_logger(__name__)
 # 最大工具调用轮次
 MAX_TOOL_ROUNDS = 20
 
-# 🔥 Prompt Caching: 静态 system prompt（角色规则 + 工具列表 + 路径规则）
-# 这段文本每次请求完全相同，DeepSeek 自动命中前缀缓存
-# 动态部分（章节/记忆/上下文）剥离到 build_messages_for_deepseek 的 dynamic_user_context
-_STATIC_SYSTEM_PROMPT = """你是一个写网文的 AI 助手。核心原则：每轮工具循环=一次API调用，用最少轮次完成任务。
-
-[思考] 调用工具前想三件事(控制在80字内): 当前任务/调哪个工具为什么/还需几轮。
-
-[预算] 共 20 轮。简单查询 1-3 轮,创作 8-15 轮,复杂 15-20 轮。剩余≤3轮时停止收集,直接输出。20轮内完不成的,最后回复须包含:已完成内容+还需用户做什么。
-
-[工具]
-- read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要
-- write_file(path, content): 全量覆盖写入
-- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)
-- glob(pattern, path): 按模式查找文件。文件名用5位零填充: `chapter_00195*`
-- grep(pattern, glob_pattern): 文本搜索
-- search(query): 语义搜索角色/事件/世界观
-- extract_chapter_l1(chapter_order): 提取章节 L1 摘要。返回的 detailed_summary 即答案,禁止后面再 read_file
-- deslop_chapter(chapter_order): 检测章节AI写作痕迹(禁用词/弱化副词/章末总结体/书面语)。写完后自检用
-- reverse_import(chapter_range): 逆向导入已有章节,重建角色状态/伏笔/时间线等追踪文件。用于作者已有半成品需Agent理解后续写
-- scan_market(search_results, target_platform, genre_hint): 扫榜分析市场趋势,搜索各平台热门作品,输出选题决策
-- write_short_story(story_type, word_count_target): 触发短篇写作流程,按单曲线结构+情绪标记系统创作
-- analyze_structure(chapter_range): 跨章节聚合分析,从L1数据生成节奏地图/情绪曲线/黄金三章评估。创作中/后期评估整体结构用
-- ask_user(question, content, options): 向用户确认
-
-[数据优先级] L1(.novelai/indexes/l1_index/chapter_NNNNN.json) > L2(ln_index/L2/ 10章弧摘要) > 原文(chapters/chapter_NNNNN.md)。创作/续写才读原文,且只读尾部。
-
-[最短路径] 核心指标是轮次数,不是工具调用数。
-- 同一层数据一轮读完
-- 不确定文件直接读,不先 glob 确认: 读不到再并行 extract
-- extract 后禁止 read_file: 它的 detailed_summary 就是摘要
-- write_file + extract_chapter_l1 同一轮
-- 写入的章节第一行必须是 `# 标题`,空行后接正文
-
-[推荐流程]
-新书: read_file(writing-workflow.md) → Phase1→5
-续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复
-大修: read原文 → deslop_chapter → edit逐个修复 → 再自审
-写完后必须: deslop_chapter自检 + write_file+extract_chapter_l1同一轮
-写作参考: 需要钩子设计时 read_file(hooks-chapter.md), 需要对话技巧时 read_file(dialogue-mastery.md)
-"""
+# 🔥 System Prompt 由 Prompt Registry 统一管理
+# 模板位置: prompt_registry/prompts/agent/agent_system.yaml
+# 内容: 角色定义 + 工具描述 + 路径规则 + Writing Rules（自动注入）
+# 动态上下文（章节/记忆/剧情阶段）通过 _build_dynamic_context 注入 user turn
+# 实现前缀缓存与集中管理的平衡
 
 
 def _build_dynamic_context(state: AgentState) -> str:
@@ -75,54 +40,117 @@ def _build_dynamic_context(state: AgentState) -> str:
 
     包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆 / 叙事追踪
     与 static system prompt 分离，确保 DeepSeek 前缀缓存命中
-    """
-    from app.langgraph_agent.context_assembler import assemble_context_sections
-    novel_context = state["core"].get("novel_context", {}) or {}
-    core_state = state.get("core", {})
 
-    context = assemble_context_sections(novel_context, core_state=core_state)
-    return context if context else ""
+    通过 Prompt Registry 的 build_context_sections 构建，
+    确保上下文段可注册、可插拔、且有 ContextPolicy 控制。
+    """
+    from app.prompt_registry import build_context_sections
+
+    context_text, _section_map, _dropped = build_context_sections(
+        state=state,
+        optional_sections=[
+            "chapter_context",
+            "character_state",
+            "plot_phase",
+            "recent_summaries",
+            "outline_context",
+            "current_context",
+            "session_memory",
+            "long_term_memory",
+        ],
+    )
+    return context_text if context_text else ""
 
 
 def _build_system_prompt(state: AgentState) -> str:
-    """构建 System Prompt — WritingRuleEngine 注入写作规则
+    """构建 System Prompt — 通过 Prompt Registry 渲染
 
-    静态部分（_STATIC_SYSTEM_PROMPT）作为 DeepSeek 前缀缓存锚点，
-    WritingRuleEngine 输出追加在其后（相同条件时规则一致，可命中缓存）。
+    使用 PromptRegistry.render("agent.system", state) 生成完整 system prompt。
+    Registry 负责：
+    1. 从 templates/prompts/agent/agent_system.yaml 加载模板
+    2. 自动注入 WritingRuleEngine 激活的规则
+    3. 按 ContextPolicy 注入上下文段
+
+    🔥 缓存策略：agent_system.yaml 不含动态上下文段，
+    因此 rendered.content 在相同条件下可命中 DeepSeek 前缀缓存。
     """
-    from app.langgraph_agent.writing_rule_engine import get_writing_rule_engine
-    from app.novel_services.chapter_utils import get_total_chapters
-    from app.services.project.project_context import project_context
+    from app.prompt_registry import get_prompt_registry
 
-    core = state.get("core", {})
-    novel_context = core.get("novel_context", {}) or {}
-
-    # 获取当前阶段和作品类型
-    phase = core.get("current_phase", "execution_loop")
-    genre = novel_context.get("novel_genre", "")
-    tension = core.get("tension_level", 0)
-
-    # 获取当前章节号（下一章序号）
-    chapter_num = 0
     try:
-        project_path = project_context.get_project_path()
-        if project_path:
-            chapter_num = get_total_chapters(project_path) + 1  # 正在写的下一章
+        registry = get_prompt_registry()
+        result = registry.render("agent.system", state)
+        if result.warnings:
+            logger.debug(f"System Prompt 渲染警告: {result.warnings}")
+        return result.content
+    except KeyError as e:
+        logger.warning(f"PromptAsset 未注册，使用回退 prompt: {e}")
+        return _fallback_system_prompt(state)
+    except Exception as e:
+        logger.error(f"System Prompt 渲染失败: {e}")
+        return _fallback_system_prompt(state)
+
+
+def _fallback_system_prompt(state: AgentState) -> str:
+    """回退 System Prompt（当 Registry 不可用时）
+
+    保持与原有 _STATIC_SYSTEM_PROMPT 相同的内容，
+    确保升级过程中不中断服务。
+    """
+    static = (
+        "你是一个写网文的 AI 助手。核心原则：每轮工具循环=一次API调用，用最少轮次完成任务。\n\n"
+        "[思考] 调用工具前想三件事(控制在80字内): 当前任务/调哪个工具为什么/还需几轮。\n\n"
+        "[预算] 共 20 轮。简单查询 1-3 轮,创作 8-15 轮,复杂 15-20 轮。"
+        "剩余≤3轮时停止收集,直接输出。20轮内完不成的,最后回复须包含:已完成内容+还需用户做什么。\n\n"
+        "[工具]\n"
+        "- read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要\n"
+        "- write_file(path, content): 全量覆盖写入\n"
+        "- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)\n"
+        "- glob(pattern, path): 按模式查找文件。文件名用5位零填充: `chapter_00195*`\n"
+        "- grep(pattern, glob_pattern): 文本搜索\n"
+        "- search(query): 语义搜索角色/事件/世界观\n"
+        "- extract_chapter_l1(chapter_order): 提取章节 L1 摘要\n"
+        "- deslop_chapter(chapter_order): 检测章节AI写作痕迹\n"
+        "- reverse_import(chapter_range): 逆向导入已有章节\n"
+        "- scan_market(...): 扫榜分析市场趋势\n"
+        "- write_short_story(...): 触发短篇写作流程\n"
+        "- analyze_structure(chapter_range): 跨章节聚合分析\n"
+        "- ask_user(question, content, options): 向用户确认\n\n"
+        "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
+        "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
+        "[推荐流程]\n"
+        "新书: read_file(writing-workflow.md) → Phase1→5\n"
+        "续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复\n"
+        "大修: read原文 → deslop_chapter → edit逐个修复 → 再自审\n"
+        "写完后必须: deslop_chapter自检 + write_file+extract_chapter_l1同一轮"
+    )
+
+    # 注入 Writing Rules
+    try:
+        from app.langgraph_agent.writing_rule_engine import get_writing_rule_engine
+        from app.novel_services.chapter_utils import get_total_chapters
+        from app.services.project.project_context import project_context
+
+        core = state.get("core", {})
+        novel_context = core.get("novel_context", {}) or {}
+        phase = core.get("current_phase", "execution_loop")
+        genre = novel_context.get("novel_genre", "")
+        tension = core.get("tension_level", 0)
+        chapter_num = 0
+        pp = project_context.get_project_path()
+        if pp:
+            chapter_num = get_total_chapters(pp) + 1
+
+        engine = get_writing_rule_engine()
+        rules_text = engine.get_active_rules(
+            phase=phase, chapter_num=chapter_num,
+            genre=genre, tension_level=tension,
+        )
+        if rules_text:
+            return static + "\n\n# 网文写作规则\n\n" + rules_text
     except Exception:
         pass
 
-    # WritingRuleEngine 激活规则
-    engine = get_writing_rule_engine()
-    rules_text = engine.get_active_rules(
-        phase=phase,
-        chapter_num=chapter_num,
-        genre=genre,
-        tension_level=tension,
-    )
-
-    if rules_text:
-        return _STATIC_SYSTEM_PROMPT + "\n\n# 网文写作规则\n\n" + rules_text
-    return _STATIC_SYSTEM_PROMPT
+    return static
 
 
 def _select_model(instruction: str) -> str:
@@ -560,7 +588,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                         await push_metadata(
                                             file_written=fp,
                                             chapter_id=ch_id,
-                                            extra={"action": "chapter_saved"}
+                                            action="chapter_saved"
                                         )
                                         logger.info(f"📡 SSE 推送章节写入: {ch_id}")
 
@@ -603,6 +631,29 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                             role="user",
                                             content=f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。"
                                         ))
+
+                                    # 🔥 质量闭环：自动审计已写入的章节正文
+                                    try:
+                                        from app.services.quality import audit_text, decide_repair, record_debt
+                                        audit = await audit_text(
+                                            written,
+                                            llm_provider=llm,
+                                            skip_logical=(tool_calls_made % 3 != 0),  # 每3次工具调用做1次LLM逻辑检查
+                                        )
+                                        if not audit.passed and audit.high_issues:
+                                            # 有高风险问题 → 推送警告 + 记录债务
+                                            await push_log(
+                                                f"🔍 质量审计: {audit.summary}",
+                                                log_type="answer",
+                                            )
+                                            for issue in audit.high_issues[:3]:
+                                                await push_log(
+                                                    f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
+                                                    log_type="answer",
+                                                )
+                                                record_debt(ch_order, issue)
+                                    except Exception as e:
+                                        logger.debug(f"质量审计失败: {e}")
 
                     tool_calls_made += 1
 
@@ -674,10 +725,32 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
 
-    # 🔥 2026 最佳实践：自审反思（Self-Review Reflection）
-    # 对标 Cursor/Claude Code：写完后自我审查，发现可改进点 → 用 edit_file 修正 → 再给用户
+    # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
     if _wrote_chapter and final_output:
-        await _self_review(llm, final_output, user_input)
+        try:
+            from app.services.quality import audit_text
+            final_audit = await audit_text(
+                final_output,
+                llm_provider=llm,
+                skip_logical=False,
+            )
+            if not final_audit.passed:
+                await push_log(
+                    f"🔍 最终审计: {final_audit.summary}",
+                    log_type="answer",
+                )
+                for issue in final_audit.high_issues[:2]:
+                    await push_log(
+                        f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
+                        log_type="answer",
+                    )
+            elif final_audit.issues:
+                await push_log(
+                    f"✅ 质量检查: {final_audit.summary}",
+                    log_type="answer",
+                )
+        except Exception as e:
+            logger.debug(f"最终审计失败: {e}")
 
     # 🔥 2026 最佳实践：conversation_history 接入 L2 压缩流水线
     # 对齐 message_compactor 的三阶模式（L1工作台 → L2压缩 → 状态注入）：

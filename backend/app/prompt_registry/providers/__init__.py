@@ -1,0 +1,81 @@
+"""上下文段提供者 - 从 state 中提取各类上下文信息
+
+每个提供者是一个纯函数，接收 AgentState 返回格式化的字符串。
+异常时返回空字符串，不中断整体渲染流程。
+"""
+
+from app.prompt_registry.providers.builtin import (
+    chapter_context_section,
+    character_state_section,
+    plot_phase_section,
+    recent_summaries_section,
+    outline_context_section,
+    current_context_section,
+    session_memory_section,
+    long_term_memory_section,
+    quality_debt_section,
+)
+
+# 所有内置上下文段的注册列表
+# 格式: [(section_id, builder_fn), ...]
+# 顺序即为渲染时的注入顺序
+BUILTIN_SECTIONS: list[tuple[str, callable]] = [
+    ("chapter_context", chapter_context_section),
+    ("character_state", character_state_section),
+    ("plot_phase", plot_phase_section),
+    ("recent_summaries", recent_summaries_section),
+    ("outline_context", outline_context_section),
+    ("current_context", current_context_section),
+    ("quality_debt", quality_debt_section),
+    ("session_memory", session_memory_section),
+    ("long_term_memory", long_term_memory_section),
+]
+
+
+def build_context_sections(
+    state: dict,
+    required_sections: list[str] | None = None,
+    optional_sections: list[str] | None = None,
+) -> tuple[str, dict[str, str], list[str]]:
+    """聚合上下文段
+
+    Args:
+        state: AgentState 字典
+        required_sections: 必须注入的 section_id 列表（无数据时标记警告）
+        optional_sections: 可选注入的 section_id 列表（无数据时静默跳过）
+
+    Returns:
+        (合并后的上下文文本, {section_id: 文本}, 被跳过的 section_id 列表)
+    """
+    if required_sections is None:
+        required_sections = []
+    if optional_sections is None:
+        optional_sections = []
+
+    section_map = {sid: fn for sid, fn in BUILTIN_SECTIONS}
+    active_ids = set(required_sections + optional_sections)
+    result: dict[str, str] = {}
+    dropped: list[str] = []
+
+    for section_id in BUILTIN_SECTIONS:
+        sid = section_id[0]
+        fn = section_id[1]
+        if sid not in active_ids:
+            continue
+
+        try:
+            text = fn(state)
+            if text:
+                result[sid] = text
+            else:
+                if sid in required_sections:
+                    dropped.append(sid)
+                # optional 的静默跳过
+        except Exception:
+            if sid in required_sections:
+                dropped.append(sid)
+
+    # 按注册顺序拼接
+    ordered_texts = [result[sid] for sid, _ in BUILTIN_SECTIONS if sid in result]
+    merged = "\n".join(ordered_texts)
+    return merged, result, dropped
