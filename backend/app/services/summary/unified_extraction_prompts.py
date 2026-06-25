@@ -285,6 +285,15 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - focus可多选，按主次排序
 - 用于后续续写时保持风格一致
 
+### 7. 情绪引擎（对标 oh-story 情绪模块分析）
+
+**emotional_engine**: 本章的情绪驱动力分析（用于续写时保持情绪一致）
+- core_emotion: 核心情绪（爽感释放/紧张好奇/意难平/治愈满足/愤怒复仇）
+- intensity: 情绪强度（1-10，1=平淡，10=极致）
+- trigger_pattern: 触发模式（一句话概括本章的情绪触发方式，如"身份压制→暗中布局→当众打脸→全场震惊"）
+- emotion_curve: 情绪曲线方向（上升/下降/波动/持平）
+- reader_hook: 读者留存钩子（一句话概括本章为什么让读者想继续看下去）
+
 ## 输出格式
 
 严格JSON，平铺结构，不要嵌套过深：
@@ -434,6 +443,13 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
     "focus": ["心理描写", "日常生活"],
     "tone": "温馨",
     "pace": "中节奏"
+  }},
+  "emotional_engine": {{
+    "core_emotion": "紧张好奇",
+    "intensity": 7,
+    "trigger_pattern": "高考失利→好友鼓励→对手挑衅→决心参加武者考核",
+    "emotion_curve": "波动",
+    "reader_hook": "罗峰能否在武者考核中逆袭成功"
   }}
 }}
 ```
