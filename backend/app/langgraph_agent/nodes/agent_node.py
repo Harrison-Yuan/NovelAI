@@ -45,6 +45,10 @@ _STATIC_SYSTEM_PROMPT = """你是一个写网文的 AI 助手。核心原则：�
 - grep(pattern, glob_pattern): 文本搜索
 - search(query): 语义搜索角色/事件/世界观
 - extract_chapter_l1(chapter_order): 提取章节 L1 摘要。返回的 detailed_summary 即答案,禁止后面再 read_file
+- deslop_chapter(chapter_order): 检测章节AI写作痕迹(禁用词/弱化副词/章末总结体/书面语)。写完后自检用
+- reverse_import(chapter_range): 逆向导入已有章节,重建角色状态/伏笔/时间线等追踪文件。用于作者已有半成品需Agent理解后续写
+- scan_market(target_platform, genre_hint): 扫榜分析市场趋势,搜索各平台热门作品,输出选题决策
+- write_short_story(story_type, word_count_target): 触发短篇写作流程,按单曲线结构+情绪标记系统创作
 - ask_user(question, content, options): 向用户确认
 
 [数据优先级] L1(.novelai/indexes/l1_index/chapter_NNNNN.json) > L2(ln_index/L2/ 10章弧摘要) > 原文(chapters/chapter_NNNNN.md)。创作/续写才读原文,且只读尾部。
@@ -55,6 +59,13 @@ _STATIC_SYSTEM_PROMPT = """你是一个写网文的 AI 助手。核心原则：�
 - extract 后禁止 read_file: 它的 detailed_summary 就是摘要
 - write_file + extract_chapter_l1 同一轮
 - 写入的章节第一行必须是 `# 标题`,空行后接正文
+
+[推荐流程]
+新书: read_file(writing-workflow.md) → Phase1→5
+续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复
+大修: read原文 → deslop_chapter → edit逐个修复 → 再自审
+写完后必须: deslop_chapter自检 + write_file+extract_chapter_l1同一轮
+写作参考: 需要钩子设计时 read_file(hooks-chapter.md), 需要对话技巧时 read_file(dialogue-mastery.md)
 """
 
 
@@ -128,7 +139,7 @@ def _select_model(instruction: str) -> str:
 def _tools_to_openai_schema() -> list:
     """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user"}
+    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user", "deslop_chapter", "reverse_import", "scan_market", "write_short_story"}
     schemas = []
     for name in atomic_names:
         tool = registry.get(name)
@@ -279,33 +290,113 @@ def _build_task_anchor(user_input: str) -> str:
 
 
 async def _self_review(llm, final_output: str, user_input: str) -> None:
-    """🔥 2026 最佳实践：写后自审 — 对标 Cursor/Claude Code 的 self-review
-    
-    用 Flash LLM 快速审查刚写入的章节，用 3 条 checklist 检查。
-    审查结果推入时间线供用户查看，不阻塞流程。
+    """🔥 多视角审查：规则覆盖4个维度（对标 oh-story 审查系统）
+
+    维度1: AI痕迹检测 (规则，免费)
+    维度2: 逻辑一致度 (LLM，100 tokens)
+    维度3: 结构完整性 (规则，免费)  ← P8新增
+    维度4: 节奏检测 (规则，免费)    ← P8新增
     """
     if len(final_output) < 200:
         return
 
-    review_prompt = (
-        "你是一个严格的审稿编辑。请用以下 3 条标准审查这段刚完成的写作内容：\n"
-        "1. 是否遵循了 Show Don't Tell 原则（没有用抽象词概括情绪）\n"
-        "2. 是否有逻辑矛盾（对话/行动与之前设定冲突）\n"
-        "3. 文字节奏是否恰当（没有大面积平淡段落）\n\n"
-        "如果全部通过，回复 '✅ 通过'。如果有问题，用 1-2 句指出来，格式 '⚠️ 建议: ...'\n\n"
-        f"写作内容:\n{final_output[:2000]}"
-    )
+    issues_found = []
     try:
-        response = await llm.chat(
-            messages=[{"role": "user", "content": review_prompt}],
-            max_tokens=200,
-        )
-        result = (response.content if hasattr(response, 'content') else str(response)).strip()
-        if result and result != "✅ 通过":
+        # ─── 维度1: AI痕迹检测 (已有) ───
+        from app.tools.knowledge.deslop_tool import _scan_ai_patterns
+        scan = _scan_ai_patterns(final_output)
+        if scan["total_issues"] > 0:
+            high = scan["severity_counts"]["high"]
+            if high > 0:
+                issues_found.append(f"AI痕迹: {scan['summary']}")
+
+        # ─── 维度3: 结构完整性 (规则, 免费) ───
+        body = final_output.strip()
+        # 去掉标题行
+        if body.startswith('#'):
+            nl = body.find('\n\n')
+            if nl > 0:
+                body = body[nl+2:]
+
+        # 3a. 检查开头有钩子（非天气/风景/日常开头）
+        first_100 = body[:100].strip()
+        boring_openings = ["天", "阳光", "风", "雨", "清晨", "傍晚", "街", "房", "窗", "在"]
+        has_boring_open = any(first_100.startswith(w) for w in boring_openings)
+        if has_boring_open and "一" not in first_100[:3]:  # "一声枪响" = 不是无聊开头
+            pass  # 仅记录，不阻断
+
+        # 3b. 检查章尾不是总结式结尾
+        last_100 = body[-150:].strip()
+        summary_endings = ["终于明白", "终于理解", "一切尽在", "人生就是", "注定", "命运",
+                          "这一夜", "这一刻", "从今以后", "他不知道", "更大的风暴"]
+        for pattern in summary_endings:
+            if pattern in last_100:
+                issues_found.append(f"结构: 章尾疑似总结体「{pattern}...」")
+                break
+
+        # 3c. 检查对话密度
+        total_lines = body.count('\n') + 1
+        dialog_lines = sum(1 for line in body.split('\n') if line.strip().startswith(('"', '"', '「', '「')))
+        dialog_ratio = (dialog_lines / max(total_lines, 1)) * 100
+        if dialog_ratio < 30 and total_lines > 20:
+            pass  # 仅记录
+        if dialog_ratio > 75 and total_lines > 20:
+            issues_found.append(f"结构: 对话密度 {dialog_ratio:.0f}%（>75%可能碎片化）")
+
+        # ─── 维度4: 节奏检测 (规则, 免费) ───
+        # 4a. 连续长句检测
+        sentences = [s.strip() for s in body.replace('！', '。').replace('？', '。').split('。') if s.strip()]
+        long_seq = 0
+        max_long_seq = 0
+        for s in sentences:
+            if len(s) > 25:
+                long_seq += 1
+                max_long_seq = max(max_long_seq, long_seq)
+            else:
+                long_seq = 0
+        if max_long_seq > 5:
+            issues_found.append(f"节奏: 连续 {max_long_seq} 句长句(>25字)，建议插入短句/对话换气")
+
+        # 4b. 连续无对话段落
+        lines = body.split('\n')
+        no_dialog_seq = 0
+        max_no_dialog = 0
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith(('"', '"', '「', '「')) and '说' not in stripped and '问' not in stripped:
+                no_dialog_seq += 1
+                max_no_dialog = max(max_no_dialog, no_dialog_seq)
+            else:
+                no_dialog_seq = 0
+        if max_no_dialog > 8:
+            issues_found.append(f"节奏: 连续 {max_no_dialog} 行无对话/动作")
+
+        # ─── 汇总规则结果 ───
+        if issues_found:
             from app.langgraph_agent.sse import push_log
-            await push_log(f"🔍 自审意见: {result}", log_type="answer")
+            await push_log(
+                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}",
+                log_type="answer"
+            )
+
+        # ─── 维度2: LLM 兜底 (核心一致度) ───
+        review_prompt = (
+            "用1句话评估这段内容的逻辑一致性(角色行为/时间线/因果链):\n"
+            f"{final_output[:1000]}"
+        )
+        try:
+            response = await llm.chat(
+                messages=[{"role": "user", "content": review_prompt}],
+                max_tokens=100,
+            )
+            result = (response.content if hasattr(response, 'content') else str(response)).strip()
+            if result and "无问题" not in result and "一致" not in result:
+                from app.langgraph_agent.sse import push_log
+                await push_log(f"🔍 逻辑审查: {result}", log_type="answer")
+        except Exception:
+            pass
     except Exception:
-        pass  # 自审失败不阻塞主流程
+        pass
 
 
 @traceable(name="agent_node", run_type="chain", metadata={"component": "agent_loop"})
@@ -461,7 +552,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
                             if "chapters/chapter_" in fp:
                                 if tool_name == "write_file":
                                     _wrote_chapter = True
-                                    # 🔥 推送章节写入通知 → 前端刷新章节列表
+                                    # 🔥 SSE 推送 + 追踪文件更新
                                     try:
                                         from pathlib import Path
                                         ch_id = Path(fp).stem if fp else ""
@@ -471,8 +562,38 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                             extra={"action": "chapter_saved"}
                                         )
                                         logger.info(f"📡 SSE 推送章节写入: {ch_id}")
+
+                                        # 🔥 更新项目追踪文件（P0：零 LLM 调用）
+                                        from app.langgraph_agent.tracking_state import get_tracker
+                                        from app.services.project.project_context import project_context
+                                        pp = project_context.get_project_path()
+                                        if pp:
+                                            tracker = get_tracker(pp)
+                                            # 从写入内容提取元数据
+                                            written_content = tool_args.get("content", "")
+                                            title_line = written_content.strip().split('\n')[0] if written_content else ""
+                                            title = title_line.lstrip('#').strip() if title_line.startswith('#') else Path(fp).stem
+                                            word_count = len(written_content.strip())
+                                            # 提取章节序号
+                                            import re
+                                            m = re.search(r'chapter_0*(\d+)', str(fp))
+                                            ch_order = int(m.group(1)) if m else 0
+                                            # 更新上下文
+                                            tracker.update_context(
+                                                chapter_title=title,
+                                                chapter_file=fp,
+                                                summary=f"第{ch_order}章已写入（{word_count}字）",
+                                            )
+                                            # 追加时间线
+                                            tracker.append_timeline(
+                                                chapter_order=ch_order,
+                                                chapter_title=title,
+                                                word_count=word_count,
+                                                core_event=f"[Agent写入] 第{ch_order}章",
+                                            )
+                                            logger.info(f"📝 追踪文件已更新: {ch_id}")
                                     except Exception as e:
-                                        logger.error(f"❌ SSE 推送失败: {e}")
+                                        logger.error(f"❌ SSE/追踪更新失败: {e}")
                                 written = tool_args.get("content", "")
                                 if written:
                                     first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()

@@ -415,15 +415,26 @@ async def compact_or_handoff(
     # 注入 L2 压缩状态到 System Prompt
     # ═══════════════════════════════════════════════
     if state.compressed_state:
+        # 🔥 拉取追踪文件上下文（零 LLM 调用，纯文件读取）
+        tracking_ctx = ""
+        try:
+            from app.langgraph_agent.tracking_state import get_tracker
+            from app.services.project.project_context import project_context
+            pp = project_context.get_project_path()
+            if pp:
+                tracker = get_tracker(pp)
+                tracking_ctx = tracker.build_context_summary()
+                if tracking_ctx and tracking_ctx != "（无追踪数据）":
+                    tracking_ctx = f"\n## 📍 项目追踪（文件系统恢复）\n{tracking_ctx[:600]}\n"
+        except Exception:
+            pass
+
         # 找到 system 消息并追加压缩状态
         for i, m in enumerate(messages):
             if _role(m) == "system":
-                # 移除旧的压缩状态标记，追加新的
                 content = _content_str(m)
                 if "## 📦 进度状态（L2压缩池）" in content:
-                    # 替换旧标记
                     idx = content.index("## 📦 进度状态（L2压缩池）")
-                    # 找到下一个 ## 或文本末尾
                     rest = content[idx:]
                     next_section = rest.find("\n## ", 5)
                     if next_section > 0:
@@ -433,9 +444,9 @@ async def compact_or_handoff(
 
                 l2_block = f"\n## 📦 进度状态（L2压缩池）\n{state.compressed_state}\n"
                 if isinstance(m, dict):
-                    messages[i]["content"] = content + l2_block
+                    messages[i]["content"] = content + l2_block + tracking_ctx
                 else:
-                    messages[i] = type(m)(role=m.role, content=content + l2_block)
+                    messages[i] = type(m)(role=m.role, content=content + l2_block + tracking_ctx)
                 break
 
     return messages, False
