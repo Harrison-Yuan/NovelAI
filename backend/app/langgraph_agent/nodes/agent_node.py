@@ -19,7 +19,7 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_model
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
-from app.langgraph_agent.sse import push_content, push_log
+from app.langgraph_agent.sse import push_content, push_log, push_metadata
 from app.langgraph_agent.message_compactor import compact_or_handoff, truncate_tool_result, reset_compactor_state, get_compactor_state
 from app.core.logging_config import get_logger
 
@@ -461,6 +461,18 @@ async def agent_node(state: AgentState, runtime) -> dict:
                             if "chapters/chapter_" in fp:
                                 if tool_name == "write_file":
                                     _wrote_chapter = True
+                                    # 🔥 推送章节写入通知 → 前端刷新章节列表
+                                    try:
+                                        # 从 fp 提取 chapter_id
+                                        from pathlib import Path
+                                        ch_id = Path(fp).stem if fp else ""
+                                        await push_metadata(
+                                            file_written=fp,
+                                            chapter_id=ch_id,
+                                            extra={"action": "chapter_saved"}
+                                        )
+                                    except Exception:
+                                        pass
                                 written = tool_args.get("content", "")
                                 if written:
                                     first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()

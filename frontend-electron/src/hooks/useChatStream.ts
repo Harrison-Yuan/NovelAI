@@ -114,6 +114,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
         console.log('[SSE] Metadata event:', metadataEvent.metadata)
 
+        // 🔥 章节写入通知 → 刷新章节列表
+        if (metadataEvent.metadata?.action === "chapter_saved" && metadataEvent.metadata?.chapter_id) {
+          import('@/stores/novel.store').then(({ useNovelStore }) => {
+            useNovelStore.getState().refreshChapterList()
+            console.log('[SSE] Chapter saved, refreshing list:', metadataEvent.metadata?.chapter_id)
+          })
+        }
+
         // 如果消息未初始化，先初始化
         if (!messageIdRef.current) {
           messageIdRef.current = `msg_${Date.now()}`
