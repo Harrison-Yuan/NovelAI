@@ -463,7 +463,6 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                     _wrote_chapter = True
                                     # 🔥 推送章节写入通知 → 前端刷新章节列表
                                     try:
-                                        # 从 fp 提取 chapter_id
                                         from pathlib import Path
                                         ch_id = Path(fp).stem if fp else ""
                                         await push_metadata(
@@ -471,8 +470,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                             chapter_id=ch_id,
                                             extra={"action": "chapter_saved"}
                                         )
-                                    except Exception:
-                                        pass
+                                        logger.info(f"📡 SSE 推送章节写入: {ch_id}")
+                                    except Exception as e:
+                                        logger.error(f"❌ SSE 推送失败: {e}")
                                 written = tool_args.get("content", "")
                                 if written:
                                     first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
