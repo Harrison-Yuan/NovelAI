@@ -47,8 +47,9 @@ _STATIC_SYSTEM_PROMPT = """你是一个写网文的 AI 助手。核心原则：�
 - extract_chapter_l1(chapter_order): 提取章节 L1 摘要。返回的 detailed_summary 即答案,禁止后面再 read_file
 - deslop_chapter(chapter_order): 检测章节AI写作痕迹(禁用词/弱化副词/章末总结体/书面语)。写完后自检用
 - reverse_import(chapter_range): 逆向导入已有章节,重建角色状态/伏笔/时间线等追踪文件。用于作者已有半成品需Agent理解后续写
-- scan_market(target_platform, genre_hint): 扫榜分析市场趋势,搜索各平台热门作品,输出选题决策
+- scan_market(search_results, target_platform, genre_hint): 扫榜分析市场趋势,搜索各平台热门作品,输出选题决策
 - write_short_story(story_type, word_count_target): 触发短篇写作流程,按单曲线结构+情绪标记系统创作
+- analyze_structure(chapter_range): 跨章节聚合分析,从L1数据生成节奏地图/情绪曲线/黄金三章评估。创作中/后期评估整体结构用
 - ask_user(question, content, options): 向用户确认
 
 [数据优先级] L1(.novelai/indexes/l1_index/chapter_NNNNN.json) > L2(ln_index/L2/ 10章弧摘要) > 原文(chapters/chapter_NNNNN.md)。创作/续写才读原文,且只读尾部。
@@ -139,7 +140,7 @@ def _select_model(instruction: str) -> str:
 def _tools_to_openai_schema() -> list:
     """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user", "deslop_chapter", "reverse_import", "scan_market", "write_short_story"}
+    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user", "deslop_chapter", "reverse_import", "scan_market", "write_short_story", "analyze_structure"}
     schemas = []
     for name in atomic_names:
         tool = registry.get(name)
