@@ -10,7 +10,80 @@ Prompt Registry 类型定义
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Protocol, Type
+from typing import Any, Dict, List, Literal, Optional, Protocol, Type
+
+
+# ═══════════════════════════════════════════════════════════
+# StructuredIntent — 结构化意图（Intent Parser 输出）
+# ═══════════════════════════════════════════════════════════
+
+# 任务类型分类
+TaskType = Literal[
+    "chapter_write",        # 写新章节
+    "chapter_rewrite",      # 重写已有章节
+    "chapter_edit",         # 编辑/润色已有章节
+    "chapter_continue",     # 续写（衔接上一章）
+    "chapter_review",       # 审查/评估章节质量
+    "structure_analyze",    # 结构分析
+    "character_query",      # 角色查询
+    "plot_query",           # 剧情查询
+    "knowledge_query",      # 知识查询
+    "market_scan",          # 扫榜
+    "short_story",          # 短篇创作
+    "reverse_import",       # 逆向导入
+    "general_chat",         # 普通对话
+]
+
+# 复杂度等级
+ComplexityLevel = Literal["trivial", "simple", "medium", "complex", "very_complex"]
+
+# 上下文需求标签
+ContextNeed = Literal[
+    "chapter_latest",       # 最新章节
+    "chapter_range",        # 多章（带范围）
+    "character_state",      # 角色状态
+    "plot_phase",           # 剧情阶段/情绪张力
+    "outline_context",      # 创作大纲
+    "recent_summaries",     # 最近章节摘要
+    "worldbuilding",        # 世界观
+    "style_reference",      # 文风参考
+    "quality_debt",         # 质量债务
+    "writing_rules",        # 写作规则
+    "memory_context",       # 长期记忆
+    "session_history",      # 会话历史
+]
+
+
+@dataclass
+class StructuredIntent:
+    """结构化意图 — Intent Parser 的输出
+
+    在工具循环开始前，通过一次轻量 LLM 调用解析用户输入得到。
+    用于指导：动态上下文加载、工具选择、质量审计基线。
+    """
+    task_type: TaskType
+    """任务类型"""
+
+    target_chapter: Optional[int] = None
+    """目标章节序号（如有）"""
+
+    complexity: ComplexityLevel = "medium"
+    """复杂度等级"""
+
+    tone: str = ""
+    """风格基调描述（如"反击""压抑""爽文"），空表示无特殊要求"""
+
+    context_needs: List[ContextNeed] = field(default_factory=list)
+    """需要注入的上下文段——动态加载时排优先级用"""
+
+    summary: str = ""
+    """意图摘要（一句话），注入工具循环第一轮的 user message"""
+    
+    warnings: List[str] = field(default_factory=list)
+    """预检警告（如"chapter_201.md 不存在""角色状态为空"）"""
+
+    confidence: float = 1.0
+    """解析置信度 0.0-1.0，低于 0.3 时走降级路径"""
 
 
 # ═══════════════════════════════════════════════════════════

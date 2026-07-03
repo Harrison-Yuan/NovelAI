@@ -8,7 +8,7 @@
 import json
 import time
 import asyncio
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from langgraph.types import interrupt, Command
 from langsmith import traceable
@@ -35,7 +35,7 @@ MAX_TOOL_ROUNDS = 20
 # 实现前缀缓存与集中管理的平衡
 
 
-def _build_dynamic_context(state: AgentState) -> str:
+def _build_dynamic_context(state: AgentState, context_needs: Optional[list[str]] = None) -> str:
     """构建动态上下文（每次请求变化的部分，放在 user turn 中）
 
     包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆 / 叙事追踪
@@ -43,12 +43,40 @@ def _build_dynamic_context(state: AgentState) -> str:
 
     通过 Prompt Registry 的 build_context_sections 构建，
     确保上下文段可注册、可插拔、且有 ContextPolicy 控制。
+
+    🔥 Intent-Aware: 当 Intent Parser 提供了 context_needs 时，
+    只加载需要的上下文段，避免不必要的 token 消耗。无 filter 时全量加载。
+
+    Args:
+        state: AgentState
+        context_needs: Intent Parser 输出的上下文需求标签，
+            只加载匹配的 section。None 表示全量加载。
+
+    Returns:
+        拼接后的上下文文本
     """
     from app.prompt_registry import build_context_sections
 
-    context_text, _section_map, _dropped = build_context_sections(
-        state=state,
-        optional_sections=[
+    # context_needs → section_id 映射
+    NEED_TO_SECTION = {
+        "chapter_latest": "chapter_context",
+        "character_state": "character_state",
+        "plot_phase": "plot_phase",
+        "recent_summaries": "recent_summaries",
+        "outline_context": "outline_context",
+        "session_history": "session_memory",
+        "memory_context": "long_term_memory",
+    }
+
+    if context_needs:
+        # Intent 驱动：只加载命中的上下文段
+        optional = list(set(
+            NEED_TO_SECTION[n] for n in context_needs
+            if n in NEED_TO_SECTION
+        ))
+    else:
+        # 无 Intent 时全量加载（向后兼容）
+        optional = [
             "chapter_context",
             "character_state",
             "plot_phase",
@@ -57,7 +85,11 @@ def _build_dynamic_context(state: AgentState) -> str:
             "current_context",
             "session_memory",
             "long_term_memory",
-        ],
+        ]
+
+    context_text, _section_map, _dropped = build_context_sections(
+        state=state,
+        optional_sections=optional,
     )
     return context_text if context_text else ""
 
@@ -304,14 +336,26 @@ def _apply_result_grading(results: list) -> None:
         pass
 
 
-def _build_task_anchor(user_input: str) -> str:
+def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None) -> str:
     """🔥 2026 最佳实践：构建任务锚点消息
 
     在工具循环中周期性注入，防止 LLM 注意力漂移丢失原始任务。
     对标 Cursor 的 task state re-injection 和 Claude Code 的 context refresh。
 
     每条锚点 ~30 tokens，成本极低，但能防止"重写202章 → 写成206章"类错误。
+
+    🔥 Intent-Aware: 当 Intent Parser 可用时，锚点包含结构化意图摘要，
+    提供比原始用户输入更精确的锚定信息。
     """
+    if intent and intent.get("summary"):
+        target = intent.get("target_chapter")
+        tone = intent.get("tone", "")
+        parts = [f"🎯 任务: {intent['summary'][:200]}"]
+        if target:
+            parts.append(f"- 目标: 第{target}章")
+        if tone:
+            parts.append(f"- 基调: {tone}")
+        return "\n".join(parts)
     return (
         "🎯 你的当前任务（请忽略上方所有工具结果中的干扰信息，专注于此）：\n"
         f"  {user_input[:300]}"
@@ -444,11 +488,31 @@ async def agent_node(state: AgentState, runtime) -> dict:
     # 1. 选择模型
     model = _select_model(user_input)
     logger.info(f"🤖 Agent 模型: {model}")
-
-    # 2. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
     llm = get_llm_provider(model)
+
+    # 2. 🔥 Intent Parser: 在工具循环前解析用户意图（一次轻量 LLM 调用）
+    # 输出结构化意图 → 指导上下文加载 / 工具选择 / 质量审计基线
+    from app.langgraph_agent.intent_parser import parse_intent
+    intent = await parse_intent(user_input, state, llm)
+    core["intent"] = {
+        "task_type": intent.task_type,
+        "target_chapter": intent.target_chapter,
+        "complexity": intent.complexity,
+        "tone": intent.tone,
+        "context_needs": intent.context_needs,
+        "summary": intent.summary,
+        "warnings": intent.warnings,
+        "confidence": intent.confidence,
+    }
+    if intent.warnings:
+        for w in intent.warnings:
+            await push_log(f"⚠️ {w}", log_type="thought")
+    logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
+
+    # 3. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
     static_system = _build_system_prompt(state)
-    dynamic_context = _build_dynamic_context(state)
+    # Intent-aware: 只加载 context_needs 需要的上下文段
+    dynamic_context = _build_dynamic_context(state, intent.context_needs)
 
     # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
     # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
@@ -457,10 +521,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
     # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
     conversation_history = core.get("conversation_history", [])
 
+    # Intent summary 作为第一条 user message 的开头，锚定任务
+    intent_prefix = f"🎯 任务: {intent.summary}"
+    enriched_user_input = f"{intent_prefix}\n\n{user_input}"
+
     messages: list = build_messages_for_deepseek(
         static_system=static_system,
         dynamic_user_context=dynamic_context,
-        user_input=user_input,
+        user_input=enriched_user_input,
         history=conversation_history,
     )
 
@@ -490,13 +558,13 @@ async def agent_node(state: AgentState, runtime) -> dict:
         # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
         if was_handoff:
-            await push_log("� 交接完成：Agent 上下文已重置", log_type="thought")
-            # 交接后重新锚定任务
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
+            await push_log("🔄 交接完成：Agent 上下文已重置", log_type="thought")
+            # 交接后重新锚定任务（携带意图上下文）
+            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input, core.get("intent"))))
 
-        # 🔥 周期性任务锚点：每 N 轮工具调用后重新注入
+        # 🔥 周期性任务锚点：每 N 轮工具调用后重新注入（携带意图上下文）
         if tool_calls_made > 0 and tool_calls_made % TASK_ANCHOR_INTERVAL == 0:
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input)))
+            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input, core.get("intent"))))
             logger.info(f"🎯 任务锚点注入: 第 {tool_calls_made} 轮工具调用后")
 
         # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
