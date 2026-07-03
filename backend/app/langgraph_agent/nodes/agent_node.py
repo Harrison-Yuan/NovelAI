@@ -185,12 +185,37 @@ def _fallback_system_prompt(state: AgentState) -> str:
     return static
 
 
-def _select_model(instruction: str) -> str:
-    """根据任务特征自动选择模型
-    
-    创作/生成类 → Pro (质量优先)
-    查询/简单类 → Flash (速度优先)
+def _select_model_by_intent(task_type: str) -> str:
+    """根据 Intent Parser 的 task_type 选择模型
+
+    🔥 2026 最佳实践：由结构化意图驱动模型选择，
+    取代旧的 keyword 匹配逻辑。task_type 来自 Intent Parser 输出。
+
+    Pro 模型（质量优先）：涉及创作的 task_type
+    Flash 模型（速度优先）：查询/分析类
     """
+    creative_types = {
+        "chapter_write", "chapter_rewrite", "chapter_edit",
+        "chapter_continue", "short_story", "reverse_import",
+    }
+    if task_type in creative_types:
+        return get_supervisor_model()
+    return get_worker_model()
+
+
+def _select_model(instruction: str, intent: Optional[Dict[str, Any]] = None) -> str:
+    """选择模型：Intent Parser 优先，keyword 降级
+
+    Args:
+        instruction: 用户输入（降级时使用）
+        intent: Intent Parser 输出的结构化意图（优先使用）
+
+    Returns:
+        模型名称
+    """
+    if intent and intent.get("task_type"):
+        return _select_model_by_intent(intent["task_type"])
+    # 降级：无 Intent 时用 keyword 匹配（向后兼容）
     creative_keywords = ["续写", "重写", "写", "润色", "生成", "创作", "修改", "改", "扩写"]
     if any(kw in instruction for kw in creative_keywords):
         return get_supervisor_model()
@@ -485,15 +510,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
     user_input = core.get("user_input", "")
     session_id = core.get("session_id", "")
 
-    # 1. 选择模型
-    model = _select_model(user_input)
-    logger.info(f"🤖 Agent 模型: {model}")
-    llm = get_llm_provider(model)
-
-    # 2. 🔥 Intent Parser: 在工具循环前解析用户意图（一次轻量 LLM 调用）
-    # 输出结构化意图 → 指导上下文加载 / 工具选择 / 质量审计基线
+    # 1. 🔥 Intent Parser（用 Flash 模型，200 tokens 足够）
+    # 先知道用户要做什么，再决定用什么模型
     from app.langgraph_agent.intent_parser import parse_intent
-    intent = await parse_intent(user_input, state, llm)
+    from app.llm.factory import get_llm_provider as _get_provider
+    intent = await parse_intent(user_input, state, _get_provider(get_worker_model()))
     core["intent"] = {
         "task_type": intent.task_type,
         "target_chapter": intent.target_chapter,
@@ -508,6 +529,11 @@ async def agent_node(state: AgentState, runtime) -> dict:
         for w in intent.warnings:
             await push_log(f"⚠️ {w}", log_type="thought")
     logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
+
+    # 2. 根据意图选择模型
+    model = _select_model(user_input, intent=core["intent"])
+    logger.info(f"🤖 Agent 模型: {model} (task_type={intent.task_type})")
+    llm = get_llm_provider(model)
 
     # 3. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
     static_system = _build_system_prompt(state)
