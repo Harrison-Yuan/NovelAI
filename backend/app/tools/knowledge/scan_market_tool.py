@@ -14,7 +14,7 @@
 import json
 import re
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -272,7 +272,7 @@ def _build_scan_report(
         "接受一个参数：search_results（WebSearch 返回的文本），自动从中提取结构化榜单数据并生成选题决策。"
         "使用方式：1) 先用 WebSearch 搜索各平台榜单关键词 2) 将搜索结果传给 scan_market 整理分析"
     ),
-    category="knowledge"
+    category=ToolCategory.INSPECT
 )
 async def scan_market(
     search_results: Optional[str] = None,

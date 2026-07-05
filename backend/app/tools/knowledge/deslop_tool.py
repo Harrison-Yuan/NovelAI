@@ -10,7 +10,7 @@
 
 import re
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -202,7 +202,7 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
         "返回检测报告，包含问题类型、位置、严重程度。"
         "适用于写完章节后进行质量自检。"
     ),
-    category="quality"
+    category=ToolCategory.INSPECT
 )
 async def deslop_chapter(
     chapter_id: Optional[str] = None,

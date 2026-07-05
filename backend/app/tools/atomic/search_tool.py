@@ -4,7 +4,7 @@
 对标 Cursor 的 codebase_search — 用自然语言描述需求，返回相关结果。
 """
 
-from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType
+from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -86,7 +86,7 @@ search_tool = Tool(
         "统一搜索：用自然语言搜索小说的章节内容、角色信息、事件、世界观设定和知识图谱。"
         "典型用法: search(query='张三的当前位置'), search(query='第200章的主要事件')"
     ),
-    category="knowledge",
+    category=ToolCategory.SEARCH,
     parameters=[
         ToolParameter(name="query", type=ParameterType.STRING,
                       description="自然语言查询，描述你想找什么", required=True),

@@ -11,7 +11,7 @@
 """
 
 from typing import Optional, Dict, Any
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -32,7 +32,7 @@ STORY_TYPE_GUIDE = {
         "用于短篇场景，与长篇写作工具分离。"
         "引导Agent按短篇特有的单曲线结构、密集节奏、情绪标记系统进行创作。"
     ),
-    category="knowledge"
+    category=ToolCategory.INSPECT
 )
 async def write_short_story(
     story_type: Optional[str] = None,

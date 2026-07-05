@@ -13,7 +13,7 @@ import json
 import asyncio
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -168,7 +168,7 @@ async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data:
         "用于作者已有半成品小说，需要Agent理解现有内容后从下一章续写。"
         "调用后Agent将获得所有章节的结构化理解，可以无缝继续创作。"
     ),
-    category="knowledge"
+    category=ToolCategory.INSPECT
 )
 async def reverse_import(
     chapter_range: Optional[str] = None,

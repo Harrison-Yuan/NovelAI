@@ -4,7 +4,7 @@ import json
 from typing import Optional
 from pathlib import Path
 from app.services.project.project_context import project_context
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -262,7 +262,7 @@ def _format_item(item: dict, data_type: Optional[str]) -> str:
 @tool(
     name="extract_chapter_l1",
     description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
-    category="knowledge"
+    category=ToolCategory.INSPECT
 )
 async def extract_chapter_l1(
     chapter_id: Optional[str] = None,

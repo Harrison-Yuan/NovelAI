@@ -14,7 +14,7 @@ import json
 import re
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult
+from app.tools.base import ToolResult, ToolCategory
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
 
@@ -307,7 +307,7 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
         "一次调用即可分析整本书或指定章节范围，无需逐章读取 L1。"
         "调用前确保目标章节的 L1 数据已提取（如缺失会自动触发提取）。"
     ),
-    category="knowledge"
+    category=ToolCategory.INSPECT
 )
 async def analyze_structure(
     chapter_range: Optional[str] = None,

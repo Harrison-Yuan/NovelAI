@@ -118,3 +118,24 @@ class ToolRegistry:
         except Exception as e:
             logger.error(f"❌ 工具执行异常: {tool_name}, {e}")
             return fail(str(e), ErrorCode.INTERNAL)
+
+
+# ═══════════════════════════════════════════════════════════
+# 全局单例
+# ═══════════════════════════════════════════════════════════
+
+_registry: Optional[ToolRegistry] = None
+
+
+def get_tool_registry() -> ToolRegistry:
+    """获取全局 ToolRegistry 单例"""
+    global _registry
+    if _registry is None:
+        _registry = ToolRegistry()
+    return _registry
+
+
+def reset_tool_registry() -> None:
+    """重置注册表（测试用）"""
+    global _registry
+    _registry = None
