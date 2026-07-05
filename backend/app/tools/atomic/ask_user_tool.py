@@ -6,7 +6,7 @@
 
 from typing import Optional
 
-from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType
+from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -80,7 +80,7 @@ ask_user_tool = Tool(
         "暂停执行并请求用户确认或输入。用于: 1) 细纲审核 2) 正文预览确认 "
         "3) 选项不明确时的澄清。调用后 Agent 暂停，等待用户回复后继续。"
     ),
-    category="interaction",
+    category=ToolCategory.INTERACT,
     parameters=[
         ToolParameter(name="question", type=ParameterType.STRING,
                       description="向用户提出的问题，如 '请确认以下章节细纲是否可行'", required=True),

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional, List
 
-from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType
+from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory, RiskLevel, ok, fail, not_found
 from app.tools.registry import get_tool_registry
 from app.core.logging_config import get_logger
 
@@ -389,7 +389,7 @@ glob_tool = Tool(
         "按 glob 模式查找文件，返回匹配的文件路径列表。"
         "典型用法: glob(pattern='chapters/chapter_*.md') 获取所有章节文件列表"
     ),
-    category="file",
+    category=ToolCategory.READ,
     parameters=[
         ToolParameter(name="pattern", type=ParameterType.STRING,
                       description="glob 模式，如 '**/*.md', 'chapters/chapter_203.md'", required=True),
@@ -402,7 +402,7 @@ glob_tool = Tool(
 grep_tool = Tool(
     name="grep",
     description="在项目文件中搜索文本模式（支持正则），返回匹配的文件、行号和内容",
-    category="file",
+    category=ToolCategory.READ,
     parameters=[
         ToolParameter(name="pattern", type=ParameterType.STRING,
                       description="搜索模式，支持正则表达式", required=True),
@@ -424,7 +424,7 @@ read_file_tool = Tool(
         "读取文件内容。章节文件自动提取标题/字数，L1索引文件自动解析JSON。"
         "目录路径返回文件列表。"
     ),
-    category="file",
+    category=ToolCategory.READ,
     parameters=[
         ToolParameter(name="file_path", type=ParameterType.STRING,
                       description="文件路径，相对于项目根目录", required=True),
@@ -439,7 +439,8 @@ read_file_tool = Tool(
 write_file_tool = Tool(
     name="write_file",
     description="写入/编辑文件。章节文件会自动备份旧版本。支持 replace 和 append 模式。",
-    category="file",
+    category=ToolCategory.MUTATE,
+    risk_level=RiskLevel.MEDIUM,
     parameters=[
         ToolParameter(name="file_path", type=ParameterType.STRING,
                       description="文件路径，相对于项目根目录", required=True),
@@ -575,7 +576,8 @@ edit_file_tool = Tool(
         "old_string 必须唯一匹配文件中的内容（保持空白字符一致）。"
         "适合修改段落、润色对话、修正错误等局部改动，比 write_file 更高效。"
     ),
-    category="file",
+    category=ToolCategory.MUTATE,
+    risk_level=RiskLevel.MEDIUM,
     parameters=[
         ToolParameter(name="file_path", type=ParameterType.STRING,
                       description="文件路径，相对于项目根目录", required=True),

@@ -258,11 +258,40 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
 
     try:
         result = await tool.execute(**arguments)
-        if result.success:
-            lines = [result.message or ""]
-            data = result.data or {}
 
-            # 🔥 结构化 matches（grep/glob 等返回的详细匹配结果）
+        # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
+        if not result.success:
+            from app.tools.base import ErrorCode
+            code_hint = {
+                "NOT_FOUND": "（资源不存在）",
+                "INVALID_INPUT": "（参数无效）",
+                "PERMISSION_DENIED": "（无权限）",
+                "CONFLICT": "（状态冲突）",
+                "TIMEOUT": "（超时）",
+                "PROJECT_CLOSED": "（未打开项目）",
+            }
+            hint = code_hint.get(result.error_code.value, "")
+            return f"错误: {result.error}{hint}"
+
+        lines = [result.message or ""]
+
+        # 🔥 2026 最佳实践：数据分级标签
+        grade_tag = {
+            "fresh": "",
+            "cached": " [缓存]",
+            "estimated": " [估算]",
+            "stale": " [⚠️ 过时]",
+            "empty": " [空]",
+        }.get(result.grade.value, "")
+
+        if grade_tag and not lines[0].endswith(grade_tag):
+            lines[0] = lines[0] + grade_tag
+
+        data = result.data or {}
+
+        # 🔥 结构化 matches（grep/glob 等返回的详细匹配结果）
+        # 校验：有 output_schema 的工具 data 结构一定正确
+        if isinstance(data, dict):
             matches = data.get("matches")
             if matches and isinstance(matches, list) and len(matches) > 0:
                 lines.append("")
@@ -281,21 +310,19 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
             # 🔥 结构化 results（search 工具返回的结果列表）
             search_results = data.get("results")
             if search_results and isinstance(search_results, list) and len(search_results) > 0:
-                # 🔥 三段分级：按与当前章节的时间距离标注使用建议
                 _apply_result_grading(search_results)
                 lines.append("")
                 for i, r in enumerate(search_results[:10]):
                     if isinstance(r, dict):
                         title = r.get("title", r.get("text", ""))
                         score = r.get("score", "")
-                        grade_tag = f" {r.get('grade_label', '')}" if r.get('grade_label') else ""
-                        lines.append(f"  [{i+1}] {title} (相关度: {score}){grade_tag}")
+                        grade_tag_local = f" {r.get('grade_label', '')}" if r.get('grade_label') else ""
+                        lines.append(f"  [{i+1}] {title} (相关度: {score}){grade_tag_local}")
                     else:
                         lines.append(f"  [{i+1}] {r}")
 
             content = data.get("content", "")
             if content and isinstance(content, str) and content.strip():
-                # 🔥 工具结果智能摘要：大文本保留头尾，中间替换为统计信息
                 clen = len(content)
                 if clen > 3000:
                     head = content[:1500]
@@ -303,9 +330,8 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
                     lines.append(f"{head}\n\n... [中间省略 {clen - 3000} 字符] ...\n\n{tail}")
                 else:
                     lines.append(truncate_tool_result(content))
-            return "\n".join(lines)
-        else:
-            return f"错误: {result.error}"
+
+        return "\n".join(lines)
     except Exception as e:
         return f"工具执行异常: {e}"
 
