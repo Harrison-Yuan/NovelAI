@@ -162,24 +162,17 @@ class TaskStateManager:
     async def _get_checkpoint_state(self, session_id: str) -> Optional[Dict[str, Any]]:
         """从 checkpoint 读取最新状态"""
         try:
-            from app.langgraph_agent.graph import get_checkpointer
-            checkpointer = await get_checkpointer()
-            
-            # 构造 thread_id
-            config = {"configurable": {"thread_id": session_id}}
-            
-            # 获取最新 checkpoint
-            checkpoint_tuple = await checkpointer.aget_tuple(config)
-            if checkpoint_tuple is None:
+            from app.langgraph_agent.checkpointer import SqliteCheckpointer
+            from app.services.project.project_context import project_context
+            from app.services.summary.storage_config import StorageConfig
+            pp = project_context.get_project_path()
+            if not pp:
                 return None
-            
-            checkpoint = checkpoint_tuple.checkpoint
-            if checkpoint is None or "channel_values" not in checkpoint:
+            checkpointer = SqliteCheckpointer(StorageConfig.get_checkpoint_db_path(pp))
+            state = await checkpointer.load(session_id)
+            if state is None:
                 return None
-            
-            # 提取 AgentState
-            channel_values = checkpoint["channel_values"]
-            return channel_values.get("core")
+            return state.get("core")
         except Exception as e:
             logger.error(f"❌ 读取 checkpoint 失败 [{session_id[:12]}]: {e}")
             return None
@@ -236,21 +229,18 @@ class TaskStateManager:
         """
         async with self._lock:
             try:
-                from app.langgraph_agent.graph import get_checkpointer
-                checkpointer = await get_checkpointer()
-                
-                config = {"configurable": {"thread_id": session_id}}
-                
-                # 读取当前状态
-                checkpoint_tuple = await checkpointer.aget_tuple(config)
-                if checkpoint_tuple is None:
-                    logger.warning(f"⚠️ Checkpoint 不存在 [{session_id[:12]}]，无法更新")
-                    # 返回默认记录
+                from app.langgraph_agent.checkpointer import SqliteCheckpointer
+                from app.services.project.project_context import project_context
+                from app.services.summary.storage_config import StorageConfig
+                pp = project_context.get_project_path()
+                if not pp:
                     return TaskRecord(session_id=session_id)
-                
-                checkpoint = checkpoint_tuple.checkpoint
-                channel_values = checkpoint.get("channel_values", {})
-                core = channel_values.get("core", {})
+                checkpointer = SqliteCheckpointer(StorageConfig.get_checkpoint_db_path(pp))
+                state = await checkpointer.load(session_id)
+                if state is None:
+                    logger.warning(f"⚠️ Checkpoint 不存在 [{session_id[:12]}]，无法更新")
+                    return TaskRecord(session_id=session_id)
+                core = state.get("core", {})
                 
                 # 更新字段
                 if phase is not None:
@@ -304,32 +294,27 @@ class TaskStateManager:
         """标记任务正在等待用户输入（interrupt 暂停）"""
         async with self._lock:
             try:
-                from app.langgraph_agent.graph import get_checkpointer
-                checkpointer = await get_checkpointer()
-                
-                config = {"configurable": {"thread_id": session_id}}
-                checkpoint_tuple = await checkpointer.aget_tuple(config)
-                if checkpoint_tuple is None:
+                from app.langgraph_agent.checkpointer import SqliteCheckpointer
+                from app.services.project.project_context import project_context
+                from app.services.summary.storage_config import StorageConfig
+                pp = project_context.get_project_path()
+                if not pp:
                     return TaskRecord(session_id=session_id)
-                
-                checkpoint = checkpoint_tuple.checkpoint
-                channel_values = checkpoint.get("channel_values", {})
-                core = channel_values.get("core", {})
-                
+                checkpointer = SqliteCheckpointer(StorageConfig.get_checkpoint_db_path(pp))
+                state = await checkpointer.load(session_id)
+                if state is None:
+                    return TaskRecord(session_id=session_id)
+
+                core = state.get("core", {})
+
                 core["current_phase"] = phase.value
                 core["awaiting_input"] = True
                 core["progress_percent"] = min(core.get("progress_percent", 0), 95)
-                
-                channel_values["core"] = core
-                checkpoint["channel_values"] = channel_values
-                
-                await checkpointer.aput(
-                    config,
-                    checkpoint,
-                    {"source": "update", "step": -1, "writes": {}},
-                    checkpoint_tuple.checkpoint_id
-                )
-                
+
+                state["core"] = core
+
+                await checkpointer.save(session_id, state)
+
                 logger.info(
                     f"⏸️ TaskState 等待输入 [{session_id[:12]}]: phase={phase.value}"
                 )
@@ -343,30 +328,23 @@ class TaskStateManager:
         """标记任务已从中断恢复"""
         async with self._lock:
             try:
-                from app.langgraph_agent.graph import get_checkpointer
-                checkpointer = await get_checkpointer()
-                
-                config = {"configurable": {"thread_id": session_id}}
-                checkpoint_tuple = await checkpointer.aget_tuple(config)
-                if checkpoint_tuple is None:
+                from app.langgraph_agent.checkpointer import SqliteCheckpointer
+                from app.services.project.project_context import project_context
+                from app.services.summary.storage_config import StorageConfig
+                pp = project_context.get_project_path()
+                if not pp:
                     return TaskRecord(session_id=session_id)
-                
-                checkpoint = checkpoint_tuple.checkpoint
-                channel_values = checkpoint.get("channel_values", {})
-                core = channel_values.get("core", {})
-                
+                checkpointer = SqliteCheckpointer(StorageConfig.get_checkpoint_db_path(pp))
+                state = await checkpointer.load(session_id)
+                if state is None:
+                    return TaskRecord(session_id=session_id)
+
+                core = state.get("core", {})
                 core["awaiting_input"] = False
-                
-                channel_values["core"] = core
-                checkpoint["channel_values"] = channel_values
-                
-                await checkpointer.aput(
-                    config,
-                    checkpoint,
-                    {"source": "update", "step": -1, "writes": {}},
-                    checkpoint_tuple.checkpoint_id
-                )
-                
+                state["core"] = core
+
+                await checkpointer.save(session_id, state)
+
                 logger.info(
                     f"▶️ TaskState 恢复执行 [{session_id[:12]}]: phase={core.get('current_phase')}"
                 )

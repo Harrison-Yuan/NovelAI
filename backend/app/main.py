@@ -198,13 +198,17 @@ def create_app() -> FastAPI:
         
         setup_db()
         
-        # 🔥 初始化 LangGraph Checkpointer
+        # 🔥 初始化 AgentRuntime + Checkpointer
         try:
-            from app.langgraph_agent.graph import initialize_checkpointer
-            await initialize_checkpointer()
-            logger.info("✅ LangGraph Checkpointer 已初始化")
+            from app.langgraph_agent.runtime import get_runtime
+            from app.services.project.project_context import project_context
+            pp = project_context.get_project_path()
+            if pp:
+                runtime = get_runtime()
+                await runtime.initialize(pp)
+                logger.info("✅ AgentRuntime 已初始化")
         except Exception as e:
-            logger.error(f"❌ LangGraph Checkpointer 初始化失败: {e}", exc_info=True)
+            logger.error(f"❌ AgentRuntime 初始化失败: {e}", exc_info=True)
         # 预热HTTP客户端连接池
         from app.core.http_client import get_http_manager
         http_manager = get_http_manager()
@@ -268,13 +272,13 @@ def create_app() -> FastAPI:
         """应用关闭时执行"""
         logger.info("应用正在关闭...")
         
-        # 🔥 清理 LangGraph Checkpointer
+        # 🔥 清理 AgentRuntime
         try:
-            from app.langgraph_agent.graph import cleanup_checkpointer
-            await cleanup_checkpointer()
-            logger.info("✅ LangGraph Checkpointer 已清理")
+            from app.langgraph_agent.runtime import get_runtime
+            await get_runtime().cleanup()
+            logger.info("✅ AgentRuntime 已清理")
         except Exception as e:
-            logger.error(f"清理 LangGraph Checkpointer 失败: {e}")
+            logger.error(f"清理 AgentRuntime 失败: {e}")
         
         # 停止异步任务服务
         try:

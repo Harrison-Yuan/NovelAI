@@ -10,7 +10,6 @@ Task Review Handler - 任务审核处理器
 from typing import Dict, Any
 from sqlalchemy.orm import Session
 
-from app.langgraph_agent.graph import get_agent_graph
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

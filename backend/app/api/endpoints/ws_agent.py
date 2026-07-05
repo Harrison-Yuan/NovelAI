@@ -86,20 +86,19 @@ async def get_task_events(
     🔥 新版：从 checkpoint 读取事件日志（事件溯源）
     """
     try:
-        from app.langgraph_agent.graph import get_checkpointer
-        checkpointer = await get_checkpointer()
-        
-        config = {"configurable": {"thread_id": session_id}}
-        checkpoint_tuple = await checkpointer.aget_tuple(config)
-        
-        if checkpoint_tuple is None:
+        from app.langgraph_agent.checkpointer import SqliteCheckpointer
+        from app.services.project.project_context import project_context as _pc
+        from app.services.summary.storage_config import StorageConfig as _sc
+        pp = _pc.get_project_path()
+        if not pp:
             return {"session_id": session_id, "events": []}
-        
-        checkpoint = checkpoint_tuple.checkpoint
-        if "channel_values" not in checkpoint:
+        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
+        state = await checkpointer.load(session_id)
+
+        if state is None:
             return {"session_id": session_id, "events": []}
-        
-        core = checkpoint["channel_values"].get("core", {})
+
+        core = state.get("core", {})
         events = core.get("events", [])
         
         # 返回最近 N 条事件
@@ -127,20 +126,19 @@ async def get_scratchpad_versions(
         key: scratchpad 键名（outline_scratchpad, draft_scratchpad, polisher_scratchpad）
     """
     try:
-        from app.langgraph_agent.graph import get_checkpointer
-        checkpointer = await get_checkpointer()
-        
-        config = {"configurable": {"thread_id": session_id}}
-        checkpoint_tuple = await checkpointer.aget_tuple(config)
-        
-        if checkpoint_tuple is None:
+        from app.langgraph_agent.checkpointer import SqliteCheckpointer
+        from app.services.project.project_context import project_context as _pc
+        from app.services.summary.storage_config import StorageConfig as _sc
+        pp = _pc.get_project_path()
+        if not pp:
             return {"session_id": session_id, "key": key, "versions": []}
-        
-        checkpoint = checkpoint_tuple.checkpoint
-        if "channel_values" not in checkpoint:
+        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
+        state = await checkpointer.load(session_id)
+
+        if state is None:
             return {"session_id": session_id, "key": key, "versions": []}
-        
-        core = checkpoint["channel_values"].get("core", {})
+
+        core = state.get("core", {})
         version_key = f"{key}_versions"
         versions = core.get(version_key, [])
         
@@ -182,20 +180,19 @@ async def get_scratchpad_version_content(
         version: 版本号
     """
     try:
-        from app.langgraph_agent.graph import get_checkpointer
-        checkpointer = await get_checkpointer()
-        
-        config = {"configurable": {"thread_id": session_id}}
-        checkpoint_tuple = await checkpointer.aget_tuple(config)
-        
-        if checkpoint_tuple is None:
+        from app.langgraph_agent.checkpointer import SqliteCheckpointer
+        from app.services.project.project_context import project_context as _pc
+        from app.services.summary.storage_config import StorageConfig as _sc
+        pp = _pc.get_project_path()
+        if not pp:
+            return {"error": "未打开项目"}
+        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
+        state = await checkpointer.load(session_id)
+
+        if state is None:
             return {"error": "Session not found"}
-        
-        checkpoint = checkpoint_tuple.checkpoint
-        if "channel_values" not in checkpoint:
-            return {"error": "Invalid checkpoint"}
-        
-        core = checkpoint["channel_values"].get("core", {})
+
+        core = state.get("core", {})
         version_key = f"{key}_versions"
         versions = core.get(version_key, [])
         
@@ -234,29 +231,28 @@ async def rollback_scratchpad_version(
         version: 目标版本号
     """
     try:
-        from app.langgraph_agent.graph import get_agent_graph
+        from app.langgraph_agent.checkpointer import SqliteCheckpointer
         from app.langgraph_agent.state import get_scratchpad_version
-        
-        graph = get_agent_graph()
-        config = {"configurable": {"thread_id": session_id}}
-        
-        # 获取当前状态
-        state = await graph.aget_state(config)
-        if state is None or state.values is None:
+        from app.services.project.project_context import project_context as _pc
+        from app.services.summary.storage_config import StorageConfig as _sc
+
+        pp = _pc.get_project_path()
+        if not pp:
+            return {"error": "未打开项目"}
+        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
+
+        state = await checkpointer.load(session_id)
+        if state is None:
             return {"error": "Session not found"}
-        
-        # 获取指定版本的内容
-        content = get_scratchpad_version(state.values, key, version)
+
+        content = get_scratchpad_version(state, key, version)
         if content is None:
             return {"error": f"Version {version} not found"}
-        
-        # 更新状态（回滚）
-        await graph.aupdate_state(
-            config,
-            {key: content},
-            as_node="__start__"
-        )
-        
+
+        # 回滚：写入该版本的状态
+        state["core"][f"{key}_current"] = content
+        await checkpointer.save(session_id, state)
+
         logger.info(f"🔄 回滚成功: {session_id} {key} → v{version}")
         
         return {
@@ -957,26 +953,9 @@ async def list_session_versions(
     }
     """
     try:
-        from app.langgraph_agent.state_version_manager import get_state_version_manager
-        
-        version_mgr = get_state_version_manager()
-        versions = await version_mgr.list_versions(
-            thread_id=session_id,
-            limit=limit,
-            include_savepoints_only=savepoints_only
-        )
-        
-        # 格式化版本信息
-        versions_data = []
-        for v in versions:
-            versions_data.append({
-                "checkpoint_id": v.checkpoint_id,
-                "parent_checkpoint_id": v.parent_checkpoint_id,
-                "created_at": v.created_at.isoformat(),
-                "metadata": v.metadata,
-                "is_savepoint": "savepoint" in v.metadata,
-                "next_nodes": v.next_nodes
-            })
+        # state_version_manager 已废弃（LangGraph checkpoint 版本历史已移除）
+        logger.warning("checkpoint-versions 端点已废弃（版本历史已移除）")
+        return {"versions": [], "total": 0, "message": "版本历史功能已移除"}
         
         logger.info(f"📋 列出版本历史: {session_id}, 共 {len(versions)} 个版本")
         
@@ -1008,21 +987,15 @@ async def rollback_to_version(
     }
     """
     try:
-        from app.langgraph_agent.state_version_manager import get_state_version_manager
-        
-        version_mgr = get_state_version_manager()
-        snapshot = await version_mgr.rollback_to_version(session_id, checkpoint_id)
-        
-        if not snapshot:
-            raise HTTPException(status_code=404, detail="版本不存在")
-        
+        # 版本回滚功能已移除（LangGraph checkpoint 已替换为 SqliteCheckpointer）
+        raise HTTPException(status_code=410, detail="版本回滚功能已移除")
+
         logger.info(f"🔄 回滚到版本: {session_id} -> {checkpoint_id}")
-        
+
         return {
             "session_id": session_id,
             "checkpoint_id": checkpoint_id,
             "rolled_back": True,
-            "created_at": snapshot.created_at.isoformat()
         }
         
     except HTTPException:
@@ -1059,22 +1032,13 @@ async def create_savepoint(
         body = await request.json()
         name = body.get("name", "")
         description = body.get("description")
-        
+
         if not name:
             raise HTTPException(status_code=400, detail="保存点名称不能为空")
-        
-        from app.langgraph_agent.state_version_manager import get_state_version_manager
-        
-        version_mgr = get_state_version_manager()
-        checkpoint_id = await version_mgr.create_savepoint(
-            thread_id=session_id,
-            name=name,
-            description=description
-        )
-        
-        if not checkpoint_id:
-            raise HTTPException(status_code=404, detail="当前状态不存在")
-        
+
+        # 保存点功能已移除（LangGraph checkpoint 已替换为 SqliteCheckpointer）
+        raise HTTPException(status_code=410, detail="保存点功能已移除")
+
         logger.info(f"💾 创建保存点: {session_id} -> {name}")
         
         return {
@@ -1114,22 +1078,9 @@ async def list_savepoints(
     }
     """
     try:
-        from app.langgraph_agent.state_version_manager import get_state_version_manager
-        
-        version_mgr = get_state_version_manager()
-        savepoints = await version_mgr.list_savepoints(thread_id=session_id)
-        
-        # 格式化保存点信息
-        savepoints_data = []
-        for sp in savepoints:
-            savepoints_data.append({
-                "checkpoint_id": sp.checkpoint_id,
-                "name": sp.metadata.get("savepoint", ""),
-                "description": sp.metadata.get("savepoint_description"),
-                "created_at": sp.metadata.get("savepoint_created_at")
-            })
-        
-        logger.info(f"📋 列出保存点: {session_id}, 共 {len(savepoints)} 个")
+        # 保存点功能已移除
+        logger.warning("list-savepoints 端点已废弃")
+        return {"session_id": session_id, "savepoints": [], "total": 0}
         
         return {
             "session_id": session_id,

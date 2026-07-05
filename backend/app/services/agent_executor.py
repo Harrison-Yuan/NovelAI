@@ -13,7 +13,7 @@ from typing import Dict, Any, Optional
 from pathlib import Path
 
 from app.core.logging_config import get_logger
-from app.langgraph_agent.graph import get_agent_graph
+from app.langgraph_agent.runtime import get_runtime
 from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
@@ -133,8 +133,9 @@ class AgentExecutor:
             initial_state["core"]["context_data"] = session_context_data.to_dict()
 
             # 流式执行
-            from app.langgraph_agent.sse import SSEStreamService
-            sse_service = SSEStreamService()
+            from app.langgraph_agent.runtime import get_runtime
+            runtime = get_runtime()
+            # 注: agent_executor 是旧版 v2 执行器，建议改用 runtime.run()
 
             final_output = ""
             tool_calls_count = 0
