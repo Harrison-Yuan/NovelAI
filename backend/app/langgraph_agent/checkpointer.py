@@ -47,7 +47,7 @@ class SqliteCheckpointer:
     async def _setup(self):
         conn = await self._get_conn()
         await conn.execute("""
-            CREATE TABLE IF NOT EXISTS checkpoints (
+            CREATE TABLE IF NOT EXISTS agent_checkpoints (
                 thread_id TEXT PRIMARY KEY,
                 status TEXT NOT NULL DEFAULT 'running',
                 checkpoint TEXT NOT NULL,
@@ -75,17 +75,17 @@ class SqliteCheckpointer:
             parent_blob = None
             if parent_id:
                 cursor = await conn.execute(
-                    "SELECT checkpoint FROM checkpoints WHERE thread_id = ?", (parent_id,)
+                    "SELECT checkpoint FROM agent_checkpoints WHERE thread_id = ?", (parent_id,)
                 )
                 row = await cursor.fetchone()
                 if row:
                     parent_blob = row["checkpoint"]
 
             await conn.execute("""
-                INSERT OR REPLACE INTO checkpoints
+                INSERT OR REPLACE INTO agent_checkpoints
                 (thread_id, status, checkpoint, parent_checkpoint, created_at, updated_at)
                 VALUES (?, ?, ?, ?,
-                    COALESCE((SELECT created_at FROM checkpoints WHERE thread_id = ?), ?),
+                    COALESCE((SELECT created_at FROM agent_checkpoints WHERE thread_id = ?), ?),
                     ?)
             """, (thread_id, status, blob, parent_blob, thread_id, now, now))
             await conn.commit()
@@ -94,7 +94,7 @@ class SqliteCheckpointer:
         """加载 checkpoint"""
         conn = await self._get_conn()
         cursor = await conn.execute(
-            "SELECT checkpoint, status FROM checkpoints WHERE thread_id = ?",
+            "SELECT checkpoint, status FROM agent_checkpoints WHERE thread_id = ?",
             (thread_id,)
         )
         row = await cursor.fetchone()
@@ -108,7 +108,7 @@ class SqliteCheckpointer:
         """获取会话状态"""
         conn = await self._get_conn()
         cursor = await conn.execute(
-            "SELECT status FROM checkpoints WHERE thread_id = ?", (thread_id,)
+            "SELECT status FROM agent_checkpoints WHERE thread_id = ?", (thread_id,)
         )
         row = await cursor.fetchone()
         return row["status"] if row else None
@@ -128,7 +128,7 @@ class SqliteCheckpointer:
     async def delete(self, thread_id: str) -> None:
         """删除 checkpoint"""
         conn = await self._get_conn()
-        await conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+        await conn.execute("DELETE FROM agent_checkpoints WHERE thread_id = ?", (thread_id,))
         await conn.commit()
 
     async def close(self) -> None:

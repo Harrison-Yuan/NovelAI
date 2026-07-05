@@ -516,7 +516,7 @@ async def sse_event_generator(
     4. AgentRuntime.run() 返回 AsyncGenerator[SSE messages]
     """
     from app.langgraph_agent.runtime import get_runtime
-    from services.project.project_context import project_context as pc
+    from app.services.project.project_context import project_context as pc
 
     collected_events = {
         "content": "",
