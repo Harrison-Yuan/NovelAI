@@ -10,9 +10,6 @@ import time
 import asyncio
 from typing import Dict, Any, Optional
 
-from langgraph.types import interrupt, Command
-from langsmith import traceable
-
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.langgraph_agent.state import AgentState, update_core, update_runtime
@@ -523,14 +520,15 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
         pass
 
 
-@traceable(name="agent_node", run_type="chain", metadata={"component": "agent_loop"})
 async def agent_node(state: AgentState, runtime) -> dict:
     """单核 Agent 节点 - 工具使用循环
 
     流程: System Prompt → LLM 决策(text/tool_call) → 工具执行 → 循环 → 完成
-    通过 LangGraph interrupt() 实现 ask_user 暂停。
+    当 ask_user 工具被调用时，返回 PauseSignal（由 Runtime 处理暂停/恢复）。
+    不再依赖 LangGraph interrupt()。
     """
     from app.llm.base import Message as LLMMessage
+    from app.langgraph_agent.runtime import PauseSignal
 
     core = state["core"]
     user_input = core.get("user_input", "")
@@ -777,23 +775,21 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
                     tool_calls_made += 1
 
-            # 串行处理 ask_user（interrupt 必须暂停执行）
+            # 串行处理 ask_user（返回 PauseSignal，由 Runtime 处理）
             for tc in response.tool_calls:
                 if tc.name != "ask_user":
                     continue
                 tool_args = tc.arguments
                 content_text = tool_args.get("content", "")
                 await push_content(f"\n\n---\n{content_text}\n\n")
-                user_response = interrupt({
-                    "question": tool_args.get("question", ""),
-                    "content": content_text,
-                    "options": tool_args.get("options", []),
-                })
-                resp_text = str(user_response) if not isinstance(user_response, dict) else user_response.get("response", str(user_response))
-                # 🔥 零插入：用户回复紧贴 assistant (ask_user) 消息，保持邻接关系
-                # 不插入任务锚点、不修改消息内容，LLM 通过邻接自然理解因果
-                messages.append(LLMMessage(role="user", content=resp_text))
-                tool_calls_made += 1
+                # 🔥 返回 PauseSignal，Runtime 负责保存状态并等待恢复
+                return PauseSignal(
+                    question=tool_args.get("question", ""),
+                    content=content_text,
+                    options=tool_args.get("options", []),
+                    session_id=core.get("session_id", ""),
+                    state=dict(state),
+                )
 
             continue
 

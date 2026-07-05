@@ -11,8 +11,6 @@ import asyncio
 from typing import Dict, Any, AsyncGenerator
 from datetime import datetime
 
-from app.langgraph_agent.graph import get_agent_graph
-from app.langgraph_agent.state import create_initial_state, NovelContext
 from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
 
@@ -22,7 +20,6 @@ from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
-from app.langgraph_agent.sse import SSEStreamService
 from app.langgraph_agent.task_state_manager import get_task_state_manager
 
 logger = get_logger(__name__)
@@ -514,135 +511,64 @@ async def sse_event_generator(
     db: Session
 ) -> AsyncGenerator[str, None]:
     """
-    SSE 事件生成器 - 使用新的统一 SSE 架构
-    
-    基于 LangGraph astream_events + 智能事件映射
-    
-    Args:
-        user_input: 用户输入
-        user_id: 用户 ID
-        session_id: 会话 ID
-        context_data: 上下文数据
-        db: 数据库会话
-        
-    Yields:
-        SSE 格式的事件字符串
+    SSE 事件生成器 — 基于 AgentRuntime
+
+    架构：
+    1. 初始化 AgentRuntime + Checkpointer
+    2. Runtime 内部创建/恢复状态，执行 agent_node 循环
+    3. 所有事件通过 SSE 队列透传（agent_node 手动推送）
+    4. AgentRuntime.run() 返回 AsyncGenerator[SSE messages]
     """
-    from app.langgraph_agent.graph import get_agent_graph
-    from app.langgraph_agent.state import create_initial_state, NovelContext
-    
-    # 🔥 用于收集完整的响应数据（新版结构 - 2026 最佳实践）
+    from app.langgraph_agent.runtime import get_runtime
+    from services.project.project_context import project_context as pc
+
     collected_events = {
         "content": "",
-        "logs": [],              # L2: 执行日志（合并 phase_change + thought + tool_call）
-        "metadata": {},          # L1: 元数据（Token 统计等）
+        "logs": [],
+        "metadata": {},
         "tokens_used": 0,
         "prompt_tokens": 0,
         "completion_tokens": 0,
     }
-    
+
     try:
         logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
-        
-        # 🔥 设置当前 session_id 到 ContextVar（用于 Token 统计）
+
+        # 🔥 初始化 Token 统计
         from app.llm.token_tracker import set_current_session, get_token_tracker
         set_current_session(session_id)
-        
-        # 🔥 初始化 Token 统计
         tracker = get_token_tracker()
         tracker.start_session(session_id)
-        logger.info(f"🎯 Token 统计已初始化: session={session_id}")
-        
-        # 🔥 保存用户消息
-        project_context.save_chat_message(session_id, {
-            "role": "user",
-            "content": user_input,
-            "timestamp": datetime.now().isoformat()
-        })
-        
-        # 🔥 构建小说上下文
-        novel_context = NovelContext(
-            user_id=user_id,
-            current_chapter=context_data.get('current_chapter'),
-            current_position=context_data.get('current_position'),
-            selected_text=context_data.get('selected_text'),
-            characters=context_data.get('characters', []),
-            outline=context_data.get('outline'),
-            worldbuilding=context_data.get('worldbuilding'),
-            writing_style=context_data.get('writing_style'),
-            novel_genre=context_data.get('novel_genre'),
-            model=context_data.get('model')
-        )
-        
-        # 🔥 创建初始状态（使用正确的状态结构）
-        initial_state = create_initial_state(
+
+        # 🔥 初始化 Checkpointer（如尚未初始化）
+        runtime = get_runtime()
+        project_path = pc.get_project_path()
+        if project_path:
+            await runtime.initialize(project_path)
+
+        # 🔥 通过 AgentRuntime 执行（完整生命周期：状态创建/恢复 → agent_node → SSE）
+        async for sse_message in runtime.run(
             user_input=user_input,
-            user_id=user_id,
             session_id=session_id,
-            context=novel_context,
-            max_iterations=10
-        )
-        
-        # 初始化 Graph
-        graph = get_agent_graph()
-        config = {"configurable": {"thread_id": session_id}, "recursion_limit": 100}
-        
-        # 🔥 更新进度元数据到 AgentState.core（通过 initial_state）
-        initial_state["core"]["current_phase"] = "routing"
-        initial_state["core"]["progress_percent"] = 0
-        initial_state["core"]["awaiting_input"] = False
-        
-        # 🔥 检查是否有待恢复的中断（如细纲审核暂停）
-        input_data = initial_state
-        try:
-            graph_state = await graph.aget_state(config)
-            if graph_state and graph_state.next:
-                # 有待执行的节点 → 表示从 interrupt 恢复
-                logger.info(f"🔄 检测到中断恢复，待执行节点: {graph_state.next}")
-                logger.info(f"   用户新输入: {user_input[:80]}...")
-                
-                # 🔥 Tier2: 使用 Command(resume=) 恢复
-                # user_input 会直接传给 interrupt() 的返回值
-                # 无需 aupdate_state，无需手动注入 work_id/novel_context
-                # checkpoint 中的完整状态自动保留
-                from langgraph.types import Command
-                input_data = Command(resume=user_input)
-                logger.info(f"✅ 使用 Command(resume=) 恢复，用户输入将直接传给 interrupt()")
-        except Exception as e:
-            logger.debug(f"检查中断状态失败（正常首次运行）: {e}")
-            input_data = initial_state
-        
-        # 🔥 使用新的 SSEStreamService
-        sse_service = SSEStreamService()
-        
-        # 流式执行并推送事件
-        async for sse_message in sse_service.stream_graph_events(
-            graph=graph,
-            input_data=input_data,
-            config=config
+            context_data=context_data,
+            user_id=user_id,
         ):
-            # 🔥 解析事件并收集数据
+            # 解析事件收集数据（用于后续 Token 统计等）
             try:
-                # 提取事件类型和数据
                 lines = sse_message.strip().split('\n')
                 event_type = None
                 event_data = None
-                
                 for line in lines:
                     if line.startswith('event: '):
                         event_type = line[7:].strip()
                     elif line.startswith('data: '):
                         event_data = json.loads(line[6:])
-                
-                # 🔥 收集新版事件类型（2026 最佳实践）
+
                 if event_type == 'content' and event_data:
-                    # 核心内容事件：累积流式内容
                     content_chunk = event_data.get("content", "")
                     if content_chunk:
                         collected_events["content"] += content_chunk
-                
                 elif event_type == 'log' and event_data:
-                    # 执行日志事件：直接收集到 logs 数组
                     log_meta = event_data.get("metadata", {})
                     collected_events["logs"].append({
                         "id": f"log_{len(collected_events['logs'])}",
@@ -651,21 +577,18 @@ async def sse_event_generator(
                         "internal_agent": log_meta.get("internal_agent"),
                         "tool_name": log_meta.get("tool_name"),
                         "phase": log_meta.get("phase"),
-                        "timestamp": event_data.get("timestamp", datetime.now().isoformat())
+                        "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
                     })
-                
                 elif event_type == 'metadata' and event_data:
-                    # 元数据事件：提取 chapter_written 等信息
                     metadata = event_data.get("metadata", {})
                     if "chapter_id" in metadata:
                         collected_events["metadata"]["chapter_id"] = metadata.get("chapter_id")
                         collected_events["metadata"]["action"] = metadata.get("action", "update")
-                        logger.info(f"📡 收到 chapter_written metadata: chapter_id={metadata.get('chapter_id')}")
-            except Exception as parse_error:
-                logger.warning(f"解析SSE事件失败: {parse_error}")
-            
+            except Exception:
+                pass
+
             yield sse_message
-        
+
         logger.info(f"✅ SSE 流结束: session={session_id}")
         
         # 🔥 TaskStateManager: 标记完成
