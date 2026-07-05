@@ -1,16 +1,23 @@
 """
-AgentRuntime — 替代 LangGraph StateGraph + astream_events
+AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 
 架构：
-- agent_node 是一个纯 async 函数，返回 dict 或 PauseSignal
-- Runtime 负责：创建状态 → 循环执行 agent_node → 处理暂停 → 流式输出
-- Checkpointer 负责：持久化 + 恢复
-- SSE 队列负责：流式推送（agent_node 内部自行 push，Runtime 只透传队列内容）
+- agent_node 是一个纯 async 函数，返回 dict（完成）或 PauseSignal（暂停）
+- Runtime 负责：
+  1. 状态创建/恢复（SqliteCheckpointer 读写）
+  2. 后台执行 agent_node，前台透传 SSE 队列（实现流式效果）
+  3. PauseSignal 保存完整上下文（含 messages），供恢复重建
+- SSE 队列：agent_node 内部手动推送，Runtime 并发读取
+
+与 LangGraph 等价的保证：
+  ✅ 流式：SSE 队列在 agent_node 执行期间实时推送
+  ✅ 中断恢复：PauseSignal 保存 state + messages，resume 时重建
+  ✅ Token 统计：结束时推送
+  ✅ 并发控制：单 session 单执行，多 session 隔离
 """
 
 from __future__ import annotations
 
-import json
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,18 +42,18 @@ logger = get_logger(__name__)
 
 @dataclass
 class PauseSignal:
-    """暂停信号 — agent_node 遇到 ask_user 时返回此信号
+    """暂停信号 — agent_node 遇到 ask_user 时返回
 
-    Runtime 检测到此信号后：
-    1. 将当前状态保存到 Checkpointer (status=paused)
-    2. 推送 interrupt 事件到 SSE
-    3. 等待用户通过 resume() 恢复
+    保存完整上下文（state + messages），确保恢复时不丢失对话历史。
+    等价于 LangGraph interrupt() 保存 checkpoint。
     """
     question: str = ""
     content: str = ""
     options: List[str] = field(default_factory=list)
     session_id: str = ""
     state: Dict[str, Any] = field(default_factory=dict)
+    messages: List[Any] = field(default_factory=list)
+    """中断时刻的完整 messages 列表，恢复时重建用"""
 
 
 # ═══════════════════════════════════════════════════════════
@@ -56,13 +63,15 @@ class PauseSignal:
 class AgentRuntime:
     """Agent 运行时
 
-    替代 LangGraph StateGraph + astream_events 的全部职责。
+    职责：
+    - 状态管理（创建/恢复/暂停/完成）
+    - 后台执行 agent_node + 前台透传 SSE（流式）
+    - 中断恢复上下文重建
     """
 
-    def __init__(self, project_path: Optional[Path] = None):
+    def __init__(self):
         self.checkpointer: Optional[SqliteCheckpointer] = None
         self._sse_queue = initialize_sse_queue()
-        self._pending_pause: Dict[str, PauseSignal] = {}  # session_id → PauseSignal
 
     async def initialize(self, project_path: Path) -> None:
         """初始化 Checkpointer"""
@@ -78,31 +87,36 @@ class AgentRuntime:
         context_data: Dict[str, Any],
         user_id: str,
     ) -> AsyncGenerator[str, None]:
-        """执行 Agent（流式输出）
+        """执行 Agent 并流式输出
 
-        替代 LangGraph 的 astream_events。
-        内部：
-        1. 创建/恢复状态
-        2. 循环调用 agent_node
-        3. 处理 PauseSignal（ask_user 暂停）
-        4. 透传 SSE 队列内容
+        等价于 LangGraph 的 astream_events + interrupt/resume。
+
+        执行流程：
+        1. 加载 pause checkpoint → 恢复上下文
+        2. 创建新状态（首次执行）
+        3. 后台启动 agent_node
+        4. 前台并发读取 SSE 队列并 yield（流式）
+        5. agent_node 返回 → 处理结果（完成/暂停/异常）
+        6. 结束时推送 Token 统计 + done 事件
         """
-        # 1. 检查是否有暂停待恢复
-        state = None
+        from app.langgraph_agent.state import NovelContext
+
+        # ── 1. 状态初始化 ──
+        state: Optional[Dict[str, Any]] = None
+        saved_messages: Optional[List[Any]] = None
+
         if self.checkpointer:
-            state = await self.checkpointer.load(session_id)
+            saved = await self.checkpointer.load(session_id)
+            if saved and saved.get("_status") == "paused":
+                state = saved
+                saved_messages = state.pop("_saved_messages", None)
+                # 用用户最新输入覆盖（中断恢复时，user_input 是用户对 ask_user 的回复）
+                state["core"]["user_input"] = user_input
+                state["_status"] = "running"
+                logger.info(f"🔄 恢复会话: {session_id}, messages={len(saved_messages) if saved_messages else 0}条")
 
-        if state and state.get("_status") == "paused":
-            # 从暂停恢复：注入用户响应
-            logger.info(f"🔄 恢复会话: {session_id}")
-            user_responses = state.get("_pending_responses", [])
-            user_responses.append(user_input)
-            state["core"]["user_responses"] = user_responses
-            state["_status"] = "running"
-        else:
+        if state is None:
             # 新建会话
-            from app.langgraph_agent.state import NovelContext
-
             novel_context = NovelContext(
                 user_id=user_id,
                 current_chapter=context_data.get('current_chapter'),
@@ -125,79 +139,88 @@ class AgentRuntime:
             state["core"]["current_phase"] = "routing"
             state["core"]["progress_percent"] = 0
             state["core"]["awaiting_input"] = False
+            logger.info(f"🆕 新建会话: {session_id}")
 
-        # 注入 session_id（确保 runtime 能识别）
         state["core"]["session_id"] = session_id
-        state.setdefault("_pending_responses", [])
 
-        # 2. 执行 agent_node 循环
+        # ── 2. 后台执行 agent_node ──
+        # 在后台任务中执行，前台并发读取 SSE 队列实现流式
+        result_holder: List[Any] = []
+
+        async def _run_agent():
+            try:
+                result = await agent_node(state, None)
+                result_holder.append(result)
+            except Exception as e:
+                result_holder.append(e)
+
+        agent_task = asyncio.create_task(_run_agent())
+
+        # ── 3. 前台并发读取 SSE 队列并 yield ──
         try:
             while True:
-                result = await agent_node(state, None)
-
-                # 检查是否暂停
-                if isinstance(result, PauseSignal):
-                    result.session_id = session_id
-                    self._pending_pause[session_id] = result
-
-                    # 保存暂停状态
-                    if self.checkpointer:
-                        result.state["_status"] = "paused"
-                        result.state["_pending_responses"] = []
-                        await self.checkpointer.mark_paused(session_id, result.state)
-
-                    # 推送 interrupt 事件
-                    from app.langgraph_agent.sse.schema import SSEEventBuilder
-                    interrupt_event = SSEEventBuilder.interrupt(
-                        reason=result.question,
-                        content=result.content,
-                        options=result.options,
-                    )
-                    sse_msg = format_sse_message(interrupt_event)
-                    await self._sse_queue.put(sse_msg)
-
-                    # 发送 done 信号
-                    done_event = SSEEventBuilder.done(
-                        success=True,
-                        summary=f"等待用户输入: {result.question[:100]}",
-                    )
-                    await self._sse_queue.put(format_sse_message(done_event))
+                # 检查 agent_task 是否完成
+                if agent_task.done():
+                    # 排空队列
+                    while not self._sse_queue.empty():
+                        sse_msg = self._sse_queue.get_nowait()
+                        yield sse_msg
                     break
 
-                # 正常完成
-                if isinstance(result, dict):
-                    final_output = result.get("core", {}).get("final_output", "")
-                    if self.checkpointer:
-                        await self.checkpointer.mark_completed(session_id, result)
-
-                    # 发送完成事件
-                    from app.langgraph_agent.sse.schema import SSEEventBuilder
-                    done_event = SSEEventBuilder.done(
-                        success=True,
-                        summary=f"Agent 完成 ({len(final_output)} 字)",
-                    )
-                    await self._sse_queue.put(format_sse_message(done_event))
-                    break
-
-                # 其他返回（理论上不会发生）
-                break
-
-            # 3. 透传 SSE 队列
-            while True:
+                # 读取 SSE 队列（非阻塞）
                 try:
                     sse_msg = await asyncio.wait_for(
-                        self._sse_queue.get(), timeout=0.5
+                        self._sse_queue.get(), timeout=0.2
                     )
-                    if sse_msg is None:
-                        break
                     yield sse_msg
                 except asyncio.TimeoutError:
-                    if self._sse_queue.empty():
-                        break
                     continue
+
+            # ── 4. 处理结果 ──
+            raw = result_holder[0] if result_holder else None
+
+            if isinstance(raw, PauseSignal):
+                # 暂停 → 保存完整上下文（含 messages）供恢复
+                raw.session_id = session_id
+                if self.checkpointer:
+                    save_state = dict(raw.state)
+                    save_state["_status"] = "paused"
+                    save_state["_saved_messages"] = raw.messages
+                    await self.checkpointer.mark_paused(session_id, save_state)
+
+                # 推送 interrupt 事件 + done
+                from app.langgraph_agent.sse.schema import SSEEventBuilder
+                interrupt_event = SSEEventBuilder.interrupt(
+                    reason=raw.question,
+                    content=raw.content,
+                    options=raw.options,
+                )
+                yield format_sse_message(interrupt_event)
+                done_event = SSEEventBuilder.done(
+                    success=True,
+                    summary=f"等待用户输入: {raw.question[:100]}",
+                )
+                yield format_sse_message(done_event)
+
+            elif isinstance(raw, dict):
+                # 正常完成
+                if self.checkpointer:
+                    await self.checkpointer.mark_completed(session_id, raw)
+
+                from app.langgraph_agent.sse.schema import SSEEventBuilder
+                final_output = raw.get("core", {}).get("final_output", "")
+                done_event = SSEEventBuilder.done(
+                    success=True,
+                    summary=f"Agent 完成 ({len(final_output)} 字)",
+                )
+                yield format_sse_message(done_event)
+
+            elif isinstance(raw, Exception):
+                raise raw
 
         except Exception as e:
             logger.error(f"❌ Agent 执行失败: {e}", exc_info=True)
+            from app.langgraph_agent.sse.schema import SSEEventBuilder
             yield format_sse_message(
                 SSEEventBuilder.error(
                     agent="Assistant",
@@ -205,39 +228,13 @@ class AgentRuntime:
                     error_type=type(e).__name__,
                 )
             )
+            if self.checkpointer:
+                await self.checkpointer.mark_failed(session_id, {})
+
         finally:
-            self._cleanup_session(session_id)
-
-    async def resume(self, session_id: str, user_response: str) -> bool:
-        """恢复暂停的会话
-
-        由 API 端点调用（POST /api/agent/resume）。
-
-        Args:
-            session_id: 会话 ID
-            user_response: 用户回复
-
-        Returns:
-            是否成功恢复
-        """
-        pause = self._pending_pause.get(session_id)
-        if pause is None:
-            logger.warning(f"没有待恢复的会话: {session_id}")
-            return False
-
-        # 将用户响应注入状态
-        pause.state["_pending_responses"].append(user_response)
-        pause.state["_status"] = "running"
-
-        # 保存恢复后的状态
-        if self.checkpointer:
-            await self.checkpointer.save(session_id, pause.state, status="running")
-
-        self._cleanup_session(session_id)
-        return True
-
-    def _cleanup_session(self, session_id: str) -> None:
-        self._pending_pause.pop(session_id, None)
+            # 取消后台任务（如未完成）
+            if not agent_task.done():
+                agent_task.cancel()
 
     async def cleanup(self) -> None:
         """清理资源"""

@@ -45,9 +45,23 @@ async def get_checkpointer():
 
 
 def get_agent_graph():
-    """兼容：获取图实例 — 返回 runtime 占位符"""
+    """兼容：获取图实例 — 返回兼容包装器"""
     logger.warning("⚠️ get_agent_graph() 已废弃，请使用 get_runtime().run()")
-    return get_runtime()
+    return _GraphCompatWrapper()
+
+
+class _GraphCompatWrapper:
+    """图兼容包装器 — 提供 aget_state / aupdate_state 存根"""
+
+    async def aget_state(self, config):
+        from app.langgraph_agent.runtime import get_runtime
+        return None
+
+    async def aupdate_state(self, config, values):
+        pass
+
+    def __getattr__(self, name):
+        return lambda *a, **kw: None
 
 
 def create_agent_graph():

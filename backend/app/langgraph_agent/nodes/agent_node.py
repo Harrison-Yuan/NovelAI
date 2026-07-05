@@ -782,13 +782,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 tool_args = tc.arguments
                 content_text = tool_args.get("content", "")
                 await push_content(f"\n\n---\n{content_text}\n\n")
-                # 🔥 返回 PauseSignal，Runtime 负责保存状态并等待恢复
+                # 🔥 返回 PauseSignal（含完整 messages，恢复时重建上下文）
                 return PauseSignal(
                     question=tool_args.get("question", ""),
                     content=content_text,
                     options=tool_args.get("options", []),
                     session_id=core.get("session_id", ""),
                     state=dict(state),
+                    messages=list(messages),
                 )
 
             continue

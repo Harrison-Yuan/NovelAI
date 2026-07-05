@@ -26,20 +26,20 @@ AgentType = Literal[
 EventType = Literal[
     # 🔥 L0: 核心内容（默认展示）
     "content",         # 核心内容：章节、代码、回答（流式推送）
-    
+
     # 🔥 L1: 元数据（底部折叠）
     "metadata",        # 元数据：Token 统计、耗时、文件保存等
-    
+
     # 🔥 L2: 执行日志（可选展开）
     "log",             # 执行日志：调度决策、工具调用、思考过程
-    
+
     # 🔥 L3: 调试信息（开发者模式）
     "debug",           # 调试信息：完整事件流、状态快照
-    
+
     # 特殊事件
     "interrupt",       # ⏸️ 中断等待（需要用户输入）
     "error",           # ❌ 错误事件
-    
+    "done",            # ✅ 会话结束标记
 ]
 
 
@@ -322,6 +322,29 @@ class SSEEventBuilder:
             agent=agent,
             content=content,
             metadata=metadata if metadata else None
+        )
+
+    @staticmethod
+    def done(
+        success: bool = True,
+        summary: str = "",
+        agent: AgentType = "Assistant",
+    ) -> SSEEvent:
+        """构建会话结束事件（done）
+
+        Args:
+            success: 是否成功
+            summary: 执行摘要
+            agent: Agent 名称
+
+        Returns:
+            SSEEvent(type="done")
+        """
+        return SSEEvent(
+            type="done",
+            agent=agent,
+            content=summary,
+            metadata={"success": success, "summary": summary},
         )
 
 
