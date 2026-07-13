@@ -396,3 +396,63 @@ exports/
             logger.error(f"❌ TXT导入失败: {e}", exc_info=True)
             return False
 
+    @staticmethod
+    def import_from_txt_with_chapters(
+        txt_path: str,
+        target_path: str,
+        work_name: str,
+        author: str = "",
+        chapters: list = None,
+    ) -> bool:
+        """
+        使用用户确认的章节列表导入TXT文件
+
+        Args:
+            txt_path: TXT文件路径
+            target_path: 目标项目路径
+            work_name: 作品名称
+            author: 作者
+            chapters: 用户确认的章节列表 [{title, content, length}]
+
+        Returns:
+            是否成功
+        """
+        try:
+            import uuid
+            work_id = str(uuid.uuid4())[:8]
+
+            logger.info(f"📥 按用户确认方案导入: {txt_path}")
+
+            # 创建项目结构
+            target_path = Path(target_path)
+            if not ProjectManager.create_project(
+                str(target_path), work_id, work_name, author, force=True
+            ):
+                return False
+
+            if not chapters:
+                logger.warning("⚠️  无章节列表，跳过导入")
+                return True
+
+            # 保存章节文件
+            for i, chapter in enumerate(chapters, 1):
+                chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
+                chapter_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(chapter_file, 'w', encoding='utf-8') as f:
+                    f.write(f"# {chapter['title']}\n\n")
+                    f.write(chapter['content'])
+
+            # 更新元数据
+            total_words = sum(ch.get("length", 0) for ch in chapters)
+            ProjectManager._update_project_metadata(target_path, {
+                "chapter_count": len(chapters),
+                "word_count": total_words,
+            })
+
+            logger.info(f"✅ 导入完成: {target_path} ({len(chapters)} 章)")
+            return True
+
+        except Exception as e:
+            logger.error(f"❌ 导入失败: {e}", exc_info=True)
+            return False
+

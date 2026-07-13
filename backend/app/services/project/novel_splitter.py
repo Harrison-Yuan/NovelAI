@@ -19,6 +19,135 @@ from app.utils.id_generator import generate_unique_hash_id
 logger = get_logger(__name__)
 
 
+# ═══════════════════════════════════════════════════════════
+# 全量章节扫描（替代旧的分桶/评分/迭代方案）
+# ═══════════════════════════════════════════════════════════
+
+# 章节标题正则模式库
+CHAPTER_PATTERNS = [
+    # 复合章节格式（篇/集+章），优先匹配
+    r'^[ \t]*第[一二三四五六七八九十\d]+[篇卷集部][^\n]{0,100}?第[一二三四五六七八九十\d]+章[^\n]{0,50}',
+    # 标准章节格式
+    r'^[ \t]*第[一二三四五六七八九十\d]+章[\s：:]*([^\n]*)',
+    r'^[ \t]*第[一二三四五六七八九十\d]+节[\s：:]*([^\n]*)',
+    r'^[ \t]*Chapter\s+[IVX\d]+[\s：:]*([^\n]*)',
+    r'^[ \t]*章节[一二三四五六七八九十\d]+[\s：:]*([^\n]*)',
+    # 数字格式
+    r'^\s*第\d+章[\s：:]*([^\n]*)',
+    r'^\s*\d+章[\s：:]*([^\n]*)',
+    r'^\s*\d+[\s]*\.([^\n]*)',
+    # 修仙/武侠常见格式（单独成行的短句）
+    r'\n(初入[^\n]{1,10})\n',
+    r'\n(筑基[^\n]{1,10})\n',
+    r'\n(金丹[^\n]{1,10})\n',
+    r'\n(元婴[^\n]{1,10})\n',
+    r'\n(化神[^\n]{1,10})\n',
+    r'\n(练气[^\n]{1,10})\n',
+    r'\n(内功[^\n]{1,10})\n',
+]
+
+
+def scan_chapter_candidates(content: str) -> List[Dict[str, Any]]:
+    """🔥 全量扫描章节候选（新方案）
+
+    核心原则：宁可多匹配，不能漏匹配。
+    - 不设候选数量上限
+    - 不设评分阈值
+    - 不分桶
+    - 一次扫描全文
+
+    Returns:
+        [{position, title, preview}] 按出现位置排序
+    """
+    candidates = []
+
+    for pattern in CHAPTER_PATTERNS:
+        flags = re.MULTILINE | re.IGNORECASE
+        if r'\n' in pattern:
+            flags |= re.DOTALL
+        for match in re.finditer(pattern, content, flags):
+            raw = match.group(0).strip()
+            title = ' '.join(raw.split())
+            pos = match.start()
+            # 取标题后的前 40 字符作预览
+            preview_start = match.end()
+            preview = content[preview_start:preview_start + 40].replace('\n', ' ').strip()
+
+            candidates.append({
+                "position": pos,
+                "title": title,
+                "preview": preview,
+            })
+
+    # 去重：相同位置保留最短标题（最精准匹配）
+    candidates.sort(key=lambda x: (x["position"], len(x["title"])))
+    deduped = []
+    seen_positions = set()
+    for c in candidates:
+        # 相距 < 20 字符视为同一标题
+        key = c["position"] // 20 * 20
+        if key not in seen_positions:
+            seen_positions.add(key)
+            deduped.append(c)
+
+    return deduped
+
+
+def split_by_candidates(content: str, candidates: List[Dict[str, Any]],
+                        min_chapter_length: int = 500) -> List[Dict[str, Any]]:
+    """🔥 按用户确认的候选列表拆分章节（新方案）
+
+    与旧方案最大的区别：不在拆分层做任何过滤/评分/验证，
+    完全信任用户确认的候选列表。
+
+    Args:
+        content: 全文内容
+        candidates: 用户确认的章节候选（已排序）
+        min_chapter_length: 最小章节字数，低于此字数合并到前一章
+
+    Returns:
+        [{title, content, length}]
+    """
+    if not candidates:
+        # 无候选时，整篇作为一个章节
+        return [{"title": "全文", "content": content, "length": len(content)}]
+
+    chapters = []
+    for i, cand in enumerate(candidates):
+        start = cand["position"]
+        # 跳过标题行本身，找到内容起始
+        content_start = start + len(cand["title"])
+        while content_start < len(content) and content[content_start] in '\n\r\t ':
+            content_start += 1
+
+        # 内容结束 = 下一候选的位置
+        if i + 1 < len(candidates):
+            content_end = candidates[i + 1]["position"]
+        else:
+            content_end = len(content)
+
+        chapter_content = content[content_start:content_end].strip()
+
+        chapters.append({
+            "title": cand["title"],
+            "content": chapter_content,
+            "length": len(chapter_content),
+        })
+
+    # 合并过短章节（低于 min_chapter_length）
+    merged = []
+    for ch in chapters:
+        if merged and ch["length"] < min_chapter_length:
+            # 合并到前一章
+            merged[-1]["content"] += "\n\n" + ch["content"]
+            merged[-1]["length"] = len(merged[-1]["content"])
+            merged[-1]["title"] += " | " + ch["title"]
+        else:
+            merged.append(ch)
+
+    return merged
+
+
 class NovelProjectImporter:
     """
     小说项目导入器

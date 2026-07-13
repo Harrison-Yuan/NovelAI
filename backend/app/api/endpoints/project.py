@@ -2,9 +2,9 @@
 项目管理 API 端点
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, File, UploadFile, Form
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List, Any
 
 from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
@@ -928,13 +928,54 @@ from fastapi import UploadFile, File, Form
 from pathlib import Path
 import tempfile
 import os
+import json
+import chardet
+
+
+@router.post("/preview-txt")
+async def preview_txt_file(
+    file: UploadFile = File(...),
+):
+    """
+    预览TXT文件章节结构（不导入）
+
+    扫描文件内容，返回所有识别的章节候选列表，
+    供用户在导入前确认/调整。
+    """
+    from app.services.project.novel_splitter import scan_chapter_candidates
+
+    try:
+        raw_data = await file.read()
+
+        # 检测编码
+        detected = chardet.detect(raw_data)
+        enc = detected.get('encoding', 'utf-8') or 'utf-8'
+        content = raw_data.decode(enc, errors='replace')
+
+        # 全量扫描章节候选
+        candidates = scan_chapter_candidates(content)
+
+        return {
+            "success": True,
+            "data": {
+                "total_chars": len(content),
+                "detected_encoding": enc,
+                "candidates": candidates[:500],  # 最多返回 500 个候选
+                "candidate_count": len(candidates),
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"预览TXT失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/import-txt")
 async def import_txt_file(
     file: UploadFile = File(...),
     work_name: str = Form(...),
-    author: str = Form(default="")
+    author: str = Form(default=""),
+    chapters: str = Form(default=""),
 ):
     """
     导入TXT文件并创建本地项目
@@ -950,25 +991,53 @@ async def import_txt_file(
     try:
         # 1. 保存临时文件
         with tempfile.NamedTemporaryFile(delete=False, suffix='.txt') as tmp_file:
-            content = await file.read()
-            tmp_file.write(content)
+            raw_data = await file.read()
+            tmp_file.write(raw_data)
             tmp_path = tmp_file.name
-        
+
         try:
-            # 2. 确定项目路径（使用统一配置）
+            # 2. 解析 chapters 参数（用户确认的章节候选列表）
+            confirmed_chapters = None
+            if chapters:
+                try:
+                    confirmed_chapters = json.loads(chapters)
+                except json.JSONDecodeError:
+                    pass
+
+            # 3. 确定项目路径
             from app.core.paths import PROJECTS_ROOT
             projects_root = Path(PROJECTS_ROOT)
             projects_root.mkdir(parents=True, exist_ok=True)
-            
+
             project_path = projects_root / work_name
-            
-            # 3. 导入TXT并创建项目
-            success = ProjectManager.import_from_txt(
-                txt_path=tmp_path,
-                target_path=str(project_path),
-                work_name=work_name,
-                author=author
-            )
+
+            # 4. 导入TXT并创建项目
+            if confirmed_chapters:
+                # 🔥 用户确认的拆分方案：使用新方案
+                from app.services.project.novel_splitter import split_by_candidates
+
+                # 检测编码
+                import chardet
+                detected = chardet.detect(raw_data)
+                enc = detected.get('encoding', 'utf-8') or 'utf-8'
+                content = raw_data.decode(enc, errors='replace')
+
+                chapters_data = split_by_candidates(content, confirmed_chapters)
+                success = ProjectManager.import_from_txt_with_chapters(
+                    txt_path=tmp_path,
+                    target_path=str(project_path),
+                    work_name=work_name,
+                    author=author,
+                    chapters=chapters_data,
+                )
+            else:
+                # 旧方案（自动拆分，兼容旧客户端）
+                success = ProjectManager.import_from_txt(
+                    txt_path=tmp_path,
+                    target_path=str(project_path),
+                    work_name=work_name,
+                    author=author,
+                )
             
             if not success:
                 raise HTTPException(status_code=500, detail="导入失败")

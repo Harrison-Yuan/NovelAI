@@ -4,19 +4,12 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Upload, FileText, AlertCircle, CheckCircle } from 'lucide-react'
 import { apiClient } from '@/api/client'
+import { ImportPreviewDialog } from './ImportPreviewDialog'
 
 interface ImportNovelDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onImportSuccess?: (taskIdOrWorkId: string, workName?: string) => void
-}
-
-interface ImportOptions {
-  target_chapter_length: number
-  min_chapter_length: number
-  auto_extract_characters: boolean
-  auto_extract_conflicts: boolean
-  build_index: boolean
 }
 
 export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: ImportNovelDialogProps) {
@@ -27,13 +20,10 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const [options, setOptions] = useState<ImportOptions>({
-    target_chapter_length: 3000,
-    min_chapter_length: 1000,
-    auto_extract_characters: true,
-    auto_extract_conflicts: true,
-    build_index: true
-  })
+  // 🔥 预览确认流程
+  const [showPreview, setShowPreview] = useState(false)
+  const [pendingFile, setPendingFile] = useState<File | null>(null)
+  const [pendingWorkName, setPendingWorkName] = useState('')
 
   // 处理文件选择
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -65,10 +55,22 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
     }
   }
 
-  // 处理导入
-  const handleImport = async () => {
+  // 处理导入（先预览确认）
+  const handleImport = () => {
     if (!file || !workName.trim()) {
       setError('请选择文件并输入作品名称')
+      return
+    }
+    // 🔥 先打开预览弹窗，让用户确认章节结构
+    setPendingFile(file)
+    setPendingWorkName(workName.trim())
+    setShowPreview(true)
+  }
+
+  // 🔥 预览确认后执行实际导入
+  const handlePreviewConfirm = async (chapters: any[]) => {
+    if (!pendingFile || !pendingWorkName) {
+      setShowPreview(false)
       return
     }
 
@@ -76,40 +78,37 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
       setImporting(true)
       setError('')
       setImportResult(null)
+      setShowPreview(false)
 
-      // 调用新的本地文件系统API
       const formData = new FormData()
-      formData.append('file', file)
-      formData.append('work_name', workName.trim())
-      formData.append('author', '') // 可以后续添加作者输入框
+      formData.append('file', pendingFile)
+      formData.append('work_name', pendingWorkName)
+      formData.append('author', '')
+      formData.append('chapters', JSON.stringify(chapters))
 
       const response = await apiClient.post('/api/project/import-txt', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data'
-        }
+        headers: { 'Content-Type': 'multipart/form-data' },
       })
 
       if (response.data.success) {
-        // 导入成功
         setImportResult({
           success: true,
           work_name: response.data.work_name,
           work_id: response.data.work_id,
-          project_path: response.data.project_path
+          project_path: response.data.project_path,
+          chapter_count: chapters.length,
         })
-
-        // 通知父组件导入成功
         if (onImportSuccess) {
           onImportSuccess(response.data.work_id, response.data.work_name)
         }
       }
-
     } catch (err: any) {
-      console.error('导入失败:', err)
       const errorMsg = err.response?.data?.detail || err.message || '导入失败，请重试'
       setError(errorMsg)
     } finally {
       setImporting(false)
+      setPendingFile(null)
+      setPendingWorkName('')
     }
   }
 
@@ -318,7 +317,16 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
             </>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+
+      {/* 🔥 预览确认弹窗 */}
+      <ImportPreviewDialog
+        open={showPreview}
+        file={pendingFile}
+        workName={pendingWorkName}
+        onOpenChange={setShowPreview}
+        onConfirm={handlePreviewConfirm}
+      />
+    </DialogContent>
+  </Dialog>
   )
 }
