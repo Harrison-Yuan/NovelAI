@@ -55,29 +55,42 @@ def scan_chapter_candidates(content: str) -> List[Dict[str, Any]]:
     - 不设评分阈值
     - 不分桶
     - 一次扫描全文
+    - 每个模式有独立异常隔离，一个失败不影响其他
 
     Returns:
         [{position, title, preview}] 按出现位置排序
     """
     candidates = []
 
-    for pattern in CHAPTER_PATTERNS:
+    for i, pattern in enumerate(CHAPTER_PATTERNS):
         flags = re.MULTILINE | re.IGNORECASE
         if r'\n' in pattern:
             flags |= re.DOTALL
-        for match in re.finditer(pattern, content, flags):
-            raw = match.group(0).strip()
-            title = ' '.join(raw.split())
-            pos = match.start()
-            # 取标题后的前 40 字符作预览
-            preview_start = match.end()
-            preview = content[preview_start:preview_start + 40].replace('\n', ' ').strip()
+        try:
+            match_count = 0
+            for match in re.finditer(pattern, content, flags):
+                match_count += 1
+                try:
+                    raw = match.group(0).strip()
+                    if not raw:
+                        continue
+                    title = ' '.join(raw.split())
+                    pos = match.start()
+                    # 取标题后的前 40 字符作预览
+                    preview_start = match.end()
+                    preview = content[preview_start:preview_start + 40].replace('\n', ' ').strip()
 
-            candidates.append({
-                "position": pos,
-                "title": title,
-                "preview": preview,
-            })
+                    candidates.append({
+                        "position": pos,
+                        "title": title,
+                        "preview": preview,
+                    })
+                except Exception:
+                    continue  # 单条匹配失败跳过
+            if match_count > 0:
+                logger.info(f"  📐 模式 #{i}: {match_count} 个匹配")
+        except Exception as e:
+            logger.warning(f"  ⚠️  模式 #{i} 扫描失败: {e}")
 
     # 去重：相同位置保留最短标题（最精准匹配）
     candidates.sort(key=lambda x: (x["position"], len(x["title"])))
@@ -90,6 +103,24 @@ def scan_chapter_candidates(content: str) -> List[Dict[str, Any]]:
             seen_positions.add(key)
             deduped.append(c)
 
+    # 🔥 间隔验证：检测章节间的异常大间隔
+    if len(deduped) >= 2:
+        gaps = []
+        for i in range(1, len(deduped)):
+            gap = deduped[i]["position"] - deduped[i - 1]["position"]
+            gaps.append(gap)
+        avg_gap = sum(gaps) / len(gaps)
+        max_gap = max(gaps)
+        # 如果最大间隔 > 平均间隔的 20 倍，说明有大量章节被漏掉了
+        if max_gap > avg_gap * 20:
+            max_idx = gaps.index(max_gap)
+            logger.warning(
+                f"🚨 章节间隔异常: 第{max_idx+1}章和第{max_idx+2}章之间 "
+                f"间隔 {max_gap} 字（平均 {avg_gap:.0f} 字），"
+                f"可能在以下位置{deduped[max_idx]['position']}附近遗漏了大段章节"
+            )
+
+    logger.info(f"  ✅ 总计: {len(deduped)} 个章节候选")
     return deduped
 
 
