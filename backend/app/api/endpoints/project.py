@@ -960,7 +960,7 @@ async def preview_txt_file(
             "data": {
                 "total_chars": len(content),
                 "detected_encoding": enc,
-                "candidates": candidates[:500],  # 最多返回 500 个候选
+                "candidates": candidates,  # 全量返回，不限量
                 "candidate_count": len(candidates),
             }
         }
