@@ -1,45 +1,50 @@
 /**
- * 矛盾详情组件（占位）
+ * 矛盾详情组件（世界圣经版）
  */
 
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Edit, Trash2, Zap } from 'lucide-react'
+import { deleteConflict } from '@/api/conflict.api'
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictDetailProps {
-  workId: string
+  projectPath: string
   conflict: Conflict
   onUpdate: () => void
   onDelete: () => void
 }
 
-export function ConflictDetail({ conflict, onUpdate, onDelete }: ConflictDetailProps) {
+export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: ConflictDetailProps) {
   const getTypeLabel = (type: string) => {
-    const labels = { main: '主线矛盾', sub: '支线矛盾', micro: '微观矛盾' }
-    return labels[type as keyof typeof labels] || type
-  }
-
-  const getCategoryLabel = (category: string) => {
-    const labels = {
+    const labels: Record<string, string> = {
+      internal: '内在矛盾',
+      external: '外在矛盾',
       person_vs_person: '人与人',
-      person_vs_self: '人与自我',
       person_vs_society: '人与社会',
       person_vs_nature: '人与自然',
-      person_vs_fate: '人与命运'
+      person_vs_self: '人与自我',
     }
-    return labels[category as keyof typeof labels] || category
+    return labels[type] || type
   }
 
   const getStatusLabel = (status: string) => {
-    const labels = {
-      brewing: '酝酿中',
-      active: '活跃',
+    const labels: Record<string, string> = {
+      planning: '计划中',
+      ongoing: '进行中',
       escalating: '升级中',
-      resolving: '解决中',
-      resolved: '已解决'
+      resolved: '已解决',
     }
-    return labels[status as keyof typeof labels] || status
+    return labels[status] || status
+  }
+
+  const handleDelete = async () => {
+    try {
+      await deleteConflict(projectPath, conflict.id)
+      onDelete()
+    } catch (error) {
+      console.error('删除矛盾失败:', error)
+    }
   }
 
   return (
@@ -51,15 +56,13 @@ export function ConflictDetail({ conflict, onUpdate, onDelete }: ConflictDetailP
             <h3 className="text-lg font-semibold mb-1">{conflict.name}</h3>
             <div className="flex items-center gap-2 text-sm text-gray-500">
               <span>{getTypeLabel(conflict.type)}</span>
-              <span>•</span>
-              <span>{getCategoryLabel(conflict.category)}</span>
             </div>
           </div>
           <div className="flex gap-1">
             <Button size="sm" variant="ghost" onClick={onUpdate}>
               <Edit className="w-4 h-4" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={onDelete}>
+            <Button size="sm" variant="ghost" onClick={handleDelete}>
               <Trash2 className="w-4 h-4" />
             </Button>
           </div>
@@ -90,44 +93,47 @@ export function ConflictDetail({ conflict, onUpdate, onDelete }: ConflictDetailP
           </div>
         )}
 
-        {/* 根本原因 */}
-        {conflict.root_cause && (
+        {/* 参与方 */}
+        {conflict.participants && conflict.participants.length > 0 && (
           <div>
-            <div className="text-sm font-medium text-gray-700 mb-2">根本原因</div>
-            <div className="text-sm text-gray-600 whitespace-pre-wrap">
-              {conflict.root_cause}
-            </div>
-          </div>
-        )}
-
-        {/* 利害关系 */}
-        {conflict.stakes && (
-          <div>
-            <div className="text-sm font-medium text-gray-700 mb-2">利害关系</div>
-            <div className="text-sm text-gray-600 whitespace-pre-wrap">
-              {conflict.stakes}
-            </div>
-          </div>
-        )}
-
-        {/* 参与角色 */}
-        {conflict.character_names && conflict.character_names.length > 0 && (
-          <div>
-            <div className="text-sm font-medium text-gray-700 mb-2">参与角色</div>
-            <div className="flex flex-wrap gap-2">
-              {conflict.character_names.map((name, index) => (
-                <span
-                  key={index}
-                  className="px-2 py-1 text-xs bg-blue-50 text-blue-700 rounded"
-                >
-                  {name}
-                </span>
+            <div className="text-sm font-medium text-gray-700 mb-2">参与方</div>
+            <div className="space-y-2">
+              {conflict.participants.map((p, index) => (
+                <div key={index} className="flex items-center justify-between p-2 bg-gray-50 rounded text-sm">
+                  <span className="font-medium">{p.entity}</span>
+                  <span className="text-gray-500">
+                    {p.role === 'protagonist' ? '主角' :
+                     p.role === 'antagonist' ? '对手' :
+                     p.role === 'mediator' ? '调解者' :
+                     p.role === 'victim' ? '受害者' : p.role}
+                  </span>
+                </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* 占位：关键时刻将在后续实现 */}
+        {/* 时间线 */}
+        {conflict.timeline && conflict.timeline.length > 0 && (
+          <div>
+            <div className="text-sm font-medium text-gray-700 mb-2">时间线</div>
+            <div className="space-y-1">
+              {conflict.timeline.map((t, index) => (
+                <div key={index} className="flex items-center gap-2 text-sm text-gray-600">
+                  <span className="text-gray-400">第{t.chapter}章</span>
+                  <span>{t.event}</span>
+                  <span className="text-xs text-gray-400">
+                    ({t.action === 'introduced' ? '引入' :
+                      t.action === 'escalated' ? '升级' :
+                      t.action === 'resolved' ? '解决' : t.action})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 占位 */}
         <div className="text-center py-8 text-sm text-gray-400">
           更多详情功能开发中...
         </div>

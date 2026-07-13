@@ -5,7 +5,7 @@
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictTimelineProps {
-  workId: string
+  projectPath: string
   conflict: Conflict | null
   onUpdate: () => void
 }
@@ -17,8 +17,8 @@ export function ConflictTimeline({ conflict }: ConflictTimelineProps) {
         <div className="text-6xl">⏱️</div>
         <h3 className="text-lg font-semibold">矛盾时间线</h3>
         <p className="text-sm text-gray-500">
-          {conflict 
-            ? '时间线可视化功能开发中...' 
+          {conflict
+            ? '时间线可视化功能开发中...'
             : '请选择一个矛盾查看时间线'}
         </p>
       </div>

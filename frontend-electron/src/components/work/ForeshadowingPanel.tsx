@@ -1,9 +1,10 @@
 /**
- * 伏笔追踪面板组件
+ * 伏笔追踪面板组件（世界圣经版）
  */
 
 import React, { useState, useEffect } from 'react'
 import { Clock, CheckCircle, AlertCircle, ChevronRight, ChevronDown } from 'lucide-react'
+import { useNovelStore } from '@/stores/novel.store'
 import {
   getUnresolvedForeshadowing,
   getForeshadowingList,
@@ -19,24 +20,28 @@ interface ForeshadowingPanelProps {
 }
 
 export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
-  workId,
+  workId: _workId,
   onChapterClick
 }) => {
+  const { lastOpenedProjectPath } = useNovelStore()
   const [events, setEvents] = useState<ForeshadowingEvent[]>([])
   const [loading, setLoading] = useState(false)
   const [filter, setFilter] = useState<'all' | 'unresolved'>('unresolved')
   const [expandedEvents, setExpandedEvents] = useState<Set<string>>(new Set())
   const [timelines, setTimelines] = useState<Record<string, EventTimeline>>({})
 
+  const projectPath = lastOpenedProjectPath || ''
+
   // 加载伏笔列表
   const loadForeshadowing = async () => {
+    if (!projectPath) return
     setLoading(true)
     try {
       const result = filter === 'unresolved'
-        ? await getUnresolvedForeshadowing(workId)
-        : await getForeshadowingList(workId)
-      
-      setEvents(result?.items || [])
+        ? await getUnresolvedForeshadowing(projectPath)
+        : await getForeshadowingList(projectPath)
+
+      setEvents(result?.foreshadowing || [])
     } catch (error) {
       console.error('加载伏笔失败:', error)
     } finally {
@@ -45,46 +50,56 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
   }
 
   useEffect(() => {
-    if (workId) {
+    if (projectPath) {
       loadForeshadowing()
     }
-  }, [workId, filter])
+  }, [projectPath, filter])
 
   // 展开/收起事件
   const toggleEvent = async (eventId: string) => {
     const newExpanded = new Set(expandedEvents)
-    
+
     if (newExpanded.has(eventId)) {
       newExpanded.delete(eventId)
     } else {
       newExpanded.add(eventId)
-      
+
       // 加载时间线
       if (!timelines[eventId]) {
         try {
-          const timeline = await getEventTimeline(workId, eventId)
-          setTimelines(prev => ({ ...prev, [eventId]: timeline }))
+          const timeline = await getEventTimeline(projectPath, eventId)
+          if (timeline) {
+            setTimelines(prev => ({ ...prev, [eventId]: timeline }))
+          }
         } catch (error) {
           console.error('加载时间线失败:', error)
         }
       }
     }
-    
+
     setExpandedEvents(newExpanded)
   }
 
   // 标记为已解决
   const handleMarkResolved = async (eventId: string, chapterId: string) => {
     try {
-      await markEventResolved(workId, eventId, chapterId)
+      await markEventResolved(projectPath, eventId, chapterId)
       await loadForeshadowing()
     } catch (error) {
       console.error('标记失败:', error)
     }
   }
 
+  // 获取伏笔状态
+  const getForeshadowingStatus = (event: ForeshadowingEvent) => {
+    if (event.status === 'resolved') return 'resolved'
+    if (event.hints && event.hints.length > 0) return 'mentioned'
+    return 'unresolved'
+  }
+
   // 获取状态图标
-  const getStatusIcon = (status: string) => {
+  const getStatusIcon = (event: ForeshadowingEvent) => {
+    const status = getForeshadowingStatus(event)
     switch (status) {
       case 'resolved':
         return <CheckCircle className="w-4 h-4 text-green-500" />
@@ -92,13 +107,12 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
         return <Clock className="w-4 h-4 text-yellow-500" />
       case 'unresolved':
         return <AlertCircle className="w-4 h-4 text-red-500" />
-      default:
-        return null
     }
   }
 
   // 获取状态文本
-  const getStatusText = (status: string) => {
+  const getStatusText = (event: ForeshadowingEvent) => {
+    const status = getForeshadowingStatus(event)
     switch (status) {
       case 'resolved':
         return '已解决'
@@ -106,8 +120,6 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
         return '已提到'
       case 'unresolved':
         return '未解决'
-      default:
-        return status
     }
   }
 
@@ -116,7 +128,7 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
       {/* 头部 */}
       <div className="p-4 border-b">
         <h3 className="text-lg font-semibold mb-3">伏笔追踪</h3>
-        
+
         {/* 过滤器 */}
         <div className="flex gap-2">
           <button
@@ -160,25 +172,30 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
                 {/* 伏笔头部 */}
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-2">
-                      {getStatusIcon(event.status)}
+                    <div className="flex items-center gap-2 mb-1">
+                      {getStatusIcon(event)}
                       <span className="text-sm font-medium text-gray-700">
-                        {getStatusText(event.status)}
+                        {getStatusText(event)}
                       </span>
+                      {event.title && (
+                        <span className="text-sm text-gray-900 font-medium">
+                          {event.title}
+                        </span>
+                      )}
                     </div>
-                    
-                    <p className="text-sm text-gray-900 mb-2">
+
+                    <p className="text-sm text-gray-600 mb-2">
                       {event.description}
                     </p>
-                    
+
                     <div className="flex items-center gap-4 text-xs text-gray-500">
-                      <span>首次出现: 第{event.created_chapter_id}章</span>
-                      {event.mentioned_chapters.length > 1 && (
-                        <span>提到 {event.mentioned_chapters.length - 1} 次</span>
+                      <span>首次出现: 第{event.planted_at}章</span>
+                      {event.hints && event.hints.length > 0 && (
+                        <span>提示 {event.hints.length} 次</span>
                       )}
                     </div>
                   </div>
-                  
+
                   {/* 展开按钮 */}
                   <button
                     onClick={() => toggleEvent(event.id)}
@@ -210,7 +227,7 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
                               'bg-green-500'
                             }`} />
                             <button
-                              onClick={() => onChapterClick?.(item.chapter_id)}
+                              onClick={() => onChapterClick?.(String(item.chapter_id))}
                               className="text-blue-600 hover:underline"
                             >
                               第{item.chapter_id}章
@@ -224,11 +241,11 @@ export const ForeshadowingPanel: React.FC<ForeshadowingPanelProps> = ({
                         ))}
                       </div>
                     )}
-                    
+
                     {/* 操作按钮 */}
                     {event.status !== 'resolved' && (
                       <button
-                        onClick={() => handleMarkResolved(event.id, 'current')}
+                        onClick={() => handleMarkResolved(event.id, String(event.planted_at))}
                         className="text-xs px-3 py-1 bg-green-500 text-white rounded hover:bg-green-600"
                       >
                         标记为已解决

@@ -5,7 +5,7 @@
 import { Button } from '@/components/ui/button'
 
 interface AddConflictDialogProps {
-  workId: string
+  projectPath: string
   onClose: () => void
   onSuccess: () => void
 }

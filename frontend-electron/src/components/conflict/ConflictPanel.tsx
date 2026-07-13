@@ -1,5 +1,5 @@
 /**
- * 矛盾管理面板
+ * 矛盾管理面板（世界圣经版）
  * 显示在编辑器右侧
  */
 
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { getConflicts } from '@/api/conflict.api'
+import { useNovelStore } from '@/stores/novel.store'
 import type { Conflict } from '@/types/conflict.types'
 import { ConflictDetail } from './ConflictDetail'
 import { ConflictRelationshipGraph } from './ConflictRelationshipGraph'
@@ -19,7 +20,8 @@ interface ConflictPanelProps {
   workId: string
 }
 
-export function ConflictPanel({ workId }: ConflictPanelProps) {
+export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
+  const { lastOpenedProjectPath } = useNovelStore()
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [selectedConflict, setSelectedConflict] = useState<Conflict | null>(null)
   const [viewMode, setViewMode] = useState<'list' | 'graph' | 'timeline'>('list')
@@ -27,11 +29,14 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
+  const projectPath = lastOpenedProjectPath || ''
+
   // 加载矛盾列表
   const loadConflicts = async () => {
+    if (!projectPath) return
     try {
       setLoading(true)
-      const result = await getConflicts(workId)
+      const result = await getConflicts(projectPath)
       setConflicts(result.items || [])
       if (result.items.length > 0 && !selectedConflict) {
         setSelectedConflict(result.items[0])
@@ -44,10 +49,10 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
   }
 
   useEffect(() => {
-    if (workId) {
+    if (projectPath) {
       loadConflicts()
     }
-  }, [workId])
+  }, [projectPath])
 
   // 过滤矛盾
   const filteredConflicts = conflicts.filter(conflict =>
@@ -57,36 +62,37 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
 
   // 获取矛盾类型标签
   const getTypeLabel = (type: string) => {
-    const labels = {
-      main: '主线',
-      sub: '支线',
-      micro: '微观'
+    const labels: Record<string, string> = {
+      internal: '内在矛盾',
+      external: '外在矛盾',
+      person_vs_person: '人与人的矛盾',
+      person_vs_society: '人与社会的矛盾',
+      person_vs_nature: '人与自然的矛盾',
+      person_vs_self: '人与自我的矛盾',
     }
-    return labels[type as keyof typeof labels] || type
+    return labels[type] || type
   }
 
   // 获取矛盾状态标签
   const getStatusLabel = (status: string) => {
-    const labels = {
-      brewing: '酝酿中',
-      active: '活跃',
+    const labels: Record<string, string> = {
+      planning: '计划中',
+      ongoing: '进行中',
       escalating: '升级中',
-      resolving: '解决中',
-      resolved: '已解决'
+      resolved: '已解决',
     }
-    return labels[status as keyof typeof labels] || status
+    return labels[status] || status
   }
 
   // 获取矛盾状态颜色
   const getStatusColor = (status: string) => {
-    const colors = {
-      brewing: 'text-gray-500',
-      active: 'text-blue-500',
+    const colors: Record<string, string> = {
+      planning: 'text-gray-500',
+      ongoing: 'text-blue-500',
       escalating: 'text-red-500',
-      resolving: 'text-yellow-500',
-      resolved: 'text-green-500'
+      resolved: 'text-green-500',
     }
-    return colors[status as keyof typeof colors] || 'text-gray-500'
+    return colors[status] || 'text-gray-500'
   }
 
   return (
@@ -201,7 +207,7 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
           <div className="flex-1">
             {selectedConflict ? (
               <ConflictDetail
-                workId={workId}
+                projectPath={projectPath}
                 conflict={selectedConflict}
                 onUpdate={loadConflicts}
                 onDelete={() => {
@@ -218,7 +224,7 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
         </div>
       ) : viewMode === 'graph' ? (
         <ConflictRelationshipGraph
-          workId={workId}
+          projectPath={projectPath}
           conflicts={conflicts}
           selectedConflictId={selectedConflict?.id}
           onConflictSelect={(conflictId: string) => {
@@ -228,7 +234,7 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
         />
       ) : (
         <ConflictTimeline
-          workId={workId}
+          projectPath={projectPath}
           conflict={selectedConflict}
           onUpdate={loadConflicts}
         />
@@ -237,7 +243,7 @@ export function ConflictPanel({ workId }: ConflictPanelProps) {
       {/* 新建矛盾对话框 */}
       {showAddDialog && (
         <AddConflictDialog
-          workId={workId}
+          projectPath={projectPath}
           onClose={() => setShowAddDialog(false)}
           onSuccess={() => {
             setShowAddDialog(false)

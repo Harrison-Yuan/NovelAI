@@ -5,7 +5,7 @@
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictRelationshipGraphProps {
-  workId: string
+  projectPath: string
   conflicts: Conflict[]
   selectedConflictId?: string
   onConflictSelect: (conflictId: string) => void
@@ -18,8 +18,8 @@ export function ConflictRelationshipGraph({ conflicts }: ConflictRelationshipGra
         <div className="text-6xl">🕸️</div>
         <h3 className="text-lg font-semibold">矛盾关系网</h3>
         <p className="text-sm text-gray-500">
-          {conflicts.length > 0 
-            ? '关系网可视化功能开发中...' 
+          {conflicts.length > 0
+            ? '关系网可视化功能开发中...'
             : '还没有创建矛盾'}
         </p>
       </div>

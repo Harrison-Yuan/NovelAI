@@ -1,5 +1,8 @@
 /**
- * 矛盾体系 API
+ * 矛盾体系 API（世界圣经版）
+ *
+ * 后端路由：/api/conflicts?project_path=...
+ * 基于文件系统存储，不依赖数据库
  */
 
 import { apiClient } from './client'
@@ -8,23 +11,29 @@ import type {
   ConflictListResponse,
   CreateConflictRequest,
   UpdateConflictRequest,
-  ConflictMoment,
-  ConflictRelationship
 } from '@/types/conflict.types'
 
 /**
  * 获取作品的矛盾列表
  */
-export const getConflicts = async (workId: string): Promise<ConflictListResponse> => {
-  const response = await apiClient.get(`/api/works/${workId}/conflicts`)
-  return response.data?.data || { items: [], total: 0 }
+export const getConflicts = async (projectPath: string): Promise<ConflictListResponse> => {
+  const response = await apiClient.get('/api/conflicts', {
+    params: { project_path: projectPath }
+  })
+  const data = response.data?.data
+  return {
+    items: data?.conflicts || [],
+    total: data?.total || 0,
+  }
 }
 
 /**
  * 获取矛盾详情
  */
-export const getConflict = async (workId: string, conflictId: string): Promise<Conflict> => {
-  const response = await apiClient.get(`/api/works/${workId}/conflicts/${conflictId}`)
+export const getConflict = async (projectPath: string, conflictId: string): Promise<Conflict> => {
+  const response = await apiClient.get(`/api/conflicts/${conflictId}`, {
+    params: { project_path: projectPath }
+  })
   return response.data?.data
 }
 
@@ -32,10 +41,12 @@ export const getConflict = async (workId: string, conflictId: string): Promise<C
  * 创建矛盾
  */
 export const createConflict = async (
-  workId: string,
+  projectPath: string,
   data: CreateConflictRequest
 ): Promise<Conflict> => {
-  const response = await apiClient.post(`/api/works/${workId}/conflicts`, data)
+  const response = await apiClient.post('/api/conflicts', data, {
+    params: { project_path: projectPath }
+  })
   return response.data?.data
 }
 
@@ -43,87 +54,59 @@ export const createConflict = async (
  * 更新矛盾
  */
 export const updateConflict = async (
-  workId: string,
+  projectPath: string,
   conflictId: string,
   data: UpdateConflictRequest
 ): Promise<Conflict> => {
-  const response = await apiClient.put(`/api/works/${workId}/conflicts/${conflictId}`, data)
+  const response = await apiClient.put(`/api/conflicts/${conflictId}`, data, {
+    params: { project_path: projectPath }
+  })
   return response.data?.data
 }
 
 /**
  * 删除矛盾
  */
-export const deleteConflict = async (workId: string, conflictId: string): Promise<void> => {
-  await apiClient.delete(`/api/works/${workId}/conflicts/${conflictId}`)
+export const deleteConflict = async (projectPath: string, conflictId: string): Promise<void> => {
+  await apiClient.delete(`/api/conflicts/${conflictId}`, {
+    params: { project_path: projectPath }
+  })
 }
 
 /**
- * 获取矛盾的关键时刻
+ * 获取矛盾的关键时刻（暂未实现）
  */
-export const getConflictMoments = async (
-  workId: string,
-  conflictId: string
-): Promise<ConflictMoment[]> => {
-  const response = await apiClient.get(`/api/works/${workId}/conflicts/${conflictId}/moments`)
-  return response.data?.data || []
+export const getConflictMoments = async (_projectPath: string, _conflictId: string): Promise<any[]> => {
+  return []
 }
 
 /**
- * 创建矛盾关键时刻
+ * 创建矛盾关键时刻（暂未实现）
  */
 export const createConflictMoment = async (
-  workId: string,
-  conflictId: string,
-  data: {
-    chapter_id: string
-    event_description: string
-    intensity_before: number
-    intensity_after: number
-    is_turning_point?: boolean
-  }
-): Promise<ConflictMoment> => {
-  const response = await apiClient.post(
-    `/api/works/${workId}/conflicts/${conflictId}/moments`,
-    data
-  )
-  return response.data?.data
+  _projectPath: string, _conflictId: string, _data: any
+): Promise<any> => {
+  return null
 }
 
 /**
- * 获取矛盾关系
+ * 获取矛盾关系（暂未实现）
  */
-export const getConflictRelationships = async (
-  workId: string,
-  conflictId: string
-): Promise<ConflictRelationship[]> => {
-  const response = await apiClient.get(`/api/works/${workId}/conflicts/${conflictId}/relationships`)
-  return response.data?.data || []
+export const getConflictRelationships = async (_projectPath: string, _conflictId: string): Promise<any[]> => {
+  return []
 }
 
 /**
- * 创建矛盾关系
+ * 创建矛盾关系（暂未实现）
  */
 export const createConflictRelationship = async (
-  workId: string,
-  data: {
-    conflict_a_id: string
-    conflict_b_id: string
-    relationship_type: string
-    strength?: number
-    description?: string
-  }
-): Promise<ConflictRelationship> => {
-  const response = await apiClient.post(`/api/works/${workId}/conflict-relationships`, data)
-  return response.data?.data
+  _projectPath: string, _data: any
+): Promise<any> => {
+  return null
 }
 
 /**
- * 删除矛盾关系
+ * 删除矛盾关系（暂未实现）
  */
-export const deleteConflictRelationship = async (
-  workId: string,
-  relationshipId: string
-): Promise<void> => {
-  await apiClient.delete(`/api/works/${workId}/conflict-relationships/${relationshipId}`)
+export const deleteConflictRelationship = async (_projectPath: string, _relationshipId: string): Promise<void> => {
 }
