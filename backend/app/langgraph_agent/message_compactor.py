@@ -147,10 +147,16 @@ def _round_text(messages: list, start: int, end: int, max_chars: int = 800) -> s
 
 _L2_SUMMARY_PROMPT = """你是上下文压缩器。将以下 Agent 工具调用历史提炼为简洁的 "进度状态"。
 
-输出格式（纯文本 key-value，不超过 100 字）：
+输出格式（纯文本，不超过 150 字）：
 已完成: <一句话描述做了什么>
-已获信息: <关键发现，用分号分隔>
-当前状态: <当前进度或阻塞点>"""
+已获信息: <关键发现/具体数据，用分号分隔；务必保留搜索结果中的章节号、文件名、角色名等具体锚点>
+当前状态: <当前进度或阻塞点>
+
+重要：
+- "已获信息" 必须包含具体的锚点信息（如章节号、文件名、搜索关键词等），
+  不能只说"已读取章节"而要说"已读取第12章，角色A在调查事件B",
+  后续 Agent 需要靠这些信息继续工作。
+- 推断语气（如"可能是""看起来"） → 标明 [推断]"""
 
 
 async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
@@ -166,18 +172,27 @@ async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
         from app.llm.factory import get_llm_provider
         from app.llm.base import Message as LLMMessage
 
-        # 拼接被驱逐的内容
-        evicted_text = "\n---\n".join(
-            f"轮次{i+1}:\n{summary}" for i, (summary, _) in enumerate(evicted_rounds)
-        )
+        # 🔥 拼接被驱逐的内容：同时包含对话摘要和工具结果的具体数据
+        # 修复：之前 tool_content 完全被丢弃（用 _ 忽略），
+        # 导致 L2 压缩只能看到流程描述，丢失了具体的数据锚点。
+        evicted_parts = []
+        for i, (summary, tool_content) in enumerate(evicted_rounds):
+            part = f"轮次{i+1}:\n{summary}"
+            if tool_content:
+                # 工具结果截断到 300 字，保留核心数据
+                truncated_tool = tool_content[:300]
+                part += f"\n[工具结果]: {truncated_tool}"
+            evicted_parts.append(part)
+
+        evicted_text = "\n---\n".join(evicted_parts)
 
         llm = get_llm_provider("deepseek-v4-flash")  # Flash 模型，成本最低
         msgs = [
             LLMMessage(role="system", content=_L2_SUMMARY_PROMPT),
-            LLMMessage(role="user", content=evicted_text[:2000]),
+            LLMMessage(role="user", content=evicted_text[:2500]),  # 给工具结果留更多空间
         ]
 
-        response = await llm.chat(msgs, max_tokens=150)
+        response = await llm.chat(msgs, max_tokens=200)
         from app.llm.response_cleaner import clean as clean_response
         result = clean_response(response.content) if hasattr(response, 'content') else ""
         if not result:
@@ -187,8 +202,14 @@ async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
 
     except Exception as e:
         logger.warning(f"L2 压缩失败（降级为文本截断）: {e}")
-        # 降级：直接拼接驱逐文本的头部
-        fallback = "; ".join(s[:80] for s, _ in evicted_rounds[:3])
+        # 降级：直接拼接驱逐文本的头部（含工具结果数据锚点）
+        fallback_parts = []
+        for s, tc in evicted_rounds[:3]:
+            anchor = s[:60]
+            if tc:
+                anchor += f" | 数据: {tc[:60]}"
+            fallback_parts.append(anchor)
+        fallback = "; ".join(fallback_parts)
         return fallback[:COMPRESSED_STATE_MAX_CHARS]
 
 

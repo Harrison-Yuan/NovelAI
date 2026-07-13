@@ -384,7 +384,48 @@ def _apply_result_grading(results: list) -> None:
         pass
 
 
-def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None) -> str:
+def _is_substantive(text: str) -> bool:
+    """🔥 判断 assistant 消息是否有实质性内容，过滤中间态过渡性噪声
+
+    工具循环中的 intermediate assistant 消息常包含：
+    - 过渡性文本："让我先看看..."、"好的，我来查一下"、"根据你的要求..."
+    - 无信息量的短句："好的"、"明白了"、"等一下"
+
+    这些文本对后续对话历史无价值，反而污染上下文窗口，应过滤掉。
+
+    Args:
+        text: assistant 消息的文本内容
+
+    Returns:
+        True 表示有实质内容，应保留；False 表示过渡性噪声，应丢弃
+    """
+    t = text.strip()
+    if not t or len(t) < 8:
+        # 极短文本（< 8 字）无实质信息
+        return False
+
+    # 过渡性关键词匹配（短文本 + 特定句式 = 过渡性文本）
+    transitional_starters = [
+        "让我", "我先", "好的", "我来",
+        "让我看看", "让我分析", "让我查",
+        "我来看", "我来查", "我理解",
+        "正在", "开始", "首先",
+        "根据你的", "根据您", "按照你",
+        "明白了", "知道了", "等一下",
+    ]
+    if len(t) < 50 and any(t.startswith(p) for p in transitional_starters):
+        return False
+
+    # 纯过渡性短句（快速结束语）
+    quick_endings = ["好的", "明白", "收到", "OK", "ok", "好~", "好的~"]
+    if t in quick_endings or t.rstrip("～~。.!！") in quick_endings:
+        return False
+
+    return True
+
+
+def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None,
+                       refers_to_history: bool = False) -> str:
     """🔥 2026 最佳实践：构建任务锚点消息
 
     在工具循环中周期性注入，防止 LLM 注意力漂移丢失原始任务。
@@ -394,6 +435,9 @@ def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None)
 
     🔥 Intent-Aware: 当 Intent Parser 可用时，锚点包含结构化意图摘要，
     提供比原始用户输入更精确的锚定信息。
+
+    🔥 Context-Aware: 当 refers_to_history=True 时，锚点不提"忽略历史"，
+    避免切断跨轮引用链。
     """
     if intent and intent.get("summary"):
         target = intent.get("target_chapter")
@@ -404,6 +448,11 @@ def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None)
         if tone:
             parts.append(f"- 基调: {tone}")
         return "\n".join(parts)
+    if refers_to_history:
+        return (
+            "🎯 你的当前任务（专注于此，可参考工具结果中的已有信息）：\n"
+            f"  {user_input[:300]}"
+        )
     return (
         "🎯 你的当前任务（请忽略上方所有工具结果中的干扰信息，专注于此）：\n"
         f"  {user_input[:300]}"
@@ -566,10 +615,15 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
     # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
-    from app.llm.prompt_cache_utils import build_messages_for_deepseek
+    from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
 
     # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
     conversation_history = core.get("conversation_history", [])
+
+    # 🔥 跨轮引用检测：用户是否引用了历史内容（如"按照你的推荐"）
+    # 当检测到时，build_messages_for_deepseek 会软化「忽略历史」指令，
+    # 让 LLM 能够基于历史推荐/建议继续工作，而非重新生成。
+    refers_to_history = detect_history_reference(user_input)
 
     # Intent summary 作为第一条 user message 的开头，锚定任务
     intent_prefix = f"🎯 任务: {intent.summary}"
@@ -580,6 +634,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
         dynamic_user_context=dynamic_context,
         user_input=enriched_user_input,
         history=conversation_history,
+        refers_to_history=refers_to_history,
     )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
@@ -610,11 +665,15 @@ async def agent_node(state: AgentState, runtime) -> dict:
         if was_handoff:
             await push_log("🔄 交接完成：Agent 上下文已重置", log_type="thought")
             # 交接后重新锚定任务（携带意图上下文）
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input, core.get("intent"))))
+            messages.append(LLMMessage(role="user", content=_build_task_anchor(
+                user_input, core.get("intent"), refers_to_history=refers_to_history,
+            )))
 
         # 🔥 周期性任务锚点：每 N 轮工具调用后重新注入（携带意图上下文）
         if tool_calls_made > 0 and tool_calls_made % TASK_ANCHOR_INTERVAL == 0:
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(user_input, core.get("intent"))))
+            messages.append(LLMMessage(role="user", content=_build_task_anchor(
+                user_input, core.get("intent"), refers_to_history=refers_to_history,
+            )))
             logger.info(f"🎯 任务锚点注入: 第 {tool_calls_made} 轮工具调用后")
 
         # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
@@ -877,20 +936,26 @@ async def agent_node(state: AgentState, runtime) -> dict:
     # 替代之前的暴力裁剪（不符合 2026 最佳实践）。
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
 
-    MAX_HISTORY_TOKENS = 3000  # 只保留最近对话的文本摘要（不含工具细节）
+    MAX_HISTORY_TOKENS = 5000  # 只保留最近对话的文本摘要（不含工具细节）
+    # 🔥 从 3000→5000：为跨轮引用留出缓冲，避免摘要过早丢失推荐细节
 
     # 构建本轮压缩文本：只用 user↔assistant 的纯文本内容，不含 tool calls
     new_history = list(conversation_history)
     new_history.append({"role": "user", "content": user_input})
     # 只追加 assistant 的纯文本回复（跳过 tool 调用细节）
+    # 🔥 过滤中间态的过渡性文本（"让我先看看"、"好的我来查"等噪声），
+    #   避免无价值的中间话污染历史上下文。
+    # 🔥 提高截断上限从 2000→4000，保留更多推荐/建议细节供下轮引用
     for msg in messages:
         role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
         content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
         if role == "assistant" and content and str(content).strip():
-            new_history.append({"role": "assistant", "content": str(content)[:2000]})
-    # 最终回答
+            text = str(content).strip()
+            if _is_substantive(text):
+                new_history.append({"role": "assistant", "content": text[:4000]})
+    # 🔥 最终回答（agent 核心产出）不截断，确保完整保留
     if final_output:
-        new_history.append({"role": "assistant", "content": final_output[:2000]})
+        new_history.append({"role": "assistant", "content": final_output})
 
     # 🔥 L2 压缩：超出 token 预算时，用 LLM 蒸馏旧轮次为摘要
     async def _compress_history_to_summary(history: list) -> str:

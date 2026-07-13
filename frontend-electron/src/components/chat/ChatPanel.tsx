@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, startTransition } from 'react'
+import { useEffect, useRef, useState, useCallback, startTransition } from 'react'
 import { useChatStore } from '@/stores/chat.store'
 import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
@@ -70,15 +70,36 @@ export function ChatPanel() {
 
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lastLoadedSessionRef = useRef<string | null>(null)
 
-  // 自动滚动到底部 — 流式输出时跟随最新内容
+  // 🔥 用户滚动状态：自动滚底 vs 用户主动查看历史
+  // 默认自动滚底，用户向上滚动时暂停，滚回底部时恢复
+  const [autoScroll, setAutoScroll] = useState(true)
+
+  // 检测滚动位置，决定是否继续自动滚底
+  const handleScroll = useCallback(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    const { scrollTop, scrollHeight, clientHeight } = container
+    // 距底部 100px 以内视为"在底部"
+    const isNearBottom = scrollHeight - scrollTop - clientHeight < 100
+
+    if (isNearBottom && !autoScroll) {
+      setAutoScroll(true)
+    } else if (!isNearBottom && autoScroll) {
+      setAutoScroll(false)
+    }
+  }, [autoScroll])
+
+  // 自动滚动到底部 — 仅在 autoScroll=true 时跟随最新内容
   useEffect(() => {
-    if (messagesEndRef.current) {
+    if (autoScroll && messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: 'auto' })
     }
-  }, [messages, currentMessage])
+  }, [messages, currentMessage, autoScroll])
 
   // 🔥 组件挂载时，如果有 currentSessionId 且 messages 为空，重新加载历史
   useEffect(() => {
@@ -382,7 +403,11 @@ export function ChatPanel() {
       />
 
       {/* 消息列表 - Cursor 风格 */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden chat-scrollbar">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto overflow-x-hidden chat-scrollbar"
+      >
         {messages.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 space-y-6">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center">

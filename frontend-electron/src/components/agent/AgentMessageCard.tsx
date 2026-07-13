@@ -11,7 +11,7 @@
  * - L3: 调试信息（开发者模式）
  */
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { TokenStats } from '../chat/TokenStats'
@@ -62,12 +62,24 @@ const DebugItem: React.FC<{ item: any }> = ({ item }) => {
   )
 }
 
-// ─── 思考块组件（可折叠） ───
+// ─── 思考块组件（可折叠，生成完成后自动折叠） ───
 const ThoughtBlock: React.FC<{
   text: string
   isStreaming: boolean
 }> = ({ text, isStreaming }) => {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
+
+  // 🔥 流式生成中自动展开，生成完成后自动折叠
+  useEffect(() => {
+    if (isStreaming) {
+      setExpanded(true)
+    } else if (!isStreaming && expanded) {
+      // 非流式状态延迟一小段时间再折叠，让用户看到过渡
+      const timer = setTimeout(() => setExpanded(false), 300)
+      return () => clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStreaming])
 
   if (!text && !isStreaming) return null
   return (
