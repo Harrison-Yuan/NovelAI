@@ -84,6 +84,7 @@ def scan_chapter_candidates(content: str) -> List[Dict[str, Any]]:
                         "position": pos,
                         "title": title,
                         "preview": preview,
+                        "match_end": match.end(),  # 🔥 保留原始匹配结束位置
                     })
                 except Exception:
                     continue  # 单条匹配失败跳过
@@ -145,9 +146,9 @@ def split_by_candidates(content: str, candidates: List[Dict[str, Any]],
 
     chapters = []
     for i, cand in enumerate(candidates):
-        start = cand["position"]
-        # 跳过标题行本身，找到内容起始
-        content_start = start + len(cand["title"])
+        # 🔥 修复：使用 match_end（原始匹配结束位置），而非 start + len(title)
+        # 因为 title 经过 ' '.join(raw.split()) 压缩了空格，长度小于原始匹配长度
+        content_start = cand.get("match_end", cand["position"] + len(cand["title"]))
         while content_start < len(content) and content[content_start] in '\n\r\t ':
             content_start += 1
 
@@ -166,13 +167,12 @@ def split_by_candidates(content: str, candidates: List[Dict[str, Any]],
         })
 
     # 合并过短章节（低于 min_chapter_length）
+    # 🔥 修复：合并时保留前一章的标题，不拼接，避免 "第1章 | 第2章"
     merged = []
     for ch in chapters:
         if merged and ch["length"] < min_chapter_length:
-            # 合并到前一章
             merged[-1]["content"] += "\n\n" + ch["content"]
             merged[-1]["length"] = len(merged[-1]["content"])
-            merged[-1]["title"] += " | " + ch["title"]
         else:
             merged.append(ch)
 
