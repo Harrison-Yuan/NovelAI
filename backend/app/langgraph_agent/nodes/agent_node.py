@@ -638,13 +638,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
     # 🔥 使用 build_messages_for_deepseek
     from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
+    refers_to_history = detect_history_reference(user_input)
 
     messages: list = build_messages_for_deepseek(
         static_system=_build_system_prompt(state),
         dynamic_user_context=_build_dynamic_context(state, core["intent"].get("context_needs")),
         user_input=enriched_user_input,
         history=conversation_history,
-        refers_to_history=detect_history_reference(user_input),
+        refers_to_history=refers_to_history,
     )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
