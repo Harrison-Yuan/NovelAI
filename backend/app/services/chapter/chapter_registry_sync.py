@@ -118,12 +118,7 @@ class ChapterRegistrySync:
                 logger.info(f"📂 发现 {len(orphans)} 个孤立文件，开始同步...")
                 self._sync_orphan_files(orphans)
             
-            # 5. 检查缺失文件
-            missing = self.validator.check_missing_files()
-            if missing:
-                logger.warning(f"⚠️ 发现 {len(missing)} 个缺失文件")
-
-            # 🔥 清理 registry 中文件不存在的条目（防止 total_chapters 膨胀）
+            # 5. 🔥 清理 registry 中文件不存在的条目（防止 total_chapters 膨胀）
             cleaned = self._prune_missing_entries()
             if cleaned > 0:
                 logger.info(f"🧹 清理了 {cleaned} 个文件系统中已不存在的 registry 条目")
@@ -132,9 +127,6 @@ class ChapterRegistrySync:
             if db and work_id:
                 logger.info("🔄 同步数据库信息...")
                 self.builder.sync_from_database(db, work_id)
-            
-            # 7. 更新L1索引状态
-            self.builder._check_l1_indexes()
             
             logger.info("✅ 自动同步完成")
             
@@ -214,13 +206,6 @@ class ChapterRegistrySync:
                     "issue": "orphan_files",
                     "count": fixed_count
                 })
-            
-            # 3. 更新L1索引状态
-            self.builder._check_l1_indexes()
-            result["fixed"].append({
-                "issue": "l1_index_status",
-                "action": "已更新"
-            })
             
             logger.info(f"✅ 修复完成: 修复 {len(result['fixed'])} 项, 失败 {len(result['failed'])} 项")
             

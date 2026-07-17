@@ -74,14 +74,8 @@ class ChapterRegistryValidator:
                 report["errors"].extend(filesystem_check["errors"])
             if filesystem_check["warnings"]:
                 report["warnings"].extend(filesystem_check["warnings"])
-            
-            # 4. 检查L1索引
-            l1_check = self._check_l1_indexes()
-            report["checks"]["l1_indexes"] = l1_check
-            if l1_check["warnings"]:
-                report["warnings"].extend(l1_check["warnings"])
-            
-            # 5. 检查序号连续性
+
+            # 4. 检查序号连续性
             order_check = self._check_order_continuity()
             report["checks"]["order"] = order_check
             if order_check["warnings"]:
@@ -250,22 +244,8 @@ class ChapterRegistryValidator:
             "warnings": []
         }
         
-        try:
-            all_chapters = self.registry.get_all_chapters()
-            missing_count = 0
-            
-            for chapter in all_chapters:
-                if not chapter.get("has_l1_index", False):
-                    missing_count += 1
-            
-            if missing_count > 0:
-                result["warnings"].append(f"有 {missing_count} 个章节缺少L1索引")
-        
-        except Exception as e:
-            result["warnings"].append(f"L1索引检查失败: {str(e)}")
-        
         return result
-    
+
     def _check_order_continuity(self) -> Dict:
         """检查序号连续性"""
         result = {
