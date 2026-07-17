@@ -127,9 +127,7 @@ function App() {
             }
 
             setCurrentNovel(novel)
-            console.log(
-              `✅ 自动打开项目成功: ${project.work_name}，加载了 ${uniqueChapters.length} 个章节`
-            )
+            console.log(`✅ 自动打开项目成功: ${project.work_name}，加载了 ${uniqueChapters.length} 个章节`)
           }
         } else {
           console.log('📋 后端没有打开的项目，显示 Dashboard')
@@ -165,7 +163,7 @@ function App() {
     }
   }, [token])
 
-  // 处理工具选择
+// 处理工具选择
   const handleToolSelect = (toolId: string) => {
     // 如果点击的是当前激活的工具，则关闭
     setActiveTool(activeTool === toolId ? null : toolId)
