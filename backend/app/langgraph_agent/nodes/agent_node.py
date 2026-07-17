@@ -582,59 +582,66 @@ async def agent_node(state: AgentState, runtime) -> dict:
     core = state["core"]
     user_input = core.get("user_input", "")
     session_id = core.get("session_id", "")
-
-    # 1. 🔥 Intent Parser（用 Flash 模型，200 tokens 足够）
-    # 先知道用户要做什么，再决定用什么模型
-    from app.langgraph_agent.intent_parser import parse_intent
-    from app.llm.factory import get_llm_provider as _get_provider
-    intent = await parse_intent(user_input, state, _get_provider(get_worker_model()))
-    core["intent"] = {
-        "task_type": intent.task_type,
-        "target_chapter": intent.target_chapter,
-        "complexity": intent.complexity,
-        "tone": intent.tone,
-        "context_needs": intent.context_needs,
-        "summary": intent.summary,
-        "warnings": intent.warnings,
-        "confidence": intent.confidence,
-    }
-    if intent.warnings:
-        for w in intent.warnings:
-            await push_log(f"⚠️ {w}", log_type="thought")
-    logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
-
-    # 2. 根据意图选择模型
-    model = _select_model(user_input, intent=core["intent"])
-    logger.info(f"🤖 Agent 模型: {model} (task_type={intent.task_type})")
-    llm = get_llm_provider(model)
-
-    # 3. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
-    static_system = _build_system_prompt(state)
-    # Intent-aware: 只加载 context_needs 需要的上下文段
-    dynamic_context = _build_dynamic_context(state, intent.context_needs)
-
-    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
-    # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
-    from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
-
-    # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
     conversation_history = core.get("conversation_history", [])
 
-    # 🔥 跨轮引用检测：用户是否引用了历史内容（如"按照你的推荐"）
-    # 当检测到时，build_messages_for_deepseek 会软化「忽略历史」指令，
-    # 让 LLM 能够基于历史推荐/建议继续工作，而非重新生成。
-    refers_to_history = detect_history_reference(user_input)
+    # 🔥 0. 延续性检测：判断用户输入是否为上一轮输出的延续（如选择方案）
+    # 2026 最佳实践：在 Intent Parser 之前，先判断是否是延续性对话，
+    # 避免将"方案A"这种选择解析为独立的新任务。
+    from app.langgraph_agent.nodes.continuation import (
+        detect_continuation,
+        resolve_continuation_input,
+    )
+    continuation = detect_continuation(user_input, conversation_history)
+    if continuation:
+        # 延续对话：跳过 Intent Parser，直接从历史上下文中解析意图
+        logger.info(f"🔄 延续对话: {continuation.type} → {continuation.resolved}")
+        core["intent"] = {
+            "task_type": continuation.task_type,
+            "target_chapter": None,
+            "complexity": "simple",
+            "tone": "",
+            "context_needs": continuation.context_needs or [],
+            "summary": continuation.summary,
+            "warnings": [],
+            "confidence": 0.9,
+        }
+        # 使用解析后的输入（已注入历史上下文），跳过 parse_intent
+        enriched_user_input = resolve_continuation_input(user_input, continuation)
+        # 但仍然走后面的模型选择 + 消息构建流程
+    else:
+        # 1. 🔥 Intent Parser（用 Flash 模型，200 tokens 足够）
+        from app.langgraph_agent.intent_parser import parse_intent
+        from app.llm.factory import get_llm_provider as _get_provider
+        intent = await parse_intent(user_input, state, _get_provider(get_worker_model()))
+        core["intent"] = {
+            "task_type": intent.task_type,
+            "target_chapter": intent.target_chapter,
+            "complexity": intent.complexity,
+            "tone": intent.tone,
+            "context_needs": intent.context_needs,
+            "summary": intent.summary,
+            "warnings": intent.warnings,
+            "confidence": intent.confidence,
+        }
+        if intent.warnings:
+            for w in intent.warnings:
+                await push_log(f"⚠️ {w}", log_type="thought")
+        logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
+        intent_prefix = f"🎯 任务: {intent.summary}"
+        enriched_user_input = f"{intent_prefix}\n\n{user_input}"
 
-    # Intent summary 作为第一条 user message 的开头，锚定任务
-    intent_prefix = f"🎯 任务: {intent.summary}"
-    enriched_user_input = f"{intent_prefix}\n\n{user_input}"
+    # 2. 根据意图选择模型
+    from app.llm.factory import get_llm_provider as _get_provider
+    model = _select_model(user_input, intent=core["intent"])
+    logger.info(f"🤖 Agent 模型: {model} (task_type={core['intent']['task_type']})")
+    llm = get_llm_provider(model)
 
     messages: list = build_messages_for_deepseek(
-        static_system=static_system,
-        dynamic_user_context=dynamic_context,
+        static_system=_build_system_prompt(state),
+        dynamic_user_context=_build_dynamic_context(state, core["intent"].get("context_needs")),
         user_input=enriched_user_input,
         history=conversation_history,
-        refers_to_history=refers_to_history,
+        refers_to_history=detect_history_reference(user_input),
     )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
