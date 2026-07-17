@@ -636,6 +636,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
     logger.info(f"🤖 Agent 模型: {model} (task_type={core['intent']['task_type']})")
     llm = get_llm_provider(model)
 
+    # 🔥 使用 build_messages_for_deepseek
+    from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
+
     messages: list = build_messages_for_deepseek(
         static_system=_build_system_prompt(state),
         dynamic_user_context=_build_dynamic_context(state, core["intent"].get("context_needs")),
