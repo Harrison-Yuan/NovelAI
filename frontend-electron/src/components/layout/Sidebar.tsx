@@ -186,24 +186,49 @@ export function Sidebar() {
               if (!currentNovel) return
               try {
                 const { apiClient } = await import('@/api/client')
-                // 1. 先查询 L1 状态
-                const statusRes = await apiClient.get(`/api/works/${currentNovel.id}/l1-status`)
-                const { total, indexed, missing_count } = statusRes.data.data
+                const { lastOpenedProjectPath } = useNovelStore.getState()
 
-                if (missing_count === 0) {
-                  alert('所有章节均已提取 L1 索引，无需提取')
+                // 查询索引统计
+                const statsRes = await apiClient.get('/api/global-index/stats', {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                const stats = statsRes.data
+                const { total_chapters, l1_count, layers, is_complete } = stats
+
+                if (is_complete) {
+                  alert('全局索引已完成，无需构建')
                   return
                 }
 
-                // 2. 确认弹窗
-                const ok = window.confirm(
-                  `L1 索引状态：${total} 章，已提取 ${indexed} 章，待提取 ${missing_count} 章\n\n点击确定开始批量提取？`
-                )
-                if (!ok) return
+                // 构建确认消息
+                let msg = '检测到未索引数据：\n\n'
+                let hasPending = false
+                if (total_chapters && l1_count < total_chapters) {
+                  hasPending = true
+                  msg += `📄 L1 章节索引：${total_chapters - l1_count} 个待提取（共 ${total_chapters} 章）\n`
+                }
+                if (layers) {
+                  Object.entries(layers).forEach(([layer, info]: [string, any]) => {
+                    if (info.pending > 0) {
+                      hasPending = true
+                      msg += `📖 ${layer} 聚合：${info.pending} 个待提取（共 ${info.total} 个）\n`
+                    }
+                  })
+                }
+                if (!hasPending) {
+                  alert('所有索引已完成')
+                  return
+                }
+                msg += '\n是否立即构建全局索引？'
 
-                // 3. 执行批量提取
-                await apiClient.post(`/api/works/${currentNovel.id}/extract-all-l1`, {})
-                console.log('✅ 全局索引已触发')
+                if (!window.confirm(msg)) return
+                await apiClient.post('/api/global-index/build', {
+                  arc_size: 10,
+                  max_concurrency: 50
+                }, {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                console.log('✅ 全局索引构建已启动')
               } catch (e) {
                 console.error('❌ 全局索引触发失败:', e)
               }
