@@ -188,7 +188,26 @@ export function Sidebar() {
                 const { apiClient } = await import('@/api/client')
                 const { lastOpenedProjectPath } = useNovelStore.getState()
 
-                // 查询索引统计
+                // 先查进度，判断是否构建中
+                const progressRes = await apiClient.get('/api/global-index/progress', {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                const progress = progressRes.data
+
+                // 正在构建中 → 取消
+                if (progress.status === 'building') {
+                  const ok = window.confirm(
+                    `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？\n已完成的章节会保留。`
+                  )
+                  if (!ok) return
+                  await apiClient.post('/api/global-index/cancel', {}, {
+                    params: { project_path: lastOpenedProjectPath }
+                  })
+                  console.log('🛑 已取消索引构建')
+                  return
+                }
+
+                // 未在构建 → 查询索引统计并确认
                 const statsRes = await apiClient.get('/api/global-index/stats', {
                   params: { project_path: lastOpenedProjectPath }
                 })
@@ -200,7 +219,6 @@ export function Sidebar() {
                   return
                 }
 
-                // 构建确认消息
                 let msg = '检测到未索引数据：\n\n'
                 let hasPending = false
                 if (total_chapters && l1_count < total_chapters) {
@@ -230,7 +248,7 @@ export function Sidebar() {
                 })
                 console.log('✅ 全局索引构建已启动')
               } catch (e) {
-                console.error('❌ 全局索引触发失败:', e)
+                console.error('❌ 操作失败:', e)
               }
             }}
             disabled={!currentNovel}
