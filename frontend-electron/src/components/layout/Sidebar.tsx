@@ -12,6 +12,7 @@ import {
   Pencil,
   Trash2,
   Sparkles,
+  Database,
 } from 'lucide-react'
 
 // 格式化相对时间
@@ -167,19 +168,36 @@ export function Sidebar() {
           />
         </div>
 
-        <Button
-          onClick={async () => {
-            if (!currentNovel) {
-              console.warn('未选择作品')
-              return
-            }
-            addChapter('新章节')
-          }}
-          className="w-full"
-          disabled={!currentNovel}
-        >
-          新建章
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            onClick={async () => {
+              if (!currentNovel) return
+              addChapter('新章节')
+            }}
+            className="flex-1"
+            disabled={!currentNovel}
+          >
+            新建章
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={async () => {
+              if (!currentNovel) return
+              try {
+                const { apiClient } = await import('@/api/client')
+                await apiClient.post(`/api/works/${currentNovel.id}/extract-all-l1`, {})
+                console.log('✅ 全局索引已触发')
+              } catch (e) {
+                console.error('❌ 全局索引触发失败:', e)
+              }
+            }}
+            disabled={!currentNovel}
+            title="全局索引：提取所有章节的 L1 知识图谱"
+          >
+            <Database className="h-4 w-4" />
+          </Button>
+        </div>
       </div>
 
       {/* 可滚动区域：章节列表 */}
