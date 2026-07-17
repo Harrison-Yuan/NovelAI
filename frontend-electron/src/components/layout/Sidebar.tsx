@@ -116,6 +116,7 @@ export function Sidebar() {
     id: string
     title: string
   } | null>(null)
+  const [isBuilding, setIsBuilding] = useState(false)
 
   const filteredChapters = chapters
     .filter((ch) => (query ? ch.title.toLowerCase().includes(query.toLowerCase()) : true))
@@ -196,6 +197,7 @@ export function Sidebar() {
 
                 // 正在构建中 → 取消
                 if (progress.status === 'building') {
+                  setIsBuilding(true)
                   const ok = window.confirm(
                     `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？\n已完成的章节会保留。`
                   )
@@ -203,6 +205,7 @@ export function Sidebar() {
                   await apiClient.post('/api/global-index/cancel', {}, {
                     params: { project_path: lastOpenedProjectPath }
                   })
+                  setIsBuilding(false)
                   console.log('🛑 已取消索引构建')
                   return
                 }
@@ -240,6 +243,7 @@ export function Sidebar() {
                 msg += '\n是否立即构建全局索引？'
 
                 if (!window.confirm(msg)) return
+                setIsBuilding(true)
                 await apiClient.post('/api/global-index/build', {
                   arc_size: 10,
                   max_concurrency: 50
@@ -252,10 +256,29 @@ export function Sidebar() {
               }
             }}
             disabled={!currentNovel}
-            title="全局索引：提取所有章节的 L1 知识图谱"
+            title={isBuilding ? '正在构建索引...' : '全局索引'}
           >
-            <Database className="h-4 w-4" />
+            <Database className={`h-4 w-4 ${isBuilding ? 'animate-pulse text-blue-500' : ''}`} />
           </Button>
+          {isBuilding && (
+            <Button
+              variant="destructive"
+              size="icon"
+              onClick={async () => {
+                const { apiClient } = await import('@/api/client')
+                const { lastOpenedProjectPath } = useNovelStore.getState()
+                const ok = window.confirm('确定要取消索引构建？已完成的章节会保留。')
+                if (!ok) return
+                await apiClient.post('/api/global-index/cancel', {}, {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                setIsBuilding(false)
+              }}
+              title="取消索引构建"
+            >
+              <span className="text-xs font-bold">✕</span>
+            </Button>
+          )}
         </div>
       </div>
 
