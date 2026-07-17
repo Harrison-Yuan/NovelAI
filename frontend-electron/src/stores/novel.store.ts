@@ -198,7 +198,7 @@ export const useNovelStore = create<NovelState>()(
                 createdAt: ch.created_at || new Date().toISOString(),
                 updatedAt: ch.updated_at || new Date().toISOString(),
                 pending: false,
-                indexStatus: ch.index_status || ch.has_l1_index ? 'indexed' : 'not_indexed',
+                indexStatus: ch.index_status || 'unknown',
                 vectorStatus: ch.vector_status || 'unknown',
               }))
 
