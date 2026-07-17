@@ -186,6 +186,22 @@ export function Sidebar() {
               if (!currentNovel) return
               try {
                 const { apiClient } = await import('@/api/client')
+                // 1. 先查询 L1 状态
+                const statusRes = await apiClient.get(`/api/works/${currentNovel.id}/l1-status`)
+                const { total, indexed, missing_count } = statusRes.data.data
+
+                if (missing_count === 0) {
+                  alert('所有章节均已提取 L1 索引，无需提取')
+                  return
+                }
+
+                // 2. 确认弹窗
+                const ok = window.confirm(
+                  `L1 索引状态：${total} 章，已提取 ${indexed} 章，待提取 ${missing_count} 章\n\n点击确定开始批量提取？`
+                )
+                if (!ok) return
+
+                // 3. 执行批量提取
                 await apiClient.post(`/api/works/${currentNovel.id}/extract-all-l1`, {})
                 console.log('✅ 全局索引已触发')
               } catch (e) {
