@@ -20,6 +20,33 @@ logger = get_logger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════
+# TXT → Markdown 段落转换工具
+# ═══════════════════════════════════════════════════════════
+
+def normalize_txt_paragraphs(text: str) -> str:
+    """将 TXT 换行转换为 Markdown 段落格式
+
+    TXT 文件使用单 \n 分隔段落，Markdown 需要双 \n\n 才表示段落分割。
+    此函数将 TXT 格式转换为 Markdown 兼容格式。
+
+    Args:
+        text: 原始 TXT 文本
+
+    Returns:
+        转换后的 Markdown 文本，段落间用双换行分隔
+    """
+    # 1. 归一化换行符
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+
+    # 2. 按行分割，过滤纯空行
+    lines = text.split('\n')
+    non_empty = [line for line in lines if line.strip()]
+
+    # 3. 用双换行重新连接（每个非空行 = 一个独立段落）
+    return '\n\n'.join(non_empty)
+
+
+# ═══════════════════════════════════════════════════════════
 # 全量章节扫描（替代旧的分桶/评分/迭代方案）
 # ═══════════════════════════════════════════════════════════
 
@@ -163,6 +190,9 @@ def split_by_candidates(content: str, candidates: List[Dict[str, Any]],
             content_end = len(content)
 
         chapter_content = content[content_start:content_end].strip()
+
+        # 🔥 将 TXT 单换行段落转换为 Markdown 双换行段落
+        chapter_content = normalize_txt_paragraphs(chapter_content)
 
         chapters.append({
             "title": cand["title"],
