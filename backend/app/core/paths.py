@@ -47,7 +47,8 @@ LOG_DIR = os.path.join(USER_DATA_DIR, "logs")
 # ==================== 项目路径 ====================
 
 # 项目根目录
-PROJECTS_ROOT = os.path.join(os.path.expanduser("~"), "Documents", "NovelAI")
+# 使用 USER_DATA_DIR 下的 projects 目录（避免 macOS Documents 权限限制）
+PROJECTS_ROOT = os.path.join(USER_DATA_DIR, "projects")
 
 
 def ensure_all_dirs():

@@ -27,7 +27,7 @@ export function Dashboard() {
       const projectPath = result.filePaths[0]
 
       const response = await apiClient.post('/api/project/open', {
-        project_path: projectPath
+        project_path: projectPath,
       })
 
       if (response.data.success) {
@@ -49,16 +49,19 @@ export function Dashboard() {
             updatedAt: ch.updated_at || new Date().toISOString(),
             volumeId: ch.volume_id || null,
             pending: false,
-            indexStatus: ch.index_status || 'unknown',  // L1 提取状态
-            vectorStatus: ch.vector_status || 'unknown'  // 向量索引状态
+            indexStatus: ch.index_status || 'unknown', // L1 提取状态
+            vectorStatus: ch.vector_status || 'unknown', // 向量索引状态
           }))
 
           // 调试：输出前3章的状态
-          console.log('📊 前3章状态:', chapters.slice(0, 3).map((ch: any) => ({
-            title: ch.title,
-            indexStatus: ch.indexStatus,
-            vectorStatus: ch.vectorStatus
-          })))
+          console.log(
+            '📊 前3章状态:',
+            chapters.slice(0, 3).map((ch: any) => ({
+              title: ch.title,
+              indexStatus: ch.indexStatus,
+              vectorStatus: ch.vectorStatus,
+            }))
+          )
 
           // 构造 Novel 对象
           const novel = {
@@ -76,10 +79,10 @@ export function Dashboard() {
               createdAt: v.created_at || new Date().toISOString(),
               updatedAt: v.updated_at || new Date().toISOString(),
               pending: false,
-            })),  // 支持卷
+            })), // 支持卷
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
-            isLocal: project.is_local !== false  // 默认为 true（本地编辑器）
+            isLocal: project.is_local !== false, // 默认为 true（本地编辑器）
           }
 
           // 保存项目路径到 store（用于下次自动打开）
@@ -91,7 +94,6 @@ export function Dashboard() {
 
           console.log(`✅ 本地项目已打开: ${project.work_name}，加载了 ${chapters.length} 个章节`)
           console.log(`💾 项目路径已保存: ${projectPath}`)
-
         }
       }
     } catch (error: any) {
@@ -153,9 +155,7 @@ export function Dashboard() {
                     普通
                   </span>
                 </div>
-                <p className="text-gray-500 dark:text-gray-400 mt-1">
-                  欢迎回来，继续你的创作之旅
-                </p>
+                <p className="text-gray-500 dark:text-gray-400 mt-1">欢迎回来，继续你的创作之旅</p>
               </div>
 
               {/* 统计信息 */}
@@ -182,12 +182,8 @@ export function Dashboard() {
           <div className="max-w-6xl mx-auto px-8 py-12">
             {/* 标题 */}
             <div className="mb-8">
-              <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
-                开始创作
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400">
-                选择一个功能开始你的创作之旅
-              </p>
+              <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">开始创作</h2>
+              <p className="text-gray-600 dark:text-gray-400">选择一个功能开始你的创作之旅</p>
             </div>
 
             {/* 导航卡片网格 */}
@@ -215,20 +211,24 @@ export function Dashboard() {
                   `}
                   >
                     {/* 背景渐变 */}
-                    <div className={`
+                    <div
+                      className={`
                     absolute inset-0 bg-gradient-to-br ${card.color} opacity-0 group-hover:opacity-5
                     transition-opacity duration-300
-                  `} />
+                  `}
+                    />
 
                     {/* 内容 */}
                     <div className="relative z-10">
                       {/* 图标 */}
-                      <div className={`
+                      <div
+                        className={`
                       w-16 h-16 rounded-xl bg-gradient-to-br ${card.color}
                       flex items-center justify-center
                       mb-4 shadow-lg
                       group-hover:scale-110 transition-transform duration-300
-                    `}>
+                    `}
+                      >
                         <Icon className="w-8 h-8 text-white" />
                       </div>
 
@@ -236,9 +236,7 @@ export function Dashboard() {
                       <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-2 group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-600 group-hover:to-purple-600 transition-all duration-300">
                         {card.title}
                       </h3>
-                      <p className="text-gray-600 dark:text-gray-400">
-                        {card.description}
-                      </p>
+                      <p className="text-gray-600 dark:text-gray-400">{card.description}</p>
 
                       {/* 箭头 */}
                       <div className="mt-6 flex items-center text-gray-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors duration-300">
@@ -275,11 +273,15 @@ export function Dashboard() {
               <ul className="space-y-2 text-gray-600 dark:text-gray-400">
                 <li className="flex items-start gap-2">
                   <span className="text-blue-500 mt-1">•</span>
-                  <span>在<strong>小说作品</strong>中管理你的所有创作，支持多部作品同时编辑</span>
+                  <span>
+                    在<strong>小说作品</strong>中管理你的所有创作，支持多部作品同时编辑
+                  </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <span className="text-purple-500 mt-1">•</span>
-                  <span>在<strong>模版中心</strong>浏览精选大纲模板，快速构建故事框架</span>
+                  <span>
+                    在<strong>模版中心</strong>浏览精选大纲模板，快速构建故事框架
+                  </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <span className="text-green-500 mt-1">•</span>
@@ -295,10 +297,52 @@ export function Dashboard() {
       <ImportNovelDialog
         open={importDialogOpen}
         onOpenChange={setImportDialogOpen}
-        onImportSuccess={async (_workId, _workName) => {
+        onImportSuccess={async (_workId, _workName, projectPath) => {
           setImportDialogOpen(false)
-          // 导入成功，直接跳转到编辑页
-          setCurrentView('editor')
+          // 导入完成后，调用后端打开项目并加载章节
+          try {
+            const { projectApi } = await import('@/api/project.api')
+            const { setCurrentNovel, setLastOpenedProjectPath } = useNovelStore.getState()
+
+            // 后端在导入过程中已打开项目，这里直接获取章节列表
+            const chaptersData = await projectApi.getChapters()
+
+            if (chaptersData.success && chaptersData.chapters) {
+              const chapters = chaptersData.chapters.map((ch: any) => ({
+                id: ch.id,
+                title: ch.title,
+                content: ch.content || '',
+                order: ch.order,
+                wordCount: ch.word_count || 0,
+                createdAt: ch.created_at || new Date().toISOString(),
+                updatedAt: ch.updated_at || new Date().toISOString(),
+                volumeId: ch.volume_id || null,
+                pending: false,
+                indexStatus: ch.index_status || 'unknown',
+                vectorStatus: ch.vector_status || 'unknown',
+              }))
+
+              const novel = {
+                id: _workId,
+                work_name: _workName,
+                novel_genre: '',
+                status: 'draft' as const,
+                total_words: chapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
+                cover_image: undefined,
+                chapters,
+                volumes: [],
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                isLocal: true,
+              }
+
+              setLastOpenedProjectPath(projectPath)
+              setCurrentNovel(novel)
+            }
+          } catch (err) {
+            console.error('导入后自动打开项目失败:', err)
+            setCurrentView('editor')
+          }
         }}
       />
     </>

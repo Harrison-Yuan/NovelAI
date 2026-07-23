@@ -1,15 +1,14 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { Upload, FileText, AlertCircle, CheckCircle } from 'lucide-react'
-import { apiClient } from '@/api/client'
+import { Upload, FileText, AlertCircle, CheckCircle, Loader2 } from 'lucide-react'
 import { ImportPreviewDialog } from './ImportPreviewDialog'
 
 interface ImportNovelDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onImportSuccess?: (taskIdOrWorkId: string, workName?: string) => void
+  onImportSuccess?: (workId: string, workName: string, projectPath: string) => void
 }
 
 export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: ImportNovelDialogProps) {
@@ -20,10 +19,18 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // 🔥 进度条状态
+  const [importProgress, setImportProgress] = useState(0)
+  const [importMessage, setImportMessage] = useState('')
+  const [importPhase, setImportPhase] = useState('')
+
   // 🔥 预览确认流程
   const [showPreview, setShowPreview] = useState(false)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [pendingWorkName, setPendingWorkName] = useState('')
+
+  // API Base URL
+  const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8888'
 
   // 处理文件选择
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -31,7 +38,9 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
     if (selectedFile) {
       // 验证文件类型
       const allowedTypes = ['.txt']
-      const fileExtension = selectedFile.name.toLowerCase().substring(selectedFile.name.lastIndexOf('.'))
+      const fileExtension = selectedFile.name
+        .toLowerCase()
+        .substring(selectedFile.name.lastIndexOf('.'))
 
       if (!allowedTypes.includes(fileExtension)) {
         setError('仅支持 .txt 格式的文件')
@@ -67,50 +76,107 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
     setShowPreview(true)
   }
 
-  // 🔥 预览确认后执行实际导入
-  const handlePreviewConfirm = async (chapters: any[]) => {
-    if (!pendingFile || !pendingWorkName) {
-      setShowPreview(false)
-      return
-    }
+  // 🔥 使用 SSE 流式导入（展示实时进度）
+  const handlePreviewConfirm = useCallback(
+    async (chapters: any[]) => {
+      if (!pendingFile || !pendingWorkName) {
+        setShowPreview(false)
+        return
+      }
 
-    try {
       setImporting(true)
+      setImportProgress(0)
+      setImportMessage('正在准备导入...')
+      setImportPhase('preparing')
       setError('')
       setImportResult(null)
       setShowPreview(false)
 
-      const formData = new FormData()
-      formData.append('file', pendingFile)
-      formData.append('work_name', pendingWorkName)
-      formData.append('author', '')
-      formData.append('chapters', JSON.stringify(chapters))
+      try {
+        const formData = new FormData()
+        formData.append('file', pendingFile)
+        formData.append('work_name', pendingWorkName)
+        formData.append('author', '')
+        formData.append('chapters', JSON.stringify(chapters))
 
-      const response = await apiClient.post('/api/project/import-txt', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-
-      if (response.data.success) {
-        setImportResult({
-          success: true,
-          work_name: response.data.work_name,
-          work_id: response.data.work_id,
-          project_path: response.data.project_path,
-          chapter_count: chapters.length,
+        const response = await fetch(`${API_BASE}/api/project/import-txt`, {
+          method: 'POST',
+          body: formData,
         })
-        if (onImportSuccess) {
-          onImportSuccess(response.data.work_id, response.data.work_name)
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`)
         }
+
+        if (!response.body) {
+          throw new Error('响应没有 body 流')
+        }
+
+        // 读取 SSE 流
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          buffer += decoder.decode(value, { stream: true })
+
+          // 解析 SSE 事件（按 \n\n 分隔）
+          const lines = buffer.split('\n\n')
+          buffer = lines.pop() || '' // 最后一个可能不完整
+
+          for (const block of lines) {
+            const trimmed = block.trim()
+            if (!trimmed || !trimmed.startsWith('data: ')) continue
+
+            try {
+              const data = JSON.parse(trimmed.slice(6))
+
+              if (data.type === 'progress') {
+                // 更新进度条
+                setImportProgress(data.progress || 0)
+                setImportMessage(data.message || '')
+                setImportPhase(data.phase || '')
+
+                // 如果有 current/total，也更新消息
+                if (data.current !== undefined && data.total) {
+                  setImportMessage(`正在保存章节 (${data.current}/${data.total})...`)
+                }
+              } else if (data.type === 'complete' && data.success) {
+                // 导入完成
+                setImportResult({
+                  success: true,
+                  work_name: data.work_name,
+                  work_id: data.work_id,
+                  project_path: data.project_path,
+                  chapter_count: data.chapter_count,
+                })
+                setImportProgress(100)
+                setImportMessage(`导入完成！共 ${data.chapter_count} 章`)
+                if (onImportSuccess) {
+                  onImportSuccess(data.work_id, data.work_name, data.project_path)
+                }
+              } else if (data.type === 'error') {
+                setError(data.message || '导入失败')
+              }
+            } catch (e) {
+              console.error('解析 SSE 事件失败:', e)
+            }
+          }
+        }
+      } catch (err: any) {
+        const errorMsg = err.message || '导入失败，请检查网络连接'
+        setError(errorMsg)
+      } finally {
+        setImporting(false)
+        setPendingFile(null)
+        setPendingWorkName('')
       }
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.detail || err.message || '导入失败，请重试'
-      setError(errorMsg)
-    } finally {
-      setImporting(false)
-      setPendingFile(null)
-      setPendingWorkName('')
-    }
-  }
+    },
+    [pendingFile, pendingWorkName, onImportSuccess, API_BASE]
+  )
 
   // 重置状态
   const handleClose = () => {
@@ -119,6 +185,9 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
       setWorkName('')
       setError('')
       setImportResult(null)
+      setImportProgress(0)
+      setImportMessage('')
+      setImportPhase('')
       if (fileInputRef.current) {
         fileInputRef.current.value = ''
       }
@@ -146,84 +215,81 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
         </DialogHeader>
 
         <div className="space-y-4">
+          {/* 🔥 导入进度条（导入中显示） */}
+          {importing && !importResult && (
+            <div className="space-y-3 py-2">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-600 dark:text-gray-400">
+                  {importMessage || '导入中...'}
+                </span>
+                <span className="font-medium text-blue-600">{importProgress}%</span>
+              </div>
+              <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-300 ease-out"
+                  style={{ width: `${importProgress}%` }}
+                />
+              </div>
+              <div className="flex items-center gap-2 text-xs text-gray-500">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>
+                  {importPhase === 'creating_project' && '创建项目目录...'}
+                  {importPhase === 'analyzing' && '分析章节结构...'}
+                  {importPhase === 'splitting' && '拆分章节内容...'}
+                  {importPhase === 'saving_chapters' && '保存章节文件到磁盘...'}
+                  {importPhase === 'finalizing' && '更新项目配置...'}
+                  {importPhase === 'opening_project' && '打开项目...'}
+                  {importPhase === 'complete' && '已完成'}
+                  {![
+                    'creating_project',
+                    'analyzing',
+                    'splitting',
+                    'saving_chapters',
+                    'finalizing',
+                    'opening_project',
+                    'complete',
+                  ].includes(importPhase) && '处理中...'}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* 导入成功结果 */}
           {importResult && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-green-600">
                 <CheckCircle className="w-5 h-5" />
-                <span className="font-medium">
-                  {importResult.task_id ? '上传成功！' : '导入成功！'}
-                </span>
+                <span className="font-medium">导入成功！</span>
               </div>
 
-              {/* 后台任务提示 */}
-              {importResult.task_id && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                  <p className="text-sm text-blue-800">
-                    文件已上传，正在后台处理章节拆分...
-                  </p>
-                  <p className="text-sm text-blue-700 mt-2">
-                    您可以在作品列表中查看处理进度
-                  </p>
-                  <Button
-                    onClick={handleClose}
-                    className="mt-3 w-full"
-                  >
-                    关闭
-                  </Button>
-                </div>
-              )}
-
-              {/* 同步导入结果 */}
-              {!importResult.task_id && (
-                <>
-                  {/* 编码转换提示 */}
-                  {importResult.encoding_info?.converted_to_utf8 && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                      <div className="flex items-start gap-2">
-                        <div className="w-4 h-4 bg-blue-500 rounded-full flex-shrink-0 mt-0.5"></div>
-                        <div className="text-sm">
-                          <p className="text-blue-800 font-medium">编码自动转换</p>
-                          <p className="text-blue-700">
-                            文件原始编码：{importResult.encoding_info.original_encoding}，已自动转换为 UTF-8 确保正确显示
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                    <h4 className="font-medium text-green-800 mb-2">导入统计</h4>
-                    <div className="grid grid-cols-2 gap-4 text-sm">
-                      <div>
-                        <span className="text-green-700">章节数：</span>
-                        <span className="font-medium">{importResult.import_stats?.total_chapters || 0}</span>
-                      </div>
-                      <div>
-                        <span className="text-green-700">总字数：</span>
-                        <span className="font-medium">{importResult.import_stats?.total_words || 0}</span>
-                      </div>
-                      <div>
-                        <span className="text-green-700">角色数：</span>
-                        <span className="font-medium">{importResult.import_stats?.characters_found || 0}</span>
-                      </div>
-                      <div>
-                        <span className="text-green-700">矛盾数：</span>
-                        <span className="font-medium">{importResult.import_stats?.conflicts_found || 0}</span>
-                      </div>
-                    </div>
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                <h4 className="font-medium text-green-800 mb-2">导入统计</h4>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="text-green-700">章节数：</span>
+                    <span className="font-medium">{importResult.chapter_count || 0}</span>
                   </div>
-                </>
-              )}
+                  <div>
+                    <span className="text-green-700">作品：</span>
+                    <span className="font-medium">{importResult.work_name}</span>
+                  </div>
+                </div>
+              </div>
+
+              <Button onClick={handleClose} className="w-full">
+                开始创作
+              </Button>
             </div>
           )}
 
-          {/* 导入表单 */}
-          {!importResult && (
+          {/* 导入表单/进度条（未导入且非导入中且无结果时显示） */}
+          {!importResult && !importing && (
             <>
               {/* 文件选择 */}
               <div className="space-y-2">
-                <label htmlFor="file-upload" className="text-sm font-medium">选择文件</label>
+                <label htmlFor="file-upload" className="text-sm font-medium">
+                  选择文件
+                </label>
                 <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-blue-400 transition-colors">
                   <input
                     ref={fileInputRef}
@@ -256,10 +322,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                         <p className="font-medium text-gray-700">点击选择文件</p>
                         <p className="text-sm text-gray-500">仅支持 .txt 格式，最大 50MB</p>
                       </div>
-                      <Button
-                        variant="outline"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
+                      <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
                         选择文件
                       </Button>
                     </div>
@@ -269,7 +332,9 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
 
               {/* 作品名称 */}
               <div className="space-y-2">
-                <label htmlFor="work-name" className="text-sm font-medium">作品名称</label>
+                <label htmlFor="work-name" className="text-sm font-medium">
+                  作品名称
+                </label>
                 <Input
                   id="work-name"
                   value={workName}
@@ -304,29 +369,22 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                   disabled={!file || !workName.trim() || importing}
                   className="flex-1"
                 >
-                  {importing ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2" />
-                      导入中...
-                    </>
-                  ) : (
-                    '开始导入'
-                  )}
+                  开始导入
                 </Button>
               </div>
             </>
           )}
         </div>
 
-      {/* 🔥 预览确认弹窗 */}
-      <ImportPreviewDialog
-        open={showPreview}
-        file={pendingFile}
-        workName={pendingWorkName}
-        onOpenChange={setShowPreview}
-        onConfirm={handlePreviewConfirm}
-      />
-    </DialogContent>
-  </Dialog>
+        {/* 🔥 预览确认弹窗 */}
+        <ImportPreviewDialog
+          open={showPreview}
+          file={pendingFile}
+          workName={pendingWorkName}
+          onOpenChange={setShowPreview}
+          onConfirm={handlePreviewConfirm}
+        />
+      </DialogContent>
+    </Dialog>
   )
 }

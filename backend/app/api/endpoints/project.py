@@ -3,6 +3,7 @@
 """
 
 from fastapi import APIRouter, HTTPException, File, UploadFile, Form
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Any
 
@@ -978,25 +979,64 @@ async def import_txt_file(
     chapters: str = Form(default=""),
 ):
     """
-    导入TXT文件并创建本地项目
-    
+    导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度）
+
     Args:
         file: TXT文件
         work_name: 作品名称
         author: 作者
-        
+        chapters: 用户确认的章节候选列表（JSON 字符串）
+
     Returns:
-        项目信息
+        StreamingResponse: SSE 流，推送进度事件
     """
-    try:
-        # 1. 保存临时文件
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.txt') as tmp_file:
-            raw_data = await file.read()
-            tmp_file.write(raw_data)
-            tmp_path = tmp_file.name
+    raw_data = await file.read()
+    work_name_clean = work_name
+
+    async def _sse_event(data: dict) -> str:
+        """生成 SSE 事件文本"""
+        return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    async def import_generator():
+        import uuid
+        import chardet
+        from app.core.paths import PROJECTS_ROOT
+        from app.services.project.novel_splitter import split_by_candidates
 
         try:
-            # 2. 解析 chapters 参数（用户确认的章节候选列表）
+            # === 阶段 1: 创建项目目录 ===
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "creating_project",
+                "progress": 0,
+                "message": "正在创建项目目录..."
+            })
+
+            projects_root = Path(PROJECTS_ROOT)
+            projects_root.mkdir(parents=True, exist_ok=True)
+
+            work_id = str(uuid.uuid4())[:8]
+            project_path = projects_root / work_name_clean
+
+            # 创建项目结构
+            if not ProjectManager.create_project(
+                str(project_path), work_id, work_name_clean, author, force=True
+            ):
+                yield await _sse_event({
+                    "type": "error",
+                    "message": "项目创建失败",
+                    "progress": 0
+                })
+                return
+
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "analyzing",
+                "progress": 5,
+                "message": "项目目录创建完成，正在分析章节..."
+            })
+
+            # === 阶段 2: 解析确认的章节候选 ===
             confirmed_chapters = None
             if chapters:
                 try:
@@ -1004,65 +1044,120 @@ async def import_txt_file(
                 except json.JSONDecodeError:
                     pass
 
-            # 3. 确定项目路径
-            from app.core.paths import PROJECTS_ROOT
-            projects_root = Path(PROJECTS_ROOT)
-            projects_root.mkdir(parents=True, exist_ok=True)
+            if not confirmed_chapters:
+                yield await _sse_event({
+                    "type": "error",
+                    "message": "未获取到章节列表",
+                    "progress": 0
+                })
+                return
 
-            project_path = projects_root / work_name
+            # 检测编码并拆分章节
+            detected = chardet.detect(raw_data)
+            enc = detected.get('encoding', 'utf-8') or 'utf-8'
+            content = raw_data.decode(enc, errors='replace')
 
-            # 4. 导入TXT并创建项目
-            if confirmed_chapters:
-                # 🔥 用户确认的拆分方案：使用新方案
-                from app.services.project.novel_splitter import split_by_candidates
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "splitting",
+                "progress": 10,
+                "message": f"正在按 {len(confirmed_chapters)} 个章节候选拆分内容..."
+            })
 
-                # 检测编码
-                import chardet
-                detected = chardet.detect(raw_data)
-                enc = detected.get('encoding', 'utf-8') or 'utf-8'
-                content = raw_data.decode(enc, errors='replace')
+            chapters_data = split_by_candidates(content, confirmed_chapters)
 
-                chapters_data = split_by_candidates(content, confirmed_chapters)
-                success = ProjectManager.import_from_txt_with_chapters(
-                    txt_path=tmp_path,
-                    target_path=str(project_path),
-                    work_name=work_name,
-                    author=author,
-                    chapters=chapters_data,
-                )
-            else:
-                # 旧方案（自动拆分，兼容旧客户端）
-                success = ProjectManager.import_from_txt(
-                    txt_path=tmp_path,
-                    target_path=str(project_path),
-                    work_name=work_name,
-                    author=author,
-                )
-            
-            if not success:
-                raise HTTPException(status_code=500, detail="导入失败")
-            
-            # 4. 打开项目
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "saving_chapters",
+                "progress": 15,
+                "message": f"章节拆分完成，共 {len(chapters_data)} 章，开始保存到磁盘...",
+                "total": len(chapters_data),
+                "current": 0
+            })
+
+            # === 阶段 3: 逐章保存（报告进度） ===
+            total_chapters = len(chapters_data)
+            for i, chapter in enumerate(chapters_data):
+                chapter_file = project_path / "chapters" / f"chapter_{i+1:05d}.md"
+                chapter_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(chapter_file, 'w', encoding='utf-8') as f:
+                    f.write(f"# {chapter['title']}\n\n")
+                    f.write(chapter['content'])
+
+                # 每保存一章或每 5% 报告一次进度
+                progress = 15 + int((i + 1) / total_chapters * 70)
+                if (i + 1) % max(1, total_chapters // 20) == 0 or i + 1 == total_chapters:
+                    yield await _sse_event({
+                        "type": "progress",
+                        "phase": "saving_chapters",
+                        "progress": progress,
+                        "message": f"正在保存章节 ({i+1}/{total_chapters})...",
+                        "total": total_chapters,
+                        "current": i + 1
+                    })
+
+            # === 阶段 4: 更新元数据 ===
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "finalizing",
+                "progress": 90,
+                "message": "正在更新项目配置..."
+            })
+
+            total_words = sum(ch.get("length", 0) for ch in chapters_data)
+            ProjectManager._update_project_metadata(project_path, {
+                "chapter_count": total_chapters,
+                "word_count": total_words,
+            })
+
+            # === 阶段 5: 打开项目 ===
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "opening_project",
+                "progress": 95,
+                "message": "正在打开项目..."
+            })
+
             project_context.open_project(str(project_path))
-            
-            # 5. 返回项目信息
             config = project_context.get_config()
-            
-            return {
+
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "complete",
+                "progress": 100,
+                "message": f"导入完成！共 {total_chapters} 章，{total_words} 字"
+            })
+
+            # 发送完成事件
+            yield await _sse_event({
+                "type": "complete",
                 "success": True,
                 "project_path": str(project_path),
                 "work_id": config.get("work_id"),
                 "work_name": config.get("work_name"),
-                "message": f"成功导入作品《{work_name}》"
-            }
-        
-        finally:
-            # 清理临时文件
-            os.unlink(tmp_path)
-    
-    except Exception as e:
-        logger.error(f"导入TXT失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+                "chapter_count": total_chapters,
+                "word_count": total_words,
+            })
+
+            logger.info(f"✅ TXT导入完成: {work_name_clean} ({total_chapters} 章, {total_words} 字)")
+
+        except Exception as e:
+            logger.error(f"❌ 导入TXT失败: {e}", exc_info=True)
+            yield await _sse_event({
+                "type": "error",
+                "message": str(e),
+                "progress": 0
+            })
+
+    return StreamingResponse(
+        import_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 
 # ==================== 卷管理 API ====================
