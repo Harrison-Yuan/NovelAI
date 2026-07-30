@@ -269,13 +269,22 @@ async def list_projects():
                 if config_file.exists():
                     import json
                     config = json.loads(config_file.read_text(encoding='utf-8'))
+                    # 兼容新旧两种配置格式
+                    # 新格式: work_name, work_id, created_at
+                    # 旧格式: metadata.title, projectId, metadata.createdAt
+                    metadata = config.get('metadata', {})
                     projects.append({
                         "path": str(item),
-                        "title": config['metadata']['title'],
-                        "projectId": config['projectId'],
-                        "createdAt": config['metadata']['createdAt'],
-                        "updatedAt": config['metadata']['updatedAt'],
-                        "statistics": config.get('statistics', {})
+                        "title": (config.get('work_name')
+                                  or metadata.get('title')
+                                  or item.name),
+                        "projectId": (config.get('work_id')
+                                      or config.get('projectId', '')),
+                        "createdAt": (config.get('created_at')
+                                      or metadata.get('createdAt', '')),
+                        "updatedAt": (config.get('updated_at')
+                                      or metadata.get('updatedAt', '')),
+                        "statistics": metadata or config.get('statistics', {}),
                     })
         
         return {
