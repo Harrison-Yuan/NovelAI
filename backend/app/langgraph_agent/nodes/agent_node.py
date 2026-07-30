@@ -713,12 +713,12 @@ async def agent_node(state: AgentState, runtime,
                     reasoning_buffer += reasoning_text
                     # 缓冲区超过阈值时 flush 推送（保证流式实时性，同时避免碎片化）
                     if len(reasoning_buffer) > 20 or '\n' in reasoning_text:
-                        await push_content(f"\n*{reasoning_buffer}*\n", is_streaming=True)
+                        await push_content(f"\n*🧠{reasoning_buffer}*\n", is_streaming=True)
                         reasoning_buffer = ""
                 elif chunk.startswith("#content"):
                     # content 开始 → flush 剩余推理文本
                     if reasoning_buffer:
-                        await push_content(f"\n*{reasoning_buffer}*\n", is_streaming=True)
+                        await push_content(f"\n*🧠{reasoning_buffer}*\n", is_streaming=True)
                         reasoning_buffer = ""
                     round_content += chunk[8:]
 
@@ -931,10 +931,10 @@ async def agent_node(state: AgentState, runtime,
                 elif chunk.startswith("#reasoning"):
                     _reasoning_buf += chunk[10:]
                     if len(_reasoning_buf) > 20 or '\n' in chunk[10:]:
-                        await push_content(f"\n*{_reasoning_buf}*\n")
+                        await push_content(f"\n*🧠{_reasoning_buf}*\n")
                         _reasoning_buf = ""
             if _reasoning_buf:
-                await push_content(f"\n*{_reasoning_buf}*\n")
+                await push_content(f"\n*🧠{_reasoning_buf}*\n")
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
 

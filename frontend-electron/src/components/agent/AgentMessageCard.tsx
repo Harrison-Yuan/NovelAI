@@ -30,8 +30,8 @@ function parseContent(content: string, isStreaming: boolean) {
   }
 
   const segments: Array<{ type: 'thought' | 'markdown'; text: string }> = []
-  // 匹配整行包裹在 *...* 中的思考文本（非粗体 **）
-  const thoughtRegex = /(\n\*[^*]+\*\n)/g
+  // 匹配带 🧠 前缀的思考块（避免误匹配普通 Markdown 斜体）
+  const thoughtRegex = /(\n\*🧠[^*]+\*\n)/g
   let lastEnd = 0
   let match: RegExpExecArray | null
 
@@ -43,8 +43,8 @@ function parseContent(content: string, isStreaming: boolean) {
         segments.push({ type: 'markdown', text: before })
       }
     }
-    // 思考文本：去掉 \n* 前缀和 *\n 后缀
-    const thoughtText = match[1].replace(/^\n\*/, '').replace(/\*\n$/, '')
+    // 思考文本：去掉 \n*🧠 前缀和 *\n 后缀
+    const thoughtText = match[1].replace(/^\n\*🧠/, '').replace(/\*\n$/, '')
     if (thoughtText.trim()) {
       // 合并连续思考块（后端按分块推送，应合并为同一卡片）
       const prev = segments[segments.length - 1]
