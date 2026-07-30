@@ -1,12 +1,18 @@
 import os
 import json
+from pathlib import Path
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
 from dotenv import load_dotenv
 
 # 在开始之前加载.env文件
-# 只加载 .env 文件（统一配置）
-load_dotenv('.env')
+# 使用绝对路径定位 .env，确保无论 CWD 如何都能找到
+_env_path = Path(__file__).resolve().parent.parent.parent / '.env'
+if _env_path.exists():
+    load_dotenv(_env_path)
+else:
+    # 兼容旧行为：尝试 CWD 的 .env
+    load_dotenv('.env')
 
 # 延迟导入 logger 以避免循环导入
 def _get_settings_logger():
