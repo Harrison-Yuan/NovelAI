@@ -8,7 +8,7 @@
 import json
 import time
 import asyncio
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
@@ -566,12 +566,20 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
         pass
 
 
-async def agent_node(state: AgentState, runtime) -> dict:
+async def agent_node(state: AgentState, runtime,
+                     initial_messages: Optional[List] = None) -> dict:
     """单核 Agent 节点 - 工具使用循环
 
     流程: System Prompt → LLM 决策(text/tool_call) → 工具执行 → 循环 → 完成
     当 ask_user 工具被调用时，返回 PauseSignal（由 Runtime 处理暂停/恢复）。
     不再依赖 LangGraph interrupt()。
+
+    Args:
+        state: Agent 状态
+        runtime: Runtime 实例（暂未使用）
+        initial_messages: 中断恢复时的初始消息列表。
+                          PauseSignal 从中断点保存的完整消息，
+                          恢复时由 Runtime 传入，跳过 build_messages_for_deepseek。
     """
     from app.llm.base import Message as LLMMessage
     from app.langgraph_agent.runtime import PauseSignal
@@ -610,29 +618,40 @@ async def agent_node(state: AgentState, runtime) -> dict:
     # Intent-aware: 只加载 context_needs 需要的上下文段
     dynamic_context = _build_dynamic_context(state, intent.context_needs)
 
-    # 🔥 使用 build_messages_for_deepseek: system(static) → user(dynamic_ctx+input) → history
-    # DeepSeek 自动对 system 块做前缀缓存，后续请求只需发 user turn
-    from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
+    # 🔥 消息构建：支持两种模式
+    #   1. 正常模式：通过 build_messages_for_deepseek 构建（含 system/context/history）
+    #   2. 恢复模式：用 PauseSignal 保存的完整消息列表 + 追加新用户输入
+    if initial_messages:
+        # 恢复模式：使用中断前的完整消息列表
+        messages = list(initial_messages)
+        # 追加用户对 ask_user 的回复（自然延续对话流）
+        intent_prefix = f"🎯 任务: {intent.summary}"
+        enriched_user_input = f"{intent_prefix}\n\n{user_input}"
+        messages.append(LLMMessage(role="user", content=enriched_user_input))
+        logger.info(f"🔄 恢复模式: 从 {len(initial_messages)} 条消息恢复，追加新输入")
+        # 恢复模式不需要 conversation_history（已包含在 initial_messages 中）
+        conversation_history = core.get("conversation_history", [])
+    else:
+        # 正常模式：使用 build_messages_for_deepseek
+        from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
 
-    # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
-    conversation_history = core.get("conversation_history", [])
+        # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
+        conversation_history = core.get("conversation_history", [])
 
-    # 🔥 跨轮引用检测：用户是否引用了历史内容（如"按照你的推荐"）
-    # 当检测到时，build_messages_for_deepseek 会软化「忽略历史」指令，
-    # 让 LLM 能够基于历史推荐/建议继续工作，而非重新生成。
-    refers_to_history = detect_history_reference(user_input)
+        # 🔥 跨轮引用检测：用户是否引用了历史内容（如"按照你的推荐"）
+        refers_to_history = detect_history_reference(user_input)
 
-    # Intent summary 作为第一条 user message 的开头，锚定任务
-    intent_prefix = f"🎯 任务: {intent.summary}"
-    enriched_user_input = f"{intent_prefix}\n\n{user_input}"
+        # Intent summary 作为第一条 user message 的开头，锚定任务
+        intent_prefix = f"🎯 任务: {intent.summary}"
+        enriched_user_input = f"{intent_prefix}\n\n{user_input}"
 
-    messages: list = build_messages_for_deepseek(
-        static_system=static_system,
-        dynamic_user_context=dynamic_context,
-        user_input=enriched_user_input,
-        history=conversation_history,
-        refers_to_history=refers_to_history,
-    )
+        messages = build_messages_for_deepseek(
+            static_system=static_system,
+            dynamic_user_context=dynamic_context,
+            user_input=enriched_user_input,
+            history=conversation_history,
+            refers_to_history=refers_to_history,
+        )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
     tool_schemas = _get_tool_schemas()
@@ -641,6 +660,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
     final_output = ""
     tool_calls_made = 0
     _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
+    
+    # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
+    tool_calls_log: List[Dict[str, Any]] = []
     
     # 🔥 2026 最佳实践：周期性任务锚点，防止工具循环中的注意力漂移
     # 问题：经过 5+ 轮工具调用后，LLM 对原始任务的注意力被工具结果完全淹没
@@ -822,6 +844,14 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                     except Exception as e:
                                         logger.debug(f"质量审计失败: {e}")
 
+                    # 🔥 记录工具调用日志（用于 conversation_history 摘要）
+                    tool_calls_log.append({
+                        "name": tool_name,
+                        "args": {k: v for k, v in tool_args.items()
+                                 if k in ("file_path", "question", "query", "chapter_id", "content_preview")},
+                        "success": not isinstance(result, Exception),
+                        "summary": _format_result_summary(result_text),
+                    })
                     tool_calls_made += 1
 
             # 串行处理 ask_user（返回 PauseSignal，由 Runtime 处理）
@@ -915,34 +945,42 @@ async def agent_node(state: AgentState, runtime) -> dict:
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
 
-    # 🔥 2026 最佳实践：conversation_history 接入 L2 压缩流水线
-    # 对齐 message_compactor 的三阶模式（L1工作台 → L2压缩 → 状态注入）：
-    #   L1: 保留最近 1 轮 user↔assistant 纯文本对话（不含 tool 细节）
-    #   L2: 旧轮次通过轻量 LLM 蒸馏为 "会话摘要"
-    #   注入: 摘要注入 dynamic context，下次对话只传摘要+最近1轮
-    # 替代之前的暴力裁剪（不符合 2026 最佳实践）。
+    # 🔥 conversation_history：1:1 用户↔助理对话结构，不含工具调用细节
+    #   只保存本轮的用户输入和最终回复，中间工具调用退化为底层事件。
+    #   工具调用的关键信息（读了什么文件、写了什么）被自动注入为摘要，
+    #   让下轮 LLM 能理解上下文，同时保持对话结构的自然流畅。
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
 
     MAX_HISTORY_TOKENS = 5000  # 只保留最近对话的文本摘要（不含工具细节）
-    # 🔥 从 3000→5000：为跨轮引用留出缓冲，避免摘要过早丢失推荐细节
 
-    # 构建本轮压缩文本：只用 user↔assistant 的纯文本内容，不含 tool calls
+    # 构建工具调用摘要（供 LLM 下轮理解上下文，不展示给用户）
+    tool_summary_text = ""
+    if tool_calls_log:
+        summary_parts = []
+        for tc in tool_calls_log:
+            name = tc["name"]
+            args = tc["args"]
+            if name in ("write_file", "edit_file") and args.get("file_path"):
+                summary_parts.append(f"✍️ 写入: {args['file_path']}")
+            elif name == "read_file" and args.get("file_path"):
+                summary_parts.append(f"📖 读取: {args['file_path']}")
+            elif name in ("search_knowledge", "search_web") and args.get("query"):
+                summary_parts.append(f"🔍 搜索: {args['query'][:60]}")
+            elif name == "ask_user":
+                # ask_user 不进入摘要，由用户回复自然延续
+                continue
+            elif tc.get("summary"):
+                summary_parts.append(tc["summary"][:80])
+        if summary_parts:
+            tool_summary_text = "\n\n📋 **工具调用**: " + " | ".join(summary_parts)
+
+    # 构建 1:1 对话历史：1 条用户输入 → 1 条助理回复
     new_history = list(conversation_history)
     new_history.append({"role": "user", "content": user_input})
-    # 只追加 assistant 的纯文本回复（跳过 tool 调用细节）
-    # 🔥 过滤中间态的过渡性文本（"让我先看看"、"好的我来查"等噪声），
-    #   避免无价值的中间话污染历史上下文。
-    # 🔥 提高截断上限从 2000→4000，保留更多推荐/建议细节供下轮引用
-    for msg in messages:
-        role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
-        content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
-        if role == "assistant" and content and str(content).strip():
-            text = str(content).strip()
-            if _is_substantive(text):
-                new_history.append({"role": "assistant", "content": text[:4000]})
-    # 🔥 最终回答（agent 核心产出）不截断，确保完整保留
     if final_output:
-        new_history.append({"role": "assistant", "content": final_output})
+        # 注入工具调用摘要到历史版本（让下轮 LLM 理解上下文）
+        history_content = final_output + tool_summary_text
+        new_history.append({"role": "assistant", "content": history_content})
 
     # 🔥 L2 压缩：超出 token 预算时，用 LLM 蒸馏旧轮次为摘要
     async def _compress_history_to_summary(history: list) -> str:

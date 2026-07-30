@@ -149,7 +149,8 @@ class AgentRuntime:
 
         async def _run_agent():
             try:
-                result = await agent_node(state, None)
+                result = await agent_node(state, None,
+                                          initial_messages=saved_messages)
                 result_holder.append(result)
             except Exception as e:
                 result_holder.append(e)
