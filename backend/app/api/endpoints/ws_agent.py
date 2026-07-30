@@ -676,43 +676,44 @@ async def sse_event_generator(
         except Exception as e:
             logger.debug(f"会话快照记录跳过: {e}")
         
-        # 🔥 发送最终的元数据事件（包含 Token 统计）
+        # 🔥 发送 content 事件（含 Token 统计数据）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
         
-        # 🔥 使用 metadata_info 事件替代 complete 事件
-        complete_event = SSEEventBuilder.metadata_info(
-            agent="Assistant",
-            tokens=collected_events["tokens_used"],
-            prompt_tokens=collected_events["prompt_tokens"],
-            completion_tokens=collected_events["completion_tokens"],
-            cache_hit_rate=cache_hit_rate,
-            extra={
-                "success": True,
-                "completed": True,  # 🔥 明确标记会话已完成
-                "cache_hit_tokens": cache_hit,
-                "tokens_saved": tokens_saved,
+        stats_info = {
+            "stats": {
+                "tokens": collected_events["tokens_used"],
+                "prompt_tokens": collected_events["prompt_tokens"],
+                "completion_tokens": collected_events["completion_tokens"],
+                "cache_hit_rate": cache_hit_rate,
             }
-        )
-        
-        # 🔥 如果有章节写入信息，添加到 metadata
+        }
         if "chapter_written" in collected_events:
-            complete_event.metadata["chapter_written"] = collected_events["chapter_written"]
-            logger.info(f"📡 metadata 事件包含 chapter_written: {collected_events['chapter_written']}")
+            stats_info["chapter_written"] = collected_events["chapter_written"]
+            logger.info(f"📡 包含章节写入: {collected_events['chapter_written']}")
         
-        yield format_sse_message(complete_event)
+        final_event = SSEEventBuilder.content(
+            content="",
+            is_streaming=False,
+            is_final=True,
+            called_tools=[stats_info],
+            session_id=session_id,
+        )
+        yield format_sse_message(final_event)
         
-        # 🔥 发送 SSE 结束信号（前端需要这个来关闭连接）
-        yield "event: done\ndata: {}\n\n"
+        # 🔥 发送 done 事件
+        done_event = SSEEventBuilder.done(session_id=session_id)
+        yield format_sse_message(done_event)
         logger.info(f"📡 已发送会话结束信号: session={session_id}")
         
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
         
-        error_event = SSEEventBuilder.error(
-            agent="Supervisor",
-            content=str(e),
-            error_type=type(e).__name__
+        error_event = SSEEventBuilder.content(
+            content=f"\n\n❌ {str(e)}\n\n",
+            is_streaming=False,
+            is_final=True,
+            session_id=session_id,
         )
         yield format_sse_message(error_event)
     

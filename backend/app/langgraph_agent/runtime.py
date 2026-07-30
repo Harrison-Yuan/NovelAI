@@ -30,7 +30,7 @@ from app.langgraph_agent.nodes.agent_node import agent_node
 from app.langgraph_agent.checkpointer import SqliteCheckpointer
 from app.langgraph_agent.sse import (
     initialize_sse_queue, get_sse_queue, format_sse_message,
-    push_content, push_log, push_metadata,
+    push_content, push_done, push_error,
 )
 
 logger = get_logger(__name__)
@@ -180,7 +180,7 @@ class AgentRuntime:
             raw = result_holder[0] if result_holder else None
 
             if isinstance(raw, PauseSignal):
-                # 暂停 → 保存完整上下文（含 messages）供恢复
+                # ask_user → 作为内联内容推送，不中断 SSE 流
                 raw.session_id = session_id
                 if self.checkpointer:
                     save_state = dict(raw.state)
@@ -188,46 +188,30 @@ class AgentRuntime:
                     save_state["_saved_messages"] = raw.messages
                     await self.checkpointer.mark_paused(session_id, save_state)
 
-                # 推送 interrupt 事件 + done
-                from app.langgraph_agent.sse.schema import SSEEventBuilder
-                interrupt_event = SSEEventBuilder.interrupt(
-                    reason=raw.question,
-                    content=raw.content,
-                    options=raw.options,
-                )
-                yield format_sse_message(interrupt_event)
-                done_event = SSEEventBuilder.done(
-                    success=True,
-                    summary=f"等待用户输入: {raw.question[:100]}",
-                )
-                yield format_sse_message(done_event)
+                # 将 ask_user 作为普通内容推送（自然嵌入对话流）
+                ask_content = raw.content or raw.question or ""
+                if ask_content:
+                    await push_content(
+                        content=f"\n\n---\n{ask_content}\n\n",
+                        is_streaming=False,
+                        is_final=True,
+                        session_id=session_id,
+                    )
+                await push_done(session_id=session_id)
 
             elif isinstance(raw, dict):
                 # 正常完成
                 if self.checkpointer:
                     await self.checkpointer.mark_completed(session_id, raw)
 
-                from app.langgraph_agent.sse.schema import SSEEventBuilder
-                final_output = raw.get("core", {}).get("final_output", "")
-                done_event = SSEEventBuilder.done(
-                    success=True,
-                    summary=f"Agent 完成 ({len(final_output)} 字)",
-                )
-                yield format_sse_message(done_event)
+                await push_done(session_id=session_id)
 
             elif isinstance(raw, Exception):
                 raise raw
 
         except Exception as e:
             logger.error(f"❌ Agent 执行失败: {e}", exc_info=True)
-            from app.langgraph_agent.sse.schema import SSEEventBuilder
-            yield format_sse_message(
-                SSEEventBuilder.error(
-                    agent="Assistant",
-                    content=f"执行失败: {str(e)}",
-                    error_type=type(e).__name__,
-                )
-            )
+            await push_error(content=f"执行失败: {str(e)}", session_id=session_id)
             if self.checkpointer:
                 await self.checkpointer.mark_failed(session_id, {})
 

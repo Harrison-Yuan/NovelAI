@@ -16,7 +16,7 @@ from app.langgraph_agent.state import AgentState, update_core, update_runtime
 from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_model
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
-from app.langgraph_agent.sse import push_content, push_log, push_metadata
+from app.langgraph_agent.sse import push_content
 from app.langgraph_agent.message_compactor import compact_or_handoff, truncate_tool_result, reset_compactor_state, get_compactor_state
 from app.core.logging_config import get_logger
 
@@ -543,10 +543,8 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
 
         # ─── 汇总规则结果 ───
         if issues_found:
-            from app.langgraph_agent.sse import push_log
-            await push_log(
-                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}",
-                log_type="answer"
+            await push_content(
+                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}"
             )
 
         # ─── 维度2: LLM 兜底 (核心一致度) ───
@@ -561,8 +559,7 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
             )
             result = (response.content if hasattr(response, 'content') else str(response)).strip()
             if result and "无问题" not in result and "一致" not in result:
-                from app.langgraph_agent.sse import push_log
-                await push_log(f"🔍 逻辑审查: {result}", log_type="answer")
+                await push_content(f"🔍 逻辑审查: {result}")
         except Exception:
             pass
     except Exception:
@@ -600,7 +597,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
     }
     if intent.warnings:
         for w in intent.warnings:
-            await push_log(f"⚠️ {w}", log_type="thought")
+            await push_content(f"\n*⚠️ {w}*\n")
     logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
 
     # 2. 根据意图选择模型
@@ -658,12 +655,12 @@ async def agent_node(state: AgentState, runtime) -> dict:
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
         remaining = MAX_TOOL_ROUNDS - round_num
         if remaining <= 3:
-            await push_log(f"⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。", log_type="thought")
+            await push_content(f"\n*⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。*\n")
 
         # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
         if was_handoff:
-            await push_log("🔄 交接完成：Agent 上下文已重置", log_type="thought")
+            await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
             # 交接后重新锚定任务（携带意图上下文）
             messages.append(LLMMessage(role="user", content=_build_task_anchor(
                 user_input, core.get("intent"), refers_to_history=refers_to_history,
@@ -688,7 +685,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
 
             async for chunk in stream:
                 if chunk.startswith("#reasoning"):
-                    await push_log(chunk[10:], log_type="thought")
+                    await push_content(f"\n*{chunk[10:]}*\n", is_streaming=True)
                 elif chunk.startswith("#content"):
                     round_content += chunk[8:]
 
@@ -705,7 +702,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
             # 使用 response.content（已净化），不是 round_content（可能含虚构 XML）
             display_text = (response.content or "").strip()
             if display_text:
-                await push_log(display_text, log_type="answer")
+                await push_content(display_text)
 
             tool_calls_for_api = []
             for tc in response.tool_calls:
@@ -744,11 +741,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
                     else:
                         result_text = result
 
-                    tool_display = _format_tool_display(tool_name, tool_args)
-                    await push_log(tool_display, log_type="tool_call", tool_name=tool_name)
                     result_summary = _format_result_summary(result_text)
-                    if result_summary:
-                        await push_log(f"  → {result_summary}", log_type="thought", tool_name=tool_name)
                     messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc_id))
 
                     # 🔥 输出护栏：章节文件写入后校验格式
@@ -762,10 +755,9 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                     try:
                                         from pathlib import Path
                                         ch_id = Path(fp).stem if fp else ""
-                                        await push_metadata(
-                                            file_written=fp,
-                                            chapter_id=ch_id,
-                                            action="chapter_saved"
+                                        await push_content(
+                                            "",
+                                            actions=[{"type": "chapter_saved", "chapter_id": ch_id}]
                                         )
                                         logger.info(f"📡 SSE 推送章节写入: {ch_id}")
 
@@ -819,14 +811,12 @@ async def agent_node(state: AgentState, runtime) -> dict:
                                         )
                                         if not audit.passed and audit.high_issues:
                                             # 有高风险问题 → 推送警告 + 记录债务
-                                            await push_log(
+                                            await push_content(
                                                 f"🔍 质量审计: {audit.summary}",
-                                                log_type="answer",
                                             )
                                             for issue in audit.high_issues[:3]:
-                                                await push_log(
+                                                await push_content(
                                                     f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
-                                                    log_type="answer",
                                                 )
                                                 record_debt(ch_order, issue)
                                     except Exception as e:
@@ -885,7 +875,7 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 if chunk.startswith("#content"):
                     await push_content(chunk[8:], is_streaming=True)
                 elif chunk.startswith("#reasoning"):
-                    await push_log(chunk[10:], log_type="thought")
+                    await push_content(f"\n*{chunk[10:]}*\n")
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
 
@@ -911,19 +901,16 @@ async def agent_node(state: AgentState, runtime) -> dict:
                 skip_logical=False,
             )
             if not final_audit.passed:
-                await push_log(
+                await push_content(
                     f"🔍 最终审计: {final_audit.summary}",
-                    log_type="answer",
                 )
                 for issue in final_audit.high_issues[:2]:
-                    await push_log(
+                    await push_content(
                         f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
-                        log_type="answer",
                     )
             elif final_audit.issues:
-                await push_log(
+                await push_content(
                     f"✅ 质量检查: {final_audit.summary}",
-                    log_type="answer",
                 )
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
