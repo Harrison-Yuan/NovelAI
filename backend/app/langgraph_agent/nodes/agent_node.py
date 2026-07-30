@@ -945,6 +945,19 @@ async def agent_node(state: AgentState, runtime,
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
 
+    # 🔥 推送工具调用信息给前端（开发者模式使用，不进入对话历史）
+    if tool_calls_log:
+        await push_content(
+            "",
+            is_streaming=False,
+            is_final=True,
+            called_tools=[
+                {"name": tc["name"], "args": tc["args"],
+                 "success": tc["success"], "summary": tc["summary"]}
+                for tc in tool_calls_log
+            ],
+        )
+
     # 🔥 conversation_history：1:1 用户↔助理对话结构，不含工具调用细节
     #   只保存本轮的用户输入和最终回复，中间工具调用退化为底层事件。
     #   工具调用的关键信息（读了什么文件、写了什么）被自动注入为摘要，

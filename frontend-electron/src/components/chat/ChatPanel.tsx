@@ -19,6 +19,7 @@ import {
   Lightbulb,
   Wand2,
   Users,
+  Bug,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
@@ -42,7 +43,6 @@ export function ChatPanel() {
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
-
   const {
     currentMessage,
     isStreaming,
@@ -52,9 +52,9 @@ export function ChatPanel() {
     onMessageComplete: async (completedMessage) => {
       // 消息完成后，添加到消息列表
       console.log('✅ 消息流式传输完成')
-      
+
       if (completedMessage) {
-        setMessages(prev => [...prev, completedMessage])
+        setMessages((prev) => [...prev, completedMessage])
       }
     },
     onError: (error) => {
@@ -64,10 +64,8 @@ export function ChatPanel() {
         description: error.message || '发送消息失败',
         variant: 'destructive',
       })
-    }
+    },
   })
-
-
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -124,18 +122,20 @@ export function ChatPanel() {
       try {
         const historyResponse = await getChatHistory(currentSessionId)
         if (historyResponse.success && historyResponse.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
-            id: `${currentSessionId}_${index}`,
-            role: msg.role,
-            content: msg.content,
-            timestamp: msg.timestamp,
-            metadata: msg.metadata,
-            logs: msg.logs,
-            debug: msg.debug,
-            inline_results: msg.inline_results,
-            taskReviewRequest: msg.taskReviewRequest,
-            isStreaming: false
-          }))
+          const historyMessages: ChatMessage[] = historyResponse.data.messages.map(
+            (msg, index) => ({
+              id: `${currentSessionId}_${index}`,
+              role: msg.role,
+              content: msg.content,
+              timestamp: msg.timestamp,
+              metadata: msg.metadata,
+              logs: msg.logs,
+              debug: msg.debug,
+              inline_results: msg.inline_results,
+              taskReviewRequest: msg.taskReviewRequest,
+              isStreaming: false,
+            })
+          )
           startTransition(() => {
             setMessages(historyMessages)
           })
@@ -177,18 +177,20 @@ export function ChatPanel() {
           // 加载该会话的历史
           const historyResponse = await getChatHistory(lastSession.session_id)
           if (historyResponse.success && historyResponse.data.messages.length > 0) {
-            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) => ({
-              id: `${lastSession.session_id}_${index}`,
-              role: msg.role,
-              content: msg.content,
-              timestamp: msg.timestamp,
-              metadata: msg.metadata,
-              logs: msg.logs,
-              debug: msg.debug,
-              inline_results: msg.inline_results,
-              taskReviewRequest: msg.taskReviewRequest,
-              isStreaming: false
-            }))
+            const historyMessages: ChatMessage[] = historyResponse.data.messages.map(
+              (msg, index) => ({
+                id: `${lastSession.session_id}_${index}`,
+                role: msg.role,
+                content: msg.content,
+                timestamp: msg.timestamp,
+                metadata: msg.metadata,
+                logs: msg.logs,
+                debug: msg.debug,
+                inline_results: msg.inline_results,
+                taskReviewRequest: msg.taskReviewRequest,
+                isStreaming: false,
+              })
+            )
             startTransition(() => {
               setMessages(historyMessages)
             })
@@ -226,12 +228,15 @@ export function ChatPanel() {
     // 检查是否选择了作品
     if (!currentNovel?.id) {
       // 添加系统提示消息
-      setMessages(prev => [...prev, {
-        id: `system_${Date.now()}`,
-        role: 'assistant',
-        content: '请先在左侧选择一部作品，然后我才能帮助您进行创作。',
-        timestamp: new Date().toISOString()
-      }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `system_${Date.now()}`,
+          role: 'assistant',
+          content: '请先在左侧选择一部作品，然后我才能帮助您进行创作。',
+          timestamp: new Date().toISOString(),
+        },
+      ])
       return
     }
 
@@ -239,19 +244,22 @@ export function ChatPanel() {
     setCurrentInput('')
 
     // 添加用户消息
-    setMessages(prev => [...prev, {
-      id: `user_${Date.now()}`,
-      role: 'user',
-      content: userMessage,
-      timestamp: new Date().toISOString()
-    }])
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `user_${Date.now()}`,
+        role: 'user',
+        content: userMessage,
+        timestamp: new Date().toISOString(),
+      },
+    ])
 
     // 🔥 发送到 Agent，包含 session_id
     await send(userMessage, {
-      session_id: currentSessionId,  // 传递当前会话ID
+      session_id: currentSessionId, // 传递当前会话ID
       work_id: currentNovel.id,
       current_chapter: currentChapter?.id,
-      model: selectedModel
+      model: selectedModel,
     })
   }
 
@@ -300,7 +308,7 @@ export function ChatPanel() {
             debug: msg.debug,
             inline_results: msg.inline_results,
             taskReviewRequest: msg.taskReviewRequest,
-            isStreaming: false
+            isStreaming: false,
           }))
           startTransition(() => {
             setMessages(historyMessages)
@@ -383,6 +391,18 @@ export function ChatPanel() {
           >
             <Clock className="h-4 w-4" />
           </Button>
+          {/* 🔧 开发者模式开关 */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            title="开发者模式（显示工具调用时间线）"
+            onClick={() =>
+              import('@/stores/devMode.store').then((m) => m.useDevModeStore.getState().toggle())
+            }
+          >
+            <Bug className="h-4 w-4" />
+          </Button>
         </div>
       </div>
 
@@ -439,9 +459,7 @@ export function ChatPanel() {
             {messages.map((message) => (
               <div
                 key={message.id}
-                className={cn(
-                  message.role === 'user' ? 'flex justify-end px-4' : ''
-                )}
+                className={cn(message.role === 'user' ? 'flex justify-end px-4' : '')}
               >
                 {message.role === 'user' ? (
                   /* 用户消息 - Cursor 风格 */
@@ -458,9 +476,7 @@ export function ChatPanel() {
             ))}
 
             {/* 当前流式消息 */}
-            {currentMessage && (
-              <AgentMessageCard message={currentMessage} />
-            )}
+            {currentMessage && <AgentMessageCard message={currentMessage} />}
 
             <div ref={messagesEndRef} />
           </div>

@@ -60,6 +60,14 @@ export interface ChatMessage {
   // 会话信息
   session_id?: string
 
+  // 🔧 工具调用信息（开发者模式展示）
+  called_tools?: Array<{
+    name: string
+    args: Record<string, string>
+    success: boolean
+    summary?: string
+  }>
+
   // 任务审核数据
   taskReviewRequest?: {
     reason: string

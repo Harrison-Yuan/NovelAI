@@ -63,6 +63,23 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         } : null)
       }
 
+      // 🔥 处理内嵌的 called_tools（开发者模式展示）
+      const ctList = contentEvent.called_tools
+      if (ctList && ctList.length > 0) {
+        setCurrentMessage(prev => prev ? {
+          ...prev,
+          called_tools: [
+            ...(prev.called_tools || []),
+            ...ctList.map(ct => ({
+              name: String(ct.name || ''),
+              args: (ct.args || {}) as Record<string, string>,
+              success: Boolean(ct.success),
+              summary: ct.summary ? String(ct.summary) : undefined,
+            })),
+          ],
+        } : null)
+      }
+
       // 🔥 处理内嵌的副作用（如刷新章节列表）
       if (contentEvent.actions) {
         for (const action of contentEvent.actions) {
