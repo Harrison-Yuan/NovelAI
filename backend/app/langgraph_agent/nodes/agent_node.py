@@ -876,7 +876,16 @@ async def agent_node(state: AgentState, runtime,
         # 纯文本响应 → 推送净化后的内容（response.content 已过 response_cleaner）
         clean_text = (response.content or "").strip()
         if clean_text:
-            await push_content(clean_text, is_streaming=False, is_final=True)
+            # 构建 called_tools 数据（不主动展示，供前端开发者模式使用）
+            _called_tools_data = None
+            if tool_calls_log:
+                _called_tools_data = [
+                    {"name": tc["name"], "args": tc["args"],
+                     "success": tc["success"], "summary": tc["summary"]}
+                    for tc in tool_calls_log
+                ]
+            await push_content(clean_text, is_streaming=False,
+                               called_tools=_called_tools_data)
         final_output = clean_text
         break
     else:
@@ -944,19 +953,6 @@ async def agent_node(state: AgentState, runtime,
                 )
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
-
-    # 🔥 推送工具调用信息给前端（开发者模式使用，不进入对话历史）
-    if tool_calls_log:
-        await push_content(
-            "",
-            is_streaming=False,
-            is_final=True,
-            called_tools=[
-                {"name": tc["name"], "args": tc["args"],
-                 "success": tc["success"], "summary": tc["summary"]}
-                for tc in tool_calls_log
-            ],
-        )
 
     # 🔥 conversation_history：1:1 用户↔助理对话结构，不含工具调用细节
     #   只保存本轮的用户输入和最终回复，中间工具调用退化为底层事件。

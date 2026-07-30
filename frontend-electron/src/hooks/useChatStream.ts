@@ -37,6 +37,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     if (event.type === EventType.CONTENT) {
       const contentEvent = event as ContentEvent
 
+      // ⛔ 消息已完成，忽略后续事件（防止质量审计等后置事件污染）
+      if (completedRef.current) return
+
       // 初始化消息
       if (!messageIdRef.current) {
         messageIdRef.current = `msg_${Date.now()}`
@@ -94,19 +97,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
       }
 
-      // 标记完成
-      if (contentEvent.is_final && !completedRef.current) {
-        completedRef.current = true
-        setCurrentMessage(prev => {
-          if (!prev) return null
-          const completedMessage: ChatMessage = { ...prev, isStreaming: false }
-          options.onMessageComplete?.(completedMessage)
-          return null
-        })
-        setIsStreaming(false)
-        messageIdRef.current = ''
-        sessionIdRef.current = ''
-      }
+      // 🔥 注意：不再通过 content.is_final 标记完成
+      // 所有完成事件统一由 DONE 事件处理，防止后置事件污染消息状态
     } else if (event.type === EventType.DONE) {
       // 会话结束
       if (completedRef.current) return
