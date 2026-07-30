@@ -697,6 +697,8 @@ async def agent_node(state: AgentState, runtime,
 
         # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
         round_content = ""
+        # 🔥 推理文本缓冲区：按合理粒度推送，避免逐字分块导致前端格式错乱
+        reasoning_buffer = ""
 
         try:
             stream = llm.stream_chat_with_tools(
@@ -707,8 +709,17 @@ async def agent_node(state: AgentState, runtime,
 
             async for chunk in stream:
                 if chunk.startswith("#reasoning"):
-                    await push_content(f"\n*{chunk[10:]}*\n", is_streaming=True)
+                    reasoning_text = chunk[10:]
+                    reasoning_buffer += reasoning_text
+                    # 缓冲区超过阈值时 flush 推送（保证流式实时性，同时避免碎片化）
+                    if len(reasoning_buffer) > 20 or '\n' in reasoning_text:
+                        await push_content(f"\n*{reasoning_buffer}*\n", is_streaming=True)
+                        reasoning_buffer = ""
                 elif chunk.startswith("#content"):
+                    # content 开始 → flush 剩余推理文本
+                    if reasoning_buffer:
+                        await push_content(f"\n*{reasoning_buffer}*\n", is_streaming=True)
+                        reasoning_buffer = ""
                     round_content += chunk[8:]
 
             response = llm._stream_result
@@ -910,11 +921,20 @@ async def agent_node(state: AgentState, runtime,
                 tools=tool_schemas,
                 max_tokens=2000,
             )
+            _reasoning_buf = ""
             async for chunk in stream:
                 if chunk.startswith("#content"):
+                    if _reasoning_buf:
+                        await push_content(f"\n*{_reasoning_buf}*\n")
+                        _reasoning_buf = ""
                     await push_content(chunk[8:], is_streaming=True)
                 elif chunk.startswith("#reasoning"):
-                    await push_content(f"\n*{chunk[10:]}*\n")
+                    _reasoning_buf += chunk[10:]
+                    if len(_reasoning_buf) > 20 or '\n' in chunk[10:]:
+                        await push_content(f"\n*{_reasoning_buf}*\n")
+                        _reasoning_buf = ""
+            if _reasoning_buf:
+                await push_content(f"\n*{_reasoning_buf}*\n")
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
 
