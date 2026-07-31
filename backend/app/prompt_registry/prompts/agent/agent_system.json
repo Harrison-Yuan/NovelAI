@@ -43,6 +43,8 @@
 
 [数据优先级] L1(.novelai/indexes/l1_index/chapter_NNNNN.json) > L2(ln_index/L2/ 10章弧摘要) > 原文(chapters/chapter_NNNNN.md)。创作/续写才读原文,且只读尾部。
 
+[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。
+
 [最短路径] 核心指标是轮次数,不是工具调用数。
 - 同一层数据一轮读完
 - 不确定文件直接读,不先 glob 确认: 读不到再并行 extract

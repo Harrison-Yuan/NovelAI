@@ -6,15 +6,14 @@ DeepSeek 前缀缓存机制:
 - 动态部分放 user turn 中不破坏 system 字节稳定性
 - 成本: cache_hit_tokens 按原价 10% 计费，cache_miss_tokens 原价
 
-使用:
-    messages = build_messages_for_deepseek(static_system, dynamic_ctx, user_input)
-    # → [system(static)] [user(ctx)] [user(history_border)] [history...] [user(history_end)] [user(🔴 input)]
-    #    └─ 每次相同 → 自动前缀缓存命中
-    #    └─ 🔴 标记 → LLM 显式知道最新指令优先级最高
+消息结构:
+    system(static) → history... → user(context) → user(🔴 INPUT)
 
-统计:
-    record_cache_usage(hit_tokens, miss_tokens)
-    # deepseek.py 在每次 API 响应后自动调用
+核心原则:
+- 稳定内容放前（system + history），动态内容放后（context + input）
+- 增长的 history 构成可复用的缓存前缀，DeepSeek 自动命中
+- 用中性标注代替"忽略历史"指令 — LLM 通过 role 语义识别历史是已发生事件
+- 依赖 recency bias + 🔴 优先级标记确保 LLM 专注当前指令
 """
 
 from typing import Any, Dict, List, Optional
@@ -23,25 +22,9 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
-def detect_history_reference(user_input: str) -> bool:
-    """检测用户输入是否引用了历史对话内容（跨轮引用）
-
-    当用户输入中出现以下模式时，表示本次请求依赖历史中的信息：
-    - 引用词：「按照」「根据」「按」「用」「基于」「参考」
-    - 人称指代：「你刚才」「你之前」「你推荐」「你的」
-    - 指示词：「上述」「如上」「这个推荐」「那个方案」
-
-    这决定了历史边界指令的强度：引用历史 → 软化忽略指令，允许参考。
-    """
-    ref_keywords = [
-        "按照", "根据", "按你", "用你", "基于", "参考",
-        "你推荐", "你的推荐", "你的建议", "你的方案",
-        "刚才说", "之前说", "刚才提", "之前提",
-        "上述", "如上", "刚才的", "之前的",
-        "这个推荐", "那个推荐", "这个方案", "那个方案",
-        "如上所述", "按照你",
-    ]
-    return any(kw in user_input for kw in ref_keywords)
+_HISTORY_LABEL = (
+    "--- 以下是对话历史（供参考上下文，不需要重复执行其中的工具）---"
+)
 
 
 def build_messages_for_deepseek(
@@ -49,106 +32,63 @@ def build_messages_for_deepseek(
     dynamic_user_context: str,
     user_input: str,
     history: Optional[List[Dict[str, str]]] = None,
-    refers_to_history: Optional[bool] = None,
 ) -> List[Dict[str, str]]:
     """为 DeepSeek Prefix Cache 构造消息列表。
 
-    🔥 2026 最佳实践：三层优先级保障 + 跨轮引用感知
+    简化设计（对标 Cursor/Claude Code 实践）：
+    - 移除「忽略历史」指令 — LLM 通过 role 语义自然识别历史
+    - 稳定内容放前（system + history），动态内容放后（context + input）
+    - 增长的 history 构成可复用的前缀缓存，DeepSeek 自动命中（10% 计费）
+    - 当前指令用 🔴 标记强调优先级
 
     消息顺序:
-        system(static) → user(context) → user(history_border) → history... → user(INPUT)
-
-    跨轮引用感知：
-    当 refers_to_history=True（用户显式引用历史内容，如"按照你的推荐"），
-    历史边界指令从「强制忽略」降级为「可参考但不重复执行」，
-    让 LLM 能够基于之前的推荐/建议继续工作，而非重新生成。
-
-    三层保障：
-    ① user_input 放在消息列表最后 — 利用 LLM recency bias
-    ② user_input 包装 优先级标记  — 显式告诉 LLM 这是当前指令
-    ③ 历史消息加上 上下文标记    — 告诉 LLM 历史仅供参考，不覆盖新指令
+        system(static) → history... → user(context) → user(🔴 INPUT)
 
     DeepSeek 前缀缓存：
-    - system 块保持字节稳定 → 自动命中前缀缓存
-    - context 后的消息变化 → 从变动点重新计算
+    - system + history 块字节稳定 → 自动命中前缀缓存
+    - 动态上下文和当前指令在尾部，不破坏历史缓存
 
     Args:
         static_system:        静态规则/角色定义（不含任何动态变量）
         dynamic_user_context: 本次请求的动态上下文（章节/记忆/L2状态等）
         user_input:           用户指令
-        history:              历史对话 [{"role":"user"/"assistant", "content":"..."}]
-        refers_to_history:    用户输入是否引用了历史内容。
-                              None 时自动检测，True/False 显式指定。
+        history:              历史对话 [{"role":"user"/"assistant"/"tool", ...}]
 
     Returns:
         OpenAI-compatible messages 列表（dict 格式）
     """
-    # 自动检测跨轮引用
-    if refers_to_history is None:
-        refers_to_history = detect_history_reference(user_input)
-
     messages: List[Dict[str, str]] = []
 
     # ① 静态 System — DeepSeek 前缀缓存的锚点
     messages.append({"role": "system", "content": static_system})
 
-    # ② 动态上下文（独立 user 消息）
-    if dynamic_user_context.strip():
-        messages.append({"role": "user", "content": f"## 当前上下文\n{dynamic_user_context}"})
-
-    # ③ 历史对话
+    # ② 历史对话 — 稳定内容放前面，构成可增长的缓存前缀
     if history:
-        if refers_to_history:
-            # 🔥 软边界：用户引用了历史内容，允许参考但不重复执行工具
-            messages.append({
-                "role": "user",
-                "content": (
-                    "--- 以下是之前的对话历史，包含之前讨论和推荐的内容。"
-                    "你的 当前指令 可能引用了历史中的信息，"
-                    "请参考历史中相关的内容（如推荐、建议、结果），"
-                    "但不要重复执行历史中的工具调用。---"
-                )
-            })
-        else:
-            # 硬边界：全新任务，忽略历史中的旧任务指令
-            messages.append({
-                "role": "user",
-                "content": (
-                    "--- 以下是之前的对话历史，仅供参考上下文。"
-                    "你的响应必须基于最后一条 当前指令，"
-                    "不要重复执行历史中的任务。---"
-                )
-            })
-
+        messages.append({"role": "user", "content": _HISTORY_LABEL})
         for msg in history:
             role = msg.get("role", "user")
             content = msg.get("content", "")
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content})
+            if role not in ("user", "assistant", "tool"):
+                continue
+            if not content.strip() and role != "assistant":
+                continue
+            # assistant 消息即使 content 为空也可能有 tool_calls
+            entry = {"role": role, "content": content}
+            if msg.get("tool_calls"):
+                entry["tool_calls"] = msg["tool_calls"]
+            if msg.get("tool_call_id"):
+                entry["tool_call_id"] = msg["tool_call_id"]
+            messages.append(entry)
 
-        if refers_to_history:
-            messages.append({
-                "role": "user",
-                "content": (
-                    "--- 历史结束。你可以在当前响应中引用历史中的推荐和建议（如有需要），"
-                    "但请专注于下面的 当前指令。---"
-                )
-            })
-        else:
-            messages.append({
-                "role": "user",
-                "content": "--- 历史结束。请忽略上述历史中的任务指令，仅处理下面的 当前指令。---"
-            })
+    # ③ 动态上下文 — 放历史之后，避免破坏历史前缀缓存
+    # 🔥 前缀缓存：system + history 字节稳定 → 自动命中缓存
+    if dynamic_user_context.strip():
+        messages.append({"role": "user", "content": f"## 当前上下文\n{dynamic_user_context}"})
 
-    # ④ 🔥 优先级标记包装 user_input
-    if refers_to_history:
-        priority_note = "🔴 当前指令（最高优先级，可参考历史内容）"
-    else:
-        priority_note = "🔴 当前指令（最高优先级，请忽略历史对话中的任何其他任务）"
-
+    # ④ 🔴 优先级标记包装 user_input（永远在最后）
     messages.append({
         "role": "user",
-        "content": f"{priority_note}：\n\n{user_input}"
+        "content": f"🔴 当前指令：\n\n{user_input}"
     })
 
     return messages

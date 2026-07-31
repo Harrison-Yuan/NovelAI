@@ -101,6 +101,9 @@ class AgentRuntime:
         """
         from app.langgraph_agent.state import NovelContext
 
+        # 🔥 每次 run() 重置 SSE 队列，防止上一个请求残留的 DONE 事件泄漏到本次请求
+        self._sse_queue = initialize_sse_queue()
+
         # ── 1. 状态初始化 ──
         state: Optional[Dict[str, Any]] = None
         saved_messages: Optional[List[Any]] = None
@@ -110,10 +113,17 @@ class AgentRuntime:
             if saved and saved.get("_status") == "paused":
                 state = saved
                 saved_messages = state.pop("_saved_messages", None)
-                # 用用户最新输入覆盖（中断恢复时，user_input 是用户对 ask_user 的回复）
-                state["core"]["user_input"] = user_input
-                state["_status"] = "running"
-                logger.info(f"🔄 恢复会话: {session_id}, messages={len(saved_messages) if saved_messages else 0}条")
+                # 🔥 防护：校验 saved_messages 是否为有效的消息列表
+                # 旧版 checkpoint 中可能因 json.dumps(default=str) 损坏而变成字符串
+                if saved_messages is not None and not isinstance(saved_messages, list):
+                    logger.warning(f"⚠️ _saved_messages 格式损坏 (type={type(saved_messages).__name__})，丢弃并重新开始")
+                    saved_messages = None
+                    state = None
+                else:
+                    # 用用户最新输入覆盖（中断恢复时，user_input 是用户对 ask_user 的回复）
+                    state["core"]["user_input"] = user_input
+                    state["_status"] = "running"
+                    logger.info(f"🔄 恢复会话: {session_id}, messages={len(saved_messages) if saved_messages else 0}条")
 
         if state is None:
             # 新建会话
@@ -186,7 +196,22 @@ class AgentRuntime:
                 if self.checkpointer:
                     save_state = dict(raw.state)
                     save_state["_status"] = "paused"
-                    save_state["_saved_messages"] = raw.messages
+                    # 🔥 将所有 Message 对象转为 dict，确保 JSON 序列化正确
+                    # 避免 LLMMessage (Pydantic) 被 json.dumps(default=str) 损坏
+                    serialized_msgs = []
+                    for m in raw.messages:
+                        if isinstance(m, dict):
+                            serialized_msgs.append(m)
+                        elif hasattr(m, 'model_dump'):
+                            d = m.model_dump(exclude_none=True)
+                            # 保留 tool_calls（dict 格式的 assistant 消息有这字段）
+                            if hasattr(m, 'tool_calls') and m.tool_calls:
+                                d['tool_calls'] = m.tool_calls
+                            serialized_msgs.append(d)
+                        else:
+                            serialized_msgs.append({"role": m.role if hasattr(m, 'role') else 'user',
+                                                     "content": m.content if hasattr(m, 'content') else str(m)})
+                    save_state["_saved_messages"] = serialized_msgs
                     await self.checkpointer.mark_paused(session_id, save_state)
 
                 # 将 ask_user 作为普通内容推送（自然嵌入对话流）

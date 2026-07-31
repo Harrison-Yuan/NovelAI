@@ -51,7 +51,7 @@ export function ChatPanel() {
   } = useChatStream({
     onMessageComplete: async (completedMessage) => {
       // 消息完成后，添加到消息列表
-      console.log('✅ 消息流式传输完成')
+      console.log('✅ 消息流式传输完成, content长度:', completedMessage?.content?.length)
 
       if (completedMessage) {
         setMessages((prev) => [...prev, completedMessage])

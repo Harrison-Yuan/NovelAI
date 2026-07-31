@@ -29,6 +29,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const sessionIdRef = useRef<string>('')
   const sseClientRef = useRef<any>(null)
   const completedRef = useRef(false)
+  const requestIdRef = useRef(0)  // 🔥 递增序号，过滤旧连接延迟事件
 
   /**
    * 处理统一 content / done 事件
@@ -38,10 +39,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       const contentEvent = event as ContentEvent
 
       // ⛔ 消息已完成，忽略后续事件（防止质量审计等后置事件污染）
-      if (completedRef.current) return
+      if (completedRef.current) {
+        console.log('[SSE] ⛔ CONTENT ignored: completedRef=true')
+        return
+      }
 
       // 初始化消息
       if (!messageIdRef.current) {
+        console.log('[SSE] 🆕 Initializing message from content event')
         messageIdRef.current = `msg_${Date.now()}`
         sessionIdRef.current = contentEvent.session_id || ''
 
@@ -60,27 +65,51 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         setIsStreaming(true)
       } else {
         // 追加内容
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          content: prev.content + contentEvent.content,
-        } : null)
+        setCurrentMessage(prev => {
+          if (!prev) {
+            console.log('[SSE] ⚠️ CONTENT prev=null, creating fresh')
+            // 🔥 修复 race condition：send() 的占位消息尚未提交，
+            // SSE 事件就先到了，prev 为 null。在此直接创建新消息。
+            messageIdRef.current = messageIdRef.current || `msg_${Date.now()}`
+            sessionIdRef.current = contentEvent.session_id || ''
+            return {
+              id: messageIdRef.current,
+              role: 'assistant',
+              content: contentEvent.content,
+              timestamp: contentEvent.timestamp,
+              isStreaming: true,
+              session_id: sessionIdRef.current,
+              metadata: {},
+              logs: [],
+              debug: [],
+            }
+          }
+          console.log('[SSE] 📝 Appending content, prev.len=', prev.content.length, '+', contentEvent.content.length)
+          return {
+            ...prev,
+            content: prev.content + contentEvent.content,
+          }
+        })
       }
 
       // 🔥 处理内嵌的 called_tools（开发者模式展示）
       const ctList = contentEvent.called_tools
       if (ctList && ctList.length > 0) {
-        setCurrentMessage(prev => prev ? {
-          ...prev,
-          called_tools: [
-            ...(prev.called_tools || []),
-            ...ctList.map(ct => ({
-              name: String(ct.name || ''),
-              args: (ct.args || {}) as Record<string, string>,
-              success: Boolean(ct.success),
-              summary: ct.summary ? String(ct.summary) : undefined,
-            })),
-          ],
-        } : null)
+        setCurrentMessage(prev => {
+          if (!prev) return prev  // prev 为 null 无法携带 called_tools，跳过
+          return {
+            ...prev,
+            called_tools: [
+              ...(prev.called_tools || []),
+              ...ctList.map(ct => ({
+                name: String(ct.name || ''),
+                args: (ct.args || {}) as Record<string, string>,
+                success: Boolean(ct.success),
+                summary: ct.summary ? String(ct.summary) : undefined,
+              })),
+            ],
+          }
+        })
       }
 
       // 🔥 处理内嵌的副作用（如刷新章节列表）
@@ -101,11 +130,19 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       // 所有完成事件统一由 DONE 事件处理，防止后置事件污染消息状态
     } else if (event.type === EventType.DONE) {
       // 会话结束
-      if (completedRef.current) return
+      if (completedRef.current) {
+        console.log('[SSE] ⛔ DONE ignored: completedRef=true')
+        return
+      }
+      console.log('[SSE] 🏁 DONE received, about to complete')
       completedRef.current = true
 
       setCurrentMessage(prev => {
-        if (!prev) return null
+        if (!prev) {
+          console.log('[SSE] ⛔ DONE handler: prev is null, message lost!')
+          return null
+        }
+        console.log('[SSE] ✅ DONE handler: completing message, content len=', prev.content.length)
         const completedMessage: ChatMessage = { ...prev, isStreaming: false }
         options.onMessageComplete?.(completedMessage)
         return null
@@ -146,11 +183,23 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       const { currentSessionId } = await import('@/stores/chat.store').then(m => m.useChatStore.getState())
 
+      // 🔥 递增请求序号，旧连接的延迟事件会因序号不匹配而被丢弃
+      const currentRequestId = ++requestIdRef.current
+      console.log(`[SSE] 🚀 send() requestId=${currentRequestId}, completedRef reset to false`)
+
       const client = connectToChatSSE(
         message,
         { ...context, session_id: currentSessionId },
         {
-          onEvent: handleSSEEvent,
+          onEvent: (event) => {
+            // 🔥 丢弃旧连接的延迟事件（序号不匹配说明有新请求取代了当前连接）
+            if (requestIdRef.current !== currentRequestId) {
+              console.log('[SSE] 🗑️ Dropping stale event, expected requestId:', currentRequestId, 'actual:', requestIdRef.current)
+              return
+            }
+            console.log('[SSE] Event received:', event.type, JSON.stringify(event).substring(0, 100))
+            handleSSEEvent(event)
+          },
           onError: (error) => {
             console.error('[SSE] Connection error:', error)
             setError(error)

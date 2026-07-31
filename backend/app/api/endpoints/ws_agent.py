@@ -765,7 +765,14 @@ async def chat_with_agent(
             raise HTTPException(status_code=400, detail="Message is required")
         
         logger.info(f"💬 Chat request: user={current_user.id}, session={session_id}")
-        
+
+        # 🔥 保存用户消息（确保刷新后历史可恢复）
+        project_context.save_chat_message(session_id, {
+            "role": "user",
+            "content": user_input,
+            "timestamp": datetime.now().isoformat(),
+        })
+
         # 🔥 使用新的统一 SSE 架构
         return StreamingResponse(
             sse_event_generator(

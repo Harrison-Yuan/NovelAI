@@ -145,6 +145,7 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- analyze_structure(chapter_range): 跨章节聚合分析\n"
         "- ask_user(question, content, options): 向用户确认\n\n"
         "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
+        "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
         "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
         "[推荐流程]\n"
         "新书: read_file(writing-workflow.md) → Phase1→5\n"
@@ -424,37 +425,18 @@ def _is_substantive(text: str) -> bool:
     return True
 
 
-def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None,
-                       refers_to_history: bool = False) -> str:
-    """🔥 2026 最佳实践：构建任务锚点消息
+def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None) -> str:
+    """🔥 构建任务锚点消息
 
     在工具循环中周期性注入，防止 LLM 注意力漂移丢失原始任务。
     对标 Cursor 的 task state re-injection 和 Claude Code 的 context refresh。
+    每条锚点 ~30 tokens，成本极低。
 
-    每条锚点 ~30 tokens，成本极低，但能防止"重写202章 → 写成206章"类错误。
-
-    🔥 Intent-Aware: 当 Intent Parser 可用时，锚点包含结构化意图摘要，
-    提供比原始用户输入更精确的锚定信息。
-
-    🔥 Context-Aware: 当 refers_to_history=True 时，锚点不提"忽略历史"，
-    避免切断跨轮引用链。
+    使用原始用户输入而非 Intent summary，因为 1:1 对话历史已提供完整上下文。
+    统一使用"可参考"措辞，因为工具结果中的信息对当前任务可能有价值。
     """
-    if intent and intent.get("summary"):
-        target = intent.get("target_chapter")
-        tone = intent.get("tone", "")
-        parts = [f"🎯 任务: {intent['summary'][:200]}"]
-        if target:
-            parts.append(f"- 目标: 第{target}章")
-        if tone:
-            parts.append(f"- 基调: {tone}")
-        return "\n".join(parts)
-    if refers_to_history:
-        return (
-            "🎯 你的当前任务（专注于此，可参考工具结果中的已有信息）：\n"
-            f"  {user_input[:300]}"
-        )
     return (
-        "🎯 你的当前任务（请忽略上方所有工具结果中的干扰信息，专注于此）：\n"
+        "🎯 当前任务（专注于此，可参考工具结果中的已有信息）：\n"
         f"  {user_input[:300]}"
     )
 
@@ -566,6 +548,40 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
         pass
 
 
+# ═══════════════════════════════════════════════════════════
+# conversation_history 构建 — PauseSignal + 正常完成共用
+# ═══════════════════════════════════════════════════════════
+
+def _normalize_message(msg) -> dict:
+    """将消息统一转为可序列化的 dict"""
+    if isinstance(msg, dict):
+        return msg
+    if hasattr(msg, 'model_dump'):
+        d = msg.model_dump(exclude_none=True)
+        if hasattr(msg, 'tool_calls') and msg.tool_calls:
+            d['tool_calls'] = msg.tool_calls
+        return d
+    return {"role": getattr(msg, 'role', 'user'), "content": getattr(msg, 'content', '')}
+
+
+def _build_conversation_history(
+    conversation_history: list,
+    user_input: str,
+    this_turn_messages: list,
+) -> list:
+    """构建对话历史：追加用户输入 + 本轮原始 assistant/tool 消息
+
+    不压缩 1:1，透传原始消息链（对标 Cursor/Claude Code 实践），
+    LLM 通过 role 语义自然理解对话上下文。
+    仅 L2 压缩在超 token 预算时做摘要化处理。
+    """
+    new_history = list(conversation_history)
+    new_history.append({"role": "user", "content": user_input})
+    for msg in this_turn_messages:
+        new_history.append(_normalize_message(msg))
+    return new_history
+
+
 async def agent_node(state: AgentState, runtime,
                      initial_messages: Optional[List] = None) -> dict:
     """单核 Agent 节点 - 工具使用循环
@@ -588,11 +604,17 @@ async def agent_node(state: AgentState, runtime,
     user_input = core.get("user_input", "")
     session_id = core.get("session_id", "")
 
-    # 1. 🔥 Intent Parser（用 Flash 模型，200 tokens 足够）
-    # 先知道用户要做什么，再决定用什么模型
+    # 🔥 日志：确认恢复路径
+    is_recovery = initial_messages is not None
+    if is_recovery:
+        logger.info(f"🔄 agent_node 恢复模式: {len(initial_messages)} 条消息, input='{user_input[:50]}'")
+    else:
+        logger.info(f"🆕 agent_node 正常模式: input='{user_input[:50]}'")
+
+    # 1. 🔥 Intent Parser（轻量启发式，零 LLM 调用）
+    # 只用于模型选择 + 上下文段加载，主 LLM 自己理解对话
     from app.langgraph_agent.intent_parser import parse_intent
-    from app.llm.factory import get_llm_provider as _get_provider
-    intent = await parse_intent(user_input, state, _get_provider(get_worker_model()))
+    intent = parse_intent(user_input, state)
     core["intent"] = {
         "task_type": intent.task_type,
         "target_chapter": intent.target_chapter,
@@ -624,33 +646,23 @@ async def agent_node(state: AgentState, runtime,
     if initial_messages:
         # 恢复模式：使用中断前的完整消息列表
         messages = list(initial_messages)
-        # 追加用户对 ask_user 的回复（自然延续对话流）
-        intent_prefix = f"🎯 任务: {intent.summary}"
-        enriched_user_input = f"{intent_prefix}\n\n{user_input}"
-        messages.append(LLMMessage(role="user", content=enriched_user_input))
+        # 追加用户对 ask_user 的回复（自然延续对话流，不需要任务锚定）
+        messages.append(LLMMessage(role="user", content=user_input))
         logger.info(f"🔄 恢复模式: 从 {len(initial_messages)} 条消息恢复，追加新输入")
         # 恢复模式不需要 conversation_history（已包含在 initial_messages 中）
         conversation_history = core.get("conversation_history", [])
     else:
         # 正常模式：使用 build_messages_for_deepseek
-        from app.llm.prompt_cache_utils import build_messages_for_deepseek, detect_history_reference
+        from app.llm.prompt_cache_utils import build_messages_for_deepseek
 
         # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
         conversation_history = core.get("conversation_history", [])
 
-        # 🔥 跨轮引用检测：用户是否引用了历史内容（如"按照你的推荐"）
-        refers_to_history = detect_history_reference(user_input)
-
-        # Intent summary 作为第一条 user message 的开头，锚定任务
-        intent_prefix = f"🎯 任务: {intent.summary}"
-        enriched_user_input = f"{intent_prefix}\n\n{user_input}"
-
         messages = build_messages_for_deepseek(
             static_system=static_system,
             dynamic_user_context=dynamic_context,
-            user_input=enriched_user_input,
+            user_input=user_input,
             history=conversation_history,
-            refers_to_history=refers_to_history,
         )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
@@ -673,7 +685,11 @@ async def agent_node(state: AgentState, runtime,
     # 🔥 重置压缩器状态（新会话从零开始）
     reset_compactor_state()
 
+    # 🔥 记录本轮消息起始位置，用于提取原始 assistant/tool 消息
+    msg_count_before = len(messages)
+
     for round_num in range(MAX_TOOL_ROUNDS):
+        logger.info(f"🔄 Tool loop round {round_num + 1}/{MAX_TOOL_ROUNDS}, messages={len(messages)}")
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
         remaining = MAX_TOOL_ROUNDS - round_num
         if remaining <= 3:
@@ -685,13 +701,13 @@ async def agent_node(state: AgentState, runtime,
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
             # 交接后重新锚定任务（携带意图上下文）
             messages.append(LLMMessage(role="user", content=_build_task_anchor(
-                user_input, core.get("intent"), refers_to_history=refers_to_history,
+                user_input, core.get("intent"),
             )))
 
         # 🔥 周期性任务锚点：每 N 轮工具调用后重新注入（携带意图上下文）
         if tool_calls_made > 0 and tool_calls_made % TASK_ANCHOR_INTERVAL == 0:
             messages.append(LLMMessage(role="user", content=_build_task_anchor(
-                user_input, core.get("intent"), refers_to_history=refers_to_history,
+                user_input, core.get("intent"),
             )))
             logger.info(f"🎯 任务锚点注入: 第 {tool_calls_made} 轮工具调用后")
 
@@ -701,6 +717,7 @@ async def agent_node(state: AgentState, runtime,
         reasoning_buffer = ""
 
         try:
+            logger.info(f"🤖 Calling LLM round {round_num + 1}...")
             stream = llm.stream_chat_with_tools(
                 messages=messages,
                 tools=tool_schemas,
@@ -713,12 +730,12 @@ async def agent_node(state: AgentState, runtime,
                     reasoning_buffer += reasoning_text
                     # 缓冲区超过阈值时 flush 推送（保证流式实时性，同时避免碎片化）
                     if len(reasoning_buffer) > 20 or '\n' in reasoning_text:
-                        await push_content(f"\n*🧠{reasoning_buffer}*\n", is_streaming=True)
+                        await push_content(f"\n*[思考]{reasoning_buffer}*\n", is_streaming=True)
                         reasoning_buffer = ""
                 elif chunk.startswith("#content"):
                     # content 开始 → flush 剩余推理文本
                     if reasoning_buffer:
-                        await push_content(f"\n*🧠{reasoning_buffer}*\n", is_streaming=True)
+                        await push_content(f"\n*[思考]{reasoning_buffer}*\n", is_streaming=True)
                         reasoning_buffer = ""
                     round_content += chunk[8:]
 
@@ -736,6 +753,8 @@ async def agent_node(state: AgentState, runtime,
             display_text = (response.content or "").strip()
             if display_text:
                 await push_content(display_text)
+                # 🔥 累计所有 LLM 输出到 final_output，确保对话历史完整
+                final_output = (final_output + "\n\n" + display_text).strip() if final_output else display_text
 
             tool_calls_for_api = []
             for tc in response.tool_calls:
@@ -745,9 +764,21 @@ async def agent_node(state: AgentState, runtime,
                     "type": "function",
                     "function": {"name": tc.name, "arguments": args_str},
                 })
+            # 🔥 当 response.content 为空但有 ask_user 时，
+            # 将 ask_user 的参数内容补到 assistant 消息中，
+            # 确保 PauseSignal 恢复时 LLM 能看到方向描述等上下文
+            assistant_content = response.content or ""
+            if not assistant_content:
+                for tc in response.tool_calls:
+                    if tc.name == "ask_user":
+                        ask_text = (tc.arguments.get("content") or
+                                    tc.arguments.get("question") or "")
+                        if ask_text:
+                            assistant_content = ask_text
+                            break
             messages.append({
                 "role": "assistant",
-                "content": response.content or "",
+                "content": assistant_content,
                 "tool_calls": tool_calls_for_api,
             })
 
@@ -856,12 +887,18 @@ async def agent_node(state: AgentState, runtime,
                                         logger.debug(f"质量审计失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
+                    content_preview = ""
+                    if tool_name in ("write_file", "edit_file") and tool_args.get("content"):
+                        raw = tool_args["content"]
+                        fc = raw.strip().split('\n')[0] if raw else ""
+                        content_preview = fc.lstrip('#').strip()[:60]
                     tool_calls_log.append({
                         "name": tool_name,
                         "args": {k: v for k, v in tool_args.items()
-                                 if k in ("file_path", "question", "query", "chapter_id", "content_preview")},
+                                 if k in ("file_path", "question", "query", "chapter_id")},
                         "success": not isinstance(result, Exception),
                         "summary": _format_result_summary(result_text),
+                        "content_preview": content_preview,
                     })
                     tool_calls_made += 1
 
@@ -872,7 +909,14 @@ async def agent_node(state: AgentState, runtime,
                 tool_args = tc.arguments
                 content_text = tool_args.get("content", "")
                 await push_content(f"\n\n---\n{content_text}\n\n")
-                # 🔥 返回 PauseSignal（含完整 messages，恢复时重建上下文）
+                # 🔥 保存 conversation_history（原始消息链，非压缩）
+                conversation_history = core.get("conversation_history", [])
+                this_turn_msgs = messages[msg_count_before:]
+                new_history = _build_conversation_history(
+                    conversation_history, user_input, this_turn_msgs,
+                )
+                state["core"]["conversation_history"] = new_history
+                # 🔥 返回 PauseSignal（含完整 messages + 更新后的 state，恢复时重建上下文）
                 return PauseSignal(
                     question=tool_args.get("question", ""),
                     content=content_text,
@@ -897,7 +941,8 @@ async def agent_node(state: AgentState, runtime,
                 ]
             await push_content(clean_text, is_streaming=False,
                                called_tools=_called_tools_data)
-        final_output = clean_text
+            # 🔥 累计到 final_output（非覆盖，避免丢失前面中间文本）
+            final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
@@ -931,10 +976,10 @@ async def agent_node(state: AgentState, runtime,
                 elif chunk.startswith("#reasoning"):
                     _reasoning_buf += chunk[10:]
                     if len(_reasoning_buf) > 20 or '\n' in chunk[10:]:
-                        await push_content(f"\n*🧠{_reasoning_buf}*\n")
+                        await push_content(f"\n*[思考]{_reasoning_buf}*\n")
                         _reasoning_buf = ""
             if _reasoning_buf:
-                await push_content(f"\n*🧠{_reasoning_buf}*\n")
+                await push_content(f"\n*[思考]{_reasoning_buf}*\n")
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
 
@@ -974,44 +1019,15 @@ async def agent_node(state: AgentState, runtime,
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
 
-    # 🔥 conversation_history：1:1 用户↔助理对话结构，不含工具调用细节
-    #   只保存本轮的用户输入和最终回复，中间工具调用退化为底层事件。
-    #   工具调用的关键信息（读了什么文件、写了什么）被自动注入为摘要，
-    #   让下轮 LLM 能理解上下文，同时保持对话结构的自然流畅。
+    # 🔥 原始消息链对话历史（透传 assistant/tool 消息，非 1:1 压缩）
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
-
-    MAX_HISTORY_TOKENS = 5000  # 只保留最近对话的文本摘要（不含工具细节）
-
-    # 构建工具调用摘要（供 LLM 下轮理解上下文，不展示给用户）
-    tool_summary_text = ""
-    if tool_calls_log:
-        summary_parts = []
-        for tc in tool_calls_log:
-            name = tc["name"]
-            args = tc["args"]
-            if name in ("write_file", "edit_file") and args.get("file_path"):
-                summary_parts.append(f"✍️ 写入: {args['file_path']}")
-            elif name == "read_file" and args.get("file_path"):
-                summary_parts.append(f"📖 读取: {args['file_path']}")
-            elif name in ("search_knowledge", "search_web") and args.get("query"):
-                summary_parts.append(f"🔍 搜索: {args['query'][:60]}")
-            elif name == "ask_user":
-                # ask_user 不进入摘要，由用户回复自然延续
-                continue
-            elif tc.get("summary"):
-                summary_parts.append(tc["summary"][:80])
-        if summary_parts:
-            tool_summary_text = "\n\n📋 **工具调用**: " + " | ".join(summary_parts)
-
-    # 构建 1:1 对话历史：1 条用户输入 → 1 条助理回复
-    new_history = list(conversation_history)
-    new_history.append({"role": "user", "content": user_input})
-    if final_output:
-        # 注入工具调用摘要到历史版本（让下轮 LLM 理解上下文）
-        history_content = final_output + tool_summary_text
-        new_history.append({"role": "assistant", "content": history_content})
+    this_turn_msgs = messages[msg_count_before:]
+    new_history = _build_conversation_history(
+        conversation_history, user_input, this_turn_msgs,
+    )
 
     # 🔥 L2 压缩：超出 token 预算时，用 LLM 蒸馏旧轮次为摘要
+    MAX_HISTORY_TOKENS = 5000  # 只保留最近对话的文本摘要（不含工具细节）
     async def _compress_history_to_summary(history: list) -> str:
         """L2 压缩：将旧对话蒸馏为摘要（对齐 compact_or_handoff 的 _l2_compress）"""
         try:
@@ -1060,6 +1076,9 @@ async def agent_node(state: AgentState, runtime,
                 "role": "user",
                 "content": f"[之前的对话摘要] {session_summary}"
             })
+        else:
+            # 🔥 压缩失败 → 保留原始历史（不丢失上下文）
+            new_history = old_entries + new_history
 
     logger.info(
         f"📊 conversation_history: {len(new_history)} 条, "

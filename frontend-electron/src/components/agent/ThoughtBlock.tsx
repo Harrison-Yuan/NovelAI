@@ -36,23 +36,28 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({ text, isStreaming })
         onClick={() => setExpanded(!expanded)}
         className="flex items-center gap-1.5 w-full px-3 py-1.5 text-xs text-purple-600 dark:text-purple-400 hover:bg-purple-50/50 dark:hover:bg-purple-950/30 transition-colors"
       >
-        <ChevronRight
-          className={cn("h-3 w-3 transition-transform", expanded && "rotate-90")}
-        />
-        <span>🧠 思考过程</span>
+        <ChevronRight className={cn('h-3 w-3 transition-transform', expanded && 'rotate-90')} />
+        <span>思考过程</span>
         {isStreaming && (
           <span className="flex gap-1 ml-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '0ms' }} />
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '150ms' }} />
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce"
+              style={{ animationDelay: '0ms' }}
+            />
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-bounce"
+              style={{ animationDelay: '300ms' }}
+            />
           </span>
         )}
       </button>
       {expanded && (
         <div className="px-3 py-2 text-xs text-purple-700 dark:text-purple-300 bg-purple-50/30 dark:bg-purple-950/20 whitespace-pre-wrap break-words leading-relaxed">
-          {text || (
-            <span className="text-purple-400 italic">分析中...</span>
-          )}
+          {text || <span className="text-purple-400 italic">分析中...</span>}
           {isStreaming && text && (
             <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-purple-400 rounded-sm animate-pulse align-middle" />
           )}

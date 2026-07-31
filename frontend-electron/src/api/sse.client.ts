@@ -231,7 +231,8 @@ export function connectToChatSSE(
     },
     body: JSON.stringify({
       message,
-      ...context
+      session_id: context.session_id,
+      context,
     })
   }, options)
 }
