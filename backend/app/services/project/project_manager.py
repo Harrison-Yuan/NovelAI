@@ -375,9 +375,14 @@ exports/
             for i, chapter in enumerate(chapters, 1):
                 chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
                 
+                # 🔥 TXT 换行 → Markdown 段落
+                content = chapter['content']
+                from app.services.project.novel_splitter import normalize_txt_paragraphs
+                content = normalize_txt_paragraphs(content)
+                
                 with open(chapter_file, 'w', encoding='utf-8') as f:
                     f.write(f"# {chapter['title']}\n\n")
-                    f.write(chapter['content'])
+                    f.write(content)
             
             # 6. 更新项目元数据
             ProjectManager._update_project_metadata(target_path, {
@@ -438,9 +443,15 @@ exports/
             for i, chapter in enumerate(chapters, 1):
                 chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
                 chapter_file.parent.mkdir(parents=True, exist_ok=True)
+
+                # 🔥 TXT 换行 → Markdown 段落（安全幂等，已转换的不受影响）
+                content = chapter['content']
+                from app.services.project.novel_splitter import normalize_txt_paragraphs
+                content = normalize_txt_paragraphs(content)
+
                 with open(chapter_file, 'w', encoding='utf-8') as f:
                     f.write(f"# {chapter['title']}\n\n")
-                    f.write(chapter['content'])
+                    f.write(content)
 
             # 更新元数据
             total_words = sum(ch.get("length", 0) for ch in chapters)

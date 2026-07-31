@@ -28,6 +28,21 @@ router = APIRouter(prefix="/global-index", tags=["global-index"])
 # 全局进度跟踪
 _build_progress = {}
 
+# 🔥 取消信号：{work_id: asyncio.Event}
+# 用户调用 /cancel 时设置，构建线程在每轮检查
+_cancel_events: Dict[str, asyncio.Event] = {}
+
+
+class _CancelledException(Exception):
+    """索引构建被用户取消"""
+    pass
+
+
+def _is_cancelled(work_id: str) -> bool:
+    """检查是否有取消请求"""
+    event = _cancel_events.get(work_id)
+    return event is not None and event.is_set()
+
 
 class BuildIndexRequest(BaseModel):
     """构建索引请求"""
@@ -101,6 +116,7 @@ async def build_global_index(
     - 在后台异步构建
     - 立即返回，不阻塞
     - 可通过 /progress 查询进度
+    - 可通过 /cancel 停止
     """
     try:
         # 验证项目路径
@@ -114,6 +130,9 @@ async def build_global_index(
                 detail=f"索引正在构建中，请稍后再试"
             )
         
+        # 初始化取消信号
+        _cancel_events[work_id] = asyncio.Event()
+        
         # 初始化进度
         _build_progress[work_id] = {
             "status": "building",
@@ -121,7 +140,7 @@ async def build_global_index(
                 "phase": "initializing",
                 "current": 0,
                 "total": 0,
-                "tokens_used": 0  # 🔥 累计tokens消耗
+                "tokens_used": 0
             },
             "error": None
         }
@@ -150,6 +169,39 @@ async def build_global_index(
             status_code=400,
             detail=f"项目初始化失败: {str(e)}"
         )
+
+
+@router.post("/cancel", response_model=Dict)
+async def cancel_global_index(project_path: str = Query(...)):
+    """
+    取消正在进行的全局索引构建
+    
+    已完成的章节索引保留，不再新增提取内容。
+    可通过 /build 重新启动，自动跳过已完成的章节。
+    """
+    path = _validate_project_path(project_path)
+    work_id = _get_work_id_from_project(path)
+
+    # 检查是否有进行中的构建
+    if work_id not in _build_progress:
+        return {"message": "没有正在进行的索引构建", "work_id": work_id, "status": "noop"}
+    
+    current = _build_progress[work_id]
+    if current["status"] != "building":
+        return {"message": f"当前状态: {current['status']}，无需取消", "work_id": work_id, "status": "noop"}
+
+    # 设置取消信号（build task 会在下一轮检查时自行停止并更新状态）
+    event = _cancel_events.get(work_id)
+    if event:
+        event.set()
+        logger.info(f"🛑 请求取消索引构建: work_id={work_id}")
+
+    return {
+        "message": "索引构建取消请求已发送，已完成的内容已保留",
+        "work_id": work_id,
+        "status": "cancelling",
+        "progress": current.get("progress"),
+    }
 
 
 @router.get("/progress", response_model=IndexProgressResponse)
@@ -551,17 +603,29 @@ async def _build_index_task(
             "total": total_chapters
         }
         
-        # 2. 构建索引
+        # 2. 构建索引前检查取消
+        if _is_cancelled(work_id):
+            logger.info(f"🛑 索引构建已取消（加载阶段）: work_id={work_id}")
+            _build_progress[work_id] = {
+                "status": "cancelled",
+                "progress": {"phase": "cancelled", "current": 0, "total": total_chapters},
+                "error": None
+            }
+            return
+
         builder = GlobalIndexBuilder(path, max_concurrency)
         
-        # 进度回调函数：更新 _build_progress（🔥 支持 tokens）
+        # 进度回调函数：更新 _build_progress + 检查取消
         def update_progress(current: int, total: int, phase: str, tokens_used: int = 0):
+            # 🔥 取消检查：每轮回调都检查取消信号
+            if _is_cancelled(work_id):
+                raise _CancelledException(f"用户取消索引构建")
             current_tokens = _build_progress[work_id].get("progress", {}).get("tokens_used", 0)
             _build_progress[work_id]["progress"] = {
                 "phase": phase,
                 "current": current,
                 "total": total,
-                "tokens_used": current_tokens + tokens_used  # 🔥 累计tokens
+                "tokens_used": current_tokens + tokens_used
             }
         
         stats = await builder.build_complete_index(
@@ -569,6 +633,10 @@ async def _build_index_task(
             arc_size=arc_size,
             progress_callback=update_progress
         )
+
+        # 🔥 构建完成后再次检查取消
+        if _is_cancelled(work_id):
+            raise _CancelledException(f"用户取消索引构建")
         
         # 3. 完成
         _build_progress[work_id] = {
@@ -584,6 +652,13 @@ async def _build_index_task(
         
         logger.info(f"✅ 后台索引构建完成: work_id={work_id}")
         
+    except _CancelledException:
+        logger.info(f"🛑 索引构建已取消: work_id={work_id}")
+        _build_progress[work_id] = {
+            "status": "cancelled",
+            "progress": _build_progress.get(work_id, {}).get("progress"),
+            "error": None
+        }
     except Exception as e:
         logger.error(f"❌ 后台索引构建失败: work_id={work_id}, 错误: {e}", exc_info=True)
         

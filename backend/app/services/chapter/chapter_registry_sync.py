@@ -38,6 +38,39 @@ class ChapterRegistrySync:
         self.registry = ChapterRegistry(project_path)
         self.builder = ChapterRegistryBuilder(project_path)
         self.validator = ChapterRegistryValidator(project_path)
+
+    def _prune_missing_entries(self) -> int:
+        """🔥 清理 registry 中文件不存在的条目"""
+        import json
+        registry_path = self.project_path / ".novelai" / "registry" / "chapter_registry.json"
+        if not registry_path.exists():
+            return 0
+
+        with open(registry_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+
+        chapters = data.get("chapters", {})
+        before = len(chapters)
+        chapters_dir = self.project_path / "chapters"
+
+        keys_to_delete = []
+        for key, ch in chapters.items():
+            file_path = ch.get("file_path", "")
+            md = self.project_path / file_path if file_path else chapters_dir / f"chapter_{int(key):05d}.md"
+            if not md.exists():
+                keys_to_delete.append(key)
+
+        for key in keys_to_delete:
+            del chapters[key]
+
+        if keys_to_delete:
+            data["chapters"] = chapters
+            data["total_chapters"] = len(chapters)
+            data["last_updated"] = __import__("datetime").datetime.now().isoformat()
+            with open(registry_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+
+        return len(keys_to_delete)
     
     def auto_sync(self, work_id: str = "", work_name: str = "", db: Optional[Session] = None) -> dict:
         """自动同步
@@ -85,18 +118,15 @@ class ChapterRegistrySync:
                 logger.info(f"📂 发现 {len(orphans)} 个孤立文件，开始同步...")
                 self._sync_orphan_files(orphans)
             
-            # 5. 检查缺失文件
-            missing = self.validator.check_missing_files()
-            if missing:
-                logger.warning(f"⚠️ 发现 {len(missing)} 个缺失文件")
+            # 5. 🔥 清理 registry 中文件不存在的条目（防止 total_chapters 膨胀）
+            cleaned = self._prune_missing_entries()
+            if cleaned > 0:
+                logger.info(f"🧹 清理了 {cleaned} 个文件系统中已不存在的 registry 条目")
             
             # 6. 如果提供了数据库会话，同步数据库
             if db and work_id:
                 logger.info("🔄 同步数据库信息...")
                 self.builder.sync_from_database(db, work_id)
-            
-            # 7. 更新L1索引状态
-            self.builder._check_l1_indexes()
             
             logger.info("✅ 自动同步完成")
             
@@ -176,13 +206,6 @@ class ChapterRegistrySync:
                     "issue": "orphan_files",
                     "count": fixed_count
                 })
-            
-            # 3. 更新L1索引状态
-            self.builder._check_l1_indexes()
-            result["fixed"].append({
-                "issue": "l1_index_status",
-                "action": "已更新"
-            })
             
             logger.info(f"✅ 修复完成: 修复 {len(result['fixed'])} 项, 失败 {len(result['failed'])} 项")
             

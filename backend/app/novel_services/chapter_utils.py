@@ -279,6 +279,8 @@ def get_chapter_metadata_fresh(project_path: Path, order: int) -> Optional[Dict]
         "exists": md_path.exists(),
         "title": "",
         "word_count": 0,
+        "id": chapter.get("chapter_id") if chapter else f"chapter_{order:05d}",
+        "has_l1_index": False,  # 🔥 新增：初始化为 False，后续从文件系统检查
     }
 
     if not md_path.exists():
@@ -294,5 +296,9 @@ def get_chapter_metadata_fresh(project_path: Path, order: int) -> Optional[Dict]
     first_line = content.splitlines()[0].strip() if content else ""
     if first_line.startswith("# "):
         result["title"] = first_line[2:].strip()
+
+    # 🔥 检查 L1 索引文件是否存在
+    l1_path = project_path / ".novelai" / "indexes" / "l1_index" / f"{result['id']}.json"
+    result["has_l1_index"] = l1_path.exists()
 
     return result

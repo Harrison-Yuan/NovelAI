@@ -611,34 +611,61 @@ async def agent_node(state: AgentState, runtime,
     else:
         logger.info(f"🆕 agent_node 正常模式: input='{user_input[:50]}'")
 
-    # 1. 🔥 Intent Parser（轻量启发式，零 LLM 调用）
-    # 只用于模型选择 + 上下文段加载，主 LLM 自己理解对话
-    from app.langgraph_agent.intent_parser import parse_intent
-    intent = parse_intent(user_input, state)
-    core["intent"] = {
-        "task_type": intent.task_type,
-        "target_chapter": intent.target_chapter,
-        "complexity": intent.complexity,
-        "tone": intent.tone,
-        "context_needs": intent.context_needs,
-        "summary": intent.summary,
-        "warnings": intent.warnings,
-        "confidence": intent.confidence,
-    }
-    if intent.warnings:
-        for w in intent.warnings:
-            await push_content(f"\n*⚠️ {w}*\n")
-    logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
+    conversation_history = core.get("conversation_history", [])
+
+    # 0. 🔥 延续性检测：判断用户输入是否为上一轮输出的延续（如选择方案）
+    # 2026 最佳实践：在 Intent Parser 之前，先判断是否是延续性对话，
+    # 避免将"方案A"这种选择解析为独立的新任务。
+    from app.langgraph_agent.nodes.continuation import (
+        detect_continuation,
+        resolve_continuation_input,
+    )
+    continuation = detect_continuation(user_input, conversation_history)
+    if continuation:
+        # 延续对话：跳过 Intent Parser，直接从历史上下文中解析意图
+        logger.info(f"🔄 延续对话: {continuation.type} → {continuation.resolved}")
+        core["intent"] = {
+            "task_type": continuation.task_type,
+            "target_chapter": None,
+            "complexity": "simple",
+            "tone": "",
+            "context_needs": continuation.context_needs or [],
+            "summary": continuation.summary,
+            "warnings": [],
+            "confidence": 0.9,
+        }
+        # 使用解析后的输入（已注入历史上下文）
+        enriched_user_input = resolve_continuation_input(user_input, continuation)
+    else:
+        # 1. 🔥 Intent Parser（轻量启发式，零 LLM 调用）
+        # 只用于模型选择 + 上下文段加载，主 LLM 自己理解对话
+        from app.langgraph_agent.intent_parser import parse_intent
+        intent = parse_intent(user_input, state)
+        core["intent"] = {
+            "task_type": intent.task_type,
+            "target_chapter": intent.target_chapter,
+            "complexity": intent.complexity,
+            "tone": intent.tone,
+            "context_needs": intent.context_needs,
+            "summary": intent.summary,
+            "warnings": intent.warnings,
+            "confidence": intent.confidence,
+        }
+        if intent.warnings:
+            for w in intent.warnings:
+                await push_content(f"\n*⚠️ {w}*\n")
+        logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
+        enriched_user_input = user_input
 
     # 2. 根据意图选择模型
     model = _select_model(user_input, intent=core["intent"])
-    logger.info(f"🤖 Agent 模型: {model} (task_type={intent.task_type})")
+    logger.info(f"🤖 Agent 模型: {model} (task_type={core['intent']['task_type']})")
     llm = get_llm_provider(model)
 
-    # 3. 构建消息（三层优先级保障：消息排序 + 显式标记 + 历史孤立）
+    # 3. 构建消息
     static_system = _build_system_prompt(state)
     # Intent-aware: 只加载 context_needs 需要的上下文段
-    dynamic_context = _build_dynamic_context(state, intent.context_needs)
+    dynamic_context = _build_dynamic_context(state, core["intent"].get("context_needs"))
 
     # 🔥 消息构建：支持两种模式
     #   1. 正常模式：通过 build_messages_for_deepseek 构建（含 system/context/history）
@@ -650,18 +677,15 @@ async def agent_node(state: AgentState, runtime,
         messages.append(LLMMessage(role="user", content=user_input))
         logger.info(f"🔄 恢复模式: 从 {len(initial_messages)} 条消息恢复，追加新输入")
         # 恢复模式不需要 conversation_history（已包含在 initial_messages 中）
-        conversation_history = core.get("conversation_history", [])
     else:
         # 正常模式：使用 build_messages_for_deepseek
         from app.llm.prompt_cache_utils import build_messages_for_deepseek
 
         # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
-        conversation_history = core.get("conversation_history", [])
-
         messages = build_messages_for_deepseek(
             static_system=static_system,
             dynamic_user_context=dynamic_context,
-            user_input=user_input,
+            user_input=enriched_user_input,
             history=conversation_history,
         )
 

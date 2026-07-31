@@ -2,14 +2,17 @@ import { useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { FindReplaceDialog } from '@/components/dialogs/FindReplaceDialog'
 import { QuickNameDialog } from '@/components/dialogs/QuickNameDialog'
-import { Search, Sparkles } from 'lucide-react'
+import { Search, Sparkles, TextSelect } from 'lucide-react'
 import { useEditorStore } from '@/stores/editor.store'
+import { apiClient } from '@/api/client'
+import { toast } from '@/stores/toast.store'
 
 export function EditorToolbar() {
   const { currentNovel, currentChapter, updateChapterContent } = useNovelStore()
   const { editor } = useEditorStore()
   const [findReplaceOpen, setFindReplaceOpen] = useState(false)
   const [quickNameOpen, setQuickNameOpen] = useState(false)
+  const [repairing, setRepairing] = useState(false)
 
   // 查找文本
   const handleFind = (searchText: string) => {
@@ -46,6 +49,27 @@ export function EditorToolbar() {
     setQuickNameOpen(false)
   }
 
+  // 一键修复所有章节段落格式
+  const handleRepairParagraphs = async () => {
+    if (repairing) return
+    setRepairing(true)
+    try {
+      const res = await apiClient.post('/api/project/repair-paragraphs')
+      const { fixed, skipped, errors } = res.data
+      const total = fixed + skipped + errors
+      if (fixed > 0) {
+        toast.success(`修复完成：${total}章中修复了${fixed}章${errors ? `，${errors}章失败` : ''}`, 5000)
+      } else {
+        toast.info('所有章节段落格式已正确，无需修复')
+      }
+    } catch (e: any) {
+      const msg = e?.backendMessage || e?.message || '修复失败'
+      toast.error(msg)
+    } finally {
+      setRepairing(false)
+    }
+  }
+
   return (
     <>
       {/* 工具栏 */}
@@ -68,6 +92,14 @@ export function EditorToolbar() {
               >
                 <Sparkles className="w-4 h-4" />
                 取名
+              </button>
+              <button
+                onClick={handleRepairParagraphs}
+                disabled={repairing}
+                className="px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <TextSelect className="w-4 h-4" />
+                {repairing ? '修复中...' : '修复段落'}
               </button>
             </>
           )}

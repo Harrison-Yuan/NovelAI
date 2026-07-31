@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
+import { apiClient } from '@/api/client'
 
 // 章节接口
 export interface Chapter {
@@ -79,10 +80,29 @@ interface NovelState {
   deleteChapter: (chapterId: string) => Promise<void>
   renameChapter: (chapterId: string, title: string) => Promise<void>
   reorderChapters: (chapters: Chapter[]) => void
+  // L1 状态
+  setChaptersL1Status: (l1Status: Record<string, boolean>) => void
   // 导入模板相关
   addImportedTemplate: (template: OutlineTemplate) => void
   removeImportedTemplate: (templateId: string) => void
   deleteTemplate: (templateId: string) => void
+}
+
+// 🔥 异步查询 L1 状态，更新章节的 indexStatus
+async function fetchL1Status(projectPath: string | null) {
+  if (!projectPath) return
+  try {
+    const statusRes = await apiClient.get('/api/global-index/stats', {
+      params: { project_path: projectPath }
+    })
+    const stats = statusRes.data
+
+    if (!stats || !stats.l1_status) return
+
+    useNovelStore.getState().setChaptersL1Status(stats.l1_status)
+  } catch (e) {
+    console.debug('L1 状态查询失败（非关键）:', e)
+  }
 }
 
 export const useNovelStore = create<NovelState>()(
@@ -161,7 +181,7 @@ export const useNovelStore = create<NovelState>()(
         },
 
         refreshChapterList: async () => {
-          const { currentNovel } = get()
+          const { currentNovel, lastOpenedProjectPath } = get()
           if (!currentNovel) return
 
           try {
@@ -178,6 +198,8 @@ export const useNovelStore = create<NovelState>()(
                 createdAt: ch.created_at || new Date().toISOString(),
                 updatedAt: ch.updated_at || new Date().toISOString(),
                 pending: false,
+                indexStatus: ch.index_status || 'unknown',
+                vectorStatus: ch.vector_status || 'unknown',
               }))
 
               set((state) => {
@@ -192,6 +214,9 @@ export const useNovelStore = create<NovelState>()(
               })
 
               console.log('📖 章节列表已刷新:', chapters.length, '个章节')
+
+              // 🔥 异步拉取 L1 状态，更新章节的 indexStatus
+              fetchL1Status(lastOpenedProjectPath)
             }
           } catch (error) {
             console.error('刷新章节列表失败:', error)
@@ -389,6 +414,22 @@ export const useNovelStore = create<NovelState>()(
             }
             return {
               deletedTemplateIds: [...state.deletedTemplateIds, templateId]
+            }
+          })
+        },
+
+        // 🔥 批量更新章节 L1 状态
+        setChaptersL1Status: (l1Status: Record<string, boolean>) => {
+          set((state) => {
+            if (!state.currentNovel) return state
+            return {
+              currentNovel: {
+                ...state.currentNovel,
+                chapters: state.currentNovel.chapters.map((ch) => ({
+                  ...ch,
+                  indexStatus: l1Status[ch.id] ? 'indexed' : 'not_indexed',
+                })),
+              }
             }
           })
         },

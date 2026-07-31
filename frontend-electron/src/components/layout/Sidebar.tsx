@@ -12,6 +12,7 @@ import {
   Pencil,
   Trash2,
   Sparkles,
+  Database,
 } from 'lucide-react'
 
 // 格式化相对时间
@@ -115,6 +116,7 @@ export function Sidebar() {
     id: string
     title: string
   } | null>(null)
+  const [isBuilding, setIsBuilding] = useState(false)
 
   const filteredChapters = chapters
     .filter((ch) => (query ? ch.title.toLowerCase().includes(query.toLowerCase()) : true))
@@ -167,19 +169,117 @@ export function Sidebar() {
           />
         </div>
 
-        <Button
-          onClick={async () => {
-            if (!currentNovel) {
-              console.warn('未选择作品')
-              return
-            }
-            addChapter('新章节')
-          }}
-          className="w-full"
-          disabled={!currentNovel}
-        >
-          新建章
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            onClick={async () => {
+              if (!currentNovel) return
+              addChapter('新章节')
+            }}
+            className="flex-1"
+            disabled={!currentNovel}
+          >
+            新建章
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={async () => {
+              if (!currentNovel) return
+              try {
+                const { apiClient } = await import('@/api/client')
+                const { lastOpenedProjectPath } = useNovelStore.getState()
+
+                // 先查进度，判断是否构建中
+                const progressRes = await apiClient.get('/api/global-index/progress', {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                const progress = progressRes.data
+
+                // 正在构建中 → 取消
+                if (progress.status === 'building') {
+                  setIsBuilding(true)
+                  const ok = window.confirm(
+                    `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？\n已完成的章节会保留。`
+                  )
+                  if (!ok) return
+                  await apiClient.post('/api/global-index/cancel', {}, {
+                    params: { project_path: lastOpenedProjectPath }
+                  })
+                  setIsBuilding(false)
+                  console.log('🛑 已取消索引构建')
+                  return
+                }
+
+                // 未在构建 → 查询索引统计并确认
+                const statsRes = await apiClient.get('/api/global-index/stats', {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                const stats = statsRes.data
+                const { total_chapters, l1_count, layers, is_complete } = stats
+
+                if (is_complete) {
+                  alert('全局索引已完成，无需构建')
+                  return
+                }
+
+                let msg = '检测到未索引数据：\n\n'
+                let hasPending = false
+                if (total_chapters && l1_count < total_chapters) {
+                  hasPending = true
+                  msg += `📄 L1 章节索引：${total_chapters - l1_count} 个待提取（共 ${total_chapters} 章）\n`
+                }
+                if (layers) {
+                  Object.entries(layers).forEach(([layer, info]: [string, any]) => {
+                    if (info.pending > 0) {
+                      hasPending = true
+                      msg += `📖 ${layer} 聚合：${info.pending} 个待提取（共 ${info.total} 个）\n`
+                    }
+                  })
+                }
+                if (!hasPending) {
+                  alert('所有索引已完成')
+                  return
+                }
+                msg += '\n是否立即构建全局索引？'
+
+                if (!window.confirm(msg)) return
+                setIsBuilding(true)
+                await apiClient.post('/api/global-index/build', {
+                  arc_size: 10,
+                  max_concurrency: 50
+                }, {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                console.log('✅ 全局索引构建已启动')
+              } catch (e) {
+                console.error('❌ 操作失败:', e)
+              }
+            }}
+            disabled={!currentNovel}
+            title={isBuilding ? '正在构建索引...' : '全局索引'}
+          >
+            <Database className={`h-4 w-4 ${isBuilding ? 'animate-pulse text-blue-500' : ''}`} />
+          </Button>
+          {isBuilding && (
+            <Button
+              variant="destructive"
+              size="icon"
+              onClick={async () => {
+                const { apiClient } = await import('@/api/client')
+                const { lastOpenedProjectPath } = useNovelStore.getState()
+                const ok = window.confirm('确定要取消索引构建？已完成的章节会保留。')
+                if (!ok) return
+                await apiClient.post('/api/global-index/cancel', {}, {
+                  params: { project_path: lastOpenedProjectPath }
+                })
+                setIsBuilding(false)
+              }}
+              title="取消索引构建"
+            >
+              <span className="text-xs font-bold">✕</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* 可滚动区域：章节列表 */}

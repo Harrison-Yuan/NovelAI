@@ -1344,3 +1344,81 @@ async def rename_volume(request: RenameVolumeRequest):
     except Exception as e:
         logger.error(f"重命名卷失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/repair-paragraphs")
+async def repair_paragraphs():
+    """
+    一键修复所有已有章节的段落格式
+
+    将 TXT 导入遗留的单 \n 段落转换为 Markdown 兼容的双 \n\n 段落格式。
+    不影响标题行，只处理正文内容。安全幂等。
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+
+        from app.services.project.novel_splitter import normalize_txt_paragraphs
+
+        chapters_dir = project_path / "chapters"
+        if not chapters_dir.exists():
+            return {"success": True, "total": 0, "fixed": 0, "skipped": 0}
+
+        fixed = 0
+        skipped = 0
+        errors = 0
+
+        for f in sorted(chapters_dir.glob("chapter_*.md")):
+            try:
+                with open(f, 'r', encoding='utf-8') as fh:
+                    content = fh.read()
+
+                # 提取标题行和正文
+                idx = content.find('\n')
+                if idx == -1:
+                    skipped += 1
+                    continue
+
+                title_line = content[:idx]
+                if not title_line.startswith('# '):
+                    skipped += 1
+                    continue
+
+                body = content[idx + 1:].lstrip('\n\r')
+
+                # 对正文应用段落转换
+                new_body = normalize_txt_paragraphs(body)
+
+                if new_body == body:
+                    skipped += 1
+                    continue
+
+                # 写回文件（标题和正文间保留一个空行）
+                with open(f, 'w', encoding='utf-8') as fh:
+                    fh.write(f"{title_line}\n\n{new_body}")
+
+                fixed += 1
+                logger.info(f"  ✅ 已修复: {f.name}")
+
+            except Exception as e:
+                logger.warning(f"  ⚠️  修复失败: {f.name}: {e}")
+                errors += 1
+
+        logger.info(f"✅ 段落修复完成: 总计{fixed+skipped+errors}章, "
+                     f"修复{fixed}章, 跳过{skipped}章, 错误{errors}")
+
+        return {
+            "success": True,
+            "total": fixed + skipped + errors,
+            "fixed": fixed,
+            "skipped": skipped,
+            "errors": errors,
+        }
+
+    except Exception as e:
+        logger.error(f"段落修复失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
