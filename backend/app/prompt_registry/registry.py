@@ -214,8 +214,9 @@ class PromptRegistry:
             if dropped:
                 warnings.append(f"必需的上下文段缺失: {', '.join(dropped)}")
 
-        # 2. 注入 Writing Rules
-        writing_rules_text = self._get_writing_rules(state)
+        # 2. 写作规则改按需读取：不再自动注入 system prompt。
+        #    LLM 按需 read_file("rules/xxx.json") 拉取（走 refs/rules 白名单通道）。
+        writing_rules_text = ""
 
         # 3. 构建模板变量
         template_vars = TemplateContext(
@@ -246,39 +247,6 @@ class PromptRegistry:
             dropped_sections=dropped,
             warnings=warnings,
         )
-
-    def _get_writing_rules(self, state: dict) -> str:
-        """从 Writing Rule Engine 获取激活的写作规则"""
-        try:
-            from app.langgraph_agent.writing_rule_engine import get_writing_rule_engine
-            from app.novel_services.chapter_utils import get_total_chapters
-            from app.services.project.project_context import project_context
-
-            core = state.get("core", {})
-            novel_context = core.get("novel_context", {}) or {}
-
-            phase = core.get("current_phase", "execution_loop")
-            genre = novel_context.get("novel_genre", "")
-            tension = core.get("tension_level", 0)
-
-            chapter_num = 0
-            try:
-                pp = project_context.get_project_path()
-                if pp:
-                    chapter_num = get_total_chapters(pp) + 1
-            except Exception:
-                pass
-
-            engine = get_writing_rule_engine()
-            return engine.get_active_rules(
-                phase=phase,
-                chapter_num=chapter_num,
-                genre=genre,
-                tension_level=tension,
-            )
-        except Exception as e:
-            logger.debug(f"WritingRule 获取失败: {e}")
-            return ""
 
 
 # ═══════════════════════════════════════════════════════════

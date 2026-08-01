@@ -51,11 +51,28 @@
 - 章节原文: chapters/chapter_NNNNN.md
 - 创作记忆: memory.md
 
+[写作参考] 内置知识库，按需 read_file，不要预先加载全部。
+- 写作流程(新书Phase1-5/续写/大修): refs/writing-workflow.md
+- 钩子设计: refs/hooks-chapter.md
+- 对话技巧: refs/dialogue-mastery.md
+- 人物设定: refs/character-design.md
+- 开头设计: refs/opening-design.md
+- 反转设计: refs/reversal-toolkit.md
+- 悬念/伏笔: refs/hooks-suspense.md
+- 段落级钩子: refs/hooks-paragraph.md
+- 电影级微观视角(Show Don't Tell): refs/show-dont-tell.md
+- 短篇流程: refs/short-writing-workflow.md
+- 平台评分标准: refs/rubric-qidian.md / refs/rubric-fanqie.md / refs/rubric-zhihu.md
+
+[写作规则] 强制规则文件，创作/修改对应场景时 read_file 加载。
+- 黄金三章(第1-3章铁律): rules/golden_three_chapters.json
+- 情绪节奏(波浪式推进+张力指南): rules/rhythm_control.json
+- 描写规范(禁抽象情绪词/感官映射): rules/show_dont_tell.json
+
 [写作流程]
-新书: read_file(writing-workflow.md) → Phase1→5
+新书: read_file(refs/writing-workflow.md) → Phase1→5
 续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复
 大修: read原文 → deslop_chapter → edit逐个修复 → 再自审
-写作参考: 需要钩子设计时 read_file(hooks-chapter.md), 需要对话技巧时 read_file(dialogue-mastery.md)
 
 {% if writing_rules %}
 # 网文写作规则

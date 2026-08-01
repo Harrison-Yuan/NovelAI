@@ -29,14 +29,70 @@ def _get_project_path() -> Optional[Path]:
     return None
 
 
+# ═══════════════════════════════════════════════════════════
+# refs/ 白名单映射 — Agent 只读访问后端知识库
+# ═══════════════════════════════════════════════════════════
+# 设计（对齐 Claude Code skills 机制）：
+#   refs/<file>  → backend/app/langgraph_agent/data/writing_references/  (MD 写作参考)
+#   rules/<file> → backend/app/data/writing_rules/                     (JSON 写作规则)
+# 两个目录为后端内置知识库（只读），不进入作品目录，单一事实源、更新即生效。
+# LLM 通过 read_file("refs/xxx.md") / read_file("rules/xxx.json") 按需拉取。
+
+# 后端代码根目录（app/tools/atomic/ → backend/app/）
+_BACKEND_APP_DIR = Path(__file__).resolve().parent.parent.parent
+
+REFS_DIRS = {
+    "refs": _BACKEND_APP_DIR / "langgraph_agent" / "data" / "writing_references",
+    "rules": _BACKEND_APP_DIR / "data" / "writing_rules",
+}
+
+
+def _resolve_refs_path(file_path: str) -> Optional[Path]:
+    """解析 refs/ 或 rules/ 前缀路径为后端知识库文件路径
+
+    Args:
+        file_path: 如 "refs/hooks-chapter.md" 或 "rules/show_dont_tell.json"
+
+    Returns:
+        解析后的绝对路径；前缀不匹配或越界返回 None
+    """
+    for prefix, base_dir in REFS_DIRS.items():
+        if file_path.startswith(prefix + "/"):
+            rel = file_path[len(prefix) + 1:]
+            resolved = (base_dir / rel).resolve()
+            try:
+                resolved.relative_to(base_dir.resolve())
+            except ValueError:
+                logger.warning(f"refs 路径越界: {file_path}")
+                return None
+            return resolved
+    return None
+
+
 def _resolve_safe_path(project_path: Path, file_path: str) -> Path:
-    """解析文件路径并验证在项目范围内"""
+    """解析文件路径并验证在可访问范围内
+
+    优先匹配 refs/rules 白名单（后端知识库，只读）；
+    否则解析到作品目录内。
+    """
+    refs_path = _resolve_refs_path(file_path)
+    if refs_path is not None:
+        return refs_path
+
     resolved = (project_path / file_path).resolve()
     try:
         resolved.relative_to(project_path.resolve())
     except ValueError:
         raise ValueError(f"路径越界: {file_path} → {resolved} 超出项目目录 {project_path.resolve()}")
     return resolved
+
+
+def _display_rel_path(project_path: Path, resolved: Path) -> str:
+    """显示用相对路径：项目内相对项目根，refs/rules 后端文件相对自身"""
+    try:
+        return str(resolved.relative_to(project_path))
+    except ValueError:
+        return str(resolved)
 
 
 # ==================== glob ====================
@@ -182,8 +238,12 @@ async def _read_file_fn(
         if resolved.is_dir():
             # 目录：列出内容
             items = sorted(resolved.iterdir())
-            visible = [str(i.relative_to(project_path)) for i in items
-                       if not i.name.startswith('.')]
+            try:
+                visible = [str(i.relative_to(project_path)) for i in items
+                           if not i.name.startswith('.')]
+            except ValueError:
+                # refs/rules 后端目录：相对于自身显示
+                visible = [i.name for i in items if not i.name.startswith('.')]
             file_list = "\n".join(f"  {v}" for v in visible[:50])
             if len(visible) > 50:
                 file_list += f"\n  ... 还有 {len(visible) - 50} 项"
@@ -214,6 +274,16 @@ async def _read_file_fn(
             extra["word_count"] = len(content)
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
+
+        # 对 rules/ 写作规则 JSON：提取 content 字段（规则正文），跳过 frontmatter
+        if _resolve_refs_path(file_path) is not None and resolved.suffix == ".json":
+            try:
+                parsed = json.loads(content)
+                if isinstance(parsed, dict) and parsed.get("content"):
+                    result_text = parsed["content"]
+                    truncated = False
+            except json.JSONDecodeError:
+                pass
 
         # 对 L1 索引文件：解析 JSON，提取可读摘要
         if ".novelai/indexes/l1_index/" in str(resolved) and resolved.suffix == ".json":
@@ -274,7 +344,7 @@ async def _read_file_fn(
         return ToolResult(
             success=True,
             data={
-                "file_path": str(resolved.relative_to(project_path)),
+                "file_path": _display_rel_path(project_path, resolved),
                 "content": result_text,
                 "line_range": [offset, end],
                 "total_lines": total_lines,

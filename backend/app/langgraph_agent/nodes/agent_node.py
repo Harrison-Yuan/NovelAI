@@ -57,8 +57,7 @@ def _build_system_prompt(state: AgentState) -> str:
     使用 PromptRegistry.render("agent.system", state) 生成完整 system prompt。
     Registry 负责：
     1. 从 templates/prompts/agent/agent_system.yaml 加载模板
-    2. 自动注入 WritingRuleEngine 激活的规则
-    3. 按 ContextPolicy 注入上下文段
+    2. 按 ContextPolicy 注入上下文段（写作规则/参考改为 LLM 按需 read_file 拉取）
 
     🔥 缓存策略：agent_system.yaml 不含动态上下文段，
     因此 rendered.content 在相同条件下可命中 DeepSeek 前缀缓存。
@@ -108,37 +107,12 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
         "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
         "[推荐流程]\n"
-        "新书: read_file(writing-workflow.md) → Phase1→5\n"
+        "新书: read_file(refs/writing-workflow.md) → Phase1→5\n"
         "续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复\n"
         "大修: read原文 → deslop_chapter → edit逐个修复 → 再自审\n"
+        "写作规则/参考: 按需 read_file(rules/xxx.json) / read_file(refs/xxx.md)\n"
         "写完后必须: deslop_chapter自检 + write_file+extract_chapter_l1同一轮"
     )
-
-    # 注入 Writing Rules
-    try:
-        from app.langgraph_agent.writing_rule_engine import get_writing_rule_engine
-        from app.novel_services.chapter_utils import get_total_chapters
-        from app.services.project.project_context import project_context
-
-        core = state.get("core", {})
-        novel_context = core.get("novel_context", {}) or {}
-        phase = core.get("current_phase", "execution_loop")
-        genre = novel_context.get("novel_genre", "")
-        tension = core.get("tension_level", 0)
-        chapter_num = 0
-        pp = project_context.get_project_path()
-        if pp:
-            chapter_num = get_total_chapters(pp) + 1
-
-        engine = get_writing_rule_engine()
-        rules_text = engine.get_active_rules(
-            phase=phase, chapter_num=chapter_num,
-            genre=genre, tension_level=tension,
-        )
-        if rules_text:
-            return static + "\n\n# 网文写作规则\n\n" + rules_text
-    except Exception:
-        pass
 
     return static
 
