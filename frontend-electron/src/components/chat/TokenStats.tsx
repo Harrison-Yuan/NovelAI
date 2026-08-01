@@ -45,28 +45,28 @@ export function TokenStats({
   }
 
   return (
-    <span className={`flex items-center gap-1.5 ${className}`}>
-      <TokenIcon.Coins size={12} />
+    <span className={`flex items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500 ${className}`}>
+      <TokenIcon.Coins size={10} />
       <span className="flex items-center gap-0.5 text-green-500">
-        <TokenIcon.Up size={10} />
+        <TokenIcon.Up size={8} />
         {formatTokens(prompt_tokens)}
       </span>
       <span className="flex items-center gap-0.5 text-orange-500">
-        <TokenIcon.Down size={10} />
+        <TokenIcon.Down size={8} />
         {formatTokens(completion_tokens)}
       </span>
-      <span className="text-gray-400">= {formatTokens(tokens_used)}</span>
+      <span>= {formatTokens(tokens_used)}</span>
       {cache_hit_rate > 0 && (
         <span
           className="flex items-center gap-0.5 text-purple-500"
           title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}
         >
-          <TokenIcon.Cache size={10} />
+          <TokenIcon.Cache size={8} />
           {cache_hit_rate.toFixed(0)}%
         </span>
       )}
       {showCost && (
-        <span className="text-gray-400">≈ ¥{costRmb.toFixed(4)}</span>
+        <span>≈ ¥{costRmb.toFixed(4)}</span>
       )}
     </span>
   )

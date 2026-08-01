@@ -83,7 +83,7 @@ def record_session_snapshot(
             else str(gw_scores[0]) if gw_scores else None
         )
 
-        # ---- 完成的任务描述（取各 worker 的 summary 前 100 字） ----
+        # ---- 完成的任务描述（取各 worker 的 summary 前 200 字） ----
         task_summaries = []
         seen_workers = set()
         for r in subagent_results:
@@ -91,7 +91,7 @@ def record_session_snapshot(
             if worker not in seen_workers and r.get("success"):
                 summary = r.get("summary", "")
                 if summary:
-                    task_summaries.append(f"[{worker}] {summary[:100]}")
+                    task_summaries.append(f"[{worker}] {summary[:200]}")
                     seen_workers.add(worker)
 
         # ---- 用户输入 ----
@@ -183,21 +183,35 @@ def get_recent_session_context(
     n: int = 3,
     max_chars: int = 400,
     project_path: Optional[Path] = None,
+    exclude_session_id: Optional[str] = None,
 ) -> str:
     """读取最近 n 次会话摘要，注入 System Prompt
 
     从 snapshot JSON 中提取 user_input_preview 和 task_summaries，
     构建简洁的最近会话回顾。
 
+    🔥 同会话的对话历史已由 conversation_history 消息链承载（LLM 可见原始消息），
+    快照摘要只服务跨会话记忆。因此排除当前会话自身的快照，
+    避免截断的「最近创作记录」误导 LLM 对当前对话的理解。
+
     Args:
         n: 读取最近几次会话
         max_chars: 最大输出字符数
         project_path: 项目路径
+        exclude_session_id: 排除的会话ID（当前会话，避免自引用截断摘要）
 
     Returns:
         格式化会话回顾文本，无历史时返回空字符串
     """
-    snapshots = list_recent_snapshots(n=n, project_path=project_path)
+    # 多取 1 个用于补偿排除当前会话后的数量
+    snapshots = list_recent_snapshots(n=n + 1, project_path=project_path)
+    if not snapshots:
+        return ""
+
+    # 排除当前会话自身的快照
+    if exclude_session_id:
+        snapshots = [s for s in snapshots if s.get("session_id") != exclude_session_id]
+    snapshots = snapshots[:n]
     if not snapshots:
         return ""
 
@@ -213,12 +227,12 @@ def get_recent_session_context(
         user_preview = snap.get("user_input_preview", "")
         if user_preview:
             entry = f"- {date_str}: {user_preview}"
-            # 任务摘要
+            # 任务摘要（放宽截断，保留更多回答内容，避免历史残缺）
             tasks = snap.get("tasks_completed", [])
             if tasks:
                 first_task = tasks[0] if tasks else ""
                 if first_task:
-                    entry += f" → {first_task[:60]}"
+                    entry += f" → {first_task[:150]}"
 
             if total + len(entry) > max_chars:
                 lines.append(f"...（共 {len(snapshots)} 次会话，仅展示最近部分）")

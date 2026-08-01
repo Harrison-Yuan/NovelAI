@@ -12,6 +12,7 @@ import remarkGfm from 'remark-gfm'
 import { useDevModeStore } from '@/stores/devMode.store'
 import { ToolTimeline } from './ToolTimeline'
 import { ThoughtBlock } from './ThoughtBlock'
+import { TokenStats } from '../chat/TokenStats'
 import type { ChatMessage } from '@/types/chat.types'
 
 interface AgentMessageCardProps {
@@ -100,6 +101,20 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{seg.text}</ReactMarkdown>
               </div>
             )
+          )}
+
+          {/* Token 统计（metadata 有值才显示，辅助信息小字） */}
+          {!!message.metadata?.tokens && (
+            <div className="border-t border-gray-200 dark:border-gray-700 mt-2 px-3 py-1.5">
+              <TokenStats
+                tokens_used={message.metadata.tokens}
+                prompt_tokens={message.metadata.prompt_tokens}
+                completion_tokens={message.metadata.completion_tokens}
+                cache_hit_rate={message.metadata.cache_hit_rate}
+                tokens_saved={message.metadata.tokens_saved}
+                showCost={false}
+              />
+            </div>
           )}
 
           {/* L3: 开发者模式 — 工具调用时间线 */}

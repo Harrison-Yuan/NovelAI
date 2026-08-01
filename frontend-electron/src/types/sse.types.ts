@@ -18,6 +18,18 @@ export enum EventType {
 // ==================== 基础事件结构 ====================
 
 /**
+ * 会话级 Token 统计（由 final content 事件的 stats 字段承载）
+ */
+export interface TokenStatsData {
+  tokens?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  cache_hit_rate?: number
+  tokens_saved?: number
+  chapter_written?: string
+}
+
+/**
  * 统一内容事件（内嵌工具调用信息）
  */
 export interface ContentEvent {
@@ -27,6 +39,7 @@ export interface ContentEvent {
   is_final: boolean
   called_tools?: Array<Record<string, any>>  // 内嵌的工具调用信息（不主动展示）
   actions?: Array<{type: string; [key: string]: string}>  // 副作用（如刷新章节列表）
+  stats?: TokenStatsData  // 会话级 Token 统计（流结束时推送）
   session_id?: string
   timestamp: string
 }

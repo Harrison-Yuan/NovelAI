@@ -126,6 +126,25 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
       }
 
+      // 🔥 处理会话级 Token 统计（final content 事件携带）
+      if (contentEvent.stats) {
+        const s = contentEvent.stats
+        setCurrentMessage(prev => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            metadata: {
+              ...(prev.metadata || {}),
+              tokens: s.tokens,
+              prompt_tokens: s.prompt_tokens,
+              completion_tokens: s.completion_tokens,
+              cache_hit_rate: s.cache_hit_rate,
+              tokens_saved: s.tokens_saved,
+            },
+          }
+        })
+      }
+
       // 🔥 注意：不再通过 content.is_final 标记完成
       // 所有完成事件统一由 DONE 事件处理，防止后置事件污染消息状态
     } else if (event.type === EventType.DONE) {

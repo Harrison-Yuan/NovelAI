@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional, List
 
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
-from app.langgraph_agent.state import AgentState, update_core, update_runtime
+from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_model
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
@@ -425,22 +425,6 @@ def _is_substantive(text: str) -> bool:
     return True
 
 
-def _build_task_anchor(user_input: str, intent: Optional[Dict[str, Any]] = None) -> str:
-    """🔥 构建任务锚点消息
-
-    在工具循环中周期性注入，防止 LLM 注意力漂移丢失原始任务。
-    对标 Cursor 的 task state re-injection 和 Claude Code 的 context refresh。
-    每条锚点 ~30 tokens，成本极低。
-
-    使用原始用户输入而非 Intent summary，因为 1:1 对话历史已提供完整上下文。
-    统一使用"可参考"措辞，因为工具结果中的信息对当前任务可能有价值。
-    """
-    return (
-        "🎯 当前任务（专注于此，可参考工具结果中的已有信息）：\n"
-        f"  {user_input[:300]}"
-    )
-
-
 async def _self_review(llm, final_output: str, user_input: str) -> None:
     """🔥 多视角审查：规则覆盖4个维度（对标 oh-story 审查系统）
 
@@ -699,12 +683,6 @@ async def agent_node(state: AgentState, runtime,
     
     # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
     tool_calls_log: List[Dict[str, Any]] = []
-    
-    # 🔥 2026 最佳实践：周期性任务锚点，防止工具循环中的注意力漂移
-    # 问题：经过 5+ 轮工具调用后，LLM 对原始任务的注意力被工具结果完全淹没
-    # 方案：每 TASK_ANCHOR_INTERVAL 轮注入一条任务锚点消息，重新锚定原始意图
-    # 对标：Cursor 的 task state re-injection，Claude Code 的 context refresh
-    TASK_ANCHOR_INTERVAL = 4  # 每 4 轮工具调用后重新锚定原始任务
 
     # 🔥 重置压缩器状态（新会话从零开始）
     reset_compactor_state()
@@ -723,17 +701,6 @@ async def agent_node(state: AgentState, runtime,
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
         if was_handoff:
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
-            # 交接后重新锚定任务（携带意图上下文）
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(
-                user_input, core.get("intent"),
-            )))
-
-        # 🔥 周期性任务锚点：每 N 轮工具调用后重新注入（携带意图上下文）
-        if tool_calls_made > 0 and tool_calls_made % TASK_ANCHOR_INTERVAL == 0:
-            messages.append(LLMMessage(role="user", content=_build_task_anchor(
-                user_input, core.get("intent"),
-            )))
-            logger.info(f"🎯 任务锚点注入: 第 {tool_calls_made} 轮工具调用后")
 
         # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
         round_content = ""
@@ -1050,8 +1017,15 @@ async def agent_node(state: AgentState, runtime,
         conversation_history, user_input, this_turn_msgs,
     )
 
-    # 🔥 L2 压缩：超出 token 预算时，用 LLM 蒸馏旧轮次为摘要
-    MAX_HISTORY_TOKENS = 5000  # 只保留最近对话的文本摘要（不含工具细节）
+    # 🔥 历史压缩阈值：对齐模型上下文窗口的 50%（而非固定 5000 token）。
+    # 只有历史真正逼近上下文上限时才蒸馏为摘要，短对话的消息链完整透传，
+    # 保证「LLM 知道发生了什么」。
+    try:
+        from app.core.llm_config import llm_config
+        MAX_HISTORY_TOKENS = int(min(llm_config.get_context_length(model), 128_000) * 0.5)
+    except Exception:
+        MAX_HISTORY_TOKENS = 32_000  # 兜底（128K 窗口的 25%）
+
     async def _compress_history_to_summary(history: list) -> str:
         """L2 压缩：将旧对话蒸馏为摘要（对齐 compact_or_handoff 的 _l2_compress）"""
         try:

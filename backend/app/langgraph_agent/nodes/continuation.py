@@ -54,6 +54,20 @@ _SELECTION_PATTERNS = [
     re.compile(r'^\d+\s*[\.、)]'),
 ]
 
+# 🔥 指代模式：用户引用/追问/总结上一轮的 Agent 回答。
+# 覆盖"总结一下你刚刚的回答"这类跟随指令——不依赖上一轮是否含方案/建议。
+_REFERENCE_KEYWORDS = [
+    "刚刚", "刚才", "上面", "上面说", "上面写",
+    "你回答", "你说的", "你写的", "你之前", "你前面", "你刚才", "你刚刚",
+    "上一轮", "上一条", "上一次回答", "这段回答",
+    "总结一下", "总结刚才", "概括一下", "概括刚才", "提炼一下",
+    "复述一下", "复述", "再说一遍", "再说说", "继续说", "继续讲",
+    "继续", "接着", "接下来呢", "然后呢",
+]
+
+# 指代模式要求短文本（跟随指令通常是短输入）
+_REFERENCE_MAX_LEN = 80
+
 # ─── 延续检测逻辑 ───
 
 def _find_last_assistant_message(conversation_history: list) -> Optional[str]:
@@ -88,6 +102,32 @@ def _match_selection(user_input: str, last_content: str) -> Optional[Continuatio
                 task_type="chapter_write",
                 summary=f"执行用户选择的方案: {match_text}（基于上一轮的推荐）",
                 context_needs=["session_history", "chapter_latest", "recent_summaries"],
+                last_assistant_content=last_content,
+            )
+    return None
+
+
+def _match_reference(user_input: str, last_content: str) -> Optional[Continuation]:
+    """🔥 检测用户是否在引用/追问/总结上一轮的 Agent 回答
+
+    覆盖「总结一下你刚刚的回答」「上面说的那个伏笔呢」等跟随指令。
+    与 _match_selection 的区别：不依赖上一轮回答是否含方案/建议关键词，
+    只要用户输入中出现指代上一轮的词即触发。
+
+    返回的 Continuation 携带 last_assistant_content（上一轮回答全文），
+    resolve_continuation_input 会将其注入当前指令，LLM 直接可见引用对象。
+    """
+    if len(user_input) > _REFERENCE_MAX_LEN:
+        return None
+
+    for kw in _REFERENCE_KEYWORDS:
+        if kw in user_input:
+            return Continuation(
+                ctype="reference",
+                resolved=f"用户引用/追问上一轮 Agent 回答（{len(last_content)}字）",
+                task_type="general_chat",
+                summary=f"对上一轮回答的追问/总结: {user_input[:80]}",
+                context_needs=["session_history", "recent_summaries"],
                 last_assistant_content=last_content,
             )
     return None
@@ -130,15 +170,21 @@ def detect_continuation(
     if not last_content:
         return None
 
-    # 上一条消息本身没有建议时，不触发延续检测
-    if not _has_suggestions(last_content):
-        return None
-
-    # 选择模式检测
+    # 选择模式检测（用户明确从上一轮推荐中选方案，如"方案A"，优先级最高）
     result = _match_selection(user_input, last_content)
     if result:
         logger.info(f"🔄 检测到延续对话: {result}")
         return result
+
+    # 🔥 指代模式检测：引用/追问/总结上一轮回答（不依赖上一轮是否含建议）
+    ref_result = _match_reference(user_input, last_content)
+    if ref_result:
+        logger.info(f"🔄 检测到指代上一轮的延续对话: {ref_result}")
+        return ref_result
+
+    # 上一条消息本身没有建议时，不触发延续检测
+    if not _has_suggestions(last_content):
+        return None
 
     return None
 

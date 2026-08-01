@@ -263,10 +263,16 @@ def current_context_section(state: dict) -> str:
 
 
 def session_memory_section(state: dict) -> str:
-    """L1 会话记忆：最近几次会话的回顾"""
+    """L1 会话记忆：最近几次会话的回顾
+
+    🔥 排除当前会话自身：同会话的对话历史已由 conversation_history 消息链
+    透传给 LLM（原始消息），快照只服务跨会话记忆。
+    """
     try:
         from app.services.agent_memory.session_recorder import get_recent_session_context
-        ctx = get_recent_session_context(n=3)
+        core = state.get("core", {})
+        session_id = core.get("session_id", "")
+        ctx = get_recent_session_context(n=3, exclude_session_id=session_id)
         return ctx + "\n" if ctx else ""
     except Exception:
         return ""

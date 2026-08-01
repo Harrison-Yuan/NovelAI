@@ -112,160 +112,6 @@ async def get_task_events(
         return {"session_id": session_id, "events": [], "error": str(e)}
 
 
-@router.get("/scratchpad-versions/{session_id}/{key}")
-async def get_scratchpad_versions(
-    session_id: str,
-    key: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取 Scratchpad 版本历史
-    
-    Args:
-        session_id: 会话ID
-        key: scratchpad 键名（outline_scratchpad, draft_scratchpad, polisher_scratchpad）
-    """
-    try:
-        from app.langgraph_agent.checkpointer import SqliteCheckpointer
-        from app.services.project.project_context import project_context as _pc
-        from app.services.summary.storage_config import StorageConfig as _sc
-        pp = _pc.get_project_path()
-        if not pp:
-            return {"session_id": session_id, "key": key, "versions": []}
-        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
-        state = await checkpointer.load(session_id)
-
-        if state is None:
-            return {"session_id": session_id, "key": key, "versions": []}
-
-        core = state.get("core", {})
-        version_key = f"{key}_versions"
-        versions = core.get(version_key, [])
-        
-        # 返回版本列表（不包含完整内容，只包含元数据）
-        version_list = [
-            {
-                "version": v.get("version"),
-                "created_at": v.get("created_at"),
-                "created_by": v.get("created_by"),
-                "word_count": v.get("word_count"),
-            }
-            for v in versions
-        ]
-        
-        return {
-            "session_id": session_id,
-            "key": key,
-            "versions": version_list,
-            "current_version": len(versions),
-        }
-    except Exception as e:
-        logger.error(f"❌ 获取版本历史失败: {e}", exc_info=True)
-        return {"session_id": session_id, "key": key, "versions": [], "error": str(e)}
-
-
-@router.get("/scratchpad-versions/{session_id}/{key}/{version}")
-async def get_scratchpad_version_content(
-    session_id: str,
-    key: str,
-    version: int,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取指定版本的 Scratchpad 内容
-    
-    Args:
-        session_id: 会话ID
-        key: scratchpad 键名
-        version: 版本号
-    """
-    try:
-        from app.langgraph_agent.checkpointer import SqliteCheckpointer
-        from app.services.project.project_context import project_context as _pc
-        from app.services.summary.storage_config import StorageConfig as _sc
-        pp = _pc.get_project_path()
-        if not pp:
-            return {"error": "未打开项目"}
-        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
-        state = await checkpointer.load(session_id)
-
-        if state is None:
-            return {"error": "Session not found"}
-
-        core = state.get("core", {})
-        version_key = f"{key}_versions"
-        versions = core.get(version_key, [])
-        
-        # 查找指定版本
-        for v in versions:
-            if v.get("version") == version:
-                return {
-                    "session_id": session_id,
-                    "key": key,
-                    "version": version,
-                    "content": v.get("content"),
-                    "created_at": v.get("created_at"),
-                    "created_by": v.get("created_by"),
-                    "word_count": v.get("word_count"),
-                }
-        
-        return {"error": f"Version {version} not found"}
-    except Exception as e:
-        logger.error(f"❌ 获取版本内容失败: {e}", exc_info=True)
-        return {"error": str(e)}
-
-
-@router.post("/scratchpad-rollback/{session_id}/{key}/{version}")
-async def rollback_scratchpad_version(
-    session_id: str,
-    key: str,
-    version: int,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    回滚 Scratchpad 到指定版本
-    
-    Args:
-        session_id: 会话ID
-        key: scratchpad 键名
-        version: 目标版本号
-    """
-    try:
-        from app.langgraph_agent.checkpointer import SqliteCheckpointer
-        from app.langgraph_agent.state import get_scratchpad_version
-        from app.services.project.project_context import project_context as _pc
-        from app.services.summary.storage_config import StorageConfig as _sc
-
-        pp = _pc.get_project_path()
-        if not pp:
-            return {"error": "未打开项目"}
-        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
-
-        state = await checkpointer.load(session_id)
-        if state is None:
-            return {"error": "Session not found"}
-
-        content = get_scratchpad_version(state, key, version)
-        if content is None:
-            return {"error": f"Version {version} not found"}
-
-        # 回滚：写入该版本的状态
-        state["core"][f"{key}_current"] = content
-        await checkpointer.save(session_id, state)
-
-        logger.info(f"🔄 回滚成功: {session_id} {key} → v{version}")
-        
-        return {
-            "success": True,
-            "session_id": session_id,
-            "key": key,
-            "version": version,
-            "message": f"已回滚到版本 {version}",
-        }
-    except Exception as e:
-        logger.error(f"❌ 回滚失败: {e}", exc_info=True)
-        return {"error": str(e)}
-
 @router.get("/chat/history")
 async def get_chat_history(
     work_id: str = Query(..., description="作品ID"),
@@ -676,26 +522,25 @@ async def sse_event_generator(
         except Exception as e:
             logger.debug(f"会话快照记录跳过: {e}")
         
-        # 🔥 发送 content 事件（含 Token 统计数据）
+        # 🔥 发送 content 事件（含 Token 统计，通过语义化 stats 字段承载）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
-        
-        stats_info = {
-            "stats": {
-                "tokens": collected_events["tokens_used"],
-                "prompt_tokens": collected_events["prompt_tokens"],
-                "completion_tokens": collected_events["completion_tokens"],
-                "cache_hit_rate": cache_hit_rate,
-            }
+
+        stats_data = {
+            "tokens": collected_events["tokens_used"],
+            "prompt_tokens": collected_events["prompt_tokens"],
+            "completion_tokens": collected_events["completion_tokens"],
+            "cache_hit_rate": cache_hit_rate,
+            "tokens_saved": tokens_saved,
         }
         if "chapter_written" in collected_events:
-            stats_info["chapter_written"] = collected_events["chapter_written"]
+            stats_data["chapter_written"] = collected_events["chapter_written"]
             logger.info(f"📡 包含章节写入: {collected_events['chapter_written']}")
-        
+
         final_event = SSEEventBuilder.content(
             content="",
             is_streaming=False,
             is_final=True,
-            called_tools=[stats_info],
+            stats=stats_data,
             session_id=session_id,
         )
         yield format_sse_message(final_event)

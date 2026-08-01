@@ -31,6 +31,7 @@ logger = get_logger(__name__)
 # ═══════════════════════════════════════════════════════════
 
 L1_KEEP_ROUNDS = 4           # L1 工作台保留最近 N 轮
+L1_TOKEN_RATIO = 0.5         # 🔥 仅当消息量达到上下文窗口 50% 时才允许 L1 滑出（防止短对话被过早压缩）
 L2_EVICT_BUFFER_MIN = 2      # 累积 N 个被驱逐轮次后触发 L2 压缩
 HANDOFF_TOKEN_RATIO = 0.85   # 触发交接的 token 比例
 HANDOFF_ROUND_THRESHOLD = 15  # 触发交接的轮次阈值
@@ -386,9 +387,11 @@ async def compact_or_handoff(
         return new_messages, True
 
     # ═══════════════════════════════════════════════
-    # L1 滑出 + L2 压缩
+    # L1 滑出 + L2 压缩（仅超限触发）
     # ═══════════════════════════════════════════════
-    if len(rounds) > L1_KEEP_ROUNDS:
+    # 🔥 必须同时满足「轮次超窗口」和「消息量达上下文窗口 50%」才滑出，
+    # 短对话完全透传，不打断消息链。
+    if token_ratio >= L1_TOKEN_RATIO and len(rounds) > L1_KEEP_ROUNDS:
         # 需要滑出最旧的轮次
         remove_count = len(rounds) - L1_KEEP_ROUNDS
         remove_idx = set()

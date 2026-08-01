@@ -34,6 +34,11 @@ class SSEEvent(BaseModel):
         default=None, description="需要触发的副作用（如刷新章节列表），action.type ∈ [chapter_saved, ...]"
     )
 
+    # 🔽 会话级 Token 统计（流结束时推送，前端用于展示消耗）
+    stats: Optional[Dict[str, Any]] = Field(
+        default=None, description="会话级 token 统计：{tokens, prompt_tokens, completion_tokens, cache_hit_rate, tokens_saved}"
+    )
+
     # 会话元数据
     session_id: Optional[str] = None
     timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
@@ -68,6 +73,7 @@ class SSEEventBuilder:
         is_final: bool = False,
         called_tools: Optional[List[Dict[str, Any]]] = None,
         actions: Optional[List[Dict[str, str]]] = None,
+        stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
     ) -> SSEEvent:
         """构建统一内容事件"""
@@ -78,6 +84,7 @@ class SSEEventBuilder:
             is_final=is_final,
             called_tools=called_tools or None,
             actions=actions or None,
+            stats=stats or None,
             session_id=session_id,
         )
 
