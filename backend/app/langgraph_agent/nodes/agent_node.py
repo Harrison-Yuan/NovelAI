@@ -576,6 +576,10 @@ async def agent_node(state: AgentState, runtime,
                 messages=messages,
                 tools=tool_schemas,
                 max_tokens=4000,
+                # 🔥 对齐 trae/Claude Code 的 Agent 待遇：DeepSeek V4 对复杂 Agent
+                # 请求推荐 reasoning_effort=max（思考质量更高、决策导向更强）
+                reasoning_effort="max",
+                thinking={"type": "enabled"},
             )
 
             async for chunk in stream:
@@ -645,6 +649,11 @@ async def agent_node(state: AgentState, runtime,
                 "role": "assistant",
                 "content": assistant_content,
                 "tool_calls": tool_calls_for_api,
+                # 🔥 DeepSeek V4 官方要求：工具调用轮次的 reasoning_content 必须回传 API，
+                # 否则后续工具决策轮次缺少思考上下文（0731 强化"连续工具调用"的关键配套）。
+                # 仅工具调用轮次回传——纯文本轮次传了会被 API 忽略，此处天然符合规则。
+                **({"reasoning_content": response.reasoning_content}
+                   if getattr(response, "reasoning_content", None) else {}),
             })
 
             # 🔥 2026 最短路径：同轮工具并行执行
@@ -835,6 +844,9 @@ async def agent_node(state: AgentState, runtime,
                 messages=messages,
                 tools=tool_schemas,
                 max_tokens=2000,
+                # 🔥 与主循环一致：Agent 待遇（reasoning_effort=max）
+                reasoning_effort="max",
+                thinking={"type": "enabled"},
             )
             _reasoning_buf = ""
             async for chunk in stream:
@@ -899,9 +911,10 @@ async def agent_node(state: AgentState, runtime,
     # 🔥 历史压缩阈值：对齐模型上下文窗口的 50%（而非固定 5000 token）。
     # 只有历史真正逼近上下文上限时才蒸馏为摘要，短对话的消息链完整透传，
     # 保证「LLM 知道发生了什么」。
+    # 🔥 V4 全系 1M 上下文：移除 128K 残留上限，阈值随窗口放宽（与 compactor 一致）。
     try:
         from app.core.llm_config import llm_config
-        MAX_HISTORY_TOKENS = int(min(llm_config.get_context_length(model), 128_000) * 0.5)
+        MAX_HISTORY_TOKENS = int(llm_config.get_context_length(model) * 0.5)
     except Exception:
         MAX_HISTORY_TOKENS = 32_000  # 兜底（128K 窗口的 25%）
 
@@ -940,10 +953,16 @@ async def agent_node(state: AgentState, runtime,
     session_summary = ""
 
     if history_tokens > MAX_HISTORY_TOKENS and len(new_history) > 4:
-        # 保留最近 2 条（user+assistant 配对），其余压缩
-        keep_count = 2
-        old_entries = new_history[:-keep_count]
-        new_history = new_history[-keep_count:]
+        # 🔥 保留最后一段完整消息链：从最后一个非 tool 消息起保留，
+        # 确保 tool 消息必有配对的 assistant(tool_calls)，避免压缩截断产生
+        # 孤儿 tool 消息导致 DeepSeek API 400（官方要求 tool 轮次消息链完整）。
+        keep_from = len(new_history)
+        for i in range(len(new_history) - 1, -1, -1):
+            if new_history[i].get("role") != "tool":
+                keep_from = i
+                break
+        old_entries = new_history[:keep_from]
+        new_history = new_history[keep_from:]
 
         # 异步压缩（不阻塞返回）
         session_summary = await _compress_history_to_summary(old_entries)

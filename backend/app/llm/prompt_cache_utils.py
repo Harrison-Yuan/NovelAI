@@ -79,6 +79,10 @@ def build_messages_for_deepseek(
                 entry["tool_calls"] = msg["tool_calls"]
             if msg.get("tool_call_id"):
                 entry["tool_call_id"] = msg["tool_call_id"]
+            # 🔥 DeepSeek V4 官方要求：工具调用轮次的 reasoning_content 在后续
+            # 所有请求中必须回传，否则 API 400。历史重建时不得剥离。
+            if msg.get("reasoning_content"):
+                entry["reasoning_content"] = msg["reasoning_content"]
             messages.append(entry)
 
     # ③ 动态上下文 — 放历史之后，避免破坏历史前缀缓存

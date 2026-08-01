@@ -339,13 +339,15 @@ async def compact_or_handoff(
         state.total_rounds = 0
         return messages, False
 
-    # 获取上下文窗口（硬上限 128K — 超过此值模型质量衰减，成本失控）
+    # 获取上下文窗口 — DeepSeek V4 全系 1M token。
+    # 🔥 移除旧版 128K 硬上限：V4 官方配置已达 1M，放宽后充分利用长上下文，
+    # 减少不必要的 L2 压缩与交接（交接会清空消息链，打断工具循环连续性）。
     if context_length is None:
         try:
             from app.core.llm_config import llm_config
-            context_length = min(llm_config.get_context_length(model), 128_000)
+            context_length = llm_config.get_context_length(model)
         except Exception:
-            context_length = 128_000
+            context_length = 128_000  # fallback（仅配置异常时）
 
     rounds = _find_rounds(messages)
     state.total_rounds = len(rounds)
