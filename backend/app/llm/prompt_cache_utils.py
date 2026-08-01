@@ -42,11 +42,12 @@ def build_messages_for_deepseek(
     - 当前指令用 🔴 标记强调优先级
 
     消息顺序:
-        system(static) → history... → user(context) → user(🔴 INPUT)
+        system(static) → history... → user(context) → user(最近回复锚点) → user(🔴 INPUT)
 
     DeepSeek 前缀缓存：
     - system + history 块字节稳定 → 自动命中前缀缓存
     - 动态上下文和当前指令在尾部，不破坏历史缓存
+    - 最近回复锚点：紧邻当前指令，帮助模型稳定定位用户指代的"最近一次回复"
 
     Args:
         static_system:        静态规则/角色定义（不含任何动态变量）
@@ -84,6 +85,27 @@ def build_messages_for_deepseek(
     # 🔥 前缀缓存：system + history 字节稳定 → 自动命中缓存
     if dynamic_user_context.strip():
         messages.append({"role": "user", "content": f"## 当前上下文\n{dynamic_user_context}"})
+
+    # ③.5 🔥 最近回复锚点 — 抗 context rot（Anthropic 官方：长上下文 recall 衰减）
+    #     用户用指代词（"第二项/你说的那个/要改/改掉吧"）回复时，默认指的就是这条
+    #     最近回复中的内容。原文回显、零语义解析，紧邻当前指令（窗口尾部）抗稀释。
+    #     否则模型需从 30+ 轮历史中搜索，recent 对象易被更早轮次内容干扰。
+    _last_reply = None
+    if history:
+        for msg in reversed(history):
+            if msg.get("role") == "assistant" and (msg.get("content") or "").strip():
+                _last_reply = msg["content"]
+                break
+    if _last_reply:
+        anchor = _last_reply if len(_last_reply) <= 1200 else _last_reply[:1200] + "…"
+        messages.append({
+            "role": "user",
+            "content": (
+                "## 你最近一次回复（用户用指代词如\"第二项/你说的那个/要改\"回复时，"
+                "默认指的就是这条回复中的内容，直接据此执行，不要回看更早的对话）\n"
+                + anchor
+            ),
+        })
 
     # ④ 🔴 优先级标记包装 user_input（永远在最后）
     messages.append({

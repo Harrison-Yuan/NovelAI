@@ -12,6 +12,7 @@ import {
   type AnySSEEvent,
   EventType,
   type ContentEvent,
+  type ThoughtEvent,
 } from '@/types/sse.types'
 import type { ChatMessage } from '@/types/chat.types'
 
@@ -35,6 +36,39 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    * 处理统一 content / done 事件
    */
   const handleSSEEvent = useCallback((event: AnySSEEvent) => {
+    if (event.type === EventType.THOUGHT) {
+      // 🔥 推理过程独立通道：追加到 message.thinking（不混入 content）
+      const thoughtEvent = event as ThoughtEvent
+
+      // ⛔ 消息已完成，忽略后续事件
+      if (completedRef.current) return
+
+      if (!thoughtEvent.content) return
+
+      setCurrentMessage(prev => {
+        const base: ChatMessage = prev ?? {
+          id: messageIdRef.current || `msg_${Date.now()}`,
+          role: 'assistant',
+          content: '',
+          timestamp: thoughtEvent.timestamp,
+          isStreaming: true,
+          session_id: thoughtEvent.session_id || '',
+          metadata: {},
+          logs: [],
+          debug: [],
+        }
+        // 首次事件也初始化 messageIdRef / sessionIdRef（thought 可能先于 content 到达）
+        if (!messageIdRef.current) messageIdRef.current = base.id
+        if (!sessionIdRef.current) sessionIdRef.current = base.session_id || ''
+        setIsStreaming(true)
+        return {
+          ...base,
+          thinking: (base.thinking || '') + thoughtEvent.content,
+        }
+      })
+      return
+    }
+
     if (event.type === EventType.CONTENT) {
       const contentEvent = event as ContentEvent
 

@@ -13,8 +13,11 @@
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
-  content: string           // L0: 核心内容（默认展示）
+  content: string           // L0: 核心内容（最终回复正文，默认展示）
   timestamp: string
+
+  // 🔥 思考过程（独立通道，来自 thought 事件，折叠展示）
+  thinking?: string
 
   // L1: 元数据（底部折叠）
   metadata?: {

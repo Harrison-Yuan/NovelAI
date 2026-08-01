@@ -28,6 +28,7 @@ class CancellationManager:
         """初始化取消管理器"""
         self._cancellation_tokens: Dict[str, asyncio.Event] = {}
         self._token_metadata: Dict[str, Dict] = {}
+        self._running_tasks: Dict[str, asyncio.Task] = {}
     
     def create_token(self, session_id: str) -> asyncio.Event:
         """
@@ -54,7 +55,16 @@ class CancellationManager:
         
         logger.debug(f"创建取消令牌: {session_id}")
         return token
-    
+
+    def register_task(self, session_id: str, task: asyncio.Task) -> None:
+        """注册正在运行的 Task（取消时同步取消，真正终止 LLM 生成）
+
+        传输层取消：task.cancel() 抛出 CancelledError → httpx 流清理连接
+        → 服务端感知断开 → 停止生成（省 token）。
+        """
+        self._running_tasks[session_id] = task
+        logger.debug(f"注册运行任务: {session_id} (task={id(task)})")
+
     def cancel(self, session_id: str, reason: str = "User cancelled"):
         """
         取消请求
@@ -72,6 +82,12 @@ class CancellationManager:
             logger.info(f"✅ 请求已取消: {session_id}, 原因: {reason}")
         else:
             logger.warning(f"取消令牌不存在: {session_id}")
+
+        # 🔥 传输层取消：同步终止运行中的 Task（httpx 连接清理 → 服务端停止生成）
+        task = self._running_tasks.get(session_id)
+        if task and not task.done():
+            task.cancel()
+            logger.info(f"🛑 已取消运行任务: {session_id} (task={id(task)})")
     
     def is_cancelled(self, session_id: str) -> bool:
         """
@@ -114,6 +130,10 @@ class CancellationManager:
         
         if session_id in self._token_metadata:
             del self._token_metadata[session_id]
+        
+        if session_id in self._running_tasks:
+            del self._running_tasks[session_id]
+            logger.debug(f"清理运行任务: {session_id}")
     
     def cleanup_all(self):
         """清理所有令牌"""

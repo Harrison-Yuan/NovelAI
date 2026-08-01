@@ -69,9 +69,9 @@ async def push_content(
     session_id: Optional[str] = None,
 ):
     """
-    推送统一内容流。
+    推送正文内容流。
     
-    所有信息（回答、思考、工具结果、元数据）都通过此函数推送。
+    最终回复文本（用户可见）通过此函数推送。
     工具调用信息通过 called_tools 内嵌，前端不主动展示但可用于触发副作用。
     """
     event = SSEEventBuilder.content(
@@ -80,6 +80,27 @@ async def push_content(
         is_final=is_final,
         called_tools=called_tools,
         actions=actions,
+        session_id=session_id,
+    )
+    await _push(event)
+
+
+async def push_thought(
+    content: str,
+    is_streaming: bool = True,
+    is_final: bool = False,
+    session_id: Optional[str] = None,
+):
+    """
+    推送模型推理过程（独立通道，不混入正文）。
+
+    对齐 Anthropic thinking block / DeepSeek reasoning_content 最佳实践：
+    推理与回复在协议层分离，前端按事件类型渲染（思考折叠展示）。
+    """
+    event = SSEEventBuilder.thought(
+        content=content,
+        is_streaming=is_streaming,
+        is_final=is_final,
         session_id=session_id,
     )
     await _push(event)

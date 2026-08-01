@@ -16,8 +16,9 @@ from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
-from app.langgraph_agent.sse import push_content
+from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
+from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -564,8 +565,10 @@ async def agent_node(state: AgentState, runtime,
 
         # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
         round_content = ""
-        # 🔥 推理文本缓冲区：按合理粒度推送，避免逐字分块导致前端格式错乱
+        # 🔥 推理文本缓冲区：整段累积，仅在超长时或 content 开始时 flush，
+        # 避免按换行切块导致前端思考卡片碎片化。
         reasoning_buffer = ""
+        REASONING_FLUSH_CHARS = 400
 
         try:
             logger.info(f"🤖 Calling LLM round {round_num + 1}...")
@@ -576,19 +579,30 @@ async def agent_node(state: AgentState, runtime,
             )
 
             async for chunk in stream:
+                # 🔥 应用层取消检查：每 chunk 检测，提前终止 LLM 流（配合 task.cancel 传输层）
+                if get_cancellation_manager().is_cancelled(session_id):
+                    logger.info(f"⏹️ LLM 流取消: session={session_id}, round={round_num + 1}")
+                    await stream.aclose()
+                    response = llm._stream_result
+                    break
+
                 if chunk.startswith("#reasoning"):
                     reasoning_text = chunk[10:]
                     reasoning_buffer += reasoning_text
-                    # 缓冲区超过阈值时 flush 推送（保证流式实时性，同时避免碎片化）
-                    if len(reasoning_buffer) > 20 or '\n' in reasoning_text:
-                        await push_content(f"\n*[思考]{reasoning_buffer}*\n", is_streaming=True)
+                    # 仅当累积到较大阈值时 flush（保证流式实时性，同时避免碎片化）
+                    if len(reasoning_buffer) >= REASONING_FLUSH_CHARS:
+                        await push_thought(reasoning_buffer, is_streaming=True)
                         reasoning_buffer = ""
                 elif chunk.startswith("#content"):
-                    # content 开始 → flush 剩余推理文本
+                    # content 开始 → flush 剩余推理文本（独立 thought 通道）
                     if reasoning_buffer:
-                        await push_content(f"\n*[思考]{reasoning_buffer}*\n", is_streaming=True)
+                        await push_thought(reasoning_buffer, is_streaming=True)
                         reasoning_buffer = ""
                     round_content += chunk[8:]
+
+            if get_cancellation_manager().is_cancelled(session_id):
+                logger.info(f"⏹️ 本轮已取消: session={session_id}")
+                break
 
             response = llm._stream_result
         except Exception as e:
@@ -643,6 +657,11 @@ async def agent_node(state: AgentState, runtime,
                 parallel_tasks.append((i, tc.name, tc.arguments, tc.id))
 
             if parallel_tasks:
+                # 🔥 取消检查：取消后不再执行工具（避免残留副作用）
+                if get_cancellation_manager().is_cancelled(session_id):
+                    logger.info(f"⏹️ 取消后跳过工具执行: session={session_id}")
+                    break
+
                 # 并行执行所有非 ask_user 工具
                 results = await asyncio.gather(*[
                     _execute_tool(name, args)
@@ -821,16 +840,16 @@ async def agent_node(state: AgentState, runtime,
             async for chunk in stream:
                 if chunk.startswith("#content"):
                     if _reasoning_buf:
-                        await push_content(f"\n*{_reasoning_buf}*\n")
+                        await push_thought(_reasoning_buf)
                         _reasoning_buf = ""
                     await push_content(chunk[8:], is_streaming=True)
                 elif chunk.startswith("#reasoning"):
                     _reasoning_buf += chunk[10:]
-                    if len(_reasoning_buf) > 20 or '\n' in chunk[10:]:
-                        await push_content(f"\n*[思考]{_reasoning_buf}*\n")
+                    if len(_reasoning_buf) >= REASONING_FLUSH_CHARS:
+                        await push_thought(_reasoning_buf)
                         _reasoning_buf = ""
             if _reasoning_buf:
-                await push_content(f"\n*[思考]{_reasoning_buf}*\n")
+                await push_thought(_reasoning_buf)
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
 

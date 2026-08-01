@@ -382,6 +382,14 @@ async def sse_event_generator(
         tracker = get_token_tracker()
         tracker.start_session(session_id)
 
+        # 🔥 取消接线：创建取消令牌 + 注册当前 Task
+        #    取消端点 set Event（应用层） + task.cancel()（传输层，终止 LLM 生成）
+        from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+        cancel_mgr = get_cancellation_manager()
+        cancel_mgr.create_token(session_id)
+        cancel_mgr.register_task(session_id, asyncio.current_task())
+        logger.info(f"🛠️ 取消令牌已创建: {session_id}")
+
         # 🔥 初始化 Checkpointer（如尚未初始化）
         runtime = get_runtime()
         project_path = pc.get_project_path()
@@ -395,6 +403,11 @@ async def sse_event_generator(
             context_data=context_data,
             user_id=user_id,
         ):
+            # 应用层取消检查：快速响应（不等 task.cancel 传播）
+            if cancel_mgr.is_cancelled(session_id):
+                logger.info(f"⏹️ SSE 已取消，提前结束: {session_id}")
+                break
+
             # 解析事件收集数据（用于后续 Token 统计等）
             try:
                 lines = sse_message.strip().split('\n')
@@ -410,6 +423,16 @@ async def sse_event_generator(
                     content_chunk = event_data.get("content", "")
                     if content_chunk:
                         collected_events["content"] += content_chunk
+                elif event_type == 'thought' and event_data:
+                    # 🔥 推理过程独立通道：收集进 logs（不混入 content 历史，避免污染下一轮上下文）
+                    thought_text = event_data.get("content", "")
+                    if thought_text:
+                        collected_events["logs"].append({
+                            "id": f"thought_{len(collected_events['logs'])}",
+                            "log_type": "thought",
+                            "content": thought_text,
+                            "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
+                        })
                 elif event_type == 'log' and event_data:
                     log_meta = event_data.get("metadata", {})
                     collected_events["logs"].append({
@@ -539,6 +562,13 @@ async def sse_event_generator(
         yield format_sse_message(error_event)
     
     finally:
+        # 🔥 清理取消令牌（正常结束/取消/异常统一清理）
+        try:
+            from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+            get_cancellation_manager().cleanup(session_id)
+        except Exception:
+            pass
+
         # 🔥 清理 session_id ContextVar
         from app.llm.token_tracker import clear_current_session
         clear_current_session()

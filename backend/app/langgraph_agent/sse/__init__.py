@@ -16,6 +16,7 @@ from app.langgraph_agent.sse.service import (
     get_sse_queue,
     reset_sse_queue,
     push_content,
+    push_thought,
     push_done,
     push_error,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "get_sse_queue",
     "reset_sse_queue",
     "push_content",
+    "push_thought",
     "push_done",
     "push_error",
 ]

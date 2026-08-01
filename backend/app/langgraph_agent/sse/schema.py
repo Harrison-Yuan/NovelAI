@@ -2,7 +2,12 @@
 SSE 事件统一协议定义 — 精简版
 
 设计哲学：工具调用退化为底层数据事件，用户和模型始终处于单线程流畅对话中。
-只保留 content / done / error 三种事件类型，所有工具调用、元数据作为 content 事件的内嵌字段。
+事件类型：
+- content: 最终回复正文（用户可见，流式追加）
+- thought: 模型推理过程（独立通道，前端折叠展示，不混入正文）
+- done: 会话结束标记
+推理与回复在协议层分离（对齐 Anthropic thinking block / DeepSeek reasoning_content 最佳实践），
+前端按事件类型渲染，不做文本正则反解。
 """
 
 from typing import Dict, Any, List, Optional, Literal
@@ -13,7 +18,8 @@ from datetime import datetime
 # ==================== 事件类型定义 ====================
 
 EventType = Literal[
-    "content",         # 统一内容流（含工具调用信息、元数据等内嵌字段）
+    "content",         # 最终回复正文（流式追加）
+    "thought",         # 模型推理过程（独立通道）
     "done",            # ✅ 会话结束标记
 ]
 
@@ -22,7 +28,7 @@ EventType = Literal[
 
 class SSEEvent(BaseModel):
     type: EventType
-    content: str = Field(..., description="用户看到的文本内容（流式追加）")
+    content: str = Field(..., description="事件内容（正文流式追加 / 推理文本）")
     is_streaming: bool = Field(True, description="是否正在流式推送")
     is_final: bool = Field(False, description="是否为最后一块")
 
@@ -76,7 +82,7 @@ class SSEEventBuilder:
         stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
     ) -> SSEEvent:
-        """构建统一内容事件"""
+        """构建正文内容事件"""
         return SSEEvent(
             type="content",
             content=content,
@@ -85,6 +91,22 @@ class SSEEventBuilder:
             called_tools=called_tools or None,
             actions=actions or None,
             stats=stats or None,
+            session_id=session_id,
+        )
+
+    @staticmethod
+    def thought(
+        content: str,
+        is_streaming: bool = True,
+        is_final: bool = False,
+        session_id: Optional[str] = None,
+    ) -> SSEEvent:
+        """构建推理过程事件（独立通道，不混入正文）"""
+        return SSEEvent(
+            type="thought",
+            content=content,
+            is_streaming=is_streaming,
+            is_final=is_final,
             session_id=session_id,
         )
 
