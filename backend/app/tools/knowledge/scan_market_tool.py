@@ -272,7 +272,15 @@ def _build_scan_report(
         "接受一个参数：search_results（WebSearch 返回的文本），自动从中提取结构化榜单数据并生成选题决策。"
         "使用方式：1) 先用 WebSearch 搜索各平台榜单关键词 2) 将搜索结果传给 scan_market 整理分析"
     ),
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "search_results", "type": "string",
+         "description": "WebSearch 返回的原始文本（可选，不传则返回搜索框架）", "required": False},
+        {"name": "target_platform", "type": "string",
+         "description": "目标平台（qidian/fanqie/jjwxc/zhihu）", "required": False},
+        {"name": "genre_hint", "type": "string",
+         "description": "题材提示", "required": False},
+    ],
 )
 async def scan_market(
     search_results: Optional[str] = None,

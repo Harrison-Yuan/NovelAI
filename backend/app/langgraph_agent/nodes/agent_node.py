@@ -13,11 +13,11 @@ from typing import Dict, Any, Optional, List
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.langgraph_agent.state import AgentState, update_core
-from app.langgraph_agent.token_budget import get_supervisor_model, get_worker_model
+from app.langgraph_agent.token_budget import get_worker_model
 from app.tools.registry import get_tool_registry
 from app.tools.atomic.ask_user_tool import set_ask_user_callback
 from app.langgraph_agent.sse import push_content
-from app.langgraph_agent.message_compactor import compact_or_handoff, truncate_tool_result, reset_compactor_state, get_compactor_state
+from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -32,57 +32,17 @@ MAX_TOOL_ROUNDS = 20
 # 实现前缀缓存与集中管理的平衡
 
 
-def _build_dynamic_context(state: AgentState, context_needs: Optional[list[str]] = None) -> str:
+def _build_dynamic_context(state: AgentState) -> str:
     """构建动态上下文（每次请求变化的部分，放在 user turn 中）
 
-    包含：章节信息 / 当前上下文 / 会话记忆 / 长期记忆 / 叙事追踪
-    与 static system prompt 分离，确保 DeepSeek 前缀缓存命中
-
-    通过 Prompt Registry 的 build_context_sections 构建，
-    确保上下文段可注册、可插拔、且有 ContextPolicy 控制。
-
-    🔥 Intent-Aware: 当 Intent Parser 提供了 context_needs 时，
-    只加载需要的上下文段，避免不必要的 token 消耗。无 filter 时全量加载。
-
-    Args:
-        state: AgentState
-        context_needs: Intent Parser 输出的上下文需求标签，
-            只加载匹配的 section。None 表示全量加载。
-
-    Returns:
-        拼接后的上下文文本
+    只注入最小锚点（用户当前打开的章节 + 作品类型），让 LLM 知道
+    "小说写到哪"。其余信息（L1 摘要/大纲/角色状态/叙事追踪/创作记忆）
+    一律按需读取——对齐 Claude Code/trae：干净上下文 + LLM 用工具
+    按需拉取，避免业务状态淹没对话本身。
     """
     from app.prompt_registry import build_context_sections
 
-    # context_needs → section_id 映射
-    NEED_TO_SECTION = {
-        "chapter_latest": "chapter_context",
-        "character_state": "character_state",
-        "plot_phase": "plot_phase",
-        "recent_summaries": "recent_summaries",
-        "outline_context": "outline_context",
-        "session_history": "session_memory",
-        "memory_context": "long_term_memory",
-    }
-
-    if context_needs:
-        # Intent 驱动：只加载命中的上下文段
-        optional = list(set(
-            NEED_TO_SECTION[n] for n in context_needs
-            if n in NEED_TO_SECTION
-        ))
-    else:
-        # 无 Intent 时全量加载（向后兼容）
-        optional = [
-            "chapter_context",
-            "character_state",
-            "plot_phase",
-            "recent_summaries",
-            "outline_context",
-            "current_context",
-            "session_memory",
-            "long_term_memory",
-        ]
+    optional = ["current_context"]
 
     context_text, _section_map, _dropped = build_context_sections(
         state=state,
@@ -181,43 +141,6 @@ def _fallback_system_prompt(state: AgentState) -> str:
         pass
 
     return static
-
-
-def _select_model_by_intent(task_type: str) -> str:
-    """根据 Intent Parser 的 task_type 选择模型
-
-    🔥 2026 最佳实践：由结构化意图驱动模型选择，
-    取代旧的 keyword 匹配逻辑。task_type 来自 Intent Parser 输出。
-
-    Pro 模型（质量优先）：涉及创作的 task_type
-    Flash 模型（速度优先）：查询/分析类
-    """
-    creative_types = {
-        "chapter_write", "chapter_rewrite", "chapter_edit",
-        "chapter_continue", "short_story", "reverse_import",
-    }
-    if task_type in creative_types:
-        return get_supervisor_model()
-    return get_worker_model()
-
-
-def _select_model(instruction: str, intent: Optional[Dict[str, Any]] = None) -> str:
-    """选择模型：Intent Parser 优先，keyword 降级
-
-    Args:
-        instruction: 用户输入（降级时使用）
-        intent: Intent Parser 输出的结构化意图（优先使用）
-
-    Returns:
-        模型名称
-    """
-    if intent and intent.get("task_type"):
-        return _select_model_by_intent(intent["task_type"])
-    # 降级：无 Intent 时用 keyword 匹配（向后兼容）
-    creative_keywords = ["续写", "重写", "写", "润色", "生成", "创作", "修改", "改", "扩写"]
-    if any(kw in instruction for kw in creative_keywords):
-        return get_supervisor_model()
-    return get_worker_model()
 
 
 def _tools_to_openai_schema() -> list:
@@ -322,12 +245,18 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
             content = data.get("content", "")
             if content and isinstance(content, str) and content.strip():
                 clen = len(content)
-                if clen > 3000:
-                    head = content[:1500]
-                    tail = content[-1500:]
-                    lines.append(f"{head}\n\n... [中间省略 {clen - 3000} 字符] ...\n\n{tail}")
+                # 🔥 完整透传：正常章节（≤8000 字符）不截断，完整进入对话历史。
+                # 历史中的原文信息完整 → LLM 可直接复用（配合 [历史复用] 规则），
+                # 减少重复读取。仅超大内容对称截断兜底，防止单条消息过大。
+                if clen > 8000:
+                    half = 4000
+                    head = content[:half]
+                    tail = content[-half:]
+                    lines.append(
+                        f"{head}\n\n... [中间省略 {clen - 8000} 字符] ...\n\n{tail}"
+                    )
                 else:
-                    lines.append(truncate_tool_result(content))
+                    lines.append(content)
 
         return "\n".join(lines)
     except Exception as e:
@@ -597,59 +526,16 @@ async def agent_node(state: AgentState, runtime,
 
     conversation_history = core.get("conversation_history", [])
 
-    # 0. 🔥 延续性检测：判断用户输入是否为上一轮输出的延续（如选择方案）
-    # 2026 最佳实践：在 Intent Parser 之前，先判断是否是延续性对话，
-    # 避免将"方案A"这种选择解析为独立的新任务。
-    from app.langgraph_agent.nodes.continuation import (
-        detect_continuation,
-        resolve_continuation_input,
-    )
-    continuation = detect_continuation(user_input, conversation_history)
-    if continuation:
-        # 延续对话：跳过 Intent Parser，直接从历史上下文中解析意图
-        logger.info(f"🔄 延续对话: {continuation.type} → {continuation.resolved}")
-        core["intent"] = {
-            "task_type": continuation.task_type,
-            "target_chapter": None,
-            "complexity": "simple",
-            "tone": "",
-            "context_needs": continuation.context_needs or [],
-            "summary": continuation.summary,
-            "warnings": [],
-            "confidence": 0.9,
-        }
-        # 使用解析后的输入（已注入历史上下文）
-        enriched_user_input = resolve_continuation_input(user_input, continuation)
-    else:
-        # 1. 🔥 Intent Parser（轻量启发式，零 LLM 调用）
-        # 只用于模型选择 + 上下文段加载，主 LLM 自己理解对话
-        from app.langgraph_agent.intent_parser import parse_intent
-        intent = parse_intent(user_input, state)
-        core["intent"] = {
-            "task_type": intent.task_type,
-            "target_chapter": intent.target_chapter,
-            "complexity": intent.complexity,
-            "tone": intent.tone,
-            "context_needs": intent.context_needs,
-            "summary": intent.summary,
-            "warnings": intent.warnings,
-            "confidence": intent.confidence,
-        }
-        if intent.warnings:
-            for w in intent.warnings:
-                await push_content(f"\n*⚠️ {w}*\n")
-        logger.info(f"🧠 Intent: {intent.task_type} | {intent.complexity} | needs={intent.context_needs}")
-        enriched_user_input = user_input
-
-    # 2. 根据意图选择模型
-    model = _select_model(user_input, intent=core["intent"])
-    logger.info(f"🤖 Agent 模型: {model} (task_type={core['intent']['task_type']})")
+    # 🔥 不做意图/延续识别，统一使用 Flash 模型——完整对话历史已让 LLM
+    # 自己理解任务（对齐 Cursor/Claude Code：完整消息链 + LLM 自主判断）。
+    model = get_worker_model()
+    logger.info(f"🤖 Agent 模型: {model}")
     llm = get_llm_provider(model)
 
-    # 3. 构建消息
+    # 构建消息
     static_system = _build_system_prompt(state)
-    # Intent-aware: 只加载 context_needs 需要的上下文段
-    dynamic_context = _build_dynamic_context(state, core["intent"].get("context_needs"))
+    # 动态上下文全量加载（位于 history 之后，不破坏前缀缓存）
+    dynamic_context = _build_dynamic_context(state)
 
     # 🔥 消息构建：支持两种模式
     #   1. 正常模式：通过 build_messages_for_deepseek 构建（含 system/context/history）
@@ -669,7 +555,7 @@ async def agent_node(state: AgentState, runtime,
         messages = build_messages_for_deepseek(
             static_system=static_system,
             dynamic_user_context=dynamic_context,
-            user_input=enriched_user_input,
+            user_input=user_input,
             history=conversation_history,
         )
 

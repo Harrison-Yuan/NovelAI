@@ -8,12 +8,7 @@ Token 参数统一配置（唯一数据源：app.core.llm_config）
 from app.core.llm_config import llm_config, LLMModel
 
 # ==================== 模型分层 ====================
-# Supervisor 用强推理模型（路由决策），Worker 用性价比模型（内容生成/检索）
-
-def get_supervisor_model() -> str:
-    """Supervisor 层模型：V4 Pro（决策质量优先）"""
-    return llm_config.SUPERVISOR_MODEL
-
+# 单核 Agent 统一使用 Flash 模型（V4 Flash），完整对话历史让 LLM 自主判断任务。
 
 def get_worker_model() -> str:
     """Worker 层模型：V4 Flash（吞吐量优先）"""

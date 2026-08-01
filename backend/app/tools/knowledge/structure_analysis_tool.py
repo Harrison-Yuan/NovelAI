@@ -307,7 +307,11 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
         "一次调用即可分析整本书或指定章节范围，无需逐章读取 L1。"
         "调用前确保目标章节的 L1 数据已提取（如缺失会自动触发提取）。"
     ),
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "chapter_range", "type": "string",
+         "description": "章节范围（如 '1-30'），不指定则分析全部章节", "required": False},
+    ],
 )
 async def analyze_structure(
     chapter_range: Optional[str] = None,

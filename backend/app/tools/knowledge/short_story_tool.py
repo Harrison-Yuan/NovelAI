@@ -32,7 +32,13 @@ STORY_TYPE_GUIDE = {
         "用于短篇场景，与长篇写作工具分离。"
         "引导Agent按短篇特有的单曲线结构、密集节奏、情绪标记系统进行创作。"
     ),
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "story_type", "type": "string",
+         "description": "短篇类型（如 知乎盐言/番茄短篇/普通短篇）", "required": False},
+        {"name": "word_count_target", "type": "integer",
+         "description": "目标字数", "required": False},
+    ],
 )
 async def write_short_story(
     story_type: Optional[str] = None,

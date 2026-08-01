@@ -168,7 +168,11 @@ async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data:
         "用于作者已有半成品小说，需要Agent理解现有内容后从下一章续写。"
         "调用后Agent将获得所有章节的结构化理解，可以无缝继续创作。"
     ),
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "chapter_range", "type": "string",
+         "description": "章节范围（如 '1-30'），不指定则扫描全部章节", "required": False},
+    ],
 )
 async def reverse_import(
     chapter_range: Optional[str] = None,

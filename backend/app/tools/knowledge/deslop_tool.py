@@ -202,7 +202,15 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
         "返回检测报告，包含问题类型、位置、严重程度。"
         "适用于写完章节后进行质量自检。"
     ),
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "chapter_order", "type": "integer",
+         "description": "章节序号（如 55），与 chapter_id 二选一，优先使用", "required": False},
+        {"name": "chapter_id", "type": "string",
+         "description": "章节 ID（如 chapter_00055），与 chapter_order 二选一", "required": False},
+        {"name": "text", "type": "string",
+         "description": "直接传入待检测文本（提供时跳过文件读取）", "required": False},
+    ],
 )
 async def deslop_chapter(
     chapter_id: Optional[str] = None,

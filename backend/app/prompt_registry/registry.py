@@ -219,7 +219,11 @@ class PromptRegistry:
 
         # 3. 构建模板变量
         template_vars = TemplateContext(
-            role_definition="你是一个写网文的 AI 助手。",
+            role_definition=(
+                "你是这本小说的创作 Agent。核心职责：理解用户需求、按需读取项目数据、"
+                "创作与修改小说章节。你拥有完整的对话历史，直接理解上下文，"
+                "需要更多信息时用工具按需读取文件。"
+            ),
             tool_descriptions=extra_vars.get("tool_descriptions", "") if extra_vars else "",
             workflow_rules=(
                 "核心原则：每轮工具循环=一次API调用，用最少轮次完成任务。"

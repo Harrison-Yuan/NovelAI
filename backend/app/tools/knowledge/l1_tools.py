@@ -262,7 +262,13 @@ def _format_item(item: dict, data_type: Optional[str]) -> str:
 @tool(
     name="extract_chapter_l1",
     description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
-    category=ToolCategory.INSPECT
+    category=ToolCategory.INSPECT,
+    parameters=[
+        {"name": "chapter_order", "type": "integer",
+         "description": "章节序号（如 55），与 chapter_id 二选一，优先使用", "required": False},
+        {"name": "chapter_id", "type": "string",
+         "description": "章节 ID（如 chapter_00055），与 chapter_order 二选一", "required": False},
+    ],
 )
 async def extract_chapter_l1(
     chapter_id: Optional[str] = None,
