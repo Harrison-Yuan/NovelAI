@@ -26,7 +26,6 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "query_relationships": {WorkerRole.AGENT},
     "query_events": {WorkerRole.AGENT},
     "query_conflicts": {WorkerRole.AGENT},
-    "query_chapter_l1_data": {WorkerRole.AGENT},
     "llm_answer": {WorkerRole.AGENT},
     "search_chapters_semantic": {WorkerRole.AGENT},
     "search_entities_events": {WorkerRole.AGENT},
