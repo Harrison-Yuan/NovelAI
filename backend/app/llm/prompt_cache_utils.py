@@ -102,7 +102,12 @@ def build_messages_for_deepseek(
     if history:
         for msg in reversed(history):
             if msg.get("role") == "assistant" and (msg.get("content") or "").strip():
-                _last_reply = msg["content"]
+                content = msg["content"]
+                # 🔥 跳过工具执行摘要（⚙️ 前缀）：锚点必须指向 agent 的实质性
+                # 回复/提议，否则用户指代（"需要/第二项"）会误绑到工具记录。
+                if content.startswith("⚙️"):
+                    continue
+                _last_reply = content
                 break
     if _last_reply:
         anchor = _last_reply if len(_last_reply) <= 1200 else _last_reply[:1200] + "…"

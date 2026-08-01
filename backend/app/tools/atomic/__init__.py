@@ -14,6 +14,7 @@ from app.tools.atomic.file_tools import (
     edit_file_tool,
 )
 from app.tools.atomic.search_tool import search_tool
+from app.tools.atomic.task_done_tool import task_done_tool
 
 __all__ = [
     "glob_tool",
@@ -22,4 +23,5 @@ __all__ = [
     "write_file_tool",
     "edit_file_tool",
     "search_tool",
+    "task_done_tool",
 ]

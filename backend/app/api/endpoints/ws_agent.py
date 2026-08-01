@@ -20,7 +20,6 @@ from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
 from app.tools.registry import get_tool_registry
 from app.core.timezone import isoformat
-from app.langgraph_agent.task_state_manager import get_task_state_manager
 
 logger = get_logger(__name__)
 
@@ -54,62 +53,6 @@ class SessionLockManager:
 session_lock_manager = SessionLockManager()
 
 router = APIRouter()
-
-
-@router.get("/task-status/{session_id}")
-async def get_task_status(
-    session_id: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取指定 session 的任务状态
-
-    前端重连后可主动 poll 一次获取当前 phase，
-    而不必依赖 SSE 历史。
-    """
-    task_mgr = get_task_state_manager()
-    record = await task_mgr.get_dict(session_id)
-    if record is None:
-        return {"session_id": session_id, "phase": "idle", "awaiting_input": False}
-    return record
-
-
-@router.get("/task-events/{session_id}")
-async def get_task_events(
-    session_id: str,
-    limit: int = Query(50, description="返回事件数量"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取指定 session 的任务事件日志
-    
-    🔥 新版：从 checkpoint 读取事件日志（事件溯源）
-    """
-    try:
-        from app.langgraph_agent.checkpointer import SqliteCheckpointer
-        from app.services.project.project_context import project_context as _pc
-        from app.services.summary.storage_config import StorageConfig as _sc
-        pp = _pc.get_project_path()
-        if not pp:
-            return {"session_id": session_id, "events": []}
-        checkpointer = SqliteCheckpointer(_sc.get_checkpoint_db_path(pp))
-        state = await checkpointer.load(session_id)
-
-        if state is None:
-            return {"session_id": session_id, "events": []}
-
-        core = state.get("core", {})
-        events = core.get("events", [])
-        
-        # 返回最近 N 条事件
-        return {
-            "session_id": session_id,
-            "events": events[-limit:] if len(events) > limit else events,
-            "total_count": len(events),
-        }
-    except Exception as e:
-        logger.error(f"❌ 获取事件日志失败: {e}", exc_info=True)
-        return {"session_id": session_id, "events": [], "error": str(e)}
 
 
 @router.get("/chat/history")
@@ -362,7 +305,6 @@ async def sse_event_generator(
     4. AgentRuntime.run() 返回 AsyncGenerator[SSE messages]
     """
     from app.langgraph_agent.runtime import get_runtime
-    from app.services.project.project_context import project_context as pc
 
     collected_events = {
         "content": "",
@@ -390,13 +332,8 @@ async def sse_event_generator(
         cancel_mgr.register_task(session_id, asyncio.current_task())
         logger.info(f"🛠️ 取消令牌已创建: {session_id}")
 
-        # 🔥 初始化 Checkpointer（如尚未初始化）
+        # 🔥 通过 AgentRuntime 执行（完整生命周期：状态创建 → 上下文恢复 → agent_node → SSE）
         runtime = get_runtime()
-        project_path = pc.get_project_path()
-        if project_path:
-            await runtime.initialize(project_path)
-
-        # 🔥 通过 AgentRuntime 执行（完整生命周期：状态创建/恢复 → agent_node → SSE）
         async for sse_message in runtime.run(
             user_input=user_input,
             session_id=session_id,
@@ -455,11 +392,6 @@ async def sse_event_generator(
             yield sse_message
 
         logger.info(f"✅ SSE 流结束: session={session_id}")
-        
-        # 🔥 TaskStateManager: 标记完成
-        from app.langgraph_agent.task_state_manager import get_task_state_manager
-        task_mgr = get_task_state_manager()
-        task_mgr.set_completed(session_id)
         
         # 🔥 从 token_tracker 获取 Token 统计
         try:
@@ -846,7 +778,7 @@ async def rollback_to_version(
     }
     """
     try:
-        # 版本回滚功能已移除（LangGraph checkpoint 已替换为 SqliteCheckpointer）
+        # 版本回滚功能已移除（checkpoint 已整体退役，历史由聊天文件承载）
         raise HTTPException(status_code=410, detail="版本回滚功能已移除")
 
         logger.info(f"🔄 回滚到版本: {session_id} -> {checkpoint_id}")
@@ -895,7 +827,7 @@ async def create_savepoint(
         if not name:
             raise HTTPException(status_code=400, detail="保存点名称不能为空")
 
-        # 保存点功能已移除（LangGraph checkpoint 已替换为 SqliteCheckpointer）
+        # 保存点功能已移除（checkpoint 已整体退役）
         raise HTTPException(status_code=410, detail="保存点功能已移除")
 
         logger.info(f"💾 创建保存点: {session_id} -> {name}")

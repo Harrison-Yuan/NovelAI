@@ -18,12 +18,17 @@ from app.tools.registry import get_tool_registry
 from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+from app.langgraph_agent.trajectory_recorder import set_current_recorder
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-# 最大工具调用轮次
+# 最大工具调用轮次（安全网，非主出口——主出口是 task_done 显式完成 / 最终回答）
 MAX_TOOL_ROUNDS = 20
+
+# 🔥 空转防护上限：LLM 连续"无工具调用且无内容输出"的引导次数。
+# 超过后自动终止（Loop Engineering 分层退出：无进展检测 > 硬性轮次上限）
+NO_PROGRESS_LIMIT = 2
 
 # 🔥 System Prompt 由 Prompt Registry 统一管理
 # 模板位置: prompt_registry/prompts/agent/agent_system.yaml
@@ -101,7 +106,8 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
         "- scan_market(...): 扫榜分析市场趋势\n"
         "- write_short_story(...): 触发短篇写作流程\n"
-        "- analyze_structure(chapter_range): 跨章节聚合分析\n\n"
+        "- analyze_structure(chapter_range): 跨章节聚合分析\n"
+        "- task_done(summary): 完成后调用,宣告本轮结束\n\n"
         "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
         "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
         "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
@@ -117,41 +123,75 @@ def _fallback_system_prompt(state: AgentState) -> str:
 
 
 def _tools_to_openai_schema() -> list:
-    """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
+    """将已注册的工具转为 OpenAI function calling schema
+
+    🔥 注册表即事实源：直接遍历 registry.list_tools()，不再硬编码工具白名单。
+    新增工具经 loader.auto_load_tools() 注册后自动暴露给 LLM，无需改动本文件。
+    """
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "deslop_chapter", "reverse_import", "scan_market", "write_short_story", "analyze_structure"}
-    schemas = []
-    for name in atomic_names:
-        tool = registry.get(name)
-        if tool:
-            schemas.append(tool.to_schema())
-    return schemas
+    return [tool.to_schema() for tool in registry.list_tools() if tool.function]
 
 
-# 🔥 Prompt Caching: 工具 Schema 预计算（静态，每次请求完全相同）
-# stream_chat_with_tools 的 tools 参数也会被 DeepSeek 前缀缓存
-_TOOL_SCHEMAS: list = []
+def _tools_signature(registry) -> str:
+    """工具集签名：工具名/描述/参数任一变化都会改变签名（用于缓存失效判断）"""
+    import hashlib
+    parts = [
+        f"{t.name}|{t.description}|"
+        f"{','.join(f'{p.name}:{p.type.value}:{p.required}' for p in t.parameters)}"
+        for t in registry.list_tools()
+    ]
+    return hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()
+
+
+# 🔥 Prompt Caching: 工具 Schema 预计算（静态时每次请求完全相同，命中前缀缓存）。
+# 注册表变化（新增/修改工具）时签名失效自动重建，兼顾缓存收益与动态扩展。
+_TOOL_SCHEMA_CACHE: Dict[str, Any] = {"signature": None, "schemas": []}
 
 def _get_tool_schemas() -> list:
-    """获取工具 Schema（首次调用时初始化，后续复用静态缓存）"""
-    global _TOOL_SCHEMAS
-    if _TOOL_SCHEMAS:
-        return _TOOL_SCHEMAS
-    _TOOL_SCHEMAS = _tools_to_openai_schema()
-    if _TOOL_SCHEMAS:
-        logger.info(f"🔧 工具 Schema 已初始化: {len(_TOOL_SCHEMAS)} 个工具")
-    return _TOOL_SCHEMAS
+    """获取工具 Schema（签名缓存：注册表变化时自动重建）"""
+    registry = get_tool_registry()
+    sig = _tools_signature(registry)
+    cache = _TOOL_SCHEMA_CACHE
+    if cache["signature"] != sig or not cache["schemas"]:
+        cache["signature"] = sig
+        cache["schemas"] = _tools_to_openai_schema()
+        logger.info(f"🔧 工具 Schema 已构建: {len(cache['schemas'])} 个工具")
+    return cache["schemas"]
+
+
+def _get_trajectory_recorder():
+    """惰性获取轨迹记录器（基于当前项目路径；未打开项目时返回 None）
+
+    每次 agent_node 调用创建一个新轨迹文件，对应一次对话轮次的完整执行档案。
+    """
+    try:
+        from app.services.project.project_context import project_context
+        from app.services.summary.storage_config import StorageConfig
+        from app.langgraph_agent.trajectory_recorder import TrajectoryRecorder
+
+        pp = project_context.get_project_path()
+        if not pp:
+            return None
+        traj_dir = StorageConfig.get_project_storage_dir(pp) / "agent" / "trajectories"
+        return TrajectoryRecorder(traj_dir)
+    except Exception as e:
+        logger.debug(f"轨迹记录器初始化失败: {e}")
+        return None
 
 
 async def _execute_tool(tool_name: str, arguments: dict) -> str:
-    """执行工具并返回格式化结果"""
+    """执行工具并返回格式化结果
+
+    🔥 统一走 registry.execute()：恢复审批检查 + 工具执行追踪（tracing）。
+    之前直接 tool.execute() 绕过了 registry 的审批/追踪层，导致
+    approval_required 与工具执行统计失效。
+    """
     registry = get_tool_registry()
-    tool = registry.get(tool_name)
-    if not tool:
+    if not registry.get(tool_name):
         return f"错误: 工具 '{tool_name}' 不存在"
 
     try:
-        result = await tool.execute(**arguments)
+        result = await registry.execute(tool_name, arguments)
 
         # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
         if not result.success:
@@ -248,6 +288,7 @@ def _format_tool_display(tool_name: str, args: dict) -> str:
         "glob": lambda a: f"🔍 查找文件: {a.get('pattern', '?')}",
         "grep": lambda a: f"🔎 搜索文本: \"{_trunc(a.get('pattern', ''), 40)}\"",
         "search": lambda a: f"🧠 语义搜索: \"{_trunc(a.get('query', ''), 50)}\"",
+        "task_done": lambda a: "🏁 任务完成",
     }
     fn = displays.get(tool_name)
     return fn(args) if fn else f"🔧 {tool_name}"
@@ -266,6 +307,57 @@ def _format_result_summary(result_text: str) -> str:
 
 def _trunc(s: str, n: int) -> str:
     return s[:n-1] + "…" if len(s) > n else s
+
+
+def _get_written_chapter_files(tool_calls_log: list) -> list:
+    """从工具调用日志中提取本轮写入/编辑过的章节文件（相对路径，去重）"""
+    files = []
+    for tc in tool_calls_log:
+        if tc.get("name") not in ("write_file", "edit_file"):
+            continue
+        fp = tc.get("args", {}).get("file_path", "")
+        if "chapters/chapter_" in fp and fp not in files:
+            files.append(fp)
+    return files
+
+
+def _verify_chapter_files(files: list) -> list:
+    """校验章节文件是否存在且非空，返回未通过校验的文件列表"""
+    from pathlib import Path
+    from app.services.project.project_context import project_context
+
+    pp = project_context.get_project_path()
+    if not pp:
+        return files
+    project_root = Path(pp).resolve()
+    missing = []
+    for fp in files:
+        resolved = (project_root / fp).resolve()
+        try:
+            resolved.relative_to(project_root)
+        except ValueError:
+            missing.append(fp)
+            continue
+        if not resolved.exists() or not resolved.read_text(encoding="utf-8").strip():
+            missing.append(fp)
+    return missing
+
+
+def _build_tool_reflection(tool_name: str, error_text: str) -> str:
+    """构建工具失败反思消息（对齐 trae-agent 的 REFLECTING 步骤）
+
+    以 ⚠️[reflection] 前缀标记，_build_conversation_history 会过滤该前缀，
+    反思只作用于当前工具循环，不污染跨轮对话历史。
+    """
+    first_line = (error_text or "").strip().split('\n')[0][:200]
+    return (
+        f"⚠️[reflection] 工具 {tool_name} 执行失败：{first_line}\n"
+        "请分析失败原因后选择修正动作：\n"
+        "1. 参数问题 → 修正参数后重试\n"
+        "2. 资源不存在 → 先用 read_file/glob 确认正确路径\n"
+        "3. 状态冲突 → 读取目标文件确认当前内容后再操作\n"
+        "不要重复完全相同的失败调用。"
+    )
 
 
 def _apply_result_grading(results: list) -> None:
@@ -453,17 +545,46 @@ def _build_conversation_history(
     conversation_history: list,
     user_input: str,
     this_turn_messages: list,
+    tool_calls_log: Optional[list] = None,
 ) -> list:
-    """构建对话历史：追加用户输入 + 本轮原始 assistant/tool 消息
+    """构建对话历史：用户输入 + 实质 assistant 回答 + 工具执行摘要
 
-    不压缩 1:1，透传原始消息链（对标 Cursor/Claude Code 实践），
-    LLM 通过 role 语义自然理解对话上下文。
-    仅 L2 压缩在超 token 预算时做摘要化处理。
+    🔥 2026 最佳实践（对齐 Claude Code）——根治"工具结果污染对话历史"：
+    - 工具轮次的中间消息（assistant 的思考+tool_calls / tool 完整结果 / 过渡文本）
+      **不进入历史**：reasoning 与调用格式对下一轮对话无语义价值，且占大量 token，
+      稀释关键对话信息 → 答非所问。剥离后消息链无 tool_calls → 无 DeepSeek 400 风险。
+    - 工具执行痕迹用一行摘要替代（工具名 + 结果摘要），保留"本轮做了什么"的关键信息；
+      工具细节按需重读（对齐 refs/rules 按需读取原则），不全文驻留历史。
+    - 仅保留：user 输入 + assistant 实质性回答（_is_substantive 过滤过渡文本）。
     """
     new_history = list(conversation_history)
     new_history.append({"role": "user", "content": user_input})
+
     for msg in this_turn_messages:
-        new_history.append(_normalize_message(msg))
+        if isinstance(msg, dict):
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            has_tool_calls = bool(msg.get("tool_calls"))
+        else:
+            role = getattr(msg, "role", "user")
+            content = getattr(msg, "content", "")
+            has_tool_calls = bool(getattr(msg, "tool_calls", None))
+        # 仅保留 assistant 实质性回答（无 tool_calls、内容非过渡性、非反思信号）
+        if role == "assistant" and not has_tool_calls and _is_substantive(content):
+            if content.startswith("⚠️[reflection]"):
+                continue  # 反思消息是工具循环内部信号，不进跨轮历史
+            new_history.append(_normalize_message(msg))
+        # user / tool / assistant(工具轮+思考) / 过渡文本 → 不进入历史
+
+    # 工具执行摘要（保留"做了什么"的关键痕迹）
+    if tool_calls_log:
+        for tc in tool_calls_log:
+            summary = (tc.get("summary") or "执行完成")[:120]
+            new_history.append({
+                "role": "assistant",
+                "content": f"⚙️ 工具 {tc.get('name', '?')}: {summary}",
+            })
+
     return new_history
 
 
@@ -492,11 +613,21 @@ async def agent_node(state: AgentState, runtime,
 
     conversation_history = core.get("conversation_history", [])
 
+    # 🔥 空转防护计数（连续"无输出无工具"轮数，跨循环轮累加）
+    guard_count = 0
+
     # 🔥 不做意图/延续识别，统一使用 Flash 模型——完整对话历史已让 LLM
     # 自己理解任务（对齐 Cursor/Claude Code：完整消息链 + LLM 自主判断）。
     model = get_worker_model()
     logger.info(f"🤖 Agent 模型: {model}")
     llm = get_llm_provider(model)
+
+    # 🔥 轨迹记录（对齐 trae-agent TrajectoryRecorder）：记录 LLM 交互；
+    # 工具执行步骤已下沉到 registry.execute() 统一埋点（set_current_recorder 注册会话上下文）。
+    recorder = _get_trajectory_recorder()
+    set_current_recorder(recorder)
+    if recorder:
+        recorder.start_recording(session_id, user_input, model=model)
 
     # 构建消息
     static_system = _build_system_prompt(state)
@@ -543,19 +674,19 @@ async def agent_node(state: AgentState, runtime,
         if was_handoff:
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
 
-        # 本轮累积的回答文本（中间回答用 push_log 入时间线，最终回答用 push_content）
-        round_content = ""
-        # 🔥 推理文本缓冲区：整段累积，仅在超长时或 content 开始时 flush，
-        # 避免按换行切块导致前端思考卡片碎片化。
+        # 🔥 推理文本缓冲区：整段累积，超长或 content 开始时 flush。
+        # 阈值 100 字：兼顾流式实时性与思考卡片不碎片化。
         reasoning_buffer = ""
-        REASONING_FLUSH_CHARS = 400
+        REASONING_FLUSH_CHARS = 100
 
         try:
             logger.info(f"🤖 Calling LLM round {round_num + 1}...")
             stream = llm.stream_chat_with_tools(
                 messages=messages,
                 tools=tool_schemas,
-                max_tokens=4000,
+                # 🔥 创作任务正文长（一章 2000-4000 字 ≈ 4000-8000 token），
+                # max_tokens 不足会截断正文输出（表现为思考完 content 为空）
+                max_tokens=8000,
                 # 🔥 对齐 trae/Claude Code 的 Agent 待遇：DeepSeek V4 对复杂 Agent
                 # 请求推荐 reasoning_effort=max（思考质量更高、决策导向更强）
                 reasoning_effort="max",
@@ -582,31 +713,76 @@ async def agent_node(state: AgentState, runtime,
                     if reasoning_buffer:
                         await push_thought(reasoning_buffer, is_streaming=True)
                         reasoning_buffer = ""
-                    round_content += chunk[8:]
+                    # 🔥 流式推送正文 chunk（此前攒到 round_content 不推 → 非流式）。
+                    # 工具轮次的过渡文本与最终回答均实时逐字推送（对齐 Claude Code）。
+                    await push_content(chunk[8:], is_streaming=True)
 
             if get_cancellation_manager().is_cancelled(session_id):
                 logger.info(f"⏹️ 本轮已取消: session={session_id}")
                 break
 
             response = llm._stream_result
+
+            # 🔥 轨迹：记录 LLM 交互（输入消息/响应/token 用量/工具调用）
+            if recorder:
+                recorder.record_llm_interaction(round_num + 1, messages, response, tool_schemas)
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
             await push_content(f"\n❌ 处理失败: {e}\n")
+            if recorder:
+                recorder.finalize_recording(
+                    success=False, final_result=f"处理失败: {e}", tool_call_count=tool_calls_made
+                )
+            set_current_recorder(None)
             return update_core(state, final_output=f"处理失败: {e}", status="failed",
                               conversation_history=list(conversation_history) + [{"role": "user", "content": user_input}])
 
         # 解析响应
         if response.tool_calls:
-            # 🔥 本轮有工具调用 → 将文本回答推入时间线
-            # 使用 response.content（已净化），不是 round_content（可能含虚构 XML）
+            # 🔥 task_done 显式完成信号（对齐 trae-agent 的 TaskDoneTool）：
+            # 任务完成 = LLM 主动声明，而非隐式"无工具调用即完成"。
+            if any(tc.name == "task_done" for tc in response.tool_calls):
+                clean_text = (response.content or "").strip()
+                if not clean_text:
+                    for tc in response.tool_calls:
+                        if tc.name == "task_done":
+                            clean_text = (tc.arguments.get("summary") or "").strip()
+                            break
+
+                # 🔥 产物校验（对齐 trae-agent _is_task_completed）：task_done 声明完成时，
+                # 若本轮写过章节，必须校验章节文件实际落盘且非空——防止"声称完成但文件未写入"。
+                written_files = _get_written_chapter_files(tool_calls_log)
+                if written_files:
+                    missing = _verify_chapter_files(written_files)
+                    if missing:
+                        logger.warning(f"⚠️ task_done 产物校验未通过: {missing}")
+                        messages.append(LLMMessage(
+                            role="user",
+                            content=(
+                                f"⚠️ 你声明任务完成，但以下章节文件不存在或内容为空：{', '.join(missing)}\n"
+                                "请先重新写入这些章节文件（write_file），确认落盘成功后再调用 task_done。"
+                            )
+                        ))
+                        continue  # 不 break，继续工具循环修正
+
+                if clean_text:
+                    final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
+                    messages.append(LLMMessage(role="assistant", content=clean_text))
+                logger.info(f"✅ task_done 显式完成: round={round_num + 1}, 输出={len(clean_text)}字")
+                break
+
+            # 🔥 正文已流式推送（主循环每 chunk push_content）。
+            # 此处仅累计 final_output——用 response.content（净化版）供历史/审计，
+            # 避免流式原始 chunk 的虚构 XML 污染。
             display_text = (response.content or "").strip()
             if display_text:
-                await push_content(display_text)
-                # 🔥 累计所有 LLM 输出到 final_output，确保对话历史完整
                 final_output = (final_output + "\n\n" + display_text).strip() if final_output else display_text
 
             tool_calls_for_api = []
             for tc in response.tool_calls:
+                # task_done 不进消息链（无配对 tool 消息，避免孤儿 tool_call）
+                if tc.name == "task_done":
+                    continue
                 args_str = json.dumps(tc.arguments, ensure_ascii=False)
                 tool_calls_for_api.append({
                     "id": tc.id,
@@ -651,6 +827,15 @@ async def agent_node(state: AgentState, runtime,
 
                     result_summary = _format_result_summary(result_text)
                     messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc_id))
+
+                    # 🔥 工具失败反思（对齐 trae-agent REFLECTING 状态）：失败时注入
+                    # 反思消息（失败原因 + 修正方向），引导下一轮 LLM 修正而非盲目重试。
+                    # 反思消息以 ⚠️[reflection] 前缀标记，构建历史时过滤，不污染跨轮上下文。
+                    if isinstance(result, Exception) or result_text.startswith(("错误:", "工具执行异常")):
+                        messages.append(LLMMessage(
+                            role="assistant",
+                            content=_build_tool_reflection(tool_name, result_text),
+                        ))
 
                     # 🔥 输出护栏：章节文件写入后校验格式
                     if tool_name in ("write_file", "edit_file") and not isinstance(result, Exception):
@@ -750,21 +935,42 @@ async def agent_node(state: AgentState, runtime,
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
             continue
 
-        # 纯文本响应 → 推送净化后的内容（response.content 已过 response_cleaner）
+        # 纯文本响应（无 tool_calls）→ 内容已流式推送（主循环每 chunk push_content）。
         clean_text = (response.content or "").strip()
-        if clean_text:
-            # 构建 called_tools 数据（不主动展示，供前端开发者模式使用）
-            _called_tools_data = None
-            if tool_calls_log:
-                _called_tools_data = [
-                    {"name": tc["name"], "args": tc["args"],
-                     "success": tc["success"], "summary": tc["summary"]}
-                    for tc in tool_calls_log
-                ]
-            await push_content(clean_text, is_streaming=False,
-                               called_tools=_called_tools_data)
-            # 🔥 累计到 final_output（非覆盖，避免丢失前面中间文本）
-            final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
+
+        # 🔥 空转防护：LLM 无工具调用且无内容输出时，不允许静默结束
+        # （否则表现为 "Agent 完成: 0 字"）。引导 LLM 输出或调用 task_done 显式完成，
+        # guard_count 上限防死循环（对齐 trae 的显式完成 + Loop Engineering 分层退出）。
+        if not clean_text:
+            guard_count += 1
+            if guard_count > NO_PROGRESS_LIMIT:
+                clean_text = "⚠️ 任务未能产生有效输出（连续多轮空转），已自动终止。请重新描述需求或检查上下文。"
+                await push_content(clean_text)
+                messages.append(LLMMessage(role="assistant", content=clean_text))
+                final_output = clean_text
+                break
+            messages.append(LLMMessage(
+                role="user",
+                content=(
+                    "⚠️ 你上一轮既没有调用工具也没有输出正文。请立即：\n"
+                    "1. 若任务已完成 → 输出结果，并调用 task_done 声明完成\n"
+                    "2. 若需要更多信息 → 调用工具继续执行\n"
+                    "3. 若无法继续 → 明确说明原因"
+                )
+            ))
+            continue
+
+        # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
+        final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
+        messages.append(LLMMessage(role="assistant", content=clean_text))
+        # 补发 called_tools（工具日志，前端开发者模式）
+        if tool_calls_log:
+            _called_tools_data = [
+                {"name": tc["name"], "args": tc["args"],
+                 "success": tc["success"], "summary": tc["summary"]}
+                for tc in tool_calls_log
+            ]
+            await push_content("", is_streaming=False, called_tools=_called_tools_data)
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
@@ -807,11 +1013,22 @@ async def agent_node(state: AgentState, runtime,
                 await push_thought(_reasoning_buf)
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
+            # 🔥 轮次耗尽响应同样 append 到 messages → 进入 conversation_history，
+            # 否则下一轮 LLM 看不到自己提议的"下一步"（如"需要我继续执行 reverse_import 吗"）。
+            if final_output and final_output.strip():
+                messages.append(LLMMessage(role="assistant", content=final_output))
         except Exception:
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
             await push_content(f"\n{final_output}\n")
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
+
+    # 🔥 轨迹：结束记录（成功/部分完成均记录，供事后回放调试）
+    if recorder:
+        recorder.finalize_recording(
+            success=True, final_result=final_output, tool_call_count=tool_calls_made
+        )
+    set_current_recorder(None)
 
     # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
     if _wrote_chapter and final_output:
@@ -823,25 +1040,29 @@ async def agent_node(state: AgentState, runtime,
                 skip_logical=False,
             )
             if not final_audit.passed:
-                await push_content(
-                    f"🔍 最终审计: {final_audit.summary}",
-                )
+                audit_line = f"🔍 最终审计: {final_audit.summary}"
+                await push_content(audit_line)
+                # 🔥 审计结果进入消息链 → 下一轮 LLM 可关联（用户"修复这两个低级问题"
+                # 等指代）。只推给前端不 append 的话，锚点提取不到 → 答非所问。
+                messages.append(LLMMessage(role="assistant", content=audit_line))
                 for issue in final_audit.high_issues[:2]:
-                    await push_content(
-                        f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
-                    )
+                    issue_line = f"  ⚠️ [{issue.dimension.value}] {issue.summary}"
+                    await push_content(issue_line)
+                    messages.append(LLMMessage(role="assistant", content=issue_line))
             elif final_audit.issues:
-                await push_content(
-                    f"✅ 质量检查: {final_audit.summary}",
-                )
+                audit_line = f"✅ 质量检查: {final_audit.summary}"
+                await push_content(audit_line)
+                # 🔥 同上：审计摘要进历史（含问题数量与维度），供用户指代时绑定
+                messages.append(LLMMessage(role="assistant", content=audit_line))
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
 
-    # 🔥 原始消息链对话历史（透传 assistant/tool 消息，非 1:1 压缩）
+    # 🔥 净化对话历史（工具轮中间消息 → 摘要替代，避免污染下一轮上下文）
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
     this_turn_msgs = messages[msg_count_before:]
     new_history = _build_conversation_history(
         conversation_history, user_input, this_turn_msgs,
+        tool_calls_log=tool_calls_log,
     )
 
     # 🔥 历史压缩阈值：对齐模型上下文窗口的 50%（而非固定 5000 token）。

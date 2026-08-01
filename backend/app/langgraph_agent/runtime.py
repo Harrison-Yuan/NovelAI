@@ -4,35 +4,36 @@ AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 架构：
 - agent_node 是一个纯 async 函数，返回 dict（完成）
 - Runtime 负责：
-  1. 状态创建/恢复（SqliteCheckpointer 读写）
+  1. 状态创建（每轮新建）+ 跨轮上下文恢复（聊天历史文件）
   2. 后台执行 agent_node，前台透传 SSE 队列（实现流式效果）
 - SSE 队列：agent_node 内部手动推送，Runtime 并发读取
 
 与 LangGraph 等价的保证：
   ✅ 流式：SSE 队列在 agent_node 执行期间实时推送
-  ✅ 多轮上下文：checkpoint 持久化 conversation_history，恢复走正常消息构建
+  ✅ 多轮上下文：聊天历史文件（.novelai/agent/sessions/{session_id}.json）
+     是 conversation_history 的唯一持久化事实源，恢复走文件读取
   ✅ Token 统计：结束时推送
   ✅ 并发控制：单 session 单执行，多 session 隔离
 
 2026 最佳实践：无 interrupt 机制——agent 向用户确认时直接输出问题文本
 作为本轮回答（进入 conversation_history），用户下轮回复后 LLM 结合
 "确认即执行"规则自然继续（对齐 Claude Code/Cursor 对话流模式）。
+
+🔥 架构变更：SqliteCheckpointer 已退役（supervisor 遗产）。
+跨轮上下文统一由 ws_agent 每轮写入的聊天历史文件承载，
+不再保存全量 AgentState 快照。
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
-from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from app.core.logging_config import get_logger
 from app.langgraph_agent.state import AgentState, create_initial_state
 from app.langgraph_agent.nodes.agent_node import agent_node
-from app.langgraph_agent.checkpointer import SqliteCheckpointer
 from app.langgraph_agent.sse import (
-    initialize_sse_queue, get_sse_queue, format_sse_message,
-    push_content, push_done, push_error,
+    initialize_sse_queue, push_done, push_error,
 )
 
 logger = get_logger(__name__)
@@ -46,20 +47,12 @@ class AgentRuntime:
     """Agent 运行时
 
     职责：
-    - 状态管理（创建/恢复/完成）
+    - 状态创建 + 跨轮上下文恢复（聊天历史文件）
     - 后台执行 agent_node + 前台透传 SSE（流式）
     """
 
     def __init__(self):
-        self.checkpointer: Optional[SqliteCheckpointer] = None
         self._sse_queue = initialize_sse_queue()
-
-    async def initialize(self, project_path: Path) -> None:
-        """初始化 Checkpointer"""
-        from app.services.summary.storage_config import StorageConfig
-        db_path = StorageConfig.get_checkpoint_db_path(project_path)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.checkpointer = SqliteCheckpointer(db_path)
 
     async def run(
         self,
@@ -70,101 +63,72 @@ class AgentRuntime:
     ) -> AsyncGenerator[str, None]:
         """执行 Agent 并流式输出
 
-        等价于 LangGraph 的 astream_events + interrupt/resume。
+        等价于 LangGraph 的 astream_events。
 
         执行流程：
-        1. 加载 pause checkpoint → 恢复上下文
-        2. 创建新状态（首次执行）
-        3. 后台启动 agent_node
-        4. 前台并发读取 SSE 队列并 yield（流式）
-        5. agent_node 返回 → 处理结果（完成/暂停/异常）
-        6. 结束时推送 Token 统计 + done 事件
+        1. 创建新状态 + 从聊天历史文件恢复对话链
+        2. 后台启动 agent_node
+        3. 前台并发读取 SSE 队列并 yield（流式）
+        4. agent_node 返回 → 处理结果
+        5. 结束时推送 done 事件
         """
         from app.langgraph_agent.state import NovelContext
 
         # 🔥 每次 run() 重置 SSE 队列，防止上一个请求残留的 DONE 事件泄漏到本次请求
         self._sse_queue = initialize_sse_queue()
 
-        # ── 1. 状态初始化 ──
-        state: Optional[Dict[str, Any]] = None
-        restored_history: Optional[List[Any]] = None
-
-        if self.checkpointer:
-            saved = await self.checkpointer.load(session_id)
-            if saved:
-                status = saved.get("_status", "")
-                # 🔥 统一恢复对话历史（含旧版 "paused" 残留——ask_user 中断机制已移除，
-                # 旧中断会话在此自然继续：用户回复走正常流程，LLM 结合 history 中的
-                # assistant 提问 + "确认即执行"规则继续执行）。
-                if status in ("completed", "failed", "running", "paused"):
-                    saved_history = (saved.get("core") or {}).get("conversation_history") or []
-                    if isinstance(saved_history, list) and saved_history:
-                        restored_history = saved_history
-                        logger.info(f"🔄 恢复历史会话: {session_id}, conversation_history={len(restored_history)}条 (status={status})")
-                    else:
-                        logger.warning(f"⚠️ 历史会话 {session_id} 无有效 conversation_history (status={status})")
-
-        if state is None:
-            # 新建会话
-            novel_context = NovelContext(
-                user_id=user_id,
-                current_chapter=context_data.get('current_chapter'),
-                current_position=context_data.get('current_position'),
-                selected_text=context_data.get('selected_text'),
-                characters=context_data.get('characters', []),
-                outline=context_data.get('outline'),
-                worldbuilding=context_data.get('worldbuilding'),
-                writing_style=context_data.get('writing_style'),
-                novel_genre=context_data.get('novel_genre'),
-                model=context_data.get('model'),
-            )
-            state = create_initial_state(
-                user_input=user_input,
-                user_id=user_id,
-                session_id=session_id,
-                context=novel_context,
-                max_iterations=10,
-            )
-            state["core"]["current_phase"] = "routing"
-            state["core"]["progress_percent"] = 0
-            state["core"]["awaiting_input"] = False
-            logger.info(f"🆕 新建会话: {session_id}")
-
+        # ── 1. 状态初始化（每轮新建）──
+        # 跨轮上下文不在状态里持久化——conversation_history 统一从聊天历史文件恢复。
+        novel_context = NovelContext(
+            user_id=user_id,
+            current_chapter=context_data.get('current_chapter'),
+            current_position=context_data.get('current_position'),
+            selected_text=context_data.get('selected_text'),
+            characters=context_data.get('characters', []),
+            outline=context_data.get('outline'),
+            worldbuilding=context_data.get('worldbuilding'),
+            writing_style=context_data.get('writing_style'),
+            novel_genre=context_data.get('novel_genre'),
+            model=context_data.get('model'),
+        )
+        state = create_initial_state(
+            user_input=user_input,
+            user_id=user_id,
+            session_id=session_id,
+            context=novel_context,
+            max_iterations=10,
+        )
+        state["core"]["current_phase"] = "routing"
+        state["core"]["progress_percent"] = 0
+        state["core"]["awaiting_input"] = False
         state["core"]["session_id"] = session_id
+        logger.info(f"🆕 新建会话: {session_id}")
 
-        # ── 🔥 跨轮历史注入（根治多轮上下文丢失）──
-        # completed/failed 会话：把上一轮保存的 conversation_history 注入新状态，
-        # 使 LLM 在本轮能看到自己上一轮的回答。
-        if restored_history and not state["core"].get("conversation_history"):
-            state["core"]["conversation_history"] = restored_history
-            logger.info(f"📚 已注入跨轮对话历史: {len(restored_history)}条")
-
-        # ── 🔥 兜底：checkpoint 无历史时，从项目本地历史文件恢复真实对话链 ──
-        # 覆盖场景：checkpoint 缺失/损坏、老会话无 checkpoint、清理后重建。
-        # 历史文件由 ws_agent 每轮保存（user/assistant），末尾的当前轮 user 消息
-        # 会在本轮由 agent_node 单独追加，此处需剔除避免重复。
-        if not state["core"].get("conversation_history"):
-            try:
-                from app.services.project.project_context import project_context as _pc
-                history_data = _pc.get_chat_history(session_id)
-                history_messages = history_data.get("messages", [])
-                history_chain: List[Dict[str, Any]] = []
-                for m in history_messages:
-                    role = m.get("role")
-                    if role not in ("user", "assistant"):
-                        continue
-                    content = (m.get("content") or "").strip()
-                    if not content:
-                        continue
-                    history_chain.append({"role": role, "content": content})
-                # 剔除末尾当前轮的 user 消息（chat 端点已提前保存，本轮会重新追加）
-                while history_chain and history_chain[-1].get("role") == "user":
-                    history_chain.pop()
-                if history_chain:
-                    state["core"]["conversation_history"] = history_chain
-                    logger.info(f"📜 兜底：从历史文件恢复对话链 {len(history_chain)}条")
-            except Exception as e:
-                logger.warning(f"⚠️ 从历史文件恢复对话链失败: {e}")
+        # ── 🔥 跨轮上下文恢复：从聊天历史文件（sessions/{session_id}.json）──
+        # checkpoint 已退役，历史文件由 ws_agent 每轮保存（user/assistant），
+        # 是 conversation_history 的唯一持久化事实源。末尾的当前轮 user 消息
+        # 会在本轮由 agent_node 单独追加，此处剔除避免重复。
+        try:
+            from app.services.project.project_context import project_context as _pc
+            history_data = _pc.get_chat_history(session_id)
+            history_messages = history_data.get("messages", [])
+            history_chain: List[Dict[str, Any]] = []
+            for m in history_messages:
+                role = m.get("role")
+                if role not in ("user", "assistant"):
+                    continue
+                content = (m.get("content") or "").strip()
+                if not content:
+                    continue
+                history_chain.append({"role": role, "content": content})
+            # 剔除末尾当前轮的 user 消息（chat 端点已提前保存，本轮会重新追加）
+            while history_chain and history_chain[-1].get("role") == "user":
+                history_chain.pop()
+            if history_chain:
+                state["core"]["conversation_history"] = history_chain
+                logger.info(f"📜 从历史文件恢复对话链 {len(history_chain)}条")
+        except Exception as e:
+            logger.warning(f"⚠️ 从历史文件恢复对话链失败: {e}")
 
         # ── 2. 后台执行 agent_node ──
         # 在后台任务中执行，前台并发读取 SSE 队列实现流式
@@ -205,10 +169,8 @@ class AgentRuntime:
 
             if isinstance(raw, dict):
                 # 正常完成（agent 确认问题已作为文本回答输出并进入 conversation_history，
-                # 用户下轮回复后自然继续——无中断机制）
-                if self.checkpointer:
-                    await self.checkpointer.mark_completed(session_id, raw)
-
+                # 用户下轮回复后自然继续——无中断机制）。
+                # 跨轮上下文持久化由 ws_agent 保存聊天历史文件完成，此处无需额外落盘。
                 await push_done(session_id=session_id)
 
             elif isinstance(raw, Exception):
@@ -217,18 +179,11 @@ class AgentRuntime:
         except Exception as e:
             logger.error(f"❌ Agent 执行失败: {e}", exc_info=True)
             await push_error(content=f"执行失败: {str(e)}", session_id=session_id)
-            if self.checkpointer:
-                await self.checkpointer.mark_failed(session_id, {})
 
         finally:
             # 取消后台任务（如未完成）
             if not agent_task.done():
                 agent_task.cancel()
-
-    async def cleanup(self) -> None:
-        """清理资源"""
-        if self.checkpointer:
-            await self.checkpointer.close()
 
 
 # ═══════════════════════════════════════════════════════════

@@ -105,14 +105,36 @@ class ToolRegistry:
             else:
                 logger.warning(f"⚠️ 工具执行失败: {tool_name}, code={result.error_code.value}, error={result.error}")
             
-            # 记录执行追踪
+            # 记录执行追踪（内存统计）
             try:
                 from app.tools.tracing import get_tool_tracer
                 tracer = get_tool_tracer()
                 tracer.record_execution(tool_name, "Agent", parameters, result, duration_ms)
             except ImportError:
                 pass
-            
+
+            # 🔥 轨迹埋点（下沉到工具系统层，对齐 trae-agent record_agent_step）：
+            # 工具执行在此统一记录，覆盖所有调用入口（agent / 未来其他 worker），
+            # 不再依赖 agent 循环埋点。会话上下文由 agent_node 通过
+            # set_current_recorder() 注册（contextvars 任务隔离，多会话并发安全）。
+            try:
+                from app.langgraph_agent.trajectory_recorder import get_current_recorder
+                recorder = get_current_recorder()
+                if recorder:
+                    recorder.record_agent_step(
+                        state="executing",
+                        tool_calls=[{"name": tool_name, "arguments": parameters}],
+                        tool_results=[{
+                            "name": tool_name,
+                            "success": result.success,
+                            "result": str(result.message or result.data or "")[:1500],
+                            "duration_ms": round(duration_ms, 2),
+                        }],
+                        error=result.error if not result.success else "",
+                    )
+            except Exception:
+                pass
+
             return result
         
         except Exception as e:

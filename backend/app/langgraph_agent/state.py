@@ -1,13 +1,4 @@
-"""
-LangGraph Agent 状态定义 - 重构版
-分层状态管理: EphemeralState (L0) + CoreState (L1+L2) + RuntimeState + MetricsState + HistoricalState (L3)
 
-基于 2026 年最佳实践：
-- L0: 临时状态（不持久化）
-- L1: 会话状态（持久化到 Checkpoint）
-- L2: 任务元数据（持久化到 Checkpoint）
-- L3: 历史状态（持久化到独立数据库）
-"""
 
 from typing import List, Dict, Any, Optional, TypedDict
 from pydantic import BaseModel, Field
@@ -123,7 +114,7 @@ class CoreState(TypedDict, total=False):
     character_hidden_state: str  # 角色当前心里真正想的（但没有说出口的内容）
 
     # ==================== 事件溯源（轻量级）====================
-    events: List[Dict[str, Any]]  # 状态变更事件日志（最近100条）
+    # 已废弃：事件溯源随 SqliteCheckpointer 退役移除（无消费方）
 
     # ==================== 结果记录 ====================
     subagent_results: List[Dict[str, Any]]  # 本轮执行结果摘要（跨会话记忆/快照使用）
@@ -154,34 +145,16 @@ class HistoricalState(TypedDict, total=False):
 
 class RuntimeState(TypedDict, total=False):
     """
-    运行时状态 - 不持久化，当前执行的控制标志
-    
-    特点:
-    1. 只在当前执行中有效
-    2. 会话恢复时重新计算
-    3. 不占用 checkpoint 空间
-    
-    注意：临时数据已移到 EphemeralState（L0）
-    """
-    # ==================== 控制标志 ====================
-    should_continue: bool
-    needs_replan: bool
-    replan_reason: Optional[str]
-    needs_clarification: bool
-    intent: Optional[str]  # 当前意图（legacy: chat/query/creation）
-    novel_intent: Optional[Dict[str, Any]]  # 🔥 结构化意图（NovelIntent dict，含 action/scope/confidence）
-    
+    ⚠️ 已废弃：RuntimeState 已移除。
 
-    # ==================== Supervisor 架构 ====================
-    supervisor_decision: Optional[str]  # Supervisor 决策的下一个 Worker
-    current_subagent: Optional[str]  # 当前 Subagent 类型
-    
-    # ==================== 结构化决策扩展 ====================
-    scenario: Optional[str]          # 场景类型
-    chapter_meta: Optional[Dict[str, Any]]  # 章节元数据
-    context_needs: Optional[List[str]]  # 上下文需求列表
-    content_type: Optional[str]       # 内容类型：outline/draft/polish
-    writing_spec: Optional[Dict[str, Any]]  # 🔥 结构化写作规格（WritingSpec）
+    旧 Supervisor 架构的运行时控制标志（should_continue/needs_replan/
+    supervisor_decision/current_subagent/intent/scenario/writing_spec 等）
+    在单核循环中不再需要——决策完全由 conversation_history 消息链承载，
+    运行时控制由 agent_node 内的局部变量完成。
+
+    保留类定义仅为兼容历史 checkpoint 中可能残留的 runtime 键，
+    不写入新状态。
+    """
 
 
 class MetricsState(TypedDict, total=False):
@@ -213,14 +186,12 @@ class AgentState(TypedDict, total=False):
     状态分层（基于 2026 最佳实践）：
     - ephemeral (L0): 临时状态，不持久化
     - core (L1+L2): 会话状态 + 任务元数据，持久化到 Checkpoint
-    - runtime: 运行时控制标志，不持久化
     - metrics: 性能指标，可选持久化
     
     注意：L3（历史状态）存储在独立数据库，不在此结构中
     """
     ephemeral: EphemeralState  # L0: 临时状态
     core: CoreState  # L1+L2: 核心状态
-    runtime: RuntimeState  # 运行时状态
     metrics: MetricsState  # 指标状态
 
 
@@ -296,28 +267,8 @@ def create_initial_state(
             unresolved_conflict="",
             character_hidden_state="",
 
-            # 事件溯源（轻量级）
-            events=[],
-
             # 结果记录（跨会话记忆/快照使用）
             subagent_results=[],
-        ),
-        runtime=RuntimeState(
-            # 控制标志
-            should_continue=True,
-            needs_replan=False,
-            replan_reason=None,
-            needs_clarification=False,
-            intent=None,
-            
-            # Supervisor 架构
-            current_subagent=None,
-            supervisor_decision=None,
-            
-            # 结构化决策扩展
-            scenario=None,
-            chapter_meta=None,
-            context_needs=None
         ),
         metrics=MetricsState(
             # 性能指标
@@ -333,189 +284,22 @@ def create_initial_state(
     )
 
 
-# ==================== 🔥 状态转换验证 ====================
-
-# Phase 配置（包含默认进度和描述）
-PHASE_CONFIG = {
-    "idle": {
-        "next": ["routing", "gathering_context", "generating_outline", "generating_draft"],
-        "progress": 0,
-        "description": "空闲状态",
-    },
-    "routing": {
-        "next": ["gathering_context", "generating_outline", "generating_draft", "designing", "completed", "error"],
-        "progress": 10,
-        "description": "路由决策中",
-    },
-    "gathering_context": {
-        "next": ["generating_outline", "generating_draft", "designing", "polishing", "completed", "error"],
-        "progress": 20,
-        "description": "收集上下文",
-    },
-    "generating_outline": {
-        "next": ["awaiting_outline_review", "gathering_context", "error"],
-        "progress": 30,
-        "description": "生成细纲",
-    },
-    "awaiting_outline_review": {
-        "next": ["generating_draft", "generating_outline", "completed", "error"],
-        "progress": 35,
-        "description": "等待细纲审核",
-    },
-    "generating_draft": {
-        "next": ["polishing", "applying", "completed", "error"],
-        "progress": 60,
-        "description": "生成正文",
-    },
-    "designing": {
-        "next": ["generating_outline", "generating_draft", "completed", "error"],
-        "progress": 40,
-        "description": "设计大纲",
-    },
-    "polishing": {
-        "next": ["applying", "completed", "error"],
-        "progress": 80,
-        "description": "润色文本",
-    },
-    "applying": {
-        "next": ["completed", "error"],
-        "progress": 90,
-        "description": "应用变更",
-    },
-    "completed": {
-        "next": ["idle", "routing"],
-        "progress": 100,
-        "description": "已完成",
-    },
-    "error": {
-        "next": ["idle", "routing", "gathering_context", "generating_outline"],
-        "progress": 0,
-        "description": "错误状态",
-    },
-}
-
-# 合法的状态转换表（从 PHASE_CONFIG 生成）
-VALID_PHASE_TRANSITIONS = {
-    phase: config["next"]
-    for phase, config in PHASE_CONFIG.items()
-}
-
-
-class InvalidPhaseTransitionError(Exception):
-    """非法状态转换异常"""
-    pass
-
-
-# Phase 转换钩子（可选）
-_phase_transition_hooks = {
-    "before": [],  # List[Callable[[str, str, AgentState], None]]
-    "after": [],   # List[Callable[[str, str, AgentState], None]]
-}
-
-
-def register_phase_transition_hook(hook_type: str, callback: callable):
-    """
-    注册 Phase 转换钩子
-    
-    Args:
-        hook_type: "before" 或 "after"
-        callback: 回调函数 (from_phase, to_phase, state) -> None
-    
-    示例：
-        def log_transition(from_phase, to_phase, state):
-            print(f"Phase 转换: {from_phase} → {to_phase}")
-        
-        register_phase_transition_hook("after", log_transition)
-    """
-    if hook_type in _phase_transition_hooks:
-        _phase_transition_hooks[hook_type].append(callback)
-
-
-def _trigger_phase_hooks(hook_type: str, from_phase: str, to_phase: str, state: AgentState):
-    """触发 Phase 转换钩子"""
-    for hook in _phase_transition_hooks.get(hook_type, []):
-        try:
-            hook(from_phase, to_phase, state)
-        except Exception as e:
-            logger.error(f"❌ Phase 钩子执行失败 ({hook_type}): {e}")
-
-
-def is_valid_phase_transition(from_phase: str, to_phase: str) -> bool:
-    """检查状态转换是否合法"""
-    if from_phase == to_phase:
-        return True  # 允许保持当前状态
-    
-    allowed_transitions = VALID_PHASE_TRANSITIONS.get(from_phase, [])
-    return to_phase in allowed_transitions
-
-
 # ==================== 状态更新辅助函数 ====================
 
 def update_core(state: AgentState, strict_mode: bool = False, **updates) -> AgentState:
     """
-    更新core状态（带状态转换验证 + 事件溯源）
+    更新 core 状态（纯字段合并）
 
     Args:
         state: 当前状态
-        strict_mode: 严格模式（True=抛异常，False=记录警告）
+        strict_mode: 保留参数（兼容），不再使用
         **updates: 要更新的字段
 
-    功能：
-    1. 自动验证 phase 转换是否合法
-    2. 触发 before/after 钩子
-    3. 记录状态变更事件（事件溯源）
+    🔥 架构变更：事件溯源已随 SqliteCheckpointer 退役移除，
+    本函数仅做 core 字段合并。
     """
-    import uuid
-    from datetime import datetime
-
-    # 🔥 事件溯源：记录状态变更事件
-    events = list(state["core"].get("events", []))
-
-    # 🔥 验证 phase 转换
-    if "current_phase" in updates:
-        old_phase = state["core"].get("current_phase", "idle")
-        new_phase = updates["current_phase"]
-
-        # 触发 before 钩子
-        _trigger_phase_hooks("before", old_phase, new_phase, state)
-
-        if not is_valid_phase_transition(old_phase, new_phase):
-            msg = (
-                f"非法状态转换: {old_phase} → {new_phase}，"
-                f"允许的转换: {VALID_PHASE_TRANSITIONS.get(old_phase, [])}"
-            )
-            if strict_mode:
-                raise InvalidPhaseTransitionError(msg)
-            else:
-                logger.warning(f"⚠️ {msg}")
-
-        # 🔥 记录 phase_changed 事件
-        events.append({
-            "event_id": str(uuid.uuid4()),
-            "event_type": "phase_changed",
-            "timestamp": datetime.now().isoformat(),
-            "data": {
-                "from": old_phase,
-                "to": new_phase,
-                "progress": updates.get("progress_percent", state["core"].get("progress_percent", 0)),
-            }
-        })
-
-    # 🔥 限制事件数量（保留最近 100 条）
-    if len(events) > 100:
-        events = events[-100:]
-
-    updates["events"] = events
-
-    # 更新状态
-    new_state = {
+    return {
         **state,
         "core": {**state["core"], **updates}
     }
-
-    # 触发 after 钩子
-    if "current_phase" in updates:
-        _trigger_phase_hooks("after", old_phase, new_phase, new_state)
-
-    return new_state
 
