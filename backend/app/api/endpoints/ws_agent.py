@@ -497,30 +497,6 @@ async def sse_event_generator(
         logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
                    f"{len(collected_events['logs'])} 条日志, "
                    f"{collected_events['tokens_used']} tokens")
-
-        # 🔥 L1 会话记忆：记录会话快照（跨会话记忆的基础数据）
-        try:
-            from app.services.agent_memory.session_recorder import record_session_snapshot
-            record_session_snapshot(
-                session_id=session_id,
-                state={
-                    "core": {
-                        "user_input": user_input,
-                        "subagent_results": [{
-                            "worker": "Agent",
-                            "success": True,
-                            "summary": collected_events["content"][:200],
-                        }],
-                    }
-                },
-                token_stats={
-                    "total_tokens": collected_events["tokens_used"],
-                    "prompt_tokens": collected_events["prompt_tokens"],
-                    "completion_tokens": collected_events["completion_tokens"],
-                },
-            )
-        except Exception as e:
-            logger.debug(f"会话快照记录跳过: {e}")
         
         # 🔥 发送 content 事件（含 Token 统计，通过语义化 stats 字段承载）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message

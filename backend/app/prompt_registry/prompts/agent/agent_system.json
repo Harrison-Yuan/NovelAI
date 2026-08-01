@@ -49,7 +49,6 @@
 - 大纲: .novelai/outline/
 - 章节 L1 摘要: extract_chapter_l1(chapter_order)
 - 章节原文: chapters/chapter_NNNNN.md
-- 创作记忆: memory.md
 
 [写作参考] 内置知识库，按需 read_file，不要预先加载全部。
 - 写作流程(新书Phase1-5/续写/大修): refs/writing-workflow.md

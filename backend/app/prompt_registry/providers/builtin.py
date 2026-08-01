@@ -262,18 +262,6 @@ def current_context_section(state: dict) -> str:
     return "\n".join(parts) + "\n" if parts else ""
 
 
-def long_term_memory_section(state: dict) -> str:
-    """L2 长期记忆：memory.md 摘要"""
-    try:
-        from app.services.agent_memory.memory_store import get_memory_summary
-        summary = get_memory_summary(max_chars=600)
-        if summary:
-            return f"## 创作记忆（跨会话）\n{summary}\n"
-    except Exception:
-        pass
-    return ""
-
-
 def quality_debt_section(state: dict) -> str:
     """L2 质量债务：待回收的质量问题摘要"""
     try:

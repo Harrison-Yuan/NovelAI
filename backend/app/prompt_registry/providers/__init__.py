@@ -11,7 +11,6 @@ from app.prompt_registry.providers.builtin import (
     recent_summaries_section,
     outline_context_section,
     current_context_section,
-    long_term_memory_section,
     quality_debt_section,
 )
 
@@ -26,7 +25,6 @@ BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("outline_context", outline_context_section),
     ("current_context", current_context_section),
     ("quality_debt", quality_debt_section),
-    ("long_term_memory", long_term_memory_section),
 ]
 
 

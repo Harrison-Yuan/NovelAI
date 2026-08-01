@@ -223,14 +223,6 @@ class StorageConfig:
         return plans_dir
     
     @staticmethod
-    def get_agent_memory_path(project_path: Path) -> Path:
-        """获取 Agent 长期记忆文件路径"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        agent_dir = storage_dir / "agent"
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        return agent_dir / "memory.md"
-    
-    @staticmethod
     def get_worldbuilding_dir(project_path: Path) -> Path:
         """获取 Worldbuilding 目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
