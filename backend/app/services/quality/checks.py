@@ -273,7 +273,21 @@ async def audit_text(
     if total_count == 0:
         summary = "质量良好，未发现问题"
     elif high_count == 0:
-        summary = f"发现 {total_count} 个低级问题，可忽略或选择性修复"
+        # 🔥 报告带问题摘要（最多前 2 条），避免用户追问"什么问题"
+        _DIM_CN = {
+            "ai_pattern": "AI痕迹",
+            "structural": "结构",
+            "rhythm": "节奏",
+            "logical": "逻辑",
+            "repetition": "重复",
+            "consistency": "一致性",
+        }
+        _detail = "；".join(
+            f"{_DIM_CN.get(i.dimension.value, i.dimension.value)}"
+            f"{('[' + i.location + ']') if i.location else ''}: {i.summary[:24]}"
+            for i in all_issues[:2] if i.summary.strip()
+        )
+        summary = f"发现 {total_count} 个低级问题（{_detail}），可忽略或选择性修复"
     else:
         summary = f"发现 {high_count} 个高风险问题（共 {total_count} 个）"
 

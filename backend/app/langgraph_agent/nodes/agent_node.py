@@ -15,7 +15,6 @@ from app.llm.base import Message
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model
 from app.tools.registry import get_tool_registry
-from app.tools.atomic.ask_user_tool import set_ask_user_callback
 from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
@@ -102,8 +101,7 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
         "- scan_market(...): 扫榜分析市场趋势\n"
         "- write_short_story(...): 触发短篇写作流程\n"
-        "- analyze_structure(chapter_range): 跨章节聚合分析\n"
-        "- ask_user(question, content, options): 向用户确认\n\n"
+        "- analyze_structure(chapter_range): 跨章节聚合分析\n\n"
         "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
         "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
         "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
@@ -121,7 +119,7 @@ def _fallback_system_prompt(state: AgentState) -> str:
 def _tools_to_openai_schema() -> list:
     """将已注册的原子工具转为 OpenAI function calling schema（惰性初始化）"""
     registry = get_tool_registry()
-    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "ask_user", "deslop_chapter", "reverse_import", "scan_market", "write_short_story", "analyze_structure"}
+    atomic_names = {"glob", "grep", "read_file", "write_file", "edit_file", "search", "extract_chapter_l1", "deslop_chapter", "reverse_import", "scan_market", "write_short_story", "analyze_structure"}
     schemas = []
     for name in atomic_names:
         tool = registry.get(name)
@@ -250,7 +248,6 @@ def _format_tool_display(tool_name: str, args: dict) -> str:
         "glob": lambda a: f"🔍 查找文件: {a.get('pattern', '?')}",
         "grep": lambda a: f"🔎 搜索文本: \"{_trunc(a.get('pattern', ''), 40)}\"",
         "search": lambda a: f"🧠 语义搜索: \"{_trunc(a.get('query', ''), 50)}\"",
-        "ask_user": lambda a: f"💬 请求确认: {_trunc(a.get('question', ''), 40)}",
     }
     fn = displays.get(tool_name)
     return fn(args) if fn else f"🔧 {tool_name}"
@@ -437,7 +434,7 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
 
 
 # ═══════════════════════════════════════════════════════════
-# conversation_history 构建 — PauseSignal + 正常完成共用
+# conversation_history 构建
 # ═══════════════════════════════════════════════════════════
 
 def _normalize_message(msg) -> dict:
@@ -475,29 +472,23 @@ async def agent_node(state: AgentState, runtime,
     """单核 Agent 节点 - 工具使用循环
 
     流程: System Prompt → LLM 决策(text/tool_call) → 工具执行 → 循环 → 完成
-    当 ask_user 工具被调用时，返回 PauseSignal（由 Runtime 处理暂停/恢复）。
-    不再依赖 LangGraph interrupt()。
+    2026 最佳实践（对齐 Claude Code/Cursor）：
+    - 无中断机制——agent 需向用户确认时直接输出问题文本作为最终回答
+      （进入 conversation_history），用户下轮回复后自然继续。
+    - 多轮上下文由 conversation_history 承载，checkpoint 持久化。
 
     Args:
         state: Agent 状态
         runtime: Runtime 实例（暂未使用）
-        initial_messages: 中断恢复时的初始消息列表。
-                          PauseSignal 从中断点保存的完整消息，
-                          恢复时由 Runtime 传入，跳过 build_messages_for_deepseek。
+        initial_messages: 保留参数（兼容），不再使用。
     """
     from app.llm.base import Message as LLMMessage
-    from app.langgraph_agent.runtime import PauseSignal
 
     core = state["core"]
     user_input = core.get("user_input", "")
     session_id = core.get("session_id", "")
 
-    # 🔥 日志：确认恢复路径
-    is_recovery = initial_messages is not None
-    if is_recovery:
-        logger.info(f"🔄 agent_node 恢复模式: {len(initial_messages)} 条消息, input='{user_input[:50]}'")
-    else:
-        logger.info(f"🆕 agent_node 正常模式: input='{user_input[:50]}'")
+    logger.info(f"🆕 agent_node 执行: input='{user_input[:50]}'")
 
     conversation_history = core.get("conversation_history", [])
 
@@ -512,27 +503,16 @@ async def agent_node(state: AgentState, runtime,
     # 动态上下文全量加载（位于 history 之后，不破坏前缀缓存）
     dynamic_context = _build_dynamic_context(state)
 
-    # 🔥 消息构建：支持两种模式
-    #   1. 正常模式：通过 build_messages_for_deepseek 构建（含 system/context/history）
-    #   2. 恢复模式：用 PauseSignal 保存的完整消息列表 + 追加新用户输入
-    if initial_messages:
-        # 恢复模式：使用中断前的完整消息列表
-        messages = list(initial_messages)
-        # 追加用户对 ask_user 的回复（自然延续对话流，不需要任务锚定）
-        messages.append(LLMMessage(role="user", content=user_input))
-        logger.info(f"🔄 恢复模式: 从 {len(initial_messages)} 条消息恢复，追加新输入")
-        # 恢复模式不需要 conversation_history（已包含在 initial_messages 中）
-    else:
-        # 正常模式：使用 build_messages_for_deepseek
-        from app.llm.prompt_cache_utils import build_messages_for_deepseek
+    # 🔥 统一消息构建：conversation_history 承载多轮上下文（含 agent 上轮的
+    # 文本提问），用户回复作为 🔴 当前指令注入 → 动态上下文/锚点实时刷新。
+    from app.llm.prompt_cache_utils import build_messages_for_deepseek
 
-        # 🔥 多轮对话：传入上一轮对话历史（2026最佳实践：checkpoint 恢复上下文）
-        messages = build_messages_for_deepseek(
-            static_system=static_system,
-            dynamic_user_context=dynamic_context,
-            user_input=user_input,
-            history=conversation_history,
-        )
+    messages = build_messages_for_deepseek(
+        static_system=static_system,
+        dynamic_user_context=dynamic_context,
+        user_input=user_input,
+        history=conversation_history,
+    )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
     tool_schemas = _get_tool_schemas()
@@ -633,18 +613,7 @@ async def agent_node(state: AgentState, runtime,
                     "type": "function",
                     "function": {"name": tc.name, "arguments": args_str},
                 })
-            # 🔥 当 response.content 为空但有 ask_user 时，
-            # 将 ask_user 的参数内容补到 assistant 消息中，
-            # 确保 PauseSignal 恢复时 LLM 能看到方向描述等上下文
             assistant_content = response.content or ""
-            if not assistant_content:
-                for tc in response.tool_calls:
-                    if tc.name == "ask_user":
-                        ask_text = (tc.arguments.get("content") or
-                                    tc.arguments.get("question") or "")
-                        if ask_text:
-                            assistant_content = ask_text
-                            break
             messages.append({
                 "role": "assistant",
                 "content": assistant_content,
@@ -656,13 +625,9 @@ async def agent_node(state: AgentState, runtime,
                    if getattr(response, "reasoning_content", None) else {}),
             })
 
-            # 🔥 2026 最短路径：同轮工具并行执行
-            # 将非 ask_user 的工具用 asyncio.gather 并发执行，减少总延迟
-            # ask_user 单独串行处理（interrupt 需要暂停执行）
+            # 🔥 2026 最短路径：同轮工具并行执行（asyncio.gather 减少总延迟）
             parallel_tasks = []  # (index, tool_name, tool_args, tc_id)
             for i, tc in enumerate(response.tool_calls):
-                if tc.name == "ask_user":
-                    continue
                 parallel_tasks.append((i, tc.name, tc.arguments, tc.id))
 
             if parallel_tasks:
@@ -671,7 +636,7 @@ async def agent_node(state: AgentState, runtime,
                     logger.info(f"⏹️ 取消后跳过工具执行: session={session_id}")
                     break
 
-                # 并行执行所有非 ask_user 工具
+                # 并行执行所有工具（asyncio.gather 减少总延迟）
                 results = await asyncio.gather(*[
                     _execute_tool(name, args)
                     for _, name, args, _ in parallel_tasks
@@ -781,30 +746,8 @@ async def agent_node(state: AgentState, runtime,
                     })
                     tool_calls_made += 1
 
-            # 串行处理 ask_user（返回 PauseSignal，由 Runtime 处理）
-            for tc in response.tool_calls:
-                if tc.name != "ask_user":
-                    continue
-                tool_args = tc.arguments
-                content_text = tool_args.get("content", "")
-                await push_content(f"\n\n---\n{content_text}\n\n")
-                # 🔥 保存 conversation_history（原始消息链，非压缩）
-                conversation_history = core.get("conversation_history", [])
-                this_turn_msgs = messages[msg_count_before:]
-                new_history = _build_conversation_history(
-                    conversation_history, user_input, this_turn_msgs,
-                )
-                state["core"]["conversation_history"] = new_history
-                # 🔥 返回 PauseSignal（含完整 messages + 更新后的 state，恢复时重建上下文）
-                return PauseSignal(
-                    question=tool_args.get("question", ""),
-                    content=content_text,
-                    options=tool_args.get("options", []),
-                    session_id=core.get("session_id", ""),
-                    state=dict(state),
-                    messages=list(messages),
-                )
-
+            # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
+            # 通过文本回答进入对话流，用户下轮回复后自然继续）
             continue
 
         # 纯文本响应 → 推送净化后的内容（response.content 已过 response_cleaner）
@@ -834,12 +777,12 @@ async def agent_node(state: AgentState, runtime,
                     f"你已经达到了工具调用轮次上限（{MAX_TOOL_ROUNDS} 轮），任务可能未完全完成。\n"
                     f"请输出一次完整的最终回答，包含以下两部分：\n"
                     f"1. **已完成的内容**：你已经成功完成了哪些工作（如有产出，告知用户文件路径）\n"
-                    f"2. **未完成/需要继续的内容**：还需要做什么才能完成任务，用户如何继续（用 ask_user 询问用户是否需要继续）\n"
+                    f"2. **未完成/需要继续的内容**：还需要做什么才能完成任务，以及用户如何继续（如需用户决策，直接以文本提问）\n"
                     f"不要恐慌，部分完成是正常的。如实告诉用户当前进展即可。"
                 )
             )
             messages.append(partial_prompt)
-            # 🟢 仍允许 ask_user，方便 LLM 询问用户是否继续
+            # 🟢 允许 LLM 以文本提问方式请用户决定是否继续（无 ask_user 工具）
             stream = llm.stream_chat_with_tools(
                 messages=messages,
                 tools=tool_schemas,
@@ -864,13 +807,6 @@ async def agent_node(state: AgentState, runtime,
                 await push_thought(_reasoning_buf)
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
-
-            # 如果 LLM 请求了 ask_user，就执行它
-            if response.tool_calls:
-                for tc in response.tool_calls:
-                    if tc.name == "ask_user":
-                        await push_content(f"\n\n---\n{tc.arguments.get('content', '')}\n\n")
-                        final_output += f"\n\n{tc.arguments.get('content', '')}"
         except Exception:
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
             await push_content(f"\n{final_output}\n")

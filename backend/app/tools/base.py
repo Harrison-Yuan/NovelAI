@@ -35,7 +35,7 @@ class ToolCategory(str, Enum):
     INSPECT = "inspect"    # 检查/预览，安全但耗时
     MUTATE = "mutate"      # 修改数据，需审批
     RUN = "run"            # 启动流程，高风险
-    INTERACT = "interact"  # 人机交互（ask_user）
+    INTERACT = "interact"  # 人机交互（需用户确认的请求）
     SEARCH = "search"      # 搜索（多源聚合）
 
 

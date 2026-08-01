@@ -348,7 +348,7 @@ def analyze_spans(spans: List[SpanSummary], path: str = "") -> list:
 
 def _is_tool_span(name: str) -> bool:
     """判断是否是工具调用 span"""
-    tool_names = {"glob", "grep", "read_file", "write_file", "search", "ask_user",
+    tool_names = {"glob", "grep", "read_file", "write_file", "search",
                   "search_chapters_semantic", "search_entities_events", "query_graph"}
     name_lower = name.lower()
     return any(t in name_lower for t in tool_names)

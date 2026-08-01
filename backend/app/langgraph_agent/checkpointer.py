@@ -3,7 +3,7 @@ SqliteCheckpointer — 替代 LangGraph AsyncSqliteSaver
 
 零外部依赖，仅使用 aiosqlite。
 职责：将 AgentState 序列化为 JSON，按 session_id 存入 SQLite。
-支持暂停/恢复标记，供 AgentRuntime 消费。
+供 AgentRuntime 消费。
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ class SqliteCheckpointer:
 
     结构：
     - thread_id: str       (PK, 即 session_id)
-    - status: str          ('running' | 'paused' | 'completed' | 'failed')
+    - status: str          ('running' | 'completed' | 'failed')
     - checkpoint: text     (JSON 序列化的状态)
     - parent_checkpoint: text (用于版本链)
     - created_at: text
@@ -65,7 +65,7 @@ class SqliteCheckpointer:
         Args:
             thread_id: session_id
             state: AgentState 字典
-            status: running / paused / completed / failed
+            status: running / completed / failed
             parent_id: 父 checkpoint thread_id（用于版本链）
         """
         async with self._lock:
@@ -112,10 +112,6 @@ class SqliteCheckpointer:
         )
         row = await cursor.fetchone()
         return row["status"] if row else None
-
-    async def mark_paused(self, thread_id: str, state: Dict[str, Any]) -> None:
-        """标记为暂停（ask_user 后）"""
-        await self.save(thread_id, state, status="paused")
 
     async def mark_completed(self, thread_id: str, state: Dict[str, Any]) -> None:
         """标记为完成"""

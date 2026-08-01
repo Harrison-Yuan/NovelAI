@@ -71,7 +71,11 @@ def build_messages_for_deepseek(
             content = msg.get("content", "")
             if role not in ("user", "assistant", "tool"):
                 continue
-            if not content.strip() and role != "assistant":
+            # 仅丢弃空 content 的 user 消息（无信息量）。
+            # 🔥 assistant 空 content 可能带 tool_calls；tool 空 content 靠
+            # tool_call_id 关联配对——两者必须保留，否则工具轮次消息链断裂
+            # （DeepSeek 官方要求完整回传，否则 API 400）。
+            if not content.strip() and role == "user":
                 continue
             # assistant 消息即使 content 为空也可能有 tool_calls
             entry = {"role": role, "content": content}

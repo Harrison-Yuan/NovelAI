@@ -19,7 +19,6 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "read_file": {WorkerRole.AGENT},
     "write_file": {WorkerRole.AGENT},
     "search": {WorkerRole.AGENT},
-    "ask_user": {WorkerRole.AGENT},
 
     "query_graph": {WorkerRole.AGENT},
     "query_entities": {WorkerRole.AGENT},

@@ -2,24 +2,26 @@
 AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 
 架构：
-- agent_node 是一个纯 async 函数，返回 dict（完成）或 PauseSignal（暂停）
+- agent_node 是一个纯 async 函数，返回 dict（完成）
 - Runtime 负责：
   1. 状态创建/恢复（SqliteCheckpointer 读写）
   2. 后台执行 agent_node，前台透传 SSE 队列（实现流式效果）
-  3. PauseSignal 保存完整上下文（含 messages），供恢复重建
 - SSE 队列：agent_node 内部手动推送，Runtime 并发读取
 
 与 LangGraph 等价的保证：
   ✅ 流式：SSE 队列在 agent_node 执行期间实时推送
-  ✅ 中断恢复：PauseSignal 保存 state + messages，resume 时重建
+  ✅ 多轮上下文：checkpoint 持久化 conversation_history，恢复走正常消息构建
   ✅ Token 统计：结束时推送
   ✅ 并发控制：单 session 单执行，多 session 隔离
+
+2026 最佳实践：无 interrupt 机制——agent 向用户确认时直接输出问题文本
+作为本轮回答（进入 conversation_history），用户下轮回复后 LLM 结合
+"确认即执行"规则自然继续（对齐 Claude Code/Cursor 对话流模式）。
 """
 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
@@ -37,26 +39,6 @@ logger = get_logger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════
-# PauseSignal — agent_node 返回此信号替代 interrupt()
-# ═══════════════════════════════════════════════════════════
-
-@dataclass
-class PauseSignal:
-    """暂停信号 — agent_node 遇到 ask_user 时返回
-
-    保存完整上下文（state + messages），确保恢复时不丢失对话历史。
-    等价于 LangGraph interrupt() 保存 checkpoint。
-    """
-    question: str = ""
-    content: str = ""
-    options: List[str] = field(default_factory=list)
-    session_id: str = ""
-    state: Dict[str, Any] = field(default_factory=dict)
-    messages: List[Any] = field(default_factory=list)
-    """中断时刻的完整 messages 列表，恢复时重建用"""
-
-
-# ═══════════════════════════════════════════════════════════
 # AgentRuntime — 核心运行时
 # ═══════════════════════════════════════════════════════════
 
@@ -64,9 +46,8 @@ class AgentRuntime:
     """Agent 运行时
 
     职责：
-    - 状态管理（创建/恢复/暂停/完成）
+    - 状态管理（创建/恢复/完成）
     - 后台执行 agent_node + 前台透传 SSE（流式）
-    - 中断恢复上下文重建
     """
 
     def __init__(self):
@@ -106,36 +87,20 @@ class AgentRuntime:
 
         # ── 1. 状态初始化 ──
         state: Optional[Dict[str, Any]] = None
-        saved_messages: Optional[List[Any]] = None
         restored_history: Optional[List[Any]] = None
 
         if self.checkpointer:
             saved = await self.checkpointer.load(session_id)
             if saved:
                 status = saved.get("_status", "")
-                if status == "paused":
-                    # ask_user 中断恢复：完整恢复（含中断点完整消息列表）
-                    state = saved
-                    saved_messages = state.pop("_saved_messages", None)
-                    # 🔥 防护：校验 saved_messages 是否为有效的消息列表
-                    # 旧版 checkpoint 中可能因 json.dumps(default=str) 损坏而变成字符串
-                    if saved_messages is not None and not isinstance(saved_messages, list):
-                        logger.warning(f"⚠️ _saved_messages 格式损坏 (type={type(saved_messages).__name__})，丢弃并重新开始")
-                        saved_messages = None
-                        state = None
-                    else:
-                        # 用用户最新输入覆盖（中断恢复时，user_input 是用户对 ask_user 的回复）
-                        state["core"]["user_input"] = user_input
-                        state["_status"] = "running"
-                        logger.info(f"🔄 恢复会话: {session_id}, messages={len(saved_messages) if saved_messages else 0}条")
-                elif status in ("completed", "failed", "running"):
-                    # 🔥 根治多轮上下文丢失：已完成/失败/残留会话也恢复对话历史。
-                    # 此前只对 paused 恢复，导致第二轮起 conversation_history 恒为空，
-                    # LLM 完全看不到自己上一轮的回答（如"总结一下你刚刚的回答"）。
+                # 🔥 统一恢复对话历史（含旧版 "paused" 残留——ask_user 中断机制已移除，
+                # 旧中断会话在此自然继续：用户回复走正常流程，LLM 结合 history 中的
+                # assistant 提问 + "确认即执行"规则继续执行）。
+                if status in ("completed", "failed", "running", "paused"):
                     saved_history = (saved.get("core") or {}).get("conversation_history") or []
                     if isinstance(saved_history, list) and saved_history:
                         restored_history = saved_history
-                        logger.info(f"🔄 恢复历史会话: {session_id}, conversation_history={len(restored_history)}条")
+                        logger.info(f"🔄 恢复历史会话: {session_id}, conversation_history={len(restored_history)}条 (status={status})")
                     else:
                         logger.warning(f"⚠️ 历史会话 {session_id} 无有效 conversation_history (status={status})")
 
@@ -207,8 +172,8 @@ class AgentRuntime:
 
         async def _run_agent():
             try:
-                result = await agent_node(state, None,
-                                          initial_messages=saved_messages)
+                # 🔥 不传 initial_messages（恢复走正常消息构建，见 agent_node）
+                result = await agent_node(state, None)
                 result_holder.append(result)
             except Exception as e:
                 result_holder.append(e)
@@ -238,43 +203,9 @@ class AgentRuntime:
             # ── 4. 处理结果 ──
             raw = result_holder[0] if result_holder else None
 
-            if isinstance(raw, PauseSignal):
-                # ask_user → 作为内联内容推送，不中断 SSE 流
-                raw.session_id = session_id
-                if self.checkpointer:
-                    save_state = dict(raw.state)
-                    save_state["_status"] = "paused"
-                    # 🔥 将所有 Message 对象转为 dict，确保 JSON 序列化正确
-                    # 避免 LLMMessage (Pydantic) 被 json.dumps(default=str) 损坏
-                    serialized_msgs = []
-                    for m in raw.messages:
-                        if isinstance(m, dict):
-                            serialized_msgs.append(m)
-                        elif hasattr(m, 'model_dump'):
-                            d = m.model_dump(exclude_none=True)
-                            # 保留 tool_calls（dict 格式的 assistant 消息有这字段）
-                            if hasattr(m, 'tool_calls') and m.tool_calls:
-                                d['tool_calls'] = m.tool_calls
-                            serialized_msgs.append(d)
-                        else:
-                            serialized_msgs.append({"role": m.role if hasattr(m, 'role') else 'user',
-                                                     "content": m.content if hasattr(m, 'content') else str(m)})
-                    save_state["_saved_messages"] = serialized_msgs
-                    await self.checkpointer.mark_paused(session_id, save_state)
-
-                # 将 ask_user 作为普通内容推送（自然嵌入对话流）
-                ask_content = raw.content or raw.question or ""
-                if ask_content:
-                    await push_content(
-                        content=f"\n\n---\n{ask_content}\n\n",
-                        is_streaming=False,
-                        is_final=True,
-                        session_id=session_id,
-                    )
-                await push_done(session_id=session_id)
-
-            elif isinstance(raw, dict):
-                # 正常完成
+            if isinstance(raw, dict):
+                # 正常完成（agent 确认问题已作为文本回答输出并进入 conversation_history，
+                # 用户下轮回复后自然继续——无中断机制）
                 if self.checkpointer:
                     await self.checkpointer.mark_completed(session_id, raw)
 
