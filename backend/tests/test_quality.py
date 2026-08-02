@@ -3,6 +3,8 @@ import sys
 sys.path.insert(0, '.')
 import asyncio
 
+import pytest
+
 from app.services.quality import (
     audit_text,
     decide_repair,
@@ -15,6 +17,7 @@ from app.services.quality import (
 )
 
 
+@pytest.mark.asyncio
 async def test_quality_checks():
     # 1. 干净文本
     clean = "# 第一章\n\n天气很好。他走在街上，心情愉快。\"你好！\"他挥手说。"
