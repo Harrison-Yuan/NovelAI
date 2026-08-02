@@ -1,0 +1,121 @@
+"""edit_file 三模式测试：replace / insert（锚点后插入）/ multi（批量替换）
+
+覆盖：
+1. replace：唯一匹配替换（原有行为保持）
+2. insert：锚点后插入，不破坏其他内容
+3. multi：批量替换全部成功
+4. multi：中途失败（多匹配）→ 全部不写（事务性）
+"""
+import sys
+import asyncio
+
+sys.path.insert(0, '.')
+
+from app.tools.atomic import file_tools
+from app.tools.atomic.file_tools import _edit_file_fn
+
+
+def _setup(tmp_path):
+    """构造临时章节文件"""
+    chapter = tmp_path / "chapters" / "chapter_003.md"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_text(
+        "# 第三章\n\n他推开门，走进雨里。\n\n风很大，他裹紧了外套。\n",
+        encoding="utf-8",
+    )
+    return chapter
+
+
+def _patch(monkeypatch, tmp_path):
+    monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
+
+
+def _run(**kwargs):
+    return asyncio.run(_edit_file_fn(**kwargs))
+
+
+def test_replace(monkeypatch, tmp_path):
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    r = _run(file_path="chapters/chapter_003.md", old_string="他裹紧了外套",
+             new_string="他攥紧了伞柄")
+    assert r.success
+    assert "他攥紧了伞柄" in chapter.read_text(encoding="utf-8")
+    assert "他裹紧了外套" not in chapter.read_text(encoding="utf-8")
+
+
+def test_insert_after_anchor(monkeypatch, tmp_path):
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    r = _run(file_path="chapters/chapter_003.md", mode="insert",
+             old_string="风很大，他裹紧了外套。", new_string="远处传来一声闷雷。")
+    assert r.success
+    content = chapter.read_text(encoding="utf-8")
+    # 锚点保留 + 新内容紧跟其后
+    assert "风很大，他裹紧了外套。\n远处传来一声闷雷。" in content
+    # 其他内容不受影响
+    assert "他推开门" in content
+
+
+def test_insert_anchor_must_be_unique(monkeypatch, tmp_path):
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    # 非唯一锚点 → 拒绝
+    r = _run(file_path="chapters/chapter_003.md", mode="insert",
+             old_string="他", new_string="X")
+    assert not r.success
+    assert "唯一" in r.error
+    assert "X" not in chapter.read_text(encoding="utf-8")
+
+
+def test_multi_replace_all(monkeypatch, tmp_path):
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    r = _run(file_path="chapters/chapter_003.md", mode="multi",
+             replacements=[
+                 {"old_string": "他推开门", "new_string": "他推开窗"},
+                 {"old_string": "走进雨里", "new_string": "探头张望"},
+             ])
+    assert r.success
+    content = chapter.read_text(encoding="utf-8")
+    assert "他推开窗" in content and "探头张望" in content
+    assert "他推开门" not in content and "走进雨里" not in content
+
+
+def test_multi_failure_is_atomic(monkeypatch, tmp_path):
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    # 第 2 项多匹配 → 全部取消，第 1 项也不落盘
+    r = _run(file_path="chapters/chapter_003.md", mode="multi",
+             replacements=[
+                 {"old_string": "他推开门", "new_string": "他推开窗"},
+                 {"old_string": "他", "new_string": "X"},  # 多匹配
+             ])
+    assert not r.success
+    content = chapter.read_text(encoding="utf-8")
+    assert "他推开门" in content  # 未写入
+    assert "X" not in content
+
+
+if __name__ == "__main__":
+    import tempfile
+    from pathlib import Path
+    import types
+    for name, fn in [
+        ("test_replace", test_replace),
+        ("test_insert_after_anchor", test_insert_after_anchor),
+        ("test_insert_anchor_must_be_unique", test_insert_anchor_must_be_unique),
+        ("test_multi_replace_all", test_multi_replace_all),
+        ("test_multi_failure_is_atomic", test_multi_failure_is_atomic),
+    ]:
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                fn(types.SimpleNamespace(setattr=lambda m, a, v: setattr(m, a, v)), Path(td))
+                print(f"✅ {name}")
+            except AssertionError as e:
+                print(f"❌ {name}: {e}")

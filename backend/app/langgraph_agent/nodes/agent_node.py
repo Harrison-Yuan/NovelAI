@@ -188,7 +188,8 @@ async def _execute_tool(tool_name: str, arguments: dict) -> str:
     """
     registry = get_tool_registry()
     if not registry.get(tool_name):
-        return f"错误: 工具 '{tool_name}' 不存在"
+        available = ", ".join(sorted(t.name for t in registry.list_tools()))
+        return f"错误: 工具 '{tool_name}' 不存在，可用工具: [{available}]"
 
     try:
         result = await registry.execute(tool_name, arguments)

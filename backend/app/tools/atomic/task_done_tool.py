@@ -22,8 +22,11 @@ async def _task_done_fn(summary: str = "") -> ToolResult:
 task_done_tool = Tool(
     name="task_done",
     description=(
-        "任务完成信号。当你已经完成任务（成果已交付 / 正文已输出 / 问题已解答）时调用，"
-        "宣告本轮结束。调用后 Agent 会输出你的最终结果。不要在任务未完成时调用。"
+        "任务完成信号。声明本轮任务完成。⚠️ 调用前必须先完成验证："
+        "（1）创作的章节必须已通过 write_file 落盘且经 deslop_chapter 自检；"
+        "（2）修改的成果必须实际生效；"
+        "（3）未调用任何工具直接回答的查询任务，须确认回答完整。"
+        "验证未完成时禁止调用。调用后 Agent 会输出你的最终结果。"
     ),
     category=ToolCategory.INTERACT,
     parameters=[

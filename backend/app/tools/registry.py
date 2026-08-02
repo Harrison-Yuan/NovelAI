@@ -42,8 +42,19 @@ class ToolRegistry:
         logger.debug(f"✅ 注册工具: {tool.name} (category={cat_value}, risk={tool.risk_level.value})")
     
     def get(self, tool_name: str) -> Optional[Tool]:
-        """获取工具"""
-        return self._tools.get(tool_name)
+        """获取工具
+
+        先精确匹配，失败后归一化容错（小写 + 去下划线，对齐 trae-agent
+        _normalize_name）——LLM 可能把 read_file 写成 readFile / ReadFile。
+        """
+        tool = self._tools.get(tool_name)
+        if tool is not None:
+            return tool
+        norm = tool_name.lower().replace("_", "")
+        for name, t in self._tools.items():
+            if name.lower().replace("_", "") == norm:
+                return t
+        return None
     
     def list_tools(self, category: Optional[str] = None) -> List[Tool]:
         """列出所有工具"""
@@ -82,9 +93,21 @@ class ToolRegistry:
         tool = self.get(tool_name)
         
         if not tool:
-            return fail(f"工具 '{tool_name}' 不存在", ErrorCode.NOT_FOUND)
-        
-        # 🔥 审批检查：高风险操作自动触发 interrupt
+            available = ", ".join(sorted(self._tools.keys()))
+            return fail(
+                f"工具 '{tool_name}' 不存在，可用工具: [{available}]",
+                ErrorCode.NOT_FOUND,
+            )
+
+        # 🔥 参数运行时校验（对齐 trae-agent 工具级校验）：
+        # 缺必填/类型不匹配/enum 越界 → 返回可操作错误，防工具函数内部 TypeError
+        from app.tools.validation import validate_and_coerce
+        parameters, param_err = validate_and_coerce(tool, parameters)
+        if param_err:
+            logger.warning(f"⚠️ 工具 {tool_name} 参数校验失败: {param_err}")
+            return fail(param_err, ErrorCode.INVALID_INPUT)
+
+        # 🔥 审批检查
         if self.check_approval_required(tool_name) and self._approval_hook:
             logger.info(f"🔐 高风险操作，需要审批: {tool_name}")
             try:

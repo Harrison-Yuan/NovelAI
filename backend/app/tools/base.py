@@ -79,6 +79,7 @@ class ToolParameter(BaseModel):
     required: bool = False
     default: Optional[Any] = None
     enum: Optional[List[Any]] = None
+    items: Optional[Dict[str, Any]] = None  # ARRAY 类型元素的 schema（对齐 trae-agent）
 
 
 # ═══════════════════════════════════════════════════════════
@@ -254,6 +255,8 @@ class Tool(BaseModel):
             }
             if param.enum:
                 properties[param.name]["enum"] = param.enum
+            if param.items:
+                properties[param.name]["items"] = param.items
             # 🔥 对齐 trae-agent strict schema：object 参数禁止多余字段，减少 LLM 幻觉参数
             if param.type == ParameterType.OBJECT:
                 properties[param.name]["additionalProperties"] = False
