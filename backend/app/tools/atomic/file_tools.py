@@ -657,6 +657,16 @@ async def _edit_file_fn(
     if not old_string:
         return ToolResult(success=False, error="old_string 参数为必需")
 
+    # 🔥 防无效替换：old == new 说明 LLM 参数重复/占位复制
+    # （DeepSeek 在长参数 tool_call 生成时可能出现值复制），
+    # 静默执行等于浪费轮次，必须明确拒绝并提示修正方向。
+    if old_string == new_string:
+        return ToolResult(
+            success=False,
+            error="old_string 与 new_string 内容完全相同，修改无效果。"
+                  "请提供不同的 new_string；若文本无需修改，请不要调用本工具。",
+        )
+
     # 查找 old_string
     count = content.count(old_string)
     if count == 0:
@@ -709,7 +719,8 @@ edit_file_tool = Tool(
         "1. replace（默认）: old_string 唯一匹配后替换为 new_string——适合改称呼/润色一句/修正错误\n"
         "2. insert: 在唯一锚点 old_string 之后插入 new_string——适合中间补段落/插伏笔，免整章重写\n"
         "3. multi: replacements 批量替换多处（每对 old_string 须唯一；任一失败则全部不写）——适合多段润色一次完成\n"
-        "old_string 必须唯一匹配（保持空白字符一致）。比 write_file 更高效、更安全。"
+        "old_string 必须唯一匹配（保持空白字符一致）。new_string 必须与 old_string 不同；"
+        "若文本无需修改，请不要调用本工具。比 write_file 更高效、更安全。"
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,

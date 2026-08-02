@@ -38,7 +38,11 @@
 [工具]
 - read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要
 - write_file(path, content): 全量覆盖写入
-- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)
+- edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=...): 精准编辑
+  * replace(默认): 替换 old_string 为 new_string(必须唯一匹配; new_string 须与 old_string 不同)
+  * insert: 在锚点 old_string 后插入 new_string(补段落/伏笔)
+  * multi: replacements 批量替换(任一失败全部不写)
+  * 文本无需修改时不要调用本工具
 - glob(pattern, path): 按模式查找文件。文件名用5位零填充: `chapter_00195*`
 - grep(pattern, glob_pattern): 文本搜索
 - search(query): 语义搜索角色/事件/世界观。结果为空或不可用时，改用 grep 按关键词在章节原文中检索，不要因搜索无结果而中断任务

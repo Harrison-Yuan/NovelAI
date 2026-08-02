@@ -102,6 +102,18 @@ def test_multi_failure_is_atomic(monkeypatch, tmp_path):
     assert "X" not in content
 
 
+def test_replace_same_content_rejected(monkeypatch, tmp_path):
+    """old_string == new_string → 拒绝（防 LLM 参数重复/占位复制）"""
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    r = _run(file_path="chapters/chapter_003.md", old_string="他推开门",
+             new_string="他推开门")
+    assert not r.success
+    assert "完全相同" in r.error
+    assert chapter.read_text(encoding="utf-8") == "# 第三章\n\n他推开门，走进雨里。\n\n风很大，他裹紧了外套。\n"
+
+
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path
@@ -112,6 +124,7 @@ if __name__ == "__main__":
         ("test_insert_anchor_must_be_unique", test_insert_anchor_must_be_unique),
         ("test_multi_replace_all", test_multi_replace_all),
         ("test_multi_failure_is_atomic", test_multi_failure_is_atomic),
+        ("test_replace_same_content_rejected", test_replace_same_content_rejected),
     ]:
         with tempfile.TemporaryDirectory() as td:
             try:
