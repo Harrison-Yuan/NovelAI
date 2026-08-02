@@ -116,8 +116,10 @@ class ToolResult(BaseModel):
     # 执行元数据
     metadata: Optional[Dict[str, Any]] = None
 
-    class Config:
-        use_enum_values = True
+    # 注意：不要启用 use_enum_values——它会将显式赋值的枚举字段转成
+    # 字符串（而默认值字段保持枚举），导致 result.error_code/grade 类型不确定，
+    # 下游 .value 访问崩溃（'str' object has no attribute 'value'）。
+    # 保持字段为枚举对象，统一用 .value 取值；str, Enum 与字符串比较仍相等。
 
 
 # ═══════════════════════════════════════════════════════════
