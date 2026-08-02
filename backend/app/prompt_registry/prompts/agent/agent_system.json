@@ -43,6 +43,8 @@
   * insert: 在锚点 old_string 后插入 new_string(补段落/伏笔)
   * multi: replacements 批量替换(任一失败全部不写)
   * 文本无需修改时不要调用本工具
+- json_edit(file_path, operation, json_path, value): 精准编辑 JSON 文件(JSONPath 定位)。操作 view/set/add/remove，只改目标字段不破坏其他结构（比 write_file 全量覆盖更安全）
+- sequential_thinking(thought, thought_number, total_thoughts, next_thought_needed): 顺序思考：把复杂规划拆成显式、可修订、可分支的思考步骤。仅复杂规划任务(大纲/伏笔/多章冲突设计)使用
 - glob(pattern, path): 按模式查找文件。文件名用5位零填充: `chapter_00195*`
 - grep(pattern, glob_pattern): 文本搜索
 - search(query): 语义搜索角色/事件/世界观。结果为空或不可用时，改用 grep 按关键词在章节原文中检索，不要因搜索无结果而中断任务
