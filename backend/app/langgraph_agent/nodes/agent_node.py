@@ -680,7 +680,7 @@ async def agent_node(state: AgentState, runtime,
         runtime: Runtime 实例（暂未使用）
         initial_messages: 保留参数（兼容），不再使用。
     """
-    from app.llm.base import Message as LLMMessage
+    from app.langgraph_agent.message_store import MessageStore
 
     core = state["core"]
     user_input = core.get("user_input", "")
@@ -731,6 +731,11 @@ async def agent_node(state: AgentState, runtime,
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
     tool_schemas = _get_tool_schemas()
 
+    # 🔥 消息链下沉：MessageStore 统一管理（统一 dict + 配对原子化，防链断裂）。
+    # 循环内不再散落 append，链完整性由 store 的原子方法保证。
+    store = MessageStore()
+    store.reset(messages)
+
     # 4. 工具使用循环
     final_output = ""
     tool_calls_made = 0
@@ -744,17 +749,22 @@ async def agent_node(state: AgentState, runtime,
     reset_compactor_state()
 
     # 🔥 记录本轮消息起始位置，用于提取原始 assistant/tool 消息
-    msg_count_before = len(messages)
+    msg_count_before = len(store)
 
     for round_num in range(MAX_TOOL_ROUNDS):
-        logger.info(f"🔄 Tool loop round {round_num + 1}/{MAX_TOOL_ROUNDS}, messages={len(messages)}")
+        logger.info(f"🔄 Tool loop round {round_num + 1}/{MAX_TOOL_ROUNDS}, messages={len(store)}")
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
         remaining = MAX_TOOL_ROUNDS - round_num
         if remaining <= 3:
             await push_content(f"\n*⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。*\n")
 
-        # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查
+        # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查（对全量视图操作）
+        messages = store.get_all()
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
+        # 🔥 消息链合法性防御：清理孤儿 tool / 空 tool_call_id / 未配对 tool_calls（防 DeepSeek 400）
+        messages = _sanitize_messages_for_api(messages)
+        # 压缩 / 净化结果回写 → store 始终持有"当前链"
+        store.reset(messages)
         if was_handoff:
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
 
@@ -767,13 +777,13 @@ async def agent_node(state: AgentState, runtime,
                 budget_exhausted = True
                 logger.warning(f"⏰ Token 预算耗尽: session={session_id}, total={used}")
                 await push_content("\n*⏰ Token 预算已耗尽，请停止工具调用，直接产出结果。*\n")
-                messages.append(LLMMessage(
-                    role="user",
-                    content=(
+                store.append({
+                    "role": "user",
+                    "content": (
                         "⚠️ 会话 Token 预算已耗尽。请立即停止调用工具，直接输出最终结果；"
                         "若任务已完成，请调用 task_done 收尾。"
-                    )
-                ))
+                    ),
+                })
                 continue
 
         # 🔥 推理文本缓冲区：整段累积，超长或 content 开始时 flush。
@@ -783,10 +793,8 @@ async def agent_node(state: AgentState, runtime,
 
         try:
             logger.info(f"🤖 Calling LLM round {round_num + 1}...")
-            # 🔥 消息链合法性防御：清理孤儿 tool 消息/空 tool_call_id（防 DeepSeek 400）
-            messages = _sanitize_messages_for_api(messages)
             stream = llm.stream_chat_with_tools(
-                messages=messages,
+                messages=store.get_all(),
                 tools=tool_schemas,
                 # 🔥 创作任务正文长（一章 2000-4000 字 ≈ 4000-8000 token），
                 # max_tokens 不足会截断正文输出（表现为思考完 content 为空）
@@ -861,18 +869,18 @@ async def agent_node(state: AgentState, runtime,
                     missing = _verify_chapter_files(written_files)
                     if missing:
                         logger.warning(f"⚠️ task_done 产物校验未通过: {missing}")
-                        messages.append(LLMMessage(
-                            role="user",
-                            content=(
+                        store.append({
+                            "role": "user",
+                            "content": (
                                 f"⚠️ 你声明任务完成，但以下章节文件不存在或内容为空：{', '.join(missing)}\n"
                                 "请先重新写入这些章节文件（write_file），确认落盘成功后再调用 task_done。"
-                            )
-                        ))
+                            ),
+                        })
                         continue  # 不 break，继续工具循环修正
 
                 if clean_text:
                     final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
-                    messages.append(LLMMessage(role="assistant", content=clean_text))
+                    store.append({"role": "assistant", "content": clean_text})
                 logger.info(f"✅ task_done 显式完成: round={round_num + 1}, 输出={len(clean_text)}字")
                 break
 
@@ -895,16 +903,12 @@ async def agent_node(state: AgentState, runtime,
                     "function": {"name": tc.name, "arguments": args_str},
                 })
             assistant_content = response.content or ""
-            messages.append({
-                "role": "assistant",
-                "content": assistant_content,
-                "tool_calls": tool_calls_for_api,
-                # 🔥 DeepSeek V4 官方要求：工具调用轮次的 reasoning_content 必须回传 API，
-                # 否则后续工具决策轮次缺少思考上下文（0731 强化"连续工具调用"的关键配套）。
-                # 仅工具调用轮次回传——纯文本轮次传了会被 API 忽略，此处天然符合规则。
-                **({"reasoning_content": response.reasoning_content}
-                   if getattr(response, "reasoning_content", None) else {}),
-            })
+            # 🔥 原子化配对：assistant 声明 tool_calls（含 reasoning_content 回传）
+            store.append_assistant_tool_round(
+                assistant_content,
+                tool_calls_for_api,
+                getattr(response, "reasoning_content", "") or "",
+            )
 
             # 🔥 2026 最短路径：同轮工具并行执行（asyncio.gather 减少总延迟）
             parallel_tasks = []  # (index, tool_name, tool_args, tc_id)
@@ -937,16 +941,17 @@ async def agent_node(state: AgentState, runtime,
                         result_text = result
 
                     result_summary = _format_result_summary(result_text)
-                    messages.append(LLMMessage(role="tool", content=result_text, tool_call_id=tc_id))
+                    # 🔥 原子化配对：tool 响应（tool_call_id 匹配上一条 assistant 声明）
+                    store.append_tool_result(tc_id, result_text)
 
                     # 🔥 工具失败反思（对齐 trae-agent REFLECTING 状态）：失败时注入
                     # 反思消息（失败原因 + 修正方向），引导下一轮 LLM 修正而非盲目重试。
                     # 反思消息以 ⚠️[reflection] 前缀标记，构建历史时过滤，不污染跨轮上下文。
                     if isinstance(result, Exception) or result_text.startswith(("错误:", "工具执行异常")):
-                        round_injections.append(LLMMessage(
-                            role="assistant",
-                            content=_build_tool_reflection(tool_name, result_text),
-                        ))
+                        round_injections.append({
+                            "role": "assistant",
+                            "content": _build_tool_reflection(tool_name, result_text),
+                        })
 
                     # 🔥 输出护栏：章节文件写入后校验格式
                     if tool_name in ("write_file", "edit_file") and not isinstance(result, Exception):
@@ -1000,10 +1005,10 @@ async def agent_node(state: AgentState, runtime,
                                 if written:
                                     first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
                                     if not first_line.startswith('#'):
-                                        round_injections.append(LLMMessage(
-                                            role="user",
-                                            content=f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。"
-                                        ))
+                                        round_injections.append({
+                                            "role": "user",
+                                            "content": f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。",
+                                        })
 
                                     # 🔥 质量闭环：自动审计已写入的章节正文
                                     try:
@@ -1044,7 +1049,7 @@ async def agent_node(state: AgentState, runtime,
 
             # 🔥 本轮全部 tool 响应已追加完毕 → 统一注入反思/警告（严禁插入 tool 消息之间）
             if round_injections:
-                messages.extend(round_injections)
+                store.extend(round_injections)
 
             # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
@@ -1061,23 +1066,23 @@ async def agent_node(state: AgentState, runtime,
             if guard_count > NO_PROGRESS_LIMIT:
                 clean_text = "⚠️ 任务未能产生有效输出（连续多轮空转），已自动终止。请重新描述需求或检查上下文。"
                 await push_content(clean_text)
-                messages.append(LLMMessage(role="assistant", content=clean_text))
+                store.append({"role": "assistant", "content": clean_text})
                 final_output = clean_text
                 break
-            messages.append(LLMMessage(
-                role="user",
-                content=(
+            store.append({
+                "role": "user",
+                "content": (
                     "⚠️ 你上一轮既没有调用工具也没有输出正文。请立即：\n"
                     "1. 若任务已完成 → 输出结果，并调用 task_done 声明完成\n"
                     "2. 若需要更多信息 → 调用工具继续执行\n"
                     "3. 若无法继续 → 明确说明原因"
-                )
-            ))
+                ),
+            })
             continue
 
         # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
-        messages.append(LLMMessage(role="assistant", content=clean_text))
+        store.append({"role": "assistant", "content": clean_text})
         # 补发 called_tools（工具日志，前端开发者模式）
         if tool_calls_log:
             _called_tools_data = [
@@ -1092,20 +1097,19 @@ async def agent_node(state: AgentState, runtime,
         # 🔥 2026 最佳实践：轮次耗尽时输出「部分完成 + 下一步」标记
         # 不关工具（避免 LLM 混乱），只引导输出已完成和下一步
         try:
-            partial_prompt = LLMMessage(
-                role="user",
-                content=(
+            store.append({
+                "role": "user",
+                "content": (
                     f"你已经达到了工具调用轮次上限（{MAX_TOOL_ROUNDS} 轮），任务可能未完全完成。\n"
                     f"请输出一次完整的最终回答，包含以下两部分：\n"
                     f"1. **已完成的内容**：你已经成功完成了哪些工作（如有产出，告知用户文件路径）\n"
                     f"2. **未完成/需要继续的内容**：还需要做什么才能完成任务，以及用户如何继续（如需用户决策，直接以文本提问）\n"
                     f"不要恐慌，部分完成是正常的。如实告诉用户当前进展即可。"
-                )
-            )
-            messages.append(partial_prompt)
+                ),
+            })
             # 🟢 允许 LLM 以文本提问方式请用户决定是否继续（无 ask_user 工具）
             stream = llm.stream_chat_with_tools(
-                messages=messages,
+                messages=store.get_all(),
                 tools=tool_schemas,
                 max_tokens=2000,
                 # 🔥 与主循环一致：Agent 待遇（reasoning_effort=max）
@@ -1128,10 +1132,10 @@ async def agent_node(state: AgentState, runtime,
                 await push_thought(_reasoning_buf)
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
-            # 🔥 轮次耗尽响应同样 append 到 messages → 进入 conversation_history，
+            # 🔥 轮次耗尽响应同样 append → 进入 conversation_history，
             # 否则下一轮 LLM 看不到自己提议的"下一步"（如"需要我继续执行 reverse_import 吗"）。
             if final_output and final_output.strip():
-                messages.append(LLMMessage(role="assistant", content=final_output))
+                store.append({"role": "assistant", "content": final_output})
         except Exception:
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
             await push_content(f"\n{final_output}\n")
@@ -1160,22 +1164,22 @@ async def agent_node(state: AgentState, runtime,
                 await push_content(audit_line)
                 # 🔥 审计结果进入消息链 → 下一轮 LLM 可关联（用户"修复这两个低级问题"
                 # 等指代）。只推给前端不 append 的话，锚点提取不到 → 答非所问。
-                messages.append(LLMMessage(role="assistant", content=audit_line))
+                store.append({"role": "assistant", "content": audit_line})
                 for issue in final_audit.high_issues[:2]:
                     issue_line = f"  ⚠️ [{issue.dimension.value}] {issue.summary}"
                     await push_content(issue_line)
-                    messages.append(LLMMessage(role="assistant", content=issue_line))
+                    store.append({"role": "assistant", "content": issue_line})
             elif final_audit.issues:
                 audit_line = f"✅ 质量检查: {final_audit.summary}"
                 await push_content(audit_line)
                 # 🔥 同上：审计摘要进历史（含问题数量与维度），供用户指代时绑定
-                messages.append(LLMMessage(role="assistant", content=audit_line))
+                store.append({"role": "assistant", "content": audit_line})
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
 
     # 🔥 净化对话历史（工具轮中间消息 → 摘要替代，避免污染下一轮上下文）
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens
-    this_turn_msgs = messages[msg_count_before:]
+    this_turn_msgs = store.get_all()[msg_count_before:]
     new_history = _build_conversation_history(
         conversation_history, user_input, this_turn_msgs,
         tool_calls_log=tool_calls_log,
