@@ -13,7 +13,7 @@ from app.core.logging_config import get_logger
 from app.tools.base import (
     DataGrade, ErrorCode, ParameterType, Tool, ToolCategory, ToolParameter, fail, ok,
 )
-from app.tools.web.base import SearchResult, get_provider
+from app.tools.web.base import SearchResult, get_provider_chain
 from app.tools.web import providers  # noqa: F401  # 触发 provider 注册
 from app.tools.web.security import (
     INJECTION_GUARD,
@@ -56,17 +56,33 @@ async def _web_search_fn(
     if usage_err:
         return fail(usage_err, code=ErrorCode.CONFLICT)
 
-    try:
-        provider = get_provider()
-        results = await provider.search(
-            query=query.strip(),
-            max_results=int(max_results) or 5,
-            allowed_domains=allowed_domains,
-            blocked_domains=blocked_domains,
+    # 🔥 Provider 降级链：配置的优先，失败/无结果自动试下一个（DDG 失败 → Tavily 兜底）
+    results: List[SearchResult] = []
+    search_errors: List[str] = []
+    for provider in get_provider_chain():
+        try:
+            found = await provider.search(
+                query=query.strip(),
+                max_results=int(max_results) or 5,
+                allowed_domains=allowed_domains,
+                blocked_domains=blocked_domains,
+            )
+            if found:
+                results = found
+                break
+            search_errors.append(f"{provider.name}: 无结果")
+        except Exception as e:
+            search_errors.append(f"{provider.name}: {type(e).__name__}: {e}")
+
+    if not results:
+        detail = "；".join(search_errors[:3]) or "未知原因"
+        logger.error(f"web_search 全部搜索源失败: {detail}")
+        return fail(
+            f"网络搜索失败（所有搜索源不可用）：{detail}。"
+            "建议：1) 确认网络可访问外部搜索服务；"
+            "2) 在 .env 配置 WEB_SEARCH_PROVIDER=tavily 与 TAVILY_API_KEY 使用更稳定的搜索服务。",
+            code=ErrorCode.INTERNAL,
         )
-    except Exception as e:
-        logger.error(f"web_search 失败: {type(e).__name__}: {e}")
-        return fail(f"网络搜索失败: {e}", code=ErrorCode.INTERNAL)
 
     # 🔥 域名过滤：全局白名单 + 工具参数白名单/黑名单（统一在安全层做，不信任 provider）
     domains = global_allowed_domains()

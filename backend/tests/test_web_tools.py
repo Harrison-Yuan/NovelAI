@@ -120,7 +120,7 @@ def test_web_search_success_with_injection_guard(monkeypatch):
         SearchResult("标题A", "https://a.com/1", "摘要A"),
         SearchResult("标题B", "https://b.com/2", "摘要B"),
     ])
-    monkeypatch.setattr(web_tools, "get_provider", lambda name=None: fake)
+    monkeypatch.setattr(web_tools, "get_provider_chain", lambda primary=None: [fake])
 
     r = _run(_web_search_fn(query="玄幻小说", max_results=2))
     assert r.success
@@ -137,7 +137,7 @@ def test_web_search_domain_filter(monkeypatch):
         SearchResult("起点", "https://www.qidian.com/rank/", "s"),
         SearchResult("其他", "https://www.example.com/", "s"),
     ])
-    monkeypatch.setattr(web_tools, "get_provider", lambda name=None: fake)
+    monkeypatch.setattr(web_tools, "get_provider_chain", lambda primary=None: [fake])
 
     r = _run(_web_search_fn(query="排行榜", allowed_domains=["qidian.com"]))
     assert r.success
@@ -145,22 +145,43 @@ def test_web_search_domain_filter(monkeypatch):
     assert urls == ["https://www.qidian.com/rank/"]  # 白名单过滤生效
 
 
-def test_web_search_usage_limit_conflict(monkeypatch):
-    fake = FakeProvider([SearchResult("a", "https://a.com/", "s")])
-    monkeypatch.setattr(web_tools, "get_provider", lambda name=None: fake)
-
-    async def _main():
-        # 注意：必须在同一事件循环内循环调用——contextvar 配额随 asyncio.run 隔离
-        reset_search_usage()
-        for _ in range(8):
-            r = await _web_search_fn(query="q")
-            assert r.success
-        return await _web_search_fn(query="q")
-
-    r = asyncio.run(_main())
-    assert not r.success
-    assert r.error_code == "CONFLICT"
+def test_web_search_fallback_to_next_provider(monkeypatch):
+    """首个 provider 抛异常 → 自动降级到下一个（DDG 失败 → Tavily 兜底）"""
     reset_search_usage()
+
+    class BrokenProvider(SearchProvider):
+        name = "broken"
+
+        async def search(self, query, max_results=5, allowed_domains=None, blocked_domains=None):
+            raise RuntimeError("连接被重置")
+
+    fake = FakeProvider([SearchResult("兜底结果", "https://ok.com/", "s")])
+    monkeypatch.setattr(
+        web_tools, "get_provider_chain",
+        lambda primary=None: [BrokenProvider(), fake],
+    )
+
+    r = _run(_web_search_fn(query="q"))
+    assert r.success
+    assert r.data["results"][0]["title"] == "兜底结果"  # 已降级到第二个 provider
+
+
+def test_web_search_all_providers_failed(monkeypatch):
+    """所有 provider 失败 → INTERNAL + 错误信息含修复指引"""
+    reset_search_usage()
+
+    class BrokenProvider(SearchProvider):
+        name = "broken"
+
+        async def search(self, query, max_results=5, allowed_domains=None, blocked_domains=None):
+            raise RuntimeError("连接被重置")
+
+    monkeypatch.setattr(web_tools, "get_provider_chain", lambda primary=None: [BrokenProvider()])
+
+    r = _run(_web_search_fn(query="q"))
+    assert not r.success
+    assert r.error_code == "INTERNAL"
+    assert "TAVILY_API_KEY" in r.error  # 错误消息含修复指引
 
 
 # ═══════════════════════ web_fetch 参数校验 ═══════════════════════
@@ -175,6 +196,24 @@ def test_web_fetch_rejects_empty_url():
     r = _run(_web_fetch_fn(url=""))
     assert not r.success
     assert r.error_code == "INVALID_INPUT"
+
+
+def test_web_search_usage_limit_conflict(monkeypatch):
+    fake = FakeProvider([SearchResult("a", "https://a.com/", "s")])
+    monkeypatch.setattr(web_tools, "get_provider_chain", lambda primary=None: [fake])
+
+    async def _main():
+        # 注意：必须在同一事件循环内循环调用——contextvar 配额随 asyncio.run 隔离
+        reset_search_usage()
+        for _ in range(8):
+            r = await _web_search_fn(query="q")
+            assert r.success
+        return await _web_search_fn(query="q")
+
+    r = asyncio.run(_main())
+    assert not r.success
+    assert r.error_code == "CONFLICT"
+    reset_search_usage()
 
 
 if __name__ == "__main__":

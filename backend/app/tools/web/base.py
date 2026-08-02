@@ -67,3 +67,17 @@ def get_provider(name: Optional[str] = None) -> SearchProvider:
             f"未注册的搜索 provider: {name!r}，可用: {sorted(_PROVIDERS)}"
         )
     return provider
+
+
+def get_provider_chain(primary: Optional[str] = None) -> List[SearchProvider]:
+    """获取 provider 降级链：配置指定的优先，其余按注册顺序（失败时逐个降级）"""
+    if primary is None:
+        from app.core.settings import AppSettings
+        primary = AppSettings().get("WEB_SEARCH_PROVIDER", "duckduckgo")
+    ordered: List[SearchProvider] = []
+    if primary in _PROVIDERS:
+        ordered.append(_PROVIDERS[primary])
+    for name, p in _PROVIDERS.items():
+        if name != primary:
+            ordered.append(p)
+    return ordered
