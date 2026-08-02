@@ -622,8 +622,10 @@ async def agent_node(state: AgentState, runtime,
     logger.info(f"🤖 Agent 模型: {model}")
     llm = get_llm_provider(model)
 
-    # 🔥 轨迹记录（对齐 trae-agent TrajectoryRecorder）：记录 LLM 交互；
-    # 工具执行步骤已下沉到 registry.execute() 统一埋点（set_current_recorder 注册会话上下文）。
+    # 🔥 轨迹记录（对齐 trae-agent TrajectoryRecorder）：会话级生命周期由本节点管理，
+    # LLM 交互记录已下沉到 LLM 客户端层（deepseek._record_llm_interaction），
+    # 工具执行步骤已下沉到 registry.execute() 统一埋点——set_current_recorder 注册会话上下文，
+    # 下游各层通过 contextvars 自动获取并记录，agent_node 不再逐条埋点。
     recorder = _get_trajectory_recorder()
     set_current_recorder(recorder)
     if recorder:
@@ -723,9 +725,6 @@ async def agent_node(state: AgentState, runtime,
 
             response = llm._stream_result
 
-            # 🔥 轨迹：记录 LLM 交互（输入消息/响应/token 用量/工具调用）
-            if recorder:
-                recorder.record_llm_interaction(round_num + 1, messages, response, tool_schemas)
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
             await push_content(f"\n❌ 处理失败: {e}\n")

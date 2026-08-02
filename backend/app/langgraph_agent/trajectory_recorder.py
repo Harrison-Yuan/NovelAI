@@ -114,9 +114,17 @@ class TrajectoryRecorder:
 
     # ── 记录 LLM 交互 ──
 
-    def record_llm_interaction(self, round_num: int, messages: List[Any],
-                               response: Any, tools: List[Dict]) -> None:
-        """记录一轮 LLM 调用（输入消息 + 响应 + token 用量 + 工具调用）"""
+    def record_llm_interaction(self, messages: List[Any],
+                               response: Any, tools: List[Dict],
+                               round_num: Optional[int] = None) -> None:
+        """记录一轮 LLM 调用（输入消息 + 响应 + token 用量 + 工具调用）
+
+        Args:
+            messages: 输入消息列表
+            response: LLM 响应
+            tools: 可用工具 schema 列表
+            round_num: 可选轮次号——客户端层下沉记录时无轮次上下文（对齐 trae-agent）
+        """
         tool_calls = getattr(response, "tool_calls", None)
         entry: Dict[str, Any] = {
             "round": round_num,

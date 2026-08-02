@@ -5,8 +5,24 @@ DeepSeek LLM 提供商
 
 from typing import List, AsyncGenerator, Optional, Dict, Any, Union
 from app.llm.base import LLMProvider, LLMResponse, Message, ToolCall
+from app.llm.retry_utils import retry_async
 import httpx
 import json
+
+
+def _record_llm_interaction(messages, response, tools) -> None:
+    """轨迹：LLM 交互记录（客户端层统一埋点，对齐 trae-agent）
+
+    所有 LLM 调用（主循环 / 压缩器 / 审计等）都会经过这里——
+    只要当前会话注册了轨迹记录器（contextvars），即自动落盘。
+    """
+    try:
+        from app.langgraph_agent.trajectory_recorder import get_current_recorder
+        recorder = get_current_recorder()
+        if recorder:
+            recorder.record_llm_interaction(messages, response, tools)
+    except Exception:
+        pass
 
 class DeepSeekProvider(LLMProvider):
     """DeepSeek LLM 提供商"""
@@ -117,7 +133,7 @@ class DeepSeekProvider(LLMProvider):
         # 🔥 思考模式：提取 reasoning_content（即使 None 也安全）
         reasoning_content = message.get("reasoning_content", "") or ""
         
-        return LLMResponse(
+        llm_response = LLMResponse(
             content=content,
             finish_reason=finish_reason,
             tokens_used=prompt_tokens + completion_tokens,
@@ -127,6 +143,10 @@ class DeepSeekProvider(LLMProvider):
             cache_miss_tokens=cache_miss,
             reasoning_content=reasoning_content,
         )
+
+        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——所有 LLM 调用自动记录
+        _record_llm_interaction(messages, llm_response, None)
+        return llm_response
     
     async def chat_with_tools(
         self,
@@ -169,9 +189,9 @@ class DeepSeekProvider(LLMProvider):
         
         logger.debug(f"🕐 API 超时设置: {timeout_seconds}s (max_tokens={max_tokens})")
         
-        try:
+        async def _post_once():
             async with httpx.AsyncClient() as client:
-                response = await client.post(
+                resp = await client.post(
                     f"{self.base_url}/chat/completions",
                     json=payload,
                     headers={
@@ -180,8 +200,12 @@ class DeepSeekProvider(LLMProvider):
                     },
                     timeout=timeout_seconds
                 )
-                response.raise_for_status()
-                data = response.json()
+                resp.raise_for_status()
+                return resp.json()
+
+        # 🔥 自动重试（对齐 trae-agent retry_utils）：瞬时故障 429/5xx/网络抖动自动退避重试
+        try:
+            data = await retry_async(_post_once)
         except httpx.TimeoutException as e:
             logger.error(f"❌ DeepSeek API 超时 ({timeout_seconds}s): {e}")
             raise Exception(f"API 调用超时（{timeout_seconds}秒），请稍后重试或减少上下文长度")
@@ -236,7 +260,7 @@ class DeepSeekProvider(LLMProvider):
                 ))
             logger.info(f"🔧 LLM 请求调用 {len(tool_calls)} 个工具: {[tc.name for tc in tool_calls]}")
         
-        return LLMResponse(
+        llm_response = LLMResponse(
             content=content,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
@@ -246,6 +270,10 @@ class DeepSeekProvider(LLMProvider):
             cache_hit_tokens=cache_hit,
             cache_miss_tokens=cache_miss
         )
+
+        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——所有 LLM 调用自动记录
+        _record_llm_interaction(messages, llm_response, tools)
+        return llm_response
     
     async def stream_chat_with_tools(
         self,
@@ -284,67 +312,81 @@ class DeepSeekProvider(LLMProvider):
         accumulated_reasoning = ""
         finish_reason = None
 
-        async with httpx.AsyncClient() as client:
-            async with client.stream(
-                "POST", f"{self.base_url}/chat/completions",
-                json=payload,
-                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-                timeout=timeout_seconds,
-            ) as response:
-                response.raise_for_status()
+        # 🔥 自动重试（对齐 trae-agent retry_utils）：流建立阶段瞬时故障自动退避重试。
+        # 进入流消费后不重试（重新生成会导致内容重复）。
+        async def _open_stream_once():
+            # client 必须存活到流消费结束（流式响应依赖底层连接），重试失败时关闭
+            client = httpx.AsyncClient(timeout=timeout_seconds)
+            try:
+                request = client.build_request(
+                    "POST", f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                )
+                resp = await client.send(request, stream=True)
+                resp.raise_for_status()
+                return client, resp
+            except Exception:
+                await client.aclose()
+                raise
 
-                async for line in response.aiter_lines():
-                    if not line or not line.startswith("data: "):
+        client, response = await retry_async(_open_stream_once)
+        try:
+            async for line in response.aiter_lines():
+                if not line or not line.startswith("data: "):
+                    continue
+                data_str = line[6:]
+                if data_str.strip() == "[DONE]":
+                    break
+
+                try:
+                    data = json.loads(data_str)
+                    usage = data.get("usage")
+                    if usage and session_id:
+                        cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+                        cache_miss = usage.get("prompt_cache_miss_tokens", 0)
+                        record_cache_usage(cache_hit, cache_miss)
+                        get_token_tracker().add_tokens(
+                            session_id,
+                            prompt_tokens=usage.get("prompt_tokens", 0),
+                            completion_tokens=usage.get("completion_tokens", 0),
+                            cache_hit=cache_hit, cache_miss=cache_miss,
+                        )
+
+                    choices = data.get("choices")
+                    if not choices:
                         continue
-                    data_str = line[6:]
-                    if data_str.strip() == "[DONE]":
-                        break
+                    choice = choices[0]
+                    delta = choice.get("delta", {})
+                    finish_reason = choice.get("finish_reason") or finish_reason
 
-                    try:
-                        data = json.loads(data_str)
-                        usage = data.get("usage")
-                        if usage and session_id:
-                            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
-                            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
-                            record_cache_usage(cache_hit, cache_miss)
-                            get_token_tracker().add_tokens(
-                                session_id,
-                                prompt_tokens=usage.get("prompt_tokens", 0),
-                                completion_tokens=usage.get("completion_tokens", 0),
-                                cache_hit=cache_hit, cache_miss=cache_miss,
-                            )
+                    reasoning = delta.get("reasoning_content", "")
+                    if reasoning:
+                        accumulated_reasoning += reasoning
+                        yield "#reasoning" + reasoning
 
-                        choices = data.get("choices")
-                        if not choices:
-                            continue
-                        choice = choices[0]
-                        delta = choice.get("delta", {})
-                        finish_reason = choice.get("finish_reason") or finish_reason
+                    for tc_delta in delta.get("tool_calls") or []:
+                        idx = tc_delta.get("index", 0)
+                        if idx not in tool_call_buf:
+                            tool_call_buf[idx] = {"id": "", "name": "", "arguments": ""}
+                        if tc_delta.get("id"):
+                            tool_call_buf[idx]["id"] = tc_delta["id"]
+                        func = tc_delta.get("function", {})
+                        if func.get("name"):
+                            tool_call_buf[idx]["name"] = func["name"]
+                        if func.get("arguments"):
+                            tool_call_buf[idx]["arguments"] += func["arguments"]
 
-                        reasoning = delta.get("reasoning_content", "")
-                        if reasoning:
-                            accumulated_reasoning += reasoning
-                            yield "#reasoning" + reasoning
+                    text = delta.get("content", "")
+                    if text:
+                        accumulated_content += text
+                        yield "#content" + text
 
-                        for tc_delta in delta.get("tool_calls") or []:
-                            idx = tc_delta.get("index", 0)
-                            if idx not in tool_call_buf:
-                                tool_call_buf[idx] = {"id": "", "name": "", "arguments": ""}
-                            if tc_delta.get("id"):
-                                tool_call_buf[idx]["id"] = tc_delta["id"]
-                            func = tc_delta.get("function", {})
-                            if func.get("name"):
-                                tool_call_buf[idx]["name"] = func["name"]
-                            if func.get("arguments"):
-                                tool_call_buf[idx]["arguments"] += func["arguments"]
-
-                        text = delta.get("content", "")
-                        if text:
-                            accumulated_content += text
-                            yield "#content" + text
-
-                    except json.JSONDecodeError:
-                        continue
+                except json.JSONDecodeError:
+                    continue
+        finally:
+            await response.aclose()
+            await client.aclose()
 
         parsed_tool_calls = []
         for tc in sorted(tool_call_buf.values(), key=lambda x: x.get("id", "")):
@@ -389,6 +431,9 @@ class DeepSeekProvider(LLMProvider):
             tool_calls=parsed_tool_calls if parsed_tool_calls else None,
             finish_reason=finish_reason,
         )
+
+        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——主循环调用自动记录
+        _record_llm_interaction(messages, self._stream_result, tools)
 
     async def stream_chat(
         self,

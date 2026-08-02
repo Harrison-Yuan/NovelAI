@@ -63,7 +63,7 @@ def test_full_lifecycle_writes_json():
             {"type": "function", "function": {"name": "read_file", "description": "读文件", "parameters": {}}},
             {"type": "function", "function": {"name": "write_file", "description": "写文件", "parameters": {}}},
         ]
-        recorder.record_llm_interaction(1, messages, _make_response(), tools)
+        recorder.record_llm_interaction(messages, _make_response(), tools, round_num=1)
 
         # 3. 记录 Agent 步骤
         recorder.record_agent_step(
@@ -132,7 +132,7 @@ def test_no_tool_calls_response():
     with tempfile.TemporaryDirectory() as tmp:
         recorder = TrajectoryRecorder(Path(tmp))
         recorder.start_recording("sess_002", "测试")
-        recorder.record_llm_interaction(1, [{"role": "user", "content": "hi"}],
+        recorder.record_llm_interaction([{"role": "user", "content": "hi"}],
                                         _make_response(with_tool_calls=False), [])
         recorder.finalize_recording(success=True, final_result="ok", tool_call_count=0)
 
@@ -172,7 +172,7 @@ def test_registry_execute_writes_trajectory_step():
         assert len(data["agent_steps"]) == 1
         step = data["agent_steps"][0]
         assert step["step_number"] == 1
-        assert step["state"] == "executing"
+        assert step["state"] == "calling_tool"
         assert step["tool_calls"][0]["name"] == "traj_demo"
         assert step["tool_results"][0]["success"] is True
         assert "duration_ms" in step["tool_results"][0]
@@ -184,6 +184,35 @@ def test_current_recorder_task_isolation():
     assert get_current_recorder() is None
 
 
+def test_client_layer_recording():
+    """客户端层下沉链路：注册 recorder 后，LLM 客户端辅助函数自动记录交互
+
+    对齐 trae-agent：LLM 交互记录在客户端层（deepseek._record_llm_interaction），
+    不依赖 agent 循环埋点。
+    """
+    from app.llm.deepseek import _record_llm_interaction
+
+    with tempfile.TemporaryDirectory() as tmp:
+        recorder = TrajectoryRecorder(Path(tmp))
+        recorder.start_recording("sess_c", "客户端层记录测试")
+        set_current_recorder(recorder)
+        try:
+            _record_llm_interaction(
+                [{"role": "user", "content": "hi"}],
+                _make_response(with_tool_calls=False),
+                [],
+            )
+        finally:
+            set_current_recorder(None)
+        recorder.finalize_recording(success=True, final_result="ok", tool_call_count=0)
+
+        data = json.loads(recorder._path.read_text(encoding="utf-8"))
+        assert len(data["llm_interactions"]) == 1
+        inter = data["llm_interactions"][0]
+        assert inter["round"] is None  # 客户端层无轮次上下文
+        assert inter["input_messages"][0]["role"] == "user"
+
+
 if __name__ == "__main__":
     tests = [
         test_full_lifecycle_writes_json,
@@ -191,6 +220,7 @@ if __name__ == "__main__":
         test_no_tool_calls_response,
         test_registry_execute_writes_trajectory_step,
         test_current_recorder_task_isolation,
+        test_client_layer_recording,
     ]
     for fn in tests:
         fn()

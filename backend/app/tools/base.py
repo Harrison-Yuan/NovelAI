@@ -254,6 +254,9 @@ class Tool(BaseModel):
             }
             if param.enum:
                 properties[param.name]["enum"] = param.enum
+            # 🔥 对齐 trae-agent strict schema：object 参数禁止多余字段，减少 LLM 幻觉参数
+            if param.type == ParameterType.OBJECT:
+                properties[param.name]["additionalProperties"] = False
             if param.required:
                 required.append(param.name)
 

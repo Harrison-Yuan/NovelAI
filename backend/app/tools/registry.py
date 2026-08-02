@@ -122,7 +122,7 @@ class ToolRegistry:
                 recorder = get_current_recorder()
                 if recorder:
                     recorder.record_agent_step(
-                        state="executing",
+                        state="calling_tool",  # 对齐 trae-agent 状态机词汇（THINKING→CALLING_TOOL→REFLECTING）
                         tool_calls=[{"name": tool_name, "arguments": parameters}],
                         tool_results=[{
                             "name": tool_name,
