@@ -1,11 +1,9 @@
 """
-去AI味工具 — 检测并报告写作中的 AI 痕迹
+去AI味工具 — AI 味自检清单
 
-双模引擎：
-1. 规则模式（零 LLM 调用）：正则匹配 + 计数统计，检测 AI 高频词/弱化副词/排比等
-2. LLM 模式（可选）：调用 Flash LLM 检测最难识别的"解释腔/上帝视角"
-
-对标 oh-story-claudecode 的 /story-deslop skill 和 anti-ai-writing.md 参考文档
+定位：写作自检提示器（非 AI 来源判定器）。
+扫描文本中的疑似 AI 味措辞/句式，给出可解释的修改建议，
+帮助作者在交付前发现并修掉"AI 味"。不能作为"是否 AI 生成"的可靠判定依据。
 """
 
 import re
@@ -92,7 +90,7 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
         count = body.count(word)
         if count > 0:
             issues.append({
-                "type": "AI高频词",
+                "type": "疑似AI味用词",
                 "detail": f"「{word}」出现 {count} 次",
                 "count": count,
                 "severity": "high",
@@ -170,7 +168,7 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
     low = [i for i in issues if i["severity"] == "low"]
     
     if not issues:
-        summary = "✅ 未检测到 AI 痕迹"
+        summary = "✅ 未发现明显 AI 味"
     else:
         parts = []
         if high: parts.append(f"{len(high)} 个高危问题")
@@ -193,9 +191,10 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
 @tool(
     name="deslop_chapter",
     description=(
-        "检测章节文本中的 AI 写作痕迹（AI 高频词/弱化副词/章末总结体/叠加式描写/书面语/排比）。"
-        "返回检测报告，包含问题类型、位置、严重程度。"
-        "适用于写完章节后进行质量自检。"
+        "AI 味自检清单：扫描文本中的疑似 AI 味措辞与句式"
+        "（AI 味用词/弱化副词/章末总结体/叠加式描写/书面语/排比）。"
+        "返回自检报告，包含问题类型、位置、严重程度与修改方向。"
+        "适用于写完章节后自查去 AI 味；注意是改稿提示，不是 AI 来源判定。"
     ),
     category=ToolCategory.INSPECT,
     parameters=[
@@ -213,7 +212,7 @@ async def deslop_chapter(
     text: Optional[str] = None,
     **kwargs
 ) -> ToolResult:
-    """对章节文本进行 AI 痕迹检测
+    """对章节文本进行 AI 味自检
 
     Args:
         chapter_id: 章节 ID（如 chapter_00001），与 chapter_order 二选一
@@ -225,7 +224,7 @@ async def deslop_chapter(
         ToolResult.data = {
             "scan_result": {issues, summary, total_issues, severity_counts},
             "text_length": int,
-            "pass": bool  # 是否通过检测
+            "pass": bool  # 是否通过自检
         }
     """
     try:
@@ -261,9 +260,9 @@ async def deslop_chapter(
 
         # ─── 构建报告 ───
         lines = [
-            f"## 🕵️ AI 痕迹检测报告",
+            f"## 🕵️ AI 味自检报告",
             f"- 文本长度: {text_len} 字",
-            f"- 检测结果: {scan_result['summary']}",
+            f"- 自检结果: {scan_result['summary']}",
             "",
         ]
         if scan_result["issues"]:

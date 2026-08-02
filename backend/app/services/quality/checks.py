@@ -19,11 +19,11 @@ logger = get_logger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════
-# 维度1: AI 写作痕迹检测
+# 维度1: AI 味自检
 # ═══════════════════════════════════════════════════════════
 
 def check_ai_patterns(text: str) -> List[QualityIssue]:
-    """检测 AI 写作痕迹"""
+    """AI 味自检（改稿提示，非 AI 来源判定）"""
     issues: List[QualityIssue] = []
     try:
         from app.tools.knowledge.deslop_tool import _scan_ai_patterns
@@ -49,7 +49,7 @@ def check_ai_patterns(text: str) -> List[QualityIssue]:
                     signature=f"ai_pattern:{item.get('type', 'unknown')}",
                 ))
     except Exception as e:
-        logger.debug(f"AI痕迹检查失败: {e}")
+        logger.debug(f"AI味自检失败: {e}")
     return issues
 
 
@@ -275,7 +275,7 @@ async def audit_text(
     elif high_count == 0:
         # 🔥 报告带问题摘要（最多前 2 条），避免用户追问"什么问题"
         _DIM_CN = {
-            "ai_pattern": "AI痕迹",
+            "ai_pattern": "AI味",
             "structural": "结构",
             "rhythm": "节奏",
             "logical": "逻辑",

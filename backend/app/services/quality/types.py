@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 class QualityDimension(str, Enum):
     """质量检查维度"""
-    AI_PATTERN = "ai_pattern"              # AI 写作痕迹检测
+    AI_PATTERN = "ai_pattern"              # AI 味自检（改稿提示）
     STRUCTURAL = "structural"              # 结构完整性（开头钩子/章尾总结/对话密度）
     RHYTHM = "rhythm"                      # 节奏（长句/无对话段落）
     LOGICAL = "logical"                    # 逻辑一致度（角色行为/时间线/因果链）

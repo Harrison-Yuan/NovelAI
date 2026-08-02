@@ -110,7 +110,7 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- grep(pattern, glob_pattern): 文本搜索\n"
         "- search(query): 语义搜索角色/事件/世界观\n"
         "- extract_chapter_l1(chapter_order): 提取章节 L1 摘要\n"
-        "- deslop_chapter(chapter_order): 检测章节AI写作痕迹\n"
+        "- deslop_chapter(chapter_order): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
         "- scan_market(...): 扫榜分析市场趋势\n"
         "- write_short_story(...): 触发短篇写作流程\n"
@@ -498,7 +498,7 @@ def _is_substantive(text: str) -> bool:
 async def _self_review(llm, final_output: str, user_input: str) -> None:
     """🔥 多视角审查：规则覆盖4个维度（对标 oh-story 审查系统）
 
-    维度1: AI痕迹检测 (规则，免费)
+    维度1: AI 味自检 (规则，免费)
     维度2: 逻辑一致度 (LLM，100 tokens)
     维度3: 结构完整性 (规则，免费)  ← P8新增
     维度4: 节奏检测 (规则，免费)    ← P8新增
@@ -508,13 +508,13 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
 
     issues_found = []
     try:
-        # ─── 维度1: AI痕迹检测 (已有) ───
+        # ─── 维度1: AI 味自检 (已有) ───
         from app.tools.knowledge.deslop_tool import _scan_ai_patterns
         scan = _scan_ai_patterns(final_output)
         if scan["total_issues"] > 0:
             high = scan["severity_counts"]["high"]
             if high > 0:
-                issues_found.append(f"AI痕迹: {scan['summary']}")
+                issues_found.append(f"AI味: {scan['summary']}")
 
         # ─── 维度3: 结构完整性 (规则, 免费) ───
         body = final_output.strip()
