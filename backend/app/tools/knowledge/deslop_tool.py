@@ -21,10 +21,15 @@ logger = get_logger(__name__)
 # ═══════════════════════════════════════════════════════════
 
 # 一级高危词 — 必须替换
+# 🔥 评估校准（2026-08，基于 ai_detection_samples 真实对照）：
+# 移除人类文学/网文高频词「不禁/仿佛/宛如/只见/此时此刻/可谓是」——
+# 鲁迅《故乡》"仿佛也就如此"、朱自清《背影》"不禁簌簌地流下眼泪"、
+# 天下霸唱《鬼吹灯》"可谓是：九死南荒吾不恨"均命中，导致人类文本被误判 AI。
+# 仅保留 AI 专属特征词（AI 味重、人类写作少用）。
 BANNED_WORDS_L1 = [
-    "不禁", "仿佛", "宛如", "映入眼帘", "心中暗道", "沉声道",
-    "淡淡地说", "嘴角微扬", "不由自主", "只见", "此时此刻",
-    "目光如炬", "脸色一变", "说时迟那时快", "可谓是",
+    "映入眼帘", "心中暗道", "沉声道",
+    "淡淡地说", "嘴角微扬", "不由自主",
+    "目光如炬", "脸色一变", "说时迟那时快",
 ]
 
 # 二级禁用词 — 根据上下文判断
@@ -33,7 +38,9 @@ BANNED_WORDS_L2 = [
 ]
 
 # 弱化副词检测阈值（每千字）
-WEAK_ADVERB_THRESHOLD = 3
+# 🔥 评估校准：3 → 6（/千字）。天蚕土豆《斗破苍穹》"缓缓抬起头来""淡淡的妩媚"达 4/千字，
+# 是 AI 时代前网文的正常文风，原阈值误报人类网文。
+WEAK_ADVERB_THRESHOLD = 6
 WEAK_ADVERBS = ["微微", "淡淡", "缓缓", "轻轻"]
 
 # 章末总结体模式
@@ -157,18 +164,6 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
             "severity": "low",
         })
 
-    # ─── 高频 AI 对比句式（对标 oh-story check-ai-patterns.js）───
-    # 检测 "不是A而是B" / "不是A，而是B" 等高频 AI 对比结构
-    not_is_pattern = re.compile(r'不是.{1,40}(而是|是)', re.DOTALL)
-    not_is_count = len(not_is_pattern.findall(body))
-    if not_is_count > 0:
-        issues.append({
-            "type": "AI对比句式",
-            "detail": f"「不是X而是Y」对比结构出现 {not_is_count} 次（高频AI指纹，建议删掉否定铺垫直接写后项）",
-            "count": not_is_count,
-            "severity": "medium",
-        })
-    
     # ─── 汇总 ───
     high = [i for i in issues if i["severity"] == "high"]
     medium = [i for i in issues if i["severity"] == "medium"]
