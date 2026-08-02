@@ -107,6 +107,17 @@ class ToolRegistry:
             logger.warning(f"⚠️ 工具 {tool_name} 参数校验失败: {param_err}")
             return fail(param_err, ErrorCode.INVALID_INPUT)
 
+        # 🔥 循环守卫：重复调用检测（防死循环，对齐 2026 业界实践）。
+        # 相同「工具 + 参数签名」≥3 次 → 阻止执行并返回错误，
+        # 配合 agent_node 的工具失败反思，引导 LLM 换策略而非盲目重试。
+        from app.tools.loop_guard import get_current_guard
+        guard = get_current_guard()
+        if guard:
+            dup_err = guard.check_and_record(tool_name, parameters)
+            if dup_err:
+                logger.warning(f"🔄 重复调用拦截: {tool_name}: {dup_err[:120]}")
+                return fail(dup_err, ErrorCode.CONFLICT)
+
         # 🔥 审批检查
         if self.check_approval_required(tool_name) and self._approval_hook:
             logger.info(f"🔐 高风险操作，需要审批: {tool_name}")

@@ -21,12 +21,18 @@ from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.trajectory_recorder import set_current_recorder
+from app.tools.loop_guard import set_current_guard, LoopGuardState
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 # 最大工具调用轮次（安全网，非主出口——主出口是 task_done 显式完成 / 最终回答）
 MAX_TOOL_ROUNDS = 20
+
+# 🔥 会话 Token 预算（累计 input+output）：熔断异常长任务，防成本失控。
+# 正常创作任务（8-15 轮 × 约 40K/轮）远达不到；仅兜底异常循环。
+# 对齐 2026 业界实践：轮次上限不够精确，token/时间预算是更硬的成本熔断。
+TOKEN_BUDGET = 500_000
 
 # 🔥 空转防护上限：LLM 连续"无工具调用且无内容输出"的引导次数。
 # 超过后自动终止（Loop Engineering 分层退出：无进展检测 > 硬性轮次上限）
@@ -702,6 +708,10 @@ async def agent_node(state: AgentState, runtime,
     if recorder:
         recorder.start_recording(session_id, user_input, model=model)
 
+    # 🔥 循环守卫（重复工具调用检测）：会话级生命周期由本节点管理，
+    # registry.execute 层通过 contextvars 自动获取并计数，结束必须置 None 防泄漏。
+    set_current_guard(LoopGuardState())
+
     # 构建消息
     static_system = _build_system_prompt(state)
     # 动态上下文全量加载（位于 history 之后，不破坏前缀缓存）
@@ -725,6 +735,7 @@ async def agent_node(state: AgentState, runtime,
     final_output = ""
     tool_calls_made = 0
     _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
+    budget_exhausted = False  # 🔥 Token 预算熔断标志（只注入一次提醒）
     
     # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
     tool_calls_log: List[Dict[str, Any]] = []
@@ -746,6 +757,24 @@ async def agent_node(state: AgentState, runtime,
         messages, was_handoff = await compact_or_handoff(messages, model, user_input)
         if was_handoff:
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
+
+        # 🔥 Token 预算熔断：会话累计 token 达上限 → 提醒 LLM 直接收尾（只触发一次）。
+        # 对齐 2026 业界实践：轮次上限 + token 预算双保险，防长任务成本失控。
+        if session_id and not budget_exhausted:
+            from app.llm.token_tracker import get_token_tracker
+            used = get_token_tracker().get_stats(session_id).total_tokens
+            if used >= TOKEN_BUDGET:
+                budget_exhausted = True
+                logger.warning(f"⏰ Token 预算耗尽: session={session_id}, total={used}")
+                await push_content("\n*⏰ Token 预算已耗尽，请停止工具调用，直接产出结果。*\n")
+                messages.append(LLMMessage(
+                    role="user",
+                    content=(
+                        "⚠️ 会话 Token 预算已耗尽。请立即停止调用工具，直接输出最终结果；"
+                        "若任务已完成，请调用 task_done 收尾。"
+                    )
+                ))
+                continue
 
         # 🔥 推理文本缓冲区：整段累积，超长或 content 开始时 flush。
         # 阈值 100 字：兼顾流式实时性与思考卡片不碎片化。
@@ -809,6 +838,7 @@ async def agent_node(state: AgentState, runtime,
                     success=False, final_result=f"处理失败: {e}", tool_call_count=tool_calls_made
                 )
             set_current_recorder(None)
+            set_current_guard(None)
             return update_core(state, final_output=f"处理失败: {e}", status="failed",
                               conversation_history=list(conversation_history) + [{"role": "user", "content": user_input}])
 
@@ -1114,6 +1144,7 @@ async def agent_node(state: AgentState, runtime,
             success=True, final_result=final_output, tool_call_count=tool_calls_made
         )
     set_current_recorder(None)
+    set_current_guard(None)
 
     # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
     if _wrote_chapter and final_output:
