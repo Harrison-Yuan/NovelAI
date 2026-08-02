@@ -210,8 +210,9 @@ class DeepSeekProvider(LLMProvider):
             logger.error(f"❌ DeepSeek API 超时 ({timeout_seconds}s): {e}")
             raise Exception(f"API 调用超时（{timeout_seconds}秒），请稍后重试或减少上下文长度")
         except httpx.HTTPStatusError as e:
-            logger.error(f"❌ DeepSeek API HTTP 错误: {e.response.status_code} - {e.response.text}")
-            raise Exception(f"API 返回错误: {e.response.status_code}")
+            body = (e.response.text or "")[:300]
+            logger.error(f"❌ DeepSeek API HTTP 错误: {e.response.status_code} - {body}")
+            raise Exception(f"API 返回错误: {e.response.status_code}: {body}")
         except Exception as e:
             logger.error(f"❌ DeepSeek API 调用失败: {type(e).__name__}: {e}")
             raise

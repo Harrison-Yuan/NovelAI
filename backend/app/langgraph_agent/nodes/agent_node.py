@@ -10,6 +10,8 @@ import time
 import asyncio
 from typing import Dict, Any, Optional, List
 
+import httpx
+
 from app.llm.factory import get_llm_provider
 from app.llm.base import Message
 from app.langgraph_agent.state import AgentState, update_core
@@ -157,6 +159,74 @@ def _get_tool_schemas() -> list:
         cache["schemas"] = _tools_to_openai_schema()
         logger.info(f"🔧 工具 Schema 已构建: {len(cache['schemas'])} 个工具")
     return cache["schemas"]
+
+
+def _sanitize_messages_for_api(messages: List[Any]) -> List[Any]:
+    """清理消息链中的非法条目，防 DeepSeek 400（孤儿 tool 消息 / 空 tool_call_id / 未配对 tool_calls）
+
+    DeepSeek 严格要求：
+    1. role=tool 消息的 tool_call_id 必须非空且匹配链内某条 assistant 声明的 tool_calls id
+    2. assistant 声明 tool_calls 后必须紧跟对应的 tool 响应消息（不允许插入其他角色）
+    3. tool_call_id 不允许为空字符串
+
+    以下场景会产生非法条目，导致下一轮调用 400：
+    1. 流式解析时 tool_call 的 id 缺失（DeepSeek 某些响应首 chunk 不带 id）
+    2. 从 content 恢复 fake tool_calls 后 id 与结构化声明不一致
+    3. 取消/中断后 assistant tool_calls 未被工具响应
+    4. L1 滑出切断了工具轮次（assistant 被驱逐但 tool 消息残留）
+
+    三遍扫描：声明登记 → 过滤孤儿 tool 消息 → 剥离 assistant 中无法配对的 tool_calls。
+    """
+    def _role(m):
+        return m.get("role", "") if isinstance(m, dict) else getattr(m, "role", "")
+
+    def _tool_calls(m):
+        return m.get("tool_calls") if isinstance(m, dict) else getattr(m, "tool_calls", None)
+
+    def _tc_id(tc):
+        return tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", "")
+
+    # Pass 1: 收集所有 assistant 声明的非空 tool_call id
+    declared_ids: set = set()
+    for m in messages:
+        if _role(m) == "assistant":
+            for tc in (_tool_calls(m) or []):
+                cid = _tc_id(tc)
+                if cid:
+                    declared_ids.add(cid)
+
+    # Pass 2: 过滤 tool 消息（仅保留 id 非空且被声明过的）
+    kept_tool_ids: set = set()
+    sanitized: List[Any] = []
+    for m in messages:
+        if _role(m) == "tool":
+            tc_id = m.get("tool_call_id", "") if isinstance(m, dict) else getattr(m, "tool_call_id", "")
+            if tc_id and tc_id in declared_ids:
+                kept_tool_ids.add(tc_id)
+                sanitized.append(m)
+            else:
+                logger.warning(f"🧹 清理孤儿 tool 消息: tool_call_id={tc_id!r}（防 DeepSeek 400）")
+        else:
+            sanitized.append(m)
+
+    # Pass 3: 剥离 assistant 中无法配对的 tool_calls（空 id / 无 tool 响应 → 降为纯文本）
+    changed = len(sanitized) != len(messages)
+    for i, m in enumerate(sanitized):
+        if _role(m) != "assistant":
+            continue
+        tcs = _tool_calls(m)
+        if not tcs:
+            continue
+        valid_tcs = [tc for tc in tcs if _tc_id(tc) and _tc_id(tc) in kept_tool_ids]
+        if len(valid_tcs) != len(tcs):
+            changed = True
+            if valid_tcs:
+                m["tool_calls"] = valid_tcs
+            else:
+                m.pop("tool_calls", None)  # 降为纯文本 assistant 消息
+    if changed:
+        logger.warning(f"🧹 消息链已净化: {len(messages)} → {len(sanitized)} 条")
+    return sanitized
 
 
 def _get_trajectory_recorder():
@@ -684,6 +754,8 @@ async def agent_node(state: AgentState, runtime,
 
         try:
             logger.info(f"🤖 Calling LLM round {round_num + 1}...")
+            # 🔥 消息链合法性防御：清理孤儿 tool 消息/空 tool_call_id（防 DeepSeek 400）
+            messages = _sanitize_messages_for_api(messages)
             stream = llm.stream_chat_with_tools(
                 messages=messages,
                 tools=tool_schemas,
@@ -728,6 +800,9 @@ async def agent_node(state: AgentState, runtime,
 
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
+            # 🔥 透传 API 响应体（400 根因定位：孤儿 tool / 空 tool_call_id / 上下文超限）
+            if isinstance(e, httpx.HTTPStatusError):
+                logger.error(f"   API 响应: {(e.response.text or '')[:500]}")
             await push_content(f"\n❌ 处理失败: {e}\n")
             if recorder:
                 recorder.finalize_recording(
@@ -818,6 +893,12 @@ async def agent_node(state: AgentState, runtime,
                     for _, name, args, _ in parallel_tasks
                 ], return_exceptions=True)
 
+                # 🔥 本轮工具结果之后的注入消息（反思/警告）统一收集，全部 tool 响应
+                # 追加完毕后再 extend——严禁插入在 tool 消息之间！
+                # DeepSeek 要求 assistant(tool_calls) 块后必须紧跟其全部 tool 响应，
+                # 中间插入其他角色消息会破坏配对，导致下一轮 400。
+                round_injections: List[Any] = []
+
                 # 按序处理结果（推 log + 追加到 messages）
                 for (idx, tool_name, tool_args, tc_id), result in zip(parallel_tasks, results):
                     if isinstance(result, Exception):
@@ -832,7 +913,7 @@ async def agent_node(state: AgentState, runtime,
                     # 反思消息（失败原因 + 修正方向），引导下一轮 LLM 修正而非盲目重试。
                     # 反思消息以 ⚠️[reflection] 前缀标记，构建历史时过滤，不污染跨轮上下文。
                     if isinstance(result, Exception) or result_text.startswith(("错误:", "工具执行异常")):
-                        messages.append(LLMMessage(
+                        round_injections.append(LLMMessage(
                             role="assistant",
                             content=_build_tool_reflection(tool_name, result_text),
                         ))
@@ -889,7 +970,7 @@ async def agent_node(state: AgentState, runtime,
                                 if written:
                                     first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
                                     if not first_line.startswith('#'):
-                                        messages.append(LLMMessage(
+                                        round_injections.append(LLMMessage(
                                             role="user",
                                             content=f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。"
                                         ))
@@ -930,6 +1011,10 @@ async def agent_node(state: AgentState, runtime,
                         "content_preview": content_preview,
                     })
                     tool_calls_made += 1
+
+            # 🔥 本轮全部 tool 响应已追加完毕 → 统一注入反思/警告（严禁插入 tool 消息之间）
+            if round_injections:
+                messages.extend(round_injections)
 
             # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
