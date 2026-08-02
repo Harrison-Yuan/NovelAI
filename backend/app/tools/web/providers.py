@@ -86,8 +86,7 @@ class TavilyProvider(SearchProvider):
         allowed_domains: Optional[List[str]] = None,
         blocked_domains: Optional[List[str]] = None,
     ) -> List[SearchResult]:
-        from app.core.settings import AppSettings
-        api_key = AppSettings().get("TAVILY_API_KEY")
+        api_key = _get_tavily_api_key()
         if not api_key:
             raise RuntimeError("Tavily provider 需要配置 TAVILY_API_KEY（见 .env.example）")
 
@@ -128,6 +127,28 @@ def _strip_html(text: str) -> str:
 def _attr_href(tag: str) -> str:
     m = re.search(r'href="([^"]+)"', tag)
     return m.group(1) if m else ""
+
+
+# ═══════════════════════════════════════════════════════════
+# 配置读取
+# ═══════════════════════════════════════════════════════════
+
+def _get_tavily_api_key() -> str:
+    """读取 TAVILY_API_KEY：进程环境变量优先；缺失时实时回退读 .env 文件。
+
+    🔥 免重启热加载：服务启动后修改 .env（如刚配好 Tavily），
+    无需重启进程即可生效——dotenv_values 只读文件，不污染 os.environ。
+    """
+    from app.core.settings import AppSettings
+    key = AppSettings().get("TAVILY_API_KEY") or ""
+    if key:
+        return key
+    from pathlib import Path
+    from dotenv import dotenv_values
+    env_path = Path(__file__).resolve().parents[3] / ".env"  # backend/.env
+    if env_path.exists():
+        key = (dotenv_values(env_path).get("TAVILY_API_KEY") or "").strip()
+    return key
 
 
 def _extract_ddg_url(href: str) -> str:
