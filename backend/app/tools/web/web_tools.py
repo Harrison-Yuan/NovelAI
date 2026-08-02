@@ -1,0 +1,170 @@
+"""网络工具：web_search（搜索） / web_fetch（抓取正文）
+
+设计对齐 2026 agent 网络工具最佳实践：
+- 搜索/抓取分离：web_search 返回截断摘要（低 token），需要详情再 web_fetch 单页
+- 安全层统一处理：用量上限 / 注入防御 / 域名过滤（web/security.py）
+- Provider 可插拔：搜索引擎由 web/base.py 注册表管理（默认 DuckDuckGo 免 key，
+  可切换 Tavily 等），本文件不感知具体实现（模块解耦）
+"""
+import re
+from typing import List, Optional
+
+from app.core.logging_config import get_logger
+from app.tools.base import (
+    DataGrade, ErrorCode, ParameterType, Tool, ToolCategory, ToolParameter, fail, ok,
+)
+from app.tools.web.base import SearchResult, get_provider
+from app.tools.web import providers  # noqa: F401  # 触发 provider 注册
+from app.tools.web.security import (
+    INJECTION_GUARD,
+    consume_search_usage,
+    filter_domains,
+    global_allowed_domains,
+)
+
+logger = get_logger(__name__)
+
+_FETCH_MAX_CHARS = 4000  # web_fetch 正文截断长度（token 效率）
+_SNIPPET_LINE_MAX = 200
+
+
+def _format_search_results(query: str, results: List[SearchResult]) -> str:
+    """格式化搜索结果（注入防御前缀 + 紧凑摘要，token 高效）"""
+    if not results:
+        return f"{INJECTION_GUARD}\n搜索「{query}」未返回结果。可尝试换关键词，或改用 web_fetch 抓取已知 URL。"
+    lines = [INJECTION_GUARD, f"搜索结果（查询: {query}）:"]
+    for i, r in enumerate(results, 1):
+        lines.append(f"{i}. {r.title}")
+        lines.append(f"   URL: {r.url}")
+        snippet = r.snippet.strip()
+        if snippet:
+            lines.append(f"   {snippet[:_SNIPPET_LINE_MAX]}")
+    return "\n".join(lines)
+
+
+async def _web_search_fn(
+    query: str,
+    max_results: int = 5,
+    allowed_domains: Optional[List[str]] = None,
+    blocked_domains: Optional[List[str]] = None,
+) -> object:
+    if not query or not query.strip():
+        return fail("query 不能为空", code=ErrorCode.INVALID_INPUT)
+
+    # 🔥 用量守卫：单会话次数上限（防反复搜索烧 token）
+    usage_err = consume_search_usage()
+    if usage_err:
+        return fail(usage_err, code=ErrorCode.CONFLICT)
+
+    try:
+        provider = get_provider()
+        results = await provider.search(
+            query=query.strip(),
+            max_results=int(max_results) or 5,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        )
+    except Exception as e:
+        logger.error(f"web_search 失败: {type(e).__name__}: {e}")
+        return fail(f"网络搜索失败: {e}", code=ErrorCode.INTERNAL)
+
+    # 🔥 域名过滤：全局白名单 + 工具参数白名单/黑名单（统一在安全层做，不信任 provider）
+    domains = global_allowed_domains()
+    if allowed_domains:
+        domains = list(set(domains) | set(allowed_domains))
+    results = filter_domains(results, allowed=domains or None, blocked=blocked_domains)
+
+    data = {
+        "query": query,
+        "results": [
+            {"title": r.title, "url": r.url, "snippet": r.snippet}
+            for r in results
+        ],
+    }
+    return ok(
+        data=data,
+        message=_format_search_results(query, results),
+        grade=DataGrade.FRESH,
+    )
+
+
+async def _web_fetch_fn(url: str) -> object:
+    if not url or not url.strip():
+        return fail("url 不能为空", code=ErrorCode.INVALID_INPUT)
+    url = url.strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return fail("仅支持 http/https 协议", code=ErrorCode.INVALID_INPUT)
+
+    # 🔥 用量守卫：与 web_search 共享配额
+    usage_err = consume_search_usage()
+    if usage_err:
+        return fail(usage_err, code=ErrorCode.CONFLICT)
+
+    try:
+        from app.core.http_client import HTTPClientManager
+        client = await HTTPClientManager().get_client()
+        resp = await client.get(url, timeout=20.0, follow_redirects=True)
+        resp.raise_for_status()
+    except Exception as e:
+        logger.error(f"web_fetch 失败: {url}: {type(e).__name__}: {e}")
+        code = ErrorCode.TIMEOUT if "timed" in str(e).lower() else ErrorCode.INTERNAL
+        return fail(f"页面抓取失败: {e}", code=code)
+
+    # 先移除 style/script 块（否则其 CSS/JS 文本会残留），再删标签 + 反转义
+    text = re.sub(r"<style[^>]*>.*?</style>", "", resp.text or "", flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    truncated = text[:_FETCH_MAX_CHARS]
+    content = (
+        f"{INJECTION_GUARD}\n"
+        f"页面: {url}（长度 {len(text)} 字符，{'已截断' if len(text) > _FETCH_MAX_CHARS else '完整'}）\n\n"
+        f"{truncated}"
+    )
+    return ok(
+        data={"url": url, "content": truncated, "truncated": len(text) > _FETCH_MAX_CHARS},
+        message=f"已抓取页面（{len(truncated)} 字符）",
+        grade="fresh",
+    )
+
+
+web_search_tool = Tool(
+    name="web_search",
+    category=ToolCategory.SEARCH,
+    description=(
+        "搜索互联网，返回标题/URL/摘要列表（每条约 200 字）。"
+        "用于查实时资料/市场动态/平台规则等本地没有的信息。"
+        "单会话限次使用（默认 8 次）；搜索结果可能被域名白名单过滤。"
+        "需要页面细节时再用 web_fetch 抓取单页。"
+    ),
+    parameters=[
+        ToolParameter(name="query", type=ParameterType.STRING,
+                      description="搜索关键词", required=True),
+        ToolParameter(name="max_results", type=ParameterType.INTEGER,
+                      description="最大结果数（1-10，默认 5）", required=False, default=5),
+        ToolParameter(name="allowed_domains", type=ParameterType.ARRAY,
+                      description="仅允许的域名列表（如 ['qidian.com']，默认不限制）",
+                      required=False, items={"type": "string"}),
+        ToolParameter(name="blocked_domains", type=ParameterType.ARRAY,
+                      description="禁止的域名列表", required=False, items={"type": "string"}),
+    ],
+    function=_web_search_fn,
+    approval_required=False,  # 只读搜索，安全
+)
+
+web_fetch_tool = Tool(
+    name="web_fetch",
+    category=ToolCategory.READ,
+    description=(
+        "抓取指定 URL 的网页正文（截断 4000 字符）。"
+        "配合 web_search 使用：搜索结果给摘要，需要完整内容时用本工具取单页。"
+        "仅支持 http/https；访问任意 URL，需审批。"
+    ),
+    parameters=[
+        ToolParameter(name="url", type=ParameterType.STRING,
+                      description="要抓取的页面 URL", required=True),
+    ],
+    function=_web_fetch_fn,
+    approval_required=True,  # 访问任意 URL，高风险操作需审批
+)
