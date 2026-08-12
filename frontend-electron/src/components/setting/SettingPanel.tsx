@@ -318,8 +318,8 @@ export function SettingPanel(_props: SettingPanelProps) {
         />
       )}
 
-      {/* 设定列表面板 - 相对宽度（随面板拖动自适应，min-w 兜底） */}
-      <div className="w-[30%] min-w-[150px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
+      {/* 设定列表面板 - 固定宽度导航列，编辑区 flex-1 随面板宽度弹性伸缩 */}
+      <div className="w-[220px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
         {/* 头部 */}
         <div className="flex-none p-3 border-b border-gray-200">
           <div className="flex items-center justify-between mb-3">
