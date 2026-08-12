@@ -438,8 +438,12 @@ async def compact_or_handoff(
             state.eviction_buffer = buffer_snapshot  # 恢复缓冲
 
     # ═══════════════════════════════════════════════
-    # 注入 L2 压缩状态到 System Prompt
+    # 注入 L2 压缩状态（对齐 Codex「静态前缀 + 可变内容后置」）
     # ═══════════════════════════════════════════════
+    # 🔥 关键设计：L2 状态是动态内容，绝不能写进 system 消息——
+    # 否则每次压缩后 system 前缀变化，DeepSeek 前缀缓存（prompt_cache_hit）
+    # 全部 miss，每次请求全量计价。改为链尾 upsert 单条 user 消息，
+    # 保持 system 字节级稳定（前缀缓存命中，命中输入按折扣计费）。
     if state.compressed_state:
         # 🔥 拉取追踪文件上下文（零 LLM 调用，纯文件读取）
         tracking_ctx = ""
@@ -455,25 +459,21 @@ async def compact_or_handoff(
         except Exception:
             pass
 
-        # 找到 system 消息并追加压缩状态
-        for i, m in enumerate(messages):
-            if _role(m) == "system":
-                content = _content_str(m)
-                if "## 📦 进度状态（L2压缩池）" in content:
-                    idx = content.index("## 📦 进度状态（L2压缩池）")
-                    rest = content[idx:]
-                    next_section = rest.find("\n## ", 5)
-                    if next_section > 0:
-                        content = content[:idx] + content[idx + next_section:]
-                    else:
-                        content = content[:idx]
+        l2_block = f"## 📦 进度状态（L2压缩池）\n{state.compressed_state}\n{tracking_ctx}"
 
-                l2_block = f"\n## 📦 进度状态（L2压缩池）\n{state.compressed_state}\n"
+        # upsert：已有进度消息 → 原位替换；否则链尾追加（仅保留一条，防多轮堆积）
+        marker = "## 📦 进度状态（L2压缩池）"
+        replaced = False
+        for i, m in enumerate(messages):
+            if _role(m) == "user" and marker in _content_str(m):
                 if isinstance(m, dict):
-                    messages[i]["content"] = content + l2_block + tracking_ctx
+                    messages[i]["content"] = l2_block
                 else:
-                    messages[i] = type(m)(role=m.role, content=content + l2_block + tracking_ctx)
+                    messages[i] = type(m)(role=m.role, content=l2_block)
+                replaced = True
                 break
+        if not replaced:
+            messages.append(_make_msg("user", l2_block))
 
     return messages, False
 

@@ -18,7 +18,11 @@ from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model
 from app.tools.registry import get_tool_registry
 from app.langgraph_agent.sse import push_content, push_thought
-from app.langgraph_agent.message_compactor import compact_or_handoff, reset_compactor_state
+from app.langgraph_agent.message_compactor import (
+    compact_or_handoff,
+    reset_compactor_state,
+    truncate_tool_result,
+)
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.trajectory_recorder import set_current_recorder
 from app.tools.loop_guard import set_current_guard, LoopGuardState
@@ -941,6 +945,13 @@ async def agent_node(state: AgentState, runtime,
                         result_text = result
 
                     result_summary = _format_result_summary(result_text)
+                    # 🔥 工具结果入链前统一截断（对齐 Codex Output Truncation：
+                    # 工具输出入历史即截断，保留头尾 + 警告标记，防单条结果撑爆上下文）。
+                    # 阈值 = 章节全文透传上限(8000) + 摘要配额(4000)：只兜底异常超大
+                    # 结果（如超大 grep/错误堆栈），正常 ≤8000 章节仍完整进入历史供复用。
+                    result_text = truncate_tool_result(
+                        result_text, max_chars=8000 + 4000
+                    )
                     # 🔥 原子化配对：tool 响应（tool_call_id 匹配上一条 assistant 声明）
                     store.append_tool_result(tc_id, result_text)
 

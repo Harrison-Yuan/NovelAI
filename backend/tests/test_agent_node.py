@@ -10,6 +10,8 @@
 import sys
 sys.path.insert(0, '.')
 
+import pytest
+
 from app.tools.base import Tool, ok
 from app.tools.registry import get_tool_registry, reset_tool_registry
 from app.langgraph_agent.nodes.agent_node import (
@@ -20,7 +22,14 @@ from app.langgraph_agent.nodes.agent_node import (
     _TOOL_SCHEMA_CACHE,
     _sanitize_messages_for_api,
 )
-from app.langgraph_agent.message_compactor import _find_rounds, estimate_messages_tokens
+from app.langgraph_agent.message_compactor import (
+    _find_rounds,
+    compact_or_handoff,
+    estimate_messages_tokens,
+    get_compactor_state,
+    reset_compactor_state,
+    truncate_tool_result,
+)
 from app.llm.base import Message as LLMMessage
 
 
@@ -234,6 +243,86 @@ def test_sanitize_preserves_reflection_after_tool_block():
     assert len(out) == 3
     assert out[2].role == "assistant"
     assert out[2].content.startswith("⚠️[reflection]")
+
+
+# ═══════════════════════ 7. 前缀缓存稳定（P0-1） ═══════════════════════
+
+@pytest.mark.asyncio
+async def test_l2_state_never_touches_system_prefix():
+    """L2 压缩状态是动态内容，绝不能写进 system（前缀缓存稳定）"""
+    reset_compactor_state()
+    system_content = "你是一个写网文的 AI 助手。（静态前缀，永不变化）"
+    msgs = [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": "续写第3章"},
+    ]
+    state = get_compactor_state()
+    state.compressed_state = "已完成: 读取第3章; 已获信息: 主角=张三"
+
+    out, _ = await compact_or_handoff(msgs, "deepseek-v4-flash", context_length=1_000_000)
+
+    # system 保持字节级不变（前缀缓存命中的前提）
+    assert out[0]["content"] == system_content
+    # 进度状态作为独立 user 消息追加在链尾（可变内容后置）
+    assert out[-1]["role"] == "user"
+    assert "## 📦 进度状态（L2压缩池）" in out[-1]["content"]
+    assert "张三" in out[-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_l2_state_upserts_single_message():
+    """多次压缩 → 进度消息只保留一条（原位替换，不堆积 token）"""
+    reset_compactor_state()
+    system_content = "静态前缀"
+    msgs = [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": "续写"},
+    ]
+    state = get_compactor_state()
+    state.compressed_state = "第一批压缩状态"
+
+    out, _ = await compact_or_handoff(msgs, "deepseek-v4-flash", context_length=1_000_000)
+    assert sum(1 for m in out if "L2压缩池" in m.get("content", "")) == 1
+
+    # 第二轮压缩：状态更新，仍只保留一条（原位替换）
+    state.compressed_state = "第二批压缩状态"
+    out, _ = await compact_or_handoff(out, "deepseek-v4-flash", context_length=1_000_000)
+    progress_msgs = [m for m in out if "L2压缩池" in m.get("content", "")]
+    assert len(progress_msgs) == 1
+    assert "第二批压缩状态" in progress_msgs[0]["content"]
+    assert "第一批压缩状态" not in progress_msgs[0]["content"]
+    # system 前缀始终稳定
+    assert out[0]["content"] == system_content
+    # 进度消息位于链尾（不夹在工具轮次中间）
+    assert out[-1] is progress_msgs[0]
+
+    reset_compactor_state()
+
+
+# ═══════════════════════ 8. 工具结果截断（P0-2） ═══════════════════════
+
+def test_truncate_tool_result_keeps_head_and_tail():
+    """超长工具结果 → Middle Truncation 保留头尾 + 截断标记"""
+    long_text = "x" * 20000
+    out = truncate_tool_result(long_text, max_chars=12000)
+    assert len(out) < 20000
+    assert out.startswith("x" * 100)      # 头部保留
+    assert out.endswith("x" * 100)        # 尾部保留
+    assert "已截断" in out                 # 截断标记
+
+
+def test_truncate_tool_result_preserves_normal_chapter():
+    """正常章节（≤8000 字符完整透传）→ 不被截断（创作复用不破坏）"""
+    chapter = "第一章 " + "正文" * 3000  # ~6001 字符 < 8000
+    out = truncate_tool_result(chapter, max_chars=12000)
+    assert out == chapter  # 完整透传
+    assert "已截断" not in out
+
+
+def test_truncate_tool_result_passes_short_results():
+    """短结果（web_search 摘要等）→ 原样透传"""
+    short = "搜索结果: 1. 热门题材是玄幻"
+    assert truncate_tool_result(short, max_chars=12000) == short
 
 
 if __name__ == "__main__":
