@@ -38,10 +38,11 @@
 [工具]
 - read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要
 - write_file(path, content): 全量覆盖写入
-- edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=...): 精准编辑
+- edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=..., paragraph_index=...): 精准编辑
   * replace(默认): 替换 old_string 为 new_string(必须唯一匹配; new_string 须与 old_string 不同)
   * insert: 在锚点 old_string 后插入 new_string(补段落/伏笔)
   * multi: replacements 批量替换(任一失败全部不写)
+  * 段落定位: 章节 read_file 输出带 ¶N 段落号；replace 传 paragraph_index 把匹配域缩到该段内(段内短锚点即唯一)，省略 old_string=整段替换(new_string 为空=删除该段)；insert 传 paragraph_index 免锚点直接在该段后插入新段落。编辑章节正文优先用 ¶N 定位
   * 文本无需修改时不要调用本工具
 - json_edit(file_path, operation, json_path, value): 精准编辑 JSON 文件(JSONPath 定位)。操作 view/set/add/remove，只改目标字段不破坏其他结构（比 write_file 全量覆盖更安全）
 - sequential_thinking(thought, thought_number, total_thoughts, next_thought_needed): 顺序思考：把复杂规划拆成显式、可修订、可分支的思考步骤。仅复杂规划任务(大纲/伏笔/多章冲突设计)使用

@@ -275,6 +275,17 @@ async def _read_file_fn(
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
 
+            # L1 段落坐标：每个段落块首行加 ¶N 前缀（段落号按全文计算，不受行切片影响）
+            para_map = _chapter_line_paragraph_map(content)
+            annotated = []
+            for idx, line in enumerate(selected):
+                abs_idx = start + idx
+                if abs_idx in para_map:
+                    annotated.append(f"¶{para_map[abs_idx]} {line}")
+                else:
+                    annotated.append(line)
+            result_text = "\n".join(annotated)
+
         # 对 rules/ 写作规则 JSON：提取 content 字段（规则正文），跳过 frontmatter
         if _resolve_refs_path(file_path) is not None and resolved.suffix == ".json":
             try:
@@ -525,6 +536,101 @@ write_file_tool = Tool(
 
 # ==================== edit_file ====================
 
+_WS_RUN = re.compile(r"\s+")
+
+
+def _fuzzy_spans(content: str, old_string: str) -> list:
+    """空白归一化模糊匹配：LLM 给的 old_string 中空格/空行/全角空格与磁盘不一致时仍可命中。
+
+    将 old_string 按空白切分为 token 流，token 之间用 \\s+ 连接成正则，
+    在原文上匹配后返回 [(start, end, original_text)] —— original_text 是磁盘上的
+    真实子串（保留真实空白），替换时以它为锚点，保证写回内容不破坏原排版。
+    """
+    tokens = [t for t in _WS_RUN.split(old_string.strip()) if t]
+    if not tokens:
+        return []
+    pattern = r"\s+".join(re.escape(t) for t in tokens)
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return []
+    return [(m.start(), m.end(), m.group(0)) for m in rx.finditer(content)]
+
+
+# 方案B：引导 LLM 使用短锚点（匹配失败时的统一修正建议）
+_ANCHOR_HINT = "建议使用包含独特标点的 1-2 句短锚点（如某句对话或关键动作描写）作为 old_string 重试。"
+
+
+# ─────────────────────────────────────────────
+# L1 段落坐标系统：¶N 寻址
+# 章节 = 空行分隔的段落块序列。¶N 是 LLM↔工具间的稳定坐标：
+# read_file 输出带 ¶N 前缀，edit_file 用 paragraph_index 把匹配域
+# 从全文缩小到单段落 → 短锚点在段内几乎必然唯一。
+# ─────────────────────────────────────────────
+
+def _split_paragraphs(content: str) -> list:
+    """切分段落（空行分隔的连续非空行块，标题块也算一段）。
+
+    Returns:
+        [(start_char, end_char, text)] —— 全文中的字符区间 + 段落原文，
+        索引即 ¶N（1-based = 列表下标 + 1）。text 不含首尾空行。
+    """
+    paras = []
+    block_start = None
+    block_lines: List[str] = []
+    offset = 0
+    for line in content.split("\n"):
+        line_len = len(line) + 1  # + '\n'
+        if line.strip():
+            if block_start is None:
+                block_start = offset
+                block_lines = []
+            block_lines.append(line)
+        elif block_start is not None:
+            text = "\n".join(block_lines)
+            paras.append((block_start, block_start + len(text), text))
+            block_start = None
+        offset += line_len
+    if block_start is not None:
+        text = "\n".join(block_lines)
+        paras.append((block_start, block_start + len(text), text))
+    return paras
+
+
+def _chapter_line_paragraph_map(content: str) -> dict:
+    """{行号(0-based): 段落号} —— 每个段落块首行的映射，用于 read_file 加 ¶N 前缀"""
+    mapping = {}
+    para_no = 0
+    in_block = False
+    for i, line in enumerate(content.split("\n")):
+        if line.strip():
+            if not in_block:
+                para_no += 1
+                mapping[i] = para_no
+                in_block = True
+        else:
+            in_block = False
+    return mapping
+
+
+def _match_unique(text: str, old_string: str) -> tuple:
+    """两级匹配（精确 → 空白归一化），要求唯一。
+
+    Returns:
+        ("ok", (start, end, original)) / ("none", 0) / ("multi", 匹配数)
+    """
+    cnt = text.count(old_string)
+    if cnt == 1:
+        s = text.find(old_string)
+        return ("ok", (s, s + len(old_string), old_string))
+    if cnt > 1:
+        return ("multi", cnt)
+    spans = _fuzzy_spans(text, old_string)
+    if len(spans) == 1:
+        return ("ok", spans[0])
+    return ("multi", len(spans)) if len(spans) > 1 else ("none", 0)
+
+
 async def _apply_edit(
     resolved: Path, original_content: str, new_content: str,
     file_path: str, project_path: Path, applied: int = 1, context_line: str = "",
@@ -576,6 +682,7 @@ async def _edit_file_fn(
     new_string: str = "",
     mode: str = "replace",
     replacements: Optional[list] = None,
+    paragraph_index: Optional[int] = None,
 ) -> ToolResult:
     """精准编辑文件（对标 Cursor 的 edit_file / trae-agent edit_tool）
 
@@ -584,12 +691,17 @@ async def _edit_file_fn(
     - insert：在唯一锚点 old_string 之后插入 new_string（补段落/伏笔，免整章重写）
     - multi：replacements 批量替换（每对 old_string 必须唯一匹配，任一失败则全部不写）
 
+    段落定位（paragraph_index，read_file 输出的 ¶N）：
+    - replace：匹配域从全文缩小到 ¶N 段内 → 短锚点在段内几乎必然唯一
+    - insert：无需 old_string，直接在 ¶N 段后插入新段落（自动补空行）
+
     Args:
         file_path: 相对于项目根目录的文件路径
         old_string: replace=被替换文本 / insert=插入位置锚点
         new_string: replace=替换文本 / insert=要插入的内容
         mode: 编辑模式 replace / insert / multi
         replacements: multi 模式用，[{"old_string": "...", "new_string": "..."}, ...]
+        paragraph_index: 段落号（¶N，1-based），缩小匹配域/定位插入点
     """
     project_path = _get_project_path()
     if not project_path:
@@ -612,15 +724,31 @@ async def _edit_file_fn(
 
     # ── insert：在唯一锚点后插入 ──
     if mode == "insert":
-        if not old_string:
-            return ToolResult(success=False, error="insert 模式需要 old_string（作为插入位置锚点）")
         if not new_string:
             return ToolResult(success=False, error="insert 模式需要 new_string（要插入的内容）")
+
+        # ¶N 段落定位：直接在 ¶N 段后插入新段落（免锚点，自动补空行）
+        if paragraph_index is not None:
+            paras = _split_paragraphs(content)
+            if not (1 <= paragraph_index <= len(paras)):
+                return ToolResult(
+                    success=False,
+                    error=f"段落号 ¶{paragraph_index} 越界：全文共 {len(paras)} 段。请用 read_file 查看章节段落编号。",
+                )
+            p_start, p_end, p_text = paras[paragraph_index - 1]
+            new_content = content[:p_end] + "\n\n" + new_string.strip("\n") + content[p_end:]
+            return await _apply_edit(
+                resolved, content, new_content, file_path, project_path,
+                context_line=f"¶{paragraph_index} 段后 | {p_text.splitlines()[-1][:60]}",
+            )
+
+        if not old_string:
+            return ToolResult(success=False, error="insert 模式需要 old_string（作为插入位置锚点），或提供 paragraph_index 在指定段落后插入")
         count = content.count(old_string)
         if count == 0:
             return ToolResult(success=False, error="未找到锚点文本。请用 read_file 确认文件内容后重试。")
         if count > 1:
-            return ToolResult(success=False, error=f"找到 {count} 处锚点，必须唯一。请扩大锚点使匹配唯一。")
+            return ToolResult(success=False, error=f"找到 {count} 处锚点，必须唯一。请扩大锚点使匹配唯一，或用 paragraph_index 指定段落。")
         new_content = content.replace(old_string, old_string + "\n" + new_string, 1)
         return await _apply_edit(
             resolved, content, new_content, file_path, project_path,
@@ -644,7 +772,16 @@ async def _edit_file_fn(
                 return ToolResult(success=False, error=f"replacements[{i}].old_string 为空（未写入，全部取消）")
             cnt = new_content.count(old)
             if cnt == 0:
-                return ToolResult(success=False, error=f"第 {i + 1} 项 old_string 未找到匹配: {old[:60]}...（未写入，全部取消）")
+                # 降级：空白归一化匹配（LLM 给的空行/空格与磁盘不一致时仍可命中）
+                spans = _fuzzy_spans(new_content, old)
+                if len(spans) == 1:
+                    start, end, orig = spans[0]
+                    logger.info(f"🔧 multi[{i + 1}] 空白归一化匹配命中: {file_path}")
+                    new_content = new_content[:start] + new + new_content[end:]
+                    continue
+                if len(spans) > 1:
+                    return ToolResult(success=False, error=f"第 {i + 1} 项 old_string 忽略空白后有 {len(spans)} 处匹配，须唯一: {old[:60]}...（未写入，全部取消）")
+                return ToolResult(success=False, error=f"第 {i + 1} 项 old_string 未找到匹配（已尝试忽略空白差异）: {old[:60]}...（未写入，全部取消）。{_ANCHOR_HINT}")
             if cnt > 1:
                 return ToolResult(success=False, error=f"第 {i + 1} 项 old_string 有 {cnt} 处匹配，须唯一: {old[:60]}...（未写入，全部取消）")
             new_content = new_content.replace(old, new, 1)
@@ -654,12 +791,62 @@ async def _edit_file_fn(
         )
 
     # ── replace（默认）：精准替换 ──
+
+    # ¶N 段落定位：匹配域从全文缩小到单段落（短锚点在段内几乎必然唯一）；
+    # 省略 old_string = 整段替换（new_string 为空 = 删除该段），免精确匹配整段原文。
+    if paragraph_index is not None:
+        paras = _split_paragraphs(content)
+        if not (1 <= paragraph_index <= len(paras)):
+            return ToolResult(
+                success=False,
+                error=f"段落号 ¶{paragraph_index} 越界：全文共 {len(paras)} 段。请用 read_file 查看章节段落编号。",
+            )
+        p_start, p_end, p_text = paras[paragraph_index - 1]
+
+        # 整段替换 / 删除
+        if not old_string:
+            block = new_string.strip("\n")
+            if block:
+                new_content = content[:p_start] + block + content[p_end:]
+                op = "替换"
+            else:
+                # 删除该段：一并清掉段落间的分隔空行，避免残留空行
+                prefix = content[:p_start].rstrip("\n")
+                suffix = content[p_end:].lstrip("\n")
+                new_content = prefix + ("\n\n" + suffix if prefix and suffix else suffix)
+                op = "删除"
+            return await _apply_edit(
+                resolved, content, new_content, file_path, project_path,
+                context_line=f"¶{paragraph_index} 段{op} | {p_text.splitlines()[0][:40]}",
+            )
+
+        status, result = _match_unique(p_text, old_string)
+        if status == "ok":
+            rel_s, rel_e, orig = result
+            abs_s, abs_e = p_start + rel_s, p_start + rel_e
+            new_content = content[:abs_s] + new_string + content[abs_e:]
+            line_start = content.rfind('\n', 0, abs_s) + 1
+            line_end = content.find('\n', abs_e)
+            if line_end == -1:
+                line_end = len(content)
+            return await _apply_edit(
+                resolved, content, new_content, file_path, project_path,
+                context_line=f"¶{paragraph_index} | {content[line_start:line_end]}",
+            )
+        if status == "multi":
+            return ToolResult(
+                success=False,
+                error=f"¶{paragraph_index} 段内找到 {result} 处匹配，old_string 在该段内必须唯一。请扩大 old_string（带上前后文）使匹配唯一。",
+            )
+        return ToolResult(
+            success=False,
+            error=f"¶{paragraph_index} 段内未找到匹配（已尝试忽略空白差异）。段落原文：\n{p_text[:300]}\n请核对后用段内原文重试。",
+        )
+
     if not old_string:
-        return ToolResult(success=False, error="old_string 参数为必需")
+        return ToolResult(success=False, error="old_string 参数为必需（或传 paragraph_index 省略 old_string 整段替换该段）")
 
     # 🔥 防无效替换：old == new 说明 LLM 参数重复/占位复制
-    # （DeepSeek 在长参数 tool_call 生成时可能出现值复制），
-    # 静默执行等于浪费轮次，必须明确拒绝并提示修正方向。
     if old_string == new_string:
         return ToolResult(
             success=False,
@@ -670,14 +857,30 @@ async def _edit_file_fn(
     # 查找 old_string
     count = content.count(old_string)
     if count == 0:
-        # 尝试模糊匹配：去掉首尾空白
-        stripped = old_string.strip()
-        if stripped and content.count(stripped) > 0:
+        # 方案A：空白归一化降级匹配——LLM 给的 old_string 中空行/空格/全角空格
+        # 与磁盘不一致（read_file 截断记忆/脑补）时，按 token 流重新匹配原文。
+        spans = _fuzzy_spans(content, old_string)
+        if len(spans) == 1:
+            start, end, orig = spans[0]
+            logger.info(f"🔧 edit_file 空白归一化匹配命中: {file_path}（old_string 空白与磁盘不一致）")
+            new_content = content[:start] + new_string + content[end:]
+            line_start = content.rfind('\n', 0, start) + 1
+            line_end = content.find('\n', end)
+            if line_end == -1:
+                line_end = len(content)
+            return await _apply_edit(
+                resolved, content, new_content, file_path, project_path,
+                context_line=content[line_start:line_end],
+            )
+        if len(spans) > 1:
             return ToolResult(
                 success=False,
-                error=f"未找到精确匹配（包括空白字符）。尝试去掉首尾空白后找到 {content.count(stripped)} 处匹配，请用 exact old_string 重试。"
+                error=f"忽略空白差异后找到 {len(spans)} 处匹配，old_string 必须唯一。请扩大 old_string 使匹配唯一，或改用含独特标点的 1-2 句短锚点。",
             )
-        return ToolResult(success=False, error=f"未找到匹配的文本。请用 read_file 确认文件内容后再试。")
+        return ToolResult(
+            success=False,
+            error=f"未找到匹配的文本（已尝试忽略空白差异）。请用 read_file 确认文件内容；{_ANCHOR_HINT}",
+        )
 
     if count > 1:
         # 找到所有匹配位置的行号范围
@@ -719,8 +922,12 @@ edit_file_tool = Tool(
         "1. replace（默认）: old_string 唯一匹配后替换为 new_string——适合改称呼/润色一句/修正错误\n"
         "2. insert: 在唯一锚点 old_string 之后插入 new_string——适合中间补段落/插伏笔，免整章重写\n"
         "3. multi: replacements 批量替换多处（每对 old_string 须唯一；任一失败则全部不写）——适合多段润色一次完成\n"
-        "old_string 必须唯一匹配（保持空白字符一致）。new_string 必须与 old_string 不同；"
-        "若文本无需修改，请不要调用本工具。比 write_file 更高效、更安全。"
+        "段落定位（编辑章节正文优先用）：read_file 输出章节时带 ¶N 段落号，传 paragraph_index=N 后——\n"
+        "replace 的匹配域缩小到该段内（段内短锚点即唯一）；省略 old_string 整段替换该段（new_string 为空则删除该段）；\n"
+        "insert 免锚点直接在该段后插入新段落。\n"
+        "old_string 必须唯一匹配；空白字符（空格/空行）与磁盘不完全一致时会自动归一化匹配，"
+        "但 old_string 越长越容易多处匹配，建议用含独特标点（句号/逗号/引号）的 1-2 句短锚点。"
+        "new_string 必须与 old_string 不同；若文本无需修改，请不要调用本工具。比 write_file 更高效、更安全。"
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,
@@ -728,7 +935,7 @@ edit_file_tool = Tool(
         ToolParameter(name="file_path", type=ParameterType.STRING,
                       description="文件路径，相对于项目根目录", required=True),
         ToolParameter(name="old_string", type=ParameterType.STRING,
-                      description="replace=被替换的原始文本（精确匹配）；insert=插入位置锚点", required=False),
+                      description="replace=被替换的原始文本（精确匹配，配合 paragraph_index 可省略以整段替换）；insert=插入位置锚点", required=False),
         ToolParameter(name="new_string", type=ParameterType.STRING,
                       description="replace=替换后的新文本；insert=要插入的内容", required=False),
         ToolParameter(name="mode", type=ParameterType.STRING,
@@ -737,6 +944,9 @@ edit_file_tool = Tool(
         ToolParameter(name="replacements", type=ParameterType.ARRAY,
                       description="multi 模式用：替换对列表 [{'old_string':'...','new_string':'...'}, ...]",
                       required=False, items={"type": "object"}),
+        ToolParameter(name="paragraph_index", type=ParameterType.INTEGER,
+                      description="段落号 ¶N（read_file 章节输出中标注）。replace=匹配域缩小到该段内；insert=免锚点在该段后插入新段落",
+                      required=False),
     ],
     function=_edit_file_fn,
 )
