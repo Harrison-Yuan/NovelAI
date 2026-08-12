@@ -13,7 +13,7 @@ import { CharacterPanel } from './components/character/CharacterPanel'
 import { SettingPanel } from './components/setting/SettingPanel'
 import { OutlinePanel } from './components/outline/OutlinePanel'
 import { ConflictPanel } from './components/conflict/ConflictPanel'
-import { ForeshadowingPanel } from './components/work/ForeshadowingPanel'
+import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPanel'
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
@@ -403,16 +403,7 @@ function App() {
               <ConflictPanel workId={currentNovel.id} />
             )}
             {activeTool === 'foreshadowing' && currentNovel && (
-              <ForeshadowingPanel
-                workId={currentNovel.id}
-                onChapterClick={(chapterId) => {
-                  // 查找并切换到指定章节
-                  const chapter = currentNovel.chapters.find((ch) => ch.id === chapterId)
-                  if (chapter) {
-                    setCurrentChapter(chapter)
-                  }
-                }}
-              />
+              <ForeshadowingPanel projectPath={lastOpenedProjectPath || ''} />
             )}
             {activeTool === 'worldbuilding' && currentNovel && (
               <SettingPanel workId={currentNovel.id} />

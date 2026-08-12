@@ -13,24 +13,18 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
 import { X, Plus, Trash2, Lightbulb } from 'lucide-react'
 import type { Foreshadowing } from './ForeshadowingPanel'
 
 interface ForeshadowingEditorProps {
   foreshadowing: Foreshadowing
-  projectPath: string
   onClose?: () => void
-  onSave: (foreshadowing: Foreshadowing) => void
   onFieldChange?: (foreshadowingId: string, updates: Partial<Foreshadowing>) => void
 }
 
 export function ForeshadowingEditor({
   foreshadowing,
-  projectPath,
   onClose,
-  onSave,
   onFieldChange
 }: ForeshadowingEditorProps) {
   const [editedForeshadowing, setEditedForeshadowing] = useState<Foreshadowing>(foreshadowing)
@@ -219,22 +213,18 @@ export function ForeshadowingEditor({
             {/* 状态 */}
             <div>
               <label className="text-xs text-gray-600 mb-1 block">状态</label>
-              <Select
+              <select
                 value={editedForeshadowing.status}
-                onValueChange={(value) => {
-                  handleFieldChange('status', value)
-                  handleFieldBlur('status', value)
+                onChange={(e) => {
+                  handleFieldChange('status', e.target.value)
+                  handleFieldBlur('status', e.target.value)
                 }}
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
-                <SelectTrigger className="text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">活跃</SelectItem>
-                  <SelectItem value="resolved">已解决</SelectItem>
-                  <SelectItem value="abandoned">已放弃</SelectItem>
-                </SelectContent>
-              </Select>
+                <option value="active">活跃</option>
+                <option value="resolved">已解决</option>
+                <option value="abandoned">已放弃</option>
+              </select>
             </div>
 
             {/* 重要性 */}
@@ -242,14 +232,18 @@ export function ForeshadowingEditor({
               <label className="text-xs text-gray-600 mb-1 block">
                 重要性: {editedForeshadowing.importance}
               </label>
-              <Slider
-                value={[editedForeshadowing.importance]}
-                onValueChange={([value]) => handleFieldChange('importance', value)}
-                onValueCommit={([value]) => handleFieldBlur('importance', value)}
+              <input
+                type="range"
                 min={1}
                 max={10}
                 step={1}
-                className="mt-2"
+                value={editedForeshadowing.importance}
+                onChange={(e) => handleFieldChange('importance', parseInt(e.target.value))}
+                onPointerUp={(e) =>
+                  handleFieldBlur('importance', parseInt((e.target as HTMLInputElement).value))
+                }
+                onBlur={(e) => handleFieldBlur('importance', parseInt(e.target.value))}
+                className="w-full h-1.5 bg-muted rounded-full appearance-none cursor-pointer accent-blue-500 mt-2"
               />
             </div>
           </div>

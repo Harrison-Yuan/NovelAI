@@ -162,14 +162,6 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
     }
   }
 
-  // 处理保存伏笔
-  const handleSaveForeshadowing = (updatedForeshadowing: Foreshadowing) => {
-    setForeshadowing(
-      foreshadowing.map((f) => (f.id === updatedForeshadowing.id ? updatedForeshadowing : f))
-    )
-    setSelectedForeshadowing(updatedForeshadowing)
-  }
-
   // 处理字段更新
   const handleFieldChange = async (foreshadowingId: string, updates: Partial<Foreshadowing>) => {
     try {
@@ -212,9 +204,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       {selectedForeshadowing && (
         <ForeshadowingEditor
           foreshadowing={selectedForeshadowing}
-          projectPath={projectPath}
           onClose={() => setSelectedForeshadowing(null)}
-          onSave={handleSaveForeshadowing}
           onFieldChange={handleFieldChange}
         />
       )}
