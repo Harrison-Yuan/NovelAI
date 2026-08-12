@@ -325,7 +325,8 @@ export function Sidebar() {
                             setEditingChapterId(null)
                           }}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                            // IME 组合态按 Enter 是上屏候选词，不触发重命名
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                               if (editingTitle.trim()) {
                                 renameChapter(chapter.id, editingTitle.trim())
                               }

@@ -264,7 +264,9 @@ export function ChatPanel() {
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // 🔥 IME 组合态（拼音/五笔候选词上屏）按 Enter 是"确认候选词"，不能触发发送。
+    // isComposing=true 时 keydown 依旧触发且 key='Enter'，必须显式排除，否则候选词会被直接发出去。
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleSend()
     }

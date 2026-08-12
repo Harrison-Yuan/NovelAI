@@ -382,7 +382,8 @@ export function NovelEditor() {
                 debouncedRenameChapter(currentChapter.id, newTitle)
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                // IME 组合态按 Enter 是上屏候选词，不触发保存
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   // 立即保存，清除防抖定时器
                   if (debounceTimerRef.current) {

@@ -80,7 +80,8 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }
 
   const handleEditKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // IME 组合态按 Enter 是上屏候选词，不触发提交
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       commitEdit()
     } else if (e.key === 'Escape') {

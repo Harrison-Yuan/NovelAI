@@ -59,7 +59,8 @@ export function FindReplaceDialog({
                 value={searchText}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchText(e.target.value)}
                 onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                  if (e.key === 'Enter') {
+                  // IME 组合态按 Enter 是上屏候选词，不触发查找
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     handleFind()
                   }
                 }}
@@ -75,7 +76,8 @@ export function FindReplaceDialog({
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              搜索全部 <span className="text-blue-600 cursor-pointer hover:underline">搜索全部</span>
+              搜索全部{' '}
+              <span className="text-blue-600 cursor-pointer hover:underline">搜索全部</span>
             </p>
           </div>
 
@@ -88,7 +90,8 @@ export function FindReplaceDialog({
               value={replaceText}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReplaceText(e.target.value)}
               onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                if (e.key === 'Enter') {
+                // IME 组合态按 Enter 是上屏候选词，不触发替换
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   handleReplace()
                 }
               }}
@@ -114,11 +117,7 @@ export function FindReplaceDialog({
             >
               本章替换
             </Button>
-            <Button
-              onClick={handleReplaceAll}
-              disabled={!searchText.trim()}
-              className="gap-2"
-            >
+            <Button onClick={handleReplaceAll} disabled={!searchText.trim()} className="gap-2">
               全书替换
             </Button>
           </div>

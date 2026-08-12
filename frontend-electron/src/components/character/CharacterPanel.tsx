@@ -470,7 +470,8 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditingCategoryName(e.target.value)}
                       onBlur={handleSaveCategoryName}
                       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                        if (e.key === 'Enter') handleSaveCategoryName()
+                        // IME 组合态按 Enter 是上屏候选词，不触发保存
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSaveCategoryName()
                         if (e.key === 'Escape') {
                           setEditingCategoryId(null)
                           setEditingCategoryName('')
