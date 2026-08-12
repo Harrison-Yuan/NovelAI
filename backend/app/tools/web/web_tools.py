@@ -126,11 +126,22 @@ async def _web_fetch_fn(url: str) -> object:
         code = ErrorCode.TIMEOUT if "timed" in str(e).lower() else ErrorCode.INTERNAL
         return fail(f"页面抓取失败: {e}", code=code)
 
-    # 先移除 style/script 块（否则其 CSS/JS 文本会残留），再删标签 + 反转义
-    text = re.sub(r"<style[^>]*>.*?</style>", "", resp.text or "", flags=re.DOTALL | re.IGNORECASE)
+    # 🔥 正文提取：先补结构化分隔，再删标签 + 完整实体反转义
+    # （表格单元格粘连/实体残留是"正文像乱码"的两大根源——
+    #  不补分隔符时 <td>模型</td><td>价格</td> 会变成 模型价格 数字堆叠）
+    import html as _html
+    text = resp.text or ""
+    # 表格单元格/表头 → " | " 分隔；行/块级元素/换行 → 换行
+    text = re.sub(r"</(?:th|td)>", " | ", text, flags=re.IGNORECASE)
+    text = re.sub(r"</(?:tr|p|div|h[1-6]|li|blockquote)>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
-    text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+    # 完整实体反转义（&nbsp;/&ndash;/&hellip; 等全部实体，手写白名单会漏）
+    text = _html.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)  # 压平残留空白
+    text = re.sub(r" \| \| ", " | ", text)  # 空单元格导致的连续分隔符
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     truncated = text[:_FETCH_MAX_CHARS]
     content = (

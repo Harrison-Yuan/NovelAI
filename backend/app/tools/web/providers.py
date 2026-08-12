@@ -119,9 +119,10 @@ class TavilyProvider(SearchProvider):
 # ═══════════════════════════════════════════════════════════
 
 def _strip_html(text: str) -> str:
-    """去 HTML 标签 + 实体反转义"""
+    """去 HTML 标签 + 完整实体反转义（html.unescape 处理全部实体，防 &nbsp; 等残留）"""
+    import html as _html
     text = re.sub(r"<[^>]+>", "", text)
-    return text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+    return _html.unescape(text)
 
 
 def _attr_href(tag: str) -> str:
