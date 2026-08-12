@@ -237,6 +237,8 @@ else:
 
 # CORS配置
 CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", [
+    "http://localhost:5888", 
+    "http://127.0.0.1:5888", 
     "http://localhost:5173", 
     "http://127.0.0.1:5173", 
     "http://localhost:8888", 
@@ -280,7 +282,7 @@ LOG_FILE = settings.get("AINOVEL_LOG_FILE", "logs/app.log", str)
 CACHE_TTL = settings.get("CACHE_TTL", 300, int)  # 缓存有效期5分钟
 
 # 前端URL配置
-FRONTEND_URL = settings.get("AINOVEL_FRONTEND_URL", "http://localhost:5173", str)
+FRONTEND_URL = settings.get("AINOVEL_FRONTEND_URL", "http://localhost:5888", str)
 
 # 支付宝配置
 ALIPAY_APP_ID = settings.get("AINOVEL_ALIPAY_APP_ID", "", str)

@@ -21,7 +21,7 @@ DEFAULT_SETTINGS = {
     'ACCESS_TOKEN_EXPIRE_MINUTES': 30,
     
     # CORS配置
-    'CORS_ORIGINS': ['http://localhost:5173'],
+    'CORS_ORIGINS': ['http://localhost:5888', 'http://localhost:5173'],
     'CORS_ALLOW_CREDENTIALS': True,
     'CORS_ALLOW_METHODS': ['*'],
     'CORS_ALLOW_HEADERS': ['*'],
