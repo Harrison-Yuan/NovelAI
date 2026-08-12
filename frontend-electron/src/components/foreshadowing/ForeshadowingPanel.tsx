@@ -219,8 +219,8 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
         />
       )}
 
-      {/* 伏笔列表面板 - 始终显示（固定宽度） */}
-      <div className="w-[300px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
+      {/* 伏笔列表面板 - 相对宽度（随面板拖动自适应，min-w 兜底） */}
+      <div className="w-[40%] min-w-[240px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
         {/* 头部 */}
         <div className="flex-none p-4 border-b border-gray-200">
           <div className="flex items-center justify-between mb-3">
