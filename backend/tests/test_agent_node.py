@@ -26,6 +26,7 @@ from app.langgraph_agent.message_compactor import (
     _find_rounds,
     compact_or_handoff,
     estimate_messages_tokens,
+    estimate_messages_tokens_hybrid,
     get_compactor_state,
     reset_compactor_state,
     truncate_tool_result,
@@ -323,6 +324,71 @@ def test_truncate_tool_result_passes_short_results():
     """短结果（web_search 摘要等）→ 原样透传"""
     short = "搜索结果: 1. 热门题材是玄幻"
     assert truncate_tool_result(short, max_chars=12000) == short
+
+
+# ═══════════════════════ 9. 混合记账（P1） ═══════════════════════
+
+def test_hybrid_estimation_falls_back_full_without_baseline():
+    """无基线（首轮）→ 全量估算"""
+    msgs = [
+        {"role": "system", "content": "s" * 100},
+        {"role": "user", "content": "续写第3章"},
+    ]
+    assert estimate_messages_tokens_hybrid(msgs, None) == estimate_messages_tokens(msgs)
+    assert estimate_messages_tokens_hybrid(msgs, 0) == estimate_messages_tokens(msgs)
+    # 基线越界（>= 消息数，如交接后消息减少）→ 全量估算兜底
+    assert estimate_messages_tokens_hybrid(msgs, len(msgs)) == estimate_messages_tokens(msgs)
+
+
+def test_hybrid_estimation_uses_api_baseline_and_delta():
+    """有权威基线 → last_prompt + 新增消息估算（不重算全量）"""
+    from app.llm.token_tracker import get_token_tracker, set_current_session, clear_current_session
+
+    set_current_session("test-hybrid")
+    tracker = get_token_tracker()
+    tracker.start_session("test-hybrid")
+    tracker.add_tokens("test-hybrid", prompt_tokens=10_000, completion_tokens=500)
+    try:
+        msgs = [
+            {"role": "system", "content": "s" * 100},
+            {"role": "user", "content": "续写第3章"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "content": "结果", "tool_call_id": "c1"},
+        ]
+        # 基线 = 前 2 条（API 已见），新增 = 后 2 条（tool 轮次）
+        total = estimate_messages_tokens_hybrid(msgs, baseline_msg_count=2)
+        delta = estimate_messages_tokens(msgs[2:])
+        assert total == 10_000 + delta
+        assert total > 10_000  # 新增部分计入
+    finally:
+        tracker.end_session("test-hybrid")
+        clear_current_session()
+
+
+def test_hybrid_baseline_reset_after_compaction():
+    """交接（_reset_api_baseline）→ last_prompt_tokens 清零，下一轮全量估算"""
+    from app.llm.token_tracker import get_token_tracker, set_current_session, clear_current_session
+
+    set_current_session("test-hybrid-reset")
+    tracker = get_token_tracker()
+    tracker.start_session("test-hybrid-reset")
+    tracker.add_tokens("test-hybrid-reset", prompt_tokens=10_000, completion_tokens=500)
+    try:
+        # 模拟 L2 压缩小请求污染基线（如 300 tokens 的压缩请求）
+        tracker.add_tokens("test-hybrid-reset", prompt_tokens=300, completion_tokens=50)
+        stats = tracker.get_stats("test-hybrid-reset")
+        assert stats.last_prompt_tokens == 300  # 被小请求污染
+
+        # 重置 → 基线清零 → 退化为全量估算
+        tracker.reset_last_prompt("test-hybrid-reset")
+        stats = tracker.get_stats("test-hybrid-reset")
+        assert stats.last_prompt_tokens == 0
+
+        msgs = [{"role": "user", "content": "续写"}]
+        assert estimate_messages_tokens_hybrid(msgs, baseline_msg_count=1) == estimate_messages_tokens(msgs)
+    finally:
+        tracker.end_session("test-hybrid-reset")
+        clear_current_session()
 
 
 if __name__ == "__main__":

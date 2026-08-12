@@ -25,6 +25,7 @@ export interface ChatMessage {
     prompt_tokens?: number
     completion_tokens?: number
     cache_hit_rate?: number
+    context_estimated?: number   // 混合记账：当前消息链估算 token 数
     duration?: number
     file_written?: string
     chapter_id?: string

@@ -103,6 +103,57 @@ def estimate_messages_tokens(messages: list) -> int:
     return sum(_msg_tokens(m) for m in messages) + len(messages) * 4
 
 
+def estimate_messages_tokens_hybrid(messages: list, baseline_msg_count: Optional[int] = None) -> int:
+    """混合记账：API 权威基线 + 新增部分估算（对齐 Codex history.rs get_total_token_usage）
+
+    核心思想：模型实际看到的上下文 = 最后一次 API 响应的 prompt_tokens（服务端权威值，
+    已包含全部历史），无需每轮对全量消息跑 tiktoken 重算。只需估算「自上次 API 响应
+    之后新增的消息」。
+
+    Args:
+        messages: 当前消息链
+        baseline_msg_count: 上次 API 响应时的消息条数（None/越界 → 全量估算兜底）
+
+    Returns:
+        当前上下文估算 token 数
+    """
+    # 无基线（首轮）→ 全量估算
+    if not baseline_msg_count or baseline_msg_count <= 0 or baseline_msg_count >= len(messages):
+        return estimate_messages_tokens(messages)
+
+    # 权威基线：最后一次 API 响应的 prompt_tokens
+    try:
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        sid = get_current_session()
+        last_prompt = get_token_tracker().get_stats(sid).last_prompt_tokens if sid else 0
+    except Exception:
+        last_prompt = 0
+
+    # 基线不可用（尚未有任何 API 响应 / 被压缩重置）→ 全量估算
+    if last_prompt <= 0:
+        return estimate_messages_tokens(messages)
+
+    # 新增部分 = 基线之后的消息（上一轮 LLM 响应后追加的 assistant 声明/tool 结果等）
+    delta = estimate_messages_tokens(messages[baseline_msg_count:])
+    return last_prompt + delta
+
+
+def _reset_api_baseline():
+    """重置混合记账权威基线（交接/L2 压缩后调用）
+
+    交接与 L2 压缩都会发起额外的 LLM 请求（handoff / 摘要生成），
+    这些"小请求"的 prompt_tokens 会覆盖 last_prompt_tokens 权威值——
+    若不清零，下一轮混合记账会错误地用压缩请求的 prompt_tokens 当基线。
+    """
+    try:
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        sid = get_current_session()
+        if sid:
+            get_token_tracker().reset_last_prompt(sid)
+    except Exception:
+        pass
+
+
 # ═══════════════════════════════════════════════════════════
 # 轮次识别
 # ═══════════════════════════════════════════════════════════
@@ -316,6 +367,7 @@ async def compact_or_handoff(
     model: str,
     user_input: str = "",
     context_length: Optional[int] = None,
+    baseline_msg_count: Optional[int] = None,
 ) -> Tuple[list, bool]:
     """上下文预算管理的统一入口
 
@@ -329,6 +381,8 @@ async def compact_or_handoff(
         model: 模型名称
         user_input: 用户原始输入（交接时需要）
         context_length: 手动指定上下文窗口
+        baseline_msg_count: 混合记账基线（上次 API 响应时的消息条数；
+            传 None 则退化为全量估算）
 
     Returns:
         (压缩后的 messages, 是否执行了交接)
@@ -351,8 +405,18 @@ async def compact_or_handoff(
 
     rounds = _find_rounds(messages)
     state.total_rounds = len(rounds)
-    current_tokens = estimate_messages_tokens(messages)
+    # 🔥 混合记账：权威基线 + 新增估算（每轮 API 调用后由调用方传入基线消息数）
+    current_tokens = estimate_messages_tokens_hybrid(messages, baseline_msg_count)
     token_ratio = current_tokens / context_length
+
+    # 🔥 上下文估算结果回写 tracker（供前端展示 "上下文占用"）
+    try:
+        from app.llm.token_tracker import get_token_tracker, get_current_session
+        sid = get_current_session()
+        if sid:
+            get_token_tracker().set_context_estimated(sid, current_tokens)
+    except Exception:
+        pass
 
     # ═══════════════════════════════════════════════
     # 检查交接条件
@@ -386,6 +450,9 @@ async def compact_or_handoff(
 
         new_tokens = estimate_messages_tokens(new_messages)
         logger.info(f"📋 交接完成: {current_tokens} → {new_tokens} tokens")
+        # 🔥 交接调用了 LLM（生成 handoff 协议），会污染 last_prompt_tokens 基线
+        # （小请求的 prompt_tokens 覆盖权威值）→ 重置基线，下一轮退化为全量估算。
+        _reset_api_baseline()
         return new_messages, True
 
     # ═══════════════════════════════════════════════
@@ -436,6 +503,10 @@ async def compact_or_handoff(
         except Exception as e:
             logger.warning(f"L2 压缩异常: {e}")
             state.eviction_buffer = buffer_snapshot  # 恢复缓冲
+
+        # 🔥 L2 压缩调用了 Flash LLM（小请求），污染权威基线 → 重置，
+        # 下一轮混合记账退化为全量估算（防用压缩请求的 prompt_tokens 记账）。
+        _reset_api_baseline()
 
     # ═══════════════════════════════════════════════
     # 注入 L2 压缩状态（对齐 Codex「静态前缀 + 可变内容后置」）

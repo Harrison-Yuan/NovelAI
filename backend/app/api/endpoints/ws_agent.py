@@ -405,6 +405,8 @@ async def sse_event_generator(
                 collected_events["tokens_used"] = token_stats.total_tokens
                 collected_events["prompt_tokens"] = token_stats.prompt_tokens
                 collected_events["completion_tokens"] = token_stats.completion_tokens
+                # 🔥 上下文估算（混合记账结果，最后估算的消息链 token 数）
+                collected_events["context_estimated"] = token_stats.context_estimated
                 
                 # 🔥 计算缓存命中率
                 cache_hit = token_stats.cache_hit_tokens
@@ -437,6 +439,7 @@ async def sse_event_generator(
             "prompt_tokens": collected_events["prompt_tokens"],
             "completion_tokens": collected_events["completion_tokens"],
             "cache_hit_rate": cache_hit_rate,
+            "context_estimated": collected_events.get("context_estimated", 0),
         }
         
         # 合并已收集的 metadata（如 chapter_id）
@@ -462,6 +465,7 @@ async def sse_event_generator(
             "completion_tokens": collected_events["completion_tokens"],
             "cache_hit_rate": cache_hit_rate,
             "tokens_saved": tokens_saved,
+            "context_estimated": collected_events.get("context_estimated", 0),
         }
         if "chapter_written" in collected_events:
             stats_data["chapter_written"] = collected_events["chapter_written"]

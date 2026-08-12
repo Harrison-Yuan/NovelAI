@@ -174,6 +174,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               completion_tokens: s.completion_tokens,
               cache_hit_rate: s.cache_hit_rate,
               tokens_saved: s.tokens_saved,
+              context_estimated: s.context_estimated,
             },
           }
         })

@@ -12,6 +12,7 @@ interface TokenStatsProps {
   cache_hit_tokens?: number
   cache_hit_rate?: number
   tokens_saved?: number
+  context_estimated?: number   // 混合记账：当前消息链估算 token 数（上下文占用）
   showCost?: boolean
   className?: string
 }
@@ -26,6 +27,7 @@ export function TokenStats({
   cache_hit_tokens = 0,
   cache_hit_rate = 0,
   tokens_saved = 0,
+  context_estimated = 0,
   showCost = true,
   className = ''
 }: TokenStatsProps) {
@@ -63,6 +65,15 @@ export function TokenStats({
         >
           <TokenIcon.Cache size={8} />
           {cache_hit_rate.toFixed(0)}%
+        </span>
+      )}
+      {context_estimated > 0 && (
+        <span
+          className="flex items-center gap-0.5 text-blue-500"
+          title={`上下文估算（混合记账：API 权威 + 新增消息估算）${formatTokens(context_estimated)} tokens`}
+        >
+          <TokenIcon.Context size={8} />
+          上下文 {formatTokens(context_estimated)}
         </span>
       )}
       {showCost && (

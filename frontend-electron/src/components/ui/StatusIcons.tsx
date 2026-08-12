@@ -115,8 +115,11 @@ export const TokenIcon = {
         <ArrowDown size={size} className={`text-orange-500 ${className}`} />
     ),
     Cache: ({ size = 12, className = '' }) => (
-        <Package size={size} className={`text-purple-500 ${className}`} />
-    )
+        <RefreshCw size={size} className={`text-purple-500 ${className}`} />
+    ),
+    Context: ({ size = 12, className = '' }) => (
+        <FileText size={size} className={`text-blue-500 ${className}`} />
+    ),
 }
 
 // 工具执行状态图标

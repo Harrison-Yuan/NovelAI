@@ -755,6 +755,11 @@ async def agent_node(state: AgentState, runtime,
     # 🔥 记录本轮消息起始位置，用于提取原始 assistant/tool 消息
     msg_count_before = len(store)
 
+    # 🔥 混合记账基线：上次 LLM API 响应时的消息数（首轮 None → 全量估算）。
+    # 每轮 LLM 调用前更新为当前消息数，下一轮 compact_or_handoff 用它做
+    # "权威 prompt_tokens + 新增消息估算"（对齐 Codex，避免每轮全量重算）。
+    api_baseline_msg_count = None
+
     for round_num in range(MAX_TOOL_ROUNDS):
         logger.info(f"🔄 Tool loop round {round_num + 1}/{MAX_TOOL_ROUNDS}, messages={len(store)}")
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
@@ -764,12 +769,16 @@ async def agent_node(state: AgentState, runtime,
 
         # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查（对全量视图操作）
         messages = store.get_all()
-        messages, was_handoff = await compact_or_handoff(messages, model, user_input)
+        messages, was_handoff = await compact_or_handoff(
+            messages, model, user_input, baseline_msg_count=api_baseline_msg_count
+        )
         # 🔥 消息链合法性防御：清理孤儿 tool / 空 tool_call_id / 未配对 tool_calls（防 DeepSeek 400）
         messages = _sanitize_messages_for_api(messages)
         # 压缩 / 净化结果回写 → store 始终持有"当前链"
         store.reset(messages)
         if was_handoff:
+            # 交接重置了消息链 → 基线失效，下一轮全量估算重建
+            api_baseline_msg_count = None
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
 
         # 🔥 Token 预算熔断：会话累计 token 达上限 → 提醒 LLM 直接收尾（只触发一次）。
@@ -797,6 +806,9 @@ async def agent_node(state: AgentState, runtime,
 
         try:
             logger.info(f"🤖 Calling LLM round {round_num + 1}...")
+            # 🔥 混合记账基线：本次请求的消息数（LLM 响应后由 token_tracker
+            # 记录权威 prompt_tokens，下一轮以它为基线估算新增部分）。
+            api_baseline_msg_count = len(store)
             stream = llm.stream_chat_with_tools(
                 messages=store.get_all(),
                 tools=tool_schemas,

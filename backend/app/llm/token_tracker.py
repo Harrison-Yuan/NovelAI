@@ -42,7 +42,13 @@ class SessionTokenStats:
     # 🔥 DeepSeek 缓存统计
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
-    
+    # 🔥 混合记账基线：最后一次 API 响应的 prompt_tokens（服务端权威值，
+    # 模型实际看到的上下文总量）。压缩/交接后必须重置，防止被 L2 压缩等
+    # 小请求污染（对齐 Codex history.rs get_total_token_usage 的 last_tokens）。
+    last_prompt_tokens: int = 0
+    # 🔥 上下文估算：当前消息链的估算 token 数（混合记账结果，供前端展示）
+    context_estimated: int = 0
+
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
@@ -77,6 +83,9 @@ class SessionTokenStats:
         self.cache_miss_tokens += cache_miss
         self.reasoning_tokens += reasoning_tokens
         self.content_tokens += (completion_tokens - reasoning_tokens)
+        # 🔥 每次 API 响应更新权威基线（覆盖为最新一次）
+        if prompt_tokens > 0:
+            self.last_prompt_tokens = prompt_tokens
     
     def reset(self):
         """重置统计"""
@@ -86,6 +95,12 @@ class SessionTokenStats:
         self.content_tokens = 0
         self.cache_hit_tokens = 0
         self.cache_miss_tokens = 0
+        self.last_prompt_tokens = 0
+        self.context_estimated = 0
+
+    def reset_last_prompt(self):
+        """重置混合记账基线（压缩/交接后调用，防小请求污染）"""
+        self.last_prompt_tokens = 0
 
 
 class TokenTracker:
@@ -145,6 +160,20 @@ class TokenTracker:
         """获取会话的token统计"""
         with self._session_lock:
             return self._sessions.get(session_id, SessionTokenStats())
+    
+    def set_context_estimated(self, session_id: str, tokens: int):
+        """记录当前上下文估算值（混合记账结果，供前端展示）"""
+        with self._session_lock:
+            if session_id not in self._sessions:
+                self._sessions[session_id] = SessionTokenStats()
+            self._sessions[session_id].context_estimated = tokens
+    
+    def reset_last_prompt(self, session_id: str):
+        """重置混合记账基线（压缩/交接后调用，防 L2 小请求污染）"""
+        with self._session_lock:
+            stats = self._sessions.get(session_id)
+            if stats:
+                stats.reset_last_prompt()
     
     def end_session(self, session_id: str) -> SessionTokenStats:
         """

@@ -27,6 +27,7 @@ export interface TokenStatsData {
   completion_tokens?: number
   cache_hit_rate?: number
   tokens_saved?: number
+  context_estimated?: number   // 混合记账：当前消息链估算 token 数
   chapter_written?: string
 }
 
