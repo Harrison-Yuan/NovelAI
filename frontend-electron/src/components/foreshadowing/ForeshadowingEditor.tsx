@@ -113,7 +113,7 @@ export function ForeshadowingEditor({
   }
 
   return (
-    <div className="w-full min-w-0 bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none p-4 border-b border-gray-200">
         <div className="flex items-center justify-between mb-2">
