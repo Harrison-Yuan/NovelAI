@@ -13,12 +13,10 @@ interface TokenStatsProps {
   cache_hit_rate?: number
   tokens_saved?: number
   context_estimated?: number   // 混合记账：当前消息链估算 token 数（上下文占用）
+  cost_rmb?: number            // 实际用量 RMB 成本（后端按官方定价换算，含缓存折扣）
   showCost?: boolean
   className?: string
 }
-
-// DeepSeek价格：约5元/百万tokens
-const PRICE_PER_MILLION_TOKENS_RMB = 5
 
 export function TokenStats({
   tokens_used,
@@ -28,6 +26,7 @@ export function TokenStats({
   cache_hit_rate = 0,
   tokens_saved = 0,
   context_estimated = 0,
+  cost_rmb = 0,
   showCost = true,
   className = ''
 }: TokenStatsProps) {
@@ -38,9 +37,6 @@ export function TokenStats({
     }
     return tokens.toString()
   }
-
-  // 计算费用
-  const costRmb = (tokens_used / 1_000_000) * PRICE_PER_MILLION_TOKENS_RMB
 
   if (tokens_used === 0) {
     return null
@@ -76,8 +72,8 @@ export function TokenStats({
           上下文 {formatTokens(context_estimated)}
         </span>
       )}
-      {showCost && (
-        <span>≈ ¥{costRmb.toFixed(4)}</span>
+      {showCost && cost_rmb > 0 && (
+        <span title="实际用量成本（后端按官方定价换算，含缓存折扣）">≈ ¥{cost_rmb.toFixed(4)}</span>
       )}
     </span>
   )

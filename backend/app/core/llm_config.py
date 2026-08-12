@@ -35,6 +35,8 @@ class LLMConfig:
             "base_url": DEEPSEEK_API_BASE,
             "context_length": 1_000_000,
             "max_output_tokens": 384_000,
+            # 定价（元/百万 tokens）— 官方价，缓存命中输入 / 未命中输入 / 输出
+            "pricing": {"cache_hit_input": 0.02, "input": 1.0, "output": 2.0},
         },
         "deepseek-v4-flash": {
             "provider": "deepseek",
@@ -43,6 +45,7 @@ class LLMConfig:
             "base_url": DEEPSEEK_API_BASE,
             "context_length": 1_000_000,
             "max_output_tokens": 384_000,
+            "pricing": {"cache_hit_input": 0.02, "input": 1.0, "output": 2.0},
         },
         "deepseek-v4-pro": {
             "provider": "deepseek",
@@ -51,6 +54,7 @@ class LLMConfig:
             "base_url": DEEPSEEK_API_BASE,
             "context_length": 1_000_000,
             "max_output_tokens": 384_000,
+            "pricing": {"cache_hit_input": 0.025, "input": 3.0, "output": 6.0},
         },
         "gpt-4o": {
             "provider": "openai",
@@ -109,6 +113,49 @@ class LLMConfig:
     def get_max_output_tokens(cls, model: str | None = None) -> int:
         """获取模型最大输出 token 数"""
         return cls.get_model_config(model)["max_output_tokens"]
+
+    @classmethod
+    def get_pricing(cls, model: str | None = None) -> dict:
+        """获取模型定价（元/百万 tokens）: {cache_hit_input, input, output}
+
+        缺省时返回默认模型的定价；未配置定价的模型返回 0（成本显示为 0）。
+        """
+        try:
+            return cls.get_model_config(model).get("pricing", {})
+        except Exception:
+            return {}
+
+    @classmethod
+    def estimate_cost_rmb(
+        cls,
+        cache_hit_tokens: int = 0,
+        cache_miss_tokens: int = 0,
+        output_tokens: int = 0,
+        model: str | None = None,
+    ) -> float:
+        """按官方定价换算 RMB 成本
+
+        成本 = 缓存命中输入 × 0.02 + 缓存未命中输入 × 1.0 + 输出 × 2.0（元/百万 tokens）。
+        未配置定价的模型返回 0（不做换算）。
+
+        Args:
+            cache_hit_tokens: 缓存命中输入 tokens
+            cache_miss_tokens: 缓存未命中输入 tokens
+            output_tokens: 输出 tokens
+            model: 模型名（None → 默认模型）
+        """
+        pricing = cls.get_pricing(model)
+        if not pricing:
+            return 0.0
+        hit_price = pricing.get("cache_hit_input", 0)
+        input_price = pricing.get("input", 0)
+        output_price = pricing.get("output", 0)
+        cost = (
+            cache_hit_tokens * hit_price
+            + cache_miss_tokens * input_price
+            + output_tokens * output_price
+        ) / 1_000_000
+        return round(cost, 4)
 
     @classmethod
     def get_supervisor_context_budget(cls, model: str | None = None) -> int:

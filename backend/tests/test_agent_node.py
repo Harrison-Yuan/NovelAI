@@ -391,6 +391,34 @@ def test_hybrid_baseline_reset_after_compaction():
         clear_current_session()
 
 
+# ═══════════════════════ 10. 成本换算（官方定价） ═══════════════════════
+
+def test_estimate_cost_rmb_flash_official_pricing():
+    """flash 官方定价：缓存命中 0.02 / 未命中 1.0 / 输出 2.0（元/百万 tokens）"""
+    from app.core.llm_config import llm_config
+
+    # 1M 输出 → 2 元
+    assert llm_config.estimate_cost_rmb(output_tokens=1_000_000, model="deepseek-v4-flash") == 2.0
+    # 1M 未命中输入 → 1 元
+    assert llm_config.estimate_cost_rmb(cache_miss_tokens=1_000_000, model="deepseek-v4-flash") == 1.0
+    # 1M 命中输入 → 0.02 元
+    assert llm_config.estimate_cost_rmb(cache_hit_tokens=1_000_000, model="deepseek-v4-flash") == 0.02
+    # 混合：500k 命中 + 500k 未命中 + 1M 输出 = 0.01 + 0.5 + 2.0 = 2.51
+    cost = llm_config.estimate_cost_rmb(
+        cache_hit_tokens=500_000, cache_miss_tokens=500_000, output_tokens=1_000_000,
+        model="deepseek-v4-flash",
+    )
+    assert cost == 2.51
+    # 无成本输入 → 0（默认模型必须配置了定价）
+    assert isinstance(llm_config.estimate_cost_rmb(), float)
+
+
+def test_estimate_cost_rmb_unknown_model_zero():
+    """未配置定价的模型（如 gpt-3.5-turbo）→ 0（不做换算）"""
+    from app.core.llm_config import llm_config
+    assert llm_config.estimate_cost_rmb(output_tokens=1_000_000, model="gpt-3.5-turbo") == 0.0
+
+
 if __name__ == "__main__":
     tests = [
         test_is_substantive_filters_noise,

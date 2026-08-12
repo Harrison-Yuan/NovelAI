@@ -414,23 +414,37 @@ async def sse_event_generator(
                 total_cache = cache_hit + cache_miss
                 cache_hit_rate = (cache_hit / total_cache * 100) if total_cache > 0 else 0
                 tokens_saved = cache_hit  # 缓存命中的 token 就是节省的 token
+
+                # 🔥 实际用量 RMB 成本换算（官方定价，缓存命中按折扣价计费）
+                # 未命中输入 = max(API 报告的 cache_miss, prompt - cache_hit)，
+                # 兜底 cache_miss 未上报的场景（如非缓存模式）。
+                from app.core.llm_config import llm_config
+                unhit_input = max(cache_miss, collected_events["prompt_tokens"] - cache_hit)
+                collected_events["cost_rmb"] = llm_config.estimate_cost_rmb(
+                    cache_hit_tokens=cache_hit,
+                    cache_miss_tokens=unhit_input,
+                    output_tokens=collected_events["completion_tokens"],
+                )
                 
                 logger.info(f"📊 Token 统计: 总计={collected_events['tokens_used']}, "
                            f"prompt={collected_events['prompt_tokens']}, "
                            f"completion={collected_events['completion_tokens']}, "
-                           f"缓存命中率={cache_hit_rate:.1f}%")
+                           f"缓存命中率={cache_hit_rate:.1f}%, "
+                           f"成本=¥{collected_events['cost_rmb']:.4f}")
             else:
                 logger.warning(f"⚠️ Token 统计为空或为 0: token_stats={token_stats}")
                 cache_hit = 0
                 cache_miss = 0
                 cache_hit_rate = 0
                 tokens_saved = 0
+                collected_events["cost_rmb"] = 0.0
         except Exception as e:
             logger.warning(f"⚠️ 获取 Token 统计失败: {e}", exc_info=True)
             cache_hit = 0
             cache_miss = 0
             cache_hit_rate = 0
             tokens_saved = 0
+            collected_events["cost_rmb"] = 0.0
         
         # 🔥 保存 AI 回复（使用新版数据结构 - 2026 最佳实践）
         # 构建完整的 metadata
@@ -440,6 +454,7 @@ async def sse_event_generator(
             "completion_tokens": collected_events["completion_tokens"],
             "cache_hit_rate": cache_hit_rate,
             "context_estimated": collected_events.get("context_estimated", 0),
+            "cost_rmb": collected_events.get("cost_rmb", 0),
         }
         
         # 合并已收集的 metadata（如 chapter_id）
@@ -466,6 +481,7 @@ async def sse_event_generator(
             "cache_hit_rate": cache_hit_rate,
             "tokens_saved": tokens_saved,
             "context_estimated": collected_events.get("context_estimated", 0),
+            "cost_rmb": collected_events.get("cost_rmb", 0),
         }
         if "chapter_written" in collected_events:
             stats_data["chapter_written"] = collected_events["chapter_written"]

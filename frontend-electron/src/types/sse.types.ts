@@ -28,6 +28,7 @@ export interface TokenStatsData {
   cache_hit_rate?: number
   tokens_saved?: number
   context_estimated?: number   // 混合记账：当前消息链估算 token 数
+  cost_rmb?: number            // 实际用量 RMB 成本（官方定价，含缓存折扣）
   chapter_written?: string
 }
 

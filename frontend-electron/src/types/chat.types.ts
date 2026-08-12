@@ -26,6 +26,7 @@ export interface ChatMessage {
     completion_tokens?: number
     cache_hit_rate?: number
     context_estimated?: number   // 混合记账：当前消息链估算 token 数
+    cost_rmb?: number            // 实际用量 RMB 成本（官方定价，含缓存折扣）
     duration?: number
     file_written?: string
     chapter_id?: string

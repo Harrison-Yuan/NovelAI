@@ -54,7 +54,8 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 cache_hit_rate={message.metadata.cache_hit_rate}
                 tokens_saved={message.metadata.tokens_saved}
                 context_estimated={message.metadata.context_estimated}
-                showCost={false}
+                cost_rmb={message.metadata.cost_rmb}
+                showCost={true}
               />
             </div>
           )}
