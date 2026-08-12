@@ -1,19 +1,9 @@
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
-import {
-  FileText,
-  ChevronRight,
-  BookOpen,
-  Menu,
-  Search,
-  Clock,
-  Pencil,
-  Trash2,
-  Sparkles,
-  Database,
-} from 'lucide-react'
+import { FileText, BookOpen, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
 
 // 格式化相对时间
 function formatRelativeTime(dateString: string): string {
@@ -82,8 +72,8 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
             onClose()
           }}
           className={cn(
-            "w-full px-3 py-2 text-sm text-left hover:bg-accent flex items-center gap-2",
-            item.danger && "text-red-600 hover:bg-red-50"
+            'w-full px-3 py-2 text-sm text-left hover:bg-accent flex items-center gap-2',
+            item.danger && 'text-red-600 hover:bg-red-50'
           )}
         >
           {item.icon}
@@ -94,17 +84,16 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   )
 }
 
-export function Sidebar() {
-  const {
-    currentNovel,
-    currentChapter,
-    refreshChapter,
-    sidebarOpen,
-    toggleSidebar,
-    addChapter,
-    deleteChapter,
-    renameChapter,
-  } = useNovelStore()
+interface SidebarProps {
+  /** 展开态宽度（px），由 App 层拖动分割条控制 */
+  width?: number
+  /** 根元素引用：拖动分割条时直接改 DOM 宽度（丝滑，不触发 React 重渲染） */
+  rootRef?: React.Ref<HTMLDivElement>
+}
+
+export function Sidebar({ width = 256, rootRef }: SidebarProps) {
+  const { currentNovel, currentChapter, refreshChapter, addChapter, deleteChapter, renameChapter } =
+    useNovelStore()
 
   const chapters = currentNovel?.chapters || []
   const [query, setQuery] = useState('')
@@ -118,43 +107,118 @@ export function Sidebar() {
   } | null>(null)
   const [isBuilding, setIsBuilding] = useState(false)
 
+  // 🔥 窄条模式：宽度 < 阈值时只显示章节号/首字（拖动分割条实时切换）
+  // 用 ResizeObserver 监听根元素实际宽度——拖动中宽度由 App 直接写 DOM，
+  // React state 感知不到，RO 才能实时响应；仅在跨阈值时才 setState（避免每帧渲染）
+  const COMPACT_THRESHOLD = 140
+  const [compact, setCompact] = useState(() => width < COMPACT_THRESHOLD)
+  useEffect(() => {
+    const el = (rootRef as React.RefObject<HTMLDivElement | null> | null)?.current
+    if (!el) return
+    let raf = 0
+    const ro = new ResizeObserver(() => {
+      // rAF 节流：宽度变化每帧最多判断一次；仅在跨阈值时才 setState（防边界抖动重渲染）
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        const c = el.clientWidth < COMPACT_THRESHOLD
+        setCompact((prev) => (prev === c ? prev : c))
+      })
+    })
+    ro.observe(el)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [rootRef])
+
   const filteredChapters = chapters
     .filter((ch) => (query ? ch.title.toLowerCase().includes(query.toLowerCase()) : true))
     .sort((a, b) => a.order - b.order)
 
-  if (!sidebarOpen) {
+  // 🔥 窄条模式（Apple 设计）：毛玻璃背景 + 渐变作品徽标 + 胶囊章节号，
+  // 悬停柔和反馈 + 选中指示条，动效走 macOS 标准曲线（200ms ease-out）
+  if (compact) {
     return (
-      <div className="w-12 border-r bg-background flex flex-col items-center py-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleSidebar}
-          title="展开侧边栏"
-        >
-          <Menu className="h-5 w-5" />
-        </Button>
+      <div
+        ref={rootRef}
+        className="border-r border-border/60 bg-background/80 backdrop-blur-xl flex flex-col flex-shrink-0"
+        style={{ width }}
+      >
+        {/* 顶部：作品徽标（iOS App 图标风格渐变） */}
+        <div className="flex items-center justify-center py-3 border-b border-border/60 flex-shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 flex items-center justify-center shadow-sm shadow-indigo-500/25 ring-1 ring-white/25">
+            <span className="text-sm font-semibold text-white leading-none tracking-tight">
+              {currentNovel?.work_name?.slice(0, 1) || 'N'}
+            </span>
+          </div>
+        </div>
+
+        {/* 章节列表：胶囊式章节号（虚拟化） */}
+        <div className="flex-1 overflow-hidden py-3 px-1.5">
+          <VirtualList
+            items={filteredChapters}
+            itemHeight={40}
+            emptyText="暂无章节"
+            className="sidebar-thin-scroll"
+            scrollToIndex={
+              currentChapter
+                ? filteredChapters.findIndex((c) => c.id === currentChapter.id)
+                : undefined
+            }
+            renderItem={(chapter) => {
+              const active = currentChapter?.id === chapter.id
+              return (
+                <div className="h-full flex items-center justify-center">
+                  <button
+                    onClick={() => refreshChapter(chapter.id)}
+                    title={`${chapter.title}（第${chapter.order}章）`}
+                    className={cn(
+                      'relative w-9 h-9 flex items-center justify-center rounded-xl text-[13px] font-medium transition-all duration-200 ease-out',
+                      active
+                        ? 'bg-accent text-accent-foreground shadow-sm'
+                        : 'text-muted-foreground/70 hover:bg-muted hover:text-foreground/80 active:scale-90'
+                    )}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        id: chapter.id,
+                        title: chapter.title,
+                      })
+                    }}
+                  >
+                    {/* 选中指示条：章节号下方横条，从中心向两边展开（scaleX + origin-center） */}
+                    <span
+                      className={cn(
+                        'absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-blue-500 origin-center transition-transform duration-300 ease-out',
+                        active ? 'scale-x-100' : 'scale-x-0'
+                      )}
+                    />
+                    {chapter.order}
+                  </button>
+                </div>
+              )
+            }}
+          />
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="w-64 border-r bg-background flex flex-col">
+    <div
+      ref={rootRef}
+      className="border-r bg-background flex flex-col flex-shrink-0"
+      style={{ width }}
+    >
       {/* 头部 */}
       <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
         <div className="flex items-center gap-2">
           <BookOpen className="h-5 w-5" />
-          <span className="font-semibold truncate">
-            {currentNovel?.work_name || '未选择作品'}
-          </span>
+          <span className="font-semibold truncate">{currentNovel?.work_name || '未选择作品'}</span>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleSidebar}
-          title="收起侧边栏"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </Button>
       </div>
 
       {/* 固定区域：搜索框和按钮 */}
@@ -191,7 +255,7 @@ export function Sidebar() {
 
                 // 先查进度，判断是否构建中
                 const progressRes = await apiClient.get('/api/global-index/progress', {
-                  params: { project_path: lastOpenedProjectPath }
+                  params: { project_path: lastOpenedProjectPath },
                 })
                 const progress = progressRes.data
 
@@ -202,9 +266,13 @@ export function Sidebar() {
                     `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？\n已完成的章节会保留。`
                   )
                   if (!ok) return
-                  await apiClient.post('/api/global-index/cancel', {}, {
-                    params: { project_path: lastOpenedProjectPath }
-                  })
+                  await apiClient.post(
+                    '/api/global-index/cancel',
+                    {},
+                    {
+                      params: { project_path: lastOpenedProjectPath },
+                    }
+                  )
                   setIsBuilding(false)
                   console.log('🛑 已取消索引构建')
                   return
@@ -212,7 +280,7 @@ export function Sidebar() {
 
                 // 未在构建 → 查询索引统计并确认
                 const statsRes = await apiClient.get('/api/global-index/stats', {
-                  params: { project_path: lastOpenedProjectPath }
+                  params: { project_path: lastOpenedProjectPath },
                 })
                 const stats = statsRes.data
                 const { total_chapters, l1_count, layers, is_complete } = stats
@@ -244,12 +312,16 @@ export function Sidebar() {
 
                 if (!window.confirm(msg)) return
                 setIsBuilding(true)
-                await apiClient.post('/api/global-index/build', {
-                  arc_size: 10,
-                  max_concurrency: 50
-                }, {
-                  params: { project_path: lastOpenedProjectPath }
-                })
+                await apiClient.post(
+                  '/api/global-index/build',
+                  {
+                    arc_size: 10,
+                    max_concurrency: 50,
+                  },
+                  {
+                    params: { project_path: lastOpenedProjectPath },
+                  }
+                )
                 console.log('✅ 全局索引构建已启动')
               } catch (e) {
                 console.error('❌ 操作失败:', e)
@@ -269,9 +341,13 @@ export function Sidebar() {
                 const { lastOpenedProjectPath } = useNovelStore.getState()
                 const ok = window.confirm('确定要取消索引构建？已完成的章节会保留。')
                 if (!ok) return
-                await apiClient.post('/api/global-index/cancel', {}, {
-                  params: { project_path: lastOpenedProjectPath }
-                })
+                await apiClient.post(
+                  '/api/global-index/cancel',
+                  {},
+                  {
+                    params: { project_path: lastOpenedProjectPath },
+                  }
+                )
                 setIsBuilding(false)
               }}
               title="取消索引构建"
@@ -282,123 +358,138 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* 可滚动区域：章节列表 */}
-      <div className="flex-1 overflow-y-auto p-3">
-        {filteredChapters.length === 0 ? (
-          <div className="text-center py-8 text-sm text-muted-foreground">暂无章节</div>
-        ) : (
-          <div className="space-y-1">
-            {filteredChapters.map((chapter) => (
-              <div
-                key={chapter.id}
-                className={cn(
-                  'group w-full flex items-start gap-2 p-2 rounded-md transition-colors',
-                  'hover:bg-accent',
-                  currentChapter?.id === chapter.id && 'bg-accent text-accent-foreground font-medium'
-                )}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  setContextMenu({
-                    x: e.clientX,
-                    y: e.clientY,
-                    id: chapter.id,
-                    title: chapter.title
-                  })
-                }}
+      {/* 可滚动区域：章节列表（虚拟化，只渲染可视区，根治拖动 reflow） */}
+      <div className="flex-1 overflow-hidden p-3">
+        <VirtualList
+          items={filteredChapters}
+          itemHeight={52}
+          emptyText="暂无章节"
+          scrollToIndex={
+            currentChapter
+              ? filteredChapters.findIndex((c) => c.id === currentChapter.id)
+              : undefined
+          }
+          renderItem={(chapter) => (
+            <div
+              className={cn(
+                'group w-full h-full flex items-start gap-2 p-2 rounded-md transition-colors',
+                'hover:bg-accent',
+                currentChapter?.id === chapter.id && 'bg-accent text-accent-foreground font-medium'
+              )}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  id: chapter.id,
+                  title: chapter.title,
+                })
+              }}
+            >
+              <button
+                onClick={() => refreshChapter(chapter.id)}
+                className="flex items-start gap-2 flex-1 min-w-0 text-left"
               >
-                <button
-                  onClick={() => refreshChapter(chapter.id)}
-                  className="flex items-start gap-2 flex-1 min-w-0 text-left"
-                >
-                  <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1">
-                      {editingChapterId === chapter.id ? (
-                        <input
-                          type="text"
-                          value={editingTitle}
-                          onChange={(e) => setEditingTitle(e.target.value)}
-                          onBlur={() => {
+                <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1">
+                    {editingChapterId === chapter.id ? (
+                      <input
+                        type="text"
+                        value={editingTitle}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onBlur={() => {
+                          if (editingTitle.trim()) {
+                            renameChapter(chapter.id, editingTitle.trim())
+                          }
+                          setEditingChapterId(null)
+                        }}
+                        onKeyDown={(e) => {
+                          // IME 组合态按 Enter 是上屏候选词，不触发重命名
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                             if (editingTitle.trim()) {
                               renameChapter(chapter.id, editingTitle.trim())
                             }
                             setEditingChapterId(null)
-                          }}
-                          onKeyDown={(e) => {
-                            // IME 组合态按 Enter 是上屏候选词，不触发重命名
-                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                              if (editingTitle.trim()) {
-                                renameChapter(chapter.id, editingTitle.trim())
-                              }
-                              setEditingChapterId(null)
-                            } else if (e.key === 'Escape') {
-                              setEditingChapterId(null)
-                            }
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          autoFocus
-                          className="flex-1 px-1 text-sm border rounded"
-                        />
-                      ) : (
-                        <>
-                          <span className="truncate text-sm">{chapter.title}</span>
-                          <span className="text-[10px] text-muted-foreground ml-1 flex-shrink-0">(第{chapter.order}章)</span>
-                        </>
-                      )}
-                      {chapter.pending && (
-                        <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      {/* L1 提取状态 */}
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px]">L1</span>
-                        <div
-                          className="flex-shrink-0 w-2 h-2 rounded-full"
-                          style={{
-                            backgroundColor:
-                              chapter.indexStatus === 'indexed' ? '#22c55e' :
-                                chapter.indexStatus === 'failed' ? '#ef4444' :
-                                  '#9ca3af'
-                          }}
-                          title={`L1提取: ${chapter.indexStatus === 'indexed' ? '已提取' :
-                            chapter.indexStatus === 'failed' ? '失败' :
-                              '未提取'
-                            }`}
-                        />
-                      </div>
-
-                      {/* L1 向量索引状态 */}
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px]">向量</span>
-                        <div
-                          className="flex-shrink-0 w-2 h-2 rounded-full"
-                          style={{
-                            backgroundColor:
-                              chapter.vectorStatus === 'indexed' ? '#22c55e' :
-                                chapter.vectorStatus === 'failed' ? '#ef4444' :
-                                  '#9ca3af'
-                          }}
-                          title={`向量索引: ${chapter.vectorStatus === 'indexed' ? '已索引' :
-                            chapter.vectorStatus === 'failed' ? '失败' :
-                              '未索引'
-                            }`}
-                        />
-                      </div>
-
-                      {/* 最后修改时间 */}
-                      {chapter.updatedAt && (
-                        <span title={new Date(chapter.updatedAt).toLocaleString()}>
-                          {formatRelativeTime(chapter.updatedAt)}
+                          } else if (e.key === 'Escape') {
+                            setEditingChapterId(null)
+                          }
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        autoFocus
+                        className="flex-1 px-1 text-sm border rounded"
+                      />
+                    ) : (
+                      <>
+                        <span className="truncate text-sm">{chapter.title}</span>
+                        <span className="text-[10px] text-muted-foreground ml-1 flex-shrink-0">
+                          (第{chapter.order}章)
                         </span>
-                      )}
-                    </div>
+                      </>
+                    )}
+                    {chapter.pending && (
+                      <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
+                    )}
                   </div>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {/* L1 提取状态 */}
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px]">L1</span>
+                      <div
+                        className="flex-shrink-0 w-2 h-2 rounded-full"
+                        style={{
+                          backgroundColor:
+                            chapter.indexStatus === 'indexed'
+                              ? '#22c55e'
+                              : chapter.indexStatus === 'failed'
+                                ? '#ef4444'
+                                : '#9ca3af',
+                        }}
+                        title={`L1提取: ${
+                          chapter.indexStatus === 'indexed'
+                            ? '已提取'
+                            : chapter.indexStatus === 'failed'
+                              ? '失败'
+                              : '未提取'
+                        }`}
+                      />
+                    </div>
+
+                    {/* L1 向量索引状态 */}
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px]">向量</span>
+                      <div
+                        className="flex-shrink-0 w-2 h-2 rounded-full"
+                        style={{
+                          backgroundColor:
+                            chapter.vectorStatus === 'indexed'
+                              ? '#22c55e'
+                              : chapter.vectorStatus === 'failed'
+                                ? '#ef4444'
+                                : '#9ca3af',
+                        }}
+                        title={`向量索引: ${
+                          chapter.vectorStatus === 'indexed'
+                            ? '已索引'
+                            : chapter.vectorStatus === 'failed'
+                              ? '失败'
+                              : '未索引'
+                        }`}
+                      />
+                    </div>
+
+                    {/* 最后修改时间 */}
+                    {chapter.updatedAt && (
+                      <span title={new Date(chapter.updatedAt).toLocaleString()}>
+                        {formatRelativeTime(chapter.updatedAt)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            </div>
+          )}
+        />
       </div>
 
       {/* 右键菜单 */}
@@ -413,15 +504,12 @@ export function Sidebar() {
               onClick: async () => {
                 try {
                   const { triggerChapterExtraction } = await import('@/api/extraction.api')
-                  const result = await triggerChapterExtraction(
-                    currentNovel!.id,
-                    contextMenu.id
-                  )
+                  const result = await triggerChapterExtraction(currentNovel!.id, contextMenu.id)
                   console.log('✅ 提取任务已触发:', result.data.task_id)
                 } catch (error) {
                   console.error('❌ 触发提取失败:', error)
                 }
-              }
+              },
             },
             {
               label: '重命名',
@@ -429,7 +517,7 @@ export function Sidebar() {
               onClick: () => {
                 setEditingChapterId(contextMenu.id)
                 setEditingTitle(contextMenu.title)
-              }
+              },
             },
             {
               label: '删除章节',
@@ -439,8 +527,8 @@ export function Sidebar() {
                 if (confirm(`确定要删除章节《${contextMenu.title}》吗？`)) {
                   await deleteChapter(contextMenu.id)
                 }
-              }
-            }
+              },
+            },
           ]}
           onClose={() => setContextMenu(null)}
         />
