@@ -10,6 +10,35 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+def _l1_is_stale(project_path, chapter_id: str, chapter_info: dict) -> bool:
+    """mtime 新鲜度检查：章节文件比 L1 索引新 → 索引过期，需重新提取
+
+    磁盘是真源（对标 Cursor/Claude Code 实践）：
+    章节被 write_file/edit_file 修改后，L1 索引不会自动失效，
+    此处通过 mtime 对比零成本判断是否需要重新提取。
+    """
+    try:
+        from pathlib import Path
+        from app.services.summary.l1_index_store import L1IndexStore
+
+        # 章节文件路径（优先 registry 的 file_path，降级为 chapters/ 目录）
+        chapter_path = Path(project_path) / chapter_info.get("file_path", "")
+        if not chapter_path.exists():
+            chapter_path = Path(project_path) / "chapters" / f"{chapter_id}.md"
+        if not chapter_path.exists():
+            return False  # 章节文件不存在，无法判断
+
+        # L1 索引文件路径
+        store = L1IndexStore(project_path)
+        l1_path = store._get_chapter_file(chapter_id)
+        if not l1_path.exists():
+            return False  # L1 不存在，走正常提取路径
+
+        return chapter_path.stat().st_mtime > l1_path.stat().st_mtime
+    except Exception:
+        return False  # 检查失败时保守返回 False（不阻塞已有 L1 的返回）
+
+
 @tool(
     name="extract_chapter_l1",
     description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
@@ -85,14 +114,14 @@ async def extract_chapter_l1(
         title = chapter_info.get("title", f"第{order}章")
         _log.info(f"🔍 L1 按需提取: {cid} (order={order})")
 
-        # 2. 检查是否已有 L1
+        # 2. 检查是否已有 L1（含 mtime 新鲜度校验）
         store = L1IndexStore(project_path)
         existing_l1 = store.get_l1(cid)
 
-        if existing_l1:
+        if existing_l1 and not _l1_is_stale(project_path, cid, chapter_info):
             tree = existing_l1.get("tree_data", {})
             events = existing_l1.get("graph_data", {}).get("events", []) or tree.get("events", [])
-            _log.info(f"✅ L1 已存在: {cid}，直接返回摘要")
+            _log.info(f"✅ L1 已存在且新鲜: {cid}，直接返回摘要")
             return ToolResult(
                 success=True,
                 data={
@@ -117,7 +146,9 @@ async def extract_chapter_l1(
                 )
             )
 
-        # 3. 读取章节原文
+        # 3. 读取章节原文（L1 不存在或已过期 → 重新提取）
+        if existing_l1:
+            _log.info(f"⚠️ L1 已过期（章节比索引新）: {cid}，触发重新提取")
         chapter_text = ChapterFileReader.read_chapter(project_path, cid)
         if not chapter_text:
             return ToolResult(success=False, error=f"章节文件不存在: {cid}")
