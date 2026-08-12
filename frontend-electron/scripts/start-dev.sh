@@ -7,14 +7,14 @@ NC='\033[0m' # No Color
 
 echo -e "${YELLOW}🔍 检查端口占用...${NC}"
 
-# 检查并清理 5173 端口
-if lsof -ti:5173 > /dev/null 2>&1; then
-    echo -e "${YELLOW}⚠️  端口 5173 被占用，正在清理...${NC}"
-    lsof -ti:5173 | xargs kill -9 2>/dev/null
+# 检查并清理 5888 端口
+if lsof -ti:5888 > /dev/null 2>&1; then
+    echo -e "${YELLOW}⚠️  端口 5888 被占用，正在清理...${NC}"
+    lsof -ti:5888 | xargs kill -9 2>/dev/null
     sleep 1
-    echo -e "${GREEN}✅ 端口 5173 已清理${NC}"
+    echo -e "${GREEN}✅ 端口 5888 已清理${NC}"
 else
-    echo -e "${GREEN}✅ 端口 5173 可用${NC}"
+    echo -e "${GREEN}✅ 端口 5888 可用${NC}"
 fi
 
 # 启动开发服务器

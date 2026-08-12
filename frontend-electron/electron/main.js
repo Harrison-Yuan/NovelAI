@@ -43,7 +43,7 @@ function createWindow(route = '/', title = '作家助手') {
 
   // 加载应用
   if (isDev) {
-    win.loadURL(`http://localhost:5173${route}`)
+    win.loadURL(`http://localhost:5888${route}`)
     // 开发环境自动打开开发者工具
     win.webContents.openDevTools()
   } else {

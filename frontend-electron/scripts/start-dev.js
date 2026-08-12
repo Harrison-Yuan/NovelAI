@@ -4,7 +4,7 @@ const { exec, spawn } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
 
-const PORT = 5173;
+const PORT = 5888;
 
 // 颜色定义
 const colors = {
