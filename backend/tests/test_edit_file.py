@@ -12,7 +12,36 @@ import asyncio
 sys.path.insert(0, '.')
 
 from app.tools.atomic import file_tools
-from app.tools.atomic.file_tools import _edit_file_fn
+from app.tools.atomic.file_tools import _edit_file_fn, _strip_paragraph_markers
+
+
+# ═══════════════════════ ¶N 段落坐标剥离（read_file 输出装饰不进文件） ═══════════════════════
+
+def test_strip_paragraph_markers_removes_coords():
+    """剥离 read_file 输出的 ¶N 前缀（仅行首 ¶数字+空格），正文不变"""
+    src = "¶3 两个人吃了一会儿，谁都没说话。\n\n¶4 赵平举把面汤喝了一半。\n\n他站着没动。"
+    out = _strip_paragraph_markers(src)
+    assert "¶3" not in out and "¶4" not in out
+    assert out == "两个人吃了一会儿，谁都没说话。\n\n赵平举把面汤喝了一半。\n\n他站着没动。"
+
+
+def test_strip_paragraph_markers_noop_without_markers():
+    """无 ¶ 前缀 → 原样返回（不误伤正常正文）"""
+    text = "第一章\n\n他推开门，走进雨里。\n"
+    assert _strip_paragraph_markers(text) == text
+
+
+def test_edit_file_strips_paragraph_markers_on_write(monkeypatch, tmp_path):
+    """LLM 把带 ¶N 标注的 read_file 输出回写 → 落盘前剥离，正文不被污染"""
+    chapter = _setup(tmp_path)
+    _patch(monkeypatch, tmp_path)
+
+    r = _run(file_path="chapters/chapter_003.md", mode="insert",
+             old_string="他推开门", new_string="¶5 远处传来一声闷雷。")
+    assert r.success
+    content = chapter.read_text(encoding="utf-8")
+    assert "¶5" not in content
+    assert "远处传来一声闷雷。" in content
 
 
 def _setup(tmp_path):

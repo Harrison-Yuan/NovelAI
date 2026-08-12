@@ -402,6 +402,9 @@ async def _write_file_fn(
             existing = resolved.read_text(encoding="utf-8")
             content = existing + "\n" + content
 
+        # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
+        content = _strip_paragraph_markers(content)
+
         # 🔥 自动备份（章节文件）
         if resolved.exists() and "chapters/chapter_" in str(resolved):
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
@@ -613,6 +616,27 @@ def _chapter_line_paragraph_map(content: str) -> dict:
     return mapping
 
 
+def _strip_paragraph_markers(content: str) -> str:
+    """剥离 read_file 输出的 ¶N 段落坐标前缀（写入边界净化）
+
+    背景：read_file 对章节输出带 ¶N 前缀（供 LLM 定位段落），但 LLM 续写
+    时可能把带标注的文本原样回写进 write_file/edit_file → ¶N 污染正文。
+    最佳实践：坐标是工具→LLM 的输出装饰，绝不进入文件内容。所有写入路径
+    （write_file / edit_file）落盘前统一剥离。
+
+    Args:
+        content: 待写入的内容
+
+    Returns:
+        剥离行首 ¶N 前缀后的内容（非 ¶N 行原样保留）
+    """
+    if not content or "¶" not in content:
+        return content
+    return "\n".join(
+        re.sub(r"^\s*¶\d+\s", "", line) for line in content.split("\n")
+    )
+
+
 def _match_unique(text: str, old_string: str) -> tuple:
     """两级匹配（精确 → 空白归一化），要求唯一。
 
@@ -636,6 +660,9 @@ async def _apply_edit(
     file_path: str, project_path: Path, applied: int = 1, context_line: str = "",
 ) -> ToolResult:
     """编辑写盘公共流程：章节备份 → 原子写入（replace/insert/multi 共用）"""
+    # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
+    new_content = _strip_paragraph_markers(new_content)
+
     # 自动备份（章节文件）
     if "chapters/chapter_" in str(resolved):
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
