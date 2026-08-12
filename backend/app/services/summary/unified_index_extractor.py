@@ -91,11 +91,14 @@ class UnifiedIndexExtractor:
         text_hash = hashlib.md5(chapter_text.encode()).hexdigest()
         
         # 3. 调用LLM（唯一一次调用，🔥 获取tokens消耗）
+        # 🔥 JSON 提取必须关思考模式：V4 默认 thinking=enabled，reasoning 会
+        # 占满输出预算导致 content 为空（官方文档：JSON+思考=空白直到 token 上限）。
         async with self.api_semaphore:
             response, tokens_used = await self.llm_service.call_deepseek_async(
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.3,
-                return_tokens=True  # 🔥 获取tokens消耗
+                return_tokens=True,  # 🔥 获取tokens消耗
+                thinking=False,
             )
         
         # 4. 使用Pydantic验证和补全

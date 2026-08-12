@@ -404,9 +404,12 @@ class LnRecursiveBuilder:
         )
         
         # 3. 调用LLM
+        # 🔥 JSON 提取必须关思考模式：V4 默认 thinking=enabled，reasoning 会
+        # 占满输出预算导致 content 为空（官方文档：JSON+思考=空白直到 token 上限）。
         response = await self.llm_service.call_deepseek_async(
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.3
+            temperature=0.3,
+            thinking=False,
         )
         
         # 4. 解析JSON

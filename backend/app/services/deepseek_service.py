@@ -72,7 +72,8 @@ class DeepSeekService:
         user_input: str, 
         system_prompt: str,
         max_tokens: int = 8192,  # DeepSeek-V3 最大限制
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        thinking: bool = True,
     ) -> Tuple[str, int, float, Dict[str, Any]]:
         """
         调用DeepSeek API (优化版本：使用连接池)
@@ -82,6 +83,10 @@ class DeepSeekService:
             system_prompt: 系统提示词
             max_tokens: 最大token数
             temperature: 温度参数
+            thinking: 是否启用思考模式（V4 默认 enabled）。
+                🔥 结构化 JSON 提取必须传 False（disabled）——官方文档明确：
+                JSON 模式 + 思考模式会先输出大段 reasoning_content 占满输出预算，
+                导致 content 为空/空白直到 token 上限，JSON 解析必然失败。
             
         Returns:
             Tuple[响应内容, 使用的token数, 成本, 缓存统计]
@@ -107,7 +112,8 @@ class DeepSeekService:
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stream": False,
-            "response_format": {"type": "json_object"}  # 强制返回 JSON
+            "response_format": {"type": "json_object"},  # 强制返回 JSON
+            "thinking": {"type": "enabled" if thinking else "disabled"},
         }
         
         try:
@@ -1406,7 +1412,8 @@ class DeepSeekService:
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
         max_tokens: int = 8192,  # DeepSeek-V3 最大限制
-        return_tokens: bool = False  # 🔥 新增：是否返回tokens数
+        return_tokens: bool = False,  # 🔥 新增：是否返回tokens数
+        thinking: bool = True,  # 🔥 思考模式开关（JSON 提取任务传 False）
     ) -> str:
         """
         简化的异步DeepSeek API调用方法
@@ -1416,6 +1423,7 @@ class DeepSeekService:
             temperature: 温度参数
             max_tokens: 最大token数
             return_tokens: 是否返回tokens消耗（返回元组）
+            thinking: 是否启用思考模式（V4 默认 enabled；JSON 提取传 False）
             
         Returns:
             str: API响应内容
@@ -1442,7 +1450,8 @@ class DeepSeekService:
             user_input=user_input,
             system_prompt=system_prompt,
             max_tokens=max_tokens,
-            temperature=temperature
+            temperature=temperature,
+            thinking=thinking,
         )
         
         # 🔥 根据参数决定返回格式
