@@ -5,6 +5,12 @@ import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
 import { FileText, BookOpen, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
 
+// 提取作品徽标首字：过滤书名号/引号/括号等符号，取第一个中文字符或字母
+function extractLogoChar(name: string): string {
+  const m = name.match(/[\u4e00-\u9fa5A-Za-z0-9]/)
+  return m ? m[0] : name.slice(0, 1) || 'N'
+}
+
 // 格式化相对时间
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString)
@@ -132,8 +138,13 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
     }
   }, [rootRef])
 
+  // 搜索匹配：章节标题 或 章节编号（如搜 "3" 命中第 3 章）
   const filteredChapters = chapters
-    .filter((ch) => (query ? ch.title.toLowerCase().includes(query.toLowerCase()) : true))
+    .filter((ch) => {
+      if (!query) return true
+      const q = query.toLowerCase()
+      return ch.title.toLowerCase().includes(q) || String(ch.order).includes(q)
+    })
     .sort((a, b) => a.order - b.order)
 
   // 🔥 窄条模式（Apple 设计）：毛玻璃背景 + 渐变作品徽标 + 胶囊章节号，
@@ -149,13 +160,13 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
         <div className="flex items-center justify-center py-3 border-b border-border/60 flex-shrink-0">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 flex items-center justify-center shadow-sm shadow-indigo-500/25 ring-1 ring-white/25">
             <span className="text-sm font-semibold text-white leading-none tracking-tight">
-              {currentNovel?.work_name?.slice(0, 1) || 'N'}
+              {extractLogoChar(currentNovel?.work_name || '')}
             </span>
           </div>
         </div>
 
         {/* 章节列表：胶囊式章节号（虚拟化） */}
-        <div className="flex-1 overflow-hidden py-3 px-1.5">
+        <div className="flex-1 overflow-hidden py-3 pl-1.5 pr-1">
           <VirtualList
             items={filteredChapters}
             itemHeight={40}
@@ -359,11 +370,12 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
       </div>
 
       {/* 可滚动区域：章节列表（虚拟化，只渲染可视区，根治拖动 reflow） */}
-      <div className="flex-1 overflow-hidden p-3">
+      <div className="flex-1 overflow-hidden pl-3 py-3 pr-1">
         <VirtualList
           items={filteredChapters}
           itemHeight={52}
           emptyText="暂无章节"
+          className="sidebar-thin-scroll"
           scrollToIndex={
             currentChapter
               ? filteredChapters.findIndex((c) => c.id === currentChapter.id)

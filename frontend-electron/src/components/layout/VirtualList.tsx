@@ -67,6 +67,9 @@ export function VirtualList<T>({
     const target = Math.max(0, scrollToIndex * itemHeight - containerHeight / 2 + itemHeight / 2)
     if (Math.abs(el.scrollTop - target) > 4) {
       el.scrollTop = target
+      // 🔥 程序化滚动不触发 scroll 事件，必须同步 state，
+      // 否则可见范围不重算 → 目标项（如新章节）所在区域不渲染、无法选中
+      setScrollTop(target)
     }
   }, [scrollToIndex, itemHeight, containerHeight])
 

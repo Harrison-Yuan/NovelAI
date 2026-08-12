@@ -69,10 +69,12 @@
 }
 
 /* 🔥 拖动分割条期间（App 在 freezeMain 时挂到 body）：
-   禁用全树 transition 防布局抖动，锁定光标 */
+   禁用全树 transition 防布局抖动，锁定光标，禁止文本误选中（user-select 全树覆盖，压过子元素自身设置） */
 body.is-resizing,
 body.is-resizing * {
   transition: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 body.is-resizing {
   cursor: col-resize !important;
@@ -97,10 +99,10 @@ body.is-resizing {
   font-family: system-ui, -apple-system, sans-serif;
 }
 
-/* 段落样式 - 每段首行缩进两个字符 */
+/* 段落样式 - 每段首行缩进两个字符，段间距由 --para-spacing 变量控制（贴边浮块配置） */
 .novel-editor-content .ProseMirror p {
   text-indent: 2em;
-  margin: 0;
+  margin: 0 0 var(--para-spacing, 0);
   padding: 0;
 }
 

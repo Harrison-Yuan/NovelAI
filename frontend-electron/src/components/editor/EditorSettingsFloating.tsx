@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react'
+import { SlidersHorizontal, X, RotateCcw } from 'lucide-react'
+import { useEditorSettingsStore } from '@/stores/editorSettings.store'
+import { cn } from '@/lib/utils'
+
+// 单条滑块配置行
+function SliderRow({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = '',
+  onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  onChange: (v: number) => void
+}) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <label className="text-xs text-foreground/70">{label}</label>
+        <span className="text-[11px] tabular-nums text-muted-foreground">
+          {value}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full h-1.5 bg-muted rounded-full appearance-none cursor-pointer accent-blue-500"
+      />
+    </div>
+  )
+}
+
+// 🔥 编辑器排版配置浮块：贴右侧边缘，点击展开边距/间距/行距等配置
+export function EditorSettingsFloating() {
+  const {
+    fontFamily, fontSize, lineHeight, maxWidth, paddingX, paddingY, paragraphSpacing,
+    setFontFamily, setFontSize, setLineHeight, setMaxWidth, setPaddingX, setPaddingY, setParagraphSpacing,
+  } = useEditorSettingsStore()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 点击外部关闭
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  // 恢复默认排版
+  const resetAll = () => {
+    setFontFamily('system-ui')
+    setFontSize(15)
+    setLineHeight(1.8)
+    setMaxWidth(80)
+    setPaddingX(32)
+    setPaddingY(48)
+    setParagraphSpacing(0)
+  }
+
+  return (
+    <div ref={rootRef} className="absolute right-2 top-1/2 -translate-y-1/2 z-30 flex items-center">
+      {/* 展开面板：毛玻璃卡片，从右向左滑入 */}
+      <div
+        className={cn(
+          'mr-3 w-60 rounded-2xl border border-white/50 dark:border-white/10',
+          'bg-white/85 dark:bg-gray-900/85 backdrop-blur-2xl',
+          'shadow-xl shadow-black/10 p-4 space-y-3',
+          'transition-all duration-200 ease-out origin-right',
+          open
+            ? 'opacity-100 translate-x-0 scale-100 pointer-events-auto'
+            : 'opacity-0 translate-x-3 scale-95 pointer-events-none'
+        )}
+        style={{ transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground">排版设置</span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={resetAll}
+              title="恢复默认"
+              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setOpen(false)}
+              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 字体 */}
+        <div className="space-y-1">
+          <label className="text-xs text-foreground/70">字体</label>
+          <select
+            value={fontFamily}
+            onChange={(e) => setFontFamily(e.target.value)}
+            className="w-full h-8 px-2 text-xs rounded-lg border border-border bg-background/60 focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="system-ui">系统默认</option>
+            <option value="serif">宋体</option>
+            <option value="sans-serif">黑体</option>
+            <option value="monospace">等宽字体</option>
+          </select>
+        </div>
+
+        <SliderRow label="字号" value={fontSize} min={12} max={24} step={1} unit="px" onChange={setFontSize} />
+        <SliderRow label="行距" value={lineHeight} min={1.2} max={2.5} step={0.1} onChange={setLineHeight} />
+        <SliderRow label="行宽" value={maxWidth} min={60} max={100} step={1} unit="%" onChange={setMaxWidth} />
+        <SliderRow label="左右边距" value={paddingX} min={0} max={120} step={2} unit="px" onChange={setPaddingX} />
+        <SliderRow label="上下边距" value={paddingY} min={0} max={120} step={2} unit="px" onChange={setPaddingY} />
+        <SliderRow label="段间距" value={paragraphSpacing} min={0} max={40} step={2} unit="px" onChange={setParagraphSpacing} />
+      </div>
+
+      {/* 贴边浮块按钮 */}
+      <button
+        onClick={() => setOpen((o) => !o)}
+        title="排版设置"
+        className={cn(
+          'w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
+          'bg-white/70 dark:bg-white/10 backdrop-blur-xl',
+          'border border-white/60 dark:border-white/15',
+          'shadow-lg shadow-black/10',
+          'transition-all duration-200 ease-out cursor-pointer',
+          open
+            ? 'text-blue-500 scale-105 ring-2 ring-blue-500/30'
+            : 'text-foreground/60 hover:text-foreground hover:scale-105 active:scale-95'
+        )}
+      >
+        {open ? <X className="h-4 w-4" /> : <SlidersHorizontal className="h-4 w-4" />}
+      </button>
+    </div>
+  )
+}

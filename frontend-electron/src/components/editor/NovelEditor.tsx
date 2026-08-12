@@ -14,20 +14,22 @@ import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
 import { SearchBar } from '@/components/editor/SearchBar'
+import { EditorSettingsFloating } from '@/components/editor/EditorSettingsFloating'
 import { updateCharacterHighlights } from '@/utils/characterHighlight'
 import '@/styles/characterHighlight.css'
 
 export function NovelEditor() {
   const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
-  const { fontFamily, fontSize, lineHeight, maxWidth } = useEditorSettingsStore()
+  const { fontFamily, fontSize, lineHeight, maxWidth, paddingX, paddingY, paragraphSpacing } =
+    useEditorSettingsStore()
   const [editingTitle, setEditingTitle] = useState('')
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedTitleRef = useRef('')
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const isLoadingChapterRef = useRef(false)  // 标记是否正在加载章节
-  const lastCharacterIdsRef = useRef<string>('')  // 记录上次的角色ID列表
-  const scrollContainerRef = useRef<HTMLDivElement>(null)  // 滚动容器引用
+  const isLoadingChapterRef = useRef(false) // 标记是否正在加载章节
+  const lastCharacterIdsRef = useRef<string>('') // 记录上次的角色ID列表
+  const scrollContainerRef = useRef<HTMLDivElement>(null) // 滚动容器引用
 
   // Tooltip 状态
   const [tooltip, setTooltip] = useState<{
@@ -40,8 +42,8 @@ export function NovelEditor() {
   // 🔥 版本预览状态
   const [previewContent, setPreviewContent] = useState<string | null>(null)
   const isPreviewMode = previewContent !== null
-  const [showSearch, setShowSearch] = useState(false)  // 🔥 查找/替换浮层
-  const [versionRefreshKey, setVersionRefreshKey] = useState(0)  // 🔥 版本列表刷新触发器
+  const [showSearch, setShowSearch] = useState(false) // 🔥 查找/替换浮层
+  const [versionRefreshKey, setVersionRefreshKey] = useState(0) // 🔥 版本列表刷新触发器
 
   const editor = useEditor({
     extensions: [
@@ -76,7 +78,11 @@ export function NovelEditor() {
       if (!currentChapter) return
 
       // 🔥 跳过程序操作（加载章节、版本预览、角色高亮等）
-      if (isLoadingChapterRef.current || transaction.getMeta('preventSave') || !transaction.docChanged) {
+      if (
+        isLoadingChapterRef.current ||
+        transaction.getMeta('preventSave') ||
+        !transaction.docChanged
+      ) {
         return
       }
 
@@ -136,8 +142,8 @@ export function NovelEditor() {
             characterName,
             position: {
               x: rect.left,
-              y: rect.bottom
-            }
+              y: rect.bottom,
+            },
           })
         }
       }
@@ -204,7 +210,7 @@ export function NovelEditor() {
     if (editor && currentChapter) {
       // 生成当前角色ID列表的字符串表示
       const currentCharacterIds = (currentChapter.mentionedCharacters || [])
-        .map(c => c.id)
+        .map((c) => c.id)
         .sort()
         .join(',')
 
@@ -250,20 +256,23 @@ export function NovelEditor() {
   }, [currentChapter?.id])
 
   // 防抖函数：延迟同步章节标题
-  const debouncedRenameChapter = useCallback((chapterId: string, newTitle: string) => {
-    // 清除之前的定时器
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
-    }
-
-    // 设置新的定时器
-    debounceTimerRef.current = setTimeout(async () => {
-      if (newTitle.trim() && newTitle !== lastSavedTitleRef.current) {
-        await renameChapter(chapterId, newTitle.trim())
-        lastSavedTitleRef.current = newTitle.trim()
+  const debouncedRenameChapter = useCallback(
+    (chapterId: string, newTitle: string) => {
+      // 清除之前的定时器
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current)
       }
-    }, 500) // 500ms 防抖延迟
-  }, [renameChapter])
+
+      // 设置新的定时器
+      debounceTimerRef.current = setTimeout(async () => {
+        if (newTitle.trim() && newTitle !== lastSavedTitleRef.current) {
+          await renameChapter(chapterId, newTitle.trim())
+          lastSavedTitleRef.current = newTitle.trim()
+        }
+      }, 500) // 500ms 防抖延迟
+    },
+    [renameChapter]
+  )
 
   // 组件卸载时清除定时器
   useEffect(() => {
@@ -283,43 +292,52 @@ export function NovelEditor() {
   // 🔥 版本预览处理：
   // - 传入 content → 进入只读预览
   // - 传入 null → 从磁盘重新读取当前版本（确保数据不丢失）
-  const handlePreviewContent = useCallback(async (content: string | null) => {
-    if (!editor) return
+  const handlePreviewContent = useCallback(
+    async (content: string | null) => {
+      if (!editor) return
 
-    setPreviewContent(content)
+      setPreviewContent(content)
 
-    if (content !== null) {
-      // 进入预览模式：替换编辑器内容为版本内容，设为只读
-      isLoadingChapterRef.current = true
-      editor.commands.setContent(content)
-      editor.setEditable(false)
-      isLoadingChapterRef.current = false
-    } else {
-      // 🔥 退出预览模式：从磁盘重新读取当前文件内容
-      isLoadingChapterRef.current = true
-      try {
-        if (currentChapter?.id) {
-          const { projectApi } = await import('@/api/project.api')
-          const res = await projectApi.getChapter(currentChapter.id)
-          if (res.success && res.chapter) {
-            editor.commands.setContent(res.chapter.content || '')
-            // 同步更新 store
-            updateChapterContent(currentChapter.id, res.chapter.content || '')
-          }
-        }
-      } catch (err) {
-        console.error('[Editor] 从磁盘恢复当前版本失败:', err)
-        // fallback: 用 store 中的内容
-        editor.commands.setContent(currentChapter?.content || '')
-      }
-      editor.setEditable(true)
-      // 重新应用角色高亮
-      setTimeout(() => {
-        updateCharacterHighlights(editor, currentChapter?.mentionedCharacters || [])
+      if (content !== null) {
+        // 进入预览模式：替换编辑器内容为版本内容，设为只读
+        isLoadingChapterRef.current = true
+        editor.commands.setContent(content)
+        editor.setEditable(false)
         isLoadingChapterRef.current = false
-      }, 100)
-    }
-  }, [editor, currentChapter?.id, currentChapter?.content, currentChapter?.mentionedCharacters, updateChapterContent])
+      } else {
+        // 🔥 退出预览模式：从磁盘重新读取当前文件内容
+        isLoadingChapterRef.current = true
+        try {
+          if (currentChapter?.id) {
+            const { projectApi } = await import('@/api/project.api')
+            const res = await projectApi.getChapter(currentChapter.id)
+            if (res.success && res.chapter) {
+              editor.commands.setContent(res.chapter.content || '')
+              // 同步更新 store
+              updateChapterContent(currentChapter.id, res.chapter.content || '')
+            }
+          }
+        } catch (err) {
+          console.error('[Editor] 从磁盘恢复当前版本失败:', err)
+          // fallback: 用 store 中的内容
+          editor.commands.setContent(currentChapter?.content || '')
+        }
+        editor.setEditable(true)
+        // 重新应用角色高亮
+        setTimeout(() => {
+          updateCharacterHighlights(editor, currentChapter?.mentionedCharacters || [])
+          isLoadingChapterRef.current = false
+        }, 100)
+      }
+    },
+    [
+      editor,
+      currentChapter?.id,
+      currentChapter?.content,
+      currentChapter?.mentionedCharacters,
+      updateChapterContent,
+    ]
+  )
 
   if (!editor || !currentChapter) {
     return null
@@ -343,12 +361,15 @@ export function NovelEditor() {
           const content = editor.storage.markdown.getMarkdown()
           updateChapterContent(currentChapter.id, content)
           import('@/api/project.api').then(({ projectApi }) => {
-            projectApi.saveChapter(currentChapter.id, content, true).then(() => {
-              console.log('[Editor] ⌘S 保存成功（含版本备份）')
-              setVersionRefreshKey(k => k + 1)  // 🔥 刷新版本列表
-            }).catch(err => {
-              console.error('[Editor] ⌘S 保存失败:', err)
-            })
+            projectApi
+              .saveChapter(currentChapter.id, content, true)
+              .then(() => {
+                console.log('[Editor] ⌘S 保存成功（含版本备份）')
+                setVersionRefreshKey((k) => k + 1) // 🔥 刷新版本列表
+              })
+              .catch((err) => {
+                console.error('[Editor] ⌘S 保存失败:', err)
+              })
           })
         }
       }
@@ -360,15 +381,26 @@ export function NovelEditor() {
   return (
     <div className="flex flex-col h-full bg-[#f5f5f5] relative">
       {/* 🔥 查找/替换浮层 */}
-      {showSearch && editor && (
-        <SearchBar editor={editor} onClose={() => setShowSearch(false)} />
-      )}
+      {showSearch && editor && <SearchBar editor={editor} onClose={() => setShowSearch(false)} />}
+
+      {/* 🔥 排版配置浮块：贴右侧边缘，点击展开边距/间距/行距设置 */}
+      <EditorSettingsFloating />
 
       {/* 编辑区域 */}
       <div ref={scrollContainerRef} className="flex-1 overflow-auto">
         <div
-          className="mx-auto px-8 py-12"
-          style={{ maxWidth: `${maxWidth}%` }}
+          className="mx-auto"
+          style={
+            {
+              maxWidth: `${maxWidth}%`,
+              paddingLeft: paddingX,
+              paddingRight: paddingX,
+              paddingTop: paddingY,
+              paddingBottom: paddingY,
+              // 段间距：通过 CSS 变量传递给 .ProseMirror p（index.css 消费）
+              '--para-spacing': `${paragraphSpacing}px`,
+            } as React.CSSProperties & { '--para-spacing'?: string }
+          }
         >
           {/* 章节标题 */}
           <div>
@@ -394,7 +426,7 @@ export function NovelEditor() {
                     renameChapter(currentChapter.id, editingTitle.trim())
                     lastSavedTitleRef.current = editingTitle.trim()
                   }
-                  ; (e.target as HTMLInputElement).blur()
+                  ;(e.target as HTMLInputElement).blur()
                 } else if (e.key === 'Escape') {
                   // 取消编辑，恢复上次保存的标题
                   if (debounceTimerRef.current) {
@@ -402,7 +434,7 @@ export function NovelEditor() {
                     debounceTimerRef.current = null
                   }
                   setEditingTitle(lastSavedTitleRef.current)
-                    ; (e.target as HTMLInputElement).blur()
+                  ;(e.target as HTMLInputElement).blur()
                 }
               }}
               onBlur={() => {
@@ -425,7 +457,7 @@ export function NovelEditor() {
             <div className="mb-4 px-2 py-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-gray-600 dark:text-gray-400">本章出现角色:</span>
-                {currentChapter.mentionedCharacters.map(char => (
+                {currentChapter.mentionedCharacters.map((char) => (
                   <span
                     key={char.id}
                     className="character-highlight inline-flex items-center px-2 py-1 text-xs"
@@ -447,21 +479,23 @@ export function NovelEditor() {
               lineHeight: `${lineHeight}`,
             }}
           >
-            <EditorContent
-              editor={editor}
-              className="novel-editor-content"
-            />
+            <EditorContent editor={editor} className="novel-editor-content" />
           </div>
         </div>
       </div>
 
       {/* 底部状态栏 */}
-      <div className={`flex items-center justify-between px-6 py-2 border-t text-xs text-gray-500 ${isPreviewMode ? 'bg-amber-50 border-amber-200' : 'bg-white'}`}>
+      <div
+        className={`flex items-center justify-between px-6 py-2 border-t text-xs text-gray-500 ${isPreviewMode ? 'bg-amber-50 border-amber-200' : 'bg-white'}`}
+      >
         <div className="flex items-center gap-4">
           <span>字数: {wordCount.toLocaleString()}</span>
           <IndexProgressBar />
           {/* 🔥 版本历史栏 */}
-          <VersionHistoryBar onPreviewContent={handlePreviewContent} refreshKey={versionRefreshKey} />
+          <VersionHistoryBar
+            onPreviewContent={handlePreviewContent}
+            refreshKey={versionRefreshKey}
+          />
         </div>
         <div className="flex items-center gap-4">
           <TokensDisplay />
@@ -479,4 +513,3 @@ export function NovelEditor() {
     </div>
   )
 }
-
