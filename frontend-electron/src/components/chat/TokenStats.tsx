@@ -1,6 +1,6 @@
 /**
- * Token 统计显示组件
- * 统一的 Token 使用情况展示，使用图标样式
+ * Token 统计显示组件（紧凑版 — 对齐项目 text-[10px] 辅助信息标准）
+ * 统一展示：输入/输出/总量/缓存命中/上下文估算/成本
  */
 
 import { TokenIcon } from '../ui/StatusIcons'
@@ -43,32 +43,31 @@ export function TokenStats({
   }
 
   return (
-    <span className={`flex items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500 ${className}`}>
-      <TokenIcon.Coins size={10} />
-      <span className="flex items-center gap-0.5 text-green-500">
-        <TokenIcon.Up size={8} />
-        {formatTokens(prompt_tokens)}
+    <span
+      className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-none text-muted-foreground/60 ${className}`}
+    >
+      <span className="flex items-center gap-0.5">
+        <TokenIcon.Coins size={7} />
+        <span className="text-green-500/70">{formatTokens(prompt_tokens)}</span>
+        <span>/</span>
+        <span className="text-orange-500/70">{formatTokens(completion_tokens)}</span>
+        <span>= {formatTokens(tokens_used)}</span>
       </span>
-      <span className="flex items-center gap-0.5 text-orange-500">
-        <TokenIcon.Down size={8} />
-        {formatTokens(completion_tokens)}
-      </span>
-      <span>= {formatTokens(tokens_used)}</span>
       {cache_hit_rate > 0 && (
         <span
-          className="flex items-center gap-0.5 text-purple-500"
+          className="flex items-center gap-0.5 text-purple-500/70"
           title={`缓存命中 ${formatTokens(cache_hit_tokens)} tokens，节省 ${formatTokens(tokens_saved)} tokens`}
         >
-          <TokenIcon.Cache size={8} />
+          <TokenIcon.Cache size={7} />
           {cache_hit_rate.toFixed(0)}%
         </span>
       )}
       {context_estimated > 0 && (
         <span
-          className="flex items-center gap-0.5 text-blue-500"
+          className="flex items-center gap-0.5 text-blue-500/70"
           title={`上下文估算（混合记账：API 权威 + 新增消息估算）${formatTokens(context_estimated)} tokens`}
         >
-          <TokenIcon.Context size={8} />
+          <TokenIcon.Context size={7} />
           上下文 {formatTokens(context_estimated)}
         </span>
       )}
@@ -78,4 +77,3 @@ export function TokenStats({
     </span>
   )
 }
-
