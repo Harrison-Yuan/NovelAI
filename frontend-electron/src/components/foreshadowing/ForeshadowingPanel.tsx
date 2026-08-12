@@ -1,6 +1,6 @@
 /**
  * 伏笔管理面板（全新模块 - 使用世界圣经 API）
- * 
+ *
  * 功能：
  * 1. 伏笔列表展示
  * 2. 伏笔创建/编辑/删除
@@ -56,13 +56,16 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   const loadForeshadowing = async () => {
     try {
       setLoading(true)
-      const response = await foreshadowingApi.getForeshadowing(projectPath, statusFilter || undefined)
+      const response = await foreshadowingApi.getForeshadowing(
+        projectPath,
+        statusFilter || undefined
+      )
       setForeshadowing(response.data.foreshadowing || [])
-      
+
       if (response.data.foreshadowing.length > 0 && !selectedForeshadowing) {
         setSelectedForeshadowing(response.data.foreshadowing[0])
       }
-      
+
       console.log('✅ 加载了', response.data.foreshadowing.length, '个伏笔')
     } catch (error) {
       console.error('❌ 加载伏笔列表失败:', error)
@@ -78,17 +81,18 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   }, [projectPath, statusFilter])
 
   // 过滤伏笔
-  const filteredForeshadowing = foreshadowing.filter(item =>
-    item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    item.description?.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredForeshadowing = foreshadowing.filter(
+    (item) =>
+      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.description?.toLowerCase().includes(searchQuery.toLowerCase())
   )
 
   // 获取状态标签
   const getStatusLabel = (status: string) => {
     const labels: Record<string, string> = {
-      'active': '活跃',
-      'resolved': '已解决',
-      'abandoned': '已放弃'
+      active: '活跃',
+      resolved: '已解决',
+      abandoned: '已放弃',
     }
     return labels[status] || status
   }
@@ -96,9 +100,9 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   // 获取状态颜色
   const getStatusColor = (status: string) => {
     const colors: Record<string, string> = {
-      'active': 'text-blue-500 bg-blue-100',
-      'resolved': 'text-green-500 bg-green-100',
-      'abandoned': 'text-gray-500 bg-gray-100'
+      active: 'text-blue-500 bg-blue-100',
+      resolved: 'text-green-500 bg-green-100',
+      abandoned: 'text-gray-500 bg-gray-100',
     }
     return colors[status] || 'text-gray-500 bg-gray-100'
   }
@@ -125,13 +129,13 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
         description: '',
         planted_at: 1,
         planted_context: '',
-        importance: 5
+        importance: 5,
       })
 
       const newForeshadowing = response.data
       setForeshadowing([...foreshadowing, newForeshadowing])
       setSelectedForeshadowing(newForeshadowing)
-      
+
       console.log('✅ 伏笔创建成功')
     } catch (error) {
       console.error('创建伏笔失败:', error)
@@ -145,7 +149,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       try {
         await foreshadowingApi.deleteForeshadowing(projectPath, item.id)
 
-        setForeshadowing(foreshadowing.filter(f => f.id !== item.id))
+        setForeshadowing(foreshadowing.filter((f) => f.id !== item.id))
         if (selectedForeshadowing?.id === item.id) {
           setSelectedForeshadowing(null)
         }
@@ -160,9 +164,9 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
 
   // 处理保存伏笔
   const handleSaveForeshadowing = (updatedForeshadowing: Foreshadowing) => {
-    setForeshadowing(foreshadowing.map(f =>
-      f.id === updatedForeshadowing.id ? updatedForeshadowing : f
-    ))
+    setForeshadowing(
+      foreshadowing.map((f) => (f.id === updatedForeshadowing.id ? updatedForeshadowing : f))
+    )
     setSelectedForeshadowing(updatedForeshadowing)
   }
 
@@ -172,9 +176,9 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       await foreshadowingApi.updateForeshadowing(projectPath, foreshadowingId, updates as any)
 
       // 更新本地状态
-      setForeshadowing(foreshadowing.map(f =>
-        f.id === foreshadowingId ? { ...f, ...updates } : f
-      ))
+      setForeshadowing(
+        foreshadowing.map((f) => (f.id === foreshadowingId ? { ...f, ...updates } : f))
+      )
 
       if (selectedForeshadowing?.id === foreshadowingId) {
         setSelectedForeshadowing({ ...selectedForeshadowing, ...updates })
@@ -194,9 +198,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
         {Array.from({ length: 10 }).map((_, i) => (
           <div
             key={i}
-            className={`w-1 h-3 rounded ${
-              i < filled ? 'bg-yellow-500' : 'bg-gray-200'
-            }`}
+            className={`w-1 h-3 rounded ${i < filled ? 'bg-yellow-500' : 'bg-gray-200'}`}
           />
         ))}
         <span className="text-xs text-gray-500 ml-1">{importance}</span>
@@ -205,7 +207,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   }
 
   return (
-    <>
+    <div className="flex w-full h-full bg-white border-l border-gray-200 overflow-hidden">
       {/* 伏笔编辑面板 - 有选中伏笔时显示 */}
       {selectedForeshadowing && (
         <ForeshadowingEditor
@@ -217,16 +219,13 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
         />
       )}
 
-      {/* 伏笔列表面板 - 始终显示 */}
-      <div className="w-[300px] bg-white border-l border-gray-200 flex flex-col h-full">
+      {/* 伏笔列表面板 - 始终显示（固定宽度） */}
+      <div className="w-[300px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
         {/* 头部 */}
         <div className="flex-none p-4 border-b border-gray-200">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-lg font-semibold">伏笔管理</h2>
-            <Button
-              size="sm"
-              onClick={handleCreateForeshadowing}
-            >
+            <Button size="sm" onClick={handleCreateForeshadowing}>
               <Plus className="h-4 w-4 mr-1" />
               新建
             </Button>
@@ -281,7 +280,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
             <div className="p-4 text-center text-sm text-gray-500">暂无伏笔</div>
           ) : (
             <div className="p-2">
-              {filteredForeshadowing.map(item => (
+              {filteredForeshadowing.map((item) => (
                 <div
                   key={item.id}
                   className={`
@@ -315,15 +314,11 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
                     <span className={`text-xs px-2 py-0.5 rounded ${getStatusColor(item.status)}`}>
                       {getStatusLabel(item.status)}
                     </span>
-                    <span className="text-xs text-gray-500">
-                      第{item.planted_at}章
-                    </span>
+                    <span className="text-xs text-gray-500">第{item.planted_at}章</span>
                   </div>
 
                   {/* 重要性条 */}
-                  <div className="mb-2">
-                    {renderImportanceBar(item.importance)}
-                  </div>
+                  <div className="mb-2">{renderImportanceBar(item.importance)}</div>
 
                   {/* 提示数量 */}
                   <div className="flex items-center gap-1 text-xs text-gray-500">
@@ -336,6 +331,6 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
           )}
         </ScrollArea>
       </div>
-    </>
+    </div>
   )
 }

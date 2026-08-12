@@ -354,7 +354,7 @@ export function ChatPanel() {
   }
 
   return (
-    <div className="w-80 bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
       <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
         <div className="flex items-center gap-2">

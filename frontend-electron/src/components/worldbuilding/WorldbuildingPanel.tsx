@@ -1,6 +1,6 @@
 /**
  * 世界设定管理面板（全新模块 - 使用世界圣经 API）
- * 
+ *
  * 功能：
  * 1. 力量体系管理
  * 2. 地点管理
@@ -46,18 +46,18 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
 
   if (loading) {
     return (
-      <div className="w-[500px] bg-white border-l border-gray-200 flex items-center justify-center h-full">
+      <div className="w-full bg-white border-l border-gray-200 flex items-center justify-center h-full">
         <div className="text-sm text-gray-500">加载中...</div>
       </div>
     )
   }
 
   return (
-    <div className="w-[500px] bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none p-4 border-b border-gray-200">
         <h2 className="text-lg font-semibold mb-3">世界设定</h2>
-        
+
         {/* 标签页 */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="grid w-full grid-cols-4">
@@ -93,11 +93,9 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                 新建
               </Button>
             </div>
-            
+
             {!worldbuilding?.power_systems || worldbuilding.power_systems.length === 0 ? (
-              <div className="text-center text-sm text-gray-500 py-8">
-                暂无力量体系
-              </div>
+              <div className="text-center text-sm text-gray-500 py-8">暂无力量体系</div>
             ) : (
               <div className="space-y-3">
                 {worldbuilding.power_systems.map((ps: any) => (
@@ -109,7 +107,7 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                       </div>
                     </div>
                     <p className="text-sm text-gray-600 mb-3">{ps.description}</p>
-                    
+
                     {ps.levels && ps.levels.length > 0 && (
                       <div className="space-y-1">
                         <div className="text-xs font-medium text-gray-700">等级：</div>
@@ -140,11 +138,9 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                 新建
               </Button>
             </div>
-            
+
             {!worldbuilding?.locations || worldbuilding.locations.length === 0 ? (
-              <div className="text-center text-sm text-gray-500 py-8">
-                暂无地点
-              </div>
+              <div className="text-center text-sm text-gray-500 py-8">暂无地点</div>
             ) : (
               <div className="space-y-3">
                 {worldbuilding.locations.map((loc: any) => (
@@ -156,11 +152,7 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                       </div>
                     </div>
                     <p className="text-sm text-gray-600">{loc.description}</p>
-                    {loc.parent && (
-                      <p className="text-xs text-gray-500 mt-2">
-                        位于: {loc.parent}
-                      </p>
-                    )}
+                    {loc.parent && <p className="text-xs text-gray-500 mt-2">位于: {loc.parent}</p>}
                   </div>
                 ))}
               </div>
@@ -178,11 +170,9 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                 新建
               </Button>
             </div>
-            
+
             {!worldbuilding?.organizations || worldbuilding.organizations.length === 0 ? (
-              <div className="text-center text-sm text-gray-500 py-8">
-                暂无组织
-              </div>
+              <div className="text-center text-sm text-gray-500 py-8">暂无组织</div>
             ) : (
               <div className="space-y-3">
                 {worldbuilding.organizations.map((org: any) => (
@@ -195,9 +185,7 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                     </div>
                     <p className="text-sm text-gray-600">{org.description}</p>
                     {org.leader && (
-                      <p className="text-xs text-gray-500 mt-2">
-                        领导者: {org.leader}
-                      </p>
+                      <p className="text-xs text-gray-500 mt-2">领导者: {org.leader}</p>
                     )}
                   </div>
                 ))}
@@ -216,11 +204,9 @@ export function WorldbuildingPanel({ projectPath }: WorldbuildingPanelProps) {
                 新建
               </Button>
             </div>
-            
+
             {!worldbuilding?.concepts || worldbuilding.concepts.length === 0 ? (
-              <div className="text-center text-sm text-gray-500 py-8">
-                暂无概念
-              </div>
+              <div className="text-center text-sm text-gray-500 py-8">暂无概念</div>
             ) : (
               <div className="space-y-3">
                 {worldbuilding.concepts.map((concept: any) => (

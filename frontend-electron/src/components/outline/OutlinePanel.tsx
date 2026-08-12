@@ -44,7 +44,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }, [editing])
 
   const toggleArc = (id: string) => {
-    setExpandedArcs(prev => {
+    setExpandedArcs((prev) => {
       const next = new Set(prev)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
@@ -121,7 +121,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
         title: title.trim(),
         description: '',
         arc_id: arcId,
-        order
+        order,
       })
       await loadOutline()
     } catch (error) {
@@ -141,15 +141,18 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
 
   const renderEditInput = () => {
     const isMultiline = editing?.field === 'description'
-    const sharedClass = 'w-full px-1 py-0.5 text-sm border border-blue-400 rounded outline-none bg-white'
+    const sharedClass =
+      'w-full px-1 py-0.5 text-sm border border-blue-400 rounded outline-none bg-white'
     if (isMultiline) {
       return (
         <textarea
           ref={editInputRef as any}
           value={editValue}
-          onChange={e => setEditValue(e.target.value)}
+          onChange={(e) => setEditValue(e.target.value)}
           onBlur={commitEdit}
-          onKeyDown={e => { if (e.key === 'Escape') cancelEdit() }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') cancelEdit()
+          }}
           className={sharedClass + ' resize-none'}
           rows={3}
         />
@@ -159,7 +162,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
       <input
         ref={editInputRef as any}
         value={editValue}
-        onChange={e => setEditValue(e.target.value)}
+        onChange={(e) => setEditValue(e.target.value)}
         onBlur={commitEdit}
         onKeyDown={handleEditKeyDown}
         className={sharedClass}
@@ -199,7 +202,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
 
   if (loading) {
     return (
-      <div className="w-[400px] bg-white border-l border-gray-200 flex items-center justify-center h-full">
+      <div className="w-full bg-white border-l border-gray-200 flex items-center justify-center h-full">
         <div className="text-sm text-gray-500">加载中...</div>
       </div>
     )
@@ -208,7 +211,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   const arcs = outline?.arcs || []
 
   return (
-    <div className="w-[400px] bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full">
       <div className="flex-none p-4 border-b border-gray-200">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">大纲管理</h2>
@@ -243,14 +246,26 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
                   )}
                 </button>
                 {renderTitle(arc.id, arc.title, '未命名篇章', 'font-medium text-sm flex-1')}
-                <span className="text-xs text-gray-400 mr-1">{arc.plot_points?.length || 0} 情节点</span>
-                <button onClick={() => handleCreatePlotPoint(arc.id)} className="p-1 text-gray-400 hover:text-blue-500">
+                <span className="text-xs text-gray-400 mr-1">
+                  {arc.plot_points?.length || 0} 情节点
+                </span>
+                <button
+                  onClick={() => handleCreatePlotPoint(arc.id)}
+                  className="p-1 text-gray-400 hover:text-blue-500"
+                >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
-                <button onClick={() => startEdit(arc.id, 'title', arc.title || '')} className="p-1 text-gray-400 hover:text-blue-500">
+                <button
+                  onClick={() => startEdit(arc.id, 'title', arc.title || '')}
+                  className="p-1 text-gray-400 hover:text-blue-500"
+                >
                   <Edit3 className="h-3.5 w-3.5" />
                 </button>
-                <button onClick={() => handleDeleteArc(arc.id, arc.title)} className="p-1 text-gray-400 hover:text-red-500" title="删除篇章">
+                <button
+                  onClick={() => handleDeleteArc(arc.id, arc.title)}
+                  className="p-1 text-gray-400 hover:text-red-500"
+                  title="删除篇章"
+                >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -267,7 +282,10 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
                 <div className="px-3 pb-3 space-y-1">
                   {arc.plot_points?.length > 0 ? (
                     arc.plot_points.map((pp: any) => (
-                      <div key={pp.id} className="flex items-center gap-2 text-xs text-gray-600 hover:bg-gray-50 px-2 py-1 rounded group">
+                      <div
+                        key={pp.id}
+                        className="flex items-center gap-2 text-xs text-gray-600 hover:bg-gray-50 px-2 py-1 rounded group"
+                      >
                         <Circle className="h-2 w-2 text-gray-300 flex-shrink-0" />
                         {editing?.key === pp.id && editing?.field === 'title' ? (
                           renderEditInput()

@@ -13,7 +13,7 @@ import {
   Pencil,
   RefreshCw,
   ChevronRight,
-  Lightbulb
+  Lightbulb,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,7 +39,7 @@ export interface Setting {
 }
 
 interface SettingPanelProps {
-  workId?: string  // 保留向后兼容，但不再使用
+  workId?: string // 保留向后兼容，但不再使用
 }
 
 export function SettingPanel(_props: SettingPanelProps) {
@@ -68,7 +68,7 @@ export function SettingPanel(_props: SettingPanelProps) {
   // 加载完成后默认折叠所有分类
   useEffect(() => {
     if (categories.length > 0) {
-      setCollapsedCategories(new Set(categories.map(c => c.id)))
+      setCollapsedCategories(new Set(categories.map((c) => c.id)))
     }
   }, [categories.length])
 
@@ -99,7 +99,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         const loadedCategories: SettingCategory[] = categoriesResult.map((cat: any) => ({
           id: cat.id,
           name: cat.name,
-          order: cat.order
+          order: cat.order,
         }))
         setCategories(loadedCategories)
         console.log('✅ 加载了', loadedCategories.length, '个设定分类')
@@ -116,7 +116,7 @@ export function SettingPanel(_props: SettingPanelProps) {
           name: setting.name,
           categoryId: setting.category_id || loadedCategories[0]?.id,
           parentName: setting.parent_name,
-          content: setting.content
+          content: setting.content,
         }))
 
         setSettings(loadedSettings)
@@ -132,14 +132,14 @@ export function SettingPanel(_props: SettingPanelProps) {
   }, [])
 
   // 过滤设定（只按搜索词过滤）
-  const filteredSettings = settings.filter(setting => {
+  const filteredSettings = settings.filter((setting) => {
     return setting.name.toLowerCase().includes(searchQuery.toLowerCase())
   })
 
   // 按分类分组
-  const groupedSettings = categories.map(category => ({
+  const groupedSettings = categories.map((category) => ({
     ...category,
-    settings: filteredSettings.filter(setting => setting.categoryId === category.id),
+    settings: filteredSettings.filter((setting) => setting.categoryId === category.id),
   }))
 
   // 处理新建分类
@@ -148,7 +148,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { createSettingCategory } = await import('@/api/setting.api')
       const result = await createSettingCategory({
         name: '新分类',
-        order: categories.length + 1
+        order: categories.length + 1,
       })
 
       const newCategory: SettingCategory = {
@@ -182,11 +182,11 @@ export function SettingPanel(_props: SettingPanelProps) {
         const { updateSettingCategory } = await import('@/api/setting.api')
         await updateSettingCategory(editingCategoryId, editingCategoryName.trim())
 
-        setCategories(categories.map(cat =>
-          cat.id === editingCategoryId
-            ? { ...cat, name: editingCategoryName.trim() }
-            : cat
-        ))
+        setCategories(
+          categories.map((cat) =>
+            cat.id === editingCategoryId ? { ...cat, name: editingCategoryName.trim() } : cat
+          )
+        )
         console.log('✅ 设定分类名称更新成功')
       } catch (error) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
@@ -201,19 +201,19 @@ export function SettingPanel(_props: SettingPanelProps) {
 
   // 处理删除分类
   const handleDeleteCategory = async (categoryId: string) => {
-    const categorySettings = settings.filter(setting => setting.categoryId === categoryId)
+    const categorySettings = settings.filter((setting) => setting.categoryId === categoryId)
     if (categorySettings.length > 0) {
       alert(`该分类下还有 ${categorySettings.length} 个设定，无法删除`)
       return
     }
 
-    const category = categories.find(cat => cat.id === categoryId)
+    const category = categories.find((cat) => cat.id === categoryId)
     if (window.confirm(`确定要删除分类「${category?.name}」吗？`)) {
       try {
         const { deleteSettingCategory } = await import('@/api/setting.api')
         await deleteSettingCategory(categoryId)
 
-        setCategories(categories.filter(cat => cat.id !== categoryId))
+        setCategories(categories.filter((cat) => cat.id !== categoryId))
         console.log('✅ 设定分类删除成功')
       } catch (error) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
@@ -230,7 +230,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { createSetting } = await import('@/api/setting.api')
       const result = await createSetting({
         name: '新设定',
-        category_id: categoryId
+        category_id: categoryId,
       })
 
       const newSetting: Setting = {
@@ -257,7 +257,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         const { deleteSetting } = await import('@/api/setting.api')
         await deleteSetting(setting.id)
 
-        setSettings(settings.filter(s => s.id !== setting.id))
+        setSettings(settings.filter((s) => s.id !== setting.id))
         if (selectedSetting?.id === setting.id) {
           setSelectedSetting(null)
         }
@@ -282,7 +282,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         ...setting,
         content: details.content,
         source_chapters: details.source_chapters,
-        importance: details.importance
+        importance: details.importance,
       }
 
       setSelectedSetting(fullSetting)
@@ -299,9 +299,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { updateSettingField } = await import('@/api/setting.api')
       await updateSettingField(settingId, field, value)
 
-      setSettings(settings.map(s =>
-        s.id === settingId ? { ...s, [field]: value } : s
-      ))
+      setSettings(settings.map((s) => (s.id === settingId ? { ...s, [field]: value } : s)))
 
       console.log(`✅ 字段 ${field} 已自动保存`)
     } catch (error) {
@@ -310,7 +308,7 @@ export function SettingPanel(_props: SettingPanelProps) {
   }
 
   return (
-    <>
+    <div className="flex w-full h-full bg-white border-l border-gray-200 overflow-hidden">
       {/* 设定编辑面板 - 有选中设定时显示 */}
       {selectedSetting && (
         <SettingEditPanel
@@ -320,8 +318,8 @@ export function SettingPanel(_props: SettingPanelProps) {
         />
       )}
 
-      {/* 设定列表面板 - 始终显示 */}
-      <div className="w-[162px] bg-white border-l border-gray-200 flex flex-col h-full">
+      {/* 设定列表面板 - 始终显示（固定宽度） */}
+      <div className="w-[162px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
         {/* 头部 */}
         <div className="flex-none p-3 border-b border-gray-200">
           <div className="flex items-center justify-between mb-3">
@@ -356,90 +354,91 @@ export function SettingPanel(_props: SettingPanelProps) {
               <div className="flex items-center justify-center py-8">
                 <div className="text-xs text-gray-500">加载中...</div>
               </div>
-            ) : groupedSettings.map(category => (
-              <div key={category.id} className="space-y-2">
-                {/* 分类标题 */}
-                <div
-                  className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-gray-100 rounded-md transition-colors"
-                  onClick={() => {
-                    setCollapsedCategories(prev => {
-                      const next = new Set(prev)
-                      if (next.has(category.id)) {
-                        next.delete(category.id)
-                      } else {
-                        next.add(category.id)
-                      }
-                      return next
-                    })
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      type: 'category',
-                      data: category
-                    })
-                  }}
-                >
-                  {editingCategoryId === category.id ? (
-                    <Input
-                      value={editingCategoryName}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditingCategoryName(e.target.value)}
-                      onBlur={handleSaveCategoryName}
-                      onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                        // IME 组合态按 Enter 是上屏候选词，不触发保存
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSaveCategoryName()
-                        if (e.key === 'Escape') {
-                          setEditingCategoryId(null)
-                          setEditingCategoryName('')
+            ) : (
+              groupedSettings.map((category) => (
+                <div key={category.id} className="space-y-2">
+                  {/* 分类标题 */}
+                  <div
+                    className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-gray-100 rounded-md transition-colors"
+                    onClick={() => {
+                      setCollapsedCategories((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(category.id)) {
+                          next.delete(category.id)
+                        } else {
+                          next.add(category.id)
                         }
-                      }}
-                      autoFocus
-                      className="h-6 text-xs px-2"
-                      onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                    />
-                  ) : (
-                    <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
-                      <ChevronRight className={`w-3 h-3 text-gray-400 transition-transform ${!collapsedCategories.has(category.id) ? 'rotate-90' : ''}`} />
-                      <h3 className="text-xs font-medium text-gray-600">
-                        {category.name}
-                      </h3>
-                      <span className="text-xs text-gray-400">
-                        ({category.settings.length})
-                      </span>
+                        return next
+                      })
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        type: 'category',
+                        data: category,
+                      })
+                    }}
+                  >
+                    {editingCategoryId === category.id ? (
+                      <Input
+                        value={editingCategoryName}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setEditingCategoryName(e.target.value)
+                        }
+                        onBlur={handleSaveCategoryName}
+                        onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                          // IME 组合态按 Enter 是上屏候选词，不触发保存
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing)
+                            handleSaveCategoryName()
+                          if (e.key === 'Escape') {
+                            setEditingCategoryId(null)
+                            setEditingCategoryName('')
+                          }
+                        }}
+                        autoFocus
+                        className="h-6 text-xs px-2"
+                        onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                      />
+                    ) : (
+                      <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
+                        <ChevronRight
+                          className={`w-3 h-3 text-gray-400 transition-transform ${!collapsedCategories.has(category.id) ? 'rotate-90' : ''}`}
+                        />
+                        <h3 className="text-xs font-medium text-gray-600">{category.name}</h3>
+                        <span className="text-xs text-gray-400">({category.settings.length})</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 设定卡片 - 只在展开时显示 */}
+                  {!collapsedCategories.has(category.id) && (
+                    <div className="space-y-1 pl-2">
+                      {category.settings.map((setting) => (
+                        <div
+                          key={setting.id}
+                          className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
+                          onClick={() => handleSelectSetting(setting)}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              type: 'setting',
+                              data: setting,
+                            })
+                          }}
+                        >
+                          <span className="text-sm text-gray-700 truncate">{setting.name}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
-
-                {/* 设定卡片 - 只在展开时显示 */}
-                {!collapsedCategories.has(category.id) && (
-                  <div className="space-y-1 pl-2">
-                    {category.settings.map(setting => (
-                      <div
-                        key={setting.id}
-                        className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
-                        onClick={() => handleSelectSetting(setting)}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setContextMenu({
-                            x: e.clientX,
-                            y: e.clientY,
-                            type: 'setting',
-                            data: setting
-                          })
-                        }}
-                      >
-                        <span className="text-sm text-gray-700 truncate">
-                          {setting.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+              ))
+            )}
 
             {/* 空状态 */}
             {filteredSettings.length === 0 && !loading && (
@@ -489,7 +488,14 @@ export function SettingPanel(_props: SettingPanelProps) {
                 const cats = await getSettingCategories()
                 setCategories(cats.map((c: any) => ({ id: c.id, name: c.name, order: c.order })))
                 const result = await getSettings()
-                setSettings(result.items.map((s: any) => ({ id: s.id, name: s.name, categoryId: s.category_id, content: s.content })))
+                setSettings(
+                  result.items.map((s: any) => ({
+                    id: s.id,
+                    name: s.name,
+                    categoryId: s.category_id,
+                    content: s.content,
+                  }))
+                )
               } catch (error) {
                 console.error('刷新设定失败:', error)
                 alert('刷新失败')
@@ -517,47 +523,47 @@ export function SettingPanel(_props: SettingPanelProps) {
           items={
             contextMenu.type === 'category'
               ? [
-                {
-                  label: '重命名',
-                  icon: <Pencil className="w-4 h-4" />,
-                  onClick: () => {
-                    const cat = contextMenu.data as SettingCategory
-                    handleEditCategoryName(cat.id, cat.name)
-                  }
-                },
-                {
-                  label: '新建设定',
-                  icon: <FilePlus className="w-4 h-4" />,
-                  onClick: () => {
-                    const cat = contextMenu.data as SettingCategory
-                    handleCreateSetting(cat.id)
-                  }
-                },
-                {
-                  label: '删除分类',
-                  icon: <Trash2 className="w-4 h-4" />,
-                  danger: true,
-                  onClick: () => {
-                    const cat = contextMenu.data as SettingCategory
-                    handleDeleteCategory(cat.id)
-                  }
-                }
-              ]
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleEditCategoryName(cat.id, cat.name)
+                    },
+                  },
+                  {
+                    label: '新建设定',
+                    icon: <FilePlus className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleCreateSetting(cat.id)
+                    },
+                  },
+                  {
+                    label: '删除分类',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleDeleteCategory(cat.id)
+                    },
+                  },
+                ]
               : [
-                {
-                  label: '删除',
-                  icon: <Trash2 className="w-4 h-4" />,
-                  danger: true,
-                  onClick: () => {
-                    const setting = contextMenu.data as Setting
-                    handleDeleteSetting(setting)
-                  }
-                }
-              ]
+                  {
+                    label: '删除',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const setting = contextMenu.data as Setting
+                      handleDeleteSetting(setting)
+                    },
+                  },
+                ]
           }
           onClose={() => setContextMenu(null)}
         />
       )}
-    </>
+    </div>
   )
 }
