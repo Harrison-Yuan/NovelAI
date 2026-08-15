@@ -72,8 +72,8 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
         (session.interval || 5) * 1000
       )
       setLoading(false)
-      // 会话创建成功后自动打开浏览器到官网授权页
-      await openBrowser()
+      // 会话创建成功后自动打开系统浏览器到官网授权页
+      await openBrowser(session.user_code)
     } catch (err: any) {
       setLoading(false)
       setError(err?.message || '发起登录失败')

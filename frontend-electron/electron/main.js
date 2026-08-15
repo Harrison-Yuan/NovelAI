@@ -65,6 +65,26 @@ function createWindow(route = '/', title = '作家助手') {
     }
   })
 
+  // 拦截所有新窗口请求：外部 http(s) 链接一律用系统浏览器打开，
+  // 避免在 Electron 内打开新窗口（如设备授权登录官网页面）
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+
+  // 拦截当前窗口内导航到外部站点的行为，同样走系统浏览器
+  win.webContents.on('will-navigate', (event, url) => {
+    const isSameApp =
+      (isDev && url.startsWith('http://localhost:5888')) ||
+      url.startsWith('file://')
+    if (!isSameApp && (url.startsWith('http://') || url.startsWith('https://'))) {
+      event.preventDefault()
+      shell.openExternal(url)
+    }
+  })
+
   win.on('closed', () => {
     // 从 map 中移除
     for (const [key, value] of editorWindows.entries()) {
