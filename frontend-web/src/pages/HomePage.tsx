@@ -98,10 +98,10 @@ const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const { isAuthenticated } = useAuthState();
 
-  // 处理"开始创作"按钮点击事件
+  // 处理"开始创作"按钮点击事件（网页端无作品功能，引导登录后使用桌面应用）
   const handleStartCreating = () => {
     if (isAuthenticated) {
-      navigate("/workspace/works");
+      navigate("/");
     } else {
       navigate("/auth/login");
     }

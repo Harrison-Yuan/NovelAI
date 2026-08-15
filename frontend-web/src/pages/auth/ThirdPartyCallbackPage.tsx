@@ -80,9 +80,9 @@ export default function ThirdPartyCallbackPage() {
             userInfo: response.data.user_info
           });
 
-          // 3秒后自动跳转到工作台
+          // 3秒后自动跳转到首页
           setTimeout(() => {
-            navigate('/workspace');
+            navigate('/');
           }, 3000);
         } else {
           throw new Error(response.message || '登录失败');
@@ -101,7 +101,7 @@ export default function ThirdPartyCallbackPage() {
 
   const handleManualNavigation = () => {
     if (callbackState.status === 'success') {
-      navigate('/workspace');
+      navigate('/');
     } else {
       navigate('/auth/login');
     }
@@ -213,7 +213,7 @@ export default function ThirdPartyCallbackPage() {
                   onClick={handleManualNavigation}
                   className="w-full h-12 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-600 hover:to-emerald-600 text-white font-medium"
                 >
-                  进入工作台
+                  进入首页
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
                 <p className="text-gray-500 text-xs">

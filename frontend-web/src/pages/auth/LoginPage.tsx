@@ -74,7 +74,7 @@ export default function LoginPage() {
       await login({ email: data.email, password: data.password });
       
       // 登录成功，跳转到指定页面
-      const redirectTo = searchParams.get('redirect') || '/workspace';
+      const redirectTo = searchParams.get('redirect') || '/';
       navigate(redirectTo, { replace: true });
     } catch (err: any) {
       console.error('Login error:', err);

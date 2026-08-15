@@ -42,7 +42,7 @@ export default function RegisterPage() {
   // 从URL中获取email与redirect参数
   const queryParams = new URLSearchParams(location.search);
   const emailFromURL = queryParams.get("email") || "";
-  const redirectTo = queryParams.get("redirect") || "/workspace";
+  const redirectTo = queryParams.get("redirect") || "/";
 
   const form = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
@@ -89,7 +89,7 @@ export default function RegisterPage() {
             <p className="text-gray-600 text-sm">
               已有账户？
               <Link
-                to={`/auth/login${redirectTo !== "/workspace" ? `?redirect=${encodeURIComponent(redirectTo)}` : ""}`}
+                to={`/auth/login${redirectTo !== "/" ? `?redirect=${encodeURIComponent(redirectTo)}` : ""}`}
                 className="text-blue-500 hover:text-blue-600 ml-1"
               >
                 立即登录

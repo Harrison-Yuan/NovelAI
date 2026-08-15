@@ -31,7 +31,4 @@ export const useUser = () => useAtom(userAtom);
 export const useLoading = () => useAtom(loadingAtom);
 export const useError = () => useAtom(errorAtom);
 
-export const languageAtom = atom<'zh' | 'en'>('zh');
-
-// Work config store exports
-export * from './workConfigStore'; 
+export const languageAtom = atom<'zh' | 'en'>('zh'); 

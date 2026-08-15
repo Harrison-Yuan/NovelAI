@@ -69,7 +69,7 @@ export default function PaymentCallbackPage() {
             <Button
               variant="contained"
               size="large"
-              onClick={() => navigate("/workspace-new/works")}
+              onClick={() => navigate("/")}
               sx={{
                 px: 4,
                 py: 1.5,

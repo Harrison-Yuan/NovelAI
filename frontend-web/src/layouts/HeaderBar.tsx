@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useAuthState, useLogout } from "@/store";
 import Logo from "@/components/common/Logo";
 import { cn } from "@/lib/utils";
@@ -13,27 +13,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  NavigationMenu,
-  NavigationMenuContent,
-  NavigationMenuItem,
-  NavigationMenuLink,
-  NavigationMenuList,
-  NavigationMenuTrigger,
-} from "@/components/ui/navigation-menu"
-import { ChevronDown, Menu, User, Globe } from "lucide-react";
+import { Menu, User, Globe } from "lucide-react";
 import { useAtom } from 'jotai';
 import { languageAtom } from '@/store';
 
-// 工作台导航菜单项 - 更新为新的功能模块
-const workspaceNavigation = [
-  // { name: "世界观构建系统", href: "/workspace/worldbuilding-os", icon: "public" },
-  { name: "我的作品", href: "/workspace/works", icon: "library_books" },
-];
-
 export default function HeaderBar() {
   const location = useLocation();
-  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuthState();
   const logout = useLogout();
   const [lang, setLang] = useAtom(languageAtom);
@@ -50,14 +35,11 @@ export default function HeaderBar() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // 判断当前是否在工作空间页面
-  const isWorkspacePage = location.pathname.startsWith("/workspace");
-  
   // 处理登出
   const handleLogout = async () => {
     try {
       await logout();
-      navigate("/auth/login");
+      window.location.href = "/auth/login";
     } catch (error) {
       console.error("登出失败", error);
     }
@@ -71,29 +53,15 @@ export default function HeaderBar() {
       return cn(baseClass, "bg-gray-900/90 backdrop-blur-md shadow-md");
     }
     
-    return isWorkspacePage
-      ? cn(baseClass, "bg-gradient-to-r from-purple-900/90 to-indigo-900/90 backdrop-blur-sm")
-      : cn(baseClass, "bg-transparent");
+    return cn(baseClass, "bg-transparent");
   };
 
   // 移动端菜单项
   const mobileMenuItems = [
-    ...(isWorkspacePage ? [] : [
-      { title: "功能", href: "/features", isActive: location.pathname === "/features" },
-      { title: "定价", href: "/pricing", isActive: location.pathname === "/pricing" },
-    ]),
-    ...(isWorkspacePage ? workspaceNavigation.map(item => ({
-      title: item.name,
-      href: item.href,
-      isActive: location.pathname === item.href
-    })) : []),
+    { title: "功能", href: "/features", isActive: location.pathname === "/features" },
+    { title: "定价", href: "/pricing", isActive: location.pathname === "/pricing" },
     ...(isAuthenticated 
-      ? [
-          ...(isWorkspacePage ? [] : [{ title: "工作台", href: "/workspace", isActive: false }]),
-          { title: "个人资料", href: "/workspace/profile", isActive: location.pathname === "/workspace/profile" },
-          { title: "设置", href: "/workspace/settings", isActive: location.pathname === "/workspace/settings" },
-          { title: "退出", href: "#", onClick: handleLogout, isActive: false },
-        ]
+      ? [{ title: "退出", href: "#", onClick: handleLogout, isActive: false }]
       : [
           { title: "登录", href: "/auth/login", isActive: location.pathname === "/auth/login" },
           { title: "免费注册", href: "/auth/register", isActive: location.pathname === "/auth/register" },
@@ -127,51 +95,26 @@ export default function HeaderBar() {
 
           {/* 桌面端导航 */}
           <nav className="hidden md:flex items-center space-x-1">
-            {/* 非工作台页面导航 */}
-            {!isWorkspacePage && (
-              <>
-                <Button 
-                  asChild
-                  variant="ghost" 
-                  className={cn(
-                    "text-gray-300 hover:text-white hover:bg-gray-800/50",
-                    location.pathname === "/features" && "text-white font-medium"
-                  )}
-                >
-                  <Link to="/features">功能</Link>
-                </Button>
-                <Button 
-                  asChild
-                  variant="ghost" 
-                  className={cn(
-                    "text-gray-300 hover:text-white hover:bg-gray-800/50",
-                    location.pathname === "/pricing" && "text-white font-medium"
-                  )}
-                >
-                  <Link to="/pricing">定价</Link>
-                </Button>
-              </>
-            )}
-
-            {/* 工作台导航 */}
-            {isWorkspacePage && (
-              <div className="flex items-center space-x-4">
-                {/* 显示四大功能模块 */}
-                {workspaceNavigation.map((item) => (
-                  <Button 
-                    key={item.name}
-                    asChild
-                    variant="ghost" 
-                    className={cn(
-                      "text-gray-300 hover:text-white hover:bg-gray-800/50",
-                      location.pathname === item.href && "text-white font-medium border-b-2 border-indigo-500 rounded-none"
-                    )}
-                  >
-                    <Link to={item.href}>{item.name}</Link>
-                  </Button>
-                ))}
-              </div>
-            )}
+            <Button 
+              asChild
+              variant="ghost" 
+              className={cn(
+                "text-gray-300 hover:text-white hover:bg-gray-800/50",
+                location.pathname === "/features" && "text-white font-medium"
+              )}
+            >
+              <Link to="/features">功能</Link>
+            </Button>
+            <Button 
+              asChild
+              variant="ghost" 
+              className={cn(
+                "text-gray-300 hover:text-white hover:bg-gray-800/50",
+                location.pathname === "/pricing" && "text-white font-medium"
+              )}
+            >
+              <Link to="/pricing">定价</Link>
+            </Button>
           </nav>
 
           {/* 用户区域 */}
@@ -194,17 +137,6 @@ export default function HeaderBar() {
             </DropdownMenu>
             {isAuthenticated ? (
               <>
-                {/* 非工作台页面时显示工作台入口 */}
-                {!isWorkspacePage && (
-                  <Button 
-                    asChild
-                    variant="ghost" 
-                    className="text-white hover:bg-gray-800/50"
-                  >
-                    <Link to="/workspace">工作台</Link>
-                  </Button>
-                )}
-                
                 {/* 用户头像下拉菜单 */}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -226,12 +158,6 @@ export default function HeaderBar() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="bg-gray-800 border-gray-700 text-gray-200">
-                    <DropdownMenuItem asChild className="hover:bg-gray-700 hover:text-white focus:bg-gray-700 focus:text-white">
-                      <Link to="/workspace/profile">个人资料</Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild className="hover:bg-gray-700 hover:text-white focus:bg-gray-700 focus:text-white">
-                      <Link to="/workspace/settings">设置</Link>
-                    </DropdownMenuItem>
                     <DropdownMenuSeparator className="bg-gray-700" />
                     <DropdownMenuItem 
                       onClick={handleLogout}
