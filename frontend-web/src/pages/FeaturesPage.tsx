@@ -184,6 +184,7 @@ export default function FeaturesPage() {
     <div className="min-h-screen w-full bg-black text-ink-primary overflow-hidden">
       {/* 全局背景光晕 */}
       <div className="pointer-events-none fixed inset-0 z-0">
+        <div className="absolute inset-x-0 top-0 h-[70vh] bg-grid-dots mask-fade-radial" />
         <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[900px] h-[900px] rounded-full bg-brand-600/[0.08] blur-[120px]" />
         <div className="absolute top-[40%] left-[-10%] w-[500px] h-[500px] rounded-full bg-brand-purple/[0.05] blur-[120px]" />
         <div className="absolute bottom-[-10%] right-[-5%] w-[600px] h-[600px] rounded-full bg-brand-blue/[0.05] blur-[120px]" />

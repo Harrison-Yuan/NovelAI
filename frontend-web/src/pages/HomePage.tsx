@@ -4,35 +4,49 @@ import { motion } from "framer-motion";
 import { useAuthState } from "@/store";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { 
-  Card, 
-  CardContent, 
-  CardDescription, 
-  CardHeader, 
-  CardTitle 
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
 } from "@/components/ui/card";
-import { 
-  BrainCircuit, 
-  Feather, 
+import {
+  Sparkles,
+  BrainCircuit,
+  Feather,
   BookOpen,
-  ChevronRight
+  ChevronRight,
 } from "lucide-react";
-import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
+import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
-// 渐变容器
+// 渐变容器（品牌光晕 + 细腻网格纹理）
 const GradientContainer = ({ className }: { className?: string }) => (
   <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
-    transition={{ duration: 0.5 }}
+    transition={{ duration: 0.3 }}
     className={cn(
       "absolute inset-0 pointer-events-none overflow-hidden",
       className
     )}
   >
+    {/* 顶部点阵网格（径向渐隐） */}
+    <div className="absolute inset-x-0 top-0 h-[60vh] bg-grid-dots mask-fade-radial" />
+    {/* 品牌光晕 */}
     <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-brand-500/20 to-transparent opacity-40" />
     <div className="absolute top-1/4 left-0 w-[400px] h-[400px] rounded-full bg-gradient-radial from-brand-blue/10 to-transparent opacity-30" />
     <div className="absolute bottom-0 right-0 w-[600px] h-[600px] rounded-full bg-gradient-radial from-brand-purple/10 to-transparent opacity-20" />
+  </motion.div>
+);
+
+// 眉题徽章
+const Eyebrow = ({ children }: { children: React.ReactNode }) => (
+  <motion.div variants={fadeUp} custom={0}>
+    <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-line-1 bg-surface-2 text-xs md:text-sm text-ink-secondary backdrop-blur">
+      <Sparkles size={14} className="text-brand-400" />
+      {children}
+    </span>
   </motion.div>
 );
 
@@ -54,10 +68,13 @@ const FeatureCard = ({
     viewport={VIEWPORT_ONCE}
     variants={fadeUp}
     custom={delay}
+    className="h-full"
   >
-    <Card className="h-full border-line-1 bg-surface-1 backdrop-blur-sm hover:bg-surface-2 transition-all duration-300 hover:translate-y-[-4px]">
+    <Card className="group relative h-full overflow-hidden border-line-1 bg-surface-1 backdrop-blur-sm transition-all duration-300 hover:border-line-2 hover:bg-surface-2 hover:translate-y-[-4px] hover:shadow-apple">
+      {/* hover 光晕 */}
+      <div className="pointer-events-none absolute -top-20 -right-20 w-48 h-48 rounded-full bg-brand-500/[0.08] blur-3xl opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
       <CardHeader>
-        <div className="w-12 h-12 rounded-lg bg-brand-500/10 flex items-center justify-center mb-2">
+        <div className="w-12 h-12 rounded-xl bg-brand-500/10 border border-brand-400/20 flex items-center justify-center mb-2 transition-transform duration-300 group-hover:scale-110">
           {icon}
         </div>
         <CardTitle className="text-xl text-ink-primary">{title}</CardTitle>
@@ -107,58 +124,57 @@ const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-black text-ink-primary">
+    <div className="min-h-screen w-full bg-black text-ink-primary overflow-hidden">
       {/* 背景渐变 */}
       <GradientContainer />
-      
+
       {/* Hero 部分 */}
-      <section className="relative pt-24 md:pt-32 pb-16 md:pb-24">
-        <div className="container mx-auto px-4">
-          <motion.div
-            initial="hidden"
-            animate="visible"
-            className="text-center max-w-3xl mx-auto"
+      <section className="relative pt-32 md:pt-44 pb-20 md:pb-32 px-6">
+        <motion.div
+          initial="hidden"
+          animate="visible"
+          className="max-w-4xl mx-auto text-center"
+        >
+          <Eyebrow>AI 驱动的长篇小说创作平台</Eyebrow>
+          <motion.h1
+            variants={fadeUp}
+            custom={1}
+            className="mt-8 text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] text-balance bg-brand-gradient bg-clip-text text-transparent"
           >
-            <motion.h1
-              variants={fadeUp}
-              custom={0}
-              className="text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] mb-6 bg-brand-gradient bg-clip-text text-transparent"
+            让AI为您的创作赋能
+          </motion.h1>
+          <motion.p
+            variants={fadeUp}
+            custom={2}
+            className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
+          >
+            专业的AI小说创作平台，为您提供智能写作助手、角色塑造、情节规划等功能，
+            让您的创作之路更加轻松愉快。
+          </motion.p>
+          <motion.div
+            variants={fadeUp}
+            custom={3}
+            className="mt-12 flex flex-col sm:flex-row gap-4 justify-center"
+          >
+            <Button
+              variant="gradient"
+              size="xl"
+              onClick={handleStartCreating}
+              className="group rounded-full w-full sm:w-auto px-8"
             >
-              让AI为您的创作赋能
-            </motion.h1>
-            <motion.p
-              variants={fadeUp}
-              custom={1}
-              className="text-lg md:text-2xl text-ink-secondary mb-8 leading-relaxed"
+              开始创作
+              <ChevronRight className="ml-2 h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </Button>
+            <Button
+              variant="outline"
+              size="xl"
+              className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white w-full sm:w-auto px-8"
+              onClick={() => navigate('/pricing')}
             >
-              专业的AI小说创作平台，为您提供智能写作助手、角色塑造、情节规划等功能，
-              让您的创作之路更加轻松愉快。
-            </motion.p>
-            <motion.div
-              variants={fadeUp}
-              custom={2}
-              className="flex flex-col sm:flex-row gap-4 justify-center"
-            >
-              <Button 
-                variant="gradient"
-                size="xl"
-                onClick={handleStartCreating}
-                className="rounded-full w-full sm:w-auto"
-              >
-                开始创作
-                <ChevronRight className="ml-2 h-4 w-4" />
-              </Button>
-              <Button 
-                variant="outline"
-                size="xl"
-                className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white w-full sm:w-auto"
-                onClick={() => navigate('/pricing')}
-              >
-                查看价格
-              </Button>
-            </motion.div>
+              查看价格
+            </Button>
           </motion.div>
-        </div>
+        </motion.div>
       </section>
 
       {/* 波浪分隔 */}
@@ -181,25 +197,25 @@ const HomePage: React.FC = () => {
             initial="hidden"
             whileInView="visible"
             viewport={VIEWPORT_ONCE}
-            className="text-center mb-12"
+            className="text-center mb-16"
           >
             <motion.h2
               variants={fadeUp}
               custom={0}
-              className="text-section font-semibold tracking-tight mb-4 bg-brand-gradient bg-clip-text text-transparent"
+              className="text-section font-semibold tracking-tight mb-4 text-balance bg-brand-gradient bg-clip-text text-transparent"
             >
               核心功能
             </motion.h2>
             <motion.p
               variants={fadeUp}
               custom={1}
-              className="text-ink-secondary max-w-2xl mx-auto"
+              className="text-lg text-ink-secondary max-w-2xl mx-auto"
             >
               我们提供全方位的AI辅助创作工具，满足您的不同创作需求
             </motion.p>
           </motion.div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8">
             {features.map((feature, index) => (
               <FeatureCard
                 key={feature.title}
@@ -220,25 +236,25 @@ const HomePage: React.FC = () => {
             initial="hidden"
             whileInView="visible"
             viewport={VIEWPORT_ONCE}
-            className="text-center mb-16"
+            className="text-center mb-20"
           >
             <motion.h2
               variants={fadeUp}
               custom={0}
-              className="text-section font-semibold tracking-tight mb-4 bg-brand-gradient bg-clip-text text-transparent"
+              className="text-section font-semibold tracking-tight mb-4 text-balance bg-brand-gradient bg-clip-text text-transparent"
             >
               简单易用的创作流程
             </motion.h2>
             <motion.p
               variants={fadeUp}
               custom={1}
-              className="text-ink-secondary max-w-2xl mx-auto"
+              className="text-lg text-ink-secondary max-w-2xl mx-auto"
             >
               只需几个简单步骤，即可开始AI辅助创作之旅
             </motion.p>
           </motion.div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-4xl mx-auto">
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-10 max-w-4xl mx-auto">
             {[
               {
                 number: "01",
@@ -263,15 +279,18 @@ const HomePage: React.FC = () => {
                 viewport={VIEWPORT_ONCE}
                 variants={fadeUp}
                 custom={index}
-                className="relative"
+                className="relative text-center"
               >
-                <div className="text-5xl font-bold text-brand-500/20 mb-2">{step.number}</div>
-                <h3 className="text-xl font-semibold text-ink-primary mb-2">{step.title}</h3>
-                <p className="text-ink-secondary">{step.description}</p>
+                <div className="text-6xl md:text-7xl font-semibold tracking-tight bg-gradient-to-b from-white/20 to-white/[0.02] bg-clip-text text-transparent">
+                  {step.number}
+                </div>
+                <h3 className="mt-4 text-xl font-semibold text-ink-primary">{step.title}</h3>
+                <p className="mt-2 text-ink-secondary">{step.description}</p>
                 {index < 2 && (
-                  <div className="hidden md:block absolute top-8 right-[-30px] text-brand-500/30">
-                    <ChevronRight size={40} />
-                  </div>
+                  <ChevronRight
+                    size={32}
+                    className="hidden md:block absolute top-8 -right-6 text-line-3"
+                  />
                 )}
               </motion.div>
             ))}
@@ -280,29 +299,33 @@ const HomePage: React.FC = () => {
       </section>
 
       {/* CTA 部分 */}
-      <section className="py-16 md:py-24">
-        <div className="container mx-auto px-4">
+      <section className="py-16 md:py-24 px-6">
+        <div className="container mx-auto">
           <motion.div
             initial="hidden"
             whileInView="visible"
             viewport={VIEWPORT_ONCE}
-            variants={fadeUp}
-            className="max-w-3xl mx-auto text-center p-8 md:p-12 rounded-appleLg bg-gradient-to-br from-brand-600/30 to-brand-purple/20 border border-line-1 backdrop-blur-sm shadow-glow"
+            variants={scaleIn}
+            className="relative max-w-4xl mx-auto rounded-appleLg border border-line-1 bg-gradient-to-b from-brand-600/15 via-gray-950 to-black p-10 md:p-16 text-center overflow-hidden shadow-glow"
           >
-            <h2 className="text-3xl md:text-5xl font-semibold tracking-tight mb-4 text-ink-primary">
-              开启您的创作之旅
-            </h2>
-            <p className="text-ink-secondary mb-8">
-              立即注册，体验AI辅助创作的魅力
-            </p>
-            <Button 
-              variant="gradient"
-              size="xl"
-              className="rounded-full min-w-[180px]"
-              onClick={() => navigate('/auth/register')}
-            >
-              免费注册
-            </Button>
+            {/* 内部光晕 */}
+            <div className="pointer-events-none absolute top-[-40%] left-1/2 -translate-x-1/2 w-[600px] h-[400px] rounded-full bg-brand-600/20 blur-[100px]" />
+            <div className="relative">
+              <h2 className="text-3xl md:text-5xl font-semibold tracking-tight mb-4 text-balance text-ink-primary">
+                开启您的创作之旅
+              </h2>
+              <p className="text-lg text-ink-secondary mb-10">
+                立即注册，体验AI辅助创作的魅力
+              </p>
+              <Button
+                variant="gradient"
+                size="xl"
+                className="rounded-full min-w-[200px]"
+                onClick={() => navigate('/auth/register')}
+              >
+                免费注册
+              </Button>
+            </div>
           </motion.div>
         </div>
       </section>

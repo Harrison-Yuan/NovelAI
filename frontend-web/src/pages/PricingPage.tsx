@@ -93,6 +93,7 @@ const GradientContainer = ({ className }: { className?: string }) => (
       className
     )}
   >
+    <div className="absolute inset-x-0 top-0 h-[60vh] bg-grid-dots mask-fade-radial" />
     <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-brand-500/20 to-transparent opacity-40" />
     <div className="absolute bottom-0 right-0 w-[600px] h-[600px] rounded-full bg-gradient-radial from-brand-purple/10 to-transparent opacity-20" />
   </motion.div>

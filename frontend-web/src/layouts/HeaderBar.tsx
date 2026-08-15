@@ -50,7 +50,7 @@ export default function HeaderBar() {
     const baseClass = "fixed top-0 w-full z-50 transition-all duration-300";
     
     if (scrolled) {
-      return cn(baseClass, "bg-black/70 backdrop-blur-md shadow-apple");
+      return cn(baseClass, "bg-black/60 backdrop-blur-xl border-b border-line-1 shadow-apple");
     }
     
     return cn(baseClass, "bg-transparent");
