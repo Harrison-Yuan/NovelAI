@@ -2,6 +2,8 @@
 统一的认证验证器 SDK
 可以被其他服务作为独立包使用
 """
+import asyncio
+import time
 from typing import Optional
 from fastapi import Request, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -128,6 +130,12 @@ class AuthValidator:
             auto_error=False,  # 不自动抛出错误，由我们控制
             scheme_name="Bearer"
         )
+
+        # 🔥 token 验证结果缓存：避免每次请求都访问外部认证服务（Casdoor/auth-service）
+        # 同一 token 在 TTL 内直接复用结果；仅缓存成功，失败不缓存
+        self._token_cache: dict = {}
+        self._cache_ttl: int = 300  # 5 分钟
+        self._cache_max: int = 1000  # 防无限增长，超出后清空（简单策略）
         
         # 如果需要，创建 OAuth2PasswordBearer（用于 Swagger UI）
         if token_url:
@@ -374,12 +382,20 @@ class AuthValidator:
         
         token = parts[1]
         logger.debug(f"从 header 提取 token: {token[:20]}...")
-        
-        # 验证 token
-        logger.info(f"开始验证 token，算法: {self.algorithm}, 验证模式: {self.verify_mode}, 公钥已设置: {self.public_key is not None if self.algorithm == 'RS256' else 'N/A'}")
+
+        # 🔥 缓存命中直接返回，避免重复访问外部认证服务
+        now = time.time()
+        cached = self._token_cache.get(token)
+        if cached and cached[0] > now:
+            return cached[1]
+
         try:
-            result = self.verify_token(token)
-            logger.info(f"Token验证成功: user_id={result.id}")
+            # 同步验证放入线程池执行，避免阻塞 FastAPI 事件循环
+            result = await asyncio.to_thread(self.verify_token, token)
+            # 缓存成功结果（TTL 后自动失效）；超出容量时整体清空，简单防增长
+            if len(self._token_cache) >= self._cache_max:
+                self._token_cache.clear()
+            self._token_cache[token] = (now + self._cache_ttl, result)
             return result
         except Exception as e:
             logger.error(f"Token验证过程出错: {type(e).__name__}: {str(e)}")
@@ -500,6 +516,10 @@ def _create_casdoor_adapter() -> AuthValidator:
             self.public_key = "casdoor"  # 标记为使用 Casdoor
             self.secret_key = None
             self.auth_service_url = casdoor.endpoint
+            # 🔥 token 验证结果缓存（基类 get_current_user 使用，避免每请求访问外网 Casdoor）
+            self._token_cache: dict = {}
+            self._cache_ttl: int = 300
+            self._cache_max: int = 1000
         
         def verify_token(self, token: str) -> TokenUser:
             """验证 token 并返回 TokenUser"""
@@ -513,33 +533,8 @@ def _create_casdoor_adapter() -> AuthValidator:
                 is_admin=casdoor_user.is_admin
             )
         
-        async def get_current_user(self, request: Request) -> TokenUser:
-            """获取当前用户"""
-            casdoor_user = await self.casdoor.get_current_user(request)
-            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
-            return TokenUser(
-                id=user_id,
-                email=casdoor_user.email,
-                name=casdoor_user.display_name or casdoor_user.name,
-                is_admin=casdoor_user.is_admin
-            )
-        
-        async def get_optional_current_user(self, request: Request) -> Optional[TokenUser]:
-            """获取可选的当前用户"""
-            casdoor_user = await self.casdoor.get_optional_current_user(request)
-            if casdoor_user is None:
-                return None
-            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
-            return TokenUser(
-                id=user_id,
-                email=casdoor_user.email,
-                name=casdoor_user.display_name or casdoor_user.name,
-                is_admin=casdoor_user.is_admin
-            )
-        
-        def get_current_user_id(self, current_user: TokenUser) -> str:
-            """获取当前用户ID"""
-            return current_user.id
+        # get_current_user / get_optional_current_user 复用基类实现：
+        # 带 token 验证结果缓存 + 线程池隔离，避免同步外网调用阻塞事件循环
     
     return CasdoorAdapter()
 
