@@ -1,0 +1,467 @@
+"""SessionEventLog — 会话事件流（append-only，唯一事实源）
+
+对齐 DeepSeek Harness 的会话事件理念：
+- 「模型可见即已记录」：所有到达模型的内容都能从事件流重建
+- append-only JSONL：追加式写入，天然支持回放 / fork / 遥测
+- 派生视图：conversation / trajectory / token_stats / session_meta
+  全部从事件流计算——不维护任何平行的中间产物
+
+本模块是会话数据的**唯一写入方**：
+- ws_agent 保存对话消息 → record_chat_message（user/message, assistant/message）
+- agent 生命周期 → record_turn_start / record_turn_end
+- LLM 客户端层 → record_llm_request / record_llm_response
+- 工具注册表 → record_tool_call / record_tool_result
+
+事件域（对齐 dsh session/event）：
+- session/title              会话标题
+- turn/start, turn/end       轮次生命周期
+- user/message, assistant/message   对话消息（跨轮上下文事实源）
+- step/start, step/end       Agent 步骤
+- llm/request, llm/response  模型请求/响应（含 token 用量）
+- tool/call, tool/result      工具调用/结果
+
+存储：{project_path}/.novelai/agent/events/{session_id}.jsonl
+"""
+from __future__ import annotations
+
+import json
+import contextvars
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+# ═══════════════════════════════════════════════════════════
+# 事件类型常量
+# ═══════════════════════════════════════════════════════════
+
+class EventType:
+    SESSION_TITLE = "session/title"
+    TURN_START = "turn/start"
+    TURN_END = "turn/end"
+    USER_MESSAGE = "user/message"
+    ASSISTANT_MESSAGE = "assistant/message"
+    STEP_START = "step/start"
+    STEP_END = "step/end"
+    LLM_REQUEST = "llm/request"
+    LLM_RESPONSE = "llm/response"
+    TOOL_CALL = "tool/call"
+    TOOL_RESULT = "tool/result"
+
+
+# ═══════════════════════════════════════════════════════════
+# 体积控制阈值（仅对 LLM 请求轨迹/工具结果生效；对话消息不裁剪）
+# ═══════════════════════════════════════════════════════════
+
+_LLM_REQUEST_MSG_MAX = 2000   # llm/request 单条消息最大记录长度
+_TOOL_RESULT_MAX = 4000       # tool/result 单条结果最大记录长度
+_FINAL_OUTPUT_MAX = 4000      # turn/end 最终输出最大记录长度
+
+
+def _clip(text: Any, limit: int) -> str:
+    """裁剪长内容（保留头尾 + 中间省略标记）"""
+    if text is None:
+        return ""
+    s = str(text)
+    if len(s) <= limit:
+        return s
+    half = limit // 2
+    return f"{s[:half]}\n...[中间省略 {len(s) - limit} 字符]...\n{s[-half:]}"
+
+
+def _msg_summary(msg: Any) -> Dict[str, Any]:
+    """将消息转为可序列化摘要（支持 dict 与 LLMMessage）"""
+    if isinstance(msg, dict):
+        entry: Dict[str, Any] = {
+            "role": msg.get("role", ""),
+            "content": _clip(msg.get("content", ""), _LLM_REQUEST_MSG_MAX),
+        }
+        tool_calls = msg.get("tool_calls")
+        if tool_calls:
+            entry["tool_calls"] = [
+                {
+                    "id": tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None),
+                    "name": (tc.get("function", {}).get("name")
+                             if isinstance(tc, dict) and isinstance(tc.get("function"), dict)
+                             else getattr(tc, "name", "")),
+                    "arguments": _clip((tc.get("function", {}).get("arguments", "")
+                                        if isinstance(tc, dict) and isinstance(tc.get("function"), dict)
+                                        else json.dumps(getattr(tc, "arguments", {}), ensure_ascii=False)),
+                                       1000),
+                }
+                for tc in tool_calls
+            ]
+        return entry
+    return {
+        "role": getattr(msg, "role", ""),
+        "content": _clip(getattr(msg, "content", ""), _LLM_REQUEST_MSG_MAX),
+        "tool_call_id": getattr(msg, "tool_call_id", None),
+    }
+
+
+# ═══════════════════════════════════════════════════════════
+# SessionEventLog — 事件流核心
+# ═══════════════════════════════════════════════════════════
+
+class SessionEventLog:
+    """会话事件流（append-only）
+
+    职责：
+    - 追加式写入事件（每行一条 JSON，中断不丢失）
+    - 顺序号自增（seq），保证回放顺序
+    - 派生视图：conversation / trajectory / token_stats / session_meta
+    """
+
+    def __init__(self, events_file: Path, session_id: str):
+        self._path = events_file
+        self._session_id = session_id
+        self._seq = 0
+        events_file.parent.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    def append(self, event_type: str, data: Dict[str, Any]) -> int:
+        """追加一条事件，返回事件 seq"""
+        self._seq += 1
+        record = {
+            "seq": self._seq,
+            "ts": datetime.now().isoformat(),
+            "type": event_type,
+            "data": data,
+        }
+        try:
+            with open(self._path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.warning(f"事件流写入失败: {e}")
+        return self._seq
+
+    # ── 记录方法 ──
+
+    def record_session_title(self, title: str) -> int:
+        return self.append(EventType.SESSION_TITLE, {"title": _clip(title, 200)})
+
+    def record_turn_start(self, user_input: str, model: str = "") -> int:
+        return self.append(EventType.TURN_START, {
+            "user_input": _clip(user_input, 500),
+            "model": model,
+        })
+
+    def record_turn_end(self, status: str = "completed", final_output: str = "") -> int:
+        return self.append(EventType.TURN_END, {
+            "status": status,
+            "final_output": _clip(final_output, _FINAL_OUTPUT_MAX),
+        })
+
+    def record_chat_message(self, role: str, content: str, **extra: Any) -> int:
+        """记录对话消息（user/assistant，跨轮上下文事实源）
+
+        保留完整结构化数据（metadata / logs / debug / inline_results 等），
+        content 不裁剪——对话消息是会话历史的一部分，必须完整可回放。
+        """
+        etype = EventType.ASSISTANT_MESSAGE if role == "assistant" else EventType.USER_MESSAGE
+        data: Dict[str, Any] = {"content": content}
+        data.update(extra)
+        return self.append(etype, data)
+
+    def record_step(self, state: str = "start", round_num: Optional[int] = None) -> int:
+        """记录 Agent 步骤边界"""
+        etype = EventType.STEP_START if state == "start" else EventType.STEP_END
+        return self.append(etype, {"round": round_num})
+
+    def record_llm_request(
+        self,
+        messages: List[Any],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: str = "",
+    ) -> int:
+        """记录模型请求（模型可见即已记录）"""
+        return self.append(EventType.LLM_REQUEST, {
+            "model": model,
+            "messages": [_msg_summary(m) for m in messages],
+            "tools_available": [
+                (t.get("function", {}).get("name") if isinstance(t, dict) else "")
+                for t in (tools or [])
+            ],
+        })
+
+    def record_llm_response(self, response: Any) -> int:
+        """记录模型响应（content / tool_calls / token 用量）"""
+        tool_calls = getattr(response, "tool_calls", None)
+        data: Dict[str, Any] = {
+            "content": _clip(getattr(response, "content", ""), _LLM_REQUEST_MSG_MAX),
+            "finish_reason": getattr(response, "finish_reason", None),
+            "usage": {
+                "prompt_tokens": getattr(response, "prompt_tokens", None),
+                "completion_tokens": getattr(response, "completion_tokens", None),
+                "cache_hit_tokens": getattr(response, "cache_hit_tokens", None),
+                "cache_miss_tokens": getattr(response, "cache_miss_tokens", None),
+            },
+        }
+        if tool_calls:
+            data["tool_calls"] = [
+                {
+                    "name": tc.name,
+                    "arguments": _clip(json.dumps(tc.arguments, ensure_ascii=False), 1000),
+                }
+                for tc in tool_calls
+            ]
+        return self.append(EventType.LLM_RESPONSE, data)
+
+    def record_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> int:
+        return self.append(EventType.TOOL_CALL, {
+            "name": tool_name,
+            "arguments": {k: v for k, v in arguments.items() if isinstance(v, (str, int, float, bool)) or v is None},
+        })
+
+    def record_tool_result(
+        self,
+        tool_name: str,
+        success: bool,
+        result: str = "",
+        duration_ms: float = 0,
+        error: str = "",
+    ) -> int:
+        return self.append(EventType.TOOL_RESULT, {
+            "name": tool_name,
+            "success": success,
+            "result": _clip(result, _TOOL_RESULT_MAX),
+            "duration_ms": round(duration_ms, 2),
+            "error": _clip(error, 1000) if error else None,
+        })
+
+    # ── 读取 ──
+
+    def iter_events(self) -> Iterator[Dict[str, Any]]:
+        """顺序读取全部事件"""
+        if not self._path.exists():
+            return
+        with open(self._path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+    def read_all(self) -> List[Dict[str, Any]]:
+        return list(self.iter_events())
+
+    def events_of_type(self, event_type: str) -> List[Dict[str, Any]]:
+        return [e for e in self.iter_events() if e.get("type") == event_type]
+
+    # ── 派生视图 ──
+
+    def conversation(self) -> List[Dict[str, Any]]:
+        """派生完整对话历史（含 timestamp 与全部结构化字段）
+
+        对齐旧 chat history 文件的 messages 结构，供跨轮上下文恢复与前端展示。
+        """
+        messages: List[Dict[str, Any]] = []
+        for e in self.iter_events():
+            etype = e.get("type")
+            if etype not in (EventType.USER_MESSAGE, EventType.ASSISTANT_MESSAGE):
+                continue
+            msg = dict(e["data"])
+            msg.setdefault("role", "assistant" if etype == EventType.ASSISTANT_MESSAGE else "user")
+            msg.setdefault("timestamp", e.get("ts", ""))
+            messages.append(msg)
+        return messages
+
+    def conversation_history(self) -> List[Dict[str, Any]]:
+        """派生跨轮对话历史（仅 role/content，供 LLM 消息构建）"""
+        return [{"role": m["role"], "content": m["content"]} for m in self.conversation()]
+
+    def session_meta(self) -> Dict[str, Any]:
+        """派生会话元数据（title / created_at / updated_at / message_count）
+
+        对齐旧 chat history 文件的会话级字段：
+        - title：最后一条 session/title 事件
+        - created_at / updated_at：首条 / 末条事件时间
+        - message_count：对话消息数
+        """
+        meta: Dict[str, Any] = {
+            "session_id": self._session_id,
+            "title": "",
+            "created_at": "",
+            "updated_at": "",
+            "message_count": 0,
+        }
+        events = list(self.iter_events())
+        if not events:
+            return meta
+        meta["created_at"] = events[0].get("ts", "")
+        meta["updated_at"] = events[-1].get("ts", "")
+        meta["message_count"] = sum(
+            1 for e in events
+            if e.get("type") in (EventType.USER_MESSAGE, EventType.ASSISTANT_MESSAGE)
+        )
+        for e in events:
+            if e.get("type") == EventType.SESSION_TITLE:
+                meta["title"] = e["data"].get("title", "")
+        return meta
+
+    def token_stats(self) -> Dict[str, int]:
+        """派生会话 token 统计（累加 llm/response 用量）"""
+        stats = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cache_hit_tokens": 0,
+            "cache_miss_tokens": 0,
+            "total_tokens": 0,
+        }
+        for e in self.iter_events():
+            if e.get("type") != EventType.LLM_RESPONSE:
+                continue
+            usage = e.get("data", {}).get("usage", {})
+            p = usage.get("prompt_tokens") or 0
+            c = usage.get("completion_tokens") or 0
+            stats["prompt_tokens"] += p
+            stats["completion_tokens"] += c
+            stats["cache_hit_tokens"] += usage.get("cache_hit_tokens") or 0
+            stats["cache_miss_tokens"] += usage.get("cache_miss_tokens") or 0
+            stats["total_tokens"] += p + c
+        return stats
+
+    def tool_calls(self) -> List[Dict[str, Any]]:
+        """派生工具调用记录（按 seq 顺序）"""
+        calls: List[Dict[str, Any]] = []
+        for e in self.iter_events():
+            if e.get("type") == EventType.TOOL_CALL:
+                calls.append({"seq": e["seq"], "name": e["data"].get("name"), "arguments": e["data"].get("arguments")})
+        return calls
+
+    def trajectory(self) -> Dict[str, Any]:
+        """派生 Agent 轨迹（对齐旧 TrajectoryRecorder 落盘结构）
+
+        从事件流重建，供 analyze_trajectory 等调试分析直接消费——
+        不再维护独立的轨迹文件。
+        """
+        events = list(self.iter_events())
+        meta = self.session_meta()
+
+        # task / model / success / final_result：从轮次与 LLM 事件推导
+        task = ""
+        model = ""
+        success = None
+        final_result = ""
+        for e in events:
+            etype = e.get("type")
+            if etype == EventType.TURN_START:
+                task = task or e["data"].get("user_input", "")
+                model = model or e["data"].get("model", "")
+            elif etype == EventType.TURN_END:
+                final_result = e["data"].get("final_output", "")
+                status = e["data"].get("status", "")
+                if status == "completed":
+                    success = True
+                elif status == "failed":
+                    success = False
+
+        # llm_interactions：llm/request + llm/response 配对
+        llm_interactions: List[Dict[str, Any]] = []
+        req_by_seq: Dict[int, Dict[str, Any]] = {}
+        for e in events:
+            if e.get("type") == EventType.LLM_REQUEST:
+                req_by_seq[e["seq"]] = e["data"]
+        for e in events:
+            if e.get("type") != EventType.LLM_RESPONSE:
+                continue
+            d = e["data"]
+            # 关联最近一次在其之前的 llm/request
+            req = next((r for s, r in sorted(req_by_seq.items()) if s < e["seq"]), {})
+            llm_interactions.append({
+                "round": None,
+                "timestamp": e.get("ts", ""),
+                "input_messages": req.get("messages", []),
+                "tools_available": req.get("tools_available", []),
+                "response": {
+                    "content": d.get("content", ""),
+                    "finish_reason": d.get("finish_reason"),
+                    "usage": d.get("usage", {}),
+                    "tool_calls": d.get("tool_calls"),
+                },
+            })
+
+        # agent_steps：tool/call + tool/result 配对（对齐旧 calling_tool 步骤）
+        agent_steps: List[Dict[str, Any]] = []
+        call_by_seq: Dict[int, Dict[str, Any]] = {}
+        for e in events:
+            if e.get("type") == EventType.TOOL_CALL:
+                call_by_seq[e["seq"]] = e["data"]
+        for e in events:
+            if e.get("type") != EventType.TOOL_RESULT:
+                continue
+            d = e["data"]
+            call = next((c for s, c in sorted(call_by_seq.items()) if s < e["seq"]), {})
+            name = d.get("name", call.get("name", ""))
+            agent_steps.append({
+                "step_number": len(agent_steps) + 1,
+                "round": None,
+                "timestamp": e.get("ts", ""),
+                "state": "calling_tool",
+                "tool_calls": [{"name": name, "arguments": call.get("arguments", {})}],
+                "tool_results": [{
+                    "name": name,
+                    "success": d.get("success"),
+                    "result": d.get("result", ""),
+                    "duration_ms": d.get("duration_ms"),
+                    "error": d.get("error"),
+                }],
+                "error": d.get("error"),
+            })
+
+        return {
+            "session_id": self._session_id,
+            "task": task,
+            "model": model,
+            "start_time": meta.get("created_at", ""),
+            "end_time": meta.get("updated_at", ""),
+            "success": success,
+            "final_result": final_result,
+            "tool_call_count": len(agent_steps),
+            "llm_interactions": llm_interactions,
+            "agent_steps": agent_steps,
+        }
+
+
+# ═══════════════════════════════════════════════════════════
+# contextvar 注册（任务隔离，多会话并发安全）
+# ═══════════════════════════════════════════════════════════
+
+_current_event_log: "contextvars.ContextVar[Optional[SessionEventLog]]" = contextvars.ContextVar(
+    "session_event_log", default=None
+)
+
+
+def set_current_event_log(event_log: Optional[SessionEventLog]) -> None:
+    """注册当前会话的事件流（agent 生命周期内有效，任务隔离）"""
+    _current_event_log.set(event_log)
+
+
+def get_current_event_log() -> Optional[SessionEventLog]:
+    """获取当前会话的事件流"""
+    return _current_event_log.get()
+
+
+def open_session_event_log(project_path: Path, session_id: str) -> SessionEventLog:
+    """按项目 + 会话打开（或创建）事件流
+
+    路径：{project_path}/.novelai/agent/events/{session_id}.jsonl
+    """
+    from app.services.summary.storage_config import StorageConfig
+    events_dir = StorageConfig.get_project_storage_dir(project_path) / "agent" / "events"
+    events_dir.mkdir(parents=True, exist_ok=True)
+    return SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)

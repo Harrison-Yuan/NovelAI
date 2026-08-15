@@ -105,18 +105,29 @@ arcs = await service.get_arc_summaries(limit=10)
 - ❌ 索引数据存储
 - ❌ 项目元数据存储
 
-## 会话历史（本地 JSON）
+## 会话历史（事件流，唯一事实源）
 
 ### 存储位置
 ```
-{project_path}/.novelai/agent/sessions/{session_id}.json
+{project_path}/.novelai/agent/events/{session_id}.jsonl
 ```
+
+会话事件流是 append-only 的唯一事实源（对齐 dsh「模型可见即已记录」）：
+- 对话消息（user/message、assistant/message）由 ws_agent → project_context 写入
+- LLM 请求/响应（llm/request、llm/response）由 LLM 客户端层写入
+- 工具调用/结果（tool/call、tool/result）由工具注册表写入
+- 轮次生命周期（turn/start、turn/end）、会话标题（session/title）
+- 派生视图：conversation / trajectory / token_stats / session_meta 全部从事件流计算
 
 ### 访问方式
 ```python
 history = project_context.get_chat_history(session_id)
 project_context.save_chat_message(session_id, message)
 ```
+
+### 兼容
+- 旧格式 `sessions/{session_id}.json` 仅作为历史数据回退读取，新数据一律写事件流
+- `save_chat_history_full` 已废弃（事件流不支持覆盖）
 
 ## 重要规则
 

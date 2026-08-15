@@ -7,7 +7,7 @@ import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
 import type { ChatMessage } from '@/types/chat.types'
-import { getChatHistory, getChatSessions, chatApi } from '@/api/chat.api'
+import { getChatHistory, getChatSessions, chatApi, type ChatHistoryMessage } from '@/api/chat.api'
 import {
   Send,
   Plus,
@@ -24,6 +24,36 @@ import {
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
+
+/**
+ * 历史消息 → ChatMessage
+ * 🔥 思考过程在协议层走独立 thought 通道，后端按 tool loop 轮次保存为 reasoning_steps
+ * （每轮：思考 + 阶段回复 + 动作决策=阶段性结论），这里直接映射到 thinkingSteps。
+ */
+function toChatMessage(msg: ChatHistoryMessage, sessionId: string, index: number): ChatMessage {
+  const thinkingSteps =
+    msg.reasoning_steps && msg.reasoning_steps.length > 0
+      ? msg.reasoning_steps.map((s) => ({
+          round: s.round,
+          content: s.thought || '',
+          reply: s.reply,
+          actions: s.actions,
+        }))
+      : undefined
+  return {
+    id: `${sessionId}_${index}`,
+    role: msg.role,
+    content: msg.content,
+    timestamp: msg.timestamp,
+    metadata: msg.metadata,
+    logs: msg.logs,
+    debug: msg.debug,
+    inline_results: msg.inline_results,
+    taskReviewRequest: msg.taskReviewRequest,
+    thinkingSteps,
+    isStreaming: false,
+  }
+}
 
 export function ChatPanel() {
   const {
@@ -122,19 +152,8 @@ export function ChatPanel() {
       try {
         const historyResponse = await getChatHistory(currentSessionId)
         if (historyResponse.success && historyResponse.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = historyResponse.data.messages.map(
-            (msg, index) => ({
-              id: `${currentSessionId}_${index}`,
-              role: msg.role,
-              content: msg.content,
-              timestamp: msg.timestamp,
-              metadata: msg.metadata,
-              logs: msg.logs,
-              debug: msg.debug,
-              inline_results: msg.inline_results,
-              taskReviewRequest: msg.taskReviewRequest,
-              isStreaming: false,
-            })
+          const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) =>
+            toChatMessage(msg, currentSessionId, index)
           )
           startTransition(() => {
             setMessages(historyMessages)
@@ -177,19 +196,8 @@ export function ChatPanel() {
           // 加载该会话的历史
           const historyResponse = await getChatHistory(lastSession.session_id)
           if (historyResponse.success && historyResponse.data.messages.length > 0) {
-            const historyMessages: ChatMessage[] = historyResponse.data.messages.map(
-              (msg, index) => ({
-                id: `${lastSession.session_id}_${index}`,
-                role: msg.role,
-                content: msg.content,
-                timestamp: msg.timestamp,
-                metadata: msg.metadata,
-                logs: msg.logs,
-                debug: msg.debug,
-                inline_results: msg.inline_results,
-                taskReviewRequest: msg.taskReviewRequest,
-                isStreaming: false,
-              })
+            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) =>
+              toChatMessage(msg, lastSession.session_id, index)
             )
             startTransition(() => {
               setMessages(historyMessages)
@@ -300,18 +308,9 @@ export function ChatPanel() {
       try {
         const response = await getChatHistory(sessionId)
         if (response.success && response.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) => ({
-            id: `${sessionId}_${index}`,
-            role: msg.role,
-            content: msg.content,
-            timestamp: msg.timestamp,
-            metadata: msg.metadata,
-            logs: msg.logs,
-            debug: msg.debug,
-            inline_results: msg.inline_results,
-            taskReviewRequest: msg.taskReviewRequest,
-            isStreaming: false,
-          }))
+          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) =>
+            toChatMessage(msg, sessionId, index)
+          )
           startTransition(() => {
             setMessages(historyMessages)
           })

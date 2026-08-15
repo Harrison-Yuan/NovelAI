@@ -40,6 +40,11 @@ class SSEEvent(BaseModel):
         default=None, description="需要触发的副作用（如刷新章节列表），action.type ∈ [chapter_saved, ...]"
     )
 
+    # 🔽 思考步骤归属：Agent tool loop 轮次（1-based），用于前端按轮组织思考卡片
+    round: Optional[int] = Field(
+        default=None, description="tool loop 轮次（1-based），thought 事件与 called_tools 借此归属到同一思考步骤"
+    )
+
     # 🔽 会话级 Token 统计（流结束时推送，前端用于展示消耗）
     stats: Optional[Dict[str, Any]] = Field(
         default=None, description="会话级 token 统计：{tokens, prompt_tokens, completion_tokens, cache_hit_rate, tokens_saved}"
@@ -81,6 +86,7 @@ class SSEEventBuilder:
         actions: Optional[List[Dict[str, str]]] = None,
         stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
+        round: Optional[int] = None,
     ) -> SSEEvent:
         """构建正文内容事件"""
         return SSEEvent(
@@ -92,6 +98,7 @@ class SSEEventBuilder:
             actions=actions or None,
             stats=stats or None,
             session_id=session_id,
+            round=round,
         )
 
     @staticmethod
@@ -100,6 +107,7 @@ class SSEEventBuilder:
         is_streaming: bool = True,
         is_final: bool = False,
         session_id: Optional[str] = None,
+        round: Optional[int] = None,
     ) -> SSEEvent:
         """构建推理过程事件（独立通道，不混入正文）"""
         return SSEEvent(
@@ -108,6 +116,7 @@ class SSEEventBuilder:
             is_streaming=is_streaming,
             is_final=is_final,
             session_id=session_id,
+            round=round,
         )
 
     @staticmethod

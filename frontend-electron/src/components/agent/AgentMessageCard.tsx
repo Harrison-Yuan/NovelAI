@@ -2,7 +2,7 @@
  * Agent 消息卡片
  *
  * 设计哲学：推理与回复在协议层分离（对齐 Anthropic thinking block 最佳实践）。
- * - message.thinking：模型推理过程（独立 thought 通道），折叠展示
+ * - message.thinkingSteps：按轮次组织的推理过程（每轮：思考 + 阶段回复 + 动作决策），折叠展示
  * - message.content：最终回复正文（纯 Markdown）
  * 工具调用信息通过内嵌字段承载，开发者模式展示时间线。
  */
@@ -22,18 +22,40 @@ interface AgentMessageCardProps {
 
 export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) => {
   const isDevMode = useDevModeStore((state) => state.isEnabled)
+  const thinkingSteps = message.thinkingSteps
+
+  // 🔥 最后一个有阶段回复的步骤：其 reply 即最终结论，由正文区展示，卡片内不重复
+  let lastReplyIdx = -1
+  thinkingSteps?.forEach((s, i) => {
+    if (s.reply) lastReplyIdx = i
+  })
 
   return (
     <div className="flex px-4">
       <div className="flex-1 min-w-0">
         {/* 消息气泡 */}
         <div className="bg-white dark:bg-gray-800 rounded-2xl space-y-2">
-          {/* L0: 思考卡片（独立通道，折叠展示） + 正文 Markdown */}
-          {!!message.thinking && (
-            <ThoughtBlock
-              text={message.thinking}
-              isStreaming={message.isStreaming ?? false}
-            />
+          {/* L0: 思考卡片（独立通道，折叠展示）+ 阶段回复（直接可见，与思考交错）
+              对齐 Trae/Claude Code Think-Act 节奏：
+              第1轮思考 → 该轮回复 → 第2轮思考 → 该轮回复 → ... → 最终回复(正文区) */}
+          {thinkingSteps && thinkingSteps.length > 0 && (
+            thinkingSteps.map((step, i) => (
+              <React.Fragment key={step.round}>
+                <ThoughtBlock
+                  round={step.round}
+                  text={step.content}
+                  actions={step.actions}
+                  isStreaming={message.isStreaming ?? false}
+                  isLastStep={i === thinkingSteps.length - 1}
+                />
+                {/* 🔥 该轮阶段回复：直接渲染为可见正文（非最终回复轮，最终回复由正文区展示） */}
+                {i !== lastReplyIdx && step.reply && (
+                  <div className="prose prose-sm dark:prose-invert max-w-none whitespace-pre-wrap break-words px-1">
+                    {step.reply}
+                  </div>
+                )}
+              </React.Fragment>
+            ))
           )}
 
           {message.content && (

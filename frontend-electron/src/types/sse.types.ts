@@ -44,6 +44,7 @@ export interface ContentEvent {
   actions?: Array<{type: string; [key: string]: string}>  // 副作用（如刷新章节列表）
   stats?: TokenStatsData  // 会话级 Token 统计（流结束时推送）
   session_id?: string
+  round?: number  // tool loop 轮次（thought/called_tools 归属到同一思考步骤）
   timestamp: string
 }
 
@@ -56,6 +57,7 @@ export interface ThoughtEvent {
   is_streaming: boolean
   is_final: boolean
   session_id?: string
+  round?: number  // tool loop 轮次（1-based）
   timestamp: string
 }
 

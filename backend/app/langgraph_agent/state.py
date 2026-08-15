@@ -12,7 +12,7 @@ logger = get_logger(__name__)
 
 class NovelContext(BaseModel):
     """小说上下文信息"""
-    user_id: str = Field(..., description="用户ID（6位UUID字符串）")
+    user_id: str = Field(..., description="用户ID（自建账号 Integer 主键的字符串形式）")
     current_chapter: Optional[str] = Field(None, description="当前章节ID (6位UUID)")
     current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
     selected_text: Optional[str] = Field(None, description="选中的文本")

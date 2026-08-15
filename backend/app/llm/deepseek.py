@@ -10,23 +10,15 @@ import httpx
 import json
 
 
-def _record_llm_interaction(messages, response, tools) -> None:
-    """轨迹：LLM 交互记录（客户端层统一埋点，对齐 trae-agent）
-
-    所有 LLM 调用（主循环 / 压缩器 / 审计等）都会经过这里——
-    只要当前会话注册了轨迹记录器（contextvars），即自动落盘。
-    """
-    try:
-        from app.langgraph_agent.trajectory_recorder import get_current_recorder
-        recorder = get_current_recorder()
-        if recorder:
-            recorder.record_llm_interaction(messages, response, tools)
-    except Exception:
-        pass
-
 class DeepSeekProvider(LLMProvider):
     """DeepSeek LLM 提供商"""
-    
+
+    # Seam 能力声明：前缀缓存 / 工具调用 / 思考链 / 流式
+    supports_tools: bool = True
+    supports_streaming: bool = True
+    supports_reasoning: bool = True
+    supports_prefix_cache: bool = True
+
     def __init__(self, api_key: str, model: str = "deepseek-v4-flash", **kwargs):
         super().__init__(api_key, model, **kwargs)
         self.base_url = "https://api.deepseek.com/v1"
@@ -71,10 +63,6 @@ class DeepSeekProvider(LLMProvider):
             - reasoning_effort="high" / "max"
         """
         
-        from app.llm.token_tracker import get_token_tracker, get_current_session
-        from app.llm.prompt_cache_utils import record_cache_usage
-        
-        session_id = get_current_session()
         api_messages = self._serialize_messages(messages)
         
         # 构建请求
@@ -104,26 +92,12 @@ class DeepSeekProvider(LLMProvider):
             response.raise_for_status()
             data = response.json()
         
-        # 🔥 记录 token 使用（与 stream_chat 保持一致）
-        usage = data.get("usage")
-        prompt_tokens = 0
-        completion_tokens = 0
-        cache_hit = 0
-        cache_miss = 0
-        
-        if usage and session_id:
-            prompt_tokens = usage.get("prompt_tokens", 0)
-            completion_tokens = usage.get("completion_tokens", 0)
-            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
-            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
-            record_cache_usage(cache_hit, cache_miss)  # 🔥 汇总统计
-            get_token_tracker().add_tokens(
-                session_id,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                cache_hit=cache_hit,
-                cache_miss=cache_miss
-            )
+        # 解析 usage
+        usage = data.get("usage") or {}
+        prompt_tokens = usage.get("prompt_tokens", 0)
+        completion_tokens = usage.get("completion_tokens", 0)
+        cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+        cache_miss = usage.get("prompt_cache_miss_tokens", 0)
         
         # 解析响应
         choice = data["choices"][0]
@@ -132,21 +106,19 @@ class DeepSeekProvider(LLMProvider):
         finish_reason = choice.get("finish_reason")
         # 🔥 思考模式：提取 reasoning_content（即使 None 也安全）
         reasoning_content = message.get("reasoning_content", "") or ""
-        
-        llm_response = LLMResponse(
+
+        # 🔥 统一后处理：净化 + token 记账 + 事件流埋点（Seam Definition 层共享）
+        return self._finalize_response(
+            messages=messages,
             content=content,
             finish_reason=finish_reason,
-            tokens_used=prompt_tokens + completion_tokens,
+            tools=None,
+            reasoning_content=reasoning_content,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_hit_tokens=cache_hit,
             cache_miss_tokens=cache_miss,
-            reasoning_content=reasoning_content,
         )
-
-        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——所有 LLM 调用自动记录
-        _record_llm_interaction(messages, llm_response, None)
-        return llm_response
     
     async def chat_with_tools(
         self,
@@ -158,12 +130,9 @@ class DeepSeekProvider(LLMProvider):
     ) -> LLMResponse:
         """DeepSeek 带工具调用的聊天完成"""
         
-        from app.llm.token_tracker import get_token_tracker, get_current_session
-        from app.llm.prompt_cache_utils import record_cache_usage
         from app.core.logging_config import get_logger
         
         logger = get_logger(__name__)
-        session_id = get_current_session()
         
         api_messages = self._serialize_messages(messages)
         
@@ -217,26 +186,12 @@ class DeepSeekProvider(LLMProvider):
             logger.error(f"❌ DeepSeek API 调用失败: {type(e).__name__}: {e}")
             raise
         
-        # 记录 token 使用
-        usage = data.get("usage")
-        prompt_tokens = 0
-        completion_tokens = 0
-        cache_hit = 0
-        cache_miss = 0
-        
-        if usage and session_id:
-            prompt_tokens = usage.get("prompt_tokens", 0)
-            completion_tokens = usage.get("completion_tokens", 0)
-            cache_hit = usage.get("prompt_cache_hit_tokens", 0)
-            cache_miss = usage.get("prompt_cache_miss_tokens", 0)
-            record_cache_usage(cache_hit, cache_miss)  # 🔥 汇总统计
-            get_token_tracker().add_tokens(
-                session_id,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                cache_hit=cache_hit,
-                cache_miss=cache_miss
-            )
+        # 解析 usage
+        usage = data.get("usage") or {}
+        prompt_tokens = usage.get("prompt_tokens", 0)
+        completion_tokens = usage.get("completion_tokens", 0)
+        cache_hit = usage.get("prompt_cache_hit_tokens", 0)
+        cache_miss = usage.get("prompt_cache_miss_tokens", 0)
         
         # 解析响应
         choice = data["choices"][0]
@@ -260,21 +215,19 @@ class DeepSeekProvider(LLMProvider):
                     arguments=args
                 ))
             logger.info(f"🔧 LLM 请求调用 {len(tool_calls)} 个工具: {[tc.name for tc in tool_calls]}")
-        
-        llm_response = LLMResponse(
+
+        # 🔥 统一后处理：净化 + token 记账 + 事件流埋点（Seam Definition 层共享）
+        return self._finalize_response(
+            messages=messages,
             content=content,
-            tool_calls=tool_calls,
             finish_reason=finish_reason,
-            tokens_used=prompt_tokens + completion_tokens,
+            tools=tools,
+            tool_calls=tool_calls,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_hit_tokens=cache_hit,
-            cache_miss_tokens=cache_miss
+            cache_miss_tokens=cache_miss,
         )
-
-        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——所有 LLM 调用自动记录
-        _record_llm_interaction(messages, llm_response, tools)
-        return llm_response
     
     async def stream_chat_with_tools(
         self,
@@ -408,10 +361,6 @@ class DeepSeekProvider(LLMProvider):
                 parsed_tool_calls = [ToolCall(id=fc["id"], name=fc["name"], arguments=fc["arguments"]) for fc in fake_calls]
                 logger.info(f"🔄 从 content 恢复 {len(parsed_tool_calls)} 个工具调用")
 
-        # 🔥 净化 content：移除虚构 XML / 推理标签 / 无意义开头
-        from app.llm.response_cleaner import clean as clean_response
-        accumulated_content = clean_response(accumulated_content) if accumulated_content else ""
-
         # 🔥 Reasoning 预算统计：估算思考 token 量并上报
         if accumulated_reasoning and session_id:
             try:
@@ -426,15 +375,20 @@ class DeepSeekProvider(LLMProvider):
                 reasoning_tokens=rt,
             )
 
-        self._stream_result = LLMResponse(
+        # 🔥 统一后处理：净化 + 事件流埋点（Seam Definition 层共享）。
+        # 流式中 token 已在循环内按 chunk 记账，此处不传 usage（传 0 避免重复记账）。
+        self._stream_result = self._finalize_response(
+            messages=messages,
             content=accumulated_content,
-            reasoning_content=accumulated_reasoning,
-            tool_calls=parsed_tool_calls if parsed_tool_calls else None,
             finish_reason=finish_reason,
+            tools=tools,
+            tool_calls=parsed_tool_calls if parsed_tool_calls else None,
+            reasoning_content=accumulated_reasoning,
+            prompt_tokens=0,
+            completion_tokens=0,
+            cache_hit_tokens=0,
+            cache_miss_tokens=0,
         )
-
-        # 🔥 轨迹：LLM 交互记录下沉到客户端层（对齐 trae-agent）——主循环调用自动记录
-        _record_llm_interaction(messages, self._stream_result, tools)
 
     async def stream_chat(
         self,

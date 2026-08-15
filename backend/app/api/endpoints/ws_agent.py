@@ -310,6 +310,8 @@ async def sse_event_generator(
         "content": "",
         "logs": [],
         "metadata": {},
+        "reasoning_steps": {},  # round → {round, thought, actions}
+        "content_by_round": {},  # round → 该轮正文（阶段回复）拼接
         "tokens_used": 0,
         "prompt_tokens": 0,
         "completion_tokens": 0,
@@ -359,15 +361,38 @@ async def sse_event_generator(
                 if event_type == 'content' and event_data:
                     content_chunk = event_data.get("content", "")
                     if content_chunk:
-                        collected_events["content"] += content_chunk
+                        # 🔥 按轮次收集正文：阶段回复归属到产生它的思考轮次，
+                        # 最终回复由保存时从最后一个有正文的轮次提取
+                        step_round = event_data.get("round") or 1
+                        collected_events["content_by_round"][step_round] = (
+                            collected_events["content_by_round"].get(step_round, "") + content_chunk
+                        )
+
+                    # 🔥 收集该轮工具调用（阶段性结论：思考后做了什么动作）
+                    called_tools = event_data.get("called_tools")
+                    if called_tools:
+                        step_round = event_data.get("round") or 1
+                        step = collected_events["reasoning_steps"].setdefault(
+                            step_round, {"round": step_round, "thought": "", "actions": []}
+                        )
+                        step["actions"].extend(
+                            {"name": ct.get("name"), "summary": ct.get("summary")}
+                            for ct in called_tools if ct.get("name")
+                        )
                 elif event_type == 'thought' and event_data:
                     # 🔥 推理过程独立通道：收集进 logs（不混入 content 历史，避免污染下一轮上下文）
                     thought_text = event_data.get("content", "")
                     if thought_text:
+                        step_round = event_data.get("round") or 1
+                        step = collected_events["reasoning_steps"].setdefault(
+                            step_round, {"round": step_round, "thought": "", "actions": []}
+                        )
+                        step["thought"] += thought_text
                         collected_events["logs"].append({
                             "id": f"thought_{len(collected_events['logs'])}",
                             "log_type": "thought",
                             "content": thought_text,
+                            "round": step_round,
                             "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
                         })
                 elif event_type == 'log' and event_data:
@@ -460,12 +485,31 @@ async def sse_event_generator(
         # 合并已收集的 metadata（如 chapter_id）
         metadata.update(collected_events["metadata"])
         
+        # 🔥 合并正文到思考步骤：每轮 reply = 该轮阶段回复（思考后的过渡文本）
+        steps_map = collected_events["reasoning_steps"]
+        for r, text in collected_events["content_by_round"].items():
+            step = steps_map.setdefault(r, {"round": r, "thought": "", "actions": []})
+            step["reply"] = text
+        for step in steps_map.values():
+            step.setdefault("reply", "")
+        reasoning_steps = sorted(steps_map.values(), key=lambda s: s["round"])
+
+        # 🔥 最终回复 = 最后一个有正文的轮次（阶段回复不混入 content，
+        # 避免呈现为「思考1、思考2、一段混合回复」；阶段回复随 reasoning_steps.reply 展示）
+        final_reply = ""
+        for step in reasoning_steps:
+            if step["reply"]:
+                final_reply = step["reply"]
+        collected_events["content"] = final_reply
+
         project_context.save_chat_message(session_id, {
             "role": "assistant",
             "content": collected_events["content"],
             "timestamp": datetime.now().isoformat(),
             "metadata": metadata,
             "logs": collected_events["logs"],
+            # 🔥 按轮次组织的思考步骤（每轮：思考 + 阶段回复 + 动作决策=阶段性结论）
+            "reasoning_steps": reasoning_steps,
         })
         logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
                    f"{len(collected_events['logs'])} 条日志, "
@@ -580,7 +624,7 @@ async def chat_with_agent(
         return StreamingResponse(
             sse_event_generator(
                 user_input=user_input,
-                user_id=current_user.id,
+                user_id=str(current_user.id),
                 session_id=session_id,
                 context_data=context_data,
                 db=db

@@ -37,7 +37,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    */
   const handleSSEEvent = useCallback((event: AnySSEEvent) => {
     if (event.type === EventType.THOUGHT) {
-      // 🔥 推理过程独立通道：追加到 message.thinking（不混入 content）
+      // 🔥 推理过程独立通道：按 tool loop 轮次（round）累积到 thinkingSteps，
+      // 每轮一段思考；无 round 时归入兜底步骤 0
       const thoughtEvent = event as ThoughtEvent
 
       // ⛔ 消息已完成，忽略后续事件
@@ -61,9 +62,18 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         if (!messageIdRef.current) messageIdRef.current = base.id
         if (!sessionIdRef.current) sessionIdRef.current = base.session_id || ''
         setIsStreaming(true)
+
+        const round = thoughtEvent.round ?? 0
+        const steps = [...(base.thinkingSteps || [])]
+        const idx = steps.findIndex(s => s.round === round)
+        if (idx >= 0) {
+          steps[idx] = { ...steps[idx], content: steps[idx].content + thoughtEvent.content }
+        } else {
+          steps.push({ round, content: thoughtEvent.content })
+        }
         return {
           ...base,
-          thinking: (base.thinking || '') + thoughtEvent.content,
+          thinkingSteps: steps,
         }
       })
       return
@@ -116,23 +126,58 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               metadata: {},
               logs: [],
               debug: [],
+              // 🔥 阶段回复归属到该轮思考步骤
+              thinkingSteps: [
+                { round: contentEvent.round ?? 0, content: '', reply: contentEvent.content },
+              ],
             }
           }
           console.log('[SSE] 📝 Appending content, prev.len=', prev.content.length, '+', contentEvent.content.length)
+          // 🔥 阶段回复按轮次归属：追加到 thinkingSteps[round].reply
+          const steps = [...(prev.thinkingSteps || [])]
+          const round = contentEvent.round ?? 0
+          const idx = steps.findIndex(s => s.round === round)
+          if (contentEvent.content) {
+            if (idx >= 0) {
+              steps[idx] = {
+                ...steps[idx],
+                reply: (steps[idx].reply || '') + contentEvent.content,
+              }
+            } else {
+              steps.push({ round, content: '', reply: contentEvent.content })
+            }
+          }
           return {
             ...prev,
             content: prev.content + contentEvent.content,
+            thinkingSteps: steps,
           }
         })
       }
 
-      // 🔥 处理内嵌的 called_tools（开发者模式展示）
+      // 🔥 处理内嵌的 called_tools（开发者模式展示 + 归属到对应思考步骤的 actions）
       const ctList = contentEvent.called_tools
       if (ctList && ctList.length > 0) {
         setCurrentMessage(prev => {
           if (!prev) return prev  // prev 为 null 无法携带 called_tools，跳过
+          const round = contentEvent.round ?? 0
+          const steps = [...(prev.thinkingSteps || [])]
+          const actions = ctList.map(ct => ({
+            name: String(ct.name || ''),
+            summary: ct.summary ? String(ct.summary) : undefined,
+          }))
+          const idx = steps.findIndex(s => s.round === round)
+          if (idx >= 0) {
+            steps[idx] = {
+              ...steps[idx],
+              actions: [...(steps[idx].actions || []), ...actions],
+            }
+          } else {
+            steps.push({ round, content: '', actions })
+          }
           return {
             ...prev,
+            thinkingSteps: steps,
             called_tools: [
               ...(prev.called_tools || []),
               ...ctList.map(ct => ({
@@ -198,7 +243,18 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           return null
         }
         console.log('[SSE] ✅ DONE handler: completing message, content len=', prev.content.length)
-        const completedMessage: ChatMessage = { ...prev, isStreaming: false }
+        // 🔥 收敛正文为最终回复（最后一个有 reply 的轮次），与后端保存语义一致：
+        // 阶段回复留在 thinkingSteps[].reply，正文区只显示最终结论
+        const steps = prev.thinkingSteps || []
+        let lastReply = ''
+        for (const s of steps) {
+          if (s.reply) lastReply = s.reply
+        }
+        const completedMessage: ChatMessage = {
+          ...prev,
+          isStreaming: false,
+          content: lastReply || prev.content,
+        }
         options.onMessageComplete?.(completedMessage)
         return null
       })

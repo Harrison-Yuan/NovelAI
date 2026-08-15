@@ -24,7 +24,7 @@ from app.langgraph_agent.message_compactor import (
     truncate_tool_result,
 )
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
-from app.langgraph_agent.trajectory_recorder import set_current_recorder
+from app.langgraph_agent.event_log import set_current_event_log
 from app.tools.loop_guard import set_current_guard, LoopGuardState
 from app.core.logging_config import get_logger
 
@@ -239,23 +239,23 @@ def _sanitize_messages_for_api(messages: List[Any]) -> List[Any]:
     return sanitized
 
 
-def _get_trajectory_recorder():
-    """惰性获取轨迹记录器（基于当前项目路径；未打开项目时返回 None）
+def _get_session_event_log(session_id: str):
+    """惰性获取会话事件流（基于当前项目路径；未打开项目时返回 None）
 
-    每次 agent_node 调用创建一个新轨迹文件，对应一次对话轮次的完整执行档案。
+    🔥 事件流是会话的唯一事实源（对齐 dsh「模型可见即已记录」）：
+    LLM 请求/响应、工具调用、对话消息、轮次边界全部追加到
+    events/{session_id}.jsonl，conversation_history / trajectory 均为派生视图。
     """
     try:
         from app.services.project.project_context import project_context
-        from app.services.summary.storage_config import StorageConfig
-        from app.langgraph_agent.trajectory_recorder import TrajectoryRecorder
+        from app.langgraph_agent.event_log import open_session_event_log
 
         pp = project_context.get_project_path()
         if not pp:
             return None
-        traj_dir = StorageConfig.get_project_storage_dir(pp) / "agent" / "trajectories"
-        return TrajectoryRecorder(traj_dir)
+        return open_session_event_log(pp, session_id)
     except Exception as e:
-        logger.debug(f"轨迹记录器初始化失败: {e}")
+        logger.debug(f"会话事件流初始化失败: {e}")
         return None
 
 
@@ -703,18 +703,29 @@ async def agent_node(state: AgentState, runtime,
     logger.info(f"🤖 Agent 模型: {model}")
     llm = get_llm_provider(model)
 
-    # 🔥 轨迹记录（对齐 trae-agent TrajectoryRecorder）：会话级生命周期由本节点管理，
-    # LLM 交互记录已下沉到 LLM 客户端层（deepseek._record_llm_interaction），
-    # 工具执行步骤已下沉到 registry.execute() 统一埋点——set_current_recorder 注册会话上下文，
-    # 下游各层通过 contextvars 自动获取并记录，agent_node 不再逐条埋点。
-    recorder = _get_trajectory_recorder()
-    set_current_recorder(recorder)
-    if recorder:
-        recorder.start_recording(session_id, user_input, model=model)
+    # 🔥 会话运行上下文（统一生命周期，对齐 dsh Context）：
+    # 优先复用 runtime 传入的 RunContext（event_log/loop_guard 已绑定 contextvar）；
+    # 独立调用（测试 / 未来 subagent 直调）时自建并手动清理。
+    # LLM 交互（llm/request + llm/response）由 LLM 客户端层统一埋点，
+    # 工具执行（tool/call + tool/result）由 registry.execute 统一埋点，
+    # 本节点只记录轮次生命周期（turn/start）。对话消息（user/assistant）
+    # 由 ws_agent → project_context 统一写入事件流，不重复记录。
+    # 轨迹（trajectory）作为事件流的派生视图，不再维护独立轨迹文件。
+    from app.langgraph_agent.run_context import get_run_context
 
-    # 🔥 循环守卫（重复工具调用检测）：会话级生命周期由本节点管理，
-    # registry.execute 层通过 contextvars 自动获取并计数，结束必须置 None 防泄漏。
-    set_current_guard(LoopGuardState())
+    ctx = get_run_context()
+    _owns_ctx = False
+    if ctx is not None:
+        event_log = ctx.event_log
+        # loop_guard 已由 RunContext.__aenter__ 绑定，无需重复设置
+    else:
+        event_log = _get_session_event_log(session_id)
+        set_current_event_log(event_log)
+        set_current_guard(LoopGuardState())
+        _owns_ctx = True
+
+    if event_log:
+        event_log.record_turn_start(user_input, model=model)
 
     # 构建消息
     static_system = _build_system_prompt(state)
@@ -834,16 +845,17 @@ async def agent_node(state: AgentState, runtime,
                     reasoning_buffer += reasoning_text
                     # 仅当累积到较大阈值时 flush（保证流式实时性，同时避免碎片化）
                     if len(reasoning_buffer) >= REASONING_FLUSH_CHARS:
-                        await push_thought(reasoning_buffer, is_streaming=True)
+                        await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
                         reasoning_buffer = ""
                 elif chunk.startswith("#content"):
                     # content 开始 → flush 剩余推理文本（独立 thought 通道）
                     if reasoning_buffer:
-                        await push_thought(reasoning_buffer, is_streaming=True)
+                        await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
                         reasoning_buffer = ""
                     # 🔥 流式推送正文 chunk（此前攒到 round_content 不推 → 非流式）。
                     # 工具轮次的过渡文本与最终回答均实时逐字推送（对齐 Claude Code）。
-                    await push_content(chunk[8:], is_streaming=True)
+                    # round 归属到本轮思考步骤：前端可展示「思考 → 阶段回复」交错节奏。
+                    await push_content(chunk[8:], is_streaming=True, round=round_num + 1)
 
             if get_cancellation_manager().is_cancelled(session_id):
                 logger.info(f"⏹️ 本轮已取消: session={session_id}")
@@ -857,12 +869,12 @@ async def agent_node(state: AgentState, runtime,
             if isinstance(e, httpx.HTTPStatusError):
                 logger.error(f"   API 响应: {(e.response.text or '')[:500]}")
             await push_content(f"\n❌ 处理失败: {e}\n")
-            if recorder:
-                recorder.finalize_recording(
-                    success=False, final_result=f"处理失败: {e}", tool_call_count=tool_calls_made
-                )
-            set_current_recorder(None)
-            set_current_guard(None)
+            if event_log:
+                event_log.record_turn_end(status="failed", final_output=f"处理失败: {e}")
+            if _owns_ctx:
+                # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
+                set_current_event_log(None)
+                set_current_guard(None)
             return update_core(state, final_output=f"处理失败: {e}", status="failed",
                               conversation_history=list(conversation_history) + [{"role": "user", "content": user_input}])
 
@@ -1106,14 +1118,15 @@ async def agent_node(state: AgentState, runtime,
         # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         store.append({"role": "assistant", "content": clean_text})
-        # 补发 called_tools（工具日志，前端开发者模式）
+        # 补发 called_tools（工具日志，前端开发者模式；round 归属到本思考步骤）
         if tool_calls_log:
             _called_tools_data = [
                 {"name": tc["name"], "args": tc["args"],
                  "success": tc["success"], "summary": tc["summary"]}
                 for tc in tool_calls_log
             ]
-            await push_content("", is_streaming=False, called_tools=_called_tools_data)
+            await push_content("", is_streaming=False, called_tools=_called_tools_data,
+                               round=round_num + 1)
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
@@ -1143,16 +1156,16 @@ async def agent_node(state: AgentState, runtime,
             async for chunk in stream:
                 if chunk.startswith("#content"):
                     if _reasoning_buf:
-                        await push_thought(_reasoning_buf)
+                        await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
                         _reasoning_buf = ""
-                    await push_content(chunk[8:], is_streaming=True)
+                    await push_content(chunk[8:], is_streaming=True, round=MAX_TOOL_ROUNDS + 1)
                 elif chunk.startswith("#reasoning"):
                     _reasoning_buf += chunk[10:]
                     if len(_reasoning_buf) >= REASONING_FLUSH_CHARS:
-                        await push_thought(_reasoning_buf)
+                        await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
                         _reasoning_buf = ""
             if _reasoning_buf:
-                await push_thought(_reasoning_buf)
+                await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
             response = llm._stream_result
             final_output = response.content if hasattr(response, 'content') else str(response)
             # 🔥 轮次耗尽响应同样 append → 进入 conversation_history，
@@ -1165,13 +1178,16 @@ async def agent_node(state: AgentState, runtime,
 
     logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
 
-    # 🔥 轨迹：结束记录（成功/部分完成均记录，供事后回放调试）
-    if recorder:
-        recorder.finalize_recording(
-            success=True, final_result=final_output, tool_call_count=tool_calls_made
-        )
-    set_current_recorder(None)
-    set_current_guard(None)
+    # 🔥 会话事件流：记录轮次结束（status/final_output）。
+    # 对话消息（assistant）由 ws_agent → project_context 统一写入事件流，
+    # 这里只补轮次生命周期，不重复记录 assistant/message。
+    if event_log:
+        event_log.record_turn_end(status="completed", final_output=final_output)
+
+    if _owns_ctx:
+        # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
+        set_current_event_log(None)
+        set_current_guard(None)
 
     # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
     if _wrote_chapter and final_output:

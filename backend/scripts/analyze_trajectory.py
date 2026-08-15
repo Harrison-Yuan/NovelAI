@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """轨迹分析脚本 — Lakeview 轻量版（对齐 trae-agent lake_view 的语义标签思想）
 
-读取 TrajectoryRecorder 落盘的轨迹 JSON，输出人类可读的执行报告：
+读取 Agent 会话事件流（.novelai/agent/events/{session_id}.jsonl），
+派生轨迹后输出人类可读的执行报告；兼容旧轨迹 JSON 文件。
+
+事件流是唯一事实源（对齐 dsh「模型可见即已记录」）：
+- 会话事件流 append-only 落盘，trajectory 是其派生视图
+- LLM 请求/响应、工具调用、对话消息全部可从事件流重建
+
+功能：
 1. 概要：session / 模型 / 成败 / 耗时 / token
 2. 步骤时间线：LLM 决策链 + 工具执行交错，带规则语义标签
 3. 工具统计：调用次数 / 失败清单 / 耗时 TOP
@@ -11,7 +18,7 @@
 此处以工具名映射等价标签，避免每次分析产生额外 API 成本。
 
 用法：
-    python scripts/analyze_trajectory.py <trajectory.json> [--timeline N]
+    python scripts/analyze_trajectory.py <events.jsonl | trajectory.json> [--timeline N]
 """
 import sys
 import json
@@ -42,6 +49,18 @@ TOOL_TAGS = {
 
 
 def load_trajectory(path: Path) -> dict:
+    """加载轨迹数据：事件流（.jsonl）派生 / 旧轨迹 JSON 兼容"""
+    # 事件流：每行一条事件 → 派生 trajectory
+    first_line = path.read_text(encoding="utf-8").splitlines()
+    if first_line and first_line[0].strip():
+        try:
+            first = json.loads(first_line[0])
+            if isinstance(first, dict) and "type" in first:
+                from app.langgraph_agent.event_log import SessionEventLog
+                return SessionEventLog(path, path.stem).trajectory()
+        except json.JSONDecodeError:
+            pass
+    # 旧轨迹 JSON 文件（历史数据兼容）
     return json.loads(path.read_text(encoding="utf-8"))
 
 

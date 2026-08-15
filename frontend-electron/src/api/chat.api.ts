@@ -81,6 +81,14 @@ export interface ChatHistoryMessage {
   tool_calls?: any[]
   internal_thoughts?: any[]
   stream_records?: any[]
+
+  // 🔥 按轮次组织的思考步骤（后端保存，每轮思考 + 阶段回复 + 该轮动作决策=阶段性结论）
+  reasoning_steps?: Array<{
+    round: number
+    thought: string
+    reply?: string
+    actions?: Array<{ name: string; summary?: string }>
+  }>
 }
 
 export interface ChatHistoryResponse {

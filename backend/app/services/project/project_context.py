@@ -213,10 +213,10 @@ class ProjectContext:
     
     def save_chat_message(self, session_id: str, message: Dict):
         """
-        保存对话消息（按会话ID）
-        
+        保存对话消息（按会话ID）→ 会话事件流（append-only，唯一事实源）
+
         支持保存结构化数据（计划、子代理日志、工具调用等）
-        
+
         Args:
             session_id: 会话ID
             message: 消息内容，支持以下字段：
@@ -229,189 +229,95 @@ class ProjectContext:
                 - taskReviewRequest: 任务审核请求（可选）
         """
         logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
-        
+
         if not self.is_project_open():
             logger.warning(f"⚠️ 项目未打开,无法保存消息")
             return
-        
-        chat_dir = self.get_chat_history_dir()
-        if not chat_dir:
-            logger.warning(f"⚠️ 无法获取chat_history目录")
-            return
-        
-        logger.info(f"📂 chat_history目录: {chat_dir}")
-        
-        # 确保目录存在
-        chat_dir.mkdir(parents=True, exist_ok=True)
-        
-        # 按会话ID保存
-        session_file = chat_dir / f"{session_id}.json"
-        logger.info(f"💾 会话文件路径: {session_file}")
-        
-        # 读取已有消息
-        is_new_session = not session_file.exists()
-        session_data = {
-            "session_id": session_id,
-            "created_at": datetime.now().isoformat(),
-            "updated_at": datetime.now().isoformat(),
-            "messages": []
-        }
-        
-        if not is_new_session:
-            with open(session_file, 'r', encoding='utf-8') as f:
-                session_data = json.load(f)
-            logger.info(f"📖 读取已有会话,当前消息数: {len(session_data.get('messages', []))}")
-        else:
-            logger.info(f"🆕 创建新会话")
-        
-        # 🔥 添加新消息（保留所有结构化数据）
-        full_message = {
-            **message,
-            "timestamp": datetime.now().isoformat()
-        }
-        
-        session_data["messages"].append(full_message)
-        session_data["updated_at"] = datetime.now().isoformat()
-        
-        # 如果是第一条用户消息且没有标题，生成标题
-        if is_new_session and message.get("role") == "user" and not session_data.get("title"):
-            title = self._generate_simple_title(message.get("content", ""))
-            session_data["title"] = title
-            logger.info(f"📝 为新会话生成标题: {title}")
-        
-        # 保存
-        with open(session_file, 'w', encoding='utf-8') as f:
-            json.dump(session_data, f, ensure_ascii=False, indent=2)
-        
-        # 🔥 记录保存的数据结构
-        saved_keys = list(full_message.keys())
-        logger.info(f"✅ 消息已保存: {session_file}, 总消息数: {len(session_data['messages'])}")
-        logger.info(f"   保存的字段: {saved_keys}")
-    
-    
+
+        from app.langgraph_agent.event_log import open_session_event_log
+        event_log = open_session_event_log(self._current_project_path, session_id)
+
+        role = message.get("role", "user")
+        content = message.get("content", "")
+        # 保留全部结构化字段（metadata/logs/debug/inline_results/taskReviewRequest 等）
+        # timestamp 由事件流统一管理（append 自动打 ts，conversation 视图派生），调用方传入会与签名冲突
+        extra = {k: v for k, v in message.items() if k not in ("role", "content", "timestamp")}
+        event_log.record_chat_message(role, content, **extra)
+
+        # 🔥 标题：第一条 user 消息时生成（事件流派生 session_meta 判断）
+        meta = event_log.session_meta()
+        if role == "user" and not meta.get("title"):
+            title = self._generate_simple_title(content)
+            if title:
+                event_log.record_session_title(title)
+                logger.info(f"📝 为新会话生成标题: {title}")
+
+        logger.info(f"✅ 消息已写入事件流: {event_log.path}, role={role}")
+
     def get_chat_history(self, session_id: str) -> Dict:
         """
-        获取对话历史（按会话ID）
-        
+        获取对话历史（按会话ID）→ 事件流派生（唯一事实源）
+
         Args:
             session_id: 会话ID
-            
+
         Returns:
             会话数据（包含messages列表）
         """
         if not self.is_project_open():
             return {"session_id": session_id, "messages": []}
-        
-        chat_dir = self.get_chat_history_dir()
-        if not chat_dir:
+
+        from app.langgraph_agent.event_log import open_session_event_log
+        event_log = open_session_event_log(self._current_project_path, session_id)
+
+        if not event_log.path.exists():
             return {"session_id": session_id, "messages": []}
-        
-        session_file = chat_dir / f"{session_id}.json"
-        
-        if not session_file.exists():
-            return {"session_id": session_id, "messages": []}
-        
-        try:
-            with open(session_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            logger.error(f"❌ 读取对话历史失败: {e}")
-            return {"session_id": session_id, "messages": []}
-    
-    def save_chat_history_full(self, session_id: str, messages: list):
-        """
-        完整覆盖会话历史（用于压缩后重写）
-        
-        Args:
-            session_id: 会话ID
-            messages: 完整的消息列表
-        """
-        if not self.is_project_open():
-            logger.warning(f"⚠️ 项目未打开,无法保存消息")
-            return
-        
-        chat_dir = self.get_chat_history_dir()
-        if not chat_dir:
-            logger.warning(f"⚠️ 无法获取chat_history目录")
-            return
-        
-        # 确保目录存在
-        chat_dir.mkdir(parents=True, exist_ok=True)
-        
-        session_file = chat_dir / f"{session_id}.json"
-        
-        # 读取已有会话元数据
-        session_data = {
+
+        meta = event_log.session_meta()
+        return {
             "session_id": session_id,
-            "created_at": datetime.now().isoformat(),
-            "updated_at": datetime.now().isoformat(),
-            "messages": []
+            "created_at": meta["created_at"],
+            "updated_at": meta["updated_at"],
+            "title": meta["title"],
+            "messages": event_log.conversation(),
         }
-        
-        if session_file.exists():
-            try:
-                with open(session_file, 'r', encoding='utf-8') as f:
-                    old_data = json.load(f)
-                    session_data["created_at"] = old_data.get("created_at", session_data["created_at"])
-                    session_data["title"] = old_data.get("title")
-            except Exception:
-                pass
-        
-        # 覆盖消息列表
-        session_data["messages"] = messages
-        session_data["updated_at"] = datetime.now().isoformat()
-        
-        # 保存
-        with open(session_file, 'w', encoding='utf-8') as f:
-            json.dump(session_data, f, ensure_ascii=False, indent=2)
-        
-        logger.info(f"💾 会话历史已完整覆盖: {session_id}, 消息数: {len(messages)}")
-    
+
     def list_chat_sessions(self) -> list:
         """
-        列出所有会话
-        
+        列出所有会话 → 扫描事件流目录（唯一事实源）
+
         Returns:
             会话列表（包含session_id, title, created_at, updated_at, message_count）
         """
         if not self.is_project_open():
             return []
-        
-        chat_dir = self.get_chat_history_dir()
-        if not chat_dir or not chat_dir.exists():
-            return []
-        
+
+        from app.langgraph_agent.event_log import SessionEventLog
+        events_dir = StorageConfig.get_project_storage_dir(self._current_project_path) / "agent" / "events"
+
         sessions = []
-        for session_file in chat_dir.glob("*.json"):
-            try:
-                with open(session_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+        if events_dir.exists():
+            for session_file in events_dir.glob("*.jsonl"):
+                try:
+                    event_log = SessionEventLog(session_file, session_file.stem)
+                    meta = event_log.session_meta()
+                    if not meta.get("created_at"):
+                        continue
                     sessions.append({
-                        "session_id": data.get("session_id", session_file.stem),
-                        "title": data.get("title", "新对话"),  # 添加标题字段
-                        "created_at": data.get("created_at", ""),
-                        "updated_at": data.get("updated_at", ""),
-                        "message_count": len(data.get("messages", []))
+                        "session_id": meta["session_id"],
+                        "title": meta["title"] or "新对话",
+                        "created_at": meta["created_at"],
+                        "updated_at": meta["updated_at"],
+                        "message_count": meta["message_count"],
                     })
-            except Exception as e:
-                logger.error(f"❌ 读取会话失败: {session_file}, {e}")
-        
+                except Exception as e:
+                    logger.error(f"❌ 读取事件流会话失败: {session_file}, {e}")
+
         # 按更新时间倒序排列
         sessions.sort(key=lambda x: x["updated_at"], reverse=True)
-        
-        # 🔥 去重：确保session_id唯一
-        seen_ids = set()
-        unique_sessions = []
-        for session in sessions:
-            session_id = session["session_id"]
-            if session_id not in seen_ids:
-                seen_ids.add(session_id)
-                unique_sessions.append(session)
-            else:
-                logger.warning(f"⚠️ 发现重复的session_id: {session_id}，已跳过")
-        
-        return unique_sessions
-    
+
+        return sessions
+
     def _generate_simple_title(self, first_message: str) -> str:
         """
         根据第一条消息生成简单标题

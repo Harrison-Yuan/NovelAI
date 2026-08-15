@@ -18,6 +18,7 @@ import {
   SSEConnectionState,
   EventType
 } from '@/types/sse.types'
+import { useAuthStore } from '@/stores/auth.store'
 
 export class SSEClient {
   private eventSource: EventSource | null = null
@@ -212,7 +213,11 @@ export function connectToChatSSE(
   options: Omit<SSEConnectionOptions, 'onConnect' | 'onDisconnect'>
 ): SSEClient {
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
-  const token = localStorage.getItem('authToken') || localStorage.getItem('token')
+  // 桌面端 access token 仅存于 zustand store（内存）；localStorage 仅兼容旧版本
+  const token =
+    useAuthStore.getState().token ||
+    localStorage.getItem('authToken') ||
+    localStorage.getItem('token')
 
   // 构造 URL（使用 POST 请求体，所以这里只是端点）
   const url = `${API_BASE_URL}/api/ws-agent/chat`

@@ -118,12 +118,15 @@ class ChapterRegistrySync:
                 logger.info(f"📂 发现 {len(orphans)} 个孤立文件，开始同步...")
                 self._sync_orphan_files(orphans)
             
-            # 5. 🔥 清理 registry 中文件不存在的条目（防止 total_chapters 膨胀）
+            # 5. 检查缺失文件（统计用）
+            missing_files = self.validator.check_missing_files()
+            
+            # 6. 🔥 清理 registry 中文件不存在的条目（防止 total_chapters 膨胀）
             cleaned = self._prune_missing_entries()
             if cleaned > 0:
                 logger.info(f"🧹 清理了 {cleaned} 个文件系统中已不存在的 registry 条目")
             
-            # 6. 如果提供了数据库会话，同步数据库
+            # 7. 如果提供了数据库会话，同步数据库
             if db and work_id:
                 logger.info("🔄 同步数据库信息...")
                 self.builder.sync_from_database(db, work_id)
@@ -135,7 +138,7 @@ class ChapterRegistrySync:
                 "success": True,
                 "total_chapters": self.registry.get_total_chapters(),
                 "orphans_found": len(orphans),
-                "missing_files": len(missing)
+                "missing_files": len(missing_files)
             }
         
         except Exception as e:

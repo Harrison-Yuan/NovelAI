@@ -132,13 +132,20 @@ export const useNovelStore = create<NovelState>()(
 
         setCurrentNovel: (novel) => {
           if (novel) {
-            const { openedNovels } = get()
+            const { openedNovels, currentChapter } = get()
             if (!openedNovels.find(n => n.id === novel.id)) {
               set({ openedNovels: [...openedNovels, novel] })
             }
-            set({ currentNovel: novel, currentView: 'editor' })
+            // 🔥 切换项目时校验当前章节是否属于新项目；否则清空，避免跨项目恢复失效章节 id 触发 404
+            const chapterStillValid =
+              currentChapter && novel.chapters.some(ch => ch.id === currentChapter.id)
+            set({
+              currentNovel: novel,
+              currentView: 'editor',
+              currentChapter: chapterStillValid ? currentChapter : null,
+            })
           } else {
-            set({ currentNovel: null })
+            set({ currentNovel: null, currentChapter: null })
           }
         },
 
