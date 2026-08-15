@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, safeStorage } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
 
@@ -319,6 +319,54 @@ ipcMain.handle('dialog:openDirectory', async () => {
       filePaths: [],
       error: error.message
     }
+  }
+})
+
+// ==================== 认证令牌安全存储（safeStorage 加密）====================
+// refresh token 明文不进 localStorage，由主进程加密持久化到用户数据目录，
+// 渲染进程只能通过 IPC 存取，XSS 无法窃取明文。
+
+const refreshTokenFile = () => path.join(app.getPath('userData'), 'auth', 'refresh_token.bin')
+
+ipcMain.handle('auth:saveRefreshToken', async (_event, token) => {
+  try {
+    const filePath = refreshTokenFile()
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    if (!token) {
+      await fs.writeFile(filePath, Buffer.alloc(0))
+      return { success: true }
+    }
+    if (safeStorage.isEncryptionAvailable()) {
+      await fs.writeFile(filePath, safeStorage.encryptString(token))
+    } else {
+      // Linux 无 keyring 等场景降级为明文（仍在用户私有目录，优于 localStorage）
+      await fs.writeFile(filePath, Buffer.from(token, 'utf8'))
+    }
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:getRefreshToken', async () => {
+  try {
+    const data = await fs.readFile(refreshTokenFile())
+    if (!data || data.length === 0) return { success: true, token: null }
+    const token = safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(data)
+      : data.toString('utf8')
+    return { success: true, token }
+  } catch (error) {
+    return { success: false, token: null, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:clearRefreshToken', async () => {
+  try {
+    await fs.writeFile(refreshTokenFile(), Buffer.alloc(0))
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error.message }
   }
 })
 

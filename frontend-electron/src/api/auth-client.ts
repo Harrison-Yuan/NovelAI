@@ -84,41 +84,9 @@ authClient.interceptors.response.use(
     if (error.response) {
       switch (error.response.status) {
         case 401:
-          // 检查是否是旧格式token错误（需要重新登录获取新格式token）
-          // 调试：打印完整的错误信息
-          if (import.meta.env.DEV) {
-            console.log('🔍 401错误详情 (auth-client):', {
-              backendMessage,
-              errorData,
-              fullResponse: error.response?.data
-            })
-          }
-
-          const isOldTokenFormat = backendMessage && (
-            backendMessage.includes('Token格式已过期') ||
-            backendMessage.includes('重新登录获取新格式') ||
-            backendMessage.includes('用户ID为6位UUID') ||
-            backendMessage.includes('格式已过期')
-          )
-
-          if (isOldTokenFormat) {
-            // 旧格式token，自动清除并提示重新登录
-            console.warn('🔒 检测到旧格式token，自动清除并提示重新登录', { backendMessage })
-            const { useAuthStore } = await import('@/stores/auth.store')
-            const clearAuth = useAuthStore.getState().clearAuth
-            clearAuth()
-            // 强制清除所有可能的存储
-            localStorage.removeItem('authToken')
-            localStorage.removeItem('auth-storage')
-            localStorage.removeItem('user')
-            // 等待一下确保清除完成
-            await new Promise(resolve => setTimeout(resolve, 100))
-            toast.error('Token格式已过期，请重新登录获取新格式的token')
-          } else {
-            // 其他401错误，显示错误提示但不自动清除
-            console.error('🔒 未授权，显示错误提示', { backendMessage })
-            toast.error(backendMessage || '登录已过期，请重新登录')
-          }
+          // 认证接口（登录/注册等）的 401 即凭据错误，直接提示，无需刷新
+          console.error('🔒 未授权，显示错误提示', { backendMessage })
+          toast.error(backendMessage || '登录已过期，请重新登录')
           break
         case 403:
           toast.error(backendMessage || '没有权限访问该资源')

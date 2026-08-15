@@ -41,5 +41,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // 列出目录
     list: (options) => ipcRenderer.invoke('file:list', options),
   },
+  
+  // ==================== 认证令牌安全存储（主进程 safeStorage 加密）====================
+  auth: {
+    saveRefreshToken: (token) => ipcRenderer.invoke('auth:saveRefreshToken', token),
+    getRefreshToken: () => ipcRenderer.invoke('auth:getRefreshToken'),
+    clearRefreshToken: () => ipcRenderer.invoke('auth:clearRefreshToken'),
+  },
 })
 

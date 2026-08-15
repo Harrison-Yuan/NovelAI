@@ -1,18 +1,16 @@
 /**
- * Token 定时刷新调度器
- * 
- * 功能：
- * 1. 在 refresh_token 过期前主动刷新
- * 2. 用户活跃时自动续期
- * 3. 避免用户遇到 401 错误
+ * Token 定时刷新调度器（自建标准 JWT 认证）
+ *
+ * access token 有效期 60 分钟，本调度器每 20 分钟静默刷新一次
+ * （rotation 换发新 refresh token 并写回主进程安全存储），
+ * 确保 access token 不过期、用户不遇到 401。
  */
 
 import { tokenRefreshManager } from './tokenRefreshManager'
 
 class TokenScheduler {
     private refreshTimer: NodeJS.Timeout | null = null
-    private readonly REFRESH_INTERVAL = 6 * 24 * 60 * 60 * 1000 // 6 天（在 7 天过期前刷新）
-    private readonly CHECK_INTERVAL = 60 * 60 * 1000 // 每小时检查一次
+    private readonly REFRESH_INTERVAL = 20 * 60 * 1000 // 20 分钟（access 60min，提前刷新）
 
     /**
      * 启动定时刷新
@@ -28,10 +26,10 @@ class TokenScheduler {
         // 立即检查一次
         this.checkAndRefresh()
 
-        // 每小时检查一次
+        // 每 20 分钟刷新一次
         this.refreshTimer = setInterval(() => {
             this.checkAndRefresh()
-        }, this.CHECK_INTERVAL)
+        }, this.REFRESH_INTERVAL)
     }
 
     /**
@@ -50,67 +48,30 @@ class TokenScheduler {
      */
     private async checkAndRefresh() {
         try {
-            // 检查是否有 refresh_token
-            const refreshToken = localStorage.getItem('refreshToken')
+            // 从主进程安全存储读取 refresh token（不落 localStorage）
+            const { tokenSecureStore } = await import('./tokenSecureStore')
+            const refreshToken = await tokenSecureStore.get()
             if (!refreshToken) {
-                console.log('⚠️ 没有 refresh_token，跳过定时刷新')
+                console.log('⚠️ 没有 refresh token，跳过定时刷新')
                 return
             }
 
             // 检查是否已登录
             const { useAuthStore } = await import('@/stores/auth.store')
-            const isAuthenticated = useAuthStore.getState().isAuthenticated()
-
-            if (!isAuthenticated) {
+            if (!useAuthStore.getState().isAuthenticated()) {
                 console.log('⚠️ 用户未登录，跳过定时刷新')
                 this.stopAutoRefresh()
                 return
             }
 
-            // 检查 Token 是否需要刷新
-            if (this.shouldRefreshToken()) {
-                console.log('🔄 开始定时刷新 Token...')
-
-                await tokenRefreshManager.refreshToken()
-
-                console.log('✅ 定时刷新成功')
-            } else {
-                console.log('ℹ️ Token 仍然有效，无需刷新')
-            }
+            console.log('🔄 开始定时刷新 Token...')
+            await tokenRefreshManager.refreshToken()
+            console.log('✅ 定时刷新成功')
         } catch (error) {
-            console.error('❌ 定时刷新失败:', error)
-
-            // 刷新失败，停止定时器
-            this.stopAutoRefresh()
+            // 刷新失败不停止调度（access token 可能仍有效）；
+            // 真正的会话失效由 401 拦截器统一处理
+            console.warn('⚠️ 定时刷新失败（继续等待下次）:', error)
         }
-    }
-
-    /**
-     * 判断是否需要刷新 Token
-     * 
-     * 策略：如果距离上次刷新超过 6 天，则刷新
-     */
-    private shouldRefreshToken(): boolean {
-        const lastRefreshTime = localStorage.getItem('lastTokenRefresh')
-
-        if (!lastRefreshTime) {
-            // 没有记录，需要刷新
-            return true
-        }
-
-        const lastRefresh = new Date(lastRefreshTime).getTime()
-        const now = Date.now()
-        const timeSinceLastRefresh = now - lastRefresh
-
-        // 如果距离上次刷新超过 6 天，则刷新
-        return timeSinceLastRefresh >= this.REFRESH_INTERVAL
-    }
-
-    /**
-     * 记录刷新时间
-     */
-    recordRefreshTime() {
-        localStorage.setItem('lastTokenRefresh', new Date().toISOString())
     }
 }
 

@@ -17,7 +17,6 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { OAuthCallback } from './pages/OAuthCallback'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FileText } from 'lucide-react'
@@ -39,19 +38,33 @@ function App() {
   } = useNovelStore()
   const { token } = useAuthStore()
 
-  // 检查是否是 OAuth 回调
-  const [isOAuthCallback, setIsOAuthCallback] = useState(false)
-
+  // 🔥 启动时静默恢复会话：用主进程加密存储的 refresh token 换发 access token
   useEffect(() => {
-    // 检测 URL 中是否有 OAuth 回调参数
-    const urlParams = new URLSearchParams(window.location.search)
-    const code = urlParams.get('code')
-    const state = urlParams.get('state')
+    const restoreSession = async () => {
+      try {
+        const { tokenSecureStore } = await import('@/utils/tokenSecureStore')
+        const refreshToken = await tokenSecureStore.get()
+        if (!refreshToken) return
 
-    if (code && state) {
-      console.log('🔐 检测到 OAuth 回调')
-      setIsOAuthCallback(true)
+        const { authApi } = await import('@/api/auth.api')
+        const { useAuthStore } = await import('@/stores/auth.store')
+        const data = await authApi.refresh(refreshToken)
+        useAuthStore.getState().setAuth(
+          data.access_token,
+          data.user.id,
+          data.user.name || '',
+          data.user.email || '',
+          data.refresh_token
+        )
+        console.log('✅ 会话已静默恢复')
+      } catch {
+        // refresh token 失效（过期/吊销）：清除本地凭证
+        const { tokenSecureStore } = await import('@/utils/tokenSecureStore')
+        await tokenSecureStore.clear()
+        console.warn('⚠️ 会话恢复失败，已清除本地凭证')
+      }
     }
+    restoreSession()
   }, [])
 
   // 右侧工具栏状态
@@ -326,10 +339,6 @@ function App() {
   }, [isEditing])
 
   // 如果是 OAuth 回调，显示回调处理页面
-  if (isOAuthCallback) {
-    return <OAuthCallback />
-  }
-
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">
       {/* Toast 提示容器 */}

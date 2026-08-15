@@ -1,11 +1,8 @@
 import authClient from './auth-client'
 
 /**
- * 统一的用户认证 API
- * 所有认证相关的接口都在这里定义
- * 
- * 注意：所有认证接口统一通过 backend 服务访问（端口 8888）
- * backend 会将请求转发到 auth-service（端口 8887）
+ * 统一的用户认证 API（自建标准 JWT 认证）
+ * 所有认证接口直接调用 backend（8888）的 /api/auth/*
  */
 
 export interface LoginRequest {
@@ -13,24 +10,25 @@ export interface LoginRequest {
   password: string
 }
 
-export interface LoginResponse {
-  access_token: string
-  user: {
-    id: number
-    email: string
-    name?: string
-  }
-}
-
 export interface RegisterRequest {
   email: string
   password: string
-  code: string  // 验证码
-  name: string  // 用户名
+  name: string
 }
 
-export interface ForgotPasswordRequest {
+export interface AuthUser {
+  id: number
   email: string
+  name?: string
+  is_admin?: boolean
+}
+
+export interface AuthData {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+  user: AuthUser
 }
 
 export interface ApiResponse<T = any> {
@@ -47,126 +45,57 @@ export const authApi = {
   /**
    * 登录
    */
-  async login(data: LoginRequest): Promise<LoginResponse> {
-    const response = await authClient.post<ApiResponse<LoginResponse>>(
-      '/api/users/login',
-      data
-    )
-
-    if (!response.data.success) {
+  async login(data: LoginRequest): Promise<AuthData> {
+    const response = await authClient.post<ApiResponse<AuthData>>('/api/auth/login', data)
+    if (!response.data.success || !response.data.data) {
       throw new Error(response.data.message || '登录失败')
     }
-
-    return response.data.data!
+    return response.data.data
   },
 
   /**
    * 注册
    */
-  async register(data: RegisterRequest): Promise<void> {
-    const response = await authClient.post<ApiResponse>(
-      '/api/users/register',
-      data
-    )
-
-    if (!response.data.success) {
+  async register(data: RegisterRequest): Promise<AuthData> {
+    const response = await authClient.post<ApiResponse<AuthData>>('/api/auth/register', data)
+    if (!response.data.success || !response.data.data) {
       throw new Error(response.data.message || '注册失败')
     }
+    return response.data.data
   },
 
   /**
-   * 忘记密码
+   * 刷新 token（返回新 token 对）
    */
-  async forgotPassword(data: ForgotPasswordRequest): Promise<void> {
-    const response = await authClient.post<ApiResponse>(
-      '/api/users/forgot-password',
-      data
-    )
+  async refresh(refreshToken: string): Promise<AuthData> {
+    const response = await authClient.post<ApiResponse<AuthData>>('/api/auth/refresh', {
+      refresh_token: refreshToken,
+    })
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '刷新失败')
+    }
+    return response.data.data
+  },
 
-    if (!response.data.success) {
-      throw new Error(response.data.message || '请求失败')
+  /**
+   * 登出（吊销 refresh token）
+   */
+  async logout(refreshToken: string): Promise<void> {
+    try {
+      await authClient.post<ApiResponse>('/api/auth/logout', { refresh_token: refreshToken })
+    } catch {
+      // 登出失败不阻断本地清理
     }
   },
 
   /**
    * 获取当前用户信息
    */
-  async getCurrentUser(): Promise<any> {
-    const response = await authClient.get<ApiResponse>(
-      '/api/users/me'
-    )
-
+  async getCurrentUser(): Promise<AuthUser> {
+    const response = await authClient.get<ApiResponse<AuthUser>>('/api/auth/me')
     if (!response.data.success) {
       throw new Error(response.data.message || '获取用户信息失败')
     }
-
-    return response.data.data
-  },
-
-  /**
-   * 发送验证码
-   */
-  async sendVerificationCode(email: string): Promise<{ email: string; message: string }> {
-    const response = await authClient.post<ApiResponse<{ email: string }>>(
-      '/api/users/verify-email',
-      { email }
-    )
-
-    if (!response.data.success) {
-      throw new Error(response.data.message || '发送验证码失败')
-    }
-
-    return {
-      email: response.data.data?.email || email,
-      message: response.data.message || '验证码已发送'
-    }
-  },
-
-  /**
-   * 登出（只清理本地数据，不调用后端接口）
-   */
-  async logout(): Promise<void> {
-    // 不再调用后端接口，直接在调用处清理本地数据
-  },
-
-  /**
-   * 微信登录：创建二维码
-   */
-  async createWeChatQRCode(): Promise<{ session_id: string; qr_token: string; qr_code_url: string; expires_in: number }> {
-    const response = await authClient.post<ApiResponse<{
-      session_id: string
-      qr_token: string
-      qr_code_url: string
-      expires_in: number
-    }>>('/api/users/wechat/qrcode')
-
-    if (!response.data.success) {
-      throw new Error(response.data.message || '创建二维码失败')
-    }
-
-    return response.data.data!
-  },
-
-  /**
-   * 微信登录：获取登录状态
-   */
-  async getWeChatLoginStatus(sessionId: string): Promise<{
-    status: string
-    message?: string
-    access_token?: string
-    user?: any
-  }> {
-    const response = await authClient.get<ApiResponse<{
-      status: string
-      message?: string
-      access_token?: string
-      user?: any
-    }>>(`/api/users/wechat/status/${sessionId}`)
-
-    if (!response.data.success) {
-      throw new Error(response.data.message || '获取状态失败')
-    }
-
     return response.data.data!
   },
 }

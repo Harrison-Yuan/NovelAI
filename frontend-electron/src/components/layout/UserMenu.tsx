@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { User, LogOut, Settings } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store'
 import { authApi } from '@/api/auth.api'
+import { tokenSecureStore } from '@/utils/tokenSecureStore'
+import { LoginDialog } from '@/components/dialogs/LoginDialog'
 
 export function UserMenu() {
   // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
@@ -10,6 +12,7 @@ export function UserMenu() {
 
 
   const [showMenu, setShowMenu] = useState(false)
+  const [showLogin, setShowLogin] = useState(false)
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
   const isAuthenticated = !!token
@@ -30,8 +33,11 @@ export function UserMenu() {
 
   const handleLogout = async () => {
     try {
-      // 调用退出登录接口
-      await authApi.logout()
+      // 吊销 refresh token（从主进程安全存储读取）
+      const refreshToken = await tokenSecureStore.get()
+      if (refreshToken) {
+        await authApi.logout(refreshToken)
+      }
     } catch (error) {
       // 即使接口调用失败，也要清除本地信息
       console.error('退出登录接口调用失败:', error)
@@ -45,58 +51,29 @@ export function UserMenu() {
         console.error('停止调度器失败:', error)
       }
 
-      // 清除所有登录信息
+      // 清除所有登录信息（含主进程加密存储的 refresh token）
       console.log('🔐 开始清除登录信息...')
       clearAuth()
 
-      // 强制清除所有可能的存储
-      localStorage.removeItem('authToken')
-      localStorage.removeItem('refresh_token')  // 🔥 清除 refresh_token
-      localStorage.removeItem('last_token_refresh')  // 🔥 清除刷新时间记录
-      localStorage.removeItem('auth-storage')
-      localStorage.removeItem('user')
-
-      // 等待一下确保清除完成
-      await new Promise(resolve => setTimeout(resolve, 100))
-
-      // 验证清除结果
-      if (import.meta.env.DEV) {
-        const { token, userId, name, email } = useAuthStore.getState()
-        console.log('🔐 退出登录后验证:', {
-          token,
-          userId,
-          name,
-          email,
-          localStorageToken: localStorage.getItem('authToken'),
-          refreshToken: localStorage.getItem('refresh_token'),
-          persistStorage: localStorage.getItem('auth-storage')
-        })
-      }
       setShowMenu(false)
       // 不再刷新页面，使用状态管理更新
     }
   }
 
-  // 未登录状态（与首页逻辑一致：没有 token 就显示登录按钮）
+  // 未登录状态：点击登录打开账号密码弹窗
   if (!isAuthenticated) {
-    const handleLogin = async () => {
-      try {
-        const { oauthApi } = await import('@/api/oauth.api')
-        await oauthApi.startLogin()
-      } catch (error) {
-        console.error('跳转登录失败:', error)
-      }
-    }
-
     return (
-      <button
-        onClick={handleLogin}
-        className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2 border border-red-500 text-red-600"
-        title="登录"
-      >
-        <User className="w-5 h-5 text-red-600" />
-        <span className="text-sm text-red-600 font-medium">登录</span>
-      </button>
+      <>
+        <button
+          onClick={() => setShowLogin(true)}
+          className="p-2 hover:bg-gray-100 rounded-md transition-colors flex items-center gap-2 border border-red-500 text-red-600"
+          title="登录"
+        >
+          <User className="w-5 h-5 text-red-600" />
+          <span className="text-sm text-red-600 font-medium">登录</span>
+        </button>
+        <LoginDialog open={showLogin} onOpenChange={setShowLogin} />
+      </>
     )
   }
 

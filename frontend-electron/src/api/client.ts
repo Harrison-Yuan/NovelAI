@@ -140,68 +140,25 @@ apiClient.interceptors.response.use(
     if (error.response) {
       switch (error.response.status) {
         case 401:
-          // 检查是否是旧格式token错误（需要重新登录获取新格式token）
-          if (import.meta.env.DEV) {
-            console.log('🔍 401错误详情:', {
-              backendMessage,
-              errorData,
-              fullResponse: error.response?.data
-            })
-          }
-
-          const isOldTokenFormat = backendMessage && (
-            backendMessage.includes('Token格式已过期') ||
-            backendMessage.includes('重新登录获取新格式') ||
-            backendMessage.includes('用户ID为6位UUID') ||
-            backendMessage.includes('格式已过期')
-          )
-
-          if (isOldTokenFormat) {
-            // 旧格式token，自动清除并提示重新登录
-            console.warn('🔒 检测到旧格式token，自动清除并提示重新登录', { backendMessage })
-            const { useAuthStore } = await import('@/stores/auth.store')
-            const clearAuth = useAuthStore.getState().clearAuth
-            clearAuth()
-            localStorage.removeItem('authToken')
-            localStorage.removeItem('auth-storage')
-            localStorage.removeItem('user')
-            await new Promise(resolve => setTimeout(resolve, 100))
-            toast.error('Token格式已过期，请重新登录获取新格式的token')
-          } else {
-            // 🔥 新增：尝试自动刷新 Token
+          // 401 → 自动刷新 token 并重试一次；刷新失败则清除会话提示重新登录
+          {
             const originalRequest = error.config
 
-            // 如果请求已经重试过，不再重试
             if (originalRequest && !(originalRequest as any)._retry) {
-              (originalRequest as any)._retry = true
-
+              ;(originalRequest as any)._retry = true
               try {
-                console.log('🔄 尝试自动刷新 Token...')
-
-                // 动态导入 tokenRefreshManager
                 const { tokenRefreshManager } = await import('@/utils/tokenRefreshManager')
-
-                // 刷新 Token
                 const newToken = await tokenRefreshManager.refreshToken()
-
-                console.log('✅ Token 刷新成功，重试原请求')
-
-                // 更新原请求的 Token
                 originalRequest.headers.Authorization = `Bearer ${newToken}`
-
-                // 重试原请求
                 return apiClient.request(originalRequest)
               } catch (refreshError) {
-                // 刷新失败，但不清除认证信息（用户可能刚登录）
-                // 只显示提示，让用户决定是否重新登录
                 console.error('❌ Token 刷新失败:', refreshError)
-
-                // 不自动清除认证信息，用户数据保留在 localStorage
-                // 用户可以尝试刷新页面或手动登出再登录
-                toast.error('认证验证失败，请刷新页面或重新登录')
+                // 刷新失败 = refresh token 已失效（过期/复用检测/登出），清除会话
+                const clearAuth = useAuthStore.getState().clearAuth
+                clearAuth()
+                toast.error('登录已过期，请重新登录')
               }
             } else {
-              // 已经重试过，显示错误提示
               console.error('🔒 Token 刷新后仍然未授权', { backendMessage })
               toast.error(backendMessage || '登录已过期，请重新登录')
             }

@@ -1,177 +1,112 @@
 /**
- * Token 刷新管理器
- * 
- * 功能：
- * 1. 避免多个请求同时刷新 Token
- * 2. 使用队列机制管理等待刷新的请求
+ * Token 刷新管理器（自建标准 JWT 认证）
+ *
+ * 1. 避免多个请求同时刷新 Token（single-flight + 队列）
+ * 2. refresh token 从主进程安全存储读取，轮换后写回
  * 3. 刷新成功后通知所有等待的请求
- * 4. 支持 Casdoor OAuth2 Token 刷新
  */
 
 import { useAuthStore } from '@/stores/auth.store'
+import { tokenSecureStore } from '@/utils/tokenSecureStore'
 
 // API 配置
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
 
 class TokenRefreshManager {
-    private isRefreshing = false
-    private failedQueue: Array<{
-        resolve: (token: string) => void
-        reject: (error: any) => void
-    }> = []
+  private isRefreshing = false
+  private failedQueue: Array<{
+    resolve: (token: string) => void
+    reject: (error: any) => void
+  }> = []
 
-    /**
-     * 处理队列中的请求
-     */
-    private processQueue(error: any = null, token: string | null = null) {
-        this.failedQueue.forEach(promise => {
-            if (error) {
-                promise.reject(error)
-            } else {
-                promise.resolve(token!)
-            }
-        })
-        this.failedQueue = []
+  /**
+   * 处理队列中的请求
+   */
+  private processQueue(error: any = null, token: string | null = null) {
+    this.failedQueue.forEach((promise) => {
+      if (error) {
+        promise.reject(error)
+      } else {
+        promise.resolve(token!)
+      }
+    })
+    this.failedQueue = []
+  }
+
+  /**
+   * 刷新 Token（自建 /api/auth/refresh，rotation）
+   *
+   * @returns 新的 access_token
+   */
+  async refreshToken(): Promise<string> {
+    // single-flight：正在刷新时复用同一刷新 Promise
+    if (this.isRefreshing) {
+      return new Promise((resolve, reject) => {
+        this.failedQueue.push({ resolve, reject })
+      })
     }
 
-    /**
-     * 刷新 Token（使用 Casdoor OAuth2）
-     * 
-     * @returns 新的 access_token
-     */
-    async refreshToken(): Promise<string> {
-        // 如果正在刷新，将请求加入队列
-        if (this.isRefreshing) {
-            return new Promise((resolve, reject) => {
-                this.failedQueue.push({ resolve, reject })
-            })
-        }
+    this.isRefreshing = true
 
-        this.isRefreshing = true
+    try {
+      // 从主进程安全存储读取 refresh token（不落 localStorage）
+      const refreshToken = await tokenSecureStore.get()
 
-        try {
-            // 从 store 或 localStorage 获取 refresh_token
-            const refreshToken = useAuthStore.getState().refreshToken || localStorage.getItem('refreshToken')
+      if (!refreshToken) {
+        throw new Error('没有 refresh token，请重新登录')
+      }
 
-            if (!refreshToken) {
-                throw new Error('没有 refresh_token，请重新登录')
-            }
+      const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      })
 
-            console.log('🔄 正在刷新 Token...')
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.detail || errorData.message || 'Token 刷新失败')
+      }
 
-            // 调用 Casdoor OAuth 刷新端点
-            const response = await fetch(`${API_BASE_URL}/api/oauth/refresh?refresh_token=${encodeURIComponent(refreshToken)}`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-            })
+      const data = await response.json()
+      const authData = data.data
+      const newAccessToken = authData?.access_token
+      const newRefreshToken = authData?.refresh_token
+      const user = authData?.user
 
-            if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}))
-                throw new Error(errorData.detail || 'Token 刷新失败')
-            }
+      if (!newAccessToken) {
+        throw new Error('刷新响应中没有 access_token')
+      }
 
-            const data = await response.json()
+      // rotation：新 refresh token 写回主进程安全存储
+      if (newRefreshToken) {
+        await tokenSecureStore.save(newRefreshToken)
+      }
 
-            // Casdoor 返回格式
-            const newAccessToken = data.access_token
-            const newRefreshToken = data.refresh_token
-            const idToken = data.id_token
+      // 更新 store（access token 仅内存；用户信息随刷新更新）
+      const authStore = useAuthStore.getState()
+      if (user) {
+        authStore.setAuth(newAccessToken, user.id, user.name || '', user.email || '')
+      } else {
+        authStore.setToken(newAccessToken)
+      }
 
-            if (!newAccessToken) {
-                throw new Error('刷新响应中没有 access_token')
-            }
-
-            // 保存新 Token 到 localStorage
-            localStorage.setItem('authToken', newAccessToken)
-            if (newRefreshToken) {
-                localStorage.setItem('refreshToken', newRefreshToken)
-            }
-
-            // 更新 auth store
-            const authStore = useAuthStore.getState()
-
-            // 如果有 id_token，解析用户信息
-            if (idToken) {
-                const user = this.parseIdToken(idToken)
-                if (user) {
-                    authStore.setAuth(
-                        newAccessToken,
-                        user.sub,
-                        user.name,
-                        user.email || '',
-                        newRefreshToken
-                    )
-                } else {
-                    authStore.setToken(newAccessToken, newRefreshToken)
-                }
-            } else {
-                authStore.setToken(newAccessToken, newRefreshToken)
-            }
-
-            console.log('✅ Token 刷新成功')
-
-            // 记录刷新时间
-            localStorage.setItem('lastTokenRefresh', new Date().toISOString())
-
-            // 处理队列中的请求
-            this.processQueue(null, newAccessToken)
-
-            return newAccessToken
-        } catch (error) {
-            console.error('❌ Token 刷新失败:', error)
-
-            // 刷新失败，清空队列
-            this.processQueue(error, null)
-
-            // 🔥 不再自动清除认证数据！
-            // 用户可能刚登录成功，Token 还有效，只是刷新失败
-            // 让用户保持当前状态，直到 Token 真正过期
-            console.warn('⚠️ Token 刷新失败，但不清除现有认证数据')
-
-            throw error
-        } finally {
-            this.isRefreshing = false
-        }
+      this.processQueue(null, newAccessToken)
+      return newAccessToken
+    } catch (error) {
+      console.error('❌ Token 刷新失败:', error)
+      this.processQueue(error, null)
+      throw error
+    } finally {
+      this.isRefreshing = false
     }
+  }
 
-    /**
-     * 解析 JWT Token（不验证签名，仅解码）
-     */
-    private parseIdToken(token: string): { sub: string; name: string; email?: string } | null {
-        try {
-            const base64Url = token.split('.')[1]
-            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
-            const jsonPayload = decodeURIComponent(
-                atob(base64)
-                    .split('')
-                    .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-                    .join('')
-            )
-            const payload = JSON.parse(jsonPayload)
-            return {
-                sub: payload.sub || '',
-                name: payload.name || payload.preferred_username || '',
-                email: payload.email,
-            }
-        } catch {
-            return null
-        }
-    }
-
-    /**
-     * 检查是否正在刷新
-     */
-    isCurrentlyRefreshing(): boolean {
-        return this.isRefreshing
-    }
+  /**
+   * 检查是否正在刷新
+   */
+  isCurrentlyRefreshing(): boolean {
+    return this.isRefreshing
+  }
 }
 
 export const tokenRefreshManager = new TokenRefreshManager()
-
-// 记录刷新时间（用于定时调度器）
-export function recordTokenRefresh() {
-    localStorage.setItem('lastTokenRefresh', new Date().toISOString())
-}
-
