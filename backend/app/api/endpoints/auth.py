@@ -282,85 +282,222 @@ _DEVICE_PAGE_HTML = """<!DOCTYPE html>
   .card { background: #fff; border-radius: 16px; padding: 40px; width: 400px; max-width: 92vw;
           box-shadow: 0 10px 30px rgba(0,0,0,.08); }
   h1 { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
-  .sub { color: #6b7280; font-size: 14px; margin-bottom: 24px; }
-  .code { font-size: 28px; font-weight: 700; letter-spacing: 3px; text-align: center;
-          background: #f3f4f6; border-radius: 10px; padding: 16px; margin: 16px 0 24px;
+  .sub { color: #6b7280; font-size: 14px; margin-bottom: 16px; }
+  .code { font-size: 26px; font-weight: 700; letter-spacing: 3px; text-align: center;
+          background: #f3f4f6; border-radius: 10px; padding: 14px; margin: 16px 0 20px;
           font-variant-numeric: tabular-nums; }
   label { display: block; font-size: 13px; color: #374151; margin: 12px 0 6px; }
   input { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px;
           font-size: 14px; outline: none; }
   input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
-  button { width: 100%; margin-top: 20px; padding: 11px; background: #4f46e5; color: #fff;
+  button { width: 100%; margin-top: 16px; padding: 11px; background: #4f46e5; color: #fff;
            border: none; border-radius: 8px; font-size: 15px; font-weight: 500; cursor: pointer; }
   button:hover { background: #4338ca; }
   button:disabled { background: #a5b4fc; cursor: not-allowed; }
+  button.secondary { background: #fff; color: #4f46e5; border: 1px solid #d1d5db; }
+  button.secondary:hover { background: #f5f5ff; }
   .msg { margin-top: 16px; font-size: 14px; text-align: center; }
   .ok { color: #059669; }
   .err { color: #dc2626; }
   .hidden { display: none; }
+  .user { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #e5e7eb;
+          border-radius: 10px; margin-bottom: 16px; }
+  .avatar { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg,#6366f1,#a855f7);
+            color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 4px; }
+  .tab { flex: 1; padding: 8px; text-align: center; border-radius: 8px; font-size: 14px;
+         cursor: pointer; color: #6b7280; background: #f9fafb; border: none; }
+  .tab.active { background: #eef2ff; color: #4f46e5; font-weight: 500; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>授权桌面应用登录</h1>
-  <p class="sub">请在桌面应用中确认此授权码，或直接完成登录以授权</p>
+  <p class="sub">确认后，桌面应用将自动完成登录</p>
   <div class="code" id="userCode">------</div>
 
-  <div id="loginForm">
-    <label>邮箱</label>
-    <input type="email" id="email" placeholder="you@example.com" autocomplete="username">
-    <label>密码</label>
-    <input type="password" id="password" placeholder="密码" autocomplete="current-password">
-    <button id="confirmBtn" onclick="confirmAuth()">登录并授权</button>
+  <!-- 已登录视图 -->
+  <div id="loggedInView" class="hidden">
+    <div class="user">
+      <div class="avatar" id="avatar">?</div>
+      <div>
+        <div id="userName" style="font-weight:500"></div>
+        <div id="userEmail" style="font-size:12px;color:#6b7280"></div>
+      </div>
+    </div>
+    <button id="authorizeBtn" onclick="authorize()">确认授权</button>
+    <button class="secondary" onclick="logout()">切换账号</button>
+  </div>
+
+  <!-- 未登录视图 -->
+  <div id="loginView">
+    <div class="tabs">
+      <button class="tab active" id="tabLogin" onclick="switchForm('login')">登录</button>
+      <button class="tab" id="tabRegister" onclick="switchForm('register')">注册</button>
+    </div>
+
+    <div id="loginForm">
+      <label>邮箱</label>
+      <input type="email" id="email" placeholder="you@example.com" autocomplete="username">
+      <label>密码</label>
+      <input type="password" id="password" placeholder="密码" autocomplete="current-password">
+      <button id="submitBtn" onclick="confirmAuth()">登录并授权</button>
+    </div>
+
+    <div id="registerForm" class="hidden">
+      <label>邮箱</label>
+      <input type="email" id="regEmail" placeholder="you@example.com" autocomplete="username">
+      <label>用户名</label>
+      <input type="text" id="regName" placeholder="用户名">
+      <label>密码</label>
+      <input type="password" id="regPassword" placeholder="密码（至少 6 位）" autocomplete="new-password">
+      <button id="submitBtn2" onclick="confirmRegister()">注册并授权</button>
+    </div>
+  </div>
+
+  <!-- 成功视图 -->
+  <div id="successView" class="hidden">
+    <div style="font-size:48px;text-align:center;margin:12px 0">✅</div>
+    <p style="text-align:center;color:#059669;font-weight:500">授权成功</p>
+    <p class="sub" style="text-align:center">请返回桌面应用，登录将自动完成</p>
   </div>
 
   <div class="msg hidden" id="msg"></div>
 </div>
 
 <script>
+const TOKEN_KEY = 'ainovel_web_token';
 const params = new URLSearchParams(location.search);
 const userCode = (params.get('user_code') || '').toUpperCase();
 document.getElementById('userCode').textContent = userCode || '------';
 
-async function confirmAuth() {
-  const email = document.getElementById('email').value.trim();
-  const password = document.getElementById('password').value;
-  const btn = document.getElementById('confirmBtn');
-  const msg = document.getElementById('msg');
-  btn.disabled = true;
-  msg.className = 'msg hidden';
+const $ = id => document.getElementById(id);
+
+function showMsg(text, isErr) {
+  const msg = $('msg');
+  msg.textContent = text;
+  msg.className = 'msg ' + (isErr ? 'err' : 'ok');
+  if (!isErr) setTimeout(() => msg.className = 'msg hidden', 3000);
+}
+
+function setLoading(on) {
+  $('submitBtn').disabled = on;
+  $('submitBtn2').disabled = on;
+  $('authorizeBtn').disabled = on;
+}
+
+// ============ 登录态识别 ============
+async function checkSession() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) { $('loginView').className = ''; return; }
   try {
-    const loginRes = await fetch('/api/auth/login', {
+    const res = await fetch('/api/auth/me', { headers: { 'Authorization': 'Bearer ' + token } });
+    const data = await res.json();
+    if (data.success && data.data) {
+      const u = data.data;
+      $('userName').textContent = u.name || u.email;
+      $('userEmail').textContent = u.email;
+      $('avatar').textContent = (u.name || u.email || '?').charAt(0).toUpperCase();
+      $('loginView').className = 'hidden';
+      $('loggedInView').className = '';
+      return;
+    }
+  } catch (e) {}
+  localStorage.removeItem(TOKEN_KEY);
+  $('loginView').className = '';
+}
+
+// ============ 登录 / 注册 ============
+function switchForm(form) {
+  $('tabLogin').className = 'tab' + (form === 'login' ? ' active' : '');
+  $('tabRegister').className = 'tab' + (form === 'register' ? ' active' : '');
+  $('loginForm').className = form === 'login' ? '' : 'hidden';
+  $('registerForm').className = form === 'register' ? '' : 'hidden';
+  $('msg').className = 'msg hidden';
+}
+
+async function confirmAuth() {
+  const email = $('email').value.trim();
+  const password = $('password').value;
+  setLoading(true);
+  try {
+    const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
-    const loginData = await loginRes.json();
-    if (!loginData.success || !loginData.data) {
-      throw new Error(loginData.message || '登录失败');
-    }
-    const authRes = await fetch('/api/auth/device/authorize', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + loginData.data.access_token,
-      },
-      body: JSON.stringify({ user_code: userCode }),
-    });
-    const authData = await authRes.json();
-    if (!authData.success) {
-      throw new Error(authData.message || authData.detail || '授权失败');
-    }
-    msg.textContent = authData.message || '授权成功，请返回桌面应用';
-    msg.className = 'msg ok';
-    document.getElementById('loginForm').className = 'hidden';
+    const data = await res.json();
+    if (!data.success || !data.data) throw new Error(data.message || '登录失败');
+    localStorage.setItem(TOKEN_KEY, data.data.access_token);
+    await doAuthorize(data.data.access_token);
   } catch (e) {
-    msg.textContent = e.message || '操作失败';
-    msg.className = 'msg err';
+    showMsg(e.message || '登录失败', true);
   } finally {
-    btn.disabled = false;
+    setLoading(false);
   }
 }
+
+async function confirmRegister() {
+  const email = $('regEmail').value.trim();
+  const name = $('regName').value.trim();
+  const password = $('regPassword').value;
+  setLoading(true);
+  try {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, name }),
+    });
+    const data = await res.json();
+    if (!data.success || !data.data) throw new Error(data.message || '注册失败');
+    localStorage.setItem(TOKEN_KEY, data.data.access_token);
+    await doAuthorize(data.data.access_token);
+  } catch (e) {
+    showMsg(e.message || '注册失败', true);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ============ 确认授权 ============
+async function doAuthorize(token) {
+  const res = await fetch('/api/auth/device/authorize', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + token,
+    },
+    body: JSON.stringify({ user_code: userCode }),
+  });
+  const data = await res.json();
+  if (!data.success) {
+    throw new Error(data.message || data.detail || '授权失败');
+  }
+  $('loggedInView').className = 'hidden';
+  $('loginView').className = 'hidden';
+  $('successView').className = '';
+}
+
+async function authorize() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  setLoading(true);
+  try {
+    await doAuthorize(token);
+  } catch (e) {
+    showMsg(e.message || '授权失败', true);
+    setLoading(false);
+  }
+}
+
+function logout() {
+  localStorage.removeItem(TOKEN_KEY);
+  $('loggedInView').className = 'hidden';
+  $('loginView').className = '';
+  $('email').value = '';
+  $('password').value = '';
+}
+
+checkSession();
 </script>
 </body>
 </html>"""
