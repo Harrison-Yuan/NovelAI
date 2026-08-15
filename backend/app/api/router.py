@@ -3,8 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, character_relationships,
     novel_import, auto_detection,
-    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
-    casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
+    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
@@ -22,9 +21,6 @@ api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"]
 
 # 🔐 自建认证（登录/注册/刷新/登出）——替代 Casdoor / auth-service
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
-
-# 注册认证代理路由（必须在 users 路由之前，避免冲突）
-api_router.include_router(auth_proxy.router, prefix="/users", tags=["auth-proxy"])
 
 # 注册各个模块的路由
 api_router.include_router(users.router, prefix="/users", tags=["users"])
@@ -52,7 +48,6 @@ api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
 api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
-api_router.include_router(casdoor_oauth.router, prefix="/oauth", tags=["oauth"])  # 🔐 Casdoor OAuth2
 api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接
 api_router.include_router(chapters_extraction.router, prefix="/works", tags=["chapters-extraction"])  # 🔥 章节提取
 
