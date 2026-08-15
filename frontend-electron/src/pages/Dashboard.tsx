@@ -90,14 +90,20 @@ async function openProjectByPath(projectPath: string) {
 
 export function Dashboard() {
   const { setCurrentView } = useNovelStore()
-  const { name } = useAuthStore()
+  const { name, token } = useAuthStore()
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [loading, setLoading] = useState(true)
+  const isAuthenticated = !!token
 
-  // 加载已有项目列表
+  // 加载当前账号绑定的本地项目列表
   useEffect(() => {
     let cancelled = false
+    // 未登录不请求（避免 401 弹"登录已过期"），展示登录引导
+    if (!isAuthenticated) {
+      setLoading(false)
+      return () => { cancelled = true }
+    }
     setLoading(true)
     projectApi.listProjects()
       .then(data => {
@@ -112,7 +118,8 @@ export function Dashboard() {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated])
 
   // 导航卡片
   const navigationCards = [
@@ -210,6 +217,12 @@ export function Dashboard() {
                 <div className="flex items-center justify-center py-12 text-gray-400">
                   <div className="animate-spin rounded-full h-6 w-6 border-2 border-blue-500 border-t-transparent mr-3" />
                   加载中...
+                </div>
+              ) : !isAuthenticated ? (
+                <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 p-12 text-center">
+                  <User className="w-12 h-12 mx-auto text-gray-300 dark:text-gray-600 mb-4" />
+                  <p className="text-gray-500 dark:text-gray-400 mb-2">登录后查看你的本地作品</p>
+                  <p className="text-sm text-gray-400 dark:text-gray-500">点击右上角「登录」，打开浏览器完成官网授权</p>
                 </div>
               ) : projects.length === 0 ? (
                 <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 p-12 text-center">

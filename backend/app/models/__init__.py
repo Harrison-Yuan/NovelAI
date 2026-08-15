@@ -97,6 +97,25 @@ class DeviceAuthSession(Base):
 
     user = relationship("User", foreign_keys=[user_id])
 
+
+class UserLocalProject(Base):
+    """账号与本地作品的绑定（账号确认该账号可打开的本地项目）
+
+    作品始终是本地文件系统项目（project_path 指向磁盘上的项目目录），
+    账号只负责确认"该账号应该打开哪些本地作品"。打开/导入项目时自动绑定。
+    """
+    __tablename__ = "user_local_projects"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    project_path = Column(String(1024), nullable=False, index=True)
+    work_id = Column(String(64), nullable=True)
+    work_name = Column(String(255), nullable=True)
+    last_opened_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
 class Work(Base):
     __tablename__ = "works"
 

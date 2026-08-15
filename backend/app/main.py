@@ -38,11 +38,14 @@ init_langsmith()
 
 # 确保数据库表存在
 def setup_db():
-    """设置数据库，确保所有表存在"""
-    if ENV == "development":
-        logger.info("创建数据库表...")
+    """设置数据库，确保所有表存在（幂等：仅创建缺失表，不影响已有表）"""
+    # 无条件执行：桌面端由 backend-manager 以 ENV=dev 启动，也必须能自动建表
+    try:
+        logger.info("创建数据库表（缺失表）...")
         Base.metadata.create_all(bind=engine)
-        logger.info("数据库表创建完成")
+        logger.info("数据库表检查完成")
+    except Exception as e:
+        logger.warning(f"数据库建表检查失败: {e}")
 
 # 自定义中间件处理CORS
 class CORSHeaderMiddleware(BaseHTTPMiddleware):

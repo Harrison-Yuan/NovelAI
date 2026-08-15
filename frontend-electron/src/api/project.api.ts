@@ -6,10 +6,10 @@ import { apiClient } from './client'
 
 export const projectApi = {
     /**
-     * 列出所有已有项目
+     * 列出当前账号绑定的本地项目
      */
     listProjects: async () => {
-        const response = await apiClient.get('/api/filesystem/projects/list')
+        const response = await apiClient.get('/api/project/list')
         return response.data
     },
 

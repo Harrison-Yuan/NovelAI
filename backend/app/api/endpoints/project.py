@@ -2,19 +2,46 @@
 项目管理 API 端点
 """
 
-from fastapi import APIRouter, HTTPException, File, UploadFile, Form
+from fastapi import APIRouter, HTTPException, File, UploadFile, Form, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Any
+from sqlalchemy.orm import Session
+from datetime import datetime
 
 from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
+from app.api.deps import get_db, get_current_user, get_optional_current_user
+from app.models import User, UserLocalProject
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+def bind_local_project(db: Session, user_id: int, project_path: str, work_id: str = "", work_name: str = "") -> None:
+    """绑定本地项目到账号（幂等：存在则更新打开时间与元数据）"""
+    binding = db.query(UserLocalProject).filter(
+        UserLocalProject.user_id == user_id,
+        UserLocalProject.project_path == project_path,
+    ).first()
+    if binding:
+        if work_id:
+            binding.work_id = work_id
+        if work_name:
+            binding.work_name = work_name
+        binding.last_opened_at = datetime.utcnow()
+    else:
+        binding = UserLocalProject(
+            user_id=user_id,
+            project_path=project_path,
+            work_id=work_id,
+            work_name=work_name,
+        )
+        db.add(binding)
+    db.commit()
 
 
 def extract_chapter_number(title: str) -> Optional[int]:
@@ -69,9 +96,13 @@ class ChatMessageRequest(BaseModel):
 
 
 @router.post("/open")
-async def open_project(request: OpenProjectRequest):
+async def open_project(
+    request: OpenProjectRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """
-    打开项目
+    打开项目（绑定到当前账号）
     
     Args:
         request: 包含项目路径
@@ -119,7 +150,19 @@ async def open_project(request: OpenProjectRequest):
             logger.error(f"⚠️ 警告：项目打开成功但状态检查失败")
         else:
             logger.info(f"✅ 项目状态已确认：{config['work_name']}")
-        
+
+        # 绑定本地项目到当前账号（幂等）
+        try:
+            bind_local_project(
+                db,
+                current_user.id,
+                request.project_path,
+                work_id=config.get("work_id", ""),
+                work_name=config.get("work_name", ""),
+            )
+        except Exception as bind_err:
+            logger.warning(f"绑定项目到账号失败（不影响打开）: {bind_err}")
+
         return {
             "success": True,
             "project": {
@@ -137,14 +180,14 @@ async def open_project(request: OpenProjectRequest):
     except Exception as e:
         logger.error(f"打开项目失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-
-
 @router.get("/current")
-async def get_current_project():
+async def get_current_project(
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+):
     """
-    获取当前打开的项目
-    
+    获取当前打开的项目（按账号校验：未登录或项目不属于该账号时返回 None）
+
     Returns:
         当前项目信息
     """
@@ -154,13 +197,25 @@ async def get_current_project():
                 "success": True,
                 "project": None
             }
-        
+
+        project_path = str(project_context.get_project_path())
+
+        # 账号隔离：只有绑定过该本地项目的账号才能恢复
+        if current_user is None:
+            return {"success": True, "project": None}
+        binding = db.query(UserLocalProject).filter(
+            UserLocalProject.user_id == current_user.id,
+            UserLocalProject.project_path == project_path,
+        ).first()
+        if not binding:
+            return {"success": True, "project": None}
+
         config = project_context.get_config()
-        
+
         return {
             "success": True,
             "project": {
-                "path": str(project_context.get_project_path()),
+                "path": project_path,
                 "work_id": config.get("work_id"),
                 "work_name": config.get("work_name"),
                 "author": config.get("author"),
@@ -170,6 +225,68 @@ async def get_current_project():
     
     except Exception as e:
         logger.error(f"获取当前项目失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/list")
+def list_user_projects(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    获取当前账号绑定的本地项目列表
+
+    作品只存本地文件系统，账号通过绑定关系确认"该账号可打开的本地作品"。
+    返回项目实时元数据（读取本地 project.json），已删除的项目自动过滤。
+    """
+    try:
+        import json
+        from pathlib import Path
+
+        bindings = db.query(UserLocalProject).filter(
+            UserLocalProject.user_id == current_user.id
+        ).order_by(UserLocalProject.last_opened_at.desc()).all()
+
+        projects = []
+        for binding in bindings:
+            project_path = Path(binding.project_path)
+            if not project_path.exists():
+                continue
+
+            config_file = StorageConfig.get_project_config_path(project_path)
+            if not config_file.exists():
+                continue
+
+            try:
+                config = json.loads(config_file.read_text(encoding='utf-8'))
+            except Exception:
+                continue
+
+            # 兼容新旧两种配置格式
+            # 新格式: work_name, work_id, created_at, updated_at
+            # 旧格式: metadata.title, projectId, metadata.createdAt
+            metadata = config.get('metadata', {})
+            projects.append({
+                "path": str(project_path),
+                "title": (config.get('work_name')
+                          or metadata.get('title')
+                          or project_path.name),
+                "projectId": (config.get('work_id')
+                              or config.get('projectId', '')),
+                "createdAt": (config.get('created_at')
+                              or metadata.get('createdAt', '')),
+                "updatedAt": (config.get('updated_at')
+                              or metadata.get('updatedAt', '')),
+                "statistics": metadata or config.get('statistics', {}),
+            })
+
+        return {
+            "success": True,
+            "data": projects
+        }
+
+    except Exception as e:
+        logger.error(f"获取账号项目列表失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -977,9 +1094,11 @@ async def import_txt_file(
     work_name: str = Form(...),
     author: str = Form(default=""),
     chapters: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
-    导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度）
+    导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度），绑定到当前账号
 
     Args:
         file: TXT文件
@@ -991,6 +1110,7 @@ async def import_txt_file(
         StreamingResponse: SSE 流，推送进度事件
     """
     raw_data = await file.read()
+    user_id = current_user.id
     work_name_clean = work_name
 
     async def _sse_event(data: dict) -> str:
@@ -1120,6 +1240,18 @@ async def import_txt_file(
 
             project_context.open_project(str(project_path))
             config = project_context.get_config()
+
+            # 绑定导入的项目到当前账号
+            try:
+                bind_local_project(
+                    db,
+                    user_id,
+                    str(project_path),
+                    work_id=config.get("work_id", ""),
+                    work_name=config.get("work_name", ""),
+                )
+            except Exception as bind_err:
+                logger.warning(f"绑定导入项目到账号失败（不影响导入）: {bind_err}")
 
             yield await _sse_event({
                 "type": "progress",

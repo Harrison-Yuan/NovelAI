@@ -1,39 +1,7 @@
 import apiClient from './client'
-import { Novel } from '../stores/novel.store'
 
-// 作品相关 API
+// 作品相关 API（本地作品处理：账号绑定本地项目，不做云端作品 CRUD）
 export const novelApi = {
-  // 获取所有作品
-  async getWorks(): Promise<Novel[]> {
-    const response = await apiClient.get('/api/works/list')
-    return response.data.data.items
-  },
-
-  // 获取单个作品
-  async getWork(id: string): Promise<Novel> {
-    const response = await apiClient.get(`/api/works/${id}`)
-    return response.data.data
-  },
-
-  // 创建作品
-  async createWork(data: Partial<Novel>): Promise<Novel> {
-    const response = await apiClient.post('/api/works/create', data)
-    return response.data.data
-  },
-
-  // 更新作品
-  async updateWork(id: string, data: Partial<Novel>): Promise<Novel> {
-    const response = await apiClient.put(`/api/works/${id}`, data)
-    return response.data.data
-  },
-
-  // 删除作品
-  async deleteWork(id: string): Promise<void> {
-    await apiClient.delete(`/api/works/${id}`)
-  },
-
-
-
   // 获取大纲模板列表
   async getOutlineTemplates(): Promise<any[]> {
     const response = await apiClient.get('/api/outline/templates')
@@ -112,69 +80,6 @@ export const aiApi = {
   async getSuggestions(text: string): Promise<string[]> {
     const response = await apiClient.post('/api/ai/suggestions', { text })
     return response.data.suggestions
-  },
-}
-
-// 存储相关 API
-export const storageApi = {
-  // 获取预签名上传 URL
-  async getUploadUrl(data: {
-    filename: string
-    folder?: string
-    content_type?: string
-    is_public?: boolean
-    expires?: number
-  }): Promise<{
-    upload_url: string
-    access_url: string
-    object_name: string
-    bucket: string
-  }> {
-    const formData = new FormData()
-    formData.append('filename', data.filename)
-    formData.append('folder', data.folder || 'general')
-    formData.append('content_type', data.content_type || 'application/octet-stream')
-    formData.append('is_public', String(data.is_public !== false))
-    if (data.expires) {
-      formData.append('expires', String(data.expires))
-    }
-
-    const response = await apiClient.post('/api/storage/get-upload-url', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    })
-    return response.data.data
-  },
-
-  // 上传文件到 MinIO（通过预签名 URL）
-  async uploadToMinIO(uploadUrl: string, file: File): Promise<void> {
-    // 直接 PUT 到 MinIO，不使用 apiClient（不需要 JWT）
-    const response = await fetch(uploadUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': file.type,
-      },
-      body: file,
-    })
-
-    if (!response.ok) {
-      throw new Error(`上传到 MinIO 失败: ${response.status}`)
-    }
-  },
-
-  // 保存作品封面 URL
-  async saveWorkCover(workId: string, coverUrl: string): Promise<void> {
-    const response = await apiClient.post(`/api/works/${workId}/cover`, {
-      cover_url: coverUrl,
-    })
-    return response.data
-  },
-
-  // 删除作品封面
-  async deleteWorkCover(workId: string): Promise<void> {
-    const response = await apiClient.delete(`/api/works/${workId}/cover`)
-    return response.data
   },
 }
 
