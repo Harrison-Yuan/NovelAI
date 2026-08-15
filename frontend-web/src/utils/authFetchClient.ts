@@ -137,11 +137,19 @@ async function authFetchClient<T = any>(
     if (!response.ok) {
       // 处理401错误
       if (response.status === 401) {
-        handle401Error();
+        // 优先使用后端返回的具体错误信息（如登录/注册时的"邮箱或密码错误"）
+        const errorMessage = responseData?.message || '登录已过期，请重新登录';
+        // 登录/注册接口的 401 属于业务错误（凭据错误），不算会话过期，不清理本地登录态
+        const isAuthEndpoint =
+          url.includes('/auth/login') || url.includes('/auth/register');
+        if (!isAuthEndpoint) {
+          handle401Error();
+        }
         throw {
           success: false,
-          message: '登录已过期，请重新登录',
+          message: errorMessage,
           code: 401,
+          originalResponse: responseData
         } as ErrorResponse;
       }
       
