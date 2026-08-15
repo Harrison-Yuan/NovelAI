@@ -10,6 +10,7 @@ import FeaturesPage from "@/pages/FeaturesPage";
 import AuthLayout from "@/layouts/AuthLayout";
 import PaymentPage from "@/pages/PaymentPage";
 import PaymentCallbackPage from "@/pages/PaymentCallbackPage";
+import DownloadPage from "@/pages/DownloadPage";
 import HeaderBar from "@/layouts/HeaderBar";
 import ThirdPartyCallbackPage from "@/pages/auth/ThirdPartyCallbackPage";
 import DeviceAuthorizePage from "@/pages/auth/DeviceAuthorizePage";
@@ -45,6 +46,10 @@ export const router = createBrowserRouter([
           {
             path: "features",
             element: <FeaturesPage />,
+          },
+          {
+            path: "download",
+            element: <DownloadPage />,
           },
           // 支付相关路由
           {

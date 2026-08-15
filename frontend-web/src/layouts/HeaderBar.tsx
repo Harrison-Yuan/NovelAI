@@ -60,6 +60,7 @@ export default function HeaderBar() {
   const mobileMenuItems = [
     { title: "功能", href: "/features", isActive: location.pathname === "/features" },
     { title: "定价", href: "/pricing", isActive: location.pathname === "/pricing" },
+    { title: "下载", href: "/download", isActive: location.pathname === "/download" },
     ...(isAuthenticated 
       ? [{ title: "退出", href: "#", onClick: handleLogout, isActive: false }]
       : [
@@ -114,6 +115,16 @@ export default function HeaderBar() {
               )}
             >
               <Link to="/pricing">定价</Link>
+            </Button>
+            <Button 
+              asChild
+              variant="ghost" 
+              className={cn(
+                "text-ink-secondary hover:text-white hover:bg-surface-3",
+                location.pathname === "/download" && "text-white font-medium"
+              )}
+            >
+              <Link to="/download">下载</Link>
             </Button>
           </nav>
 
