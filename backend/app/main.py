@@ -166,6 +166,10 @@ def create_app() -> FastAPI:
     # 注册API路由
     app.include_router(api_router, prefix=API_V1_STR)
     
+    # 设备授权网页（浏览器打开 /device?user_code=XXXX-XXXX，无 /api 前缀）
+    from app.api.endpoints.auth import page_router as auth_page_router
+    app.include_router(auth_page_router)
+    
     @app.get("/")
     async def root():
         """应用根路径响应"""

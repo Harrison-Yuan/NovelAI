@@ -74,6 +74,29 @@ class RefreshToken(Base):
 
     user = relationship("User", foreign_keys=[user_id])
 
+
+class DeviceAuthSession(Base):
+    """设备授权会话（RFC 8628 Device Authorization Grant）
+
+    桌面端请求设备授权后，用户在浏览器登录并确认，桌面端轮询换发 token。
+    - device_code：仅存 SHA256 哈希（客户端凭证，换 token 用）
+    - user_code：明文短码（用户在网页输入/URL 携带）
+    - 10 分钟过期、一次性、attempts 防暴力猜测
+    """
+    __tablename__ = "device_auth_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_code_hash = Column(String(128), unique=True, nullable=False, index=True)
+    user_code = Column(String(16), unique=True, nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    status = Column(String(16), default="pending")  # pending/authorized/used/expired/denied
+    expires_at = Column(DateTime, nullable=False)
+    attempts = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    authorized_at = Column(DateTime, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
 class Work(Base):
     __tablename__ = "works"
 
