@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { UserOutlined, MailOutlined, LockOutlined } from "@ant-design/icons";
+import { MailOutlined, LockOutlined } from "@ant-design/icons";
 import { getCurrentUser, login, register } from "@/api/auth";
 import type { UserInfo } from "@/types/api";
 import authFetchApi from "@/utils/authFetchClient";
@@ -27,7 +27,6 @@ export default function DeviceAuthorizePage() {
   const [form, setForm] = useState<AuthForm>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -96,8 +95,8 @@ export default function DeviceAuthorizePage() {
   };
 
   const handleRegister = async () => {
-    if (!email || !password || !name) {
-      setError("请填写邮箱、用户名和密码");
+    if (!email || !password) {
+      setError("请填写邮箱和密码");
       return;
     }
     if (password.length < 6) {
@@ -107,7 +106,7 @@ export default function DeviceAuthorizePage() {
     setLoading(true);
     setError("");
     try {
-      const res = await register(email, password, name);
+      const res = await register(email, password);
       if (!res.success) throw new Error(res.message || "注册失败");
       await doAuthorize();
     } catch (e: any) {
@@ -188,12 +187,9 @@ export default function DeviceAuthorizePage() {
           </div>
 
           {form === "register" && (
-            <Input
-              placeholder="用户名"
-              prefix={<UserOutlined className="text-gray-400" />}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
+            <p className="text-xs text-gray-400 -mt-1">
+              注册即创建账号，邮箱为唯一登录标识
+            </p>
           )}
           <Input
             type="email"

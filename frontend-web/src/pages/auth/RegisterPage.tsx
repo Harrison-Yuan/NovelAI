@@ -7,7 +7,6 @@ import { motion } from "framer-motion";
 import { 
   EyeOutlined, 
   EyeInvisibleOutlined, 
-  UserOutlined,
   LockOutlined,
   MailOutlined
 } from "@ant-design/icons";
@@ -25,7 +24,6 @@ import {
 } from "@/components/ui/form";
 
 const registerSchema = z.object({
-  name: z.string().min(2, "用户名至少需要2个字符"),
   email: z.string().email("请输入有效的邮箱地址"),
   password: z.string().min(6, "密码至少需要6个字符"),
 });
@@ -48,7 +46,6 @@ export default function RegisterPage() {
   const form = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
     defaultValues: {
-      name: "",
       email: emailFromURL,
       password: "",
     },
@@ -61,7 +58,6 @@ export default function RegisterPage() {
       await register({
         email: data.email,
         password: data.password,
-        username: data.name,
       });
       setSuccess("注册成功！正在跳转...");
       setTimeout(() => {
@@ -100,25 +96,6 @@ export default function RegisterPage() {
           {/* 邮箱注册表单 */}
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              {/* 用户名输入框 */}
-              <FormField
-                control={form.control}
-                name="name"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        placeholder="用户名"
-                        className="h-12 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                        prefix={<UserOutlined className="w-5 h-5 text-gray-400" />}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-red-500" />
-                  </FormItem>
-                )}
-              />
-              
               {/* 邮箱输入框 */}
               <FormField
                 control={form.control}

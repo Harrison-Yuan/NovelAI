@@ -27,7 +27,6 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [username, setUsername] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -140,8 +139,8 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   }
 
   const handleRegister = async () => {
-    if (!email || !password || !username) {
-      setError('请填写邮箱、密码和用户名')
+    if (!email || !password) {
+      setError('请填写邮箱和密码')
       return
     }
     if (password !== confirmPassword) {
@@ -155,7 +154,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     setLoading(true)
     setError('')
     try {
-      const data = await authApi.register({ email, password, name: username })
+      const data = await authApi.register({ email, password })
       finishAuth(data)
     } catch (err: any) {
       setError(err?.message || '注册失败')
@@ -274,21 +273,6 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                   />
                 </div>
               </div>
-
-              {/* 用户名（注册时） */}
-              {mode === 'register' && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">用户名</label>
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="请输入用户名"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    disabled={loading}
-                  />
-                </div>
-              )}
 
               {/* 密码 */}
               <div>

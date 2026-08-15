@@ -95,15 +95,13 @@ export const login = atom(
   }
 );
 
-// 注册
+// 注册（邮箱为唯一账号，无用户名）
 export const register = atom(
   null,
   async (get, set, { 
-    username, 
     email, 
     password
   }: { 
-    username: string; 
     email: string; 
     password: string;
   }) => {
@@ -111,7 +109,7 @@ export const register = atom(
       set(errorAtom, null);
       set(loadingAtom, true);
       
-      const response = await registerApi(email, password, username);
+      const response = await registerApi(email, password);
       
       if (response.success) {
         const userResponse = await getCurrentUser();

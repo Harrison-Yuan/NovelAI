@@ -7,15 +7,15 @@ import type { TokenResponse, UserInfo, ApiResponse } from '@/types/api';
  */
 
 /**
- * 用户注册（新体系无验证码）
+ * 用户注册（邮箱为唯一账号，无用户名，昵称可选默认取邮箱前缀）
  * @param email - 用户邮箱
  * @param password - 密码
- * @param name - 用户名
+ * @param name - 昵称（可选）
  */
 export const register = async (
   email: string, 
   password: string, 
-  name: string
+  name?: string
 ) => {
   try {
     const response = await authFetchApi.post<TokenResponse>('/auth/register', {

@@ -40,9 +40,9 @@ page_router = APIRouter()
 # ==================== Request Models ====================
 
 class RegisterRequest(BaseModel):
-    email: str = Field(..., description="邮箱")
+    email: str = Field(..., description="邮箱（唯一账号标识）")
     password: str = Field(..., min_length=6, max_length=128, description="密码")
-    name: str = Field("", max_length=64, description="昵称")
+    name: Optional[str] = Field(None, max_length=64, description="昵称（可选，默认取邮箱前缀）")
 
 
 class LoginRequest(BaseModel):
@@ -84,18 +84,19 @@ def _auth_response(user: User, refresh_token: str, message: str) -> ApiResponse:
 
 @router.post("/register")
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
-    """注册新用户"""
+    """注册新用户（邮箱为唯一账号，重复注册返回 400）"""
     email = body.email.strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="邮箱格式不正确")
 
+    # 邮箱（账号）唯一性检查：重复注册直接拒绝
     if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status_code=400, detail="该邮箱已被注册")
+        raise HTTPException(status_code=400, detail="该邮箱已被注册，请直接登录")
 
     user = User(
         email=email,
         password=hash_password(body.password),
-        name=body.name.strip() or email.split("@")[0],
+        name=(body.name or "").strip() or email.split("@")[0],
     )
     db.add(user)
     db.commit()

@@ -51,10 +51,6 @@ export interface TokenResponse {
 /**
  * 验证码请求参数
  */
-export interface VerifyCodeParams {
-  email: string;
-  type?: 'register' | 'login' | 'resetPassword';
-}
 
 /**
  * 分页响应格式
@@ -78,23 +74,6 @@ export interface PaginationQuery {
   sort_by?: string;
   order?: 'asc' | 'desc';
   search?: string;
-}
-
-/**
- * 登录请求参数
- */
-export interface LoginParams {
-  email: string;
-  password: string;
-  code?: string;
-}
-
-/**
- * 注册请求参数
- */
-export interface RegisterParams extends Omit<LoginParams, 'code'> {
-  username: string;
-  code: string;
 }
 
 // 用户角色
