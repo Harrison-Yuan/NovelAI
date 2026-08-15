@@ -3,25 +3,11 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { motion } from "framer-motion";
-import { 
-  EyeOutlined, 
-  EyeInvisibleOutlined, 
-  UserOutlined,
-  LockOutlined
-} from "@ant-design/icons";
+import { Mail, Lock, Eye, EyeOff } from "lucide-react";
 
 import { useLogin } from "@/store";
-import Logo from "@/components/common/Logo";
+import AuthShell from "@/components/common/AuthShell";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormMessage,
-} from "@/components/ui/form";
 
 const loginSchema = z.object({
   email: z.string().email("请输入有效的邮箱地址"),
@@ -29,6 +15,9 @@ const loginSchema = z.object({
 });
 
 type LoginForm = z.infer<typeof loginSchema>;
+
+const inputClass =
+  "w-full h-12 rounded-xl bg-surface-2 border border-line-2 pl-11 pr-11 text-sm text-ink-primary placeholder:text-ink-tertiary outline-none transition-colors duration-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-400/20";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -72,7 +61,7 @@ export default function LoginPage() {
     try {
       setError("");
       await login({ email: data.email, password: data.password });
-      
+
       // 登录成功，跳转到指定页面
       const redirectTo = searchParams.get('redirect') || '/';
       navigate(redirectTo, { replace: true });
@@ -88,138 +77,112 @@ export default function LoginPage() {
     }
   };
 
+  const redirectQuery = searchParams.get("redirect")
+    ? `?redirect=${encodeURIComponent(searchParams.get("redirect")!)}`
+    : "";
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="bg-white rounded-lg shadow-xl p-8"
-        >
-          {/* Logo */}
-          <div className="flex justify-center mb-6">
-            <Logo mode="dark" />
+    <AuthShell
+      title="登录"
+      subtitle={
+        <>
+          没有账户？
+          <Link
+            to={`/auth/register${redirectQuery}`}
+            className="text-brand-400 hover:text-brand-300 ml-1 transition-colors duration-200"
+          >
+            点此注册
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        {/* 邮箱输入框 */}
+        <div>
+          <div className="relative">
+            <Mail className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type="email"
+              placeholder="邮箱地址"
+              className={inputClass}
+              {...form.register("email")}
+            />
           </div>
-
-          {/* 标题 */}
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold text-gray-800 mb-2">登录</h1>
-            <p className="text-gray-600 text-sm">
-              没有账户？
-              <Link
-                to={`/auth/register${searchParams.get("redirect") ? `?redirect=${encodeURIComponent(searchParams.get("redirect")!)}` : ""}`}
-                className="text-blue-500 hover:text-blue-600 ml-1"
-              >
-                点此注册
-              </Link>
+          {form.formState.errors.email && (
+            <p className="mt-1.5 text-xs text-red-400">
+              {form.formState.errors.email.message}
             </p>
+          )}
+        </div>
+
+        {/* 密码输入框 */}
+        <div>
+          <div className="relative">
+            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type={showPassword ? "text" : "password"}
+              placeholder="请输入密码"
+              className={inputClass}
+              {...form.register("password")}
+            />
+            <button
+              type="button"
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-tertiary hover:text-ink-primary transition-colors duration-200"
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+            </button>
           </div>
+          {form.formState.errors.password && (
+            <p className="mt-1.5 text-xs text-red-400">
+              {form.formState.errors.password.message}
+            </p>
+          )}
+        </div>
 
-          {/* 登录表单 */}
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              {/* 邮箱输入框 */}
-              <FormField
-                control={form.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        placeholder="手机/邮箱/个人空间地址"
-                        className="h-12 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                        prefix={<UserOutlined className="w-5 h-5 text-gray-400" />}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-red-500" />
-                  </FormItem>
-                )}
-              />
-              
-              {/* 密码输入框 */}
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        type={showPassword ? "text" : "password"}
-                        placeholder="请输入密码"
-                        className="h-12 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                        prefix={<LockOutlined className="w-5 h-5 text-gray-400" />}
-                        suffix={
-                          <button
-                            type="button"
-                            className="text-gray-400 hover:text-gray-600"
-                            onClick={() => setShowPassword(!showPassword)}
-                          >
-                            {showPassword ? (
-                              <EyeInvisibleOutlined className="h-5 w-5" />
-                            ) : (
-                              <EyeOutlined className="h-5 w-5" />
-                            )}
-                          </button>
-                        }
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-red-500" />
-                  </FormItem>
-                )}
-              />
+        {/* 记住我和忘记密码 */}
+        <div className="flex items-center justify-between">
+          <label className="flex items-center cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="w-4 h-4 rounded border-line-3 bg-surface-2 text-brand-400 focus:ring-brand-400/30"
+            />
+            <span className="ml-2 text-sm text-ink-secondary">记住我</span>
+          </label>
+          <Link
+            to="/auth/forgot-password"
+            className="text-sm text-brand-400 hover:text-brand-300 transition-colors duration-200"
+          >
+            忘记密码？
+          </Link>
+        </div>
 
-              {/* 记住我和忘记密码 */}
-              <div className="flex items-center justify-between">
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                  />
-                  <span className="ml-2 text-sm text-gray-600">记住我</span>
-                </label>
-                <Link
-                  to="/auth/forgot-password"
-                  className="text-sm text-blue-500 hover:text-blue-600"
-                >
-                  忘记密码？
-                </Link>
-              </div>
-
-              {/* 错误信息 */}
-              {error && (
-                <div className="rounded-md bg-red-50 border border-red-200 p-3">
-                  <p className="text-sm text-red-600" dangerouslySetInnerHTML={{ __html: error }} />
-                </div>
-              )}
-
-              {/* 登录按钮 */}
-              <Button 
-                type="submit" 
-                className="w-full h-12 bg-orange-500 hover:bg-orange-600 text-white font-medium text-lg"
-              >
-                登录
-              </Button>
-            </form>
-          </Form>
-
-          {/* 底部提示 */}
-          <div className="mt-6 text-center text-xs text-gray-500">
-            登录即表示同意
-            <Link to="/terms" className="text-blue-500 hover:text-blue-600 mx-1">
-              用户协议
-            </Link>
-            和
-            <Link to="/privacy" className="text-blue-500 hover:text-blue-600 mx-1">
-              隐私政策
-            </Link>
+        {/* 错误信息 */}
+        {error && (
+          <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-3">
+            <p className="text-sm text-red-400" dangerouslySetInnerHTML={{ __html: error }} />
           </div>
-        </motion.div>
-      </div>
-    </div>
+        )}
+
+        {/* 登录按钮 */}
+        <Button type="submit" variant="gradient" size="xl" className="w-full rounded-full">
+          登录
+        </Button>
+      </form>
+
+      {/* 底部提示 */}
+      <p className="mt-6 text-center text-xs text-ink-tertiary">
+        登录即表示同意
+        <Link to="/terms" className="text-ink-secondary hover:text-white mx-1 transition-colors duration-200">
+          用户协议
+        </Link>
+        和
+        <Link to="/privacy" className="text-ink-secondary hover:text-white mx-1 transition-colors duration-200">
+          隐私政策
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

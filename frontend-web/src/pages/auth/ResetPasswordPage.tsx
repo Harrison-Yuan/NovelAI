@@ -1,31 +1,13 @@
 import { useState } from "react";
-import {
-  useNavigate,
-  useSearchParams,
-  Link as RouterLink,
-} from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import {
-  Box,
-  Button,
-  FormControl,
-  FormHelperText,
-  IconButton,
-  InputAdornment,
-  OutlinedInput,
-  Stack,
-  Typography,
-  Container,
-  Snackbar,
-  Alert,
-  AlertColor,
-  Link,
-} from "@mui/material";
-import { Visibility, VisibilityOff } from "@mui/icons-material";
+import { Lock, Eye, EyeOff, CheckCircle2, AlertTriangle } from "lucide-react";
+
 import { resetPassword } from "@/api/auth";
-import { authStyles } from "@/styles/auth";
+import AuthShell from "@/components/common/AuthShell";
+import { Button } from "@/components/ui/button";
 
 const resetSchema = z
   .object({
@@ -39,6 +21,9 @@ const resetSchema = z
 
 type ResetForm = z.infer<typeof resetSchema>;
 
+const inputClass =
+  "w-full h-12 rounded-xl bg-surface-2 border border-line-2 pl-11 pr-11 text-sm text-ink-primary placeholder:text-ink-tertiary outline-none transition-colors duration-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-400/20";
+
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -47,13 +32,10 @@ export default function ResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [snackbarOpen, setSnackbarOpen] = useState(false);
-  const [snackbarMessage, setSnackbarMessage] = useState("");
-  const [snackbarSeverity, setSnackbarSeverity] =
-    useState<AlertColor>("success");
+  const [success, setSuccess] = useState("");
 
   const {
-    register: registerField,
+    register,
     handleSubmit,
     formState: { errors },
   } = useForm<ResetForm>({
@@ -69,195 +51,127 @@ export default function ResetPasswordPage() {
     try {
       setIsSubmitting(true);
       setError("");
+      setSuccess("");
       const result = await resetPassword(email, code, data.password);
 
       if (result.success) {
-        setSnackbarMessage("密码重置成功！请使用新密码登录");
-        setSnackbarSeverity("success");
-        setSnackbarOpen(true);
-
+        setSuccess("密码重置成功！正在跳转登录...");
         // 延迟跳转到登录页面
         setTimeout(() => {
           navigate("/auth/login");
-        }, 2000);
+        }, 1500);
       } else {
         setError(result.message || "密码重置失败，请重试");
-        setSnackbarMessage(result.message || "密码重置失败，请重试");
-        setSnackbarSeverity("error");
-        setSnackbarOpen(true);
       }
     } catch (err: any) {
       setError(err.message || "密码重置失败，请重试");
-      setSnackbarMessage(err.message || "密码重置失败，请重试");
-      setSnackbarSeverity("error");
-      setSnackbarOpen(true);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleSnackbarClose = () => {
-    setSnackbarOpen(false);
-  };
-
   if (!email || !code) {
     return (
-      <Box sx={authStyles.container}>
-        <Container maxWidth="sm">
-          <Box sx={authStyles.formWrapper}>
-            <Box sx={authStyles.logoBox}>
-              <Typography sx={authStyles.logoText}>AINovel</Typography>
-            </Box>
-
-            <Typography variant="h1" sx={authStyles.title}>
-              无效的重置链接
-            </Typography>
-
-            <Box sx={authStyles.form}>
-              <Stack spacing={3}>
-                <Typography sx={authStyles.linkText}>
-                  您使用的重置链接无效或已过期，请重新发起密码重置请求。
-                </Typography>
-                <Button
-                  component={RouterLink}
-                  to="/auth/forgot-password"
-                  sx={authStyles.button}
-                >
-                  返回找回密码
-                </Button>
-              </Stack>
-            </Box>
-          </Box>
-        </Container>
-
-        <Box sx={authStyles.bgEffectTop} />
-        <Box sx={authStyles.bgEffectBottom} />
-      </Box>
+      <AuthShell title="无效的重置链接">
+        <div className="flex flex-col items-center text-center">
+          <AlertTriangle className="h-14 w-14 text-yellow-400 mb-5" />
+          <p className="text-sm text-ink-secondary leading-relaxed mb-8">
+            您使用的重置链接无效或已过期，请重新发起密码重置请求。
+          </p>
+          <Button
+            variant="gradient"
+            size="xl"
+            className="w-full rounded-full"
+            onClick={() => navigate("/auth/forgot-password")}
+          >
+            返回找回密码
+          </Button>
+        </div>
+      </AuthShell>
     );
   }
 
   return (
-    <Box sx={authStyles.container}>
-      <Container maxWidth="sm">
-        <Box sx={authStyles.formWrapper}>
-          <Box sx={authStyles.logoBox}>
-            <Typography sx={authStyles.logoText}>AINovel</Typography>
-          </Box>
+    <AuthShell
+      title="重置密码"
+      subtitle={
+        <>
+          为账号{" "}
+          <span className="text-ink-primary font-medium">{email}</span>{" "}
+          设置新密码
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        {error && (
+          <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-3">
+            <p className="text-sm text-red-400">{error}</p>
+          </div>
+        )}
 
-          <Typography variant="h1" sx={authStyles.title}>
-            重置密码
-          </Typography>
+        {success && (
+          <div className="rounded-xl bg-green-500/10 border border-green-500/20 p-3">
+            <p className="text-sm text-green-400">{success}</p>
+          </div>
+        )}
 
-          <Box
-            component="form"
-            onSubmit={handleSubmit(onSubmit)}
-            sx={authStyles.form}
-          >
-            <Stack spacing={3}>
-              <Typography sx={authStyles.linkText}>
-                为账号 {email} 设置新密码
-              </Typography>
+        {/* 新密码 */}
+        <div>
+          <div className="relative">
+            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type={showPassword ? "text" : "password"}
+              placeholder="新密码"
+              className={inputClass}
+              {...register("password")}
+            />
+            <button
+              type="button"
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-tertiary hover:text-ink-primary transition-colors duration-200"
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+            </button>
+          </div>
+          {errors.password && (
+            <p className="mt-1.5 text-xs text-red-400">{errors.password.message}</p>
+          )}
+        </div>
 
-              {error && (
-                <Typography
-                  color="error"
-                  align="center"
-                  sx={authStyles.errorText}
-                >
-                  {error}
-                </Typography>
-              )}
+        {/* 确认新密码 */}
+        <div>
+          <div className="relative">
+            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type={showPassword ? "text" : "password"}
+              placeholder="确认新密码"
+              className={inputClass}
+              {...register("confirmPassword")}
+            />
+          </div>
+          {errors.confirmPassword && (
+            <p className="mt-1.5 text-xs text-red-400">{errors.confirmPassword.message}</p>
+          )}
+        </div>
 
-              <FormControl error={!!errors.password}>
-                <OutlinedInput
-                  type={showPassword ? "text" : "password"}
-                  fullWidth
-                  placeholder="新密码"
-                  {...registerField("password")}
-                  endAdornment={
-                    <InputAdornment position="end">
-                      <IconButton
-                        onClick={() => setShowPassword(!showPassword)}
-                        edge="end"
-                        sx={authStyles.passwordToggle}
-                      >
-                        {showPassword ? <VisibilityOff /> : <Visibility />}
-                      </IconButton>
-                    </InputAdornment>
-                  }
-                  sx={
-                    errors.password
-                      ? { ...authStyles.input, ...authStyles.inputError }
-                      : authStyles.input
-                  }
-                />
-                {errors.password && (
-                  <FormHelperText sx={authStyles.helperText}>
-                    {errors.password.message}
-                  </FormHelperText>
-                )}
-              </FormControl>
-
-              <FormControl error={!!errors.confirmPassword}>
-                <OutlinedInput
-                  type={showPassword ? "text" : "password"}
-                  fullWidth
-                  placeholder="确认新密码"
-                  {...registerField("confirmPassword")}
-                  sx={
-                    errors.confirmPassword
-                      ? { ...authStyles.input, ...authStyles.inputError }
-                      : authStyles.input
-                  }
-                />
-                {errors.confirmPassword && (
-                  <FormHelperText sx={authStyles.helperText}>
-                    {errors.confirmPassword.message}
-                  </FormHelperText>
-                )}
-              </FormControl>
-
-              <Button
-                type="submit"
-                fullWidth
-                disabled={isSubmitting}
-                sx={authStyles.button}
-              >
-                {isSubmitting ? "处理中..." : "重置密码"}
-              </Button>
-
-              <Typography variant="body2" sx={authStyles.linkText}>
-                返回{" "}
-                <Link
-                  component={RouterLink}
-                  to="/auth/login"
-                  sx={authStyles.link}
-                >
-                  登录
-                </Link>
-              </Typography>
-            </Stack>
-          </Box>
-        </Box>
-      </Container>
-
-      <Box sx={authStyles.bgEffectTop} />
-      <Box sx={authStyles.bgEffectBottom} />
-
-      <Snackbar
-        open={snackbarOpen}
-        autoHideDuration={4000}
-        onClose={handleSnackbarClose}
-        anchorOrigin={{ vertical: "top", horizontal: "center" }}
-      >
-        <Alert
-          onClose={handleSnackbarClose}
-          severity={snackbarSeverity}
-          sx={authStyles.alert}
+        <Button
+          type="submit"
+          variant="gradient"
+          size="xl"
+          className="w-full rounded-full"
+          disabled={isSubmitting}
         >
-          {snackbarMessage}
-        </Alert>
-      </Snackbar>
-    </Box>
+          {isSubmitting ? "处理中..." : "重置密码"}
+        </Button>
+
+        <Link
+          to="/auth/login"
+          className="flex items-center justify-center gap-1.5 text-sm text-ink-secondary hover:text-white transition-colors duration-200"
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          返回登录
+        </Link>
+      </form>
+    </AuthShell>
   );
 }

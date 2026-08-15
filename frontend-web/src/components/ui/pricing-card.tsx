@@ -54,7 +54,7 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
       )}
     >
       <Card className={cn(
-        "h-full border-line-1 bg-surface-1 backdrop-blur-sm transition-all duration-500 hover:bg-surface-2 hover:translate-y-[-4px]",
+        "h-full border-line-1 bg-surface-1 backdrop-blur-sm transition-all duration-300 hover:bg-surface-2 hover:translate-y-[-4px]",
         plan.highlighted && "border-brand-500/40 shadow-glow bg-gradient-to-b from-surface-2 to-surface-1"
       )}>
         <CardHeader className={cn(

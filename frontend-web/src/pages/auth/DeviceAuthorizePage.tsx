@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
 import { motion } from "framer-motion";
+import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { getCurrentUser } from "@/api/auth";
 import type { UserInfo } from "@/types/api";
 import authFetchApi from "@/utils/authFetchClient";
-import Logo from "@/components/common/Logo";
+import AuthShell from "@/components/common/AuthShell";
 import { Button } from "@/components/ui/button";
+import { scaleIn, fadeUp } from "@/lib/motion";
 
 /**
  * 设备授权页（网页登录 → 桌面应用授权）
@@ -89,82 +91,84 @@ export default function DeviceAuthorizePage() {
 
   if (!userCode) {
     return (
-      <AuthShell>
-        <div className="text-center text-red-600 text-sm">缺少授权码，请从桌面应用重新发起登录</div>
+      <AuthShell title="授权桌面应用登录">
+        <p className="text-center text-sm text-red-400">
+          缺少授权码，请从桌面应用重新发起登录
+        </p>
       </AuthShell>
     );
   }
 
   return (
-    <AuthShell>
+    <AuthShell title="授权桌面应用登录">
       {/* 授权码 */}
-      <div className="text-center mb-2">
-        <div className="text-xs text-gray-500 mb-1">正在授权桌面应用</div>
-        <div className="text-3xl font-bold tracking-[0.25em] text-gray-800 bg-gray-50 rounded-lg py-3">
+      <div className="text-center mb-6">
+        <div className="flex items-center justify-center gap-1.5 text-xs text-ink-secondary mb-2">
+          <ShieldCheck className="h-4 w-4 text-brand-400" />
+          正在授权桌面应用
+        </div>
+        <div className="inline-block text-2xl font-semibold tracking-[0.25em] text-ink-primary bg-surface-2 border border-line-2 rounded-xl px-8 py-3">
           {userCode}
         </div>
       </div>
 
       {done ? (
-        <div className="text-center py-6">
-          <div className="text-5xl mb-3">✅</div>
-          <div className="text-green-600 font-semibold text-lg mb-1">授权成功</div>
-          <p className="text-gray-500 text-sm">请返回桌面应用，登录将自动完成</p>
-          <p className="text-gray-400 text-xs mt-2">即将跳转官网首页...</p>
-        </div>
+        <motion.div initial="hidden" animate="visible" variants={scaleIn} className="text-center py-4">
+          <CheckCircle2 className="h-14 w-14 text-green-400 mx-auto mb-4" />
+          <div className="text-lg font-semibold text-ink-primary mb-1">授权成功</div>
+          <p className="text-sm text-ink-secondary">请返回桌面应用，登录将自动完成</p>
+          <p className="text-xs text-ink-tertiary mt-2">即将跳转官网首页...</p>
+        </motion.div>
       ) : checking ? (
-        <div className="text-center py-8 text-gray-500">加载中...</div>
+        <div className="flex items-center justify-center gap-2 py-8 text-ink-secondary text-sm">
+          <Loader2 className="h-5 w-5 animate-spin" />
+          加载中...
+        </div>
       ) : user ? (
         /* 已登录：一键授权 */
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 text-white flex items-center justify-center font-semibold">
+        <motion.div initial="hidden" animate="visible" variants={fadeUp} custom={0} className="space-y-4">
+          <div className="flex items-center gap-3 p-3 border border-line-1 bg-surface-2 rounded-xl">
+            <div className="w-10 h-10 rounded-full bg-brand-gradient text-white flex items-center justify-center font-semibold flex-shrink-0">
               {(user.name || user.email || "?").charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="font-medium text-gray-800 truncate">{user.name || "用户"}</div>
-              <div className="text-xs text-gray-500 truncate">{user.email}</div>
+              <div className="font-medium text-ink-primary truncate">{user.name || "用户"}</div>
+              <div className="text-xs text-ink-secondary truncate">{user.email}</div>
             </div>
           </div>
           {error && (
-            <div className="rounded-md bg-red-50 border border-red-200 p-3">
-              <p className="text-sm text-red-600">{error}</p>
+            <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-3">
+              <p className="text-sm text-red-400">{error}</p>
             </div>
           )}
-          <Button onClick={handleAuthorize} disabled={loading} className="w-full h-11 bg-blue-500 hover:bg-blue-600 text-white">
+          <Button
+            onClick={handleAuthorize}
+            disabled={loading}
+            variant="gradient"
+            size="xl"
+            className="w-full rounded-full"
+          >
             {loading ? "授权中..." : "确认授权"}
           </Button>
-          <Button variant="outline" onClick={switchAccount} className="w-full h-10">
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={switchAccount}
+            className="w-full rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white"
+          >
             切换账号
           </Button>
-        </div>
+        </motion.div>
       ) : (
         /* 正在跳转登录页 */
-        <div className="text-center py-8 text-gray-500">正在跳转登录...</div>
+        <div className="text-center py-8 text-ink-secondary text-sm">正在跳转登录...</div>
       )}
 
-      <p className="text-center text-xs text-gray-400 mt-4">
-        <Link to="/" className="hover:text-gray-600">返回官网首页</Link>
+      <p className="text-center text-xs text-ink-tertiary mt-4">
+        <Link to="/" className="hover:text-white transition-colors duration-200">
+          返回官网首页
+        </Link>
       </p>
     </AuthShell>
-  );
-}
-
-function AuthShell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="w-full max-w-md bg-white rounded-xl shadow-xl p-8 space-y-6"
-      >
-        <div className="flex justify-center">
-          <Logo mode="dark" />
-        </div>
-        <h1 className="text-xl font-bold text-gray-800 text-center">授权桌面应用登录</h1>
-        {children}
-      </motion.div>
-    </div>
   );
 }

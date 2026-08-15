@@ -1,46 +1,37 @@
 import { Outlet } from "react-router-dom";
-import { Box, Container, Typography, Link } from "@mui/material";
 
 export default function MainLayout() {
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "black", color: "white" }}>
+    <div className="min-h-screen bg-black text-ink-primary flex flex-col">
       {/* 主内容区域，为HeaderBar留出空间 */}
-      <Box component="main" sx={{ pt: "64px" }}>
+      <main className="flex-1 pt-16">
         <Outlet />
-      </Box>
+      </main>
 
       {/* Footer */}
-      <Box
-        component="footer"
-        sx={{
-          py: 4,
-          mt: "auto",
-          borderTop: "1px solid",
-          borderColor: "grey.800",
-        }}
-      >
-        <Container maxWidth="lg">
-          <Typography variant="body2" color="grey.400" align="center">
+      <footer className="border-t border-line-1 py-8">
+        <div className="container mx-auto px-4">
+          <p className="text-center text-sm text-ink-secondary">
             © 2024-2028 星图无疆{" "}
-            <Link href="/privacy" color="inherit">
+            <a href="/privacy" className="text-ink-secondary hover:text-white transition-colors duration-200">
               隐私政策
-            </Link>
+            </a>
             {" · "}
-            <Link href="/terms" color="inherit">
+            <a href="/terms" className="text-ink-secondary hover:text-white transition-colors duration-200">
               服务条款
-            </Link>
+            </a>
             {" · "}
-            <Link 
+            <a
               href="https://beian.miit.gov.cn/"
               target="_blank"
               rel="noopener noreferrer"
-              color="inherit"
+              className="text-ink-secondary hover:text-white transition-colors duration-200"
             >
               蜀ICP备2024080778号-1
-            </Link>
-          </Typography>
-        </Container>
-      </Box>
-    </Box>
+            </a>
+          </p>
+        </div>
+      </footer>
+    </div>
   );
 }

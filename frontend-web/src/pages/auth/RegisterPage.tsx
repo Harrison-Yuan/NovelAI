@@ -3,25 +3,11 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { motion } from "framer-motion";
-import { 
-  EyeOutlined, 
-  EyeInvisibleOutlined, 
-  LockOutlined,
-  MailOutlined
-} from "@ant-design/icons";
+import { Mail, Lock, Eye, EyeOff } from "lucide-react";
 
 import { useRegister } from "@/store";
-import Logo from "@/components/common/Logo";
+import AuthShell from "@/components/common/AuthShell";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormMessage,
-} from "@/components/ui/form";
 
 const registerSchema = z.object({
   email: z.string().email("请输入有效的邮箱地址"),
@@ -30,11 +16,14 @@ const registerSchema = z.object({
 
 type RegisterForm = z.infer<typeof registerSchema>;
 
+const inputClass =
+  "w-full h-12 rounded-xl bg-surface-2 border border-line-2 pl-11 pr-11 text-sm text-ink-primary placeholder:text-ink-tertiary outline-none transition-colors duration-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-400/20";
+
 export default function RegisterPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const register = useRegister();
-  
+
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -69,125 +58,98 @@ export default function RegisterPage() {
     }
   };
 
+  const loginRedirect =
+    redirectTo !== "/" ? `?redirect=${encodeURIComponent(redirectTo)}` : "";
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="bg-white rounded-lg shadow-xl p-8"
-        >
-          {/* Logo */}
-          <div className="flex justify-center mb-6">
-            <Logo mode="dark" />
+    <AuthShell
+      title="注册"
+      subtitle={
+        <>
+          已有账户？
+          <Link
+            to={`/auth/login${loginRedirect}`}
+            className="text-brand-400 hover:text-brand-300 ml-1 transition-colors duration-200"
+          >
+            立即登录
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        {/* 邮箱输入框 */}
+        <div>
+          <div className="relative">
+            <Mail className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type="email"
+              placeholder="邮箱地址"
+              className={inputClass}
+              {...form.register("email")}
+            />
           </div>
-
-          {/* 标题 */}
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold text-gray-800 mb-2">注册</h1>
-            <p className="text-gray-600 text-sm">
-              已有账户？
-              <Link
-                to={`/auth/login${redirectTo !== "/" ? `?redirect=${encodeURIComponent(redirectTo)}` : ""}`}
-                className="text-blue-500 hover:text-blue-600 ml-1"
-              >
-                立即登录
-              </Link>
+          {form.formState.errors.email && (
+            <p className="mt-1.5 text-xs text-red-400">
+              {form.formState.errors.email.message}
             </p>
+          )}
+        </div>
+
+        {/* 密码输入框 */}
+        <div>
+          <div className="relative">
+            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-ink-tertiary pointer-events-none" />
+            <input
+              type={showPassword ? "text" : "password"}
+              placeholder="密码（至少6位）"
+              className={inputClass}
+              {...form.register("password")}
+            />
+            <button
+              type="button"
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-tertiary hover:text-ink-primary transition-colors duration-200"
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+            </button>
           </div>
+          {form.formState.errors.password && (
+            <p className="mt-1.5 text-xs text-red-400">
+              {form.formState.errors.password.message}
+            </p>
+          )}
+        </div>
 
-          {/* 邮箱注册表单 */}
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              {/* 邮箱输入框 */}
-              <FormField
-                control={form.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        placeholder="邮箱地址"
-                        className="h-12 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                        prefix={<MailOutlined className="w-5 h-5 text-gray-400" />}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-red-500" />
-                  </FormItem>
-                )}
-              />
-              
-              {/* 密码输入框 */}
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input
-                        type={showPassword ? "text" : "password"}
-                        placeholder="密码（至少6位）"
-                        className="h-12 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                        prefix={<LockOutlined className="w-5 h-5 text-gray-400" />}
-                        suffix={
-                          <button
-                            type="button"
-                            className="text-gray-400 hover:text-gray-600"
-                            onClick={() => setShowPassword(!showPassword)}
-                          >
-                            {showPassword ? (
-                              <EyeInvisibleOutlined className="h-5 w-5" />
-                            ) : (
-                              <EyeOutlined className="h-5 w-5" />
-                            )}
-                          </button>
-                        }
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-red-500" />
-                  </FormItem>
-                )}
-              />
-
-              {/* 成功/错误信息 */}
-              {error && (
-                <div className="rounded-md bg-red-50 border border-red-200 p-3">
-                  <div className="text-sm text-red-600">{error}</div>
-                </div>
-              )}
-              
-              {success && (
-                <div className="rounded-md bg-green-50 border border-green-200 p-3">
-                  <p className="text-sm text-green-600">{success}</p>
-                </div>
-              )}
-
-              {/* 注册按钮 */}
-              <Button 
-                type="submit" 
-                className="w-full h-12 bg-orange-500 hover:bg-orange-600 text-white font-medium text-lg"
-              >
-                注册
-              </Button>
-            </form>
-          </Form>
-
-          {/* 底部提示 */}
-          <div className="mt-6 text-center text-xs text-gray-500">
-            注册即表示同意
-            <Link to="/terms" className="text-blue-500 hover:text-blue-600 mx-1">
-              用户协议
-            </Link>
-            和
-            <Link to="/privacy" className="text-blue-500 hover:text-blue-600 mx-1">
-              隐私政策
-            </Link>
+        {/* 成功/错误信息 */}
+        {error && (
+          <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-3">
+            <div className="text-sm text-red-400">{error}</div>
           </div>
-        </motion.div>
-      </div>
-    </div>
+        )}
+
+        {success && (
+          <div className="rounded-xl bg-green-500/10 border border-green-500/20 p-3">
+            <p className="text-sm text-green-400">{success}</p>
+          </div>
+        )}
+
+        {/* 注册按钮 */}
+        <Button type="submit" variant="gradient" size="xl" className="w-full rounded-full">
+          注册
+        </Button>
+      </form>
+
+      {/* 底部提示 */}
+      <p className="mt-6 text-center text-xs text-ink-tertiary">
+        注册即表示同意
+        <Link to="/terms" className="text-ink-secondary hover:text-white mx-1 transition-colors duration-200">
+          用户协议
+        </Link>
+        和
+        <Link to="/privacy" className="text-ink-secondary hover:text-white mx-1 transition-colors duration-200">
+          隐私政策
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

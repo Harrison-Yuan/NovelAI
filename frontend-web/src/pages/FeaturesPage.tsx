@@ -82,10 +82,10 @@ const HeroFeature = ({
     viewport={VIEWPORT_ONCE}
     variants={fadeUp}
     custom={index}
-    className="group relative overflow-hidden rounded-apple border border-line-1 bg-gradient-to-b from-surface-2 to-surface-1 p-8 md:p-12 backdrop-blur-xl transition-all duration-500 hover:border-line-2 hover:from-surface-3"
+    className="group relative overflow-hidden rounded-apple border border-line-1 bg-gradient-to-b from-surface-2 to-surface-1 p-8 md:p-12 backdrop-blur-xl transition-all duration-300 hover:border-line-2 hover:from-surface-3"
   >
     {/* 光晕 */}
-    <div className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-brand-500/[0.07] blur-3xl transition-opacity duration-500 opacity-0 group-hover:opacity-100" />
+    <div className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-brand-500/[0.07] blur-3xl transition-opacity duration-300 opacity-0 group-hover:opacity-100" />
     <div className="relative">
       <div className="flex items-start gap-5">
         <div className="flex-shrink-0 w-14 h-14 rounded-2xl bg-brand-500/10 border border-brand-400/20 flex items-center justify-center">
@@ -280,9 +280,9 @@ export default function FeaturesPage() {
                   viewport={VIEWPORT_ONCE}
                   variants={fadeUp}
                   custom={index}
-                  className="group rounded-3xl border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-500 hover:border-line-2 hover:bg-surface-2"
+                  className="group rounded-3xl border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-300 hover:border-line-2 hover:bg-surface-2"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-brand-500/10 border border-brand-400/20 flex items-center justify-center mb-5 transition-transform duration-500 group-hover:scale-110">
+                  <div className="w-11 h-11 rounded-xl bg-brand-500/10 border border-brand-400/20 flex items-center justify-center mb-5 transition-transform duration-300 group-hover:scale-110">
                     {feature.icon}
                   </div>
                   <h3 className="text-lg font-semibold tracking-tight text-ink-primary mb-2">

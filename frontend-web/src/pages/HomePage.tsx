@@ -55,7 +55,7 @@ const FeatureCard = ({
     variants={fadeUp}
     custom={delay}
   >
-    <Card className="h-full border-line-1 bg-surface-1 backdrop-blur-sm hover:bg-surface-2 transition-all duration-500 hover:translate-y-[-4px]">
+    <Card className="h-full border-line-1 bg-surface-1 backdrop-blur-sm hover:bg-surface-2 transition-all duration-300 hover:translate-y-[-4px]">
       <CardHeader>
         <div className="w-12 h-12 rounded-lg bg-brand-500/10 flex items-center justify-center mb-2">
           {icon}

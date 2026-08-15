@@ -1,74 +1,28 @@
 import { useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
-import {
-  Container,
-  Typography,
-  Box,
-  Grid,
-  Paper,
-  Button,
-  Divider,
-  Alert,
-  Stack,
-  CircularProgress,
-} from "@mui/material";
-import { styled } from "@mui/material/styles";
-import { AlipayCircleOutlined, WechatOutlined } from "@ant-design/icons";
+import { useSearchParams } from "react-router-dom";
+import { motion } from "framer-motion";
+import { Loader2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
 import { createPayment, PaymentMethod, BillingCycle, SubscriptionPlan } from "../api/payment";
 
-const PaymentMethodButton = styled(Button)(({ theme }) => ({
-  padding: theme.spacing(2),
-  borderRadius: theme.spacing(1),
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  height: "120px",
-  transition: "all 0.3s",
-  "&:hover": {
-    transform: "translateY(-4px)",
-    boxShadow: theme.shadows[4],
-  },
-}));
-
-const AlipayIcon = styled(AlipayCircleOutlined)({
-  fontSize: "2.5rem",
-  color: "#1677FF",
-});
-
-const WechatIcon = styled(WechatOutlined)({
-  fontSize: "2.5rem",
-  color: "#07C160",
-});
+const planPrices: Record<string, Record<string, string>> = {
+  pro: { monthly: "49", yearly: "468" }, // 39 * 12 = 468
+  enterprise: { monthly: "199", yearly: "1908" }, // 159 * 12 = 1908
+};
 
 export default function PaymentPage() {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [selectedMethod, setSelectedMethod] = useState("");
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | "">("");
 
   // Get parameters from URL
-  const plan = searchParams.get("plan") || "pro";
-  const cycle = searchParams.get("cycle") || "monthly";
-  const amount = searchParams.get("amount") || getPlanPrice(plan, cycle);
+  const plan = (searchParams.get("plan") || "pro") as SubscriptionPlan;
+  const cycle = (searchParams.get("cycle") || "monthly") as BillingCycle;
+  const amount = searchParams.get("amount") || planPrices[plan]?.[cycle] || "0";
 
-  function getPlanPrice(planType: string, billingCycle: string): string {
-    const prices = {
-      pro: {
-        monthly: "49",
-        yearly: "468", // 39 * 12 = 468
-      },
-      enterprise: {
-        monthly: "199",
-        yearly: "1908", // 159 * 12 = 1908
-      },
-    };
-
-    return prices[planType as keyof typeof prices]?.[billingCycle as keyof typeof prices["pro"]] || "0";
-  }
-
-  async function handlePayment(method: string) {
+  async function handlePayment(method: PaymentMethod) {
     setSelectedMethod(method);
     setLoading(true);
     setError("");
@@ -79,13 +33,13 @@ export default function PaymentPage() {
 
       // 使用API客户端创建支付
       const paymentData = await createPayment({
-        payment_method: method as PaymentMethod,
+        payment_method: method,
         amount: parseFloat(amount),
         return_url: returnUrl,
-        billing_cycle: cycle as BillingCycle,
-        plan: plan as SubscriptionPlan,
+        billing_cycle: cycle,
+        plan,
       });
-      
+
       if (paymentData.payment_url) {
         // Redirect to the payment URL
         window.location.href = paymentData.payment_url;
@@ -99,206 +53,144 @@ export default function PaymentPage() {
     }
   }
 
+  const payMethods: {
+    key: PaymentMethod;
+    name: string;
+    color: string;
+  }[] = [
+    { key: PaymentMethod.ALIPAY, name: "支付宝", color: "#1677FF" },
+    { key: PaymentMethod.WECHAT, name: "微信支付", color: "#07C160" },
+  ];
+
   return (
-    <Box sx={{ bgcolor: "black", color: "white", minHeight: "100vh", py: 8 }}>
-      <Container maxWidth="md">
-        <Box sx={{ mb: 6, textAlign: "center" }}>
-          <Typography
-            variant="h2"
-            sx={{
-              fontSize: { xs: "28px", md: "36px" },
-              fontWeight: 700,
-              mb: 2,
-              background: "linear-gradient(45deg, #2196F3 30%, #21CBF3 90%)",
-              backgroundClip: "text",
-              textFillColor: "transparent",
-              WebkitBackgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-            }}
+    <div className="min-h-screen w-full bg-black text-ink-primary">
+      <div className="mx-auto max-w-6xl px-6 pt-32 md:pt-40 pb-24 md:pb-32">
+        {/* 头部 */}
+        <motion.div
+          initial="hidden"
+          animate="visible"
+          className="text-center max-w-3xl mx-auto mb-16"
+        >
+          <motion.h1
+            variants={fadeUp}
+            custom={0}
+            className="text-4xl md:text-5xl font-semibold tracking-tight bg-brand-gradient bg-clip-text text-transparent"
           >
             完成您的订阅
-          </Typography>
-          <Typography
-            variant="body1"
-            sx={{ color: "grey.400", maxWidth: "600px", mx: "auto" }}
+          </motion.h1>
+          <motion.p
+            variants={fadeUp}
+            custom={1}
+            className="mt-5 text-lg text-ink-secondary leading-relaxed"
           >
             选择您喜欢的支付方式完成订阅，支付成功后您将立即获得对应套餐的所有功能。
-          </Typography>
-        </Box>
+          </motion.p>
+        </motion.div>
 
-        <Grid container spacing={4}>
-          {/* Plan Summary */}
-          <Grid item xs={12} md={5}>
-            <Paper
-              sx={{
-                p: 4,
-                backgroundColor: "rgba(255, 255, 255, 0.05)",
-                borderRadius: 3,
-              }}
-            >
-              <Typography
-                variant="h6"
-                sx={{ mb: 3, color: "white", fontWeight: 600 }}
-              >
-                订阅详情
-              </Typography>
-              <Stack spacing={2}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Typography variant="body2" sx={{ color: "grey.400" }}>
-                    套餐类型
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: "white" }}>
-                    {plan === "pro" ? "专业版" : "企业版"}
-                  </Typography>
-                </Box>
-                <Box
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Typography variant="body2" sx={{ color: "grey.400" }}>
-                    计费周期
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: "white" }}>
-                    {cycle === "monthly" ? "月付" : "年付"}
-                  </Typography>
-                </Box>
-                <Divider sx={{ bgcolor: "grey.800" }} />
-                <Box
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <Typography
-                    variant="body1"
-                    sx={{ fontWeight: 600, color: "white" }}
-                  >
-                    总计
-                  </Typography>
-                  <Box sx={{ textAlign: "right" }}>
-                    <Typography
-                      variant="h5"
-                      sx={{ color: "#2196F3", fontWeight: 700 }}
-                    >
-                      ¥{amount}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      sx={{ color: "grey.500", display: "block" }}
-                    >
-                      {cycle === "monthly" ? "每月" : "每年"}
-                    </Typography>
-                  </Box>
-                </Box>
-              </Stack>
-            </Paper>
-          </Grid>
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+          {/* 订阅详情 */}
+          <motion.div
+            initial="hidden"
+            whileInView="visible"
+            viewport={VIEWPORT_ONCE}
+            variants={fadeUp}
+            custom={0}
+            className="lg:col-span-2 rounded-apple border border-line-1 bg-surface-1 p-8 backdrop-blur-sm"
+          >
+            <h2 className="text-lg font-semibold tracking-tight text-ink-primary mb-6">
+              订阅详情
+            </h2>
+            <div className="space-y-4">
+              <div className="flex justify-between">
+                <span className="text-sm text-ink-secondary">套餐类型</span>
+                <span className="text-sm text-ink-primary">
+                  {plan === "pro" ? "专业版" : "企业版"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-sm text-ink-secondary">计费周期</span>
+                <span className="text-sm text-ink-primary">
+                  {cycle === "monthly" ? "月付" : "年付"}
+                </span>
+              </div>
+              <div className="border-t border-line-1 pt-4 flex justify-between items-center">
+                <span className="font-medium text-ink-primary">总计</span>
+                <div className="text-right">
+                  <div className="text-3xl font-semibold tracking-tight text-brand-400">
+                    ¥{amount}
+                  </div>
+                  <div className="text-xs text-ink-tertiary">
+                    {cycle === "monthly" ? "每月" : "每年"}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </motion.div>
 
-          {/* Payment Methods */}
-          <Grid item xs={12} md={7}>
-            <Paper
-              sx={{
-                p: 4,
-                backgroundColor: "rgba(255, 255, 255, 0.05)",
-                borderRadius: 3,
-              }}
-            >
-              <Typography
-                variant="h6"
-                sx={{ mb: 3, color: "white", fontWeight: 600 }}
-              >
-                选择支付方式
-              </Typography>
+          {/* 选择支付方式 */}
+          <motion.div
+            initial="hidden"
+            whileInView="visible"
+            viewport={VIEWPORT_ONCE}
+            variants={fadeUp}
+            custom={1}
+            className="lg:col-span-3 rounded-apple border border-line-1 bg-surface-1 p-8 backdrop-blur-sm"
+          >
+            <h2 className="text-lg font-semibold tracking-tight text-ink-primary mb-6">
+              选择支付方式
+            </h2>
 
-              {error && (
-                <Alert severity="error" sx={{ mb: 3 }}>
-                  {error}
-                </Alert>
-              )}
+            {error && (
+              <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-3 mb-6">
+                <p className="text-sm text-red-400">{error}</p>
+              </div>
+            )}
 
-              <Grid container spacing={2}>
-                <Grid item xs={12} sm={6}>
-                  <PaymentMethodButton
-                    fullWidth
-                    variant={
-                      selectedMethod === "alipay" ? "contained" : "outlined"
-                    }
-                    onClick={() => handlePayment("alipay")}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {payMethods.map((method) => {
+                const selected = selectedMethod === method.key;
+                return (
+                  <button
+                    key={method.key}
+                    type="button"
                     disabled={loading}
-                    sx={{
-                      borderColor: "#1677FF",
-                      ...(selectedMethod === "alipay" && {
-                        bgcolor: "rgba(22, 119, 255, 0.1)",
-                      }),
+                    onClick={() => handlePayment(method.key)}
+                    className={cn(
+                      "flex flex-col items-center justify-center gap-3 h-32 rounded-2xl border p-6 transition-all duration-300",
+                      "hover:translate-y-[-2px] hover:shadow-apple",
+                      selected ? "bg-surface-3" : "bg-surface-2"
+                    )}
+                    style={{
+                      borderColor: selected ? method.color : undefined,
                     }}
                   >
-                    <AlipayIcon />
-                    <Typography
-                      variant="body1"
-                      sx={{ mt: 1, fontWeight: 500 }}
+                    <span
+                      className="text-3xl leading-none"
+                      style={{ color: method.color }}
                     >
-                      支付宝
-                    </Typography>
-                  </PaymentMethodButton>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <PaymentMethodButton
-                    fullWidth
-                    variant={
-                      selectedMethod === "wechat" ? "contained" : "outlined"
-                    }
-                    onClick={() => handlePayment("wechat")}
-                    disabled={loading}
-                    sx={{
-                      borderColor: "#07C160",
-                      ...(selectedMethod === "wechat" && {
-                        bgcolor: "rgba(7, 193, 96, 0.1)",
-                      }),
-                    }}
-                  >
-                    <WechatIcon />
-                    <Typography
-                      variant="body1"
-                      sx={{ mt: 1, fontWeight: 500 }}
-                    >
-                      微信支付
-                    </Typography>
-                  </PaymentMethodButton>
-                </Grid>
-              </Grid>
+                      {method.key === PaymentMethod.ALIPAY ? "支" : "微"}
+                    </span>
+                    <span className="text-sm font-medium text-ink-primary">
+                      {method.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-              {loading && (
-                <Box
-                  sx={{
-                    display: "flex",
-                    justifyContent: "center",
-                    mt: 4,
-                  }}
-                >
-                  <CircularProgress size={32} />
-                </Box>
-              )}
+            {loading && (
+              <div className="flex justify-center items-center gap-2 mt-6 text-sm text-ink-secondary">
+                <Loader2 className="h-5 w-5 animate-spin text-brand-400" />
+                正在跳转支付...
+              </div>
+            )}
 
-              <Box sx={{ mt: 4 }}>
-                <Typography
-                  variant="caption"
-                  sx={{ color: "grey.500", display: "block", textAlign: "center" }}
-                >
-                  点击支付按钮后，您将跳转到相应的支付页面完成支付
-                </Typography>
-              </Box>
-            </Paper>
-          </Grid>
-        </Grid>
-      </Container>
-    </Box>
+            <p className="mt-6 text-center text-xs text-ink-tertiary">
+              点击支付按钮后，您将跳转到相应的支付页面完成支付
+            </p>
+          </motion.div>
+        </div>
+      </div>
+    </div>
   );
-} 
+}

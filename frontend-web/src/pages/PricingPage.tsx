@@ -207,7 +207,7 @@ export default function PricingPage() {
                 viewport={VIEWPORT_ONCE}
                 variants={fadeUp}
                 custom={index}
-                className="rounded-apple border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-500 hover:border-line-2 hover:bg-surface-2"
+                className="rounded-apple border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-300 hover:border-line-2 hover:bg-surface-2"
               >
                 <h3 className="text-lg font-semibold tracking-tight text-ink-primary mb-2">
                   {item.question}
