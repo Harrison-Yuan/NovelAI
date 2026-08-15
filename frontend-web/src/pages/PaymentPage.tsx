@@ -63,7 +63,7 @@ export default function PaymentPage() {
   ];
 
   return (
-    <div className="min-h-screen w-full bg-black text-ink-primary">
+    <div className="relative min-h-screen w-full text-ink-primary">
       <div className="mx-auto max-w-6xl px-6 pt-32 md:pt-40 pb-24 md:pb-32">
         {/* 头部 */}
         <motion.div

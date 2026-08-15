@@ -48,7 +48,7 @@ export default function PaymentCallbackPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center bg-black px-4 py-10 overflow-hidden">
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center px-4 py-10 overflow-hidden">
       {/* 状态光晕背景 */}
       <div className="pointer-events-none fixed inset-0">
         <div

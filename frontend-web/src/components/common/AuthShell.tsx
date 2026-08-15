@@ -20,7 +20,7 @@ export default function AuthShell({
   className?: string;
 }) {
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center bg-black px-4 py-10 overflow-hidden">
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center px-4 py-10 overflow-hidden">
       {/* 品牌光晕背景 */}
       <div className="pointer-events-none fixed inset-0">
         <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[700px] h-[700px] rounded-full bg-brand-600/[0.08] blur-[120px]" />

@@ -64,9 +64,9 @@ export default {
           "blue": "#60a5fa", // blue-400
           "purple": "#c084fc", // purple-400
         },
-        // 文字层级（Apple HIG）
+        // 文字层级（Apple HIG 柔和高级）
         ink: {
-          primary: "#ffffff",
+          primary: "#f5f5f7", // 柔和白（比纯白更舒适）
           secondary: "#86868b", // Apple 次级文字灰
           tertiary: "#6e6e73",
           inverse: "#000000",
@@ -78,11 +78,11 @@ export default {
           3: "rgba(255, 255, 255, 0.08)",
           overlay: "rgba(0, 0, 0, 0.6)",
         },
-        // 边框层级
+        // 边框层级（细腻细线）
         line: {
-          1: "rgba(255, 255, 255, 0.06)",
-          2: "rgba(255, 255, 255, 0.12)",
-          3: "rgba(255, 255, 255, 0.2)",
+          1: "rgba(255, 255, 255, 0.05)",
+          2: "rgba(255, 255, 255, 0.1)",
+          3: "rgba(255, 255, 255, 0.16)",
         },
       },
       fontSize: {

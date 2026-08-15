@@ -17,6 +17,10 @@ import {
   Feather,
   BookOpen,
   ChevronRight,
+  ShieldCheck,
+  History,
+  Coins,
+  MonitorSmartphone,
 } from "lucide-react";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
@@ -34,7 +38,7 @@ const GradientContainer = ({ className }: { className?: string }) => (
     {/* 顶部点阵网格（径向渐隐） */}
     <div className="absolute inset-x-0 top-0 h-[60vh] bg-grid-dots mask-fade-radial" />
     {/* 品牌光晕 */}
-    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-brand-500/20 to-transparent opacity-40" />
+    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-brand-500/15 to-transparent opacity-30" />
     <div className="absolute top-1/4 left-0 w-[400px] h-[400px] rounded-full bg-gradient-radial from-brand-blue/10 to-transparent opacity-30" />
     <div className="absolute bottom-0 right-0 w-[600px] h-[600px] rounded-full bg-gradient-radial from-brand-purple/10 to-transparent opacity-20" />
   </motion.div>
@@ -124,7 +128,7 @@ const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-black text-ink-primary overflow-hidden">
+    <div className="relative min-h-screen w-full text-ink-primary overflow-hidden">
       {/* 背景渐变 */}
       <GradientContainer />
 
@@ -189,6 +193,38 @@ const HomePage: React.FC = () => {
           </defs>
         </svg>
       </div>
+
+      {/* 信任元素区 */}
+      <section className="py-10 md:py-14">
+        <div className="container mx-auto px-4">
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-0 sm:divide-x divide-line-1">
+            {[
+              { icon: <ShieldCheck className="h-5 w-5 text-brand-400" />, title: "本地优先存储", desc: "作品数据不出本机" },
+              { icon: <History className="h-5 w-5 text-brand-400" />, title: "版本历史留痕", desc: "每一稿都可追溯" },
+              { icon: <Coins className="h-5 w-5 text-brand-400" />, title: "Token 智能节省", desc: "长文创作更经济" },
+              { icon: <MonitorSmartphone className="h-5 w-5 text-brand-400" />, title: "桌面原生体验", desc: "离线开箱即用" },
+            ].map((item, index) => (
+              <motion.div
+                key={item.title}
+                initial="hidden"
+                whileInView="visible"
+                viewport={VIEWPORT_ONCE}
+                variants={fadeUp}
+                custom={index}
+                className="flex items-center gap-3 px-8"
+              >
+                <div className="w-10 h-10 rounded-xl bg-brand-500/10 border border-brand-400/20 flex items-center justify-center flex-shrink-0">
+                  {item.icon}
+                </div>
+                <div>
+                  <div className="text-sm font-medium text-ink-primary">{item.title}</div>
+                  <div className="text-xs text-ink-secondary mt-0.5">{item.desc}</div>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* 特性部分 */}
       <section className="py-16 md:py-24">

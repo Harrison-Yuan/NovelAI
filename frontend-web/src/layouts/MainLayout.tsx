@@ -2,7 +2,7 @@ import { Outlet } from "react-router-dom";
 
 export default function MainLayout() {
   return (
-    <div className="min-h-screen bg-black text-ink-primary flex flex-col">
+    <div className="min-h-screen text-ink-primary flex flex-col">
       {/* 主内容区域，为HeaderBar留出空间 */}
       <main className="flex-1 pt-16">
         <Outlet />

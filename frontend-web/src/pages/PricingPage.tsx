@@ -103,7 +103,7 @@ export default function PricingPage() {
   const [yearly, setYearly] = useState(false);
 
   return (
-    <div className="min-h-screen w-full bg-black text-ink-primary pb-20">
+    <div className="relative min-h-screen w-full text-ink-primary pb-20">
       {/* 背景渐变 */}
       <GradientContainer />
 

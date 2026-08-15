@@ -73,7 +73,8 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
         </CardHeader>
         <CardContent className="pt-6">
           <div className="flex justify-center items-baseline mb-6">
-            <span className="text-4xl md:text-5xl font-semibold tracking-tight text-ink-primary">¥{yearly ? plan.price.yearly : plan.price.monthly}</span>
+            <span className="text-2xl font-medium text-ink-secondary mr-1">¥</span>
+            <span className="text-4xl md:text-5xl font-semibold tracking-tight text-ink-primary">{yearly ? plan.price.yearly : plan.price.monthly}</span>
             <span className="text-ink-secondary ml-2">/月</span>
           </div>
 

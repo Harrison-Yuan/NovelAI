@@ -181,7 +181,7 @@ export default function FeaturesPage() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen w-full bg-black text-ink-primary overflow-hidden">
+    <div className="relative min-h-screen w-full text-ink-primary overflow-hidden">
       {/* 全局背景光晕 */}
       <div className="pointer-events-none fixed inset-0 z-0">
         <div className="absolute inset-x-0 top-0 h-[70vh] bg-grid-dots mask-fade-radial" />
