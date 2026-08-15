@@ -8,7 +8,6 @@ import {
   Sparkles,
   ArrowRight,
   ShieldCheck,
-  History,
   BrainCircuit,
   Feather,
   BookOpen,

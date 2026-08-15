@@ -16,7 +16,7 @@ export function ConflictTimeline({ conflict }: ConflictTimelineProps) {
       <div className="text-center space-y-4">
         <div className="text-6xl">⏱️</div>
         <h3 className="text-lg font-semibold">矛盾时间线</h3>
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-ink-secondary">
           {conflict
             ? '时间线可视化功能开发中...'
             : '请选择一个矛盾查看时间线'}

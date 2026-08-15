@@ -1,5 +1,3 @@
-import React from "react";
-
 interface LogoProps {
   size?: "sm" | "md" | "lg" | "xl";
   mode?: "light" | "dark" | "color";

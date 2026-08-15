@@ -3,7 +3,6 @@
  * 使用 Lucide React 替换 emoji 图标
  */
 
-import React from 'react'
 import {
     Clock,
     RefreshCw,
@@ -21,7 +20,6 @@ import {
     Coins,
     ArrowUp,
     ArrowDown,
-    Package,
     Loader2
 } from 'lucide-react'
 

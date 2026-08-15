@@ -20,7 +20,7 @@ interface CharacterEditPanelProps {
   onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
-export function CharacterEditPanel({ character, characters, workId, onClose, onSave, onFieldChange }: CharacterEditPanelProps) {
+export function CharacterEditPanel({ character, characters, workId, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
@@ -109,21 +109,21 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
   }, [saveField])
 
   return (
-    <div className="flex-1 min-w-0 bg-white border-r border-gray-200 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-r border-line-1 flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex-none border-b border-gray-200">
+      <div className="flex-none border-b border-line-1">
         <div className="p-3">
           <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-gray-900">编辑角色</h2>
+            <h2 className="text-[13px] font-semibold text-ink-primary">编辑角色</h2>
             {/* 保存状态提示 */}
             {savingStatus === 'saving' && (
-              <span className="text-xs text-blue-600 flex items-center gap-1">
-                <span className="inline-block w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+              <span className="text-xs text-brand-500 flex items-center gap-1">
+                <span className="inline-block w-3 h-3 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
                 保存中...
               </span>
             )}
             {savingStatus === 'saved' && (
-              <span className="text-xs text-green-600 flex items-center gap-1">
+              <span className="text-xs text-success flex items-center gap-1">
                 <span>✓</span>
                 已保存
               </span>
@@ -142,12 +142,12 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
         </div>
         
         {/* Tab 切换 */}
-        <div className="flex border-t border-gray-200">
+        <div className="flex border-t border-line-1">
           <button
             className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
               activeTab === 'info'
-                ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50'
-                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
             }`}
             onClick={() => setActiveTab('info')}
           >
@@ -156,8 +156,8 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
           <button
             className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
               activeTab === 'chapters'
-                ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50'
-                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
             }`}
             onClick={() => setActiveTab('chapters')}
           >
@@ -172,7 +172,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
           <>
         {/* 角色名称 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             角色名称
           </label>
           <Input
@@ -186,7 +186,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
             placeholder="输入角色名称"
             className="text-sm"
           />
-          <p className="text-xs text-gray-500 mt-1 flex items-center gap-1">
+          <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
             <Lightbulb className="h-3 w-3" />
             修改名称会自动更新提及关系，但不会修改章节内容
           </p>
@@ -194,13 +194,13 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
 
         {/* 与主角的关系 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             与主角的关系
           </label>
           <select
             value={editedCharacter.relationship || ''}
             onChange={(e) => handleFieldChange('relationship', e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30"
           >
             <option value="">请选择</option>
             <option value="Mentor">导师</option>
@@ -214,13 +214,13 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
 
         {/* 当前状态 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             当前状态
           </label>
           <select
             value={editedCharacter.status || ''}
             onChange={(e) => handleFieldChange('status', e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30"
           >
             <option value="">请选择</option>
             <option value="Alive">存活</option>
@@ -231,68 +231,68 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
 
         {/* 背景 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             背景
           </label>
           <textarea
             value={editedCharacter.background || ''}
             onChange={(e) => handleFieldChange('background', e.target.value)}
             placeholder="角色的背景故事、经历等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
           />
         </div>
 
         {/* 性格 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             性格
           </label>
           <textarea
             value={editedCharacter.personality || ''}
             onChange={(e) => handleFieldChange('personality', e.target.value)}
             placeholder="角色的性格特点、行为习惯等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
           />
         </div>
 
         {/* 外貌 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             外貌
           </label>
           <textarea
             value={editedCharacter.appearance || ''}
             onChange={(e) => handleFieldChange('appearance', e.target.value)}
             placeholder="角色的外貌特征、穿着打扮等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
           />
         </div>
 
         {/* 其他 */}
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
+          <label className="block text-xs font-medium text-ink-primary mb-1.5">
             其他
           </label>
           <textarea
             value={editedCharacter.other || ''}
             onChange={(e) => handleFieldChange('other', e.target.value)}
             placeholder="其他补充信息"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
           />
         </div>
           </>
         ) : (
           <div className="space-y-2">
-            <p className="text-xs text-gray-500 mb-3">
+            <p className="text-xs text-ink-secondary mb-3">
               该角色出现的章节列表（自动检测）
             </p>
             
             {loadingChapters ? (
-              <div className="text-xs text-gray-400 text-center py-8">
+              <div className="text-xs text-ink-tertiary text-center py-8">
                 加载中...
               </div>
             ) : mentionedChapters.length === 0 ? (
-              <div className="text-xs text-gray-400 text-center py-8">
+              <div className="text-xs text-ink-tertiary text-center py-8">
                 暂无提及章节
               </div>
             ) : (
@@ -300,13 +300,13 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onS
                 {mentionedChapters.map((chapter) => (
                   <div
                     key={chapter.id}
-                    className="px-3 py-2 text-xs bg-gray-50 hover:bg-gray-100 rounded cursor-pointer transition-colors"
+                    className="px-3 py-2 text-xs bg-surface-2 hover:bg-surface-3 rounded cursor-pointer transition-colors"
                   >
-                    <div className="font-medium text-gray-900">
+                    <div className="font-medium text-ink-primary">
                       {chapter.title}
                     </div>
                     {chapter.volume_title && (
-                      <div className="text-gray-500 mt-0.5">
+                      <div className="text-ink-secondary mt-0.5">
                         {chapter.volume_title}
                       </div>
                     )}

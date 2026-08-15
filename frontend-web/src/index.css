@@ -70,6 +70,31 @@
   }
 }
 
+/* ==================== 极细滚动条（统一标准，跨平台兼容） ==================== */
+/* Firefox / 现代引擎标准属性（可继承，全局生效） */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+/* WebKit / Blink（Chrome/Edge/Safari）：全局极细半透明 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.3);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* 添加自定义渐变背景 */
 .bg-gradient-radial {
   background-image: radial-gradient(var(--tw-gradient-stops));

@@ -1,19 +1,6 @@
-/* Cursor 风格的滚动条 */
+/* 对话滚动条：颜色沿用全局 scrollbar tokens，仅保留宽度 */
 .chat-scrollbar::-webkit-scrollbar {
-  width: 8px;
-}
-
-.chat-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chat-scrollbar::-webkit-scrollbar-thumb {
-  background: hsl(var(--muted-foreground) / 0.2);
-  border-radius: 4px;
-}
-
-.chat-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted-foreground) / 0.3);
+  width: 6px;
 }
 
 /* 消息动画 */
@@ -61,15 +48,6 @@
 
 .chat-code-block::-webkit-scrollbar {
   height: 6px;
-}
-
-.chat-code-block::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chat-code-block::-webkit-scrollbar-thumb {
-  background: hsl(var(--muted-foreground) / 0.3);
-  border-radius: 3px;
 }
 
 /* Textarea 自动调整高度 */

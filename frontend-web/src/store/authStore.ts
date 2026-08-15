@@ -26,7 +26,7 @@ export const isAuthenticatedAtom = atom(
 // 初始化认证
 export const initAuth = atom(
   null,
-  async (get, set) => {
+  async (_get, set) => {
     const token = localStorage.getItem('token');
     if (token) {
       // 检查是否是无效的测试 token
@@ -59,7 +59,7 @@ export const initAuth = atom(
 // 登录
 export const login = atom(
   null,
-  async (get, set, { email, password }: { email: string; password: string }) => {
+  async (_get, set, { email, password }: { email: string; password: string }) => {
     try {
       set(errorAtom, null);
       set(loadingAtom, true);
@@ -98,7 +98,7 @@ export const login = atom(
 // 注册（邮箱为唯一账号，无用户名）
 export const register = atom(
   null,
-  async (get, set, { 
+  async (_get, set, { 
     email, 
     password
   }: { 
@@ -133,7 +133,7 @@ export const register = atom(
 // 登出
 export const logout = atom(
   null,
-  async (get, set) => {
+  async (_get, set) => {
     try {
       set(errorAtom, null);
       set(loadingAtom, true);
@@ -153,7 +153,7 @@ export const logout = atom(
 // 重置密码（验证码功能待后端实现）
 export const resetPass = atom(
   null,
-  async (get, set, { 
+  async (_get, _set, { 
     email, 
     code, 
     password 

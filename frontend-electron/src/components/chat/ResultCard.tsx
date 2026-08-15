@@ -11,15 +11,6 @@ import type { ResultRef } from '@/types/chat.types'
 import { ResultModal } from './ResultModal'
 import './result-card.css'
 
-// 类型标签映射
-const TYPE_LABELS: Record<string, { text: string; icon: string }> = {
-    query_result: { text: '查询结果', icon: '🔍' },
-    chapter_draft: { text: '章节草稿', icon: '📝' },
-    analysis: { text: '分析报告', icon: '📊' },
-    outline: { text: '大纲', icon: '📋' },
-    consistency_check: { text: '一致性检查', icon: '✅' },
-}
-
 interface ResultCardProps {
     result: ResultRef
 }

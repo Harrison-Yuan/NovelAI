@@ -1,58 +1,5 @@
 import fetchApi from '@/utils/fetchClient';
 
-// 支付API的基础URL（不包含/api前缀，因为fetchApi会自动添加）
-const paymentBaseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-
-// 支付专用的fetch客户端，处理特殊的响应格式
-async function paymentFetch<T = any>(url: string, options: any = {}): Promise<T> {
-  try {
-    // 使用fetchApi但处理支付API的特殊响应格式
-    const response = await fetchApi.post(url, options.body, {
-      timeout: options.timeout || 15000,
-      headers: options.headers,
-    });
-    
-    // 支付API可能返回特殊格式，需要适配
-    if (response.success && response.data) {
-      return response.data as T;
-    }
-    
-    // 如果是标准格式但不成功
-    if (!response.success) {
-      throw {
-        message: response.message || '操作失败',
-        code: response.code || 400,
-        response: response
-      };
-    }
-    
-    return response as T;
-  } catch (error: any) {
-    // 处理401错误
-    if (error.code === 401) {
-      // 清除所有认证信息
-      localStorage.removeItem('token');
-      localStorage.removeItem('refresh_token');
-      localStorage.removeItem('user');
-      
-      // 如果不在登录页面，直接跳转到登录页
-      if (!window.location.pathname.includes('/auth/login')) {
-        // 保存当前页面路径，登录后可以返回
-        const returnUrl = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.href = `/auth/login?redirect=${returnUrl}`;
-      }
-      
-      throw {
-        message: '登录已过期，请重新登录',
-        code: 401,
-        response: error.response
-      };
-    }
-    
-    throw error;
-  }
-}
-
 // 支付方式类型
 export enum PaymentMethod {
   ALIPAY = 'alipay',

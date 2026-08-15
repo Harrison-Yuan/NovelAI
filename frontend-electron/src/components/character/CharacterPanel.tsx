@@ -4,10 +4,21 @@
  */
 
 import { useState, useEffect } from 'react'
-import { UserPlus, Search, User, FolderPlus, Edit, Trash2, Pencil, Lightbulb } from 'lucide-react'
+import {
+  UserPlus,
+  Search,
+  User,
+  FolderPlus,
+  Edit,
+  Trash2,
+  Pencil,
+  Lightbulb,
+  Users,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { PanelShell } from '@/components/panel/PanelShell'
 import { CharacterEditPanel } from './CharacterEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { useNovelStore } from '@/stores/novel.store'
@@ -390,241 +401,255 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   }
 
   return (
-    <div className="flex w-full h-full bg-white border-l border-gray-200 overflow-hidden">
-      {/* 角色编辑面板 - 有选中角色时显示 */}
-      {selectedCharacter && (
-        <CharacterEditPanel
-          character={selectedCharacter}
-          characters={characters}
-          workId={workId}
-          onClose={() => setSelectedCharacter(null)}
-          onSave={handleSaveCharacter}
-          onFieldChange={handleFieldChange}
-        />
-      )}
+    <PanelShell
+      title="角色"
+      icon={<Users className="w-4 h-4" />}
+      actions={
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 w-7 p-0"
+          onClick={handleCreateCategory}
+          title="新建分类"
+        >
+          <FolderPlus className="w-4 h-4" />
+        </Button>
+      }
+      contentClassName="p-0 space-y-0 h-full"
+    >
+      <div className="flex w-full h-full min-h-0">
+        {/* 角色编辑面板 - 有选中角色时显示 */}
+        {selectedCharacter && (
+          <CharacterEditPanel
+            character={selectedCharacter}
+            characters={characters}
+            workId={workId}
+            onClose={() => setSelectedCharacter(null)}
+            onSave={handleSaveCharacter}
+            onFieldChange={handleFieldChange}
+          />
+        )}
 
-      {/* 角色列表面板 - 始终显示（固定宽度） */}
-      <div className="w-[162px] bg-white border-l border-gray-200 flex flex-col h-full flex-shrink-0">
-        {/* 头部 */}
-        <div className="flex-none p-3 border-b border-gray-200">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-900">角色</h2>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6 w-6 p-0"
-              onClick={handleCreateCategory}
-              title="新建分类"
-            >
-              <FolderPlus className="w-4 h-4" />
-            </Button>
+        {/* 角色列表面板 - 始终显示（固定宽度） */}
+        <div className="w-[162px] bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full flex-shrink-0">
+          {/* 头部 */}
+          <div className="flex-none p-3 border-b border-line-1">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[13px] font-semibold text-ink-primary">角色</h2>
+            </div>
+
+            {/* 搜索框 */}
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
+              <Input
+                placeholder="搜索角色..."
+                value={searchQuery}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setSearchQuery(e.target.value)
+                }
+                className="pl-9 h-8 text-xs"
+              />
+            </div>
           </div>
 
-          {/* 搜索框 */}
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <Input
-              placeholder="搜索角色..."
-              value={searchQuery}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-        </div>
+          {/* 角色列表 */}
+          <ScrollArea className="flex-1">
+            <div className="p-2 space-y-3">
+              {loading ? (
+                <div className="flex items-center justify-center py-8">
+                  <div className="text-xs text-ink-secondary">加载中...</div>
+                </div>
+              ) : (
+                groupedCharacters.map((category) => (
+                  <div key={category.id} className="space-y-2">
+                    {/* 分类标题 */}
+                    <div
+                      className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-surface-2 rounded-md transition-colors"
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          type: 'category',
+                          data: category,
+                        })
+                      }}
+                    >
+                      {editingCategoryId === category.id ? (
+                        // 编辑模式
+                        <Input
+                          value={editingCategoryName}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setEditingCategoryName(e.target.value)
+                          }
+                          onBlur={handleSaveCategoryName}
+                          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                            // IME 组合态按 Enter 是上屏候选词，不触发保存
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing)
+                              handleSaveCategoryName()
+                            if (e.key === 'Escape') {
+                              setEditingCategoryId(null)
+                              setEditingCategoryName('')
+                            }
+                          }}
+                          autoFocus
+                          className="h-6 text-xs px-2"
+                          onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                        />
+                      ) : (
+                        // 显示模式
+                        <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
+                          <h3 className="text-xs font-medium text-ink-secondary">
+                            {category.name}
+                          </h3>
+                          <span className="text-xs text-ink-tertiary">
+                            ({category.characters.length})
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-        {/* 角色列表 */}
-        <ScrollArea className="flex-1">
-          <div className="p-2 space-y-3">
-            {loading ? (
-              <div className="flex items-center justify-center py-8">
-                <div className="text-xs text-gray-500">加载中...</div>
-              </div>
-            ) : (
-              groupedCharacters.map((category) => (
-                <div key={category.id} className="space-y-2">
-                  {/* 分类标题 */}
-                  <div
-                    className="flex items-center justify-between px-2 py-2 cursor-pointer hover:bg-gray-100 rounded-md transition-colors"
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      setContextMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        type: 'category',
-                        data: category,
-                      })
+                    {/* 角色卡片 */}
+                    <div className="space-y-1">
+                      {category.characters.map((character) => (
+                        <div
+                          key={character.id}
+                          className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-surface-2 transition-colors cursor-pointer"
+                          onClick={() => handleSelectCharacter(character)}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              type: 'character',
+                              data: character,
+                            })
+                          }}
+                        >
+                          {/* 角色名称 */}
+                          <span className="text-xs text-ink-primary truncate">
+                            {character.name}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {/* 空状态 */}
+              {filteredCharacters.length === 0 && (
+                <div className="text-center py-8 px-4">
+                  <User className="w-10 h-10 text-ink-tertiary mx-auto mb-2" />
+                  <p className="text-xs text-ink-secondary mb-3">
+                    {searchQuery ? '没有找到匹配的角色' : '还没有创建角色'}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={async () => {
+                      if (categories.length === 0) {
+                        // 没有分组时先创建默认分组
+                        try {
+                          const { createCategory } = await import('@/api/character.api')
+                          const result = await createCategory({
+                            name: '默认分组',
+                            work_id: workId,
+                            order: 1,
+                          })
+                          const newCategory: CharacterCategory = {
+                            id: result.id,
+                            name: result.name,
+                            order: result.order,
+                          }
+                          setCategories([newCategory])
+                          // 创建角色
+                          handleCreateCharacter(newCategory.id)
+                        } catch (error) {
+                          console.error('创建默认分组失败:', error)
+                        }
+                      } else {
+                        handleCreateCharacter(categories[0].id)
+                      }
                     }}
                   >
-                    {editingCategoryId === category.id ? (
-                      // 编辑模式
-                      <Input
-                        value={editingCategoryName}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setEditingCategoryName(e.target.value)
-                        }
-                        onBlur={handleSaveCategoryName}
-                        onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                          // IME 组合态按 Enter 是上屏候选词，不触发保存
-                          if (e.key === 'Enter' && !e.nativeEvent.isComposing)
-                            handleSaveCategoryName()
-                          if (e.key === 'Escape') {
-                            setEditingCategoryId(null)
-                            setEditingCategoryName('')
-                          }
-                        }}
-                        autoFocus
-                        className="h-6 text-xs px-2"
-                        onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                      />
-                    ) : (
-                      // 显示模式
-                      <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
-                        <h3 className="text-xs font-medium text-gray-600">{category.name}</h3>
-                        <span className="text-xs text-gray-400">
-                          ({category.characters.length})
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 角色卡片 */}
-                  <div className="space-y-1">
-                    {category.characters.map((character) => (
-                      <div
-                        key={character.id}
-                        className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
-                        onClick={() => handleSelectCharacter(character)}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setContextMenu({
-                            x: e.clientX,
-                            y: e.clientY,
-                            type: 'character',
-                            data: character,
-                          })
-                        }}
-                      >
-                        {/* 角色名称 */}
-                        <span className="text-sm text-gray-700 truncate">{character.name}</span>
-                      </div>
-                    ))}
-                  </div>
+                    <UserPlus className="w-3 h-3 mr-1" />
+                    创建角色
+                  </Button>
                 </div>
-              ))
-            )}
+              )}
+            </div>
+          </ScrollArea>
 
-            {/* 空状态 */}
-            {filteredCharacters.length === 0 && (
-              <div className="text-center py-8 px-4">
-                <User className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-xs text-gray-500 mb-3">
-                  {searchQuery ? '没有找到匹配的角色' : '还没有创建角色'}
-                </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={async () => {
-                    if (categories.length === 0) {
-                      // 没有分组时先创建默认分组
-                      try {
-                        const { createCategory } = await import('@/api/character.api')
-                        const result = await createCategory({
-                          name: '默认分组',
-                          work_id: workId,
-                          order: 1,
-                        })
-                        const newCategory: CharacterCategory = {
-                          id: result.id,
-                          name: result.name,
-                          order: result.order,
-                        }
-                        setCategories([newCategory])
-                        // 创建角色
-                        handleCreateCharacter(newCategory.id)
-                      } catch (error) {
-                        console.error('创建默认分组失败:', error)
-                      }
-                    } else {
-                      handleCreateCharacter(categories[0].id)
-                    }
-                  }}
-                >
-                  <UserPlus className="w-3 h-3 mr-1" />
-                  创建角色
-                </Button>
-              </div>
-            )}
+          {/* 底部提示 */}
+          <div className="flex-none p-3 border-t border-line-1 bg-surface-2">
+            <p className="text-xs text-ink-secondary text-center flex items-center justify-center gap-1">
+              <Lightbulb className="h-3 w-3" />
+              右键菜单管理分类和角色
+            </p>
           </div>
-        </ScrollArea>
-
-        {/* 底部提示 */}
-        <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
-          <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
-            <Lightbulb className="h-3 w-3" />
-            右键菜单管理分类和角色
-          </p>
         </div>
-      </div>
 
-      {/* 右键菜单 */}
-      {contextMenu && (
-        <ContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          items={
-            contextMenu.type === 'category'
-              ? [
-                  {
-                    label: '重命名',
-                    icon: <Pencil className="w-4 h-4" />,
-                    onClick: () => {
-                      const cat = contextMenu.data as CharacterCategory
-                      handleEditCategoryName(cat.id, cat.name)
+        {/* 右键菜单 */}
+        {contextMenu && (
+          <ContextMenu
+            x={contextMenu.x}
+            y={contextMenu.y}
+            items={
+              contextMenu.type === 'category'
+                ? [
+                    {
+                      label: '重命名',
+                      icon: <Pencil className="w-4 h-4" />,
+                      onClick: () => {
+                        const cat = contextMenu.data as CharacterCategory
+                        handleEditCategoryName(cat.id, cat.name)
+                      },
                     },
-                  },
-                  {
-                    label: '新建角色',
-                    icon: <UserPlus className="w-4 h-4" />,
-                    onClick: () => {
-                      const cat = contextMenu.data as CharacterCategory
-                      handleCreateCharacter(cat.id)
+                    {
+                      label: '新建角色',
+                      icon: <UserPlus className="w-4 h-4" />,
+                      onClick: () => {
+                        const cat = contextMenu.data as CharacterCategory
+                        handleCreateCharacter(cat.id)
+                      },
                     },
-                  },
-                  {
-                    label: '删除分类',
-                    icon: <Trash2 className="w-4 h-4" />,
-                    danger: true,
-                    onClick: () => {
-                      const cat = contextMenu.data as CharacterCategory
-                      handleDeleteCategory(cat.id)
+                    {
+                      label: '删除分类',
+                      icon: <Trash2 className="w-4 h-4" />,
+                      danger: true,
+                      onClick: () => {
+                        const cat = contextMenu.data as CharacterCategory
+                        handleDeleteCategory(cat.id)
+                      },
                     },
-                  },
-                ]
-              : [
-                  {
-                    label: '编辑',
-                    icon: <Edit className="w-4 h-4" />,
-                    onClick: () => {
-                      const char = contextMenu.data as Character
-                      setSelectedCharacter(char)
+                  ]
+                : [
+                    {
+                      label: '编辑',
+                      icon: <Edit className="w-4 h-4" />,
+                      onClick: () => {
+                        const char = contextMenu.data as Character
+                        setSelectedCharacter(char)
+                      },
                     },
-                  },
-                  {
-                    label: '删除',
-                    icon: <Trash2 className="w-4 h-4" />,
-                    danger: true,
-                    onClick: () => {
-                      const char = contextMenu.data as Character
-                      handleDeleteCharacter(char)
+                    {
+                      label: '删除',
+                      icon: <Trash2 className="w-4 h-4" />,
+                      danger: true,
+                      onClick: () => {
+                        const char = contextMenu.data as Character
+                        handleDeleteCharacter(char)
+                      },
                     },
-                  },
-                ]
-          }
-          onClose={() => setContextMenu(null)}
-        />
-      )}
-    </div>
+                  ]
+            }
+            onClose={() => setContextMenu(null)}
+          />
+        )}
+      </div>
+    </PanelShell>
   )
 }

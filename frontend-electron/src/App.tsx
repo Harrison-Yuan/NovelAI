@@ -17,6 +17,7 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
+import { CommunityPanel } from './components/community/CommunityPanel'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FileText } from 'lucide-react'
@@ -38,30 +39,15 @@ function App() {
   } = useNovelStore()
   const { token } = useAuthStore()
 
-  // 🔥 启动时静默恢复会话：用主进程加密存储的 refresh token 换发 access token
+  // 🔥 启动时静默恢复会话：走 tokenRefreshManager（single-flight），
+  //    避免与 401 拦截器并发刷新触发后端 reuse detection；仅在令牌明确失效时清除凭证
   useEffect(() => {
     const restoreSession = async () => {
       try {
-        const { tokenSecureStore } = await import('@/utils/tokenSecureStore')
-        const refreshToken = await tokenSecureStore.get()
-        if (!refreshToken) return
-
-        const { authApi } = await import('@/api/auth.api')
-        const { useAuthStore } = await import('@/stores/auth.store')
-        const data = await authApi.refresh(refreshToken)
-        useAuthStore.getState().setAuth(
-          data.access_token,
-          data.user.id,
-          data.user.name || '',
-          data.user.email || '',
-          data.refresh_token
-        )
-        console.log('✅ 会话已静默恢复')
-      } catch {
-        // refresh token 失效（过期/吊销）：清除本地凭证
-        const { tokenSecureStore } = await import('@/utils/tokenSecureStore')
-        await tokenSecureStore.clear()
-        console.warn('⚠️ 会话恢复失败，已清除本地凭证')
+        const { tokenRefreshManager } = await import('@/utils/tokenRefreshManager')
+        await tokenRefreshManager.restoreSession()
+      } catch (error) {
+        console.error('❌ 会话恢复异常:', error)
       }
     }
     restoreSession()
@@ -79,6 +65,7 @@ function App() {
     'foreshadowing',
     'worldbuilding',
     'outline',
+    'community',
   ]
   const isPanelTool = activeTool !== null && PANEL_TOOLS.includes(activeTool)
 
@@ -423,6 +410,7 @@ function App() {
                 onClose={() => setActiveTool(null)}
               />
             )}
+            {activeTool === 'community' && <CommunityPanel />}
           </div>
         )}
 

@@ -130,6 +130,7 @@ const Select = React.forwardRef<
   status,
   notFoundContent = 'No data',
   maxTagCount,
+  maxTagPlaceholder,
   showArrow = true,
   bordered = true, // deprecated
   prefix,
@@ -336,7 +337,7 @@ const Select = React.forwardRef<
     
     return (
       <div className="flex flex-wrap gap-1">
-        {displayValues.map((val, index) => {
+        {displayValues.map((val) => {
           const option = options.find(opt => opt.value === val)
           return (
             <span

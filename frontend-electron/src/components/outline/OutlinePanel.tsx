@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, ChevronRight, ChevronDown, BookOpen, Circle, X, Trash2, Edit3 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import { PanelShell } from '@/components/panel/PanelShell'
 import { outlineApi } from '@/api/world-bible.api'
 
 interface OutlinePanelProps {
@@ -142,7 +142,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   const renderEditInput = () => {
     const isMultiline = editing?.field === 'description'
     const sharedClass =
-      'w-full px-1 py-0.5 text-sm border border-blue-400 rounded outline-none bg-white'
+      'w-full px-1 py-0.5 text-xs border border-brand-400 rounded outline-none bg-white dark:bg-[#1c1c1e]'
     if (isMultiline) {
       return (
         <textarea
@@ -202,124 +202,136 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
 
   if (loading) {
     return (
-      <div className="w-full bg-white border-l border-gray-200 flex items-center justify-center h-full">
-        <div className="text-sm text-gray-500">加载中...</div>
-      </div>
+      <PanelShell
+        title="大纲"
+        icon={<BookOpen className="w-4 h-4" />}
+        actions={
+          <Button size="sm" variant="ghost" onClick={onClose} className="h-7 w-7 p-0">
+            <X className="w-4 h-4" />
+          </Button>
+        }
+      >
+        <div className="flex items-center justify-center py-12">
+          <span className="text-xs text-ink-tertiary">加载中...</span>
+        </div>
+      </PanelShell>
     )
   }
 
   const arcs = outline?.arcs || []
 
   return (
-    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full">
-      <div className="flex-none p-4 border-b border-gray-200">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">大纲管理</h2>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={handleCreateArc}>
-              <Plus className="h-4 w-4 mr-1" />
-              新建篇章
-            </Button>
-            <Button size="sm" variant="ghost" onClick={onClose} className="h-8 w-8 p-0">
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
+    <PanelShell
+      title="大纲"
+      icon={<BookOpen className="w-4 h-4" />}
+      actions={
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs gap-1 px-2"
+            onClick={handleCreateArc}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            新建篇章
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onClose} className="h-7 w-7 p-0">
+            <X className="w-4 h-4" />
+          </Button>
+        </>
+      }
+    >
+      {arcs.length === 0 ? (
+        <div className="text-center py-12 text-ink-tertiary">
+          <BookOpen className="h-10 w-10 mx-auto mb-3 opacity-30" />
+          <p className="text-xs">点击「新建篇章」开始规划你的故事结构</p>
         </div>
-      </div>
-
-      <ScrollArea className="flex-1 p-4">
-        {arcs.length === 0 ? (
-          <div className="text-center py-12 text-gray-400">
-            <BookOpen className="h-12 w-12 mx-auto mb-3 opacity-30" />
-            <p className="text-xs">点击「新建篇章」开始规划你的故事结构</p>
-          </div>
-        ) : (
-          arcs.map((arc: any) => (
-            <div key={arc.id} className="border border-gray-100 rounded-lg mb-2">
-              {/* 篇章头部 */}
-              <div className="flex items-center gap-1 px-3 py-2 hover:bg-gray-50 rounded-t-lg">
-                <button onClick={() => toggleArc(arc.id)} className="p-0.5">
-                  {expandedArcs.has(arc.id) ? (
-                    <ChevronDown className="h-4 w-4 text-gray-400" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-gray-400" />
-                  )}
-                </button>
-                {renderTitle(arc.id, arc.title, '未命名篇章', 'font-medium text-sm flex-1')}
-                <span className="text-xs text-gray-400 mr-1">
-                  {arc.plot_points?.length || 0} 情节点
-                </span>
-                <button
-                  onClick={() => handleCreatePlotPoint(arc.id)}
-                  className="p-1 text-gray-400 hover:text-blue-500"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => startEdit(arc.id, 'title', arc.title || '')}
-                  className="p-1 text-gray-400 hover:text-blue-500"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => handleDeleteArc(arc.id, arc.title)}
-                  className="p-1 text-gray-400 hover:text-red-500"
-                  title="删除篇章"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* 篇章描述 */}
-              {expandedArcs.has(arc.id) && arc.description && (
-                <div className="px-3 pb-2">
-                  {renderDescription(arc.id, arc.description, 'text-xs text-gray-500')}
-                </div>
-              )}
-
-              {/* 情节点列表 */}
-              {expandedArcs.has(arc.id) && (
-                <div className="px-3 pb-3 space-y-1">
-                  {arc.plot_points?.length > 0 ? (
-                    arc.plot_points.map((pp: any) => (
-                      <div
-                        key={pp.id}
-                        className="flex items-center gap-2 text-xs text-gray-600 hover:bg-gray-50 px-2 py-1 rounded group"
-                      >
-                        <Circle className="h-2 w-2 text-gray-300 flex-shrink-0" />
-                        {editing?.key === pp.id && editing?.field === 'title' ? (
-                          renderEditInput()
-                        ) : (
-                          <span
-                            className="flex-1 cursor-default"
-                            onDoubleClick={() => startEdit(pp.id, 'title', pp.title || '')}
-                            title="双击编辑"
-                          >
-                            {pp.title || '未命名情节点'}
-                          </span>
-                        )}
-                        {pp.description && (
-                          <span className="text-gray-400 truncate max-w-[100px] hidden group-hover:inline">
-                            — {pp.description}
-                          </span>
-                        )}
-                        <button
-                          onClick={() => handleDeletePlotPoint(pp.id, pp.title)}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-400 hover:text-red-500"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-gray-400 px-2">暂无情节节点</p>
-                  )}
-                </div>
-              )}
+      ) : (
+        arcs.map((arc: any) => (
+          <div key={arc.id} className="border border-line-1 rounded-lg bg-white dark:bg-[#1c1c1e]">
+            {/* 篇章头部 */}
+            <div className="flex items-center gap-1 px-3 py-2 hover:bg-surface-2 rounded-t-lg">
+              <button onClick={() => toggleArc(arc.id)} className="p-0.5">
+                {expandedArcs.has(arc.id) ? (
+                  <ChevronDown className="h-4 w-4 text-ink-tertiary" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-ink-tertiary" />
+                )}
+              </button>
+              {renderTitle(arc.id, arc.title, '未命名篇章', 'font-medium text-xs flex-1')}
+              <span className="text-[11px] text-ink-tertiary mr-1">
+                {arc.plot_points?.length || 0} 情节点
+              </span>
+              <button
+                onClick={() => handleCreatePlotPoint(arc.id)}
+                className="p-1 text-ink-tertiary hover:text-brand-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => startEdit(arc.id, 'title', arc.title || '')}
+                className="p-1 text-ink-tertiary hover:text-brand-500"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => handleDeleteArc(arc.id, arc.title)}
+                className="p-1 text-ink-tertiary hover:text-error"
+                title="删除篇章"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
-          ))
-        )}
-      </ScrollArea>
-    </div>
+
+            {/* 篇章描述 */}
+            {expandedArcs.has(arc.id) && arc.description && (
+              <div className="px-3 pb-2">
+                {renderDescription(arc.id, arc.description, 'text-[11px] text-ink-secondary')}
+              </div>
+            )}
+
+            {/* 情节点列表 */}
+            {expandedArcs.has(arc.id) && (
+              <div className="px-3 pb-3 space-y-1">
+                {arc.plot_points?.length > 0 ? (
+                  arc.plot_points.map((pp: any) => (
+                    <div
+                      key={pp.id}
+                      className="flex items-center gap-2 text-[11px] text-ink-secondary hover:bg-surface-2 px-2 py-1 rounded group"
+                    >
+                      <Circle className="h-2 w-2 text-line-3 flex-shrink-0" />
+                      {editing?.key === pp.id && editing?.field === 'title' ? (
+                        renderEditInput()
+                      ) : (
+                        <span
+                          className="flex-1 cursor-default"
+                          onDoubleClick={() => startEdit(pp.id, 'title', pp.title || '')}
+                          title="双击编辑"
+                        >
+                          {pp.title || '未命名情节点'}
+                        </span>
+                      )}
+                      {pp.description && (
+                        <span className="text-ink-tertiary truncate max-w-[100px] hidden group-hover:inline">
+                          — {pp.description}
+                        </span>
+                      )}
+                      <button
+                        onClick={() => handleDeletePlotPoint(pp.id, pp.title)}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-tertiary hover:text-error"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-[11px] text-ink-tertiary px-2">暂无情节节点</p>
+                )}
+              </div>
+            )}
+          </div>
+        ))
+      )}
+    </PanelShell>
   )
 }

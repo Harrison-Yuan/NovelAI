@@ -13,7 +13,7 @@ export interface CountConfig {
 }
 
 // Ant Design Input.TextArea API
-export interface TextareaProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange'> {
+export interface TextareaProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'onResize'> {
   // Core props
   allowClear?: boolean | { clearIcon?: React.ReactNode }
   autoSize?: boolean | { minRows?: number; maxRows?: number }

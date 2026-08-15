@@ -64,7 +64,12 @@ class TokenRefreshManager {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))
-        throw new Error(errorData.detail || errorData.message || 'Token 刷新失败')
+        // 附加 HTTP status，便于调用方区分「令牌失效」与「网络/服务器错误」
+        const err = new Error(
+          errorData.detail || errorData.message || 'Token 刷新失败'
+        ) as Error & { status?: number }
+        err.status = response.status
+        throw err
       }
 
       const data = await response.json()
@@ -106,6 +111,37 @@ class TokenRefreshManager {
    */
   isCurrentlyRefreshing(): boolean {
     return this.isRefreshing
+  }
+
+  /**
+   * 启动时静默恢复会话
+   *
+   * 复用 refreshToken() 的 single-flight，避免与 401 拦截器/定时刷新
+   * 并发刷新时后端 reuse detection 判定泄露、吊销全部 refresh token。
+   *
+   * @returns true 恢复成功；false 无 refresh token（未登录过）
+   */
+  async restoreSession(): Promise<boolean> {
+    const refreshToken = await tokenSecureStore.get()
+    if (!refreshToken) {
+      return false
+    }
+
+    try {
+      await this.refreshToken()
+      console.log('✅ 会话已静默恢复')
+      return true
+    } catch (error: any) {
+      if (error?.status === 401 || error?.status === 403) {
+        // refresh token 明确失效（过期/吊销/复用检测）→ 清除本地凭证
+        console.warn('⚠️ 会话恢复失败（令牌已失效），已清除本地凭证:', error.message)
+        await tokenSecureStore.clear()
+      } else {
+        // 网络错误 / 5xx：保留 refresh token，下次再试，不打扰用户
+        console.warn('⚠️ 会话恢复失败（网络或服务器问题），保留凭证待下次重试:', error?.message || error)
+      }
+      return false
+    }
   }
 }
 

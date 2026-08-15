@@ -549,21 +549,21 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
             />
 
             {/* 弹窗内容 */}
-            <div className="relative bg-white rounded-lg shadow-2xl w-[90vw] h-[85vh] max-w-7xl flex flex-col">
+            <div className="relative bg-white dark:bg-[#1c1c1e] rounded-xl shadow-appleLg w-[90vw] h-[85vh] max-w-7xl flex flex-col">
                 {/* 头部 */}
-                <div className="flex-none flex items-center justify-between px-6 py-4 border-b border-gray-200">
+                <div className="flex-none flex items-center justify-between px-6 py-4 border-b border-line-1">
                     <div className="flex items-center gap-4">
-                        <h2 className="text-lg font-semibold text-gray-900">关系图谱</h2>
+                        <h2 className="text-[13px] font-semibold text-ink-primary">关系图谱</h2>
 
                         {/* ✅ 视图切换按钮组 */}
-                        <div className="flex items-center gap-2 border-l pl-4">
-                            <span className="text-sm text-gray-500">视图:</span>
+                        <div className="flex items-center gap-2 border-l border-line-1 pl-4">
+                            <span className="text-xs text-ink-secondary">视图:</span>
                             <div className="flex gap-1">
                                 <button
                                     onClick={() => setViewType('world')}
                                     className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'world'
-                                        ? 'bg-blue-500 text-white'
-                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        ? 'bg-brand-500 text-white'
+                                        : 'bg-surface-2 text-ink-primary hover:bg-surface-3'
                                         }`}
                                 >
                                     <span>🌍</span>
@@ -572,8 +572,8 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                                 <button
                                     onClick={() => setViewType('plot')}
                                     className={`px-3 py-1 text-xs rounded transition-colors flex items-center gap-1 ${viewType === 'plot'
-                                        ? 'bg-blue-500 text-white'
-                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        ? 'bg-brand-500 text-white'
+                                        : 'bg-surface-2 text-ink-primary hover:bg-surface-3'
                                         }`}
                                 >
                                     <span>📖</span>
@@ -584,16 +584,16 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                         {/* 布局切换按钮组（仅世界观显示） */}
                         {viewType === 'world' && (
-                            <div className="flex items-center gap-2 border-l pl-4">
-                                <span className="text-sm text-gray-500">布局:</span>
+                            <div className="flex items-center gap-2 border-l border-line-1 pl-4">
+                                <span className="text-xs text-ink-secondary">布局:</span>
                                 <div className="flex gap-1">
                                     {(Object.keys(LAYOUT_CONFIGS) as LayoutType[]).map((layout) => (
                                         <button
                                             key={layout}
                                             onClick={() => handleLayoutChange(layout)}
                                             className={`px-3 py-1 text-xs rounded transition-colors ${currentLayout === layout
-                                                ? 'bg-blue-500 text-white'
-                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                                ? 'bg-brand-500 text-white'
+                                                : 'bg-surface-2 text-ink-primary hover:bg-surface-3'
                                                 }`}
                                             disabled={loading}
                                         >
@@ -633,17 +633,17 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     {viewType === 'world' && (
                         <>
                             {loading && (
-                                <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
+                                <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-[#1c1c1e] z-10">
                                     <div className="text-center">
-                                        <div className="text-sm text-gray-500">加载中...</div>
+                                        <div className="text-xs text-ink-secondary">加载中...</div>
                                     </div>
                                 </div>
                             )}
 
                             {error && (
-                                <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
+                                <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-[#1c1c1e] z-10">
                                     <div className="text-center">
-                                        <div className="text-sm text-gray-500">{error}</div>
+                                        <div className="text-xs text-ink-secondary">{error}</div>
                                     </div>
                                 </div>
                             )}
@@ -664,70 +664,70 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                 {/* 图例 - 仅世界观图谱显示 */}
                 {viewType === 'world' && (
 
-                    <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg text-sm">
+                    <div className="absolute top-4 right-4 bg-white/90 dark:bg-[#1c1c1e]/90 backdrop-blur-sm rounded-lg shadow-apple text-xs">
                         {/* 图例标题 - 可点击折叠 */}
                         <button
                             onClick={() => setLegendCollapsed(!legendCollapsed)}
-                            className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 rounded-t-lg transition-colors"
+                            className="w-full flex items-center justify-between px-4 py-3 hover:bg-surface-2 rounded-t-lg transition-colors"
                         >
-                            <span className="font-semibold text-gray-700">图例</span>
-                            <span className="text-gray-400">
+                            <span className="font-semibold text-ink-primary">图例</span>
+                            <span className="text-ink-tertiary">
                                 {legendCollapsed ? '▼' : '▲'}
                             </span>
                         </button>
 
                         {/* 图例内容 - 可折叠 */}
                         {!legendCollapsed && (
-                            <div className="px-4 pb-4 border-t">
+                            <div className="px-4 pb-4 border-t border-line-1">
                                 {/* 节点类型 - 视觉编码 */}
                                 <div className="space-y-2 mt-3 mb-4">
-                                    <div className="text-xs font-medium text-gray-500 mb-2">节点类型</div>
+                                    <div className="text-xs font-medium text-ink-secondary mb-2">节点类型</div>
 
                                     {/* Person - 圆形 */}
                                     <div className="flex items-center gap-2">
-                                        <div className="w-6 h-6 rounded-full bg-blue-50 border-2 border-blue-500"></div>
-                                        <span className="text-gray-700">人物 (Person)</span>
-                                        <span className="text-xs text-gray-400">40px 圆形</span>
+                                        <div className="w-6 h-6 rounded-full bg-brand-300/20 border-2 border-brand-500"></div>
+                                        <span className="text-ink-primary">人物 (Person)</span>
+                                        <span className="text-xs text-ink-tertiary">40px 圆形</span>
                                     </div>
 
                                     {/* Location - 矩形 */}
                                     <div className="flex items-center gap-2">
                                         <div className="w-6 h-6 bg-green-50 border-2 border-green-500"></div>
-                                        <span className="text-gray-700">地点 (Location)</span>
-                                        <span className="text-xs text-gray-400">30px 矩形</span>
+                                        <span className="text-ink-primary">地点 (Location)</span>
+                                        <span className="text-xs text-ink-tertiary">30px 矩形</span>
                                     </div>
 
                                     {/* Event - 菱形 */}
                                     <div className="flex items-center gap-2">
                                         <div className="w-6 h-6 bg-orange-50 border-2 border-orange-500 rotate-45"></div>
-                                        <span className="text-gray-700">事件 (Event)</span>
-                                        <span className="text-xs text-gray-400">20px 菱形</span>
+                                        <span className="text-ink-primary">事件 (Event)</span>
+                                        <span className="text-xs text-ink-tertiary">20px 菱形</span>
                                     </div>
                                 </div>
 
                                 {/* 关系类型 */}
-                                <div className="space-y-2 border-t pt-3">
-                                    <div className="text-xs font-medium text-gray-500 mb-2">关系类型</div>
+                                <div className="space-y-2 border-t border-line-1 pt-3">
+                                    <div className="text-xs font-medium text-ink-secondary mb-2">关系类型</div>
                                     <div className="flex items-center gap-2">
-                                        <div className="w-8 h-0.5 bg-blue-300"></div>
-                                        <span className="text-gray-700">人物关系</span>
+                                        <div className="w-8 h-0.5 bg-brand-300"></div>
+                                        <span className="text-ink-primary">人物关系</span>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <div className="w-8 h-0.5 bg-green-300"></div>
-                                        <span className="text-gray-700">地点关系</span>
+                                        <span className="text-ink-primary">地点关系</span>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <div className="w-8 h-0.5 bg-orange-300"></div>
-                                        <span className="text-gray-700">事件关系</span>
+                                        <span className="text-ink-primary">事件关系</span>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <div className="w-8 h-0.5 bg-purple-300"></div>
-                                        <span className="text-gray-700">因果关系</span>
+                                        <span className="text-ink-primary">因果关系</span>
                                     </div>
                                 </div>
 
                                 {/* 操作提示 */}
-                                <div className="mt-4 pt-3 border-t text-xs text-gray-500">
+                                <div className="mt-4 pt-3 border-t border-line-1 text-xs text-ink-secondary">
                                     <div>• 拖拽画布移动</div>
                                     <div>• 滚轮缩放</div>
                                     <div>• 拖拽节点调整位置</div>

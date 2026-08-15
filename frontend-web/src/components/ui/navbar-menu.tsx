@@ -5,7 +5,6 @@ import {
   SheetClose,
   SheetContent,
   SheetDescription,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -30,7 +29,6 @@ export function NavbarMenu({
   description,
   items,
   trigger,
-  className,
 }: NavbarMenuProps) {
   return (
     <Sheet>

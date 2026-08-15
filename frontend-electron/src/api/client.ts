@@ -151,12 +151,20 @@ apiClient.interceptors.response.use(
                 const newToken = await tokenRefreshManager.refreshToken()
                 originalRequest.headers.Authorization = `Bearer ${newToken}`
                 return apiClient.request(originalRequest)
-              } catch (refreshError) {
+              } catch (refreshError: any) {
                 console.error('❌ Token 刷新失败:', refreshError)
-                // 刷新失败 = refresh token 已失效（过期/复用检测/登出），清除会话
-                const clearAuth = useAuthStore.getState().clearAuth
-                clearAuth()
-                toast.error('登录已过期，请重新登录')
+                // 仅 refresh token 明确失效（401/403）才清除会话；
+                // 网络错误 / 5xx 保留会话，避免误杀仍有效的登录态
+                if (refreshError?.status === 401 || refreshError?.status === 403) {
+                  const clearAuth = useAuthStore.getState().clearAuth
+                  clearAuth()
+                  toast.error('登录已过期，请重新登录')
+                } else {
+                  console.warn(
+                    '⚠️ Token 刷新失败（非令牌失效），保留会话待下次重试:',
+                    refreshError?.message
+                  )
+                }
               }
             } else {
               console.error('🔒 Token 刷新后仍然未授权', { backendMessage })

@@ -49,7 +49,7 @@ DropdownMenuTrigger.displayName = "DropdownMenuTrigger"
 const DropdownMenuContent = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement> & { align?: "start" | "end" }
->(({ className, align = "start", children, ...props }, ref) => {
+>(({ className, align = "start", children, ...props }) => {
   const { open, setOpen } = React.useContext(DropdownMenuContext)
   const contentRef = React.useRef<HTMLDivElement>(null)
   

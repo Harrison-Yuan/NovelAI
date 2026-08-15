@@ -72,20 +72,19 @@ export function SettingEditPanel({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex-none p-4 border-b border-gray-200">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900">设定详情</h2>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-8 w-8 p-0"
-            onClick={onClose}
-          >
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
+      <div className="flex-none px-4 h-12 border-b border-line-1 flex items-center justify-between">
+        <h2 className="text-[13px] font-semibold text-ink-primary">设定详情</h2>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 w-7 p-0"
+          onClick={onClose}
+          title="关闭"
+        >
+          <X className="w-4 h-4" />
+        </Button>
       </div>
 
       {/* 内容区域 */}
@@ -93,19 +92,20 @@ export function SettingEditPanel({
         <div className="p-4 space-y-4">
           {/* 设定名称 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1">
               设定名称
             </label>
             <Input
               value={editedSetting.name}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => handleFieldChange('name', e.target.value)}
               placeholder="输入设定名称..."
+              className="h-8 text-xs"
             />
           </div>
 
           {/* 设定内容 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1">
               设定内容
             </label>
             <Textarea
@@ -113,17 +113,17 @@ export function SettingEditPanel({
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleFieldChange('content', e.target.value)}
               placeholder="输入设定内容..."
               rows={8}
-              className="font-mono text-sm"
+              className="font-mono text-xs"
             />
           </div>
 
           {/* 出现章节 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1">
               <BookOpen className="w-3.5 h-3.5 inline-block mr-1" />
               出现章节
             </label>
-            <div className="text-sm text-gray-600 bg-gray-50 rounded-md p-2">
+            <div className="text-xs text-ink-secondary bg-surface-2 rounded-md p-2">
               第 {formatChapters(editedSetting.source_chapters)} 章
             </div>
           </div>
@@ -131,10 +131,10 @@ export function SettingEditPanel({
           {/* 重要性 */}
           {editedSetting.importance && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label className="block text-xs font-medium text-ink-primary mb-1">
                 重要性
               </label>
-              <div className="text-sm text-gray-600">
+              <div className="text-xs text-ink-secondary">
                 {editedSetting.importance}/10
               </div>
             </div>
@@ -143,8 +143,8 @@ export function SettingEditPanel({
       </ScrollArea>
 
       {/* 底部提示 */}
-      <div className="flex-none p-3 border-t border-gray-200 bg-gray-50">
-        <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
+      <div className="flex-none p-3 border-t border-line-1 bg-surface-2">
+        <p className="text-xs text-ink-secondary text-center flex items-center justify-center gap-1">
           <Lightbulb className="h-3 w-3" />
           修改会自动保存
         </p>

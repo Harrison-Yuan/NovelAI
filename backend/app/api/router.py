@@ -10,6 +10,7 @@ from app.api.endpoints import (
     chapters_extraction,  # 🔥 章节知识图谱提取
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline,
+    community,  # 📢 圈子（创作者社区：交流/反馈/建议）
 )
 
 
@@ -59,3 +60,6 @@ api_router.include_router(conflicts_new.router, prefix="/conflicts", tags=["worl
 api_router.include_router(foreshadowing.router, prefix="/foreshadowing", tags=["world-bible-foreshadowing"])
 api_router.include_router(worldbuilding.router, prefix="/worldbuilding", tags=["world-bible-worldbuilding"])
 api_router.include_router(outline.router, prefix="/outline", tags=["world-bible-outline"])
+
+# 📢 圈子（创作者社区）
+api_router.include_router(community.router, prefix="/community", tags=["community"])

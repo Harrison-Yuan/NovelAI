@@ -267,7 +267,7 @@ const createMessageApi = (addMessage: (config: MessageConfig) => void): MessageA
     open: (config) => {
       addMessage(config);
     },
-    destroy: (key) => {
+    destroy: () => {
       // 这个方法需要在全局实例中实现
       console.warn('destroy method should be called on global message instance');
     },

@@ -2,7 +2,7 @@
 模型包初始化
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Boolean, Float, Enum, JSON
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Boolean, Float, Enum, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from sqlalchemy.sql import func
@@ -973,6 +973,64 @@ class Setting(Base):
     
     def __repr__(self):
         return f"<Setting(id={self.id}, name={self.name}, user_id={self.user_id})>"
+# ===================== 圈子（创作者社区）模型 =====================
+
+class CommunityPost(Base):
+    """圈子帖子（创作者社区：交流/反馈/建议）
+
+    - category: chat（交流）/ feedback（反馈）/ suggestion（建议）
+    - status: 仅 feedback/suggestion 使用，pending → adopted/fixed（产品反馈闭环）
+    """
+    __tablename__ = "community_posts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    category = Column(String(16), nullable=False, index=True, comment="chat/feedback/suggestion")
+    title = Column(String(120), nullable=False, comment="标题")
+    content = Column(Text, nullable=False, comment="正文")
+    extra = Column(JSON, default={}, comment="补充字段（反馈的期望/复现步骤/截图等）")
+
+    # 反馈闭环状态（仅 feedback/suggestion）
+    status = Column(String(16), default="pending", comment="pending/adopted/fixed")
+
+    # 冗余计数（避免每次 count 查询）
+    like_count = Column(Integer, default=0, comment="点赞数")
+    comment_count = Column(Integer, default=0, comment="评论数")
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class CommunityComment(Base):
+    """圈子帖子评论"""
+    __tablename__ = "community_comments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    post_id = Column(Integer, ForeignKey("community_posts.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    post = relationship("CommunityPost", foreign_keys=[post_id])
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class CommunityPostLike(Base):
+    """圈子帖子点赞（唯一约束防重复赞）"""
+    __tablename__ = "community_post_likes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    post_id = Column(Integer, ForeignKey("community_posts.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("post_id", "user_id", name="uq_community_post_like"),
+    )
+
+
 # 任务列表模型
 from app.models.task_list import TaskList
 

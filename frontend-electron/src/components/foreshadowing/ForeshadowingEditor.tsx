@@ -107,17 +107,17 @@ export function ForeshadowingEditor({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex-none p-4 border-b border-gray-200">
+      <div className="flex-none p-4 border-b border-line-1">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-lg font-semibold">伏笔详情</h2>
           <div className="flex items-center gap-2">
             {savingStatus === 'saving' && (
-              <span className="text-xs text-gray-500">保存中...</span>
+              <span className="text-xs text-ink-secondary">保存中...</span>
             )}
             {savingStatus === 'saved' && (
-              <span className="text-xs text-green-600">已保存</span>
+              <span className="text-xs text-[#34c759]">已保存</span>
             )}
             {onClose && (
               <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={onClose}>
@@ -164,7 +164,7 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 标题 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">标题</label>
+              <label className="text-xs text-ink-secondary mb-1 block">标题</label>
               <Input
                 value={editedForeshadowing.title}
                 onChange={(e) => handleFieldChange('title', e.target.value)}
@@ -175,7 +175,7 @@ export function ForeshadowingEditor({
 
             {/* 描述 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">描述</label>
+              <label className="text-xs text-ink-secondary mb-1 block">描述</label>
               <Textarea
                 value={editedForeshadowing.description}
                 onChange={(e) => handleFieldChange('description', e.target.value)}
@@ -187,7 +187,7 @@ export function ForeshadowingEditor({
 
             {/* 埋下章节 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">埋下章节</label>
+              <label className="text-xs text-ink-secondary mb-1 block">埋下章节</label>
               <Input
                 type="number"
                 value={editedForeshadowing.planted_at}
@@ -199,7 +199,7 @@ export function ForeshadowingEditor({
 
             {/* 埋下上下文 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">埋下上下文</label>
+              <label className="text-xs text-ink-secondary mb-1 block">埋下上下文</label>
               <Textarea
                 value={editedForeshadowing.planted_context}
                 onChange={(e) => handleFieldChange('planted_context', e.target.value)}
@@ -212,14 +212,14 @@ export function ForeshadowingEditor({
 
             {/* 状态 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">状态</label>
+              <label className="text-xs text-ink-secondary mb-1 block">状态</label>
               <select
                 value={editedForeshadowing.status}
                 onChange={(e) => {
                   handleFieldChange('status', e.target.value)
                   handleFieldBlur('status', e.target.value)
                 }}
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 bg-white dark:bg-[#1c1c1e] text-ink-primary"
               >
                 <option value="active">活跃</option>
                 <option value="resolved">已解决</option>
@@ -229,7 +229,7 @@ export function ForeshadowingEditor({
 
             {/* 重要性 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">
+              <label className="text-xs text-ink-secondary mb-1 block">
                 重要性: {editedForeshadowing.importance}
               </label>
               <input
@@ -243,7 +243,7 @@ export function ForeshadowingEditor({
                   handleFieldBlur('importance', parseInt((e.target as HTMLInputElement).value))
                 }
                 onBlur={(e) => handleFieldBlur('importance', parseInt(e.target.value))}
-                className="w-full h-1.5 bg-muted rounded-full appearance-none cursor-pointer accent-blue-500 mt-2"
+                className="w-full h-1.5 bg-muted rounded-full appearance-none cursor-pointer accent-brand-500 mt-2"
               />
             </div>
           </div>
@@ -256,14 +256,14 @@ export function ForeshadowingEditor({
             <div>
               <h3 className="text-sm font-semibold mb-2">提示列表</h3>
               {editedForeshadowing.hints.length === 0 ? (
-                <div className="text-sm text-gray-500 text-center py-4">暂无提示</div>
+                <div className="text-sm text-ink-secondary text-center py-4">暂无提示</div>
               ) : (
                 <div className="space-y-2">
                   {editedForeshadowing.hints.map((hint, index) => (
-                    <div key={index} className="p-3 border rounded-lg">
+                    <div key={index} className="p-3 border border-line-1 rounded-lg bg-white dark:bg-[#1c1c1e]">
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex-1">
-                          <div className="text-xs font-medium text-blue-600 mb-1">
+                          <div className="text-xs font-medium text-brand-500 mb-1">
                             第{hint.chapter}章
                           </div>
                           <div className="text-sm">{hint.content}</div>
@@ -319,7 +319,7 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 解决章节 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">解决章节</label>
+              <label className="text-xs text-ink-secondary mb-1 block">解决章节</label>
               <Input
                 type="number"
                 value={editedForeshadowing.resolved_at || ''}
@@ -332,7 +332,7 @@ export function ForeshadowingEditor({
 
             {/* 解决方式 */}
             <div>
-              <label className="text-xs text-gray-600 mb-1 block">解决方式</label>
+              <label className="text-xs text-ink-secondary mb-1 block">解决方式</label>
               <Textarea
                 value={editedForeshadowing.resolution || ''}
                 onChange={(e) => handleFieldChange('resolution', e.target.value)}
@@ -345,8 +345,8 @@ export function ForeshadowingEditor({
 
             {/* 提示 */}
             {editedForeshadowing.status === 'active' && (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
-                <div className="text-xs text-blue-700">
+              <div className="p-3 bg-brand-300/20 border border-brand-300 rounded-lg">
+                <div className="text-xs text-brand-600">
                   💡 提示：填写解决方式后，建议将状态改为"已解决"
                 </div>
               </div>
