@@ -62,6 +62,10 @@ export default function DeviceAuthorizePage() {
       throw new Error(res.message || "授权失败");
     }
     setDone(true);
+    // 授权成功后默认跳转到官网首页（此时浏览器为登录状态）
+    setTimeout(() => {
+      navigate("/", { replace: true });
+    }, 1500);
   };
 
   const handleAuthorize = async () => {
@@ -106,6 +110,7 @@ export default function DeviceAuthorizePage() {
           <div className="text-5xl mb-3">✅</div>
           <div className="text-green-600 font-semibold text-lg mb-1">授权成功</div>
           <p className="text-gray-500 text-sm">请返回桌面应用，登录将自动完成</p>
+          <p className="text-gray-400 text-xs mt-2">即将跳转官网首页...</p>
         </div>
       ) : checking ? (
         <div className="text-center py-8 text-gray-500">加载中...</div>
