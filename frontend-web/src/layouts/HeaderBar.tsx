@@ -50,7 +50,7 @@ export default function HeaderBar() {
     const baseClass = "fixed top-0 w-full z-50 transition-all duration-300";
     
     if (scrolled) {
-      return cn(baseClass, "bg-gray-900/90 backdrop-blur-md shadow-md");
+      return cn(baseClass, "bg-black/70 backdrop-blur-md shadow-apple");
     }
     
     return cn(baseClass, "bg-transparent");
@@ -99,7 +99,7 @@ export default function HeaderBar() {
               asChild
               variant="ghost" 
               className={cn(
-                "text-gray-300 hover:text-white hover:bg-gray-800/50",
+                "text-ink-secondary hover:text-white hover:bg-surface-3",
                 location.pathname === "/features" && "text-white font-medium"
               )}
             >
@@ -109,7 +109,7 @@ export default function HeaderBar() {
               asChild
               variant="ghost" 
               className={cn(
-                "text-gray-300 hover:text-white hover:bg-gray-800/50",
+                "text-ink-secondary hover:text-white hover:bg-surface-3",
                 location.pathname === "/pricing" && "text-white font-medium"
               )}
             >
@@ -123,15 +123,15 @@ export default function HeaderBar() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="rounded-full" title={lang === 'zh' ? '切换语言' : 'Switch Language'}>
-                  <Globe className="h-5 w-5 text-gray-300 hover:text-indigo-500 transition-colors" />
+                  <Globe className="h-5 w-5 text-ink-secondary hover:text-brand-400 transition-colors" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => setLang('zh')}>
-                  <span className={lang === 'zh' ? 'font-bold text-indigo-600' : ''}>中文</span>
+                  <span className={lang === 'zh' ? 'font-bold text-brand-400' : ''}>中文</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setLang('en')}>
-                  <span className={lang === 'en' ? 'font-bold text-indigo-600' : ''}>English</span>
+                  <span className={lang === 'en' ? 'font-bold text-brand-400' : ''}>English</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -144,12 +144,12 @@ export default function HeaderBar() {
                       {user?.avatar ? (
                         <Avatar>
                           <AvatarImage src={user.avatar} alt={user?.name || "用户"} />
-                          <AvatarFallback className="bg-indigo-600 text-white">
+                          <AvatarFallback className="bg-brand-500 text-white">
                             {user?.name?.[0] || <User className="h-4 w-4" />}
                           </AvatarFallback>
                         </Avatar>
                       ) : (
-                        <Avatar className="bg-indigo-600 text-white">
+                        <Avatar className="bg-brand-500 text-white">
                           <AvatarFallback>
                             {user?.name?.[0] || <User className="h-4 w-4" />}
                           </AvatarFallback>
@@ -157,11 +157,11 @@ export default function HeaderBar() {
                       )}
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="bg-gray-800 border-gray-700 text-gray-200">
-                    <DropdownMenuSeparator className="bg-gray-700" />
+                  <DropdownMenuContent align="end" className="bg-surface-2 border-line-2 text-ink-primary">
+                    <DropdownMenuSeparator className="bg-line-2" />
                     <DropdownMenuItem 
                       onClick={handleLogout}
-                      className="hover:bg-gray-700 hover:text-white focus:bg-gray-700 focus:text-white"
+                      className="hover:bg-surface-3 hover:text-white focus:bg-surface-3 focus:text-white"
                     >
                       退出
                     </DropdownMenuItem>
@@ -173,13 +173,13 @@ export default function HeaderBar() {
                 <Button 
                   asChild
                   variant="ghost" 
-                  className="text-gray-300 hover:text-white hover:bg-gray-800/50"
+                  className="text-ink-secondary hover:text-white hover:bg-surface-3"
                 >
                   <Link to="/auth/login">登录</Link>
                 </Button>
                 <Button 
                   asChild
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                  className="bg-brand-500 hover:bg-brand-600 text-white"
                 >
                   <Link to="/auth/register">免费注册</Link>
                 </Button>

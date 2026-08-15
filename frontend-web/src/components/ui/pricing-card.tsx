@@ -5,6 +5,7 @@ import { Check } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "./card";
 import { Button } from "./button";
 import { cn } from "@/lib/utils";
+import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
 
 export interface PricingPlan {
   title: string;
@@ -27,7 +28,7 @@ interface PricingCardProps {
 
 export function PricingCard({ plan, yearly, index }: PricingCardProps) {
   const navigate = useNavigate();
-  
+
   const handleClick = () => {
     if (plan.buttonText === "开始使用") {
       navigate("/auth/register");
@@ -42,51 +43,53 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: index * 0.1 }}
+      initial="hidden"
+      whileInView="visible"
+      viewport={VIEWPORT_ONCE}
+      variants={fadeUp}
+      custom={index}
       className={cn(
         "h-full",
         plan.highlighted && "md:scale-105 z-10"
       )}
     >
       <Card className={cn(
-        "h-full border-gray-800 bg-gray-900/50 backdrop-blur-sm transition-all duration-300 hover:bg-gray-900/70 hover:translate-y-[-4px]",
-        plan.highlighted && "border-indigo-600/50 shadow-lg shadow-indigo-900/20"
+        "h-full border-line-1 bg-surface-1 backdrop-blur-sm transition-all duration-500 hover:bg-surface-2 hover:translate-y-[-4px]",
+        plan.highlighted && "border-brand-500/40 shadow-glow bg-gradient-to-b from-surface-2 to-surface-1"
       )}>
         <CardHeader className={cn(
-          "border-b border-gray-800 pb-6",
-          plan.highlighted && "bg-indigo-900/10"
+          "border-b border-line-1 pb-6",
+          plan.highlighted && "bg-brand-500/[0.06]"
         )}>
-          <CardTitle className="text-2xl font-bold text-white text-center">
+          <CardTitle className="text-cardTitle font-semibold tracking-tight text-ink-primary text-center">
             {plan.title}
           </CardTitle>
-          <CardDescription className="text-gray-400 text-center">
+          <CardDescription className="text-ink-secondary text-center">
             {plan.description}
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-6">
           <div className="flex justify-center items-baseline mb-6">
-            <span className="text-4xl font-bold text-white">¥{yearly ? plan.price.yearly : plan.price.monthly}</span>
-            <span className="text-gray-400 ml-2">/月</span>
+            <span className="text-4xl md:text-5xl font-semibold tracking-tight text-ink-primary">¥{yearly ? plan.price.yearly : plan.price.monthly}</span>
+            <span className="text-ink-secondary ml-2">/月</span>
           </div>
-          
+
           <ul className="space-y-3 mb-6">
             {plan.features.map((feature) => (
               <li key={feature} className="flex items-start">
-                <Check className="h-5 w-5 text-indigo-500 mr-2 mt-0.5 flex-shrink-0" />
-                <span className="text-gray-300 text-sm">{feature}</span>
+                <Check className="h-5 w-5 text-brand-400 mr-2 mt-0.5 flex-shrink-0" />
+                <span className="text-ink-secondary text-sm">{feature}</span>
               </li>
             ))}
           </ul>
         </CardContent>
         <CardFooter>
-          <Button 
+          <Button
             onClick={handleClick}
             variant={plan.buttonVariant === "gradient" ? "gradient" : plan.buttonVariant === "outline" ? "outline" : "default"}
             className={cn(
-              "w-full rounded-full", 
-              plan.buttonVariant === "outline" && "border-gray-700 text-white hover:bg-gray-800 hover:text-white"
+              "w-full rounded-full",
+              plan.buttonVariant === "outline" && "border-line-2 text-white hover:bg-surface-3 hover:text-white"
             )}
           >
             {plan.buttonText}

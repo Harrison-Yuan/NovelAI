@@ -1,9 +1,4 @@
-/* Apple Human Interface Guidelines Design System */
-@import './styles/apple-design-system.css';
-
-/* 配置页面布局变量 */
-@import './styles/layout-variables.css';
-
+/* 统一设计系统：设计 tokens 定义于 tailwind.config.js，动画预设定义于 src/lib/motion.ts */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

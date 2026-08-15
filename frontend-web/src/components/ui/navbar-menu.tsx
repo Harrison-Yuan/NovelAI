@@ -42,11 +42,11 @@ export function NavbarMenu({
           </Button>
         )}
       </SheetTrigger>
-      <SheetContent side="left" className="w-[300px] sm:w-[350px] bg-gray-900 text-white border-r border-gray-800">
+      <SheetContent side="left" className="w-[300px] sm:w-[350px] bg-black/80 backdrop-blur-md text-white border-r border-line-1">
         <SheetHeader>
           <SheetTitle className="text-white">{title}</SheetTitle>
           {description && (
-            <SheetDescription className="text-gray-400">
+            <SheetDescription className="text-ink-secondary">
               {description}
             </SheetDescription>
           )}
@@ -58,8 +58,8 @@ export function NavbarMenu({
                 asChild
                 variant={item.isActive ? "default" : "ghost"}
                 className={item.isActive 
-                  ? "justify-start bg-indigo-600 hover:bg-indigo-700 text-white"
-                  : "justify-start text-gray-300 hover:text-white hover:bg-gray-800"
+                  ? "justify-start bg-brand-500 hover:bg-brand-600 text-white"
+                  : "justify-start text-ink-secondary hover:text-white hover:bg-surface-3"
                 }
                 onClick={item.onClick}
               >

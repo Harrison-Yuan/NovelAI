@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PricingCard, type PricingPlan } from "@/components/ui/pricing-card";
+import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
 const plans: PricingPlan[] = [
   {
@@ -87,10 +87,7 @@ const faqItems = [
 ];
 
 // 背景渐变容器
-const GradientContainer = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
+const GradientContainer = ({ className }: { className?: string }) => (
   <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
@@ -99,10 +96,9 @@ const GradientContainer = ({
       "absolute inset-0 pointer-events-none overflow-hidden",
       className
     )}
-    {...props}
   >
-    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-indigo-500/20 to-transparent opacity-40" />
-    <div className="absolute bottom-0 right-0 w-[600px] h-[600px] rounded-full bg-gradient-radial from-purple-500/10 to-transparent opacity-20" />
+    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] rounded-full bg-gradient-radial from-brand-500/20 to-transparent opacity-40" />
+    <div className="absolute bottom-0 right-0 w-[600px] h-[600px] rounded-full bg-gradient-radial from-brand-purple/10 to-transparent opacity-20" />
   </motion.div>
 );
 
@@ -110,59 +106,68 @@ export default function PricingPage() {
   const [yearly, setYearly] = useState(false);
 
   return (
-    <div className="min-h-screen w-full bg-black text-white pb-20">
+    <div className="min-h-screen w-full bg-black text-ink-primary pb-20">
       {/* 背景渐变 */}
       <GradientContainer />
-      
+
       {/* 头部区域 */}
-      <section className="relative pt-24 md:pt-32 pb-16">
-        <div className="container mx-auto px-4">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="text-center max-w-3xl mx-auto"
+      <section className="relative pt-32 md:pt-44 pb-20 md:pb-32 px-6">
+        <motion.div
+          initial="hidden"
+          animate="visible"
+          className="max-w-4xl mx-auto text-center"
+        >
+          <motion.h1
+            variants={fadeUp}
+            custom={0}
+            className="text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] bg-brand-gradient bg-clip-text text-transparent"
           >
-            <h1 className="text-4xl md:text-5xl font-bold mb-6 bg-gradient-to-r from-blue-400 to-indigo-500 text-transparent bg-clip-text">
-              选择适合您的方案
-            </h1>
-            <p className="text-lg text-gray-400 mb-12 leading-relaxed">
-              我们提供灵活的定价方案，满足不同创作者的需求。
-              从个人创作到企业团队，总有一款适合您。
-            </p>
-            
-            {/* 计费方式切换 */}
-            <div className="flex items-center justify-center gap-4 mb-16">
+            选择适合您的方案
+          </motion.h1>
+          <motion.p
+            variants={fadeUp}
+            custom={1}
+            className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
+          >
+            我们提供灵活的定价方案，满足不同创作者的需求。
+            从个人创作到企业团队，总有一款适合您。
+          </motion.p>
+
+          {/* 计费方式切换 */}
+          <motion.div
+            variants={fadeUp}
+            custom={2}
+            className="mt-12 flex items-center justify-center gap-4"
+          >
+            <span className={cn(
+              "text-sm font-medium transition-colors",
+              yearly ? "text-ink-tertiary" : "text-ink-primary"
+            )}>
+              月付
+            </span>
+            <Switch
+              checked={yearly}
+              onCheckedChange={setYearly}
+            />
+            <div className="flex items-center gap-2">
               <span className={cn(
-                "text-sm font-medium transition-colors", 
-                yearly ? "text-gray-400" : "text-white"
+                "text-sm font-medium transition-colors",
+                yearly ? "text-ink-primary" : "text-ink-tertiary"
               )}>
-                月付
+                年付
               </span>
-              <Switch
-                checked={yearly}
-                onCheckedChange={setYearly}
-              />
-              <div className="flex items-center gap-2">
-                <span className={cn(
-                  "text-sm font-medium transition-colors", 
-                  yearly ? "text-white" : "text-gray-400"
-                )}>
-                  年付
-                </span>
-                <span className="text-xs px-2 py-1 rounded bg-gradient-to-r from-blue-500 to-indigo-500 text-white font-medium">
-                  省20%
-                </span>
-              </div>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-brand-gradient text-white font-medium">
+                省20%
+              </span>
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       </section>
-      
+
       {/* 定价卡片区域 */}
-      <section className="relative mb-24">
-        <div className="container mx-auto px-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8">
+      <section className="relative px-6 pb-24 md:pb-32">
+        <div className="max-w-6xl mx-auto">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-6">
             {plans.map((plan, index) => (
               <PricingCard
                 key={plan.title}
@@ -174,51 +179,58 @@ export default function PricingPage() {
           </div>
         </div>
       </section>
-      
+
       {/* 常见问题区域 */}
-      <section className="relative">
-        <div className="container mx-auto px-4 py-12 border-t border-gray-800">
+      <section className="relative px-6 pb-28 md:pb-40">
+        <div className="max-w-5xl mx-auto pt-12 border-t border-line-1">
           <motion.div
-            initial={{ opacity: 0 }}
-            whileInView={{ opacity: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5 }}
-            className="text-center mb-12"
+            initial="hidden"
+            whileInView="visible"
+            viewport={VIEWPORT_ONCE}
+            className="text-center mb-16"
           >
-            <h2 className="text-3xl md:text-4xl font-bold mb-6 bg-gradient-to-r from-blue-400 to-indigo-500 text-transparent bg-clip-text">
+            <motion.h2
+              variants={fadeUp}
+              custom={0}
+              className="text-section font-semibold tracking-tight bg-brand-gradient bg-clip-text text-transparent"
+            >
               常见问题
-            </h2>
+            </motion.h2>
           </motion.div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
             {faqItems.map((item, index) => (
               <motion.div
                 key={item.question}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: index * 0.1 }}
+                initial="hidden"
+                whileInView="visible"
+                viewport={VIEWPORT_ONCE}
+                variants={fadeUp}
+                custom={index}
+                className="rounded-apple border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-500 hover:border-line-2 hover:bg-surface-2"
               >
-                <h3 className="text-lg font-semibold text-white mb-2">{item.question}</h3>
-                <p className="text-gray-400 text-sm leading-relaxed">{item.answer}</p>
+                <h3 className="text-lg font-semibold tracking-tight text-ink-primary mb-2">
+                  {item.question}
+                </h3>
+                <p className="text-sm text-ink-secondary leading-relaxed">{item.answer}</p>
               </motion.div>
             ))}
           </div>
-          
+
           {/* 联系我们按钮 */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5 }}
+            initial="hidden"
+            whileInView="visible"
+            viewport={VIEWPORT_ONCE}
+            variants={scaleIn}
             className="mt-16 text-center"
           >
-            <p className="text-gray-400 mb-4">
+            <p className="text-ink-secondary mb-4">
               有其他问题? 我们很乐意为您提供帮助
             </p>
             <Button
               variant="outline"
-              className="border-gray-700 text-white hover:bg-gray-800 hover:border-gray-600"
+              className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white px-8"
               onClick={() => window.location.href = '/contact'}
             >
               联系我们

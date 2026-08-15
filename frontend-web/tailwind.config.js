@@ -53,11 +53,62 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+
+        /* ==================== Apple 深色设计体系语义色 ==================== */
+        // 品牌渐变主色（靛蓝→蓝→紫）
+        brand: {
+          300: "#a5b4fc", // indigo-300
+          400: "#818cf8", // indigo-400（主品牌色）
+          500: "#6366f1", // indigo-500
+          600: "#4f46e5", // indigo-600
+          "blue": "#60a5fa", // blue-400
+          "purple": "#c084fc", // purple-400
+        },
+        // 文字层级（Apple HIG）
+        ink: {
+          primary: "#ffffff",
+          secondary: "#86868b", // Apple 次级文字灰
+          tertiary: "#6e6e73",
+          inverse: "#000000",
+        },
+        // 表面层级（深色玻璃卡片）
+        surface: {
+          1: "rgba(255, 255, 255, 0.02)",
+          2: "rgba(255, 255, 255, 0.05)",
+          3: "rgba(255, 255, 255, 0.08)",
+          overlay: "rgba(0, 0, 0, 0.6)",
+        },
+        // 边框层级
+        line: {
+          1: "rgba(255, 255, 255, 0.06)",
+          2: "rgba(255, 255, 255, 0.12)",
+          3: "rgba(255, 255, 255, 0.2)",
+        },
+      },
+      fontSize: {
+        /* Apple 排版系统 */
+        display: ["5.25rem", { lineHeight: "1.05", letterSpacing: "-0.02em" }],   // 84px
+        hero: ["3.5rem", { lineHeight: "1.1", letterSpacing: "-0.02em" }],        // 56px
+        section: ["3.75rem", { lineHeight: "1.1", letterSpacing: "-0.02em" }],   // 60px
+        cardTitle: ["1.75rem", { lineHeight: "1.25", letterSpacing: "-0.01em" }],// 28px
+        eyebrow: ["0.75rem", { lineHeight: "1", letterSpacing: "0.28em" }],      // 12px
       },
       borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        /* Apple 圆角系统 */
+        apple: "1.75rem",       // 28px 卡片
+        appleLg: "2rem",        // 32px 大容器
+        appleXl: "2.5rem",      // 40px
+      },
+      boxShadow: {
+        /* Apple 柔和多层阴影 */
+        apple: "0 1px 2px rgba(0,0,0,0.3), 0 4px 12px rgba(0,0,0,0.25)",
+        appleLg: "0 8px 24px rgba(0,0,0,0.4), 0 2px 8px rgba(0,0,0,0.3)",
+        glow: "0 0 40px rgba(99,102,241,0.15)",
+      },
+      transitionTimingFunction: {
+        /* Apple 标准缓动 */
+        "apple-out": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "apple-in": "cubic-bezier(0.4, 0, 0.2, 1)",
       },
       keyframes: {
         "accordion-down": {
@@ -103,6 +154,8 @@ export default {
       },
       backgroundImage: {
         "gradient-radial": "radial-gradient(var(--tw-gradient-stops))",
+        /* 品牌渐变（全站统一） */
+        "brand-gradient": "linear-gradient(to right, #818cf8, #60a5fa, #c084fc)",
       },
     },
   },
