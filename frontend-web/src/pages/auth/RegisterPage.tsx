@@ -39,9 +39,10 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // 从URL中获取email参数
+  // 从URL中获取email与redirect参数
   const queryParams = new URLSearchParams(location.search);
   const emailFromURL = queryParams.get("email") || "";
+  const redirectTo = queryParams.get("redirect") || "/workspace";
 
   const form = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
@@ -61,7 +62,7 @@ export default function RegisterPage() {
       });
       setSuccess("注册成功！正在跳转...");
       setTimeout(() => {
-        navigate("/workspace");
+        navigate(redirectTo, { replace: true });
       }, 1000);
     } catch (err: any) {
       setError(err.message || "注册失败");
@@ -87,7 +88,10 @@ export default function RegisterPage() {
             <h1 className="text-2xl font-bold text-gray-800 mb-2">注册</h1>
             <p className="text-gray-600 text-sm">
               已有账户？
-              <Link to="/auth/login" className="text-blue-500 hover:text-blue-600 ml-1">
+              <Link
+                to={`/auth/login${redirectTo !== "/workspace" ? `?redirect=${encodeURIComponent(redirectTo)}` : ""}`}
+                className="text-blue-500 hover:text-blue-600 ml-1"
+              >
                 立即登录
               </Link>
             </p>

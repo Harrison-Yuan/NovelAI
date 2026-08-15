@@ -107,7 +107,10 @@ export default function LoginPage() {
             <h1 className="text-2xl font-bold text-gray-800 mb-2">登录</h1>
             <p className="text-gray-600 text-sm">
               没有账户？
-              <Link to="/auth/register" className="text-blue-500 hover:text-blue-600 ml-1">
+              <Link
+                to={`/auth/register${searchParams.get("redirect") ? `?redirect=${encodeURIComponent(searchParams.get("redirect")!)}` : ""}`}
+                className="text-blue-500 hover:text-blue-600 ml-1"
+              >
                 点此注册
               </Link>
             </p>
