@@ -55,6 +55,25 @@ class User(Base):
     works = relationship("Work", back_populates="user")
     audit_logs = relationship("AuditLog", back_populates="user")
 
+class RefreshToken(Base):
+    """刷新令牌（服务端存储，支持吊销与轮换）
+
+    服务端只存 SHA256 哈希，明文不落库；轮换时旧 token 记录 replaced_by_id，
+    被轮换的旧 token 再次使用视为泄露，吊销该用户全部令牌（reuse detection）。
+    """
+    __tablename__ = "refresh_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    device_name = Column(String(255), default="")
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    replaced_by_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
 class Work(Base):
     __tablename__ = "works"
 

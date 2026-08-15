@@ -179,8 +179,8 @@ CASDOOR_ENABLED = settings.get("CASDOOR_ENABLED", False, bool)
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
 ALGORITHM = AINOVEL_ALGORITHM  # 使用新的配置名
 
-ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 1440, int)  # 默认设置为一天（1440分钟）
-REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 7, int)
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 60, int)  # 短期 access token（默认 1 小时）
+REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 30, int)  # 长期 refresh token（默认 30 天）
 SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-salt", str)
 
 # 数据库配置 - 默认使用 PostgreSQL

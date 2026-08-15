@@ -5,6 +5,7 @@ from app.api.endpoints import (
     novel_import, auto_detection,
     filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, auth_proxy, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     casdoor_oauth,  # 🔐 Casdoor OAuth2 登录
+    auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
     chapters_extraction,  # 🔥 章节知识图谱提取
@@ -18,6 +19,9 @@ api_router = APIRouter()
 
 # ✨ 注册 WebSocket Agent 路由（LangGraph 实时交互）
 api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"])
+
+# 🔐 自建认证（登录/注册/刷新/登出）——替代 Casdoor / auth-service
+api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 
 # 注册认证代理路由（必须在 users 路由之前，避免冲突）
 api_router.include_router(auth_proxy.router, prefix="/users", tags=["auth-proxy"])
