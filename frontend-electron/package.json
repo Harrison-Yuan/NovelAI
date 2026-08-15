@@ -111,14 +111,6 @@
         "portable"
       ],
       "icon": "build/icon.ico"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "icon": "build/icon.png",
-      "category": "Office"
     }
   }
 }

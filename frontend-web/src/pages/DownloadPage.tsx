@@ -4,7 +4,6 @@ import { motion } from "framer-motion";
 import {
   Apple,
   Monitor,
-  Terminal,
   Download,
   Sparkles,
   ArrowRight,
@@ -34,13 +33,9 @@ const DOWNLOADS = {
   windows: {
     x64: `/downloads/AINovelEditor-Setup-${VERSION}.exe`,
   },
-  linux: {
-    appimage: `/downloads/AINovelEditor-${VERSION}.AppImage`,
-    deb: `/downloads/AINovelEditor-${VERSION}-amd64.deb`,
-  },
 } as const;
 
-type PlatformKey = "mac" | "windows" | "linux";
+type PlatformKey = "mac" | "windows";
 type ArchKey = string;
 
 interface PlatformInfo {
@@ -73,25 +68,13 @@ const platforms: PlatformInfo[] = [
     archs: [{ key: "x64", label: "x64 安装包" }],
     url: () => DOWNLOADS.windows.x64,
   },
-  {
-    key: "linux",
-    name: "Linux",
-    req: "64 位 Linux 发行版",
-    icon: Terminal,
-    archs: [
-      { key: "appimage", label: "AppImage" },
-      { key: "deb", label: ".deb 包" },
-    ],
-    url: (arch) => DOWNLOADS.linux[arch as keyof typeof DOWNLOADS.linux],
-  },
 ];
 
 /** 根据 UA 自动识别推荐平台 */
 const detectPlatform = (): PlatformKey => {
   const ua = navigator.userAgent;
-  if (/Windows/i.test(ua)) return "windows";
   if (/Macintosh|Mac OS X/i.test(ua)) return "mac";
-  return "linux";
+  return "windows";
 };
 
 // 背景容器（品牌光晕 + 网格纹理）
@@ -113,7 +96,6 @@ export default function DownloadPage() {
   const [selectedArch, setSelectedArch] = useState<Record<PlatformKey, ArchKey>>({
     mac: "arm64",
     windows: "x64",
-    linux: "appimage",
   });
   const recommended = detectPlatform();
 
@@ -149,7 +131,7 @@ export default function DownloadPage() {
             选择您的平台，即刻开始 AI 辅助创作。
             自动识别系统，已为您推荐
             <span className="text-ink-primary font-medium">
-              {recommended === "mac" ? " macOS" : recommended === "windows" ? " Windows" : " Linux"}
+              {recommended === "mac" ? " macOS" : " Windows"}
             </span>
             版本。
           </motion.p>
@@ -159,7 +141,7 @@ export default function DownloadPage() {
       {/* ==================== 平台卡片 ==================== */}
       <section className="relative px-6 pb-24 md:pb-32">
         <div className="max-w-6xl mx-auto">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {platforms.map((platform, index) => {
               const arch = selectedArch[platform.key];
               return (
@@ -314,11 +296,10 @@ export default function DownloadPage() {
             >
               系统要求
             </motion.h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-2xl">
               {[
                 { name: "macOS", req: "12.0 及以上", note: "Apple 芯片 / Intel" },
                 { name: "Windows", req: "10 / 11", note: "64 位" },
-                { name: "Linux", req: "主流 64 位发行版", note: "AppImage / .deb" },
               ].map((item, index) => (
                 <motion.div
                   key={item.name}
