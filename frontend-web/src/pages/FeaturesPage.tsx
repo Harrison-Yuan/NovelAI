@@ -165,8 +165,8 @@ const gridFeatures = [
   },
   {
     icon: <ShieldCheck size={22} className="text-brand-300" />,
-    title: "逻辑检查工具",
-    description: "自动发现情节漏洞与行为不一致，给出专业修改建议，保证作品质量。",
+    title: "一致性检查",
+    description: "AI 自动发现情节漏洞与前后矛盾，给出专业修改建议，保证作品质量。",
   },
 ];
 

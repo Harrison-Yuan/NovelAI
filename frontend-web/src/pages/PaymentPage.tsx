@@ -74,14 +74,14 @@ export default function PaymentPage() {
           <motion.h1
             variants={fadeUp}
             custom={0}
-            className="text-4xl md:text-5xl font-semibold tracking-tight bg-brand-gradient bg-clip-text text-transparent"
+            className="text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] bg-brand-gradient bg-clip-text text-transparent"
           >
             完成您的订阅
           </motion.h1>
           <motion.p
             variants={fadeUp}
             custom={1}
-            className="mt-5 text-lg text-ink-secondary leading-relaxed"
+            className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
           >
             选择您喜欢的支付方式完成订阅，支付成功后您将立即获得对应套餐的所有功能。
           </motion.p>
