@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import { Network, Lightbulb } from 'lucide-react'
+import { Network, Lightbulb, ChevronLeft } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
@@ -20,7 +20,7 @@ interface CharacterEditPanelProps {
   onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
-export function CharacterEditPanel({ character, characters, workId, onFieldChange }: CharacterEditPanelProps) {
+export function CharacterEditPanel({ character, characters, workId, onClose, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
@@ -112,18 +112,27 @@ export function CharacterEditPanel({ character, characters, workId, onFieldChang
     <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-r border-line-1 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none border-b border-line-1">
-        <div className="p-3">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-[13px] font-semibold text-ink-primary">编辑角色</h2>
+        <div className="h-12 px-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {onClose && (
+              <button
+                onClick={onClose}
+                className="p-1 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors shrink-0"
+                title="返回列表"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            <h2 className="text-[13px] font-semibold text-ink-primary truncate">编辑角色</h2>
             {/* 保存状态提示 */}
             {savingStatus === 'saving' && (
-              <span className="text-xs text-brand-500 flex items-center gap-1">
+              <span className="text-xs text-brand-500 flex items-center gap-1 shrink-0">
                 <span className="inline-block w-3 h-3 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
                 保存中...
               </span>
             )}
             {savingStatus === 'saved' && (
-              <span className="text-xs text-success flex items-center gap-1">
+              <span className="text-xs text-success flex items-center gap-1 shrink-0">
                 <span>✓</span>
                 已保存
               </span>
@@ -133,10 +142,10 @@ export function CharacterEditPanel({ character, characters, workId, onFieldChang
           <Button
             size="sm"
             variant="outline"
-            className="w-full h-8 text-xs"
+            className="h-7 px-2 text-xs shrink-0"
             onClick={() => setShowRelationshipDialog(true)}
           >
-            <Network className="w-4 h-4 mr-1.5" />
+            <Network className="w-3.5 h-3.5 mr-1" />
             查看关系网
           </Button>
         </div>

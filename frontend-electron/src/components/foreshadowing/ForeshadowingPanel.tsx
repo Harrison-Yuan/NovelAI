@@ -129,7 +129,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   }, [projectPath, statusFilter])
 
   // 过滤伏笔
-  const filteredForeshadowing = foreshadowing.filter(
+  const filteredForeshadowing: Foreshadowing[] = foreshadowing.filter(
     (item) =>
       item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.description?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -212,6 +212,89 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
     )
   }
 
+  // 渲染伏笔列表（列表 ↔ 详情切换的列表视图，全宽铺满）
+  const renderList = () => (
+    <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+      {/* 搜索框 */}
+      <div className="flex-none p-3 border-b border-line-1">
+        <div className="relative">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-tertiary" />
+          <Input
+            type="text"
+            placeholder="搜索伏笔..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-8 h-8 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* 伏笔列表 */}
+      <ScrollArea className="flex-1">
+        {loading ? (
+          <div className="p-4 text-center text-xs text-ink-tertiary">加载中...</div>
+        ) : filteredForeshadowing.length === 0 ? (
+          <div className="p-4 text-center text-xs text-ink-tertiary">暂无伏笔</div>
+        ) : (
+          <div className="p-2">
+            {filteredForeshadowing.map((item: Foreshadowing) => (
+              <div
+                key={item.id}
+                className={cn(
+                  'group p-3 mb-2 rounded-lg cursor-pointer transition-colors border',
+                  selectedForeshadowing?.id === item.id
+                    ? 'bg-brand-300/20 border-brand-400'
+                    : 'bg-white dark:bg-[#1c1c1e] border-line-1 hover:bg-surface-2'
+                )}
+                onClick={() => setSelectedForeshadowing(item)}
+              >
+                {/* 伏笔标题 */}
+                <div className="flex items-start justify-between mb-2">
+                  <div className="flex items-center gap-2 flex-1 min-w-0">
+                    {getStatusIcon(item.status)}
+                    <h3 className="text-xs font-medium text-ink-primary truncate flex-1">
+                      {item.title}
+                    </h3>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 w-6 p-0 text-ink-tertiary hover:text-error opacity-0 group-hover:opacity-100"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleDeleteForeshadowing(item)
+                    }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+
+                {/* 状态徽章 + 章节 */}
+                <div className="flex items-center gap-2 mb-2">
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium ${getStatusColor(item.status)}`}
+                  >
+                    {getStatusLabel(item.status)}
+                  </span>
+                  <span className="text-[11px] text-ink-secondary">第{item.planted_at}章</span>
+                </div>
+
+                {/* 重要性条 */}
+                <div className="mb-2">{renderImportanceBar(item.importance)}</div>
+
+                {/* 提示数量 */}
+                <div className="flex items-center gap-1 text-[11px] text-ink-tertiary">
+                  <Clock className="h-3 w-3" />
+                  <span>{item.hints?.length || 0} 个提示</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </ScrollArea>
+    </div>
+  )
+
   return (
     <PanelShell
       title="伏笔"
@@ -245,97 +328,19 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
           ))}
         </div>
       }
-      contentClassName="p-0 space-y-0 flex h-full overflow-hidden"
+      contentClassName="p-0 space-y-0 h-full"
     >
-      {/* 伏笔编辑面板 - 有选中伏笔时显示 */}
-      {selectedForeshadowing && (
+      {/* 列表 ↔ 详情切换（单栏全宽，避免分栏挤压）：
+          选中伏笔 → 全宽编辑详情；返回 → 全宽伏笔列表 */}
+      {selectedForeshadowing ? (
         <ForeshadowingEditor
           foreshadowing={selectedForeshadowing}
           onClose={() => setSelectedForeshadowing(null)}
           onFieldChange={handleFieldChange}
         />
+      ) : (
+        renderList()
       )}
-
-      {/* 伏笔列表列 - 固定宽度导航列，编辑区 flex-1 随面板宽度弹性伸缩 */}
-      <div className="w-[240px] bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full flex-shrink-0">
-        {/* 搜索框 */}
-        <div className="flex-none p-3 border-b border-line-1">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-tertiary" />
-            <Input
-              type="text"
-              placeholder="搜索伏笔..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 h-8 text-xs"
-            />
-          </div>
-        </div>
-
-        {/* 伏笔列表 */}
-        <ScrollArea className="flex-1">
-          {loading ? (
-            <div className="p-4 text-center text-xs text-ink-tertiary">加载中...</div>
-          ) : filteredForeshadowing.length === 0 ? (
-            <div className="p-4 text-center text-xs text-ink-tertiary">暂无伏笔</div>
-          ) : (
-            <div className="p-2">
-              {filteredForeshadowing.map((item) => (
-                <div
-                  key={item.id}
-                  className={cn(
-                    'group p-3 mb-2 rounded-lg cursor-pointer transition-colors border',
-                    selectedForeshadowing?.id === item.id
-                      ? 'bg-brand-300/20 border-brand-400'
-                      : 'bg-white dark:bg-[#1c1c1e] border-line-1 hover:bg-surface-2'
-                  )}
-                  onClick={() => setSelectedForeshadowing(item)}
-                >
-                  {/* 伏笔标题 */}
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      {getStatusIcon(item.status)}
-                      <h3 className="text-xs font-medium text-ink-primary truncate flex-1">
-                        {item.title}
-                      </h3>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 w-6 p-0 text-ink-tertiary hover:text-error opacity-0 group-hover:opacity-100"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleDeleteForeshadowing(item)
-                      }}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  </div>
-
-                  {/* 状态徽章 + 章节 */}
-                  <div className="flex items-center gap-2 mb-2">
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium ${getStatusColor(item.status)}`}
-                    >
-                      {getStatusLabel(item.status)}
-                    </span>
-                    <span className="text-[11px] text-ink-secondary">第{item.planted_at}章</span>
-                  </div>
-
-                  {/* 重要性条 */}
-                  <div className="mb-2">{renderImportanceBar(item.importance)}</div>
-
-                  {/* 提示数量 */}
-                  <div className="flex items-center gap-1 text-[11px] text-ink-tertiary">
-                    <Clock className="h-3 w-3" />
-                    <span>{item.hints?.length || 0} 个提示</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </ScrollArea>
-      </div>
     </PanelShell>
   )
 }

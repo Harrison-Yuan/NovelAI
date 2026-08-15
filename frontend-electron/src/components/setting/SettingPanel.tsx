@@ -74,13 +74,6 @@ export function SettingPanel(_props: SettingPanelProps) {
     }
   }, [categories.length])
 
-  // 组件挂载时自动选中第一个设定
-  useEffect(() => {
-    if (settings.length > 0 && !selectedSetting) {
-      handleSelectSetting(settings[0])
-    }
-  }, [settings.length])
-
   // 组件卸载时清除选中的设定
   useEffect(() => {
     return () => {
@@ -327,22 +320,16 @@ export function SettingPanel(_props: SettingPanelProps) {
       }
       contentClassName="p-0 h-full"
     >
-      <div className="flex w-full h-full min-h-0">
-        {/* 设定编辑面板 - 有选中设定时显示 */}
-        {selectedSetting && (
-          <SettingEditPanel
-            setting={selectedSetting}
-            onClose={() => setSelectedSetting(null)}
-            onFieldChange={handleFieldChange}
-          />
-        )}
-
-        {/* 设定列表面板 - 固定宽度导航列，编辑区 flex-1 随面板宽度弹性伸缩 */}
-        <div
-          className={`w-[220px] bg-white dark:bg-[#1c1c1e] flex flex-col h-full flex-shrink-0 ${
-            selectedSetting ? 'border-l border-line-1' : ''
-          }`}
-        >
+      {/* 列表 ↔ 详情切换（单栏全宽，避免分栏挤压）：
+          选中设定 → 全宽编辑详情；返回 → 全宽设定列表 */}
+      {selectedSetting ? (
+        <SettingEditPanel
+          setting={selectedSetting}
+          onClose={() => setSelectedSetting(null)}
+          onFieldChange={handleFieldChange}
+        />
+      ) : (
+      <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
           {/* 搜索框 */}
           <div className="flex-none p-3 border-b border-line-1">
             <div className="relative">
@@ -527,8 +514,9 @@ export function SettingPanel(_props: SettingPanelProps) {
             </p>
           </div>
         </div>
+      )}
 
-        {/* 右键菜单 */}
+      {/* 右键菜单 */}
         {contextMenu && (
           <ContextMenu
             x={contextMenu.x}
@@ -577,7 +565,6 @@ export function SettingPanel(_props: SettingPanelProps) {
             onClose={() => setContextMenu(null)}
           />
         )}
-      </div>
     </PanelShell>
   )
 }

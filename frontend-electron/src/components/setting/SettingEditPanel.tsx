@@ -3,8 +3,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
-import { X, BookOpen, Lightbulb } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { ChevronLeft, BookOpen, Lightbulb } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -74,17 +73,15 @@ export function SettingEditPanel({
   return (
     <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex-none px-4 h-12 border-b border-line-1 flex items-center justify-between">
-        <h2 className="text-[13px] font-semibold text-ink-primary">设定详情</h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 w-7 p-0"
+      <div className="flex-none px-4 h-12 border-b border-line-1 flex items-center gap-1.5">
+        <button
           onClick={onClose}
-          title="关闭"
+          className="p-1 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors shrink-0"
+          title="返回列表"
         >
-          <X className="w-4 h-4" />
-        </Button>
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+        <h2 className="text-[13px] font-semibold text-ink-primary">设定详情</h2>
       </div>
 
       {/* 内容区域 */}

@@ -71,13 +71,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   const [characters, setCharacters] = useState<Character[]>([])
   const [loading, setLoading] = useState(true)
 
-  // 组件挂载时自动选中第一个角色
-  useEffect(() => {
-    if (characters.length > 0 && !selectedCharacter) {
-      handleSelectCharacter(characters[0])
-    }
-  }, [characters.length])
-
   // 组件卸载时清除选中的角色
   useEffect(() => {
     return () => {
@@ -417,21 +410,19 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       }
       contentClassName="p-0 space-y-0 h-full"
     >
-      <div className="flex w-full h-full min-h-0">
-        {/* 角色编辑面板 - 有选中角色时显示 */}
-        {selectedCharacter && (
-          <CharacterEditPanel
-            character={selectedCharacter}
-            characters={characters}
-            workId={workId}
-            onClose={() => setSelectedCharacter(null)}
-            onSave={handleSaveCharacter}
-            onFieldChange={handleFieldChange}
-          />
-        )}
-
-        {/* 角色列表面板 - 始终显示（固定宽度） */}
-        <div className="w-[162px] bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full flex-shrink-0">
+      {/* 列表 ↔ 详情切换（单栏全宽，避免分栏挤压）：
+          选中角色 → 全宽编辑详情；返回 → 全宽角色列表 */}
+      {selectedCharacter ? (
+        <CharacterEditPanel
+          character={selectedCharacter}
+          characters={characters}
+          workId={workId}
+          onClose={() => setSelectedCharacter(null)}
+          onSave={handleSaveCharacter}
+          onFieldChange={handleFieldChange}
+        />
+      ) : (
+      <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
           {/* 头部 */}
           <div className="flex-none p-3 border-b border-line-1">
             <div className="flex items-center justify-between mb-3">
@@ -591,8 +582,9 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
             </p>
           </div>
         </div>
+      )}
 
-        {/* 右键菜单 */}
+      {/* 右键菜单 */}
         {contextMenu && (
           <ContextMenu
             x={contextMenu.x}
@@ -649,7 +641,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
             onClose={() => setContextMenu(null)}
           />
         )}
-      </div>
     </PanelShell>
   )
 }

@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
-import { MessageSquare, ThumbsUp, Plus, RefreshCw, Send } from 'lucide-react'
+import { MessageSquare, ThumbsUp, Plus, RefreshCw, Send, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -75,7 +75,12 @@ function Avatar({ name, id }: { name: string; id: number }) {
   )
 }
 
-export function CommunityPanel() {
+interface CommunityPanelProps {
+  /** 关闭面板（浮层形态时由宿主传入） */
+  onClose?: () => void
+}
+
+export function CommunityPanel({ onClose }: CommunityPanelProps) {
   const [category, setCategory] = useState<CommunityCategory | 'all'>('all')
   const [sort, setSort] = useState<CommunitySort>('latest')
   const [posts, setPosts] = useState<CommunityPost[]>([])
@@ -206,7 +211,7 @@ export function CommunityPanel() {
     isAdmin && (category === 'feedback' || category === 'suggestion' || category === 'all')
 
   return (
-    <div className="h-full flex flex-col bg-[#fafafa]">
+    <div className="h-full w-full flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]">
       {/* 头部 */}
       <div className="px-3 pt-3 pb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-ink-primary">圈子</h3>
@@ -218,6 +223,15 @@ export function CommunityPanel() {
           >
             <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
           </button>
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors"
+              title="关闭"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
           <Button
             size="sm"
             className="h-7 px-2.5 gap-1 text-xs bg-brand-gradient hover:opacity-90 border-0 shadow-none"

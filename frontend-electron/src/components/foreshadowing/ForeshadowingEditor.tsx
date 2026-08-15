@@ -13,7 +13,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { X, Plus, Trash2, Lightbulb } from 'lucide-react'
+import { ChevronLeft, Plus, Trash2, Lightbulb } from 'lucide-react'
 import type { Foreshadowing } from './ForeshadowingPanel'
 
 interface ForeshadowingEditorProps {
@@ -107,28 +107,32 @@ export function ForeshadowingEditor({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex-none p-4 border-b border-line-1">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-lg font-semibold">伏笔详情</h2>
-          <div className="flex items-center gap-2">
+      <div className="flex-none border-b border-line-1">
+        <div className="h-12 px-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {onClose && (
+              <button
+                onClick={onClose}
+                className="p-1 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors shrink-0"
+                title="返回列表"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            <h2 className="text-[13px] font-semibold text-ink-primary truncate">伏笔详情</h2>
             {savingStatus === 'saving' && (
-              <span className="text-xs text-ink-secondary">保存中...</span>
+              <span className="text-xs text-ink-secondary shrink-0">保存中...</span>
             )}
             {savingStatus === 'saved' && (
-              <span className="text-xs text-[#34c759]">已保存</span>
-            )}
-            {onClose && (
-              <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={onClose}>
-                <X className="h-4 w-4" />
-              </Button>
+              <span className="text-xs text-[#34c759] shrink-0">已保存</span>
             )}
           </div>
         </div>
 
         {/* 标签页 */}
-        <div className="flex gap-2">
+        <div className="flex gap-2 px-4 py-2 border-t border-line-1">
           <Button
             variant={activeTab === 'info' ? 'default' : 'outline'}
             size="sm"

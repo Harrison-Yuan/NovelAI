@@ -17,7 +17,7 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { CommunityPanel } from './components/community/CommunityPanel'
+import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FileText } from 'lucide-react'
@@ -57,7 +57,7 @@ function App() {
   const [activeTool, setActiveTool] = useState<string | null>(null)
 
   // 🔥 面板宽度状态（localStorage 持久化，拖动分割条调整）
-  // 右侧面板指左侧为功能面板的工具（弹窗类 relationship 不占布局宽度）
+  // 右侧面板指左侧为功能面板的工具（弹窗类 relationship、浮层类 community 不占布局宽度）
   const PANEL_TOOLS = [
     'ai-assistant',
     'characters',
@@ -65,7 +65,6 @@ function App() {
     'foreshadowing',
     'worldbuilding',
     'outline',
-    'community',
   ]
   const isPanelTool = activeTool !== null && PANEL_TOOLS.includes(activeTool)
 
@@ -338,7 +337,7 @@ function App() {
       {currentView === 'editor' && <EditorToolbar />}
 
       {/* 主容器 */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden relative">
         {/* 左侧边栏：章节列表 - 只在编辑页显示 */}
         {currentView === 'editor' && currentNovel && (
           <Sidebar width={sidebarWidth} rootRef={sidebarRef} />
@@ -410,8 +409,12 @@ function App() {
                 onClose={() => setActiveTool(null)}
               />
             )}
-            {activeTool === 'community' && <CommunityPanel />}
           </div>
+        )}
+
+        {/* 圈子浮层抽屉（非模态，覆盖编辑区，可拖宽） */}
+        {currentView === 'editor' && activeTool === 'community' && (
+          <CommunityDrawer onClose={() => setActiveTool(null)} />
         )}
 
         {/* 关系图谱弹窗 - 点击关系按钮时显示 */}
