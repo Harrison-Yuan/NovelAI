@@ -48,5 +48,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getRefreshToken: () => ipcRenderer.invoke('auth:getRefreshToken'),
     clearRefreshToken: () => ipcRenderer.invoke('auth:clearRefreshToken'),
   },
+  
+  // 打开系统浏览器（设备授权登录）
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 })
 

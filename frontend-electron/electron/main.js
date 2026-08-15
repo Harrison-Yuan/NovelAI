@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage } = require('electron')
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
 
@@ -364,6 +364,16 @@ ipcMain.handle('auth:getRefreshToken', async () => {
 ipcMain.handle('auth:clearRefreshToken', async () => {
   try {
     await fs.writeFile(refreshTokenFile(), Buffer.alloc(0))
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+})
+
+// 打开系统浏览器（设备授权登录用）
+ipcMain.handle('shell:openExternal', async (_event, url) => {
+  try {
+    await shell.openExternal(url)
     return { success: true }
   } catch (error) {
     return { success: false, error: error.message }

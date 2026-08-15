@@ -98,6 +98,43 @@ export const authApi = {
     }
     return response.data.data!
   },
+
+  // ==================== 设备授权（网页登录 → 桌面授权）====================
+
+  /**
+   * 创建设备授权会话
+   */
+  async createDeviceSession(): Promise<{
+    device_code: string
+    user_code: string
+    verification_uri: string
+    expires_in: number
+    interval: number
+  }> {
+    const response = await authClient.post<ApiResponse<any>>('/api/auth/device')
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '发起设备授权失败')
+    }
+    return response.data.data
+  },
+
+  /**
+   * 轮询设备授权状态；已授权返回完整 token 数据
+   */
+  async pollDeviceToken(deviceCode: string): Promise<{ status: 'pending' } | AuthData> {
+    const response = await authClient.post<ApiResponse<any>>('/api/auth/device/token', {
+      device_code: deviceCode,
+    })
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '查询授权状态失败')
+    }
+    const data = response.data.data
+    if (data.status === 'pending') {
+      return { status: 'pending' }
+    }
+    // 已授权：access_token + refresh_token + user
+    return data as AuthData
+  },
 }
 
 export default authApi
