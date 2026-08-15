@@ -12,7 +12,8 @@ interface LoginDialogProps {
 type AuthMode = 'login' | 'register'
 type AuthView = 'password' | 'device'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+// 官网地址（设备授权页承载，开发默认 localhost:5173，生产配置为官网域名）
+const WEB_BASE_URL = import.meta.env.VITE_WEB_BASE_URL || 'http://localhost:5173'
 
 /**
  * 登录/注册对话框（自建标准 JWT 认证）
@@ -97,11 +98,12 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
   const openBrowser = async () => {
     const electronAPI = (window as any)?.electronAPI
+    const url = `${WEB_BASE_URL}/device?user_code=${userCode}`
     if (electronAPI?.openExternal) {
-      await electronAPI.openExternal(`${API_BASE_URL}/device?user_code=${userCode}`)
+      await electronAPI.openExternal(url)
     } else {
       // 非 Electron 环境：新窗口打开
-      window.open(`${API_BASE_URL}/device?user_code=${userCode}`, '_blank')
+      window.open(url, '_blank')
     }
   }
 
