@@ -5,17 +5,6 @@ import authClient from './auth-client'
  * 所有认证接口直接调用 backend（8888）的 /api/auth/*
  */
 
-export interface LoginRequest {
-  email: string
-  password: string
-}
-
-export interface RegisterRequest {
-  email: string
-  password: string
-  name?: string
-}
-
 export interface AuthUser {
   id: number
   email: string
@@ -39,31 +28,9 @@ export interface ApiResponse<T = any> {
 }
 
 /**
- * 认证 API
+ * 认证 API（桌面端仅用设备授权登录，无本地密码表单）
  */
 export const authApi = {
-  /**
-   * 登录
-   */
-  async login(data: LoginRequest): Promise<AuthData> {
-    const response = await authClient.post<ApiResponse<AuthData>>('/api/auth/login', data)
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || '登录失败')
-    }
-    return response.data.data
-  },
-
-  /**
-   * 注册
-   */
-  async register(data: RegisterRequest): Promise<AuthData> {
-    const response = await authClient.post<ApiResponse<AuthData>>('/api/auth/register', data)
-    if (!response.data.success || !response.data.data) {
-      throw new Error(response.data.message || '注册失败')
-    }
-    return response.data.data
-  },
-
   /**
    * 刷新 token（返回新 token 对）
    */
