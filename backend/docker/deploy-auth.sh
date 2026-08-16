@@ -228,8 +228,8 @@ do_deploy() {
     print_step "本地构建并启动容器"
     docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build
   else
-    print_step "拉取镜像并启动容器"
-    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
+    print_step "拉取最新镜像并启动容器"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --pull always
   fi
 
   wait_healthy
@@ -269,9 +269,9 @@ case "${1:-deploy}" in
     if [[ "${BUILD:-0}" == "1" ]]; then
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --force-recreate
     else
-      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate --pull always
     fi
-    print_ok "已重建并重启"
+    print_ok "已重建并重启（已拉取最新镜像）"
     ;;
   down)
     check_env
