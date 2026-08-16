@@ -90,9 +90,13 @@ init_config() {
 
   # 4. 微信 AppSecret：缺失/占位时交互输入（无法自动生成）
   local app_secret
-  app_secret="$(get_kv AINOVEL_WECHAT_APP_SECRET)"
-  if [[ -z "$app_secret" || "$app_secret" == *"your_wechat"* || "$app_secret" == *"请填写"* ]]; then
-    print_warn "需要微信开放平台 AppSecret（管理中心 → 网站应用）"
+  app_secret="${AINOVEL_WECHAT_APP_SECRET:-$(get_kv AINOVEL_WECHAT_APP_SECRET)}"
+  if [[ -z "$app_secret" || "$app_secret" == *"请填写"* ]]; then
+    if [[ ! -t 0 ]]; then
+      print_err "AINOVEL_WECHAT_APP_SECRET 未配置。请编辑 $ENV_FILE 填写，或用环境变量 AINOVEL_WECHAT_APP_SECRET=xxx 传入后重试"
+      exit 1
+    fi
+    echo "需要微信开放平台 AppSecret（管理中心 → 网站应用）："
     read -r -s -p "  请输入 AINOVEL_WECHAT_APP_SECRET: " app_secret
     echo
     if [[ -z "$app_secret" ]]; then
@@ -105,9 +109,13 @@ init_config() {
 
   # 5. 阿里云镜像仓库密码：缺失/占位时交互输入（用于自动登录拉取后端镜像）
   local aliyun_password
-  aliyun_password="$(get_kv ALIYUN_PASSWORD)"
+  aliyun_password="${ALIYUN_PASSWORD:-$(get_kv ALIYUN_PASSWORD)}"
   if [[ -z "$aliyun_password" || "$aliyun_password" == *"请填写"* ]]; then
-    print_warn "需要阿里云容器镜像服务密码（自动登录拉取后端镜像）"
+    if [[ ! -t 0 ]]; then
+      print_err "ALIYUN_PASSWORD 未配置。请编辑 $ENV_FILE 填写，或用环境变量 ALIYUN_PASSWORD=xxx 传入后重试"
+      exit 1
+    fi
+    echo "需要阿里云容器镜像服务密码（自动登录拉取后端镜像）："
     read -r -s -p "  请输入 ALIYUN_PASSWORD: " aliyun_password
     echo
     if [[ -z "$aliyun_password" ]]; then
