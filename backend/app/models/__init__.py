@@ -98,6 +98,47 @@ class DeviceAuthSession(Base):
     user = relationship("User", foreign_keys=[user_id])
 
 
+class WechatLoginSession(Base):
+    """微信扫码登录会话
+
+    扫码登录采用 Casdoor 同款流程：
+    - POST /auth/wechat/qrcode 创建会话（state 同时作为轮询标识）
+    - 微信扫码确认后回调 /auth/wechat/callback，服务端换取 openid 并关联用户
+    - 前端轮询 /auth/wechat/status/{session_id}，确认后换发 token
+    """
+    __tablename__ = "wechat_login_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    state = Column(String(64), unique=True, nullable=False, index=True)  # 微信 state（会话标识）
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    status = Column(String(16), default="pending")  # pending/confirmed/used/expired
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class UserOAuthBinding(Base):
+    """第三方登录绑定关系（微信 openid 等）
+
+    支持一个用户绑定多个第三方账号；第三方用户唯一标识（provider + provider_user_id）不可重复。
+    """
+    __tablename__ = "user_oauth_bindings"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
+        UniqueConstraint("user_id", "provider", name="uq_oauth_user_provider"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False, comment="第三方平台：wechat/qq 等")
+    provider_user_id = Column(String(128), nullable=False, comment="第三方平台用户唯一ID（如微信 openid）")
+    provider_username = Column(String(255), nullable=True, comment="第三方平台昵称")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class UserLocalProject(Base):
     """账号与本地作品的绑定（账号确认该账号可打开的本地项目）
 

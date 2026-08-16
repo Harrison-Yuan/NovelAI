@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# ============================================================
+# NovelAI 微信授权登录核心能力 - 服务器一键部署脚本
+# 部署 backend（认证/微信扫码登录/设备授权）+ PostgreSQL
+#
+# 用法：
+#   ./deploy-auth.sh           部署（构建并启动，缺配置自动生成）
+#   ./deploy-auth.sh restart   重建并重启
+#   ./deploy-auth.sh down      停止并移除容器
+#   ./deploy-auth.sh status    查看运行状态
+#   ./deploy-auth.sh logs      跟踪后端日志
+# ============================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+ENV_FILE=".env.auth"
+COMPOSE_FILE="docker-compose.auth.yml"
+BACKEND_PORT="$(grep -E '^BACKEND_PORT=' .env.auth.example 2>/dev/null | cut -d'=' -f2 || echo 8888)"
+
+# macOS/Linux sed 原地编辑兼容
+if [[ "$(uname)" == "Darwin" ]]; then
+  SED_EDIT=(-i '')
+else
+  SED_EDIT=(-i)
+fi
+
+print_ok()  { printf '\033[32m✅ %s\033[0m\n' "$1"; }
+print_warn(){ printf '\033[33m⚠️  %s\033[0m\n' "$1"; }
+print_err(){ printf '\033[31m❌ %s\033[0m\n' "$1"; }
+print_step(){ printf '\n\033[36m==> %s\033[0m\n' "$1"; }
+
+# 读取 .env.auth 中的键值（不存在返回空）
+get_kv() {
+  local key="$1"
+  [[ -f "$ENV_FILE" ]] || return 0
+  grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2-
+}
+
+# 写入/更新 .env.auth 中的键值
+set_kv() {
+  local key="$1" value="$2"
+  if grep -qE "^${key}=" "$ENV_FILE"; then
+    sed "${SED_EDIT[@]}" -E "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+  fi
+}
+
+# 检查环境
+check_env() {
+  command -v docker >/dev/null 2>&1 || { print_err "未安装 Docker，请先安装：https://docs.docker.com/engine/install/"; exit 1; }
+  docker compose version >/dev/null 2>&1 || { print_err "Docker Compose v2 不可用，请升级 Docker"; exit 1; }
+  print_ok "Docker: $(docker --version 2>/dev/null)"
+  print_ok "Compose: $(docker compose version 2>/dev/null | head -1)"
+}
+
+# 初始化并补全配置
+init_config() {
+  [[ -f "$ENV_FILE" ]] || { cp .env.auth.example "$ENV_FILE"; chmod 600 "$ENV_FILE"; print_ok "已从模板创建 $ENV_FILE"; }
+
+  # 1. JWT 密钥：缺失/占位时自动生成
+  local secret_key
+  secret_key="$(get_kv AINOVEL_SECRET_KEY)"
+  if [[ -z "$secret_key" || "$secret_key" == *"请设置"* ]]; then
+    local gen
+    gen="$(openssl rand -hex 32)"
+    set_kv AINOVEL_SECRET_KEY "$gen"
+    print_ok "AINOVEL_SECRET_KEY 已自动生成"
+  fi
+
+  # 2. PostgreSQL 密码：缺失/占位时自动生成
+  local pg_password
+  pg_password="$(get_kv POSTGRES_PASSWORD)"
+  if [[ -z "$pg_password" || "$pg_password" == *"请设置"* ]]; then
+    local gen
+    gen="$(openssl rand -hex 16)"
+    set_kv POSTGRES_PASSWORD "$gen"
+    print_ok "POSTGRES_PASSWORD 已自动生成"
+  fi
+
+  # 3. 微信 AppID 校验
+  local app_id
+  app_id="$(get_kv AINOVEL_WECHAT_APP_ID)"
+  if [[ -z "$app_id" || "$app_id" == *"your_wechat"* || "$app_id" == *"请填写"* ]]; then
+    print_err "AINOVEL_WECHAT_APP_ID 未配置，请在 $ENV_FILE 中填写微信开放平台网站应用 AppID"
+    exit 1
+  fi
+
+  # 4. 微信 AppSecret：缺失/占位时交互输入（无法自动生成）
+  local app_secret
+  app_secret="$(get_kv AINOVEL_WECHAT_APP_SECRET)"
+  if [[ -z "$app_secret" || "$app_secret" == *"your_wechat"* || "$app_secret" == *"请填写"* ]]; then
+    print_warn "需要微信开放平台 AppSecret（管理中心 → 网站应用）"
+    read -r -s -p "  请输入 AINOVEL_WECHAT_APP_SECRET: " app_secret
+    echo
+    if [[ -z "$app_secret" ]]; then
+      print_err "未输入 AppSecret，无法部署"
+      exit 1
+    fi
+    set_kv AINOVEL_WECHAT_APP_SECRET "$app_secret"
+    print_ok "AINOVEL_WECHAT_APP_SECRET 已配置"
+  fi
+}
+
+# 等待服务健康
+wait_healthy() {
+  print_step "等待服务就绪（最长 180 秒）..."
+  for i in $(seq 1 36); do
+    local health
+    health="$(curl -fsS -m 3 "http://127.0.0.1:${BACKEND_PORT}/health" 2>/dev/null || true)"
+    if [[ "$health" == *'"status":"ok"'* || "$health" == *'"status": "ok"'* ]]; then
+      print_ok "后端服务已就绪: http://127.0.0.1:${BACKEND_PORT}/health"
+      return 0
+    fi
+    sleep 5
+  done
+  print_warn "等待超时，请查看日志: $0 logs"
+  return 0
+}
+
+# 部署（默认从镜像仓库拉取；BUILD=1 时本地构建）
+do_deploy() {
+  print_step "初始化配置"
+  init_config
+
+  if [[ "${BUILD:-0}" == "1" ]]; then
+    print_step "本地构建并启动容器"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build
+  else
+    print_step "拉取镜像并启动容器"
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
+  fi
+
+  wait_healthy
+
+  print_step "验证微信扫码接口"
+  local resp
+  resp="$(curl -fsS -m 5 -X POST "http://127.0.0.1:${BACKEND_PORT}/api/auth/wechat/qrcode" -H 'Content-Type: application/json' 2>/dev/null || true)"
+  if [[ "$resp" == *'"success":true'* && "$resp" == *"qr_code_url"* ]]; then
+    print_ok "微信扫码接口正常，二维码 URL 已生成"
+    echo "$resp" | python3 -c 'import sys,json; d=json.load(sys.stdin)["data"]; print("  二维码 URL:", d["qr_code_url"][:100] + "...")' 2>/dev/null || true
+  else
+    print_warn "微信扫码接口验证失败，请检查后端日志: $0 logs"
+  fi
+
+  cat <<'EOF'
+
+======================================================
+部署完成！还需两步外部配置：
+1. Nginx 将 auth.cosvast.com 反代到本机 8888：
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-Proto $scheme;
+     proxy_set_header X-Forwarded-Host $host;
+2. 微信开放平台 → 网站应用 → 授权回调域名 填：auth.cosvast.com
+======================================================
+EOF
+}
+
+# 子命令分发
+case "${1:-deploy}" in
+  deploy)
+    check_env
+    do_deploy
+    ;;
+  restart)
+    check_env
+    if [[ "${BUILD:-0}" == "1" ]]; then
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --force-recreate
+    else
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate
+    fi
+    print_ok "已重建并重启"
+    ;;
+  down)
+    check_env
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" down
+    print_ok "已停止（数据卷保留，重启不丢数据）"
+    ;;
+  status)
+    check_env
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+    ;;
+  logs)
+    check_env
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs -f --tail=50 backend
+    ;;
+  *)
+    echo "用法: $0 [deploy|restart|down|status|logs]"
+    exit 1
+    ;;
+esac

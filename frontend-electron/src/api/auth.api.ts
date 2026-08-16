@@ -102,6 +102,42 @@ export const authApi = {
     // 已授权：access_token + refresh_token + user
     return data as AuthData
   },
+
+  // ==================== 微信扫码登录（推荐）====================
+
+  /**
+   * 创建微信扫码登录会话
+   */
+  async createWechatQRCode(): Promise<{
+    session_id: string
+    qr_code_url: string
+    expires_in: number
+  }> {
+    const response = await authClient.post<ApiResponse<any>>('/api/auth/wechat/qrcode')
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '获取微信二维码失败')
+    }
+    return response.data.data
+  },
+
+  /**
+   * 轮询微信扫码登录状态；已登录返回完整 token 数据
+   */
+  async pollWechatLoginStatus(
+    sessionId: string
+  ): Promise<{ status: 'pending' | 'expired' } | AuthData> {
+    const response = await authClient.get<ApiResponse<any>>(
+      `/api/auth/wechat/status/${sessionId}`
+    )
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '查询微信登录状态失败')
+    }
+    const data = response.data.data
+    if (data.status === 'pending' || data.status === 'expired') {
+      return { status: data.status }
+    }
+    return data as AuthData
+  },
 }
 
 export default authApi

@@ -150,7 +150,8 @@ def create_app() -> FastAPI:
             "/docs", "/redoc", "/openapi.json", "/health",
             "/api/v1/users/login", "/api/v1/users/register",
             "/api/v1/users/forgot-password", "/api/v1/users/verify-email",
-            "/api/v1/users/refresh", "/api/v1/users/wechat"
+            "/api/v1/users/refresh", "/api/v1/users/wechat",
+            "/api/auth/wechat"  # 微信扫码登录（qrcode/callback/status）
         ],
         include_response=False
     )

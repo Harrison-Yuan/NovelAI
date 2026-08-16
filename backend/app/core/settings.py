@@ -162,19 +162,6 @@ AINOVEL_AUTH_SERVICE_URL = settings.get("AINOVEL_AUTH_SERVICE_URL", "http://loca
 AINOVEL_ALGORITHM = settings.get("AINOVEL_ALGORITHM", "RS256", str)  # 默认使用RS256（推荐）
 AINOVEL_PUBLIC_KEY = settings.get("AINOVEL_PUBLIC_KEY", None, str)  # 可选，会自动从auth-service获取
 
-# ==================== Casdoor IAM 配置 ====================
-# Casdoor 服务地址
-CASDOOR_ENDPOINT = settings.get("CASDOOR_ENDPOINT", "https://auth.cosvast.com", str)
-# Casdoor 应用配置
-CASDOOR_CLIENT_ID = settings.get("CASDOOR_CLIENT_ID", "ea7cb262ed69e145eb37", str)
-CASDOOR_CLIENT_SECRET = settings.get("CASDOOR_CLIENT_SECRET", "c1846d7dd4a185e7d6618ed133947c3d7c6ea58f", str)
-# Casdoor 组织名称（在 Casdoor 后台创建的组织）
-CASDOOR_ORG_NAME = settings.get("CASDOOR_ORG_NAME", "novelai", str)
-# Casdoor 应用名称
-CASDOOR_APP_NAME = settings.get("CASDOOR_APP_NAME", "application_novelai", str)
-# 是否启用 Casdoor（设置为 True 后使用 Casdoor 替代原有 auth-service）
-CASDOOR_ENABLED = settings.get("CASDOOR_ENABLED", False, bool)
-
 # 兼容旧配置（不推荐，仅用于HS256算法）
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
 ALGORITHM = AINOVEL_ALGORITHM  # 使用新的配置名

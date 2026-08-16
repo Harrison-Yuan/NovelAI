@@ -14,17 +14,16 @@ RUN apt-get update && apt-get install -y \
     gcc \
     curl \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 将 uv 添加到 PATH
-ENV PATH="/root/.cargo/bin:${PATH}"
+    && pip install --no-cache-dir uv
 
 # 复制项目文件
 COPY pyproject.toml .
 COPY .python-version .
 
-# 同步依赖（这会创建虚拟环境并安装所有依赖）
-RUN uv sync --frozen
+# 同步依赖（只安装依赖，不构建项目本身；项目未固化 uv.lock，首次自动生成）
+# llama-cpp-python 使用官方预编译 CPU wheel，避免源码编译（需要 CMake/g++）
+ENV UV_EXTRA_INDEX_URL="https://abetlen.github.io/llama-cpp-python/whl/cpu"
+RUN uv sync --no-install-project
 
 # 复制应用代码
 COPY . .
@@ -34,12 +33,12 @@ RUN useradd --create-home --shell /bin/bash app \
     && chown -R app:app /app
 USER app
 
-# 暴露端口
-EXPOSE 8000
+# 暴露端口（项目约定后端端口 8888）
+EXPOSE 8888
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8888/health || exit 1
 
 # 启动命令
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8888"]

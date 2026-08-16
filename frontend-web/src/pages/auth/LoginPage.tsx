@@ -4,10 +4,14 @@ import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Mail, Lock, Eye, EyeOff } from "lucide-react";
+import { useSetAtom } from "jotai";
 
 import { useLogin } from "@/store";
+import { userAtom } from "@/store/authStore";
 import AuthShell from "@/components/common/AuthShell";
 import { Button } from "@/components/ui/button";
+import { WeChatLoginDialog } from "@/components/auth/WeChatLoginDialog";
+import type { UserInfo } from "@/types/api";
 
 const loginSchema = z.object({
   email: z.string().email("请输入有效的邮箱地址"),
@@ -23,7 +27,9 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const login = useLogin();
+  const setUser = useSetAtom(userAtom);
   const [showPassword, setShowPassword] = useState(false);
+  const [showWechat, setShowWechat] = useState(false);
   const [error, setError] = useState("");
   const [rememberMe, setRememberMe] = useState(() => {
     return localStorage.getItem('remember_me') === 'true';
@@ -75,6 +81,14 @@ export default function LoginPage() {
         setError("登录失败，请检查网络连接后重试");
       }
     }
+  };
+
+  // 微信扫码登录成功
+  const handleWechatSuccess = (user: UserInfo) => {
+    setShowWechat(false);
+    setUser(user);
+    const redirectTo = searchParams.get('redirect') || '/';
+    navigate(redirectTo, { replace: true });
   };
 
   const redirectQuery = searchParams.get("redirect")
@@ -171,6 +185,49 @@ export default function LoginPage() {
           登录
         </Button>
       </form>
+
+      {/* 微信扫码登录 */}
+      <div className="mt-6 flex items-center gap-3">
+        <div className="h-px flex-1 bg-line-1" />
+        <span className="text-xs text-ink-tertiary">其他登录方式</span>
+        <div className="h-px flex-1 bg-line-1" />
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="xl"
+        onClick={() => setShowWechat(true)}
+        className="mt-4 w-full rounded-full border-line-2 text-ink-primary hover:bg-surface-2 hover:text-ink-primary"
+      >
+        <svg viewBox="0 0 24 24" className="mr-2 h-5 w-5" fill="#07C160" aria-hidden="true">
+          <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05a6.127 6.127 0 0 1-.24-1.704c0-3.572 3.354-6.47 7.49-6.47.322 0 .638.026.949.055C17.552 4.906 13.506 2.188 8.691 2.188zm-2.63 4.826c.562 0 1.018.462 1.018 1.032 0 .57-.456 1.032-1.018 1.032-.563 0-1.019-.462-1.019-1.032 0-.57.456-1.032 1.019-1.032zm6.281 0c.563 0 1.019.462 1.019 1.032 0 .57-.456 1.032-1.019 1.032-.562 0-1.018-.462-1.018-1.032 0-.57.456-1.032 1.018-1.032zM23.99 14.869c0-3.126-3.056-5.661-6.827-5.661-3.77 0-6.826 2.535-6.826 5.661 0 3.127 3.056 5.662 6.826 5.662a7.89 7.89 0 0 0 2.408-.37.72.72 0 0 1 .597.083l1.619.948a.28.28 0 0 0 .362-.04.285.285 0 0 0 .066-.197l-.003-.048-.334-1.243a.504.504 0 0 1 .187-.562A5.4 5.4 0 0 0 23.99 14.87zm-9.225-.966c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849zm4.797 0c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849z" />
+        </svg>
+        微信扫码登录
+      </Button>
+
+      {/* Google 登录（预留国际账号入口，暂不开放） */}
+      <Button
+        type="button"
+        variant="outline"
+        size="xl"
+        disabled
+        className="mt-3 w-full cursor-not-allowed rounded-full border-line-2 text-ink-tertiary"
+      >
+        <svg viewBox="0 0 24 24" className="mr-2 h-4 w-4" aria-hidden="true">
+          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z" />
+          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+          <path fill="#FBBC05" d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.06H2.18A10.97 10.97 0 0 0 1 12c0 1.77.43 3.45 1.18 4.94l3.66-2.84z" />
+          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+        </svg>
+        Google 登录（即将上线）
+      </Button>
+
+      {/* 微信扫码登录对话框 */}
+      <WeChatLoginDialog
+        open={showWechat}
+        onOpenChange={setShowWechat}
+        onSuccess={handleWechatSuccess}
+      />
 
       {/* 底部提示 */}
       <p className="mt-6 text-center text-xs text-ink-tertiary">

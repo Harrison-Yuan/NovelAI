@@ -1,0 +1,106 @@
+# ============================================
+# 微信授权登录核心能力部署（backend + PostgreSQL）
+# 不包含 MinIO / 官网 / Redis / ES / Qdrant（按需后续增加）
+#
+# 使用方法（在 backend/docker 目录下）：
+#   1. 复制 .env.auth.example 为 .env.auth 并填写真实配置
+#   2. docker compose --env-file .env.auth -f docker-compose.auth.yml up -d --build
+#
+# 部署后：
+#   - backend 监听宿主机 ${BACKEND_PORT:-8888}（容器内 8000）
+#   - Nginx 将 auth.cosvast.com 反代到 127.0.0.1:8888（需传递 X-Forwarded-* 头）
+# ============================================
+
+services:
+  # PostgreSQL 数据库
+  postgres:
+    image: postgres:15-alpine
+    container_name: ${POSTGRES_CONTAINER_NAME:-ainovel-auth-postgres}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ainovel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ainovel}
+      POSTGRES_INITDB_ARGS: "-E UTF8 --locale=en_US.UTF-8"
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-scripts:/docker-entrypoint-initdb.d
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ainovel} -d ${POSTGRES_DB:-ainovel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ainovel-auth-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+
+  # 后端服务（认证 / 微信扫码登录 / 设备授权）
+  backend:
+    # 默认从阿里云镜像仓库拉取（已预构建）；如需本地构建，设 BUILD=1 ./deploy-auth.sh
+    image: ${BACKEND_IMAGE:-registry.cn-hangzhou.aliyuncs.com/harrison/novelai-backend:latest}
+    # build:
+    #   context: ..
+    #   dockerfile: Dockerfile
+    container_name: ${BACKEND_CONTAINER_NAME:-ainovel-auth-backend}
+    restart: unless-stopped
+    environment:
+      PYTHONPATH: /app
+      TZ: Asia/Shanghai
+      ENV: production
+      AINOVEL_DEBUG: "false"
+      # ---- 数据库（PostgreSQL）----
+      AINOVEL_DATABASE_TYPE: postgres
+      AINOVEL_POSTGRES_SERVER: postgres
+      AINOVEL_POSTGRES_PORT: 5432
+      AINOVEL_POSTGRES_USER: ${POSTGRES_USER:-ainovel}
+      AINOVEL_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AINOVEL_POSTGRES_DB: ${POSTGRES_DB:-ainovel}
+      # ---- 微信开放平台（扫码登录核心）----
+      AINOVEL_WECHAT_APP_ID: ${AINOVEL_WECHAT_APP_ID}
+      AINOVEL_WECHAT_APP_SECRET: ${AINOVEL_WECHAT_APP_SECRET}
+      # ---- JWT 密钥（生产必须设置强随机值）----
+      AINOVEL_SECRET_KEY: ${AINOVEL_SECRET_KEY}
+      # ---- CORS（前端官网域名 + 桌面端 Electron）----
+      PROD_CORS_ORIGINS: ${PROD_CORS_ORIGINS}
+    volumes:
+      - ../logs:/app/logs
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    ports:
+      - "${BACKEND_PORT:-8888}:8888"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ainovel-auth-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8888/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+
+volumes:
+  postgres_data:
+    driver: local
+    name: ${POSTGRES_VOLUME_NAME:-ainovel-auth-postgres-data}
+
+networks:
+  ainovel-auth-network:
+    driver: bridge
+    name: ${DOCKER_NETWORK_NAME:-ainovel-auth-network}

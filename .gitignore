@@ -57,6 +57,10 @@ backend/.env.prod
 backend/docker/.env
 backend/docker/.env.local
 backend/docker/.env.prod
+backend/docker/.env.auth
+
+# 含明文阿里云凭据，不入库
+backend/build-push.sh
 
 # Frontend environment files
 frontend/.env
@@ -64,6 +68,9 @@ frontend/.env.local
 frontend/.env.production
 frontend-electron/.env
 frontend-electron/.env.local
+# tsc 编译产物（vite.config.ts 编译输出）
+frontend-electron/vite.config.js
+frontend-electron/vite.config.d.ts
 
 # Database
 *.db

@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, RefreshCw, X, CheckCircle2, AlertCircle } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  createWechatQRCode,
+  getCurrentUser,
+  getWechatLoginStatus,
+  type WechatLoginStatusData,
+} from "@/api/auth";
+import type { UserInfo } from "@/types/api";
+
+type LoginStatus = "loading" | "pending" | "success" | "expired" | "error";
+
+interface WeChatLoginDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 登录成功回调（已保存 token，参数为用户信息） */
+  onSuccess: (user: UserInfo) => void;
+}
+
+const POLL_INTERVAL = 2000; // 轮询间隔（毫秒）
+
+/**
+ * 微信扫码登录对话框
+ * 后端创建二维码会话 → 生成二维码图片 → 轮询登录状态 → 成功后完成登录
+ */
+export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLoginDialogProps) {
+  const [qrCodeUrl, setQrCodeUrl] = useState<string>("");
+  const [status, setStatus] = useState<LoginStatus>("loading");
+  const [message, setMessage] = useState("");
+  const [expiresIn, setExpiresIn] = useState(0);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sessionRef = useRef<string>("");
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+    if (countdownRef.current) {
+      clearInterval(countdownRef.current);
+      countdownRef.current = null;
+    }
+  }, []);
+
+  const finishLogin = useCallback(
+    (data: WechatLoginStatusData) => {
+      stopPolling();
+      setStatus("success");
+      setMessage("登录成功");
+      if (data.access_token) localStorage.setItem("token", data.access_token);
+      if (data.refresh_token) localStorage.setItem("refresh_token", data.refresh_token);
+      if (data.user) localStorage.setItem("user", JSON.stringify(data.user));
+      // 稍作停留展示成功状态后完成登录
+      setTimeout(() => {
+        if (data.user) {
+          onSuccess(data.user);
+        } else {
+          getCurrentUser().then((res) => {
+            if (res.success && res.data) {
+              localStorage.setItem("user", JSON.stringify(res.data));
+              onSuccess(res.data);
+            } else {
+              onOpenChange(false);
+            }
+          });
+        }
+      }, 800);
+    },
+    [onOpenChange, onSuccess, stopPolling]
+  );
+
+  const startCountdown = useCallback(
+    (seconds: number) => {
+      setExpiresIn(seconds);
+      countdownRef.current = setInterval(() => {
+        setExpiresIn((prev) => {
+          if (prev <= 1) {
+            stopPolling();
+            setStatus("expired");
+            setMessage("二维码已过期，请刷新");
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    },
+    [stopPolling]
+  );
+
+  const startPolling = useCallback(
+    (sessionId: string) => {
+      pollRef.current = setInterval(async () => {
+        try {
+          const res = await getWechatLoginStatus(sessionId);
+          if (!res.success || !res.data) return;
+          const data = res.data;
+          if (data.status === "success" && data.user) {
+            finishLogin(data);
+          } else if (data.status === "expired") {
+            stopPolling();
+            setStatus("expired");
+            setMessage("二维码已过期，请刷新");
+          }
+        } catch {
+          // 轮询失败不中断，下次继续
+        }
+      }, POLL_INTERVAL);
+    },
+    [finishLogin, stopPolling]
+  );
+
+  const createQRCode = useCallback(async () => {
+    stopPolling();
+    setStatus("loading");
+    setMessage("正在生成二维码...");
+    try {
+      const res = await createWechatQRCode();
+      if (!res.success || !res.data) {
+        throw new Error(res.message || "获取二维码失败");
+      }
+      const { session_id, qr_code_url, expires_in } = res.data;
+      sessionRef.current = session_id;
+      // 用 iframe 嵌入微信官方二维码页（微信扫一扫后直接在微信内确认，不会提示跳转浏览器）
+      setQrCodeUrl(qr_code_url);
+      setStatus("pending");
+      setMessage("请使用微信扫一扫登录");
+      startPolling(session_id);
+      startCountdown(expires_in);
+    } catch (err: any) {
+      setStatus("error");
+      setMessage(err.message || "生成二维码失败");
+    }
+  }, [startCountdown, startPolling, stopPolling]);
+
+  // 打开时创建二维码；关闭时清理
+  useEffect(() => {
+    if (open) {
+      createQRCode();
+    } else {
+      stopPolling();
+      setQrCodeUrl("");
+      sessionRef.current = "";
+    }
+    return stopPolling;
+  }, [open, createQRCode, stopPolling]);
+
+  if (!open) return null;
+
+  const formatTime = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${m}:${sec.toString().padStart(2, "0")}`;
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+      <div className="mx-4 flex w-full max-w-md flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
+        {/* 头部：微信绿条 + 标题 */}
+        <div className="h-1 rounded-t-xl bg-[#07C160]" />
+        <div className="flex items-center justify-between px-5 py-4">
+          <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">微信扫码登录</h2>
+          <button
+            onClick={() => onOpenChange(false)}
+            className="rounded-md p-1 text-ink-tertiary transition-colors hover:bg-surface-2 hover:text-ink-primary"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          {/* 二维码区域 */}
+          <div className="flex flex-col items-center">
+            {status === "loading" && (
+              <div className="flex h-52 w-52 items-center justify-center rounded-xl bg-surface-2">
+                <Loader2 className="h-8 w-8 animate-spin text-ink-tertiary" />
+              </div>
+            )}
+
+            {status === "error" && (
+              <div className="flex h-52 w-52 flex-col items-center justify-center gap-2 rounded-xl bg-surface-2">
+                <AlertCircle className="h-10 w-10 text-red-400" />
+                <p className="px-4 text-center text-xs text-ink-secondary">{message}</p>
+              </div>
+            )}
+
+            {qrCodeUrl && (status === "pending" || status === "expired" || status === "success") && (
+              <div className="relative flex justify-center overflow-hidden rounded-xl bg-white">
+                <iframe
+                  key={qrCodeUrl}
+                  src={qrCodeUrl}
+                  title="微信登录二维码"
+                  className="h-[330px] w-[430px] shrink-0 border-0"
+                />
+                {status === "expired" && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
+                    <AlertCircle className="h-10 w-10 text-white/90" />
+                    <p className="text-sm text-white">二维码已过期</p>
+                  </div>
+                )}
+                {status === "success" && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
+                    <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
+                    <p className="text-sm font-medium text-white">登录成功</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 状态提示 */}
+          <div className="text-center">
+            <p className="text-sm text-ink-secondary">{message}</p>
+            {status === "pending" && (
+              <>
+                <p className="mt-1 text-xs text-ink-tertiary">打开微信「扫一扫」扫描二维码</p>
+                <p className="mt-2 text-xs text-ink-tertiary">
+                  二维码有效期：{formatTime(expiresIn)}
+                </p>
+              </>
+            )}
+          </div>
+
+          {/* 操作 */}
+          {(status === "expired" || status === "error") && (
+            <Button
+              onClick={createQRCode}
+              variant="outline"
+              className="w-full border-[#07C160]/40 text-[#07C160] hover:bg-[#07C160]/10 hover:text-[#07C160]"
+            >
+              <RefreshCw className="mr-2 h-4 w-4" />
+              刷新二维码
+            </Button>
+          )}
+
+          {/* 返回账号密码登录 */}
+          <div className="border-t border-line-1 pt-3">
+            <button
+              onClick={() => onOpenChange(false)}
+              className="w-full text-center text-sm text-ink-tertiary transition-colors hover:text-ink-primary"
+            >
+              使用账号密码登录
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

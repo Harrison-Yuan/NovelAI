@@ -5,6 +5,7 @@ from app.api.endpoints import (
     novel_import, auto_detection,
     filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
+    wechat_login,  # 💬 微信扫码登录
     artifacts,  # 🔥 Artifact 审批 API
     agent_results,  # 📄 Agent 结果文件链接
     chapters_extraction,  # 🔥 章节知识图谱提取
@@ -22,6 +23,9 @@ api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"]
 
 # 🔐 自建认证（登录/注册/刷新/登出）——替代 Casdoor / auth-service
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+
+# 💬 微信扫码登录（标准 OAuth 流程：qrcode/callback/status）
+api_router.include_router(wechat_login.router, prefix="/auth/wechat", tags=["auth-wechat"])
 
 # 注册各个模块的路由
 api_router.include_router(users.router, prefix="/users", tags=["users"])

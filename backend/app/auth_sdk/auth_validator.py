@@ -15,7 +15,7 @@ from dataclasses import dataclass
 @dataclass
 class TokenUser:
     """从 JWT token 中解析的用户信息（轻量级，不查询数据库）"""
-    id: str  # 用户ID字符串（auth-service 为6位UUID，Casdoor 为用户名或UUID）
+    id: str  # 用户ID字符串（auth-service 为6位UUID）
     email: Optional[str] = None
     name: Optional[str] = None
     is_admin: bool = False
@@ -23,7 +23,6 @@ class TokenUser:
     def __post_init__(self):
         """验证用户ID格式"""
         self.id = str(self.id)
-        # 注意：移除了6位限制以兼容 Casdoor
         if not self.id:
             raise ValueError("用户ID不能为空")
 
@@ -443,27 +442,17 @@ class AuthValidator:
 def create_auth_validator_from_env() -> AuthValidator:
     """
     从环境变量创建认证验证器（推荐方式）
-    
-    支持两种认证后端：
-    1. Casdoor（推荐）：设置 CASDOOR_ENABLED=true
-    2. Auth-Service（原有）：设置 AINOVEL_AUTH_SERVICE_URL
-    
-    Casdoor 配置（推荐）：
-    - CASDOOR_ENABLED=true
-    - CASDOOR_ENDPOINT=http://122.51.116.32:8100
-    - CASDOOR_CLIENT_ID=xxx
-    - CASDOOR_CLIENT_SECRET=xxx
-    
-    Auth-Service 配置（原有）：
+
+    使用 Auth-Service 认证后端：
     - AINOVEL_AUTH_SERVICE_URL=http://localhost:8887
     - AINOVEL_ALGORITHM=RS256
-    
+
     使用方式：
     ```python
     from app.auth_sdk.auth_validator import create_auth_validator_from_env
-    
+
     auth_validator = create_auth_validator_from_env()
-    
+
     @app.get("/protected")
     async def protected_route(
         current_user: TokenUser = Depends(auth_validator.get_current_user)
@@ -471,72 +460,7 @@ def create_auth_validator_from_env() -> AuthValidator:
         return {"user_id": current_user.id}
     ```
     """
-    import os
-    from dotenv import load_dotenv
-    
-    # 加载环境变量
-    load_dotenv()
-    
-    # 检查是否启用 Casdoor
-    casdoor_enabled = os.getenv("CASDOOR_ENABLED", "false").lower() in ("true", "1", "yes")
-    
-    if casdoor_enabled:
-        # 使用 Casdoor 认证
-        return _create_casdoor_adapter()
-    else:
-        # 使用原有 Auth-Service 认证
-        return _create_auth_service_validator()
-
-
-def _create_casdoor_adapter() -> AuthValidator:
-    """
-    创建 Casdoor 适配器（包装为 AuthValidator 接口）
-    """
-    import logging
-    from app.auth_sdk.casdoor_validator import create_casdoor_validator_from_env
-    
-    logger = logging.getLogger(__name__)
-    logger.info("🔐 使用 Casdoor 认证后端")
-    
-    # 获取 Casdoor 验证器
-    casdoor = create_casdoor_validator_from_env()
-    
-    # 创建适配器类，将 Casdoor 包装为 AuthValidator 接口
-    class CasdoorAdapter(AuthValidator):
-        """Casdoor 适配器，兼容 AuthValidator 接口"""
-        
-        def __init__(self):
-            # 不调用父类初始化，我们自己管理
-            self.casdoor = casdoor
-            self.verify_mode = "casdoor"
-            self.algorithm = "RS256"
-            self.enable_dev_token = False
-            self.dev_token = ""
-            # 兼容 AuthValidator 接口的属性
-            self.public_key = "casdoor"  # 标记为使用 Casdoor
-            self.secret_key = None
-            self.auth_service_url = casdoor.endpoint
-            # 🔥 token 验证结果缓存（基类 get_current_user 使用，避免每请求访问外网 Casdoor）
-            self._token_cache: dict = {}
-            self._cache_ttl: int = 300
-            self._cache_max: int = 1000
-        
-        def verify_token(self, token: str) -> TokenUser:
-            """验证 token 并返回 TokenUser"""
-            casdoor_user = self.casdoor.verify_token(token)
-            # 确保 id 不为空
-            user_id = casdoor_user.id or casdoor_user.name or casdoor_user.owner or "unknown"
-            return TokenUser(
-                id=user_id,
-                email=casdoor_user.email,
-                name=casdoor_user.display_name or casdoor_user.name,
-                is_admin=casdoor_user.is_admin
-            )
-        
-        # get_current_user / get_optional_current_user 复用基类实现：
-        # 带 token 验证结果缓存 + 线程池隔离，避免同步外网调用阻塞事件循环
-    
-    return CasdoorAdapter()
+    return _create_auth_service_validator()
 
 
 def _create_auth_service_validator() -> AuthValidator:
@@ -571,10 +495,9 @@ def _create_auth_service_validator() -> AuthValidator:
     else:
         raise ValueError(
             "必须设置以下环境变量之一：\n"
-            "  1. CASDOOR_ENABLED=true (推荐，使用 Casdoor)\n"
-            "  2. AINOVEL_AUTH_SERVICE_URL (例如: http://localhost:8887)\n"
-            "  3. AINOVEL_PUBLIC_KEY (RS256算法)\n"
-            "  4. AINOVEL_SECRET_KEY (HS256算法，不推荐)"
+            "  1. AINOVEL_AUTH_SERVICE_URL (例如: http://localhost:8887)\n"
+            "  2. AINOVEL_PUBLIC_KEY (RS256算法)\n"
+            "  3. AINOVEL_SECRET_KEY (HS256算法，不推荐)"
         )
     
     if verify_mode == "api":

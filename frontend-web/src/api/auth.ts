@@ -401,3 +401,38 @@ export const getBindThirdPartyAccounts = async (): Promise<ApiResponse<{
     throw error;
   }
 };
+
+// ======================== 微信扫码登录（自建后端）=======================
+
+/**
+ * 微信扫码登录 - 创建二维码会话
+ * 返回微信授权二维码 URL（后端已生成会话，前端轮询状态完成登录）
+ */
+export interface WechatQRCodeData {
+  session_id: string;
+  qr_code_url: string;
+  expires_in: number;
+}
+
+export const createWechatQRCode = async (): Promise<ApiResponse<WechatQRCodeData>> => {
+  return authFetchApi.post<WechatQRCodeData>('/auth/wechat/qrcode');
+};
+
+/**
+ * 微信扫码登录 - 轮询登录状态
+ * status: pending（待扫码）/ success（登录成功，携带 token）/ expired（已过期）
+ */
+export interface WechatLoginStatusData {
+  status: 'pending' | 'success' | 'expired';
+  access_token?: string;
+  refresh_token?: string;
+  token_type?: string;
+  expires_in?: number;
+  user?: UserInfo;
+}
+
+export const getWechatLoginStatus = async (
+  sessionId: string
+): Promise<ApiResponse<WechatLoginStatusData>> => {
+  return authFetchApi.get<WechatLoginStatusData>(`/auth/wechat/status/${sessionId}`);
+};
