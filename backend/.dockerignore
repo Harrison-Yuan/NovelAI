@@ -68,7 +68,6 @@ Thumbs.db
 # Documentation
 *.md
 !README.md
-README*
 
 # Test files
 test*/

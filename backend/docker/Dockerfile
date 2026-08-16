@@ -28,6 +28,9 @@ RUN uv sync --no-install-project
 # 复制应用代码
 COPY . .
 
+# 应用包导入路径（uv run --no-sync 直接以 /app 为 PYTHONPATH）
+ENV PYTHONPATH=/app
+
 # 创建非root用户
 RUN useradd --create-home --shell /bin/bash app \
     && chown -R app:app /app
@@ -40,5 +43,5 @@ EXPOSE 8888
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8888/health || exit 1
 
-# 启动命令
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8888"]
+# 启动命令（--no-sync：依赖已在镜像中安装，跳过启动时的同步/构建）
+CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8888"]
