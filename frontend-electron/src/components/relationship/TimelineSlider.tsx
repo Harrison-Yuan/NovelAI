@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from 'react'
 import { Slider } from 'antd'
-import { Calendar } from 'lucide-react'
+import { Calendar, ChevronDown } from 'lucide-react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { cn } from '@/lib/utils'
 import './TimelineSlider.css'
 
 interface Chapter {
@@ -15,33 +18,71 @@ interface TimelineSliderProps {
     loading?: boolean
 }
 
+// Slider 标记数量上限（超出章节数自适应稀疏，避免标记拥挤）
+const MAX_MARKS = 11
+// 章节列表行高（px）
+const ROW_HEIGHT = 28
+// 章节列表可视行数上限（超出即虚拟滚动，只渲染可视行）
+const MAX_VISIBLE_ROWS = 20
+
 export function TimelineSlider({
     chapters,
     selectedChapter,
     onChapterChange,
     loading = false
 }: TimelineSliderProps) {
-    if (chapters.length === 0) {
-        return null
-    }
+    const [listOpen, setListOpen] = useState(false)
+    const listRef = useRef<HTMLDivElement>(null)
 
     const selectedIndex = chapters.findIndex(c => c.chapter_id === selectedChapter)
     const currentChapter = chapters[selectedIndex] || chapters[0]
 
+    // 章节多时稀疏化标记：首、尾 + 每 step 一章，总量 ≤ MAX_MARKS
     const marks: Record<number, string> = {}
-    chapters.forEach((chapter, index) => {
-        // 只在关键位置显示标记
-        if (index === 0 || index === chapters.length - 1 || index % 5 === 0) {
-            marks[index] = chapter.title.replace('第', '').replace('章', '')
-        }
+    if (chapters.length > 0) {
+        const step = Math.max(1, Math.ceil((chapters.length - 1) / (MAX_MARKS - 1)))
+        chapters.forEach((chapter, index) => {
+            if (index === 0 || index === chapters.length - 1 || index % step === 0) {
+                marks[index] = chapter.title.replace('第', '').replace('章', '')
+            }
+        })
+    }
+
+    // 虚拟滚动：可视区最多 MAX_VISIBLE_ROWS 行，超出只渲染可视行
+    const virtualizer = useVirtualizer({
+        count: chapters.length,
+        getScrollElement: () => listRef.current,
+        estimateSize: () => ROW_HEIGHT,
+        overscan: 5,
     })
+
+    // 展开列表时自动滚动到当前章节
+    useEffect(() => {
+        if (listOpen && selectedIndex >= 0) {
+            virtualizer.scrollToIndex(selectedIndex, { align: 'center' })
+        }
+    }, [listOpen, selectedIndex, virtualizer])
+
+    if (chapters.length === 0) {
+        return null
+    }
 
     return (
         <div className="timeline-slider-container">
-            <div className="timeline-header">
+            {/* 头部：标题 + 当前章节 + 展开/收起 */}
+            <button
+                className="timeline-header"
+                onClick={() => setListOpen((v) => !v)}
+                disabled={loading}
+            >
                 <div className="timeline-title">
-                    <Calendar className="timeline-icon" size={16} />
+                    <Calendar className="timeline-icon" size={15} />
                     <span>时间轴</span>
+                    <span className="timeline-count">{chapters.length} 章</span>
+                    <ChevronDown
+                        className={cn('timeline-chevron transition-transform', listOpen && 'rotate-180')}
+                        size={14}
+                    />
                 </div>
                 <div className="timeline-info">
                     <span className="current-chapter">{currentChapter.title}</span>
@@ -49,7 +90,7 @@ export function TimelineSlider({
                         {currentChapter.node_count} 个节点
                     </span>
                 </div>
-            </div>
+            </button>
 
             <div className="timeline-slider">
                 <Slider
@@ -72,6 +113,47 @@ export function TimelineSlider({
                     disabled={loading}
                 />
             </div>
+
+            {/* 章节列表（虚拟滚动）：可视区最多 MAX_VISIBLE_ROWS 行，超出虚拟化 */}
+            {listOpen && (
+                <div
+                    ref={listRef}
+                    className="timeline-chapter-list"
+                    style={{ maxHeight: MAX_VISIBLE_ROWS * ROW_HEIGHT }}
+                >
+                    <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+                        {virtualizer.getVirtualItems().map((vi) => {
+                            const chapter = chapters[vi.index]
+                            const isActive = chapter.chapter_id === selectedChapter
+                            return (
+                                <button
+                                    key={chapter.chapter_id}
+                                    className={cn(
+                                        'timeline-chapter-row',
+                                        isActive && 'is-active'
+                                    )}
+                                    style={{
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        width: '100%',
+                                        height: vi.size,
+                                        transform: `translateY(${vi.start}px)`,
+                                    }}
+                                    onClick={() => {
+                                        onChapterChange(chapter.chapter_id)
+                                        setListOpen(false)
+                                    }}
+                                >
+                                    <span className="timeline-row-index">{vi.index + 1}</span>
+                                    <span className="timeline-row-title">{chapter.title}</span>
+                                    <span className="timeline-row-count">{chapter.node_count} 节点</span>
+                                </button>
+                            )
+                        })}
+                    </div>
+                </div>
+            )}
 
             {loading && (
                 <div className="timeline-loading">
