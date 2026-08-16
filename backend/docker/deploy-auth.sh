@@ -155,19 +155,61 @@ docker_login_aliyun() {
     || print_warn "镜像仓库登录失败（sudo 需要密码时请先配置免密，或手动 docker login）"
 }
 
-# 等待服务健康
+# 获取 compose 服务状态（healthy/starting/unhealthy/exited/running...）
+compose_status() {
+  local out
+  out="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps --format json "$1" 2>/dev/null)"
+  [[ -z "$out" ]] && { echo "?"; return 0; }
+  if echo "$out" | grep -q '"Health": *"healthy"'; then echo "healthy"; return 0; fi
+  if echo "$out" | grep -q '"Health": *"starting"'; then echo "starting"; return 0; fi
+  if echo "$out" | grep -q '"Health": *"unhealthy"'; then echo "unhealthy"; return 0; fi
+  echo "$out" | grep -o '"State": *"[^"]*"' | head -1 | cut -d'"' -f4
+}
+
+# 等待服务就绪（分服务显示进度，每 5 秒刷新，异常立即提示日志）
 wait_healthy() {
-  print_step "等待服务就绪（最长 180 秒）..."
-  for i in $(seq 1 36); do
+  print_step "等待服务就绪（最长 180 秒，每 5 秒刷新进度）..."
+  local waited=0
+  local last_log_print=0
+  while [[ $waited -lt 180 ]]; do
+    # 后端已就绪则完成
     local health
     health="$(curl -fsS -m 3 "http://127.0.0.1:${BACKEND_PORT}/health" 2>/dev/null || true)"
     if [[ "$health" == *'"status":"ok"'* || "$health" == *'"status": "ok"'* ]]; then
+      echo
       print_ok "后端服务已就绪: http://127.0.0.1:${BACKEND_PORT}/health"
       return 0
     fi
+
+    local pg_status be_status
+    pg_status="$(compose_status postgres)"
+    be_status="$(compose_status backend)"
+    printf "  [%3ss] postgres: %-10s | backend: %-10s\r" "$waited" "$pg_status" "$be_status"
+
+    # backend 异常时立即打印日志定位
+    if [[ "$be_status" == "exited" || "$be_status" == "restarting" || "$be_status" == "unhealthy" ]]; then
+      echo
+      print_err "backend 容器异常（$be_status），最近日志："
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=30 backend 2>/dev/null | tail -30
+      return 0
+    fi
+
+    # 每 20 秒顺带打印 backend 日志尾部，观察启动进度
+    if (( waited - last_log_print >= 20 )); then
+      last_log_print=$waited
+      echo
+      print_warn "backend 启动中，最近日志："
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=5 backend 2>/dev/null | tail -6
+    fi
+
     sleep 5
+    waited=$((waited + 5))
   done
-  print_warn "等待超时，请查看日志: $0 logs"
+  echo
+  print_warn "等待超时。容器状态："
+  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+  print_warn "后端日志尾部："
+  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=30 backend 2>/dev/null | tail -30
   return 0
 }
 
