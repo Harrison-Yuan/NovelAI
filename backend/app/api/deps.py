@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models import User
-from app.services.auth.security import decode_access_token
+from app.services.auth.security import decode_access_token, hash_password
 from app.core.auth_validator import TokenUser
+from app.core.settings import ENV
 
 # 导出 TokenUser 以便向后兼容
 __all__ = [
@@ -44,6 +45,22 @@ def get_db() -> Generator:
 
 def _verify_token(token: str, db: Session) -> User:
     """本地验证 JWT access token 并加载用户"""
+    # 本地模式（桌面端本地后端，ENV=development）：单机场景，token 存在即信任，
+    # 映射到本地镜像用户（email 固定，首次自动创建）。不解析云端签名——
+    # 本地后端无服务器密钥，且本地数据本机可访问，无需强鉴权。
+    if ENV == "development":
+        local_user = db.query(User).filter(User.email == "local@local.dev").first()
+        if local_user is None:
+            local_user = User(
+                email="local@local.dev",
+                password=hash_password("local-only"),
+                name="本地用户",
+            )
+            db.add(local_user)
+            db.commit()
+            db.refresh(local_user)
+        return local_user
+
     try:
         payload = decode_access_token(token)
         user_id = int(payload.get("sub", ""))

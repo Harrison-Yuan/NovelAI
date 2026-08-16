@@ -77,12 +77,8 @@ class BackendManager {
           PYTHONUNBUFFERED: '1',
           USER_DATA_DIR: userDataDir,
           AINOVEL_DATABASE_TYPE: 'sqlite',
-          // 确保 auth-service 配置正确
-          AINOVEL_AUTH_SERVICE_URL: process.env.AINOVEL_AUTH_SERVICE_URL || 'http://localhost:8887',
-          AINOVEL_ALGORITHM: process.env.AINOVEL_ALGORITHM || 'RS256',
-          AINOVEL_ALGORITHM: process.env.AINOVEL_ALGORITHM || 'RS256',
           ...threadsEnv,
-          ENV: 'dev'  // Disable Cognee telemetry
+          ENV: 'dev'  // 本地模式（宽松鉴权） + Disable Cognee telemetry
         };
 
         this.process = spawn(uvPath, [

@@ -9,8 +9,9 @@
 import { useAuthStore } from '@/stores/auth.store'
 import { tokenSecureStore } from '@/utils/tokenSecureStore'
 
-// API 配置
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+// 刷新地址：必须指向签发方（服务器）。refresh token 由云端签发，
+// 本地后端无此会话，打本地会 401（桌面端本地仅处理业务数据，认证统一走云端）
+const AUTH_API_BASE_URL = import.meta.env.VITE_AUTH_API_BASE_URL || 'https://auth.cosvast.com'
 
 class TokenRefreshManager {
   private isRefreshing = false
@@ -56,7 +57,7 @@ class TokenRefreshManager {
         throw new Error('没有 refresh token，请重新登录')
       }
 
-      const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+      const response = await fetch(`${AUTH_API_BASE_URL}/api/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
