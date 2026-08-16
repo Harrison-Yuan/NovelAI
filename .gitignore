@@ -66,6 +66,8 @@ backend/build-push.sh
 frontend/.env
 frontend/.env.local
 frontend/.env.production
+frontend-web/.env
+frontend-web/.env.local
 frontend-electron/.env
 frontend-electron/.env.local
 # tsc 编译产物（vite.config.ts 编译输出）

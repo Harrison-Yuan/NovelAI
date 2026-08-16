@@ -29,3 +29,5 @@ dist-ssr
 .env.development
 .env.test
 .env.production
+# .env.production 不含密钥（仅环境地址），提交以支持生产构建
+!.env.production
