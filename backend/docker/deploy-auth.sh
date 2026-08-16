@@ -12,6 +12,9 @@
 # ============================================================
 set -euo pipefail
 
+# 异常退出时输出退出码和位置，便于定位
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then printf "\033[31m❌ 脚本异常退出（退出码 %s），最近执行行: %s\033[0m\n" "$rc" "$LINENO" >&2; fi' EXIT
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -31,11 +34,12 @@ print_warn(){ printf '\033[33m⚠️  %s\033[0m\n' "$1"; }
 print_err(){ printf '\033[31m❌ %s\033[0m\n' "$1"; }
 print_step(){ printf '\n\033[36m==> %s\033[0m\n' "$1"; }
 
-# 读取 .env.auth 中的键值（不存在返回空）
+# 读取 .env.auth 中的键值（不存在返回空；pipefail 下保证返回 0，避免 set -e 误杀）
 get_kv() {
-  local key="$1"
-  [[ -f "$ENV_FILE" ]] || return 0
-  grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2-
+  local key="$1" value=""
+  [[ -f "$ENV_FILE" ]] || { echo ""; return 0; }
+  value="$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- || true)"
+  echo "$value"
 }
 
 # 写入/更新 .env.auth 中的键值
@@ -97,7 +101,11 @@ init_config() {
       exit 1
     fi
     echo "需要微信开放平台 AppSecret（管理中心 → 网站应用）："
-    read -r -s -p "  请输入 AINOVEL_WECHAT_APP_SECRET: " app_secret
+    if ! read -r -s -t 60 -p "  请输入（60 秒超时）: " app_secret; then
+      echo
+      print_err "输入超时。请编辑 $ENV_FILE 填写 AINOVEL_WECHAT_APP_SECRET，或用环境变量传入后重试"
+      exit 1
+    fi
     echo
     if [[ -z "$app_secret" ]]; then
       print_err "未输入 AppSecret，无法部署"
@@ -116,7 +124,11 @@ init_config() {
       exit 1
     fi
     echo "需要阿里云容器镜像服务密码（自动登录拉取后端镜像）："
-    read -r -s -p "  请输入 ALIYUN_PASSWORD: " aliyun_password
+    if ! read -r -s -t 60 -p "  请输入（60 秒超时）: " aliyun_password; then
+      echo
+      print_err "输入超时。请编辑 $ENV_FILE 填写 ALIYUN_PASSWORD，或用环境变量传入后重试"
+      exit 1
+    fi
     echo
     if [[ -z "$aliyun_password" ]]; then
       print_err "未输入密码，无法登录镜像仓库"
