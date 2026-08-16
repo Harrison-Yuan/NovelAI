@@ -26,13 +26,14 @@ const POLL_INTERVAL = 2000; // 轮询间隔（毫秒）
  * 后端创建二维码会话 → 生成二维码图片 → 轮询登录状态 → 成功后完成登录
  */
 export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLoginDialogProps) {
-  const [qrCodeUrl, setQrCodeUrl] = useState<string>("");
   const [status, setStatus] = useState<LoginStatus>("loading");
   const [message, setMessage] = useState("");
   const [expiresIn, setExpiresIn] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionRef = useRef<string>("");
+  const qrContainerRef = useRef<HTMLDivElement | null>(null);
+  const wxScriptLoadedRef = useRef(false);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -112,6 +113,55 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
     [finishLogin, stopPolling]
   );
 
+  // 动态加载微信官方 WxLogin SDK（渲染二维码 iframe，self_redirect 使扫码后 iframe 自身跳转）
+  const loadWxLoginScript = useCallback(() => {
+    return new Promise<void>((resolve) => {
+      if ((window as any).WxLogin || wxScriptLoadedRef.current) {
+        wxScriptLoadedRef.current = true;
+        resolve();
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js";
+      script.async = true;
+      script.onload = () => {
+        wxScriptLoadedRef.current = true;
+        resolve();
+      };
+      script.onerror = () => {
+        wxScriptLoadedRef.current = true;
+        resolve();
+      };
+      document.head.appendChild(script);
+    });
+  }, []);
+
+  // 渲染二维码（官方 SDK：self_redirect=true 让 iframe 内部跳转回调，规避跨域 SecurityError）
+  const renderWechatQR = useCallback(
+    async (qr: { appid: string; redirect_uri: string; session_id: string }) => {
+      if (!qrContainerRef.current) return;
+      await loadWxLoginScript();
+      const WxLogin = (window as any).WxLogin;
+      if (!WxLogin) {
+        setStatus("error");
+        setMessage("微信登录组件加载失败，请刷新重试");
+        return;
+      }
+      qrContainerRef.current.innerHTML = "";
+      new WxLogin({
+        self_redirect: true,
+        id: "wechat-qr-container",
+        appid: qr.appid,
+        scope: "snsapi_login",
+        redirect_uri: encodeURIComponent(qr.redirect_uri),
+        state: qr.session_id,
+        style: "black",
+        href: "",
+      });
+    },
+    [loadWxLoginScript]
+  );
+
   const createQRCode = useCallback(async () => {
     stopPolling();
     setStatus("loading");
@@ -121,19 +171,18 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
       if (!res.success || !res.data) {
         throw new Error(res.message || "获取二维码失败");
       }
-      const { session_id, qr_code_url, expires_in } = res.data;
+      const { session_id, expires_in } = res.data;
       sessionRef.current = session_id;
-      // 用 iframe 嵌入微信官方二维码页（微信扫一扫后直接在微信内确认，不会提示跳转浏览器）
-      setQrCodeUrl(qr_code_url);
       setStatus("pending");
       setMessage("请使用微信扫一扫登录");
       startPolling(session_id);
       startCountdown(expires_in);
+      renderWechatQR(res.data);
     } catch (err: any) {
       setStatus("error");
       setMessage(err.message || "生成二维码失败");
     }
-  }, [startCountdown, startPolling, stopPolling]);
+  }, [renderWechatQR, startCountdown, startPolling, stopPolling]);
 
   // 打开时创建二维码；关闭时清理
   useEffect(() => {
@@ -141,8 +190,9 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
       createQRCode();
     } else {
       stopPolling();
-      setQrCodeUrl("");
       sessionRef.current = "";
+      // 清空二维码容器（关闭后重开时重新渲染）
+      if (qrContainerRef.current) qrContainerRef.current.innerHTML = "";
     }
     return stopPolling;
   }, [open, createQRCode, stopPolling]);
@@ -186,13 +236,13 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
               </div>
             )}
 
-            {qrCodeUrl && (status === "pending" || status === "expired" || status === "success") && (
+            {status === "pending" || status === "expired" || status === "success" ? (
               <div className="relative flex justify-center overflow-hidden rounded-xl bg-white">
-                <iframe
-                  key={qrCodeUrl}
-                  src={qrCodeUrl}
-                  title="微信登录二维码"
-                  className="h-[330px] w-[430px] shrink-0 border-0"
+                {/* 微信官方 WxLogin SDK 渲染容器（self_redirect 使扫码后自身跳转，规避跨域 SecurityError） */}
+                <div
+                  ref={qrContainerRef}
+                  id="wechat-qr-container"
+                  className="h-[330px] w-[430px] shrink-0"
                 />
                 {status === "expired" && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
@@ -207,7 +257,7 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
           </div>
 
           {/* 状态提示 */}

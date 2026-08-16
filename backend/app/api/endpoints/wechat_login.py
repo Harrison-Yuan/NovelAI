@@ -147,6 +147,8 @@ def create_qrcode(request: Request, db: Session = Depends(get_db)):
         message="获取二维码成功",
         data={
             "session_id": state,
+            "appid": WECHAT_APP_ID,
+            "redirect_uri": _redirect_uri(request),
             "qr_code_url": qr_url,
             "expires_in": _SESSION_TTL_SECONDS,
         },

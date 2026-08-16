@@ -110,6 +110,8 @@ export const authApi = {
    */
   async createWechatQRCode(): Promise<{
     session_id: string
+    appid: string
+    redirect_uri: string
     qr_code_url: string
     expires_in: number
   }> {

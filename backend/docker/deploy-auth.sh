@@ -301,6 +301,17 @@ do_deploy() {
   auth_domain="$(get_kv AUTH_DOMAIN)"
   [[ -z "$auth_domain" ]] && auth_domain="auth.cosvast.com"
   print_step "验证域名反代 https://$auth_domain"
+
+  # 诊断：域名解析到的 IP（若仍指向旧服务器，Let's Encrypt 验证会失败，证书永远申请不下来）
+  local resolved_ip=""
+  resolved_ip="$(python3 -c "import socket;print(socket.gethostbyname('$auth_domain'))" 2>/dev/null || true)"
+  if [[ -n "$resolved_ip" ]]; then
+    print_ok "域名解析: $auth_domain → $resolved_ip"
+    print_warn "请确认该 IP 是当前服务器公网 IP（不是旧服务器），否则请先在域名 DNS 处修改 A 记录"
+  else
+    print_warn "无法解析 $auth_domain，请确认域名 DNS 已配置 A 记录指向当前服务器"
+  fi
+
   local https_ok=""
   for i in $(seq 1 12); do
     if curl -fsS -m 5 "https://$auth_domain/health" 2>/dev/null | grep -q '"status":"ok"'; then
@@ -313,7 +324,11 @@ do_deploy() {
   done
   echo
   if [[ -z "$https_ok" ]]; then
-    print_warn "HTTPS 反代暂未就绪。请确认：1) $auth_domain 的 A 记录已解析到本机；2) 服务器 80/443 端口已对外开放；3) 稍后重试: curl https://$auth_domain/health"
+    print_err "HTTPS 反代未就绪（$auth_domain → ${resolved_ip:-未知}）。常见原因："
+    print_err "  1) A 记录仍指向旧服务器，请先修改 DNS 指向本机"
+    print_err "  2) 服务器 80/443 端口未对外开放（安全组/防火墙需放行）"
+    print_err "  3) Caddy 证书申请失败，最近日志："
+    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=15 caddy 2>/dev/null | tail -15
   fi
 
   cat <<EOF

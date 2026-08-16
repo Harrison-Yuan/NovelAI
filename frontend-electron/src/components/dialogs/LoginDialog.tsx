@@ -29,7 +29,6 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
 
   // 微信扫码状态
   const [mode, setMode] = useState<LoginMode>('wechat')
-  const [qrCodeUrl, setQrCodeUrl] = useState('')
   const [wechatStatus, setWechatStatus] = useState<WechatStatus>('loading')
   const [wechatMsg, setWechatMsg] = useState('')
   const [expiresIn, setExpiresIn] = useState(0)
@@ -44,6 +43,8 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const sessionRef = useRef('')
+  const qrContainerRef = useRef<HTMLDivElement | null>(null)
+  const wxScriptLoadedRef = useRef(false)
 
   const stopAllTimers = useCallback(() => {
     if (pollRef.current) {
@@ -67,6 +68,55 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   }
 
   // ==================== 微信扫码 ====================
+
+  // 动态加载微信官方 WxLogin SDK（渲染二维码 iframe，self_redirect 使扫码后 iframe 自身跳转）
+  const loadWxLoginScript = useCallback(() => {
+    return new Promise<void>((resolve) => {
+      if ((window as any).WxLogin || wxScriptLoadedRef.current) {
+        wxScriptLoadedRef.current = true
+        resolve()
+        return
+      }
+      const script = document.createElement('script')
+      script.src = 'https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js'
+      script.async = true
+      script.onload = () => {
+        wxScriptLoadedRef.current = true
+        resolve()
+      }
+      script.onerror = () => {
+        wxScriptLoadedRef.current = true
+        resolve()
+      }
+      document.head.appendChild(script)
+    })
+  }, [])
+
+  // 渲染二维码（官方 SDK：self_redirect=true 让 iframe 内部跳转回调，规避跨域 SecurityError）
+  const renderWechatQR = useCallback(
+    async (qr: { appid: string; redirect_uri: string; session_id: string }) => {
+      if (!qrContainerRef.current) return
+      await loadWxLoginScript()
+      const WxLogin = (window as any).WxLogin
+      if (!WxLogin) {
+        setWechatStatus('error')
+        setWechatMsg('微信登录组件加载失败，请刷新重试')
+        return
+      }
+      qrContainerRef.current.innerHTML = ''
+      new WxLogin({
+        self_redirect: true,
+        id: 'wechat-qr-container',
+        appid: qr.appid,
+        scope: 'snsapi_login',
+        redirect_uri: encodeURIComponent(qr.redirect_uri),
+        state: qr.session_id,
+        style: 'black',
+        href: '',
+      })
+    },
+    [loadWxLoginScript]
+  )
 
   const startWechatPolling = useCallback((sessionId: string) => {
     pollRef.current = setInterval(async () => {
@@ -111,16 +161,16 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     try {
       const qr = await authApi.createWechatQRCode()
       sessionRef.current = qr.session_id
-      setQrCodeUrl(qr.qr_code_url)
       setWechatStatus('pending')
       setWechatMsg('请使用微信扫一扫登录')
       startWechatPolling(qr.session_id)
       startWechatCountdown(qr.expires_in)
+      renderWechatQR(qr)
     } catch (err: any) {
       setWechatStatus('error')
       setWechatMsg(err?.message || '生成二维码失败')
     }
-  }, [startWechatCountdown, startWechatPolling, stopAllTimers])
+  }, [renderWechatQR, startWechatCountdown, startWechatPolling, stopAllTimers])
 
   // ==================== 浏览器设备授权（兜底） ====================
 
@@ -184,8 +234,9 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
       createWechatQRCode()
     } else {
       stopAllTimers()
-      setQrCodeUrl('')
       sessionRef.current = ''
+      // 清空二维码容器（关闭后重开时重新渲染）
+      if (qrContainerRef.current) qrContainerRef.current.innerHTML = ''
     }
     return stopAllTimers
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,31 +296,30 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                   </div>
                 )}
 
-                {qrCodeUrl &&
-                  (wechatStatus === 'pending' ||
-                    wechatStatus === 'expired' ||
-                    wechatStatus === 'success') && (
-                    <div className="relative flex w-full justify-center overflow-hidden rounded-xl bg-white">
-                      <iframe
-                        key={qrCodeUrl}
-                        src={qrCodeUrl}
-                        title="微信登录二维码"
-                        className="h-[330px] w-[430px] shrink-0 border-0"
-                      />
-                      {wechatStatus === 'expired' && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
-                          <AlertCircle className="h-10 w-10 text-white/90" />
-                          <p className="text-sm text-white">二维码已过期</p>
-                        </div>
-                      )}
-                      {wechatStatus === 'success' && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
-                          <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
-                          <p className="text-sm font-medium text-white">登录成功</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                {wechatStatus === 'pending' ||
+                  wechatStatus === 'expired' ||
+                  wechatStatus === 'success' ? (
+                  <div className="relative flex w-full justify-center overflow-hidden rounded-xl bg-white">
+                    {/* 微信官方 WxLogin SDK 渲染容器（self_redirect 使扫码后自身跳转，规避跨域 SecurityError） */}
+                    <div
+                      ref={qrContainerRef}
+                      id="wechat-qr-container"
+                      className="h-[330px] w-[430px] shrink-0"
+                    />
+                    {wechatStatus === 'expired' && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
+                        <AlertCircle className="h-10 w-10 text-white/90" />
+                        <p className="text-sm text-white">二维码已过期</p>
+                      </div>
+                    )}
+                    {wechatStatus === 'success' && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
+                        <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
+                        <p className="text-sm font-medium text-white">登录成功</p>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
 
               <div className="text-center">
