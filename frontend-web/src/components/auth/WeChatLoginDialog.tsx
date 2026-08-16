@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, X, CheckCircle2, AlertCircle } from "lucide-react";
+import { Loader2, RefreshCw, CheckCircle2, AlertCircle, Clock } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -225,72 +225,85 @@ export function WeChatLoginDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
-      <div className="mx-4 flex w-full max-w-md flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
-        {/* 头部：微信绿条 + 标题 */}
-        <div className="h-1 rounded-t-xl bg-[#07C160]" />
-        <div className="flex items-center justify-between px-5 py-4">
-          <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">
-            {mode === "bind" ? "绑定微信账号" : "微信扫码登录"}
-          </h2>
-          <button
-            onClick={() => onOpenChange(false)}
-            className="rounded-md p-1 text-ink-tertiary transition-colors hover:bg-surface-2 hover:text-ink-primary"
-          >
-            <X className="h-5 w-5" />
-          </button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+      <div className="mx-4 flex w-full max-w-[380px] flex-col overflow-hidden rounded-2xl border border-line-1 bg-surface-1 shadow-2xl">
+        {/* 品牌头部：微信绿渐变 + 图标 + 标题 */}
+        <div className="bg-gradient-to-r from-[#07C160] to-[#02994f] px-6 pb-5 pt-6">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/25 backdrop-blur-sm">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="#fff" aria-hidden="true">
+                <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05a6.127 6.127 0 0 1-.24-1.704c0-3.572 3.354-6.47 7.49-6.47.322 0 .638.026.949.055C17.552 4.906 13.506 2.188 8.691 2.188zm-2.63 4.826c.562 0 1.018.462 1.018 1.032 0 .57-.456 1.032-1.018 1.032-.563 0-1.019-.462-1.019-1.032 0-.57.456-1.032 1.019-1.032zm6.281 0c.563 0 1.019.462 1.019 1.032 0 .57-.456 1.032-1.019 1.032-.562 0-1.018-.462-1.018-1.032 0-.57.456-1.032 1.018-1.032zM23.99 14.869c0-3.126-3.056-5.661-6.827-5.661-3.77 0-6.826 2.535-6.826 5.661 0 3.127 3.056 5.662 6.826 5.662a7.89 7.89 0 0 0 2.408-.37.72.72 0 0 1 .597.083l1.619.948a.28.28 0 0 0 .362-.04.285.285 0 0 0 .066-.197l-.003-.048-.334-1.243a.504.504 0 0 1 .187-.562A5.4 5.4 0 0 0 23.99 14.87zm-9.225-.966c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849zm4.797 0c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849z" />
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-base font-semibold tracking-tight text-white">
+                {mode === "bind" ? "绑定微信账号" : "微信扫码登录"}
+              </h2>
+              <p className="mt-0.5 text-xs text-white/80">
+                {mode === "bind" ? "绑定后可用微信扫码直接登录" : "无需注册，扫一扫即可安全登录"}
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-4 p-5">
-          {/* 二维码区域 */}
-          <div className="flex flex-col items-center">
-            {/* 二维码容器：始终渲染，保证 WxLogin SDK 能拿到 ref（时序上不依赖 setState 生效） */}
-            <div className="relative flex justify-center overflow-hidden rounded-xl bg-white">
+        <div className="space-y-4 p-6">
+          {/* 二维码区域：白底卡片承载官方 SDK iframe */}
+          <div className="flex justify-center">
+            <div className="relative overflow-hidden rounded-xl border border-line-1 bg-white p-2 shadow-inner">
               <div
                 ref={qrContainerRef}
                 id="wechat-qr-container"
-                className="h-[330px] w-[430px] shrink-0"
+                className="h-[400px] w-[300px] shrink-0"
               />
               {status === "loading" && (
-                <div className="absolute inset-0 flex items-center justify-center bg-surface-2">
-                  <Loader2 className="h-8 w-8 animate-spin text-ink-tertiary" />
+                <div className="absolute inset-0 flex items-center justify-center bg-surface-2/90 backdrop-blur-sm">
+                  <div className="flex flex-col items-center gap-2.5">
+                    <Loader2 className="h-7 w-7 animate-spin text-[#07C160]" />
+                    <span className="text-xs text-ink-tertiary">正在生成二维码...</span>
+                  </div>
                 </div>
               )}
               {status === "error" && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-2">
-                  <AlertCircle className="h-10 w-10 text-red-400" />
-                  <p className="px-4 text-center text-xs text-ink-secondary">{message}</p>
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-surface-2/95 backdrop-blur-sm">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
+                    <AlertCircle className="h-6 w-6 text-red-400" />
+                  </div>
+                  <p className="max-w-[220px] px-4 text-center text-xs leading-relaxed text-ink-secondary">
+                    {message}
+                  </p>
                 </div>
               )}
               {status === "expired" && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/65 backdrop-blur-sm">
                   <AlertCircle className="h-10 w-10 text-white/90" />
-                  <p className="text-sm text-white">二维码已过期</p>
+                  <p className="text-sm font-medium text-white">二维码已过期</p>
                 </div>
               )}
               {status === "success" && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
-                  <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
-                  <p className="text-sm font-medium text-white">登录成功</p>
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px]">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#07C160] shadow-lg shadow-[#07C160]/30">
+                    <CheckCircle2 className="h-7 w-7 text-white" />
+                  </div>
+                  <p className="text-sm font-medium text-white">{message}</p>
                 </div>
               )}
             </div>
           </div>
 
           {/* 状态提示 */}
-          <div className="text-center">
-            <p className="text-sm text-ink-secondary">{message}</p>
+          <div className="min-h-[52px] text-center">
+            <p className="text-sm font-medium text-ink-primary">{message}</p>
             {status === "pending" && (
-              <>
-                <p className="mt-1 text-xs text-ink-tertiary">打开微信「扫一扫」扫描二维码</p>
-                <p className="mt-2 text-xs text-ink-tertiary">
-                  二维码有效期：{formatTime(expiresIn)}
-                </p>
-              </>
+              <div className="mt-2.5 flex items-center justify-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-line-1 bg-surface-2 px-3 py-1 text-xs text-ink-tertiary">
+                  <Clock className="h-3.5 w-3.5" />
+                  {formatTime(expiresIn)} 后过期
+                </span>
+              </div>
             )}
           </div>
 
-          {/* 操作 */}
+          {/* 操作：过期/出错时刷新 */}
           {(status === "expired" || status === "error") && (
             <Button
               onClick={createQRCode}
@@ -302,13 +315,13 @@ export function WeChatLoginDialog({
             </Button>
           )}
 
-          {/* 返回账号密码登录 */}
-          <div className="border-t border-line-1 pt-3">
+          {/* 底部：登录模式回账号密码登录；绑定模式取消绑定 */}
+          <div className="border-t border-line-1 pt-3.5">
             <button
               onClick={() => onOpenChange(false)}
               className="w-full text-center text-sm text-ink-tertiary transition-colors hover:text-ink-primary"
             >
-              使用账号密码登录
+              {mode === "bind" ? "取消绑定" : "使用账号密码登录"}
             </button>
           </div>
         </div>
