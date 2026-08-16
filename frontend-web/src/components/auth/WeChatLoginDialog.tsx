@@ -223,41 +223,37 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
         <div className="space-y-4 p-5">
           {/* 二维码区域 */}
           <div className="flex flex-col items-center">
-            {status === "loading" && (
-              <div className="flex h-52 w-52 items-center justify-center rounded-xl bg-surface-2">
-                <Loader2 className="h-8 w-8 animate-spin text-ink-tertiary" />
-              </div>
-            )}
-
-            {status === "error" && (
-              <div className="flex h-52 w-52 flex-col items-center justify-center gap-2 rounded-xl bg-surface-2">
-                <AlertCircle className="h-10 w-10 text-red-400" />
-                <p className="px-4 text-center text-xs text-ink-secondary">{message}</p>
-              </div>
-            )}
-
-            {status === "pending" || status === "expired" || status === "success" ? (
-              <div className="relative flex justify-center overflow-hidden rounded-xl bg-white">
-                {/* 微信官方 WxLogin SDK 渲染容器（self_redirect 使扫码后自身跳转，规避跨域 SecurityError） */}
-                <div
-                  ref={qrContainerRef}
-                  id="wechat-qr-container"
-                  className="h-[330px] w-[430px] shrink-0"
-                />
-                {status === "expired" && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
-                    <AlertCircle className="h-10 w-10 text-white/90" />
-                    <p className="text-sm text-white">二维码已过期</p>
-                  </div>
-                )}
-                {status === "success" && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
-                    <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
-                    <p className="text-sm font-medium text-white">登录成功</p>
-                  </div>
-                )}
-              </div>
-            ) : null}
+            {/* 二维码容器：始终渲染，保证 WxLogin SDK 能拿到 ref（时序上不依赖 setState 生效） */}
+            <div className="relative flex justify-center overflow-hidden rounded-xl bg-white">
+              <div
+                ref={qrContainerRef}
+                id="wechat-qr-container"
+                className="h-[330px] w-[430px] shrink-0"
+              />
+              {status === "loading" && (
+                <div className="absolute inset-0 flex items-center justify-center bg-surface-2">
+                  <Loader2 className="h-8 w-8 animate-spin text-ink-tertiary" />
+                </div>
+              )}
+              {status === "error" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-2">
+                  <AlertCircle className="h-10 w-10 text-red-400" />
+                  <p className="px-4 text-center text-xs text-ink-secondary">{message}</p>
+                </div>
+              )}
+              {status === "expired" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
+                  <AlertCircle className="h-10 w-10 text-white/90" />
+                  <p className="text-sm text-white">二维码已过期</p>
+                </div>
+              )}
+              {status === "success" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
+                  <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
+                  <p className="text-sm font-medium text-white">登录成功</p>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* 状态提示 */}
