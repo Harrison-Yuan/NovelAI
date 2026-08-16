@@ -102,6 +102,37 @@ init_config() {
     set_kv AINOVEL_WECHAT_APP_SECRET "$app_secret"
     print_ok "AINOVEL_WECHAT_APP_SECRET 已配置"
   fi
+
+  # 5. 阿里云镜像仓库密码：缺失/占位时交互输入（用于自动登录拉取后端镜像）
+  local aliyun_password
+  aliyun_password="$(get_kv ALIYUN_PASSWORD)"
+  if [[ -z "$aliyun_password" || "$aliyun_password" == *"请填写"* ]]; then
+    print_warn "需要阿里云容器镜像服务密码（自动登录拉取后端镜像）"
+    read -r -s -p "  请输入 ALIYUN_PASSWORD: " aliyun_password
+    echo
+    if [[ -z "$aliyun_password" ]]; then
+      print_err "未输入密码，无法登录镜像仓库"
+      exit 1
+    fi
+    set_kv ALIYUN_PASSWORD "$aliyun_password"
+    print_ok "ALIYUN_PASSWORD 已配置"
+  fi
+}
+
+# 登录阿里云镜像仓库（自动，凭据读取自 .env.auth）
+docker_login_aliyun() {
+  local aliyun_user aliyun_password
+  aliyun_user="$(get_kv ALIYUN_USERNAME)"
+  aliyun_password="$(get_kv ALIYUN_PASSWORD)"
+  if [[ -z "$aliyun_password" || "$aliyun_password" == *"请填写"* ]]; then
+    print_warn "未配置 ALIYUN_PASSWORD，跳过镜像仓库登录（拉取私有镜像会失败）"
+    return 0
+  fi
+  echo "$aliyun_password" | sudo docker login \
+    --username "${aliyun_user:-y769062159@qq.com}" \
+    --password-stdin registry.cn-hangzhou.aliyuncs.com >/dev/null 2>&1 \
+    && print_ok "阿里云镜像仓库登录成功" \
+    || print_warn "镜像仓库登录失败（sudo 需要密码时请先配置免密，或手动 docker login）"
 }
 
 # 等待服务健康
@@ -124,6 +155,9 @@ wait_healthy() {
 do_deploy() {
   print_step "初始化配置"
   init_config
+
+  print_step "登录阿里云镜像仓库"
+  docker_login_aliyun
 
   if [[ "${BUILD:-0}" == "1" ]]; then
     print_step "本地构建并启动容器"
@@ -166,6 +200,7 @@ case "${1:-deploy}" in
     ;;
   restart)
     check_env
+    docker_login_aliyun
     if [[ "${BUILD:-0}" == "1" ]]; then
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --force-recreate
     else
