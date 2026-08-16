@@ -22,6 +22,8 @@ import { PanelShell } from '@/components/panel/PanelShell'
 import { foreshadowingApi } from '@/api/world-bible.api'
 import { ForeshadowingEditor } from './ForeshadowingEditor'
 import { cn } from '@/lib/utils'
+import { toast } from '@/stores/toast.store'
+import { confirmDialog } from '@/components/ui/feedback'
 
 // ==================== 类型定义 ====================
 
@@ -153,26 +155,31 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       console.log('✅ 伏笔创建成功')
     } catch (error) {
       console.error('创建伏笔失败:', error)
-      alert(`创建伏笔失败: ${error}`)
+      toast.error(`创建伏笔失败: ${error}`)
     }
   }
 
   // 处理删除伏笔
   const handleDeleteForeshadowing = async (item: Foreshadowing) => {
-    if (window.confirm(`确定要删除伏笔「${item.title}」吗？`)) {
-      try {
-        await foreshadowingApi.deleteForeshadowing(projectPath, item.id)
+    const ok = await confirmDialog({
+      title: '删除伏笔',
+      message: `确定要删除伏笔「${item.title}」吗？删除后不可恢复。`,
+      danger: true,
+      confirmText: '删除',
+    })
+    if (!ok) return
+    try {
+      await foreshadowingApi.deleteForeshadowing(projectPath, item.id)
 
-        setForeshadowing(foreshadowing.filter((f) => f.id !== item.id))
-        if (selectedForeshadowing?.id === item.id) {
-          setSelectedForeshadowing(null)
-        }
-
-        console.log('✅ 伏笔删除成功')
-      } catch (error) {
-        console.error('删除伏笔失败:', error)
-        alert(`删除伏笔失败: ${error}`)
+      setForeshadowing(foreshadowing.filter((f) => f.id !== item.id))
+      if (selectedForeshadowing?.id === item.id) {
+        setSelectedForeshadowing(null)
       }
+
+      console.log('✅ 伏笔删除成功')
+    } catch (error) {
+      console.error('删除伏笔失败:', error)
+      toast.error(`删除伏笔失败: ${error}`)
     }
   }
 
@@ -218,13 +225,13 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       {/* 搜索框 */}
       <div className="flex-none p-3 border-b border-line-1">
         <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-tertiary" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-tertiary" />
           <Input
             type="text"
             placeholder="搜索伏笔..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8 h-8 text-xs"
+            className="pl-9 h-8 text-xs"
           />
         </div>
       </div>
@@ -252,7 +259,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
                 <div className="flex items-start justify-between mb-2">
                   <div className="flex items-center gap-2 flex-1 min-w-0">
                     {getStatusIcon(item.status)}
-                    <h3 className="text-xs font-medium text-ink-primary truncate flex-1">
+                    <h3 className="text-[13px] font-medium text-ink-primary truncate flex-1">
                       {item.title}
                     </h3>
                   </div>

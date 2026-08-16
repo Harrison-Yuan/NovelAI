@@ -206,7 +206,7 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
 
   return (
     <div
-      className="absolute top-2 right-4 z-50 bg-white border border-gray-300 rounded-lg shadow-lg p-3 flex flex-col gap-2 min-w-[360px]"
+      className="absolute top-2 right-4 z-50 flex min-w-[360px] flex-col gap-2 rounded-xl border border-line-1 bg-surface-1/95 p-3 shadow-apple"
       style={{ backdropFilter: 'blur(8px)' }}
     >
       {/* 查找行 */}
@@ -229,18 +229,18 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
             }
           }}
           placeholder="查找..."
-          className="flex-1 px-3 py-1.5 text-sm border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent"
+          className="flex-1 px-3 py-1.5 text-[13px] border border-line-1 rounded-md focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-transparent"
         />
-        <span className="text-xs text-gray-400 min-w-[50px] text-center">
+        <span className="min-w-[50px] text-center text-xs text-ink-tertiary">
           {matchCount > 0 ? `${currentMatch}/${matchCount}` : '无结果'}
         </span>
         <button
           onClick={goPrev}
-          className="p-1 hover:bg-gray-100 rounded"
+          className="rounded p-1 text-ink-secondary transition-colors hover:bg-surface-2"
           title="上一个 (Shift+Enter)"
         >
           <svg
-            className="w-4 h-4 text-gray-500"
+            className="h-4 w-4"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -249,9 +249,9 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
             <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
           </svg>
         </button>
-        <button onClick={goNext} className="p-1 hover:bg-gray-100 rounded" title="下一个 (Enter)">
+        <button onClick={goNext} className="rounded p-1 text-ink-secondary transition-colors hover:bg-surface-2" title="下一个 (Enter)">
           <svg
-            className="w-4 h-4 text-gray-500"
+            className="h-4 w-4"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -262,11 +262,11 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
         </button>
         <button
           onClick={() => setShowReplace(!showReplace)}
-          className={`p-1 rounded text-xs ${showReplace ? 'bg-blue-100 text-blue-600' : 'hover:bg-gray-100 text-gray-500'}`}
+          className={`rounded p-1 text-xs ${showReplace ? 'bg-brand/10 text-brand' : 'text-ink-secondary transition-colors hover:bg-surface-2'}`}
           title="替换 (⌘H)"
         >
           <svg
-            className="w-4 h-4"
+            className="h-4 w-4"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -279,9 +279,9 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
             />
           </svg>
         </button>
-        <button onClick={handleClose} className="p-1 hover:bg-gray-100 rounded" title="关闭 (Esc)">
+        <button onClick={handleClose} className="rounded p-1 text-ink-tertiary transition-colors hover:bg-surface-2" title="关闭 (Esc)">
           <svg
-            className="w-4 h-4 text-gray-400"
+            className="h-4 w-4"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -309,17 +309,17 @@ export function SearchBar({ editor, onClose }: SearchBarProps) {
               }
             }}
             placeholder="替换为..."
-            className="flex-1 px-3 py-1.5 text-sm border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent"
+            className="flex-1 px-3 py-1.5 text-[13px] border border-line-1 rounded-md focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-transparent"
           />
           <button
             onClick={handleReplace}
-            className="px-2 py-1 text-xs bg-blue-50 text-blue-600 hover:bg-blue-100 rounded transition-colors"
+            className="rounded bg-brand/10 px-2 py-1 text-xs text-brand transition-colors hover:bg-brand/20"
           >
             替换
           </button>
           <button
             onClick={handleReplaceAll}
-            className="px-2 py-1 text-xs bg-blue-50 text-blue-600 hover:bg-blue-100 rounded transition-colors"
+            className="rounded bg-brand/10 px-2 py-1 text-xs text-brand transition-colors hover:bg-brand/20"
           >
             全部替换
           </button>

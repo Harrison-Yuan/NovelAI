@@ -255,10 +255,10 @@ export function OutlineTemplates() {
 
       {/* 删除确认对话框 */}
       {deleteConfirmId && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-card border rounded-lg p-6 max-w-md w-full mx-4">
-            <h3 className="text-lg font-semibold mb-2">确认删除</h3>
-            <p className="text-sm text-muted-foreground mb-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
+            <h3 className="mb-2 text-[15px] font-semibold leading-none tracking-tight text-ink-primary">确认删除</h3>
+            <p className="mb-6 text-[13px] text-ink-secondary">
               确定要删除这个模板吗？此操作无法撤销。
             </p>
             <div className="flex justify-end gap-3">

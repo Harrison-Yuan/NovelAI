@@ -193,7 +193,6 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
               handleFieldBlur('name', e.target.value)
             }
             placeholder="输入角色名称"
-            className="text-sm"
           />
           <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
             <Lightbulb className="h-3 w-3" />
@@ -209,7 +208,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
           <select
             value={editedCharacter.relationship || ''}
             onChange={(e) => handleFieldChange('relationship', e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30"
+            className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
           >
             <option value="">请选择</option>
             <option value="Mentor">导师</option>
@@ -229,7 +228,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
           <select
             value={editedCharacter.status || ''}
             onChange={(e) => handleFieldChange('status', e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30"
+            className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
           >
             <option value="">请选择</option>
             <option value="Alive">存活</option>
@@ -247,7 +246,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
             value={editedCharacter.background || ''}
             onChange={(e) => handleFieldChange('background', e.target.value)}
             placeholder="角色的背景故事、经历等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
+            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
           />
         </div>
 
@@ -260,7 +259,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
             value={editedCharacter.personality || ''}
             onChange={(e) => handleFieldChange('personality', e.target.value)}
             placeholder="角色的性格特点、行为习惯等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
+            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
           />
         </div>
 
@@ -273,7 +272,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
             value={editedCharacter.appearance || ''}
             onChange={(e) => handleFieldChange('appearance', e.target.value)}
             placeholder="角色的外貌特征、穿着打扮等"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
+            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
           />
         </div>
 
@@ -286,7 +285,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
             value={editedCharacter.other || ''}
             onChange={(e) => handleFieldChange('other', e.target.value)}
             placeholder="其他补充信息"
-            className="w-full min-h-[80px] px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 resize-none"
+            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
           />
         </div>
           </>

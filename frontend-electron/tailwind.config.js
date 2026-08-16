@@ -45,6 +45,7 @@ module.exports = {
         /* ==================== 官网统一设计 tokens（Apple 风格，桌面浅色版） ==================== */
         // 品牌渐变主色（靛蓝→蓝→紫，与官网一致）
         brand: {
+          DEFAULT: '#818cf8', // indigo-400（主品牌色，bg-brand/text-brand 等默认值）
           300: '#a5b4fc', // indigo-300
           400: '#818cf8', // indigo-400（主品牌色）
           500: '#6366f1', // indigo-500

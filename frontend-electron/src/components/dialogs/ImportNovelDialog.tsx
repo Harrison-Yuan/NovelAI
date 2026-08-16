@@ -218,19 +218,19 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
           {/* 🔥 导入进度条（导入中显示） */}
           {importing && !importResult && (
             <div className="space-y-3 py-2">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="text-ink-secondary dark:text-ink-tertiary">
                   {importMessage || '导入中...'}
                 </span>
-                <span className="font-medium text-blue-600">{importProgress}%</span>
+                <span className="font-medium text-brand">{importProgress}%</span>
               </div>
-              <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+              <div className="w-full h-2 bg-surface-2 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-300 ease-out"
+                  className="h-full bg-gradient-to-r from-brand to-brand-purple rounded-full transition-all duration-300 ease-out"
                   style={{ width: `${importProgress}%` }}
                 />
               </div>
-              <div className="flex items-center gap-2 text-xs text-gray-500">
+              <div className="flex items-center gap-2 text-xs text-ink-secondary">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 <span>
                   {importPhase === 'creating_project' && '创建项目目录...'}
@@ -257,20 +257,20 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
           {/* 导入成功结果 */}
           {importResult && (
             <div className="space-y-4">
-              <div className="flex items-center gap-2 text-green-600">
+              <div className="flex items-center gap-2 text-success">
                 <CheckCircle className="w-5 h-5" />
                 <span className="font-medium">导入成功！</span>
               </div>
 
-              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                <h4 className="font-medium text-green-800 mb-2">导入统计</h4>
-                <div className="grid grid-cols-2 gap-4 text-sm">
+              <div className="bg-success/10 border border-success/30 rounded-lg p-4">
+                <h4 className="font-medium text-success mb-2">导入统计</h4>
+                <div className="grid grid-cols-2 gap-4 text-[13px]">
                   <div>
-                    <span className="text-green-700">章节数：</span>
+                    <span className="text-success">章节数：</span>
                     <span className="font-medium">{importResult.chapter_count || 0}</span>
                   </div>
                   <div>
-                    <span className="text-green-700">作品：</span>
+                    <span className="text-success">作品：</span>
                     <span className="font-medium">{importResult.work_name}</span>
                   </div>
                 </div>
@@ -287,10 +287,10 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
             <>
               {/* 文件选择 */}
               <div className="space-y-2">
-                <label htmlFor="file-upload" className="text-sm font-medium">
+                <label htmlFor="file-upload" className="text-[13px] font-medium">
                   选择文件
                 </label>
-                <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-blue-400 transition-colors">
+                <div className="border-2 border-dashed border-line-1 rounded-lg p-6 text-center hover:border-brand/50 transition-colors">
                   <input
                     ref={fileInputRef}
                     id="file-upload"
@@ -302,10 +302,10 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
 
                   {file ? (
                     <div className="space-y-2">
-                      <FileText className="w-8 h-8 text-blue-500 mx-auto" />
+                      <FileText className="w-8 h-8 text-brand mx-auto" />
                       <div>
-                        <p className="font-medium text-gray-900">{file.name}</p>
-                        <p className="text-sm text-gray-500">{formatFileSize(file.size)}</p>
+                        <p className="font-medium text-ink-primary">{file.name}</p>
+                        <p className="text-[13px] text-ink-secondary">{formatFileSize(file.size)}</p>
                       </div>
                       <Button
                         variant="outline"
@@ -317,10 +317,10 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      <Upload className="w-8 h-8 text-gray-400 mx-auto" />
+                      <Upload className="w-8 h-8 text-ink-tertiary mx-auto" />
                       <div>
-                        <p className="font-medium text-gray-700">点击选择文件</p>
-                        <p className="text-sm text-gray-500">仅支持 .txt 格式，最大 50MB</p>
+                        <p className="font-medium text-ink-primary">点击选择文件</p>
+                        <p className="text-[13px] text-ink-secondary">仅支持 .txt 格式，最大 50MB</p>
                       </div>
                       <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
                         选择文件
@@ -332,7 +332,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
 
               {/* 作品名称 */}
               <div className="space-y-2">
-                <label htmlFor="work-name" className="text-sm font-medium">
+                <label htmlFor="work-name" className="text-[13px] font-medium">
                   作品名称
                 </label>
                 <Input
@@ -346,10 +346,10 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
 
               {/* 错误信息 */}
               {error && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+                <div className="bg-error/10 border border-error/30 rounded-lg p-3">
                   <div className="flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-                    <p className="text-sm text-red-700">{error}</p>
+                    <AlertCircle className="w-4 h-4 text-error flex-shrink-0 mt-0.5" />
+                    <p className="text-[13px] text-error">{error}</p>
                   </div>
                 </div>
               )}

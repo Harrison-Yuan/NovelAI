@@ -53,8 +53,8 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         {/* 头部 */}
         <div className="flex items-start justify-between">
           <div className="flex-1">
-            <h3 className="text-lg font-semibold mb-1">{conflict.name}</h3>
-            <div className="flex items-center gap-2 text-sm text-ink-secondary">
+            <h3 className="text-[15px] font-semibold text-ink-primary mb-1">{conflict.name}</h3>
+            <div className="flex items-center gap-2 text-[13px] text-ink-secondary">
               <span>{getTypeLabel(conflict.type)}</span>
             </div>
           </div>
@@ -72,12 +72,12 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         <div className="flex items-center gap-4 p-3 bg-surface-2 rounded-lg">
           <div>
             <div className="text-xs text-ink-secondary mb-1">状态</div>
-            <div className="font-medium">{getStatusLabel(conflict.status)}</div>
+            <div className="font-medium text-[13px] text-ink-primary">{getStatusLabel(conflict.status)}</div>
           </div>
           <div>
             <div className="text-xs text-ink-secondary mb-1">强度</div>
-            <div className="flex items-center gap-1 font-medium">
-              <Zap className="w-4 h-4 text-yellow-500" />
+            <div className="flex items-center gap-1 font-medium text-[13px] text-ink-primary">
+              <Zap className="w-4 h-4 text-warning" />
               {conflict.intensity}/10
             </div>
           </div>
@@ -86,8 +86,8 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         {/* 描述 */}
         {conflict.description && (
           <div>
-            <div className="text-sm font-medium text-ink-primary mb-2">矛盾描述</div>
-            <div className="text-sm text-ink-secondary whitespace-pre-wrap">
+            <div className="text-xs font-semibold text-ink-secondary mb-2">矛盾描述</div>
+            <div className="text-[13px] text-ink-secondary whitespace-pre-wrap">
               {conflict.description}
             </div>
           </div>
@@ -96,11 +96,11 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         {/* 参与方 */}
         {conflict.participants && conflict.participants.length > 0 && (
           <div>
-            <div className="text-sm font-medium text-ink-primary mb-2">参与方</div>
+            <div className="text-xs font-semibold text-ink-secondary mb-2">参与方</div>
             <div className="space-y-2">
               {conflict.participants.map((p, index) => (
-                <div key={index} className="flex items-center justify-between p-2 bg-surface-2 rounded text-sm">
-                  <span className="font-medium">{p.entity}</span>
+                <div key={index} className="flex items-center justify-between p-2 bg-surface-2 rounded text-[13px]">
+                  <span className="font-medium text-ink-primary">{p.entity}</span>
                   <span className="text-ink-secondary">
                     {p.role === 'protagonist' ? '主角' :
                      p.role === 'antagonist' ? '对手' :
@@ -116,10 +116,10 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         {/* 时间线 */}
         {conflict.timeline && conflict.timeline.length > 0 && (
           <div>
-            <div className="text-sm font-medium text-ink-primary mb-2">时间线</div>
+            <div className="text-xs font-semibold text-ink-secondary mb-2">时间线</div>
             <div className="space-y-1">
               {conflict.timeline.map((t, index) => (
-                <div key={index} className="flex items-center gap-2 text-sm text-ink-secondary">
+                <div key={index} className="flex items-center gap-2 text-[13px] text-ink-secondary">
                   <span className="text-ink-tertiary">第{t.chapter}章</span>
                   <span>{t.event}</span>
                   <span className="text-xs text-ink-tertiary">
@@ -134,7 +134,7 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
         )}
 
         {/* 占位 */}
-        <div className="text-center py-8 text-sm text-ink-tertiary">
+        <div className="text-center py-8 text-xs text-ink-tertiary">
           更多详情功能开发中...
         </div>
       </div>

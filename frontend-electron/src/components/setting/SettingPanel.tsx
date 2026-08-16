@@ -22,6 +22,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { SettingEditPanel } from './SettingEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
+import { toast } from '@/stores/toast.store'
+import { confirmDialog } from '@/components/ui/feedback'
 
 // 设定分类数据类型
 export interface SettingCategory {
@@ -160,7 +162,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { getErrorMessage } = await import('@/utils/errorHandler')
       const errorMsg = getErrorMessage(error)
       console.error('创建设定分类失败:', errorMsg, error)
-      alert(`创建设定分类失败: ${errorMsg}`)
+      toast.error(`创建设定分类失败: ${errorMsg}`)
     }
   }
 
@@ -187,7 +189,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('更新设定分类名称失败:', errorMsg, error)
-        alert(`更新设定分类名称失败: ${errorMsg}`)
+        toast.error(`更新设定分类名称失败: ${errorMsg}`)
       }
     }
     setEditingCategoryId(null)
@@ -198,12 +200,12 @@ export function SettingPanel(_props: SettingPanelProps) {
   const handleDeleteCategory = async (categoryId: string) => {
     const categorySettings = settings.filter((setting) => setting.categoryId === categoryId)
     if (categorySettings.length > 0) {
-      alert(`该分类下还有 ${categorySettings.length} 个设定，无法删除`)
+      toast.warning(`该分类下还有 ${categorySettings.length} 个设定，无法删除`)
       return
     }
 
     const category = categories.find((cat) => cat.id === categoryId)
-    if (window.confirm(`确定要删除分类「${category?.name}」吗？`)) {
+    if (await confirmDialog({ title: '删除分类', message: `确定要删除分类「${category?.name}」吗？`, danger: true })) {
       try {
         const { deleteSettingCategory } = await import('@/api/setting.api')
         await deleteSettingCategory(categoryId)
@@ -214,7 +216,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('删除设定分类失败:', errorMsg, error)
-        alert(`删除设定分类失败: ${errorMsg}`)
+        toast.error(`删除设定分类失败: ${errorMsg}`)
       }
     }
   }
@@ -241,13 +243,13 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { getErrorMessage } = await import('@/utils/errorHandler')
       const errorMsg = getErrorMessage(error)
       console.error('创建设定失败:', errorMsg, error)
-      alert(`创建设定失败: ${errorMsg}`)
+      toast.error(`创建设定失败: ${errorMsg}`)
     }
   }
 
   // 处理删除设定
   const handleDeleteSetting = async (setting: Setting) => {
-    if (window.confirm(`确定要删除设定「${setting.name}」吗？`)) {
+    if (await confirmDialog({ title: '删除设定', message: `确定要删除设定「${setting.name}」吗？`, danger: true })) {
       try {
         const { deleteSetting } = await import('@/api/setting.api')
         await deleteSetting(setting.id)
@@ -262,7 +264,7 @@ export function SettingPanel(_props: SettingPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('删除设定失败:', errorMsg, error)
-        alert(`删除设定失败: ${errorMsg}`)
+        toast.error(`删除设定失败: ${errorMsg}`)
       }
     }
   }
@@ -402,7 +404,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                           <ChevronRight
                             className={`w-3 h-3 text-ink-tertiary transition-transform ${!collapsedCategories.has(category.id) ? 'rotate-90' : ''}`}
                           />
-                          <h3 className="text-xs font-medium text-ink-secondary">{category.name}</h3>
+                          <h3 className="text-xs font-semibold text-ink-secondary">{category.name}</h3>
                           <span className="text-xs text-ink-tertiary">
                             ({category.settings.length})
                           </span>
@@ -429,7 +431,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                               })
                             }}
                           >
-                            <span className="text-xs text-ink-primary truncate">
+                            <span className="text-[13px] font-medium text-ink-primary truncate">
                               {setting.name}
                             </span>
                           </div>
@@ -459,7 +461,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                         handleCreateSetting(categories[0].id)
                       } else {
                         console.error('❌ 没有可用的分类')
-                        alert('加载分类失败，请刷新页面重试')
+                        toast.error('加载分类失败，请刷新页面重试')
                       }
                     }}
                   >
@@ -482,7 +484,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                   setRebuilding(true)
                   const { rebuildWorldbuilding } = await import('@/api/setting.api')
                   await rebuildWorldbuilding()
-                  alert('刷新任务已启动，请稍后刷新查看结果')
+                  toast.success('刷新任务已启动，请稍后刷新查看结果')
                   // 加载数据
                   const { getSettingCategories, getSettings } = await import('@/api/setting.api')
                   const cats = await getSettingCategories()
@@ -498,7 +500,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                   )
                 } catch (error) {
                   console.error('刷新设定失败:', error)
-                  alert('刷新失败')
+                  toast.error('刷新失败')
                 } finally {
                   setRebuilding(false)
                 }

@@ -110,44 +110,44 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 bg-gray-100/80 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-lg w-full max-w-md mx-4 flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+      <div className="mx-4 flex w-full max-w-md flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
         {/* 头部 */}
-        <div className="flex items-center justify-between p-6 border-b">
-          <h2 className="text-2xl font-bold text-center flex-1">登录</h2>
+        <div className="flex items-center justify-between border-b border-line-1 px-5 py-4">
+          <h2 className="flex-1 text-center text-[15px] font-semibold tracking-tight text-ink-primary">登录</h2>
           <button
             onClick={() => onOpenChange(false)}
-            className="p-1 hover:bg-gray-100 rounded-md transition-colors"
+            className="rounded-md p-1 text-ink-tertiary transition-colors hover:bg-surface-2 hover:text-ink-primary"
           >
-            <X className="w-5 h-5" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* 内容 */}
-        <div className="p-6 space-y-4">
-          <p className="text-sm text-gray-600 text-center">
+        <div className="space-y-4 p-5">
+          <p className="text-center text-[13px] text-ink-secondary">
             已打开浏览器，请在官网登录后确认授权，桌面应用将自动完成登录
           </p>
 
           {/* 授权码 */}
           <div>
-            <div className="text-xs text-gray-500 mb-1 text-center">授权码</div>
-            <div className="text-3xl font-bold tracking-[0.3em] text-center bg-gray-50 rounded-lg py-4">
+            <div className="mb-1 text-center text-xs text-ink-tertiary">授权码</div>
+            <div className="rounded-lg bg-surface-2 py-4 text-center text-3xl font-bold tracking-[0.3em] text-ink-primary">
               {userCode || '--------'}
             </div>
           </div>
 
           {/* 错误提示 */}
           {error && (
-            <div className="bg-red-50 border border-red-200 rounded-md p-3">
-              <p className="text-sm text-red-600">{error}</p>
+            <div className="rounded-md border border-error/30 bg-error/10 p-3">
+              <p className="text-[13px] text-error">{error}</p>
             </div>
           )}
 
           {/* 成功提示 */}
           {success && (
-            <div className="bg-green-50 border border-green-200 rounded-md p-3">
-              <p className="text-sm text-green-600">{success}</p>
+            <div className="rounded-md border border-success/30 bg-success/10 p-3">
+              <p className="text-[13px] text-success">{success}</p>
             </div>
           )}
 
@@ -156,9 +156,9 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
             <Button
               onClick={() => openBrowser()}
               disabled={!userCode || deviceExpired}
-              className="w-full bg-blue-500 hover:bg-blue-600 text-white py-2.5 text-base font-medium"
+              className="w-full bg-brand-gradient py-2.5 text-base font-medium text-white"
             >
-              <MonitorSmartphone className="w-5 h-5 mr-2" />
+              <MonitorSmartphone className="mr-2 h-5 w-5" />
               打开浏览器授权
             </Button>
 
@@ -169,13 +169,13 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                 variant="outline"
                 className="w-full"
               >
-                <RefreshCw className="w-4 h-4 mr-2" />
+                <RefreshCw className="mr-2 h-4 w-4" />
                 重新发起授权
               </Button>
             )}
           </div>
 
-          <p className="text-center text-xs text-gray-400">
+          <p className="text-center text-xs text-ink-tertiary">
             未注册的邮箱将自动创建账号
           </p>
         </div>

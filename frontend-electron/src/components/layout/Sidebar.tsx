@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils'
 import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
 import { FileText, BookOpen, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
+import { toast } from '@/stores/toast.store'
+import { confirmDialog } from '@/components/ui/feedback'
 
 // 提取作品徽标首字：过滤书名号/引号/括号等符号，取第一个中文字符或字母
 function extractLogoChar(name: string): string {
@@ -67,7 +69,7 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 min-w-[160px] bg-popover border rounded-md shadow-md py-1"
+      className="fixed z-50 min-w-[160px] rounded-lg border border-line-1 bg-surface-1 py-1 shadow-apple"
       style={{ left: x, top: y }}
     >
       {items.map((item, index) => (
@@ -78,8 +80,8 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
             onClose()
           }}
           className={cn(
-            'w-full px-3 py-2 text-sm text-left hover:bg-accent flex items-center gap-2',
-            item.danger && 'text-red-600 hover:bg-red-50'
+            'w-full flex items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors hover:bg-surface-2',
+            item.danger ? 'text-error hover:bg-error/10' : 'text-ink-primary'
           )}
         >
           {item.icon}
@@ -273,9 +275,11 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
                 // 正在构建中 → 取消
                 if (progress.status === 'building') {
                   setIsBuilding(true)
-                  const ok = window.confirm(
-                    `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？\n已完成的章节会保留。`
-                  )
+                  const ok = await confirmDialog({
+                    title: '取消索引构建',
+                    message: `正在构建索引（${progress.progress?.phase || ''}），确定要取消吗？已完成的章节会保留。`,
+                    confirmText: '取消构建',
+                  })
                   if (!ok) return
                   await apiClient.post(
                     '/api/global-index/cancel',
@@ -297,7 +301,7 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
                 const { total_chapters, l1_count, layers, is_complete } = stats
 
                 if (is_complete) {
-                  alert('全局索引已完成，无需构建')
+                  toast.info('全局索引已完成，无需构建')
                   return
                 }
 
@@ -316,12 +320,15 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
                   })
                 }
                 if (!hasPending) {
-                  alert('所有索引已完成')
+                  toast.info('所有索引已完成')
                   return
                 }
-                msg += '\n是否立即构建全局索引？'
-
-                if (!window.confirm(msg)) return
+                const confirmed = await confirmDialog({
+                  title: '构建全局索引',
+                  message: msg,
+                  confirmText: '开始构建',
+                })
+                if (!confirmed) return
                 setIsBuilding(true)
                 await apiClient.post(
                   '/api/global-index/build',
@@ -350,7 +357,11 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
               onClick={async () => {
                 const { apiClient } = await import('@/api/client')
                 const { lastOpenedProjectPath } = useNovelStore.getState()
-                const ok = window.confirm('确定要取消索引构建？已完成的章节会保留。')
+                const ok = await confirmDialog({
+                  title: '取消索引构建',
+                  message: '确定要取消索引构建？已完成的章节会保留。',
+                  confirmText: '取消构建',
+                })
                 if (!ok) return
                 await apiClient.post(
                   '/api/global-index/cancel',
@@ -536,9 +547,14 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
               icon: <Trash2 className="h-4 w-4" />,
               danger: true,
               onClick: async () => {
-                if (confirm(`确定要删除章节《${contextMenu.title}》吗？`)) {
-                  await deleteChapter(contextMenu.id)
-                }
+                const ok = await confirmDialog({
+                  title: '删除章节',
+                  message: `确定要删除章节《${contextMenu.title}》吗？删除后不可恢复。`,
+                  danger: true,
+                  confirmText: '删除',
+                })
+                if (!ok) return
+                await deleteChapter(contextMenu.id)
               },
             },
           ]}

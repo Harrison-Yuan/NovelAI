@@ -141,26 +141,26 @@ export function SessionSelector({
 
             {/* 会话列表下拉菜单 */}
             {isOpen && (
-                <div className="absolute top-full left-0 right-0 mt-1 bg-popover border rounded-lg shadow-lg z-50 max-h-64 overflow-y-auto">
+                <div className="absolute top-full left-0 right-0 z-50 mt-1 max-h-64 overflow-y-auto rounded-lg border border-line-1 bg-surface-1 py-1 shadow-apple">
                     {/* 新建会话按钮 */}
                     <button
                         onClick={() => {
                             onNewSession()
                             setIsOpen(false)
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted/50 transition-colors border-b"
+                        className="w-full flex items-center gap-2 border-b border-line-1 px-3 py-2 text-[13px] text-ink-primary transition-colors hover:bg-surface-2"
                     >
                         <Plus className="h-4 w-4" />
-                        <span className="text-sm font-medium">新建对话</span>
+                        <span className="font-medium">新建对话</span>
                     </button>
 
                     {/* 会话列表 */}
                     {loading ? (
-                        <div className="px-3 py-4 text-center text-sm text-muted-foreground">
+                        <div className="px-3 py-4 text-center text-[13px] text-ink-secondary">
                             加载中...
                         </div>
                     ) : sessions.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-sm text-muted-foreground">
+                        <div className="px-3 py-4 text-center text-[13px] text-ink-secondary">
                             暂无历史会话
                         </div>
                     ) : (
@@ -173,20 +173,20 @@ export function SessionSelector({
                                 }}
                                 className={cn(
                                     "w-full flex items-center justify-between px-3 py-2",
-                                    "hover:bg-muted/50 transition-colors text-left",
-                                    session.session_id === currentSessionId && "bg-muted/50"
+                                    "text-left text-[13px] text-ink-primary transition-colors hover:bg-surface-2",
+                                    session.session_id === currentSessionId && "bg-surface-2"
                                 )}
                             >
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-sm font-medium truncate">
+                                    <div className="truncate font-medium">
                                         {session.title || "新对话"}
                                     </div>
-                                    <div className="text-xs text-muted-foreground">
+                                    <div className="text-xs text-ink-tertiary">
                                         {formatTime(session.updated_at)} · {session.message_count} 条消息
                                     </div>
                                 </div>
                                 {session.session_id === currentSessionId && (
-                                    <div className="h-2 w-2 rounded-full bg-blue-500 flex-shrink-0" />
+                                    <div className="h-2 w-2 rounded-full bg-brand flex-shrink-0" />
                                 )}
                             </button>
                         ))

@@ -126,38 +126,44 @@ export function ForeshadowingEditor({
               <span className="text-xs text-ink-secondary shrink-0">保存中...</span>
             )}
             {savingStatus === 'saved' && (
-              <span className="text-xs text-[#34c759] shrink-0">已保存</span>
+              <span className="text-xs text-success shrink-0">已保存</span>
             )}
           </div>
         </div>
 
         {/* 标签页 */}
-        <div className="flex gap-2 px-4 py-2 border-t border-line-1">
-          <Button
-            variant={activeTab === 'info' ? 'default' : 'outline'}
-            size="sm"
+        <div className="flex border-t border-line-1">
+          <button
+            className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'info'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
+            }`}
             onClick={() => setActiveTab('info')}
-            className="flex-1"
           >
             基本信息
-          </Button>
-          <Button
-            variant={activeTab === 'hints' ? 'default' : 'outline'}
-            size="sm"
+          </button>
+          <button
+            className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'hints'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
+            }`}
             onClick={() => setActiveTab('hints')}
-            className="flex-1"
           >
-            <Lightbulb className="h-3 w-3 mr-1" />
+            <Lightbulb className="h-3 w-3 mr-1 inline-block" />
             提示
-          </Button>
-          <Button
-            variant={activeTab === 'resolution' ? 'default' : 'outline'}
-            size="sm"
+          </button>
+          <button
+            className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'resolution'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
+            }`}
             onClick={() => setActiveTab('resolution')}
-            className="flex-1"
           >
             解决
-          </Button>
+          </button>
         </div>
       </div>
 
@@ -168,62 +174,58 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 标题 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">标题</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">标题</label>
               <Input
                 value={editedForeshadowing.title}
                 onChange={(e) => handleFieldChange('title', e.target.value)}
                 onBlur={(e) => handleFieldBlur('title', e.target.value)}
-                className="text-sm"
               />
             </div>
 
             {/* 描述 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">描述</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">描述</label>
               <Textarea
                 value={editedForeshadowing.description}
                 onChange={(e) => handleFieldChange('description', e.target.value)}
                 onBlur={(e) => handleFieldBlur('description', e.target.value)}
                 rows={4}
-                className="text-sm"
               />
             </div>
 
             {/* 埋下章节 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">埋下章节</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">埋下章节</label>
               <Input
                 type="number"
                 value={editedForeshadowing.planted_at}
                 onChange={(e) => handleFieldChange('planted_at', parseInt(e.target.value) || 1)}
                 onBlur={(e) => handleFieldBlur('planted_at', parseInt(e.target.value) || 1)}
-                className="text-sm"
               />
             </div>
 
             {/* 埋下上下文 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">埋下上下文</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">埋下上下文</label>
               <Textarea
                 value={editedForeshadowing.planted_context}
                 onChange={(e) => handleFieldChange('planted_context', e.target.value)}
                 onBlur={(e) => handleFieldBlur('planted_context', e.target.value)}
                 rows={3}
                 placeholder="描述伏笔埋下时的情节背景..."
-                className="text-sm"
               />
             </div>
 
             {/* 状态 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">状态</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">状态</label>
               <select
                 value={editedForeshadowing.status}
                 onChange={(e) => {
                   handleFieldChange('status', e.target.value)
                   handleFieldBlur('status', e.target.value)
                 }}
-                className="w-full px-3 py-2 text-sm border border-line-2 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-400/30 bg-white dark:bg-[#1c1c1e] text-ink-primary"
+                className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
               >
                 <option value="active">活跃</option>
                 <option value="resolved">已解决</option>
@@ -233,7 +235,7 @@ export function ForeshadowingEditor({
 
             {/* 重要性 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
                 重要性: {editedForeshadowing.importance}
               </label>
               <input
@@ -247,7 +249,7 @@ export function ForeshadowingEditor({
                   handleFieldBlur('importance', parseInt((e.target as HTMLInputElement).value))
                 }
                 onBlur={(e) => handleFieldBlur('importance', parseInt(e.target.value))}
-                className="w-full h-1.5 bg-muted rounded-full appearance-none cursor-pointer accent-brand-500 mt-2"
+                className="w-full h-1.5 bg-surface-3 rounded-full appearance-none cursor-pointer accent-brand-500 mt-2"
               />
             </div>
           </div>
@@ -258,9 +260,9 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 提示列表 */}
             <div>
-              <h3 className="text-sm font-semibold mb-2">提示列表</h3>
+              <h3 className="text-xs font-semibold text-ink-secondary mb-2">提示列表</h3>
               {editedForeshadowing.hints.length === 0 ? (
-                <div className="text-sm text-ink-secondary text-center py-4">暂无提示</div>
+                <div className="text-xs text-ink-secondary text-center py-4">暂无提示</div>
               ) : (
                 <div className="space-y-2">
                   {editedForeshadowing.hints.map((hint, index) => (
@@ -270,7 +272,7 @@ export function ForeshadowingEditor({
                           <div className="text-xs font-medium text-brand-500 mb-1">
                             第{hint.chapter}章
                           </div>
-                          <div className="text-sm">{hint.content}</div>
+                          <div className="text-[13px] text-ink-primary">{hint.content}</div>
                         </div>
                         <Button
                           variant="ghost"
@@ -289,21 +291,19 @@ export function ForeshadowingEditor({
 
             {/* 添加提示 */}
             <div>
-              <h3 className="text-sm font-semibold mb-2">添加提示</h3>
+              <h3 className="text-xs font-semibold text-ink-secondary mb-2">添加提示</h3>
               <div className="space-y-2">
                 <Input
                   type="number"
                   placeholder="章节"
                   value={newHint.chapter}
                   onChange={(e) => setNewHint({ ...newHint, chapter: parseInt(e.target.value) || 1 })}
-                  className="text-sm"
                 />
                 <Textarea
                   placeholder="提示内容"
                   value={newHint.content}
                   onChange={(e) => setNewHint({ ...newHint, content: e.target.value })}
                   rows={3}
-                  className="text-sm"
                 />
                 <Button
                   onClick={handleAddHint}
@@ -323,27 +323,25 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 解决章节 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">解决章节</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">解决章节</label>
               <Input
                 type="number"
                 value={editedForeshadowing.resolved_at || ''}
                 onChange={(e) => handleFieldChange('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)}
                 onBlur={(e) => handleFieldBlur('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)}
                 placeholder="伏笔解决的章节"
-                className="text-sm"
               />
             </div>
 
             {/* 解决方式 */}
             <div>
-              <label className="text-xs text-ink-secondary mb-1 block">解决方式</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">解决方式</label>
               <Textarea
                 value={editedForeshadowing.resolution || ''}
                 onChange={(e) => handleFieldChange('resolution', e.target.value)}
                 onBlur={(e) => handleFieldBlur('resolution', e.target.value)}
                 rows={8}
                 placeholder="描述伏笔如何解决..."
-                className="text-sm"
               />
             </div>
 

@@ -20,6 +20,7 @@ import { OutlineDetail } from './pages/OutlineDetail'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
+import { FeedbackHost } from './components/ui/feedback'
 import { FileText } from 'lucide-react'
 
 function App() {
@@ -329,6 +330,8 @@ function App() {
     <div className="h-screen flex flex-col overflow-hidden bg-background">
       {/* Toast 提示容器 */}
       <ToastContainer />
+      {/* 命令式弹窗（confirm/prompt/message） */}
+      <FeedbackHost />
 
       {/* 自定义标题栏（标签页 + 用户菜单） */}
       <TabBar />

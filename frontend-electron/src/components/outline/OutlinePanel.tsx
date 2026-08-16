@@ -3,6 +3,7 @@ import { Plus, ChevronRight, ChevronDown, BookOpen, Circle, X, Trash2, Edit3 } f
 import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { outlineApi } from '@/api/world-bible.api'
+import { confirmDialog, promptDialog } from '@/components/ui/feedback'
 
 interface OutlinePanelProps {
   projectPath: string
@@ -90,7 +91,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }
 
   const handleCreateArc = async () => {
-    const title = prompt('篇章标题:')
+    const title = await promptDialog({ title: '新建篇章', placeholder: '篇章标题' })
     if (!title?.trim()) return
     const order = (outline?.arcs?.length || 0) + 1
     try {
@@ -102,7 +103,12 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }
 
   const handleDeleteArc = async (arcId: string, arcTitle: string) => {
-    if (!confirm(`确定删除篇章「${arcTitle}」及其所有情节点?`)) return
+    const ok = await confirmDialog({
+      title: '删除篇章',
+      message: `确定删除篇章「${arcTitle}」及其所有情节点？`,
+      danger: true,
+    })
+    if (!ok) return
     try {
       await outlineApi.deleteArc(projectPath, arcId)
       await loadOutline()
@@ -112,7 +118,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }
 
   const handleCreatePlotPoint = async (arcId: string) => {
-    const title = prompt('情节点标题:')
+    const title = await promptDialog({ title: '新建情节点', placeholder: '情节点标题' })
     if (!title?.trim()) return
     const arc = outline?.arcs?.find((a: any) => a.id === arcId)
     const order = (arc?.plot_points?.length || 0) + 1
@@ -130,7 +136,12 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
   }
 
   const handleDeletePlotPoint = async (plotPointId: string, plotTitle: string) => {
-    if (!confirm(`确定删除情节点「${plotTitle}」?`)) return
+    const ok = await confirmDialog({
+      title: '删除情节点',
+      message: `确定删除情节点「${plotTitle}」？`,
+      danger: true,
+    })
+    if (!ok) return
     try {
       await outlineApi.deletePlotPoint(projectPath, plotPointId)
       await loadOutline()
@@ -258,7 +269,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
                   <ChevronRight className="h-4 w-4 text-ink-tertiary" />
                 )}
               </button>
-              {renderTitle(arc.id, arc.title, '未命名篇章', 'font-medium text-xs flex-1')}
+              {renderTitle(arc.id, arc.title, '未命名篇章', 'font-medium text-[13px] flex-1')}
               <span className="text-[11px] text-ink-tertiary mr-1">
                 {arc.plot_points?.length || 0} 情节点
               </span>

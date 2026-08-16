@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { CharacterRelationship } from '@/api/character-relationship.api'
 import { updateCharacterRelationship, deleteCharacterRelationship } from '@/api/character-relationship.api'
+import { toast } from '@/stores/toast.store'
+import { confirmDialog } from '@/components/ui/feedback'
 
 interface EditRelationshipDialogProps {
   relationship: CharacterRelationship
@@ -42,7 +44,7 @@ export function EditRelationshipDialog({
     e.preventDefault()
 
     if (!relationshipLabel.trim()) {
-      alert('请输入关系标签')
+      toast.warning('请输入关系标签')
       return
     }
 
@@ -58,14 +60,20 @@ export function EditRelationshipDialog({
       onSuccess()
     } catch (error: any) {
       console.error('更新关系失败:', error)
-      alert(error.response?.data?.detail || '更新关系失败')
+      toast.error(error.response?.data?.detail || '更新关系失败')
     } finally {
       setSaving(false)
     }
   }
 
   const handleDelete = async () => {
-    if (!window.confirm('确定要删除这个关系吗？')) return
+    const ok = await confirmDialog({
+      title: '删除关系',
+      message: '确定要删除这个关系吗？删除后不可恢复。',
+      danger: true,
+      confirmText: '删除',
+    })
+    if (!ok) return
 
     try {
       setDeleting(true)
@@ -73,7 +81,7 @@ export function EditRelationshipDialog({
       onSuccess()
     } catch (error: any) {
       console.error('删除关系失败:', error)
-      alert(error.response?.data?.detail || '删除关系失败')
+      toast.error(error.response?.data?.detail || '删除关系失败')
     } finally {
       setDeleting(false)
     }
@@ -89,39 +97,39 @@ export function EditRelationshipDialog({
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl w-[500px] max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+      <div className="max-h-[90vh] w-[500px] overflow-y-auto rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
         {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b">
-          <h3 className="text-lg font-semibold">编辑角色关系</h3>
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-[15px] font-semibold leading-none tracking-tight text-ink-primary">编辑角色关系</h3>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600"
+            className="rounded-md text-ink-tertiary transition-colors hover:text-ink-primary"
           >
-            <X className="w-5 h-5" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* 表单 */}
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* 关系信息 */}
-          <div className="bg-gray-50 border border-gray-200 rounded-md p-3">
-            <p className="text-xs text-gray-600">
-              <span className="font-semibold">{relationship.source_character_name}</span>
+          <div className="rounded-md border border-line-1 bg-surface-2 p-3">
+            <p className="text-xs text-ink-secondary">
+              <span className="font-semibold text-ink-primary">{relationship.source_character_name}</span>
               {' → '}
-              <span className="font-semibold">{relationship.target_character_name}</span>
+              <span className="font-semibold text-ink-primary">{relationship.target_character_name}</span>
             </p>
           </div>
 
           {/* 关系类型 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系类型
             </label>
             <select
               value={relationshipType}
               onChange={(e) => handleTypeChange(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
             >
               {RELATIONSHIP_TYPES.map(type => (
                 <option key={type.value} value={type.value}>
@@ -133,8 +141,8 @@ export function EditRelationshipDialog({
 
           {/* 关系标签 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              关系标签 <span className="text-red-500">*</span>
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
+              关系标签 <span className="text-error">*</span>
             </label>
             <Input
               value={relationshipLabel}
@@ -148,7 +156,7 @@ export function EditRelationshipDialog({
                   key={example}
                   type="button"
                   onClick={() => setRelationshipLabel(example)}
-                  className="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded"
+                  className="rounded bg-surface-2 px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-surface-3 hover:text-ink-primary"
                 >
                   {example}
                 </button>
@@ -158,7 +166,7 @@ export function EditRelationshipDialog({
 
           {/* 关系描述 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系描述（可选）
             </label>
             <Textarea
@@ -171,7 +179,7 @@ export function EditRelationshipDialog({
 
           {/* 关系强度 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系强度: {strength}
             </label>
             <input
@@ -182,7 +190,7 @@ export function EditRelationshipDialog({
               onChange={(e) => setStrength(Number(e.target.value))}
               className="w-full"
             />
-            <div className="flex justify-between text-xs text-gray-500">
+            <div className="flex justify-between text-xs text-ink-tertiary">
               <span>弱</span>
               <span>强</span>
             </div>
@@ -195,23 +203,23 @@ export function EditRelationshipDialog({
               id="bidirectional"
               checked={isBidirectional}
               onChange={(e) => setIsBidirectional(e.target.checked)}
-              className="w-4 h-4"
+              className="h-4 w-4"
             />
-            <label htmlFor="bidirectional" className="text-sm text-gray-700">
+            <label htmlFor="bidirectional" className="text-[13px] text-ink-primary">
               双向关系（两个角色互相有这种关系）
             </label>
           </div>
 
           {/* 按钮 */}
-          <div className="flex justify-between pt-4">
+          <div className="flex justify-between pt-2">
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={handleDelete}
               disabled={deleting || saving}
-              className="text-red-600 hover:text-red-700 hover:bg-red-50"
+              className="text-error hover:bg-error/10 hover:text-error"
             >
-              <Trash2 className="w-4 h-4 mr-1" />
+              <Trash2 className="mr-1 h-4 w-4" />
               {deleting ? '删除中...' : '删除关系'}
             </Button>
             <div className="flex gap-2">

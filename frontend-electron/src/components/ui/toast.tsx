@@ -4,16 +4,22 @@ import { useToastStore } from '@/stores/toast.store'
 import type { Toast, ToastType } from '@/stores/toast.store'
 
 const ToastIcon = ({ type }: { type: ToastType }) => {
-  const iconClass = 'w-5 h-5'
+  const iconClass = 'w-5 h-5 shrink-0'
+  const colorMap: Record<ToastType, string> = {
+    success: 'text-[#34c759]',
+    error: 'text-[#ff3b30]',
+    warning: 'text-[#ff9500]',
+    info: 'text-[#0a84ff]',
+  }
   switch (type) {
     case 'success':
-      return <CheckCircle2 className={`${iconClass} text-green-500`} />
+      return <CheckCircle2 className={`${iconClass} ${colorMap.success}`} />
     case 'error':
-      return <XCircle className={`${iconClass} text-red-500`} />
+      return <XCircle className={`${iconClass} ${colorMap.error}`} />
     case 'warning':
-      return <AlertCircle className={`${iconClass} text-yellow-500`} />
+      return <AlertCircle className={`${iconClass} ${colorMap.warning}`} />
     case 'info':
-      return <Info className={`${iconClass} text-blue-500`} />
+      return <Info className={`${iconClass} ${colorMap.info}`} />
   }
 }
 
@@ -36,40 +42,24 @@ const ToastItem = ({ toast }: { toast: Toast }) => {
     }
   }, [toast.id, toast.duration, removeToast])
 
-  const bgColorMap: Record<ToastType, string> = {
-    success: 'bg-green-50 border-green-200',
-    error: 'bg-red-50 border-red-200',
-    warning: 'bg-yellow-50 border-yellow-200',
-    info: 'bg-blue-50 border-blue-200',
-  }
-  const bgColor = bgColorMap[toast.type]
-
-  const textColorMap: Record<ToastType, string> = {
-    success: 'text-green-800',
-    error: 'text-red-800',
-    warning: 'text-yellow-800',
-    info: 'text-blue-800',
-  }
-  const textColor = textColorMap[toast.type]
-
   return (
     <div
       className={`
-        ${bgColor} ${textColor}
-        border rounded-lg shadow-lg p-4 min-w-[300px] max-w-[500px]
+        bg-surface-1 border-line-1 text-ink-primary
+        border rounded-xl shadow-apple p-3.5 min-w-[280px] max-w-[420px]
         flex items-start gap-3
         transition-all duration-300 ease-in-out
         ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}
       `}
     >
       <ToastIcon type={toast.type} />
-      <div className="flex-1 text-sm font-medium">{toast.message}</div>
+      <div className="flex-1 text-[13px] font-medium leading-relaxed">{toast.message}</div>
       <button
         onClick={() => {
           setIsVisible(false)
           setTimeout(() => removeToast(toast.id), 300)
         }}
-        className="text-gray-400 hover:text-gray-600 transition-colors"
+        className="text-ink-tertiary hover:text-ink-primary transition-colors"
       >
         <X className="w-4 h-4" />
       </button>

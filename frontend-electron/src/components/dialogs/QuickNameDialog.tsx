@@ -174,8 +174,8 @@ export function QuickNameDialog({
                 onClick={() => handleCategoryChange(config.id)}
                 className={`w-full px-4 h-[32px] text-left rounded-lg transition-colors ${
                   selectedCategory === config.id
-                    ? 'bg-blue-50 text-blue-600 font-medium'
-                    : 'hover:bg-gray-100'
+                    ? 'bg-brand/10 text-brand font-medium'
+                    : 'hover:bg-surface-2'
                 }`}
               >
                 {config.name}
@@ -186,7 +186,7 @@ export function QuickNameDialog({
           <div className="flex-1 space-y-6 overflow-y-auto">
             {currentConfig.typeField && (
               <div className="space-y-2">
-                <label className="text-sm font-medium">{currentConfig.typeField.label}</label>
+                <label className="text-[13px] font-medium">{currentConfig.typeField.label}</label>
                 <div className="flex flex-wrap gap-2">
                   {currentConfig.typeField.options.map((option) => (
                     <button
@@ -194,8 +194,8 @@ export function QuickNameDialog({
                       onClick={() => updateField('type', option)}
                       className={`px-4 h-[32px] rounded-lg border transition-colors ${
                         fieldValues.type === option
-                          ? 'border-blue-500 bg-blue-50 text-blue-600'
-                          : 'border-gray-300 hover:border-gray-400'
+                          ? 'border-brand bg-brand/10 text-brand'
+                          : 'border-line-1 hover:border-line-2'
                       }`}
                     >
                       {option}
@@ -207,7 +207,7 @@ export function QuickNameDialog({
 
             {currentConfig.hasLocation && (
               <div className="space-y-2">
-                <label className="text-sm font-medium">位置</label>
+                <label className="text-[13px] font-medium">位置</label>
                 <div className="flex gap-2">
                   {COMMON_OPTIONS.locations.map((loc) => (
                     <button
@@ -215,8 +215,8 @@ export function QuickNameDialog({
                       onClick={() => updateField('location', loc)}
                       className={`px-4 h-[32px] rounded-lg border transition-colors ${
                         fieldValues.location === loc
-                          ? 'border-blue-500 bg-blue-50 text-blue-600'
-                          : 'border-gray-300 hover:border-gray-400'
+                          ? 'border-brand bg-brand/10 text-brand'
+                          : 'border-line-1 hover:border-line-2'
                       }`}
                     >
                       {loc}
@@ -228,7 +228,7 @@ export function QuickNameDialog({
 
             {currentConfig.hasGender && (
               <div className="space-y-2">
-                <label className="text-sm font-medium">性别</label>
+                <label className="text-[13px] font-medium">性别</label>
                 <div className="flex gap-2">
                   {COMMON_OPTIONS.genders.map((gender) => (
                     <button
@@ -236,8 +236,8 @@ export function QuickNameDialog({
                       onClick={() => updateField('gender', gender)}
                       className={`px-4 h-[32px] rounded-lg border transition-colors ${
                         fieldValues.gender === gender
-                          ? 'border-blue-500 bg-blue-50 text-blue-600'
-                          : 'border-gray-300 hover:border-gray-400'
+                          ? 'border-brand bg-brand/10 text-brand'
+                          : 'border-line-1 hover:border-line-2'
                       }`}
                     >
                       {gender}
@@ -249,7 +249,7 @@ export function QuickNameDialog({
 
             {currentConfig.hasWordCount && (
               <div className="space-y-2">
-                <label className="text-sm font-medium">字数</label>
+                <label className="text-[13px] font-medium">字数</label>
                 <div className="flex gap-2">
                   {COMMON_OPTIONS.wordCounts.map((count) => (
                     <button
@@ -257,8 +257,8 @@ export function QuickNameDialog({
                       onClick={() => updateField('wordCount', count)}
                       className={`px-4 h-[32px] rounded-lg border transition-colors ${
                         fieldValues.wordCount === count
-                          ? 'border-blue-500 bg-blue-50 text-blue-600'
-                          : 'border-gray-300 hover:border-gray-400'
+                          ? 'border-brand bg-brand/10 text-brand'
+                          : 'border-line-1 hover:border-line-2'
                       }`}
                     >
                       {count}
@@ -271,19 +271,19 @@ export function QuickNameDialog({
             {currentConfig.hasSurname && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">姓氏</label>
+                  <label className="text-[13px] font-medium">姓氏</label>
                   <div className="flex gap-2 text-xs">
                     {fieldValues.location === '中国' ? (
                       <>
                         <button 
                           onClick={() => handleRandomSurname('single')}
-                          className="text-blue-600 hover:underline"
+                          className="text-brand hover:underline"
                         >
                           单姓
                         </button>
                         <button 
                           onClick={() => handleRandomSurname('double')}
-                          className="text-blue-600 hover:underline"
+                          className="text-brand hover:underline"
                         >
                           复姓
                         </button>
@@ -291,7 +291,7 @@ export function QuickNameDialog({
                     ) : (
                       <button 
                         onClick={() => handleRandomSurname('single')}
-                        className="text-blue-600 hover:underline"
+                        className="text-brand hover:underline"
                       >
                         随机姓氏
                       </button>
@@ -304,9 +304,9 @@ export function QuickNameDialog({
                   value={fieldValues.surname}
                   onChange={(e) => updateField('surname', e.target.value)}
                   maxLength={20}
-                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40"
                 />
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-ink-secondary">
                   {fieldValues.surname.length} / {fieldValues.location === '中国' ? '8' : '20'}
                 </p>
               </div>
@@ -315,10 +315,10 @@ export function QuickNameDialog({
             {currentConfig.suffixField && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">{currentConfig.suffixField.label}</label>
+                  <label className="text-[13px] font-medium">{currentConfig.suffixField.label}</label>
                   <button 
                     onClick={handleRandomSuffix}
-                    className="text-xs text-blue-600 hover:underline"
+                    className="text-xs text-brand hover:underline"
                   >
                     随机
                   </button>
@@ -329,28 +329,28 @@ export function QuickNameDialog({
                   value={fieldValues.suffix}
                   onChange={(e) => updateField('suffix', e.target.value)}
                   maxLength={currentConfig.suffixField.maxLength}
-                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="w-full h-[32px] px-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40"
                 />
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-ink-secondary">
                   {fieldValues.suffix.length} / {currentConfig.suffixField.maxLength}
                 </p>
               </div>
             )}
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">取名灵感</label>
+              <label className="text-[13px] font-medium">取名灵感</label>
               <textarea
                 placeholder="选填，可输入一段具体要求，将为你取名灵感对应分类下的名字"
                 value={requirement}
                 onChange={(e) => setRequirement(e.target.value)}
                 maxLength={150}
                 rows={3}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 resize-none"
+                className="w-full px-3 py-2 border border-line-1 rounded-lg focus:outline-none focus:border-brand resize-none"
               />
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-ink-secondary">
                 输入内容仅用于即时响应，无在何AI训练，请守妙龄使用协议
               </p>
-              <p className="text-xs text-gray-500">{requirement.length} / 150</p>
+              <p className="text-xs text-ink-secondary">{requirement.length} / 150</p>
             </div>
 
             <Button
@@ -370,7 +370,7 @@ export function QuickNameDialog({
                   <span
                     key={index}
                     onClick={() => onSelectName(name)}
-                    className="cursor-pointer hover:text-blue-600 transition-colors whitespace-nowrap text-[15px] leading-relaxed"
+                    className="cursor-pointer hover:text-brand transition-colors whitespace-nowrap text-[15px] leading-relaxed"
                   >
                     {name}
                   </span>

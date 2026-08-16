@@ -172,11 +172,11 @@ export function VersionHistoryBar({ onPreviewContent, refreshKey }: VersionHisto
             {isMenuOpen && (
                 <div
                     ref={menuRef}
-                    className="absolute bottom-full left-0 mb-2 w-64 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden z-50"
+                    className="absolute bottom-full left-0 z-50 mb-2 w-64 overflow-hidden rounded-lg border border-line-1 bg-surface-1 shadow-apple"
                     style={{ maxHeight: '320px' }}
                 >
                     {/* 菜单头部 */}
-                    <div className="px-3 py-2 bg-gray-50 border-b border-gray-100 text-xs font-medium text-gray-500">
+                    <div className="border-b border-line-1 bg-surface-2 px-3 py-2 text-xs font-medium text-ink-secondary">
                         版本历史
                     </div>
 
@@ -186,21 +186,21 @@ export function VersionHistoryBar({ onPreviewContent, refreshKey }: VersionHisto
                         <button
                             onClick={handleBackToCurrent}
                             className={`
-                w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors
-                border-b border-gray-50
+                w-full flex items-center gap-3 px-3 py-2.5 text-left text-[13px] transition-colors
+                border-b border-line-1
                 ${activeVersion === null
-                                    ? 'bg-blue-50 text-blue-700'
-                                    : 'hover:bg-gray-50 text-gray-700'
+                                    ? 'bg-brand/10 text-brand'
+                                    : 'hover:bg-surface-2 text-ink-primary'
                                 }
               `}
                         >
-                            <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === null ? 'bg-blue-500' : 'bg-gray-300'}`} />
+                            <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === null ? 'bg-brand' : 'bg-ink-tertiary/40'}`} />
                             <div className="flex-1 min-w-0">
                                 <div className="font-medium">当前版本</div>
-                                <div className="text-xs text-gray-400">最新编辑内容</div>
+                                <div className="text-xs text-ink-tertiary">最新编辑内容</div>
                             </div>
                             {activeVersion === null && (
-                                <span className="text-xs text-blue-500">✓</span>
+                                <span className="text-xs text-brand">✓</span>
                             )}
                         </button>
 
@@ -213,28 +213,28 @@ export function VersionHistoryBar({ onPreviewContent, refreshKey }: VersionHisto
                                     onClick={() => handleSelectVersion(v.version)}
                                     disabled={isLoading}
                                     className={`
-                    w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors
-                    border-b border-gray-50 last:border-0
+                    w-full flex items-center gap-3 px-3 py-2.5 text-left text-[13px] transition-colors
+                    border-b border-line-1 last:border-0
                     ${activeVersion === v.version
-                                            ? 'bg-amber-50 text-amber-700'
-                                            : 'hover:bg-gray-50 text-gray-700'
+                                            ? 'bg-brand/10 text-brand'
+                                            : 'hover:bg-surface-2 text-ink-primary'
                                         }
                     ${isLoading ? 'opacity-50 cursor-wait' : ''}
                   `}
                                 >
-                                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === v.version ? 'bg-amber-500' : 'bg-gray-300'}`} />
+                                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === v.version ? 'bg-brand' : 'bg-ink-tertiary/40'}`} />
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-center gap-2">
                                             <span className="font-medium">v{v.version}</span>
                                             <span className={`text-xs ${src.color}`}>{src.text}</span>
                                         </div>
-                                        <div className="text-xs text-gray-400 flex items-center gap-2">
+                                        <div className="flex items-center gap-2 text-xs text-ink-tertiary">
                                             <span>{formatTime(v.timestamp)}</span>
                                             {v.word_count !== undefined && <span>{v.word_count.toLocaleString()} 字</span>}
                                         </div>
                                     </div>
                                     {activeVersion === v.version && (
-                                        <span className="text-xs text-amber-500">预览中</span>
+                                        <span className="text-xs text-brand">预览中</span>
                                     )}
                                 </button>
                             )

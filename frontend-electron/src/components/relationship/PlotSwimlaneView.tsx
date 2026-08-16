@@ -362,15 +362,15 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
     }
 
     return (
-        <div className="relative w-full h-full bg-gray-50">
+        <div className="relative w-full h-full bg-surface-1">
             {/* 事件详情面板 */}
             {selectedEvent && (
-                <div className="absolute top-4 right-4 w-80 bg-white rounded-lg shadow-lg p-4 z-20 border border-gray-200">
+                <div className="absolute top-4 right-4 z-20 w-80 rounded-xl border border-line-1 bg-surface-1 p-4 shadow-apple">
                     <div className="flex items-start justify-between mb-3">
-                        <h3 className="text-lg font-semibold text-gray-900">事件详情</h3>
+                        <h3 className="text-[15px] font-semibold text-ink-primary">事件详情</h3>
                         <button
                             onClick={() => setSelectedEvent(null)}
-                            className="text-gray-400 hover:text-gray-600"
+                            className="text-ink-tertiary transition-colors hover:text-ink-primary"
                         >
                             ✕
                         </button>
@@ -379,20 +379,20 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                     <div className="space-y-3">
                         {/* 事件摘要 */}
                         <div>
-                            <label className="text-xs font-medium text-gray-500 uppercase">摘要</label>
-                            <p className="mt-1 text-sm text-gray-900">{selectedEvent.summary}</p>
+                            <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">摘要</label>
+                            <p className="mt-1 text-[13px] text-ink-primary">{selectedEvent.summary}</p>
                         </div>
 
                         {/* 章节 */}
                         <div>
-                            <label className="text-xs font-medium text-gray-500 uppercase">章节</label>
-                            <p className="mt-1 text-sm text-gray-600">{selectedEvent.chapter_id}</p>
+                            <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">章节</label>
+                            <p className="mt-1 text-[13px] text-ink-secondary">{selectedEvent.chapter_id}</p>
                         </div>
 
                         {/* 冲突类型 */}
                         {selectedEvent.conflict && (
                             <div>
-                                <label className="text-xs font-medium text-gray-500 uppercase">冲突类型</label>
+                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">冲突类型</label>
                                 <div className="mt-1 flex items-center gap-2">
                                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium" style={{
                                         backgroundColor: getNodeColor(selectedEvent) + '20',
@@ -400,7 +400,7 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                                     }}>
                                         {selectedEvent.conflict}
                                     </span>
-                                    <span className="text-xs text-gray-500">
+                                    <span className="text-xs text-ink-secondary">
                                         强度: {selectedEvent.conflict_intensity}/10
                                     </span>
                                 </div>
@@ -410,10 +410,10 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                         {/* 标签 */}
                         {selectedEvent.tags && selectedEvent.tags.length > 0 && (
                             <div>
-                                <label className="text-xs font-medium text-gray-500 uppercase">标签</label>
+                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">标签</label>
                                 <div className="mt-1 flex flex-wrap gap-1">
                                     {selectedEvent.tags.map((tag, index) => (
-                                        <span key={index} className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800">
+                                        <span key={index} className="inline-flex items-center rounded bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand">
                                             {tag}
                                         </span>
                                     ))}
@@ -423,26 +423,26 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
 
                         {/* 事件ID */}
                         <div>
-                            <label className="text-xs font-medium text-gray-500 uppercase">事件ID</label>
-                            <p className="mt-1 text-xs text-gray-400 font-mono">{selectedEvent.id}</p>
+                            <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">事件ID</label>
+                            <p className="mt-1 font-mono text-xs text-ink-tertiary">{selectedEvent.id}</p>
                         </div>
                     </div>
                 </div>
             )}
 
             {loading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-75 z-10">
+                <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/75">
                     <div className="text-center">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
-                        <p className="text-gray-600">加载剧情逻辑图...</p>
+                        <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-brand"></div>
+                        <p className="text-ink-secondary">加载剧情逻辑图...</p>
                     </div>
                 </div>
             )}
 
             {error && (
-                <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-75 z-10">
-                    <div className="text-center text-red-500">
-                        <p className="text-lg font-semibold mb-2">加载失败</p>
+                <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/75">
+                    <div className="text-center text-error">
+                        <p className="text-[15px] font-semibold mb-2">加载失败</p>
                         <p>{error}</p>
                     </div>
                 </div>

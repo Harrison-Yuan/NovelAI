@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
 import { apiClient } from '@/api/client'
+import { toast } from '@/stores/toast.store'
 
 // 章节接口
 export interface Chapter {
@@ -300,7 +301,7 @@ export const useNovelStore = create<NovelState>()(
             }
           } catch (error) {
             console.error('创建章节失败:', error)
-            alert('创建章节失败，请重试')
+            toast.error('创建章节失败，请重试')
             return null
           }
 
@@ -331,7 +332,7 @@ export const useNovelStore = create<NovelState>()(
             console.log('📖 章节已删除', chapterId)
           } catch (error) {
             console.error('删除章节失败:', error)
-            alert('删除章节失败，请重试')
+            toast.error('删除章节失败，请重试')
             set((s) => {
               if (!s.currentNovel) return s
               return {

@@ -55,7 +55,7 @@ export function PreviewDialog() {
       <DialogContent className="max-w-3xl max-h-[80vh]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Bot className="h-6 w-6 text-blue-600" />
+            <Bot className="h-6 w-6 text-brand" />
             <span>Agent 建议的操作</span>
             <Badge variant="outline">{getOperationLabel(operation.type)}</Badge>
           </DialogTitle>
@@ -64,8 +64,8 @@ export function PreviewDialog() {
         <ScrollArea className="max-h-[60vh] pr-4">
           <div className="space-y-4">
             {/* 操作描述 */}
-            <div className="bg-blue-50 dark:bg-blue-950 p-4 rounded-lg">
-              <p className="text-sm text-blue-900 dark:text-blue-100">
+            <div className="bg-brand/10 dark:bg-brand/10 p-4 rounded-lg">
+              <p className="text-[13px] text-brand dark:text-brand-300">
                 {operation.description}
               </p>
             </div>
@@ -94,7 +94,7 @@ function VolumeChapterPreviewContent({ data }: { data: VolumeChapterPreview }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-400">
+      <div className="flex items-center gap-4 text-[13px] text-ink-secondary dark:text-ink-tertiary">
         <span className="flex items-center gap-1">
           <BookOpen className="h-4 w-4" />
           {data.volumes.length} 个卷
@@ -109,19 +109,19 @@ function VolumeChapterPreviewContent({ data }: { data: VolumeChapterPreview }) {
         {data.volumes.map((volume, volIdx) => (
           <div key={volIdx} className="border rounded-lg p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-blue-600" />
+              <BookOpen className="w-5 h-5 text-brand" />
               <h3 className="font-semibold text-lg">{volume.title}</h3>
               <Badge variant="secondary">{volume.chapters.length} 章</Badge>
             </div>
 
             <div className="pl-7 space-y-2">
               {volume.chapters.map((chapter, chIdx) => (
-                <div key={chIdx} className="flex items-start gap-2 text-sm">
-                  <FileText className="w-4 h-4 text-gray-400 mt-0.5" />
+                <div key={chIdx} className="flex items-start gap-2 text-[13px]">
+                  <FileText className="w-4 h-4 text-ink-tertiary mt-0.5" />
                   <div className="flex-1">
                     <div className="font-medium">{chapter.title}</div>
                     {chapter.content && (
-                      <div className="text-gray-500 text-xs mt-1 line-clamp-2">
+                      <div className="text-ink-secondary text-xs mt-1 line-clamp-2">
                         {chapter.content}
                       </div>
                     )}
@@ -141,8 +141,8 @@ function SingleVolumePreviewContent({ data }: { data: any }) {
   return (
     <div className="border rounded-lg p-4">
       <div className="flex items-center gap-2">
-        <Plus className="w-5 h-5 text-green-600" />
-        <BookOpen className="w-5 h-5 text-blue-600" />
+        <Plus className="w-5 h-5 text-success" />
+        <BookOpen className="w-5 h-5 text-brand" />
         <span className="font-semibold text-lg">{data.title}</span>
       </div>
     </div>
@@ -154,20 +154,20 @@ function SingleChapterPreviewContent({ data }: { data: any }) {
   return (
     <div className="border rounded-lg p-4 space-y-3">
       <div className="flex items-center gap-2">
-        <Plus className="w-5 h-5 text-green-600" />
-        <FileText className="w-5 h-5 text-gray-600" />
+        <Plus className="w-5 h-5 text-success" />
+        <FileText className="w-5 h-5 text-ink-secondary" />
         <span className="font-semibold">{data.title}</span>
       </div>
       
       {data.volume_title && (
-        <div className="text-sm text-gray-500">
+        <div className="text-[13px] text-ink-secondary">
           所属卷：{data.volume_title}
         </div>
       )}
 
       {data.content && (
-        <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded text-sm">
-          <div className="text-gray-500 mb-1">初始内容：</div>
+        <div className="bg-surface-2 dark:bg-surface-2 p-3 rounded text-[13px]">
+          <div className="text-ink-secondary mb-1">初始内容：</div>
           <div className="line-clamp-3">{data.content}</div>
         </div>
       )}
@@ -180,7 +180,7 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Edit className="w-5 h-5 text-orange-600" />
+        <Edit className="w-5 h-5 text-warning" />
         <span className="font-semibold">{data.chapter_title}</span>
         <Badge variant={data.mode === 'replace' ? 'destructive' : 'default'}>
           {data.mode === 'replace' ? '替换' : '追加'}
@@ -192,11 +192,11 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
         {/* 旧内容 */}
         {data.mode === 'replace' && data.old_content && (
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-sm text-red-600">
+            <div className="flex items-center gap-2 text-[13px] text-error">
               <Minus className="w-4 h-4" />
               <span>原内容</span>
             </div>
-            <div className="bg-red-50 dark:bg-red-950 p-3 rounded text-sm max-h-60 overflow-y-auto">
+            <div className="bg-error/10 dark:bg-error/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
               <pre className="whitespace-pre-wrap font-mono text-xs">
                 {data.old_content}
               </pre>
@@ -206,11 +206,11 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
 
         {/* 新内容 */}
         <div className={`space-y-2 ${data.mode === 'replace' ? '' : 'col-span-2'}`}>
-          <div className="flex items-center gap-2 text-sm text-green-600">
+          <div className="flex items-center gap-2 text-[13px] text-success">
             <Plus className="w-4 h-4" />
             <span>{data.mode === 'replace' ? '新内容' : '追加内容'}</span>
           </div>
-          <div className="bg-green-50 dark:bg-green-950 p-3 rounded text-sm max-h-60 overflow-y-auto">
+          <div className="bg-success/10 dark:bg-success/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
             <pre className="whitespace-pre-wrap font-mono text-xs">
               {data.new_content}
             </pre>
@@ -219,7 +219,7 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
       </div>
 
       {/* 字数统计 */}
-      <div className="flex items-center gap-4 text-sm text-gray-600">
+      <div className="flex items-center gap-4 text-[13px] text-ink-secondary">
         {data.mode === 'replace' && (
           <>
             <span>原字数: {data.old_content?.length || 0}</span>
@@ -235,8 +235,8 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
 // 默认预览
 function DefaultPreviewContent({ data }: { data: any }) {
   return (
-    <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded">
-      <pre className="text-sm whitespace-pre-wrap">
+    <div className="bg-surface-2 dark:bg-surface-2 p-4 rounded">
+      <pre className="text-[13px] whitespace-pre-wrap">
         {JSON.stringify(data, null, 2)}
       </pre>
     </div>

@@ -214,7 +214,7 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
     <div className="h-full w-full flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]">
       {/* 头部 */}
       <div className="px-3 pt-3 pb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-ink-primary">圈子</h3>
+        <h3 className="text-[13px] font-semibold text-ink-primary">圈子</h3>
         <div className="flex items-center gap-1">
           <button
             onClick={() => loadPosts()}
@@ -279,7 +279,7 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
         <div className="px-3 py-2.5 space-y-2">
           {/* 发帖表单 */}
           {showComposer && (
-            <div className="bg-white rounded-xl border border-line-1 shadow-apple p-3 space-y-2 animate-fade-in">
+            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl border border-line-1 shadow-apple p-3 space-y-2 animate-fade-in">
               <div className="flex items-center gap-1.5">
                 {(['chat', 'feedback', 'suggestion'] as CommunityCategory[]).map((c) => (
                   <button
@@ -403,7 +403,7 @@ function PostCard({
   const needClamp = post.content.length > 140
 
   return (
-    <div className="bg-white rounded-xl border border-line-1 shadow-sm hover:shadow-apple hover:border-line-2 transition-all px-3 py-2.5 space-y-1.5 animate-fade-in">
+    <div className="bg-white dark:bg-[#1c1c1e] rounded-xl border border-line-1 shadow-sm hover:shadow-apple hover:border-line-2 transition-all px-3 py-2.5 space-y-1.5 animate-fade-in">
       {/* 头部一行：头像 + 作者 + 分类 + 状态 + 时间 */}
       <div className="flex items-center gap-1.5 min-w-0">
         <Avatar name={post.author.name} id={post.author.id} />
@@ -422,7 +422,7 @@ function PostCard({
       </div>
 
       {/* 标题 + 内容（默认最多两行，点击展开） */}
-      <div className="text-[13px] font-semibold text-ink-primary leading-snug break-words">
+      <div className="text-[13px] font-medium text-ink-primary leading-snug break-words">
         {post.title}
       </div>
       <button

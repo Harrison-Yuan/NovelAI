@@ -88,12 +88,12 @@ export function SessionHistoryDialog({
                     {/* 新建对话按钮 */}
                     <button
                         onClick={handleNewSession}
-                        className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-gray-300 hover:border-blue-500 hover:bg-blue-50 transition-colors group"
+                        className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-line-1 hover:border-brand hover:bg-brand/10 transition-colors group"
                     >
-                        <div className="flex items-center justify-center w-10 h-10 rounded-full bg-blue-100 group-hover:bg-blue-200 transition-colors">
-                            <Plus className="h-5 w-5 text-blue-600" />
+                        <div className="flex items-center justify-center w-10 h-10 rounded-full bg-brand/15 group-hover:bg-brand/20 transition-colors">
+                            <Plus className="h-5 w-5 text-brand" />
                         </div>
-                        <span className="text-sm font-medium text-gray-700 group-hover:text-blue-700">
+                        <span className="text-sm font-medium text-ink-primary group-hover:text-brand">
                             新建对话
                         </span>
                     </button>
@@ -101,11 +101,11 @@ export function SessionHistoryDialog({
                     {/* 会话列表 */}
                     <div className="max-h-[400px] overflow-y-auto space-y-2">
                         {loading ? (
-                            <div className="text-center py-8 text-sm text-gray-500">
+                            <div className="text-center py-8 text-[13px] text-ink-secondary">
                                 加载中...
                             </div>
                         ) : sessions.length === 0 ? (
-                            <div className="text-center py-8 text-sm text-gray-500">
+                            <div className="text-center py-8 text-[13px] text-ink-secondary">
                                 暂无历史对话
                             </div>
                         ) : (
@@ -116,22 +116,22 @@ export function SessionHistoryDialog({
                                     className={cn(
                                         "w-full flex items-start gap-3 px-4 py-3 rounded-lg border transition-all text-left",
                                         session.session_id === currentSessionId
-                                            ? "border-blue-500 bg-blue-50"
-                                            : "border-gray-200 hover:border-gray-300 hover:bg-gray-50"
+                                            ? "border-brand bg-brand/10"
+                                            : "border-line-1 hover:border-line-2 hover:bg-surface-2"
                                     )}
                                 >
                                     {/* 图标 */}
                                     <div className={cn(
                                         "flex items-center justify-center w-10 h-10 rounded-full flex-shrink-0",
                                         session.session_id === currentSessionId
-                                            ? "bg-blue-100"
-                                            : "bg-gray-100"
+                                            ? "bg-brand/15"
+                                            : "bg-surface-2"
                                     )}>
                                         <MessageSquare className={cn(
                                             "h-5 w-5",
                                             session.session_id === currentSessionId
-                                                ? "text-blue-600"
-                                                : "text-gray-600"
+                                                ? "text-brand"
+                                                : "text-ink-secondary"
                                         )} />
                                     </div>
 
@@ -141,16 +141,16 @@ export function SessionHistoryDialog({
                                             <h3 className={cn(
                                                 "text-sm font-medium truncate",
                                                 session.session_id === currentSessionId
-                                                    ? "text-blue-900"
-                                                    : "text-gray-900"
+                                                    ? "text-brand"
+                                                    : "text-ink-primary"
                                             )}>
                                                 {session.title || "新对话"}
                                             </h3>
                                             {session.session_id === currentSessionId && (
-                                                <div className="h-2 w-2 rounded-full bg-blue-500 flex-shrink-0" />
+                                                <div className="h-2 w-2 rounded-full bg-brand flex-shrink-0" />
                                             )}
                                         </div>
-                                        <div className="flex items-center gap-2 text-xs text-gray-500">
+                                        <div className="flex items-center gap-2 text-xs text-ink-secondary">
                                             <Clock className="h-3 w-3" />
                                             <span>{formatTime(session.updated_at)}</span>
                                             <span>·</span>

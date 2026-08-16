@@ -51,7 +51,7 @@ export function FindReplaceDialog({
         <div className="space-y-4 py-4">
           {/* 查找输入框 */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">查找</label>
+            <label className="text-[13px] font-medium">查找</label>
             <div className="relative">
               <input
                 type="text"
@@ -64,7 +64,7 @@ export function FindReplaceDialog({
                     handleFind()
                   }
                 }}
-                className="w-full px-3 py-2 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                className="w-full px-3 py-2 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40"
               />
               <Button
                 variant="ghost"
@@ -75,15 +75,15 @@ export function FindReplaceDialog({
                 <Search className="h-4 w-4" />
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-ink-secondary">
               搜索全部{' '}
-              <span className="text-blue-600 cursor-pointer hover:underline">搜索全部</span>
+              <span className="text-brand cursor-pointer hover:underline">搜索全部</span>
             </p>
           </div>
 
           {/* 替换输入框 */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">替换</label>
+            <label className="text-[13px] font-medium">替换</label>
             <input
               type="text"
               placeholder="输入替换词"
@@ -95,7 +95,7 @@ export function FindReplaceDialog({
                   handleReplace()
                 }
               }}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40"
             />
           </div>
 

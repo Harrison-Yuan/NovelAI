@@ -89,20 +89,20 @@ export function SettingEditPanel({
         <div className="p-4 space-y-4">
           {/* 设定名称 */}
           <div>
-            <label className="block text-xs font-medium text-ink-primary mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1.5">
               设定名称
             </label>
             <Input
               value={editedSetting.name}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => handleFieldChange('name', e.target.value)}
               placeholder="输入设定名称..."
-              className="h-8 text-xs"
+              className="h-8 text-[13px]"
             />
           </div>
 
           {/* 设定内容 */}
           <div>
-            <label className="block text-xs font-medium text-ink-primary mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1.5">
               设定内容
             </label>
             <Textarea
@@ -110,13 +110,13 @@ export function SettingEditPanel({
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleFieldChange('content', e.target.value)}
               placeholder="输入设定内容..."
               rows={8}
-              className="font-mono text-xs"
+              className="font-mono text-[13px]"
             />
           </div>
 
           {/* 出现章节 */}
           <div>
-            <label className="block text-xs font-medium text-ink-primary mb-1">
+            <label className="block text-xs font-medium text-ink-primary mb-1.5">
               <BookOpen className="w-3.5 h-3.5 inline-block mr-1" />
               出现章节
             </label>
@@ -128,7 +128,7 @@ export function SettingEditPanel({
           {/* 重要性 */}
           {editedSetting.importance && (
             <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1">
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
                 重要性
               </label>
               <div className="text-xs text-ink-secondary">

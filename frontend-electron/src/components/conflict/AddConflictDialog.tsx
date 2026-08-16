@@ -12,10 +12,10 @@ interface AddConflictDialogProps {
 
 export function AddConflictDialog({ onClose }: AddConflictDialogProps) {
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 max-w-md w-full">
-        <h3 className="text-lg font-semibold mb-4">新建矛盾</h3>
-        <p className="text-sm text-gray-500 mb-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+      <div className="w-full max-w-md rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
+        <h3 className="mb-4 text-[15px] font-semibold leading-none tracking-tight text-ink-primary">新建矛盾</h3>
+        <p className="mb-4 text-[13px] text-ink-secondary">
           新建矛盾功能开发中...
         </p>
         <div className="flex justify-end">

@@ -176,8 +176,8 @@ export function VersionHistoryDialog({
             className={cn(
               'px-4 py-2 text-sm font-medium border-b-2 transition-colors',
               activeTab === 'versions'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-ink-secondary hover:text-ink-primary'
             )}
             onClick={() => setActiveTab('versions')}
           >
@@ -188,8 +188,8 @@ export function VersionHistoryDialog({
             className={cn(
               'px-4 py-2 text-sm font-medium border-b-2 transition-colors',
               activeTab === 'savepoints'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-ink-secondary hover:text-ink-primary'
             )}
             onClick={() => setActiveTab('savepoints')}
           >
@@ -204,41 +204,41 @@ export function VersionHistoryDialog({
             <div className="space-y-2 py-4">
               {loading ? (
                 <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  <Loader2 className="h-6 w-6 animate-spin text-ink-secondary" />
                 </div>
               ) : versions.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
+                <div className="text-center py-8 text-ink-secondary">
                   暂无版本历史
                 </div>
               ) : (
                 versions.map((version, index) => (
                   <div
                     key={version.checkpoint_id}
-                    className="flex items-center gap-3 p-3 rounded-lg border hover:bg-muted/50 transition-colors"
+                    className="flex items-center gap-3 p-3 rounded-lg border hover:bg-surface-2/60 transition-colors"
                   >
                     <div className="flex-shrink-0">
                       {version.is_savepoint ? (
-                        <Bookmark className="h-5 w-5 text-yellow-600" />
+                        <Bookmark className="h-5 w-5 text-warning" />
                       ) : (
-                        <Clock className="h-5 w-5 text-muted-foreground" />
+                        <Clock className="h-5 w-5 text-ink-secondary" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">
+                        <span className="text-[13px] font-medium">
                           版本 #{versions.length - index}
                         </span>
                         {version.is_savepoint && (
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-800">
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-warning/10 text-warning">
                             保存点
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-muted-foreground">
+                      <div className="text-xs text-ink-secondary">
                         {formatTime(version.created_at)}
                       </div>
                       {version.metadata.savepoint && (
-                        <div className="text-xs text-muted-foreground mt-1">
+                        <div className="text-xs text-ink-secondary mt-1">
                           {version.metadata.savepoint}
                         </div>
                       )}
@@ -260,8 +260,8 @@ export function VersionHistoryDialog({
           {activeTab === 'savepoints' && (
             <div className="space-y-4 py-4">
               {/* 创建保存点表单 */}
-              <div className="p-4 rounded-lg border bg-muted/30">
-                <h4 className="text-sm font-medium mb-3">创建新保存点</h4>
+              <div className="p-4 rounded-lg border bg-surface-2/60">
+                <h4 className="text-[13px] font-medium mb-3">创建新保存点</h4>
                 <div className="space-y-3">
                   <div>
                     <Label htmlFor="savepoint-name" className="text-xs">
@@ -310,24 +310,24 @@ export function VersionHistoryDialog({
               {/* 保存点列表 */}
               <div className="space-y-2">
                 {savepoints.length === 0 ? (
-                  <div className="text-center py-8 text-muted-foreground text-sm">
+                  <div className="text-center py-8 text-ink-secondary text-[13px]">
                     暂无保存点
                   </div>
                 ) : (
                   savepoints.map((savepoint) => (
                     <div
                       key={savepoint.checkpoint_id}
-                      className="flex items-center gap-3 p-3 rounded-lg border hover:bg-muted/50 transition-colors"
+                      className="flex items-center gap-3 p-3 rounded-lg border hover:bg-surface-2/60 transition-colors"
                     >
-                      <Bookmark className="h-5 w-5 text-yellow-600 flex-shrink-0" />
+                      <Bookmark className="h-5 w-5 text-warning flex-shrink-0" />
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium">{savepoint.name}</div>
+                        <div className="text-[13px] font-medium">{savepoint.name}</div>
                         {savepoint.description && (
-                          <div className="text-xs text-muted-foreground mt-0.5">
+                          <div className="text-xs text-ink-secondary mt-0.5">
                             {savepoint.description}
                           </div>
                         )}
-                        <div className="text-xs text-muted-foreground mt-1">
+                        <div className="text-xs text-ink-secondary mt-1">
                           {formatTime(savepoint.created_at)}
                         </div>
                       </div>

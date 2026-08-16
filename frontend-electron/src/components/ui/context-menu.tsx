@@ -46,14 +46,14 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   return (
     <div
       ref={menuRef}
-      className="fixed bg-white rounded-md shadow-lg border border-gray-200 py-1 z-50 min-w-[120px]"
+      className="fixed bg-surface-1 rounded-lg shadow-apple border border-line-1 py-1 z-50 min-w-[150px] animate-in fade-in-80 zoom-in-95"
       style={{ left: x, top: y }}
     >
       {items.map((item, index) => (
         <button
           key={index}
-          className={`w-full px-3 py-1.5 text-left text-sm hover:bg-gray-100 flex items-center gap-2 ${
-            item.danger ? 'text-red-600' : 'text-gray-700'
+          className={`w-full px-3 py-1.5 text-left text-[13px] hover:bg-surface-2 flex items-center gap-2 transition-colors ${
+            item.danger ? 'text-error' : 'text-ink-primary'
           }`}
           onClick={() => {
             item.onClick()

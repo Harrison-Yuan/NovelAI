@@ -193,7 +193,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                         }`}
                       >
                         <div className="flex items-start justify-between mb-1">
-                          <span className="font-medium text-xs text-ink-primary line-clamp-1">
+                          <span className="text-[13px] font-medium text-ink-primary line-clamp-1">
                             {conflict.name}
                           </span>
                           <span className="text-[11px] px-1.5 py-0.5 bg-surface-3 text-ink-secondary rounded">

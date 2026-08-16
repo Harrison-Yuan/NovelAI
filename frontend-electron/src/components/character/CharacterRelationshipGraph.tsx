@@ -28,6 +28,7 @@ import {
 } from '@/api/character-relationship.api'
 import { AddRelationshipDialog } from './AddRelationshipDialog'
 import { EditRelationshipDialog } from './EditRelationshipDialog'
+import { toast } from '@/stores/toast.store'
 
 interface CharacterRelationshipGraphProps {
   workId: string
@@ -490,7 +491,7 @@ export function CharacterRelationshipGraph({
       const flowElement = document.querySelector('.react-flow') as HTMLElement
       if (!flowElement) {
         console.error('找不到 React Flow 元素')
-        alert('无法找到关系图元素')
+        toast.error('无法找到关系图元素')
         return
       }
 
@@ -505,7 +506,7 @@ export function CharacterRelationshipGraph({
       const viewport = flowElement.querySelector('.react-flow__viewport') as HTMLElement
       if (!viewport) {
         console.error('找不到 viewport 元素')
-        alert('无法找到关系图视口')
+        toast.error('无法找到关系图视口')
         return
       }
 
@@ -543,7 +544,7 @@ export function CharacterRelationshipGraph({
       const ctx = croppedCanvas.getContext('2d')
       if (!ctx) {
         console.error('无法获取 canvas context')
-        alert('Canvas 创建失败')
+        toast.error('Canvas 创建失败')
         return
       }
 
@@ -574,7 +575,7 @@ export function CharacterRelationshipGraph({
       croppedCanvas.toBlob((blob: Blob | null) => {
         if (!blob) {
           console.error('无法生成 PNG blob')
-          alert('PNG 生成失败')
+          toast.error('PNG 生成失败')
           return
         }
         const pngUrl = URL.createObjectURL(blob)
@@ -591,7 +592,7 @@ export function CharacterRelationshipGraph({
       setShowDownloadMenu(false)
     } catch (error) {
       console.error('PNG 下载失败:', error)
-      alert('PNG 下载失败: ' + (error as Error).message)
+      toast.error('PNG 下载失败: ' + (error as Error).message)
     }
   }, [nodes])
 
@@ -653,7 +654,7 @@ export function CharacterRelationshipGraph({
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center h-full">
-        <div className="text-sm text-gray-500 mb-4">加载中...</div>
+        <div className="text-[13px] text-ink-secondary mb-4">加载中...</div>
       </div>
     )
   }
@@ -661,8 +662,8 @@ export function CharacterRelationshipGraph({
   if (characters.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full">
-        <div className="text-sm text-gray-500 mb-4">还没有创建角色</div>
-        <p className="text-xs text-gray-400">请先在角色面板创建角色</p>
+        <div className="text-[13px] text-ink-secondary mb-4">还没有创建角色</div>
+        <p className="text-xs text-ink-tertiary">请先在角色面板创建角色</p>
       </div>
     )
   }
@@ -690,9 +691,9 @@ export function CharacterRelationshipGraph({
         <Button
           size="sm"
           onClick={() => setShowAddDialog(true)}
-          className="bg-white shadow-md hover:bg-gray-50"
+          className="bg-surface-1 shadow-md hover:bg-surface-2"
         >
-          <Plus className="w-4 h-4 mr-1" />
+          <Plus className="mr-1 h-4 w-4" />
           添加关系
         </Button>
         
@@ -700,7 +701,7 @@ export function CharacterRelationshipGraph({
         <select
           value={layoutType}
           onChange={(e) => setLayoutType(e.target.value as any)}
-          className="px-3 py-1 text-sm border border-gray-300 rounded-md bg-white shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="rounded-md border border-line-1 bg-surface-1 px-3 py-1 text-[13px] text-ink-primary shadow-md focus:outline-none focus:ring-2 focus:ring-brand/40"
           title="选择布局方式以优化关系展示"
         >
           <option value="circle">圆形布局（推荐）</option>
@@ -715,26 +716,26 @@ export function CharacterRelationshipGraph({
             size="sm"
             variant="outline"
             onClick={() => setShowDownloadMenu(!showDownloadMenu)}
-            className="bg-white shadow-md"
+            className="bg-surface-1 shadow-md"
           >
-            <Download className="w-4 h-4 mr-1" />
+            <Download className="mr-1 h-4 w-4" />
             下载
           </Button>
           
           {showDownloadMenu && (
-            <div className="absolute top-full left-0 mt-1 bg-white shadow-lg rounded-lg border border-gray-200 py-1 z-50 min-w-[120px]">
+            <div className="absolute top-full left-0 z-50 mt-1 min-w-[120px] rounded-lg border border-line-1 bg-surface-1 py-1 shadow-apple">
               <button
-                className="w-full px-3 py-2 text-sm text-left hover:bg-gray-50 flex items-center gap-2"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-ink-primary transition-colors hover:bg-surface-2"
                 onClick={downloadAsSVG}
               >
-                <Download className="w-4 h-4" />
+                <Download className="h-4 w-4" />
                 下载 SVG
               </button>
               <button
-                className="w-full px-3 py-2 text-sm text-left hover:bg-gray-50 flex items-center gap-2"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-ink-primary transition-colors hover:bg-surface-2"
                 onClick={downloadAsPNG}
               >
-                <Download className="w-4 h-4" />
+                <Download className="h-4 w-4" />
                 下载 PNG
               </button>
             </div>
@@ -743,8 +744,8 @@ export function CharacterRelationshipGraph({
       </div>
 
       {/* 图例 */}
-      <div className="absolute top-4 right-4 z-10 bg-white shadow-md rounded-lg p-3 max-w-xs">
-        <div className="text-xs font-semibold mb-2">关系类型</div>
+      <div className="absolute top-4 right-4 z-10 max-w-xs rounded-lg border border-line-1 bg-surface-1 p-3 shadow-apple">
+        <div className="mb-2 text-xs font-semibold text-ink-primary">关系类型</div>
         <div className="space-y-1 mb-3">
           {Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => (
             <div key={type} className="flex items-center gap-2">

@@ -353,14 +353,14 @@ export function ChatPanel() {
   }
 
   return (
-    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full">
+    <div className="w-full bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
-      <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
+      <div className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-line-1">
         <div className="flex items-center gap-2">
           <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
             <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="text-sm font-semibold">妙笔生花</span>
+          <span className="text-[13px] font-semibold text-ink-primary">妙笔生花</span>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -441,16 +441,16 @@ export function ChatPanel() {
               </p>
             </div>
             <div className="grid grid-cols-1 gap-2 w-full max-w-sm text-xs">
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
-                <Lightbulb className="h-3.5 w-3.5 text-yellow-500" />
+              <button className="px-3 py-2 rounded-lg border border-line-1 bg-surface-1 hover:bg-surface-2 text-left suggestion-button flex items-center gap-2 transition-colors">
+                <Lightbulb className="h-3.5 w-3.5 text-warning" />
                 帮我优化选中的文本
               </button>
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
-                <Wand2 className="h-3.5 w-3.5 text-purple-500" />
+              <button className="px-3 py-2 rounded-lg border border-line-1 bg-surface-1 hover:bg-surface-2 text-left suggestion-button flex items-center gap-2 transition-colors">
+                <Wand2 className="h-3.5 w-3.5 text-brand-500" />
                 生成一段场景描写
               </button>
-              <button className="px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted text-left suggestion-button flex items-center gap-2">
-                <Users className="h-3.5 w-3.5 text-blue-500" />
+              <button className="px-3 py-2 rounded-lg border border-line-1 bg-surface-1 hover:bg-surface-2 text-left suggestion-button flex items-center gap-2 transition-colors">
+                <Users className="h-3.5 w-3.5 text-info" />
                 设计一个角色
               </button>
             </div>
@@ -464,7 +464,7 @@ export function ChatPanel() {
               >
                 {message.role === 'user' ? (
                   /* 用户消息 - Cursor 风格 */
-                  <div className="max-w-[85%] bg-blue-600 text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
+                  <div className="max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
                     <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
                       {message.content}
                     </div>
@@ -485,7 +485,7 @@ export function ChatPanel() {
       </div>
 
       {/* 输入框 - Cursor 风格 */}
-      <div className="border-t bg-background p-3">
+      <div className="border-t border-line-1 p-3">
         <div className="flex items-center gap-2">
           <textarea
             ref={textareaRef}
@@ -493,7 +493,7 @@ export function ChatPanel() {
             onChange={(e) => setCurrentInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask AI anything... (⏎ to send)"
-            className="flex-1 min-h-[44px] max-h-[200px] resize-none rounded-xl border bg-muted/30 px-4 py-3 text-[13px] placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-transparent transition-all chat-textarea"
+            className="flex-1 min-h-[44px] max-h-[200px] resize-none rounded-xl border border-line-1 bg-surface-1 px-4 py-3 text-[13px] placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-transparent transition-all chat-textarea"
             disabled={isStreaming}
             rows={1}
           />
@@ -503,7 +503,7 @@ export function ChatPanel() {
               onClick={handleCancel}
               disabled={isCancelling}
               size="icon"
-              className="h-10 w-10 rounded-lg transition-all bg-transparent hover:bg-red-50 text-red-600 flex-shrink-0"
+              className="h-10 w-10 rounded-lg transition-all bg-transparent hover:bg-error/10 text-error flex-shrink-0"
               title="取消"
             >
               {isCancelling ? (
@@ -520,8 +520,8 @@ export function ChatPanel() {
               className={cn(
                 'h-10 w-10 rounded-lg transition-all chat-button flex-shrink-0',
                 currentInput.trim()
-                  ? 'bg-transparent hover:bg-blue-50 text-blue-600'
-                  : 'bg-transparent text-gray-400'
+                  ? 'bg-transparent hover:bg-brand/10 text-brand'
+                  : 'bg-transparent text-ink-tertiary'
               )}
               title="发送"
             >
@@ -529,14 +529,14 @@ export function ChatPanel() {
             </Button>
           )}
         </div>
-        <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground/60">
+        <div className="mt-2 flex items-center justify-between text-[10px] text-ink-tertiary">
           <span>⇧⏎ for new line</span>
           <div className="flex items-center gap-2">
             <span className="text-[10px]">Model:</span>
             <select
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value as 'deepseek' | 'gpt-4o')}
-              className="text-[10px] bg-muted/50 border border-muted-foreground/20 rounded px-2 py-0.5 cursor-pointer hover:bg-muted transition-colors"
+              className="text-[10px] bg-surface-1 border border-line-1 rounded px-2 py-0.5 cursor-pointer hover:bg-surface-2 transition-colors"
               disabled={isStreaming}
             >
               <option value="deepseek">DeepSeek</option>

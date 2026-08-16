@@ -4,6 +4,7 @@
  */
 
 import { AxiosError } from 'axios'
+import { toast } from '@/stores/toast.store'
 
 interface ApiErrorResponse {
   success: false
@@ -82,13 +83,13 @@ export function getErrorMessage(error: unknown): string {
 }
 
 /**
- * 显示错误消息（使用 alert）
+ * 显示错误消息（使用统一 Toast）
  * @param error 错误对象
  * @param defaultMessage 默认消息（可选）
  */
 export function showError(error: unknown, defaultMessage?: string) {
   const message = getErrorMessage(error)
-  alert(defaultMessage ? `${defaultMessage}: ${message}` : message)
+  toast.error(defaultMessage ? `${defaultMessage}: ${message}` : message)
 }
 
 /**

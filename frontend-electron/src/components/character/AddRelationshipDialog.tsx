@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { Character } from './CharacterPanel'
 import { createCharacterRelationship } from '@/api/character-relationship.api'
+import { toast } from '@/stores/toast.store'
 
 interface AddRelationshipDialogProps {
   workId: string
@@ -47,17 +48,17 @@ export function AddRelationshipDialog({
     e.preventDefault()
 
     if (!sourceCharacterId || !targetCharacterId) {
-      alert('请选择角色')
+      toast.warning('请选择角色')
       return
     }
 
     if (sourceCharacterId === targetCharacterId) {
-      alert('不能选择相同的角色')
+      toast.warning('不能选择相同的角色')
       return
     }
 
     if (!relationshipLabel.trim()) {
-      alert('请输入关系标签')
+      toast.warning('请输入关系标签')
       return
     }
 
@@ -76,7 +77,7 @@ export function AddRelationshipDialog({
       onSuccess()
     } catch (error: any) {
       console.error('创建关系失败:', error)
-      alert(error.response?.data?.detail || '创建关系失败')
+      toast.error(error.response?.data?.detail || '创建关系失败')
     } finally {
       setSaving(false)
     }
@@ -92,39 +93,39 @@ export function AddRelationshipDialog({
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl w-[500px] max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+      <div className="max-h-[90vh] w-[500px] overflow-y-auto rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
         {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b">
-          <h3 className="text-lg font-semibold">添加角色关系</h3>
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-[15px] font-semibold leading-none tracking-tight text-ink-primary">添加角色关系</h3>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600"
+            className="rounded-md text-ink-tertiary transition-colors hover:text-ink-primary"
           >
-            <X className="w-5 h-5" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* 表单 */}
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* 提示信息 */}
           {defaultSourceCharacterId && (
-            <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
-              <p className="text-xs text-blue-700">
-                已选择 <span className="font-semibold">{characters.find(c => c.id === defaultSourceCharacterId)?.name}</span> 作为源角色
+            <div className="rounded-md border border-line-1 bg-surface-2 p-3">
+              <p className="text-xs text-ink-secondary">
+                已选择 <span className="font-semibold text-ink-primary">{characters.find(c => c.id === defaultSourceCharacterId)?.name}</span> 作为源角色
               </p>
             </div>
           )}
           
           {/* 源角色 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               源角色
             </label>
             <select
               value={sourceCharacterId}
               onChange={(e) => setSourceCharacterId(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
               required
             >
               <option value="">请选择角色</option>
@@ -138,13 +139,13 @@ export function AddRelationshipDialog({
 
           {/* 目标角色 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               目标角色
             </label>
             <select
               value={targetCharacterId}
               onChange={(e) => setTargetCharacterId(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
               required
             >
               <option value="">请选择角色</option>
@@ -158,13 +159,13 @@ export function AddRelationshipDialog({
 
           {/* 关系类型 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系类型
             </label>
             <select
               value={relationshipType}
               onChange={(e) => handleTypeChange(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
             >
               {RELATIONSHIP_TYPES.map(type => (
                 <option key={type.value} value={type.value}>
@@ -176,8 +177,8 @@ export function AddRelationshipDialog({
 
           {/* 关系标签 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              关系标签 <span className="text-red-500">*</span>
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
+              关系标签 <span className="text-error">*</span>
             </label>
             <Input
               value={relationshipLabel}
@@ -191,7 +192,7 @@ export function AddRelationshipDialog({
                   key={example}
                   type="button"
                   onClick={() => setRelationshipLabel(example)}
-                  className="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded"
+                  className="rounded bg-surface-2 px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-surface-3 hover:text-ink-primary"
                 >
                   {example}
                 </button>
@@ -201,7 +202,7 @@ export function AddRelationshipDialog({
 
           {/* 关系描述 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系描述（可选）
             </label>
             <Textarea
@@ -214,7 +215,7 @@ export function AddRelationshipDialog({
 
           {/* 关系强度 */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
               关系强度: {strength}
             </label>
             <input
@@ -225,7 +226,7 @@ export function AddRelationshipDialog({
               onChange={(e) => setStrength(Number(e.target.value))}
               className="w-full"
             />
-            <div className="flex justify-between text-xs text-gray-500">
+            <div className="flex justify-between text-xs text-ink-tertiary">
               <span>弱</span>
               <span>强</span>
             </div>
@@ -238,15 +239,15 @@ export function AddRelationshipDialog({
               id="bidirectional"
               checked={isBidirectional}
               onChange={(e) => setIsBidirectional(e.target.checked)}
-              className="w-4 h-4"
+              className="h-4 w-4"
             />
-            <label htmlFor="bidirectional" className="text-sm text-gray-700">
+            <label htmlFor="bidirectional" className="text-[13px] text-ink-primary">
               双向关系（两个角色互相有这种关系）
             </label>
           </div>
 
           {/* 按钮 */}
-          <div className="flex justify-end gap-2 pt-4">
+          <div className="flex justify-end gap-2 pt-2">
             <Button
               type="button"
               variant="outline"

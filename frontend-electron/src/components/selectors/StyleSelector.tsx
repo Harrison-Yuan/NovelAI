@@ -32,16 +32,16 @@ export function StyleSelector({ value, onChange, className = '' }: StyleSelector
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-left flex items-center justify-between"
+        className="flex w-full items-center justify-between rounded-md border border-line-1 bg-surface-1 px-3 py-2 text-left text-[13px] focus:outline-none focus:ring-2 focus:ring-brand/40"
       >
-        <span className={selectedOption ? 'text-gray-900' : 'text-gray-500'}>
+        <span className={selectedOption ? 'text-ink-primary' : 'text-ink-tertiary'}>
           {selectedOption ? selectedOption.name : '请选择写作风格'}
         </span>
-        <ChevronDownIcon className={`w-5 h-5 text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDownIcon className={`h-5 w-5 text-ink-tertiary transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
       
       {isOpen && (
-        <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-60 overflow-auto">
+        <div className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-line-1 bg-surface-1 py-1 shadow-apple">
           {styleOptions.map((option) => (
             <button
               key={option.id}
@@ -50,13 +50,13 @@ export function StyleSelector({ value, onChange, className = '' }: StyleSelector
                 onChange(option.id)
                 setIsOpen(false)
               }}
-              className={`w-full px-3 py-2 text-left hover:bg-gray-50 focus:bg-gray-50 focus:outline-none ${
-                value === option.id ? 'bg-blue-50 text-blue-600' : 'text-gray-900'
+              className={`w-full px-3 py-2 text-left transition-colors hover:bg-surface-2 focus:bg-surface-2 focus:outline-none ${
+                value === option.id ? 'bg-surface-2 text-ink-primary' : 'text-ink-primary'
               }`}
             >
-              <div className="font-medium">{option.name}</div>
+              <div className="font-medium text-[13px]">{option.name}</div>
               {option.description && (
-                <div className="text-sm text-gray-500">{option.description}</div>
+                <div className="text-xs text-ink-tertiary">{option.description}</div>
               )}
             </button>
           ))}

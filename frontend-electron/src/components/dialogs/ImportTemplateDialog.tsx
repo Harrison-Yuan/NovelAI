@@ -177,7 +177,7 @@ export function ImportTemplateDialog({
         <div className="space-y-4">
           {/* 智能输入框 */}
           <div className="space-y-2">
-            <label className="text-sm font-medium flex items-center justify-between">
+            <label className="text-[13px] font-medium flex items-center justify-between">
               <span>智能导入（推荐）</span>
               <Button
                 variant="ghost"
@@ -194,9 +194,9 @@ export function ImportTemplateDialog({
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleRawInputChange(e.target.value)}
               disabled={importing}
               rows={6}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+              className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
             />
-            <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+            <div className="p-3 bg-brand/10 border border-brand/30 rounded text-xs text-brand">
               <p className="font-medium mb-1 flex items-center gap-1">
                 <Lightbulb className="h-3.5 w-3.5" />
                 使用说明
@@ -204,7 +204,7 @@ export function ImportTemplateDialog({
               <ol className="list-decimal list-inside space-y-1">
                 <li>在浏览器中打开在线平台模板页面并登录</li>
                 <li>按 F12 打开开发者工具，切换到 Network 标签</li>
-                <li>刷新页面，找到 <code className="bg-blue-100 px-1 rounded">getInviteTemplateInfo</code> 请求</li>
+                <li>刷新页面，找到 <code className="bg-brand/15 px-1 rounded">getInviteTemplateInfo</code> 请求</li>
                 <li>右键点击该请求，选择"Copy" → "Copy all as text"</li>
                 <li>粘贴到上方输入框，系统会自动解析所需参数</li>
               </ol>
@@ -213,7 +213,7 @@ export function ImportTemplateDialog({
 
           {/* 分类选择 */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">模板分类</label>
+            <label className="text-[13px] font-medium">模板分类</label>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
@@ -222,8 +222,8 @@ export function ImportTemplateDialog({
                 className={cn(
                   "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
                   category === 'general'
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                    ? "bg-brand/10 text-brand border-brand/30"
+                    : "bg-surface-1 hover:bg-surface-2 hover:text-ink-primary",
                   importing && "opacity-50 cursor-not-allowed"
                 )}
               >
@@ -236,8 +236,8 @@ export function ImportTemplateDialog({
                 className={cn(
                   "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
                   category === 'detailed'
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                    ? "bg-brand/10 text-brand border-brand/30"
+                    : "bg-surface-1 hover:bg-surface-2 hover:text-ink-primary",
                   importing && "opacity-50 cursor-not-allowed"
                 )}
               >
@@ -250,15 +250,15 @@ export function ImportTemplateDialog({
                 className={cn(
                   "px-4 py-2 rounded-lg border text-sm font-medium transition-colors",
                   category === 'opening'
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-background hover:bg-accent hover:text-accent-foreground",
+                    ? "bg-brand/10 text-brand border-brand/30"
+                    : "bg-surface-1 hover:bg-surface-2 hover:text-ink-primary",
                   importing && "opacity-50 cursor-not-allowed"
                 )}
               >
                 开头模板
               </button>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-ink-secondary">
               选择导入模板的分类，便于后续查找和管理
             </p>
           </div>
@@ -268,7 +268,7 @@ export function ImportTemplateDialog({
             <>
               {/* URL 输入 */}
               <div className="space-y-2">
-                <label className="text-sm font-medium">模板链接</label>
+                <label className="text-[13px] font-medium">模板链接</label>
                 <input
                   type="url"
                   placeholder="https://pcwrite.yuewen.com/authorh5/templateshare/B7ZKTCd7"
@@ -278,13 +278,13 @@ export function ImportTemplateDialog({
                     setError('')
                   }}
                   disabled={importing}
-                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
 
               {/* Cookie 输入 */}
               <div className="space-y-2">
-                <label className="text-sm font-medium">Cookie（必需）</label>
+                <label className="text-[13px] font-medium">Cookie（必需）</label>
                 <textarea
                   placeholder="粘贴从浏览器开发者工具中复制的 Cookie..."
                   value={cookies}
@@ -294,14 +294,14 @@ export function ImportTemplateDialog({
                   }}
                   disabled={importing}
                   rows={3}
-                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
                 />
               </div>
 
               {/* x-check-token 和 timestamp 输入 */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">x-check-token（必需）</label>
+                  <label className="text-[13px] font-medium">x-check-token（必需）</label>
                   <input
                     type="text"
                     placeholder="x-check-token..."
@@ -311,11 +311,11 @@ export function ImportTemplateDialog({
                       setError('')
                     }}
                     disabled={importing}
-                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">timestamp（必需）</label>
+                  <label className="text-[13px] font-medium">timestamp（必需）</label>
                   <input
                     type="text"
                     placeholder="timestamp..."
@@ -325,7 +325,7 @@ export function ImportTemplateDialog({
                       setError('')
                     }}
                     disabled={importing}
-                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
+                    className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 disabled:cursor-not-allowed font-mono text-xs"
                   />
                 </div>
               </div>
@@ -334,19 +334,19 @@ export function ImportTemplateDialog({
 
           {/* 错误提示 */}
           {error && (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
-              <AlertCircle className="w-4 h-4 text-red-600 flex-none mt-0.5" />
-              <p className="text-sm text-red-600">{error}</p>
+            <div className="flex items-start gap-2 p-3 bg-error/10 border border-error/30 rounded-lg">
+              <AlertCircle className="w-4 h-4 text-error flex-none mt-0.5" />
+              <p className="text-[13px] text-error">{error}</p>
             </div>
           )}
 
           {/* 成功提示 */}
           {success && (
-            <div className="flex items-start gap-2 p-3 bg-green-50 border border-green-200 rounded-lg">
-              <CheckCircle className="w-4 h-4 text-green-600 flex-none mt-0.5" />
-              <div className="text-sm text-green-600">
+            <div className="flex items-start gap-2 p-3 bg-success/10 border border-success/30 rounded-lg">
+              <CheckCircle className="w-4 h-4 text-success flex-none mt-0.5" />
+              <div className="text-[13px] text-success">
                 <p className="font-medium">导入成功！</p>
-                <p className="text-xs mt-1 text-green-600/80">
+                <p className="text-xs mt-1 text-success/80">
                   已创建基础模板结构，你可以在详情页中编辑和完善思维导图
                 </p>
               </div>

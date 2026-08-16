@@ -6,6 +6,7 @@ import { getGraphRelationships, getChaptersWithGraph } from '@/api/graph-relatio
 import type { GraphNode, GraphEdge, Chapter } from '@/api/graph-relationship.api'
 import { TimelineSlider } from './TimelineSlider'
 import { PlotSwimlaneView } from './PlotSwimlaneView'
+import { messageDialog } from '@/components/ui/feedback'
 
 interface RelationshipGraphDialogProps {
     workId: string
@@ -452,7 +453,10 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
 
                     // 事件节点显示详情
                     if (nodeData.type === 'event') {
-                        alert(`事件详情\n\n${nodeData.summary || nodeData.name}`)
+                        messageDialog({
+                            title: '事件详情',
+                            message: `${nodeData.summary || nodeData.name}`,
+                        })
                     }
                 })
 
@@ -477,7 +481,10 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                             `描述: ${edgeData.description || '无'}`
                         ].join('\n')
 
-                        alert(`因果链详情\n\n${details}`)
+                        messageDialog({
+                            title: '因果链详情',
+                            message: details,
+                        })
                     }
                 })
 
@@ -544,12 +551,12 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
         <div className="fixed inset-0 z-50 flex items-center justify-center">
             {/* 遮罩层 */}
             <div
-                className="absolute inset-0 bg-black/50"
+                className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
                 onClick={onClose}
             />
 
             {/* 弹窗内容 */}
-            <div className="relative bg-white dark:bg-[#1c1c1e] rounded-xl shadow-appleLg w-[90vw] h-[85vh] max-w-7xl flex flex-col">
+            <div className="relative flex h-[85vh] w-[90vw] max-w-7xl flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
                 {/* 头部 */}
                 <div className="flex-none flex items-center justify-between px-6 py-4 border-b border-line-1">
                     <div className="flex items-center gap-4">
@@ -633,7 +640,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                     {viewType === 'world' && (
                         <>
                             {loading && (
-                                <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-[#1c1c1e] z-10">
+                                <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1">
                                     <div className="text-center">
                                         <div className="text-xs text-ink-secondary">加载中...</div>
                                     </div>
@@ -641,7 +648,7 @@ export function RelationshipGraphDialog({ workId, onClose }: RelationshipGraphDi
                             )}
 
                             {error && (
-                                <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-[#1c1c1e] z-10">
+                                <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1">
                                     <div className="text-center">
                                         <div className="text-xs text-ink-secondary">{error}</div>
                                     </div>

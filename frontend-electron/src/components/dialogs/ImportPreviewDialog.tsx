@@ -128,28 +128,28 @@ export function ImportPreviewDialog({
         </DialogHeader>
 
         {/* 文件信息 */}
-        <div className="flex items-center gap-3 text-xs text-muted-foreground px-1">
+        <div className="flex items-center gap-3 text-xs text-ink-secondary px-1">
           <span>📄 {file?.name}</span>
           <span>{(totalChars / 10000).toFixed(1)} 万字</span>
           <span>编码: {detectedEncoding}</span>
-          <span className="font-medium text-foreground">
+          <span className="font-medium text-ink-primary">
             识别到 {candidates.length} 章
           </span>
         </div>
 
         {/* 操作提示 */}
-        <div className="flex items-center gap-2 text-xs text-muted-foreground px-1">
+        <div className="flex items-center gap-2 text-xs text-ink-secondary px-1">
           <button
             onClick={() => setMergeMode(!mergeMode)}
             className={`px-2 py-0.5 rounded border transition-colors ${
               mergeMode
-                ? 'bg-blue-50 border-blue-300 text-blue-700'
-                : 'border-transparent hover:border-gray-300'
+                ? 'bg-brand/10 border-brand/30 text-brand'
+                : 'border-transparent hover:border-line-2'
             }`}
           >
             🔗 合并模式
           </button>
-          <span className="text-muted-foreground/60">
+          <span className="text-ink-tertiary">
             {mergeMode
               ? '点击章节右侧的「合并」将其与下一章合并'
               : '鼠标悬停可编辑标题或删除'}
@@ -160,24 +160,24 @@ export function ImportPreviewDialog({
         <ScrollArea className="flex-1 border rounded-lg mt-2">
           {loading ? (
             <div className="flex items-center justify-center py-16">
-              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-              <span className="ml-2 text-sm text-muted-foreground">扫描章节结构...</span>
+              <Loader2 className="w-6 h-6 animate-spin text-ink-secondary" />
+              <span className="ml-2 text-[13px] text-ink-secondary">扫描章节结构...</span>
             </div>
           ) : error ? (
             <div className="flex items-center justify-center py-16">
-              <AlertCircle className="w-5 h-5 text-red-500 mr-2" />
-              <span className="text-sm text-red-600">{error}</span>
+              <AlertCircle className="w-5 h-5 text-error mr-2" />
+              <span className="text-[13px] text-error">{error}</span>
             </div>
           ) : candidates.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
+            <div className="flex flex-col items-center justify-center py-16 text-ink-secondary">
               <FileText className="w-8 h-8 mb-2 opacity-40" />
-              <p className="text-sm">未识别到章节标题</p>
+              <p className="text-[13px]">未识别到章节标题</p>
               <p className="text-xs mt-1">文件将作为一整章导入</p>
             </div>
           ) : (
             <div className="divide-y">
               {/* 表头 */}
-              <div className="flex items-center px-3 py-1.5 text-[10px] text-muted-foreground/50 bg-muted/30 font-medium">
+              <div className="flex items-center px-3 py-1.5 text-[10px] text-ink-tertiary bg-surface-2/60 font-medium">
                 <span className="w-10 text-center">#</span>
                 <span className="flex-1">标题</span>
                 <span className="w-20 text-right">字数</span>
@@ -195,10 +195,10 @@ export function ImportPreviewDialog({
                 return (
                   <div
                     key={`${cand.position}-${i}`}
-                    className="group hover:bg-muted/30 transition-colors"
+                    className="group hover:bg-surface-2/60 transition-colors"
                   >
                     <div className="flex items-center px-3 py-2 gap-2">
-                      <span className="w-6 text-center text-xs text-muted-foreground/60 font-mono">
+                      <span className="w-6 text-center text-xs text-ink-tertiary font-mono">
                         {i + 1}
                       </span>
 
@@ -207,14 +207,14 @@ export function ImportPreviewDialog({
                           key={cand.title}
                           defaultValue={cand.title}
                           onChange={(e) => handleTitleChange(i, e.target.value)}
-                          className="w-full bg-transparent text-sm border-b border-transparent hover:border-gray-300 focus:border-blue-400 focus:outline-none px-0 py-0.5 truncate"
+                          className="w-full bg-transparent text-[13px] border-b border-transparent hover:border-line-2 focus:border-brand/50 focus:outline-none px-0 py-0.5 truncate"
                         />
-                        <div className="text-[10px] text-muted-foreground/60 truncate mt-0.5">
+                        <div className="text-[10px] text-ink-tertiary truncate mt-0.5">
                           预览: {cand.preview || '(标题后无内容)'}
                         </div>
                       </div>
 
-                      <span className="text-[11px] text-muted-foreground/60 w-16 text-right font-mono shrink-0">
+                      <span className="text-[11px] text-ink-tertiary w-16 text-right font-mono shrink-0">
                         {estWords > 0 ? `${Math.round(estWords / 100) / 10}k` : '-'}
                       </span>
 
@@ -222,7 +222,7 @@ export function ImportPreviewDialog({
                         {mergeMode && !isLast ? (
                           <button
                             onClick={() => handleMerge(i)}
-                            className="p-1 rounded hover:bg-blue-100 text-blue-600 transition-colors"
+                            className="p-1 rounded hover:bg-brand/15 text-brand transition-colors"
                             title="合并到下一章"
                           >
                             <Merge className="w-3.5 h-3.5" />
@@ -230,7 +230,7 @@ export function ImportPreviewDialog({
                         ) : (
                           <button
                             onClick={() => handleDelete(i)}
-                            className="p-1 rounded hover:bg-red-100 text-red-500 opacity-0 group-hover:opacity-100 transition-all"
+                            className="p-1 rounded hover:bg-error/10 text-error opacity-0 group-hover:opacity-100 transition-all"
                             title="删除此章节标记"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -247,7 +247,7 @@ export function ImportPreviewDialog({
 
         {/* 底部操作 */}
         <div className="flex items-center justify-between pt-3 border-t">
-          <div className="text-xs text-muted-foreground">
+          <div className="text-xs text-ink-secondary">
             {candidates.length > 0
               ? `共 ${candidates.length} 章，预计 ${Math.round(totalChars / candidates.length / 100) / 10}k 字/章`
               : ''}

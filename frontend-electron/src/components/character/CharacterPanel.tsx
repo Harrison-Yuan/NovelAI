@@ -22,6 +22,8 @@ import { PanelShell } from '@/components/panel/PanelShell'
 import { CharacterEditPanel } from './CharacterEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { useNovelStore } from '@/stores/novel.store'
+import { toast } from '@/stores/toast.store'
+import { confirmDialog } from '@/components/ui/feedback'
 
 // 角色分类数据类型
 export interface CharacterCategory {
@@ -184,7 +186,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       const { getErrorMessage } = await import('@/utils/errorHandler')
       const errorMsg = getErrorMessage(error)
       console.error('创建分类失败:', errorMsg, error)
-      alert(`创建分类失败: ${errorMsg}`)
+      toast.error(`创建分类失败: ${errorMsg}`)
     }
   }
 
@@ -211,7 +213,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('更新分类名称失败:', errorMsg, error)
-        alert(`更新分类名称失败: ${errorMsg}`)
+        toast.error(`更新分类名称失败: ${errorMsg}`)
       }
     }
     setEditingCategoryId(null)
@@ -223,12 +225,12 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
     // 检查分类下是否有角色
     const categoryCharacters = characters.filter((char) => char.categoryId === categoryId)
     if (categoryCharacters.length > 0) {
-      alert(`该分类下还有 ${categoryCharacters.length} 个角色，无法删除`)
+      toast.warning(`该分类下还有 ${categoryCharacters.length} 个角色，无法删除`)
       return
     }
 
     const category = categories.find((cat) => cat.id === categoryId)
-    if (window.confirm(`确定要删除分类「${category?.name}」吗？`)) {
+    if (await confirmDialog({ title: '删除分类', message: `确定要删除分类「${category?.name}」吗？`, danger: true })) {
       try {
         const { deleteCategory } = await import('@/api/character.api')
         await deleteCategory(categoryId)
@@ -239,7 +241,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('删除分类失败:', errorMsg, error)
-        alert(`删除分类失败: ${errorMsg}`)
+        toast.error(`删除分类失败: ${errorMsg}`)
       }
     }
   }
@@ -287,13 +289,13 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       const { getErrorMessage } = await import('@/utils/errorHandler')
       const errorMsg = getErrorMessage(error)
       console.error('创建角色失败:', errorMsg, error)
-      alert(`创建角色失败: ${errorMsg}`)
+      toast.error(`创建角色失败: ${errorMsg}`)
     }
   }
 
   // 处理删除角色
   const handleDeleteCharacter = async (character: Character) => {
-    if (window.confirm(`确定要删除角色「${character.name}」吗？`)) {
+    if (await confirmDialog({ title: '删除角色', message: `确定要删除角色「${character.name}」吗？`, danger: true })) {
       try {
         const { deleteCharacter } = await import('@/api/character.api')
         await deleteCharacter(character.id)
@@ -327,7 +329,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         const { getErrorMessage } = await import('@/utils/errorHandler')
         const errorMsg = getErrorMessage(error)
         console.error('删除角色失败:', errorMsg, error)
-        alert(`删除角色失败: ${errorMsg}`)
+        toast.error(`删除角色失败: ${errorMsg}`)
       }
     }
   }
@@ -423,28 +425,23 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         />
       ) : (
       <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
-          {/* 头部 */}
-          <div className="flex-none p-3 border-b border-line-1">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-[13px] font-semibold text-ink-primary">角色</h2>
-            </div>
-
-            {/* 搜索框 */}
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
-              <Input
-                placeholder="搜索角色..."
-                value={searchQuery}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setSearchQuery(e.target.value)
-                }
-                className="pl-9 h-8 text-xs"
-              />
-            </div>
+        {/* 搜索框 */}
+        <div className="flex-none p-3 border-b border-line-1">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
+            <Input
+              placeholder="搜索角色..."
+              value={searchQuery}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setSearchQuery(e.target.value)
+              }
+              className="pl-9 h-8 text-xs"
+            />
           </div>
+        </div>
 
-          {/* 角色列表 */}
-          <ScrollArea className="flex-1">
+        {/* 角色列表 */}
+        <ScrollArea className="flex-1">
             <div className="p-2 space-y-3">
               {loading ? (
                 <div className="flex items-center justify-center py-8">
@@ -490,7 +487,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                       ) : (
                         // 显示模式
                         <div className="flex items-center gap-1.5 flex-1 min-h-[24px]">
-                          <h3 className="text-xs font-medium text-ink-secondary">
+                          <h3 className="text-xs font-semibold text-ink-secondary">
                             {category.name}
                           </h3>
                           <span className="text-xs text-ink-tertiary">
@@ -519,7 +516,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                           }}
                         >
                           {/* 角色名称 */}
-                          <span className="text-xs text-ink-primary truncate">
+                          <span className="text-[13px] font-medium text-ink-primary truncate">
                             {character.name}
                           </span>
                         </div>
@@ -532,7 +529,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
               {/* 空状态 */}
               {filteredCharacters.length === 0 && (
                 <div className="text-center py-8 px-4">
-                  <User className="w-10 h-10 text-ink-tertiary mx-auto mb-2" />
+                  <User className="w-10 h-10 text-ink-tertiary opacity-30 mx-auto mb-2" />
                   <p className="text-xs text-ink-secondary mb-3">
                     {searchQuery ? '没有找到匹配的角色' : '还没有创建角色'}
                   </p>
