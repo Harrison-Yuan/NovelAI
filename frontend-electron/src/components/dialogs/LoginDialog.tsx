@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { X, MonitorSmartphone, RefreshCw, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { X, MonitorSmartphone, RefreshCw, Loader2, AlertCircle, CheckCircle2, Clock } from 'lucide-react'
 import { authApi, type AuthData } from '@/api/auth.api'
 import { useAuthStore } from '@/stores/auth.store'
 
@@ -157,12 +157,10 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   const createWechatQRCode = useCallback(async () => {
     stopAllTimers()
     setWechatStatus('loading')
-    setWechatMsg('正在生成二维码...')
     try {
       const qr = await authApi.createWechatQRCode()
       sessionRef.current = qr.session_id
       setWechatStatus('pending')
-      setWechatMsg('请使用微信扫一扫登录')
       startWechatPolling(qr.session_id)
       startWechatCountdown(qr.expires_in)
       renderWechatQR(qr)
@@ -283,73 +281,78 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
               </div>
 
               <div className="flex flex-col items-center">
-                {/* 二维码容器：始终渲染，保证 WxLogin SDK 能拿到 ref（时序上不依赖 setState 生效） */}
-                <div className="relative flex w-full justify-center overflow-hidden rounded-xl bg-white">
+                {/* 二维码容器：iframe 直接展示，不带包裹样式（微信官方渲染内容不可配置） */}
+                <div className="relative overflow-hidden">
                   <div
                     ref={qrContainerRef}
                     id="wechat-qr-container"
-                    className="h-[330px] w-[430px] shrink-0"
+                    className="min-h-[400px] w-[300px] shrink-0"
                   />
                   {wechatStatus === 'loading' && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-surface-2">
-                      <Loader2 className="h-8 w-8 animate-spin text-ink-tertiary" />
+                    <div className="absolute inset-0 flex items-center justify-center bg-surface-2/90 backdrop-blur-sm">
+                      <div className="flex flex-col items-center gap-2.5">
+                        <Loader2 className="h-7 w-7 animate-spin text-[#07C160]" />
+                        <span className="text-xs text-ink-tertiary">正在生成二维码...</span>
+                      </div>
                     </div>
                   )}
                   {wechatStatus === 'error' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-2">
-                      <AlertCircle className="h-10 w-10 text-red-400" />
-                      <p className="px-6 text-center text-xs text-ink-secondary">{wechatMsg}</p>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-surface-2/95 backdrop-blur-sm">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
+                        <AlertCircle className="h-6 w-6 text-red-400" />
+                      </div>
+                      <p className="max-w-[220px] px-4 text-center text-xs leading-relaxed text-ink-secondary">
+                        {wechatMsg}
+                      </p>
                     </div>
                   )}
                   {wechatStatus === 'expired' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60">
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/65 backdrop-blur-sm">
                       <AlertCircle className="h-10 w-10 text-white/90" />
-                      <p className="text-sm text-white">二维码已过期</p>
+                      <p className="text-sm font-medium text-white">二维码已过期</p>
                     </div>
                   )}
                   {wechatStatus === 'success' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
-                      <CheckCircle2 className="h-12 w-12 text-[#07C160]" />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px]">
+                      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#07C160] shadow-lg shadow-[#07C160]/30">
+                        <CheckCircle2 className="h-7 w-7 text-white" />
+                      </div>
                       <p className="text-sm font-medium text-white">登录成功</p>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="text-center">
-                <p className="text-sm text-ink-secondary">{wechatMsg}</p>
+              {/* 倒计时：仅 pending 显示；其余状态由二维码遮罩反馈（iframe 自带微信文案，不重复） */}
+              <div className="flex min-h-[40px] items-center justify-center">
                 {wechatStatus === 'pending' && (
-                  <>
-                    <p className="mt-1 text-xs text-ink-tertiary">打开微信「扫一扫」扫描二维码</p>
-                    <p className="mt-2 text-xs text-ink-tertiary">
-                      二维码有效期：{formatTime(expiresIn)}
-                    </p>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line-1 bg-surface-2 px-3 py-1 text-xs text-ink-tertiary">
+                    <Clock className="h-3.5 w-3.5" />
+                    {formatTime(expiresIn)} 后过期
+                  </span>
                 )}
               </div>
 
-              {(wechatStatus === 'expired' || wechatStatus === 'error') && (
-                <Button
+              {/* 操作区：刷新 + 浏览器授权兜底 */}
+              <div className="flex items-center justify-center gap-6 border-t border-line-1 pt-3">
+                <button
                   onClick={createWechatQRCode}
-                  variant="outline"
-                  className="w-full border-[#07C160]/40 text-[#07C160] hover:bg-[#07C160]/10 hover:text-[#07C160]"
+                  className="inline-flex items-center text-sm text-[#07C160] transition-colors hover:text-[#059652]"
                 >
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  刷新二维码
-                </Button>
-              )}
-
-              {/* 兜底：浏览器授权 */}
-              <button
-                onClick={() => {
-                  stopAllTimers()
-                  setMode('device')
-                  startDeviceSession()
-                }}
-                className="w-full pt-1 text-center text-sm text-ink-tertiary transition-colors hover:text-ink-primary"
-              >
-                使用浏览器授权登录
-              </button>
+                  <RefreshCw className="mr-1.5 h-4 w-4" />
+                  刷新
+                </button>
+                <button
+                  onClick={() => {
+                    stopAllTimers()
+                    setMode('device')
+                    startDeviceSession()
+                  }}
+                  className="text-sm text-ink-tertiary transition-colors hover:text-ink-primary"
+                >
+                  使用浏览器授权登录
+                </button>
+              </div>
             </>
           )}
 
