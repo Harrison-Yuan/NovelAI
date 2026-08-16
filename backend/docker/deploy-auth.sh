@@ -171,6 +171,48 @@ wait_healthy() {
   return 0
 }
 
+# 检测 Docker Hub 可达性；不可达（中国大陆服务器常见）时自动配置国内镜像加速器
+ensure_docker_mirror() {
+  if curl -sI -m 5 https://registry-1.docker.io/v2/ >/dev/null 2>&1; then
+    return 0  # Docker Hub 可达，无需处理
+  fi
+  print_warn "Docker Hub 不可达，自动配置国内镜像加速器"
+  local daemon_file="/etc/docker/daemon.json"
+  local mirror="${DOCKER_MIRROR:-https://docker.m.daocloud.io}"
+
+  if [[ -f "$daemon_file" ]] && grep -q 'registry-mirrors' "$daemon_file" 2>/dev/null; then
+    print_warn "daemon.json 已配置 registry-mirrors，跳过（若仍拉取失败请检查加速器地址）"
+    return 0
+  fi
+
+  mkdir -p /etc/docker
+  [[ -f "$daemon_file" ]] && cp "$daemon_file" "${daemon_file}.bak" 2>/dev/null || true
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$mirror" "$daemon_file" <<'PY'
+import json, sys
+mirror, path = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        cfg = json.load(f)
+except (FileNotFoundError, json.JSONDecodeError):
+    cfg = {}
+mirrors = cfg.setdefault("registry-mirrors", [])
+if mirror not in mirrors:
+    mirrors.append(mirror)
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+PY
+  else
+    printf '{\n  "registry-mirrors": ["%s"]\n}\n' "$mirror" > "$daemon_file"
+  fi
+  print_ok "已写入 $daemon_file（原配置备份为 .bak）"
+
+  print_warn "重启 Docker 使配置生效..."
+  systemctl restart docker 2>/dev/null || service docker restart 2>/dev/null || true
+  sleep 3
+}
+
 # 部署（默认从镜像仓库拉取；BUILD=1 时本地构建）
 do_deploy() {
   print_step "初始化配置"
@@ -178,6 +220,9 @@ do_deploy() {
 
   print_step "登录阿里云镜像仓库"
   docker_login_aliyun
+
+  print_step "检查 Docker 镜像源（Docker Hub 不可达时自动配置加速器）"
+  ensure_docker_mirror
 
   if [[ "${BUILD:-0}" == "1" ]]; then
     print_step "本地构建并启动容器"
