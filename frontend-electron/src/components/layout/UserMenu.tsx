@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
-import { User, LogOut, Settings } from 'lucide-react'
+import { User, LogOut, Settings, Link2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store'
 import { authApi } from '@/api/auth.api'
 import { tokenSecureStore } from '@/utils/tokenSecureStore'
 import { LoginDialog } from '@/components/dialogs/LoginDialog'
+import { BindWechatDialog } from '@/components/dialogs/BindWechatDialog'
 
 export function UserMenu() {
   // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
@@ -13,6 +14,7 @@ export function UserMenu() {
 
   const [showMenu, setShowMenu] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
+  const [showBindWechat, setShowBindWechat] = useState(false)
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
   const isAuthenticated = !!token
@@ -112,6 +114,16 @@ export function UserMenu() {
           <div className="py-1">
             <button
               onClick={() => {
+                setShowMenu(false)
+                setShowBindWechat(true)
+              }}
+              className="w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2 transition-colors"
+            >
+              <Link2 className="w-4 h-4" />
+              绑定微信
+            </button>
+            <button
+              onClick={() => {
                 // TODO: 打开设置页面
                 setShowMenu(false)
               }}
@@ -137,6 +149,9 @@ export function UserMenu() {
           </div>
         </div>
       )}
+
+      {/* 绑定微信对话框 */}
+      <BindWechatDialog open={showBindWechat} onOpenChange={setShowBindWechat} />
     </div>
   )
 }

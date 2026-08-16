@@ -273,12 +273,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           {/* ============ 微信扫码（推荐） ============ */}
           {mode === 'wechat' && (
             <>
-              <div className="flex items-center justify-center gap-1.5">
-                <span className="rounded-full bg-[#07C160]/10 px-2 py-0.5 text-xs font-medium text-[#07C160]">
-                  推荐
-                </span>
-                <span className="text-sm font-medium text-ink-primary">微信扫码登录</span>
-              </div>
+              
 
               <div className="flex flex-col items-center">
                 {/* 二维码容器：iframe 直接展示，不带包裹样式（微信官方渲染内容不可配置） */}

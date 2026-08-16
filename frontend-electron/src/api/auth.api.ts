@@ -123,11 +123,29 @@ export const authApi = {
   },
 
   /**
+   * 已登录用户创建微信绑定会话（扫码后将 openid 绑定到当前账号）
+   */
+  async createWechatBindQRCode(): Promise<{
+    session_id: string
+    appid: string
+    redirect_uri: string
+    qr_code_url: string
+    expires_in: number
+  }> {
+    const response = await authClient.post<ApiResponse<any>>('/api/auth/wechat/bind/qrcode')
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.message || '获取微信绑定二维码失败')
+    }
+    return response.data.data
+  },
+
+  /**
    * 轮询微信扫码登录状态；已登录返回完整 token 数据
+   * bind 模式（绑定微信）成功时返回 { status: 'success' }，不签发 token
    */
   async pollWechatLoginStatus(
     sessionId: string
-  ): Promise<{ status: 'pending' | 'expired' } | AuthData> {
+  ): Promise<{ status: 'pending' | 'expired' | 'success' } | AuthData> {
     const response = await authClient.get<ApiResponse<any>>(
       `/api/auth/wechat/status/${sessionId}`
     )
