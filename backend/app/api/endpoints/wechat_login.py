@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user
 from app.core.logging_config import get_logger
 from app.core.settings import WECHAT_APP_ID, WECHAT_APP_SECRET
 from app.models import User, UserOAuthBinding, WechatLoginSession
@@ -117,10 +117,44 @@ def create_qrcode(request: Request, db: Session = Depends(get_db)):
             status_code=400,
             detail="微信登录未配置，请设置 AINOVEL_WECHAT_APP_ID / AINOVEL_WECHAT_APP_SECRET",
         )
+    return _create_wechat_session(request, db, mode="login")
 
+
+@router.post("/bind/qrcode")
+def create_bind_qrcode(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """已登录用户创建微信绑定会话（扫码后将 openid 绑定到当前账号）"""
+    if not WECHAT_APP_ID or not WECHAT_APP_SECRET:
+        raise HTTPException(
+            status_code=400,
+            detail="微信登录未配置，请设置 AINOVEL_WECHAT_APP_ID / AINOVEL_WECHAT_APP_SECRET",
+        )
+    # 已绑定微信则拒绝重复绑定
+    existing = (
+        db.query(UserOAuthBinding)
+        .filter(
+            UserOAuthBinding.provider == "wechat",
+            UserOAuthBinding.user_id == current_user.id,
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=400, detail="该账号已绑定微信，请先解绑")
+    return _create_wechat_session(request, db, mode="bind", user_id=current_user.id)
+
+
+def _create_wechat_session(
+    request: Request, db: Session, mode: str, user_id: Optional[int] = None
+) -> ApiResponse:
+    """创建微信扫码会话（登录或绑定），返回二维码 URL"""
     state = secrets.token_urlsafe(24)
     session = WechatLoginSession(
         state=state,
+        mode=mode,
+        user_id=user_id,
         status="pending",
         expires_at=datetime.utcnow() + timedelta(seconds=_SESSION_TTL_SECONDS),
     )
@@ -140,7 +174,7 @@ def create_qrcode(request: Request, db: Session = Depends(get_db)):
         )
         + "#wechat_redirect"
     )
-    logger.info(f"🔐 创建微信登录会话: {state[:8]}...")
+    logger.info(f"🔐 创建微信{mode}会话: {state[:8]}...")
 
     return ApiResponse(
         success=True,
@@ -199,7 +233,8 @@ p {{ font-size: 14px; color: #6b7280; margin: 0; line-height: 1.6; }}
         db.commit()
         return _page("授权失败", "二维码已过期，请重新发起登录", ok=False)
     if login_session.status in ("confirmed", "used"):
-        return _page("登录成功", "已完成登录，请返回应用继续操作")
+        action = "绑定" if login_session.mode == "bind" else "登录"
+        return _page(f"{action}成功", f"已完成{action}，请返回应用继续操作")
 
     # code 换取 access_token + openid
     try:
@@ -245,7 +280,44 @@ p {{ font-size: 14px; color: #6b7280; margin: 0; line-height: 1.6; }}
         logger.error(f"连接微信服务失败: {e}")
         return _page("授权失败", "微信服务暂时不可用，请稍后重试", ok=False)
 
-    # 查/建用户并标记会话已确认
+    # bind 模式：将 openid 绑定到会话预填的目标用户（需校验 openid 未被其他账号占用）
+    if login_session.mode == "bind":
+        if not login_session.user_id:
+            login_session.status = "expired"
+            db.commit()
+            return _page("绑定失败", "绑定会话无效，请重新发起绑定", ok=False)
+        target_user = db.get(User, login_session.user_id)
+        if target_user is None:
+            login_session.status = "expired"
+            db.commit()
+            return _page("绑定失败", "目标账号不存在，请重新登录后绑定", ok=False)
+
+        # openid 已被其他账号绑定 → 拒绝（避免账号混淆）
+        occupied = (
+            db.query(UserOAuthBinding)
+            .filter(
+                UserOAuthBinding.provider == "wechat",
+                UserOAuthBinding.provider_user_id == openid,
+            )
+            .first()
+        )
+        if occupied and occupied.user_id != target_user.id:
+            return _page("绑定失败", "该微信已被其他账号绑定，请先解绑后再操作", ok=False)
+        if occupied is None:
+            db.add(
+                UserOAuthBinding(
+                    user_id=target_user.id,
+                    provider="wechat",
+                    provider_user_id=openid,
+                    provider_username=(nickname or "")[:255],
+                )
+            )
+        login_session.status = "confirmed"
+        db.commit()
+        logger.info(f"✅ 微信绑定成功: user={target_user.email}, openid={openid[:12]}...")
+        return _page("绑定成功", "微信已绑定到当前账号，以后可直接扫码登录")
+
+    # login 模式：查/建用户并标记会话已确认
     user = _find_or_create_user(db, openid, nickname)
     login_session.user_id = user.id
     login_session.status = "confirmed"
@@ -266,6 +338,14 @@ def get_login_status(session_id: str, db: Session = Depends(get_db)):
 
     if login_session.status == "pending":
         return ApiResponse(success=True, data={"status": "pending"})
+
+    # bind 模式：绑定成功即返回（不发 token——用户本就已登录，仅确认绑定结果）
+    if login_session.mode == "bind":
+        if login_session.status in ("confirmed", "used") and login_session.user_id:
+            login_session.status = "used"
+            db.commit()
+            return ApiResponse(success=True, message="绑定成功", data={"status": "success"})
+        return ApiResponse(success=True, data={"status": "expired"})
 
     if login_session.status in ("confirmed", "used") and login_session.user_id:
         user = db.get(User, login_session.user_id)

@@ -4,6 +4,7 @@ import { Loader2, RefreshCw, X, CheckCircle2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   createWechatQRCode,
+  createWechatBindQRCode,
   getCurrentUser,
   getWechatLoginStatus,
   type WechatLoginStatusData,
@@ -15,17 +16,24 @@ type LoginStatus = "loading" | "pending" | "success" | "expired" | "error";
 interface WeChatLoginDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 登录成功回调（已保存 token，参数为用户信息） */
+  /** 登录/绑定成功回调（登录模式已保存 token，参数为用户信息） */
   onSuccess: (user: UserInfo) => void;
+  /** login（扫码登录，默认）/ bind（绑定微信到已登录账号） */
+  mode?: "login" | "bind";
 }
 
 const POLL_INTERVAL = 2000; // 轮询间隔（毫秒）
 
 /**
- * 微信扫码登录对话框
- * 后端创建二维码会话 → 生成二维码图片 → 轮询登录状态 → 成功后完成登录
+ * 微信扫码登录/绑定对话框
+ * 后端创建二维码会话 → WxLogin SDK 渲染二维码 → 轮询状态 → 成功后完成登录/绑定
  */
-export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLoginDialogProps) {
+export function WeChatLoginDialog({
+  open,
+  onOpenChange,
+  onSuccess,
+  mode = "login",
+}: WeChatLoginDialogProps) {
   const [status, setStatus] = useState<LoginStatus>("loading");
   const [message, setMessage] = useState("");
   const [expiresIn, setExpiresIn] = useState(0);
@@ -50,6 +58,16 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
     (data: WechatLoginStatusData) => {
       stopPolling();
       setStatus("success");
+      // bind 模式不签发 token（用户本就已登录），仅确认绑定结果
+      if (mode === "bind") {
+        setMessage("绑定成功");
+        setTimeout(() => {
+          onOpenChange(false);
+          const currentUser = JSON.parse(localStorage.getItem("user") || "null");
+          onSuccess(currentUser as UserInfo);
+        }, 800);
+        return;
+      }
       setMessage("登录成功");
       if (data.access_token) localStorage.setItem("token", data.access_token);
       if (data.refresh_token) localStorage.setItem("refresh_token", data.refresh_token);
@@ -70,7 +88,7 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
         }
       }, 800);
     },
-    [onOpenChange, onSuccess, stopPolling]
+    [mode, onOpenChange, onSuccess, stopPolling]
   );
 
   const startCountdown = useCallback(
@@ -98,7 +116,8 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
           const res = await getWechatLoginStatus(sessionId);
           if (!res.success || !res.data) return;
           const data = res.data;
-          if (data.status === "success" && data.user) {
+          // bind 模式成功无 token/user，仅 status=success
+          if (data.status === "success" && (mode === "bind" || data.user)) {
             finishLogin(data);
           } else if (data.status === "expired") {
             stopPolling();
@@ -110,7 +129,7 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
         }
       }, POLL_INTERVAL);
     },
-    [finishLogin, stopPolling]
+    [finishLogin, mode, stopPolling]
   );
 
   // 动态加载微信官方 WxLogin SDK（渲染二维码 iframe，self_redirect 使扫码后 iframe 自身跳转）
@@ -165,16 +184,16 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
   const createQRCode = useCallback(async () => {
     stopPolling();
     setStatus("loading");
-    setMessage("正在生成二维码...");
+    setMessage(mode === "bind" ? "正在生成绑定二维码..." : "正在生成二维码...");
     try {
-      const res = await createWechatQRCode();
+      const res = mode === "bind" ? await createWechatBindQRCode() : await createWechatQRCode();
       if (!res.success || !res.data) {
         throw new Error(res.message || "获取二维码失败");
       }
       const { session_id, expires_in } = res.data;
       sessionRef.current = session_id;
       setStatus("pending");
-      setMessage("请使用微信扫一扫登录");
+      setMessage(mode === "bind" ? "请使用微信扫一扫完成绑定" : "请使用微信扫一扫登录");
       startPolling(session_id);
       startCountdown(expires_in);
       renderWechatQR(res.data);
@@ -182,7 +201,7 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
       setStatus("error");
       setMessage(err.message || "生成二维码失败");
     }
-  }, [renderWechatQR, startCountdown, startPolling, stopPolling]);
+  }, [mode, renderWechatQR, startCountdown, startPolling, stopPolling]);
 
   // 打开时创建二维码；关闭时清理
   useEffect(() => {
@@ -211,7 +230,9 @@ export function WeChatLoginDialog({ open, onOpenChange, onSuccess }: WeChatLogin
         {/* 头部：微信绿条 + 标题 */}
         <div className="h-1 rounded-t-xl bg-[#07C160]" />
         <div className="flex items-center justify-between px-5 py-4">
-          <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">微信扫码登录</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">
+            {mode === "bind" ? "绑定微信账号" : "微信扫码登录"}
+          </h2>
           <button
             onClick={() => onOpenChange(false)}
             className="rounded-md p-1 text-ink-tertiary transition-colors hover:bg-surface-2 hover:text-ink-primary"

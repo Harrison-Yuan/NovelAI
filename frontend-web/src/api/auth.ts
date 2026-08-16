@@ -438,3 +438,20 @@ export const getWechatLoginStatus = async (
 ): Promise<ApiResponse<WechatLoginStatusData>> => {
   return authFetchApi.get<WechatLoginStatusData>(`/auth/wechat/status/${sessionId}`);
 };
+
+/**
+ * 微信扫码绑定 - 创建绑定会话（已登录用户绑定微信到当前账号）
+ */
+export const createWechatBindQRCode = async (): Promise<ApiResponse<WechatQRCodeData>> => {
+  return authFetchApi.post<WechatQRCodeData>('/auth/wechat/bind/qrcode');
+};
+
+/**
+ * 微信扫码绑定 - 轮询绑定状态
+ * status: pending（待扫码）/ success（绑定成功）/ expired（已过期）
+ */
+export const getWechatBindStatus = async (
+  sessionId: string
+): Promise<ApiResponse<WechatLoginStatusData>> => {
+  return authFetchApi.get<WechatLoginStatusData>(`/auth/wechat/status/${sessionId}`);
+};

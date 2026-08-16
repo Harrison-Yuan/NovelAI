@@ -43,6 +43,18 @@ def setup_db():
     try:
         logger.info("创建数据库表（缺失表）...")
         Base.metadata.create_all(bind=engine)
+        # 幂等补列：create_all 不修改已有表，新增列需显式 ALTER
+        # （微信扫码会话 mode 字段：login 登录 / bind 绑定）
+        from sqlalchemy import inspect, text
+        inspector = inspect(engine)
+        if "wechat_login_sessions" in inspector.get_table_names():
+            cols = {c["name"] for c in inspector.get_columns("wechat_login_sessions")}
+            if "mode" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(
+                        "ALTER TABLE wechat_login_sessions ADD COLUMN mode VARCHAR(8) DEFAULT 'login'"
+                    ))
+                logger.info("已为 wechat_login_sessions 补充 mode 列")
         logger.info("数据库表检查完成")
     except Exception as e:
         logger.warning(f"数据库建表检查失败: {e}")

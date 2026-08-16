@@ -110,7 +110,8 @@ class WechatLoginSession(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     state = Column(String(64), unique=True, nullable=False, index=True)  # 微信 state（会话标识）
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)  # bind 模式预填目标用户；login 模式回调后填充
+    mode = Column(String(8), default="login")  # login（扫码登录）/ bind（绑定到已登录账号）
     status = Column(String(16), default="pending")  # pending/confirmed/used/expired
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -16,12 +16,14 @@ import {
 import { Menu, User, Globe } from "lucide-react";
 import { useAtom } from 'jotai';
 import { languageAtom } from '@/store';
+import { WeChatLoginDialog } from "@/components/auth/WeChatLoginDialog";
 
 export default function HeaderBar() {
   const location = useLocation();
   const { user, isAuthenticated } = useAuthState();
   const logout = useLogout();
   const [lang, setLang] = useAtom(languageAtom);
+  const [showWechatBind, setShowWechatBind] = useState(false);
   
   const [scrolled, setScrolled] = useState(false);
   
@@ -170,6 +172,16 @@ export default function HeaderBar() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="bg-surface-2 border-line-2 text-ink-primary">
                     <DropdownMenuSeparator className="bg-line-2" />
+                    <DropdownMenuItem
+                      onClick={() => setShowWechatBind(true)}
+                      className="hover:bg-surface-3 hover:text-white focus:bg-surface-3 focus:text-white"
+                    >
+                      <svg viewBox="0 0 24 24" className="mr-2 h-4 w-4" fill="#07C160" aria-hidden="true">
+                        <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05a6.127 6.127 0 0 1-.24-1.704c0-3.572 3.354-6.47 7.49-6.47.322 0 .638.026.949.055C17.552 4.906 13.506 2.188 8.691 2.188zm-2.63 4.826c.562 0 1.018.462 1.018 1.032 0 .57-.456 1.032-1.018 1.032-.563 0-1.019-.462-1.019-1.032 0-.57.456-1.032 1.019-1.032zm6.281 0c.563 0 1.019.462 1.019 1.032 0 .57-.456 1.032-1.019 1.032-.562 0-1.018-.462-1.018-1.032 0-.57.456-1.032 1.018-1.032zM23.99 14.869c0-3.126-3.056-5.661-6.827-5.661-3.77 0-6.826 2.535-6.826 5.661 0 3.127 3.056 5.662 6.826 5.662a7.89 7.89 0 0 0 2.408-.37.72.72 0 0 1 .597.083l1.619.948a.28.28 0 0 0 .362-.04.285.285 0 0 0 .066-.197l-.003-.048-.334-1.243a.504.504 0 0 1 .187-.562A5.4 5.4 0 0 0 23.99 14.87zm-9.225-.966c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849zm4.797 0c-.464 0-.84-.38-.84-.85 0-.468.376-.849.84-.849.464 0 .84.381.84.85 0 .469-.376.849-.84.849z" />
+                      </svg>
+                      绑定微信
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="bg-line-2" />
                     <DropdownMenuItem 
                       onClick={handleLogout}
                       className="hover:bg-surface-3 hover:text-white focus:bg-surface-3 focus:text-white"
@@ -199,6 +211,13 @@ export default function HeaderBar() {
           </div>
         </div>
       </div>
+      {/* 微信绑定对话框（已登录用户） */}
+      <WeChatLoginDialog
+        open={showWechatBind}
+        onOpenChange={setShowWechatBind}
+        mode="bind"
+        onSuccess={() => setShowWechatBind(false)}
+      />
     </header>
   );
 }
