@@ -58,17 +58,29 @@ class MinioService:
     """MinIO服务类，用于处理对象存储操作"""
     
     def __init__(self):
-        """初始化MinIO客户端"""
+        """初始化MinIO配置（客户端延迟创建，未配置时不阻塞应用启动）"""
         self.config = MinioConfig()
         self.endpoint = f"{self.config.endpoint}:{self.config.port}" if self.config.port != 443 else self.config.endpoint
-        self.client = Minio(
-            endpoint=self.endpoint,
-            access_key=self.config.access_key,
-            secret_key=self.config.secret_key,
-            secure=self.config.secure
-        )
+        self._client: Optional[Minio] = None
         # 延迟初始化存储桶，不在启动时检查
         self._buckets_initialized = False
+
+    @property
+    def client(self) -> Minio:
+        """按需创建 MinIO 客户端（未配置凭证时抛出明确错误，而非启动时崩溃）"""
+        if self._client is None:
+            if not self.config.secret_key:
+                raise RuntimeError(
+                    "MinIO 未配置（AINOVEL_MINIO_SECRET_KEY 为空），存储服务不可用。"
+                    "当前部署若无需文件存储，可忽略此错误"
+                )
+            self._client = Minio(
+                endpoint=self.endpoint,
+                access_key=self.config.access_key,
+                secret_key=self.config.secret_key,
+                secure=self.config.secure
+            )
+        return self._client
     
     def _ensure_buckets_exist(self):
         """确保存储桶存在，如不存在则创建"""

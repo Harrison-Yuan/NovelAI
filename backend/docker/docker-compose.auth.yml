@@ -1,5 +1,5 @@
 # ============================================
-# 微信授权登录核心能力部署（backend + PostgreSQL）
+# 微信授权登录核心能力部署（backend + PostgreSQL + Caddy）
 # 不包含 MinIO / 官网 / Redis / ES / Qdrant（按需后续增加）
 #
 # 使用方法（在 backend/docker 目录下）：
@@ -7,8 +7,8 @@
 #   2. docker compose --env-file .env.auth -f docker-compose.auth.yml up -d --build
 #
 # 部署后：
-#   - backend 监听宿主机 ${BACKEND_PORT:-8888}（容器内 8000）
-#   - Nginx 将 auth.cosvast.com 反代到 127.0.0.1:8888（需传递 X-Forwarded-* 头）
+#   - Caddy 自动反代 ${AUTH_DOMAIN} → backend:8888，并自动申请/续期 HTTPS 证书
+#   - backend 仅监听 127.0.0.1:8888（对外只暴露 Caddy 的 80/443）
 # ============================================
 
 services:
@@ -73,11 +73,12 @@ services:
       # ---- CORS（前端官网域名 + 桌面端 Electron）----
       PROD_CORS_ORIGINS: ${PROD_CORS_ORIGINS}
     volumes:
-      - ../logs:/app/logs
+      # 命名卷：首次挂载自动继承镜像内 /app/logs 的 app 属主，容器内可写（避免宿主机目录权限问题）
+      - app_logs:/app/logs
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     ports:
-      - "${BACKEND_PORT:-8888}:8888"
+      - "127.0.0.1:${BACKEND_PORT:-8888}:8888"
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,10 +96,46 @@ services:
         max-size: ${LOG_MAX_SIZE:-20m}
         max-file: ${LOG_MAX_FILE:-5}
 
+  # Caddy 反向代理（自动 HTTPS 证书，auth.cosvast.com → backend:8888）
+  caddy:
+    image: caddy:2-alpine
+    container_name: ${CADDY_CONTAINER_NAME:-ainovel-auth-caddy}
+    restart: unless-stopped
+    environment:
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.cosvast.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    depends_on:
+      - backend
+    networks:
+      - ainovel-auth-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: ${LOG_MAX_SIZE:-20m}
+        max-file: ${LOG_MAX_FILE:-5}
+
 volumes:
   postgres_data:
     driver: local
     name: ${POSTGRES_VOLUME_NAME:-ainovel-auth-postgres-data}
+  app_logs:
+    driver: local
+    name: ${APP_LOGS_VOLUME_NAME:-ainovel-auth-backend-logs}
+  caddy_data:
+    driver: local
+    name: ${CADDY_DATA_VOLUME_NAME:-ainovel-auth-caddy-data}
+  caddy_config:
+    driver: local
+    name: ${CADDY_CONFIG_VOLUME_NAME:-ainovel-auth-caddy-config}
 
 networks:
   ainovel-auth-network:

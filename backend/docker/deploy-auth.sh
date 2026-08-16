@@ -191,7 +191,15 @@ wait_healthy() {
       echo
       print_err "backend 容器异常（$be_status），最近日志："
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=30 backend 2>/dev/null | tail -30
-      return 0
+      return 1
+    fi
+
+    # postgres 异常时立即提示
+    if [[ "$pg_status" == "exited" || "$pg_status" == "restarting" || "$pg_status" == "unhealthy" ]]; then
+      echo
+      print_err "postgres 容器异常（$pg_status），最近日志："
+      docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=20 postgres 2>/dev/null | tail -20
+      return 1
     fi
 
     # 每 20 秒顺带打印 backend 日志尾部，观察启动进度
@@ -206,11 +214,11 @@ wait_healthy() {
     waited=$((waited + 5))
   done
   echo
-  print_warn "等待超时。容器状态："
+  print_err "等待超时（180 秒）。容器状态："
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
-  print_warn "后端日志尾部："
+  print_err "后端日志尾部："
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=30 backend 2>/dev/null | tail -30
-  return 0
+  return 1
 }
 
 # 检测 Docker Hub 可达性；不可达（中国大陆服务器常见）时自动配置国内镜像加速器
@@ -288,15 +296,35 @@ do_deploy() {
     print_warn "微信扫码接口验证失败，请检查后端日志: $0 logs"
   fi
 
-  cat <<'EOF'
+  # 验证 Caddy 域名反代（HTTPS 证书自动申请，首次可能需等待 1-2 分钟）
+  local domain auth_domain
+  auth_domain="$(get_kv AUTH_DOMAIN)"
+  [[ -z "$auth_domain" ]] && auth_domain="auth.cosvast.com"
+  print_step "验证域名反代 https://$auth_domain"
+  local https_ok=""
+  for i in $(seq 1 12); do
+    if curl -fsS -m 5 "https://$auth_domain/health" 2>/dev/null | grep -q '"status":"ok"'; then
+      https_ok=1
+      print_ok "HTTPS 反代已生效: https://$auth_domain/health"
+      break
+    fi
+    printf "  [%2ds] 等待 Caddy 申请证书并启动 HTTPS...\r" "$((i * 10))"
+    sleep 10
+  done
+  echo
+  if [[ -z "$https_ok" ]]; then
+    print_warn "HTTPS 反代暂未就绪。请确认：1) $auth_domain 的 A 记录已解析到本机；2) 服务器 80/443 端口已对外开放；3) 稍后重试: curl https://$auth_domain/health"
+  fi
+
+  cat <<EOF
 
 ======================================================
-部署完成！还需两步外部配置：
-1. Nginx 将 auth.cosvast.com 反代到本机 8888：
-     proxy_set_header Host $host;
-     proxy_set_header X-Forwarded-Proto $scheme;
-     proxy_set_header X-Forwarded-Host $host;
-2. 微信开放平台 → 网站应用 → 授权回调域名 填：auth.cosvast.com
+部署完成！
+- HTTPS 反代已自动配置: https://$auth_domain（Caddy 自动申请/续期证书）
+- 微信扫码接口: https://$auth_domain/api/auth/wechat/qrcode
+
+还需一步外部配置（无法自动化）：
+微信开放平台 → 网站应用 → 授权回调域名 填: $auth_domain
 ======================================================
 EOF
 }
@@ -316,6 +344,7 @@ case "${1:-deploy}" in
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate
     fi
+    wait_healthy
     print_ok "已重建并重启"
     ;;
   down)

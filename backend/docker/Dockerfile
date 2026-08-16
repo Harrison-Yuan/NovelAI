@@ -31,8 +31,10 @@ COPY . .
 # 应用包导入路径（uv run --no-sync 直接以 /app 为 PYTHONPATH）
 ENV PYTHONPATH=/app
 
-# 创建非root用户
-RUN useradd --create-home --shell /bin/bash app \
+# 创建非root用户（固定 UID/GID 1000，与宿主机日志目录 chown 对应）
+RUN groupadd --gid 1000 app \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash app \
+    && mkdir -p /app/logs \
     && chown -R app:app /app
 USER app
 
