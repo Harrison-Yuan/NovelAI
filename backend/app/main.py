@@ -206,16 +206,6 @@ def create_app() -> FastAPI:
         """应用启动时执行的操作"""
         # 静默启动，只在有问题时输出
         
-        # 检查auth-service配置
-        from app.core.settings import AINOVEL_AUTH_SERVICE_URL
-        if "8888" in AINOVEL_AUTH_SERVICE_URL:
-            logger.warning(
-                f"⚠️  警告：AINOVEL_AUTH_SERVICE_URL 包含 8888 端口，"
-                f"这可能导致循环代理！\n"
-                f"当前配置: {AINOVEL_AUTH_SERVICE_URL}\n"
-                f"Auth-Service 应该在 8887 端口，Backend 在 8888 端口"
-            )
-        
         setup_db()
         
         # 预热HTTP客户端连接池

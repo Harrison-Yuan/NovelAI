@@ -260,29 +260,6 @@ def ensure_tools_registered():
         logger.info("Novel tools registered")
 
 
-async def verify_websocket_token(token: str, db: Session) -> TokenUser:
-    """
-    验证 WebSocket 连接的 token（使用新的 auth-service 认证系统）
-    
-    Args:
-        token: JWT token
-        db: 数据库会话（保留参数以兼容现有代码，但不使用）
-        
-    Returns:
-        TokenUser: 从 token 中解析的用户信息（用户ID为6位UUID字符串）
-        
-    Raises:
-        Exception: 验证失败
-    """
-    try:
-        # 使用新的 auth_validator 验证 token
-        from app.core.auth_validator import auth_validator
-        return auth_validator.verify_token(token)
-    except Exception as e:
-        logger.error(f"Token verification failed: {e}")
-        raise
-
-
 # ==================== SSE Chat 端点 ====================
 
 

@@ -5,6 +5,7 @@ API 依赖注入 - 本地 JWT 认证（自建标准认证）
 替代旧的 Casdoor / auth-service 远程验证。
 """
 from typing import Generator, Optional
+from dataclasses import dataclass
 from fastapi import Depends, HTTPException, status, Request, Query
 from jose import JWTError
 from sqlalchemy.orm import Session
@@ -12,8 +13,22 @@ from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
 from app.models import User
 from app.services.auth.security import decode_access_token, hash_password
-from app.core.auth_validator import TokenUser
 from app.core.settings import ENV
+
+
+@dataclass
+class TokenUser:
+    """从 JWT token 中解析的用户信息（轻量级，不查询数据库）"""
+    id: str  # 用户ID字符串（兼容 auth-service UUID 格式）
+    email: Optional[str] = None
+    name: Optional[str] = None
+    is_admin: bool = False
+
+    def __post_init__(self):
+        """验证用户ID格式"""
+        self.id = str(self.id)
+        if not self.id:
+            raise ValueError("用户ID不能为空")
 
 # 导出 TokenUser 以便向后兼容
 __all__ = [

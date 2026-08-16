@@ -156,15 +156,8 @@ VERSION = settings.get("AINOVEL_VERSION", "1.0.0", str)
 DESCRIPTION = settings.get("AINOVEL_DESCRIPTION", "An AI-powered novel creation platform", str)
 API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 
-# 安全配置
-# Auth-Service 接入配置（推荐使用RS256公钥/私钥方案）
-AINOVEL_AUTH_SERVICE_URL = settings.get("AINOVEL_AUTH_SERVICE_URL", "http://localhost:8887", str)
-AINOVEL_ALGORITHM = settings.get("AINOVEL_ALGORITHM", "RS256", str)  # 默认使用RS256（推荐）
-AINOVEL_PUBLIC_KEY = settings.get("AINOVEL_PUBLIC_KEY", None, str)  # 可选，会自动从auth-service获取
-
-# 兼容旧配置（不推荐，仅用于HS256算法）
+# 安全配置（本地 JWT 认证：HS256 对称密钥）
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
-ALGORITHM = AINOVEL_ALGORITHM  # 使用新的配置名
 
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.get("AINOVEL_ACCESS_TOKEN_EXPIRE_MINUTES", 60, int)  # 短期 access token（默认 1 小时）
 REFRESH_TOKEN_EXPIRE_DAYS = settings.get("AINOVEL_REFRESH_TOKEN_EXPIRE_DAYS", 30, int)  # 长期 refresh token（默认 30 天）

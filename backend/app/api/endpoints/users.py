@@ -42,8 +42,7 @@ class ErrorResponse(BaseModel):
         }
     }
 
-# 注意：所有登录、注册、密码重置等认证相关端点已迁移到独立的 auth-service 服务
-# 这些功能现在通过 /api/users/* 路由由 auth_proxy 代理到 auth-service
+# 注意：登录、注册、微信登录等认证端点已由本地自建认证实现（app/api/endpoints/auth.py、wechat_login.py）
 
 @router.get("/test", response_model=ApiResponse)
 async def test_endpoint() -> Any:
