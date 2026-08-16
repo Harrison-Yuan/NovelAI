@@ -184,7 +184,6 @@ export function WeChatLoginDialog({
   const createQRCode = useCallback(async () => {
     stopPolling();
     setStatus("loading");
-    setMessage(mode === "bind" ? "正在生成绑定二维码..." : "正在生成二维码...");
     try {
       const res = mode === "bind" ? await createWechatBindQRCode() : await createWechatQRCode();
       if (!res.success || !res.data) {
@@ -193,7 +192,6 @@ export function WeChatLoginDialog({
       const { session_id, expires_in } = res.data;
       sessionRef.current = session_id;
       setStatus("pending");
-      setMessage(mode === "bind" ? "请使用微信扫一扫完成绑定" : "请使用微信扫一扫登录");
       startPolling(session_id);
       startCountdown(expires_in);
       renderWechatQR(res.data);
@@ -247,13 +245,13 @@ export function WeChatLoginDialog({
         </div>
 
         <div className="space-y-4 p-6">
-          {/* 二维码区域：白底卡片承载官方 SDK iframe */}
+          {/* 二维码区域：iframe 自带白底与微信文案，容器仅贴合渲染，不做多余装饰 */}
           <div className="flex justify-center">
-            <div className="relative overflow-hidden rounded-xl border border-line-1 bg-white p-2 shadow-inner">
+            <div className="relative overflow-hidden rounded-lg bg-white">
               <div
                 ref={qrContainerRef}
                 id="wechat-qr-container"
-                className="h-[400px] w-[300px] shrink-0"
+                className="min-h-[400px] w-[300px] shrink-0"
               />
               {status === "loading" && (
                 <div className="absolute inset-0 flex items-center justify-center bg-surface-2/90 backdrop-blur-sm">
@@ -290,16 +288,13 @@ export function WeChatLoginDialog({
             </div>
           </div>
 
-          {/* 状态提示 */}
-          <div className="min-h-[52px] text-center">
-            <p className="text-sm font-medium text-ink-primary">{message}</p>
+          {/* 状态提示：仅 pending 显示倒计时，其余状态由二维码遮罩反馈（iframe 自带微信文案，不重复） */}
+          <div className="flex min-h-[40px] items-center justify-center">
             {status === "pending" && (
-              <div className="mt-2.5 flex items-center justify-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-line-1 bg-surface-2 px-3 py-1 text-xs text-ink-tertiary">
-                  <Clock className="h-3.5 w-3.5" />
-                  {formatTime(expiresIn)} 后过期
-                </span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line-1 bg-surface-2 px-3 py-1 text-xs text-ink-tertiary">
+                <Clock className="h-3.5 w-3.5" />
+                {formatTime(expiresIn)} 后过期
+              </span>
             )}
           </div>
 
