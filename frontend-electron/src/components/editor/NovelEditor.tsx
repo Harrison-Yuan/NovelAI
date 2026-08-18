@@ -13,6 +13,7 @@ import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
 import { SearchBar } from '@/components/editor/SearchBar'
 import { EditorSettingsFloating } from '@/components/editor/EditorSettingsFloating'
+import { useShortcut } from '@/shortcuts/useShortcut'
 
 export function NovelEditor() {
   const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
@@ -32,6 +33,7 @@ export function NovelEditor() {
   const isPreviewMode = previewContent !== null
   const [showSearch, setShowSearch] = useState(false) // 🔥 查找/替换浮层
   const [versionRefreshKey, setVersionRefreshKey] = useState(0) // 🔥 版本列表刷新触发器
+  const [repairing, setRepairing] = useState(false) // 🔥 段落修复中（⌘⇧P 唤起）
 
   const editor = useEditor({
     extensions: [
@@ -208,6 +210,35 @@ export function NovelEditor() {
     return countWords(currentChapter.content)
   }, [currentChapter?.content])
 
+  // 🔥 一键修复所有章节段落格式（⌘⇧P 唤起）
+  const handleRepairParagraphs = useCallback(async () => {
+    if (repairing) return
+    setRepairing(true)
+    try {
+      const [{ apiClient }, { toast }] = await Promise.all([
+        import('@/api/client'),
+        import('@/stores/toast.store'),
+      ])
+      const res = await apiClient.post('/api/project/repair-paragraphs')
+      const { fixed, skipped, errors } = res.data
+      const total = fixed + skipped + errors
+      if (fixed > 0) {
+        toast.success(
+          `修复完成：${total}章中修复了${fixed}章${errors ? `，${errors}章失败` : ''}`,
+          5000
+        )
+      } else {
+        toast.info('所有章节段落格式已正确，无需修复')
+      }
+    } catch (e: any) {
+      const msg = e?.backendMessage || e?.message || '修复失败'
+      const { toast } = await import('@/stores/toast.store')
+      toast.error(msg)
+    } finally {
+      setRepairing(false)
+    }
+  }, [repairing])
+
   // 🔥 版本预览处理：
   // - 传入 content → 进入只读预览
   // - 传入 null → 从磁盘重新读取当前版本（确保数据不丢失）
@@ -248,44 +279,60 @@ export function NovelEditor() {
     [editor, currentChapter?.id, currentChapter?.content, updateChapterContent]
   )
 
+  // 🔥 全局快捷键（注册表统一管理，清单见 constants/shortcuts.ts）
+  // ⌘F 查找 / ⌘H 替换 → 唤起编辑器内查找浮层
+  useShortcut({
+    id: 'editor.find',
+    combo: 'cmd+f',
+    handler: (e) => {
+      e.preventDefault()
+      setShowSearch(true)
+    },
+  })
+  useShortcut({
+    id: 'editor.replace',
+    combo: 'cmd+h',
+    handler: (e) => {
+      e.preventDefault()
+      setShowSearch(true)
+    },
+  })
+  // ⌘S 手动保存：立即保存 + 强制创建版本
+  useShortcut({
+    id: 'editor.save',
+    combo: 'cmd+s',
+    handler: (e) => {
+      e.preventDefault()
+      if (currentChapter && editor) {
+        const content = editor.storage.markdown.getMarkdown()
+        updateChapterContent(currentChapter.id, content)
+        import('@/api/project.api').then(({ projectApi }) => {
+          projectApi
+            .saveChapter(currentChapter.id, content, true)
+            .then(() => {
+              console.log('[Editor] ⌘S 保存成功（含版本备份）')
+              setVersionRefreshKey((k) => k + 1) // 🔥 刷新版本列表
+            })
+            .catch((err) => {
+              console.error('[Editor] ⌘S 保存失败:', err)
+            })
+        })
+      }
+    },
+  })
+  // ⌘⇧P 段落格式修复（一键修复全部章节）
+  useShortcut({
+    id: 'editor.repair-paragraphs',
+    combo: 'cmd+shift+p',
+    handler: (e) => {
+      e.preventDefault()
+      void handleRepairParagraphs()
+    },
+  })
+
   if (!editor || !currentChapter) {
     return null
   }
-
-  // 🔥 全局快捷键：⌘F 查找, ⌘H 替换, ⌘S 保存
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isMod = e.metaKey || e.ctrlKey
-
-      if (isMod && e.key === 'f') {
-        e.preventDefault()
-        setShowSearch(true)
-      } else if (isMod && e.key === 'h') {
-        e.preventDefault()
-        setShowSearch(true)
-      } else if (isMod && e.key === 's') {
-        e.preventDefault()
-        // 🔥 ⌘S 手动保存：立即保存 + 强制创建版本
-        if (currentChapter && editor) {
-          const content = editor.storage.markdown.getMarkdown()
-          updateChapterContent(currentChapter.id, content)
-          import('@/api/project.api').then(({ projectApi }) => {
-            projectApi
-              .saveChapter(currentChapter.id, content, true)
-              .then(() => {
-                console.log('[Editor] ⌘S 保存成功（含版本备份）')
-                setVersionRefreshKey((k) => k + 1) // 🔥 刷新版本列表
-              })
-              .catch((err) => {
-                console.error('[Editor] ⌘S 保存失败:', err)
-              })
-          })
-        }
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentChapter, editor, updateChapterContent])
 
   return (
     <div className="flex flex-col h-full bg-[#f5f5f5] relative">

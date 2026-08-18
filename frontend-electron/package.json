@@ -112,5 +112,6 @@
       ],
       "icon": "build/icon.ico"
     }
-  }
+  },
+  "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"
 }

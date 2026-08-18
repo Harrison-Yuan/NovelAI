@@ -23,7 +23,13 @@
     /* Path mapping */
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "prosemirror-state": [
+        "./node_modules/.pnpm/prosemirror-state@1.4.4/node_modules/prosemirror-state"
+      ],
+      "prosemirror-view": [
+        "./node_modules/.pnpm/prosemirror-view@1.41.3/node_modules/prosemirror-view"
+      ]
     }
   },
   "include": ["src", "electron"],

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { useNovelStore } from './stores/novel.store'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
-import { EditorToolbar } from './components/layout/EditorToolbar'
 import { Sidebar } from './components/layout/Sidebar'
 import { RightToolbar } from './components/layout/RightToolbar'
 import { Resizer } from './components/layout/Resizer'
@@ -21,6 +20,10 @@ import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
+import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
+import { KeyboardShortcutsDialog } from './components/dialogs/KeyboardShortcutsDialog'
+import { useEditorStore } from './stores/editor.store'
+import { useShortcut } from './shortcuts/useShortcut'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FeedbackHost } from './components/ui/feedback'
@@ -134,20 +137,31 @@ function App() {
     return () => window.removeEventListener('focus', onFocus)
   }, [])
 
-  // 🔥 全局命令面板快捷键 ⌘K / Ctrl+K
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPaletteOpen((v) => !v)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
+  // 🔥 快速取名对话框（右侧工具栏入口，弹窗类不占用面板布局）
+  const [quickNameOpen, setQuickNameOpen] = useState(false)
+  // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+
+  // 🔥 全局快捷键（注册表统一管理，清单见 constants/shortcuts.ts）
+  useShortcut({
+    id: 'app.command-palette',
+    combo: 'cmd+k',
+    handler: (e) => {
+      e.preventDefault()
+      setPaletteOpen((v) => !v)
+    },
+  })
+  useShortcut({
+    id: 'app.shortcuts',
+    combo: ['?', 'cmd+/'],
+    skipWhenTyping: true, // 输入框内 ? 是正常输入，不触发
+    handler: (e) => {
+      e.preventDefault()
+      setShortcutsOpen(true)
+    },
+  })
 
   // 🔥 面板宽度状态（localStorage 持久化，拖动分割条调整）
   // 右侧面板指左侧为功能面板的工具（弹窗类 relationship、浮层类 community 不占布局宽度）
@@ -263,8 +277,22 @@ function App() {
 
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {
+    // 取名是弹窗类工具，不占用右侧面板
+    if (toolId === 'quick-name') {
+      setQuickNameOpen(true)
+      return
+    }
     // 如果点击的是当前激活的工具，则关闭
     setActiveTool(activeTool === toolId ? null : toolId)
+  }
+
+  // 🔥 取名选中 → 插入编辑器光标处
+  const handleSelectName = (name: string) => {
+    const editor = useEditorStore.getState().editor
+    if (editor) {
+      editor.chain().focus().insertContent(name).run()
+    }
+    setQuickNameOpen(false)
   }
 
   // ==================== 标题栏 / 命令面板 动作 ====================
@@ -364,9 +392,6 @@ function App() {
         onOpenWork={handleOpenWork}
         onOpenPalette={() => setPaletteOpen(true)}
       />
-
-      {/* 编辑器工具栏（查找替换、取名等功能）- 只在编辑页显示 */}
-      {currentView === 'editor' && <EditorToolbar />}
 
       {/* 主容器 */}
       <div className="flex-1 flex overflow-hidden relative">
@@ -476,6 +501,16 @@ function App() {
           if (projectPath) await loadWorkByPath(projectPath)
         }}
       />
+
+      {/* 快速取名弹窗（右侧工具栏入口） */}
+      <QuickNameDialog
+        open={quickNameOpen}
+        onOpenChange={setQuickNameOpen}
+        onSelectName={handleSelectName}
+      />
+
+      {/* 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起） */}
+      <KeyboardShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   )
 }

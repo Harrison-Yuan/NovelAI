@@ -116,6 +116,25 @@ body.is-resizing {
   font-family: system-ui, -apple-system, sans-serif;
 }
 
+/* 🔥 查找/替换高亮（SearchBar 基于 ProseMirror Decoration 渲染）
+   - search-highlight：普通匹配（浅黄）
+   - search-highlight-current：当前定位匹配（橙色），与其余区分 */
+.search-highlight {
+  background-color: #fde68a;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.search-highlight-current {
+  background-color: #f97316;
+  color: #fff;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.search-highlight::selection {
+  background-color: #f97316;
+  color: #fff;
+}
+
 /* 段落样式 - 每段首行缩进两个字符，段间距由 --para-spacing 变量控制（贴边浮块配置） */
 .novel-editor-content .ProseMirror p {
   text-indent: 2em;
