@@ -1,7 +1,8 @@
 /**
  * 圈子（创作者社区）API
+ * 圈子数据在线上服务（communityClient 指向线上后端）
  */
-import apiClient from './client'
+import communityClient from './community-client'
 import type {
   CommunityCategory,
   CommunityComment,
@@ -26,7 +27,7 @@ export async function createPost(
   content: string,
   extra: Record<string, any> = {}
 ): Promise<CommunityPost> {
-  const res = await apiClient.post<ApiWrap<CommunityPost>>('/api/community/posts', {
+  const res = await communityClient.post<ApiWrap<CommunityPost>>('/api/community/posts', {
     category,
     title,
     content,
@@ -44,7 +45,7 @@ export async function createPost(
 export async function getPosts(
   params: { category?: CommunityCategory; sort?: CommunitySort; page?: number; size?: number } = {}
 ): Promise<CommunityPostListData> {
-  const res = await apiClient.get<ApiWrap<CommunityPostListData>>('/api/community/posts', {
+  const res = await communityClient.get<ApiWrap<CommunityPostListData>>('/api/community/posts', {
     params: {
       category: params.category,
       sort: params.sort || 'latest',
@@ -62,7 +63,7 @@ export async function getPosts(
  * 评论列表
  */
 export async function getComments(postId: number): Promise<CommunityComment[]> {
-  const res = await apiClient.get<ApiWrap<CommunityComment[]>>(
+  const res = await communityClient.get<ApiWrap<CommunityComment[]>>(
     `/api/community/posts/${postId}/comments`
   )
   if (!res.data.success) {
@@ -75,7 +76,7 @@ export async function getComments(postId: number): Promise<CommunityComment[]> {
  * 发表评论
  */
 export async function addComment(postId: number, content: string): Promise<CommunityComment> {
-  const res = await apiClient.post<ApiWrap<CommunityComment>>(
+  const res = await communityClient.post<ApiWrap<CommunityComment>>(
     `/api/community/posts/${postId}/comments`,
     { content }
   )
@@ -91,7 +92,7 @@ export async function addComment(postId: number, content: string): Promise<Commu
 export async function toggleLike(
   postId: number
 ): Promise<{ liked: boolean; like_count: number }> {
-  const res = await apiClient.post<ApiWrap<{ liked: boolean; like_count: number }>>(
+  const res = await communityClient.post<ApiWrap<{ liked: boolean; like_count: number }>>(
     `/api/community/posts/${postId}/like`
   )
   if (!res.data.success || !res.data.data) {
@@ -107,7 +108,7 @@ export async function updatePostStatus(
   postId: number,
   status: CommunityStatus
 ): Promise<{ id: number; status: CommunityStatus }> {
-  const res = await apiClient.patch<ApiWrap<{ id: number; status: CommunityStatus }>>(
+  const res = await communityClient.patch<ApiWrap<{ id: number; status: CommunityStatus }>>(
     `/api/community/posts/${postId}/status`,
     { status }
   )
