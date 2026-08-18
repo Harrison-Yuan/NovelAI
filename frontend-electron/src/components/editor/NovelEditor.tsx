@@ -8,15 +8,11 @@ import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
 import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 import { countWords } from '@/utils/wordCount'
-import { CharacterHighlight } from '@/extensions/CharacterHighlight'
-import { CharacterTooltip } from '@/components/character/CharacterTooltip'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
 import { SearchBar } from '@/components/editor/SearchBar'
 import { EditorSettingsFloating } from '@/components/editor/EditorSettingsFloating'
-import { updateCharacterHighlights } from '@/utils/characterHighlight'
-import '@/styles/characterHighlight.css'
 
 export function NovelEditor() {
   const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
@@ -28,17 +24,8 @@ export function NovelEditor() {
   const lastSavedTitleRef = useRef('')
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLoadingChapterRef = useRef(false) // 标记是否正在加载章节
-  const lastCharacterIdsRef = useRef<string>('') // 记录上次的角色ID列表
   const activeChapterIdRef = useRef<string | null>(null) // 🔥 当前生效章节 id（竞态防护：延迟回调只作用于最新章节）
   const scrollContainerRef = useRef<HTMLDivElement>(null) // 滚动容器引用
-
-  // Tooltip 状态
-  const [tooltip, setTooltip] = useState<{
-    characterId: string
-    characterName: string
-    position: { x: number; y: number }
-  } | null>(null)
-  const tooltipCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // 🔥 版本预览状态
   const [previewContent, setPreviewContent] = useState<string | null>(null)
@@ -55,7 +42,7 @@ export function NovelEditor() {
         horizontalRule: false, // 禁用分割线
       }),
       Markdown.configure({
-        html: true, // 启用 HTML 以支持角色高亮
+        html: true, // 支持粘贴/复制中的 HTML
         transformPastedText: true, // 粘贴时转换为 Markdown
         transformCopiedText: true, // 复制时转换为 Markdown
       }),
@@ -65,7 +52,6 @@ export function NovelEditor() {
       CharacterCount.configure({
         limit: 1000000,
       }),
-      CharacterHighlight,
     ],
     content: currentChapter?.content || '',
     editorProps: {
@@ -118,56 +104,6 @@ export function NovelEditor() {
     }
   }, [editor, setEditor])
 
-  // 现在使用动态高亮方案（见下方章节变化时的 useEffect）
-
-  // 添加鼠标事件监听
-  useEffect(() => {
-    if (!editor) return
-
-    const handleMouseEnter = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
-      if (target.classList.contains('character-highlight')) {
-        // 清除关闭定时器
-        if (tooltipCloseTimerRef.current) {
-          clearTimeout(tooltipCloseTimerRef.current)
-          tooltipCloseTimerRef.current = null
-        }
-
-        const characterId = target.getAttribute('data-character-id')
-        const characterName = target.getAttribute('data-character-name')
-
-        if (characterId && characterName) {
-          const rect = target.getBoundingClientRect()
-          setTooltip({
-            characterId,
-            characterName,
-            position: {
-              x: rect.left,
-              y: rect.bottom,
-            },
-          })
-        }
-      }
-    }
-
-    const handleMouseLeave = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
-      if (target.classList.contains('character-highlight')) {
-        // 鼠标移出高亮时立即关闭 tooltip
-        setTooltip(null)
-      }
-    }
-
-    const editorElement = editor.view.dom
-    editorElement.addEventListener('mouseenter', handleMouseEnter, true)
-    editorElement.addEventListener('mouseleave', handleMouseLeave, true)
-
-    return () => {
-      editorElement.removeEventListener('mouseenter', handleMouseEnter, true)
-      editorElement.removeEventListener('mouseleave', handleMouseLeave, true)
-    }
-  }, [editor])
-
   // 当章节内容变化时更新编辑器
   useEffect(() => {
     if (editor && currentChapter) {
@@ -194,30 +130,14 @@ export function NovelEditor() {
           scrollContainerRef.current.scrollTop = 0
         }
 
-        // 重新应用角色高亮（延迟确保内容渲染完成）
+        // ⭐ 内容更新后滚动到顶部（确保在内容渲染后执行）
         setTimeout(() => {
           // 🔥 竞态防护：快速连续切换章节时，旧回调只处理自己那一章，
-          // 若当前已切换到新章节则直接放弃（避免高亮错乱/滚动复位覆盖）
+          // 若当前已切换到新章节则直接放弃（避免滚动复位覆盖）
           if (activeChapterIdRef.current !== currentChapter.id) return
-          // 加载完成，重置标志（先复位，避免高亮大事务阻塞期间编辑被误拦截）
           isLoadingChapterRef.current = false
-
-          // ⭐ 内容更新后滚动到顶部（确保在内容渲染后执行）
           if (scrollContainerRef.current) {
             scrollContainerRef.current.scrollTop = 0
-          }
-
-          // 🔥 高亮放到空闲时段执行：大章节 + 多角色会产生大量 mark 事务，
-          // 同步执行会阻塞主线程（表现为切换后编辑框卡顿/滚轮无响应）
-          const applyHighlight = () =>
-            updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
-          const w = window as Window & {
-            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
-          }
-          if (w.requestIdleCallback) {
-            w.requestIdleCallback(applyHighlight, { timeout: 500 })
-          } else {
-            setTimeout(applyHighlight, 0)
           }
         }, 100)
 
@@ -226,27 +146,6 @@ export function NovelEditor() {
       }
     }
   }, [editor, currentChapter?.content, currentChapter?.id])
-
-  // 当角色列表变化时更新高亮（独立于内容变化）
-  useEffect(() => {
-    if (editor && currentChapter) {
-      // 生成当前角色ID列表的字符串表示
-      const currentCharacterIds = (currentChapter.mentionedCharacters || [])
-        .map((c) => c.id)
-        .sort()
-        .join(',')
-
-      // 只有角色列表真正变化时才更新高亮
-      if (currentCharacterIds !== lastCharacterIdsRef.current) {
-        lastCharacterIdsRef.current = currentCharacterIds
-
-        // 应用动态角色高亮（先清除旧的，再应用新的）
-        setTimeout(() => {
-          updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
-        }, 100) // 延迟确保内容已渲染
-      }
-    }
-  }, [editor, currentChapter?.mentionedCharacters])
 
   // 当章节切换时，清除所有定时器并重置编辑状态
   useEffect(() => {
@@ -264,9 +163,6 @@ export function NovelEditor() {
         clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
-
-      // 重置角色ID记录，确保新章节能正确应用高亮
-      lastCharacterIdsRef.current = ''
 
       // 重置编辑状态，避免切换章节时触发保存
       setIsEditing(false)
@@ -346,20 +242,10 @@ export function NovelEditor() {
           editor.commands.setContent(currentChapter?.content || '')
         }
         editor.setEditable(true)
-        // 重新应用角色高亮
-        setTimeout(() => {
-          updateCharacterHighlights(editor, currentChapter?.mentionedCharacters || [])
-          isLoadingChapterRef.current = false
-        }, 100)
+        isLoadingChapterRef.current = false
       }
     },
-    [
-      editor,
-      currentChapter?.id,
-      currentChapter?.content,
-      currentChapter?.mentionedCharacters,
-      updateChapterContent,
-    ]
+    [editor, currentChapter?.id, currentChapter?.content, updateChapterContent]
   )
 
   if (!editor || !currentChapter) {
@@ -476,25 +362,6 @@ export function NovelEditor() {
             />
           </div>
 
-          {/* 角色提示区域 */}
-          {currentChapter?.mentionedCharacters && currentChapter.mentionedCharacters.length > 0 && (
-            <div className="mb-4 px-2 py-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-gray-600 dark:text-gray-400">本章出现角色:</span>
-                {currentChapter.mentionedCharacters.map((char) => (
-                  <span
-                    key={char.id}
-                    className="character-highlight inline-flex items-center px-2 py-1 text-xs"
-                    data-character-id={char.id}
-                    data-character-name={char.name}
-                  >
-                    {char.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
           {/* 章节内容 - TipTap 编辑器 */}
           <div
             style={{
@@ -525,15 +392,6 @@ export function NovelEditor() {
           <TokensDisplay />
         </div>
       </div>
-
-      {/* 角色详情 Tooltip */}
-      {tooltip && (
-        <CharacterTooltip
-          characterId={tooltip.characterId}
-          characterName={tooltip.characterName}
-          position={tooltip.position}
-        />
-      )}
     </div>
   )
 }
