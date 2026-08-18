@@ -4,6 +4,8 @@ declare global {
       ping: () => Promise<string>
       getAppPath: () => Promise<string>
       openEditor: (workId: string, workTitle: string) => Promise<any>
+      openWorkWindow: (workId: string, workTitle: string) => Promise<any>
+      setWindowWork: (workId: string, workTitle: string) => Promise<any>
       openDirectory: () => Promise<{ canceled: boolean; filePaths: string[] }>
       platform: string
       versions: {

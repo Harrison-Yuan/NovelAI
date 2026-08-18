@@ -133,7 +133,7 @@ export function BindWechatDialog({ open, onOpenChange }: BindWechatDialogProps) 
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
       <div className="mx-4 flex w-full max-w-md flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
         {/* 头部 */}
         <div className="flex items-center justify-between border-b border-line-1 px-5 py-4">

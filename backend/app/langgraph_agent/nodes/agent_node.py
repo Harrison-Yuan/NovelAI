@@ -441,6 +441,27 @@ def _build_tool_reflection(tool_name: str, error_text: str) -> str:
     )
 
 
+def _extract_phase_conclusion(content: str) -> str:
+    """从 LLM 的 tool_calls 消息 content 中提取该轮【阶段结论】
+
+    格式约定（见 agent_system prompt [输出] 段）：
+        【阶段结论】查询了什么数据；得到什么结果；当前进展；下一步动作。
+
+    只认最后的标记段；无标记返回空串（前端改用工具动作+结果兜底展示，
+    避免出现"本轮思考完成"这类无信息占位）。
+    """
+    if not content:
+        return ""
+    marker = "阶段结论"
+    pos = content.rfind(marker)
+    if pos < 0:
+        return ""
+    tail = content[pos + len(marker):]
+    # 去掉【】与冒号等装饰符
+    tail = tail.lstrip("【】:：。 ").strip()
+    return tail
+
+
 def _apply_result_grading(results: list) -> None:
     """对搜索结果按时间距离标注使用建议（三段分级）"""
     try:
@@ -861,6 +882,12 @@ async def agent_node(state: AgentState, runtime,
                 logger.info(f"⏹️ 本轮已取消: session={session_id}")
                 break
 
+            # 🔥 轮末 flush：流结束后残留的推理文本（< 阈值未触发流式、或最后一段）
+            # 必须补发，否则短推理的工具轮在界面上完全没有思考卡片（思考轮次缺失根因）
+            if reasoning_buffer:
+                await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
+                reasoning_buffer = ""
+
             response = llm._stream_result
 
         except Exception as e:
@@ -931,6 +958,11 @@ async def agent_node(state: AgentState, runtime,
                     "function": {"name": tc.name, "arguments": args_str},
                 })
             assistant_content = response.content or ""
+            # 🔥 该轮阶段性结论：LLM 在 tool_calls 消息 content 中按【阶段结论】标记输出
+            # （查询了什么 → 得到什么结果 → 进展到哪 → 下一步做什么）
+            round_conclusion = _extract_phase_conclusion(assistant_content)
+            if round_conclusion:
+                logger.info(f"📌 阶段结论(round {round_num + 1}): {round_conclusion[:80]}")
             # 🔥 原子化配对：assistant 声明 tool_calls（含 reasoning_content 回传）
             store.append_assistant_tool_round(
                 assistant_content,
@@ -960,6 +992,8 @@ async def agent_node(state: AgentState, runtime,
                 # DeepSeek 要求 assistant(tool_calls) 块后必须紧跟其全部 tool 响应，
                 # 中间插入其他角色消息会破坏配对，导致下一轮 400。
                 round_injections: List[Any] = []
+                # 🔥 本轮执行的工具（阶段结论）：每轮结束即时推送，归属本轮思考步骤
+                round_called_tools: List[Dict[str, Any]] = []
 
                 # 按序处理结果（推 log + 追加到 messages）
                 for (idx, tool_name, tool_args, tc_id), result in zip(parallel_tasks, results):
@@ -1081,10 +1115,27 @@ async def agent_node(state: AgentState, runtime,
                         "content_preview": content_preview,
                     })
                     tool_calls_made += 1
+                    # 🔥 本轮工具即时收集（阶段结论按轮推送，不再攒到 run 结束）
+                    round_called_tools.append({
+                        "name": tool_name,
+                        "args": {k: v for k, v in tool_args.items()
+                                 if k in ("file_path", "question", "query", "chapter_id")},
+                        "success": not isinstance(result, Exception),
+                        "summary": _format_result_summary(result_text),
+                    })
 
             # 🔥 本轮全部 tool 响应已追加完毕 → 统一注入反思/警告（严禁插入 tool 消息之间）
             if round_injections:
                 store.extend(round_injections)
+
+            # 🔥 补发本轮 called_tools + 阶段性结论：归属本轮思考步骤（前端 ThoughtBlock 展示）
+            if round_called_tools:
+                await push_content(
+                    "", is_streaming=False,
+                    called_tools=round_called_tools,
+                    round=round_num + 1,
+                    conclusion=round_conclusion or None,
+                )
 
             # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
@@ -1118,15 +1169,7 @@ async def agent_node(state: AgentState, runtime,
         # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         store.append({"role": "assistant", "content": clean_text})
-        # 补发 called_tools（工具日志，前端开发者模式；round 归属到本思考步骤）
-        if tool_calls_log:
-            _called_tools_data = [
-                {"name": tc["name"], "args": tc["args"],
-                 "success": tc["success"], "summary": tc["summary"]}
-                for tc in tool_calls_log
-            ]
-            await push_content("", is_streaming=False, called_tools=_called_tools_data,
-                               round=round_num + 1)
+        # 🔥 called_tools 已按轮即时推送（阶段结论归属各轮），此处不再攒批补发
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")

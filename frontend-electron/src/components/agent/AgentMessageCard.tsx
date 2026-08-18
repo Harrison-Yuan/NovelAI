@@ -23,10 +23,12 @@ interface AgentMessageCardProps {
 export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) => {
   const isDevMode = useDevModeStore((state) => state.isEnabled)
   const thinkingSteps = message.thinkingSteps
+  // 🔥 按轮次排序：called_tools 等事件可能晚于后续轮次到达，保证「第 N 轮」顺序正确
+  const sortedSteps = thinkingSteps ? [...thinkingSteps].sort((a, b) => a.round - b.round) : []
 
   // 🔥 最后一个有阶段回复的步骤：其 reply 即最终结论，由正文区展示，卡片内不重复
   let lastReplyIdx = -1
-  thinkingSteps?.forEach((s, i) => {
+  sortedSteps.forEach((s, i) => {
     if (s.reply) lastReplyIdx = i
   })
 
@@ -38,15 +40,16 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
           {/* L0: 思考卡片（独立通道，折叠展示）+ 阶段回复（直接可见，与思考交错）
               对齐 Trae/Claude Code Think-Act 节奏：
               第1轮思考 → 该轮回复 → 第2轮思考 → 该轮回复 → ... → 最终回复(正文区) */}
-          {thinkingSteps && thinkingSteps.length > 0 && (
-            thinkingSteps.map((step, i) => (
+          {sortedSteps.length > 0 &&
+            sortedSteps.map((step, i) => (
               <React.Fragment key={step.round}>
                 <ThoughtBlock
                   round={step.round}
                   text={step.content}
+                  conclusion={step.conclusion}
                   actions={step.actions}
                   isStreaming={message.isStreaming ?? false}
-                  isLastStep={i === thinkingSteps.length - 1}
+                  isLastStep={i === sortedSteps.length - 1}
                 />
                 {/* 🔥 该轮阶段回复：直接渲染为可见正文（非最终回复轮，最终回复由正文区展示） */}
                 {i !== lastReplyIdx && step.reply && (
@@ -55,13 +58,10 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                   </div>
                 )}
               </React.Fragment>
-            ))
-          )}
+            ))}
 
           {message.content && (
-            <div
-              className="prose prose-sm dark:prose-invert max-w-none prose-p:leading-relaxed prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none"
-            >
+            <div className="prose prose-sm dark:prose-invert max-w-none prose-p:leading-relaxed prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
             </div>
           )}

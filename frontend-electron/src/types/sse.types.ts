@@ -41,6 +41,7 @@ export interface ContentEvent {
   is_streaming: boolean
   is_final: boolean
   called_tools?: Array<Record<string, any>>  // 内嵌的工具调用信息（不主动展示）
+  conclusion?: string                        // 该轮阶段性结论（查了什么→结果→进展→下一步）
   actions?: Array<{type: string; [key: string]: string}>  // 副作用（如刷新章节列表）
   stats?: TokenStatsData  // 会话级 Token 统计（流结束时推送）
   session_id?: string

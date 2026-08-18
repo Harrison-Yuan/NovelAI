@@ -1,215 +1,83 @@
-import { useState, useEffect } from 'react'
-import { useNovelStore } from '@/stores/novel.store'
-import { X, Sparkles } from 'lucide-react'
+/**
+ * 标题栏 — 作品级操作区
+ *
+ * 左：作品切换下拉 + 保存状态
+ * 右：用户菜单
+ * （业务入口全部收敛进下拉 / 命令面板，不再堆标签）
+ */
+
+import { WorkSwitcher } from '@/components/layout/WorkSwitcher'
 import { UserMenu } from '@/components/layout/UserMenu'
+import { useNovelStore } from '@/stores/novel.store'
+import type { WorkMeta } from '@/utils/workLoader'
 
-// 标签配置：定义每个标签对应的视图
-const TAB_CONFIG = [
-  {
-    id: 'dashboard',
-    title: 'AI作家助手',
-    closable: false,
-    views: ['dashboard'],  // 对应的视图
-    targetView: 'dashboard',  // 点击时跳转的视图
-  },
-  {
-    id: 'templates',
-    title: '模版中心',
-    closable: true,
-    views: ['outline-templates'],  // 只对应模版列表页
-    targetView: 'outline-templates',
-  },
-]
+interface TabBarProps {
+  currentTitle: string
+  currentWorkId: string | null
+  onSwitchWork: (work: WorkMeta) => void
+  onNewWork: () => void
+  onOpenWork: () => void
+  onOpenPalette: () => void
+}
 
-export function TabBar() {
-  const { currentView, setCurrentView, openedNovels, currentNovel, setCurrentNovel, closeNovel, currentTemplateId, importedTemplates } = useNovelStore()
-  const [openedTabs, setOpenedTabs] = useState<Set<string>>(new Set())
-  const [openedTemplates, setOpenedTemplates] = useState<Set<string>>(new Set())
+export function TabBar({
+  currentTitle,
+  currentWorkId,
+  onSwitchWork,
+  onNewWork,
+  onOpenWork,
+  onOpenPalette,
+}: TabBarProps) {
+  const isSaving = useNovelStore((s) => s.isSaving)
+  const isEditing = useNovelStore((s) => s.isEditing)
+  const lastSaved = useNovelStore((s) => s.lastSaved)
 
-  // 自动识别当前视图并添加对应标签
-  useEffect(() => {
-    TAB_CONFIG.forEach(config => {
-      if (config.closable && config.views.includes(currentView) && !openedTabs.has(config.id)) {
-        setOpenedTabs(prev => new Set(prev).add(config.id))
-      }
-    })
-
-    // 模版详情页：记录打开的模版
-    if (currentView === 'outline-detail' && currentTemplateId && !openedTemplates.has(currentTemplateId)) {
-      setOpenedTemplates(prev => new Set(prev).add(currentTemplateId))
-    }
-  }, [currentView, openedTabs, currentTemplateId, openedTemplates])
-
-  // 构建标签列表
-  const tabs: Array<{ id: string; title: string; closable: boolean }> = []
-
-  // 添加配置的标签
-  TAB_CONFIG.forEach(config => {
-    const shouldShow = !config.closable || config.views.includes(currentView) || openedTabs.has(config.id)
-    if (shouldShow) {
-      tabs.push({
-        id: config.id,
-        title: config.title,
-        closable: config.closable,
-      })
-    }
-  })
-
-  // 添加模版详情标签
-  openedTemplates.forEach(templateId => {
-    const template = importedTemplates.find(t => t.id === templateId)
-    if (template) {
-      tabs.push({ id: `template-${templateId}`, title: template.name, closable: true })
-    }
-  })
-
-  // 添加作品标签
-  openedNovels.forEach(novel => {
-    tabs.push({ id: novel.id, title: novel.work_name, closable: true })
-  })
-
-  // 当前激活的标签：自动识别
-  const getActiveTabId = () => {
-    // 检查配置的标签
-    for (const config of TAB_CONFIG) {
-      if (config.views.includes(currentView)) {
-        return config.id
-      }
-    }
-    // 检查模版详情标签
-    if (currentView === 'outline-detail' && currentTemplateId) {
-      return `template-${currentTemplateId}`
-    }
-    // 检查作品标签
-    if (currentNovel) return currentNovel.id
-    return 'dashboard'
-  }
-
-  const activeTabId = getActiveTabId()
-
-  // 点击标签
-  const handleTabClick = async (tabId: string) => {
-    // 检查是否是配置的标签
-    const config = TAB_CONFIG.find(c => c.id === tabId)
-    if (config) {
-      setCurrentNovel(null)
-      setCurrentView(config.targetView as any)
-    } else if (tabId.startsWith('template-')) {
-      // 模版详情标签
-      const templateId = tabId.replace('template-', '')
-      setCurrentNovel(null)
-      setCurrentView('outline-detail', templateId)
-    } else {
-      // 作品标签
-      const novel = openedNovels.find(n => n.id === tabId)
-      if (novel) {
-        setCurrentNovel(novel)
-        // 本地项目：章节已在内存中，无需加载
-        console.log('📖 本地项目：章节已在内存中')
-      }
-    }
-  }
-
-  // 关闭标签
-  const handleCloseTab = (tabId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-
-    // 检查是否是配置的标签
-    const config = TAB_CONFIG.find(c => c.id === tabId)
-    if (config && config.closable) {
-      setOpenedTabs(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(tabId)
-        return newSet
-      })
-      setCurrentView('dashboard')
-    } else if (tabId.startsWith('template-')) {
-      // 模版详情标签
-      const templateId = tabId.replace('template-', '')
-      setOpenedTemplates(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(templateId)
-        return newSet
-      })
-      setCurrentView('dashboard')
-    } else {
-      // 作品标签
-      closeNovel(tabId)
-    }
+  // 保存状态指示
+  let status: { text: string; cls: string; dot: string } | null = null
+  if (isSaving) {
+    status = { text: '保存中…', cls: 'text-amber-600', dot: 'bg-amber-500 animate-pulse' }
+  } else if (isEditing) {
+    status = { text: '未保存', cls: 'text-orange-600', dot: 'bg-orange-500' }
+  } else if (lastSaved) {
+    const time = lastSaved.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    status = { text: `已保存 ${time}`, cls: 'text-green-600', dot: 'bg-green-500' }
   }
 
   return (
     <>
       <div
         className="h-10 bg-[#e5e5e5] border-b border-gray-300 flex items-center justify-between"
-        style={{
-          WebkitAppRegion: 'drag',
-          paddingLeft: '70px'
-        } as any}
+        style={
+          {
+            WebkitAppRegion: 'drag',
+            paddingLeft: '70px',
+          } as any
+        }
       >
-        {/* 标签列表容器 - 支持横向滚动 */}
         <div
-          className="flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide px-2"
-          style={{
-            WebkitAppRegion: 'no-drag',
-            scrollbarWidth: 'none', // Firefox
-            msOverflowStyle: 'none', // IE/Edge
-          } as any}
+          className="flex items-center gap-2 flex-1 min-w-0 pl-1"
+          style={{ WebkitAppRegion: 'no-drag' } as any}
         >
-          <div className="flex items-center gap-1 h-full">
-            {tabs.map((tab) => {
-              const isActive = activeTabId === tab.id
-              // 根据标签数量动态计算宽度
-              const tabCount = tabs.length
-              const maxWidth = tabCount <= 3 ? '200px' :
-                tabCount <= 5 ? '160px' :
-                  tabCount <= 8 ? '120px' : '100px'
-              const minWidth = '80px'
+          {/* 作品切换下拉 */}
+          <WorkSwitcher
+            currentTitle={currentTitle}
+            currentWorkId={currentWorkId}
+            onSwitchWork={onSwitchWork}
+            onNewWork={onNewWork}
+            onOpenWork={onOpenWork}
+            onOpenPalette={onOpenPalette}
+          />
 
-              return (
-                <div
-                  key={tab.id}
-                  onClick={() => handleTabClick(tab.id)}
-                  className={`
-                    flex items-center gap-1.5 px-3 h-7 rounded-md cursor-pointer text-xs
-                    flex-shrink-0 transition-all duration-150
-                    ${isActive
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'bg-transparent text-gray-600 hover:bg-gray-200'
-                    }
-                  `}
-                  style={{
-                    WebkitAppRegion: 'no-drag',
-                    maxWidth,
-                    minWidth,
-                  } as any}
-                >
-                  {/* 图标 */}
-                  {tab.id === 'dashboard' && (
-                    <Sparkles className="w-3.5 h-3.5 flex-shrink-0" />
-                  )}
-
-                  {/* 标题 - 文本截断 */}
-                  <span
-                    className="font-medium truncate flex-1"
-                    title={tab.title} // 悬停显示完整标题
-                  >
-                    {tab.title}
-                  </span>
-
-                  {/* 关闭按钮 */}
-                  {tab.closable && (
-                    <button
-                      onClick={(e) => handleCloseTab(tab.id, e)}
-                      className="hover:bg-gray-300 rounded p-0.5 flex-shrink-0"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          {/* 保存状态 */}
+          {status && (
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs ${status.cls} select-none`}
+              title={status.text}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
+              {status.text}
+            </span>
+          )}
         </div>
 
         {/* 用户菜单 */}
@@ -217,13 +85,6 @@ export function TabBar() {
           <UserMenu />
         </div>
       </div>
-
-      {/* 隐藏滚动条的样式 */}
-      <style>{`
-        .scrollbar-hide::-webkit-scrollbar {
-          display: none;
-        }
-      `}</style>
     </>
   )
 }

@@ -87,6 +87,7 @@ export interface ChatHistoryMessage {
     round: number
     thought: string
     reply?: string
+    conclusion?: string   // 该轮阶段性结论（查了什么→结果→进展→下一步）
     actions?: Array<{ name: string; summary?: string }>
   }>
 }

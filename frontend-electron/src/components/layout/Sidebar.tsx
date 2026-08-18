@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
-import { FileText, BookOpen, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
+import { FileText, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
 
@@ -226,15 +226,7 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
       className="border-r bg-background flex flex-col flex-shrink-0"
       style={{ width }}
     >
-      {/* 头部 */}
-      <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <BookOpen className="h-5 w-5" />
-          <span className="font-semibold truncate">{currentNovel?.work_name || '未选择作品'}</span>
-        </div>
-      </div>
-
-      {/* 固定区域：搜索框和按钮 */}
+      {/* 固定区域：搜索框和按钮（作品名已在系统标题栏展示，不再重复） */}
       <div className="p-3 border-b flex-shrink-0">
         <div className="relative mb-3">
           <Search className="h-4 w-4 absolute left-2 top-2.5 text-muted-foreground" />

@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 打开编辑器窗口
   openEditor: (workId, workTitle) => ipcRenderer.invoke('open-editor', { workId, workTitle }),
   
+  // 🔥 打开作品窗口（一作品一窗口：已存在则聚焦，否则新建）
+  openWorkWindow: (workId, workTitle) => ipcRenderer.invoke('open-work-window', { workId, workTitle }),
+  
+  // 🔥 通知主进程当前窗口展示的作品（维护 作品→窗口 映射）
+  setWindowWork: (workId, workTitle) => ipcRenderer.invoke('window:set-work', { workId, workTitle }),
+  
   // 打开文件夹选择对话框
   openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
   

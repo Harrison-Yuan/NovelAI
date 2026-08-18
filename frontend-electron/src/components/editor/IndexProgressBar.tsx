@@ -1,29 +1,22 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { useIndexProgressStore } from '@/stores/indexProgress.store'
-
-// 从统一配置中获取API基础URL
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+import { projectApi } from '@/api/project.api'
 
 export function IndexProgressBar() {
     const { progress, setProgress } = useIndexProgressStore()
     const { lastOpenedProjectPath } = useNovelStore()
-    const eventSourceRef = useRef<EventSource | null>(null)
 
     useEffect(() => {
         if (!lastOpenedProjectPath) return
 
-        // 创建 SSE 连接，使用统一的API配置
-        const url = `${API_BASE_URL}/api/global-index/progress-stream?project_path=${encodeURIComponent(lastOpenedProjectPath)}`
+        console.log('🔄 连接SSE进度流:', lastOpenedProjectPath)
 
-        console.log('🔄 连接SSE进度流:', url)
-
-        const eventSource = new EventSource(url)
-        eventSourceRef.current = eventSource
-
-        eventSource.onmessage = (event) => {
-            try {
-                const data = JSON.parse(event.data)
+        // 🔥 统一走 API 层订阅，组件不直接 new EventSource
+        let unsubscribe: () => void = () => {}
+        unsubscribe = projectApi.subscribeIndexProgress(
+            lastOpenedProjectPath,
+            (data) => {
                 console.log('📊 收到进度更新:', data)
                 // 使用 store 保存进度（会持久化到 localStorage）
                 setProgress(data)
@@ -31,29 +24,18 @@ export function IndexProgressBar() {
                 // 如果索引完成或失败，关闭连接
                 if (data.status === 'completed' || data.status === 'failed' || data.status === 'error') {
                     console.log('✅ 索引完成，关闭SSE连接')
-                    eventSource.close()
-                    eventSourceRef.current = null
+                    unsubscribe()
                 }
-            } catch (error) {
-                console.error('解析进度数据失败:', error)
+            },
+            () => {
+                console.error('SSE 连接错误')
+                unsubscribe()
+                // 🔥 SSE断开时，保持上次的进度状态，不重置为idle
+                // 这样即使连接断开，用户也能看到上次的进度
             }
-        }
+        )
 
-        eventSource.onerror = (error) => {
-            console.error('SSE 连接错误:', error)
-            eventSource.close()
-            eventSourceRef.current = null
-            // 🔥 SSE断开时，保持上次的进度状态，不重置为idle
-            // 这样即使连接断开，用户也能看到上次的进度
-        }
-
-        // 清理函数
-        return () => {
-            if (eventSourceRef.current) {
-                eventSourceRef.current.close()
-                eventSourceRef.current = null
-            }
-        }
+        return unsubscribe
     }, [lastOpenedProjectPath, setProgress])
 
     // 如果没有进行中的索引，不显示进度条

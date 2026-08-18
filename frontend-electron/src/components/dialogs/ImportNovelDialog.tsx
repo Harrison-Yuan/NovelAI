@@ -3,6 +3,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Upload, FileText, AlertCircle, CheckCircle, Loader2 } from 'lucide-react'
+import { projectApi } from '@/api/project.api'
+import { listWorks } from '@/utils/workLoader'
+import { confirmDialog } from '@/components/ui/feedback'
 import { ImportPreviewDialog } from './ImportPreviewDialog'
 
 interface ImportNovelDialogProps {
@@ -28,9 +31,6 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
   const [showPreview, setShowPreview] = useState(false)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [pendingWorkName, setPendingWorkName] = useState('')
-
-  // API Base URL
-  const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8888'
 
   // 处理文件选择
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -92,80 +92,69 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
       setImportResult(null)
       setShowPreview(false)
 
+      // 🔥 同名作品检测：覆盖属危险操作，二次确认后再导入（作品身份 work_id 复用）
       try {
-        const formData = new FormData()
-        formData.append('file', pendingFile)
-        formData.append('work_name', pendingWorkName)
-        formData.append('author', '')
-        formData.append('chapters', JSON.stringify(chapters))
-
-        const response = await fetch(`${API_BASE}/api/project/import-txt`, {
-          method: 'POST',
-          body: formData,
-        })
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`)
-        }
-
-        if (!response.body) {
-          throw new Error('响应没有 body 流')
-        }
-
-        // 读取 SSE 流
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-
-          buffer += decoder.decode(value, { stream: true })
-
-          // 解析 SSE 事件（按 \n\n 分隔）
-          const lines = buffer.split('\n\n')
-          buffer = lines.pop() || '' // 最后一个可能不完整
-
-          for (const block of lines) {
-            const trimmed = block.trim()
-            if (!trimmed || !trimmed.startsWith('data: ')) continue
-
-            try {
-              const data = JSON.parse(trimmed.slice(6))
-
-              if (data.type === 'progress') {
-                // 更新进度条
-                setImportProgress(data.progress || 0)
-                setImportMessage(data.message || '')
-                setImportPhase(data.phase || '')
-
-                // 如果有 current/total，也更新消息
-                if (data.current !== undefined && data.total) {
-                  setImportMessage(`正在保存章节 (${data.current}/${data.total})...`)
-                }
-              } else if (data.type === 'complete' && data.success) {
-                // 导入完成
-                setImportResult({
-                  success: true,
-                  work_name: data.work_name,
-                  work_id: data.work_id,
-                  project_path: data.project_path,
-                  chapter_count: data.chapter_count,
-                })
-                setImportProgress(100)
-                setImportMessage(`导入完成！共 ${data.chapter_count} 章`)
-                if (onImportSuccess) {
-                  onImportSuccess(data.work_id, data.work_name, data.project_path)
-                }
-              } else if (data.type === 'error') {
-                setError(data.message || '导入失败')
-              }
-            } catch (e) {
-              console.error('解析 SSE 事件失败:', e)
-            }
+        const works = await listWorks()
+        const name = pendingWorkName.trim()
+        const sameName = works.find((w) => w.title.trim() === name)
+        if (sameName) {
+          const ok = await confirmDialog({
+            title: '同名作品已存在',
+            message:
+              `《${pendingWorkName}》已存在，导入将覆盖其全部章节内容（作品身份与历史记录保留）。\n` +
+              `如需保留旧版本，请取消后修改作品名称再重新导入。`,
+            danger: true,
+            confirmText: '覆盖导入',
+            cancelText: '取消',
+          })
+          if (!ok) {
+            setImporting(false)
+            setPendingFile(null)
+            setPendingWorkName('')
+            return
           }
         }
+      } catch (err) {
+        // 同名检测失败不阻断导入（后端仍会复用 work_id，安全）
+        console.warn('同名作品检测失败（继续导入）:', err)
+      }
+
+      try {
+        // 🔥 统一走 API 层（projectApi.importTxtViaSSE），组件不直接请求接口
+        await projectApi.importTxtViaSSE(pendingFile, pendingWorkName, chapters, {
+          onEvent: (data) => {
+            if (data.type === 'progress') {
+              // 更新进度条
+              setImportProgress(data.progress || 0)
+              setImportMessage(data.message || '')
+              setImportPhase(data.phase || '')
+
+              // 如果有 current/total，也更新消息
+              if (data.current !== undefined && data.total) {
+                setImportMessage(`正在保存章节 (${data.current}/${data.total})...`)
+              }
+            } else if (data.type === 'complete' && data.success) {
+              // 导入完成
+              setImportResult({
+                success: true,
+                work_name: data.work_name,
+                work_id: data.work_id,
+                project_path: data.project_path,
+                chapter_count: data.chapter_count,
+              })
+              setImportProgress(100)
+              setImportMessage(`导入完成！共 ${data.chapter_count} 章`)
+              if (onImportSuccess) {
+                onImportSuccess(data.work_id, data.work_name, data.project_path)
+              }
+            } else if (data.type === 'error') {
+              setError(data.message || '导入失败')
+            }
+          },
+          onError: (err: Error) => {
+            setError(err.message || '导入失败，请检查网络连接')
+          },
+        })
       } catch (err: any) {
         const errorMsg = err.message || '导入失败，请检查网络连接'
         setError(errorMsg)
@@ -175,7 +164,7 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
         setPendingWorkName('')
       }
     },
-    [pendingFile, pendingWorkName, onImportSuccess, API_BASE]
+    [pendingFile, pendingWorkName, onImportSuccess]
   )
 
   // 重置状态
@@ -305,7 +294,9 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                       <FileText className="w-8 h-8 text-brand mx-auto" />
                       <div>
                         <p className="font-medium text-ink-primary">{file.name}</p>
-                        <p className="text-[13px] text-ink-secondary">{formatFileSize(file.size)}</p>
+                        <p className="text-[13px] text-ink-secondary">
+                          {formatFileSize(file.size)}
+                        </p>
                       </div>
                       <Button
                         variant="outline"
@@ -320,7 +311,9 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
                       <Upload className="w-8 h-8 text-ink-tertiary mx-auto" />
                       <div>
                         <p className="font-medium text-ink-primary">点击选择文件</p>
-                        <p className="text-[13px] text-ink-secondary">仅支持 .txt 格式，最大 50MB</p>
+                        <p className="text-[13px] text-ink-secondary">
+                          仅支持 .txt 格式，最大 50MB
+                        </p>
                       </div>
                       <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
                         选择文件

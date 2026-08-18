@@ -17,12 +17,13 @@ export interface ChatMessage {
   timestamp: string
 
   // 🔥 按轮次组织的思考步骤（对齐 Trae/Claude Code Think-Act 节奏）
-  // 每轮 = 一段思考 + 阶段回复 + 该轮动作决策（阶段性结论），历史从后端 reasoning_steps 恢复
+  // 每轮 = 一段思考 + 阶段回复 + 阶段性结论（动作+结果+进展+下一步），历史从后端 reasoning_steps 恢复
   thinkingSteps?: Array<{
     round: number
     content: string        // 该轮思考文本（模型推理）
     reply?: string         // 该轮阶段回复（思考后的过渡文本；最终轮回复即最终结论）
-    actions?: Array<{      // 该轮阶段性结论：思考后做出的动作决策
+    conclusion?: string    // 该轮阶段性结论（查了什么→结果→进展→下一步），LLM 输出
+    actions?: Array<{      // 该轮动作决策（工具调用明细），LLM 未输出结论时的兜底
       name: string
       summary?: string
     }>

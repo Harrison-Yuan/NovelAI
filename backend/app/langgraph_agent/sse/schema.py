@@ -45,6 +45,12 @@ class SSEEvent(BaseModel):
         default=None, description="tool loop 轮次（1-based），thought 事件与 called_tools 借此归属到同一思考步骤"
     )
 
+    # 🔽 该轮阶段性结论：查了什么 → 得到什么 → 进展到哪 → 下一步做什么
+    # 由 LLM 在 tool_calls 消息的 content 中按【阶段结论】标记输出，后端透传
+    conclusion: Optional[str] = Field(
+        default=None, description="该轮阶段性结论（查询内容、结果、进展与下一步动作）"
+    )
+
     # 🔽 会话级 Token 统计（流结束时推送，前端用于展示消耗）
     stats: Optional[Dict[str, Any]] = Field(
         default=None, description="会话级 token 统计：{tokens, prompt_tokens, completion_tokens, cache_hit_rate, tokens_saved}"
@@ -87,6 +93,7 @@ class SSEEventBuilder:
         stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
         round: Optional[int] = None,
+        conclusion: Optional[str] = None,
     ) -> SSEEvent:
         """构建正文内容事件"""
         return SSEEvent(
@@ -99,6 +106,7 @@ class SSEEventBuilder:
             stats=stats or None,
             session_id=session_id,
             round=round,
+            conclusion=conclusion,
         )
 
     @staticmethod

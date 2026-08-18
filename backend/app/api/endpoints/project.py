@@ -99,10 +99,10 @@ class ChatMessageRequest(BaseModel):
 async def open_project(
     request: OpenProjectRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """
-    打开项目（绑定到当前账号）
+    打开项目（本地优先：未登录也可打开；已登录时自动绑定到账号）
     
     Args:
         request: 包含项目路径
@@ -151,17 +151,18 @@ async def open_project(
         else:
             logger.info(f"✅ 项目状态已确认：{config['work_name']}")
 
-        # 绑定本地项目到当前账号（幂等）
-        try:
-            bind_local_project(
-                db,
-                current_user.id,
-                request.project_path,
-                work_id=config.get("work_id", ""),
-                work_name=config.get("work_name", ""),
-            )
-        except Exception as bind_err:
-            logger.warning(f"绑定项目到账号失败（不影响打开）: {bind_err}")
+        # 绑定本地项目到当前账号（幂等）——未登录跳过绑定，不影响打开
+        if current_user:
+            try:
+                bind_local_project(
+                    db,
+                    current_user.id,
+                    request.project_path,
+                    work_id=config.get("work_id", ""),
+                    work_name=config.get("work_name", ""),
+                )
+            except Exception as bind_err:
+                logger.warning(f"绑定项目到账号失败（不影响打开）: {bind_err}")
 
         return {
             "success": True,
@@ -1095,22 +1096,15 @@ async def import_txt_file(
     author: str = Form(default=""),
     chapters: str = Form(default=""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """
-    导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度），绑定到当前账号
+    导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度）
 
-    Args:
-        file: TXT文件
-        work_name: 作品名称
-        author: 作者
-        chapters: 用户确认的章节候选列表（JSON 字符串）
-
-    Returns:
-        StreamingResponse: SSE 流，推送进度事件
+    🔥 不强制登录：桌面端本地导入不依赖 token；已登录时自动绑定到账号。
     """
     raw_data = await file.read()
-    user_id = current_user.id
+    user_id = current_user.id if current_user else None
     work_name_clean = work_name
 
     async def _sse_event(data: dict) -> str:
@@ -1137,6 +1131,20 @@ async def import_txt_file(
 
             work_id = str(uuid.uuid4())[:8]
             project_path = projects_root / work_name_clean
+
+            # 🔥 同名项目已存在（重复导入同一部作品）→ 复用原 work_id，
+            # 保持作品身份一致，避免新 id 造成缓存/绑定出现同一路径两条记录
+            existing_config = project_path / ".novelai" / "project.json"
+            if existing_config.exists():
+                try:
+                    existing = json.loads(existing_config.read_text(encoding="utf-8"))
+                    if existing.get("work_id"):
+                        work_id = existing["work_id"]
+                        logger.info(
+                            f"♻️ 同名作品已存在，复用 work_id: {work_id} ({work_name_clean})"
+                        )
+                except Exception:
+                    pass
 
             # 创建项目结构
             if not ProjectManager.create_project(
@@ -1241,17 +1249,18 @@ async def import_txt_file(
             project_context.open_project(str(project_path))
             config = project_context.get_config()
 
-            # 绑定导入的项目到当前账号
-            try:
-                bind_local_project(
-                    db,
-                    user_id,
-                    str(project_path),
-                    work_id=config.get("work_id", ""),
-                    work_name=config.get("work_name", ""),
-                )
-            except Exception as bind_err:
-                logger.warning(f"绑定导入项目到账号失败（不影响导入）: {bind_err}")
+            # 已登录时绑定导入的项目到当前账号（未登录跳过，不影响导入）
+            if user_id:
+                try:
+                    bind_local_project(
+                        db,
+                        user_id,
+                        str(project_path),
+                        work_id=config.get("work_id", ""),
+                        work_name=config.get("work_name", ""),
+                    )
+                except Exception as bind_err:
+                    logger.warning(f"绑定导入项目到账号失败（不影响导入）: {bind_err}")
 
             yield await _sse_event({
                 "type": "progress",

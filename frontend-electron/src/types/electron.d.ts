@@ -8,6 +8,15 @@ export interface ElectronAPI {
     message?: string
     error?: string
   }>
+  openWorkWindow: (workId: string, workTitle: string) => Promise<{
+    success: boolean
+    focused?: boolean
+    error?: string
+  }>
+  setWindowWork: (workId: string, workTitle: string) => Promise<{
+    success: boolean
+    error?: string
+  }>
   openDirectory: () => Promise<{
     canceled: boolean
     filePaths: string[]

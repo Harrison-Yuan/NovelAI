@@ -7,15 +7,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
 import { MarkmapView } from '@/components/outline/MarkmapView'
 import { Button } from '@/components/ui/button'
-import { 
-  ArrowLeft, 
-  Download, 
-  Share2,
-  TrendingUp,
-  FileText,
-  Sparkles,
-  Loader2
-} from 'lucide-react'
+import { ArrowLeft, Download, Share2, TrendingUp, FileText, Sparkles, Loader2 } from 'lucide-react'
 
 export function OutlineDetail() {
   const { currentTemplateId, setCurrentView } = useNovelStore()
@@ -65,11 +57,7 @@ export function OutlineDetail() {
         <div className="text-center">
           <FileText className="w-16 h-16 mx-auto text-muted-foreground/30 mb-4" />
           <p className="text-muted-foreground">{error || '模板不存在'}</p>
-          <Button
-            variant="outline"
-            className="mt-4"
-            onClick={() => setCurrentView('outline-templates')}
-          >
+          <Button variant="outline" className="mt-4" onClick={() => setCurrentView('editor')}>
             <ArrowLeft className="w-4 h-4 mr-2" />
             返回列表
           </Button>
@@ -86,11 +74,7 @@ export function OutlineDetail() {
           <div className="flex items-center justify-between">
             {/* 左侧：返回按钮和标题 */}
             <div className="flex items-center gap-4">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setCurrentView('outline-templates')}
-              >
+              <Button variant="ghost" size="sm" onClick={() => setCurrentView('editor')}>
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 返回
               </Button>
@@ -102,9 +86,7 @@ export function OutlineDetail() {
                   <Sparkles className="w-5 h-5 text-primary" />
                   {template.title}
                 </h1>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {template.description}
-                </p>
+                <p className="text-sm text-muted-foreground mt-1">{template.description}</p>
               </div>
             </div>
 

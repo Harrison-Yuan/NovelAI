@@ -22,10 +22,18 @@ if (isDev) {
 }
 
 let mainWindow
-const editorWindows = new Map() // 存储编辑器窗口
+// 🔥 多窗口：workId → BrowserWindow（一作品一窗口）
+// 同一作品只能有一个窗口（切换作品时若已存在则聚焦），避免双写冲突
+const editorWindows = new Map()
 const backendManager = new BackendManager() // 后端管理器
 
-function createWindow(route = '/', title = '作家助手') {
+/**
+ * 创建窗口
+ * @param {string} route 路由（主窗口传 ''；作品窗口传 `#/?work=xxx`，生产环境经 hash 传递）
+ * @param {string} title 窗口标题
+ * @param {string|null} workId 关联的作品 ID（null 表示非作品窗口）
+ */
+function createWindow(route = '', title = '作家助手', workId = null) {
   const win = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -41,16 +49,22 @@ function createWindow(route = '/', title = '作家助手') {
     },
   })
 
+  win.__workId = workId
+  if (workId) editorWindows.set(workId, win)
+
   // 加载应用
   if (isDev) {
     win.loadURL(`http://localhost:5888${route}`)
     // 开发环境自动打开开发者工具
     win.webContents.openDevTools()
   } else {
-    // 生产环境：加载 index.html
-    // 注意：Electron 中使用 loadFile 时，所有路由都应该由前端处理
-    // 不要使用 window.location.href 进行导航
-    win.loadFile(path.join(__dirname, '../dist/index.html'))
+    // 生产环境：加载 index.html（作品窗口经 hash 传递 work 参数，loadFile 不支持 query）
+    const indexPath = path.join(__dirname, '../dist/index.html')
+    if (route && route.startsWith('#')) {
+      win.loadFile(indexPath, { hash: route.slice(1) })
+    } else {
+      win.loadFile(indexPath)
+    }
   }
 
 
@@ -86,12 +100,9 @@ function createWindow(route = '/', title = '作家助手') {
   })
 
   win.on('closed', () => {
-    // 从 map 中移除
-    for (const [key, value] of editorWindows.entries()) {
-      if (value === win) {
-        editorWindows.delete(key)
-        break
-      }
+    // 🔥 从 map 中移除（按窗口归属的作品 ID）
+    if (win.__workId && editorWindows.get(win.__workId) === win) {
+      editorWindows.delete(win.__workId)
     }
     if (win === mainWindow) {
       mainWindow = null
@@ -101,9 +112,9 @@ function createWindow(route = '/', title = '作家助手') {
   return win
 }
 
-// 创建主窗口（作品列表）
+// 创建主窗口（启动窗口：默认直达编辑器，由前端按最近作品水合）
 function createMainWindow() {
-  mainWindow = createWindow('/', '作家助手')
+  mainWindow = createWindow('', '作家助手')
 }
 
 // 应用准备就绪
@@ -194,16 +205,61 @@ ipcMain.handle('get-app-path', () => {
   return app.getPath('userData')
 })
 
-// 打开编辑器（在当前窗口中，通过前端路由）
-ipcMain.handle('open-editor', (event, { workId, workTitle }) => {
+// ==================== 多窗口作品管理 ====================
+
+/**
+ * 打开作品窗口：同一作品已存在窗口则聚焦，否则新建窗口（一作品一窗口）
+ */
+function openWorkWindowById(workId, workTitle) {
+  if (!workId) return { success: false, error: '缺少 workId' }
+
+  const existing = editorWindows.get(workId)
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore()
+    existing.focus()
+    return { success: true, focused: true }
+  }
+
+  createWindow(`#/?work=${encodeURIComponent(workId)}`, workTitle || '作家助手', workId)
+  return { success: true, focused: false }
+}
+
+ipcMain.handle('open-work-window', (event, { workId, workTitle }) => {
+  return openWorkWindowById(workId, workTitle)
+})
+
+/**
+ * 渲染进程通知主进程：当前窗口展示的作品是 workId（启动恢复、切换、导入等场景）
+ * 用于维护「作品 → 窗口」映射；若该作品已有其他窗口在展示，映射改指当前窗口
+ */
+ipcMain.handle('window:set-work', (event, { workId, workTitle }) => {
   try {
-    console.log('📖 打开编辑器:', { workId, workTitle })
-    // 不创建新窗口，由前端处理
-    return { success: true, message: '编辑器已打开', workId, workTitle }
+    const sender = event.sender
+    const win = BrowserWindow.fromWebContents(sender)
+    if (!win || !workId) return { success: false, error: '缺少 workId' }
+
+    const prevWorkId = win.__workId
+    if (prevWorkId && prevWorkId !== workId && editorWindows.get(prevWorkId) === win) {
+      editorWindows.delete(prevWorkId)
+    }
+
+    const existing = editorWindows.get(workId)
+    if (existing && existing !== win) {
+      existing.__workId = null // 旧窗口不再归属该作品（避免误清理）
+    }
+
+    win.__workId = workId
+    editorWindows.set(workId, win)
+    if (workTitle) win.setTitle(workTitle)
+    return { success: true }
   } catch (error) {
-    console.error('❌ 打开编辑器失败:', error)
     return { success: false, error: error.message }
   }
+})
+
+// 兼容旧调用（preload 保留 openEditor）
+ipcMain.handle('open-editor', (event, { workId, workTitle }) => {
+  return openWorkWindowById(workId, workTitle)
 })
 
 // ==================== 文件系统操作（安全受控）====================

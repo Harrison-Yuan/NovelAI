@@ -345,17 +345,22 @@ async def sse_event_generator(
                             collected_events["content_by_round"].get(step_round, "") + content_chunk
                         )
 
-                    # 🔥 收集该轮工具调用（阶段性结论：思考后做了什么动作）
+                    # 🔥 收集该轮工具调用（阶段性结论：思考后做了什么动作）+ LLM 输出的阶段结论
                     called_tools = event_data.get("called_tools")
-                    if called_tools:
+                    conclusion = event_data.get("conclusion")
+                    if called_tools or conclusion:
                         step_round = event_data.get("round") or 1
                         step = collected_events["reasoning_steps"].setdefault(
                             step_round, {"round": step_round, "thought": "", "actions": []}
                         )
-                        step["actions"].extend(
-                            {"name": ct.get("name"), "summary": ct.get("summary")}
-                            for ct in called_tools if ct.get("name")
-                        )
+                        if called_tools:
+                            step["actions"].extend(
+                                {"name": ct.get("name"), "summary": ct.get("summary")}
+                                for ct in called_tools if ct.get("name")
+                            )
+                        # 🔥 阶段结论（查了什么→结果→进展→下一步）：仅取首个非空值
+                        if conclusion and not step.get("conclusion"):
+                            step["conclusion"] = conclusion
                 elif event_type == 'thought' and event_data:
                     # 🔥 推理过程独立通道：收集进 logs（不混入 content 历史，避免污染下一轮上下文）
                     thought_text = event_data.get("content", "")

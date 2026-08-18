@@ -33,6 +33,13 @@ export interface Novel {
   cover_image?: string  // 封面图片URL
   total_words?: number  // 总字数
   chapters: Chapter[]  // 章节列表（必需，默认为空数组）
+  volumes?: Array<{
+    id: string
+    title: string
+    order: number
+    createdAt?: string
+    updatedAt?: string
+  }>
   user_id?: number
   created_at?: string
   updated_at?: string
@@ -47,8 +54,8 @@ interface NovelState {
   currentNovel: Novel | null
   currentChapter: Chapter | null
 
-  // 当前视图：'dashboard' 表示首页，'editor' 表示编辑页，'outline-templates' 表示大纲模板页，'outline-detail' 表示大纲详情页
-  currentView: 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail'
+  // 当前视图：'editor' 表示编辑页，'empty' 表示空编辑器（无作品引导），'outline-detail' 表示大纲详情页
+  currentView: 'editor' | 'outline-detail' | 'empty'
   currentTemplateId: string | null  // 当前查看的模板 ID
   importedTemplates: OutlineTemplate[]  // 导入的模板列表
   deletedTemplateIds: string[]  // 已删除的模板 ID 列表（用于隐藏内置模板）
@@ -70,7 +77,7 @@ interface NovelState {
   setCurrentChapter: (chapter: Chapter | null) => void
   refreshChapter: (chapterId: string) => Promise<void>
   refreshChapterList: () => Promise<void>
-  setCurrentView: (view: 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => void
+  setCurrentView: (view: 'editor' | 'outline-detail' | 'empty', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
   setIsEditing: (isEditing: boolean) => void
@@ -114,7 +121,7 @@ export const useNovelStore = create<NovelState>()(
         openedNovels: [],
         currentNovel: null,
         currentChapter: null,
-        currentView: 'dashboard' as 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail',
+        currentView: 'empty' as 'editor' | 'outline-detail' | 'empty',
         currentTemplateId: null,
         importedTemplates: [],
         deletedTemplateIds: [],
@@ -127,7 +134,7 @@ export const useNovelStore = create<NovelState>()(
         // Actions
         setLastOpenedProjectPath: (path) => set({ lastOpenedProjectPath: path }),
 
-        setCurrentView: (view: 'dashboard' | 'editor' | 'outline-templates' | 'outline-detail', templateId?: string) => {
+        setCurrentView: (view: 'editor' | 'outline-detail' | 'empty', templateId?: string) => {
           set({ currentView: view, currentTemplateId: templateId || null })
         },
 
@@ -237,7 +244,7 @@ export const useNovelStore = create<NovelState>()(
           set({ openedNovels: newOpenedNovels })
 
           if (currentNovel?.id === novelId) {
-            set({ currentNovel: null, currentChapter: null, currentView: 'dashboard' })
+            set({ currentNovel: null, currentChapter: null, currentView: 'empty' })
           }
         },
 

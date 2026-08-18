@@ -6,8 +6,10 @@ import { EditorToolbar } from './components/layout/EditorToolbar'
 import { Sidebar } from './components/layout/Sidebar'
 import { RightToolbar } from './components/layout/RightToolbar'
 import { Resizer } from './components/layout/Resizer'
-import { Dashboard } from './pages/Dashboard'
+import { CommandPalette } from './components/layout/CommandPalette'
 import { NovelEditor } from './components/editor/NovelEditor'
+import { EmptyEditor } from './components/editor/EmptyEditor'
+import { EditorSkeleton } from './components/editor/EditorSkeleton'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { CharacterPanel } from './components/character/CharacterPanel'
 import { SettingPanel } from './components/setting/SettingPanel'
@@ -18,10 +20,18 @@ import { RelationshipGraphDialog } from './components/relationship/RelationshipG
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
+import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
 import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FeedbackHost } from './components/ui/feedback'
 import { FileText } from 'lucide-react'
+import {
+  loadWorkById,
+  loadWorkByPath,
+  openWorkWindow,
+  syncBackendProject,
+  type WorkMeta,
+} from './utils/workLoader'
 
 function App() {
   const {
@@ -40,6 +50,13 @@ function App() {
   } = useNovelStore()
   const { token } = useAuthStore()
 
+  // 启动加载中（骨架屏）
+  const [booting, setBooting] = useState(true)
+  // 命令面板
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  // 导入作品弹窗
+  const [importOpen, setImportOpen] = useState(false)
+
   // 🔥 启动时静默恢复会话：走 tokenRefreshManager（single-flight），
   //    避免与 401 拦截器并发刷新触发后端 reuse detection；仅在令牌明确失效时清除凭证
   useEffect(() => {
@@ -54,6 +71,81 @@ function App() {
     restoreSession()
   }, [])
 
+  // 🔥 启动直达编辑器：
+  // 1) 解析窗口参数 ?work=xxx（多窗口场景，明确指定本窗口展示的作品）
+  // 2) 否则恢复后端最近打开的项目
+  // 3) 都没有 → 空编辑器引导
+  useEffect(() => {
+    const boot = async () => {
+      // 先清空持久化残留，避免闪旧的 currentNovel
+      setCurrentNovel(null)
+      setCurrentChapter(null)
+      setCurrentView('empty')
+
+      let targetWorkId: string | null = null
+      const hash = window.location.hash
+      if (hash.startsWith('#/')) {
+        const params = new URLSearchParams(hash.slice(2))
+        targetWorkId = params.get('work')
+      }
+
+      try {
+        if (targetWorkId) {
+          const novel = await loadWorkById(targetWorkId)
+          if (novel) return
+        }
+
+        // 无指定作品：优先后端最近打开的项目（project_context 自动恢复）
+        const { apiClient } = await import('@/api/client')
+        const currentResponse = await apiClient.get('/api/project/current')
+        if (currentResponse.data?.project) {
+          const loaded = await loadWorkByPath(currentResponse.data.project.path)
+          if (loaded) return
+        }
+
+        // 🔥 回退：本地持久化的「上次编辑作品」路径
+        // 覆盖后端 current 为空的两类场景：未登录（账号隔离返回 null）、后端重启丢失内存状态
+        const { lastOpenedProjectPath: lastPath } = useNovelStore.getState()
+        if (lastPath) {
+          const loaded = await loadWorkByPath(lastPath)
+          if (loaded) return
+        }
+
+        // 都没有 → 空编辑器引导
+        setCurrentView('empty')
+      } catch (error) {
+        console.error('❌ 启动恢复作品失败:', error)
+        setCurrentView('empty')
+      } finally {
+        setBooting(false)
+      }
+    }
+
+    boot()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 🔥 窗口获得焦点时，把后端「当前项目」同步为本窗口的作品（多窗口共享单后端）
+  useEffect(() => {
+    const onFocus = () => {
+      syncBackendProject()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
+  // 🔥 全局命令面板快捷键 ⌘K / Ctrl+K
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // 右侧工具栏状态
   const [activeTool, setActiveTool] = useState<string | null>(null)
 
@@ -66,6 +158,7 @@ function App() {
     'foreshadowing',
     'worldbuilding',
     'outline',
+    'templates',
   ]
   const isPanelTool = activeTool !== null && PANEL_TOOLS.includes(activeTool)
 
@@ -148,94 +241,6 @@ function App() {
     localStorage.setItem('novel.rightPanelWidth', String(next))
   }
 
-  // 初始化：检查后端是否有已恢复的项目
-  useEffect(() => {
-    const checkBackendProject = async () => {
-      try {
-        const { apiClient } = await import('@/api/client')
-        // 后端 project_context 启动时会自动恢复上次打开的项目
-        const currentResponse = await apiClient.get('/api/project/current')
-
-        if (currentResponse.data?.project) {
-          const project = currentResponse.data.project
-          const projectPath = project.path
-
-          console.log(`� 后端已有打开的项目: ${project.work_name} (${projectPath})`)
-
-          // 保存路径到 store（供其他组件使用）
-          const { setLastOpenedProjectPath } = useNovelStore.getState()
-          setLastOpenedProjectPath(projectPath)
-
-          // 从本地文件系统读取章节列表
-          const { projectApi } = await import('@/api/project.api')
-          const chaptersData = await projectApi.getChapters()
-
-          if (chaptersData.success) {
-            // 构造章节列表
-            const chapters = chaptersData.chapters.map((ch: any) => ({
-              id: ch.id,
-              title: ch.title,
-              content: ch.content || '',
-              order: ch.order,
-              wordCount: ch.word_count || 0,
-              createdAt: ch.created_at || new Date().toISOString(),
-              updatedAt: ch.updated_at || new Date().toISOString(),
-              volumeId: ch.volume_id || null,
-              pending: false,
-              indexStatus: ch.index_status || 'unknown',
-              vectorStatus: ch.vector_status || 'unknown',
-            }))
-
-            // 去重
-            const uniqueChapters = chapters.filter(
-              (ch: any, index: number, self: any[]) =>
-                index === self.findIndex((c: any) => c.id === ch.id)
-            )
-
-            if (uniqueChapters.length < chapters.length) {
-              console.warn(
-                `⚠️ 检测到重复章节，已去重: ${chapters.length} -> ${uniqueChapters.length}`
-              )
-            }
-
-            // 构造 Novel 对象
-            const novel = {
-              id: project.work_id,
-              work_name: project.work_name,
-              novel_genre: '',
-              status: project.metadata?.status || ('draft' as const),
-              total_words: uniqueChapters.reduce((sum: number, ch: any) => sum + ch.wordCount, 0),
-              cover_image: undefined,
-              chapters: uniqueChapters,
-              volumes: (project.volumes || []).map((v: any) => ({
-                id: v.id,
-                title: v.title,
-                order: v.order,
-                createdAt: v.created_at || new Date().toISOString(),
-              })),
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-              isLocal: project.is_local || false,
-            }
-
-            setCurrentNovel(novel)
-            console.log(
-              `✅ 自动打开项目成功: ${project.work_name}，加载了 ${uniqueChapters.length} 个章节`
-            )
-          }
-        } else {
-          console.log('📋 后端没有打开的项目，显示 Dashboard')
-          setCurrentView('dashboard')
-        }
-      } catch (error: any) {
-        console.error('❌ 检查后端项目失败:', error)
-        setCurrentView('dashboard')
-      }
-    }
-
-    checkBackendProject()
-  }, [])
-
   // 🔥 启动 Token 定时刷新调度器
   useEffect(() => {
     if (token) {
@@ -246,7 +251,6 @@ function App() {
       }
       startScheduler()
 
-      // 清理函数
       return () => {
         const stopScheduler = async () => {
           const { tokenScheduler } = await import('@/utils/tokenScheduler')
@@ -263,13 +267,28 @@ function App() {
     setActiveTool(activeTool === toolId ? null : toolId)
   }
 
-  // 调试：输出认证状态
-  useEffect(() => {
-    console.log('🔐 App 认证状态:', {
-      storeToken: token,
-      localStorageToken: localStorage.getItem('authToken'),
-    })
-  }, [token])
+  // ==================== 标题栏 / 命令面板 动作 ====================
+
+  // 切换作品：冲刷保存 → 主进程聚焦已有窗口或新开窗口
+  const handleSwitchWork = async (work: WorkMeta) => {
+    setPaletteOpen(false)
+    await openWorkWindow(work.workId, work.title)
+  }
+
+  // 打开本地作品目录
+  const handleOpenWork = async () => {
+    const electronAPI = (window as any)?.electronAPI
+    const res = electronAPI?.openDirectory ? await electronAPI.openDirectory() : null
+    if (res && !res.canceled && res.filePaths?.[0]) {
+      await loadWorkByPath(res.filePaths[0])
+    }
+  }
+
+  // 模版中心：作为右侧工具栏面板展开
+  const handleTemplates = () => {
+    setActiveTool('templates')
+    setCurrentView('editor')
+  }
 
   // 自动保存：isEditing 为 true 时立即保存
   useEffect(() => {
@@ -325,7 +344,10 @@ function App() {
     save()
   }, [isEditing])
 
-  // 如果是 OAuth 回调，显示回调处理页面
+  const inEditor = currentView === 'editor' && currentNovel
+  // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
+  const showPanel = inEditor || currentView === 'outline-detail'
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">
       {/* Toast 提示容器 */}
@@ -333,8 +355,15 @@ function App() {
       {/* 命令式弹窗（confirm/prompt/message） */}
       <FeedbackHost />
 
-      {/* 自定义标题栏（标签页 + 用户菜单） */}
-      <TabBar />
+      {/* 标题栏（作品切换 + 保存状态 + 用户菜单） */}
+      <TabBar
+        currentTitle={currentNovel?.work_name || ''}
+        currentWorkId={currentNovel?.id || null}
+        onSwitchWork={handleSwitchWork}
+        onNewWork={() => setImportOpen(true)}
+        onOpenWork={handleOpenWork}
+        onOpenPalette={() => setPaletteOpen(true)}
+      />
 
       {/* 编辑器工具栏（查找替换、取名等功能）- 只在编辑页显示 */}
       {currentView === 'editor' && <EditorToolbar />}
@@ -342,11 +371,9 @@ function App() {
       {/* 主容器 */}
       <div className="flex-1 flex overflow-hidden relative">
         {/* 左侧边栏：章节列表 - 只在编辑页显示 */}
-        {currentView === 'editor' && currentNovel && (
-          <Sidebar width={sidebarWidth} rootRef={sidebarRef} />
-        )}
+        {inEditor && <Sidebar width={sidebarWidth} rootRef={sidebarRef} />}
         {/* 左侧分割条：拖动调整章节列表宽度 */}
-        {currentView === 'editor' && currentNovel && (
+        {inEditor && (
           <Resizer
             onResize={handleSidebarResize}
             onResizeEnd={handleSidebarResizeEnd}
@@ -356,12 +383,12 @@ function App() {
 
         {/* 中间主内容区 */}
         <main ref={mainRef} className="flex-1 flex flex-col overflow-hidden">
-          {currentView === 'dashboard' ? (
-            <Dashboard />
-          ) : currentView === 'outline-templates' ? (
-            <OutlineTemplates />
+          {booting ? (
+            <EditorSkeleton />
           ) : currentView === 'outline-detail' ? (
             <OutlineDetail />
+          ) : currentView === 'empty' ? (
+            <EmptyEditor onNewWork={() => setImportOpen(true)} onOpenWork={handleOpenWork} />
           ) : currentChapter ? (
             <NovelEditor />
           ) : currentNovel ? (
@@ -373,12 +400,12 @@ function App() {
               </div>
             </div>
           ) : (
-            <Dashboard />
+            <EmptyEditor onNewWork={() => setImportOpen(true)} onOpenWork={handleOpenWork} />
           )}
         </main>
 
-        {/* 右侧分割条：拖动调整功能面板宽度 */}
-        {currentView === 'editor' && isPanelTool && (
+        {/* 右侧分割条：拖动调整功能面板宽度（编辑页 / 大纲详情页） */}
+        {showPanel && isPanelTool && (
           <Resizer
             onResize={handleRightPanelResize}
             onResizeEnd={handleRightPanelResizeEnd}
@@ -387,7 +414,7 @@ function App() {
         )}
 
         {/* 右侧功能面板 - 由 wrapper 控制宽度，面板内部 w-full 响应拉伸 */}
-        {currentView === 'editor' && isPanelTool && (
+        {showPanel && isPanelTool && (
           <div
             ref={rightPanelRef}
             style={{ width: rightPanelWidth }}
@@ -412,24 +439,43 @@ function App() {
                 onClose={() => setActiveTool(null)}
               />
             )}
+            {activeTool === 'templates' && <OutlineTemplates />}
           </div>
         )}
 
         {/* 圈子浮层抽屉（非模态，覆盖编辑区，可拖宽） */}
-        {currentView === 'editor' && activeTool === 'community' && (
+        {showPanel && activeTool === 'community' && (
           <CommunityDrawer onClose={() => setActiveTool(null)} />
         )}
 
         {/* 关系图谱弹窗 - 点击关系按钮时显示 */}
-        {currentView === 'editor' && activeTool === 'relationship' && currentNovel && (
+        {showPanel && activeTool === 'relationship' && currentNovel && (
           <RelationshipGraphDialog workId={currentNovel.id} onClose={() => setActiveTool(null)} />
         )}
 
-        {/* 右侧工具栏 - 固定在最右侧，只在编辑页显示 */}
-        {currentView === 'editor' && currentNovel && (
-          <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />
-        )}
+        {/* 右侧工具栏 - 固定在最右侧 */}
+        {showPanel && <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />}
       </div>
+
+      {/* 命令面板 */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onSwitchWork={handleSwitchWork}
+        onNewWork={() => setImportOpen(true)}
+        onOpenWork={handleOpenWork}
+        onOpenTemplates={handleTemplates}
+      />
+
+      {/* 导入作品弹窗（全局：下拉/空编辑器/命令面板共用） */}
+      <ImportNovelDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImportSuccess={async (_workId, _workName, projectPath) => {
+          setImportOpen(false)
+          if (projectPath) await loadWorkByPath(projectPath)
+        }}
+      />
     </div>
   )
 }

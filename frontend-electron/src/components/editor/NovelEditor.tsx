@@ -29,6 +29,7 @@ export function NovelEditor() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLoadingChapterRef = useRef(false) // 标记是否正在加载章节
   const lastCharacterIdsRef = useRef<string>('') // 记录上次的角色ID列表
+  const activeChapterIdRef = useRef<string | null>(null) // 🔥 当前生效章节 id（竞态防护：延迟回调只作用于最新章节）
   const scrollContainerRef = useRef<HTMLDivElement>(null) // 滚动容器引用
 
   // Tooltip 状态
@@ -177,6 +178,7 @@ export function NovelEditor() {
       if (currentMarkdown !== newMarkdown) {
         // 标记正在加载章节
         isLoadingChapterRef.current = true
+        activeChapterIdRef.current = currentChapter.id
 
         // 清除保存定时器
         if (saveTimerRef.current) {
@@ -187,15 +189,35 @@ export function NovelEditor() {
         // 更新内容
         editor.commands.setContent(newMarkdown)
 
-        // 重新应用角色高亮
+        // ⭐ 立即复位滚动位置（内容已替换、容器仍挂载，无需等 100ms）
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0
+        }
+
+        // 重新应用角色高亮（延迟确保内容渲染完成）
         setTimeout(() => {
-          updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
-          // 加载完成，重置标志
+          // 🔥 竞态防护：快速连续切换章节时，旧回调只处理自己那一章，
+          // 若当前已切换到新章节则直接放弃（避免高亮错乱/滚动复位覆盖）
+          if (activeChapterIdRef.current !== currentChapter.id) return
+          // 加载完成，重置标志（先复位，避免高亮大事务阻塞期间编辑被误拦截）
           isLoadingChapterRef.current = false
 
           // ⭐ 内容更新后滚动到顶部（确保在内容渲染后执行）
           if (scrollContainerRef.current) {
             scrollContainerRef.current.scrollTop = 0
+          }
+
+          // 🔥 高亮放到空闲时段执行：大章节 + 多角色会产生大量 mark 事务，
+          // 同步执行会阻塞主线程（表现为切换后编辑框卡顿/滚轮无响应）
+          const applyHighlight = () =>
+            updateCharacterHighlights(editor, currentChapter.mentionedCharacters || [])
+          const w = window as Window & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+          }
+          if (w.requestIdleCallback) {
+            w.requestIdleCallback(applyHighlight, { timeout: 500 })
+          } else {
+            setTimeout(applyHighlight, 0)
           }
         }, 100)
 
@@ -231,6 +253,7 @@ export function NovelEditor() {
     if (currentChapter) {
       setEditingTitle(currentChapter.title)
       lastSavedTitleRef.current = currentChapter.title
+      activeChapterIdRef.current = currentChapter.id
 
       // 清除所有定时器
       if (debounceTimerRef.current) {
@@ -387,7 +410,8 @@ export function NovelEditor() {
       <EditorSettingsFloating />
 
       {/* 编辑区域 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-auto">
+      {/* 🔥 min-h-0 + overflow-y-auto：根治 flex 子元素被长内容撑破溢出、滚动条消失的问题 */}
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div
           className="mx-auto"
           style={

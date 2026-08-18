@@ -37,6 +37,7 @@ function toChatMessage(msg: ChatHistoryMessage, sessionId: string, index: number
           round: s.round,
           content: s.thought || '',
           reply: s.reply,
+          conclusion: s.conclusion,
           actions: s.actions,
         }))
       : undefined

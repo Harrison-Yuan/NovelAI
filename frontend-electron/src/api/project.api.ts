@@ -2,7 +2,8 @@
  * 项目相关 API
  */
 
-import { apiClient } from './client'
+import { apiClient, API_BASE_URL } from './client'
+import { useAuthStore } from '@/stores/auth.store'
 
 export const projectApi = {
     /**
@@ -132,5 +133,101 @@ export const projectApi = {
             params: { chapter_id: chapterId, version }
         })
         return response.data
+    },
+
+    // ==================== 全局索引进度（SSE） ====================
+
+    /**
+     * 订阅全局索引进度流（SSE），返回取消函数
+     * 统一 API 层封装：组件不直接 new EventSource
+     */
+    subscribeIndexProgress: (
+        projectPath: string,
+        onMessage: (data: any) => void,
+        onError?: () => void
+    ): (() => void) => {
+        const url = `${API_BASE_URL}/api/global-index/progress-stream?project_path=${encodeURIComponent(projectPath)}`
+        const eventSource = new EventSource(url)
+        eventSource.onmessage = (event) => {
+            try {
+                onMessage(JSON.parse(event.data))
+            } catch (e) {
+                console.error('解析索引进度数据失败:', e)
+            }
+        }
+        if (onError) eventSource.onerror = onError
+        return () => eventSource.close()
+    },
+
+    // ==================== TXT 导入（SSE 流式） ====================
+
+    /**
+     * TXT 文件导入小说（SSE 流式进度）
+     *
+     * 统一 API 层封装：组件不直接 fetch。
+     * - 未登录也可导入（后端可选认证），已登录附带 token 以便将作品绑定到账号
+     * - 通过 onEvent 回调逐条推送后端 SSE 事件（progress / complete / error）
+     */
+    importTxtViaSSE: async (
+        file: File,
+        workName: string,
+        chapters: any[],
+        handlers: {
+            onEvent: (data: any) => void
+            onError?: (error: Error) => void
+            onDone?: () => void
+        }
+    ): Promise<void> => {
+        const formData = new FormData()
+        formData.append('file', file)
+        formData.append('work_name', workName)
+        formData.append('author', '')
+        formData.append('chapters', JSON.stringify(chapters))
+
+        // 已登录附带 token（未登录不阻塞导入）
+        const token = useAuthStore.getState().token || localStorage.getItem('authToken') || ''
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/project/import-txt`, {
+                method: 'POST',
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                body: formData,
+            })
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+            }
+            if (!response.body) {
+                throw new Error('响应没有 body 流')
+            }
+
+            // 读取 SSE 流（按 \n\n 分块，data: 前缀解析）
+            const reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            let buffer = ''
+
+            while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+
+                buffer += decoder.decode(value, { stream: true })
+                const blocks = buffer.split('\n\n')
+                buffer = blocks.pop() || ''
+
+                for (const block of blocks) {
+                    const trimmed = block.trim()
+                    if (!trimmed || !trimmed.startsWith('data: ')) continue
+                    try {
+                        handlers.onEvent(JSON.parse(trimmed.slice(6)))
+                    } catch (e) {
+                        console.error('解析导入 SSE 事件失败:', e)
+                    }
+                }
+            }
+
+            handlers.onDone?.()
+        } catch (error) {
+            handlers.onError?.(error as Error)
+        }
     }
 }

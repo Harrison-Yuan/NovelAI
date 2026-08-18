@@ -29,7 +29,9 @@
     --ink-primary: #1d1d1f;
     --ink-secondary: #6e6e73;
     --ink-tertiary: #86868b;
-    --surface-1: rgba(0, 0, 0, 0.02);
+    /* 🔥 surface-1 改为不透明：弹窗/下拉/浮层压在深色遮罩上不再透底
+       浅色下取 Apple 浅灰（视觉等价原 2% 黑叠白），深色下取 #1c1c1e */
+    --surface-1: #f5f5f7;
     --surface-2: rgba(0, 0, 0, 0.045);
     --surface-3: rgba(0, 0, 0, 0.07);
     --line-1: rgba(0, 0, 0, 0.06);
@@ -65,7 +67,7 @@
     --ink-primary: #f5f5f7;
     --ink-secondary: #86868b;
     --ink-tertiary: #6e6e73;
-    --surface-1: rgba(255, 255, 255, 0.02);
+    --surface-1: #1c1c1e;
     --surface-2: rgba(255, 255, 255, 0.05);
     --surface-3: rgba(255, 255, 255, 0.08);
     --line-1: rgba(255, 255, 255, 0.05);
