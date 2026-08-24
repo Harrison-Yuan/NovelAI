@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import hashlib
 from typing import List, Dict
 from datetime import datetime
 from pathlib import Path
@@ -75,7 +76,9 @@ class GlobalIndexBuilder:
             
             for chapter in chapters:
                 chapter_id = chapter["id"]
-                if not self.l1_store.exists(chapter_id):
+                # 🔥 增量对账：无索引 或 章节内容已变更（text_hash 不一致）→ 重新提取
+                content_hash = hashlib.md5(chapter["content"].encode()).hexdigest()
+                if self.l1_store.needs_reindex(chapter_id, content_hash):
                     unindexed_chapters.append(chapter)
                     missing_chapter_info.append({
                         "order": chapter["order"],

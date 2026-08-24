@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from app.core.logging_config import get_logger
 from app.services.search.bm25_search import get_bm25_search_service
 from app.services.search.faiss_local_search import VectorIndexEngine
+from app.services.search.search_common import SearchError, SearchErrorCode, normalize_query
 
 logger = get_logger(__name__)
 
@@ -67,7 +68,7 @@ class HybridSearchService:
         RRF 混合搜索
 
         Args:
-            query: 查询字符串
+            query: 查询字符串（规范化：trim / 折叠空白 / 拒绝 NUL）
             work_id: 作品ID过滤
             user_id: 用户ID过滤
             limit: 最终返回结果数量
@@ -77,48 +78,51 @@ class HybridSearchService:
 
         Returns:
             搜索结果列表，按 RRF 分数降序
+
+        Raises:
+            SearchError: QUERY_EMPTY / QUERY_INVALID / EMBEDDING_*（环境失败，由上层降级）
         """
-        try:
-            # 1. BM25 关键词搜索
-            bm25_results = await self.bm25_service.search(
-                query=query,
-                work_id=work_id,
-                user_id=user_id,
-                limit=bm25_limit
-            )
+        normalized = normalize_query(query)
 
-            # 2. Faiss 向量搜索
-            vector_results = await self.faiss_service.search_similar(
-                query=query,
-                work_id=work_id,
-                user_id=user_id,
-                limit=vector_limit,
-                score_threshold=0.3
-            )
+        if not self.bm25_service or not self.faiss_service:
+            raise SearchError(SearchErrorCode.INDEX_DISABLED, "混合搜索服务未初始化")
 
-            # 3. RRF 融合
-            merged = self._rrf_fusion(bm25_results, vector_results)
+        # 1. BM25 关键词搜索
+        bm25_results = await self.bm25_service.search(
+            query=normalized,
+            work_id=work_id,
+            user_id=user_id,
+            limit=bm25_limit
+        )
 
-            # 4. 按 RRF 分数排序
-            ranked = sorted(merged.values(), key=lambda x: x['final_score'], reverse=True)
+        # 2. Faiss 向量搜索（环境失败抛 SearchError，不伪装成空结果）
+        vector_results = await self.faiss_service.search_similar(
+            query=normalized,
+            work_id=work_id,
+            user_id=user_id,
+            limit=vector_limit,
+            score_threshold=0.3
+        )
 
-            # 5. 过滤 + 截断
-            final_results = [
-                r for r in ranked
-                if r['final_score'] >= score_threshold
-            ][:limit]
+        # 3. RRF 融合
+        merged = self._rrf_fusion(bm25_results, vector_results)
 
-            logger.info(
-                f"RRF搜索完成: 查询='{query}', "
-                f"BM25={len(bm25_results)}, Vector={len(vector_results)}, "
-                f"最终={len(final_results)}"
-            )
+        # 4. 按 RRF 分数排序
+        ranked = sorted(merged.values(), key=lambda x: x['final_score'], reverse=True)
 
-            return final_results
+        # 5. 过滤 + 截断
+        final_results = [
+            r for r in ranked
+            if r['final_score'] >= score_threshold
+        ][:limit]
 
-        except Exception as e:
-            logger.error(f"RRF搜索失败: {e}")
-            return []
+        logger.info(
+            f"RRF搜索完成: 查询='{normalized}', "
+            f"BM25={len(bm25_results)}, Vector={len(vector_results)}, "
+            f"最终={len(final_results)}"
+        )
+
+        return final_results
 
     def _rrf_fusion(
         self,

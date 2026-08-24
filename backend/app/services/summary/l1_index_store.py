@@ -42,15 +42,11 @@ class L1IndexStore:
             l1_data: L1 数据（原子单元格式或优化后的骨架结构）
         """
         try:
-            # 兼容两种格式：
-            # 1. 新格式：atomic_unit 格式（chapter_id 在 metadata 中）
-            # 2. 旧格式：chapter_id 在顶层
-            if "metadata" in l1_data and "chapter_id" in l1_data["metadata"]:
+            # 🔥 统一新格式：chapter_id 在 metadata 中（存量数据已全部为新格式）
+            try:
                 chapter_id = l1_data["metadata"]["chapter_id"]
-            elif "chapter_id" in l1_data:
-                chapter_id = l1_data["chapter_id"]
-            else:
-                raise ValueError("无法从 L1 数据中获取 chapter_id")
+            except (KeyError, TypeError):
+                raise ValueError("L1 数据缺少 metadata.chapter_id")
             
             filepath = self._get_chapter_file(chapter_id)
             
@@ -76,18 +72,31 @@ class L1IndexStore:
             logger.error(f"❌ L1 数据保存失败: {e}", exc_info=True)
             raise
     
-    def exists(self, chapter_id: str) -> bool:
+    def needs_reindex(self, chapter_id: str, text_hash: str) -> bool:
         """
-        检查章节是否已索引
+        判断章节是否需要重新索引（增量对账）
+        
+        章节内容变更检测：无索引文件，或已存 L1 的 text_hash 与当前章节
+        内容哈希不一致（章节被改写）时，需要重新提取。
         
         Args:
             chapter_id: 章节 ID
+            text_hash: 当前章节内容的哈希（与 extract 阶段一致，md5）
             
         Returns:
-            True 如果已索引，False 否则
+            True 需要重新索引，False 内容未变可直接复用
         """
         filepath = self._get_chapter_file(chapter_id)
-        return filepath.exists()
+        if not filepath.exists():
+            return True
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                stored = json.load(f)
+            stored_hash = stored.get("metadata", {}).get("text_hash", "")
+            return stored_hash != text_hash
+        except Exception as e:
+            logger.error(f"❌ L1 读取失败（视为需重建）: {chapter_id}, 错误: {e}")
+            return True
     
     def get_l1(self, chapter_id: str) -> Optional[Dict]:
         """获取 L1 数据"""

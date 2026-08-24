@@ -411,9 +411,8 @@ class UnifiedIndexExtractor:
         for event in events:
             event_summary = event.get('summary', '')
             
-            # 🔥 兼容新旧格式：优先从entities.persons获取
-            event_entities = event.get('entities', {})
-            participants = event_entities.get('persons', event.get('participants', []))
+            # 🔥 统一格式：Event schema 为顶层 participants（LLM 输出经 Pydantic 验证）
+            participants = event.get('participants', [])
             
             for participant in participants:
                 if participant not in entities_dict:
@@ -435,8 +434,8 @@ class UnifiedIndexExtractor:
         relations_dict = {}  # key: (source, target, relation_type)
         
         for event in events:
-            # 只使用新格式 entities.persons
-            participants = event.get('entities', {}).get('persons', [])
+            # 🔥 统一格式：Event schema 为顶层 participants
+            participants = event.get('participants', [])
             
             if len(participants) >= 2:
                 source = participants[0]
@@ -552,12 +551,12 @@ class UnifiedIndexExtractor:
                 event_id = event.get("id", f"evt_{chapter_id}_{idx+1:02d}")
                 event_id_map[event_id] = event
                 
-                # 🔥 兼容新旧格式：优先从entities.persons获取，其次从participants获取
-                entities = event.get("entities", {})
-                participants = entities.get("persons", event.get("participants", []))
-                location_text = entities.get("location", "")
-                time_indicator = entities.get("time", "")
-                items = entities.get("items", [])
+                # 🔥 统一格式：Event schema 为顶层 participants
+                # location/time/items 不在 Event schema 中（LLM 输出经 Pydantic 验证即丢弃），不读取
+                participants = event.get("participants", [])
+                location_text = ""
+                time_indicator = ""
+                items = []
                 
                 event_participants[event_id] = participants
                 

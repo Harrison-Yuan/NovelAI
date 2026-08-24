@@ -1,8 +1,8 @@
 """向量索引读取器 - 纯IO，无业务逻辑"""
 
-from pathlib import Path
-from typing import Optional, List, Dict
+from typing import List, Dict
 from app.core.logging_config import get_logger
+from app.services.search.search_common import SearchError
 
 logger = get_logger(__name__)
 
@@ -49,29 +49,35 @@ class VectorIndexReader:
         score_threshold: float = 0.0
     ) -> List[Dict]:
         """搜索相似章节
-        
+
         Args:
             query: 搜索查询
             limit: 返回数量
             score_threshold: 相似度阈值
-            
+
         Returns:
             [{"chapter_id": str, "score": float, "metadata": dict}, ...]
+
+        Raises:
+            SearchError: 索引环境失败（由上层降级，而非伪装成空结果）
         """
         if not self.vector_index:
             logger.warning("向量索引未加载")
             return []
-        
+
         try:
             results = await self.vector_index.search_similar(
                 query=query,
                 limit=limit,
                 score_threshold=score_threshold
             )
-            
+
             logger.debug(f"向量搜索返回 {len(results)} 个结果")
             return results
-        
+
+        except SearchError:
+            # 环境失败（embedding 不可用/查询非法）向上传播，由业务层降级
+            raise
         except Exception as e:
             logger.error(f"向量搜索失败: {e}")
             return []

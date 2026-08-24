@@ -68,12 +68,20 @@ class LnVectorIndex:
         self.index_path = self.vector_dir / "index.faiss"
         self.metadata_path = self.vector_dir / "metadata.json"
 
-        from app.services.search.openai_embedding_service import OpenAIEmbeddingService
-        self.embedding_service = OpenAIEmbeddingService()
+        # 🔥 统一 embedding 入口：懒加载（构造为同步，无法 await）
+        self.embedding_service = None
+        self.dimension = 1536  # 默认维度，_ensure_embedding 后以实际服务为准
 
         # 内存缓存
         self._index = None
         self._metadata: List[Dict] = []  # [{doc_id, faiss_id, collection, text, ...}]
+
+    async def _ensure_embedding(self):
+        """懒加载统一 embedding 服务（幂等）"""
+        if self.embedding_service is None:
+            from app.services.search.embedding_service import get_embedding_service
+            self.embedding_service = await get_embedding_service()
+            self.dimension = getattr(self.embedding_service, "dimension", 1536)
 
     # ==================== L1 核心入口 ====================
 
@@ -401,6 +409,7 @@ class LnVectorIndex:
             return []
 
         # 生成查询向量
+        await self._ensure_embedding()
         query_emb = await self.embedding_service.get_embedding(query)
         if not query_emb:
             return []
@@ -490,6 +499,9 @@ class LnVectorIndex:
         if not docs:
             return 0
 
+        # 🔥 懒加载统一 embedding 服务
+        await self._ensure_embedding()
+
         # 加载现有索引（或创建）
         if self.index_path.exists():
             base = faiss.read_index(str(self.index_path))
@@ -497,11 +509,11 @@ class LnVectorIndex:
                 index = base
             else:
                 # 迁移旧式 FlatIP → IndexIDMap
-                new_idx = faiss.IndexIDMap(faiss.IndexFlatIP(1536))
+                new_idx = faiss.IndexIDMap(faiss.IndexFlatIP(self.dimension))
                 index = new_idx
         else:
             self.vector_dir.mkdir(parents=True, exist_ok=True)
-            index = faiss.IndexIDMap(faiss.IndexFlatIP(1536))
+            index = faiss.IndexIDMap(faiss.IndexFlatIP(self.dimension))
 
         # 加载现有 metadata（doc_id 作 key）
         meta_file = self._load_metadata_file()
@@ -549,7 +561,7 @@ class LnVectorIndex:
             json.dump(
                 {
                     "count": len(all_docs),
-                    "dimension": 1536,
+                    "dimension": self.dimension,
                     "updated_at": datetime.now().isoformat(),
                     "documents": all_docs,
                 },
@@ -584,9 +596,9 @@ class LnVectorIndex:
     def _load_metadata_file(self) -> Dict:
         """读取 metadata.json，不存在则返回空结构"""
         if not self.metadata_path.exists():
-            return {"count": 0, "dimension": 1536, "documents": []}
+            return {"count": 0, "dimension": self.dimension, "documents": []}
         try:
             with open(self.metadata_path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
-            return {"count": 0, "dimension": 1536, "documents": []}
+            return {"count": 0, "dimension": self.dimension, "documents": []}

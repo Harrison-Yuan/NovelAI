@@ -1,6 +1,6 @@
 """统一向量服务接口
 
-根据配置自动选择 OpenAI 或 BGE-M3 向量服务
+根据配置选择 OpenAI 向量服务
 """
 
 from typing import List, Optional
@@ -12,21 +12,17 @@ logger = get_logger(__name__)
 
 async def get_embedding_service():
     """
-    获取向量服务（根据配置自动选择）
+    获取向量服务
     
     Returns:
-        OpenAIEmbeddingService 或 BGEM3EmbeddingService
+        OpenAIEmbeddingService
     """
-    if EMBEDDING_PROVIDER == "bge-m3":
-        from app.services.search.bge_m3_embedding_service import get_bge_m3_embedding_service
-        logger.debug("使用 BGE-M3 本地向量服务")
-        return get_bge_m3_embedding_service()
-    elif EMBEDDING_PROVIDER == "openai":
-        from app.services.search.openai_embedding_service import get_openai_embedding_service
-        logger.debug("使用 OpenAI 向量服务")
-        return get_openai_embedding_service()
-    else:
+    if EMBEDDING_PROVIDER != "openai":
         raise ValueError(f"不支持的向量服务提供商: {EMBEDDING_PROVIDER}")
+
+    from app.services.search.openai_embedding_service import get_openai_embedding_service
+    logger.debug("使用 OpenAI 向量服务")
+    return get_openai_embedding_service()
 
 
 async def get_embedding(text: str, content_type: str = "general") -> Optional[List[float]]:

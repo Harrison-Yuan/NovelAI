@@ -1,11 +1,12 @@
 """语义搜索服务 - 纯业务逻辑，无IO操作"""
 
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import Dict, Optional
 from app.novel_services.data.vector_reader import VectorIndexReader
 from app.novel_services.data.chapter_reader import ChapterFileReader
 from app.novel_services.data.l1_reader import L1IndexReader
 from app.core.logging_config import get_logger
+from app.services.search.search_common import SearchError
 
 logger = get_logger(__name__)
 
@@ -67,15 +68,19 @@ class SemanticSearchService:
         """
         # 检查向量索引是否可用
         if not self.index_loaded or not self.vector_reader.is_available():
-            logger.warning("⚠️ 向量索引不可用，降级为文本搜索")
+            logger.warning("向量索引不可用，降级为文本搜索")
             return await self._text_search_fallback(query, limit)
-        
-        # 执行向量搜索
-        search_results = await self.vector_reader.search_similar(
-            query=query,
-            limit=limit,
-            score_threshold=score_threshold
-        )
+
+        # 执行向量搜索（环境失败时降级为文本搜索，而非返回空结果）
+        try:
+            search_results = await self.vector_reader.search_similar(
+                query=query,
+                limit=limit,
+                score_threshold=score_threshold
+            )
+        except SearchError as e:
+            logger.warning(f"向量搜索环境失败 [{e.code.value}]，降级为文本搜索: {e}")
+            return await self._text_search_fallback(query, limit)
         
         if not search_results:
             logger.info("向量搜索无结果")

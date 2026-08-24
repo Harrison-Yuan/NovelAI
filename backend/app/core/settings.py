@@ -314,13 +314,15 @@ DEEPSEEK_V4_PRO_MODEL = settings.get("DEEPSEEK_V4_PRO_MODEL", "deepseek-v4-pro",
 DEEPSEEK_EMBEDDING_MODEL = settings.get("DEEPSEEK_EMBEDDING_MODEL", "deepseek-embedding", str)
 DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)
 
+# OpenAI 配置
+OPENAI_API_KEY = settings.get("OPENAI_API_KEY", "", str)
+OPENAI_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
+
 # OpenAI Embedding 配置
-OPENAI_EMBEDDING_API_KEY = settings.get("OPENAI_API_KEY", "", str)  # 复用 OPENAI_API_KEY
-OPENAI_EMBEDDING_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
+OPENAI_EMBEDDING_API_KEY = OPENAI_API_KEY  # 复用 OPENAI_API_KEY
+OPENAI_EMBEDDING_BASE_URL = OPENAI_BASE_URL  # 复用 OPENAI_BASE_URL
 OPENAI_EMBEDDING_MODEL = settings.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small", str)
 OPENAI_EMBEDDING_ENABLED = settings.get("OPENAI_EMBEDDING_ENABLED", False, bool)
 
-# BGE-M3 本地向量模型配置
-EMBEDDING_PROVIDER = settings.get("EMBEDDING_PROVIDER", "openai", str)  # "openai" or "bge-m3"
-BGE_M3_MODEL_PATH = settings.get("BGE_M3_MODEL_PATH", "./models/bge-m3-onnx", str)
-BGE_M3_DIMENSION = 1024  # BGE-M3 向量维度
+# 向量服务提供商（当前仅支持 OpenAI）
+EMBEDDING_PROVIDER = settings.get("EMBEDDING_PROVIDER", "openai", str)

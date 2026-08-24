@@ -5,11 +5,11 @@
 - 适合 "张三的实力变化"、"某某事件的起因" 等精确查询
 """
 
-from typing import Optional
 from app.services.project.project_context import project_context
 from app.tools.base import ToolResult
 from app.tools.decorators import tool
 from app.core.logging_config import get_logger
+from app.services.search.search_common import SearchError
 
 logger = get_logger(__name__)
 
@@ -82,6 +82,13 @@ async def search_entities_events(
             message=message,
         )
 
+    except SearchError as e:
+        # 环境失败（嵌入服务不可用/查询非法）明确返回，不伪装成"无结果"
+        logger.error(f"实体搜索环境失败 [{e.code.value}]: {e}")
+        return ToolResult(
+            success=False,
+            error=f"实体搜索暂不可用 [{e.code.value}]，请检查嵌入服务配置",
+        )
     except Exception as e:
         logger.error(f"❌ 实体搜索失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"实体搜索失败: {str(e)}")

@@ -11,6 +11,8 @@ from app.core.settings import (
     DEEPSEEK_V4_FLASH_MODEL,
     DEEPSEEK_V4_PRO_MODEL,
     DEEPSEEK_API_BASE,
+    OPENAI_API_KEY,
+    OPENAI_BASE_URL,
 )
 
 # 支持的模型类型
@@ -59,24 +61,24 @@ class LLMConfig:
         "gpt-4o": {
             "provider": "openai",
             "model": "gpt-4o",
-            "api_key": "",    # 由 factory 从 settings 读取
-            "base_url": "",
+            "api_key": OPENAI_API_KEY,
+            "base_url": OPENAI_BASE_URL,
             "context_length": 128_000,
             "max_output_tokens": 16_000,
         },
         "gpt-4": {
             "provider": "openai",
             "model": "gpt-4",
-            "api_key": "",
-            "base_url": "",
+            "api_key": OPENAI_API_KEY,
+            "base_url": OPENAI_BASE_URL,
             "context_length": 128_000,
             "max_output_tokens": 4_000,
         },
         "gpt-3.5-turbo": {
             "provider": "openai",
             "model": "gpt-3.5-turbo",
-            "api_key": "",
-            "base_url": "",
+            "api_key": OPENAI_API_KEY,
+            "base_url": OPENAI_BASE_URL,
             "context_length": 16_000,
             "max_output_tokens": 4_000,
         },

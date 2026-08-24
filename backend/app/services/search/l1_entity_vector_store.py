@@ -23,7 +23,6 @@ import numpy as np
 import pickle
 from typing import Dict, List, Any, Optional
 from pathlib import Path
-from datetime import datetime
 from dataclasses import dataclass
 
 try:
@@ -33,9 +32,21 @@ except ImportError:
     FAISS_AVAILABLE = False
 
 from app.core.logging_config import get_logger
-from app.services.summary.storage_config import StorageConfig
+from app.services.search.search_common import (
+    SearchError,
+    SearchErrorCode,
+    normalize_query,
+    truncate_text_to_tokens,
+)
 
 logger = get_logger(__name__)
+
+# 索引 schema 守护：app_id 防止误用他人数据库，version 变化时整体重建
+_L1_APP_ID = "ainovel_l1_entity_index"
+_L1_SCHEMA_VERSION = 2
+
+# 允许的搜索类型（closed union，杜绝任意字符串过滤）
+_SEARCH_TYPES = frozenset({"event", "entity", "relation", "all"})
 
 
 @dataclass
@@ -71,7 +82,6 @@ class L1EntityVectorStore:
         
         self.db_path = data_dir / "l1_entities.db"
         self.index_path = data_dir / "l1_entities.index"
-        self.metadata_path = data_dir / "l1_entities_meta.pkl"
         
         # Faiss
         self.dimension = None
@@ -93,11 +103,13 @@ class L1EntityVectorStore:
         try:
             from app.services.search.embedding_service import get_embedding_service
             self.embedding_service = await get_embedding_service()
-            
-            test_vector = await self.embedding_service.get_embedding("test")
-            if test_vector:
-                self.dimension = len(test_vector)
-            else:
+
+            # 测试向量失败（含嵌入服务未启用）时回退默认维度，允许索引可读
+            try:
+                test_vector = await self.embedding_service.get_embedding("test")
+                if test_vector:
+                    self.dimension = len(test_vector)
+            except Exception:
                 self.dimension = 1536
             
             await self._init_database()
@@ -112,6 +124,37 @@ class L1EntityVectorStore:
     
     def _init_db_sync(self):
         with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+
+            def get_meta(key: str) -> Optional[str]:
+                row = conn.execute("SELECT value FROM index_meta WHERE key = ?", (key,)).fetchone()
+                return row[0] if row else None
+
+            app_id = get_meta("app_id")
+            if app_id is not None and app_id != _L1_APP_ID:
+                raise SearchError(
+                    SearchErrorCode.INDEX_CORRUPT,
+                    f"L1 实体数据库被其他应用占用 (app_id={app_id})",
+                )
+
+            version = get_meta("schema_version")
+            if version is not None and version != str(_L1_SCHEMA_VERSION):
+                logger.warning(
+                    f"L1 实体索引 schema 版本不匹配（期望 {_L1_SCHEMA_VERSION}，实际 {version}），整体重建"
+                )
+                conn.execute("DROP TABLE IF EXISTS l1_entries")
+                conn.execute("DELETE FROM index_meta WHERE key = 'schema_version'")
+
+            conn.execute(
+                "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('app_id', ?)",
+                (_L1_APP_ID,),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('schema_version', ?)",
+                (str(_L1_SCHEMA_VERSION),),
+            )
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS l1_entries (
                     id INTEGER PRIMARY KEY,
@@ -295,7 +338,11 @@ class L1EntityVectorStore:
         if dedup_key in self._dedup_keys:
             return False
         
-        vector = await self._get_embedding(text)
+        try:
+            vector = await self._get_embedding(text)
+        except SearchError as e:
+            logger.warning(f"获取 L1 实体嵌入失败，跳过条目: {e}")
+            return False
         if not vector:
             return False
         
@@ -351,20 +398,30 @@ class L1EntityVectorStore:
         score_threshold: float = 0.3,
     ) -> List[Dict[str, Any]]:
         """搜索 L1 实体/事件
-        
+
         Args:
-            query: 自然语言查询
-            search_type: 搜索类型过滤
+            query: 自然语言查询（规范化：trim / 折叠空白 / 拒绝 NUL）
+            search_type: 搜索类型过滤（closed union）
             limit: 最大返回数
             score_threshold: 相似度阈值
-            
+
         Returns:
             [{"entry_type": "event", "text": "...", "score": 0.85, ...}, ...]
+
+        Raises:
+            SearchError: QUERY_EMPTY / QUERY_INVALID / EMBEDDING_*（环境失败，由调用方降级）
         """
+        normalized = normalize_query(query)
+        if search_type not in _SEARCH_TYPES:
+            raise SearchError(
+                SearchErrorCode.QUERY_INVALID,
+                f"非法搜索类型: {search_type}（允许: {sorted(_SEARCH_TYPES)}）",
+            )
+
         if not self.index or self.index.ntotal == 0:
             return []
-        
-        query_vector = await self._get_embedding(query)
+
+        query_vector = await self._get_embedding(normalized)
         if not query_vector:
             return []
         
@@ -402,7 +459,7 @@ class L1EntityVectorStore:
                 break
         
         results.sort(key=lambda x: x['score'], reverse=True)
-        logger.info(f"L1实体搜索: '{query}' type={search_type} → {len(results)} 结果")
+        logger.info(f"L1实体搜索: '{normalized}' type={search_type} → {len(results)} 结果")
         return results
     
     # ═══════════════════════════════════════════════
@@ -410,21 +467,29 @@ class L1EntityVectorStore:
     # ═══════════════════════════════════════════════
     
     async def _get_embedding(self, text: str) -> Optional[List[float]]:
-        """获取文本嵌入"""
+        """获取文本嵌入。环境失败抛 SearchError（不伪装成"无向量"）。"""
+        if not self.embedding_service:
+            raise SearchError(SearchErrorCode.EMBEDDING_DISABLED, "嵌入服务未初始化")
         try:
-            if not self.embedding_service:
-                return None
-            # 限制长度避免超出 token 限制
-            truncated = text[:2000]
-            return await self.embedding_service.get_embedding(truncated)
+            # 按 token 截断（而非字符数），避免超限或切碎语义
+            return await self.embedding_service.get_embedding(
+                truncate_text_to_tokens(text)
+            )
+        except SearchError:
+            raise
         except Exception as e:
             logger.error(f"获取 L1 实体嵌入失败: {e}")
-            return None
-    
+            raise SearchError(
+                SearchErrorCode.EMBEDDING_API_FAILED,
+                f"获取 L1 实体嵌入失败: {e}",
+            ) from e
+
     async def _save_all(self):
-        """保存索引和元数据"""
+        """保存索引（原子写：临时文件 + os.replace）"""
         if self.index and self.index.ntotal > 0:
-            faiss.write_index(self.index, str(self.index_path))
+            tmp_path = f"{self.index_path}.tmp"
+            faiss.write_index(self.index, tmp_path)
+            os.replace(tmp_path, str(self.index_path))
         logger.debug(f"L1 实体索引已保存: {self.index.ntotal if self.index else 0} 个向量")
     
     def stats(self) -> Dict:

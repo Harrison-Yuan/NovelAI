@@ -1,0 +1,147 @@
+"""搜索体系共享工具：错误语义化 + 查询规范化 + 嵌入文本 token 截断
+
+对齐 deepseek-harness session-query 的实践：
+- 稳定错误码（closed union），区分"无结果"与"环境失败"，禁止把服务故障伪装成空结果
+- 查询即数据：规范化（trim / 折叠空白 / 拒绝 NUL / 限制长度），保证索引查询可预测
+- 嵌入输入按 token 截断（而非字符数），对齐模型 token 上限，避免字符截断破坏语义
+"""
+
+from enum import Enum
+from typing import Optional
+
+import tiktoken
+
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+# ─────────────────────────────────────────────────────────────
+# 错误码（closed union）
+# ─────────────────────────────────────────────────────────────
+
+class SearchErrorCode(str, Enum):
+    """搜索体系稳定错误码。调用方按码路由，而非解析日志消息。"""
+
+    # 嵌入/查询环境失败
+    EMBEDDING_DISABLED = "EMBEDDING_DISABLED"
+    EMBEDDING_API_KEY_MISSING = "EMBEDDING_API_KEY_MISSING"
+    EMBEDDING_API_FAILED = "EMBEDDING_API_FAILED"
+    EMBEDDING_DIMENSION_MISMATCH = "EMBEDDING_DIMENSION_MISMATCH"
+
+    # 查询验证失败
+    QUERY_EMPTY = "QUERY_EMPTY"
+    QUERY_INVALID = "QUERY_INVALID"
+
+    # 索引环境失败
+    INDEX_EMPTY = "INDEX_EMPTY"
+    INDEX_CORRUPT = "INDEX_CORRUPT"
+    INDEX_STALE = "INDEX_STALE"
+    INDEX_REBUILD_FAILED = "INDEX_REBUILD_FAILED"
+    INDEX_DISABLED = "INDEX_DISABLED"
+
+    # 存储失败
+    STORE_IO_FAILED = "STORE_IO_FAILED"
+
+
+class SearchError(Exception):
+    """搜索环境失败（区别于"无结果"）。
+
+    调用方应捕获此异常并降级/提示，而不是当作空结果返回给用户。
+    """
+
+    def __init__(self, code: SearchErrorCode, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def __str__(self) -> str:
+        return f"[{self.code.value}] {self.message}"
+
+
+# ─────────────────────────────────────────────────────────────
+# 查询规范化（查询即数据）
+# ─────────────────────────────────────────────────────────────
+
+MAX_QUERY_LENGTH = 500
+
+
+def normalize_query(query: Optional[str], max_length: int = MAX_QUERY_LENGTH) -> str:
+    """规范化查询文本。
+
+    规则：
+    - 拒绝 NUL（QUERY_INVALID）
+    - trim 并折叠连续空白
+    - 空查询抛 QUERY_EMPTY
+    - 超长截断到 max_length
+
+    Args:
+        query: 原始查询
+        max_length: 查询最大长度
+
+    Returns:
+        规范化后的查询文本
+
+    Raises:
+        SearchError: QUERY_EMPTY / QUERY_INVALID
+    """
+    if query is None:
+        raise SearchError(SearchErrorCode.QUERY_EMPTY, "查询不能为空")
+    if not isinstance(query, str):
+        raise SearchError(SearchErrorCode.QUERY_INVALID, "查询必须是文本")
+    if "\x00" in query:
+        raise SearchError(SearchErrorCode.QUERY_INVALID, "查询不能包含 NUL 字符")
+
+    normalized = " ".join(query.split()).strip()
+    if not normalized:
+        raise SearchError(SearchErrorCode.QUERY_EMPTY, "查询必须包含非空白文本")
+    if len(normalized) > max_length:
+        normalized = normalized[:max_length]
+    return normalized
+
+
+# ─────────────────────────────────────────────────────────────
+# 嵌入文本按 token 截断
+# ─────────────────────────────────────────────────────────────
+
+# OpenAI text-embedding-3 / ada-002 系列使用的 tokenizer
+_EMBEDDING_TOKENIZER_NAME = "cl100k_base"
+
+_tokenizer_cache: Optional[tiktoken.Encoding] = None
+
+
+def _get_embedding_tokenizer() -> tiktoken.Encoding:
+    global _tokenizer_cache
+    if _tokenizer_cache is None:
+        _tokenizer_cache = tiktoken.get_encoding(_EMBEDDING_TOKENIZER_NAME)
+    return _tokenizer_cache
+
+
+def truncate_text_to_tokens(text: str, max_tokens: int = 8000) -> str:
+    """按 token 上限截断嵌入输入（默认 8000，为 OpenAI 8191 上限预留余量）。
+
+    中文在 cl100k_base 中约 1-2 token/字，字符数判断不可靠，
+    因此超过安全字符预算时精确编码截断；tiktoken 保证解码结果字节完整。
+
+    Args:
+        text: 原始文本
+        max_tokens: token 上限
+
+    Returns:
+        截断后的文本
+    """
+    if not text:
+        return text
+
+    # 字符数 × 2 ≤ 上限时（中文极端约 2 token/字）必然安全，跳过编码
+    if len(text) * 2 <= max_tokens:
+        return text
+
+    try:
+        encoding = _get_embedding_tokenizer()
+        tokens = encoding.encode_ordinary(text)[:max_tokens]
+        return encoding.decode(tokens)
+    except Exception:
+        # tokenizer 不可用时保守降级：按 2 字符/token 估
+        logger.warning("tiktoken 不可用，退回字符截断")
+        return text[: max_tokens // 2]

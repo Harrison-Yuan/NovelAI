@@ -35,11 +35,8 @@ class ESMGraphBuilder:
         
         # 1. 生成事件节点（包含完整的关联实体信息）
         for event in events:
-            # 🔥 获取事件关联的实体（兼容新旧格式）
-            entities = event.get("entities", {})
-            if not entities and event.get("participants"):
-                # 兼容旧格式：从participants构造
-                entities = {"persons": event.get("participants", [])}
+            # 🔥 统一格式：Event schema 为顶层 participants（location/time/items 不在 schema 中）
+            participants = event.get("participants", [])
             
             nodes.append({
                 "id": event["id"],
@@ -48,11 +45,10 @@ class ESMGraphBuilder:
                     "summary": event.get("summary", ""),
                     "type": event.get("type", ""),
                     "importance": event.get("importance", 5),
-                    # 🔥 以事件为中心的关联实体
-                    "persons": entities.get("persons", []),
-                    "location": entities.get("location", ""),
-                    "time": entities.get("time", ""),
-                    "items": entities.get("items", [])
+                    "persons": participants,
+                    "location": "",
+                    "time": "",
+                    "items": []
                 }
             })
         
