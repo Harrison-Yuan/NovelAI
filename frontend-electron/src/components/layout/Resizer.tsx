@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
 interface ResizerProps {
@@ -24,12 +24,18 @@ export function Resizer({ onResize, onResizeEnd, className, title }: ResizerProp
   const lastDeltaRef = useRef(0)
   const moveHandlerRef = useRef<((e: PointerEvent) => void) | null>(null)
   const upHandlerRef = useRef<((e: PointerEvent) => void) | null>(null)
+  const cancelHandlerRef = useRef<((e: PointerEvent) => void) | null>(null)
+  const blurHandlerRef = useRef<(() => void) | null>(null)
 
   const cleanup = () => {
     if (moveHandlerRef.current) window.removeEventListener('pointermove', moveHandlerRef.current)
     if (upHandlerRef.current) window.removeEventListener('pointerup', upHandlerRef.current)
+    if (cancelHandlerRef.current) window.removeEventListener('pointercancel', cancelHandlerRef.current)
+    if (blurHandlerRef.current) window.removeEventListener('blur', blurHandlerRef.current)
     moveHandlerRef.current = null
     upHandlerRef.current = null
+    cancelHandlerRef.current = null
+    blurHandlerRef.current = null
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
   }
@@ -47,22 +53,43 @@ export function Resizer({ onResize, onResizeEnd, className, title }: ResizerProp
         onResize(delta) // 同步写 DOM，毫秒级跟手
       }
     }
-    const handleUp = () => {
+    // 🔥 拖动收尾必须无条件触发 onResizeEnd：
+    // 旧实现 `if (d !== 0)` 在 delta 归零时跳过收尾，且只监听 pointerup——
+    // 鼠标移出 Electron 窗口松开时 window 收不到 pointerup，
+    // 两种路径都会让 App.freezeMain 的冻结样式永久残留
+    // （main 锁 pointer-events:none、.ProseMirror 锁固定宽度 → 编辑区无法滚动/交互）。
+    const handleEnd = () => {
       const d = lastDeltaRef.current
-      if (d !== 0) {
-        onResize(d) // 边缘停在最终位置
-        onResizeEnd(d) // 立即同步 state → 触发渲染
-      }
+      onResize(d) // 边缘停在最终位置
+      onResizeEnd(d) // 无条件同步 state → 触发渲染与 unfreeze
       cleanup()
     }
 
     moveHandlerRef.current = handleMove
-    upHandlerRef.current = handleUp
+    upHandlerRef.current = handleEnd
+    cancelHandlerRef.current = handleEnd
+    // 🔥 窗口失焦兜底：指针移出窗口后松开不产生 pointerup，blur 是最后收尾机会
+    blurHandlerRef.current = handleEnd
     window.addEventListener('pointermove', handleMove)
-    window.addEventListener('pointerup', handleUp)
+    window.addEventListener('pointerup', handleEnd)
+    window.addEventListener('pointercancel', handleEnd)
+    window.addEventListener('blur', handleEnd)
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
   }
+
+  // 🔥 组件卸载时若仍处于拖动状态，同步收尾（防 window 监听泄漏 + 冻结样式残留）
+  useEffect(() => {
+    return () => {
+      if (moveHandlerRef.current) {
+        const d = lastDeltaRef.current
+        onResize(d)
+        onResizeEnd(d)
+        cleanup()
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return (
     <div
