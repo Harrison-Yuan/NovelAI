@@ -213,7 +213,7 @@ def split_by_candidates(content: str, candidates: List[Dict[str, Any]],
     return merged
 
 
-class NovelProjectImporter:
+class LocalNovelSplitter:
     """
     小说项目导入器
     

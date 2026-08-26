@@ -57,83 +57,111 @@ class InfoCompressor:
         all_state_changes = []
         
         for unit in ln_list:
-            # 获取元数据
+            # 元数据（L1: chapter_num；Ln: first_chapter+last_chapter，两级合法差异）
             metadata = unit.get("metadata", {})
-            
-            # 🔥 支持两种格式：
-            # L1: chapter_num (单章节，如 "1")
-            # Ln: first_chapter + last_chapter (章节范围，如 "1-10")
             first_ch = metadata.get("first_chapter")
             last_ch = metadata.get("last_chapter")
-            
             if first_ch is not None and last_ch is not None:
-                # Ln 层：使用章节范围
-                if first_ch == last_ch:
-                    chapter_num = str(first_ch)
-                else:
-                    chapter_num = f"{first_ch}-{last_ch}"
+                chapter_num = str(first_ch) if first_ch == last_ch else f"{first_ch}-{last_ch}"
             else:
-                # L1 层：使用单个章节号
                 chapter_num = str(metadata.get("chapter_num", "?"))
-            
             chapter_title = metadata.get("chapter_title", "")
-            
-            # 摘要
+
             tree_data = unit.get("tree_data", {})
+            graph_data = unit.get("graph_data", {})
+            nodes = graph_data.get("nodes", []) if isinstance(graph_data, dict) else []
+            edges = graph_data.get("edges", []) if isinstance(graph_data, dict) else []
+
+            # 摘要（L1 用 detailed_summary，Ln 用 summary.plot_flow）
             summary = tree_data.get("summary", {})
+            plot_flow = ""
             if isinstance(summary, dict):
                 plot_flow = summary.get("plot_flow", "")
             else:
                 plot_flow = str(summary)
-            
+            if not plot_flow:
+                plot_flow = tree_data.get("detailed_summary", "")
             if plot_flow:
                 all_summaries.append({
                     "chapter": chapter_num,
                     "title": chapter_title,
                     "summary": plot_flow
                 })
-            
-            # 事件
-            events = tree_data.get("events", [])
-            for e in events:
-                e["source_chapter"] = chapter_num
-            all_events.extend(events)
-            
-            # 实体（从graph_data获取）
-            graph_data = unit.get("graph_data", {})
-            entities = graph_data.get("entities", [])
-            if not entities:
-                # 兼容：也检查tree_data
-                entities = tree_data.get("entities", [])
-            all_entities.extend(entities)
-            
-            # 冲突
-            conflicts = tree_data.get("conflicts", [])
-            for c in conflicts:
+
+            # 事件（graph_data.nodes 中 label=Event）
+            for node in nodes:
+                if node.get("label") != "Event":
+                    continue
+                props = node.get("properties", {})
+                e = {
+                    "summary": props.get("summary", ""),
+                    "importance": props.get("importance", 0),
+                    "participants": props.get("persons", []),
+                    "source_chapter": chapter_num,
+                }
+                if e["summary"]:
+                    all_events.append(e)
+
+            # 实体（graph_data.nodes 中 label 非 Event/State）
+            for node in nodes:
+                label = node.get("label", "")
+                if label in ("Event", "State"):
+                    continue
+                props = node.get("properties", {})
+                name = props.get("name") or node.get("id", "")
+                if name:
+                    all_entities.append({
+                        "name": name,
+                        "type": label,
+                        "role": str(props.get("description", ""))[:50],
+                    })
+
+            # 冲突 / 伏笔 / 概念（tree_data，两级均有）
+            for c in tree_data.get("conflicts", []):
                 c["source_chapter"] = chapter_num
-            all_conflicts.extend(conflicts)
-            
-            # 伏笔
-            open_loops = tree_data.get("open_loops", [])
-            if not open_loops:
-                open_loops = graph_data.get("open_loops", [])
-            for loop in open_loops:
+            all_conflicts.extend(tree_data.get("conflicts", []))
+            for loop in tree_data.get("open_loops", []):
                 loop["source_chapter"] = chapter_num
-            all_open_loops.extend(open_loops)
-            
-            # 关系
-            relationships = graph_data.get("relationships", [])
-            if not relationships:
-                relationships = tree_data.get("relationships", [])
-            all_relationships.extend(relationships)
-            
-            # 概念
-            concepts = tree_data.get("concepts", [])
-            all_concepts.extend(concepts)
-            
-            # 状态变化
-            state_changes = tree_data.get("state_changes", [])
-            all_state_changes.extend(state_changes)
+            all_open_loops.extend(tree_data.get("open_loops", []))
+            all_concepts.extend(tree_data.get("concepts", []))
+
+            # 状态变化（Ln 在 tree_data.state_changes；L1 在 graph_data.nodes State 节点）
+            seen_sc = set()
+            for sc in tree_data.get("state_changes", []):
+                key = (sc.get("entity", ""), sc.get("attr", ""), chapter_num)
+                if key in seen_sc:
+                    continue
+                seen_sc.add(key)
+                sc["source_chapter"] = chapter_num
+                all_state_changes.append(sc)
+            for node in nodes:
+                if node.get("label") != "State":
+                    continue
+                props = node.get("properties", {})
+                entity = props.get("entity", "")
+                attr = props.get("attribute", "")
+                key = (entity, attr, chapter_num)
+                if key in seen_sc:
+                    continue
+                seen_sc.add(key)
+                all_state_changes.append({
+                    "entity": entity,
+                    "attr": attr,
+                    "old": props.get("old_value", ""),
+                    "new": props.get("value", ""),
+                    "source_chapter": chapter_num,
+                })
+
+            # 关系（graph_data.edges 中 properties.type=relationship）
+            for edge in edges:
+                ep = edge.get("properties", {})
+                if ep.get("type") != "relationship":
+                    continue
+                all_relationships.append({
+                    "source": edge.get("from", ""),
+                    "target": edge.get("to", ""),
+                    "relation_type": ep.get("relation_type", edge.get("label", "")),
+                })
         
         # 输出各部分
         lines.append(InfoCompressor._format_summaries(all_summaries))

@@ -76,74 +76,12 @@ class AsyncTaskService:
                 await self._save_deepseek_call(task)
             elif task_type == "update_session_context":
                 await self._update_session_context(task)
-            elif task_type == "wb_vectorize":
-                await self._vectorize_wb_module(task)
             elif task_type == "generic_async":
                 await self._execute_generic_task(task)
             else:
                 logger.warning(f"未知的任务类型: {task_type}")
         except Exception as e:
             logger.error(f"执行任务失败 [{task_type}]: {e}")
-    
-    # ==================== WB 向量化 ====================
-    
-    async def _vectorize_wb_module(self, task: Dict[str, Any]):
-        """执行世界圣经模块的向量索引同步"""
-        project_path = task["project_path"]
-        module = task["module"]
-        data = task["data"]
-        
-        try:
-            from pathlib import Path
-            from app.services.summary.ln_vector_index import LnVectorIndex
-            
-            ln_vec = LnVectorIndex(Path(project_path))
-            
-            if module == "characters":
-                count = await ln_vec.index_wb_characters(data)
-            elif module == "conflicts":
-                count = await ln_vec.index_wb_conflicts(data)
-            elif module == "foreshadowing":
-                count = await ln_vec.index_wb_foreshadowing(data)
-            elif module == "worldbuilding":
-                count = await ln_vec.index_wb_worldbuilding(data)
-            else:
-                logger.warning(f"未知的 WB 模块: {module}")
-                return
-            
-            logger.info(f"✅ WB 向量同步完成 [{module}]: {count} 条文档, project={project_path}")
-        except Exception as e:
-            logger.warning(f"⚠️ WB 向量同步失败 [{module}]: {e}")
-    
-    def enqueue_wb_vector_sync(self, project_path: str, module: str, data: Any):
-        """将 WB 向量化任务加入后台队列（去重：同一 project+module 只保留一个待处理）
-        
-        设计：
-        - 如果该模块已有任务在队列中等待，跳过（避免快速编辑时重复调用 Embedding API）
-        - 任务出队执行后自动解除去重锁，下一次保存会重新入队
-        - 完全非阻塞，调用方立即返回
-        """
-        key = f"wb_vec:{project_path}:{module}"
-        if key in self._pending_keys:
-            logger.debug(f"⏭️  WB 向量同步已在队列，跳过: {module}")
-            return
-        
-        self._pending_keys.add(key)
-        task = {
-            "type": "wb_vectorize",
-            "project_path": project_path,
-            "module": module,
-            "data": data,
-            "_dedup_key": key,
-        }
-        
-        # 安全地将任务放入队列（在当前 event loop 中同步放入）
-        try:
-            self._task_queue.put_nowait(task)
-            logger.debug(f"📥 WB 向量同步已入队: {module} (队列深度={self._task_queue.qsize()})")
-        except asyncio.QueueFull:
-            self._pending_keys.discard(key)
-            logger.warning(f"⚠️ 任务队列已满，跳过 WB 向量同步: {module}")
     
     # ==================== DB 写入任务 ====================
     

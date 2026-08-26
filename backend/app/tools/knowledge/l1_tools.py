@@ -120,7 +120,10 @@ async def extract_chapter_l1(
 
         if existing_l1 and not _l1_is_stale(project_path, cid, chapter_info):
             tree = existing_l1.get("tree_data", {})
-            events = existing_l1.get("graph_data", {}).get("events", []) or tree.get("events", [])
+            graph = existing_l1.get("graph_data", {})
+            nodes = graph.get("nodes", []) if isinstance(graph, dict) else []
+            events = [n for n in nodes if n.get("label") == "Event"]
+            entities = [n for n in nodes if n.get("label") not in ("Event", "State")]
             _log.info(f"✅ L1 已存在且新鲜: {cid}，直接返回摘要")
             return ToolResult(
                 success=True,
@@ -130,7 +133,7 @@ async def extract_chapter_l1(
                     "title": title,
                     "word_count": existing_l1.get("metadata", {}).get("word_count", 0),
                     "event_count": len(events),
-                    "entity_count": len(existing_l1.get("graph_data", {}).get("entities", [])),
+                    "entity_count": len(entities),
                     "conflict_count": len(tree.get("conflicts", [])),
                     "open_loop_count": len(tree.get("open_loops", [])),
                     "detailed_summary": tree.get("detailed_summary", ""),
@@ -171,8 +174,10 @@ async def extract_chapter_l1(
 
         # 6. 组装返回结果
         tree = atomic_unit.get("tree_data", {})
-        events = atomic_unit.get("graph_data", {}).get("events", [])
-        entities = atomic_unit.get("graph_data", {}).get("entities", [])
+        graph = atomic_unit.get("graph_data", {})
+        nodes = graph.get("nodes", []) if isinstance(graph, dict) else []
+        events = [n for n in nodes if n.get("label") == "Event"]
+        entities = [n for n in nodes if n.get("label") not in ("Event", "State")]
         conflicts = tree.get("conflicts", [])
         open_loops = tree.get("open_loops", [])
         summary = tree.get("detailed_summary", "")

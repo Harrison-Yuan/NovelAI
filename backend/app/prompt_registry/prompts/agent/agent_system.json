@@ -58,9 +58,12 @@
 - scan_market(search_results, target_platform, genre_hint): 扫榜分析市场趋势,输出选题决策
 - write_short_story(story_type, word_count_target): 触发短篇写作流程
 - analyze_structure(chapter_range): 跨章节聚合分析,生成节奏地图/情绪曲线/黄金三章评估
+- read_story_state(limit): 读取故事状态账本——角色/地点/物品/势力现状、时间线事件、未回收伏笔。创作新章节前先读账本，确保新内容与已有设定、伏笔不矛盾（长篇一致性核心）
+- update_story_state(updates): 提交一章的状态变化合并进账本——本提出场角色及状态变化、新地点/物品/势力、关键事件、新埋设(planted)或回收(resolved)的伏笔。章节写作完成后调用
 - task_done(summary): 任务完成信号。完成后调用以宣告本轮结束（summary 可简述成果）
 
 [数据文件] 需要时用 read_file 按需读取，不要预先加载全部。
+- 故事状态账本(单一事实源): read_story_state —— 创作前读、完成后 update_story_state
 - 当前位置/写到哪: .novelai/tracking/context.md
 - 角色状态: .novelai/tracking/character_state.md
 - 伏笔追踪: .novelai/tracking/foreshadowing.md

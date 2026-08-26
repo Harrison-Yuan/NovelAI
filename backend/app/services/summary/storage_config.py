@@ -42,36 +42,12 @@ class StorageConfig:
         return l1_dir
     
     @staticmethod
-    def get_l2_arcs_dir(project_path: Path) -> Path:
-        """获取 L2 剧情弧目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l2_dir = storage_dir / "indexes" / "l2_arcs"
-        l2_dir.mkdir(parents=True, exist_ok=True)
-        return l2_dir
-
-    @staticmethod
     def get_l2_errors_dir(project_path: Path) -> Path:
         """获取 L2 错误目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
         errors_dir = storage_dir / "indexes" / "l2_errors"
         errors_dir.mkdir(parents=True, exist_ok=True)
         return errors_dir
-    
-    @staticmethod
-    def get_l2_raw_data_dir(project_path: Path) -> Path:
-        """获取 L2 原始合并数据目录（Python 合并的 JSON）"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        raw_dir = storage_dir / "indexes" / "l2_raw_data"
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        return raw_dir
-    
-    @staticmethod
-    def get_l2_markdown_dir(project_path: Path) -> Path:
-        """获取 L2 Markdown 数据目录（用于 LLM 输入）"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        md_dir = storage_dir / "indexes" / "l2_markdown"
-        md_dir.mkdir(parents=True, exist_ok=True)
-        return md_dir
     
     @staticmethod
     def get_ln_intermediate_dir(project_path: Path) -> Path:
@@ -126,18 +102,6 @@ class StorageConfig:
         return wb_dir
 
     @staticmethod
-    def get_ln_vector_dir(project_path: Path) -> Path:
-        """L1/Ln 统一向量索引目录（替代旧 World Bible 向量索引）
-        
-        路径：{project_path}/.novelai/indexes/ln_vector/
-        包含 L1 章节摘要、L1 事件、L1 概念、Ln 弧摘要等向量
-        """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        d = storage_dir / "indexes" / "ln_vector"
-        d.mkdir(parents=True, exist_ok=True)
-        return d
-
-    @staticmethod
     def get_creation_dir(project_path: Path) -> Path:
         """创作规划容器目录（用户手动维护，非提取派生）
         
@@ -148,14 +112,6 @@ class StorageConfig:
         d = storage_dir / "creation"
         d.mkdir(parents=True, exist_ok=True)
         return d
-    
-    @staticmethod
-    def get_vector_index_dir(project_path: Path) -> Path:
-        """获取向量索引目录（用于章节向量化）"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        vector_dir = storage_dir / "indexes" / "vector_index"
-        vector_dir.mkdir(parents=True, exist_ok=True)
-        return vector_dir
     
     @staticmethod
     def get_config_dir(project_path: Path) -> Path:
@@ -283,28 +239,6 @@ class StorageConfig:
         tool_outputs_dir = storage_dir / "tool_outputs"
         tool_outputs_dir.mkdir(parents=True, exist_ok=True)
         return tool_outputs_dir
-    
-    @staticmethod
-    def get_l1_data_dir(project_path: Path) -> Path:
-        """获取 L1 数据目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l1_data_dir = storage_dir / "l1_data"
-        l1_data_dir.mkdir(parents=True, exist_ok=True)
-        return l1_data_dir
-
-    @staticmethod
-    def get_l1_extracted_dir(project_path: Path) -> Path:
-        """获取 L1 提取数据目录（Agent 维护，与世界圣经完全隔离）
-
-        路径：{project_path}/.novelai/l1_extracted/
-
-        此目录只由 Agent/L1 提取流程写入，用户数据（world_bible/）
-        永远不会写入此目录。合并层读取两个目录后再决定展示内容。
-        """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        extracted_dir = storage_dir / "l1_extracted"
-        extracted_dir.mkdir(parents=True, exist_ok=True)
-        return extracted_dir
     
     @staticmethod
     def get_chapter_versions_dir(project_path: Path) -> Path:

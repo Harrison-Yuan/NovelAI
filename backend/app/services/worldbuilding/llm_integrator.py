@@ -142,7 +142,6 @@ async def rebuild_worldbuilding(project_path=None) -> int:
     4. 生成MD视图
     """
     from app.services.worldbuilding.aggregator import ConceptAggregator
-    from app.services.worldbuilding.db import WorldbuildingDB
     from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
     
     logger.info("🔄 开始重建Worldbuilding（三级分类）...")
@@ -176,13 +175,43 @@ async def rebuild_worldbuilding(project_path=None) -> int:
         json.dump(final_concepts, f, ensure_ascii=False, indent=2)
     logger.info(f"📄 已保存: {final_path}")
     
-    # 3. 入库
-    db = WorldbuildingDB(project_path)
-    db.clear_all()
-    count = db.bulk_insert(final_concepts)
-    
-    # 4. 生成MD视图
-    all_concepts = db.get_all()
+    # 3. 合并进世界圣经 concepts（保留手动数据，L1 概念按 name 去重追加）
+    import uuid as uuid_lib
+    from app.services.world_bible.manager import WorldBible
+    from app.services.world_bible.models import Concept
+
+    wb = WorldBible(project_path)
+    existing_names = {c.name for c in wb.worldbuilding.concepts}
+    added = 0
+    for fc in final_concepts:
+        name = str(fc.get("name", "")).strip()
+        if not name or name in existing_names:
+            continue
+        props = dict(fc.get("properties") or {})
+        props.setdefault("importance", fc.get("importance", 5))
+        props.setdefault("source_chapters", fc.get("source_chapters", []))
+        wb.worldbuilding.concepts.append(Concept(
+            id=uuid_lib.uuid4().hex[:6],
+            name=name,
+            category=fc.get("category", "其他"),
+            description=fc.get("description", ""),
+            properties=props,
+        ))
+        existing_names.add(name)
+        added += 1
+    wb.save_module("worldbuilding")
+    count = added
+
+    # 4. 生成MD视图（基于世界圣经 concepts）
+    all_concepts = [
+        {
+            "id": c.id, "name": c.name, "category": c.category,
+            "description": c.description,
+            "importance": (c.properties or {}).get("importance", 5),
+            "source_chapters": (c.properties or {}).get("source_chapters", []),
+        }
+        for c in wb.worldbuilding.concepts
+    ]
     md_content = generate_worldbuilding_markdown(all_concepts, project_path)
     
     md_path = wb_dir / "worldbuilding.md"

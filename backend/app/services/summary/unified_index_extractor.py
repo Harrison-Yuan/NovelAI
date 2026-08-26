@@ -13,8 +13,6 @@ from pathlib import Path
 
 from app.core.logging_config import get_logger
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
-from app.services.deepseek_service import DeepSeekService
-from app.db.session import SessionLocal
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
 from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.esm_graph_builder import ESMGraphBuilder  # ✅ 使用新的存储类
@@ -35,7 +33,6 @@ class UnifiedIndexExtractor:
         self.work_id = _get_work_id_from_project(project_path)
         
         self.kuzu_client = None
-        self.llm_service = None
         self.l1_store = L1IndexStore(project_path)
         
         # 🔥 使用自适应并发控制器
@@ -60,10 +57,7 @@ class UnifiedIndexExtractor:
             logger.error(f"❌ Kuzu 客户端初始化失败: {e}")
             self.kuzu_client = None
         
-        # 初始化 LLM 服务
-        db = SessionLocal()
-        self.llm_service = DeepSeekService(db)
-        
+        # 初始化 LLM 服务（统一走 llm.factory 通道，见 _extract_l1_raw）
         logger.info(f"✅ 统一索引提取器初始化完成")
     
     async def _extract_l1_raw(
@@ -93,13 +87,19 @@ class UnifiedIndexExtractor:
         # 3. 调用LLM（唯一一次调用，🔥 获取tokens消耗）
         # 🔥 JSON 提取必须关思考模式：V4 默认 thinking=enabled，reasoning 会
         # 占满输出预算导致 content 为空（官方文档：JSON+思考=空白直到 token 上限）。
+        # 统一走 llm.factory 通道（与 Agent 主循环/名字/审计同源，配置单一来源）
+        from app.llm.factory import get_llm_provider
+
         async with self.api_semaphore:
-            response, tokens_used = await self.llm_service.call_deepseek_async(
+            resp = await get_llm_provider().chat(
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.3,
-                return_tokens=True,  # 🔥 获取tokens消耗
-                thinking=False,
+                max_tokens=8192,
+                thinking={"type": "disabled"},
+                response_format={"type": "json_object"},
             )
+            response = resp.content or ""
+            tokens_used = resp.tokens_used or (resp.prompt_tokens + resp.completion_tokens)
         
         # 4. 使用Pydantic验证和补全
         try:
@@ -159,6 +159,13 @@ class UnifiedIndexExtractor:
             new_id = f"chapter_{chapter_order:05d}_{original_id}"
             event_id_map[original_id] = new_id
             event["id"] = new_id
+
+            # 🔥 参与者归一化（兼容 prompt 示例的 entities.persons 嵌套格式，
+            # 手动解析路径不走 Pydantic validator，需在此统一）
+            if not event.get("participants"):
+                nested = event.get("entities")
+                if isinstance(nested, dict) and isinstance(nested.get("persons"), list):
+                    event["participants"] = nested["persons"]
             
             # 更新 preconditions 中引用的事件 ID
             for precond in event.get("preconditions", []):
@@ -200,6 +207,7 @@ class UnifiedIndexExtractor:
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "style_features": result.get("style_features"),  # 🔥 新增：文风特征
+            "story_state": result.get("story_state"),  # 🔥 账本区块（一次提取两处消费）
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat(),
             "tokens_used": tokens_used  # 🔥 记录tokens消耗
@@ -317,6 +325,9 @@ class UnifiedIndexExtractor:
                 
                 # 🎨 文风特征（用于续写）
                 "style_features": l1_data.get('style_features'),
+
+                # 🔥 故事状态账本区块（一次提取两处消费：L1 检索 + 长篇一致性引擎）
+                "story_state": l1_data.get("story_state"),
             }
             
             # 6. 🔥 2026 最佳实践：后处理步骤并行 fan-out + write-last
@@ -324,15 +335,6 @@ class UnifiedIndexExtractor:
             #    ② 互不依赖的步骤用 asyncio.gather 并行执行
             #    ③ 每个步骤独立 try/except，单个失败不影响其他步骤
             
-            async def _safe_index_ln():
-                try:
-                    from app.services.summary.ln_vector_index import LnVectorIndex
-                    ln_vec = LnVectorIndex(self.project_path)
-                    await ln_vec.index_l1(atomic_unit)
-                    logger.info(f"   ✅ Ln向量索引")
-                except Exception as e:
-                    logger.warning(f"⚠️  Ln向量索引失败: {e}")
-
             async def _safe_index_entity():
                 try:
                     from app.services.search.l1_entity_vector_store import get_l1_entity_store
@@ -343,26 +345,6 @@ class UnifiedIndexExtractor:
                             logger.info(f"   ✅ L1实体向量索引: +{added} 条")
                 except Exception as e:
                     logger.warning(f"⚠️  L1实体向量索引失败: {e}")
-
-            async def _safe_update_character_state():
-                try:
-                    from app.services.character_state_service import CharacterStateService
-                    state_service = CharacterStateService(self.project_path)
-                    updated = await state_service.update_after_chapter(atomic_unit, chapter_order)
-                    if updated:
-                        logger.info(f"   ✅ 角色状态已更新")
-                except Exception as e:
-                    logger.warning(f"⚠️  角色状态更新失败: {e}")
-
-            async def _safe_sync_style():
-                try:
-                    from app.services.world_bible import WorldBibleSyncService
-                    wb_sync = WorldBibleSyncService(str(self.project_path))
-                    l1_for_style = {"style_features": l1_data.get("style_features", {})}
-                    wb_sync.sync_style_only(l1_for_style, chapter_order)
-                    logger.info(f"   ✅ WB style 同步")
-                except Exception as e:
-                    logger.warning(f"⚠️  WB style 同步失败: {e}")
 
             async def _safe_write_kuzu():
                 try:
@@ -380,11 +362,9 @@ class UnifiedIndexExtractor:
                     logger.warning(f"⚠️  KuzuDB 写入失败: {e}")
 
             # 🔥 并行执行所有后处理步骤
+            # （角色状态/账本由自动记账链路消费 L1 后渲染，见 story_state.auto_update_from_chapter）
             await asyncio.gather(
-                _safe_index_ln(),
                 _safe_index_entity(),
-                _safe_update_character_state(),
-                _safe_sync_style(),
                 _safe_write_kuzu(),
             )
 

@@ -128,7 +128,7 @@ export async function getChatHistory(
   sessionId: string
 ): Promise<ChatHistoryResponse> {
   const response = await apiClient.get<ChatHistoryResponse>(
-    `/api/project/chat/history/${sessionId}`
+    `/api/ws-agent/chat/history?session_id=${encodeURIComponent(sessionId)}`
   )
   return response.data
 }

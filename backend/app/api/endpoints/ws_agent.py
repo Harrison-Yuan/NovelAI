@@ -8,13 +8,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 import json
 import asyncio
-from typing import Dict, Any, AsyncGenerator
+from typing import Dict, Any, AsyncGenerator, Optional
 from datetime import datetime
 
 from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
 
-from app.api.deps import get_db, get_current_user, TokenUser
+from app.api.deps import get_db, get_current_user, get_optional_current_user, TokenUser
 from app.tools.loader import auto_load_tools as register_all_tools
 from app.core.logging_config import get_logger
 from app.services.preview_manager import preview_manager
@@ -57,10 +57,10 @@ router = APIRouter()
 
 @router.get("/chat/history")
 async def get_chat_history(
-    work_id: str = Query(..., description="作品ID"),
+    work_id: str = Query(None, description="作品ID（可选，当前实现未使用）"),
     session_id: str = Query(None, description="会话ID（可选）"),
     limit: int = Query(20, description="返回消息数量"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: Optional[TokenUser] = Depends(get_optional_current_user)
 ):
     """
     获取对话历史（使用项目本地存储）
@@ -74,7 +74,7 @@ async def get_chat_history(
         历史消息列表
     """
     try:
-        user_id = str(current_user.id)
+        user_id = str(current_user.id) if current_user else "anonymous"
         logger.info(
             f"📜 获取对话历史: user_id={user_id}, work_id={work_id}, "
             f"session_id={session_id}, limit={limit}"
@@ -794,14 +794,6 @@ async def list_session_versions(
         logger.warning("checkpoint-versions 端点已废弃（版本历史已移除）")
         return {"versions": [], "total": 0, "message": "版本历史功能已移除"}
         
-        logger.info(f"📋 列出版本历史: {session_id}, 共 {len(versions)} 个版本")
-        
-        return {
-            "session_id": session_id,
-            "versions": versions_data,
-            "total": len(versions_data)
-        }
-        
     except Exception as e:
         logger.error(f"List versions error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -875,15 +867,6 @@ async def create_savepoint(
 
         # 保存点功能已移除（checkpoint 已整体退役）
         raise HTTPException(status_code=410, detail="保存点功能已移除")
-
-        logger.info(f"💾 创建保存点: {session_id} -> {name}")
-        
-        return {
-            "session_id": session_id,
-            "checkpoint_id": checkpoint_id,
-            "name": name,
-            "created": True
-        }
         
     except HTTPException:
         raise
@@ -918,12 +901,6 @@ async def list_savepoints(
         # 保存点功能已移除
         logger.warning("list-savepoints 端点已废弃")
         return {"session_id": session_id, "savepoints": [], "total": 0}
-        
-        return {
-            "session_id": session_id,
-            "savepoints": savepoints_data,
-            "total": len(savepoints_data)
-        }
         
     except Exception as e:
         logger.error(f"List savepoints error: {e}")

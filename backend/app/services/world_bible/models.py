@@ -15,7 +15,6 @@ from enum import Enum
 class DataSource(str, Enum):
     """数据来源"""
     USER = "user"           # 用户手动创建
-    L1_EXTRACTED = "l1_extracted"  # L1 自动提取
     AGENT = "agent"         # Agent 生成
 
 

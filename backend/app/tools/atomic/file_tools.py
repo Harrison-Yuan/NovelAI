@@ -448,6 +448,17 @@ async def _write_file_fn(
             except Exception as e:
                 logger.warning(f"⚠️ 章节标题同步失败（不影响写入）: {e}")
 
+        # 🔥 自动记账：章节写入后后台调度（fire-and-forget，不阻塞写入）
+        try:
+            from app.novel_services.data.story_state import schedule_auto_update
+            schedule_auto_update(
+                project_path,
+                str(resolved.relative_to(project_path)),
+                content,
+            )
+        except Exception as e:
+            logger.warning(f"⚠️ 自动记账调度失败（不影响写入）: {e}")
+
         return ToolResult(
             success=True,
             data={
@@ -690,6 +701,18 @@ async def _apply_edit(
     msg += f"\n   文件大小: {len(original_content)} → {len(new_content)} 字"
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
+
+    # 🔥 自动记账：章节编辑后后台调度（fire-and-forget，不阻塞编辑）
+    try:
+        if "chapters/chapter_" in str(resolved):
+            from app.novel_services.data.story_state import schedule_auto_update
+            schedule_auto_update(
+                project_path,
+                str(resolved.relative_to(project_path)),
+                new_content,
+            )
+    except Exception as e:
+        logger.warning(f"⚠️ 自动记账调度失败（不影响编辑）: {e}")
 
     return ToolResult(
         success=True,

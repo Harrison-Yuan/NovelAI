@@ -294,6 +294,27 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - emotion_curve: 情绪曲线方向（上升/下降/波动/持平）
 - reader_hook: 读者留存钩子（一句话概括本章为什么让读者想继续看下去）
 
+### 8. 故事状态账本（story_state，供长篇一致性引擎消费）
+
+额外输出一章的"状态变化"，只提取对后续剧情有影响的事实（服务于长篇一致性，与 entities/open_loops 互补：entities 侧重"是什么"，story_state 侧重"现在状态是什么"）：
+
+**story_state.characters**: 本提出场的角色及其状态变化（登场/升级/受伤/获得物品/情绪重大变化/死亡等）
+- name: 正文中最常见的名字
+- status: 一句话当前状态（如"受伤昏迷，被队友救走"）；无变化留空字符串
+- aliases: 别名列表（可选，如"老王"）
+
+**story_state.locations / story_state.items / story_state.organizations**: 新出现或状态变化的 地点 / 物品、功法、武器 / 势力、组织
+- name: 名称
+- status: 一句话当前状态；无变化留空字符串
+
+**story_state.foreshadowing**: 本章 新埋设（planted）或 已回收（resolved）的伏笔
+- description: 伏笔描述（回收时与之前埋设的描述保持语义一致，以便跨章匹配）
+- status: planted（新埋设）/ resolved（已回收）
+
+规则：
+- 无变化的类别留空数组，不要编造
+- 角色每章必须至少列出实际出场的核心角色（即使状态无变化也列出，status 留空）
+
 ## 输出格式
 
 严格JSON，平铺结构，不要嵌套过深：
@@ -450,6 +471,24 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
     "trigger_pattern": "高考失利→好友鼓励→对手挑衅→决心参加武者考核",
     "emotion_curve": "波动",
     "reader_hook": "罗峰能否在武者考核中逆袭成功"
+  }},
+  "story_state": {{
+    "characters": [
+      {{
+        "name": "罗峰",
+        "status": "决定参加武者考核",
+        "aliases": []
+      }}
+    ],
+    "locations": [],
+    "items": [],
+    "organizations": [],
+    "foreshadowing": [
+      {{
+        "description": "罗峰能否通过武者考核",
+        "status": "planted"
+      }}
+    ]
   }}
 }}
 ```

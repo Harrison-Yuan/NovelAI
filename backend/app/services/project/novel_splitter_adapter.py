@@ -9,7 +9,7 @@ from typing import Dict, List, Any
 from pathlib import Path
 
 from app.core.logging_config import get_logger
-from app.services.project.novel_splitter import NovelProjectImporter
+from app.services.project.novel_splitter import LocalNovelSplitter
 
 logger = get_logger(__name__)
 
@@ -31,7 +31,7 @@ class NovelSplitterAdapter:
     
     def __init__(self):
         # 创建一个假的 db session，因为我们只使用拆分逻辑，不使用数据库功能
-        self.importer = NovelProjectImporter(db=None)
+        self.importer = LocalNovelSplitter(db=None)
     
     async def split_content(
         self,

@@ -12,8 +12,6 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.logging_config import get_logger
-from app.services.deepseek_service import DeepSeekService
-from app.db.session import SessionLocal
 from app.services.summary.info_compressor import InfoCompressor
 
 logger = get_logger(__name__)
@@ -107,15 +105,8 @@ class LnRecursiveBuilder:
     def __init__(self, project_path: Path, work_id: str = ""):
         self.project_path = project_path
         self.work_id = work_id
-        self.llm_service = None
         self.batch_size = 10  # 10:1聚合
         self.total_chapters = 0  # 总章节数（用于格式化）
-    
-    async def initialize(self):
-        """初始化LLM服务"""
-        db = SessionLocal()
-        self.llm_service = DeepSeekService(db)
-        logger.info("✅ LnRecursiveBuilder初始化完成")
     
     async def build_all_layers(
         self,
@@ -132,9 +123,6 @@ class LnRecursiveBuilder:
         Returns:
             顶层单元数据
         """
-        if not self.llm_service:
-            await self.initialize()
-        
         # 🔥 计算总章节数（用于命名格式化）
         if l1_list:
             last_meta = l1_list[-1].get("metadata", {})
@@ -179,19 +167,6 @@ class LnRecursiveBuilder:
         
         # 🔥 保存所有层级结果到 ln_index 目录
         self._save_all_layers(all_layers)
-
-        # 🔥 写入 LnVectorIndex（替换旧 WB 向量化）
-        try:
-            from app.services.summary.ln_vector_index import LnVectorIndex
-            ln_vec = LnVectorIndex(self.project_path)
-            for layer_name, units in all_layers.items():
-                if layer_name == "L1":
-                    continue  # L1 在 unified_index_extractor 中已单独索引
-                for unit in units:
-                    await ln_vec.index_ln_unit(unit, layer_name)
-            logger.info("✅ LnVectorIndex Ln 层写入完成")
-        except Exception as e:
-            logger.warning(f"⚠️ LnVectorIndex Ln 写入失败（不影响主流程）: {e}")
 
         # 🔥 混合策略：L2 阶段写入高质量关系边到 KuzuDB（保留）
         await self._sync_relationships_to_kuzu(all_layers)
@@ -258,14 +233,17 @@ class LnRecursiveBuilder:
             relationship_count = 0
 
             for unit in l2_units:
-                # 从 graph_data.relationships 获取聚合后的关系
+                # 从 graph_data.edges（type=relationship）获取聚合后的关系
                 graph_data = unit.get("graph_data", {})
-                relationships = graph_data.get("relationships", [])
+                edges = graph_data.get("edges", []) if isinstance(graph_data, dict) else []
 
-                for rel in relationships:
-                    source = rel.get("source", "")
-                    target = rel.get("target", "")
-                    rel_type = rel.get("relation_type", "互动")
+                for edge in edges:
+                    props = edge.get("properties", {})
+                    if props.get("type") != "relationship":
+                        continue
+                    source = edge.get("from", "")
+                    target = edge.get("to", "")
+                    rel_type = props.get("relation_type", edge.get("label", "互动"))
 
                     if source and target:
                         try:
@@ -403,14 +381,19 @@ class LnRecursiveBuilder:
             compressed_md=compressed_md
         )
         
-        # 3. 调用LLM
+        # 3. 调用LLM（统一走 llm.factory 通道，与 L1 提取同源）
         # 🔥 JSON 提取必须关思考模式：V4 默认 thinking=enabled，reasoning 会
         # 占满输出预算导致 content 为空（官方文档：JSON+思考=空白直到 token 上限）。
-        response = await self.llm_service.call_deepseek_async(
+        from app.llm.factory import get_llm_provider
+
+        resp = await get_llm_provider().chat(
             messages=[{"role": "user", "content": prompt}],
             temperature=0.3,
-            thinking=False,
+            max_tokens=8192,
+            thinking={"type": "disabled"},
+            response_format={"type": "json_object"},
         )
+        response = resp.content or ""
         
         # 4. 解析JSON
         extracted_data = self._parse_json_response(response)
@@ -430,11 +413,35 @@ class LnRecursiveBuilder:
         layer: str,
         source_units: List[Dict]
     ) -> Dict:
-        """构建统一的Ln结构（与L1一致）"""
+        """构建统一的Ln结构（与L1一致：graph_data 为 nodes/edges 图结构）"""
         
         # 从源单元的 unit_id 提取章节范围
         first_chapter, last_chapter = self._get_chapter_range(source_units)
-        
+
+        # 用 ESMGraphBuilder 生成图结构（与 L1 原子单元完全同构，消费方统一从 nodes/edges 解析）
+        from app.services.summary.esm_graph_builder import ESMGraphBuilder
+
+        events = extracted_data.get("events", [])
+        for i, ev in enumerate(events):
+            if not ev.get("id"):
+                ev["id"] = f"{unit_id}_evt_{i + 1:04d}"
+        relations = [
+            {
+                "source": rel.get("source", ""),
+                "target": rel.get("target", ""),
+                "type": rel.get("relation_type", rel.get("type", "")),
+                "sentiment": rel.get("sentiment", 0.0),
+                "event_id": rel.get("event_id", ""),
+            }
+            for rel in extracted_data.get("relationships", [])
+            if rel.get("source") and rel.get("target")
+        ]
+        graph_data = ESMGraphBuilder.build_graph({
+            "events": events,
+            "entities": extracted_data.get("entities", []),
+            "relations": relations,
+        })
+
         return {
             "unit_id": unit_id,
             "layer": layer,
@@ -450,18 +457,14 @@ class LnRecursiveBuilder:
             # tree_data（与L1结构一致）
             "tree_data": {
                 "summary": extracted_data.get("summary", {}),
-                "events": extracted_data.get("events", []),
                 "conflicts": extracted_data.get("conflicts", []),
                 "open_loops": extracted_data.get("open_loops", []),
                 "concepts": extracted_data.get("concepts", []),
                 "state_changes": extracted_data.get("state_changes", [])
             },
             
-            # graph_data（与L1结构一致）
-            "graph_data": {
-                "entities": extracted_data.get("entities", []),
-                "relationships": extracted_data.get("relationships", [])
-            }
+            # graph_data（与L1结构一致：nodes/edges 图结构）
+            "graph_data": graph_data
         }
     
     def _create_empty_unit(self, unit_id: str, layer: str) -> Dict:
@@ -470,8 +473,8 @@ class LnRecursiveBuilder:
             "unit_id": unit_id,
             "layer": layer,
             "metadata": {"extracted_at": datetime.now().isoformat(), "error": True},
-            "tree_data": {"summary": {}, "events": [], "conflicts": [], "open_loops": [], "concepts": [], "state_changes": []},
-            "graph_data": {"entities": [], "relationships": []}
+            "tree_data": {"summary": {}, "conflicts": [], "open_loops": [], "concepts": [], "state_changes": []},
+            "graph_data": {"nodes": [], "edges": []}
         }
     
     def _split_into_batches(self, units: List[Dict]) -> List[List[Dict]]:

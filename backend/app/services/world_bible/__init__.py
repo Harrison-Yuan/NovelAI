@@ -19,7 +19,6 @@ from .models import (
 )
 from .storage import WorldBibleStorage
 from .manager import WorldBible, WorldBibleManager
-from .sync_service import WorldBibleSyncService
 
 __all__ = [
     "WorldBibleMeta",
@@ -36,5 +35,4 @@ __all__ = [
     "WorldBibleStorage",
     "WorldBible",
     "WorldBibleManager",
-    "WorldBibleSyncService",
 ]

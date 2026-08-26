@@ -972,44 +972,6 @@ async def save_chat_message(request: ChatMessageRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/chat/history/{session_id}")
-async def get_chat_history(session_id: str):
-    """
-    获取对话历史
-    
-    Args:
-        session_id: 会话ID
-        
-    Returns:
-        会话数据
-    """
-    try:
-        if not project_context.is_project_open():
-            # 如果没有打开项目，返回空历史而不是错误
-            return {
-                "success": True,
-                "data": {
-                    "session_id": session_id,
-                    "messages": []
-                }
-            }
-        
-        history = project_context.get_chat_history(session_id)
-        
-        # 🔥 过滤掉压缩摘要（summary类型消息是给LLM看的，不展示给用户）
-        if "messages" in history:
-            history["messages"] = [msg for msg in history["messages"] if msg.get("role") != "summary"]
-        
-        return {
-            "success": True,
-            "data": history
-        }
-    
-    except Exception as e:
-        logger.error(f"获取对话历史失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @router.get("/chat/sessions")
 async def list_chat_sessions():
     """

@@ -136,13 +136,8 @@ class WorldBibleStorage:
             logger.error(f"加载角色失败: {e}")
             return Characters()
     
-    def save_characters(self, characters: Characters, create_version: bool = True, sync_vector: bool = False):
+    def save_characters(self, characters: Characters, create_version: bool = True):
         """保存角色
-        
-        Args:
-            sync_vector: 是否同步向量索引。默认 False。
-                字段编辑时设为 False（避免调用 Embedding API）；
-                全量重建时设为 True。
         """
         characters_file = self.wb_dir / "characters.json"
         
@@ -156,12 +151,6 @@ class WorldBibleStorage:
             with open(characters_file, "w", encoding="utf-8") as f:
                 json.dump(characters.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            if sync_vector:
-                from app.services.async_task_service import get_async_task_service
-                get_async_task_service().enqueue_wb_vector_sync(
-                    str(self.project_path), "characters", characters
-                )
-            
             logger.info(f"保存角色成功: {characters_file}")
         except Exception as e:
             logger.error(f"保存角色失败: {e}")
@@ -184,11 +173,8 @@ class WorldBibleStorage:
             logger.error(f"加载矛盾失败: {e}")
             return Conflicts()
     
-    def save_conflicts(self, conflicts: Conflicts, create_version: bool = True, sync_vector: bool = False):
+    def save_conflicts(self, conflicts: Conflicts, create_version: bool = True):
         """保存矛盾
-        
-        Args:
-            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
         """
         conflicts_file = self.wb_dir / "conflicts.json"
         
@@ -202,12 +188,6 @@ class WorldBibleStorage:
             with open(conflicts_file, "w", encoding="utf-8") as f:
                 json.dump(conflicts.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            if sync_vector:
-                from app.services.async_task_service import get_async_task_service
-                get_async_task_service().enqueue_wb_vector_sync(
-                    str(self.project_path), "conflicts", conflicts
-                )
-            
             logger.info(f"保存矛盾成功: {conflicts_file}")
         except Exception as e:
             logger.error(f"保存矛盾失败: {e}")
@@ -230,11 +210,8 @@ class WorldBibleStorage:
             logger.error(f"加载伏笔失败: {e}")
             return ForeshadowingCollection()
     
-    def save_foreshadowing(self, foreshadowing: ForeshadowingCollection, create_version: bool = True, sync_vector: bool = False):
+    def save_foreshadowing(self, foreshadowing: ForeshadowingCollection, create_version: bool = True):
         """保存伏笔
-        
-        Args:
-            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
         """
         foreshadowing_file = self.wb_dir / "foreshadowing.json"
         
@@ -248,12 +225,6 @@ class WorldBibleStorage:
             with open(foreshadowing_file, "w", encoding="utf-8") as f:
                 json.dump(foreshadowing.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            if sync_vector:
-                from app.services.async_task_service import get_async_task_service
-                get_async_task_service().enqueue_wb_vector_sync(
-                    str(self.project_path), "foreshadowing", foreshadowing
-                )
-            
             logger.info(f"保存伏笔成功: {foreshadowing_file}")
         except Exception as e:
             logger.error(f"保存伏笔失败: {e}")
@@ -276,11 +247,8 @@ class WorldBibleStorage:
             logger.error(f"加载设定失败: {e}")
             return Worldbuilding()
     
-    def save_worldbuilding(self, worldbuilding: Worldbuilding, create_version: bool = True, sync_vector: bool = False):
+    def save_worldbuilding(self, worldbuilding: Worldbuilding, create_version: bool = True):
         """保存设定
-        
-        Args:
-            sync_vector: 是否同步向量索引，默认 False（避免鲁棒 Embedding API）。
         """
         worldbuilding_file = self.wb_dir / "worldbuilding.json"
         
@@ -294,12 +262,6 @@ class WorldBibleStorage:
             with open(worldbuilding_file, "w", encoding="utf-8") as f:
                 json.dump(worldbuilding.dict(), f, ensure_ascii=False, indent=2, default=str)
 
-            if sync_vector:
-                from app.services.async_task_service import get_async_task_service
-                get_async_task_service().enqueue_wb_vector_sync(
-                    str(self.project_path), "worldbuilding", worldbuilding
-                )
-            
             logger.info(f"保存设定成功: {worldbuilding_file}")
         except Exception as e:
             logger.error(f"保存设定失败: {e}")

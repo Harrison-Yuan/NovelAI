@@ -38,23 +38,6 @@ _CONTEXT_TEMPLATE = """# 写作上下文
 {recent_ops}
 """
 
-_CHARACTER_STATE_TEMPLATE = """# 角色状态追踪
-
-> 最后更新：{timestamp}
-> 用途：写作每章前从此文件筛选本章相关角色的状态
-
-{entries}
-"""
-
-_FORESHADOWING_TEMPLATE = """# 伏笔追踪
-
-> 最后更新：{timestamp}
-
-| 伏笔内容 | 埋设章节 | 状态 | 回收章节 |
-|---------|---------|------|---------|
-{entries}
-"""
-
 _TIMELINE_TEMPLATE = """# 时间线
 
 > 最后更新：{timestamp}
@@ -127,15 +110,6 @@ class TrackingStateService:
             return self.character_state_file.read_text(encoding="utf-8")
         return ""
     
-    def update_character_state(self, entries: str) -> None:
-        """更新角色状态（覆盖写入）"""
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        self.character_state_file.write_text(
-            _CHARACTER_STATE_TEMPLATE.format(timestamp=ts, entries=entries),
-            encoding="utf-8",
-        )
-        logger.info(f"👤 角色状态已更新: {len(entries)} 字符")
-    
     # ─── 伏笔 ───
     
     def get_foreshadowing(self) -> str:
@@ -143,20 +117,6 @@ class TrackingStateService:
         if self.foreshadowing_file.exists():
             return self.foreshadowing_file.read_text(encoding="utf-8")
         return ""
-    
-    def append_foreshadowing(self, content: str, chapter: str) -> None:
-        """追加伏笔条目"""
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        new_line = f"| {content[:80]} | {chapter} | 🔴 未回收 | — |"
-        if self.foreshadowing_file.exists():
-            existing = self.foreshadowing_file.read_text(encoding="utf-8")
-            existing += f"\n{new_line}"
-        else:
-            existing = _FORESHADOWING_TEMPLATE.format(
-                timestamp=ts, entries=new_line
-            )
-        self.foreshadowing_file.write_text(existing, encoding="utf-8")
-        logger.info(f"🔮 伏笔已记录: {content[:40]}...")
     
     # ─── 时间线 ───
     

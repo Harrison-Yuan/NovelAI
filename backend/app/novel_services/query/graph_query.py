@@ -10,7 +10,7 @@ class GraphQueryService:
     """图查询服务
     
     职责：
-    - 查询图数据（优先从 World Bible，回退到 KuzuDB）
+    - 查询图数据（数据源为 KuzuDB）
     - 格式化查询结果
     - 不直接进行IO操作
     """
@@ -19,11 +19,10 @@ class GraphQueryService:
         """初始化
         
         Args:
-            project_path: 项目路径（用于从 World Bible 读取数据）
+            project_path: 项目路径
         """
         self.project_path = project_path
         self.graph_reader = None
-        self._use_world_bible = False
     
     async def initialize(self) -> bool:
         """初始化数据读取器（直接使用 KuzuDB）
@@ -31,12 +30,10 @@ class GraphQueryService:
         Returns:
             是否初始化成功
         """
-        # WB 层不再存储 entities/relations，直接使用 KuzuDB
         try:
             from app.novel_services.data.graph_reader import GraphReader
             self.graph_reader = GraphReader()
             if await self.graph_reader.initialize():
-                self._use_world_bible = False
                 logger.info("✅ 使用 KuzuDB 数据源")
                 return True
         except Exception as e:
@@ -69,7 +66,7 @@ class GraphQueryService:
             "entity_name": entity_name,
             "results": results,
             "total": len(results),
-            "source": "world_bible" if self._use_world_bible else "graph_db"
+            "source": "graph_db"
         }
     
     async def query_relationships(
@@ -95,7 +92,7 @@ class GraphQueryService:
             "relationship_type": relationship_type,
             "results": results,
             "total": len(results),
-            "source": "world_bible" if self._use_world_bible else "graph_db"
+            "source": "graph_db"
         }
     
     async def query_events(
@@ -150,7 +147,7 @@ class GraphQueryService:
             "chapter_range": chapter_range,
             "results": results,
             "total": len(results),
-            "source": "world_bible" if self._use_world_bible else "graph_db"
+            "source": "graph_db"
         }
     
     async def query_conflicts(
@@ -184,7 +181,7 @@ class GraphQueryService:
             "chapter_id": chapter_id,
             "results": results,
             "total": len(results),
-            "source": "world_bible" if self._use_world_bible else "graph_db"
+            "source": "graph_db"
         }
     
     def format_entity_results(self, data: Dict, entity_type: Optional[str] = None) -> str:

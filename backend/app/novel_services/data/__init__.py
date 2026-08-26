@@ -9,7 +9,6 @@ from .vector_reader import VectorIndexReader
 from .chapter_writer import ChapterWriter
 from .graph_reader import GraphReader
 from .worldbuilding_reader import WorldbuildingReader
-from .outline_reader import OutlineReader
 
 __all__ = [
     'ChapterFileReader',
@@ -18,5 +17,4 @@ __all__ = [
     'ChapterWriter',
     'GraphReader',
     'WorldbuildingReader',
-    'OutlineReader',
 ]

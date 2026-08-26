@@ -59,82 +59,31 @@ async def _read_l1_data(project_path: Path, chapter_order: int) -> Optional[Dict
     return None
 
 
-async def _build_character_snapshot(project_path: Path, all_l1_data: List[Dict]) -> str:
-    """从所有 L1 数据重建角色状态"""
-    from collections import defaultdict
-    chars: Dict[str, Dict] = defaultdict(lambda: {"mentions": 0, "events": [], "latest_chapter": 0})
-    
+async def _build_story_state(project_path: Path, all_l1_data: List[Dict]) -> str:
+    """从所有 L1 数据批量组装账本（角色/伏笔单一事实源），再渲染追踪文件
+
+    复用自动记账链路：updates_from_l1 → merge_updates → render_from_state，
+    保证与日常写作后的账本/追踪文件完全同构（一处提取，多处消费，无独立重建）。
+    """
+    from app.novel_services.data.story_state import (
+        updates_from_l1, merge_updates, load_state,
+    )
+    from app.services.character_state_service import CharacterStateService
+
+    total = {"added": 0, "updated": 0, "removed": 0, "events": 0, "foreshadowing": 0}
     for ch_data in all_l1_data:
         ch_order = ch_data.get("chapter_order", 0)
-        tree = ch_data.get("tree_data", {})
-        events = tree.get("events", [])
-        for ev in events:
-            participants = ev.get("participants", [])
-            for p in participants:
-                chars[p]["mentions"] += 1
-                chars[p]["events"].append(ev.get("summary", "")[:60])
-                chars[p]["latest_chapter"] = max(chars[p]["latest_chapter"], ch_order)
-        
-        # graph entities
-        graph = ch_data.get("graph_data", {})
-        entities = graph.get("entities", [])
-        for ent in entities:
-            name = ent.get("name", "")
-            if name and name not in chars:
-                chars[name]["mentions"] += 1
-                chars[name]["type"] = ent.get("type", "")
-                chars[name]["latest_chapter"] = ch_order
-    
-    lines = ["# 角色状态追踪（逆向导入）\n"]
-    lines.append(f"> 从 {len(all_l1_data)} 章 L1 数据中重建\n")
-    
-    # Sort by mention count
-    sorted_chars = sorted(chars.items(), key=lambda x: x[1]["mentions"], reverse=True)
-    for name, data in sorted_chars[:15]:  # top 15
-        lines.append(f"## {name}")
-        lines.append(f"- 出场次数: {data['mentions']}")
-        if data.get("type"):
-            lines.append(f"- 类型: {data['type']}")
-        lines.append(f"- 最近出场: 第{data['latest_chapter']}章")
-        if data["events"]:
-            lines.append(f"- 关键事件: {data['events'][-1]}")
-        lines.append("")
-    
-    # Write to file
-    from app.langgraph_agent.tracking_state import get_tracker
-    tracker = get_tracker(project_path)
-    content = "\n".join(lines)
-    tracker.character_state_file.write_text(content, encoding="utf-8")
-    return f"{len(sorted_chars[:15])} 个角色已记录"
+        chapter = f"chapters/chapter_{ch_order:05d}.md"
+        updates = updates_from_l1(ch_data)
+        stats = merge_updates(project_path, chapter, updates)
+        for k in total:
+            total[k] += stats.get(k, 0)
 
-
-async def _build_foreshadowing(project_path: Path, all_l1_data: List[Dict]) -> str:
-    """从所有 L1 数据重建伏笔追踪"""
-    foreshadows = []
-    for ch_data in all_l1_data:
-        ch_order = ch_data.get("chapter_order", 0)
-        tree = ch_data.get("tree_data", {})
-        open_loops = tree.get("open_loops", [])
-        for loop in open_loops:
-            foreshadows.append({
-                "content": loop.get("desc", ""),
-                "chapter": ch_order,
-                "status": loop.get("status", "active"),
-            })
-    
-    lines = ["# 伏笔追踪（逆向导入）\n"]
-    lines.append(f"> 从 {len(all_l1_data)} 章 L1 数据中重建，共 {len(foreshadows)} 个伏笔\n\n")
-    lines.append("| 伏笔内容 | 埋设章节 | 状态 | 回收章节 |")
-    lines.append("|---------|---------|------|---------|")
-    
-    for fv in foreshadows:
-        status_icon = "🔴" if fv["status"] == "active" else "🟢"
-        lines.append(f"| {fv['content'][:60]} | 第{fv['chapter']}章 | {status_icon} {fv['status']} | — |")
-    
-    from app.langgraph_agent.tracking_state import get_tracker
-    tracker = get_tracker(project_path)
-    tracker.foreshadowing_file.write_text("\n".join(lines), encoding="utf-8")
-    return f"{len(foreshadows)} 个伏笔已记录"
+    CharacterStateService(project_path).render_from_state(load_state(project_path))
+    return (
+        f"+{total['added']} 实体 / {total['updated']} 更新 / "
+        f"{total['events']} 事件 / {total['foreshadowing']} 伏笔 已并入账本并渲染"
+    )
 
 
 async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data: List[Dict]) -> str:
@@ -241,16 +190,13 @@ async def reverse_import(
         if not all_l1:
             return ToolResult(success=False, error="所有章节的 L1 数据均不可用，请先运行 extract_chapter_l1")
         
-        # Step 3: 重建角色状态
-        char_result = await _build_character_snapshot(project_path, all_l1)
+        # Step 3: 从 L1 批量组装账本并渲染追踪文件（角色/伏笔单一事实源）
+        state_result = await _build_story_state(project_path, all_l1)
         
-        # Step 4: 重建伏笔
-        fore_result = await _build_foreshadowing(project_path, all_l1)
-        
-        # Step 5: 重建时间线
+        # Step 4: 重建时间线（写作日志）
         time_result = await _build_timeline(project_path, chapters, all_l1)
         
-        # Step 6: 更新上下文
+        # Step 5: 更新上下文
         last_ch = chapters[-1]
         from app.langgraph_agent.tracking_state import get_tracker
         tracker = get_tracker(project_path)
@@ -265,8 +211,7 @@ async def reverse_import(
             f"## ✅ 逆向导入完成",
             f"- 扫描章节: {len(chapters)} 章（第1-第{last_ch['order']}章）",
             f"- 总字数: {sum(c['word_count'] for c in chapters)}",
-            f"- 角色重建: {char_result}",
-            f"- 伏笔重建: {fore_result}",
+            f"- 账本重建: {state_result}",
             f"- 时间线重建: {time_result}",
             f"- 已 L1 索引: {len(all_l1)}/{len(chapters)} 章",
             "",

@@ -16,7 +16,11 @@ logger = get_logger(__name__)
 
 
 class ProjectManager:
-    """项目管理器"""
+    """项目管理器（项目创建/元数据，被 project.py 端点使用）
+
+    注意：services/filesystem/project_manager.py 存在同名类，职责为目录树浏览，
+    被 filesystem.py 端点使用。两者职责不同，勿合并。
+    """
     
     # 项目模板目录
     TEMPLATE_DIR = Path(__file__).parent / "templates"

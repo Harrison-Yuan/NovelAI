@@ -102,21 +102,6 @@ class SimplifiedWorldbuildingData(BaseModel):
     rules: List[str] = Field(default_factory=list, description="规则体系内容数组")
     history: List[str] = Field(default_factory=list, description="历史背景内容数组")
 
-# 简化的世界观更新和响应模式
-class SimplifiedWorldbuildingUpdate(BaseModel):
-    """简化的世界观更新模式 - 只包含必要字段"""
-    env: List[str] = Field(default_factory=list, description="环境设定内容数组")
-    soc: List[str] = Field(default_factory=list, description="社会结构内容数组")
-    rules: List[str] = Field(default_factory=list, description="规则体系内容数组")
-    history: List[str] = Field(default_factory=list, description="历史背景内容数组")
-
-class SimplifiedWorldbuildingResponse(BaseModel):
-    """简化的世界观响应模式"""
-    env: List[str] = Field(default_factory=list, description="环境设定内容数组")
-    soc: List[str] = Field(default_factory=list, description="社会结构内容数组")
-    rules: List[str] = Field(default_factory=list, description="规则体系内容数组")
-    history: List[str] = Field(default_factory=list, description="历史背景内容数组")
-
 class WorldBuildingUpdate(BaseModel):
     """世界观构建更新模式"""
     environment_setting: Optional[str] = Field(None, description="环境设定")
@@ -403,7 +388,3 @@ class SimpleWorkListResponse(ApiResponse):
 class SimpleWorkDetailResponse(ApiResponse):
     """简化的作品详情响应"""
     data: Optional[SimpleWorkResponse] = None
-
-class SimplifiedWorldbuildingApiResponse(ApiResponse):
-    """简化世界观API响应模式 - 用户需要的数据结构"""
-    data: Optional[Union[SimplifiedWorldbuildingResponse, Dict[str, Any], None]] = None

@@ -123,6 +123,24 @@ class Event(BaseModel):
             return []
         return v
 
+    @model_validator(mode='before')
+    @classmethod
+    def _normalize_entities_to_participants(cls, data):
+        """兼容 prompt 示例中的嵌套格式 events[].entities.persons → 顶层 participants
+
+        Pydantic Event 的参与者在顶层 participants 字段，而历史 prompt 示例教 LLM
+        输出 entities.persons。统一在此归一化，保证参与者不丢失（图节点/账本消费）。
+        """
+        if not isinstance(data, dict):
+            return data
+        if not data.get("participants"):
+            nested = data.get("entities")
+            if isinstance(nested, dict):
+                persons = nested.get("persons")
+                if isinstance(persons, list):
+                    return {**data, "participants": persons}
+        return data
+
 
 class Summary(BaseModel):
     """摘要模型"""
@@ -161,6 +179,28 @@ class Concept(BaseModel):
     category: str = Field(..., description="分类：等级体系/空间地理/势力组织/种族物种/物品装备/能力系统/自然法则/历史时代/其他")
     description: str = Field(..., max_length=50, description="描述（50字内）")
     importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
+
+
+class StoryStateItem(BaseModel):
+    """账本实体条目（story_state 区块）：一次提取，两处消费（L1 检索 + 一致性账本）"""
+    name: str = Field(..., description="实体名称")
+    status: str = Field(default="", description="一句话当前状态（空表示本章无变化）")
+    aliases: List[str] = Field(default_factory=list, description="别名（可选）")
+
+
+class StoryStateForeshadowing(BaseModel):
+    """账本伏笔条目"""
+    description: str = Field(..., description="伏笔描述")
+    status: str = Field(default="planted", description="planted=本章新埋设 / resolved=本章已回收")
+
+
+class StoryStateExtraction(BaseModel):
+    """故事状态账本区块：章节内会影响后续创作的状态变化"""
+    characters: List[StoryStateItem] = Field(default_factory=list, description="本提出场角色及状态变化")
+    locations: List[StoryStateItem] = Field(default_factory=list, description="新出现或状态变化的地点")
+    items: List[StoryStateItem] = Field(default_factory=list, description="新获得或状态变化的物品/功法/武器")
+    organizations: List[StoryStateItem] = Field(default_factory=list, description="新出现或状态变化的势力/组织")
+    foreshadowing: List[StoryStateForeshadowing] = Field(default_factory=list, description="新埋设或已回收的伏笔")
 
 
 class StyleFeatures(BaseModel):
@@ -205,6 +245,9 @@ class L1ExtractionResult(BaseModel):
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")
     style_features: Optional[StyleFeatures] = Field(default=None, description="文风特征（用于续写）")
+    story_state: Optional[StoryStateExtraction] = Field(
+        default=None, description="故事状态账本区块（供长篇一致性引擎消费，一次提取两处用）"
+    )
     
     @model_validator(mode='after')
     def auto_construct_if_missing(self):
