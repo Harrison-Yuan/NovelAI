@@ -113,7 +113,12 @@ _tokenizer_cache: Optional[tiktoken.Encoding] = None
 def _get_embedding_tokenizer() -> tiktoken.Encoding:
     global _tokenizer_cache
     if _tokenizer_cache is None:
-        _tokenizer_cache = tiktoken.get_encoding(_EMBEDDING_TOKENIZER_NAME)
+        # tiktoken 下载无超时 → 走统一超时保护入口（搜索路径阻塞可接受一次等待）
+        from app.llm.tokenizer_utils import get_cl100k_encoding
+        enc = get_cl100k_encoding()
+        if enc is None:
+            raise RuntimeError("tiktoken 不可用（网络受限）")
+        _tokenizer_cache = enc
     return _tokenizer_cache
 
 

@@ -405,6 +405,9 @@ async def _write_file_fn(
         # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
         content = _strip_paragraph_markers(content)
 
+        # 🔥 编辑差异基准（对齐 harness meta.diffs）：写盘前的原文，用于计算 unified diff
+        before = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
+
         # 🔥 自动备份（章节文件）
         if resolved.exists() and "chapters/chapter_" in str(resolved):
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
@@ -459,6 +462,19 @@ async def _write_file_fn(
         except Exception as e:
             logger.warning(f"⚠️ 自动记账调度失败（不影响写入）: {e}")
 
+        # 🔥 写入差异（对齐 harness meta.diffs）：before/after unified diff → ToolResult.metadata
+        meta: Optional[dict] = None
+        try:
+            from app.tools.diff import compute_unified_diff, diff_stats
+
+            diff = compute_unified_diff(
+                before, content, label=str(resolved.relative_to(project_path))
+            )
+            if diff:
+                meta = {"diffs": diff, "diff_stats": diff_stats(diff)}
+        except Exception:  # noqa: BLE001
+            pass  # diff 计算失败不影响写入
+
         return ToolResult(
             success=True,
             data={
@@ -468,6 +484,7 @@ async def _write_file_fn(
                 "action": "update" if mode == "replace" and resolved.exists() else "create_or_append",
             },
             message=f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）",
+            metadata=meta,
         )
     except ValueError as e:
         return ToolResult(success=False, error=str(e))
@@ -714,6 +731,19 @@ async def _apply_edit(
     except Exception as e:
         logger.warning(f"⚠️ 自动记账调度失败（不影响编辑）: {e}")
 
+    # 🔥 编辑差异（对齐 harness meta.diffs）：before/after unified diff → ToolResult.metadata
+    # registry.execute 会把它写入会话事件流 tool/result.meta.diffs，回放可逐字复现。
+    meta: Optional[dict] = None
+    try:
+        from app.tools.diff import compute_unified_diff, diff_stats
+
+        rel = str(resolved.relative_to(project_path))
+        diff = compute_unified_diff(original_content, new_content, label=rel)
+        if diff:
+            meta = {"diffs": diff, "diff_stats": diff_stats(diff)}
+    except Exception:  # noqa: BLE001
+        pass  # diff 计算失败不影响编辑
+
     return ToolResult(
         success=True,
         data={
@@ -723,6 +753,7 @@ async def _apply_edit(
             "applied": applied,
         },
         message=msg,
+        metadata=meta,
     )
 
 

@@ -1,19 +1,20 @@
 """
-工具注册表（瀑布钩子管道版）
+工具注册表（EventBus 瀑布管道版）
 
-对齐 DeepSeek Harness 的 waterfall 事件模型：
-- **pre-execute 瀑布**（tools/pre-execute）：执行前拦截/改写/审批/审计，
+对齐 DeepSeek Harness 的 waterfall 事件模型 + Cordis 事件总线：
+- **pre-execute 瀑布**（"tools/pre-execute"，serial 模式）：执行前拦截/审批/审计，
   任一钩子返回 ToolResult 即短路（拒绝执行）
 - **execute**：工具本体
-- **post-execute 瀑布**（tools/post-execute）：执行后审计/记录/改写结果，
-  任一钩子返回 ToolResult 即替换最终结果
+- **post-execute 瀑布**（"tools/post-execute"，waterfall 模式）：执行后审计/记录/
+  改写结果，钩子链式改写 result（不短路，与原语义一致）
+- **tools/executed**（emit 模式）：工具执行完成广播（为 watch/notice 等预留）
 
-权限策略可插拔：审批、白名单、限流、审计全部是钩子，注册即生效。
-- set_approval_hook() 保留向后兼容（内部转为 pre-execute 钩子）
-- 新增策略（如 E2B 沙箱前检、配额限制）只需 add_pre_execute_hook()
+权限策略可插拔：审批、白名单、限流、审计全部是事件监听器，注册即生效。
+新增策略（如 E2B 沙箱前检、配额限制）只需 add_pre_execute_hook()。
 """
 from typing import Dict, List, Optional, Callable, Awaitable
 from app.tools.base import Tool, ToolResult, ToolCategory, RiskLevel, ErrorCode, fail
+from app.events.bus import get_event_bus, MODE_SERIAL, MODE_WATERFALL
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -27,46 +28,60 @@ logger = get_logger(__name__)
 PreExecuteHook = Callable[[str, Dict], Awaitable[Optional[ToolResult]]]
 PostExecuteHook = Callable[[str, Dict, ToolResult], Awaitable[Optional[ToolResult]]]
 
+# 事件名（与 harness 命名一致，供外部监听）
+EVENT_PRE_EXECUTE = "tools/pre-execute"
+EVENT_POST_EXECUTE = "tools/post-execute"
+EVENT_EXECUTED = "tools/executed"
+
 
 class ToolRegistry:
-    """工具注册表（瀑布钩子管道版）"""
+    """工具注册表（EventBus 瀑布管道版）"""
 
     def __init__(self):
         self._tools: Dict[str, Tool] = {}
         self._categories: Dict[str, List[str]] = {}
-        # 🔥 瀑布钩子管道（替代单一 _approval_hook）
-        self._pre_hooks: List[PreExecuteHook] = []
-        self._post_hooks: List[PostExecuteHook] = []
+        # 🔥 瀑布钩子管道托管到全局 EventBus（统一扩展点，注册即生效）
+        self._bus = get_event_bus()
+        self._disposers: List[Callable[[], None]] = []
 
     # ═══════════════════════ 钩子注册（Seam：注册即扩展） ═══════════════════════
 
     def add_pre_execute_hook(self, hook: PreExecuteHook) -> None:
-        """注册执行前瀑布钩子（审批/拦截/改写参数策略）"""
-        self._pre_hooks.append(hook)
+        """注册执行前瀑布钩子（审批/拦截/改写参数策略）
+
+        内部转为 "tools/pre-execute" 事件监听器（serial 模式）：
+        任一监听器返回 ToolResult 即短路拒绝执行。
+        钩子抛异常 → 转为 INTERNAL fail 拦截（策略异常不放行）。
+        """
+        async def _safe_hook(tool_name: str, parameters: Dict) -> Optional[ToolResult]:
+            try:
+                return await hook(tool_name, parameters)
+            except Exception as e:
+                logger.error(f"❌ pre-execute 钩子异常: {tool_name}: {e}")
+                return fail(f"策略检查失败: {e}", ErrorCode.INTERNAL)
+
+        self._disposers.append(
+            self._bus.on(EVENT_PRE_EXECUTE, _safe_hook, mode=MODE_SERIAL)
+        )
         logger.debug(f"🔌 注册 pre-execute 钩子: {getattr(hook, '__name__', hook)}")
 
     def add_post_execute_hook(self, hook: PostExecuteHook) -> None:
-        """注册执行后瀑布钩子（审计/记录/结果改写）"""
-        self._post_hooks.append(hook)
-        logger.debug(f"🔌 注册 post-execute 钩子: {getattr(hook, '__name__', hook)}")
+        """注册执行后瀑布钩子（审计/记录/结果改写）
 
-    def set_approval_hook(self, hook: Callable) -> None:
-        """设置审批钩子（向后兼容：转为 pre-execute 钩子）
-
-        由 agent_node 注入 interrupt() 实现人机审批。
-        钩子应抛异常表示拒绝（保持旧语义），返回 None 表示通过。
+        内部转为 "tools/post-execute" 事件监听器（waterfall 模式）：
+        链式改写 result——每个监听器可基于前一监听器的结果再次改写。
+        钩子抛异常 → 保持当前结果（与原语义一致）。
         """
-        async def _approval_pre_hook(tool_name: str, parameters: Dict) -> Optional[ToolResult]:
-            if not self.check_approval_required(tool_name):
-                return None
-            logger.info(f"🔐 高风险操作，需要审批: {tool_name}")
+        async def _wf(current_result: ToolResult, tool_name: str, parameters: Dict) -> Optional[ToolResult]:
             try:
-                await hook(tool_name, parameters)
-                return None
+                return await hook(tool_name, parameters, current_result)
             except Exception:
-                return fail(f"用户拒绝了 {tool_name} 操作", ErrorCode.PERMISSION_DENIED)
+                return None
 
-        self.add_pre_execute_hook(_approval_pre_hook)
+        self._disposers.append(
+            self._bus.on(EVENT_POST_EXECUTE, _wf, mode=MODE_WATERFALL)
+        )
+        logger.debug(f"🔌 注册 post-execute 钩子: {getattr(hook, '__name__', hook)}")
 
     # ═══════════════════════ 工具管理 ═══════════════════════
 
@@ -111,13 +126,6 @@ class ToolRegistry:
     def list_categories(self) -> List[str]:
         """列出所有分类"""
         return list(self._categories.keys())
-
-    def check_approval_required(self, tool_name: str) -> bool:
-        """检查工具是否需要审批"""
-        tool = self.get(tool_name)
-        if not tool:
-            return False
-        return tool.approval_required or tool.risk_level in (RiskLevel.HIGH,)
 
     # ═══════════════════════ 执行（瀑布管道） ═══════════════════════
 
@@ -165,16 +173,11 @@ class ToolRegistry:
                 logger.warning(f"🔄 重复调用拦截: {tool_name}: {dup_err[:120]}")
                 return fail(dup_err, ErrorCode.CONFLICT)
 
-        # 🔥 pre-execute 瀑布（tools/pre-execute，对齐 dsh waterfall）：
-        # 审批/白名单/限流等策略在此短路。任一钩子返回 ToolResult → 拒绝执行。
-        for hook in self._pre_hooks:
-            try:
-                blocked = await hook(tool_name, parameters)
-            except Exception as e:
-                logger.error(f"❌ pre-execute 钩子异常: {tool_name}: {e}")
-                blocked = fail(f"策略检查失败: {e}", ErrorCode.INTERNAL)
-            if blocked is not None:
-                return blocked
+        # 🔥 pre-execute 瀑布（tools/pre-execute，serial 模式）：
+        # 审批/白名单/限流等策略在此短路。任一监听器返回 ToolResult → 拒绝执行。
+        blocked = await self._bus.serial(EVENT_PRE_EXECUTE, tool_name, parameters)
+        if blocked is not None:
+            return blocked
 
         try:
             start_time = time.time()
@@ -189,16 +192,9 @@ class ToolRegistry:
             else:
                 logger.warning(f"⚠️ 工具执行失败: {tool_name}, code={result.error_code.value}, error={result.error}")
 
-            # 🔥 post-execute 瀑布（tools/post-execute，对齐 dsh waterfall）：
-            # 审计/记录/结果改写。任一钩子返回 ToolResult → 替换最终结果。
-            for hook in self._post_hooks:
-                try:
-                    rewritten = await hook(tool_name, parameters, result)
-                except Exception as e:
-                    logger.error(f"❌ post-execute 钩子异常: {tool_name}: {e}")
-                    continue
-                if rewritten is not None:
-                    result = rewritten
+            # 🔥 post-execute 瀑布（tools/post-execute，waterfall 模式）：
+            # 审计/记录/结果改写。监听器链式改写 result（不短路，后者基于前者）。
+            result = await self._bus.waterfall(EVENT_POST_EXECUTE, result, tool_name, parameters)
 
             # 记录执行追踪（内存统计）
             try:
@@ -222,7 +218,16 @@ class ToolRegistry:
                         result=str(result.message or result.data or "")[:4000],
                         duration_ms=duration_ms,
                         error=result.error if not result.success else "",
+                        # 🔥 编辑类工具的 unified diff（ToolResult.metadata.diffs）
+                        meta=getattr(result, "metadata", None),
                     )
+            except Exception:
+                pass
+
+            # 🔥 工具执行完成广播（tools/executed，emit 模式）：
+            # 供 watch/notice、指标、审计等外部监听器订阅（不依赖返回值）。
+            try:
+                await self._bus.emit(EVENT_EXECUTED, tool_name, parameters, result)
             except Exception:
                 pass
 

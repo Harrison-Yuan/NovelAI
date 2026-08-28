@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -12,70 +12,112 @@ import { Label } from '@/components/ui/label'
 import { chatApi } from '@/api/chat.api'
 import { useToast } from '@/hooks/use-toast'
 import {
-  Clock,
-  RotateCcw,
-  Bookmark,
+  GitBranch,
+  GitFork,
   Loader2,
-  ChevronRight,
+  MessageSquare,
+  Bot,
+  Wrench,
+  Target,
+  Play,
+  Brain,
+  ScrollText,
+  AlertTriangle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-interface Version {
-  checkpoint_id: string
-  parent_checkpoint_id: string | null
-  created_at: string
-  metadata: Record<string, any>
-  is_savepoint: boolean
-  next_nodes: string[]
+interface TimelineEvent {
+  seq: number
+  ts: string
+  type: string
+  summary: string
 }
 
-interface Savepoint {
-  checkpoint_id: string
-  name: string
-  description?: string
-  created_at: string
+interface SeedInfo {
+  session_id: string
+  parent_session: string | null
+  boundary_seq: number | null
+  seed_length: number
+  forked: boolean
 }
 
-interface VersionHistoryDialogProps {
+interface ForkDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   sessionId: string | null
+  /** 分叉成功后回调（切换到新会话） */
+  onForked: (sessionId: string) => void
+}
+
+/** 事件类型 → 图标 */
+function eventIcon(type: string) {
+  if (type === 'user/message') return <MessageSquare className="h-4 w-4 text-brand" />
+  if (type === 'assistant/message') return <Bot className="h-4 w-4 text-purple-400" />
+  if (type.startsWith('tool/')) return <Wrench className="h-4 w-4 text-info" />
+  if (type === 'goal/change') return <Target className="h-4 w-4 text-warning" />
+  if (type.startsWith('turn/')) return <Play className="h-4 w-4 text-emerald-400" />
+  if (type.startsWith('llm/')) return <Brain className="h-4 w-4 text-ink-secondary" />
+  return <ScrollText className="h-4 w-4 text-ink-secondary" />
+}
+
+/** 事件类型 → 短标签 */
+function eventTag(type: string) {
+  const map: Record<string, string> = {
+    'user/message': '用户',
+    'assistant/message': '助手',
+    'tool/call': '工具调用',
+    'tool/result': '工具结果',
+    'turn/start': '轮次开始',
+    'turn/end': '轮次结束',
+    'goal/change': '目标',
+    'llm/request': '模型请求',
+    'llm/response': '模型响应',
+    'step/start': '步骤开始',
+    'step/end': '步骤结束',
+    'session/created': '会话创建',
+    'session/end-seed': '种子边界',
+    'session/title': '标题',
+  }
+  return map[type] || type
 }
 
 export function VersionHistoryDialog({
   open,
   onOpenChange,
   sessionId,
-}: VersionHistoryDialogProps) {
+  onForked,
+}: ForkDialogProps) {
   const { toast } = useToast()
-  const [versions, setVersions] = useState<Version[]>([])
-  const [savepoints, setSavepoints] = useState<Savepoint[]>([])
+  const [events, setEvents] = useState<TimelineEvent[]>([])
+  const [seedInfo, setSeedInfo] = useState<SeedInfo | null>(null)
+  const [selectedSeq, setSelectedSeq] = useState<number | null>(null)
+  const [forkTitle, setForkTitle] = useState('')
   const [loading, setLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<'versions' | 'savepoints'>('versions')
-  const [savepointName, setSavepointName] = useState('')
-  const [savepointDescription, setSavepointDescription] = useState('')
-  const [creatingSavepoint, setCreatingSavepoint] = useState(false)
+  const [forking, setForking] = useState(false)
 
-  // 加载版本历史
+  // 加载事件时间线
   useEffect(() => {
     if (open && sessionId) {
-      loadVersions()
-      loadSavepoints()
+      loadEvents()
     }
   }, [open, sessionId])
 
-  const loadVersions = async () => {
+  const loadEvents = async () => {
     if (!sessionId) return
 
     setLoading(true)
     try {
-      const data = await chatApi.listVersions(sessionId, 20, false)
-      setVersions(data.versions)
+      const data = await chatApi.getSessionEvents(sessionId, 500)
+      setEvents(data.events)
+      setSeedInfo(data.seed_info)
+      // 默认选中最后一条事件（= 全部分叉）
+      const last = data.events[data.events.length - 1]
+      setSelectedSeq(last ? last.seq : null)
     } catch (error) {
-      console.error('加载版本历史失败:', error)
+      console.error('加载事件时间线失败:', error)
       toast({
         title: '加载失败',
-        description: '无法加载版本历史',
+        description: '无法加载会话事件时间线',
         variant: 'destructive',
       })
     } finally {
@@ -83,65 +125,32 @@ export function VersionHistoryDialog({
     }
   }
 
-  const loadSavepoints = async () => {
-    if (!sessionId) return
+  const handleFork = async () => {
+    if (!sessionId || selectedSeq == null) return
 
+    setForking(true)
     try {
-      const data = await chatApi.listSavepoints(sessionId)
-      setSavepoints(data.savepoints)
-    } catch (error) {
-      console.error('加载保存点失败:', error)
-    }
-  }
-
-  const handleRollback = async (checkpointId: string) => {
-    if (!sessionId) return
-
-    try {
-      await chatApi.rollbackToVersion(sessionId, checkpointId)
-      toast({
-        title: '回滚成功',
-        description: '已回滚到选定的版本',
-      })
-      onOpenChange(false)
-      // 刷新页面以加载回滚后的状态
-      window.location.reload()
-    } catch (error) {
-      console.error('回滚失败:', error)
-      toast({
-        title: '回滚失败',
-        description: '无法回滚到该版本',
-        variant: 'destructive',
-      })
-    }
-  }
-
-  const handleCreateSavepoint = async () => {
-    if (!sessionId || !savepointName.trim()) return
-
-    setCreatingSavepoint(true)
-    try {
-      await chatApi.createSavepoint(
+      const data = await chatApi.forkSession(
         sessionId,
-        savepointName,
-        savepointDescription || undefined
+        selectedSeq,
+        forkTitle.trim() || undefined
       )
       toast({
-        title: '保存点已创建',
-        description: `保存点"${savepointName}"已创建`,
+        title: '分叉成功',
+        description: `已从边界 #${data.boundary_seq} 创建新会话`,
       })
-      setSavepointName('')
-      setSavepointDescription('')
-      loadSavepoints()
+      onOpenChange(false)
+      // 切换到新会话并加载其历史
+      onForked(data.session_id)
     } catch (error) {
-      console.error('创建保存点失败:', error)
+      console.error('分叉失败:', error)
       toast({
-        title: '创建失败',
-        description: '无法创建保存点',
+        title: '分叉失败',
+        description: '无法从该边界分叉会话',
         variant: 'destructive',
       })
     } finally {
-      setCreatingSavepoint(false)
+      setForking(false)
     }
   }
 
@@ -160,194 +169,144 @@ export function VersionHistoryDialog({
     return date.toLocaleDateString('zh-CN')
   }
 
+  const selectedEvent = useMemo(
+    () => events.find((e) => e.seq === selectedSeq) || null,
+    [events, selectedSeq]
+  )
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[80vh] flex flex-col">
         <DialogHeader>
-          <DialogTitle>版本历史</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <GitBranch className="h-5 w-5 text-brand" />
+            会话分叉
+          </DialogTitle>
           <DialogDescription>
-            查看和管理会话的版本历史，可以回滚到任意版本
+            选择分叉边界（从该事件复制为止），创建新会话继续——原会话不受影响
           </DialogDescription>
         </DialogHeader>
 
-        {/* 标签页 */}
-        <div className="flex gap-2 border-b">
-          <button
-            className={cn(
-              'px-4 py-2 text-sm font-medium border-b-2 transition-colors',
-              activeTab === 'versions'
-                ? 'border-brand text-brand'
-                : 'border-transparent text-ink-secondary hover:text-ink-primary'
-            )}
-            onClick={() => setActiveTab('versions')}
-          >
-            <Clock className="inline h-4 w-4 mr-1" />
-            版本历史 ({versions.length})
-          </button>
-          <button
-            className={cn(
-              'px-4 py-2 text-sm font-medium border-b-2 transition-colors',
-              activeTab === 'savepoints'
-                ? 'border-brand text-brand'
-                : 'border-transparent text-ink-secondary hover:text-ink-primary'
-            )}
-            onClick={() => setActiveTab('savepoints')}
-          >
-            <Bookmark className="inline h-4 w-4 mr-1" />
-            保存点 ({savepoints.length})
-          </button>
+        {/* 血缘信息 */}
+        {seedInfo?.forked && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-brand/20 bg-brand/5 text-xs text-ink-secondary">
+            <GitFork className="h-3.5 w-3.5 text-brand flex-shrink-0" />
+            <span className="truncate">
+              本会话由「{seedInfo.parent_session}」在边界 #
+              {seedInfo.boundary_seq} 分叉而来（种子 {seedInfo.seed_length} 条事件）
+            </span>
+          </div>
+        )}
+
+        {/* 事件时间线 */}
+        <div className="flex-1 overflow-y-auto py-2">
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-6 w-6 animate-spin text-ink-secondary" />
+            </div>
+          ) : events.length === 0 ? (
+            <div className="text-center py-8 text-ink-secondary text-[13px]">
+              暂无事件，无法分叉
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {events.map((event) => {
+                const isSelected = event.seq === selectedSeq
+                return (
+                  <button
+                    key={event.seq}
+                    onClick={() => setSelectedSeq(event.seq)}
+                    className={cn(
+                      'w-full flex items-center gap-3 px-3 py-2 rounded-lg border text-left transition-colors',
+                      isSelected
+                        ? 'border-brand bg-brand/5'
+                        : 'border-transparent hover:bg-surface-2/60'
+                    )}
+                  >
+                    {/* 单选指示 */}
+                    <span
+                      className={cn(
+                        'w-4 h-4 rounded-full border flex-shrink-0 flex items-center justify-center',
+                        isSelected
+                          ? 'border-brand'
+                          : 'border-ink-secondary/40'
+                      )}
+                    >
+                      {isSelected && (
+                        <span className="w-2 h-2 rounded-full bg-brand" />
+                      )}
+                    </span>
+                    <span className="flex-shrink-0">{eventIcon(event.type)}</span>
+                    <span className="w-16 flex-shrink-0 text-[11px] text-ink-secondary">
+                      #{event.seq}
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[13px] truncate">
+                        {event.summary || '—'}
+                      </span>
+                    </span>
+                    <span className="flex-shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-surface-2 text-ink-secondary">
+                      {eventTag(event.type)}
+                    </span>
+                    <span className="flex-shrink-0 text-[11px] text-ink-secondary w-14 text-right">
+                      {formatTime(event.ts)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
-        {/* 内容区域 */}
-        <div className="flex-1 overflow-y-auto">
-          {activeTab === 'versions' && (
-            <div className="space-y-2 py-4">
-              {loading ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-ink-secondary" />
-                </div>
-              ) : versions.length === 0 ? (
-                <div className="text-center py-8 text-ink-secondary">
-                  暂无版本历史
-                </div>
+        {/* 分叉表单 */}
+        <div className="border-t pt-4 space-y-3">
+          <div>
+            <Label htmlFor="fork-title" className="text-xs">
+              新会话标题（可选）
+            </Label>
+            <Input
+              id="fork-title"
+              placeholder={
+                selectedEvent
+                  ? `例如：从「${selectedEvent.summary?.slice(0, 12)}」继续改写`
+                  : '给分叉会话起个名字...'
+              }
+              value={forkTitle}
+              onChange={(e) => setForkTitle(e.target.value)}
+              className="mt-1"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-ink-secondary">
+              {selectedEvent
+                ? `将复制到事件 #${selectedEvent.seq} 为止（${selectedEvent.summary?.slice(0, 20)}…）`
+                : '请选择分叉边界'}
+            </p>
+            <Button
+              onClick={handleFork}
+              disabled={selectedSeq == null || forking}
+            >
+              {forking ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  分叉中...
+                </>
               ) : (
-                versions.map((version, index) => (
-                  <div
-                    key={version.checkpoint_id}
-                    className="flex items-center gap-3 p-3 rounded-lg border hover:bg-surface-2/60 transition-colors"
-                  >
-                    <div className="flex-shrink-0">
-                      {version.is_savepoint ? (
-                        <Bookmark className="h-5 w-5 text-warning" />
-                      ) : (
-                        <Clock className="h-5 w-5 text-ink-secondary" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-medium">
-                          版本 #{versions.length - index}
-                        </span>
-                        {version.is_savepoint && (
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-warning/10 text-warning">
-                            保存点
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-ink-secondary">
-                        {formatTime(version.created_at)}
-                      </div>
-                      {version.metadata.savepoint && (
-                        <div className="text-xs text-ink-secondary mt-1">
-                          {version.metadata.savepoint}
-                        </div>
-                      )}
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleRollback(version.checkpoint_id)}
-                    >
-                      <RotateCcw className="h-3 w-3 mr-1" />
-                      回滚
-                    </Button>
-                  </div>
-                ))
+                <>
+                  <GitFork className="h-4 w-4 mr-2" />
+                  从该点分叉
+                </>
               )}
-            </div>
-          )}
-
-          {activeTab === 'savepoints' && (
-            <div className="space-y-4 py-4">
-              {/* 创建保存点表单 */}
-              <div className="p-4 rounded-lg border bg-surface-2/60">
-                <h4 className="text-[13px] font-medium mb-3">创建新保存点</h4>
-                <div className="space-y-3">
-                  <div>
-                    <Label htmlFor="savepoint-name" className="text-xs">
-                      名称 *
-                    </Label>
-                    <Input
-                      id="savepoint-name"
-                      placeholder="例如：完成第一章"
-                      value={savepointName}
-                      onChange={(e) => setSavepointName(e.target.value)}
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="savepoint-desc" className="text-xs">
-                      描述（可选）
-                    </Label>
-                    <Input
-                      id="savepoint-desc"
-                      placeholder="添加一些说明..."
-                      value={savepointDescription}
-                      onChange={(e) => setSavepointDescription(e.target.value)}
-                      className="mt-1"
-                    />
-                  </div>
-                  <Button
-                    onClick={handleCreateSavepoint}
-                    disabled={!savepointName.trim() || creatingSavepoint}
-                    className="w-full"
-                  >
-                    {creatingSavepoint ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        创建中...
-                      </>
-                    ) : (
-                      <>
-                        <Bookmark className="h-4 w-4 mr-2" />
-                        创建保存点
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-
-              {/* 保存点列表 */}
-              <div className="space-y-2">
-                {savepoints.length === 0 ? (
-                  <div className="text-center py-8 text-ink-secondary text-[13px]">
-                    暂无保存点
-                  </div>
-                ) : (
-                  savepoints.map((savepoint) => (
-                    <div
-                      key={savepoint.checkpoint_id}
-                      className="flex items-center gap-3 p-3 rounded-lg border hover:bg-surface-2/60 transition-colors"
-                    >
-                      <Bookmark className="h-5 w-5 text-warning flex-shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[13px] font-medium">{savepoint.name}</div>
-                        {savepoint.description && (
-                          <div className="text-xs text-ink-secondary mt-0.5">
-                            {savepoint.description}
-                          </div>
-                        )}
-                        <div className="text-xs text-ink-secondary mt-1">
-                          {formatTime(savepoint.created_at)}
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleRollback(savepoint.checkpoint_id)}
-                      >
-                        <ChevronRight className="h-3 w-3 mr-1" />
-                        跳转
-                      </Button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
+            </Button>
+          </div>
+          <div className="flex items-start gap-2 text-[11px] text-ink-secondary">
+            <AlertTriangle className="h-3.5 w-3.5 text-warning flex-shrink-0 mt-0.5" />
+            <span>
+              分叉不会修改原会话（append-only 事件流）。分叉后的新会话继承此前的全部上下文，可继续独立对话。
+            </span>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
   )
 }
-

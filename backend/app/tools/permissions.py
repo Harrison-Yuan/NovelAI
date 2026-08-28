@@ -20,22 +20,9 @@ TOOL_PERMISSIONS: Dict[str, Set[WorkerRole]] = {
     "write_file": {WorkerRole.AGENT},
     "search": {WorkerRole.AGENT},
 
-    "query_graph": {WorkerRole.AGENT},
-    "query_entities": {WorkerRole.AGENT},
-    "query_relationships": {WorkerRole.AGENT},
-    "query_events": {WorkerRole.AGENT},
-    "query_conflicts": {WorkerRole.AGENT},
-    "llm_answer": {WorkerRole.AGENT},
     "search_chapters_semantic": {WorkerRole.AGENT},
     "search_entities_events": {WorkerRole.AGENT},
-
     "web_search": {WorkerRole.AGENT},
-    "code_interpreter": {WorkerRole.AGENT},
-
-    "read_tool_output": {WorkerRole.AGENT},
-    "list_tool_outputs": {WorkerRole.AGENT},
-    "search_chat_history": {WorkerRole.AGENT},
-    "read_chat_history": {WorkerRole.AGENT},
 }
 
 

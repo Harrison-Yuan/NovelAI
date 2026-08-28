@@ -77,13 +77,10 @@ def _make_msg(role: str, content: str, tool_call_id: str = None) -> dict:
 def estimate_tokens(text: str) -> int:
     if not text:
         return 0
-    try:
-        import tiktoken
-        enc = tiktoken.get_encoding("cl100k_base")
-        return len(enc.encode(text))
-    except Exception:
-        cn = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
-        return cn + (len(text) - cn) // 4
+    # 🔥 tiktoken 下载无超时（网络受限会无限挂起）→ 统一走超时保护入口，
+    # 网络不可用时自动降级为字符估算（不影响压缩/交接判断的正确性）。
+    from app.llm.tokenizer_utils import count_tokens
+    return count_tokens(text)
 
 
 def _msg_tokens(msg) -> int:

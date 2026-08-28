@@ -14,8 +14,7 @@ import json
 import re
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -299,20 +298,6 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
 # 工具定义
 # ═══════════════════════════════════════════════════════════
 
-@tool(
-    name="analyze_structure",
-    description=(
-        "跨章节聚合分析。从所有章节的 L1 数据中聚合分析节奏地图、情绪曲线、"
-        "黄金三章评估和角色出场频率。用于创作中/后期评估整体结构健康度。"
-        "一次调用即可分析整本书或指定章节范围，无需逐章读取 L1。"
-        "调用前确保目标章节的 L1 数据已提取（如缺失会自动触发提取）。"
-    ),
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "chapter_range", "type": "string",
-         "description": "章节范围（如 '1-30'），不指定则分析全部章节", "required": False},
-    ],
-)
 async def analyze_structure(
     chapter_range: Optional[str] = None,
     **kwargs
@@ -420,3 +405,20 @@ async def analyze_structure(
     except Exception as e:
         logger.error(f"❌ analyze_structure 失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"聚合分析失败: {str(e)}")
+
+
+analyze_structure_tool = Tool(
+    name="analyze_structure",
+    description=(
+        "跨章节聚合分析。从所有章节的 L1 数据中聚合分析节奏地图、情绪曲线、"
+        "黄金三章评估和角色出场频率。用于创作中/后期评估整体结构健康度。"
+        "一次调用即可分析整本书或指定章节范围，无需逐章读取 L1。"
+        "调用前确保目标章节的 L1 数据已提取（如缺失会自动触发提取）。"
+    ),
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="chapter_range", type=ParameterType.STRING,
+                      description="章节范围（如 '1-30'），不指定则分析全部章节", required=False),
+    ],
+    function=analyze_structure,
+)

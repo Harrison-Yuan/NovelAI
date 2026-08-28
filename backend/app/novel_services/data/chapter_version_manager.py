@@ -64,6 +64,22 @@ class ChapterVersionManager:
         
         # 写入内容
         version_path.write_text(content, encoding="utf-8")
+
+        # 🔥 增量补丁（对齐 harness diff 回放）：相对上一版本的 unified diff，供审计/增量查看。
+        # 恢复仍用全量快照（patch 仅作差异展示，不参与恢复，避免截断导致不可用）。
+        patch_file: Optional[str] = None
+        if existing_versions:
+            prev_path = chapter_dir / existing_versions[-1]["file"]
+            if prev_path.exists():
+                try:
+                    from app.tools.diff import compute_unified_diff
+                    prev_content = prev_path.read_text(encoding="utf-8")
+                    diff = compute_unified_diff(prev_content, content, label=chapter_id)
+                    if diff:
+                        patch_file = f"v{new_version:03d}_{timestamp}.patch"
+                        (chapter_dir / patch_file).write_text(diff, encoding="utf-8")
+                except Exception:  # noqa: BLE001
+                    pass  # 补丁生成失败不影响版本保存
         
         # 构建版本元数据
         version_info = {
@@ -72,6 +88,7 @@ class ChapterVersionManager:
             "source": source,
             "word_count": len(content.strip()),
             "file": version_file,
+            "patch": patch_file,
         }
         
         # 更新 manifest
@@ -84,6 +101,12 @@ class ChapterVersionManager:
             if oldest_path.exists():
                 oldest_path.unlink()
                 logger.debug(f"🗑️ 淘汰旧版本: {oldest['file']}")
+            # 同步清理增量补丁
+            oldest_patch = oldest.get("patch")
+            if oldest_patch:
+                patch_path = chapter_dir / oldest_patch
+                if patch_path.exists():
+                    patch_path.unlink()
         
         manifest["versions"] = existing_versions
         manifest["chapter_id"] = chapter_id

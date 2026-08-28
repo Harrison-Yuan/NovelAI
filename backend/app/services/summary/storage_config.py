@@ -66,19 +66,6 @@ class StorageConfig:
         return ln_dir
     
     @staticmethod
-    def get_chat_history_dir(project_path: Path) -> Path:
-        """
-        获取聊天历史目录
-        
-        统一使用 .novelai/agent/sessions/ 目录
-        每个会话保存为单个 JSON 文件：{session_id}.json
-        """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        sessions_dir = storage_dir / "agent" / "sessions"
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        return sessions_dir
-    
-    @staticmethod
     def get_tasks_dir(project_path: Path) -> Path:
         """获取任务目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
@@ -156,19 +143,6 @@ class StorageConfig:
         backups_dir = storage_dir / "backups"
         backups_dir.mkdir(parents=True, exist_ok=True)
         return backups_dir
-    
-    @staticmethod
-    def get_agent_sessions_dir(project_path: Path) -> Path:
-        """
-        获取 Agent Session 存储目录
-        
-        统一使用 .novelai/agent/sessions/ 目录
-        每个会话保存为单个 JSON 文件：{session_id}.json
-        """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        sessions_dir = storage_dir / "agent" / "sessions"
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        return sessions_dir
     
     @staticmethod
     def get_agent_plans_dir(project_path: Path) -> Path:

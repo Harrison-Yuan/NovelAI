@@ -417,11 +417,12 @@ export function ChatPanel() {
         onNewSession={handleNewSession}
       />
 
-      {/* 🔥 版本历史对话框 */}
+      {/* 🔥 会话分叉对话框 */}
       <VersionHistoryDialog
         open={versionHistoryOpen}
         onOpenChange={setVersionHistoryOpen}
         sessionId={currentSessionId}
+        onForked={handleSessionChange}
       />
 
       {/* 消息列表 - Cursor 风格 */}

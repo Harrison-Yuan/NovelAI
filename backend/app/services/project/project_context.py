@@ -117,12 +117,33 @@ class ProjectContext:
                 logger.error(f"❌ 无法加载项目配置: {project_path}")
                 return False
             
-            # 设置当前项目
+            # 🔥 设置当前项目
             self._current_project_path = project_path
             self._project_config = config
             
             # 🔥 保存状态到文件
             self._save_state()
+            
+            # 🔥 启动项目监听（实时扫描：章节/追踪/世界观变化 → EventBus 广播 → 自动记账/notice）
+            try:
+                import asyncio
+
+                from app.langgraph_agent.watch_service import ensure_watcher
+
+                loop = asyncio.get_running_loop()
+                ensure_watcher(self._current_project_path, loop)
+            except RuntimeError:
+                pass  # 同步上下文无运行 loop：跳过监听（降级为无感知）
+            except Exception as e:
+                logger.warning(f"⚠️ 启动项目监听失败（不影响项目打开）: {e}")
+
+            # 🔥 加载 Skill 能力包配置（E3：配置化装载，{project}/.novelai/agent/skills.json）
+            try:
+                from app.tools.skills import get_skill_manager
+
+                get_skill_manager().reload_from_project(project_path)
+            except Exception as e:
+                logger.warning(f"⚠️ 加载 Skill 配置失败（保持默认全启用）: {e}")
             
             # 🔥 自动同步章节映射表
             try:
@@ -155,6 +176,15 @@ class ProjectContext:
         """关闭当前项目"""
         if self._current_project_path:
             work_name = self.get_work_name()
+            
+            # 🔥 停止项目监听
+            try:
+                from app.langgraph_agent.watch_service import stop_watcher
+
+                stop_watcher()
+            except Exception as e:
+                logger.warning(f"停止项目监听失败: {e}")
+            
             self._current_project_path = None
             self._project_config = None
             
@@ -198,12 +228,6 @@ class ProjectContext:
         if not self._current_project_path:
             return None
         return self._current_project_path / "chapters"
-    
-    def get_chat_history_dir(self) -> Path:
-        """获取聊天历史目录"""
-        if not self._current_project_path:
-            raise ValueError("当前没有打开的项目")
-        return StorageConfig.get_chat_history_dir(self._current_project_path)
     
     def get_tasks_dir(self) -> Path:
         """获取任务目录"""

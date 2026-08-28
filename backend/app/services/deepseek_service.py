@@ -23,9 +23,71 @@ from app.schemas.deepseek import (
     PromptTemplateCreate, PromptTemplateUpdate, PromptTemplateResponse,
     DeepSeekStats, SessionCallHistory, DeepSeekCallHistory
 )
-from app.services.async_task_service import get_async_task_service
+from app.db.session import get_db
+from app.services.background_tasks import task_manager
 
 logger = get_logger(__name__)
+
+
+# ═══════════════ DeepSeek 后台写任务（统一走 jobs 队列，不维护第二套异步机制） ═══════════════
+
+def _queue_deepseek_call(call_data: Dict[str, Any]) -> None:
+    """异步保存 DeepSeek 调用记录（jobs 队列，不阻塞流式响应）"""
+    asyncio.create_task(task_manager.create_task(
+        "save_deepseek_call",
+        int(call_data.get("user_id") or 0),
+        _save_deepseek_call,
+        call_data,
+    ))
+
+
+def _queue_session_context(session_id: int, context_data: Dict[str, Any]) -> None:
+    """异步更新 DeepSeek 会话上下文（jobs 队列，不阻塞流式响应）"""
+    asyncio.create_task(task_manager.create_task(
+        "update_session_context",
+        0,
+        _update_session_context,
+        session_id,
+        context_data,
+    ))
+
+
+async def _save_deepseek_call(task, call_data: Dict[str, Any]) -> None:
+    """保存 DeepSeek 调用记录（DB 写）"""
+    db = next(get_db())
+    try:
+        record = DeepSeekCall(**call_data)
+        db.add(record)
+        db.commit()
+        logger.info(f"异步保存DeepSeek调用记录成功: session_id={call_data.get('session_id')}")
+    except Exception as e:
+        db.rollback()
+        logger.error(f"异步保存DeepSeek调用记录失败: {e}")
+    finally:
+        db.close()
+
+
+async def _update_session_context(task, session_id: int, context_data: Dict[str, Any]) -> None:
+    """更新 DeepSeek 会话上下文（DB 写）"""
+    db = next(get_db())
+    try:
+        session = db.query(DeepSeekSession).filter(
+            DeepSeekSession.id == session_id
+        ).first()
+        if session:
+            if context_data:
+                session.context_data.update(context_data)
+            session.updated_at = datetime.now()
+            db.commit()
+            logger.info(f"异步更新会话上下文成功: session_id={session_id}")
+        else:
+            logger.warning(f"会话不存在: session_id={session_id}")
+    except Exception as e:
+        db.rollback()
+        logger.error(f"异步更新会话上下文失败: {e}")
+    finally:
+        db.close()
+
 
 
 class DeepSeekAPIError(Exception):
@@ -915,9 +977,6 @@ class DeepSeekService:
                     cost = chunk["cost"]
                     
                     # 异步保存调用记录 - 不阻塞流式响应
-                    async_task_service = get_async_task_service()
-                    
-                    # 准备调用记录数据
                     call_data = {
                         "session_id": session.id,
                         "user_id": user_id,
@@ -929,13 +988,11 @@ class DeepSeekService:
                         "cost": cost,
                         "is_success": True
                     }
-                    
-                    # 异步保存调用记录
-                    async_task_service.add_deepseek_call_task(call_data)
-                    
+                    _queue_deepseek_call(call_data)
+
                     # 异步更新会话上下文
                     if request.context_data:
-                        async_task_service.add_session_context_task(session.id, request.context_data)
+                        _queue_session_context(session.id, request.context_data)
                     
                     logger.info(f"DeepSeek流式调用成功 [{request_id}]: user_id={user_id}, tokens={total_tokens}, cost=${cost:.6f}")
                     
@@ -962,7 +1019,6 @@ class DeepSeekService:
             logger.error(f"DeepSeek流式调用失败 [{request_id}]: user_id={user_id}, error={e.message}")
             
             # 异步保存失败记录
-            async_task_service = get_async_task_service()
             call_data = {
                 "session_id": session.id,
                 "user_id": user_id,
@@ -975,7 +1031,7 @@ class DeepSeekService:
                 "is_success": False,
                 "error_message": e.message
             }
-            async_task_service.add_deepseek_call_task(call_data)
+            _queue_deepseek_call(call_data)
             
             yield {
                 "type": "error",
@@ -987,7 +1043,6 @@ class DeepSeekService:
             logger.info(f"DeepSeek流式调用被取消 [{request_id}]: user_id={user_id}")
             
             # 异步保存取消记录
-            async_task_service = get_async_task_service()
             call_data = {
                 "session_id": session.id,
                 "user_id": user_id,
@@ -1000,7 +1055,7 @@ class DeepSeekService:
                 "is_success": False,
                 "error_message": "请求被用户取消"
             }
-            async_task_service.add_deepseek_call_task(call_data)
+            _queue_deepseek_call(call_data)
             
             yield {
                 "type": "cancelled",

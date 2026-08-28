@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     users, works, character_relationships,
     novel_import, auto_detection,
-    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, works_simple, search, name_generator, settings, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task,
+    filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, ws_agent_sessions, ws_agent_skills, works_simple, search, name_generator, settings, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task, jobs,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     wechat_login,  # 💬 微信扫码登录
     artifacts,  # 🔥 Artifact 审批 API
@@ -19,6 +19,9 @@ api_router = APIRouter()
 
 # ✨ 注册 WebSocket Agent 路由（LangGraph 实时交互）
 api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"])
+# 📂 会话管理 / 分叉 / 能力包配置（2026 重构拆分，保持 /ws-agent 前缀与前端路径不变）
+api_router.include_router(ws_agent_sessions.router, prefix="/ws-agent", tags=["ws-agent"])
+api_router.include_router(ws_agent_skills.router, prefix="/ws-agent", tags=["ws-agent"])
 
 # 🔐 自建认证（登录/注册/刷新/登出）——替代 Casdoor / auth-service
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
@@ -51,6 +54,7 @@ api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 # agent_query.router 已弃用，使用新的Ln动态层级
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(task.router, tags=["tasks"])  # ✅ 任务管理
+api_router.include_router(jobs.router, tags=["jobs"])  # 📋 Jobs 任务队列
 api_router.include_router(artifacts.router, tags=["artifacts"])  # 🔥 Artifact 审批
 api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接
 

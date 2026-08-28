@@ -3,17 +3,12 @@
 from typing import Optional
 from app.novel_services.query.semantic_search import SemanticSearchService
 from app.services.project.project_context import project_context
-from app.tools.base import ToolResult
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 
-@tool(
-    name="search_chapters_semantic",
-    description="根据语义搜索相关章节，支持模糊查询和跨章节搜索"
-)
 async def search_chapters_semantic(
     query: str,
     limit: int = 5,
@@ -147,3 +142,17 @@ def _format_search_results(query: str, results: list, source: str) -> str:
         output_lines.append("")
     
     return "\n".join(output_lines)
+
+
+search_chapters_semantic_tool = Tool(
+    name="search_chapters_semantic",
+    description="根据语义搜索相关章节，支持模糊查询和跨章节搜索",
+    category=ToolCategory.READ,
+    parameters=[
+        ToolParameter(name="query", type=ParameterType.STRING,
+                      description="搜索内容，描述要查找的章节特征或关键词", required=True),
+        ToolParameter(name="limit", type=ParameterType.INTEGER,
+                      description="返回章节数量，默认 5", required=False),
+    ],
+    function=search_chapters_semantic,
+)

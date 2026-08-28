@@ -3,8 +3,7 @@
 from typing import Optional
 from pathlib import Path
 from app.services.project.project_context import project_context
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -39,17 +38,6 @@ def _l1_is_stale(project_path, chapter_id: str, chapter_info: dict) -> bool:
         return False  # 检查失败时保守返回 False（不阻塞已有 L1 的返回）
 
 
-@tool(
-    name="extract_chapter_l1",
-    description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "chapter_order", "type": "integer",
-         "description": "章节序号（如 55），与 chapter_id 二选一，优先使用", "required": False},
-        {"name": "chapter_id", "type": "string",
-         "description": "章节 ID（如 chapter_00055），与 chapter_order 二选一", "required": False},
-    ],
-)
 async def extract_chapter_l1(
     chapter_id: Optional[str] = None,
     chapter_order: Optional[int] = None,
@@ -230,3 +218,17 @@ async def extract_chapter_l1(
     except Exception as e:
         logger.error(f"❌ L1 按需提取失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"L1 提取失败: {str(e)}")
+
+
+extract_chapter_l1_tool = Tool(
+    name="extract_chapter_l1",
+    description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="chapter_order", type=ParameterType.INTEGER,
+                      description="章节序号（如 55），与 chapter_id 二选一，优先使用", required=False),
+        ToolParameter(name="chapter_id", type=ParameterType.STRING,
+                      description="章节 ID（如 chapter_00055），与 chapter_order 二选一", required=False),
+    ],
+    function=extract_chapter_l1,
+)

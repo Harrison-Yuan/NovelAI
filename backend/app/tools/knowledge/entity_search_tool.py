@@ -6,18 +6,13 @@
 """
 
 from app.services.project.project_context import project_context
-from app.tools.base import ToolResult
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 from app.services.search.search_common import SearchError
 
 logger = get_logger(__name__)
 
 
-@tool(
-    name="search_entities_events",
-    description="搜索角色的详细信息、具体事件、人物关系等结构化数据。适合查询人物、事件、关系。"
-)
 async def search_entities_events(
     query: str,
     search_type: str = "all",
@@ -112,3 +107,20 @@ def _format_entity_results(query: str, results: list, search_type: str) -> str:
         lines.append("")
 
     return "\n".join(lines)
+
+
+search_entities_events_tool = Tool(
+    name="search_entities_events",
+    description="搜索角色的详细信息、具体事件、人物关系等结构化数据。适合查询人物、事件、关系。",
+    category=ToolCategory.READ,
+    parameters=[
+        ToolParameter(name="query", type=ParameterType.STRING,
+                      description="搜索内容", required=True),
+        ToolParameter(name="search_type", type=ParameterType.STRING,
+                      description="类型过滤（event/entity/relation/all）", required=False,
+                      enum=["event", "entity", "relation", "all"]),
+        ToolParameter(name="limit", type=ParameterType.INTEGER,
+                      description="返回数量，默认 10", required=False),
+    ],
+    function=search_entities_events,
+)

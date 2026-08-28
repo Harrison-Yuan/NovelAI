@@ -8,8 +8,7 @@
 
 import re
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -188,24 +187,6 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
 # 工具定义
 # ═══════════════════════════════════════════════════════════
 
-@tool(
-    name="deslop_chapter",
-    description=(
-        "AI 味自检清单：扫描文本中的疑似 AI 味措辞与句式"
-        "（AI 味用词/弱化副词/章末总结体/叠加式描写/书面语/排比）。"
-        "返回自检报告，包含问题类型、位置、严重程度与修改方向。"
-        "适用于写完章节后自查去 AI 味；注意是改稿提示，不是 AI 来源判定。"
-    ),
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "chapter_order", "type": "integer",
-         "description": "章节序号（如 55），与 chapter_id 二选一，优先使用", "required": False},
-        {"name": "chapter_id", "type": "string",
-         "description": "章节 ID（如 chapter_00055），与 chapter_order 二选一", "required": False},
-        {"name": "text", "type": "string",
-         "description": "直接传入待检测文本（提供时跳过文件读取）", "required": False},
-    ],
-)
 async def deslop_chapter(
     chapter_id: Optional[str] = None,
     chapter_order: Optional[int] = None,
@@ -292,3 +273,24 @@ async def deslop_chapter(
     except Exception as e:
         logger.error(f"❌ deslop_chapter 失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"检测失败: {str(e)}")
+
+
+deslop_chapter_tool = Tool(
+    name="deslop_chapter",
+    description=(
+        "AI 味自检清单：扫描文本中的疑似 AI 味措辞与句式"
+        "（AI 味用词/弱化副词/章末总结体/叠加式描写/书面语/排比）。"
+        "返回自检报告，包含问题类型、位置、严重程度与修改方向。"
+        "适用于写完章节后自查去 AI 味；注意是改稿提示，不是 AI 来源判定。"
+    ),
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="chapter_order", type=ParameterType.INTEGER,
+                      description="章节序号（如 55），与 chapter_id 二选一，优先使用", required=False),
+        ToolParameter(name="chapter_id", type=ParameterType.STRING,
+                      description="章节 ID（如 chapter_00055），与 chapter_order 二选一", required=False),
+        ToolParameter(name="text", type=ParameterType.STRING,
+                      description="直接传入待检测文本（提供时跳过文件读取）", required=False),
+    ],
+    function=deslop_chapter,
+)

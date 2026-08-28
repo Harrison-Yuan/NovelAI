@@ -11,8 +11,7 @@
 """
 
 from typing import Optional, Dict, Any
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -25,21 +24,6 @@ STORY_TYPE_GUIDE = {
 }
 
 
-@tool(
-    name="write_short_story",
-    description=(
-        "触发短篇写作流程。帮助作者写几百到两万字的短篇（知乎盐言/番茄短篇）。"
-        "用于短篇场景，与长篇写作工具分离。"
-        "引导Agent按短篇特有的单曲线结构、密集节奏、情绪标记系统进行创作。"
-    ),
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "story_type", "type": "string",
-         "description": "短篇类型（如 知乎盐言/番茄短篇/普通短篇）", "required": False},
-        {"name": "word_count_target", "type": "integer",
-         "description": "目标字数", "required": False},
-    ],
-)
 async def write_short_story(
     story_type: Optional[str] = None,
     word_count_target: Optional[int] = None,
@@ -113,3 +97,21 @@ async def write_short_story(
     except Exception as e:
         logger.error(f"❌ write_short_story 失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"短篇写作入口错误: {str(e)}")
+
+
+write_short_story_tool = Tool(
+    name="write_short_story",
+    description=(
+        "触发短篇写作流程。帮助作者写几百到两万字的短篇（知乎盐言/番茄短篇）。"
+        "用于短篇场景，与长篇写作工具分离。"
+        "引导Agent按短篇特有的单曲线结构、密集节奏、情绪标记系统进行创作。"
+    ),
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="story_type", type=ParameterType.STRING,
+                      description="短篇类型（如 知乎盐言/番茄短篇/普通短篇）", required=False),
+        ToolParameter(name="word_count_target", type=ParameterType.INTEGER,
+                      description="目标字数", required=False),
+    ],
+    function=write_short_story,
+)

@@ -188,6 +188,9 @@ class Tool(BaseModel):
     function: Optional[Callable] = None
     output_schema: Optional[Type[BaseModel]] = None
     metadata: Dict[str, Any] = {}
+    # 🔥 能力包归属（E3 Skill，Definition）：loader 注册时按目录标注，
+    # agent 按启用状态过滤注入/执行（对齐 harness 能力三段式 Seam）。
+    skill: str = "core"
 
     class Config:
         arbitrary_types_allowed = True

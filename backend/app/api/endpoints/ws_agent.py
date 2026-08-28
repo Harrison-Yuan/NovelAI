@@ -3,7 +3,7 @@ WebSocket Agent API 端点
 实现类似 Cursor 的实时交互
 """
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, Depends, HTTPException, Request
+from fastapi import APIRouter, Query, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 import json
@@ -11,46 +11,16 @@ import asyncio
 from typing import Dict, Any, AsyncGenerator, Optional
 from datetime import datetime
 
-from app.langgraph_agent.context_store import context_store
 from app.services.project.project_context import project_context
 
 from app.api.deps import get_db, get_current_user, get_optional_current_user, TokenUser
 from app.tools.loader import auto_load_tools as register_all_tools
 from app.core.logging_config import get_logger
-from app.services.preview_manager import preview_manager
-from app.tools.registry import get_tool_registry
-from app.core.timezone import isoformat
 
 logger = get_logger(__name__)
 
 
-# 🔥 会话锁管理器：防止同一会话的并发请求导致消息顺序错乱
-class SessionLockManager:
-    """管理会话锁，确保同一会话的消息按顺序处理"""
-    
-    def __init__(self):
-        self._locks: Dict[str, asyncio.Lock] = {}
-        self._lock_for_locks = asyncio.Lock()  # 保护 _locks 字典的锁
-    
-    async def get_lock(self, session_id: str) -> asyncio.Lock:
-        """获取指定会话的锁"""
-        async with self._lock_for_locks:
-            if session_id not in self._locks:
-                self._locks[session_id] = asyncio.Lock()
-            return self._locks[session_id]
-    
-    async def cleanup_lock(self, session_id: str):
-        """清理不再使用的锁"""
-        async with self._lock_for_locks:
-            if session_id in self._locks:
-                # 只有在锁未被持有时才删除
-                lock = self._locks[session_id]
-                if not lock.locked():
-                    del self._locks[session_id]
-
-
-# 全局会话锁管理器
-session_lock_manager = SessionLockManager()
+# 🔥 会话锁已迁移到 app.api.locks（ws_agent_sessions fork 端点共用）
 
 router = APIRouter()
 
@@ -182,7 +152,7 @@ def sanitize_for_json(data: Any) -> Any:
         result = {}
         for k, v in data.items():
             # 跳过不可序列化的键
-            if k in ['db', 'user', 'session', 'context_store']:
+            if k in ['db', 'user', 'session']:
                 continue
             # 跳过以 _ 开头的私有属性
             if isinstance(k, str) and k.startswith('_'):
@@ -626,284 +596,10 @@ async def chat_with_agent(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==================== 会话管理端点 ====================
-
-@router.post("/sessions")
-async def create_chat_session(
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """
-    创建新的聊天会话
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "user_id": 1,
-        "created_at": "2024-01-01T12:00:00"
-    }
-    """
-    try:
-        session_id = f"session_{current_user.id}_{datetime.utcnow().timestamp()}"
-        
-        logger.info(f"Created session: {session_id} for user: {current_user.id}")
-        
-        return {
-            "session_id": session_id,
-            "user_id": current_user.id,
-            "created_at": datetime.utcnow().isoformat()
-        }
-        
-    except Exception as e:
-        logger.error(f"Create session error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/sessions/{session_id}/history")
-async def get_session_history(
-    session_id: str,
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """
-    获取会话历史记录
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "messages": [
-            {
-                "role": "user",
-                "content": "...",
-                "timestamp": "2024-01-01T12:00:00"
-            },
-            {
-                "role": "assistant",
-                "content": "...",
-                "timestamp": "2024-01-01T12:00:01"
-            }
-        ]
-    }
-    """
-    try:
-        # TODO: 从数据库或缓存中获取历史记录
-        # 目前返回空列表
-        logger.info(f"Get history for session: {session_id}, user: {current_user.id}")
-        
-        return {
-            "session_id": session_id,
-            "messages": []
-        }
-        
-    except Exception as e:
-        logger.error(f"Get history error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.delete("/sessions/{session_id}")
-async def delete_chat_session(
-    session_id: str,
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """
-    删除聊天会话
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "deleted": true
-    }
-    """
-    try:
-        # TODO: 从数据库或缓存中删除会话
-        logger.info(f"Delete session: {session_id}, user: {current_user.id}")
-        
-        return {
-            "session_id": session_id,
-            "deleted": True
-        }
-        
-    except Exception as e:
-        logger.error(f"Delete session error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/sessions/{session_id}/cancel")
-async def cancel_session(
-    session_id: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    取消正在执行的会话
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "cancelled": true,
-        "reason": "用户取消"
-    }
-    """
-    try:
-        from app.langgraph_agent.cancellation_manager import get_cancellation_manager
-        
-        cancel_mgr = get_cancellation_manager()
-        cancel_mgr.cancel(session_id, "用户取消")
-        
-        logger.info(f"✅ 会话已取消: {session_id}, user: {current_user.id}")
-        
-        return {
-            "session_id": session_id,
-            "cancelled": True,
-            "reason": "用户取消"
-        }
-        
-    except Exception as e:
-        logger.error(f"Cancel session error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ==================== 状态版本管理端点 ====================
-
-@router.get("/sessions/{session_id}/versions")
-async def list_session_versions(
-    session_id: str,
-    limit: int = Query(10, description="返回的最大版本数"),
-    savepoints_only: bool = Query(False, description="是否只返回保存点"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    列出会话的状态版本历史
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "versions": [
-            {
-                "checkpoint_id": "abc123",
-                "created_at": "2024-01-01T12:00:00",
-                "metadata": {...},
-                "is_savepoint": false
-            }
-        ],
-        "total": 10
-    }
-    """
-    try:
-        # state_version_manager 已废弃（LangGraph checkpoint 版本历史已移除）
-        logger.warning("checkpoint-versions 端点已废弃（版本历史已移除）")
-        return {"versions": [], "total": 0, "message": "版本历史功能已移除"}
-        
-    except Exception as e:
-        logger.error(f"List versions error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/sessions/{session_id}/versions/{checkpoint_id}/rollback")
-async def rollback_to_version(
-    session_id: str,
-    checkpoint_id: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    回滚到指定版本
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "checkpoint_id": "abc123",
-        "rolled_back": true
-    }
-    """
-    try:
-        # 版本回滚功能已移除（checkpoint 已整体退役，历史由聊天文件承载）
-        raise HTTPException(status_code=410, detail="版本回滚功能已移除")
-
-        logger.info(f"🔄 回滚到版本: {session_id} -> {checkpoint_id}")
-
-        return {
-            "session_id": session_id,
-            "checkpoint_id": checkpoint_id,
-            "rolled_back": True,
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Rollback error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/sessions/{session_id}/savepoints")
-async def create_savepoint(
-    session_id: str,
-    request: Request,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    创建保存点
-    
-    Request Body:
-    {
-        "name": "重要节点",
-        "description": "完成第一章生成"
-    }
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "checkpoint_id": "abc123",
-        "name": "重要节点",
-        "created": true
-    }
-    """
-    try:
-        body = await request.json()
-        name = body.get("name", "")
-        description = body.get("description")
-
-        if not name:
-            raise HTTPException(status_code=400, detail="保存点名称不能为空")
-
-        # 保存点功能已移除（checkpoint 已整体退役）
-        raise HTTPException(status_code=410, detail="保存点功能已移除")
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Create savepoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/sessions/{session_id}/savepoints")
-async def list_savepoints(
-    session_id: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    列出所有保存点
-    
-    Response:
-    {
-        "session_id": "session_123",
-        "savepoints": [
-            {
-                "checkpoint_id": "abc123",
-                "name": "重要节点",
-                "description": "完成第一章生成",
-                "created_at": "2024-01-01T12:00:00"
-            }
-        ],
-        "total": 5
-    }
-    """
-    try:
-        # 保存点功能已移除
-        logger.warning("list-savepoints 端点已废弃")
-        return {"session_id": session_id, "savepoints": [], "total": 0}
-        
-    except Exception as e:
-        logger.error(f"List savepoints error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+# ==================== 会话管理 / 分叉 / Skill 配置端点已迁移 ====================
+# 2026 重构：以下端点拆分到独立模块，保持 /ws-agent 前缀与前端路径不变：
+#   - app/api/endpoints/ws_agent_sessions.py（会话 CRUD + 事件时间线 + fork）
+#   - app/api/endpoints/ws_agent_skills.py（能力包配置）
+# 挂载见 app/api/router.py。
 
 

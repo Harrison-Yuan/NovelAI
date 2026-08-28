@@ -178,86 +178,53 @@ export const chatApi = {
   },
 
   /**
-   * 列出会话的版本历史
+   * 获取会话事件时间线（事件溯源视图，分叉点选择器数据源）
    */
-  async listVersions(
+  async getSessionEvents(
     sessionId: string,
-    limit: number = 10,
-    savepointsOnly: boolean = false
+    limit: number = 200
   ): Promise<{
     session_id: string
-    versions: Array<{
-      checkpoint_id: string
-      parent_checkpoint_id: string | null
-      created_at: string
-      metadata: Record<string, any>
-      is_savepoint: boolean
-      next_nodes: string[]
+    events: Array<{
+      seq: number
+      ts: string
+      type: string
+      summary: string
     }>
     total: number
+    seed_info: {
+      session_id: string
+      parent_session: string | null
+      boundary_seq: number | null
+      seed_length: number
+      forked: boolean
+    }
   }> {
     const response = await apiClient.get(
-      `/api/ws-agent/sessions/${sessionId}/versions`,
-      {
-        params: { limit, savepoints_only: savepointsOnly }
-      }
+      `/api/ws-agent/sessions/${sessionId}/events`,
+      { params: { limit } }
     )
     return response.data
   },
 
   /**
-   * 回滚到指定版本
+   * 从指定边界分叉新会话（事件溯源，对齐 harness SessionStore.fork）
    */
-  async rollbackToVersion(
+  async forkSession(
     sessionId: string,
-    checkpointId: string
+    boundarySeq?: number,
+    title?: string
   ): Promise<{
     session_id: string
-    checkpoint_id: string
-    rolled_back: boolean
-    created_at: string
+    parent_session: string
+    boundary_seq: number | null
+    seed_length: number
+    title: string
+    forked: boolean
   }> {
     const response = await apiClient.post(
-      `/api/ws-agent/sessions/${sessionId}/versions/${checkpointId}/rollback`
-    )
-    return response.data
-  },
-
-  /**
-   * 创建保存点
-   */
-  async createSavepoint(
-    sessionId: string,
-    name: string,
-    description?: string
-  ): Promise<{
-    session_id: string
-    checkpoint_id: string
-    name: string
-    created: boolean
-  }> {
-    const response = await apiClient.post(
-      `/api/ws-agent/sessions/${sessionId}/savepoints`,
-      { name, description }
-    )
-    return response.data
-  },
-
-  /**
-   * 列出所有保存点
-   */
-  async listSavepoints(sessionId: string): Promise<{
-    session_id: string
-    savepoints: Array<{
-      checkpoint_id: string
-      name: string
-      description?: string
-      created_at: string
-    }>
-    total: number
-  }> {
-    const response = await apiClient.get(
-      `/api/ws-agent/sessions/${sessionId}/savepoints`
+      `/api/ws-agent/sessions/${sessionId}/fork`,
+      { boundary_seq: boundarySeq, title }
     )
     return response.data
   }

@@ -6,8 +6,11 @@ DeepSeek LLM 提供商
 from typing import List, AsyncGenerator, Optional, Dict, Any, Union
 from app.llm.base import LLMProvider, LLMResponse, Message, ToolCall
 from app.llm.retry_utils import retry_async
+from app.core.logging_config import get_logger
 import httpx
 import json
+
+logger = get_logger(__name__)
 
 
 class DeepSeekProvider(LLMProvider):
@@ -129,10 +132,6 @@ class DeepSeekProvider(LLMProvider):
         **kwargs
     ) -> LLMResponse:
         """DeepSeek 带工具调用的聊天完成"""
-        
-        from app.core.logging_config import get_logger
-        
-        logger = get_logger(__name__)
         
         api_messages = self._serialize_messages(messages)
         
@@ -364,9 +363,9 @@ class DeepSeekProvider(LLMProvider):
         # 🔥 Reasoning 预算统计：估算思考 token 量并上报
         if accumulated_reasoning and session_id:
             try:
-                import tiktoken
-                enc = tiktoken.get_encoding("cl100k_base")
-                rt = len(enc.encode(accumulated_reasoning))
+                # tiktoken 下载无超时 → 走统一超时保护入口，失败降级字符估算
+                from app.llm.tokenizer_utils import count_tokens
+                rt = count_tokens(accumulated_reasoning)
             except Exception:
                 rt = len(accumulated_reasoning) // 2  # fallback
             get_token_tracker().add_tokens(

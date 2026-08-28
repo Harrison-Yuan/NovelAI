@@ -223,4 +223,4 @@ echo -e "${GREEN}🚀 启动后端服务...${NC}"
 echo -e "${BLUE}💡 单进程模式 + 热重载${NC}"
 echo -e "${BLUE}💾 对话历史已持久化到 SQLite${NC}"
 echo ""
-uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --reload-exclude '.venv/*'
+uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --reload-exclude '.venv/*' --reload-exclude '_*.py'

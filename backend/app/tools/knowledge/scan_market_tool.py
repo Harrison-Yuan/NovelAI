@@ -14,8 +14,7 @@
 import json
 import re
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -264,24 +263,6 @@ def _build_scan_report(
 # 工具函数
 # ═══════════════════════════════════════════════════
 
-@tool(
-    name="scan_market",
-    description=(
-        "扫榜分析市场趋势。搜索各平台热门作品，分析热门题材和读者偏好，输出选题决策。"
-        "用于作者不确定写什么题材时，帮助判断市场风向。"
-        "接受一个参数：search_results（WebSearch 返回的文本），自动从中提取结构化榜单数据并生成选题决策。"
-        "使用方式：1) 先用 WebSearch 搜索各平台榜单关键词 2) 将搜索结果传给 scan_market 整理分析"
-    ),
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "search_results", "type": "string",
-         "description": "WebSearch 返回的原始文本（可选，不传则返回搜索框架）", "required": False},
-        {"name": "target_platform", "type": "string",
-         "description": "目标平台（qidian/fanqie/jjwxc/zhihu）", "required": False},
-        {"name": "genre_hint", "type": "string",
-         "description": "题材提示", "required": False},
-    ],
-)
 async def scan_market(
     search_results: Optional[str] = None,
     target_platform: Optional[str] = None,
@@ -378,3 +359,26 @@ async def scan_market(
     except Exception as e:
         logger.error(f"❌ scan_market 失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"扫榜失败: {str(e)}")
+
+
+scan_market_tool = Tool(
+    name="scan_market",
+    description=(
+        "扫榜分析市场趋势。搜索各平台热门作品，分析热门题材和读者偏好，输出选题决策。"
+        "用于作者不确定写什么题材时，帮助判断市场风向。"
+        "接受一个参数：search_results（WebSearch 返回的文本），自动从中提取结构化榜单数据并生成选题决策。"
+        "使用方式：1) 先用 WebSearch 搜索各平台榜单关键词 2) 将搜索结果传给 scan_market 整理分析"
+    ),
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="search_results", type=ParameterType.STRING,
+                      description="WebSearch 返回的原始文本（可选，不传则返回搜索框架）", required=False),
+        ToolParameter(name="target_platform", type=ParameterType.STRING,
+                      description="目标平台（qidian/fanqie/jjwxc/zhihu）", required=False),
+        ToolParameter(name="genre_hint", type=ParameterType.STRING,
+                      description="题材提示", required=False),
+        ToolParameter(name="output_file", type=ParameterType.STRING,
+                      description="可选，报告输出路径（如'扫榜_20260626.md'）", required=False),
+    ],
+    function=scan_market,
+)

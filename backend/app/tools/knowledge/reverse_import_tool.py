@@ -13,8 +13,7 @@ import json
 import asyncio
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-from app.tools.base import ToolResult, ToolCategory
-from app.tools.decorators import tool
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -110,19 +109,6 @@ async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data:
     return f"{len(chapters)} 章已记录"
 
 
-@tool(
-    name="reverse_import",
-    description=(
-        "逆向导入已有小说。扫描所有已有章节文件，重建角色状态、伏笔追踪、时间线等追踪文件。"
-        "用于作者已有半成品小说，需要Agent理解现有内容后从下一章续写。"
-        "调用后Agent将获得所有章节的结构化理解，可以无缝继续创作。"
-    ),
-    category=ToolCategory.INSPECT,
-    parameters=[
-        {"name": "chapter_range", "type": "string",
-         "description": "章节范围（如 '1-30'），不指定则扫描全部章节", "required": False},
-    ],
-)
 async def reverse_import(
     chapter_range: Optional[str] = None,
     **kwargs
@@ -172,10 +158,10 @@ async def reverse_import(
         # Trigger extraction for missing chapters
         if missing:
             logger.info(f"📝 触发 L1 提取: {len(missing)} 章缺失 ({missing[:5]}...)")
-            from app.tools.knowledge.l1_tools import extract_chapter_l1_fn
+            from app.tools.knowledge.l1_tools import extract_chapter_l1
             for order in missing:
                 try:
-                    await extract_chapter_l1_fn(chapter_order=order)
+                    await extract_chapter_l1(chapter_order=order)
                 except Exception as e:
                     logger.warning(f"提取第{order}章 L1 失败: {e}")
             
@@ -234,3 +220,19 @@ async def reverse_import(
     except Exception as e:
         logger.error(f"❌ reverse_import 失败: {e}", exc_info=True)
         return ToolResult(success=False, error=f"逆向导入失败: {str(e)}")
+
+
+reverse_import_tool = Tool(
+    name="reverse_import",
+    description=(
+        "逆向导入已有小说。扫描所有已有章节文件，重建角色状态、伏笔追踪、时间线等追踪文件。"
+        "用于作者已有半成品小说，需要Agent理解现有内容后从下一章续写。"
+        "调用后Agent将获得所有章节的结构化理解，可以无缝继续创作。"
+    ),
+    category=ToolCategory.INSPECT,
+    parameters=[
+        ToolParameter(name="chapter_range", type=ParameterType.STRING,
+                      description="章节范围（如 '1-30'），不指定则扫描全部章节", required=False),
+    ],
+    function=reverse_import,
+)

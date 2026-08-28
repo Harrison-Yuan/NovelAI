@@ -13,12 +13,15 @@
 - 工具注册表 → record_tool_call / record_tool_result
 
 事件域（对齐 dsh session/event）：
+- session/created            会话创建（血缘头：fork/resume 的父会话信息）
+- session/end-seed          种子结束标记（fork/resume 区分父历史与子工作）
 - session/title              会话标题
 - turn/start, turn/end       轮次生命周期
 - user/message, assistant/message   对话消息（跨轮上下文事实源）
 - step/start, step/end       Agent 步骤
 - llm/request, llm/response  模型请求/响应（含 token 用量）
 - tool/call, tool/result      工具调用/结果
+- goal/change                目标变更（fold_goal 派生当前目标）
 
 存储：{project_path}/.novelai/agent/events/{session_id}.jsonl
 """
@@ -40,6 +43,8 @@ logger = get_logger(__name__)
 # ═══════════════════════════════════════════════════════════
 
 class EventType:
+    SESSION_CREATED = "session/created"
+    SESSION_END_SEED = "session/end-seed"
     SESSION_TITLE = "session/title"
     TURN_START = "turn/start"
     TURN_END = "turn/end"
@@ -51,6 +56,7 @@ class EventType:
     LLM_RESPONSE = "llm/response"
     TOOL_CALL = "tool/call"
     TOOL_RESULT = "tool/result"
+    GOAL_CHANGE = "goal/change"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -121,6 +127,23 @@ class SessionEventLog:
         self._session_id = session_id
         self._seq = 0
         events_file.parent.mkdir(parents=True, exist_ok=True)
+        # 🔥 seq 续接：已有文件从最后一条事件的 seq 继续，
+        # 避免跨轮恢复（每轮新建 SessionEventLog 打开同一文件）时 seq 重复。
+        try:
+            if events_file.exists() and events_file.stat().st_size > 0:
+                last_seq = 0
+                with open(events_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            last_seq = json.loads(line).get("seq", 0)
+                        except json.JSONDecodeError:
+                            continue
+                self._seq = last_seq
+        except Exception as e:
+            logger.warning(f"事件流 seq 恢复失败: {e}")
 
     @property
     def path(self) -> Path:
@@ -147,6 +170,31 @@ class SessionEventLog:
         return self._seq
 
     # ── 记录方法 ──
+
+    def record_session_created(
+        self,
+        parent_session: Optional[str] = None,
+        boundary_seq: Optional[int] = None,
+        seed_length: int = 0,
+    ) -> int:
+        """记录会话创建事件（血缘头，fork/resume 时携带父会话信息）"""
+        return self.append(EventType.SESSION_CREATED, {
+            "session_id": self._session_id,
+            "parent_session": parent_session,
+            "boundary_seq": boundary_seq,
+            "seed_length": seed_length,
+        })
+
+    def record_goal_change(self, op: str, goal_id: str, **fields: Any) -> int:
+        """记录目标变更事件（goal/change）
+
+        op ∈ create / update / pause / resume / complete / block；
+        其余字段（title/description/status/progress/rounds_started/note 等）
+        作为 goal 状态快照随事件入流——fold_goal 据此派生当前目标。
+        """
+        data: Dict[str, Any] = {"op": op, "goal_id": goal_id}
+        data.update(fields)
+        return self.append(EventType.GOAL_CHANGE, data)
 
     def record_session_title(self, title: str) -> int:
         return self.append(EventType.SESSION_TITLE, {"title": _clip(title, 200)})
@@ -231,6 +279,7 @@ class SessionEventLog:
         result: str = "",
         duration_ms: float = 0,
         error: str = "",
+        meta: Optional[Dict[str, Any]] = None,
     ) -> int:
         return self.append(EventType.TOOL_RESULT, {
             "name": tool_name,
@@ -238,7 +287,136 @@ class SessionEventLog:
             "result": _clip(result, _TOOL_RESULT_MAX),
             "duration_ms": round(duration_ms, 2),
             "error": _clip(error, 1000) if error else None,
+            # 🔥 meta.diffs：编辑类工具的 before/after unified diff（对齐 harness meta.diffs）
+            "meta": meta or None,
         })
+
+    # ── 分叉 / 修复 / 血缘（对齐 harness SessionStore.fork + interruptedTurnClosers） ──
+
+    def fork(self, new_session_id: str, boundary_seq: Optional[int] = None) -> "SessionEventLog":
+        """从本会话分叉出新会话（对齐 harness SessionStore.fork）
+
+        - 复制本会话到 boundary_seq（含）为止的事件作为种子（父历史）
+        - 目标文件 = session/created（血缘头）→ 父事件 → session/end-seed（种子结束标记）
+        - 血缘信息供恢复/回放区分「父历史」与「子工作」（seed_info()）
+
+        Args:
+            new_session_id: 新会话 ID（必须未存在）
+            boundary_seq:   分叉边界（复制到该 seq；None = 全部）
+
+        Returns:
+            新会话的 SessionEventLog
+        """
+        target_path = self._path.parent / f"{new_session_id}.jsonl"
+        if target_path.exists():
+            raise ValueError(f"目标会话已存在: {new_session_id}")
+
+        seed_events = list(self.iter_events())
+        if boundary_seq is not None:
+            seed_events = [e for e in seed_events if e.get("seq", 0) <= boundary_seq]
+
+        with open(target_path, "w", encoding="utf-8") as f:
+            # 血缘种子头（seq=0，不参与正常事件序列）
+            f.write(json.dumps({
+                "seq": 0,
+                "ts": datetime.now().isoformat(),
+                "type": EventType.SESSION_CREATED,
+                "data": {
+                    "session_id": new_session_id,
+                    "parent_session": self._session_id,
+                    "boundary_seq": boundary_seq,
+                    "seed_length": len(seed_events),
+                },
+            }, ensure_ascii=False) + "\n")
+            # 复制父事件（原样保留 seq 与内容）
+            for e in seed_events:
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+            # 种子结束标记（seq 续接父事件末尾）
+            f.write(json.dumps({
+                "seq": (seed_events[-1].get("seq", 0) + 1) if seed_events else 1,
+                "ts": datetime.now().isoformat(),
+                "type": EventType.SESSION_END_SEED,
+                "data": {"seed_length": len(seed_events)},
+            }, ensure_ascii=False) + "\n")
+
+        return SessionEventLog(target_path, new_session_id)
+
+    def seed_info(self) -> Dict[str, Any]:
+        """血缘信息（fork/resume 元数据，派生自首事件 session/created）
+
+        Returns:
+            {session_id, parent_session, boundary_seq, seed_length, forked}
+        """
+        info: Dict[str, Any] = {
+            "session_id": self._session_id,
+            "parent_session": None,
+            "boundary_seq": None,
+            "seed_length": 0,
+            "forked": False,
+        }
+        try:
+            first = next(self.iter_events(), None)
+            if first and first.get("type") == EventType.SESSION_CREATED:
+                d = first.get("data", {})
+                info["parent_session"] = d.get("parent_session")
+                info["boundary_seq"] = d.get("boundary_seq")
+                info["seed_length"] = d.get("seed_length", 0)
+                info["forked"] = bool(d.get("parent_session"))
+        except Exception:
+            pass
+        return info
+
+    def repair_interrupted_events(self) -> List[int]:
+        """崩溃修复：为未闭合的 turn/step/工具调用合成 closers
+
+        对齐 harness interruptedTurnClosers：
+        - 只追加合成事件，不改写既有记录（append-only 原则）
+        - 幂等：修复后尾部闭合（末事件 turn/end），再次调用无操作
+        - 恢复码：TOOL_OUTCOME_UNKNOWN（进程中断，工具结果未知）
+
+        Returns:
+            追加的 closer seq 列表（空 = 无需要修复）
+        """
+        events = list(self.iter_events())
+        if not events:
+            return []
+        if events[-1].get("type") == EventType.TURN_END:
+            return []
+
+        # 状态机：追踪 open turn / open step / 未配对 tool call
+        open_turn = False
+        open_step = False
+        pending_tool: Optional[str] = None
+        for e in events:
+            t = e.get("type")
+            if t == EventType.TURN_START:
+                open_turn = True
+            elif t == EventType.TURN_END:
+                open_turn = False
+            elif t == EventType.STEP_START:
+                open_step = True
+            elif t == EventType.STEP_END:
+                open_step = False
+            elif t == EventType.TOOL_CALL:
+                pending_tool = e.get("data", {}).get("name")
+            elif t == EventType.TOOL_RESULT:
+                pending_tool = None
+
+        added: List[int] = []
+        if pending_tool:
+            added.append(self.record_tool_result(
+                tool_name=pending_tool,
+                success=False,
+                error="TOOL_OUTCOME_UNKNOWN（进程中断，工具结果未知）",
+            ))
+        if open_step:
+            added.append(self.record_step("end"))
+        if open_turn:
+            added.append(self.record_turn_end(
+                status="interrupted",
+                final_output="（进程中断，本轮未正常完成）",
+            ))
+        return added
 
     # ── 读取 ──
 
@@ -460,8 +638,17 @@ def open_session_event_log(project_path: Path, session_id: str) -> SessionEventL
     """按项目 + 会话打开（或创建）事件流
 
     路径：{project_path}/.novelai/agent/events/{session_id}.jsonl
+    打开时自动执行崩溃修复（对齐 harness Session.fromRestore）：
+    检测未闭合的 turn/step/工具调用并合成 closers，保证回放合法。
     """
     from app.services.summary.storage_config import StorageConfig
     events_dir = StorageConfig.get_project_storage_dir(project_path) / "agent" / "events"
     events_dir.mkdir(parents=True, exist_ok=True)
-    return SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)
+    log = SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)
+    try:
+        repaired = log.repair_interrupted_events()
+        if repaired:
+            logger.warning(f"🩹 会话 {session_id} 事件流修复未闭合轮次: {repaired}")
+    except Exception as e:
+        logger.warning(f"事件流崩溃修复失败: {e}")
+    return log

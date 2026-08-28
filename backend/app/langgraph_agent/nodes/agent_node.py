@@ -6,17 +6,14 @@
 - System Prompt 中已注入项目上下文，无需预填充
 """
 import json
-import time
 import asyncio
 from typing import Dict, Any, Optional, List
 
 import httpx
 
 from app.llm.factory import get_llm_provider
-from app.llm.base import Message
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model
-from app.tools.registry import get_tool_registry
 from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import (
     compact_or_handoff,
@@ -26,6 +23,8 @@ from app.langgraph_agent.message_compactor import (
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.event_log import set_current_event_log
 from app.tools.loop_guard import set_current_guard, LoopGuardState
+from app.langgraph_agent.tool_schemas import get_tool_schemas
+from app.langgraph_agent.tool_runner import sanitize_messages_for_api
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -65,7 +64,32 @@ def _build_dynamic_context(state: AgentState) -> str:
         state=state,
         optional_sections=optional,
     )
-    return context_text if context_text else ""
+    context_text = context_text or ""
+
+    # 📌 外部环境变化（对齐 harness file-change notice）：WatchService 检测到的
+    # 章节/追踪/世界观变化注入下一轮上下文，让 agent 主动感知外部修改。
+    try:
+        from app.langgraph_agent.notices import (
+            mark_consumed,
+            read_unconsumed_notices,
+            render_notices,
+        )
+        from app.services.project.project_context import project_context
+
+        project = project_context.get_project_path()
+        if project is not None:
+            records = read_unconsumed_notices(project)
+            if records:
+                notice_text = render_notices(records)
+                if context_text:
+                    context_text += "\n\n" + notice_text
+                else:
+                    context_text = notice_text
+                mark_consumed(project, records[-1]["seq"])
+    except Exception:  # noqa: BLE001
+        pass  # notice 注入失败不影响主流程
+
+    return context_text
 
 
 def _build_system_prompt(state: AgentState) -> str:
@@ -134,109 +158,12 @@ def _fallback_system_prompt(state: AgentState) -> str:
     return static
 
 
-def _tools_to_openai_schema() -> list:
-    """将已注册的工具转为 OpenAI function calling schema
-
-    🔥 注册表即事实源：直接遍历 registry.list_tools()，不再硬编码工具白名单。
-    新增工具经 loader.auto_load_tools() 注册后自动暴露给 LLM，无需改动本文件。
-    """
-    registry = get_tool_registry()
-    return [tool.to_schema() for tool in registry.list_tools() if tool.function]
-
-
-def _tools_signature(registry) -> str:
-    """工具集签名：工具名/描述/参数任一变化都会改变签名（用于缓存失效判断）"""
-    import hashlib
-    parts = [
-        f"{t.name}|{t.description}|"
-        f"{','.join(f'{p.name}:{p.type.value}:{p.required}' for p in t.parameters)}"
-        for t in registry.list_tools()
-    ]
-    return hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()
-
-
-# 🔥 Prompt Caching: 工具 Schema 预计算（静态时每次请求完全相同，命中前缀缓存）。
-# 注册表变化（新增/修改工具）时签名失效自动重建，兼顾缓存收益与动态扩展。
-_TOOL_SCHEMA_CACHE: Dict[str, Any] = {"signature": None, "schemas": []}
-
-def _get_tool_schemas() -> list:
-    """获取工具 Schema（签名缓存：注册表变化时自动重建）"""
-    registry = get_tool_registry()
-    sig = _tools_signature(registry)
-    cache = _TOOL_SCHEMA_CACHE
-    if cache["signature"] != sig or not cache["schemas"]:
-        cache["signature"] = sig
-        cache["schemas"] = _tools_to_openai_schema()
-        logger.info(f"🔧 工具 Schema 已构建: {len(cache['schemas'])} 个工具")
-    return cache["schemas"]
-
-
-def _sanitize_messages_for_api(messages: List[Any]) -> List[Any]:
-    """清理消息链中的非法条目，防 DeepSeek 400（孤儿 tool 消息 / 空 tool_call_id / 未配对 tool_calls）
-
-    DeepSeek 严格要求：
-    1. role=tool 消息的 tool_call_id 必须非空且匹配链内某条 assistant 声明的 tool_calls id
-    2. assistant 声明 tool_calls 后必须紧跟对应的 tool 响应消息（不允许插入其他角色）
-    3. tool_call_id 不允许为空字符串
-
-    以下场景会产生非法条目，导致下一轮调用 400：
-    1. 流式解析时 tool_call 的 id 缺失（DeepSeek 某些响应首 chunk 不带 id）
-    2. 从 content 恢复 fake tool_calls 后 id 与结构化声明不一致
-    3. 取消/中断后 assistant tool_calls 未被工具响应
-    4. L1 滑出切断了工具轮次（assistant 被驱逐但 tool 消息残留）
-
-    三遍扫描：声明登记 → 过滤孤儿 tool 消息 → 剥离 assistant 中无法配对的 tool_calls。
-    """
-    def _role(m):
-        return m.get("role", "") if isinstance(m, dict) else getattr(m, "role", "")
-
-    def _tool_calls(m):
-        return m.get("tool_calls") if isinstance(m, dict) else getattr(m, "tool_calls", None)
-
-    def _tc_id(tc):
-        return tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", "")
-
-    # Pass 1: 收集所有 assistant 声明的非空 tool_call id
-    declared_ids: set = set()
-    for m in messages:
-        if _role(m) == "assistant":
-            for tc in (_tool_calls(m) or []):
-                cid = _tc_id(tc)
-                if cid:
-                    declared_ids.add(cid)
-
-    # Pass 2: 过滤 tool 消息（仅保留 id 非空且被声明过的）
-    kept_tool_ids: set = set()
-    sanitized: List[Any] = []
-    for m in messages:
-        if _role(m) == "tool":
-            tc_id = m.get("tool_call_id", "") if isinstance(m, dict) else getattr(m, "tool_call_id", "")
-            if tc_id and tc_id in declared_ids:
-                kept_tool_ids.add(tc_id)
-                sanitized.append(m)
-            else:
-                logger.warning(f"🧹 清理孤儿 tool 消息: tool_call_id={tc_id!r}（防 DeepSeek 400）")
-        else:
-            sanitized.append(m)
-
-    # Pass 3: 剥离 assistant 中无法配对的 tool_calls（空 id / 无 tool 响应 → 降为纯文本）
-    changed = len(sanitized) != len(messages)
-    for i, m in enumerate(sanitized):
-        if _role(m) != "assistant":
-            continue
-        tcs = _tool_calls(m)
-        if not tcs:
-            continue
-        valid_tcs = [tc for tc in tcs if _tc_id(tc) and _tc_id(tc) in kept_tool_ids]
-        if len(valid_tcs) != len(tcs):
-            changed = True
-            if valid_tcs:
-                m["tool_calls"] = valid_tcs
-            else:
-                m.pop("tool_calls", None)  # 降为纯文本 assistant 消息
-    if changed:
-        logger.warning(f"🧹 消息链已净化: {len(messages)} → {len(sanitized)} 条")
-    return sanitized
+# ═══════════════════════════════════════════════════════════
+# 工具 Schema / 执行 / 消息净化已迁移（2026 重构）：
+#   - app.langgraph_agent.tool_schemas  → get_tool_schemas（签名缓存 + Skill 过滤）
+#   - app.langgraph_agent.tool_runner   → execute_tool / sanitize_messages_for_api
+# agent_node 仅从两模块导入使用，保持核心执行链单一职责。
+# ═══════════════════════════════════════════════════════════
 
 
 def _get_session_event_log(session_id: str):
@@ -262,99 +189,12 @@ def _get_session_event_log(session_id: str):
 async def _execute_tool(tool_name: str, arguments: dict) -> str:
     """执行工具并返回格式化结果
 
-    🔥 统一走 registry.execute()：恢复审批检查 + 工具执行追踪（tracing）。
-    之前直接 tool.execute() 绕过了 registry 的审批/追踪层，导致
-    approval_required 与工具执行统计失效。
+    🔥 已迁移到 app.langgraph_agent.tool_runner.execute_tool（统一执行入口，
+    含审批/追踪/E3 Skill 过滤）。此处保留薄包装避免散落调用点重复 import。
     """
-    registry = get_tool_registry()
-    if not registry.get(tool_name):
-        available = ", ".join(sorted(t.name for t in registry.list_tools()))
-        return f"错误: 工具 '{tool_name}' 不存在，可用工具: [{available}]"
+    from app.langgraph_agent.tool_runner import execute_tool as _run
 
-    try:
-        result = await registry.execute(tool_name, arguments)
-
-        # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
-        if not result.success:
-            from app.tools.base import ErrorCode
-            code_hint = {
-                "NOT_FOUND": "（资源不存在）",
-                "INVALID_INPUT": "（参数无效）",
-                "PERMISSION_DENIED": "（无权限）",
-                "CONFLICT": "（状态冲突）",
-                "TIMEOUT": "（超时）",
-                "PROJECT_CLOSED": "（未打开项目）",
-            }
-            hint = code_hint.get(result.error_code.value, "")
-            return f"错误: {result.error}{hint}"
-
-        lines = [result.message or ""]
-
-        # 🔥 2026 最佳实践：数据分级标签
-        grade_tag = {
-            "fresh": "",
-            "cached": " [缓存]",
-            "estimated": " [估算]",
-            "stale": " [⚠️ 过时]",
-            "empty": " [空]",
-        }.get(result.grade.value, "")
-
-        if grade_tag and not lines[0].endswith(grade_tag):
-            lines[0] = lines[0] + grade_tag
-
-        data = result.data or {}
-
-        # 🔥 结构化 matches（grep/glob 等返回的详细匹配结果）
-        # 校验：有 output_schema 的工具 data 结构一定正确
-        if isinstance(data, dict):
-            matches = data.get("matches")
-            if matches and isinstance(matches, list) and len(matches) > 0:
-                lines.append("")
-                for i, m in enumerate(matches[:20]):
-                    if isinstance(m, dict):
-                        parts = []
-                        if m.get("file"):
-                            parts.append(m["file"])
-                        if m.get("line"):
-                            parts.append(f"L{m['line']}")
-                        header = ":".join(parts) if parts else f"#{i+1}"
-                        lines.append(f"  {header}: {m.get('content', '')}")
-                    else:
-                        lines.append(f"  [{i+1}] {m}")
-
-            # 🔥 结构化 results（search 工具返回的结果列表）
-            search_results = data.get("results")
-            if search_results and isinstance(search_results, list) and len(search_results) > 0:
-                _apply_result_grading(search_results)
-                lines.append("")
-                for i, r in enumerate(search_results[:10]):
-                    if isinstance(r, dict):
-                        title = r.get("title", r.get("text", ""))
-                        score = r.get("score", "")
-                        grade_tag_local = f" {r.get('grade_label', '')}" if r.get('grade_label') else ""
-                        lines.append(f"  [{i+1}] {title} (相关度: {score}){grade_tag_local}")
-                    else:
-                        lines.append(f"  [{i+1}] {r}")
-
-            content = data.get("content", "")
-            if content and isinstance(content, str) and content.strip():
-                clen = len(content)
-                # 🔥 完整透传：正常章节（≤8000 字符）不截断，完整进入对话历史。
-                # 历史中的原文信息完整 → LLM 可直接复用（配合 [历史复用] 规则），
-                # 减少重复读取。仅超大内容对称截断兜底，防止单条消息过大。
-                if clen > 8000:
-                    half = 4000
-                    head = content[:half]
-                    tail = content[-half:]
-                    lines.append(
-                        f"{head}\n\n... [中间省略 {clen - 8000} 字符] ...\n\n{tail}"
-                    )
-                else:
-                    lines.append(content)
-
-        return "\n".join(lines)
-    except Exception as e:
-        return f"工具执行异常: {e}"
+    return await _run(tool_name, arguments)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -460,24 +300,6 @@ def _extract_phase_conclusion(content: str) -> str:
     # 去掉【】与冒号等装饰符
     tail = tail.lstrip("【】:：。 ").strip()
     return tail
-
-
-def _apply_result_grading(results: list) -> None:
-    """对搜索结果按时间距离标注使用建议（三段分级）"""
-    try:
-        from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters
-        from app.services.search.search_result_grader import grade_search_results
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            return
-        current = get_total_chapters(project_path)
-        if current <= 0:
-            return
-        grade_search_results(results, current)
-    except Exception:
-        pass
 
 
 def _is_substantive(text: str) -> bool:
@@ -765,7 +587,21 @@ async def agent_node(state: AgentState, runtime,
     )
 
     # 🔥 使用预计算的静态工具 Schema（与 static system 一样进缓存）
-    tool_schemas = _get_tool_schemas()
+    tool_schemas = get_tool_schemas()
+
+    # 🔥 跨轮目标注入（对齐 harness goal）：从事件流 fold 出 active goal，
+    # 作为动态上下文追加（位于 🔴 当前指令之前，不破坏 system+history 前缀缓存）。
+    try:
+        from app.langgraph_agent.goal import get_active_goal, goal_to_prompt
+        active_goal = get_active_goal(event_log)
+        if active_goal:
+            messages = messages[:-1] + [
+                {"role": "user", "content": f"## 当前目标\n{goal_to_prompt(active_goal)}"},
+                messages[-1],
+            ]
+            logger.info(f"🎯 注入跨轮目标: {active_goal.title[:40]}")
+    except Exception as e:
+        logger.debug(f"目标注入失败: {e}")
 
     # 🔥 消息链下沉：MessageStore 统一管理（统一 dict + 配对原子化，防链断裂）。
     # 循环内不再散落 append，链完整性由 store 的原子方法保证。
@@ -805,7 +641,7 @@ async def agent_node(state: AgentState, runtime,
             messages, model, user_input, baseline_msg_count=api_baseline_msg_count
         )
         # 🔥 消息链合法性防御：清理孤儿 tool / 空 tool_call_id / 未配对 tool_calls（防 DeepSeek 400）
-        messages = _sanitize_messages_for_api(messages)
+        messages = sanitize_messages_for_api(messages)
         # 压缩 / 净化结果回写 → store 始终持有"当前链"
         store.reset(messages)
         if was_handoff:
