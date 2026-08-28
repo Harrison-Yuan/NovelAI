@@ -135,6 +135,16 @@ export const projectApi = {
         return response.data
     },
 
+    /**
+     * 获取章节某版本相对上一版本的增量差异（unified diff）
+     */
+    getChapterVersionDiff: async (chapterId: string, version: number) => {
+        const response = await apiClient.get('/api/project/chapter/version-diff', {
+            params: { chapter_id: chapterId, version }
+        })
+        return response.data
+    },
+
     // ==================== 全局索引进度（SSE） ====================
 
     /**

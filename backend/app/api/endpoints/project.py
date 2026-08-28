@@ -621,6 +621,47 @@ async def get_chapter_version_content(chapter_id: str, version: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/chapter/version-diff")
+async def get_chapter_version_diff(chapter_id: str, version: int):
+    """
+    获取章节某版本相对上一版本的增量差异（R3 消费端：unified diff）
+
+    Args:
+        chapter_id: 章节ID
+        version: 版本号
+
+    Returns:
+        diff 文本（unified diff 格式）
+        - version=1 或无 patch → diff 为空串、present=False
+        - 版本不存在 → 404
+    """
+    try:
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开项目")
+
+        project_path = project_context.get_project_path()
+        if not project_path:
+            raise HTTPException(status_code=400, detail="项目路径无效")
+
+        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+        version_mgr = ChapterVersionManager(project_path)
+
+        result = version_mgr.read_diff(chapter_id, version)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"版本 v{version} 不存在")
+
+        return {
+            "success": True,
+            "chapter_id": chapter_id,
+            **result,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取版本差异失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 class SaveChapterRequest(BaseModel):
     """保存章节请求"""

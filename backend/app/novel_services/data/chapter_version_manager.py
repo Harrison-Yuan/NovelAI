@@ -15,7 +15,7 @@
 import json
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Dict
 
 from app.services.summary.storage_config import StorageConfig
 from app.core.logging_config import get_logger
@@ -184,6 +184,40 @@ class ChapterVersionManager:
             return None
         
         return version_path.read_text(encoding="utf-8")
+    
+    def read_diff(self, chapter_id: str, version: int) -> Optional[Dict]:
+        """读取某版本相对上一版本的增量差异（R3 消费端：统一入口读 .patch）
+
+        Args:
+            chapter_id: 章节ID
+            version: 版本号
+
+        Returns:
+            {"diff": str, "version": int, "from_version": int|None, "present": bool}
+            - version=1 或该版本无 patch → diff 为空串、from_version=None
+            - 版本不存在 → None
+        """
+        manifest = self._load_manifest(chapter_id)
+        versions = manifest.get("versions", [])
+        target = next((v for v in versions if v["version"] == version), None)
+        if target is None:
+            return None
+
+        from_version = version - 1 if version > 1 else None
+        patch = target.get("patch")
+        if not patch:
+            return {"diff": "", "version": version, "from_version": from_version, "present": False}
+
+        patch_path = self._get_chapter_dir(chapter_id) / patch
+        if not patch_path.exists():
+            return {"diff": "", "version": version, "from_version": from_version, "present": False}
+
+        return {
+            "diff": patch_path.read_text(encoding="utf-8"),
+            "version": version,
+            "from_version": from_version,
+            "present": True,
+        }
     
     def get_latest_version(self, chapter_id: str) -> Optional[int]:
         """获取最新版本号"""
