@@ -74,15 +74,21 @@ async def _chapter_audit(task, payload: Dict[str, Any]) -> Dict[str, Any]:
         if (i % 5) == 0:
             await asyncio.sleep(0)  # 让出事件循环
 
-    # 报告落盘（项目级，与任务状态文件同目录）
-    report = proj / ".novelai" / "agent" / "jobs" / f"chapter_audit_{task.task_id}.json"
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
+    # 报告落盘（权限/只读等失败不影响任务结果，仅记录）
+    report: Optional[str] = None
+    try:
+        report_path = proj / ".novelai" / "agent" / "jobs" / f"chapter_audit_{task.task_id}.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
+        report = str(report_path.relative_to(proj))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"章节盘点报告落盘失败（不影响任务结果）: {e}")
 
-    await task_manager.update_progress(
-        task.task_id, 100, f"盘点完成：共 {total} 章（报告: {report.relative_to(proj)}）"
-    )
-    return {"report": str(report.relative_to(proj)), **stats}
+    msg = f"盘点完成：共 {total} 章"
+    if report:
+        msg += f"（报告: {report}）"
+    await task_manager.update_progress(task.task_id, 100, msg)
+    return {"report": report, **stats}
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -254,15 +254,6 @@ def create_app() -> FastAPI:
             register_job_handlers()
         except Exception as e:
             logger.warning(f"⚠️ jobs 业务任务注册失败: {e}")
-
-        # 🔥 临时演示：jobs 任务队列手动验证（验证后删除 app/services/job_demo.py 及本段）
-        try:
-            from app.services.job_demo import register_demo_jobs, submit_demo_jobs
-            register_demo_jobs()
-            submit_demo_jobs()
-            logger.info("🧪 jobs 演示任务已提交（临时，验证后移除）")
-        except Exception as e:
-            logger.warning(f"⚠️ jobs 演示初始化失败: {e}")
         
         logger.info("应用启动完成")
     
