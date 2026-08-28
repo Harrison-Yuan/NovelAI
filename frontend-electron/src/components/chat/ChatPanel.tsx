@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
+import { JobsDialog } from './JobsDialog'
 import type { ChatMessage } from '@/types/chat.types'
 import { getChatHistory, getChatSessions, chatApi, type ChatHistoryMessage } from '@/api/chat.api'
 import {
@@ -20,6 +21,7 @@ import {
   Wand2,
   Users,
   Bug,
+  ListTodo,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
@@ -72,6 +74,7 @@ export function ChatPanel() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
+  const [jobsOpen, setJobsOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
   const {
@@ -393,6 +396,16 @@ export function ChatPanel() {
           >
             <Clock className="h-4 w-4" />
           </Button>
+          {/* 📋 任务队列按钮 */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            title="任务队列（后台长任务进度）"
+            onClick={() => setJobsOpen(true)}
+          >
+            <ListTodo className="h-4 w-4" />
+          </Button>
           {/* 🔧 开发者模式开关 */}
           <Button
             variant="ghost"
@@ -424,6 +437,9 @@ export function ChatPanel() {
         sessionId={currentSessionId}
         onForked={handleSessionChange}
       />
+
+      {/* 📋 任务队列对话框 */}
+      <JobsDialog open={jobsOpen} onOpenChange={setJobsOpen} />
 
       {/* 消息列表 - Cursor 风格 */}
       <div

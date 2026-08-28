@@ -10,7 +10,7 @@
 - **任务注册**：register_job_handler + submit_job（业务层注册 job_type → handler，解耦队列与业务）
 - **手动提交**：create_task(task_name, user_id, task_func, ...) 保留（无类型约束，供简单后台任务）
 
-既有兼容（novel_import 等调用点）：
+既有兼容：
 - task_manager / BackgroundTask / TaskStatus / update_progress / get_task 保持不变
 """
 import asyncio

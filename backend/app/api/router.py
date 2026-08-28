@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.endpoints import (
     users, works, character_relationships,
-    novel_import, auto_detection,
+    auto_detection,
     filesystem, materials, payments, storage, deepseek, conflict_systems, ws_agent, ws_agent_sessions, ws_agent_skills, works_simple, search, name_generator, settings, graph_relationships, graph_maintenance, global_index, global_index_sse, project, task, jobs,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     wechat_login,  # 💬 微信扫码登录
@@ -44,7 +44,6 @@ api_router.include_router(name_generator.router, prefix="/name-generator", tags=
 api_router.include_router(settings.router, tags=["settings"])
 api_router.include_router(character_relationships.router, tags=["character-relationships"])
 api_router.include_router(auto_detection.router, tags=["auto-detection"])
-api_router.include_router(novel_import.router, prefix="/import", tags=["novel-import"])
 api_router.include_router(filesystem.router, prefix="/filesystem", tags=["filesystem"])
 # knowledge_graph.router 已废弃，移至 _deprecated_backup_20260109/
 api_router.include_router(graph_relationships.router, tags=["graph-relationships"])
