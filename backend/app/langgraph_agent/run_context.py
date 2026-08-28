@@ -58,9 +58,10 @@ class AgentRunContext:
             # agent_node / LLM / 工具层通过 contextvar 自动访问
     """
 
-    def __init__(self, session_id: str, project_path: Optional[Path] = None):
+    def __init__(self, session_id: str, project_path: Optional[Path] = None, user_id: Optional[int] = None):
         self.session_id = session_id
         self.project_path = project_path
+        self.user_id = user_id
         self._event_log = None
         self._loop_guard = None
         self._sse_queue = None

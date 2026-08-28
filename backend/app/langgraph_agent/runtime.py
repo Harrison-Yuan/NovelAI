@@ -81,7 +81,11 @@ class AgentRuntime:
         # 会话级 contextvar（event_log / loop_guard / token / sse_queue），
         # 多会话并发各自隔离，退出时自动清理无泄漏。
         project_path = project_context.get_project_path()
-        async with AgentRunContext(session_id=session_id, project_path=project_path) as ctx:
+        async with AgentRunContext(
+            session_id=session_id,
+            project_path=project_path,
+            user_id=int(user_id) if str(user_id).isdigit() else None,
+        ) as ctx:
             sse_queue = ctx.sse_queue
 
             # ── 1. 状态初始化（每轮新建）──

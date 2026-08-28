@@ -247,6 +247,22 @@ def create_app() -> FastAPI:
             logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
         except Exception as e:
             logger.error(f"❌ 工具加载失败: {e}", exc_info=True)
+
+        # 🔥 jobs 业务任务注册（chapter_audit 等 + 完成通知联动）
+        try:
+            from app.services.job_handlers import register_job_handlers
+            register_job_handlers()
+        except Exception as e:
+            logger.warning(f"⚠️ jobs 业务任务注册失败: {e}")
+
+        # 🔥 临时演示：jobs 任务队列手动验证（验证后删除 app/services/job_demo.py 及本段）
+        try:
+            from app.services.job_demo import register_demo_jobs, submit_demo_jobs
+            register_demo_jobs()
+            submit_demo_jobs()
+            logger.info("🧪 jobs 演示任务已提交（临时，验证后移除）")
+        except Exception as e:
+            logger.warning(f"⚠️ jobs 演示初始化失败: {e}")
         
         logger.info("应用启动完成")
     
