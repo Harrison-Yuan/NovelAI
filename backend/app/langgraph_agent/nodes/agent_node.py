@@ -1311,14 +1311,6 @@ async def agent_node(state: AgentState, runtime,
         current_phase="completed",
         progress_percent=100,
         conversation_history=new_history,
-        subagent_results=[{
-            "worker": "Agent",
-            # 只有走主出口收尾才算 success；truncated / failed 都是未完整交付
-            "success": turn_status == "completed",
-            "result": final_output,
-            "tool_calls": tool_calls_made,
-            "summary": final_output[:200],
-        }],
     )
 
 

@@ -672,7 +672,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N2 | 大面积死端点：13 个端点文件全部路由零消费者，另有 9 个文件部分死 | 路由 × 前端调用面交叉审计 | **已清理**：13 个文件整体删除 + 9 个文件修剪死路由 + `router.py` 同步注册；前端侧 `novel.api.ts` 中四条零后端/零调用的封装与 `OutlineTemplates.tsx` 的模板删除死链一并移除。清理后 `api_router` 共 118 条路由 |
 | N3 | `events/{session_id}.jsonl` 只追加、无归档无删除入口 | `event_log.py` 无清理 API | **部分解决**：单会话真删已由 N1 的 `DELETE` 提供；跨会话归档/批量清理仍缺 |
 | N4 | 过期注释：`unified_index_extractor.py` 曾写 `chunk_map`；`agent_node.py` 曾写 `agent_system.yaml`（实为 `.json`） | 全库 Grep 仅此一处 | **已修正** |
-| N5 | `app/tools/permissions.py` 零 importer | 全库无引用 | 暂留，需单独确认是否外部使用 |
+| N5 | Supervisor / 多子图架构的零调用方残留 | `tools/permissions.py` 整文件、`token_budget.py` 各子图 max_tokens（14 函数 + 6 常量）、`llm_config.SUPERVISOR_MODEL`、`CoreState.subagent_results` / `max_iterations`、`state.py` 的 `StateEvent` / `ScratchpadVersion`、`log_utils.summarize_subagent_result`、`ws_agent.get_phase_from_node` / `get_phase_display` | **已清理**：全名复核（含 `tests/`）确认零调用方后删除；`token_budget.py` 由 156 行收敛到 40 行。是否引入 subagent 的决策记录见 `docs/harness-alignment.md` §「决策：不引入 subagent」 |
 | N6 | `writing_rules/*.json` 的 `activation` / `injection` 字段无消费方 | `grep -rn activation app --include='*.py'` 零命中 | 保留作配置面，见 §5.3 |
 | N7 | `E2B 沙箱前检` 只存在于 `registry.py:13` 的注释设想 | 无对应实现 | 属未开工项，不算缺陷 |
 | N8 | 工具审批未生效：`approval_required` 无读取方，`tools/pre-execute` 接缝生产环境零监听器 | `add_pre_execute_hook` 仅 `tests/test_tool_hooks.py` 调用 | 待实现（`web_fetch` 的描述与 System Prompt 都承诺"需审批"，实际直接执行）。`tests/test_tool_hooks.py` 7 项目前失败即此缺口的表现 |

@@ -107,9 +107,7 @@ class AgentRuntime:
                 user_id=user_id,
                 session_id=session_id,
                 context=novel_context,
-                max_iterations=10,
             )
-            state["core"]["current_phase"] = "routing"
             state["core"]["progress_percent"] = 0
             state["core"]["awaiting_input"] = False
             state["core"]["session_id"] = session_id

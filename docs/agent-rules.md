@@ -76,6 +76,12 @@ resolved = _resolve_safe_path(project_path, file_path)   # 越界（../ 穿越�
 当前架构是**单核工具循环**：无 intent_router、无 Supervisor、无 Worker 子图。
 LLM 在同一个循环里自主决定调用哪个工具、按什么顺序调用。
 
+> **已否决：引入 subagent / 恢复多子图。** 本项目实现过 Supervisor + Worker 并主动删除，
+> 删除理由（上下文割裂、路由开销、决策不透明）至今成立。完整论证、量化对照与
+> 「什么条件下应重新评估」见 [`harness-alignment.md`](./harness-alignment.md) §「决策：不引入 subagent」。
+> 新增能力请先走那条判断。当时遗留的零调用方脚手架（`permissions.py`、`CoreState.subagent_results`
+> 等）已一并删除，代码里**不存在**任何子图地基。
+
 ```
 用户输入 → agent_node: for round in range(MAX_TOOL_ROUNDS)
                              ├─ LLM 流式 + tool_calls
@@ -143,8 +149,9 @@ L1 工作台保留最近轮次的完整 tool_call/result → 滑出轮次交 Fla
 `mutate` 类工具（`write_file`、`edit_file`、`json_edit`、`update_story_state`、
 `submit_job`）默认 `risk_level=medium`。
 
-> 历史遗留：`app/tools/permissions.py` 的 `WorkerRole` 白名单是 Supervisor 架构
-> 残留，当前无任何模块导入它，也不再参与决策。请勿在新代码中引用。
+> 历史上的 `app/tools/permissions.py`（`WorkerRole` 工具白名单）是 Supervisor 架构残留，
+> 长期零 importer，已随多子图遗产一并删除。工具可见性现在的唯一事实源是
+> 能力包开关（`tools/skills.py` + `.novelai/agent/skills.json`），不存在第二套白名单。
 
 ---
 

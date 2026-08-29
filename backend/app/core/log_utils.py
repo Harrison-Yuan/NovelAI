@@ -157,54 +157,6 @@ def summarize_tool_result(result: Dict[str, Any]) -> str:
     return f"{status} {tool_name}: {data_summary} | {obs_summary}"
 
 
-def summarize_subagent_result(result: Dict[str, Any]) -> str:
-    """
-    Subagent 结果摘要
-    
-    Args:
-        result: Subagent 执行结果
-        
-    Returns:
-        摘要字符串
-    """
-    step_type = result.get("type", "unknown")
-    success = result.get("success", False)
-    status = "✅" if success else "❌"
-    
-    # 提取关键信息
-    reasoning = result.get("reasoning", "")
-    error = result.get("error")
-    
-    # 结果数据摘要
-    result_data = result.get("result", {})
-    if isinstance(result_data, dict):
-        if "query_results" in result_data:
-            query_count = len(result_data.get("query_results", []))
-            success_count = sum(1 for q in result_data.get("query_results", []) if q.get("success"))
-            data_summary = f"{success_count}/{query_count}个查询成功"
-        elif "draft_text" in result_data:
-            draft_len = len(str(result_data.get("draft_text", "")))
-            data_summary = f"生成{draft_len}字"
-        elif "polished_text" in result_data:
-            polished_len = len(str(result_data.get("polished_text", "")))
-            data_summary = f"润色{polished_len}字"
-        elif "chapter_outlines" in result_data:
-            outline_count = len(result_data.get("chapter_outlines", []))
-            data_summary = f"{outline_count}个大纲"
-        else:
-            data_summary = f"{len(result_data)}个字段"
-    else:
-        data_summary = summarize_value(result_data, 100)
-    
-    # 推理摘要
-    reasoning_summary = truncate_string(reasoning, 100) if reasoning else "无"
-    
-    if error:
-        return f"{status} {step_type}: 失败 - {truncate_string(str(error), 100)}"
-    else:
-        return f"{status} {step_type}: {data_summary} | {reasoning_summary}"
-
-
 def summarize_state(state: Dict[str, Any]) -> str:
     """
     状态摘要

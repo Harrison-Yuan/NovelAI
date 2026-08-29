@@ -24,8 +24,7 @@ class LLMConfig:
 
     DEFAULT_MODEL: LLMModel = "deepseek-v4-flash"
 
-    # 🔥 模型分层：Supervisor 用强推理模型，Worker 用性价比模型
-    SUPERVISOR_MODEL: LLMModel = "deepseek-v4-pro"    # 路由决策 → 需要全局理解能力
+    # 🔥 Agent 统一用性价比模型：单核循环不做意图路由，完整对话历史让 LLM 自主判断任务
     WORKER_MODEL: LLMModel = "deepseek-v4-flash"       # 内容生成/检索 → 量大需要便宜
 
     # 模型映射：前端模型名 → 实际模型配置
@@ -158,15 +157,6 @@ class LLMConfig:
             + output_tokens * output_price
         ) / 1_000_000
         return round(cost, 4)
-
-    @classmethod
-    def get_supervisor_context_budget(cls, model: str | None = None) -> int:
-        """
-        获取 Supervisor 上下文预算（模型 context 的 50%，上限 128K）
-        用于 context_budget_monitor 的 AutoCompact 阈值计算
-        """
-        raw = int(cls.get_context_length(model) * 0.5)
-        return min(raw, 128_000)
 
     @classmethod
     def is_model_available(cls, model: str) -> bool:

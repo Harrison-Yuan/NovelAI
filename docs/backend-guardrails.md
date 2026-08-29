@@ -407,7 +407,7 @@ word_count_tool = Tool(
 | `tools_center.py` | 工具唯一注册路径是模块级 `xxx_tool = Tool(...)`，由 `app/tools/loader.auto_load_tools()` 递归扫描注册 |
 | `@tool` 装饰器 / `app/tools/decorators.py` | 不存在，无装饰器机制 |
 | `validate_tool_contracts()` | 从未实现；工具一致性由下面的实跑校验替代 |
-| Supervisor / intent_router / Worker 子图 | 工具循环是 `nodes/agent_node.py` 的单核循环；`app/tools/permissions.py` 是该阶段遗留死模块 |
+| Supervisor / intent_router / Worker 子图 | 工具循环是 `nodes/agent_node.py` 的单核循环。该阶段残留的 `app/tools/permissions.py`、`token_budget` 的各子图 max_tokens、`SUPERVISOR_MODEL`、`CoreState.subagent_results` 已因零调用方全部删除；重新评估 subagent 的前提见 [`harness-alignment.md`](./harness-alignment.md) |
 | LangGraph `interrupt()` | 需要确认时 LLM 直接把问题作为本轮回答输出，见 [`agent-rules.md`](./agent-rules.md) §人机确认 |
 | `SqliteCheckpointer` / `checkpoints.db` | 会话状态由 `.novelai/agent/events/*.jsonl` 事件流承载 |
 | LanceDB | 向量检索当前为 FAISS（`app/services/search/faiss_local_search.py`） |

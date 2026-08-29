@@ -2,7 +2,6 @@
 
 from typing import List, Dict, Any, Optional, TypedDict
 from pydantic import BaseModel, Field
-from app.langgraph_agent.token_budget import SUPERVISOR_MAX_ITERATIONS
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -51,23 +50,6 @@ class EphemeralState(TypedDict, total=False):
     output_buffer: List[str]  # 输出缓冲区
 
 
-class StateEvent(TypedDict, total=False):
-    """状态变更事件（用于事件溯源）"""
-    event_id: str
-    event_type: str  # phase_changed, worker_started, scratchpad_updated, etc.
-    timestamp: str
-    data: Dict[str, Any]
-
-
-class ScratchpadVersion(TypedDict, total=False):
-    """Scratchpad 版本"""
-    version: int
-    content: str
-    created_at: str
-    created_by: str  # worker name
-    word_count: int
-
-
 class CoreState(TypedDict, total=False):
     """
     L1+L2: 核心状态 - 会话状态 + 任务元数据（持久化到 Checkpoint）
@@ -92,7 +74,6 @@ class CoreState(TypedDict, total=False):
 
     # 控制
     iteration: int  # 统一的迭代计数
-    max_iterations: int
     status: str  # running, completed, failed
     error: Optional[str]
 
@@ -115,9 +96,6 @@ class CoreState(TypedDict, total=False):
 
     # ==================== 事件溯源（轻量级）====================
     # 已废弃：事件溯源随 SqliteCheckpointer 退役移除（无消费方）
-
-    # ==================== 结果记录 ====================
-    subagent_results: List[Dict[str, Any]]  # 本轮执行结果摘要（跨会话记忆/快照使用）
 
 
 class HistoricalState(TypedDict, total=False):
@@ -202,7 +180,6 @@ def create_initial_state(
     user_id: str,  # 6位UUID字符串
     session_id: str,
     context: Optional[NovelContext] = None,
-    max_iterations: int = SUPERVISOR_MAX_ITERATIONS
 ) -> AgentState:
     """
     创建初始状态
@@ -212,7 +189,6 @@ def create_initial_state(
         user_id: 用户ID
         session_id: 会话ID
         context: 小说上下文
-        max_iterations: 最大迭代次数
         
     Returns:
         初始化的 AgentState
@@ -246,7 +222,6 @@ def create_initial_state(
 
             # 控制
             iteration=0,
-            max_iterations=max_iterations,
             status="running",
             error=None,
 
@@ -266,9 +241,6 @@ def create_initial_state(
             new_foreshadowing=[],
             unresolved_conflict="",
             character_hidden_state="",
-
-            # 结果记录（跨会话记忆/快照使用）
-            subagent_results=[],
         ),
         metrics=MetricsState(
             # 性能指标

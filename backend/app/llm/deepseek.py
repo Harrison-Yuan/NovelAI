@@ -151,7 +151,7 @@ class DeepSeekProvider(LLMProvider):
             logger.info(f"🔧 携带 {len(tools)} 个工具定义")
         
         # 调用 API
-        # 🔥 修复：增加超时时间，特别是对于大上下文场景（如 Supervisor 决策）
+        # 🔥 修复：增加超时时间，特别是对于大上下文场景（如长正文创作轮）
         estimated_time = max(max_tokens / 1000 * 20, 120)  # 至少 120 秒
         timeout_seconds = min(estimated_time, 600)  # 最多 10 分钟
         

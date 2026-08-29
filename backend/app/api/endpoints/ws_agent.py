@@ -152,38 +152,6 @@ def sanitize_for_json(data: Any) -> Any:
         return str(data)
 
 
-def get_phase_from_node(node_name: str) -> str:
-    """根据节点名称获取阶段"""
-    phase_mapping = {
-        "supervisor": "routing",
-        "ghostwriter": "writing",
-        "architect": "planning",
-        "polisher": "polishing",
-        "lore_keeper": "researching",
-        "human_review": "reviewing",
-        "applier": "applying",
-        "output": "outputting"
-    }
-    return phase_mapping.get(node_name, "executing")
-
-
-def get_phase_display(phase: str) -> str:
-    """获取阶段的显示名称"""
-    display_mapping = {
-        "routing": "🔀 路由中",
-        "writing": "✍️ 创作中",
-        "planning": "📋 规划中",
-        "polishing": "✨ 润色中",
-        "researching": "📚 查询设定",
-        "reviewing": "👀 等待审核",
-        "applying": "💾 应用更改",
-        "outputting": "📤 输出结果",
-        "executing": "🔧 执行中"
-    }
-    return display_mapping.get(phase, phase)
-
-
-
 # 注册小说工具
 _tools_registered = False
 

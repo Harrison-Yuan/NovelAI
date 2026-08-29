@@ -343,6 +343,71 @@ harness 生产代码从不设置 temperature，可选字段一律「不发而非
 
 ---
 
+## 决策：不引入 subagent（已否决的对齐项）
+
+harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，理由是本项目曾实现等价架构并主动删除。
+
+### 前提事实：这是回头路，不是新路
+
+| 证据 | 位置 |
+|---|---|
+| 「无 intent_router，无 Supervisor，无 Worker 子图」 | `nodes/agent_node.py` 模块 docstring |
+| `nodes/` 目录下只剩 `agent_node.py` 一个文件 | 子图全部已删 |
+| 「SqliteCheckpointer 已退役（supervisor 遗产）」 | `langgraph_agent/runtime.py` |
+| v2 的 Supervisor + Subagents 星形拓扑被列为废弃架构，删除理由含「上下文在多 Agent 间割裂」 | `ARCHITECTURE.md` §1 |
+
+### 当初没删干净的残留（本轮已全部清除）
+
+这些残留构成一个真实风险：让人以为「subagent 已有地基，接上就行」。
+
+| 残留 | 状态（清理前） |
+|---|---|
+| `tools/permissions.py` 整文件（`WorkerRole` / `TOOL_PERMISSIONS` / `get_allowed_tools`） | 零 importer —— 它正是 harness `toolFilter` + `tools.restrict()` 的对应物 |
+| `token_budget.py` 的 `get_supervisor_budget` / `supervisor_*_max_tokens` / `ghostwriter_*` / `architect_*` / `polisher_*` / `lorekeeper_*` 共 14 个函数 + 6 个常量 | 全部只有定义行 |
+| `llm_config.SUPERVISOR_MODEL` / `get_supervisor_context_budget` | 零调用；后者 docstring 还指向不存在的 `context_budget_monitor` |
+| `log_utils.summarize_subagent_result` | 零调用 |
+| `CoreState.subagent_results` / `max_iterations` | 只写不读 |
+| `state.py` 的 `StateEvent` / `ScratchpadVersion` 两个 TypedDict | 零引用，字段全是 `worker_started` / `scratchpad_updated` 时代的产物 |
+| `ws_agent.get_phase_from_node` / `get_phase_display` | 零调用，映射表里全是已删除的节点名 |
+
+### harness 侧的规模与复杂度重心
+
+`packages/subagent/`：11 个包，`src` 11221 行，`tests` 22612 行（src:test ≈ 1:2），11 份 `invariant.ts`。
+复杂度**不在委派本身**：
+
+| 能力 | 实现规模 |
+|---|---|
+| 一次性 spawn（全新上下文，返回 tool result） | `subagent-spawn-in-process/src/index.ts` 100 行 |
+| fork（继承父已完成轮次前缀） | `subagent-fork-in-process/src/index.ts` 131 行 |
+| **可续跑子 agent（continuable）** | `subagent/src/continuation.ts` **1569 行** |
+
+贵的全是「儿子活着时父怎么办」：residency、settlement、FIFO、树级取消（自顶向下停/自底向上放）、冷恢复、descriptor 版本化。
+
+### 不对齐的四条理由
+
+1. **场景反向。** harness 的委派价值主张写进模型可见文案（`tool-subagent/src/index.ts:267-272`）：
+   *"returns its result, **not its intermediate steps**"*。写代码时丢掉中间步骤是优点；
+   网文创作时中间步骤（读了哪段、为什么这么处理）**就是一致性依据**，蒸馏回传恰好丢掉它。
+   harness 自己在子侧提示里也承认这个漏洞（`tool-subagent-report/src/index.ts:57-61`）。
+2. **瓶颈不在此。** 事故会话实测 1M 窗口、缓存命中 90.09%、整 turn 成本 ¥0.0843。
+   真实瓶颈是输出预算配错与退出判定错，已在本轮修掉。
+3. **前置缺失。** harness 把子的审批钉死为 `'never'`（`child-agent.ts:235-240`），前提是审批策略
+   本身是 per-session 折叠的；本项目审批链尚未闭合（N8：`approval_required` 声明了无人读）。
+   另外缺 lineage header（`parentSession` / `delegationDepth` / `seedLength`）与后台 jobs 结算通道。
+4. **一处基座级互斥无法绕开。** harness 主动禁用了 continuable 的 fork
+   （`subagent-fork-in-process/src/index.ts:84-89` TODO + `bundle/base/cordis.patch.yml:361-366`）：
+   子侧注入 `report` 工具与 prompt 段会排在继承历史之前，打掉 fork 赖以成立的 KV-cache 前缀复用。
+
+### 重新评估的触发条件（满足任一即应重启该讨论）
+
+- 需要**并行产出**多章（注意：并行*检索*不算，那由离线 L1/LN 索引抽取链路承担，成本远低于子 agent）
+- 需要把工作进程外隔离（不同作品 / 不同人格 / 不可信插件）
+- 有实测数据显示父上下文的缓存命中率被检索量打下来
+
+届时的第一版应**只做 one-shot spawn，明确不做 continuable**，并先完成第 3 条的两个前置。
+
+---
+
 ## 完成度总览
 
 | 编号 | 基座 | 写入 | 消费 | 缺口 |
