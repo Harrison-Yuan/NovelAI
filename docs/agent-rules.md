@@ -1,0 +1,213 @@
+# Agent 行为规则
+
+> 版本：v3.2
+> 更新时间：2026-08-29
+> 对应实现：`app/langgraph_agent/nodes/agent_node.py`、`app/tools/`
+> 本文写 **Agent 运行时的行为约定**；开发者写代码的分层与契约见 [`backend-guardrails.md`](./backend-guardrails.md)。
+
+## 核心原则
+
+1. **数据来自工具**：所有关于作品的事实必须来自工具返回值，绝不编造。
+2. **项目隔离**：只能操作当前打开的项目，路径一律由 `project_context` 提供。
+3. **最短路径**：核心指标是**轮次数**，不是工具调用数。同层数据一轮并行读完。
+4. **显式收尾**：任务完成由 LLM 调用 `task_done` 结束，不靠轮次耗尽兜底。
+
+---
+
+## 🔒 项目隔离规则
+
+### 强制约束
+
+- ✅ 所有工具都基于 `project_context.get_project_path()` 解析路径
+- ✅ 相对路径以项目根为基准，禁止绝对路径穿越
+- ❌ 禁止访问其他项目的数据
+- ❌ 禁止在未打开项目时执行文件类操作
+
+### 技术实现
+
+每个文件类工具执行前统一取项目路径，再做路径收敛（见 `tools/atomic/file_tools.py`）：
+
+```python
+project_path = _get_project_path()          # 内部判 project_context.is_project_open()
+if not project_path:
+    return ToolResult(success=False, error="未打开任何作品项目")
+
+resolved = _resolve_safe_path(project_path, file_path)   # 越界（../ 穿越）抛错
+```
+
+`ok` / `fail` / `not_found` / `empty_result` 是 `app/tools/base.py` 提供的便捷构造函数，
+新代码优先使用它们而不是手写 `ToolResult(...)` 字面量。注意 `fail` 的第二个位置参数名是 `code`。
+
+> 已知不一致：`ErrorCode.PROJECT_CLOSED` 已在枚举中定义，但 `file_tools.py` 的项目守卫
+> 目前仍返回裸 `ToolResult(success=False, error=...)`，未带 `error_code`。新增工具时请带上。
+
+### refs/ 与 rules/ 只读白名单
+
+后端内置知识库不进入作品目录，通过路径前缀白名单暴露给 Agent（`file_tools.REFS_DIRS`）：
+
+| 前缀 | 实际目录 | 内容 |
+|------|---------|------|
+| `refs/` | `app/langgraph_agent/data/writing_references/` | 写作方法论 Markdown |
+| `rules/` | `app/data/writing_rules/` | 写作规则 JSON |
+
+解析时会 `resolve()` 后校验是否越界，越界一律拒绝。
+
+### 无项目时的回复
+
+```
+💡 请先打开一个作品项目，我才能帮助您进行创作。
+
+您可以：
+1. 在左侧选择一个已有的作品
+2. 创建一个新的作品项目
+```
+
+### 跨项目请求的回复
+
+```
+抱歉，我只能访问当前打开的项目「{当前项目名}」的内容。
+如需查看其他项目，请先在左侧切换到该项目。
+```
+
+---
+
+## ⚙️ 执行模型与安全网
+
+当前架构是**单核工具循环**：无 intent_router、无 Supervisor、无 Worker 子图。
+LLM 在同一个循环里自主决定调用哪个工具、按什么顺序调用。
+
+```
+用户输入 → agent_node: for round in range(MAX_TOOL_ROUNDS)
+                             ├─ LLM 流式 + tool_calls
+                             ├─ 并行执行工具（asyncio.gather）
+                             ├─ 结果回填 messages
+                             └─ task_done / 无工具调用 → 退出
+```
+
+### 循环退出条件（分层）
+
+| 机制 | 阈值 | 定义位置 | 说明 |
+|------|------|---------|------|
+| 正常出口 | — | `task_done` 工具 | 主出口，LLM 显式声明完成 |
+| Token 预算 | 500,000 累计 | `agent_node.TOKEN_BUDGET` | 硬成本熔断，兜底异常长任务 |
+| 截断防护 | 本次任务内累计第 3 次 `finish_reason=length` 的空输出 | `agent_node.TRUNCATION_RETRY_LIMIT` | 输出预算耗尽，与空转分账；每次撞顶都置粘性 `turn_truncated` |
+| 空转防护 | 本次任务内累计第 3 次无工具且无输出（前 2 次注入引导语） | `agent_node.NO_PROGRESS_LIMIT` | 无进展检测，优先于轮次上限；任一工具成功即归零 |
+| 轮次上限 | 20 轮 | `agent_node.MAX_TOOL_ROUNDS` | 安全网，非主出口；触发即置 `auto_stopped` |
+| 重复调用防护 | 同名同参连续 3 次 | `tools/loop_guard.DUPLICATE_CALL_THRESHOLD` | 死循环检测 |
+| 取消 | 用户点击停止 | `langgraph_agent/cancellation_manager.py` | 轮间检查 |
+
+### `turn/end.status` 三态（粘性）
+
+优先级 `truncated > failed > completed`，一旦降级不再升回：
+
+| 状态 | 含义 | 触发 |
+|------|------|------|
+| `truncated` | 任一轮撞到输出上限，正文或工具调用被截，结果不可视为完整 | `finish_reason == "length"`（主循环与兜底总结都算） |
+| `failed` | 分层退出被真正触发 | 空转超限 / 截断超限 / 轮次安全网 |
+| `completed` | 走主出口 | `task_done` 或正常最终回答 |
+
+此前恒记 `completed`，被空转防护误杀的 turn 在事件流里与成功无差别（`trajectory()` 的
+`success` 也因此只有 True/False 两种可信值，其它状态映射为 `None`）。
+
+### 输出预算与思考强度
+
+单一宽预算，**不按轮分档、不自动升降档**：
+
+| 项 | 值 | 定义位置 |
+|----|-----|---------|
+| Agent 单轮 `max_tokens` | `min(64_000, 模型 max_output_tokens)` | `token_budget.get_agent_max_output_tokens()` |
+| `reasoning_effort` | 固定 `high`（DeepSeek 与 harness 的默认档） | `agent_node` 主循环调用 |
+| 兜底总结 | 同上预算 + `low` | `agent_node` 轮次耗尽分支 |
+
+理由：DeepSeek 按**实际生成**的 token 计费，`max_tokens` 只是上限声明，不预扣、不排队、
+不影响并发配额——压小它不省一分钱，只会让共享同一份额度的思考与正文一起被截断。
+预算宽到不构成约束之后，截断就只剩"如实上报"这一件事要做，不需要恢复策略。
+
+### 上下文压缩
+
+三阶流水线在 `langgraph_agent/message_compactor.py`：
+L1 工作台保留最近轮次的完整 tool_call/result → 滑出轮次交 Flash 模型压缩为 L2 摘要
+→ 超阈值触发交接（handoff）。详见 `ARCHITECTURE.md` 第二章。
+
+---
+
+## 📊 权限与风险分级
+
+每个 `Tool` 携带三个元数据字段（`app/tools/base.py`）：
+
+- `category`：`read` / `inspect` / `mutate` / `run` / `interact` / `search`
+- `risk_level`：`low` / `medium` / `high`
+- `approval_required`：为真时执行前需用户确认
+- `skill`：能力包归属（`core` / `knowledge` / `web`），由 loader 按目录标注
+
+`mutate` 类工具（`write_file`、`edit_file`、`json_edit`、`update_story_state`、
+`submit_job`）默认 `risk_level=medium`。
+
+> 历史遗留：`app/tools/permissions.py` 的 `WorkerRole` 白名单是 Supervisor 架构
+> 残留，当前无任何模块导入它，也不再参与决策。请勿在新代码中引用。
+
+---
+
+## 边界约束
+
+### 可以做 ✅
+
+- 读写当前项目的本地文件（章节、大纲、索引、设定）
+- 使用 L1/Ln 索引与故事状态账本
+- 调用注册表内的工具，同一轮内并行组合多个工具
+- 语义检索、知识图谱查询
+- 提交后台任务（`submit_job` / `query_job`）
+
+### 不能做 ❌
+
+- 编造数据、假装成功、猜测字段
+- 使用描述性占位符（如 `chapter_[需要从xxx提取]`）
+- 硬编码项目路径
+- 绕过 `project_context` 访问文件系统
+- 修改后端核心代码（Agent 只操作作品数据，不操作系统）
+
+---
+
+## 失败处理规范
+
+### 工具返回失败时
+
+1. ✅ 明确告知用户查询/写入失败
+2. ✅ 引用工具返回的 `error` 与 `error_code` 说明原因
+3. ✅ 给出下一步（换路径查询、先提取索引、简化需求）
+4. ❌ 绝对不编造答案
+5. ❌ 绝对不假装成功
+
+### 数据缺失时
+
+先区分「不存在」与「未提取」：
+
+- L1 索引不存在 → 调 `extract_chapter_l1` 生成，**不要**再用 `read_file` 复读结果
+- 章节文件不存在 → 用 `glob` 确认命名，向用户确认章号
+- 故事状态无该实体 → 如实说明账本未记录，不要凭印象补全
+
+**严格禁止**编造角色名称、情节内容、章节标题。
+
+### 正确回答示例
+
+❌ 「第一章『序章：命运的齿轮』讲述了主角罗峰在地球上的冒险……」（编造标题与内容）
+
+✅ 「读取第 1 章的 L1 索引失败：该章节尚未提取索引。
+   我可以现在提取（`extract_chapter_l1`），或直接读取原文。您希望哪种？」
+
+---
+
+## 人机确认
+
+当前架构**不使用** `interrupt()`。需要用户确认时，LLM 直接把问题作为本轮回答输出
+（进入对话历史），用户下一轮回复后结合"确认即执行"规则自然继续——
+对齐 Claude Code / Cursor 的对话流模式。
+
+---
+
+## 📚 相关文档
+
+- [`ARCHITECTURE.md`](../ARCHITECTURE.md) - 整体架构
+- [`backend-guardrails.md`](./backend-guardrails.md) - 后端架构守护栏（分层、ToolResult 契约、工具注册）
+- [`data-sources.md`](./data-sources.md) - 数据来源与落盘路径
+- [`harness-alignment.md`](./harness-alignment.md) - R1/R2/R3/E3 与 harness 对齐

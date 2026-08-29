@@ -1,6 +1,10 @@
 # NovelAI — AI 网文创作引擎：深度架构解析
 
-**一句话定义**：面向商业化网文写作的 LangGraph Agent 系统，用一个 LLM + 8 个原子工具，解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
+**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
+
+> **文档状态**：v2.0 / 2026-08-29。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写。
+> 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
+> [docs/harness-alignment.md](file:///Users/harrison/myDocument/novelai/docs/harness-alignment.md)。
 
 ---
 
@@ -23,38 +27,71 @@ START → intent_router → Supervisor → LoreKeeper / Ghostwriter / Architect 
 v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走**：
 
 ```
-START → agent_node (LLM + 8 原子工具循环，最多 20 轮) → END
-（2 个节点，8 个工具）
+用户输入 → AgentRuntime.run()
+             └─ 后台任务: agent_node()  ← LLM + 27 工具循环（最多 20 轮）
+             └─ 前台透传: SSE 队列（token 级流式）
 ```
 
-**为什么 2 个节点就够了**？因为工具调用循环的本质就是选择 → 执行 → 观察 → 再选择的自然循环。LLM 在一个循环里自己决定用什么工具、按什么顺序——不需要 Supervisor 帮它决定。这就像 Cursor/Claude Code 的架构：不给 LLM 预设 Agent 分工，只给文件读写搜索执行四个能力，LLM 自己会编排。
+**连图都没有了**：v3 早期仍是 LangGraph 的 `START → agent_node → END` 两节点图。当图退化成一条直线后，图执行引擎只剩下负担，于是被 `runtime.py` 的 `AgentRuntime` 取代——`agent_node` 是一个纯 async 函数，Runtime 只做三件事：创建每轮状态、后台跑 `agent_node`、把 SSE 队列的产出透传给前端。原文档为 LangGraph 辩护的三条理由（`interrupt()` / Checkpoint / SSE）现在全部由更轻的机制承担，见 §7.1。
 
-### 1.2 8 个原子工具的选取原则
+**为什么一个循环就够了**？因为工具调用循环的本质就是选择 → 执行 → 观察 → 再选择的自然循环。LLM 在一个循环里自己决定用什么工具、按什么顺序——不需要 Supervisor 帮它决定。这就像 Cursor/Claude Code 的架构：不给 LLM 预设 Agent 分工，只给文件读写搜索执行四个能力，LLM 自己会编排。
 
-对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致：
+### 1.2 工具的选取原则
 
-| 工具 | 职责 | 为什么需要 |
-|------|------|-----------|
-| `read_file` | 读文件（自动解析 L1 JSON → 可读摘要） | 最频繁的操作，不能每次都问 LLM 要什么 |
-| `write_file` | 全量覆盖写入（原子写入+自动备份） | 安全第一，写坏文件能恢复 |
-| `edit_file` | 精准文本替换（old_string→new_string） | 润色/修正时比全量写省吨 token |
-| `glob` | 文件列表查询 | 不知道精确路径时用 |
-| `grep` | 文件内容搜索 | 全局查找特定文本 |
-| `search` | 语义搜索（FAISS） | 查找"主角金手指的能力"这类语义查询 |
-| `extract_chapter_l1` | 按需提取章节结构化摘要 | 核心数据飞轮的触发点 |
-| `ask_user` | 请求用户确认（LangGraph interrupt） | 人机协作的刹车 |
+对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 27 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
 
-**8 个工具覆盖了所有场景**。看看一次典型创作任务的工具使用路径：
+| skill | 数量 | 位置 | 职责 |
+|-------|------|------|------|
+| `core` | 17 | `app/tools/atomic/` | 文件读写、检索、目标、任务、故事状态 |
+| `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、语义检索、图谱、结构分析等重型能力 |
+| `web` | 2 | `app/tools/web/` | 外部信息获取 |
+
+category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，含义照抄源码注释）：
+
+| category | 数量 | 源码注释 |
+|----------|------|---------|
+| `read` | 11 | 只读查询，可随意并行 |
+| `mutate` | 7 | 修改数据，需审批 |
+| `inspect` | 6 | 检查/预览，安全但耗时 |
+| `search` | 2 | 搜索（多源聚合） |
+| `interact` | 1 | 人机交互（需用户确认的请求）→ 只有 `task_done` |
+| `run` | 0 | 启动流程，高风险——**当前无工具使用** |
+
+值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 7 个 mutate 工具的
+`approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。更关键的是
+**全库没有任何代码读取 `approval_required`**（`grep -rn approval app` 只命中字段声明与文案），
+因此它目前既不是开关也不产生拦截——见 §8.2 N8。
+
+完整清单（实跑可得，校验命令见 `docs/backend-guardrails.md`）：
 
 ```
-轮 1: read_file(L1_202) + read_file(L1_203) + read_file(chapter_202.md, tail)
+core/read      read_file  glob  grep  query_job  read_goal
+               read_story_state  read_chapter_version_diff  sequential_thinking
+core/mutate    write_file  edit_file  json_edit  create_goal  update_goal
+               submit_job  update_story_state
+core/search    search
+core/interact  task_done
+knowledge/read      search_chapters_semantic  search_entities_events
+knowledge/inspect   extract_chapter_l1  analyze_structure  deslop_chapter
+                     reverse_import  scan_market  write_short_story
+web/read       web_fetch（唯一 approval_required=True 的工具）
+web/search     web_search
+```
+
+> `sequential_thinking` 是 LLM 的结构化思考草稿（把推理拆成编号步骤、可分支可修订），本身不调模型，
+> 在 `sequential_thinking_tool.py` 中显式声明为 `category=ToolCategory.READ`。
+
+一次典型创作任务的工具使用路径：
+
+```
+轮 1: read_file(L1_202) + read_file(L1_203) + read_file(chapter_00203.md, tail)
          ↓ 并行发出（asyncio.gather），3 个操作一轮完成
-轮 2: write_file(chapter_203.md) + extract_chapter_l1(203)
+轮 2: write_file(chapter_00203.md) + extract_chapter_l1(203)
          ↓ 写后立即提取，写入+入索引一轮完成
-轮 3: ask_user(确认章节效果)
+轮 3: task_done()   ← 主出口；若需用户拍板，直接把问题写进本轮回答文本
 ```
 
-这就是最短路径原则的落地。
+这就是最短路径原则的落地。工具数从 8 涨到 27 的增量（goal、job、story_state、版本差分、图谱、结构分析）都是**新增能力面**，不是在旧工具上加参数——判断标准见 §7.3。
 
 ---
 
@@ -70,7 +107,7 @@ AI 写网文和 AI 写代码的最大区别：**代码每行是独立的，网�
 
 保留最近 4 轮完整的 tool_call + tool_result 消息对。超出 4 轮的最旧轮次被"滑出"——不是丢弃，而是进入 L2 压缩缓冲池。
 
-配置在 `message_compactor.py` 第 30 行：
+配置在 `message_compactor.py` 第 33-37 行：
 ```python
 L1_KEEP_ROUNDS = 4           # L1 工作台保留最近 N 轮
 L2_EVICT_BUFFER_MIN = 2      # 累积 N 个被驱逐轮次后触发 L2 压缩
@@ -109,43 +146,40 @@ context_length = min(llm_config.get_context_length(model), 128_000)
 
 如果不用这个上限，0.85 × 1,000,000 = 850K token 才触发交接，实际上交接机制永远不会触达。
 
-### 2.2 任务锚点：防注意力漂移的三层保障
+### 2.2 抗注意力漂移：最近回复锚点
 
-"续写第 202 章"——5 轮后 LLM 在读第 206 章的 L1。这不是 bug，是 LLM 的注意力漂移，是 Lost in the Middle 的典型表现。
+"续写第 202 章"——5 轮后 LLM 在读第 206 章的 L1；用户回一句"改掉吧"，模型去 30 轮之前找指代对象。这是 Lost in the Middle / context rot 的表现。
 
-我们的解法是三层锚点，每隔 4 轮主动把 LLM 拉回原始任务：
-
-```
-第 4 轮: 注入 → 🎯 你的当前任务：重写第 202 章，改善文笔和节奏
-第 8 轮: 注入 → 🎯 你的当前任务：重写第 202 章，改善文笔和节奏
-第 12 轮: 注入 → 🎯 你的当前任务：重写第 202 章，改善文笔和节奏
-```
-
-每条锚点 ~30 tokens，成本极低，但能有效防止漂移。
-
-锚点触发时机：
-- **每 4 轮工具调用后**（周期性，覆盖长链路）
-- **ask_user 中断返回后**（LLM 上下文已被 interrupt 重置）
-- **交接后**（新实例从协议恢复，需要重新锚定）
-
-### 2.3 三层消息优先级
-
-解决「LLM 分不清历史记录和当前指令」的问题。我们通过消息排序和显式标记建立了三级优先级：
+v3 的解法不是周期性重注入任务文本（早期设计过"每 4 轮注入 🎯 你的当前任务"，已废弃——它会把动态内容塞进本应字节稳定的前缀里，反而破坏缓存），而是在 `build_messages_for_deepseek` 中做一次**零语义解析的原文回显**：
 
 ```
-第 1 优先级（最后一条，离 LLM 决策最近）：
-  🔴 当前指令（最高优先级）：续写第 203 章
-
-第 2 优先级（紧邻当前指令之上）：
-  [任务锚点]: 🎯 你的当前任务：续写第 203 章
-  [系统提示]: 数据优先级、路径格式、使用规范
-
-第 3 优先级（历史段，边界隔离）：
-  <历史对话>
-  <工具调用记录>
+从 history 反向找到第一条有实质内容的 assistant 回复（跳过 ⚙️ 工具执行摘要）
+→ 截断到 1200 字符
+→ 作为独立 user 消息，紧邻当前指令之前注入：
+  "## 你最近一次回复（用户用指代词如"第二项/你说的那个/要改"回复时，
+    默认指的就是这条回复中的内容，直接据此执行，不要回看更早的对话）"
 ```
 
-实现细节：`build_messages_for_deepseek` 确保 `user_input` 永远是 messages 数组的最后一条，锚点消息紧邻其上，历史段通过 `## ` 边界线与当前指令段分隔。
+两个关键细节：
+- **跳过 `⚙️` 前缀的工具摘要**——否则用户的"需要/第二项"会误绑到工具执行记录上。
+- **放在窗口尾部**——不侵入 history 段，前缀缓存仍然命中。
+
+### 2.3 消息优先级与缓存前缀的同构
+
+解决「LLM 分不清历史记录和当前指令」的问题，同时让 DeepSeek 前缀缓存尽可能长。两个目标靠同一个排序达成：**稳定的往前，变化的往后**。
+
+```
+① system      静态 System Prompt（角色 + 工具描述 + 规则，零动态变量）
+② history     "--- 以下是对话历史（供参考上下文，不需要重复执行其中的工具）---" + 逐条消息
+③ user        "## 当前上下文" + 动态上下文（仅 current_context 最小锚点）
+④ user        最近回复锚点（见 2.2）
+⑤ user        🔴 当前指令：{user_input}      ← 永远是数组最后一条
+```
+
+实现约束（`app/llm/prompt_cache_utils.py`）：
+- `reasoning_content` 在工具轮次的后续所有请求中**必须回传**，历史重建时不得剥离，否则 DeepSeek 400。
+- 只丢弃 content 为空的 `user` 消息；空的 `assistant`（可能带 `tool_calls`）与空的 `tool`（靠 `tool_call_id` 配对）必须保留，否则工具消息链断裂。
+- 消息链合法性由 `tool_runner.sanitize_messages_for_api()` 兜底清理（孤儿 tool 消息、空 `tool_call_id`、未配对 `tool_calls`）。
 
 ---
 
@@ -170,21 +204,30 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 
 我们把 Dynamic Context 放在 User Turn 中（每个请求都会变化），System Prompt 保持完全不变。
 
-### 3.2 System Prompt 压缩：69% 的优化
+### 3.2 System Prompt 的存放与压缩
 
-这是实操中回报率最高的优化。System Prompt 是每个请求的开销，压缩它等于压缩所有请求。
-
-旧版（2961 字符，~1737 tokens）：
+**存放**：System Prompt 不写在代码字符串里，由 `app/prompt_registry/` 统一管理。资产文件
+`prompts/agent/agent_system.json` 是**双段格式**——前 13 行是 JSON 头部（`id` / `version` /
+`context_policy` / `metadata`），其后原样拼接 Jinja2 模板正文：
 
 ```
-**冗余分析**：4 个章节说同一件事
-- 「最短路径原则」 → 写了 5 条规则
-- 「🚨 硬性约束」 → 写了 4 条规则，和上面重复
-- 「反例（不可接受）」 → 写了 3 个错误示例
-- 「⚠️ 重要规则」 → 写了 5 条，和上面重复
+{"id": "agent.system", "version": "v2", "task_type": "agent_general",
+ "context_policy": {"optional_sections": ["current_context"]}, ...}
+
+{{ role_definition }}
+{{ tool_descriptions }}
+{{ data_priority_rules }}
+...
 ```
 
-新版（933 字符，~581 tokens）：
+渲染链：`get_prompt_registry().render()` → `TemplateContext`（角色 / 工具描述 / 规则 / 上下文段）→
+`render_jinja_template()`。上下文段由 `providers.BUILTIN_SECTIONS` 提供 7 个注册项
+（`chapter_context` / `character_state` / `plot_phase` / `recent_summaries` / `outline_context` /
+`current_context` / `quality_debt`），但 **agent.system 只声明 `current_context` 为 optional**
+——其余段不再默认注入，改为 LLM 用工具按需读取。
+
+**压缩**：System Prompt 是每个请求的开销，压缩它等于压缩所有请求。历史上做过一次 69% 的压缩
+（2961 → 933 字符，当时的测量），手法是：
 
 ```
 [最短路径] 核心指标是轮次数,不是工具调用数。
@@ -194,28 +237,36 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 - write_file + extract_chapter_l1 同一轮
 ```
 
-**压缩策略**：
-- 4 个冗余节合并为 1 个 [最短路径] 节
-- 工具表从 8 行表格 + 3 行选择指南 → 8 行精简列表（inline 参数 + 所有约束）
-- 数据层级从 4 行 table → 1 行文字
-- 移除所有无信息量的装饰（emoji、表格格式、反例示例）
+- 把 4 个说同一件事的冗余节（「最短路径原则」/「硬性约束」/「反例」/「重要规则」）合并为 1 节
+- 工具表从「表格 + 选择指南」压成 inline 参数的精简列表
+- 移除无信息量的装饰（emoji、表格格式、反例示例）
+- **保留全部关键约束**：5 位零填充、edit 唯一匹配、extract 后禁止 read_file、标题格式
 
-**保留全部关键约束**：5 位零填充、edit 唯一匹配、extract 后禁止 read_file、标题格式。
+> 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 27 个工具的
+> `tool_descriptions`）。压缩原则不变，长度数字不可再引用——需要时用真实请求测量。
 
-### 3.3 工具结果摘要：大文本的头尾保留
+### 3.3 工具结果透传：只做超大内容兜底截断
 
-`read_file` 读取章节全文件时，一次返回 ~3000 字的完整内容。在多轮循环中，这些内容不断被传递，造成严重的 token 膨胀。
+早期策略是对超过 3000 字符的工具结果保留头尾各 1500 字符。实践中发现这**制造了重复读取**：
+历史里的原文被截断，LLM 下一轮无法复用，只好再 `read_file` 一次，反而多烧一轮完整请求。
 
-优化：在 `_execute_tool` 中，对超过 3000 字符的工具结果，保留头尾各 1500 字符，中间替换为省略标记：
+现行策略（`langgraph_agent/tool_runner.py`）改为完整透传 + 超大兜底：
 
 ```python
-if clen > 3000:
-    head = content[:1500]
-    tail = content[-1500:]
-    lines.append(f"{head}\n\n... [中间省略 {clen - 3000} 字符] ...\n\n{tail}")
+if clen > 8000:
+    half = 4000
+    lines.append(f"{content[:half]}\n\n... [中间省略 {clen - 8000} 字符] ...\n\n{content[-half:]}")
+else:
+    lines.append(content)   # 正常章节（≤8000 字符）完整进入对话历史
 ```
 
-原理：LLM 对文本的理解能力在开头和结尾最强（和人类的阅读模式一致）。中间段落保留不保留，对 LLM 的后续决策几乎没有影响。
+配合 System Prompt 的 `[历史复用]` 规则：历史中的原文信息完整，LLM 可直接引用，减少重复读取。
+头尾保留的原理仍然成立（LLM 对文本首尾的理解最强），但它现在只是**防单条消息过大的兜底**，
+不再是常规压缩手段，阈值也从 3000/1500 提到 8000/4000。
+
+另有两处独立的裁剪，与上面不是一回事，别混淆：
+- `message_compactor.truncate_tool_result()` —— 服务于 L1 滑出 / L2 压缩。
+- `event_log._clip()` —— 服务于事件落盘（`_TOOL_RESULT_MAX = 4000`），只影响日志，不影响发给模型的内容。
 
 ### 3.4 write_file vs edit_file 的选择
 
@@ -270,7 +321,9 @@ accumulated_content = clean_response(accumulated_content)
 - `_FAKE_TC_PATTERN` — 匹配 `<invoke name="xxx">...<parameter ...>...</invoke>` 结构
 - `_PARAM_PATTERN` — 提取每个 parameter 的 name 和 value
 
-**为什么不在 agent_node 层处理**？因为 agent_node 收到的已经是 `response.tool_calls`，如果不在 deepseek.py 层拦截，虚构调用会丢失，agent_node 以为 LLM 只是说了"好的，让我查看……"而没有做任何操作。
+**代码位置**：这两个函数都定义在 `app/llm/response_cleaner.py`（`extract_fake_tool_calls` 在 L67），由 `deepseek.py:363` 就近导入后在流式解析收尾处调用；`clean` 则在 `app/llm/base.py:158` 以 `clean_response` 别名导入，在 provider 层构建响应时统一执行。
+
+**为什么不在 agent_node 层处理**？因为 agent_node 收到的已经是 `response.tool_calls`，如果不在 provider 层拦截，虚构调用会丢失，agent_node 以为 LLM 只是说了"好的，让我查看……"而没有做任何操作。
 
 ### 4.2 响应净化层
 
@@ -278,7 +331,7 @@ accumulated_content = clean_response(accumulated_content)
 - 推理思考标签 `<thinking>...</thinking>`（即使是 V4 非 R1 版本）
 - 无意义开头词 "好的，"、"收到，"
 
-`response_cleaner.py` 中的 `clean()` 函数在 deepseek.py 层统一移除这些污染：
+`response_cleaner.py` 中的 `clean()` 函数在 provider 层（`app/llm/base.py`）统一移除这些污染：
 
 ```python
 _CLEANUP_PATTERNS = [
@@ -293,45 +346,83 @@ _CLEANUP_PATTERNS = [
 ]
 ```
 
-### 4.3 轮次预算感知与优雅降级
+### 4.3 分层退出与优雅降级
 
-让 LLM 知道「你只有 20 轮」比在 20 轮时强行截断要有效得多。
+让 LLM 知道「你只有 20 轮」比在 20 轮时强行截断要有效得多。但轮次上限只是**最后一道安全网**，
+真正的退出条件是分层的（常量集中在 `nodes/agent_node.py` L32-53）：
 
-**System Prompt 中提前告知轮次预算**：
+| 优先级 | 条件 | 常量 | 性质 |
+|--------|------|------|------|
+| 主出口 | LLM 主动调用 `task_done` | — | 正常完成 |
+| 1 | 会话累计 token ≥ 500,000 | `TOKEN_BUDGET` | 成本熔断 |
+| 2a | 本次任务内累计第 3 次 `finish_reason=length` 的空输出（前 2 次注入续写引导） | `TRUNCATION_RETRY_LIMIT` | 输出预算耗尽；**不计入空转** |
+| 2b | 本次任务内累计第 3 次无工具调用且无内容输出（前 2 次注入引导语） | `NO_PROGRESS_LIMIT` | 空转检测；工具成功即归零 |
+| 3 | 轮次 ≥ 20 | `MAX_TOOL_ROUNDS` | 安全网 |
+| 并行 | 重复调用同一工具同一参数 ≥ 3 次 | `tools/loop_guard.py` | 循环卡死防护 |
+| 并行 | 用户点击停止 | `cancellation_manager` | 人工中断 |
+
+**「截断」与「空转」必须分账**：`thinking=enabled` 下思考过程与正文共享 `max_tokens`，
+模型可能思考了很久却一个字正文都没来得及写。把它当空转处理会促使它想得更细 → 更容易撞顶，
+并向用户输出「请重新描述需求」这类把系统缺陷转嫁给用户的文案。两者计数都在**任一工具成功**时归零。
+
+**输出预算不按轮分档**：`max_tokens` 由 `token_budget.get_agent_max_output_tokens()` 一次给宽
+（`min(64_000, 模型上限)`），`reasoning_effort` 固定 `high`。依据是 DeepSeek 按**实际生成**的
+token 计费——`max_tokens` 只是上限声明，不预扣、不排队、不影响并发配额，压小它不省一分钱，
+只会把共享同一份额度的思考与正文一起截断。预算不再稀缺后，截断唯一需要的是**如实上报**：
+任一轮撞顶即置粘性 `turn_truncated`，`turn/end.status` 记 `truncated`（优先于 `failed` / `completed`），
+后续轮次正常完成也不得降级回「完整」——对齐 harness `agent-loop` 的 max-tokens sticky 规则。
+
+**预算提前告知**（System Prompt）：
 ```
 [预算] 共 20 轮。简单查询 1-3 轮,创作 8-15 轮,复杂 15-20 轮。
 ```
 
-**轮次倒计时提醒**：剩余 ≤3 轮时推入警告，LLM 看到提醒后会主动停止收集信息，开始产出成果：
+**轮次倒计时提醒**：剩余 ≤3 轮时推送，LLM 看到后会主动停止收集信息、开始产出（L633-635）：
 
 ```python
 remaining = MAX_TOOL_ROUNDS - round_num
 if remaining <= 3:
-    await push_log(f"⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。", log_type="thought")
+    await push_content(f"\n*⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。*\n")
 ```
 
-**20 轮耗尽时的优雅降级**（替代粗暴截断）：
+**Token 预算熔断**（只触发一次，注入一条 user 消息引导收尾，L653-667）：
+
+```python
+used = get_token_tracker().get_stats(session_id).total_tokens
+if used >= TOKEN_BUDGET and not budget_exhausted:
+    budget_exhausted = True
+    store.append({"role": "user", "content":
+        "⚠️ 会话 Token 预算已耗尽。请立即停止调用工具，直接输出最终结果；"
+        "若任务已完成，请调用 task_done 收尾。"})
+    continue
+```
+
+**20 轮耗尽时的优雅降级**（`for...else` 分支，L1010 起，替代粗暴截断）：
 
 ==旧行为==
 ```
 tools=[] → LLM 看到没有工具可选，困惑 → 强制总结 → "处理超时，请重新描述您的需求"
 ```
 
-==新行为==
+==现行为==
 ```
-仍保留 tool_schemas，但引导 LLM 输出两部分：
-1. ✅ 已完成的内容（如"第 202 章已写入 chapters/chapter_00202.md"）
-2. ❓ 未完成的步骤（如"第 203 章的大纲已生成，但正文未生成"）
-3. 💬 用 ask_user 询问用户是否继续 → 允许用户在下一轮继续
+仍保留 tool_schemas，追加一条 user 消息引导输出两部分：
+1. **已完成的内容**：已成功完成哪些工作（有产出则给出文件路径）
+2. **未完成/需要继续的内容**：还需做什么，用户如何继续（如需决策，直接以文本提问）
++ "不要恐慌，部分完成是正常的。如实告诉用户当前进展即可。"
 ```
 
-**为什么保留工具不关**：因为 LLM 在最后一条消息中可能已经发出了多次工具调用，如果全部拒绝，它无法完成"已完成内容"的总结。保留工具中的 `ask_user` 可以优雅地让用户决定下一步。
+**为什么保留工具不关**：LLM 在最后一条消息中可能已经发出了多次工具调用，全部拒绝会让它无法完成"已完成内容"的总结。
+
+**为什么不再用 `ask_user`**：该工具已随 LangGraph `interrupt()` 一起移除。需要用户拍板时，LLM
+直接把问题写进本轮最终回答文本；这条回答会被 append 进 `conversation_history`，用户下一轮的
+回复于是能正确指代它（例如"继续" / "只要第 1 项"）。
 
 ---
 
-## 第五章：写作规则引擎 — 网文创作 Know-How 的代码化
+## 第五章：网文 Know-How 的注入 — 从规则引擎到按需拉取
 
-### 5.1 为什么需要规则引擎
+### 5.1 为什么需要外部知识库
 
 通用 AI 在写作网文时有几个共性问题：
 - 第 1-3 章用写回忆录的方式开篇，不会用"触点→压抑→爽点"的三段式
@@ -339,43 +430,78 @@ tools=[] → LLM 看到没有工具可选，困惑 → 强制总结 → "处理�
 - 每章张力值恒定，没有波浪式推进
 - 先抑后扬原则不成立——压抑期太短或太长
 
-这些问题不是模型能力不够，是模型不知道网文有这个要求。通用训练的 LLM 知道"好文章应该怎么写"，但不知道"好网文应该怎么写"。
+这些问题不是模型能力不够，是模型不知道网文有这个要求。通用训练的 LLM 知道"好文章应该怎么写"，但不知道"好网文应该怎么写"。所以 Know-How 必须以文本形式外挂进来。
 
-### 5.2 架构设计
+### 5.2 现状：两个只读目录 + 一条白名单通道
+
+后端内置两套知识库目录，都在 `app/` 下、都不进入作品目录，因此是单一事实源、改文件即生效：
 
 ```
-writing_rules/
-├── 001_golden_three_chapters.json    # 阶段: prose, 章节: 1-3, 张力: 0
-├── 002_show_dont_tell.json           # 阶段: all,     章节: all,  张力: 1-10
-├── 003_emotional_rhythm.json         # 阶段: all,     章节: all,  张力: 3-10
-└── ...
+backend/app/langgraph_agent/data/writing_references/   # 13 个 .md — 写作方法论（refs/）
+backend/app/data/writing_rules/                        #  3 个 .json — 强制规则（rules/）
+├── golden_three_chapters.json
+├── rhythm_control.json
+└── show_dont_tell.json
 ```
 
-每个 JSON 文件定义了这条规则的**激活条件**和**注入文本**：
+访问方式不是专用工具，而是复用 `read_file`：`file_tools.py:44-47` 的 `REFS_DIRS` 把
+`refs/<file>` 和 `rules/<file>` 两个前缀映射到上述目录，前缀不匹配或路径越界一律拒绝
+（`_resolve_refs_path()`）。注释里点明设计对标 Claude Code 的 skills 机制——正文不常驻
+Prompt，只放一份"什么时候该读什么"的索引。
+
+System Prompt 里确实只放索引（`prompts/agent/agent_system.json` L78-99）：
+
+```
+[写作规则] 强制规则文件，创作/修改对应场景时 read_file 加载。
+- 黄金三章(第1-3章铁律): rules/golden_three_chapters.json
+- 情绪节奏(波浪式推进+张力指南): rules/rhythm_control.json
+- 描写规范(禁抽象情绪词/感官映射): rules/show_dont_tell.json
+
+[写作流程]
+新书: read_file(refs/writing-workflow.md) → Phase1→5
+续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复
+```
+
+规则文件本身的 schema（以 `rhythm_control.json` 为例）：
 
 ```json
 {
-  "rule_id": "001",
-  "name": "黄金三章铁律",
-  "trigger": {
-    "phases": ["prose", "execution_loop"],
-    "chapter_range": [1, 3],
-    "genres": [],
-    "tension_level_range": null
-  },
-  "content": "第 1-3 章（黄金三章）必须遵循触点→压抑→爽点的三段式结构..."
+  "id": "rhythm_control",
+  "name": "情绪节奏控制",
+  "version": "1.0",
+  "priority": 80,
+  "activation": { "phases": ["execution_loop"], "chapter_range": "", "genres": [], "min_tension": 0 },
+  "injection": { "target": "system_prompt", "section": "writing_rules" },
+  "content": "## 情绪节奏控制：波浪式推进\n\n### 节奏铁律\n..."
 }
 ```
 
-激活条件是通过多维过滤矩阵实现的：phase（创作阶段）、chapter_range、genre（作品类型）、tension_level。只有在所有维度都匹配时，规则才被注入 System Prompt。
+### 5.3 已发生的变化：条件激活机制停用
 
-### 5.3 为什么这个设计比在 System Prompt 里硬编码好
+本章早期版本描述的是一个"多维过滤矩阵"：按 phase / chapter_range / genre / tension_level
+四个维度匹配后才把规则文本注入 System Prompt。该机制**已经不存在了**——`grep -rn
+"activation" app --include='*.py'` 零命中，也没有 `writing_rule_engine.py` 这个文件。
 
-**可维护性**：新增一条写作规则只需要新建一个 JSON 文件，不需要改代码。
+现在的实际行为是一行赋值（`prompt_registry/registry.py:217-219`）：
 
-**条件激活**：如果所有规则都常驻 System Prompt，黄金三章在第 200 章也会被注入，浪费 token 且可能误导模型。规则引擎只在第 1-3 章激活它。
+```python
+# 2. 写作规则改按需读取：不再自动注入 system prompt。
+#    LLM 按需 read_file("rules/xxx.json") 拉取（走 refs/rules 白名单通道）。
+writing_rules_text = ""
+```
 
-**前缀缓存友好**：相同阶段、相同章节的规则激活结果相同 → 规则文本进入前缀缓存 → 成本接近 0。
+模板里的 `{% if writing_rules %}...{% endif %}` 分支因此永远不渲染。规则从"框架替 LLM 决定
+它该看什么"变成"LLM 自己按索引去取"。
+
+换成按需拉取带来的实际差别可以量出来：三条规则全文合计 1603 字符
+（`golden_three_chapters` 513 + `rhythm_control` 551 + `show_dont_tell` 539，用
+`json.load(...)["content"]` 逐个统计）。常驻注入意味着每个请求、每一轮工具调用都为这 1603
+字符付费，而多数轮次（查状态、改大纲、修 bug）用不到它们；改为 `read_file` 后，规则文本只在
+真正要写正文的那几轮出现在工具结果里，且落在对话尾部而不是前缀，不影响缓存前缀的稳定性。
+
+`injection.target/section` 与 `activation` 三个字段目前是无消费方的惰性元数据，改规则文件时
+只需保证 `content` 正确，不必为 `activation` 的取值费心。若日后要恢复自动注入，这套字段
+正好可以作为现成的配置面。
 
 ---
 
@@ -387,55 +513,114 @@ writing_rules/
 
 ### 6.2 L1 的结构
 
-每次 `extract_chapter_l1` 调用，一次 LLM 调用，返回结构化摘要：
+`UnifiedIndexExtractor.extract_chapter_l1()`（`services/summary/unified_index_extractor.py:216`）
+一次 LLM 调用，产出一个原子单元：
 
 ```
 atomic_unit = {
+  "unit_id": "chapter_00003",
+  "metadata": { "chapter_num", "chapter_id", "chapter_title",
+                "word_count", "text_hash", "extracted_at" },
   "tree_data": {           # 索引树层（适合 LLM 快速阅读）
-    "detailed_summary": "300 字剧情流程摘要",
-    "events": [{"summary": "主角在密室中发现传承", "participants": ["张三"]}, ...],
-    "conflicts": [{"type": "外部冲突", "desc": "宗门追杀"}],
-    "open_loops": [{"desc": "金种子的秘密未揭示", "status": "active"}]
+    "detailed_summary": "...",       # 剧情流程摘要（来自 summary.plot_flow）
+    "event_count": 7, "climax_count": 1,
+    "conflicts": [...], "open_loops": [...], "concepts": [...]
   },
-  "graph_data": {          # 知识图谱层（适合图数据库）
-    "entities": [{"name": "张三", "type": "人物", "description": "..."}],
-    "relations": [{"source": "张三", "target": "李四", "type": "师徒"}]
+  "graph_data": {          # 知识图谱层（ESMGraphBuilder 生成）
+    "nodes": [{"id", "label": "Event", "properties": {...}}],
+    "edges": [{"from", "to", "label": "ENABLES|REQUIRES|...", "properties": {...}}]
   },
-  "chunk_map": {           # 原文层（定位精确位置）
-    "chunks": [{"offset": 0, "text": "..."}]
-  }
+  "style_features": {...}, # 文风特征，供续写对齐
+  "story_state": {...}     # 故事状态账本（一次提取两处消费）
 }
 ```
 
-**核心优势**：LLM 读一次 L1 JSON 就能获得对整章的语义理解，不需要读 3000 字原文。
+两点与本章早期版本不同，别再看错：
 
-### 6.3 Write-last 语义
+- **事件列表不在 `tree_data` 里**。`events` 只在构造阶段进入 `temp_tree_data` 供
+  `ESMGraphBuilder` 生成节点与因果边，落盘的 `tree_data` 只留统计与冲突/伏笔/概念。
+- **没有 `chunk_map`**。早期版本的 docstring 曾写"chunk_map: 原文层"，那是过期注释（组装
+  `atomic_unit` 时从来不含该字段），本轮已随文档核查一并改正（§8.2 N4）。原文始终从章节文件
+  按需读取，L1 里没有原文层。
 
-L1 提取不是一个无副作用的查询——它会写入文件系统。如果多个后处理步骤中的一个失败，已经写入的数据会造成不一致。
+**核心优势**不变：LLM 读一次 L1 JSON 就能获得对整章的语义理解，不需要读 3000 字原文。
 
-我们用 Python 的 try-except-finally 模式实现 Write-last：
+### 6.3 缓存与 Write-last
 
-1. 执行 L1 提取（调用 LLM）
-2. 并行执行 5 个后处理步骤：Ln 向量化、L1 实体向量化、角色状态更新、KuzuDB 写入、WB 风格提取
-3. 所有步骤都成功后，才将 L1 写入 `l1_index/chapter_NNNNN.json`
-4. 任何步骤失败，L1 JSON 不落盘，工具返回错误
+L1 提取会写文件系统，所以有两道防护。
 
-### 6.4 按需提取的触发器
+**缓存（text_hash）**：进函数先对正文取 md5，与既有 L1 的 `metadata.text_hash` 比对，
+相同则直接返回旧数据、完全不调用 LLM（L241-257）。这意味着重复读同一章的成本是一次文件读。
 
-Agent 的 `extract_chapter_l1` 工具是数据飞轮的触发点。Agent 通过 `read_file` 发现 L1 JSON 不存在时，会自动调用 `extract` 生成。
+**Write-last**：副作用先行、文件最后落盘（L333-372）：
 
-这个工具返回的 `detailed_summary` 就是章节摘要——**不需要再 `read_file(L1)` 来确认结果**。
+```python
+await asyncio.gather(
+    _safe_index_entity(),   # L1 实体向量索引（FAISS）
+    _safe_write_kuzu(),     # KuzuDB 骨架写入
+)
+self.l1_store.save_l1(atomic_unit)   # 所有副作用尝试完毕后才落盘
+```
+
+后处理步骤**只有 2 个**（早期文档写的 5 个已不成立）：角色状态与账本改由自动记账链路
+消费 L1 之后渲染，见 `story_state.auto_update_from_chapter`。
+
+一个必须知道的语义细节：两个步骤各自 `try/except` 并只记 `warning`，异常不外抛。所以
+write-last 保证的是"L1 提取整体失败时不留半个文件"，**不保证**"向量索引或图谱写失败时
+L1 不落盘"——那种情况下 L1 照常写入，只有日志里有告警。向量索引与图谱属于可重建的派生数据。
+
+L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`（`l1_index_store._get_chapter_file`），
+写完后会清掉 chapter_registry 的缓存，保证后续查询读到最新状态。
+
+### 6.4 三条触发路径
+
+注意同名：service 方法 `UnifiedIndexExtractor.extract_chapter_l1()` 与 Agent 工具
+`extract_chapter_l1`（`tools/knowledge/l1_tools.py:221` 注册，`category=INSPECT`）共用一个名字，
+后者是前者的薄封装。
+
+1. **Agent 主动按需提取**：`read_file` 读到 `.novelai/indexes/l1_index/chapter_NNNNN.json`
+   不存在时，LLM 按 System Prompt 的指引调用 `extract_chapter_l1(chapter_order=203)`。工具会先查
+   已有 L1 并做 mtime 新鲜度校验（`_l1_is_stale`：章节文件比索引新则重提取），命中就直接返回、
+   不调模型，返回体带 `newly_extracted: false`。
+2. **懒触发**：`novel_services/query/chapter_query.py:84-112`。读到某章而 L1 不存在时，
+   用 `loop.create_task()` 起一个后台提取任务，当前请求不阻塞，本次仍返回"无 L1"的结果。
+3. **批处理**：`api/endpoints/global_index.py:616/747` 实例化 `GlobalIndexBuilder`，由它在
+   重建全局索引时逐章调用（`global_index_builder.py:293/324`）。
+
+`submit_job` 目前帮不上这条链路：`services/background_tasks.py` 用的是
+`register_job_handler(job_type, handler)` 注册制，而全库只注册了一个类型
+——`services/job_handlers.py:132` 的 `chapter_audit`。
+
+工具返回的 `detailed_summary` 就是章节摘要，另外还回 `event_count` / `entity_count` /
+`conflict_count` / `open_loop_count` 四个计数——**不需要再 `read_file` 那个 L1 JSON 确认结果**。
 
 ---
 
 ## 第七章：选型决策与设计思考
 
-### 7.1 为什么是 LangGraph 而不是直接调用 API
+### 7.1 为什么不再用 LangGraph
 
-我们真正需要的不是 LangGraph 的图执行功能（我们的图只有 2 个节点），而是：
-- **`interrupt()`**：`ask_user` 暂停等待用户确认的能力。纯 API 调用不支持这一点——你需要手动维护暂停/恢复的状态机。
-- **Checkpoint 持久化**：会话中断后恢复上下文的能力。
-- **SSE 流式协议**：LangGraph 的 SSE 支持减少了我们实现实时通信的工程量。
+本章早期版本的这一节标题是"为什么是 LangGraph"，列了三条理由：`interrupt()` 人机确认、
+Checkpoint 持久化、SSE 流式协议。**三条都已被证伪并删除**，`grep -rn "from langgraph" app`
+零命中，`pyproject.toml` 里既没有 `langgraph` 也没有 `langchain`。
+
+逐条回看当初的假设错在哪：
+
+- **`interrupt()`**：暂停/恢复靠的是把问题写进本轮回答文本、然后正常结束这一轮。用户下一轮的
+  回复天然接在 `conversation_history` 后面，不需要状态机，也不需要 checkpoint。所谓"必须手动
+  维护暂停状态机"的前提是"一轮对话不能结束"，而它可以。
+- **Checkpoint 持久化**：跨轮上下文的唯一事实源是一个 JSON 文件
+  （`.novelai/agent/sessions/{session_id}.json`，由 `ws_agent` 每轮写入）。要恢复的是聊天历史，
+  不是全量 `AgentState` 快照——`SqliteCheckpointer` 是 supervisor 多子图时代的遗产，子图没了，
+  快照也就没有存在的理由。
+- **SSE 流式协议**：`agent_node` 内部自己往队列 `push_content`，`AgentRuntime.run()` 后台跑节点、
+  前台把队列透传出去。这套比 `astream_events` 的事件名映射直观得多，代码量也更小。
+
+至于图本身：只剩 `START → agent_node → END` 的直线，`StateGraph` 提供不了任何分支价值，
+最后连图对象都不构建了——`AgentRuntime` 直接调用 `agent_node()`。
+
+保留 `app/langgraph_agent/` 这个包名是历史包袱（改名会牵动全部 import 与 git 历史），
+不代表还在用 LangGraph。
 
 ### 7.2 为什么不是 LangChain Agent
 
@@ -443,17 +628,32 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 
 我们选择了**手动实现工具循环**——`for round in range(20): stream = llm.stream_chat_with_tools(...)` ——每一行代码都是可控的。
 
-### 7.3 为什么工具数量停留在 8 个
+### 7.3 工具数从 8 到 27：判据变了吗
 
-不是「我们只做了 8 个工具」，是「8 个工具已经是完整的语义基元」。
+没变，变的是要覆盖的能力面。旧文档说"8 个已经是完整的语义基元"，这句话在当时只做了文件读写
+和检索的 Agent 上成立；一旦要接知识库、图谱、市场扫榜、后台任务，8 个就不再是完备基元。
 
-新增第 9 个工具意味着：LLM 需要在每次决策时多评估一个选项，System Prompt 多一行描述，tool Schema 多一段 JSON。
+现在新增工具的判据（与 §1.2 呼应）：
 
-每个额外工具都会**增加 LLM 的选择成本**（metadata 开销增加了，但能力的边际收益递减）。7 个原子工具 + 1 个人机协作工具是当前找到的最优规模。
+1. **必须是新的能力面，不是旧工具加参数**。`read_chapter_version_diff` 与 `read_file` 都能
+   "看到内容"，但前者要访问版本库、要算 diff、结果要给 UI 的 DiffViewer 消费——塞进 `read_file`
+   会让一个 read 工具长出两种截然不同的失败模式。
+2. **副作用与审批边界要单独可声明**。`Tool` 上有 `risk_level` / `approval_required`，把
+   `web_fetch` 拆成独立工具，才能只对这一个工具声明审批（目前只有它置 `True`），而不是给所有
+   read 类工具加开关。注意：这条判据是"可声明"，审批**尚未真正生效**（§8.2 N8）。
+3. **参数越少越好，靠默认值兜底**。`extract_chapter_l1` 只有 `chapter_order` / `chapter_id`
+   两个可选参数，二选一且优先前者；`read_story_state` 只有 `limit`。工具规模上涨时，
+   Schema 的 token 成本主要来自参数而非工具名。
+
+代价也确实涨上去了：tool schemas 每轮都要随请求发送，27 个工具的 Schema 比 8 个时大得多。
+缓解手段是前缀缓存（§2.3 的消息顺序与 §3.1 的静态前缀）+ skill 开关（`tool_schemas.py:29-30`
+用 `skill_mgr.is_tool_enabled(tool.name)` 过滤，只暴露启用能力包内的工具），而不是回头砍工具。
 
 ---
 
 ## 第八章：遗留问题和改善方向
+
+### 8.1 既有已知限制
 
 | 问题 | 原因 | 改善方向 |
 |------|------|---------|
@@ -462,22 +662,69 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | 交接后上下文信息可能丢失 | Flash LLM 的蒸馏压缩比 ~20:1 | 可考虑在交接时保留完整的 L1 索引引用路径（而非摘要文本） |
 | 15 轮 + 85% token 才触发交接 | 80-120K token 范围内的对话质量未测试底线 | 可动态调整交接阈值 |
 
+### 8.2 遗留问题清单（2026-08-29 核查，含本轮处置结果）
+
+以下是重写本文档时逐条 Grep/实跑验证出来的缺口，编号沿用审计记录：
+
+| 编号 | 问题 | 事实依据 | 处置 |
+|------|------|---------|------|
+| N1 | 三条会话端点是空实现/假实现：`POST /sessions`、`GET /sessions/{id}/history`、`DELETE /sessions/{id}` | `ws_agent_sessions.py`，前端零调用 | **已修复**：`POST /sessions` 删除（会话由事件流派生，创建空会话只会造出幽灵条目）；`history` 真读 `project_context.get_chat_history()`；`DELETE` 真删 `events/{id}.jsonl`——先做 `^[\w.\-]{1,128}$` 校验、未打开项目 404、执行中 409，再在会话锁内 unlink 并 `cleanup_lock` |
+| N2 | 大面积死端点：13 个端点文件全部路由零消费者，另有 9 个文件部分死 | 路由 × 前端调用面交叉审计 | **已清理**：13 个文件整体删除 + 9 个文件修剪死路由 + `router.py` 同步注册；前端侧 `novel.api.ts` 中四条零后端/零调用的封装与 `OutlineTemplates.tsx` 的模板删除死链一并移除。清理后 `api_router` 共 118 条路由 |
+| N3 | `events/{session_id}.jsonl` 只追加、无归档无删除入口 | `event_log.py` 无清理 API | **部分解决**：单会话真删已由 N1 的 `DELETE` 提供；跨会话归档/批量清理仍缺 |
+| N4 | 过期注释：`unified_index_extractor.py` 曾写 `chunk_map`；`agent_node.py` 曾写 `agent_system.yaml`（实为 `.json`） | 全库 Grep 仅此一处 | **已修正** |
+| N5 | `app/tools/permissions.py` 零 importer | 全库无引用 | 暂留，需单独确认是否外部使用 |
+| N6 | `writing_rules/*.json` 的 `activation` / `injection` 字段无消费方 | `grep -rn activation app --include='*.py'` 零命中 | 保留作配置面，见 §5.3 |
+| N7 | `E2B 沙箱前检` 只存在于 `registry.py:13` 的注释设想 | 无对应实现 | 属未开工项，不算缺陷 |
+| N8 | 工具审批未生效：`approval_required` 无读取方，`tools/pre-execute` 接缝生产环境零监听器 | `add_pre_execute_hook` 仅 `tests/test_tool_hooks.py` 调用 | 待实现（`web_fetch` 的描述与 System Prompt 都承诺"需审批"，实际直接执行）。`tests/test_tool_hooks.py` 7 项目前失败即此缺口的表现 |
+| N9 | `deepseek_service.py`（约 1520 行）HTTP 入口已摘除，成为零引用服务 | 唯一入口 `POST /api/deepseek/call` 前端零调用，`endpoints/deepseek.py` 已删除 | service 与 `app/schemas/deepseek.py`、`init_deepseek_templates.py` 暂留。实际 LLM 调用走 `get_llm_provider()`（见 `endpoints/name_generator.py`），后续需决定：接入 Provider 体系或整体下线 |
+| N10 | 越风模板导入链路未闭合 | `POST /outline/import-yuewen-template` 已注册并写入 DB `outlines` 表；但模板列表页 `OutlineTemplates.tsx` 读的是 `LocalTemplateService`（静态 `app/data/outline_templates.json`），导入结果不出现在任何列表 | 待产品决策（列表是否合并 DB 来源），本轮只登记不实现 |
+| N11 | `story_state_tools.py` 三处以 `fail(..., error_code=...)` 调用，而 `base.fail` 的形参名是 `code` —— 命中即抛 `TypeError` 而非返回 `ToolResult` | 实跑：`fail('x', error_code='PROJECT_CLOSED')` → `TypeError: fail() got an unexpected keyword argument 'error_code'`；修复后两个工具在未打开项目/缺参时正确返回 `PROJECT_CLOSED`、`INVALID_INPUT` | **已修复**：三处改为 `fail(msg, ErrorCode.X)` 并导入 `ErrorCode`。同类风险见 `docs/backend-guardrails.md` §三条最容易犯的文档错误 |
+| N12 | `file_tools.py` 的项目守卫仍返回裸 `ToolResult(success=False, error=...)`，未带 `error_code`（5 处） | `file_tools.py:112/160/227/390/789` | 待修复：应统一为 `fail(msg, ErrorCode.PROJECT_CLOSED)`，否则 LLM 拿不到可判错的 `error_code` |
+| N13 | 全局索引路径来源不统一：`paths.py` 定义了 `FAISS_INDEX_DIR` / `BM25_INDEX_DIR` 但只有 `ensure_all_dirs()` 使用，实际服务各自从 `USER_DATA_DIR` 重拼；`bm25_search.py` 默认写到进程相对路径 `./data/bm25` 且**零 importer** | `paths.py:14-17` vs `faiss_local_search.py:54`、`bm25_search.py:50` | 待收敛：让服务复用 `paths.py` 常量。详见 `docs/data-sources.md` §十一 |
+
+
 ---
 
 ## 附录：关键代码索引
 
+路径均相对 `backend/app/`。
+
 | 文件 | 职责 |
 |------|------|
-| `nodes/agent_node.py` | Agent 主循环：工具选择、执行、锚点、自审 |
-| `message_compactor.py` | L1 滑出、L2 压缩、移交机制 |
-| `context_assembler.py` | 动态上下文的 8 个段组装 |
-| `writing_rule_engine.py` | 写作规则的条件激活 |
-| `deepseek.py` | LLM 流式调用、虚构 tool_call 恢复、前缀缓存 |
-| `response_cleaner.py` | 响应净化（虚构 XML、思考标签、无意义开头） |
-| `token_tracker.py` | Token 消费追踪（含 reasoning 细分） |
-| `file_tools.py` | read/write/edit/glob/grep 5 个原子工具 |
-| `l1_tools.py` | extract_chapter_l1 按需提取工具 |
+| `langgraph_agent/runtime.py` | `AgentRuntime.run()`：建轮次状态 + 后台跑 agent_node + 前台透传 SSE |
+| `langgraph_agent/nodes/agent_node.py` | Agent 主循环本体（工具选择、并行执行、锚点、分层退出常量） |
+| `langgraph_agent/tool_runner.py` | 工具执行 + 结果格式化（超大内容兜底截断）+ `sanitize_messages_for_api` |
+| `langgraph_agent/tool_schemas.py` | registry → OpenAI Schema，按 skill 启用状态过滤（E3 Consumer） |
+| `langgraph_agent/message_compactor.py` | L1 滑出、L2 压缩、交接阈值 |
+| `llm/prompt_cache_utils.py` | 缓存前缀友好的消息装配（`build_messages_for_deepseek`） |
+| `prompt_registry/registry.py` | System Prompt 装配（取代旧 `context_assembler.py`） |
+| `prompt_registry/prompts/agent/agent_system.json` | Agent 系统提示词资产（JSON 头 + Jinja 正文） |
+| `prompt_registry/providers/__init__.py` | `BUILTIN_SECTIONS` 7 段动态上下文 |
+| `tools/loader.py` | 唯一工具注册路径：扫目录 → 标注 skill → register |
+| `tools/skills.py` | 能力包定义与启用状态（E3 Definition + Provider） |
+| `tools/registry.py` | 工具注册表 + 前/后执行钩子 |
+| `tools/base.py` | `Tool` / `ToolResult` / `ParameterType` / `ErrorCode` / `DataGrade` 契约 |
+| `tools/atomic/file_tools.py` | read_file / write_file / edit_file / glob / grep（5 个）+ refs·rules 白名单 |
+| `tools/knowledge/l1_tools.py` | `extract_chapter_l1` 按需提取工具 |
+| `tools/diff.py` | unified diff 计算（R3） |
+| `events/bus.py` | EventBus，5 种分发模式（所有 harness 机制的基座） |
+| `langgraph_agent/event_log.py` | 会话事件流 append-only JSONL（R1，唯一事实源） |
+| `langgraph_agent/watch_service.py` | 项目目录轮询 → `fs/observed`（R2） |
+| `langgraph_agent/notices.py` | 环境变化通知 + 消费游标（R2） |
+| `novel_services/data/chapter_version_manager.py` | 章节版本库与 `read_diff`（R3） |
+| `llm/base.py` | provider 基类：响应统一后处理（净化 + 记账 + `llm/request`·`llm/response` 埋点） |
+| `llm/deepseek.py` | LLM 流式调用、虚构 tool_call 恢复、前缀缓存 |
+| `llm/response_cleaner.py` | 响应净化 + `extract_fake_tool_calls` |
+| `llm/token_tracker.py` | Token 消费追踪（含 reasoning 细分） |
+
+**已不存在、但文档曾长期引用**的文件：`context_assembler.py`、`writing_rule_engine.py`、
+`tools_center.py`、`smart_context_loader.py`。在别处看到它们，说明那份文档也该更新了。
+
+**死端点清理中删除的文件**（`api/endpoints/` 下，共 14 个）：`artifacts`、`auto_detection`、
+`conflict_systems`、`deepseek`、`filesystem`、`graph_maintenance`、`materials`、`search`、`storage`、
+`task`、`users`、`works`、`works_simple`、`ws_agent_skills`。另有 9 个文件修剪掉零消费者的路由。
+`api/endpoints/conflicts_old_backup.py` 是历史备份、从未在 `router.py` 注册，保留原状。
 
 ---
 
-**最后更新**: 2026-06-20
+**最后更新**: 2026-08-29（v2.0 全量校订 + 同日完成 N1/N2/N11 处置：死端点清理、会话端点实装、`story_state_tools` 错误码签名修复；`backend/memory-bank/**` 已并入 `docs/**`，见 §8.2）

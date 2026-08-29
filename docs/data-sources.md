@@ -1,0 +1,227 @@
+# 数据来源规范
+
+> 版本：v3.2
+> 更新时间：2026-08-29
+> 路径权威定义分两处，不要混用：
+> 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
+> 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
+
+## 核心原则
+
+**作品数据 = 本地文件系统；账号与交易数据 = SQLite；Agent 行为 = 事件流**
+
+不存在"向量库是唯一事实源"的设定：所有索引都是**可丢弃、可重建的派生数据**。
+删除 `.novelai/indexes/` 后系统必须仍然能工作（退化为直接读原文）。
+
+---
+
+## 一、章节原文（唯一事实源）
+
+```
+{project_path}/chapters/chapter_00001.md      # 5 位数字序号
+```
+
+- 首行为 `# 标题`，其后为正文
+- 读写一律通过 `project_context.get_project_path()` 拼路径，禁止硬编码
+- 章节 ↔ `chapter_id` 映射：`.novelai/registry/chapter_registry.json`
+  （门面：`app/services/chapter/chapter_registry.py`）
+
+## 二、L1 章节索引（派生，可选）
+
+```
+{project_path}/.novelai/indexes/l1_index/chapter_NNNNN.json
+```
+
+- 由 `extract_chapter_l1` 工具按需提取（一次 LLM 调用 + 5 个并行后处理步骤）
+- 读取门面：`app/novel_services/data/l1_reader.py`
+- 存储门面：`app/services/summary/l1_index_store.py`
+- **不存在时直接读原文**；禁止因为 L1 缺失就编造摘要
+
+## 三、Ln 递归聚合索引（派生，可选）
+
+```
+{project_path}/.novelai/indexes/ln_index/L2/*.json      # 剧情弧
+{project_path}/.novelai/indexes/ln_index/L3/*.json      # 篇章
+{project_path}/.novelai/indexes/ln_index/layers_summary.json
+{project_path}/.novelai/indexes/ln_intermediate/        # 逐层聚合中间产物
+```
+
+构建器：`app/services/summary/ln_recursive_builder.py`
+
+## 四、故事状态账本（长篇一致性）
+
+```
+{project_path}/.novelai/state/story_state.json
+```
+
+- 定义：`app/novel_services/data/story_state.py`
+- **L1 一次提取、多处消费**：`updates_from_l1()` 把 L1 结构化数据折算为账本增量
+- 写入工具 `update_story_state`，读取工具 `read_story_state`
+- 章节保存后经 `schedule_auto_update()` 异步排队更新
+
+## 五、章节版本与差分（R3）
+
+```
+{project_path}/.novelai/chapter_versions/
+```
+
+- 门面：`app/novel_services/data/chapter_version_manager.py`（`read_diff` 等）
+- HTTP：`GET /api/project/chapter/version-diff`
+- 工具：`read_chapter_version_diff`
+- 前端：`frontend-electron/src/components/**/DiffViewer.tsx`
+
+## 六、会话事件流（Agent 行为的唯一事实源，R1）
+
+```
+{project_path}/.novelai/agent/events/{session_id}.jsonl
+```
+
+append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog`：
+
+| 事件类型（`event_log.EventType`） | 写入方 |
+|---------|--------|
+| `session/created`、`session/end-seed`、`session/title` | ws_agent、会话 fork |
+| `turn/start`、`turn/end`、`step/start`、`step/end` | agent_node |
+| `user/message`、`assistant/message` | ws_agent → project_context |
+| `llm/request`、`llm/response` | LLM 客户端层 |
+| `tool/call`、`tool/result` | 工具执行层 |
+| `goal/change` | goal 工具 |
+
+体积控制：`llm/request` 单条消息、`tool/result`、`turn/end` 最终输出均截断
+（阈值见 `event_log._LLM_REQUEST_MSG_MAX` 等），**对话消息不裁剪**。
+
+派生视图（`conversation` / `conversation_history` / `trajectory` / `token_stats`
+/ `session_meta`）全部由事件流计算，**不存在第二份消息表**。
+
+访问方式：
+
+```python
+history = project_context.get_chat_history(session_id)
+project_context.save_chat_message(session_id, message)
+```
+
+- 旧格式 `sessions/{session_id}.json` 仅作历史数据回退读取
+- `save_chat_history_full` 已废弃（事件流不支持覆盖）
+- SqliteCheckpointer 已退役，不再有 `checkpoints.db`
+
+HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-agent`）：
+`GET /sessions/{id}/history`（派生对话）、`GET /sessions/{id}/events`（原始事件流）、
+`POST /sessions/{id}/fork`（分叉）、`POST /sessions/{id}/cancel`、
+`DELETE /sessions/{id}`（真删 `.jsonl`，会话执行中返回 409）。
+**会话不可预先创建**：`.jsonl` 由首条事件产生，空会话不会出现在会话列表里。
+
+## 七、环境变化通知（R2）
+
+```
+{project_path}/.novelai/agent/notices.jsonl        # append-only 变更通知
+{project_path}/.novelai/agent/notices_cursor.json  # 已消费游标
+```
+
+- 生产者：`app/langgraph_agent/watch_service.py`（2s 轮询快照 diff → `fs/observed`）
+- 消费：`app/langgraph_agent/notices.py`，在下一轮由 `agent_node._build_dynamic_context` 注入
+
+## 八、后台任务
+
+```
+{project_path}/.novelai/agent/jobs/{job_id}.json
+```
+
+- 管理器：`app/services/background_tasks.py::BackgroundTaskManager`（重启后可恢复查询）
+- HTTP：`app/api/endpoints/jobs.py`
+- 工具：`submit_job` / `query_job`
+- handler：`app/services/job_handlers.py`
+
+## 九、Agent 产出物
+
+```
+{project_path}/.novelai/agent/results/      # 查询结果、草稿等卡片化产物
+{project_path}/.novelai/tool_outputs/       # 工具大输出落盘
+{project_path}/.novelai/agent/tasks/        # 任务目录
+```
+
+HTTP：`app/api/endpoints/agent_results.py`
+
+## 十、能力包配置（E3）
+
+```
+{project_path}/.novelai/agent/skills.json
+```
+
+- 读写与注册：`app/tools/skills.py::SkillManager`
+- 三个能力包：`core` / `knowledge` / `web`
+- 决定哪些工具进入本轮 tool schema，消费方在
+  `app/langgraph_agent/tool_schemas.py` 与 `tool_runner.py`
+
+## 十一、向量与全文索引（派生，可选，全局用户目录）
+
+```
+{USER_DATA_DIR}/index/faiss/     # FAISS HNSW 索引
+{USER_DATA_DIR}/index/faiss/vector_index.db      # 整章向量元数据
+{USER_DATA_DIR}/index/faiss/l1_entities.db       # L1 实体向量元数据
+```
+
+- 常量定义：`app/core/paths.py`（`FAISS_INDEX_DIR` / `BM25_INDEX_DIR` / …，仅 `ensure_all_dirs()` 使用）
+- 实现：`app/services/search/faiss_local_search.py`、`app/services/search/l1_entity_vector_store.py`
+  —— 两者各自从 `USER_DATA_DIR` 重新拼 `index/faiss`，**未复用 `paths.py` 常量**
+- 消费工具：`search_chapters_semantic`、`search_entities_events`、`search`
+- **索引不可用时降级为文本搜索**，不阻断主流程
+
+> 注意一：文档历史版本写的 LanceDB 从未落地/已移除，当前向量检索是 **FAISS**。
+> 注意二：`app/services/search/bm25_search.py` 目前**零 importer**，且它的默认落盘目录是
+> 进程相对路径 `./data/bm25`，与 `paths.py::BM25_INDEX_DIR` 不一致——恢复 BM25 前先统一路径来源。
+
+## 十二、知识图谱（派生，可选）
+
+```
+{project_path}/.novelai/indexes/kuzu/       # KuzuDB 嵌入式图库
+```
+
+- 客户端：`app/services/knowledge_graph/kuzu_client.py`
+- 写入方：`app/services/summary/unified_index_extractor.py`、`ln_recursive_builder.py`
+- 图查询端点：`app/api/endpoints/graph_relationships.py`、`character_relationships.py`
+
+## 十三、创作规划与配置（用户维护）
+
+```
+{project_path}/.novelai/creation/outline.json     # 创作大纲
+{project_path}/.novelai/config/project.json       # 项目元数据（work_id 等）
+{project_path}/.novelai/config/settings.json      # 项目设置
+{project_path}/.novelai/outline/                  # 大纲结构
+{project_path}/.novelai/characters/               # 人物设定
+{project_path}/.novelai/worldbuilding.md          # 世界观汇总
+{project_path}/.novelai/worldbuilding/            # 世界观分层结构
+```
+
+## 十四、SQLite（系统级）
+
+```
+{USER_DATA_DIR}/novelai.db
+```
+
+- 用途：用户账号、社区、支付订单等**应用级**数据
+- 定义：`app/core/settings.py::DATABASE_URL` + SQLAlchemy 模型
+
+### 不用于
+
+- ❌ 章节内容存储
+- ❌ 索引数据存储
+- ❌ Agent 会话状态（已由事件流承载）
+
+---
+
+## 重要规则
+
+### ✅ 必须遵守
+
+1. 读取任何作品数据前先确认项目已打开（`project_context.is_project_open()`）
+2. 文件/索引不存在时返回明确错误（`not_found()` / `fail(..., ErrorCode.NOT_FOUND)`）
+3. 派生数据缺失时降级，或提示重建，**绝不返回凭印象生成的内容**
+4. 返回结果时如实填写 `grade`（`FRESH` / `CACHED` / `ESTIMATED` / `STALE` / `EMPTY`）
+   标识数据新鲜度——`ToolResult` **没有** `source` 字段，来源信息放 `metadata`
+
+### ❌ 绝对禁止
+
+1. 编造数据
+2. 硬编码项目路径或用户目录路径
+3. 跨项目访问
+4. 把索引当事实源（索引永远可删可重建）

@@ -224,9 +224,10 @@ class UnifiedIndexExtractor:
         提取L1层数据（原子单元格式）
         
         一次LLM调用，返回原子单元格式：
-        - tree_data: 索引树层（包含events）
-        - graph_data: 知识图谱层（包含entities/relations/open_loops）
-        - chunk_map: 原文层
+        - tree_data: 索引树层（摘要 / 统计 / conflicts / open_loops / concepts）
+        - graph_data: 知识图谱层（ESMGraphBuilder 生成，nodes + edges）
+        - style_features / story_state: 文风特征与账本区块
+        注意：没有原文层（chunk_map 已废弃），原文始终从章节文件按需读取
         
         Args:
             chapter_id: 章节ID
@@ -317,10 +318,10 @@ class UnifiedIndexExtractor:
                     "extracted_at": datetime.now().isoformat()
                 },
                 
-                # 索引树层（包含events）
+                # 索引树层（摘要 + 统计 + 冲突/伏笔/概念）
                 "tree_data": tree_data,
                 
-                # 知识图谱层（包含open_loops）
+                # 知识图谱层（nodes + edges，由 ESMGraphBuilder 构造）
                 "graph_data": graph_data,
                 
                 # 🎨 文风特征（用于续写）

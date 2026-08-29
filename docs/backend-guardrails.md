@@ -1,0 +1,474 @@
+# 后端架构守护栏
+
+> 版本：v2.1 · 2026-08-29
+> 本文只写**代码里看不出来的约定**：分层方向、`ToolResult` 契约、工具注册唯一路径、提交检查。
+> 架构原理在 [`ARCHITECTURE.md`](../ARCHITECTURE.md)，harness 编号在 [`harness-alignment.md`](./harness-alignment.md)，
+> 落盘路径在 [`data-sources.md`](./data-sources.md)——不要在这里重复它们。
+
+## 🏗️ 核心原则
+
+### 三层架构原则
+
+对应目录：`app/novel_services/data/` → `app/novel_services/query/` → `app/tools/`
+
+**强制规则**：
+- ✅ **data 层**：只做 IO 操作（读写文件、查索引、查图），不包含业务判断
+- ✅ **query 层**：只做业务逻辑，IO 一律下沉到 data 层
+- ✅ **agent/tools 层**：只做工具接口与 `ToolResult` 组装，调用 query 层
+- ❌ **禁止**：工具函数直接 `Path(...).read_text()` 绕过 data 层
+- ❌ **禁止**：跨层调用、循环依赖
+
+**示例**：
+```python
+# ✅ 正确
+tools/knowledge/xxx_tool.py → novel_services/query/ → novel_services/data/ → 文件系统
+
+# ❌ 错误
+tool → data          # 跨层
+query → tool         # 循环依赖
+```
+
+---
+
+## 📊 数据流向约束
+
+### 单向数据流
+
+```
+用户请求 → Agent → Query → Data → 本地文件
+         ↓
+      返回结果
+```
+
+**规则**：
+- ✅ 数据流必须单向
+- ✅ 每层只与相邻层通信
+- ❌ 禁止 Data 层直接返回给 Agent
+- ❌ 禁止跳过中间层
+
+---
+
+## 🛡️ 错误处理标准
+
+### ToolResult 规范
+
+契约定义在 `app/tools/base.py`，字段为：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `success` | bool | 是否成功 |
+| `data` | Any | 成功载荷 |
+| `error_code` | ErrorCode | `OK` / `NOT_FOUND` / `INVALID_INPUT` / `PERMISSION_DENIED` / `CONFLICT` / `TIMEOUT` / `PROJECT_CLOSED` / `INTERNAL` |
+| `error` | str | 失败原因（面向用户可读） |
+| `grade` | DataGrade | 数据新鲜度：`fresh` / `cached` / `estimated` / `stale` / `empty` |
+| `message` | str | 补充说明 |
+| `extractable_values` | dict | 供后续轮次引用的关键值 |
+| `metadata` | dict | 扩展信息（**数据来源放这里**） |
+
+> `ToolResult` **没有** `source` 字段。历史上要求"必须标注 source"的写法已失效，
+> 需要说明来源时使用 `metadata={"source": "l1_index"}`，或直接靠 `grade` 表达新鲜度。
+
+**必须用便捷构造函数，不要手写字面量**：
+
+```python
+from app.tools.base import ok, fail, not_found, empty_result, ErrorCode
+
+# ✅ 成功
+return ok(data={"chapter": chapter_data}, message="已读取第 203 章")
+
+# ✅ 成功（数据来自缓存）
+return ok(data=..., grade=DataGrade.CACHED)
+
+# ✅ 资源不存在
+return not_found("第 205 章的 L1 索引")
+
+# ✅ 业务失败（带错误码）
+return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)
+
+# ✅ 无数据但不是错误
+return empty_result("该章节没有伏笔记录")
+```
+
+### 数据新鲜度验证
+
+**必须诚实标注 `grade`**：
+
+- `FRESH` —— 本次实时读取/计算得到
+- `CACHED` —— 命中缓存
+- `ESTIMATED` —— 由模型或启发式推断，非事实
+- `STALE` —— 来自可能已过期的索引
+- `EMPTY` —— 确认没有数据（不是失败）
+
+**规则**：
+- ✅ 无法确认新鲜度的数据不得标 `FRESH`
+- ✅ 区分"读取失败"（`success=False`）与"没有数据"（`grade=EMPTY`）
+- ❌ 禁止编造数据
+- ❌ 禁止静默失败（吞掉异常后返回 `success=True`）
+
+---
+
+## 💻 代码质量标准
+
+### 类型注解
+
+**强制要求**：
+```python
+# ✅ 正确
+def get_chapter(chapter_id: str, work_id: str) -> Dict[str, Any]:
+    pass
+
+# ❌ 错误 - 缺少类型注解
+def get_chapter(chapter_id, work_id):
+    pass
+```
+
+### 文档字符串
+
+**强制要求**：
+```python
+# ✅ 正确
+def get_chapter(chapter_id: str) -> Dict[str, Any]:
+    """获取章节详情
+    
+    Args:
+        chapter_id: 章节ID（6位UUID）
+        
+    Returns:
+        包含章节详情的字典
+        
+    Raises:
+        FileNotFoundError: 章节文件不存在
+    """
+    pass
+
+# ❌ 错误 - 缺少文档
+def get_chapter(chapter_id: str) -> Dict[str, Any]:
+    pass
+```
+
+### 日志记录
+
+**强制要求**：
+```python
+# ✅ 正确
+logger.info(f"📂 读取章节: chapter_id={chapter_id}")
+logger.error(f"❌ 读取失败: {e}", exc_info=True)
+
+# ❌ 错误 - 没有日志
+def get_chapter(chapter_id: str):
+    chapter = read_file(chapter_id)
+    return chapter
+```
+
+### 异常处理
+
+**强制要求**：
+```python
+# ✅ 正确
+try:
+    chapter = read_file(chapter_id)
+except FileNotFoundError as e:
+    logger.error(f"章节文件不存在: {e}")
+    return ToolResult(success=False, error=str(e))
+
+# ❌ 错误 - 没有异常处理
+def get_chapter(chapter_id: str):
+    chapter = read_file(chapter_id)  # 可能抛出异常
+    return chapter
+```
+
+---
+
+## 📝 命名规范
+
+### 文件和目录
+
+- ✅ 文件名：`snake_case.py`
+- ✅ 目录名：`snake_case/`
+- ❌ 禁止：`camelCase.py`
+- ❌ 禁止：`PascalCase.py`
+
+### 代码命名
+
+```python
+# ✅ 类名：PascalCase
+class ChapterReader:
+    pass
+
+# ✅ 函数名：snake_case
+def get_chapter_detail():
+    pass
+
+# ✅ 变量名：snake_case
+chapter_id = "123"
+
+# ✅ 常量：UPPER_CASE
+MAX_CHAPTERS = 1000
+
+# ❌ 错误
+class chapterReader:  # 应该是 PascalCase
+    pass
+
+def GetChapterDetail():  # 应该是 snake_case
+    pass
+```
+
+---
+
+## 🔗 依赖管理
+
+### 导入规范
+
+**顺序**：
+```python
+# 1. 标准库
+import os
+from typing import List, Dict
+
+# 2. 第三方库
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+# 3. 本地模块
+from app.models import Chapter
+from app.tools.base import ToolResult
+```
+
+### 循环导入
+
+**禁止**：
+```python
+# ❌ 错误 - 循环导入
+# file_a.py
+from file_b import function_b
+
+# file_b.py
+from file_a import function_a
+```
+
+**解决方案**：
+```python
+# ✅ 正确 - 使用类型注解的字符串形式
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from file_b import ClassB
+
+def function_a(obj: 'ClassB'):
+    pass
+```
+
+---
+
+## 🎯 工具开发规范
+
+### 注册机制（唯一路径）
+
+**没有** `@tool` 装饰器，**没有** `app/tools/decorators.py`，**没有** `tools_center.py`。
+工具通过 `app/tools/loader.py::auto_load_tools()` **扫描目录自动注册**：
+
+1. 在 `app/tools/atomic/`、`app/tools/knowledge/` 或 `app/tools/web/` 下新建模块
+2. 模块级定义一个名为 `xxx_tool` 的 `Tool` 实例（名字必须以 `_tool` 结尾）
+3. 重启后端即生效——loader 会 `registry.register(tool)` 并
+   `get_skill_manager().register_tool(tool)`
+
+目录决定能力包（`tools/skills.py::_DIR_TO_SKILL`）：
+
+| 目录 | skill |
+|------|-------|
+| `tools/atomic/` | `core` |
+| `tools/knowledge/` | `knowledge` |
+| `tools/web/` | `web` |
+
+> loader 会跳过 `base` / `registry` / `permissions` / `tracing` / `loader` / `skills`
+> 等基础设施模块文件名，新工具不要使用这些名字。
+
+### 标准写法
+
+```python
+"""章节字数统计工具"""
+from app.tools.base import (
+    Tool, ToolParameter, ToolResult, ToolCategory, RiskLevel,
+    ParameterType, ok, fail, not_found, ErrorCode,
+)
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+async def _word_count(file_path: str) -> ToolResult:
+    """统计章节字数
+
+    Args:
+        file_path: 相对项目根的文件路径
+
+    Returns:
+        ToolResult，data 为 {"path": str, "chars": int}
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)
+
+    target = project_path / file_path
+    if not target.exists():
+        return not_found(file_path)
+
+    try:
+        text = target.read_text(encoding="utf-8")
+    except OSError as e:
+        logger.error(f"读取失败: {e}", exc_info=True)
+        return fail(str(e), ErrorCode.INTERNAL)
+
+    logger.info(f"📂 统计字数: {file_path} → {len(text)}")
+    return ok(data={"path": file_path, "chars": len(text)})
+
+
+word_count_tool = Tool(
+    name="word_count",
+    description="统计作品文件的字符数",
+    category=ToolCategory.READ,
+    risk_level=RiskLevel.LOW,
+    parameters=[
+        ToolParameter(
+            name="file_path",
+            type=ParameterType.STRING,
+            description="相对项目根的文件路径",
+            required=True,
+        ),
+    ],
+    function=_word_count,
+)
+```
+
+### 新增工具检查项
+
+- [ ] 变量名以 `_tool` 结尾且定义在模块级
+- [ ] 放在正确的能力包目录下
+- [ ] `description` 面向 LLM 写作：说清"什么时候该用"，而不是复述参数
+- [ ] `category` / `risk_level` 如实标注；会写文件的必须 ≥ `medium`
+- [ ] 所有分支返回 `ToolResult`，异常不逃逸到循环外
+- [ ] 不返回与任务无关的字段（保持接口数据简洁）
+
+### Schema 与执行链路（E3 三段式）
+
+| 段 | 位置 | 职责 |
+|----|------|------|
+| Definition | `Tool.skill`（`tools/base.py`） | 声明能力包归属 |
+| Provider | `tools/loader.py` + `tools/skills.py` | 标注 skill、按 `skills.json` 过滤启用集 |
+| Consumer | `langgraph_agent/tool_schemas.py`、`tool_runner.py` | 生成注入 LLM 的 schema、执行时二次校验启用状态 |
+
+---
+
+## 🚫 禁止事项
+
+### 绝对禁止
+
+1. **编造数据**
+   - ❌ 禁止在没有数据时返回虚构内容
+   - ✅ 必须明确告知用户数据不存在
+
+2. **跳过验证**
+   - ❌ 禁止跳过权限验证
+   - ❌ 禁止跳过数据来源验证
+
+3. **硬编码**
+   - ❌ 禁止硬编码路径
+   - ❌ 禁止硬编码配置
+   - ✅ 使用配置文件或环境变量
+
+4. **全局状态**
+   - ❌ 禁止使用全局变量存储状态
+   - ✅ 使用依赖注入
+
+---
+
+## ✅ 检查清单
+
+### 提交代码前
+
+- [ ] 所有函数有类型注解
+- [ ] 所有函数有文档字符串
+- [ ] 所有错误有日志记录
+- [ ] 所有异常有处理
+- [ ] 遵循命名规范
+- [ ] 没有循环导入
+- [ ] 工具模块级 `xxx_tool` 变量已定义、位于正确能力包目录
+- [ ] 返回值统一为 `ToolResult`（用 `ok` / `fail` / `not_found` / `empty_result` 构造）
+- [ ] 失败分支带 `error_code`，成功分支 `grade` 如实标注
+- [ ] 接口不返回与任务无关的字段
+
+---
+
+## 🪦 已消失的机制（禁止再写入代码/文档/注释）
+
+| 已消失的机制 | 现状 |
+|-------------|------|
+| `smart_context_loader.py` / `load_hierarchical_context()` | 上下文分段改由 `app/prompt_registry/providers.BUILTIN_SECTIONS` 渲染 |
+| `tools_center.py` | 工具唯一注册路径是模块级 `xxx_tool = Tool(...)`，由 `app/tools/loader.auto_load_tools()` 递归扫描注册 |
+| `@tool` 装饰器 / `app/tools/decorators.py` | 不存在，无装饰器机制 |
+| `validate_tool_contracts()` | 从未实现；工具一致性由下面的实跑校验替代 |
+| Supervisor / intent_router / Worker 子图 | 工具循环是 `nodes/agent_node.py` 的单核循环；`app/tools/permissions.py` 是该阶段遗留死模块 |
+| LangGraph `interrupt()` | 需要确认时 LLM 直接把问题作为本轮回答输出，见 [`agent-rules.md`](./agent-rules.md) §人机确认 |
+| `SqliteCheckpointer` / `checkpoints.db` | 会话状态由 `.novelai/agent/events/*.jsonl` 事件流承载 |
+| LanceDB | 向量检索当前为 FAISS（`app/services/search/faiss_local_search.py`） |
+
+---
+
+## 📐 文档一致性（改代码时同步改哪里）
+
+| 触发条件 | 更新对象 |
+|---------|---------|
+| 新增/删除工具模块、工具数变化 | `ARCHITECTURE.md` 工具清单（数字必须等于实跑值） |
+| 工具 `category` / `risk_level` / `approval_required` / `skill` 变更 | 本文 §新增工具检查项 + `ARCHITECTURE.md` §1.2 |
+| 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
+| 循环退出阈值（`MAX_TOOL_ROUNDS` / `TOKEN_BUDGET` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
+| Agent 单轮输出预算（`AGENT_MAX_OUTPUT_TOKENS`） | `app/langgraph_agent/token_budget.py`（单一来源，节点内禁止硬编码 `max_tokens`） |
+| `turn/end.status` 三态（`truncated` / `failed` / `completed`） | `docs/agent-rules.md` 循环退出条件节 |
+| EventBus / 事件溯源 / 差分 / 能力包任一基座变更 | [`harness-alignment.md`](./harness-alignment.md)（R1/R2/R3/E3 唯一权威定义） |
+| 三层架构被绕过（工具层直连数据层等） | 本文，补反例与检查项 |
+
+### 实跑校验命令
+
+```bash
+cd backend
+
+# 工具总数与分布（应与 ARCHITECTURE.md 一致；2026-08-29 实测为 27）
+.venv/bin/python -c "
+from collections import Counter
+from app.tools.loader import auto_load_tools
+from app.tools.registry import get_tool_registry
+n = auto_load_tools()
+ts = get_tool_registry().list_tools()
+print('TOTAL', n)
+for k, v in sorted(Counter(t.category.value for t in ts).items()):
+    print(f'{k:8} {v}')
+for k, v in sorted(Counter(t.skill for t in ts).items()):
+    print(f'skill:{k:8} {v}')
+"
+
+# 未使用符号（只关心本次改动涉及的文件；与 HEAD 计数比对可判断是否新增债务）
+.venv/bin/python -m ruff check --no-cache --select F --output-format concise app/
+
+# 测试入口在 backend/tests/（平铺，无子目录）
+.venv/bin/python -m pytest tests/ -q
+```
+
+### 三条最容易犯的文档错误
+
+1. **只加工具不改清单**——写「8 个原子工具」而实跑 27，读者会怀疑整份文档。
+2. **凭印象写签名**——`fail(error, code=...)` 第二参数名是 `code` 不是 `error_code`；
+   字段是 `approval_required` 不是 `requires_approval`；`ErrorCode` 值大写、`DataGrade` 值小写。
+   落笔前必须打开 `app/tools/base.py` 核对。
+3. **写「应该存在」的路径**——只在忽略列表里出现、从未被创建的 `.novelai/xxx.db` 不能进
+   `data-sources.md`。每条路径都要能回答「谁在哪一行写入它」。
+
+**宁删勿注**：整篇失效就删掉并摘掉入链，不要留加满「已废弃」批注的躯壳。
+
+---
+
+## 📚 参考
+
+- [`agent-rules.md`](./agent-rules.md) - Agent 运行时行为规则（项目隔离、权限分级、失败处理）
+- [`data-sources.md`](./data-sources.md) - 落盘路径与事实源边界
+- [`ARCHITECTURE.md`](../ARCHITECTURE.md) - 整体架构
+- [`harness-alignment.md`](./harness-alignment.md) - R1/R2/R3/E3 对齐说明

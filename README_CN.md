@@ -6,7 +6,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Ready-important)](https://github.com/langchain-ai/langgraph)
 [![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek%20V4-green)](https://deepseek.com)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#参与贡献)
 
 ---
 
@@ -115,9 +115,9 @@ novelai/
 
 ## 参与贡献
 
-欢迎贡献！请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎贡献。请先开 issue 对齐范围，再提交 PR。
 
-本项目使用 [Conventional Commits](https://www.conventionalcommits.org/) 规范并遵循 [Contributor Covenant](CODE_OF_CONDUCT.md) 行为准则。
+提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范：`type: 简述`，其中 `type` 取 `feat` / `fix` / `refactor` / `docs` / `chore` / `perf`。
 
 ---
 
