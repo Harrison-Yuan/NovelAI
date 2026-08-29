@@ -14,11 +14,6 @@ export const novelApi = {
     return response.data.data
   },
 
-  // 删除大纲
-  async deleteOutline(outlineId: string): Promise<void> {
-    await apiClient.delete(`/api/outlines/${outlineId}`)
-  },
-
   // 导入模板
   async importYuewenTemplate(params: {
     template_id: string
@@ -28,58 +23,6 @@ export const novelApi = {
   }): Promise<any> {
     const response = await apiClient.post('/api/outline/import-yuewen-template', params)
     return response.data
-  },
-
-  // 🔥 从L1数据填充大纲
-  async fillOutlineFromL1(): Promise<{
-    success: boolean
-    message: string
-    stats: {
-      entities: number
-      relations: number
-      timeline_volumes: number
-      active_hooks: number
-      resolved_hooks: number
-    }
-  }> {
-    const response = await apiClient.post('/api/outline/fill-from-l1')
-    return response.data
-  },
-
-  // 🔥 获取大纲
-  async getOutline(): Promise<{
-    exists: boolean
-    outline: any
-  }> {
-    const response = await apiClient.get('/api/outline')
-    return response.data
-  },
-}
-
-// AI 相关 API
-export const aiApi = {
-  // 调用 LangGraph Agent
-  async chat(message: string, context?: any): Promise<any> {
-    const response = await apiClient.post('/api/ws-agent/chat', {
-      message,
-      context,
-    })
-    return response.data
-  },
-
-  // 生成小说内容
-  async generateContent(prompt: string, options?: any): Promise<string> {
-    const response = await apiClient.post('/api/deepseek/call', {
-      prompt,
-      ...options,
-    })
-    return response.data.content
-  },
-
-  // 获取建议
-  async getSuggestions(text: string): Promise<string[]> {
-    const response = await apiClient.post('/api/ai/suggestions', { text })
-    return response.data.suggestions
   },
 }
 

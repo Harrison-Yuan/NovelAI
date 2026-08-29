@@ -101,40 +101,6 @@ async def get_chat_history(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/chat/sessions")
-async def get_chat_sessions(
-    work_id: str = Query(..., description="作品ID"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """
-    获取作品的所有对话会话列表（使用项目本地存储）
-    
-    Args:
-        work_id: 作品ID
-        
-    Returns:
-        会话列表，包含每个会话的元数据
-    """
-    try:
-        user_id = str(current_user.id)
-        logger.info(f"📋 获取会话列表: user_id={user_id}, work_id={work_id}")
-        
-        # ✅ 使用项目本地存储
-        sessions = project_context.list_chat_sessions()
-        logger.info(f"✅ 获取到 {len(sessions)} 个会话")
-        
-        return {
-            "success": True,
-            "data": {
-                "sessions": sessions,
-                "total": len(sessions)
-            }
-        }
-    except Exception as e:
-        logger.error(f"获取会话列表失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 def sanitize_for_json(data: Any) -> Any:
     """
     清理数据以便 JSON 序列化

@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
-import { FileText, Search, Clock, Pencil, Trash2, Sparkles, Database } from 'lucide-react'
+import { FileText, Search, Clock, Pencil, Trash2, Database } from 'lucide-react'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
 
@@ -513,19 +513,6 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
           x={contextMenu.x}
           y={contextMenu.y}
           items={[
-            {
-              label: '提取知识图谱',
-              icon: <Sparkles className="h-4 w-4" />,
-              onClick: async () => {
-                try {
-                  const { triggerChapterExtraction } = await import('@/api/extraction.api')
-                  const result = await triggerChapterExtraction(currentNovel!.id, contextMenu.id)
-                  console.log('✅ 提取任务已触发:', result.data.task_id)
-                } catch (error) {
-                  console.error('❌ 触发提取失败:', error)
-                }
-              },
-            },
             {
               label: '重命名',
               icon: <Pencil className="h-4 w-4" />,

@@ -649,9 +649,8 @@ def main():
         create_default_templates()
         print("\n✅ 初始化完成！")
         print("\n💡 提示：")
-        print("1. 可以通过管理员账户在 /api/deepseek/templates 接口管理模板")
+        print("1. 模板写入 deepseek_templates 表，由 app/services/deepseek_service.py 读取")
         print("2. 请确保设置了 DEEPSEEK_API_KEY 环境变量")
-        print("3. 开始使用 /api/deepseek/call 接口进行AI调用")
         
     except Exception as e:
         print(f"❌ 初始化失败: {e}")

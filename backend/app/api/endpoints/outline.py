@@ -15,7 +15,6 @@ from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Outline,
-    Volume,
     Arc,
     PlotPoint,
 )
@@ -27,13 +26,6 @@ router = APIRouter()
 
 
 # ==================== Request Models ====================
-
-class VolumeCreateRequest(BaseModel):
-    """创建卷请求"""
-    title: str
-    description: str = ""
-    order: int
-
 
 class ArcCreateRequest(BaseModel):
     """创建篇章请求"""
@@ -50,13 +42,6 @@ class PlotPointCreateRequest(BaseModel):
     arc_id: str
     chapter_range: str = ""  # 例如: "1-5"
     order: int
-
-
-class VolumeUpdateRequest(BaseModel):
-    """更新卷请求"""
-    title: Optional[str] = None
-    description: Optional[str] = None
-    order: Optional[int] = None
 
 
 class ArcUpdateRequest(BaseModel):
@@ -127,157 +112,7 @@ async def update_outline(
         )
 
 
-# ==================== 卷管理 ====================
-
-@router.get("/volumes")
-async def get_volumes(
-    project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """获取卷列表"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        return ApiResponse(
-            success=True,
-            data={
-                "volumes": [v.dict() for v in wb.outline.volumes],
-                "total": len(wb.outline.volumes)
-            }
-        )
-    except Exception as e:
-        logger.error(f"获取卷列表失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-@router.post("/volumes")
-async def create_volume(
-    project_path: str = Query(..., description="项目路径"),
-    volume_data: VolumeCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """创建卷"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        import uuid
-        new_volume = Volume(
-            id=f"vol_{uuid.uuid4().hex[:8]}",
-            title=volume_data.title,
-            description=volume_data.description,
-            order=volume_data.order,
-            arcs=[]
-        )
-        
-        wb.outline.volumes.append(new_volume)
-        wb.save_module("outline")
-        
-        logger.info(f"创建卷成功: {volume_data.title}")
-        
-        return ApiResponse(success=True, data=new_volume.dict())
-    except Exception as e:
-        logger.error(f"创建卷失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-@router.put("/volumes/{volume_id}")
-async def update_volume(
-    volume_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    volume_data: VolumeUpdateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """更新卷"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        volume = next(
-            (v for v in wb.outline.volumes if v.id == volume_id),
-            None
-        )
-        
-        if not volume:
-            raise HTTPException(404, "卷不存在")
-        
-        # 更新字段
-        if volume_data.title is not None:
-            volume.title = volume_data.title
-        if volume_data.description is not None:
-            volume.description = volume_data.description
-        if volume_data.order is not None:
-            volume.order = volume_data.order
-        
-        wb.save_module("outline")
-        
-        return ApiResponse(success=True, message="更新卷成功")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"更新卷失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-@router.delete("/volumes/{volume_id}")
-async def delete_volume(
-    volume_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """删除卷"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        volume = next(
-            (v for v in wb.outline.volumes if v.id == volume_id),
-            None
-        )
-        
-        if not volume:
-            raise HTTPException(404, "卷不存在")
-        
-        wb.outline.volumes.remove(volume)
-        wb.save_module("outline")
-        
-        return ApiResponse(success=True, message="删除卷成功")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"删除卷失败: {e}")
-        raise HTTPException(500, str(e))
-
-
 # ==================== 篇章管理 ====================
-
-@router.get("/volumes/{volume_id}/arcs")
-async def get_arcs(
-    volume_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """获取篇章列表"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        volume = next(
-            (v for v in wb.outline.volumes if v.id == volume_id),
-            None
-        )
-        
-        if not volume:
-            raise HTTPException(404, "卷不存在")
-        
-        return ApiResponse(
-            success=True,
-            data={
-                "arcs": [a.dict() for a in volume.arcs],
-                "total": len(volume.arcs)
-            }
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"获取篇章列表失败: {e}")
-        raise HTTPException(500, str(e))
 
 
 @router.post("/arcs")

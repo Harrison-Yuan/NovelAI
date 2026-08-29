@@ -18,9 +18,7 @@ from app.services.world_bible.models import (
     Conflict,
     ConflictType,
     ConflictStatus,
-    ConflictParticipant,
     ConflictTimeline,
-    ConflictTimelineEvent,
     DataSource,
 )
 from app.core.logging_config import get_logger
@@ -47,20 +45,6 @@ class ConflictUpdateRequest(BaseModel):
     description: Optional[str] = None
     status: Optional[str] = None  # planning/ongoing/escalating/resolved
     intensity: Optional[int] = None
-
-
-class ParticipantAddRequest(BaseModel):
-    """添加参与者请求"""
-    entity: str  # 角色名或组织名
-    role: str  # protagonist/antagonist/mediator/victim
-    stance: str  # 立场描述
-
-
-class TimelineEventAddRequest(BaseModel):
-    """添加时间线事件请求"""
-    chapter: int
-    event: str
-    action: str  # introduced/escalated/resolved
 
 
 # ==================== API Endpoints ====================
@@ -290,85 +274,3 @@ async def delete_conflict(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
-
-
-# ==================== 参与者管理 ====================
-
-@router.post("/{conflict_id}/participants")
-async def add_participant(
-    conflict_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    participant_data: ParticipantAddRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """添加参与者"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        conflict = next(
-            (c for c in wb.conflicts.conflicts if c.id == conflict_id),
-            None
-        )
-        
-        if not conflict:
-            raise HTTPException(404, "矛盾不存在")
-        
-        # 添加参与者
-        participant = ConflictParticipant(
-            entity=participant_data.entity,
-            role=participant_data.role,
-            stance=participant_data.stance
-        )
-        
-        conflict.participants.append(participant)
-        conflict.updated_at = datetime.now()
-        
-        wb.save_module("conflicts")
-        
-        return ApiResponse(success=True, message="添加参与者成功")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"添加参与者失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-# ==================== 时间线管理 ====================
-
-@router.post("/{conflict_id}/timeline")
-async def add_timeline_event(
-    conflict_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    event_data: TimelineEventAddRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """添加时间线事件"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        conflict = next(
-            (c for c in wb.conflicts.conflicts if c.id == conflict_id),
-            None
-        )
-        
-        if not conflict:
-            raise HTTPException(404, "矛盾不存在")
-        
-        # 添加事件
-        event = ConflictTimelineEvent(
-            chapter=event_data.chapter,
-            event=event_data.event,
-            action=event_data.action
-        )
-        
-        conflict.timeline.append(event)
-        conflict.updated_at = datetime.now()
-        
-        wb.save_module("conflicts")
-        
-        return ApiResponse(success=True, message="添加时间线事件成功")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"添加时间线事件失败: {e}")
-        raise HTTPException(500, str(e))

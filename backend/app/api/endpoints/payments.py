@@ -4,7 +4,7 @@
 import json
 import uuid
 import traceback
-from typing import Dict, Any, List, Optional
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Header
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -172,29 +172,3 @@ async def wechat_notify(request: Request, db: Session = Depends(get_db)):
         logger.error(f"处理微信支付回调时发生错误: {str(e)}")
         logger.error(traceback.format_exc())
         return Response(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-# 获取用户活跃订阅
-@router.get("/subscription", response_model=payment_schemas.SubscriptionResponse)
-async def get_active_subscription(
-    db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user_id)  # 6位UUID字符串
-):
-    """
-    获取用户当前活跃的订阅
-    """
-    payment_service = UnifiedPaymentService(db)
-    subscription = await payment_service.get_active_subscription(user_id)
-    
-    if not subscription:
-        raise HTTPException(status_code=404, detail="No active subscription found")
-    
-    return subscription
-
-# 获取所有可用的订阅计划
-@router.get("/plans", response_model=List[Dict[str, Any]])
-async def get_subscription_plans(db: Session = Depends(get_db)):
-    """
-    获取所有可用的订阅计划与价格信息
-    """
-    payment_service = UnifiedPaymentService(db)
-    return payment_service.get_subscription_plans()

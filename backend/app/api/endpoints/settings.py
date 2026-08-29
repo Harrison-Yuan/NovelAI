@@ -340,20 +340,3 @@ async def get_rebuild_status():
     project_path = str(project_context.get_project_path())
     status = _rebuild_status.get(project_path, {"status": "idle", "message": "未开始重建"})
     return {"success": True, **status}
-
-
-@router.get("/worldbuilding/markdown")
-async def get_markdown():
-    """获取MD视图内容（供Agent查询）"""
-    if not project_context.is_project_open():
-        raise HTTPException(status_code=400, detail="没有打开的项目")
-
-    try:
-        from app.services.worldbuilding.md_generator import get_worldbuilding_markdown
-        content = get_worldbuilding_markdown()
-        if not content:
-            return {"success": True, "content": "# 世界观规则设定\n\n> 暂无数据，请先执行rebuild"}
-        return {"success": True, "content": content}
-    except Exception as e:
-        logger.error(f"获取MD失败: {e}")
-        raise HTTPException(status_code=500, detail=str(e))

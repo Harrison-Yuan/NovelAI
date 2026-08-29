@@ -15,7 +15,6 @@ import {
   FileText,
   Sparkles,
   Download,
-  Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -32,7 +31,6 @@ export function OutlineTemplates() {
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [templates, setTemplates] = useState<OutlineTemplate[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -84,25 +82,6 @@ export function OutlineTemplates() {
   // 处理导入成功
   const handleImportSuccess = () => {
     loadTemplates()
-  }
-
-  // 处理删除模板
-  const handleDeleteTemplate = (templateId: string | number, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setDeleteConfirmId(String(templateId))
-  }
-
-  // 确认删除
-  const confirmDelete = async () => {
-    if (deleteConfirmId) {
-      try {
-        await novelApi.deleteOutline(deleteConfirmId)
-        await loadTemplates()
-        setDeleteConfirmId(null)
-      } catch (error) {
-        console.error('删除模板失败:', error)
-      }
-    }
   }
 
   return (
@@ -189,13 +168,6 @@ export function OutlineTemplates() {
                       {template.description}
                     </p>
                   </div>
-                  <button
-                    onClick={(e) => handleDeleteTemplate(template.id, e)}
-                    className="h-6 w-6 p-0 flex items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive transition-opacity flex-shrink-0"
-                    title="删除模板"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
                 <div className="mt-2 pt-2 border-t border-line-1 flex items-center gap-4 text-[11px] text-muted-foreground">
                   <span className="flex items-center gap-1">
@@ -225,32 +197,6 @@ export function OutlineTemplates() {
         onOpenChange={setImportDialogOpen}
         onImportSuccess={handleImportSuccess}
       />
-
-      {/* 删除确认对话框 */}
-      {deleteConfirmId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
-          <div className="w-full max-w-md rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
-            <h3 className="mb-2 text-[15px] font-semibold leading-none tracking-tight text-ink-primary">确认删除</h3>
-            <p className="mb-6 text-[13px] text-ink-secondary">
-              确定要删除这个模板吗？此操作无法撤销。
-            </p>
-            <div className="flex justify-end gap-3">
-              <button
-                className="px-3 py-1.5 rounded-md text-sm border border-line-2 text-ink-secondary hover:bg-surface-2 transition-colors"
-                onClick={() => setDeleteConfirmId(null)}
-              >
-                取消
-              </button>
-              <button
-                className="px-3 py-1.5 rounded-md text-sm bg-destructive text-white hover:opacity-90 transition-opacity"
-                onClick={confirmDelete}
-              >
-                删除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

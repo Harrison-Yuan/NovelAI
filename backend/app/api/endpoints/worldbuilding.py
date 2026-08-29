@@ -1,14 +1,13 @@
 """
 世界设定 API 端点（使用世界圣经）
 
-管理小说的世界观设定，包括力量体系、地点、组织、概念等
+管理小说的世界观设定，包括力量体系、地点等
 """
 
 from typing import Optional
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
-from datetime import datetime
 
 from app.api.deps import get_current_user, TokenUser
 from app.schemas.base import ApiResponse
@@ -16,10 +15,7 @@ from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Worldbuilding,
     PowerSystem,
-    PowerLevel,
     Location,
-    Organization,
-    Concept,
 )
 from app.core.logging_config import get_logger
 
@@ -37,33 +33,12 @@ class PowerSystemCreateRequest(BaseModel):
     description: str
 
 
-class PowerLevelRequest(BaseModel):
-    """力量等级请求"""
-    name: str
-    description: str
-
-
 class LocationCreateRequest(BaseModel):
     """创建地点请求"""
     name: str
     type: str  # city/country/continent/planet/dimension
     description: str
     parent: Optional[str] = None  # 父级地点
-
-
-class OrganizationCreateRequest(BaseModel):
-    """创建组织请求"""
-    name: str
-    type: str  # government/guild/sect/company/family
-    description: str
-    leader: Optional[str] = None
-
-
-class ConceptCreateRequest(BaseModel):
-    """创建概念请求"""
-    name: str
-    category: str  # magic/technology/culture/law/custom
-    description: str
 
 
 # ==================== API Endpoints ====================
@@ -170,41 +145,6 @@ async def create_power_system(
         raise HTTPException(500, str(e))
 
 
-@router.post("/power-systems/{power_system_id}/levels")
-async def add_power_level(
-    power_system_id: str,
-    project_path: str = Query(..., description="项目路径"),
-    level_data: PowerLevelRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """添加力量等级"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        power_system = next(
-            (ps for ps in wb.worldbuilding.power_systems if ps.id == power_system_id),
-            None
-        )
-        
-        if not power_system:
-            raise HTTPException(404, "力量体系不存在")
-        
-        level = PowerLevel(
-            name=level_data.name,
-            description=level_data.description
-        )
-        
-        power_system.levels.append(level)
-        wb.save_module("worldbuilding")
-        
-        return ApiResponse(success=True, message="添加力量等级成功")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"添加力量等级失败: {e}")
-        raise HTTPException(500, str(e))
-
-
 # ==================== 地点 ====================
 
 @router.get("/locations")
@@ -253,112 +193,4 @@ async def create_location(
         return ApiResponse(success=True, data=new_location.dict())
     except Exception as e:
         logger.error(f"创建地点失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-# ==================== 组织 ====================
-
-@router.get("/organizations")
-async def get_organizations(
-    project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """获取组织列表"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        return ApiResponse(
-            success=True,
-            data={
-                "organizations": [org.dict() for org in wb.worldbuilding.organizations],
-                "total": len(wb.worldbuilding.organizations)
-            }
-        )
-    except Exception as e:
-        logger.error(f"获取组织列表失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-@router.post("/organizations")
-async def create_organization(
-    project_path: str = Query(..., description="项目路径"),
-    organization_data: OrganizationCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """创建组织"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        import uuid
-        new_organization = Organization(
-            id=f"org_{uuid.uuid4().hex[:8]}",
-            name=organization_data.name,
-            type=organization_data.type,
-            description=organization_data.description,
-            leader=organization_data.leader
-        )
-        
-        wb.worldbuilding.organizations.append(new_organization)
-        wb.save_module("worldbuilding")
-        
-        return ApiResponse(success=True, data=new_organization.dict())
-    except Exception as e:
-        logger.error(f"创建组织失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-# ==================== 概念 ====================
-
-@router.get("/concepts")
-async def get_concepts(
-    project_path: str = Query(..., description="项目路径"),
-    category: Optional[str] = Query(None, description="过滤分类"),
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """获取概念列表"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        concepts = wb.worldbuilding.concepts
-        
-        # 过滤分类
-        if category:
-            concepts = [c for c in concepts if c.category == category]
-        
-        return ApiResponse(
-            success=True,
-            data={
-                "concepts": [c.dict() for c in concepts],
-                "total": len(concepts)
-            }
-        )
-    except Exception as e:
-        logger.error(f"获取概念列表失败: {e}")
-        raise HTTPException(500, str(e))
-
-
-@router.post("/concepts")
-async def create_concept(
-    project_path: str = Query(..., description="项目路径"),
-    concept_data: ConceptCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """创建概念"""
-    try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        import uuid
-        new_concept = Concept(
-            id=f"concept_{uuid.uuid4().hex[:8]}",
-            name=concept_data.name,
-            category=concept_data.category,
-            description=concept_data.description
-        )
-        
-        wb.worldbuilding.concepts.append(new_concept)
-        wb.save_module("worldbuilding")
-        
-        return ApiResponse(success=True, data=new_concept.dict())
-    except Exception as e:
-        logger.error(f"创建概念失败: {e}")
         raise HTTPException(500, str(e))

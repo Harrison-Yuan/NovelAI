@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 
 from app.tools.base import (
     Tool, ToolParameter, ToolResult, ParameterType, ToolCategory,
-    RiskLevel, ok, fail,
+    RiskLevel, ErrorCode, ok, fail,
 )
 from app.tools.atomic.file_tools import _get_project_path
 from app.novel_services.data import story_state
@@ -58,7 +58,7 @@ async def _read_story_state_fn(limit: int = 500) -> ToolResult:
     """
     project_path = _get_project_path()
     if not project_path:
-        return fail("未打开任何作品项目", error_code="PROJECT_CLOSED")
+        return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)
 
     try:
         state = story_state.load_state(project_path)
@@ -110,10 +110,10 @@ async def _update_story_state_fn(updates: Optional[Dict[str, Any]] = None) -> To
     """
     project_path = _get_project_path()
     if not project_path:
-        return fail("未打开任何作品项目", error_code="PROJECT_CLOSED")
+        return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)
 
     if not updates:
-        return fail("updates 参数为必需（提交本章提取的状态变化）", error_code="INVALID_INPUT")
+        return fail("updates 参数为必需（提交本章提取的状态变化）", ErrorCode.INVALID_INPUT)
 
     # 章节路径：优先取 updates.chapter，否则用账本最后章节
     chapter = str(updates.pop("chapter", "") or "").strip()

@@ -1,16 +1,17 @@
 """会话管理端点（2026 重构从 ws_agent.py 拆分）
 
 职责：
-- 会话 CRUD：创建 / 删除 / 取消 / 历史
+- 会话读取 / 删除 / 取消 / 历史
 - 事件溯源分叉：events 时间线 + fork（对齐 harness SessionStore.fork）
+
+会话在事件流模型下由首次消息写入自动产生，因此不提供「创建空会话」端点。
 """
-from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict
+import re
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Request
-from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user, TokenUser
+from app.api.deps import get_current_user, TokenUser
 from app.api.locks import session_lock_manager
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
@@ -22,42 +23,34 @@ router = APIRouter()
 
 # ==================== 会话管理端点 ====================
 
-@router.post("/sessions")
-async def create_chat_session(
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """
-    创建新的聊天会话
+# 会话 ID 白名单：仅允许字母、数字、下划线、点、短横线（防止越出 events 目录）
+_SESSION_ID_RE = re.compile(r"^[\w.\-]{1,128}$")
 
-    Response:
-    {
-        "session_id": "session_123",
-        "user_id": 1,
-        "created_at": "2024-01-01T12:00:00"
-    }
-    """
-    try:
-        session_id = f"session_{current_user.id}_{datetime.utcnow().timestamp()}"
 
-        logger.info(f"Created session: {session_id} for user: {current_user.id}")
+def _validate_session_id(session_id: str) -> None:
+    """校验会话 ID 合法性（防止越出 events 目录）"""
+    if not _SESSION_ID_RE.match(session_id):
+        raise HTTPException(status_code=400, detail="非法的 session_id")
 
-        return {
-            "session_id": session_id,
-            "user_id": current_user.id,
-            "created_at": datetime.utcnow().isoformat()
-        }
 
-    except Exception as e:
-        logger.error(f"Create session error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+def _session_events_file(session_id: str):
+    """会话事件流文件路径（校验 session_id，不产生任何磁盘副作用）"""
+    _validate_session_id(session_id)
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="未打开任何作品项目")
+
+    from app.services.summary.storage_config import StorageConfig
+    from pathlib import Path
+    return (
+        StorageConfig.get_project_storage_dir(Path(project_context.get_project_path()))
+        / "agent" / "events" / f"{session_id}.jsonl"
+    )
 
 
 @router.get("/sessions/{session_id}/history")
 async def get_session_history(
     session_id: str,
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
     获取会话历史记录（事件流派生视图）
@@ -65,31 +58,38 @@ async def get_session_history(
     Response:
     {
         "session_id": "session_123",
+        "created_at": "2024-01-01T12:00:00",
+        "updated_at": "2024-01-01T12:05:00",
+        "title": "改写第2章",
         "messages": [...]
     }
     """
     try:
-        # 由事件流承载（project_context.get_chat_history），此端点保留历史空实现
-        logger.info(f"Get history for session: {session_id}, user: {current_user.id}")
+        events_file = _session_events_file(session_id)
+        if not events_file.exists():
+            raise HTTPException(status_code=404, detail=f"会话不存在: {session_id}")
 
-        return {
-            "session_id": session_id,
-            "messages": []
-        }
+        history = project_context.get_chat_history(session_id)
+        logger.info(
+            f"📜 会话历史: session={session_id}, "
+            f"messages={len(history.get('messages', []))}, user={current_user.id}"
+        )
+        return history
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Get history error: {e}")
+        logger.error(f"Get history error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_chat_session(
     session_id: str,
-    current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    删除聊天会话
+    删除聊天会话（删除事件流文件，不可恢复）
 
     Response:
     {
@@ -98,15 +98,27 @@ async def delete_chat_session(
     }
     """
     try:
-        logger.info(f"Delete session: {session_id}, user: {current_user.id}")
+        events_file = _session_events_file(session_id)
+        if not events_file.exists():
+            raise HTTPException(status_code=404, detail=f"会话不存在: {session_id}")
 
-        return {
-            "session_id": session_id,
-            "deleted": True
-        }
+        # 运行中的会话不可删除（取消令牌在 SSE 结束时统一 cleanup）
+        from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+        if session_id in get_cancellation_manager().get_active_sessions():
+            raise HTTPException(status_code=409, detail="会话正在执行中，请先取消后再删除")
 
+        lock = await session_lock_manager.get_lock(session_id)
+        async with lock:
+            events_file.unlink()
+        await session_lock_manager.cleanup_lock(session_id)
+
+        logger.info(f"🗑 会话已删除: session={session_id}, user={current_user.id}")
+        return {"session_id": session_id, "deleted": True}
+
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Delete session error: {e}")
+        logger.error(f"Delete session error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -226,6 +238,7 @@ async def get_session_events(
     }
     """
     try:
+        _validate_session_id(session_id)
         if not project_context.is_project_open():
             raise HTTPException(status_code=400, detail="未打开任何作品项目")
         pp = project_context.get_project_path()
@@ -277,6 +290,7 @@ async def fork_session(
     }
     """
     try:
+        _validate_session_id(session_id)
         if not project_context.is_project_open():
             raise HTTPException(status_code=400, detail="未打开任何作品项目")
         pp = project_context.get_project_path()

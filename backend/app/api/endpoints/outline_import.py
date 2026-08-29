@@ -2,7 +2,6 @@
 大纲模板导入API端点
 支持从在线平台平台导入思维导图模板
 """
-import re
 import json
 import httpx
 from typing import Dict, Any, List, Optional
@@ -11,7 +10,6 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user, TokenUser
-from app.models import User
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -25,35 +23,6 @@ class YuewenTemplateImportRequest(BaseModel):
     cookies: Optional[str] = None  # 可选：在线平台的 Cookie（用于认证）
     x_check_token: Optional[str] = None  # 可选：x-check-token（从浏览器复制）
     timestamp: Optional[str] = None  # 可选：与 x-check-token 对应的 timestamp
-
-
-class ManualTemplateImportRequest(BaseModel):
-    """手动导入模板请求"""
-    name: str
-    description: str
-    data: List[Dict[str, Any]]  # 在线平台的 data 结构
-
-
-class MindMapNode(BaseModel):
-    """思维导图节点"""
-    id: str
-    topic: str
-    children: Optional[List['MindMapNode']] = None
-    expanded: Optional[bool] = True
-    direction: Optional[str] = None
-    note: Optional[str] = None
-    tags: Optional[List[str]] = None
-
-
-class OutlineTemplateResponse(BaseModel):
-    """大纲模板响应"""
-    id: str
-    name: str
-    description: str
-    category: str
-    mindMap: MindMapNode
-    author: Optional[str] = "在线平台"
-    source: Optional[str] = "yuewen"
 
 
 @router.post("/import-yuewen-template")
@@ -73,7 +42,7 @@ async def import_yuewen_template(
         logger.info(f"用户 {current_user.id} 开始导入在线平台模板: {request.template_id}")
         
         # 在线平台的正确 API 端点（通过分析 JavaScript 找到）
-        api_url = f"https://pcwrite.yuewen.com/ccauthorweb/desk/template/getInviteTemplateInfo"
+        api_url = "https://pcwrite.yuewen.com/ccauthorweb/desk/template/getInviteTemplateInfo"
         
         template_data = None
         
@@ -176,22 +145,15 @@ async def import_yuewen_template(
                     detail="模板数据为空"
                 )
             
-            logger.info(f"成功获取模板数据")
+            logger.info("成功获取模板数据")
         
         # 转换为我们的模板格式
         converted_template = _convert_yuewen_template(template_data, request.template_id)
         
         # 保存到数据库
-        from app.models import Outline, Work
-        
-        # 获取用户的第一个作品（或者让前端传入 work_id）
-        work = db.query(Work).filter(Work.user_id == current_user.id).first()
-        if not work:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="请先创建作品"
-            )
-        
+        # outlines 表中的大纲模板独立存在，不绑定作品，因此无需 Work 查询
+        from app.models import Outline
+
         # 检查是否已存在同名大纲
         existing = db.query(Outline).filter(
             Outline.title == converted_template['name'],
@@ -201,7 +163,6 @@ async def import_yuewen_template(
         if not existing:
             # 创建大纲记录
             outline = Outline(
-                work_id=work.id,
                 user_id=current_user.id,
                 title=converted_template['name'],
                 structure={
@@ -305,7 +266,6 @@ def _convert_yuewen_template(yuewen_data: Dict[str, Any], template_id: str) -> D
         description = f"{template_title} - {template_type}"
     
     # 提取思维导图数据
-    mind_map_raw = None
     all_data = detail.get("data", [])
     
     # 记录所有数据类型，便于调试
@@ -367,7 +327,6 @@ def _build_mindmap_from_yuewen_data(name: str, data_list: List[Dict[str, Any]]) 
     Returns:
         思维导图根节点
     """
-    import re
     from html.parser import HTMLParser
     
     class HeadingExtractor(HTMLParser):
@@ -480,57 +439,6 @@ def _build_mindmap_from_yuewen_data(name: str, data_list: List[Dict[str, Any]]) 
         "topic": name,
         "children": children
     }
-
-
-def _convert_mind_map_node(node_data: Dict[str, Any], parent_direction: Optional[str] = None) -> Dict[str, Any]:
-    """
-    递归转换思维导图节点
-    
-    Args:
-        node_data: 在线平台的节点数据
-        parent_direction: 父节点方向
-        
-    Returns:
-        转换后的节点数据
-    """
-    # 在线平台的节点结构可能包含：id, data.text, children 等字段
-    node_id = node_data.get("id", f"node-{id(node_data)}")
-    topic = node_data.get("data", {}).get("text") or node_data.get("topic") or node_data.get("title", "")
-    
-    # 处理子节点
-    children = []
-    raw_children = node_data.get("children", [])
-    
-    # 如果是根节点的子节点，分配方向
-    if parent_direction is None and raw_children:
-        # 根节点的子节点分左右
-        mid = len(raw_children) // 2
-        for i, child in enumerate(raw_children):
-            direction = "right" if i < mid else "left"
-            converted_child = _convert_mind_map_node(child, direction)
-            converted_child["direction"] = direction
-            children.append(converted_child)
-    else:
-        # 其他节点不设置方向
-        for child in raw_children:
-            children.append(_convert_mind_map_node(child, parent_direction))
-    
-    result = {
-        "id": node_id,
-        "topic": topic,
-    }
-    
-    if children:
-        result["children"] = children
-    
-    # 添加可选字段
-    if node_data.get("note"):
-        result["note"] = node_data["note"]
-    
-    if node_data.get("tags"):
-        result["tags"] = node_data["tags"]
-    
-    return result
 
 
 def _infer_category(name: str, description: str) -> str:
