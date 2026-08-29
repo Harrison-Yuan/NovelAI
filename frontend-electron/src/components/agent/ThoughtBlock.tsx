@@ -11,12 +11,32 @@
  *   两者皆无（纯思考轮）则不展示，避免"本轮思考完成"这类无信息占位。
  * - 该轮阶段回复（reply）由外层直接渲染在卡片下方（可见正文），不折叠
  *
- * 流式生成中自动展开，完成后自动折叠；折叠时保留醒目的阶段性结论摘要行。
+ * 呈现策略（对齐 deepseek-harness 的 ReasoningRow）：
+ * - 默认折叠，且**不因流式生成而自动展开**。原始思维链（reasoning_content）是给模型
+ *   自己用的草稿，不是交付物；默认视图只给一行重点，全文由用户主动展开承担。
+ * - 折叠行摘要优先级：LLM 的【阶段结论】→ 思考文本单行（生成中取末行＝此刻在想什么，
+ *   结束后取首行＝这段思考的起点）→ 该轮工具动作名。
+ * - 展开体不设高度上限：主动展开即主动阅读全文，加滚动条只会把重点藏得更深。
+ * - isStreaming 语义是「本轮是否为流式尾部」（对齐 harness 的 running props），
+ *   必须由外层按 round 判定；传整条消息级标志会让所有轮次同时展开、同时跳动。
  */
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+
+/** 结束态摘要：这段思考的第一行（harness ReasoningRow.firstLine） */
+function firstLine(text: string): string {
+  const newline = text.indexOf('\n')
+  return newline === -1 ? text : text.slice(0, newline)
+}
+
+/** 生成态摘要：此刻正在想的最后一行（harness ReasoningRow.latestLine） */
+function latestLine(text: string): string {
+  const visible = text.trimEnd()
+  const newline = visible.lastIndexOf('\n')
+  return newline === -1 ? visible : visible.slice(newline + 1)
+}
 
 interface ThoughtStepAction {
   name: string
@@ -25,7 +45,7 @@ interface ThoughtStepAction {
 
 interface ThoughtBlockProps {
   text: string
-  isStreaming: boolean
+  isStreaming: boolean // 本轮是否为流式尾部，非整条消息的流式状态
   round?: number
   conclusion?: string // 该轮阶段性结论（LLM 输出）
   actions?: ThoughtStepAction[]
@@ -41,15 +61,8 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
   isLastStep,
 }) => {
   const [expanded, setExpanded] = useState(false)
-
-  useEffect(() => {
-    if (isStreaming) {
-      setExpanded(true)
-    } else if (!isStreaming && expanded) {
-      const timer = setTimeout(() => setExpanded(false), 300)
-      return () => clearTimeout(timer)
-    }
-  }, [isStreaming])
+  // 🔥 不设"流式即自动展开"的副作用（对齐 harness：expanded 初值 false，无任何自动展开）。
+  // 自动展开等于把模型草稿摊到用户脸上——思维链天然冗长无重点，用户要的是那一行结论。
 
   const hasConclusion = !!(conclusion && conclusion.trim())
   const hasActions = !!(actions && actions.length > 0)
@@ -60,12 +73,13 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
 
   const title = round ? `第 ${round} 轮思考` : '思考过程'
 
-  // 🔥 折叠摘要：优先 LLM 阶段结论，其次工具动作名
+  // 🔥 折叠行摘要三级优先：阶段结论（模型按 prompt 产出的重点）→ 思考单行
+  //（生成中取末行、结束取首行）→ 工具动作名。前两级互斥于"没有重点可看"的占位。
+  const thoughtLine = text ? (isStreaming ? latestLine(text) : firstLine(text)) : ''
   const foldedSummary = hasConclusion
     ? conclusion!.trim()
-    : hasActions
-      ? actions!.map((a) => a.name).join(' · ')
-      : ''
+    : thoughtLine || (hasActions ? actions!.map((a) => a.name).join(' · ') : '')
+  const foldedLabel = hasConclusion ? '阶段性结论' : thoughtLine ? '思路' : '本轮动作'
 
   return (
     <div className="border border-purple-200/50 dark:border-purple-800/50 rounded-lg overflow-hidden">
@@ -129,10 +143,11 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
         </div>
       )}
 
-      {/* 🔥 折叠摘要：阶段性结论醒目展示（带标签 + 内容） */}
-      {!expanded && !isStreaming && showPhase && (
+      {/* 🔥 折叠态一行重点：流式期间同样展示（生成中是"此刻在想什么"的末行），
+          这与 harness 一致——它靠单行 nowrap + 省略号承载，不靠展开承载。 */}
+      {!expanded && foldedSummary && (
         <div className="px-3 py-1.5 -mt-0.5 flex items-center gap-1.5 text-[12px] text-purple-500 dark:text-purple-300 bg-purple-50/60 dark:bg-purple-950/25 border-t border-purple-200/40 dark:border-purple-700/40">
-          <span className="font-semibold shrink-0">阶段性结论</span>
+          <span className="font-semibold shrink-0">{foldedLabel}</span>
           <span className="text-purple-400/80 shrink-0">：</span>
           <span className="truncate">{foldedSummary}</span>
         </div>

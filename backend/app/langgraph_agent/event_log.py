@@ -101,12 +101,22 @@ def _msg_summary(msg: Any) -> Dict[str, Any]:
                 }
                 for tc in tool_calls
             ]
+        # 🔥 只记回传思考的长度，不记全文：工具调用轮必须把 reasoning_content
+        # 原样回传 DeepSeek（否则 400），它因此是"本轮真实上下文成本"的一部分；
+        # 但全文落进事件流会让 jsonl 每轮膨胀数万字符，而复核用量只需要长度。
+        rc = msg.get("reasoning_content") or ""
+        if rc:
+            entry["reasoning_chars"] = len(rc)
         return entry
-    return {
+    rc = getattr(msg, "reasoning_content", "") or ""
+    entry = {
         "role": getattr(msg, "role", ""),
         "content": _clip(getattr(msg, "content", ""), _LLM_REQUEST_MSG_MAX),
         "tool_call_id": getattr(msg, "tool_call_id", None),
     }
+    if rc:
+        entry["reasoning_chars"] = len(rc)
+    return entry
 
 
 # ═══════════════════════════════════════════════════════════
@@ -264,6 +274,12 @@ class SessionEventLog:
                 }
                 for tc in tool_calls
             ]
+        # 🔥 思考长度（不存全文）：thinking 模式下 reasoning_content 与正文共享
+        # completion 预算，"为什么这轮没输出正文"只能靠这个字段复核。
+        # 有了它 + usage.completion_tokens，就能算出思考实际吃掉多少预算。
+        reasoning = getattr(response, "reasoning_content", "") or ""
+        if reasoning:
+            data["reasoning_chars"] = len(reasoning)
         return self.append(EventType.LLM_RESPONSE, data)
 
     def record_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> int:

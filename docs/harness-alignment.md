@@ -1,0 +1,362 @@
+# harness 对齐说明（编号定义与落地状态）
+
+本文是 **R1 / R2 / R3 / E3 四个编号的唯一权威定义**。其他文档（`ARCHITECTURE.md`、
+`docs/agent-rules.md`、`docs/backend-guardrails.md`）出现这些编号时，一律指向此处，不在别处重复定义。
+
+对齐对象是 DeepSeek Harness（下称 harness）的工程基座：能力通过**事件**与**接缝（Seam）**
+扩展，而不是通过模块间直接 import。本项目没有照搬 harness 的代码结构，只搬它四条被验证过的
+基座约束。
+
+**核实方式**：以下每一行都对应一次 Grep 或实跑，代码基线为 `dev@f6d278ae4` 之后的工作区。
+标注「缺口」的是已确认存在但尚未实现的部分，不是笔误。
+
+---
+
+## 零、基座：EventBus
+
+| 项 | 事实 |
+|----|------|
+| 实现 | `backend/app/events/bus.py` |
+| 分发模式 | 5 种：`emit` / `parallel` / `serial` / `bail` / `waterfall`（常量 `MODE_*`，L35-39） |
+| 终止哨兵 | `WATERFALL_STOP = object()`（L42）——监听器返回它则终止链路并保留当前 target |
+| 注销 | `on()` 返回 disposer 函数，调用即注销 |
+
+四种模式不是并列选项，语义差别决定了谁被用在哪儿：`serial` 用于「任一监听器给出结果就短路」
+（审批拒绝），`waterfall` 用于「链式改写同一个对象」（审计改写结果），`emit` 用于「不依赖返回值
+的广播」（记账、通知、指标）。
+
+### 已登记的事件与真实监听方
+
+| 事件名 | 常量位置 | 模式 | 广播方 | 监听方 | 状态 |
+|--------|---------|------|--------|--------|------|
+| `tools/pre-execute` | `tools/registry.py:32` | serial | `registry.execute()` L178 | 仅 `add_pre_execute_hook()`（L49）转注 | **接缝有、生产无监听器**（只有 `tests/test_tool_hooks.py` 注册） |
+| `tools/post-execute` | `tools/registry.py:33` | waterfall | `registry.execute()` L197 | 同上 | 同上 |
+| `tools/executed` | `tools/registry.py:34` | emit | `registry.execute()` L230 | 无 | 预留广播点 |
+| `fs/observed` | `langgraph_agent/watch_service.py:27` | emit | `watch_service.py:146` | `watch_service.py:82/83` 两个默认消费者 | **闭环** |
+| `jobs/status` | `services/background_tasks.py:30` | emit | `background_tasks.py:416` | `services/job_handlers.py:139` | **闭环** |
+| `goal/change` | `langgraph_agent/event_log.py:59`（EventType） | — | `langgraph_agent/goal.py:145` | 无事件监听器；目标由 `fold_goals(events)` 从事件流派生 | 派生式，不靠监听器 |
+
+`tools/executed` 的注释写着「为 watch/notice 预留」——诚实的说法是：目前确实没有订阅者，
+R2 的感知来自磁盘轮询而不是工具执行广播。
+
+---
+
+## R1 — 会话事件溯源（append-only 唯一事实源）
+
+| 项 | 事实 |
+|----|------|
+| 实现 | `backend/app/langgraph_agent/event_log.py`（`SessionEventLog`） |
+| 存储 | `{project_path}/.novelai/agent/events/{session_id}.jsonl`，一行一事件，只追加 |
+| 核心约束 | 「模型可见即已记录」：任何进入上下文的内容都能从事件流重建；**不维护任何平行的中间产物** |
+
+### 事件域（`EventType`，L45-59）
+
+```
+session/created  session/end-seed  session/title
+turn/start       turn/end
+user/message     assistant/message
+step/start       step/end
+llm/request      llm/response
+tool/call        tool/result
+goal/change
+```
+
+### 唯一写入方（4 类）
+
+| 写入方 | 方法 |
+|--------|------|
+| `api/endpoints/ws_agent.py` 对话落库 | `record_chat_message`（L214） |
+| agent 生命周期 | `record_turn_start` / `record_turn_end` / `record_step` |
+| LLM 客户端层 | `record_llm_request` / `record_llm_response` |
+| 工具注册表 | `registry.execute()` 内统一埋点（`tools/registry.py:207-225`） |
+
+体积控制只对轨迹生效，**对话消息不裁剪**：`_LLM_REQUEST_MSG_MAX = 2000`、
+`_TOOL_RESULT_MAX = 4000`、`_FINAL_OUTPUT_MAX = 4000`（L66-68）。
+
+### 派生视图（全部从事件流计算）
+
+`conversation()` / `conversation_history()` / `session_meta()` / `token_stats()` /
+`tool_calls()` / `trajectory()`；此外 `fork(new_session_id, boundary_seq)`（L296）实现会话分叉，
+`seed_info()`（L344）区分父历史与子工作，`repair_interrupted_events()`（L369）修复进程崩溃留下的
+半截事件。
+
+### 消费方
+
+| 消费者 | 用途 |
+|--------|------|
+| `api/endpoints/ws_agent_sessions.py:50`（`GET /sessions/{id}/history`） | 经 `project_context.get_chat_history()` 由事件流派生对话 |
+| `api/endpoints/ws_agent_sessions.py:86`（`DELETE /sessions/{id}`） | 整文件下线事件流（执行中 409、锁内 unlink） |
+| `api/endpoints/ws_agent_sessions.py:221`（`GET /sessions/{id}/events`）、`:267`（`POST /sessions/{id}/fork`） | 事件回放与分叉的 HTTP 出口 |
+| `services/project/project_context.py:272 / 300 / 327` | 用 `session_meta()` 组装会话列表 |
+| `langgraph_agent/run_context.py:72-86` | 轮次状态绑定事件流（`event_log` 属性按需打开会话文件） |
+| `langgraph_agent/nodes/agent_node.py:178-183` | 跨轮上下文重建 |
+
+### 缺口
+
+**没有归档与批量清理能力**。`SessionEventLog` 只追加；单会话删除已由
+`DELETE /api/ws-agent/sessions/{id}` 真删 `events/{id}.jsonl`（见 `ARCHITECTURE.md` §8.2 N1/N3），
+但跨会话的归档、过期回收仍无入口。
+这不是纯洁癖问题：事件流是 append-only，删除必须是显式的「整文件下线」，不能靠改写。
+
+---
+
+## R2 — 实时感知（外部变化 → 下一轮上下文）
+
+两条链路，一条检测、一条投递，中间用 notices 文件解耦。
+
+### 检测：ProjectWatcher
+
+| 项 | 事实 |
+|----|------|
+| 实现 | `backend/app/langgraph_agent/watch_service.py` |
+| 机制 | **轮询，不是 watchfiles**。理由写在模块 docstring：chokidar 等价物需安装，且网络受限环境不可用；与 harness 的 `watchFile` 轮询兜底同构 |
+| 间隔 | `POLL_INTERVAL = 2.0`（L30），扫描约 1500 文件 < 50ms |
+| 监听根 | `_WATCH_ROOTS`（L33-38）：`chapters/`、`.novelai/tracking/`、`.novelai/world_bible/`、`.novelai/state/story_state.json` |
+| 忽略 | `_IGNORED`（L41）：`worldbuilding.db`、`kuzu`、`kuzu.wal`、`.history` |
+| 出口 | 变化摘要 → `emit("fs/observed")`（L146） |
+
+两个默认监听器（L82-83，按 `order` 排队）：
+`_on_fs_observed_bookkeep` → `story_state.schedule_auto_update`（自动记账，复用 L1 链路）；
+`_on_fs_observed_notice` → `notices.append_notice`。
+
+生命周期由开/关项目驱动：`services/project/project_context.py:131-134 ensure_watcher()`、
+`:182-184 stop_watcher()`。
+
+### 投递：notices + 消费游标
+
+| 项 | 事实 |
+|----|------|
+| 实现 | `backend/app/langgraph_agent/notices.py` |
+| 事实源 | `{project}/.novelai/agent/notices.jsonl`（append-only，**项目级**，不污染会话事件流） |
+| 游标 | `{project}/.novelai/agent/notices_cursor.json`——只记录「已看到哪」 |
+| 单次注入上限 | `MAX_INJECT = 10`（L30） |
+| 写入 / 读取 | `append_notice()`（L50）/ `read_unconsumed_notices(project_path, limit)`（L88） |
+
+消费方：`langgraph_agent/nodes/agent_node.py:69-83` 在构建动态上下文时读未消费 notices，
+经 `render_notices()` 注入「📌 外部环境变化」区块；`services/job_handlers.py:107-114` 是第二个消费者。
+
+### 缺口
+
+notices.jsonl 与 R1 事件流同样**无清理**。项目长期写作下它只增不减，
+且游标文件与 notices 文件之间没有一致性保障（游标丢失 = 全量重注入）。
+
+---
+
+## R3 — 差分（写操作的可解释产物）
+
+harness 的立场是：diff 不是给 UI 加的花边，而是「模型改了什么」这件事的一等记录。
+本项目把它做成三层都能消费的同一个产物。
+
+### 计算层
+
+| 项 | 事实 |
+|----|------|
+| 实现 | `backend/app/tools/diff.py` |
+| 函数 | `compute_unified_diff(old, new, label)`——`difflib.unified_diff`，上下文 `n=3`，无变化返回空串 |
+| 统计 | `diff_stats(diff)` → 新增/删除行数（排除 `+++`/`---` 头） |
+| 截断 | `MAX_DIFF_CHARS = 4000`（L14），与 `tool/result` 的记录上限同量级，防止事件流膨胀 |
+
+两个生产方：
+`tools/atomic/file_tools.py` 的 `write_file`（L468-474）与 `edit_file`（L738-743）在写入前生成
+diff，返回 `metadata = {"diffs": diff, "diff_stats": diff_stats(diff)}`，由 `registry.execute()`
+写入 `tool/result` 事件（`tools/registry.py:221-222` 传 `meta`）——**回放时逐字复现 diff 卡片**，
+靠的是 R1 而不是另一份存储。
+`novel_services/data/chapter_version_manager.py`（L68-92）在保存章节版本时对
+「上一版全文 vs 本版全文」算 diff，落成 `vNNN_时间戳.patch` 文件并把路径记进 manifest。
+注释原文说明用途边界：**恢复仍用全量快照，patch 仅作差异展示**，避免截断导致不可用。
+
+### 版本库层
+
+`chapter_version_manager.read_diff(chapter_id, version)`（L188）读的是**已存的 `.patch`**，
+不重算：返回 `{"diff", "version", "from_version", "present"}`；`version=1` 或该版本无 patch →
+`diff` 为空串、`from_version=None`；版本不存在 → `None`。
+
+### 消费层（HTTP → 前端）
+
+```
+chapter_version_manager.read_diff()            # novel_services/data/chapter_version_manager.py:188
+  → GET /api/project/chapter/version-diff      # api/endpoints/project.py:624
+    → frontend-electron/src/api/project.api.ts:142
+      → components/.../DiffViewer.tsx
+        → VersionHistoryBar.tsx:11 / :325
+```
+
+### Agent 侧消费
+
+`read_chapter_version_diff` 工具（`backend/app/tools/atomic/chapter_diff_tool.py:71`，
+`ToolCategory.READ`）让模型自己能读差分，不必把两版正文都塞进上下文。
+
+端到端校验脚本：`backend/scripts/verify_r3_consumer.py`。
+
+---
+
+## E3 — 能力包（Skill：Definition / Provider / Consumer 三段式）
+
+| 段 | 实现 | 关键行 |
+|----|------|--------|
+| **Definition** | `backend/app/tools/skills.py` 的 `Skill` dataclass（L30-35：`name` / `description` / `default_enabled`）+ `Tool.skill` 字段（`tools/base.py:193`，默认 `"core"`） | `SKILLS` 注册表 L42-58 |
+| **Provider** | `backend/app/tools/loader.py` 自动装载时按模块前缀标注归属，并登记到 skill_manager | `loader.py:75 get_skill_manager().register_tool(attr)`；映射表 `skills.py:61-65 _DIR_TO_SKILL`，推断函数 `skill_for_module_prefix()` L68（**未知前缀回落到 `core`**） |
+| **Consumer** | 注入过滤 + 执行拒止，两处缺一不可 | `langgraph_agent/tool_schemas.py:30`（`is_tool_enabled` 决定哪些工具出 Schema）、`langgraph_agent/tool_runner.py:47-52`（能力包被禁用时拒绝执行，注释原文「防绕过注入直接调用」） |
+
+三个内置能力包与工具数：**core 17 / knowledge 8 / web 2 = 27**。
+
+配置面：`{project}/.novelai/agent/skills.json`；装载时机
+`services/project/project_context.py:144 get_skill_manager().reload_from_project()`。
+**配置缺失或未打开项目 → 全部默认启用**（docstring 明写「向后兼容，行为不变」）。
+
+Schema 缓存与开关联动：`tools_signature()`（`tool_schemas.py:34-45`）把
+`enabled_tool_names()` 纳入签名，能力包配置一变，工具 Schema 前缀缓存自动失效。
+
+设计约束（`skills.py:13-15` 原文）：「单一路径：skill 是工具的唯一分组维度（不再维护第二套工具清单）」。
+这条是硬约束——任何「额外写一份工具白名单」的做法都算违例。
+
+### 状态注记
+
+- **底层能力活着，HTTP 配置面已删除**：`api/endpoints/ws_agent_skills.py`
+  （`GET/PUT /api/ws-agent/skills`）前端零调用，已在死端点清理中整体删除并解除注册。
+  `get_skill_manager()` 被 `loader` / `tool_schemas` / `tool_runner` / `project_context`
+  四处直调，因此 E3 本身成立；但用户目前只能手改 `skills.json`。
+  **若将来要开放能力包开关 UI，需要重新实现而非恢复**。
+- `ToolCategory`（7 值，`tools/base.py:33-43`）与 skill 是**正交的两个维度**：category 描述
+  「副作用与并发语义」，skill 描述「能力包归属」。E3 只用 skill 做过滤，不用 category。
+
+---
+
+## 相关机制：jobs 注册制（不属于 R/E 编号）
+
+`services/background_tasks.py:132 register_job_handler(job_type, handler)` 是唯一的任务类型入口，
+`submit_job()`（L186）按 `job_type` 分派。**当前全库只注册了一种**：
+`services/job_handlers.py:132 "chapter_audit" → _chapter_audit`（L27）。
+状态变更通过 `jobs/status` 事件广播（见 §零）。
+
+---
+
+## 相关机制：思考模式与输出预算（不属于 R/E 编号）
+
+对齐对象是根目录 `deepseek-harness/`（下称 harness）的 LLM 生成参数策略。
+下列每条 harness 证据都经实地 Read 核对，路径相对 `deepseek-harness/`。
+
+### 1. 机械型子任务关思考
+
+| harness 事实 | 位置 |
+|---|---|
+| `purpose === 'session-title'` → 强制 `{ thinking: 'disabled' }`，短路在任何 effort 解析之前 | `packages/llm/llm-deepseek/src/serialize.ts:84` |
+| 关思考时只发 `thinking.type`，不发 `reasoning_effort` | 同上 `:356-369` |
+| 标题输出预算 `maxOutputTokens: 64` | `packages/bundle/base/cordis.patch.yml:55-62` |
+| 撞上限直接报错，不加预算不重试 | `packages/session/session-title-llm/src/index.ts:200-218` |
+
+**本项目已对齐**：`agent_node.py` 的逻辑审查（`thinking disabled` + `temperature 0.3` + `max_tokens 200`）
+与 L2 历史压缩（同配置 + `max_tokens 400`）都显式关思考。仓内更早的同类约定见
+`services/summary/unified_index_extractor.py:88-99`、`ln_recursive_builder.py:385-395`。
+
+**有意分歧**：harness 的 compaction **不关思考**——它把压缩指令作为**最后一条 user message**
+接在 replayed 会话之后，使辅助调用成为上一次请求的真正前缀，从而复用 provider 的 KV cache
+（`packages/compaction/compaction-basic/src/summarizer.ts:24-30`，预算 8192 见 `config.ts:91`）。
+本项目的 L2 压缩是自造的 system+user 两条消息、前缀完全不同、无缓存可复用，
+所以思考只剩"与摘要抢预算"这一件事，关掉才是对的。
+
+### 2. effort 档位与升降策略
+
+| harness 事实 | 位置 |
+|---|---|
+| 枚举 `off / low / high / max`，`off` 永不上线为 wire effort | `packages/llm/llm-deepseek/src/adapter.ts:161-193` |
+| 默认档 `high` | 同上 `:417-428` |
+| 档位只由入口/用户/持久 header 决议，**没有任何自动升降档代码路径** | `packages/core/agent-loop/src/agent.ts:454-479` |
+
+**本项目已对齐**：主循环固定 `reasoning_effort="high"`；轮次耗尽的兜底总结用 `low`
+（它是"汇报已有进展"，不重新推理，而思考 token 按实际生成计费）。
+曾经实现过的「撞顶自动升 max」已删除——理由见下一节。
+
+### 3. 输出预算：一次给宽，而不是撞顶后恢复
+
+| harness 事实 | 位置 |
+|---|---|
+| 默认输出预算 `DEFAULT_MAX_TOKENS = 256_000`，接近模型 384K 上限 | `packages/llm/llm-deepseek/src/adapter.ts:141` |
+| 全 Agent 生命周期所有 step 用同一个值，无"长输出轮"动态调高 | `packages/core/agent-loop/src/agent.ts:465` |
+| 预算按**请求身份**分档（对话 256K / 压缩 8192 / 标题 64），非按轮次 | 各 owning 包的 Config 字段 |
+
+**本项目已对齐**：`token_budget.get_agent_max_output_tokens()` = `min(64_000, 模型上限)`，
+单一来源、不按轮分档。关键前提是 DeepSeek 按**实际生成**的 token 计费（官方：
+"We will bill based on the total number of input and output tokens by the model"），
+`max_tokens` 只是上限声明，不预扣、不排队、不影响并发配额——压小它省不了一分钱，
+只会把共享同一份额度的思考与正文一起截断。
+
+> 本节推翻了自己此前的方案：原先实现的是「常态 8000 + 撞顶抬到 32768 原样重试」，
+> 依据是 learn-claude-code 的 Error Recovery。它把一个"预算给得太抠"的问题
+> 当成了需要恢复策略处理的问题。harness 的经验是**先把预算给到不构成约束**，
+> 于是截断只剩如实上报一件事。64K 而非直接抄 384K，是为了给上下文留安全垫：
+> compactor 在窗口 50%（500K）触发，500K + 64K = 564K，距 1M 仍有 436K。
+
+### 4. 撞顶（max-tokens）的上报
+
+| harness 事实 | 位置 |
+|---|---|
+| 重试只按 `failure.code` 与退避计时，**不改写 maxTokens / reasoningEffort** | `packages/llm/llm-retry/src/index.ts:156-207` |
+| 截断保块：**丢掉 tool-call，保留 text / reasoning** | `packages/llm/llm/src/assembler.ts:129-138` |
+| `max-tokens` **粘性**：后续正常完成的 step 不得把 turn 结果降级 | `packages/core/agent-loop/src/agent.ts:292-297`、`:426` |
+| 对外状态由 `maxTokensAsSuccess` 决定，默认 `false` → 记 error | `packages/sdk/server/src/server.ts:64-67` |
+| 输入侧溢出走压缩，不走抬预算 | `packages/compaction/compaction-basic/src/index.ts:179-221` |
+
+**本项目已对齐**：`agent_node` 在**每轮末尾**统一判定 `finish_reason == "length"` 并置粘性
+`turn_truncated`（放在轮末而非空输出分支，否则会漏掉"正文写一半被截"与"tool_calls 被截丢"两类轮次）。
+`turn/end.status` 改为三态 `truncated > failed > completed`；`failed` 覆盖分层退出被真正触发的三种情况
+（空转超限 / 截断超限 / 轮次安全网）。此前恒记 `completed`，事故会话里被空转防护误杀的那一轮
+在事件流中与成功无差别。
+
+### 5. 思考内容的处置（呈现层）
+
+harness 把 reasoning 当**一等数据全量保留**，同时**默认不摊给用户**：
+
+| 方向 | 事实 | 位置 |
+|---|---|---|
+| 入站 | `reasoning_content` → `reasoning-delta`，空串不开块 | `packages/llm/llm-deepseek/src/translate.ts:139-149` |
+| 持久化 | 逐 chunk 落 `assistant/chunk`，连续 delta 行程打包，不丢文本 | `packages/core/agent-loop/src/agent.ts:364-368`；`packages/core/session/src/chunk-rows.ts:65-68` |
+| 回喂 | 每个带 reasoning 的轮次都回传 CoT | `packages/llm/llm-deepseek/src/serialize.ts:228-234` |
+| 计量 | reasoning 参与 token 估算 | `packages/llm/token-meter/src/estimate.ts:40-44` |
+| 检索 | **索引排除 reasoning** | `packages/session-query/session-query/src/extraction.ts:70-84` |
+| 呈现 | `expanded` 初值 false、**无自动展开**；折叠行只给一行：`running ? 末行 : 首行` | `packages/client/ui-chat/src/client/chat/ReasoningRow.tsx:9-18, 28-30` |
+| 展开体 | 不设高度上限（`white-space: pre-wrap`，无 `max-height`） | `ReasoningRow.module.css:71-79` |
+| 唯一长度上限 | 只在 trajectory 预览：2048 源字符 → 512 输出字符 | `packages/client/ui-trajectory/src/client/trajectory-preview.ts:5-20` |
+
+**本项目已对齐呈现层**（本轮）：`ThoughtBlock` 去掉"流式即自动展开"的副作用，改为默认折叠 +
+一行重点（阶段结论 → 思考单行 → 动作名）；`AgentMessageCard` 传的 `isStreaming` 语义从
+「整条消息在流式」收窄为「本轮是否为流式尾部」——原先所有轮次会同时展开、同时跳动，
+长任务的思维链瞬间铺满屏幕，这正是"思考大段没重点"的观感来源。
+
+**本项目已对齐观测面**（本轮），但与 harness 有一处**有意的量级差别**：
+
+| 项 | harness | 本项目 | 差别理由 |
+|---|---|---|---|
+| 单轮用量 | 每轮落 `assistant/chunk`，usage 进 message | `llm/response.usage` 现为真实值 | 此前恒为 0：流式在 chunk 循环内已按 usage 记账，收尾时为避免重复累加把同一份 usage 传成了 0，事件流因此丢失用量。现改为 `_finalize_response(record_tokens=False)` —— 记账只一次，用量照常上报 |
+| 思考文本 | 全量落盘（行程打包）+ 全量回喂 + 参与计量 | 只记 `reasoning_chars` **长度**，请求侧与响应侧都记 | 事件流是每会话一个 jsonl，全文落盘会让单轮膨胀数万字符；复核「这轮为什么没正文」只需长度与 usage 两个数，不需要 CoT 原文 |
+| 检索 | 索引排除 reasoning | 不适用（本项目无会话检索索引） | — |
+
+`llm/response.data` 的字段因此从 `{content, finish_reason, usage, tool_calls?}`
+扩展为额外带 `reasoning_chars`（仅在有思考时出现）。
+
+### 6. temperature
+
+harness 生产代码从不设置 temperature，可选字段一律「不发而非发 null」，交给 provider 默认
+（`packages/llm/llm-deepseek/src/serialize.ts:367` 是唯一透传点，理由见 `:373-379`）。
+本项目 `llm.chat()` 签名默认带 `0.7` 且总会发出；思考模式下该参数被服务端忽略，
+**关掉思考后它会突然生效**——所以两处关思考的调用必须显式写定值（取仓内抽取类约定的 `0.3`）。
+
+---
+
+## 完成度总览
+
+| 编号 | 基座 | 写入 | 消费 | 缺口 |
+|------|------|------|------|------|
+| R1 | 事件溯源 | 闭环（4 类唯一写入方） | 闭环（HTTP 回放 / 会话列表 / 跨轮重建） | 单会话真删已就绪，仍无归档与批量清理（N3） |
+| R2 | 实时感知 | 闭环（轮询 → `fs/observed` → notices） | 闭环（agent 注入「📌 外部环境变化」） | notices 无清理；`tools/executed` 未接入 |
+| R3 | 差分 | 闭环（写入前生成 → 随 `tool/result` 持久化） | 闭环（版本库 / HTTP / DiffViewer / Agent 工具） | — |
+| E3 | 能力包 | 闭环（Definition + Provider 标注） | 闭环（注入过滤 + 执行拒止） | HTTP 配置面已删除，开关只能改 `skills.json` |
+| — | 审批策略 | `pre-execute` 接缝就绪 | **生产无监听器** | `approval_required` 声明了但没有任何代码读取它，`web_fetch` 的「需审批」目前只是文案（N8） |
+
+N1-N13 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
+
+---
+
+**最后更新**: 2026-08-29（首次建立；随 `dev@f6d278ae4` 之后的工作区逐条 Grep/实跑核实。
+同日 N1/N2 处置完成后同步了本文的端点行号与缺口描述；同日新增「思考模式与输出预算」一节，
+其中 harness 侧证据均为实地 Read 核对，非转述）

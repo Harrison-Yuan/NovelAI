@@ -264,6 +264,8 @@ class DeepSeekProvider(LLMProvider):
         accumulated_content = ""
         accumulated_reasoning = ""
         finish_reason = None
+        # 流式最后一帧的 usage（stream_options.include_usage 已开启，服务端会回传）
+        stream_usage: Optional[Dict[str, Any]] = None
 
         # 🔥 自动重试（对齐 trae-agent retry_utils）：流建立阶段瞬时故障自动退避重试。
         # 进入流消费后不重试（重新生成会导致内容重复）。
@@ -295,6 +297,10 @@ class DeepSeekProvider(LLMProvider):
                 try:
                     data = json.loads(data_str)
                     usage = data.get("usage")
+                    if usage:
+                        # 🔥 留存最后一帧的 usage：它要进响应对象与事件流埋点，
+                        # 否则 llm/response.usage 恒为 0，单轮思考开销不可见。
+                        stream_usage = usage
                     if usage and session_id:
                         cache_hit = usage.get("prompt_cache_hit_tokens", 0)
                         cache_miss = usage.get("prompt_cache_miss_tokens", 0)
@@ -375,7 +381,10 @@ class DeepSeekProvider(LLMProvider):
             )
 
         # 🔥 统一后处理：净化 + 事件流埋点（Seam Definition 层共享）。
-        # 流式中 token 已在循环内按 chunk 记账，此处不传 usage（传 0 避免重复记账）。
+        # 记账已在 chunk 循环内按 usage 完成，所以 record_tokens=False；
+        # 但 usage 本身必须传下去——它是响应对象与 llm/response 事件里
+        # 唯一的单轮用量来源，此前一律传 0 让事件流的 usage 字段恒为空。
+        _u = stream_usage or {}
         self._stream_result = self._finalize_response(
             messages=messages,
             content=accumulated_content,
@@ -383,10 +392,11 @@ class DeepSeekProvider(LLMProvider):
             tools=tools,
             tool_calls=parsed_tool_calls if parsed_tool_calls else None,
             reasoning_content=accumulated_reasoning,
-            prompt_tokens=0,
-            completion_tokens=0,
-            cache_hit_tokens=0,
-            cache_miss_tokens=0,
+            prompt_tokens=_u.get("prompt_tokens", 0),
+            completion_tokens=_u.get("completion_tokens", 0),
+            cache_hit_tokens=_u.get("prompt_cache_hit_tokens", 0),
+            cache_miss_tokens=_u.get("prompt_cache_miss_tokens", 0),
+            record_tokens=False,
         )
 
     async def stream_chat(

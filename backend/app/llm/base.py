@@ -141,6 +141,7 @@ class LLMProvider(ABC):
         completion_tokens: int = 0,
         cache_hit_tokens: int = 0,
         cache_miss_tokens: int = 0,
+        record_tokens: bool = True,
     ) -> LLMResponse:
         """统一后处理：净化 + token 统计 + 事件流埋点
 
@@ -148,6 +149,11 @@ class LLMProvider(ABC):
         1. 响应净化（虚构 XML / 思考标签 / 无意义开头）
         2. Token 成本记账（token_tracker + 缓存统计）
         3. 会话事件流埋点（llm/request + llm/response，唯一事实源）
+
+        record_tokens=False：记账已在别处完成，这里传入的同一份 usage 只用于
+        构造响应对象与事件流埋点，不得再次累加。流式路径就是这种情况——
+        它在 chunk 循环内按 usage 记过账，若此处再传 0，事件流里的单轮用量
+        就永远是 0（此前 llm/response.usage 全 0 的根因）。
         """
         from app.llm.response_cleaner import clean as clean_response
         from app.llm.token_tracker import get_token_tracker, get_current_session
@@ -156,9 +162,11 @@ class LLMProvider(ABC):
         # 1. 净化
         cleaned = clean_response(content) if content else ""
 
-        # 2. Token 统计（有 usage 时才记账）
+        # 2. Token 统计（有 usage 且允许记账时才记）
         session_id = get_current_session()
-        if session_id and (prompt_tokens or completion_tokens or cache_hit_tokens or cache_miss_tokens):
+        if record_tokens and session_id and (
+            prompt_tokens or completion_tokens or cache_hit_tokens or cache_miss_tokens
+        ):
             record_cache_usage(cache_hit_tokens, cache_miss_tokens)
             get_token_tracker().add_tokens(
                 session_id,

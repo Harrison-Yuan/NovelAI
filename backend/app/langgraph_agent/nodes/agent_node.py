@@ -13,7 +13,7 @@ import httpx
 
 from app.llm.factory import get_llm_provider
 from app.langgraph_agent.state import AgentState, update_core
-from app.langgraph_agent.token_budget import get_worker_model
+from app.langgraph_agent.token_budget import get_worker_model, get_agent_max_output_tokens
 from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import (
     compact_or_handoff,
@@ -37,13 +37,24 @@ MAX_TOOL_ROUNDS = 20
 # 对齐 2026 业界实践：轮次上限不够精确，token/时间预算是更硬的成本熔断。
 TOKEN_BUDGET = 500_000
 
-# 🔥 空转防护上限：LLM 连续"无工具调用且无内容输出"的引导次数。
-# 超过后自动终止（Loop Engineering 分层退出：无进展检测 > 硬性轮次上限）
+# 🔥 空转防护上限：本次任务内允许注入引导语的次数（仅在无可见进展时累加）。
+# 超过后自动终止（Loop Engineering 分层退出：无进展检测 > 硬性轮次上限）。
 NO_PROGRESS_LIMIT = 2
 
+# 🔥 输出截断单独处置上限：finish_reason == "length" 表示模型把输出预算花完、
+# 正文与工具调用都来不及产生（thinking=enabled 下思考与正文共享同一份 max_tokens）。
+# 它与"模型真的无话可说"是两种故障，必须分账：混计会把截断误判为空转，
+# 并向用户输出"请重新描述需求"这类把系统缺陷转嫁给用户的误导文案。
+# 依据：Anthropic 对 stop_reason=max_tokens 的处置是"抬预算或续写"，不是重新引导；
+# openai-agents-python #4513 亦将 length+空输出 与 stop+空输出 区别对待。
+# 🔥 处置是"有限次切小动作的续写引导"，不是"抬预算重试"：预算已由
+# token_budget.get_agent_max_output_tokens() 一次给宽（见该处理由），
+# 撞顶因此是真正的异常而非常态，不需要恢复策略；需要的是如实上报（见 turn_truncated）。
+TRUNCATION_RETRY_LIMIT = 2
+
 # 🔥 System Prompt 由 Prompt Registry 统一管理
-# 模板位置: prompt_registry/prompts/agent/agent_system.yaml
-# 内容: 角色定义 + 工具描述 + 路径规则 + Writing Rules（自动注入）
+# 模板位置: prompt_registry/prompts/agent/agent_system.json
+# 内容: 角色定义 + 工具描述 + 路径规则（写作规则由模型按需 read_file 拉取，见 §5.3）
 # 动态上下文（章节/记忆/剧情阶段）通过 _build_dynamic_context 注入 user turn
 # 实现前缀缓存与集中管理的平衡
 
@@ -438,13 +449,24 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
         try:
             response = await llm.chat(
                 messages=[{"role": "user", "content": review_prompt}],
-                max_tokens=100,
+                # 🔥 关思考：一句话判定属抽取型任务，不需要推理链。V4 默认 thinking=enabled，
+                # 而思考与正文共享 max_tokens——100 的预算会被 reasoning_content 吃满，
+                # 返回 finish_reason=length + content 空，这条审查静默失效（外层 pass 吞掉了原因）。
+                # 与本仓既有约定同源（unified_index_extractor / ln_recursive_builder 的
+                # "JSON 提取必须关思考模式"）。
+                # temperature 必须显式给：思考模式下它被 API 忽略，关掉后 0.7 的默认值会突然生效
+                # 造成行为漂移，这里对齐仓内抽取类任务的 0.3。
+                temperature=0.3,
+                thinking={"type": "disabled"},
+                max_tokens=200,
             )
             result = (response.content if hasattr(response, 'content') else str(response)).strip()
             if result and "无问题" not in result and "一致" not in result:
                 await push_content(f"🔍 逻辑审查: {result}")
-        except Exception:
-            pass
+        except Exception as e:
+            # 只降级不阻断主流程，但必须留痕：外层静默 pass 会把"预算不足导致空返回"
+            # 伪装成"模型认为没问题"，是本仓反复踩过的排查黑洞。
+            logger.info(f"逻辑审查跳过（不影响主流程）: {e}")
     except Exception:
         pass
 
@@ -537,8 +559,19 @@ async def agent_node(state: AgentState, runtime,
 
     conversation_history = core.get("conversation_history", [])
 
-    # 🔥 空转防护计数（连续"无输出无工具"轮数，跨循环轮累加）
+    # 🔥 空转防护计数（无工具、无正文、且非截断的轮数；取得可见进展即归零）
     guard_count = 0
+    # 🔥 输出截断计数（finish_reason=length；与 guard_count 分账，同样按进展归零）
+    truncation_count = 0
+    # 🔥 截断是**粘性**的：本 turn 内只要有任何一轮撞到输出上限，
+    # 后续轮次正常完成也不得把 turn 结果降级回"完整"。
+    # 对齐 harness agent-loop 的 max-tokens sticky 规则（agent.ts:292-297）。
+    # 用途只有一个：如实上报。不做任何抬预算/重试决策。
+    turn_truncated = False
+    # 🔥 分层退出是否被真正触发（空转超限 / 截断超限 / 轮次上限）。
+    # 触发了就不是"正常完成"，turn/end 不能继续记 completed——
+    # 事故会话里被空转防护误杀的那一轮记的就是 completed，事后无从区分。
+    auto_stopped = False
 
     # 🔥 不做意图/延续识别，统一使用 Flash 模型——完整对话历史已让 LLM
     # 自己理解任务（对齐 Cursor/Claude Code：完整消息链 + LLM 自主判断）。
@@ -680,12 +713,16 @@ async def agent_node(state: AgentState, runtime,
             stream = llm.stream_chat_with_tools(
                 messages=store.get_all(),
                 tools=tool_schemas,
-                # 🔥 创作任务正文长（一章 2000-4000 字 ≈ 4000-8000 token），
-                # max_tokens 不足会截断正文输出（表现为思考完 content 为空）
-                max_tokens=8000,
-                # 🔥 对齐 trae/Claude Code 的 Agent 待遇：DeepSeek V4 对复杂 Agent
-                # 请求推荐 reasoning_effort=max（思考质量更高、决策导向更强）
-                reasoning_effort="max",
+                # 🔥 单一宽预算，不按轮分档：max_tokens 按实际生成计费、不预扣，
+                # 压小它既不省钱也不省延迟，只会把正文截成空 content。
+                # 取值与理由见 token_budget.get_agent_max_output_tokens()。
+                max_tokens=get_agent_max_output_tokens(),
+                # 🔥 固定 high = DeepSeek 官方默认档，也是 harness 的默认档
+                # （llm-deepseek/src/adapter.ts:417-428）。harness 里没有任何
+                # "按任务复杂度自动升降 effort"的代码路径，档位只由入口/用户显式决议；
+                # 本项目沿用该立场——预算不再是稀缺资源后，自动抬档只剩下"多花钱买思考"
+                # 这一个效果，而那应该由人决定，不该由一次截断替用户决定。
+                reasoning_effort="high",
                 thinking={"type": "enabled"},
             )
 
@@ -725,6 +762,18 @@ async def agent_node(state: AgentState, runtime,
                 reasoning_buffer = ""
 
             response = llm._stream_result
+
+            # 🔥 粘性记录：本轮只要撞到输出上限，整个 turn 的结果就不再算作"完整"。
+            # 放在轮末统一判定而不是空输出的分诊分支里——后者会漏掉
+            # "正文写了一半被截"和"tool_calls 被截断丢弃"两类轮次。
+            # 对齐 harness agent-loop 的 max-tokens sticky 规则（agent.ts:292-297）。
+            if (response.finish_reason or "").lower() == "length":
+                turn_truncated = True
+                logger.warning(
+                    f"⚠️ 第 {round_num + 1} 轮撞到输出上限"
+                    f"（正文 {len((response.content or '').strip())} 字 / "
+                    f"工具调用 {len(response.tool_calls or [])} 个），turn 标记为 truncated"
+                )
 
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
@@ -972,6 +1021,12 @@ async def agent_node(state: AgentState, runtime,
                     round=round_num + 1,
                     conclusion=round_conclusion or None,
                 )
+                # 🔥 只要有工具成功执行就算"可见进展" → 重置无进展计数。
+                # 语义是"连续无进展"，不是"整个任务只允许失败 2 次"；
+                # 不归零会让早年的截断轮在几十轮后仍被记账并误杀正常任务。
+                if any(c["success"] for c in round_called_tools):
+                    guard_count = 0
+                    truncation_count = 0
 
             # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
@@ -984,20 +1039,56 @@ async def agent_node(state: AgentState, runtime,
         # （否则表现为 "Agent 完成: 0 字"）。引导 LLM 输出或调用 task_done 显式完成，
         # guard_count 上限防死循环（对齐 trae 的显式完成 + Loop Engineering 分层退出）。
         if not clean_text:
+            # 🔥 先分诊：finish_reason=length 是"输出预算被用完"，不是"无话可说"。
+            # 此时模型往往已经把整份预算花在思考上（本仓实测：单 turn completion
+            # 30991 token，而 11 轮可见正文合计仅 706 字），正文来不及落笔。
+            # 按空转引导会促使它想得更细 → 更容易撞顶，形成截断复利恶化。
+            if (response.finish_reason or "").lower() == "length":
+                truncation_count += 1
+                if truncation_count > TRUNCATION_RETRY_LIMIT:
+                    clean_text = (
+                        f"⚠️ 已自动停止：本次任务内 {truncation_count} 次回复的输出预算"
+                        "（含思考过程）都用完了，正文还没落笔就被截断。"
+                        "这不是你的需求有问题——请让我继续，或把任务缩小到一个场景。"
+                    )
+                    await push_content(clean_text)
+                    store.append({"role": "assistant", "content": clean_text})
+                    final_output = clean_text
+                    auto_stopped = True
+                    break
+                store.append({
+                    "role": "user",
+                    "content": (
+                        f"⚠️ 你上一条回复在产出任何可见内容之前就被长度限制截断了"
+                        f"（第 {truncation_count} 次）。不要致歉、不要复述已有结论，"
+                        "直接从中断处继续，并且本次只做一件小事：\n"
+                        "1. 还需要素材 → 只调用 1 个工具\n"
+                        "2. 要写正文 → 只写一个场景（≤500 字），写完就停，等下一步指令\n"
+                        "3. 任务已完成 → 输出结果并调用 task_done"
+                    ),
+                })
+                continue
             guard_count += 1
             if guard_count > NO_PROGRESS_LIMIT:
-                clean_text = "⚠️ 任务未能产生有效输出（连续多轮空转），已自动终止。请重新描述需求或检查上下文。"
+                clean_text = (
+                    f"⚠️ 已自动停止：{guard_count} 次回复未产生可见输出（既无工具调用也无正文）。"
+                    "这不是你的需求有问题——也可能是单次回复撞到输出上限被截断，"
+                    "或我卡在了某一步。你可以让我继续，或把任务缩小到单章、单一步骤。"
+                )
                 await push_content(clean_text)
                 store.append({"role": "assistant", "content": clean_text})
                 final_output = clean_text
+                auto_stopped = True
                 break
             store.append({
                 "role": "user",
                 "content": (
-                    "⚠️ 你上一轮既没有调用工具也没有输出正文。请立即：\n"
-                    "1. 若任务已完成 → 输出结果，并调用 task_done 声明完成\n"
-                    "2. 若需要更多信息 → 调用工具继续执行\n"
-                    "3. 若无法继续 → 明确说明原因"
+                    "⚠️ 你上一轮的回复没有产生任何可见输出（无工具调用、无正文），"
+                    "很可能是单次回复的输出预算被思考过程用完。请把动作切小，"
+                    "不要在一条回复里规划整章：\n"
+                    "1. 若需要更多信息 → 只调用 1-2 个工具，或只输出一小段结论 + 下一步\n"
+                    "2. 若任务已完成 → 输出结果，并调用 task_done 声明完成\n"
+                    "3. 若无法继续 → 说明卡在哪一步，交回用户"
                 ),
             })
             continue
@@ -1009,6 +1100,9 @@ async def agent_node(state: AgentState, runtime,
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
+        # 🔥 轮次安全网触发即"非正常完成"：即便兜底总结产出了像样的回答，
+        # 任务也是被上限切断的，turn/end 不能记 completed。
+        auto_stopped = True
         # 🔥 2026 最佳实践：轮次耗尽时输出「部分完成 + 下一步」标记
         # 不关工具（避免 LLM 混乱），只引导输出已完成和下一步
         try:
@@ -1026,9 +1120,13 @@ async def agent_node(state: AgentState, runtime,
             stream = llm.stream_chat_with_tools(
                 messages=store.get_all(),
                 tools=tool_schemas,
-                max_tokens=2000,
-                # 🔥 与主循环一致：Agent 待遇（reasoning_effort=max）
-                reasoning_effort="max",
+                # 🔥 兜底总结是"汇报已有进展"，不需要重新推理 → 思考降到 low
+                #（思考 token 按实际生成计费，这里省的是真钱）。
+                # 原先 max_tokens=2000 + reasoning_effort=max 是主循环同一 bug 的第二现场：
+                # 思考与正文共享预算，2000 往往连思考都不够填，兜底本身就会截成空输出，
+                # 最终只剩 except 分支那句硬编码文案。
+                max_tokens=get_agent_max_output_tokens(),
+                reasoning_effort="low",
                 thinking={"type": "enabled"},
             )
             _reasoning_buf = ""
@@ -1046,6 +1144,11 @@ async def agent_node(state: AgentState, runtime,
             if _reasoning_buf:
                 await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
             response = llm._stream_result
+            # 🔥 兜底总结自己也被截断时，同样要留下痕迹（这条路径原先会静默返回空正文，
+            # 然后落到 except 那句硬编码文案，用户完全不知道真实原因）
+            if (getattr(response, "finish_reason", "") or "").lower() == "length":
+                turn_truncated = True
+                logger.warning("⚠️ 轮次耗尽的兜底总结同样撞到输出上限，turn 标记为 truncated")
             final_output = response.content if hasattr(response, 'content') else str(response)
             # 🔥 轮次耗尽响应同样 append → 进入 conversation_history，
             # 否则下一轮 LLM 看不到自己提议的"下一步"（如"需要我继续执行 reverse_import 吗"）。
@@ -1055,13 +1158,23 @@ async def agent_node(state: AgentState, runtime,
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
             await push_content(f"\n{final_output}\n")
 
-    logger.info(f"✅ Agent 完成: {len(final_output)} 字, {tool_calls_made} 次工具调用")
+    # 🔥 turn 结果三态（粘性，优先级 truncated > failed > completed）：
+    #   truncated  —— 任一轮撞到输出上限（正文或工具调用被截，结果不可信为"完整"）
+    #   failed     —— 分层退出被真正触发（空转超限 / 截断超限 / 轮次安全网）
+    #   completed  —— 走主出口（task_done 或正常最终回答）
+    # 此前事件流与图状态都恒记 completed，事故会话里被空转防护误杀的那一轮
+    # 与真正成功的轮次在数据上完全无法区分。
+    turn_status = "truncated" if turn_truncated else "failed" if auto_stopped else "completed"
+
+    logger.info(
+        f"✅ Agent 收尾: {len(final_output)} 字, {tool_calls_made} 次工具调用, 状态={turn_status}"
+    )
 
     # 🔥 会话事件流：记录轮次结束（status/final_output）。
     # 对话消息（assistant）由 ws_agent → project_context 统一写入事件流，
     # 这里只补轮次生命周期，不重复记录 assistant/message。
     if event_log:
-        event_log.record_turn_end(status="completed", final_output=final_output)
+        event_log.record_turn_end(status=turn_status, final_output=final_output)
 
     if _owns_ctx:
         # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
@@ -1136,7 +1249,19 @@ async def agent_node(state: AgentState, runtime,
                 LLMMessage(role="system", content=prompt),
                 LLMMessage(role="user", content=conversation_text),
             ]
-            response = await llm.chat(msgs, max_tokens=200)
+            response = await llm.chat(
+                msgs,
+                # 🔥 关思考：本次调用是"独立两条消息 + flash + 150 字摘要"，
+                # 与 deepseek-harness 的 compaction 不同——后者复用主对话
+                # system+tools+历史前缀（所以保留 thinking=enabled 吃缓存红利），
+                # 而我们这里前缀完全不同、无缓存可复用，思考只会与摘要抢预算。
+                # 200 的预算在 thinking 默认 enabled 下会被 reasoning_content 吃满
+                # → content 空 → 走 except 返回 ""，历史静默丢失（正是本仓反复出现的故障型）。
+                # temperature=0.3 对齐仓内抽取类任务（关思考后它会真正生效）。
+                temperature=0.3,
+                thinking={"type": "disabled"},
+                max_tokens=400,
+            )
             result = clean_response(response.content) if hasattr(response, 'content') else ""
             return result.strip()[:300] if result else ""
         except Exception as e:
@@ -1180,13 +1305,16 @@ async def agent_node(state: AgentState, runtime,
     return update_core(
         state,
         final_output=final_output,
-        status="completed",
+        # 🔥 图状态与事件流同源：此前这里硬编码 completed，被截断/被安全网切断的
+        # turn 在 core.status 上同样显示成功（core.status 目前仅 log_utils 读取用于打日志）。
+        status=turn_status,
         current_phase="completed",
         progress_percent=100,
         conversation_history=new_history,
         subagent_results=[{
             "worker": "Agent",
-            "success": True,
+            # 只有走主出口收尾才算 success；truncated / failed 都是未完整交付
+            "success": turn_status == "completed",
             "result": final_output,
             "tool_calls": tool_calls_made,
             "summary": final_output[:200],

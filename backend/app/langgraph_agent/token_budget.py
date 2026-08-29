@@ -42,6 +42,24 @@ def cn_words_to_tokens(word_count: int) -> int:
     return int(word_count * CN_CHAR_TO_TOKEN_RATIO)
 
 
+# ==================== Agent 主循环 ====================
+
+# 🔥 Agent 单轮输出预算给到"够宽"，而不是"常态小档 + 撞顶抬档"。
+# 依据：DeepSeek 官方计费按模型**实际生成**的 token 数计，max_tokens 只是上限声明，
+# 不预扣、不排队、不影响并发配额——压小它省不了一分钱，只会让思考与正文一起被截
+# （finish_reason=length），而思考与正文共享这同份额度。
+# 64K ≈ 3.2 万中文字正文，远超单章 2000-4000 字的需求，同时给上下文留足余量：
+# compactor 在窗口 50%（500K）触发，500K + 64K = 564K，距 1M 上限仍有 436K 安全垫。
+# 与 deepseek-harness 的 DEFAULT_MAX_TOKENS（256_000，adapter.ts:141）同一路线：
+# 预算宽到不构成约束，于是截断只剩"如实上报"一件事，不需要恢复策略。
+AGENT_MAX_OUTPUT_TOKENS = 64_000
+
+
+def get_agent_max_output_tokens() -> int:
+    """Agent 主循环单轮 max_tokens（思考 + 正文 + 工具调用共享这一份额度）"""
+    return min(AGENT_MAX_OUTPUT_TOKENS, get_model_max_output())
+
+
 # ==================== 子图 max_tokens ====================
 
 def ghostwriter_draft_max_tokens(target_word_count: int, is_outline: bool = False) -> int:

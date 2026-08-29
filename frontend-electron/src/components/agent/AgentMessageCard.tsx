@@ -48,7 +48,10 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                   text={step.content}
                   conclusion={step.conclusion}
                   actions={step.actions}
-                  isStreaming={message.isStreaming ?? false}
+                  /* 🔥 「本轮是否为流式尾部」而非「整条消息是否在流式」：
+                     传消息级标志会让已完成的早轮一起跳动、一起展开，
+                     长任务的思维链会瞬间铺满整个屏幕（对齐 harness 的 running props） */
+                  isStreaming={(message.isStreaming ?? false) && i === sortedSteps.length - 1}
                   isLastStep={i === sortedSteps.length - 1}
                 />
                 {/* 🔥 该轮阶段回复：直接渲染为可见正文（非最终回复轮，最终回复由正文区展示） */}
