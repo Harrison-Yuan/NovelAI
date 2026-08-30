@@ -96,10 +96,16 @@ export function Resizer({ onResize, onResizeEnd, className, title }: ResizerProp
       onPointerDown={handlePointerDown}
       title={title}
       className={cn(
-        'w-1.5 flex-shrink-0 cursor-col-resize select-none touch-none',
+        // 🔥 可见分割线只占 2px：布局上不再吃掉面板宽度。
+        'relative z-10 w-[2px] flex-shrink-0 cursor-col-resize select-none touch-none',
         'hover:bg-blue-400/40 active:bg-blue-500/50 transition-colors',
         className
       )}
-    />
+    >
+      {/* 🔥 命中区左右各外扩 4px（合计 10px）：2px 的条靠鼠标精确压上去太难，
+          指针落在子元素上同样会冒泡到外层，hover:/active: 也照常生效。
+          该层透明，不改变任何视觉。 */}
+      <div className="absolute inset-y-0 -left-[4px] -right-[4px]" />
+    </div>
   )
 }
