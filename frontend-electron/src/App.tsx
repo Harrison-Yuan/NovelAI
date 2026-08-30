@@ -21,6 +21,7 @@ import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
+import { CreateWorkDialog } from './components/dialogs/CreateWorkDialog'
 import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
 import { KeyboardShortcutsDialog } from './components/dialogs/KeyboardShortcutsDialog'
 import { useEditorStore } from './stores/editor.store'
@@ -72,6 +73,8 @@ function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   // 导入作品弹窗
   const [importOpen, setImportOpen] = useState(false)
+  // 新建作品弹窗
+  const [createOpen, setCreateOpen] = useState(false)
 
   // 🔥 启动时静默恢复会话：走 tokenRefreshManager（single-flight），
   //    避免与 401 拦截器并发刷新触发后端 reuse detection；仅在令牌明确失效时清除凭证
@@ -292,7 +295,8 @@ function App() {
         currentTitle={currentNovel?.work_name || ''}
         currentWorkId={currentNovel?.id || null}
         onSwitchWork={handleSwitchWork}
-        onNewWork={() => setImportOpen(true)}
+        onNewWork={() => setCreateOpen(true)}
+        onImportWork={() => setImportOpen(true)}
         onOpenWork={handleOpenWork}
         onOpenPalette={() => setPaletteOpen(true)}
       />
@@ -333,7 +337,11 @@ function App() {
           ) : currentView === 'outline-detail' ? (
             <OutlineDetail />
           ) : currentView === 'empty' ? (
-            <EmptyEditor onNewWork={() => setImportOpen(true)} onOpenWork={handleOpenWork} />
+            <EmptyEditor
+              onNewWork={() => setCreateOpen(true)}
+              onImportWork={() => setImportOpen(true)}
+              onOpenWork={handleOpenWork}
+            />
           ) : currentChapter ? (
             <NovelEditor />
           ) : currentNovel ? (
@@ -345,7 +353,11 @@ function App() {
               </div>
             </div>
           ) : (
-            <EmptyEditor onNewWork={() => setImportOpen(true)} onOpenWork={handleOpenWork} />
+            <EmptyEditor
+              onNewWork={() => setCreateOpen(true)}
+              onImportWork={() => setImportOpen(true)}
+              onOpenWork={handleOpenWork}
+            />
           )}
         </main>
 
@@ -412,10 +424,14 @@ function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onSwitchWork={handleSwitchWork}
-        onNewWork={() => setImportOpen(true)}
+        onNewWork={() => setCreateOpen(true)}
+        onImportWork={() => setImportOpen(true)}
         onOpenWork={handleOpenWork}
         onOpenTemplates={handleTemplates}
       />
+
+      {/* 新建作品弹窗（下拉/空编辑器/命令面板共用） */}
+      <CreateWorkDialog open={createOpen} onOpenChange={setCreateOpen} />
 
       {/* 导入作品弹窗（全局：下拉/空编辑器/命令面板共用） */}
       <ImportNovelDialog

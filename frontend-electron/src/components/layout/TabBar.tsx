@@ -16,6 +16,7 @@ interface TabBarProps {
   currentWorkId: string | null
   onSwitchWork: (work: WorkMeta) => void
   onNewWork: () => void
+  onImportWork: () => void
   onOpenWork: () => void
   onOpenPalette: () => void
 }
@@ -25,6 +26,7 @@ export function TabBar({
   currentWorkId,
   onSwitchWork,
   onNewWork,
+  onImportWork,
   onOpenWork,
   onOpenPalette,
 }: TabBarProps) {
@@ -66,6 +68,7 @@ export function TabBar({
             currentWorkId={currentWorkId}
             onSwitchWork={onSwitchWork}
             onNewWork={onNewWork}
+            onImportWork={onImportWork}
             onOpenWork={onOpenWork}
             onOpenPalette={onOpenPalette}
           />

@@ -13,6 +13,7 @@ import {
   Search,
   Sparkles,
   FileText,
+  Upload,
 } from 'lucide-react'
 import { useNovelStore } from '@/stores/novel.store'
 import { listWorks, type WorkMeta } from '@/utils/workLoader'
@@ -22,6 +23,7 @@ interface CommandPaletteProps {
   onClose: () => void
   onSwitchWork: (work: WorkMeta) => void
   onNewWork: () => void
+  onImportWork: () => void
   onOpenWork: () => void
   onOpenTemplates: () => void
 }
@@ -41,6 +43,7 @@ export function CommandPalette({
   onClose,
   onSwitchWork,
   onNewWork,
+  onImportWork,
   onOpenWork,
   onOpenTemplates,
 }: CommandPaletteProps) {
@@ -101,12 +104,21 @@ export function CommandPalette({
     list.push(
       {
         id: 'cmd-new',
-        label: '新建 / 导入作品',
-        hint: '',
+        label: '新建作品',
+        hint: '空白作品',
         icon: <FilePlus2 className="w-4 h-4 text-green-500" />,
         group: '命令',
-        keywords: '新建 导入',
+        keywords: '新建 创建 空白',
         run: onNewWork,
+      },
+      {
+        id: 'cmd-import',
+        label: '导入作品',
+        hint: 'TXT 文件',
+        icon: <Upload className="w-4 h-4 text-sky-500" />,
+        group: '命令',
+        keywords: '导入 txt 已有小说',
+        run: onImportWork,
       },
       {
         id: 'cmd-open',

@@ -4,14 +4,15 @@
  * 没有最近作品时的落地页：编辑器外壳 + 新建/打开/管理 引导
  */
 
-import { FilePlus2, FolderOpen, BookOpen } from 'lucide-react'
+import { FilePlus2, FolderOpen, BookOpen, Upload } from 'lucide-react'
 
 interface EmptyEditorProps {
   onNewWork: () => void
+  onImportWork: () => void
   onOpenWork: () => void
 }
 
-export function EmptyEditor({ onNewWork, onOpenWork }: EmptyEditorProps) {
+export function EmptyEditor({ onNewWork, onImportWork, onOpenWork }: EmptyEditorProps) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center bg-[#f5f5f5] select-none">
       <div className="text-center space-y-8 px-6">
@@ -31,10 +32,17 @@ export function EmptyEditor({ onNewWork, onOpenWork }: EmptyEditorProps) {
             className="group flex items-center gap-3 px-4 py-3 rounded-xl bg-gradient-to-r from-blue-500 to-purple-500 text-white font-medium shadow-md hover:shadow-lg hover:opacity-95 transition-all duration-200"
           >
             <FilePlus2 className="w-5 h-5" />
-            新建 / 导入作品
+            新建作品
             <span className="ml-auto text-xs text-white/70 group-hover:translate-x-0.5 transition-transform">
               →
             </span>
+          </button>
+          <button
+            onClick={onImportWork}
+            className="flex items-center gap-3 px-4 py-3 rounded-xl bg-white border border-gray-200 text-gray-700 font-medium shadow-sm hover:shadow-md hover:border-blue-300 transition-all duration-200"
+          >
+            <Upload className="w-5 h-5 text-gray-400" />
+            导入作品（TXT）
           </button>
           <button
             onClick={onOpenWork}

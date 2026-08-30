@@ -973,6 +973,95 @@ async def close_project():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class CreateProjectRequest(BaseModel):
+    """新建空白作品请求"""
+    work_name: str
+
+
+@router.post("/create")
+async def create_empty_project(
+    request: CreateProjectRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """
+    新建空白作品（标准目录树 + 一个空第一章，创建后直接打开）
+
+    🔥 不强制登录：桌面端本地创建不依赖 token；已登录时自动绑定到账号。
+    与「导入」的区别：这里只建空作品，不写任何正文；覆盖同名作品属导入语义，此处一律拒绝。
+    """
+    import re
+    import uuid
+    from pathlib import Path
+    from app.core.paths import PROJECTS_ROOT
+
+    try:
+        work_name = request.work_name.strip()
+        if not work_name:
+            raise HTTPException(status_code=400, detail="作品名称不能为空")
+
+        # 目录名清洗：过滤文件系统非法字符与控制符，避免越出 projects 根目录
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", work_name).strip(" .")
+        if not safe_name:
+            raise HTTPException(status_code=400, detail="作品名称不合法")
+
+        projects_root = Path(PROJECTS_ROOT)
+        projects_root.mkdir(parents=True, exist_ok=True)
+        project_path = projects_root / safe_name
+
+        # 同名作品已存在 → 拒绝，避免静默覆盖已有内容
+        if ProjectManager.is_novelai_project(project_path):
+            raise HTTPException(
+                status_code=409,
+                detail=f"作品《{safe_name}》已存在，请更换名称；如需覆盖请用「导入作品」",
+            )
+
+        work_id = str(uuid.uuid4())[:8]
+        if not ProjectManager.create_project(str(project_path), work_id, work_name, ""):
+            raise HTTPException(status_code=500, detail="作品创建失败")
+
+        # 首章命名与导入保持一致（chapter_00001.md），保证章节列表排序规则统一
+        chapters_dir = project_path / "chapters"
+        chapters_dir.mkdir(parents=True, exist_ok=True)
+        with open(chapters_dir / "chapter_00001.md", "w", encoding="utf-8") as f:
+            f.write("# 第一章\n\n")
+
+        ProjectManager._update_project_metadata(project_path, {"chapter_count": 1, "word_count": 0})
+
+        if not project_context.open_project(str(project_path)):
+            raise HTTPException(status_code=500, detail="作品已创建但打开失败，请从作品列表重新打开")
+
+        # 绑定到当前账号（未登录跳过，不影响创建）
+        if current_user:
+            try:
+                bind_local_project(
+                    db,
+                    current_user.id,
+                    str(project_path),
+                    work_id=work_id,
+                    work_name=work_name,
+                )
+            except Exception as bind_err:
+                logger.warning(f"绑定新建作品到账号失败（不影响创建）: {bind_err}")
+
+        logger.info(f"✅ 新建空白作品: {work_name} ({project_path})")
+
+        return {
+            "success": True,
+            "project": {
+                "work_id": work_id,
+                "work_name": work_name,
+                "path": str(project_path),
+            },
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"新建作品失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/chat/sessions")
 async def list_chat_sessions():
     """

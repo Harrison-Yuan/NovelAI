@@ -74,6 +74,17 @@ export const projectApi = {
     },
 
     /**
+     * 新建空白作品（含一个空第一章）
+     *
+     * 只建作品、不写正文；导入已有 TXT 走 importTxtViaSSE。
+     * 同名作品后端返回 409（不覆盖）。
+     */
+    createProject: async (workName: string) => {
+        const response = await apiClient.post('/api/project/create', { work_name: workName })
+        return response.data
+    },
+
+    /**
      * 获取当前打开的项目信息
      */
     getCurrentProject: async () => {

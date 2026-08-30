@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, FilePlus2, FolderOpen, Check, Search } from 'lucide-react'
+import { ChevronDown, FilePlus2, FolderOpen, Check, Search, Upload } from 'lucide-react'
 import { listWorks, type WorkMeta } from '@/utils/workLoader'
 
 interface WorkSwitcherProps {
@@ -14,6 +14,7 @@ interface WorkSwitcherProps {
   currentWorkId: string | null
   onSwitchWork: (work: WorkMeta) => void
   onNewWork: () => void
+  onImportWork: () => void
   onOpenWork: () => void
   onOpenPalette: () => void
 }
@@ -23,6 +24,7 @@ export function WorkSwitcher({
   currentWorkId,
   onSwitchWork,
   onNewWork,
+  onImportWork,
   onOpenWork,
   onOpenPalette,
 }: WorkSwitcherProps) {
@@ -139,7 +141,17 @@ export function WorkSwitcher({
               className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
             >
               <FilePlus2 className="w-4 h-4 text-gray-400" />
-              新建 / 导入作品
+              新建作品
+            </button>
+            <button
+              onClick={() => {
+                setOpen(false)
+                onImportWork()
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              <Upload className="w-4 h-4 text-gray-400" />
+              导入作品
             </button>
             <button
               onClick={() => {
