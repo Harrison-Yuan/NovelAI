@@ -162,17 +162,23 @@ export function Resizer({
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        // 🔥 可见分割线只占 2px，不在布局上吃掉相邻面板宽度
-        'relative z-10 w-[2px] flex-shrink-0 cursor-col-resize select-none touch-none',
-        'hover:bg-blue-400/40 active:bg-blue-500/50 transition-colors',
-        // 键盘可达就必须看得见焦点
-        'outline-none focus-visible:bg-blue-500/60',
+        // 🔥 布局上占 6px、自身完全透明，可见的 2px 细线画在内部（见下面子元素）。
+        // 刻意**不**向相邻面板外扩：曾用 w-[2px] + 命中区左右各 -4px，
+        // 会把透明层压进相邻面板边缘并被它截走滚轮事件。
+        'group relative w-1.5 flex-shrink-0 cursor-col-resize select-none touch-none',
+        'outline-none',
         className
       )}
     >
-      {/* 🔥 命中区左右各外扩 4px（合计 10px）：2px 的条要求鼠标精确压上去太难。
-          指针落在该层会冒泡到外层，onPointerDown 与 hover:/active: 照常生效，视觉零变化。 */}
-      <div className="absolute inset-y-0 -left-[4px] -right-[4px]" />
+      {/* 可见分割线：2px 居中，只在 hover / 拖动 / 键盘聚焦时着色 */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px]',
+          'bg-transparent transition-colors',
+          'group-hover:bg-blue-400/40 group-active:bg-blue-500/50',
+          'group-focus-visible:bg-blue-500/60'
+        )}
+      />
     </div>
   )
 }
