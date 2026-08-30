@@ -29,14 +29,16 @@ export function TabBar({
   onOpenPalette,
 }: TabBarProps) {
   const isSaving = useNovelStore((s) => s.isSaving)
-  const isEditing = useNovelStore((s) => s.isEditing)
+  const isDirty = useNovelStore(
+    (s) => !!s.currentChapter && s.currentChapter.id in s.dirtyChapterIds
+  )
   const lastSaved = useNovelStore((s) => s.lastSaved)
 
   // 保存状态指示
   let status: { text: string; cls: string; dot: string } | null = null
   if (isSaving) {
     status = { text: '保存中…', cls: 'text-amber-600', dot: 'bg-amber-500 animate-pulse' }
-  } else if (isEditing) {
+  } else if (isDirty) {
     status = { text: '未保存', cls: 'text-orange-600', dot: 'bg-orange-500' }
   } else if (lastSaved) {
     const time = lastSaved.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })

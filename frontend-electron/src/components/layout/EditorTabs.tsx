@@ -1,84 +1,76 @@
-import { X, Edit3, BookOpen } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useNovelStore } from '@/stores/novel.store'
+import { cn } from '@/lib/utils'
 
-interface PageTab {
-  id: string
-  title: string
-  type: 'home' | 'editor'
-  workId?: string
-}
-
+/**
+ * 编辑器顶部的章节 tab 条。
+ *
+ * 数据真源全部在 novel.store：`openedChapterIds` 决定有哪些 tab（数组顺序即展示顺序，
+ * 同一章节永不重复），`currentChapter` 决定哪个 tab 处于激活态——这里不保存任何本地状态。
+ * 打开动作统一走 `openChapter`：已打开只切换、未打开才入列并拉取正文。
+ */
 export function EditorTabs() {
-  const { currentNovel, setCurrentNovel } = useNovelStore()
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
+  const openedChapterIds = useNovelStore((s) => s.openedChapterIds)
+  const activeChapterId = useNovelStore((s) => s.currentChapter?.id)
+  const openChapter = useNovelStore((s) => s.openChapter)
+  const closeChapterTab = useNovelStore((s) => s.closeChapterTab)
 
-  // 打开的标签页
-  const tabs: PageTab[] = [
-    { id: 'home', title: '作家助手', type: 'home' },
-    ...(currentNovel ? [{
-      id: `work-${currentNovel.id}`,
-      title: (currentNovel as any).title || (currentNovel as any).name || currentNovel.id,
-      type: 'editor' as const,
-      workId: currentNovel.id,
-    }] : []),
-  ]
+  // 解析不到的 id（章节已删/换作品）直接跳过，不渲染空白 tab
+  const tabs = openedChapterIds
+    .map((id) => chapters?.find((ch) => ch.id === id))
+    .filter((ch): ch is NonNullable<typeof ch> => Boolean(ch))
 
-  const activeTabId = currentNovel ? `work-${currentNovel.id}` : 'home'
-
-  const handleTabClick = (tab: PageTab) => {
-    if (tab.type === 'home') {
-      // 返回首页
-      setCurrentNovel(null)
-    }
-    // 如果是编辑器标签，已经是当前作品，不需要操作
-  }
-
-  const handleCloseTab = (tab: PageTab, e: React.MouseEvent) => {
-    e.stopPropagation()
-    if (tab.type === 'editor') {
-      // 关闭编辑器，返回首页
-      setCurrentNovel(null)
-    }
-  }
+  if (tabs.length === 0) return null
 
   return (
-    <div className="flex items-center h-10 bg-[#e5e5e5] border-b border-gray-300 px-2 gap-1">
-      {tabs.map((tab) => {
-        const isActive = activeTabId === tab.id
-
+    <div
+      className="h-9 shrink-0 flex items-center gap-1 px-2 bg-[#eaeaea] border-b border-gray-300 overflow-x-auto"
+      role="tablist"
+      aria-label="已打开的章节"
+    >
+      {tabs.map((chapter) => {
+        const active = chapter.id === activeChapterId
         return (
           <div
-            key={tab.id}
-            onClick={() => handleTabClick(tab)}
-            className={`
-              flex items-center gap-2 px-3 h-7 rounded-md cursor-pointer
-              transition-colors duration-150
-              ${isActive 
-                ? 'bg-white text-gray-900 shadow-sm' 
-                : 'bg-transparent text-gray-600 hover:bg-gray-200'
+            key={chapter.id}
+            role="tab"
+            aria-selected={active}
+            title={`第${chapter.order}章 ${chapter.title}`}
+            onClick={() => openChapter(chapter.id)}
+            // 中键关闭：编辑器类应用的惯例，不必移动鼠标去够 × 按钮
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault()
+                void closeChapterTab(chapter.id)
               }
-            `}
+            }}
+            className={cn(
+              'group flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-md max-w-[220px] shrink-0',
+              'cursor-pointer select-none text-[13px] transition-colors duration-150',
+              active
+                ? 'bg-white text-gray-900 shadow-sm'
+                : 'text-gray-600 hover:bg-white/60'
+            )}
           >
-            {/* 图标 */}
-            {tab.type === 'home' ? (
-              <Edit3 className="w-3.5 h-3.5 text-gray-500" />
-            ) : (
-              <BookOpen className="w-3.5 h-3.5 text-blue-500" />
-            )}
-
-            {/* 标题 */}
-            <span className="text-sm font-medium max-w-[150px] truncate">
-              {tab.title}
-            </span>
-
-            {/* 关闭按钮 */}
-            {tab.type === 'editor' && (
-              <button
-                onClick={(e) => handleCloseTab(tab, e)}
-                className="ml-1 p-0.5 hover:bg-gray-300 rounded transition-colors"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
+            <span className="tabular-nums text-gray-400 shrink-0">{chapter.order}</span>
+            <span className="truncate">{chapter.title}</span>
+            <button
+              type="button"
+              aria-label="关闭"
+              title="关闭（章节不会被删除）"
+              onClick={(e) => {
+                e.stopPropagation()
+                // 🔥 关闭会先 flush 该章未保存内容，故为异步
+                void closeChapterTab(chapter.id)
+              }}
+              className={cn(
+                'shrink-0 p-0.5 rounded transition-opacity hover:bg-gray-300',
+                active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+              )}
+            >
+              <X className="w-3 h-3" />
+            </button>
           </div>
         )
       })}

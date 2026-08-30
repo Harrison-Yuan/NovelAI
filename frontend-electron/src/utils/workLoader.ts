@@ -205,16 +205,11 @@ export async function loadWorkById(workId: string): Promise<Novel | null> {
 
 /** 冲刷当前窗口未保存内容（切换作品窗口前调用，防止跨窗口双写） */
 export async function flushPendingSave(): Promise<void> {
-  const { currentNovel, currentChapter, isEditing } = useNovelStore.getState()
-  if (!currentNovel || !currentChapter || !isEditing) return
-  try {
-    const { projectApi } = await import('@/api/project.api')
-    await projectApi.saveChapter(currentChapter.id, currentChapter.content)
-    useNovelStore.getState().setIsEditing(false)
-    useNovelStore.getState().setLastSaved(new Date())
-  } catch (err) {
-    console.warn('切换前保存失败（继续执行切换）:', err)
-  }
+  const { currentChapter, saveChapterNow } = useNovelStore.getState()
+  if (!currentChapter) return
+  // 🔥 交给 saveChapterNow 判脏：它看的是「这一章的内容与磁盘是否一致」，
+  // 而不是旧的 isEditing 计时器标记——防抖未到期时那个标记还是 false，会漏存。
+  await saveChapterNow(currentChapter.id)
 }
 
 /**

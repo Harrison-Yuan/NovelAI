@@ -16,7 +16,14 @@ import { EditorSettingsFloating } from '@/components/editor/EditorSettingsFloati
 import { useShortcut } from '@/shortcuts/useShortcut'
 
 export function NovelEditor() {
-  const { currentChapter, updateChapterContent, setIsEditing, renameChapter } = useNovelStore()
+  const {
+    currentChapter,
+    updateChapterContent,
+    markChapterDirty,
+    saveChapterNow,
+    setLastSaved,
+    renameChapter,
+  } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
   const { fontFamily, fontSize, lineHeight, maxWidth, paddingX, paddingY, paragraphSpacing } =
     useEditorSettingsStore()
@@ -75,17 +82,19 @@ export function NovelEditor() {
         return
       }
 
-      // 更新本地内容（仅用户手动编辑时）
+      // 更新本地内容（仅用户手动编辑时），并记账：这一章有未保存修改
       updateChapterContent(currentChapter.id, content)
+      markChapterDirty(currentChapter.id)
 
       // 清除之前的定时器
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current)
       }
 
-      // 3秒后自动保存
+      // 🔥 3 秒防抖到期直接落盘。脏账目已在上面同步记好，因此即便在这 3 秒内
+      // 切章/切 tab，openChapter 与 closeChapterTab 也会替这一章 flush，不会丢。
       saveTimerRef.current = setTimeout(() => {
-        setIsEditing(true)
+        void saveChapterNow(currentChapter.id)
       }, 3000)
     },
     onSelectionUpdate: ({ editor }) => {
@@ -166,8 +175,10 @@ export function NovelEditor() {
         saveTimerRef.current = null
       }
 
-      // 重置编辑状态，避免切换章节时触发保存
-      setIsEditing(false)
+      // 🔥 这里取消待触发的防抖是安全的：切章必然经过 openChapter / closeChapterTab，
+      // 它们在改 currentChapter 之前已经替旧章 flush 过；即便计时器先抢跑一步，
+      // saveChapterNow 对干净的章节也是空操作，不会重复写盘。
+      // （此前这里是 setIsEditing(false)——正是它把未保存的编辑连同标记一起抹掉的。）
 
       // ⭐ 滚动到顶部
       if (scrollContainerRef.current) {
@@ -311,10 +322,14 @@ export function NovelEditor() {
             .saveChapter(currentChapter.id, content, true)
             .then(() => {
               console.log('[Editor] ⌘S 保存成功（含版本备份）')
+              // 🔥 显式清脏：这次连带把防抖未到期编辑一起存了
+              markChapterDirty(currentChapter.id, false)
+              setLastSaved(new Date())
               setVersionRefreshKey((k) => k + 1) // 🔥 刷新版本列表
             })
             .catch((err) => {
               console.error('[Editor] ⌘S 保存失败:', err)
+              // 失败不清脏：切章/下一次防抖仍会重试这一章
             })
         })
       }

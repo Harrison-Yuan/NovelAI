@@ -100,7 +100,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ width = 256, rootRef }: SidebarProps) {
-  const { currentNovel, currentChapter, refreshChapter, addChapter, deleteChapter, renameChapter } =
+  const { currentNovel, currentChapter, openChapter, addChapter, deleteChapter, renameChapter } =
     useNovelStore()
 
   const chapters = currentNovel?.chapters || []
@@ -184,7 +184,7 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
               return (
                 <div className="h-full flex items-center justify-center">
                   <button
-                    onClick={() => refreshChapter(chapter.id)}
+                    onClick={() => openChapter(chapter.id)}
                     title={`${chapter.title}（第${chapter.order}章）`}
                     className={cn(
                       'relative w-9 h-9 flex items-center justify-center rounded-xl text-[13px] font-medium transition-all duration-200 ease-out',
@@ -402,7 +402,7 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
               }}
             >
               <button
-                onClick={() => refreshChapter(chapter.id)}
+                onClick={() => openChapter(chapter.id)}
                 className="flex items-start gap-2 flex-1 min-w-0 text-left"
               >
                 <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />

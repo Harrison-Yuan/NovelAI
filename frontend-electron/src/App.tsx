@@ -3,6 +3,7 @@ import { useNovelStore } from './stores/novel.store'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
 import { Sidebar } from './components/layout/Sidebar'
+import { EditorTabs } from './components/layout/EditorTabs'
 import { RightToolbar } from './components/layout/RightToolbar'
 import { Resizer } from './components/layout/Resizer'
 import { CommandPalette } from './components/layout/CommandPalette'
@@ -24,7 +25,6 @@ import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
 import { KeyboardShortcutsDialog } from './components/dialogs/KeyboardShortcutsDialog'
 import { useEditorStore } from './stores/editor.store'
 import { useShortcut } from './shortcuts/useShortcut'
-import { isEmptyContent } from './utils/wordCount'
 import { ToastContainer } from './components/ui/toast'
 import { FeedbackHost } from './components/ui/feedback'
 import { FileText } from 'lucide-react'
@@ -41,14 +41,9 @@ function App() {
     currentNovel,
     currentChapter,
     currentView,
-    isEditing,
-    setIsSaving,
-    setIsEditing,
-    setLastSaved,
     setCurrentNovel,
     setCurrentChapter,
     setCurrentView,
-    updateChapterContent,
     lastOpenedProjectPath,
   } = useNovelStore()
   const { token } = useAuthStore()
@@ -318,59 +313,11 @@ function App() {
     setCurrentView('editor')
   }
 
-  // 自动保存：isEditing 为 true 时立即保存
-  useEffect(() => {
-    if (!currentChapter || !currentNovel || !isEditing) return
-
-    // 立即执行保存（防抖已在编辑器内部处理）
-    const save = async () => {
-      try {
-        setIsSaving(true)
-
-        // 处理内容
-        let content = currentChapter.content
-        if (isEmptyContent(content)) {
-          content = ''
-          updateChapterContent(currentChapter.id, content)
-        }
-
-        let backendWordCount = 0
-        let updatedChapterData: any = null
-
-        // 本地项目：保存到本地文件
-        const { projectApi } = await import('@/api/project.api')
-        const response = await projectApi.saveChapter(currentChapter.id, content)
-        backendWordCount = response.word_count || 0
-        console.log('📖 章节已保存', currentChapter.id, backendWordCount, '字')
-
-        // 更新本地 store（不更新 content）
-        const updatedChapter = {
-          ...currentChapter,
-          wordCount: backendWordCount,
-          mentionedCharacters:
-            updatedChapterData?.mentionedCharacters || currentChapter.mentionedCharacters || [],
-          content: currentChapter.content,
-        }
-        const updatedChapters = currentNovel.chapters.map((ch) =>
-          ch.id === currentChapter.id ? { ...ch, wordCount: backendWordCount } : ch
-        )
-        setCurrentNovel({
-          ...currentNovel,
-          chapters: updatedChapters,
-        })
-        setCurrentChapter(updatedChapter)
-
-        setLastSaved(new Date())
-        setIsEditing(false)
-      } catch (error) {
-        console.error('自动保存失败:', error)
-      } finally {
-        setIsSaving(false)
-      }
-    }
-
-    save()
-  }, [isEditing])
+  // 🔥 自动保存已移入 novel.store.saveChapterNow：
+  // 原先这里是「useEffect 监听全局 isEditing → 保存 currentChapter」，
+  // 而 isEditing 由编辑器 3 秒计时器置位、切章时又被清成 false，
+  // 于是防抖未到期就切走的编辑既没落盘也没了标记。
+  // 现在脏账目按章节记在 store 里，落盘由计时器 / ⌘S / 切章前 flush 三处触发同一动作。
 
   const inEditor = currentView === 'editor' && currentNovel
   // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
@@ -408,6 +355,8 @@ function App() {
 
         {/* 中间主内容区 */}
         <main ref={mainRef} className="flex-1 flex flex-col overflow-hidden">
+          {/* 🔥 编辑器顶部章节 tab 条：仅编辑页显示；无已打开章节时自身返回 null */}
+          {currentView === 'editor' && currentNovel && <EditorTabs />}
           {booting ? (
             <EditorSkeleton />
           ) : currentView === 'outline-detail' ? (

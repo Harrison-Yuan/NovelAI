@@ -89,7 +89,9 @@ export function CommandPalette({
         group: '跳转章节',
         keywords: `${ch.title} 章节`,
         run: () => {
-          useNovelStore.getState().setCurrentChapter(ch)
+          // 🔥 统一走 openChapter：已打开只切换，未打开才入列并拉取正文。
+          // 章节列表接口不返回 content，此前直接 setCurrentChapter(ch) 会打开一篇空文档。
+          void useNovelStore.getState().openChapter(ch.id)
           onClose()
         },
       })
