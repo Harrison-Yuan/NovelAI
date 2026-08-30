@@ -162,10 +162,10 @@ export function Resizer({
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        // 🔥 布局上占 6px、自身完全透明，可见的 2px 细线画在内部（见下面子元素）。
+        // 🔥 布局上占 4px、自身完全透明，可见的 2px 细线画在内部（见下面子元素）。
         // 刻意**不**向相邻面板外扩：曾用 w-[2px] + 命中区左右各 -4px，
         // 会把透明层压进相邻面板边缘并被它截走滚轮事件。
-        'group relative w-1.5 flex-shrink-0 cursor-col-resize select-none touch-none',
+        'group relative w-1 flex-shrink-0 cursor-col-resize select-none touch-none',
         'outline-none',
         className
       )}
