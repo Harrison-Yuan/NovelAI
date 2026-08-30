@@ -92,16 +92,11 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   )
 }
 
-interface SidebarProps {
-  /** 展开态宽度（px），由 App 层拖动分割条控制 */
-  width?: number
-  /** 根元素引用：拖动分割条时直接改 DOM 宽度（丝滑，不触发 React 重渲染） */
-  rootRef?: React.Ref<HTMLDivElement>
-}
-
-export function Sidebar({ width = 256, rootRef }: SidebarProps) {
+export function Sidebar() {
   const { currentNovel, currentChapter, openChapter, addChapter, deleteChapter, renameChapter } =
     useNovelStore()
+  // 🔥 宽度不再由父组件传值：根元素读布局容器上的 --sidebar-w（Resizer 拖动时直接改它）
+  const rootRef = useRef<HTMLDivElement>(null)
 
   const chapters = currentNovel?.chapters || []
   const [query, setQuery] = useState('')
@@ -116,12 +111,15 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
   const [isBuilding, setIsBuilding] = useState(false)
 
   // 🔥 窄条模式：宽度 < 阈值时只显示章节号/首字（拖动分割条实时切换）
-  // 用 ResizeObserver 监听根元素实际宽度——拖动中宽度由 App 直接写 DOM，
-  // React state 感知不到，RO 才能实时响应；仅在跨阈值时才 setState（避免每帧渲染）
+  // 用 ResizeObserver 监听根元素实际宽度——宽度走 CSS 变量、不经 React state，
+  // 只有 RO 能实时响应；仅在跨阈值时才 setState（避免每帧渲染）
   const COMPACT_THRESHOLD = 140
-  const [compact, setCompact] = useState(() => width < COMPACT_THRESHOLD)
+  // 初值直接读持久化宽度，避免启动时先渲染宽版再翻成窄版闪一下（无记录时 NaN < 阈值 = false）
+  const [compact, setCompact] = useState(
+    () => Number(localStorage.getItem('novel.sidebarWidth')) < COMPACT_THRESHOLD
+  )
   useEffect(() => {
-    const el = (rootRef as React.RefObject<HTMLDivElement | null> | null)?.current
+    const el = rootRef.current
     if (!el) return
     let raf = 0
     const ro = new ResizeObserver(() => {
@@ -138,7 +136,7 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
       cancelAnimationFrame(raf)
       ro.disconnect()
     }
-  }, [rootRef])
+  }, [])
 
   // 搜索匹配：章节标题 或 章节编号（如搜 "3" 命中第 3 章）
   const filteredChapters = chapters
@@ -155,8 +153,8 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
     return (
       <div
         ref={rootRef}
-        className="border-r border-border/60 bg-background/80 backdrop-blur-xl flex flex-col flex-shrink-0"
-        style={{ width }}
+        className="border-r border-border/60 bg-background/80 backdrop-blur-xl flex flex-col flex-shrink-0 max-w-[40vw]"
+        style={{ width: 'var(--sidebar-w)' }}
       >
         {/* 顶部：作品徽标（iOS App 图标风格渐变） */}
         <div className="flex items-center justify-center py-3 border-b border-border/60 flex-shrink-0">
@@ -223,8 +221,8 @@ export function Sidebar({ width = 256, rootRef }: SidebarProps) {
   return (
     <div
       ref={rootRef}
-      className="border-r bg-background flex flex-col flex-shrink-0"
-      style={{ width }}
+      className="border-r bg-background flex flex-col flex-shrink-0 max-w-[40vw]"
+      style={{ width: 'var(--sidebar-w)' }}
     >
       {/* 固定区域：搜索框和按钮（作品名已在系统标题栏展示，不再重复） */}
       <div className="p-3 border-b flex-shrink-0">

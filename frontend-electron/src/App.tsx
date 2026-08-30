@@ -36,6 +36,24 @@ import {
   type WorkMeta,
 } from './utils/workLoader'
 
+// 🔥 面板宽度的边界与默认值：只声明一次。
+// state 初始化、Resizer 钳位、双击复位全部读这一份，
+// 不再出现"拖动中算一遍、松手再算一遍"的重复表达式。
+interface WidthCfg {
+  storageKey: string
+  min: number
+  max: number
+  def: number
+}
+const SIDEBAR: WidthCfg = { storageKey: 'novel.sidebarWidth', min: 56, max: 480, def: 256 }
+const RIGHT_PANEL: WidthCfg = { storageKey: 'novel.rightPanelWidth', min: 320, max: 760, def: 400 }
+
+/** 读取持久化宽度；越界或被手改过的值一律回落到默认值 */
+function readStoredWidth(cfg: WidthCfg): number {
+  const v = Number(localStorage.getItem(cfg.storageKey))
+  return Number.isFinite(v) && v >= cfg.min && v <= cfg.max ? v : cfg.def
+}
+
 function App() {
   const {
     currentNovel,
@@ -171,83 +189,22 @@ function App() {
   ]
   const isPanelTool = activeTool !== null && PANEL_TOOLS.includes(activeTool)
 
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const v = Number(localStorage.getItem('novel.sidebarWidth'))
-    return Number.isFinite(v) && v >= 56 && v <= 480 ? v : 256
-  })
-  const [rightPanelWidth, setRightPanelWidth] = useState(() => {
-    const v = Number(localStorage.getItem('novel.rightPanelWidth'))
-    return Number.isFinite(v) && v >= 320 && v <= 760 ? v : 400
-  })
+  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredWidth(SIDEBAR))
+  const [rightPanelWidth, setRightPanelWidth] = useState(() => readStoredWidth(RIGHT_PANEL))
 
-  // 🔥 丝滑拖动：拖动中直接改 DOM style（不触发 React 渲染），
-  // refs 记录最新宽度供 delta 计算，mouseup 时才同步 state + 持久化
-  const sidebarRef = useRef<HTMLDivElement>(null)
-  const rightPanelRef = useRef<HTMLDivElement>(null)
-  const mainRef = useRef<HTMLElement>(null)
-  const sidebarWidthRef = useRef(sidebarWidth)
-  const rightPanelWidthRef = useRef(rightPanelWidth)
+  // 🔥 面板宽度的唯一真源：写在布局容器的 CSS 变量上。
+  // 拖动时 Resizer 直接 setProperty（零 React 渲染），松手后 onCommit 把同一个值
+  // 写回 state 与 localStorage。宽度只有这一种表示，
+  // 所以不需要"ref 记最新值 + 手写 style.width"这类替身，也不会两处算出不同结果。
+  const layoutRef = useRef<HTMLDivElement>(null)
 
-  // 🔥 拖动中冻结编辑器：①ProseMirror 宽度固定为起始宽度（文本不重排 = 零 reflow）
-  // ②contain 隔离布局/绘制传播 ③translateZ 提升合成层（paint 走 GPU）
-  // ④body.is-resizing 全局禁用 transition，防布局抖动
-  const freezeMain = () => {
-    const el = mainRef.current
-    if (el && !el.dataset.frozen) {
-      const pm = el.querySelector('.ProseMirror') as HTMLElement | null
-      if (pm) {
-        pm.style.width = `${el.clientWidth}px`
-        pm.style.overflowX = 'hidden'
-        pm.style.contain = 'layout paint style'
-        pm.style.transform = 'translateZ(0)' // 合成层：宽度变化时仅重绘该层
-      }
-      el.style.contain = 'layout paint'
-      el.style.pointerEvents = 'none'
-      el.dataset.frozen = '1'
-      document.body.classList.add('is-resizing')
-    }
+  const commitSidebarWidth = (px: number) => {
+    setSidebarWidth(px)
+    localStorage.setItem(SIDEBAR.storageKey, String(px))
   }
-  const unfreezeMain = () => {
-    const el = mainRef.current
-    if (el && el.dataset.frozen) {
-      const pm = el.querySelector('.ProseMirror') as HTMLElement | null
-      if (pm) {
-        pm.style.width = ''
-        pm.style.overflowX = ''
-        pm.style.contain = ''
-        pm.style.transform = ''
-      }
-      el.style.contain = ''
-      el.style.pointerEvents = ''
-      delete el.dataset.frozen
-      document.body.classList.remove('is-resizing')
-    }
-  }
-
-  const handleSidebarResize = (delta: number) => {
-    freezeMain()
-    const next = Math.min(480, Math.max(56, sidebarWidthRef.current + delta))
-    if (sidebarRef.current) sidebarRef.current.style.width = `${next}px`
-  }
-  const handleSidebarResizeEnd = (delta: number) => {
-    unfreezeMain()
-    const next = Math.min(480, Math.max(56, sidebarWidthRef.current + delta))
-    sidebarWidthRef.current = next
-    setSidebarWidth(next)
-    localStorage.setItem('novel.sidebarWidth', String(next))
-  }
-  const handleRightPanelResize = (delta: number) => {
-    freezeMain()
-    // 鼠标右移(delta>0) → 右面板变窄
-    const next = Math.min(760, Math.max(320, rightPanelWidthRef.current - delta))
-    if (rightPanelRef.current) rightPanelRef.current.style.width = `${next}px`
-  }
-  const handleRightPanelResizeEnd = (delta: number) => {
-    unfreezeMain()
-    const next = Math.min(760, Math.max(320, rightPanelWidthRef.current - delta))
-    rightPanelWidthRef.current = next
-    setRightPanelWidth(next)
-    localStorage.setItem('novel.rightPanelWidth', String(next))
+  const commitPanelWidth = (px: number) => {
+    setRightPanelWidth(px)
+    localStorage.setItem(RIGHT_PANEL.storageKey, String(px))
   }
 
   // 🔥 启动 Token 定时刷新调度器
@@ -340,21 +297,35 @@ function App() {
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      {/* 主容器 */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* 左侧边栏：章节列表 - 只在编辑页显示 */}
-        {inEditor && <Sidebar width={sidebarWidth} rootRef={sidebarRef} />}
+      {/* 主容器：面板宽度以 CSS 变量为唯一真源（Resizer 拖动时直接改它） */}
+      <div
+        ref={layoutRef}
+        className="flex-1 flex overflow-hidden relative"
+        style={
+          {
+            '--sidebar-w': `${sidebarWidth}px`,
+            '--panel-w': `${rightPanelWidth}px`,
+          } as React.CSSProperties
+        }
+      >
+        {/* 左侧边栏：章节列表 - 只在编辑页显示；max-w 保证窄窗口下不吃掉编辑区 */}
+        {inEditor && <Sidebar />}
         {/* 左侧分割条：拖动调整章节列表宽度 */}
         {inEditor && (
           <Resizer
-            onResize={handleSidebarResize}
-            onResizeEnd={handleSidebarResizeEnd}
-            title="拖动调整章节列表面板宽度"
+            cssVar="--sidebar-w"
+            targetRef={layoutRef}
+            value={sidebarWidth}
+            min={SIDEBAR.min}
+            max={SIDEBAR.max}
+            defaultValue={SIDEBAR.def}
+            onCommit={commitSidebarWidth}
+            label="章节列表"
           />
         )}
 
         {/* 中间主内容区 */}
-        <main ref={mainRef} className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {/* 🔥 编辑器顶部章节 tab 条：仅编辑页显示；无已打开章节时自身返回 null */}
           {currentView === 'editor' && currentNovel && <EditorTabs />}
           {booting ? (
@@ -378,21 +349,26 @@ function App() {
           )}
         </main>
 
-        {/* 右侧分割条：拖动调整功能面板宽度（编辑页 / 大纲详情页） */}
+        {/* 右侧分割条：拖动调整功能面板宽度（编辑页 / 大纲详情页）；右移=变窄 */}
         {showPanel && isPanelTool && (
           <Resizer
-            onResize={handleRightPanelResize}
-            onResizeEnd={handleRightPanelResizeEnd}
-            title="拖动调整功能面板宽度"
+            cssVar="--panel-w"
+            targetRef={layoutRef}
+            value={rightPanelWidth}
+            min={RIGHT_PANEL.min}
+            max={RIGHT_PANEL.max}
+            defaultValue={RIGHT_PANEL.def}
+            direction={-1}
+            onCommit={commitPanelWidth}
+            label="功能面板"
           />
         )}
 
-        {/* 右侧功能面板 - 由 wrapper 控制宽度，面板内部 w-full 响应拉伸 */}
+        {/* 右侧功能面板 - 宽度读容器上的 CSS 变量，面板内部 w-full 响应拉伸 */}
         {showPanel && isPanelTool && (
           <div
-            ref={rightPanelRef}
-            style={{ width: rightPanelWidth }}
-            className="h-full flex-shrink-0 flex overflow-hidden"
+            style={{ width: 'var(--panel-w)' }}
+            className="h-full flex-shrink-0 max-w-[55vw] flex overflow-hidden"
           >
             {activeTool === 'ai-assistant' && <ChatPanel />}
             {activeTool === 'characters' && currentNovel && (

@@ -25,7 +25,7 @@ export function NovelEditor() {
     renameChapter,
   } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
-  const { fontFamily, fontSize, lineHeight, maxWidth, paddingX, paddingY, paragraphSpacing } =
+  const { fontFamily, fontSize, lineHeight, lineWidth, paddingX, paddingY, paragraphSpacing } =
     useEditorSettingsStore()
   const [editingTitle, setEditingTitle] = useState('')
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -364,7 +364,9 @@ export function NovelEditor() {
           className="mx-auto"
           style={
             {
-              maxWidth: `${maxWidth}%`,
+              // 🔥 绝对行宽（px）：不随编辑区宽度变化，因此拖动分割条时正文不重排。
+              // 编辑区窄于行宽时块级元素自然收窄，这才是唯一需要的重排时机。
+              maxWidth: lineWidth,
               paddingLeft: paddingX,
               paddingRight: paddingX,
               paddingTop: paddingY,

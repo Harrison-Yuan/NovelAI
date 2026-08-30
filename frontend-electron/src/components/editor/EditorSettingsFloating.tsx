@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { SlidersHorizontal, X, RotateCcw } from 'lucide-react'
-import { useEditorSettingsStore } from '@/stores/editorSettings.store'
+import { useEditorSettingsStore, LINE_WIDTH_RANGE } from '@/stores/editorSettings.store'
 import { cn } from '@/lib/utils'
 
 // 单条滑块配置行
@@ -46,8 +46,8 @@ function SliderRow({
 // 🔥 编辑器排版配置浮块：贴右侧边缘，点击展开边距/间距/行距等配置
 export function EditorSettingsFloating() {
   const {
-    fontFamily, fontSize, lineHeight, maxWidth, paddingX, paddingY, paragraphSpacing,
-    setFontFamily, setFontSize, setLineHeight, setMaxWidth, setPaddingX, setPaddingY, setParagraphSpacing,
+    fontFamily, fontSize, lineHeight, lineWidth, paddingX, paddingY, paragraphSpacing,
+    setFontFamily, setFontSize, setLineHeight, setLineWidth, setPaddingX, setPaddingY, setParagraphSpacing,
   } = useEditorSettingsStore()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -67,7 +67,7 @@ export function EditorSettingsFloating() {
     setFontFamily('system-ui')
     setFontSize(15)
     setLineHeight(1.8)
-    setMaxWidth(80)
+    setLineWidth(LINE_WIDTH_RANGE.def)
     setPaddingX(32)
     setPaddingY(48)
     setParagraphSpacing(0)
@@ -124,7 +124,15 @@ export function EditorSettingsFloating() {
 
         <SliderRow label="字号" value={fontSize} min={12} max={24} step={1} unit="px" onChange={setFontSize} />
         <SliderRow label="行距" value={lineHeight} min={1.2} max={2.5} step={0.1} onChange={setLineHeight} />
-        <SliderRow label="行宽" value={maxWidth} min={60} max={100} step={1} unit="%" onChange={setMaxWidth} />
+        <SliderRow
+          label="行宽"
+          value={lineWidth}
+          min={LINE_WIDTH_RANGE.min}
+          max={LINE_WIDTH_RANGE.max}
+          step={LINE_WIDTH_RANGE.step}
+          unit="px"
+          onChange={setLineWidth}
+        />
         <SliderRow label="左右边距" value={paddingX} min={0} max={120} step={2} unit="px" onChange={setPaddingX} />
         <SliderRow label="上下边距" value={paddingY} min={0} max={120} step={2} unit="px" onChange={setPaddingY} />
         <SliderRow label="段间距" value={paragraphSpacing} min={0} max={40} step={2} unit="px" onChange={setParagraphSpacing} />

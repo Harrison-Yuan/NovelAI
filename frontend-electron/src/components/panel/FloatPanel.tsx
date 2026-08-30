@@ -40,7 +40,6 @@ export function FloatPanel({
     const v = Number(localStorage.getItem(storageKey))
     return Number.isFinite(v) && v >= minWidth && v <= maxWidth ? v : defaultWidth
   })
-  const widthRef = useRef(width)
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Escape 关闭（非模态：点击外部不拦截，仅提供快捷键）
@@ -52,22 +51,17 @@ export function FloatPanel({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  // 拖拽：鼠标右移(delta>0) → 浮层左边缘右移 → 宽度变窄
-  const handleResize = (delta: number) => {
-    const next = Math.min(maxWidth, Math.max(minWidth, widthRef.current - delta))
-    if (containerRef.current) containerRef.current.style.width = `${next}px`
-  }
-  const handleResizeEnd = (delta: number) => {
-    const next = Math.min(maxWidth, Math.max(minWidth, widthRef.current - delta))
-    widthRef.current = next
-    setWidth(next)
-    localStorage.setItem(storageKey, String(next))
+  const commitWidth = (px: number) => {
+    setWidth(px)
+    localStorage.setItem(storageKey, String(px))
   }
 
   return (
     <div
       ref={containerRef}
-      style={{ width }}
+      // 🔥 --fp-w 与 width 都写在同一个元素上：变量是唯一真源，
+      // Resizer 拖动时只 setProperty，零 React 渲染；松手由 commitWidth 写回同一个值
+      style={{ '--fp-w': `${width}px`, width: 'var(--fp-w)' } as React.CSSProperties}
       className={cn(
         'absolute top-0 bottom-0 right-16 z-30 flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]',
         'border-l border-line-1 shadow-appleLg animate-fade-in',
@@ -76,11 +70,18 @@ export function FloatPanel({
     >
       {header && <div className="h-12 px-4 flex items-center justify-between shrink-0 border-b border-line-1">{header}</div>}
       <div className="flex-1 min-h-0">{children}</div>
+      {/* 浮层左边缘的把手：右移=变窄 */}
       <Resizer
-        onResize={handleResize}
-        onResizeEnd={handleResizeEnd}
-        title="拖动调整面板宽度"
-        className="absolute left-0 top-0 bottom-0 !w-1 z-10"
+        cssVar="--fp-w"
+        targetRef={containerRef}
+        value={width}
+        min={minWidth}
+        max={maxWidth}
+        defaultValue={defaultWidth}
+        direction={-1}
+        onCommit={commitWidth}
+        label="浮层"
+        className="absolute left-0 top-0 bottom-0 z-10"
       />
     </div>
   )

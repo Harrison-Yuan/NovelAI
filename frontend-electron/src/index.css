@@ -85,7 +85,7 @@
   height: 4px;
 }
 
-/* 🔥 拖动分割条期间（App 在 freezeMain 时挂到 body）：
+/* 🔥 拖动分割条期间（Resizer 在 pointerdown 挂、收尾时摘）：
    禁用全树 transition 防布局抖动，锁定光标，禁止文本误选中（user-select 全树覆盖，压过子元素自身设置） */
 body.is-resizing,
 body.is-resizing * {
