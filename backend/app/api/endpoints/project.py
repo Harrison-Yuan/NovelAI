@@ -354,45 +354,10 @@ async def get_project_chapters():
                     actual_content = full_content
                 
                 word_count = len(actual_content.strip())
-                
-                # 🔥 检查 L1 索引状态
-                index_status = "unknown"
-                vector_status = "unknown"
-                try:
-                    from app.services.summary.storage_config import StorageConfig
-                    l1_dir = StorageConfig.get_l1_index_dir(project_path)
-                    l1_file = l1_dir / f"{chapter_id}.json"
-                    
-                    # 调试：输出路径信息
-                    if len(chapters) <= 3:
-                        logger.info(f"  检查章节 {chapter_id}:")
-                        logger.info(f"    L1目录: {l1_dir}")
-                        logger.info(f"    L1文件: {l1_file}")
-                        logger.info(f"    文件存在: {l1_file.exists()}")
-                    
-                    if l1_file.exists():
-                        index_status = "indexed"
-                        
-                        # 检查向量索引状态
-                        try:
-                            from app.services.search import get_vector_index
-                            vector_index = await get_vector_index()
-                            if vector_index:
-                                # 检查向量是否存在
-                                # TODO: 实现向量存在性检查
-                                vector_status = "indexed"  # 暂时假设已索引
-                            else:
-                                vector_status = "not_indexed"
-                        except Exception:
-                            vector_status = "unknown"
-                    else:
-                        index_status = "not_indexed"
-                        vector_status = "not_indexed"
-                except Exception as e:
-                    logger.warning(f"检查索引状态失败: {e}")
-                    index_status = "unknown"
-                    vector_status = "unknown"
-                
+
+                # 🔥 索引状态不在这里逐章返回：它不是章节属性，而是作品级事实，
+                # 判定口径唯一在 /api/global-index/coverage（含 text_hash 对账）。
+                # 原先此处只判"文件是否存在"，会把正文改写过的章误报成已索引。
                 chapters.append({
                     "id": chapter_id,
                     "title": title,
@@ -403,14 +368,8 @@ async def get_project_chapters():
                     "created_at": None,
                     "updated_at": None,
                     "volume_id": None,
-                    "index_status": index_status,  # L1 提取状态
-                    "vector_status": vector_status  # 向量索引状态
                 })
-                
-                # 调试：输出前3章的状态
-                if len(chapters) <= 3:
-                    logger.info(f"  章节 {chapter_id}: index={index_status}, vector={vector_status}")
-            
+
             except Exception as e:
                 logger.error(f"读取章节文件失败: {chapter_file}, {e}")
                 continue
@@ -478,37 +437,8 @@ async def get_chapter(chapter_id: str):
         
         # 计算字数
         word_count = len(actual_content.strip())
-        
-        # 🔥 检查 L1 索引状态
-        index_status = "unknown"  # unknown, indexed, not_indexed, failed
-        vector_status = "unknown"
-        try:
-            from app.services.summary.storage_config import StorageConfig
-            l1_dir = StorageConfig.get_l1_index_dir(project_path)
-            l1_file = l1_dir / f"{chapter_id}.json"
-            
-            if l1_file.exists():
-                index_status = "indexed"
-                
-                # 检查向量索引状态
-                try:
-                    from app.services.search import get_vector_index
-                    vector_index = await get_vector_index()
-                    if vector_index:
-                        # TODO: 实现向量存在性检查
-                        vector_status = "indexed"
-                    else:
-                        vector_status = "not_indexed"
-                except Exception:
-                    vector_status = "unknown"
-            else:
-                index_status = "not_indexed"
-                vector_status = "not_indexed"
-        except Exception as e:
-            logger.warning(f"检查索引状态失败: {e}")
-            index_status = "unknown"
-            vector_status = "unknown"
-        
+
+        # 索引状态不在此返回：作品级事实，唯一口径见 /api/global-index/coverage
         return {
             "success": True,
             "chapter": {
@@ -516,8 +446,6 @@ async def get_chapter(chapter_id: str):
                 "title": title,
                 "content": actual_content,
                 "word_count": word_count,
-                "index_status": index_status,  # 🔥 L1 提取状态
-                "vector_status": vector_status  # 🔥 向量索引状态
             }
         }
     

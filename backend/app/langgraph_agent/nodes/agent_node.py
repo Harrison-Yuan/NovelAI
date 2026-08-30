@@ -66,10 +66,14 @@ def _build_dynamic_context(state: AgentState) -> str:
     "小说写到哪"。其余信息（L1 摘要/大纲/角色状态/叙事追踪/创作记忆）
     一律按需读取——对齐 Claude Code/trae：干净上下文 + LLM 用工具
     按需拉取，避免业务状态淹没对话本身。
+
+    例外是 index_coverage：它不是业务状态，而是"能力缺口"提示——模型无法
+    零成本自查（glob/grep 屏蔽 .novelai），漏了就会把「没索引」误判成「没内容」。
+    无缺口时该段返回空串，稳态下不占任何 token。
     """
     from app.prompt_registry import build_context_sections
 
-    optional = ["current_context"]
+    optional = ["current_context", "index_coverage"]
 
     context_text, _section_map, _dropped = build_context_sections(
         state=state,

@@ -3,15 +3,26 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { VirtualList } from '@/components/layout/VirtualList'
 import { useState, useRef, useEffect } from 'react'
-import { FileText, Search, Clock, Pencil, Trash2, Database } from 'lucide-react'
+import { Search, Clock, Pencil, Trash2, Database } from 'lucide-react'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
+import { projectApi, type IndexCoverage } from '@/api/project.api'
+import { useIndexProgressStore } from '@/stores/indexProgress.store'
 
 // 提取作品徽标首字：过滤书名号/引号/括号等符号，取第一个中文字符或字母
 function extractLogoChar(name: string): string {
   const m = name.match(/[\u4e00-\u9fa5A-Za-z0-9]/)
   return m ? m[0] : name.slice(0, 1) || 'N'
 }
+
+// 字数展示：过万字按万字计更直观（网文日更以万字为常用尺度），否则给精确值
+function formatWordCount(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`
+  return `${n.toLocaleString('zh-CN')} 字`
+}
+
+// 索引状态说明：不逐章展示（作者不会因"第 37 章未索引"采取任何行动，
+// 唯一动作是作品级的"点构建"）。收敛为构建按钮上的"待索引 N"徽标 + 缺口清单。
 
 // 格式化相对时间
 function formatRelativeTime(dateString: string): string {
@@ -93,8 +104,15 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 }
 
 export function Sidebar() {
-  const { currentNovel, currentChapter, openChapter, addChapter, deleteChapter, renameChapter } =
-    useNovelStore()
+  const {
+    currentNovel,
+    currentChapter,
+    openChapter,
+    addChapter,
+    deleteChapter,
+    renameChapter,
+    lastOpenedProjectPath,
+  } = useNovelStore()
   // 🔥 宽度不再由父组件传值：根元素读布局容器上的 --sidebar-w（Resizer 拖动时直接改它）
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -109,6 +127,34 @@ export function Sidebar() {
     title: string
   } | null>(null)
   const [isBuilding, setIsBuilding] = useState(false)
+  // 索引覆盖度（作品级事实）：只用于构建按钮的"待索引 N"徽标与缺口清单
+  const [coverage, setCoverage] = useState<IndexCoverage | null>(null)
+  const indexPhase = useIndexProgressStore((s) => s.progress.status)
+
+  const refreshCoverage = async () => {
+    if (!lastOpenedProjectPath) {
+      setCoverage(null)
+      return
+    }
+    try {
+      setCoverage(await projectApi.getIndexCoverage(lastOpenedProjectPath))
+    } catch {
+      setCoverage(null) // 覆盖度是辅助信息：拉不到不影响写作，也不打扰作者
+    }
+  }
+
+  // 换作品 / 增删章节后刷新
+  useEffect(() => {
+    void refreshCoverage()
+  }, [lastOpenedProjectPath, chapters.length])
+
+  // 索引构建收工（SSE 写进 indexProgress store）后再刷一次，徽标不留旧数
+  useEffect(() => {
+    if (indexPhase === 'completed' || indexPhase === 'failed') void refreshCoverage()
+  }, [indexPhase])
+
+  // 待索引章数（作品级）：驱动构建按钮的角标
+  const pendingCount = coverage?.pending.length ?? 0
 
   // 🔥 窄条模式：宽度 < 阈值时只显示章节号/首字（拖动分割条实时切换）
   // 用 ResizeObserver 监听根元素实际宽度——宽度走 CSS 变量、不经 React state，
@@ -250,16 +296,16 @@ export function Sidebar() {
           <Button
             variant="outline"
             size="icon"
+            className="relative"
             onClick={async () => {
               if (!currentNovel) return
               try {
                 const { apiClient } = await import('@/api/client')
-                const { lastOpenedProjectPath } = useNovelStore.getState()
+                if (!lastOpenedProjectPath) return
+                const params = { project_path: lastOpenedProjectPath }
 
                 // 先查进度，判断是否构建中
-                const progressRes = await apiClient.get('/api/global-index/progress', {
-                  params: { project_path: lastOpenedProjectPath },
-                })
+                const progressRes = await apiClient.get('/api/global-index/progress', { params })
                 const progress = progressRes.data
 
                 // 正在构建中 → 取消
@@ -271,64 +317,56 @@ export function Sidebar() {
                     confirmText: '取消构建',
                   })
                   if (!ok) return
-                  await apiClient.post(
-                    '/api/global-index/cancel',
-                    {},
-                    {
-                      params: { project_path: lastOpenedProjectPath },
-                    }
-                  )
+                  await apiClient.post('/api/global-index/cancel', {}, { params })
                   setIsBuilding(false)
                   console.log('🛑 已取消索引构建')
                   return
                 }
 
-                // 未在构建 → 查询索引统计并确认
-                const statsRes = await apiClient.get('/api/global-index/stats', {
-                  params: { project_path: lastOpenedProjectPath },
-                })
-                const stats = statsRes.data
-                const { total_chapters, l1_count, layers, is_complete } = stats
-
-                if (is_complete) {
-                  toast.info('全局索引已完成，无需构建')
+                // 未在构建 → 报真实缺口：哪几章没进索引、哪几章改写后过时了
+                let cov = coverage
+                if (!cov) cov = await projectApi.getIndexCoverage(lastOpenedProjectPath)
+                if (!cov.total) {
+                  toast.info('当前作品还没有章节')
                   return
                 }
-
-                let msg = '检测到未索引数据：\n\n'
-                let hasPending = false
-                if (total_chapters && l1_count < total_chapters) {
-                  hasPending = true
-                  msg += `📄 L1 章节索引：${total_chapters - l1_count} 个待提取（共 ${total_chapters} 章）\n`
-                }
-                if (layers) {
-                  Object.entries(layers).forEach(([layer, info]: [string, any]) => {
-                    if (info.pending > 0) {
-                      hasPending = true
-                      msg += `📖 ${layer} 聚合：${info.pending} 个待提取（共 ${info.total} 个）\n`
-                    }
+                if (cov.pending.length) {
+                  const missing = cov.pending.filter((p) => p.reason === 'missing').length
+                  const stale = cov.pending.length - missing
+                  const parts: string[] = []
+                  if (missing) parts.push(`${missing} 章未提取`)
+                  if (stale) parts.push(`${stale} 章正文已改写`)
+                  const shown = cov.pending
+                    .slice(0, 8)
+                    .map((p) => `第${p.order}章 ${p.title}`)
+                    .join('\n')
+                  const more =
+                    cov.pending.length > 8 ? `\n…等共 ${cov.pending.length} 章` : ''
+                  const confirmed = await confirmDialog({
+                    title: '构建全局索引',
+                    message: `共 ${cov.total} 章，${parts.join('，')}：\n\n${shown}${more}`,
+                    confirmText: '开始构建',
                   })
+                  if (!confirmed) return
+                } else {
+                  // 章节摘要齐了，再看上层聚合（L2+）是否还有待提取
+                  const statsRes = await apiClient.get('/api/global-index/stats', { params })
+                  if (statsRes.data?.is_complete) {
+                    toast.info('所有索引已完成')
+                    return
+                  }
+                  const confirmed = await confirmDialog({
+                    title: '构建全局索引',
+                    message: '章节摘要已齐全，仍有上层聚合索引（L2 及以后）待提取。',
+                    confirmText: '开始构建',
+                  })
+                  if (!confirmed) return
                 }
-                if (!hasPending) {
-                  toast.info('所有索引已完成')
-                  return
-                }
-                const confirmed = await confirmDialog({
-                  title: '构建全局索引',
-                  message: msg,
-                  confirmText: '开始构建',
-                })
-                if (!confirmed) return
                 setIsBuilding(true)
                 await apiClient.post(
                   '/api/global-index/build',
-                  {
-                    arc_size: 10,
-                    max_concurrency: 50,
-                  },
-                  {
-                    params: { project_path: lastOpenedProjectPath },
-                  }
+                  { arc_size: 10, max_concurrency: 50 },
+                  { params }
                 )
                 console.log('✅ 全局索引构建已启动')
               } catch (e) {
@@ -336,9 +374,21 @@ export function Sidebar() {
               }
             }}
             disabled={!currentNovel}
-            title={isBuilding ? '正在构建索引...' : '全局索引'}
+            title={
+              isBuilding
+                ? '正在构建索引...'
+                : pendingCount
+                  ? `全局索引：${pendingCount} 章待索引`
+                  : '全局索引已完成'
+            }
           >
             <Database className={`h-4 w-4 ${isBuilding ? 'animate-pulse text-blue-500' : ''}`} />
+            {/* 琥珀角标：只在有缺口时出现，数字即待索引章数 */}
+            {pendingCount > 0 && !isBuilding && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[10px] leading-4 text-white text-center tabular-nums">
+                {pendingCount > 99 ? '99+' : pendingCount}
+              </span>
+            )}
           </Button>
           {isBuilding && (
             <Button
@@ -401,9 +451,21 @@ export function Sidebar() {
             >
               <button
                 onClick={() => openChapter(chapter.id)}
+                title={`${chapter.title}（第 ${chapter.order} 章）`}
                 className="flex items-start gap-2 flex-1 min-w-0 text-left"
               >
-                <FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                {/* 章节序号：顶替原文件图标位，扫一眼就知道写到第几章 */}
+                <span
+                  className={cn(
+                    // w-8 给四位数留位（长篇连载破千章），行高差用 mt-0.5 与标题对齐
+                    'w-8 flex-shrink-0 mt-0.5 text-right text-xs font-semibold tabular-nums',
+                    currentChapter?.id === chapter.id
+                      ? 'text-foreground'
+                      : 'text-muted-foreground/60'
+                  )}
+                >
+                  {chapter.order}
+                </span>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1">
                     {editingChapterId === chapter.id ? (
@@ -433,67 +495,24 @@ export function Sidebar() {
                         className="flex-1 px-1 text-sm border rounded"
                       />
                     ) : (
-                      <>
                         <span className="truncate text-sm">{chapter.title}</span>
-                        <span className="text-[10px] text-muted-foreground ml-1 flex-shrink-0">
-                          (第{chapter.order}章)
-                        </span>
-                      </>
                     )}
                     {chapter.pending && (
                       <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                     )}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    {/* L1 提取状态 */}
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px]">L1</span>
-                      <div
-                        className="flex-shrink-0 w-2 h-2 rounded-full"
-                        style={{
-                          backgroundColor:
-                            chapter.indexStatus === 'indexed'
-                              ? '#22c55e'
-                              : chapter.indexStatus === 'failed'
-                                ? '#ef4444'
-                                : '#9ca3af',
-                        }}
-                        title={`L1提取: ${
-                          chapter.indexStatus === 'indexed'
-                            ? '已提取'
-                            : chapter.indexStatus === 'failed'
-                              ? '失败'
-                              : '未提取'
-                        }`}
-                      />
-                    </div>
-
-                    {/* L1 向量索引状态 */}
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px]">向量</span>
-                      <div
-                        className="flex-shrink-0 w-2 h-2 rounded-full"
-                        style={{
-                          backgroundColor:
-                            chapter.vectorStatus === 'indexed'
-                              ? '#22c55e'
-                              : chapter.vectorStatus === 'failed'
-                                ? '#ef4444'
-                                : '#9ca3af',
-                        }}
-                        title={`向量索引: ${
-                          chapter.vectorStatus === 'indexed'
-                            ? '已索引'
-                            : chapter.vectorStatus === 'failed'
-                              ? '失败'
-                              : '未索引'
-                        }`}
-                      />
-                    </div>
+                    {/* 字数：日更进度的直接尺度，0 字即还没动笔 */}
+                    <span className="flex-shrink-0 tabular-nums">
+                      {formatWordCount(chapter.wordCount || 0)}
+                    </span>
 
                     {/* 最后修改时间 */}
                     {chapter.updatedAt && (
-                      <span title={new Date(chapter.updatedAt).toLocaleString()}>
+                      <span
+                        className="flex-shrink-0"
+                        title={new Date(chapter.updatedAt).toLocaleString()}
+                      >
                         {formatRelativeTime(chapter.updatedAt)}
                       </span>
                     )}

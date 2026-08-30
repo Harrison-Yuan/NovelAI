@@ -5,7 +5,7 @@
 """
 
 from fastapi import APIRouter, HTTPException, Query
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel
 from pathlib import Path
 import json
@@ -326,6 +326,42 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
             is_complete=False,
             last_updated=None
         )
+
+
+class IndexCoverageResponse(BaseModel):
+    """L1 索引覆盖度响应（只给作者看得懂、用得上的字段）"""
+    total: int  # 章节总数
+    indexed: int  # 索引可用（与正文一致）的章节数
+    stale: int  # 其中因正文改写而过时的数量（已计入 pending）
+    pending: List[Dict] = []  # 缺口清单：[{chapter_id, order, title, reason}]
+
+
+@router.get("/coverage", response_model=IndexCoverageResponse)
+async def get_index_coverage(
+    project_path: str = Query(..., description="项目根目录路径"),
+):
+    """
+    L1 索引覆盖度（侧栏"待索引 N"徽标与缺口清单的数据源）
+
+    与 /stats 的分工：/stats 面向构建过程（分层进度、tokens、是否完成），
+    本接口面向"还缺几章"这一个事实。判定口径统一到 l1_coverage，
+    不再各处按"文件存在即已索引"各算一套。
+    """
+    from app.services.summary.l1_coverage import compute_l1_coverage
+
+    path = _validate_project_path(project_path)
+    try:
+        cov = compute_l1_coverage(path)
+    except Exception as e:
+        logger.warning(f"获取索引覆盖度失败: {e}")
+        return IndexCoverageResponse(total=0, indexed=0, stale=0, pending=[])
+
+    return IndexCoverageResponse(
+        total=cov.total,
+        indexed=cov.indexed,
+        stale=cov.stale_count,
+        pending=cov.pending,
+    )
 
 
 def _calculate_layer_progress(project_path: Path, total_chapters: int, l1_indexed: int) -> Dict:

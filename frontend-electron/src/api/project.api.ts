@@ -5,6 +5,24 @@
 import { apiClient, API_BASE_URL } from './client'
 import { useAuthStore } from '@/stores/auth.store'
 
+/** L1 索引缺口条目 */
+export interface IndexGap {
+    chapter_id: string
+    order: number
+    title: string
+    /** missing = 从未提取；stale = 正文已改写，索引过时 */
+    reason: 'missing' | 'stale'
+}
+
+/** L1 索引覆盖度（作品级） */
+export interface IndexCoverage {
+    total: number
+    indexed: number
+    /** 其中过时的数量（已计入 pending） */
+    stale: number
+    pending: IndexGap[]
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -156,7 +174,19 @@ export const projectApi = {
         return response.data
     },
 
-    // ==================== 全局索引进度（SSE） ====================
+    // ==================== 全局索引 ====================
+
+    /**
+     * L1 索引覆盖度（作品级事实：还缺几章 + 缺口清单）
+     *
+     * 判定口径唯一在后端 l1_coverage（text_hash 对账），前端不再逐章存状态。
+     */
+    getIndexCoverage: async (projectPath: string): Promise<IndexCoverage> => {
+        const response = await apiClient.get('/api/global-index/coverage', {
+            params: { project_path: projectPath }
+        })
+        return response.data
+    },
 
     /**
      * 订阅全局索引进度流（SSE），返回取消函数

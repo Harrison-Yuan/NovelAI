@@ -127,29 +127,31 @@ def recent_summaries_section(state: dict) -> str:
     """L1 最近章节摘要：从 L1 JSON 提取"""
     try:
         from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters
         from app.services.summary.l1_index_store import L1IndexStore
+        from app.services.summary.l1_coverage import list_chapter_files
 
         project_path = project_context.get_project_path()
         if not project_path:
             return ""
-        total = get_total_chapters(project_path)
-        if total <= 0:
+
+        # 🔥 章节身份取文件名 stem：新建章节是 chapter_00001_开局 这种带标题的形式，
+        # 按 chapter_{order:05d} 拼 id 会永远查不到 L1（该段恒空）
+        chapters = list_chapter_files(project_path)
+        if not chapters:
             return ""
 
         store = L1IndexStore(project_path)
         n = 3
         lines = []
 
-        for order in range(max(1, total - n + 1), total + 1):
-            chap_id = f"chapter_{order:05d}"
-            l1 = store.get_l1(chap_id)
+        for ch in chapters[-n:]:
+            l1 = store.get_l1(ch["id"])
             if not l1:
                 continue
             tree = l1.get("tree_data", {})
             summary = tree.get("detailed_summary") or tree.get("summary", "")
             if summary:
-                lines.append(f"- 第{order}章: {summary}")
+                lines.append(f"- 第{ch['order']}章「{ch['title']}」: {summary}")
 
         if not lines:
             return ""
@@ -251,15 +253,40 @@ def outline_context_section(state: dict) -> str:
 
 
 def current_context_section(state: dict) -> str:
-    """L0 当前上下文：用户正在操作的章节/作品类型"""
-    core = state.get("core", {})
-    novel_context = core.get("novel_context", {}) or {}
-    parts = []
-    if novel_context.get("current_chapter"):
-        parts.append(f"- 用户当前打开的章节: 第{novel_context['current_chapter']}章")
-    if novel_context.get("novel_genre"):
-        parts.append(f"- 作品类型: {novel_context['novel_genre']}")
-    return "\n".join(parts) + "\n" if parts else ""
+    """L0 当前上下文：用户正在操作的章节
+
+    前端传的 current_chapter 是章节文件名 stem（chapter_00042_龙渊城），
+    不是序号。直接套进「第…章」会让模型既读不出第几章、也不能把值原样喂给
+    extract_chapter_l1，所以这里解析出真实序号+标题，并把 chapter_id 明标出来。
+    """
+    try:
+        core = state.get("core", {})
+        novel_context = core.get("novel_context", {}) or {}
+        chapter_id = novel_context.get("current_chapter")
+        if not chapter_id:
+            return ""
+
+        from app.services.project.project_context import project_context
+        from app.services.summary.l1_coverage import list_chapter_files
+
+        project_path = project_context.get_project_path()
+        if project_path:
+            hit = next(
+                (c for c in list_chapter_files(project_path) if c["id"] == chapter_id),
+                None,
+            )
+            if hit:
+                return (
+                    f"- 用户当前打开的章节：第{hit['order']}章「{hit['title']}」"
+                    f"（chapter_id={chapter_id}）\n"
+                )
+
+        # 章节重命名会换文件名：前端手上的旧 id 可能已对不上磁盘，此时只报 id
+        return f"- 用户当前打开的章节：chapter_id={chapter_id}（序号未能解析，用 read_file 在 chapters/ 下确认）\n"
+
+    except Exception as e:
+        logger.debug(f"当前上下文获取失败: {e}")
+        return ""
 
 
 def quality_debt_section(state: dict) -> str:
@@ -272,3 +299,38 @@ def quality_debt_section(state: dict) -> str:
     except Exception:
         pass
     return ""
+
+
+def index_coverage_section(state: dict) -> str:
+    """L1 索引缺口：仅在真有缺口时注入（稳态零 token 成本）
+
+    判定与 index_status 工具、/api/global-index/coverage 同一真源（l1_coverage）。
+    缺口是"模型能自救"的信息：告诉它缺哪几章 + 先 extract_chapter_l1 再分析，
+    而不是等 analyze_structure 静默跳过后把「没索引」当成「没内容」。
+    """
+    try:
+        from app.services.project.project_context import project_context
+        from app.services.summary.l1_coverage import compute_l1_coverage
+
+        project_path = project_context.get_project_path()
+        if not project_path:
+            return ""
+
+        cov = compute_l1_coverage(project_path)
+        if cov.total == 0 or cov.complete:
+            return ""
+
+        shown = cov.pending[:8]
+        gaps = "、".join(f"第{g['order']}章" for g in shown)
+        if len(cov.pending) > len(shown):
+            gaps += " …"
+
+        return (
+            "## 索引缺口\n"
+            f"- L1 可用 {cov.indexed}/{cov.total}，缺 {len(cov.pending)} 章：{gaps}\n"
+            "- 跨章分析或语义检索前，先按 chapter_id 并行调用 extract_chapter_l1 补齐；"
+            "需要完整缺口清单调 index_status。\n"
+        )
+    except Exception as e:
+        logger.debug(f"索引缺口获取失败: {e}")
+        return ""

@@ -12,6 +12,7 @@ from app.prompt_registry.providers.builtin import (
     outline_context_section,
     current_context_section,
     quality_debt_section,
+    index_coverage_section,
 )
 
 # 所有内置上下文段的注册列表
@@ -25,6 +26,7 @@ BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("outline_context", outline_context_section),
     ("current_context", current_context_section),
     ("quality_debt", quality_debt_section),
+    ("index_coverage", index_coverage_section),
 ]
 
 

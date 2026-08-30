@@ -129,8 +129,6 @@ function hydrateNovel(project: any, chaptersData: any): Novel {
     updatedAt: ch.updated_at || new Date().toISOString(),
     volumeId: ch.volume_id || null,
     pending: false,
-    indexStatus: ch.index_status || 'unknown',
-    vectorStatus: ch.vector_status || 'unknown',
   }))
 
   return {

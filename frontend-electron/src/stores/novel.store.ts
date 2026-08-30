@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
-import { apiClient } from '@/api/client'
 import { isEmptyContent } from '@/utils/wordCount'
 import { toast } from '@/stores/toast.store'
 
@@ -16,8 +15,6 @@ export interface Chapter {
   updatedAt: string
   pending?: boolean  // 是否待同步
   mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
-  indexStatus?: 'indexed' | 'not_indexed' | 'failed' | 'unknown'  // L1数据提取状态
-  vectorStatus?: 'indexed' | 'not_indexed' | 'failed' | 'unknown'  // L1向量索引状态
 }
 
 // 作品接口（本地项目）
@@ -102,8 +99,6 @@ interface NovelState {
   deleteChapter: (chapterId: string) => Promise<void>
   renameChapter: (chapterId: string, title: string) => Promise<void>
   reorderChapters: (chapters: Chapter[]) => void
-  // L1 状态
-  setChaptersL1Status: (l1Status: Record<string, boolean>) => void
   // 导入模板相关
   addImportedTemplate: (template: OutlineTemplate) => void
   removeImportedTemplate: (templateId: string) => void
@@ -119,22 +114,9 @@ function pickNeighborTab(openedIds: string[], removedIndex: number): string | nu
   return remaining[at] ?? null
 }
 
-// 🔥 异步查询 L1 状态，更新章节的 indexStatus
-async function fetchL1Status(projectPath: string | null) {
-  if (!projectPath) return
-  try {
-    const statusRes = await apiClient.get('/api/global-index/stats', {
-      params: { project_path: projectPath }
-    })
-    const stats = statusRes.data
-
-    if (!stats || !stats.l1_status) return
-
-    useNovelStore.getState().setChaptersL1Status(stats.l1_status)
-  } catch (e) {
-    console.debug('L1 状态查询失败（非关键）:', e)
-  }
-}
+// 🔥 索引覆盖度不再逐章维护在章节对象上：
+// 它不是"某一章的属性"，而是作品级事实，判定口径唯一在
+// GET /api/global-index/coverage（侧栏徽标）与 index_status 工具（agent）两处消费。
 
 export const useNovelStore = create<NovelState>()(
   devtools(
@@ -282,9 +264,7 @@ export const useNovelStore = create<NovelState>()(
                 const updatedChapter = {
                   ...chapter,
                   content: response.chapter.content,
-                  wordCount: response.chapter.word_count || 0,
-                  indexStatus: response.chapter.index_status || 'unknown',
-                  vectorStatus: response.chapter.vector_status || 'unknown'
+                  wordCount: response.chapter.word_count || 0
                 }
 
                 set((state) => {
@@ -308,7 +288,7 @@ export const useNovelStore = create<NovelState>()(
         },
 
         refreshChapterList: async () => {
-          const { currentNovel, lastOpenedProjectPath } = get()
+          const { currentNovel } = get()
           if (!currentNovel) return
 
           try {
@@ -325,8 +305,6 @@ export const useNovelStore = create<NovelState>()(
                 createdAt: ch.created_at || new Date().toISOString(),
                 updatedAt: ch.updated_at || new Date().toISOString(),
                 pending: false,
-                indexStatus: ch.index_status || 'unknown',
-                vectorStatus: ch.vector_status || 'unknown',
               }))
 
               set((state) => {
@@ -341,9 +319,6 @@ export const useNovelStore = create<NovelState>()(
               })
 
               console.log('📖 章节列表已刷新:', chapters.length, '个章节')
-
-              // 🔥 异步拉取 L1 状态，更新章节的 indexStatus
-              fetchL1Status(lastOpenedProjectPath)
             }
           } catch (error) {
             console.error('刷新章节列表失败:', error)
@@ -645,22 +620,6 @@ export const useNovelStore = create<NovelState>()(
             }
             return {
               deletedTemplateIds: [...state.deletedTemplateIds, templateId]
-            }
-          })
-        },
-
-        // 🔥 批量更新章节 L1 状态
-        setChaptersL1Status: (l1Status: Record<string, boolean>) => {
-          set((state) => {
-            if (!state.currentNovel) return state
-            return {
-              currentNovel: {
-                ...state.currentNovel,
-                chapters: state.currentNovel.chapters.map((ch) => ({
-                  ...ch,
-                  indexStatus: l1Status[ch.id] ? 'indexed' : 'not_indexed',
-                })),
-              }
             }
           })
         },
