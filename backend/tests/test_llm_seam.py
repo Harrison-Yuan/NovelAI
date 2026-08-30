@@ -1,0 +1,187 @@
+"""LLM Seam 层测试（任务2：Definition/Provider/Consumer 分离）
+
+验证：
+1. factory Provider 注册表：register_provider / get_provider_class / 未注册报错
+2. get_llm_provider 按注册表创建实例（不再 if-else 硬编码）
+3. _finalize_response 统一后处理管道：净化 + token 记账 + 事件流埋点
+4. 能力声明（supports_tools / supports_reasoning / supports_prefix_cache）
+5. 新 Provider 注册即用（Seam 可扩展性）
+"""
+import sys
+import asyncio
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, '.')
+
+from app.llm.base import LLMProvider, LLMResponse
+from app.llm import factory
+from app.langgraph_agent.event_log import (
+    SessionEventLog, EventType, set_current_event_log,
+)
+
+
+# ═══════════════════════ 1. Provider 注册表 ═══════════════════════
+
+def test_register_and_get_provider_class():
+    """注册表：register_provider 后可按名称获取类"""
+    class _Dummy(LLMProvider):
+        async def chat(self, messages, temperature=0.7, max_tokens=1000, **kwargs):
+            return LLMResponse(content="ok")
+        async def stream_chat(self, messages, temperature=0.7, max_tokens=1000, **kwargs):
+            yield "ok"
+
+    factory.register_provider("dummy", _Dummy)
+    assert factory.get_provider_class("dummy") is _Dummy
+
+
+def test_get_unregistered_provider_raises():
+    """注册表：未注册的 Provider 抛 ValueError（不再 if-else 静默失败）"""
+    try:
+        factory.get_provider_class("not-exists-provider")
+        assert False, "应抛出 ValueError"
+    except ValueError as e:
+        assert "未注册" in str(e)
+
+
+def test_builtin_providers_registered():
+    """内建 Provider 启动即注册：deepseek / openai"""
+    assert factory.get_provider_class("deepseek").__name__ == "DeepSeekProvider"
+    assert factory.get_provider_class("openai").__name__ == "OpenAIProvider"
+
+
+# ═══════════════════════ 2. 统一后处理管道 ═══════════════════════
+
+def test_finalize_response_cleans_content():
+    """统一管道：虚构 XML / 思考标签 / 无意义开头被净化"""
+    from app.llm.deepseek import DeepSeekProvider
+    provider = DeepSeekProvider(api_key="k", model="deepseek-v4-flash")
+
+    resp = provider._finalize_response(
+        messages=[{"role": "user", "content": "hi"}],
+        content='好的，让我看看。\n<tool_calls><invoke name="read_file"><parameter name="file_path" string="true">x.md</parameter></invoke></tool_calls>\n<thinking>先读文件</thinking>正文',
+        finish_reason="stop",
+        tools=[],
+    )
+    assert "<tool_calls>" not in resp.content
+    assert "<thinking>" not in resp.content
+    assert not resp.content.startswith("好的")
+    assert "正文" in resp.content
+
+
+def test_finalize_response_records_usage():
+    """统一管道：usage 传递给 LLMResponse（token 记账由 token_tracker 处理）"""
+    from app.llm.deepseek import DeepSeekProvider
+    provider = DeepSeekProvider(api_key="k", model="deepseek-v4-flash")
+
+    resp = provider._finalize_response(
+        messages=[{"role": "user", "content": "hi"}],
+        content="hello",
+        finish_reason="stop",
+        prompt_tokens=100,
+        completion_tokens=50,
+        cache_hit_tokens=60,
+        cache_miss_tokens=40,
+    )
+    assert resp.prompt_tokens == 100
+    assert resp.completion_tokens == 50
+    assert resp.cache_hit_tokens == 60
+    assert resp.tokens_used == 150
+
+
+def test_finalize_response_writes_event_log():
+    """统一管道：事件流埋点（llm/request + llm/response，唯一事实源）"""
+    from app.llm.deepseek import DeepSeekProvider
+    provider = DeepSeekProvider(api_key="k", model="deepseek-v4-flash")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = SessionEventLog(Path(tmp) / "events" / "sess_seam.jsonl", "sess_seam")
+        set_current_event_log(log)
+        try:
+            provider._finalize_response(
+                messages=[{"role": "user", "content": "hi"}],
+                content="hello",
+                finish_reason="stop",
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+        finally:
+            set_current_event_log(None)
+
+        events = log.read_all()
+        types = [e["type"] for e in events]
+        assert types == [EventType.LLM_REQUEST, EventType.LLM_RESPONSE]
+        assert events[1]["data"]["usage"]["prompt_tokens"] == 10
+
+
+# ═══════════════════════ 3. 能力声明 ═══════════════════════
+
+def test_provider_capability_declarations():
+    """能力声明：DeepSeek 支持工具/思考链/前缀缓存，OpenAI 不支持思考链"""
+    from app.llm.deepseek import DeepSeekProvider
+    from app.llm.openai import OpenAIProvider
+
+    ds = DeepSeekProvider(api_key="k", model="deepseek-v4-flash")
+    assert ds.supports_tools is True
+    assert ds.supports_reasoning is True
+    assert ds.supports_prefix_cache is True
+
+    oa = OpenAIProvider(api_key="k", model="gpt-4o")
+    assert oa.supports_tools is False
+    assert oa.supports_reasoning is False
+
+
+def test_get_llm_provider_uses_registry():
+    """Consumer：get_llm_provider 按注册表创建实例（deepseek 配置可用时）"""
+    factory.reset_llm_providers()
+    try:
+        provider = factory.get_llm_provider("deepseek-v4-flash")
+        assert provider.__class__.__name__ == "DeepSeekProvider"
+        # 缓存：第二次获取同一实例
+        assert factory.get_llm_provider("deepseek-v4-flash") is provider
+    finally:
+        factory.reset_llm_providers()
+
+
+# ═══════════════════════ 4. Seam 可扩展性 ═══════════════════════
+
+def test_new_provider_registers_and_usable():
+    """Seam：新 Provider 注册即用（模拟 qwen 接入，不改 factory 逻辑）"""
+    class QwenProvider(LLMProvider):
+        supports_tools = True
+        async def chat(self, messages, temperature=0.7, max_tokens=1000, **kwargs):
+            return self._finalize_response(
+                messages=messages, content="qwen-回复",
+                finish_reason="stop", tools=None,
+            )
+        async def stream_chat(self, messages, temperature=0.7, max_tokens=1000, **kwargs):
+            yield "qwen-流式"
+
+    factory.register_provider("qwen", QwenProvider)
+    instance = QwenProvider(api_key="k", model="qwen-max")
+    # 注册后可从注册表获取
+    assert factory.get_provider_class("qwen") is QwenProvider
+    # 新 Provider 也能用统一后处理（净化 + 事件流）
+    resp = asyncio.run(instance.chat([{"role": "user", "content": "hi"}]))
+    assert resp.content == "qwen-回复"
+    # 未配置 API Key 的模型不会出现在可用列表（llm_config 决定）
+    assert "qwen-max" not in factory.get_available_models()
+
+
+if __name__ == "__main__":
+    tests = [
+        test_register_and_get_provider_class,
+        test_get_unregistered_provider_raises,
+        test_builtin_providers_registered,
+        test_finalize_response_cleans_content,
+        test_finalize_response_records_usage,
+        test_finalize_response_writes_event_log,
+        test_provider_capability_declarations,
+        test_get_llm_provider_uses_registry,
+        test_new_provider_registers_and_usable,
+    ]
+    for fn in tests:
+        fn()
+        print(f"✅ {fn.__name__}")
+    print("🎉 LLM Seam 层测试全部通过！")

@@ -30,8 +30,9 @@ venv.bak/
 htmlcov/
 .pytest_cache/
 .tox/
-test_*.py
-*_test.py
+# 🔥 删掉模板带来的 test_*.py / *_test.py：这两条会在任意层级匹配，
+# 把 tests/ 下真正的 pytest 文件一起吞掉。临时调试脚本已由下方
+# 根锚定的 /test_*.py 规则覆盖，不需要在这里全局屏蔽测试。
 tests/__pycache__/
 
 # IDE
@@ -112,7 +113,10 @@ extraction_results/
 
 # 调试脚本
 debug_*.py
-test_*.py
+# 🔥 必须带前导斜杠：本意是忽略 backend/ 根下随手写的临时脚本，
+# 不带斜杠会在任意层级匹配，把 tests/ 下真正的 pytest 文件也一起吞掉
+# （曾有 5 个测试文件因此从未进过版本控制）。
+/test_*.py
 reextract_*.py
 store_to_*.py
 
