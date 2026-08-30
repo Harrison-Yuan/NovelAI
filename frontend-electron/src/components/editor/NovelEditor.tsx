@@ -359,7 +359,12 @@ export function NovelEditor() {
 
       {/* 编辑区域 */}
       {/* 🔥 min-h-0 + overflow-y-auto：根治 flex 子元素被长内容撑破溢出、滚动条消失的问题 */}
-      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+      {/* data-diag：开发期 layoutDiag() 靠它定位真正的滚动容器（见 utils/layoutDiag.ts） */}
+      <div
+        ref={scrollContainerRef}
+        data-diag="editor-scroll"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
+      >
         <div
           className="mx-auto"
           style={
