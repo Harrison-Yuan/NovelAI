@@ -17,10 +17,16 @@ from app.tools.registry import get_tool_registry, reset_tool_registry
 from app.langgraph_agent.nodes.agent_node import (
     _is_substantive,
     _build_conversation_history,
-    _tools_to_openai_schema,
-    _get_tool_schemas,
+)
+# 工具 schema 与消息净化已从 agent_node 拆出为公开 API（私有名 → 新宿主），
+# 这里按新位置导入，别名保持用例正文不变
+from app.langgraph_agent.tool_schemas import (
+    tools_to_openai_schema as _tools_to_openai_schema,
+    get_tool_schemas as _get_tool_schemas,
     _TOOL_SCHEMA_CACHE,
-    _sanitize_messages_for_api,
+)
+from app.langgraph_agent.tool_runner import (
+    sanitize_messages_for_api as _sanitize_messages_for_api,
 )
 from app.langgraph_agent.message_compactor import (
     _find_rounds,

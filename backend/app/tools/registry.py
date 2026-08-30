@@ -83,6 +83,20 @@ class ToolRegistry:
         )
         logger.debug(f"🔌 注册 post-execute 钩子: {getattr(hook, '__name__', hook)}")
 
+    def dispose_hooks(self) -> None:
+        """解绑本实例挂到 EventBus 上的全部钩子
+
+        🔥 钩子的宿主是全局 EventBus 单例，不是注册表实例本身。
+        只丢引用不解绑 → 钩子会跨实例存活，把拦截策略泄漏给"全新"的注册表
+        （审批/拦截链路属 fail-closed，泄漏后表现是工具莫名被拒且极难排查）。
+        """
+        for dispose in self._disposers:
+            try:
+                dispose()
+            except Exception as e:
+                logger.warning(f"⚠️ 解绑钩子失败: {e}")
+        self._disposers.clear()
+
     # ═══════════════════════ 工具管理 ═══════════════════════
 
     def register(self, tool: Tool):
@@ -254,6 +268,12 @@ def get_tool_registry() -> ToolRegistry:
 
 
 def reset_tool_registry() -> None:
-    """重置注册表（测试用）"""
+    """重置注册表（测试用）
+
+    🔥 必须先解绑钩子：钩子挂在全局 EventBus 上，只置空 _registry 会让它们
+    跨实例存活，后续用例会继承上一个用例注册的拦截钩子（曾经静默污染 7 条断言）。
+    """
     global _registry
+    if _registry is not None:
+        _registry.dispose_hooks()
     _registry = None

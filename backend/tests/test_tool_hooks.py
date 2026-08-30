@@ -3,10 +3,14 @@
 验证：
 1. pre-execute 钩子拦截（返回 ToolResult → 工具不执行）
 2. pre-execute 多钩子瀑布（任一拦截即短路）
-3. post-execute 钩子改写结果
-4. set_approval_hook 向后兼容（审批拒绝 → PERMISSION_DENIED）
+3. pre-execute 全放行 → 正常执行
+4. post-execute 钩子改写结果
 5. 钩子异常安全（钩子抛异常不中断执行/不崩溃）
 6. 事件流埋点在瀑布管道中仍然生效
+
+审批的承载方式已从 set_approval_hook 兼容层改为"注册一个 pre-execute 钩子"
+（registry.execute 不再读 tool.approval_required），故此处不再单列审批用例：
+拦截→PERMISSION_DENIED 已由用例 1 覆盖。
 """
 import sys
 import asyncio
@@ -126,41 +130,6 @@ def test_post_hook_rewrites_result():
     _reset()
 
 
-def test_approval_hook_backward_compatible():
-    """set_approval_hook 向后兼容：高风险工具审批拒绝 → PERMISSION_DENIED"""
-    _reset()
-    registry = get_tool_registry()
-    # 高风险工具（无需显式 approval_required，risk_level 自动触发）
-    registry.register(_make_tool("high_risk_tool", risk=RiskLevel.HIGH))
-
-    async def _reject(name, params):
-        raise Exception("用户拒绝了操作")
-
-    registry.set_approval_hook(_reject)
-    result = asyncio.run(registry.execute("high_risk_tool", {}))
-
-    assert result.success is False
-    assert result.error_code == ErrorCode.PERMISSION_DENIED
-    assert "用户拒绝" in result.error
-    _reset()
-
-
-def test_approval_hook_allows_when_not_required():
-    """set_approval_hook：低风险工具不触发审批（钩子放行）"""
-    _reset()
-    registry = get_tool_registry()
-    registry.register(_make_tool("low_risk_tool", risk=RiskLevel.LOW))
-
-    async def _hook(name, params):
-        raise Exception("不应被调用")
-
-    registry.set_approval_hook(_hook)
-    result = asyncio.run(registry.execute("low_risk_tool", {}))
-
-    assert result.success is True
-    _reset()
-
-
 def test_hook_exception_is_safe():
     """钩子抛异常 → 安全降级（pre 拦截 / post 跳过），不崩溃"""
     _reset()
@@ -215,8 +184,6 @@ if __name__ == "__main__":
         test_pre_hook_waterfall_stops_at_first_block,
         test_pre_hook_pass_through_allows_execution,
         test_post_hook_rewrites_result,
-        test_approval_hook_backward_compatible,
-        test_approval_hook_allows_when_not_required,
         test_hook_exception_is_safe,
         test_event_log_emitted_in_waterfall,
     ]
