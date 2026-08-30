@@ -107,13 +107,19 @@ body.is-resizing {
   }
 }
 
-/* 小说编辑器自定义样式 */
+/* 小说编辑器排版
+   🔥 字体三项必须走 CSS 变量、由这条规则自己声明：
+   设置值过去写在 wrapper 的 inline style 上靠继承传下来，
+   而这里一旦硬编码 font-size / line-height / font-family，
+   「直接声明」就会压掉「继承」（继承是层叠里优先级最低的一档），
+   结果字号、行距、字体三个设置全部恒定失效。
+   变量在 wrapper 上定义、在这里消费，既保住 CSS 里的兜底默认值，又不依赖继承链。 */
 .novel-editor-content .ProseMirror {
   @apply outline-none min-h-[500px];
-  font-size: 15px;
-  line-height: 1.8;
   color: #333;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--editor-font, system-ui, -apple-system, sans-serif);
+  font-size: var(--editor-font-size, 15px);
+  line-height: var(--editor-line-height, 1.8);
 }
 
 /* 🔥 查找/替换高亮（SearchBar 基于 ProseMirror Decoration 渲染）
@@ -135,10 +141,12 @@ body.is-resizing {
   color: #fff;
 }
 
-/* 段落样式 - 每段首行缩进两个字符，段间距由 --para-spacing 变量控制（贴边浮块配置） */
+/* 段落样式 - 每段首行缩进两个字符。
+   刻意不设段间距：中文正文由首行缩进 + 行距主导观感，多一个"段间距"滑杆
+   只会和行距互相干扰（默认值本来就是 0）。 */
 .novel-editor-content .ProseMirror p {
   text-indent: 2em;
-  margin: 0 0 var(--para-spacing, 0);
+  margin: 0;
   padding: 0;
 }
 
@@ -176,19 +184,6 @@ body.is-resizing {
 
 .novel-editor-content .ProseMirror li {
   margin: 0.25em 0;
-}
-
-/* 旧版编辑器样式（保留兼容） */
-.ProseMirror {
-  @apply outline-none min-h-[500px] px-4 py-6;
-}
-
-.ProseMirror p.is-editor-empty:first-child::before {
-  color: #adb5bd;
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  pointer-events: none;
 }
 
 /* ==================== 极细滚动条（统一标准，跨平台兼容） ==================== */

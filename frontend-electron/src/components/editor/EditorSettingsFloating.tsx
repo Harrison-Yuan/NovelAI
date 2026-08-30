@@ -43,11 +43,11 @@ function SliderRow({
   )
 }
 
-// 🔥 编辑器排版配置浮块：贴右侧边缘，点击展开边距/间距/行距等配置
+// 🔥 编辑器排版配置浮块：贴右侧边缘，点击展开字体/字号/行距/行宽四项配置
 export function EditorSettingsFloating() {
   const {
-    fontFamily, fontSize, lineHeight, lineWidth, paddingX, paddingY, paragraphSpacing,
-    setFontFamily, setFontSize, setLineHeight, setLineWidth, setPaddingX, setPaddingY, setParagraphSpacing,
+    fontFamily, fontSize, lineHeight, lineWidth,
+    setFontFamily, setFontSize, setLineHeight, setLineWidth, resetSettings,
   } = useEditorSettingsStore()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -61,17 +61,6 @@ export function EditorSettingsFloating() {
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
   }, [open])
-
-  // 恢复默认排版
-  const resetAll = () => {
-    setFontFamily('system-ui')
-    setFontSize(15)
-    setLineHeight(1.8)
-    setLineWidth(LINE_WIDTH_RANGE.def)
-    setPaddingX(32)
-    setPaddingY(48)
-    setParagraphSpacing(0)
-  }
 
   return (
     // 🔥 定位容器必须 pointer-events-none：收起态下面板只是「隐形」（opacity-0 +
@@ -101,7 +90,7 @@ export function EditorSettingsFloating() {
           <span className="text-xs font-semibold tracking-wide text-muted-foreground">排版设置</span>
           <div className="flex items-center gap-1">
             <button
-              onClick={resetAll}
+              onClick={resetSettings}
               title="恢复默认"
               className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
@@ -127,7 +116,6 @@ export function EditorSettingsFloating() {
             <option value="system-ui">系统默认</option>
             <option value="serif">宋体</option>
             <option value="sans-serif">黑体</option>
-            <option value="monospace">等宽字体</option>
           </select>
         </div>
 
@@ -142,9 +130,6 @@ export function EditorSettingsFloating() {
           unit="px"
           onChange={setLineWidth}
         />
-        <SliderRow label="左右边距" value={paddingX} min={0} max={120} step={2} unit="px" onChange={setPaddingX} />
-        <SliderRow label="上下边距" value={paddingY} min={0} max={120} step={2} unit="px" onChange={setPaddingY} />
-        <SliderRow label="段间距" value={paragraphSpacing} min={0} max={40} step={2} unit="px" onChange={setParagraphSpacing} />
       </div>
 
       {/* 贴边浮块按钮 */}
