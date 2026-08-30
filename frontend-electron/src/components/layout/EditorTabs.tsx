@@ -24,56 +24,65 @@ export function EditorTabs() {
   if (tabs.length === 0) return null
 
   return (
-    <div
-      className="h-9 shrink-0 flex items-center gap-1 px-2 bg-[#eaeaea] border-b border-gray-300 overflow-x-auto"
-      role="tablist"
-      aria-label="已打开的章节"
-    >
-      {tabs.map((chapter) => {
-        const active = chapter.id === activeChapterId
-        return (
-          <div
-            key={chapter.id}
-            role="tab"
-            aria-selected={active}
-            title={`第${chapter.order}章 ${chapter.title}`}
-            onClick={() => openChapter(chapter.id)}
-            // 中键关闭：编辑器类应用的惯例，不必移动鼠标去够 × 按钮
-            onAuxClick={(e) => {
-              if (e.button === 1) {
-                e.preventDefault()
-                void closeChapterTab(chapter.id)
-              }
-            }}
-            className={cn(
-              'group flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-md max-w-[220px] shrink-0',
-              'cursor-pointer select-none text-[13px] transition-colors duration-150',
-              active
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-600 hover:bg-white/60'
-            )}
-          >
-            <span className="tabular-nums text-gray-400 shrink-0">{chapter.order}</span>
-            <span className="truncate">{chapter.title}</span>
-            <button
-              type="button"
-              aria-label="关闭"
-              title="关闭（章节不会被删除）"
-              onClick={(e) => {
-                e.stopPropagation()
-                // 🔥 关闭会先 flush 该章未保存内容，故为异步
-                void closeChapterTab(chapter.id)
+    <div className="relative h-9 shrink-0 bg-[#eaeaea]">
+      {/* 🔥 1px 分隔线：单独用绝对定位画，才可能被选中的 tab 盖掉
+          （写在容器 border-b 上则永远压不住——tab 无法越出 overflow 容器）。
+          选中 tab 用与编辑区同色的不透明背景铺到这里，视觉上连成一片。 */}
+      <div className="absolute inset-x-0 bottom-0 h-px bg-gray-300" />
+
+      <div
+        className="h-full flex items-end gap-1 px-2 overflow-x-auto"
+        role="tablist"
+        aria-label="已打开的章节"
+      >
+        {tabs.map((chapter) => {
+          const active = chapter.id === activeChapterId
+          return (
+            <div
+              key={chapter.id}
+              role="tab"
+              aria-selected={active}
+              title={`第${chapter.order}章 ${chapter.title}`}
+              onClick={() => openChapter(chapter.id)}
+              // 中键关闭：编辑器类应用的惯例，不必移动鼠标去够 × 按钮
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault()
+                  void closeChapterTab(chapter.id)
+                }
               }}
               className={cn(
-                'shrink-0 p-0.5 rounded transition-opacity hover:bg-gray-300',
-                active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                'group flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 rounded-t-md max-w-[220px] shrink-0',
+                'cursor-pointer select-none text-[13px] transition-colors duration-150',
+                // 🔥 选中态：底色取编辑区背景色 #f5f5f5 且贴住容器底边，
+                // 把上面那条分隔线盖掉 → tab 与正文之间没有边界
+                active
+                  ? 'relative z-10 bg-[#f5f5f5] text-gray-900'
+                  : 'text-gray-600 hover:bg-white/50'
               )}
             >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        )
-      })}
+              <span className="tabular-nums text-gray-400 shrink-0">{chapter.order}</span>
+              <span className="truncate">{chapter.title}</span>
+              <button
+                type="button"
+                aria-label="关闭"
+                title="关闭（章节不会被删除）"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  // 🔥 关闭会先 flush 该章未保存内容，故为异步
+                  void closeChapterTab(chapter.id)
+                }}
+                className={cn(
+                  'shrink-0 p-0.5 rounded transition-opacity hover:bg-gray-300',
+                  active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                )}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
