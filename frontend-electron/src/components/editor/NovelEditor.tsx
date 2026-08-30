@@ -39,6 +39,9 @@ export function NovelEditor() {
   const isLoadingChapterRef = useRef(false) // 标记是否正在加载章节
   const activeChapterIdRef = useRef<string | null>(null) // 🔥 当前生效章节 id（竞态防护：延迟回调只作用于最新章节）
   const scrollContainerRef = useRef<HTMLDivElement>(null) // 滚动容器引用
+  // 编辑区实测宽度（px），0 = 尚未测量。行宽是 max-width，一旦大于编辑区就不再"绑定"，
+  // 滑杆上半段变成死区（用户感知为"行宽不生效"），所以要把实测宽度交给排版浮块收上限。
+  const [paneWidth, setPaneWidth] = useState(0)
 
   // 🔥 版本预览状态
   const [previewContent, setPreviewContent] = useState<string | null>(null)
@@ -350,6 +353,22 @@ export function NovelEditor() {
     },
   })
 
+  // 监听编辑区宽度：拖动分割条、开合右侧面板、缩放窗口都会触发。
+  // 用 contentRect（内容盒）而非 borderBox —— 它已经扣掉了纵向滚动条占掉的宽度，
+  // 正是正文那一栏能拿到的上限。
+  useEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? el.clientWidth
+      setPaneWidth(Math.round(w))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+    // 依赖 currentChapter?.id 是必需的：正文未就绪时下方 early return 会让整个滚动容器
+    // 卸载（ref 变 null），换章/换作品后容器是重新挂载的新节点，必须重跑一次才观察得到。
+  }, [editor, currentChapter?.id])
+
   if (!editor || !currentChapter) {
     return null
   }
@@ -359,8 +378,9 @@ export function NovelEditor() {
       {/* 🔥 查找/替换浮层 */}
       {showSearch && editor && <SearchBar editor={editor} onClose={() => setShowSearch(false)} />}
 
-      {/* 🔥 排版配置浮块：贴右侧边缘，点击展开字体/字号/行距/行宽设置 */}
-      <EditorSettingsFloating />
+      {/* 🔥 排版配置浮块：贴右侧边缘，点击展开字体/字号/行距/行宽设置。
+          availableWidth 让行宽滑杆的上限跟着编辑区实测宽度走 */}
+      <EditorSettingsFloating availableWidth={paneWidth} />
 
       {/* 编辑区域 */}
       {/* 🔥 min-h-0 + overflow-y-auto：根治 flex 子元素被长内容撑破溢出、滚动条消失的问题 */}
