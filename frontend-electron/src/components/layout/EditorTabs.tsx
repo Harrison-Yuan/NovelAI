@@ -52,7 +52,7 @@ export function EditorTabs() {
                 }
               }}
               className={cn(
-                'group flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 rounded-t-md max-w-[220px] shrink-0',
+                'group flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 max-w-[220px] shrink-0',
                 'cursor-pointer select-none text-[13px] transition-colors duration-150',
                 // 🔥 选中态：底色取编辑区背景色 #f5f5f5 且贴住容器底边，
                 // 把上面那条分隔线盖掉 → tab 与正文之间没有边界
