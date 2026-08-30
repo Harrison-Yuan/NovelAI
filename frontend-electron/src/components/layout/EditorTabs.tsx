@@ -31,7 +31,7 @@ export function EditorTabs() {
       <div className="absolute inset-x-0 bottom-0 h-px bg-gray-300" />
 
       <div
-        className="h-full flex items-end gap-1 px-2 overflow-x-auto"
+        className="h-full flex items-end px-2 overflow-x-auto"
         role="tablist"
         aria-label="已打开的章节"
       >
