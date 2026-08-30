@@ -37,6 +37,16 @@ const GUARDS: Guard[] = [
   },
 ]
 
+/**
+ * inline style 的三态必须分开说，否则会误导排查：
+ * 元素不存在 / 元素存在但没有 style 属性（这是最常见的健康状态）/ 有内容。
+ * 把后两者混成"未找到"，会让人去查一个根本不存在的问题。
+ */
+function inlineStyleOf(el: Element | null, name: string): string {
+  if (!el) return `(未找到 ${name})`
+  return el.getAttribute('style') || '(无 inline style)'
+}
+
 /** 滚动容器标识：NovelEditor 挂在真正 overflow-y-auto 的那层上 */
 const SCROLL_ROOT = '[data-diag="editor-scroll"]'
 
@@ -100,10 +110,10 @@ export function layoutDiag(): void {
   const prose = document.querySelector<HTMLElement>('.ProseMirror')
 
   console.groupCollapsed('%c🧭 layoutDiag', 'font-weight:bold', {
-    mainInlineStyle: main?.getAttribute('style') ?? '(无 <main>)',
+    mainInlineStyle: inlineStyleOf(main, 'main'),
     mainPointerEvents: main ? getComputedStyle(main).pointerEvents : null,
-    scrollerInlineStyle: scroller?.getAttribute('style') ?? '(未找到，检查 data-diag)',
-    proseInlineStyle: prose?.getAttribute('style') ?? '(无 inline style)',
+    scrollerInlineStyle: inlineStyleOf(scroller, SCROLL_ROOT),
+    proseInlineStyle: inlineStyleOf(prose, '.ProseMirror'),
     bodyClass: document.body.className || '(空)',
     bodyCursor: document.body.style.cursor || '(空)',
   })
@@ -133,7 +143,8 @@ export function layoutDiag(): void {
   )
 
   const verdicts: string[] = []
-  if (main && getComputedStyle(main).pointerEvents === 'none') {
+  const pointerBlocked = !!main && getComputedStyle(main).pointerEvents === 'none'
+  if (pointerBlocked) {
     verdicts.push('❌ <main> 的 pointer-events 被禁用 —— 滚轮事件根本进不到编辑区')
   }
   if (prose?.style.width) {
@@ -143,7 +154,13 @@ export function layoutDiag(): void {
     verdicts.push('❌ body 上残留 is-resizing —— 上一次拖动没有正常收尾')
   }
   if (hit && prose && !prose.contains(hit)) {
-    verdicts.push('❌ 视口中心的指针目标不是正文 —— 有一层元素盖在上面接走了事件')
+    // pointer-events 被禁时"命中被截走"必然连带发生，是同一条根因的第二个观测值，
+    // 标成独立 ❌ 会让人以为要查两层覆盖元素
+    verdicts.push(
+      pointerBlocked
+        ? 'ℹ️ 视口中心命中的不是正文 —— 是上面 pointer-events 那条的连带现象，不必单独排查'
+        : '❌ 视口中心的指针目标不是正文 —— 有一层元素盖在上面接走了事件'
+    )
   }
   if (!canScroll && verdicts.length === 0) {
     verdicts.push('ℹ️ 滚动容器没有溢出内容：先确认正文确实比可视区高（缩小窗口或加长章节再测）')
