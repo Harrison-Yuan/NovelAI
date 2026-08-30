@@ -100,6 +100,64 @@ export function startLayoutGuards(): () => void {
   return () => observer.disconnect()
 }
 
+/** 元素的可读标识：标签 + class（含 role=separator 的把手会带出 aria-label） */
+function labelOf(el: Element | null): string {
+  if (!el) return '(null)'
+  const cls = (el.getAttribute('class') || '').slice(0, 70)
+  const sep = el.closest('[role="separator"]')?.getAttribute('aria-label')
+  return `${el.tagName}${cls ? `.${cls}` : ''}${sep ? ` ⟨分割条:${sep}⟩` : ''}`
+}
+
+/**
+ * 沿滚动容器的水平中线扫一遍，报出所有「命中目标不是正文」的连续区间。
+ *
+ * 只取视口中心一个点只能发现整块失效，发现不了局部遮挡带 ——
+ * 实际遇到过的正是「靠近右边缘一条带子滚不动」，元凶是排版浮块收起态仍占位的
+ * absolute 容器（它有 z-30，祖先链又跳过了 overflow-y-auto 那层）。
+ */
+function sweepBlockedBands(scroller: HTMLElement, prose: HTMLElement | null): number {
+  if (!prose) return 0
+  const rect = scroller.getBoundingClientRect()
+  const y = Math.round(rect.top + rect.height / 2)
+  const step = 6
+  const bands: { from: number; to: number; label: string }[] = []
+  let cur: { from: number; to: number; label: string } | null = null
+
+  for (let x = Math.round(rect.left) + 2; x <= Math.round(rect.right) - 2; x += step) {
+    const hit = document.elementFromPoint(x, y)
+    const blocked = !!hit && !prose.contains(hit)
+    if (blocked) {
+      const label = labelOf(hit)
+      if (cur && cur.label === label) cur.to = x
+      else {
+        if (cur) bands.push(cur)
+        cur = { from: x, to: x, label }
+      }
+    } else if (cur) {
+      bands.push(cur)
+      cur = null
+    }
+  }
+  if (cur) bands.push(cur)
+
+  if (bands.length === 0) {
+    console.log('遮挡扫描  水平中线上没有被截走的区间')
+    return 0
+  }
+  console.error(
+    `遮挡扫描  在 y=${y} 这条线上有 ${bands.length} 处滚轮被截走的区间：\n` +
+      bands
+        .map(
+          (b) =>
+            `  x ${b.from - rect.left}~${b.to - rect.left}（约 ${b.to - b.from + step}px） → ${b.label}`
+        )
+        .join('\n') +
+      `\n  坐标相对滚动容器左缘。修法是给这些纯定位容器加 pointer-events-none，` +
+      `再给它真正可交互的后代单独 pointer-events-auto。`
+  )
+  return bands.length
+}
+
 /**
  * 卡住时在 Console 执行 `layoutDiag()`：一次性给出定位结论。
  * 判定按"哪个环节断了"组织，而不是把一堆原始值丢给你。
@@ -125,21 +183,9 @@ export function layoutDiag(): void {
   }
 
   const canScroll = scroller.scrollHeight > scroller.clientHeight
-  const rect = scroller.getBoundingClientRect()
-  const hit = document.elementFromPoint(
-    Math.round(rect.left + rect.width / 2),
-    Math.round(rect.top + rect.height / 2)
-  )
-
   console.log(
     `滚动容器  scrollHeight=${scroller.scrollHeight} clientHeight=${scroller.clientHeight} ` +
       `scrollTop=${scroller.scrollTop} → ${canScroll ? '有内容可滚' : '无溢出（不需要滚）'}`
-  )
-  // className 对 SVG 元素返回的是 SVGAnimatedString，统一用属性取值
-  const hitLabel = `${hit?.tagName ?? '(null)'}${hit?.getAttribute('class') ? `.${hit.getAttribute('class')}` : ''}`
-  console.log(
-    `滚轮命中元素  ${hitLabel}`,
-    hit && prose && !prose.contains(hit) ? '← 不在正文内，命中被截走' : ''
   )
 
   const verdicts: string[] = []
@@ -153,14 +199,11 @@ export function layoutDiag(): void {
   if (document.body.classList.contains('is-resizing')) {
     verdicts.push('❌ body 上残留 is-resizing —— 上一次拖动没有正常收尾')
   }
-  if (hit && prose && !prose.contains(hit)) {
-    // pointer-events 被禁时"命中被截走"必然连带发生，是同一条根因的第二个观测值，
-    // 标成独立 ❌ 会让人以为要查两层覆盖元素
-    verdicts.push(
-      pointerBlocked
-        ? 'ℹ️ 视口中心命中的不是正文 —— 是上面 pointer-events 那条的连带现象，不必单独排查'
-        : '❌ 视口中心的指针目标不是正文 —— 有一层元素盖在上面接走了事件'
-    )
+
+  // 遮挡扫描：比单点取样更能定位问题，直接指出"哪一段、被谁"截走
+  const blockedBands = sweepBlockedBands(scroller, prose)
+  if (blockedBands > 0 && !pointerBlocked) {
+    verdicts.push(`❌ 有 ${blockedBands} 处区间的滚轮被非正文元素截走（详见上面的遮挡扫描）`)
   }
   if (!canScroll && verdicts.length === 0) {
     verdicts.push('ℹ️ 滚动容器没有溢出内容：先确认正文确实比可视区高（缩小窗口或加长章节再测）')
