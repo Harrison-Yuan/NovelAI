@@ -74,7 +74,16 @@ export function EditorSettingsFloating() {
   }
 
   return (
-    <div ref={rootRef} className="absolute right-2 top-1/2 -translate-y-1/2 z-30 flex items-center">
+    // 🔥 定位容器必须 pointer-events-none：收起态下面板只是「隐形」（opacity-0 +
+    // translate-x-3），它的 w-60 + mr-3 仍然把这个盒子撑到约 292px 宽、贴着编辑区右缘。
+    // 元素盒子的命中与背景是否透明无关 —— 这块 z-30 的透明区域会截走滚轮，
+    // 而它的祖先链（本组件 → NovelEditor 根 → main）跳过了 overflow-y-auto 那层，
+    // 滚动链就此断掉，表现为「靠近右侧就滚不动」。
+    // 真正需要交互的后代（按钮 / 展开面板）各自再打开 pointer-events-auto。
+    <div
+      ref={rootRef}
+      className="pointer-events-none absolute right-2 top-1/2 flex -translate-y-1/2 items-center z-30"
+    >
       {/* 展开面板：毛玻璃卡片，从右向左滑入 */}
       <div
         className={cn(
@@ -143,7 +152,8 @@ export function EditorSettingsFloating() {
         onClick={() => setOpen((o) => !o)}
         title="排版设置"
         className={cn(
-          'w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
+          // 🔥 容器是 pointer-events-none（见上方注释），可点的后代必须自己打开
+          'pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
           'bg-white/70 dark:bg-white/10 backdrop-blur-xl',
           'border border-white/60 dark:border-white/15',
           'shadow-lg shadow-black/10',
