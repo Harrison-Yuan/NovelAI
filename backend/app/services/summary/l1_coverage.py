@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Union
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_index import ChapterIndex
 from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.storage_config import StorageConfig
 
@@ -37,7 +38,7 @@ class L1Coverage:
 
     total: int = 0
     indexed: int = 0
-    # 每项：{"chapter_id": str, "order": int, "title": str, "reason": missing|stale}
+    # 每项：{"chapter_no", "chapter_id", "order", "title", "reason": missing|stale}
     pending: List[Dict] = field(default_factory=list)
 
     @property
@@ -50,34 +51,24 @@ class L1Coverage:
 
 
 def list_chapter_files(project_path: Union[str, Path]) -> List[Dict]:
-    """枚举真实章节清单 → [{"id": 文件名 stem, "order": int, "title": str, "path": Path}]
+    """枚举真实章节清单 -> [{"id", "chapter_no", "order", "title", "path"}]
 
-    id 用文件名 stem，与 L1 文件名、registry 保持同一身份（形如 chapter_00001 或
-    chapter_00001_开局）。不读文件内容，只解析文件名，成本是一次 glob。
+    id 是规范章节标识 chapter_identity.format_id(chapter_no)，不是文件名 stem：
+    文件名带标题投影（chapter_00035_开局.md），而 L1 索引文件按身份命名
+    （l1_index/chapter_00035.json）。用 stem 当身份，改一次标题就会把已存在的
+    摘要判成"从未提取"，这是本次改造消灭的那条裂缝。
+    标题取自文件 H1（经 ChapterIndex 的指纹缓存，稳态下全书只有一次 stat）。
     """
-    chapters_dir = Path(project_path) / "chapters"
-    if not chapters_dir.exists():
-        return []
-
-    chapters: List[Dict] = []
-    for ch_file in sorted(chapters_dir.glob("chapter_*.md")):
-        parts = ch_file.stem.split("_", 2)  # ['chapter', '00001', '标题?']
-        if len(parts) < 2:
-            continue
-        try:
-            order = int(parts[1])
-        except ValueError:
-            continue
-        chapters.append(
-            {
-                "id": ch_file.stem,
-                "order": order,
-                "title": parts[2] if len(parts) > 2 else f"第{order}章",
-                "path": ch_file,
-            }
-        )
-    chapters.sort(key=lambda c: c["order"])
-    return chapters
+    return [
+        {
+            "id": e.chapter_id,
+            "chapter_no": e.chapter_no,
+            "order": e.order,
+            "title": e.title,
+            "path": e.path,
+        }
+        for e in ChapterIndex(project_path).entries()
+    ]
 
 
 def compute_l1_coverage(project_path: Union[str, Path]) -> L1Coverage:
@@ -90,12 +81,11 @@ def compute_l1_coverage(project_path: Union[str, Path]) -> L1Coverage:
     if not chapters:
         return result
 
-    index_dir = StorageConfig.get_l1_index_dir(path)
-    # 懒建：全部命中 mtime 快路径时不读任何 L1，稳态下这里只有一次 glob + N 次 stat
+    # 懒建：全部命中 mtime 快路径时不读任何 L1，稳态下这里只是一次 glob + N 次 stat
     store: Optional[L1IndexStore] = None
 
     for ch in chapters:
-        l1_path = index_dir / f"{ch['id']}.json"
+        l1_path = StorageConfig.get_l1_index_file(path, ch["id"])
 
         if not l1_path.exists():
             result.pending.append(_gap(ch, REASON_MISSING))
@@ -127,6 +117,7 @@ def compute_l1_coverage(project_path: Union[str, Path]) -> L1Coverage:
 
 def _gap(chapter: Dict, reason: str) -> Dict:
     return {
+        "chapter_no": chapter["chapter_no"],
         "chapter_id": chapter["id"],
         "order": chapter["order"],
         "title": chapter["title"],

@@ -3,7 +3,6 @@
 from pathlib import Path
 from typing import Dict, Optional
 from app.novel_services.data.vector_reader import VectorIndexReader
-from app.novel_services.data.chapter_reader import ChapterFileReader
 from app.novel_services.data.l1_reader import L1IndexReader
 from app.core.logging_config import get_logger
 from app.services.search.search_common import SearchError
@@ -28,7 +27,6 @@ class SemanticSearchService:
         """
         self.project_path = project_path
         self.vector_reader = VectorIndexReader()
-        self.chapter_reader = ChapterFileReader()
         self.l1_reader = L1IndexReader(project_path)
         self.index_loaded = False
     
@@ -163,25 +161,23 @@ class SemanticSearchService:
             搜索结果
         """
         logger.info("使用文本搜索降级方案")
-        
-        # 简单的文本搜索：遍历所有章节文件
-        chapters = self.chapter_reader.list_chapters(self.project_path)
-        
+
+        # 简单的文本搜索：按显示顺序遍历章节正文
+        from app.novel_services import chapter_utils
+
+        chapters = chapter_utils.list_chapters(self.project_path)[:limit]
+
         results = []
-        for chapter_info in chapters[:limit]:  # 简单限制数量
-            chapter_id = chapter_info["chapter_id"]
-            
-            # 读取章节内容
-            content = self.chapter_reader.read_chapter(self.project_path, chapter_id)
+        for chapter in chapters:
+            content = chapter_utils.read_chapter(self.project_path, chapter.chapter_no)
             if not content:
                 continue
-            
+
             # 简单的文本匹配
             if query.lower() in content.lower():
-                title = self.chapter_reader.extract_title(content)
                 results.append({
-                    "chapter_id": chapter_id,
-                    "title": title,
+                    "chapter_id": chapter.chapter_id,
+                    "title": chapter.title,
                     "summary": content[:100],  # 前100字
                     "score": 0.5,  # 固定分数
                     "source": "text_search"

@@ -31,12 +31,12 @@ class L1IndexStore:
         logger.info(f"✅ L1 索引存储初始化: {self.index_dir}")
     
     def _get_chapter_file(self, chapter_id: str) -> Path:
-        """获取章节索引文件路径"""
-        return self.index_dir / f"{chapter_id}.json"
+        """章节索引文件路径。定位规则只有一处：StorageConfig.get_l1_index_file。"""
+        return StorageConfig.get_l1_index_file(self.project_path, chapter_id)
     
     def save_l1(self, l1_data: Dict):
         """
-        保存 L1 数据为 JSON 文件，并同步 registry 缓存
+        保存 L1 数据为 JSON 文件
         
         Args:
             l1_data: L1 数据（原子单元格式或优化后的骨架结构）
@@ -59,14 +59,6 @@ class L1IndexStore:
                 json.dump(l1_data, f, ensure_ascii=False, indent=2)
             
             logger.info(f"✅ L1 数据保存成功: {chapter_id}")
-            
-            # 🔥 清除 registry 缓存，确保后续查询拿到最新数据
-            try:
-                from app.novel_services.chapter_utils import clear_cache
-                clear_cache(self.project_path)
-                logger.debug(f"✅ registry 缓存已清除: {chapter_id}")
-            except Exception:
-                pass
 
         except Exception as e:
             logger.error(f"❌ L1 数据保存失败: {e}", exc_info=True)

@@ -145,22 +145,28 @@ class ProjectContext:
             except Exception as e:
                 logger.warning(f"⚠️ 加载 Skill 配置失败（保持默认全启用）: {e}")
             
-            # 🔥 自动同步章节映射表
+            # 🔥 章节顺序表与磁盘对账（首次打开的老作品会在此自动建立 chapters.json：
+            #    磁盘上的 chapter_NNNNN 按编号升序追加，等价于它原本的显示顺序）
             try:
-                from app.services.chapter.chapter_registry_sync import ChapterRegistrySync
-                
-                sync = ChapterRegistrySync(project_path)
-                result = sync.auto_sync(
-                    work_id=config.get("work_id", ""),
-                    work_name=config.get("work_name", "")
-                )
-                
-                if result["success"]:
-                    logger.info(f"✅ 章节映射表同步完成: {result.get('total_chapters', 0)} 章")
-                else:
-                    logger.warning(f"⚠️ 章节映射表同步失败: {result.get('error', 'unknown')}")
+                from app.novel_services import chapter_utils
+
+                problems = chapter_utils.chapter_problems(project_path)
+                if problems["orphan"]:
+                    result = chapter_utils.reconcile_chapters(project_path)
+                    logger.info(f"✅ 章节清单已补齐: 新增登记 {len(result['added'])} 章")
+
+                # 异常状态一律在打开时就报出来，不留到 agent 取章节时才静默失败
+                if problems["ghost"]:
+                    logger.warning(f"⚠️ 清单里有 {len(problems['ghost'])} 章找不到文件: {problems['ghost'][:10]}")
+                if problems["conflicts"]:
+                    logger.warning(f"⚠️ 同一章节编号存在多个文件: {problems['conflicts']}")
+                if problems["drift"]:
+                    logger.info(
+                        f"ℹ️ {len(problems['drift'])} 章文件名与标题不符（可修复），"
+                        f"例: {problems['drift'][:3]}"
+                    )
             except Exception as e:
-                logger.warning(f"⚠️ 章节映射表同步异常: {e}")
+                logger.warning(f"⚠️ 章节清单对账失败（不影响打开）: {e}")
             
             logger.info(f"📂 项目已打开: {config['work_name']}")
             logger.info(f"   路径: {project_path}")

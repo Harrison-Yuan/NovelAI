@@ -18,6 +18,36 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+def _chapter_no_of(resolved: Path) -> Optional[int]:
+    """是章节文件就返回它的 chapter_no，否则返回 None。
+
+    判据是"位于 chapters/ 下的 chapter_NNNNN[_标题].md"，靠文件名反解身份，
+    不再用 `"chapters/chapter_" in str(path)` 这种字符串包含 —— 后者对
+    `mychapters/chapter_x.md`、`chapters/chapter_backup/` 都会误判。
+    """
+    from app.services.chapter.chapter_identity import chapter_no_from_file_name
+
+    if resolved.parent.name != "chapters":
+        return None
+    return chapter_no_from_file_name(resolved.name)
+
+
+def _register_chapter(project_path: Path, resolved: Path, chapter_no: int) -> None:
+    """新章节落盘后登记进顺序表。
+
+    顺序是真数据（磁盘上没有任何地方存着它），必须显式维护 —— 这与旧实现里
+    "把字数/标题/路径同步进映射表"是两回事：那些磁盘上本来就有，复制一份就成了
+    第二套真相，会漂移、会漏更新（漏更新的那次就让 agent 报「章节不存在」而中断）。
+    """
+    from app.services.chapter.chapter_manifest import ChapterManifest
+
+    try:
+        if ChapterManifest(project_path).register(chapter_no):
+            logger.info(f"📝 章节已登记进顺序表: {resolved.name} (chapter_no={chapter_no})")
+    except Exception as e:
+        logger.warning(f"⚠️ 章节登记失败（正文已写入）: {resolved.name}, {e}")
+
+
 def _get_project_path() -> Optional[Path]:
     """获取当前打开的项目路径"""
     try:
@@ -408,14 +438,18 @@ async def _write_file_fn(
         # 🔥 编辑差异基准（对齐 harness meta.diffs）：写盘前的原文，用于计算 unified diff
         before = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
 
-        # 🔥 自动备份（章节文件）
-        if resolved.exists() and "chapters/chapter_" in str(resolved):
+        # 🔥 章节身份：一次解析，备份键名 / 顺序表登记 / 记账判据共用
+        chapter_no = _chapter_no_of(resolved)
+
+        # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
+        if resolved.exists() and chapter_no is not None:
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+            from app.services.chapter.chapter_identity import format_id
+
             version_mgr = ChapterVersionManager(project_path)
             old_content = resolved.read_text(encoding="utf-8")
-            chapter_id = resolved.stem
             version_mgr.save_version(
-                chapter_id=chapter_id,
+                chapter_id=format_id(chapter_no),
                 content=old_content,
                 source="pre_write_backup",
             )
@@ -431,20 +465,8 @@ async def _write_file_fn(
                 os.unlink(tmp_path)
             raise
 
-        # 🔥 章节登记同步（upsert）：写入即登记，而不是"只刷新已有条目"
-        # 原实现调 update_chapter，而它在条目不存在时直接 return False —— 新写的章节
-        # 于是永远进不了映射表，按 order 取章节的工具全部报「章节不存在」，agent 在此中断。
-        # 且返回值被忽略后还无条件打"已同步"，把故障抹进日志。
-        if "chapters/chapter_" in str(resolved):
-            try:
-                from app.services.chapter.chapter_registry_builder import ChapterRegistryBuilder
-                synced = ChapterRegistryBuilder(project_path).sync_chapter_from_file(resolved)
-                if synced:
-                    logger.info(f"📝 章节已同步到映射表: {resolved.stem}")
-                else:
-                    logger.warning(f"⚠️ 章节未同步进映射表: {resolved.stem}（映射表与正文不一致）")
-            except Exception as e:
-                logger.warning(f"⚠️ 章节登记同步失败（不影响写入）: {e}")
+        if chapter_no is not None:
+            _register_chapter(project_path, resolved, chapter_no)
 
         # 🔥 自动记账：章节写入后后台调度（fire-and-forget，不阻塞写入）
         try:
@@ -686,12 +708,16 @@ async def _apply_edit(
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
 
-    # 自动备份（章节文件）
-    if "chapters/chapter_" in str(resolved):
+    chapter_no = _chapter_no_of(resolved)
+
+    # 自动备份（章节文件）—— 版本目录按 chapter_id 命名，不受文件名标题投影影响
+    if chapter_no is not None:
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+        from app.services.chapter.chapter_identity import format_id
+
         version_mgr = ChapterVersionManager(project_path)
         version_mgr.save_version(
-            chapter_id=resolved.stem,
+            chapter_id=format_id(chapter_no),
             content=original_content,
             source="pre_edit_backup",
         )
@@ -707,6 +733,9 @@ async def _apply_edit(
             os.unlink(tmp_path)
         raise
 
+    if chapter_no is not None:
+        _register_chapter(project_path, resolved, chapter_no)
+
     msg = f"✅ 已编辑 {file_path}"
     if applied > 1:
         msg += f"（{applied} 处改动）"
@@ -714,19 +743,10 @@ async def _apply_edit(
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
 
-    # 🔥 章节登记同步：编辑后刷新映射表的标题/字数/时间（与 write_file 同一 upsert）
-    # 缺这一步会让 registry 的 word_count 落后于正文——正是"同一个事实多套口径"的来源。
-    if "chapters/chapter_" in str(resolved):
-        try:
-            from app.services.chapter.chapter_registry_builder import ChapterRegistryBuilder
-            if not ChapterRegistryBuilder(project_path).sync_chapter_from_file(resolved):
-                logger.warning(f"⚠️ 章节未同步进映射表: {resolved.stem}（映射表与正文不一致）")
-        except Exception as e:
-            logger.warning(f"⚠️ 章节登记同步失败（不影响编辑）: {e}")
-
     # 🔥 自动记账：章节编辑后后台调度（fire-and-forget，不阻塞编辑）
+    # 不再往任何"映射表"回写字数/标题：那些是派生值，读的时候现算，算完就准。
     try:
-        if "chapters/chapter_" in str(resolved):
+        if chapter_no is not None:
             from app.novel_services.data.story_state import schedule_auto_update
             schedule_auto_update(
                 project_path,

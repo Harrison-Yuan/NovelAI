@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -56,6 +57,7 @@ class ChapterEntry:
     title: str
     word_count: int
     path: Path
+    updated_at: str = ""  # 文件 mtime 的 ISO8601（UTC, Z 结尾）；侧栏"多久以前"就取这个
     registered: bool = True  # False = 磁盘上有但清单里还没登记（临时态，reconcile 后转正）
 
     @property
@@ -65,17 +67,18 @@ class ChapterEntry:
 
     @property
     def expected_file_name(self) -> str:
-        """应有的文件名（标题的投影）。与 path.name 不等 ⇒ 投影漂移，可重算修复。"""
+        """应有的文件名（标题投影）。与 path.name 不等 ⇒ 投影漂移，可重算修复。"""
         return display_file_name(self.chapter_no, self.title)
 
     def public(self) -> Dict:
         """给接口/工具的精简视图：只暴露身份、顺序、标题、字数，不暴露绝对路径。"""
         return {
+            "id": self.chapter_id,
             "chapter_no": self.chapter_no,
-            "chapter_id": self.chapter_id,
             "order": self.order,
             "title": self.title,
             "word_count": self.word_count,
+            "updated_at": self.updated_at,
         }
 
 
@@ -213,6 +216,9 @@ class ChapterIndex:
             title=title or f"第{order}章",
             word_count=word_count,
             path=path,
+            updated_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
             registered=registered,
         )
 

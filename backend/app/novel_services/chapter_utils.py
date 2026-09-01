@@ -1,304 +1,138 @@
-"""
-章节工具函数 - 统一的章节查询接口
+"""章节读路径的唯一入口 —— 全部转发到 ChapterIndex / ChapterManifest。
 
-所有工具层应通过此模块访问章节信息，而不是直接解析文件名。
-底层使用 ChapterRegistry 服务，提供高效的 O(1) 查询。
+这里**没有** register / update / add 之类的函数：读路径不接受"维护事实"的操作。
+事实只有两处 —— 章节文件本身（正文、标题）与 chapters.json（顺序），
+其余一律是每次现算的派生视图。这条边界是本次改造的核心：
+一旦允许"顺手登记一下"，就会回到 ChapterRegistry 那种"写入点忘了登记 →
+按 order 取章节报「不存在」→ agent 任务静默中断"的结构。
+
+也**不留缓存**：ChapterIndex 内部有带指纹校验的元数据缓存，命中前必比 (size, mtime_ns)，
+所以这里再套一层实例缓存只会多出一个会过期的东西。
+
+## 消费方约定
+
+拿到的都是 ChapterEntry（不可变 dataclass），按属性取：
+    entry.chapter_no / entry.chapter_id / entry.order / entry.title
+    entry.word_count / entry.path
+它不支持下标访问 —— 老的 dict 写法（chapter["file_path"]）会直接 TypeError。
+这是故意的：换线期间宁可炸在启动/调用时，也不要静默读到 None 再继续往下算。
 """
 
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import Dict, List, Optional
+
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_index import ChapterEntry, ChapterIndex
+from app.services.chapter.chapter_manifest import ChapterManifest
 
 logger = get_logger(__name__)
 
-# 缓存 Registry 实例
-_registry_cache: Dict[str, "ChapterRegistry"] = {}
+__all__ = [
+    "ChapterEntry",
+    "list_chapters",
+    "get_chapter",
+    "get_chapter_by_order",
+    "get_chapter_by_id",
+    "read_chapter",
+    "total_chapters",
+    "public_list",
+    "move_chapter",
+    "next_chapter_no",
+    "chapter_file_name",
+    "reconcile_chapters",
+    "chapter_problems",
+    "repair_chapter_projections",
+]
 
 
-def _get_registry(project_path: Path) -> Optional["ChapterRegistry"]:
-    """获取章节映射表实例（带缓存）"""
-    cache_key = str(project_path)
-    
-    if cache_key not in _registry_cache:
-        try:
-            from app.services.chapter import ChapterRegistry
-            registry = ChapterRegistry(project_path)
-            if registry.exists():
-                _registry_cache[cache_key] = registry
-            else:
-                logger.debug(f"章节映射表不存在: {project_path}")
-                return None
-        except Exception as e:
-            logger.debug(f"加载章节映射表失败: {e}")
-            return None
-    
-    return _registry_cache.get(cache_key)
+def _index(project_path: Path) -> ChapterIndex:
+    return ChapterIndex(Path(project_path))
 
 
-def clear_cache(project_path: Optional[Path] = None):
-    """清除缓存
-    
-    Args:
-        project_path: 指定项目路径，None 则清除所有
+# ==================== 读 ====================
+
+
+def list_chapters(project_path: Path) -> List[ChapterEntry]:
+    """按显示顺序列出全部章节"""
+    return _index(project_path).entries()
+
+
+def get_chapter(project_path: Path, chapter_no: int) -> Optional[ChapterEntry]:
+    """按身份取章。chapter_no 是整数主键，不是序号、不是文件名。"""
+    return _index(project_path).by_no(chapter_no)
+
+
+def get_chapter_by_order(project_path: Path, order: int) -> Optional[ChapterEntry]:
+    """按显示序号（第几章，1-based）取章"""
+    return _index(project_path).by_order(order)
+
+
+def get_chapter_by_id(project_path: Path, chapter_id: str) -> Optional[ChapterEntry]:
+    """按规范标识（format_id 的产物）取章。
+
+    只认 `chapter_00055`，不认 `chapter_00055_标题` —— 后者是投影不是身份。
     """
-    global _registry_cache
-    if project_path:
-        cache_key = str(project_path)
-        if cache_key in _registry_cache:
-            del _registry_cache[cache_key]
-    else:
-        _registry_cache = {}
+    return _index(project_path).resolve(chapter_id)
 
 
-# ==================== 查询函数 ====================
-
-def get_chapter_by_order(project_path: Path, order: int) -> Optional[Dict]:
-    """根据序号获取章节信息
-    
-    Args:
-        project_path: 项目路径
-        order: 章节序号（1-based）
-        
-    Returns:
-        章节信息字典，包含:
-        - order: 序号
-        - chapter_id: 章节ID
-        - title: 标题
-        - file_path: 文件路径（相对）
-        - l1_index_path: L1索引路径（相对）
-        - word_count: 字数
-        不存在返回 None
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_chapter_by_order(order)
-    return None
-
-
-def get_chapter_by_id(project_path: Path, chapter_id: str) -> Optional[Dict]:
-    """根据章节ID获取章节信息
-    
-    Args:
-        project_path: 项目路径
-        chapter_id: 章节ID（如 chapter_00001）
-        
-    Returns:
-        章节信息字典，不存在返回 None
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_chapter_by_id(chapter_id)
-    return None
-
-
-def get_chapter_by_db_id(project_path: Path, db_id: str) -> Optional[Dict]:
-    """根据数据库ID获取章节信息
-    
-    Args:
-        project_path: 项目路径
-        db_id: 数据库ID（如 kXRYra）
-        
-    Returns:
-        章节信息字典，不存在返回 None
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_chapter_by_db_id(db_id)
-    return None
-
-
-def get_all_chapters(project_path: Path, sort_by: str = "order") -> List[Dict]:
-    """获取所有章节
-    
-    Args:
-        project_path: 项目路径
-        sort_by: 排序字段（order/created_at/updated_at）
-        
-    Returns:
-        章节列表
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_all_chapters(sort_by=sort_by)
-    return []
-
-
-def get_chapter_range(project_path: Path, start: int, end: int) -> List[Dict]:
-    """获取章节范围
-    
-    Args:
-        project_path: 项目路径
-        start: 起始序号（包含）
-        end: 结束序号（包含）
-        
-    Returns:
-        章节列表
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_chapter_range(start, end)
-    return []
-
-
-def get_total_chapters(project_path: Path) -> int:
-    """获取章节总数
-    
-    Args:
-        project_path: 项目路径
-        
-    Returns:
-        章节总数
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.get_total_chapters()
-    return 0
-
-
-def chapter_exists(project_path: Path, order: int) -> bool:
-    """检查章节是否存在
-    
-    Args:
-        project_path: 项目路径
-        order: 章节序号
-        
-    Returns:
-        是否存在
-    """
-    registry = _get_registry(project_path)
-    if registry:
-        return registry.chapter_exists(order)
-    return False
-
-
-# ==================== 路径获取函数 ====================
-
-def get_chapter_file_path(project_path: Path, order: int) -> Optional[Path]:
-    """获取章节文件的绝对路径
-    
-    Args:
-        project_path: 项目路径
-        order: 章节序号
-        
-    Returns:
-        章节文件绝对路径，不存在返回 None
-    """
-    chapter = get_chapter_by_order(project_path, order)
-    if chapter and chapter.get("file_path"):
-        return project_path / chapter["file_path"]
-    return None
-
-
-def get_l1_index_path(project_path: Path, order: int) -> Optional[Path]:
-    """获取章节 L1 索引的绝对路径
-    
-    Args:
-        project_path: 项目路径
-        order: 章节序号
-        
-    Returns:
-        L1 索引绝对路径，不存在返回 None
-    """
-    chapter = get_chapter_by_order(project_path, order)
-    if chapter and chapter.get("l1_index_path"):
-        return project_path / chapter["l1_index_path"]
-    return None
-
-
-def get_l1_index_path_by_id(project_path: Path, chapter_id: str) -> Optional[Path]:
-    """根据章节ID获取 L1 索引的绝对路径
-    
-    Args:
-        project_path: 项目路径
-        chapter_id: 章节ID
-        
-    Returns:
-        L1 索引绝对路径，不存在返回 None
-    """
-    chapter = get_chapter_by_id(project_path, chapter_id)
-    if chapter and chapter.get("l1_index_path"):
-        return project_path / chapter["l1_index_path"]
-    return None
-
-
-# ==================== 序号提取函数 ====================
-
-def get_order_by_id(project_path: Path, chapter_id: str) -> Optional[int]:
-    """根据章节ID获取序号
-    
-    Args:
-        project_path: 项目路径
-        chapter_id: 章节ID
-        
-    Returns:
-        章节序号，不存在返回 None
-    """
-    chapter = get_chapter_by_id(project_path, chapter_id)
-    if chapter:
-        return chapter.get("order")
-    return None
-
-
-def get_order_by_db_id(project_path: Path, db_id: str) -> Optional[int]:
-    """根据数据库ID获取序号
-    
-    Args:
-        project_path: 项目路径
-        db_id: 数据库ID
-        
-    Returns:
-        章节序号，不存在返回 None
-    """
-    chapter = get_chapter_by_db_id(project_path, db_id)
-    if chapter:
-        return chapter.get("order")
-    return None
-
-
-# ==================== 权威元数据（从 .md 文件直接读，不使用快照）====================
-
-def get_chapter_metadata_fresh(project_path: Path, order: int) -> Optional[Dict]:
-    """从章节 .md 文件直接读权威元数据（标题、字数）
-
-    ChapterRegistry 是索引构建时的快照，章节文件被编辑后可能过期。
-    此函数以 .md 文件为权威来源，registry 仅用于定位文件路径。
-
-    Returns:
-        {"title": str, "word_count": int, "file_path": str, "exists": bool}
-    """
-    # 从 registry 获取文件路径（结构信息，不会过期）
-    chapter = get_chapter_by_order(project_path, order)
-    if not chapter:
-        md_path = project_path / "chapters" / f"chapter_{order:05d}.md"
-    else:
-        md_path = project_path / chapter["file_path"]
-
-    result = {
-        "order": order,
-        "file_path": str(chapter["file_path"]) if chapter else f"chapters/chapter_{order:05d}.md",
-        "exists": md_path.exists(),
-        "title": "",
-        "word_count": 0,
-        "id": chapter.get("chapter_id") if chapter else f"chapter_{order:05d}",
-        "has_l1_index": False,  # 🔥 新增：初始化为 False，后续从文件系统检查
-    }
-
-    if not md_path.exists():
-        return result
-
+def read_chapter(project_path: Path, chapter_no: int) -> Optional[str]:
+    """读章节正文原文（含 H1 标题行）。找不到文件返回 None。"""
+    entry = get_chapter(project_path, chapter_no)
+    if entry is None:
+        return None
     try:
-        content = md_path.read_text(encoding="utf-8")
-    except Exception:
-        return result
+        return entry.path.read_text(encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"⚠️ 章节正文读取失败: {entry.path.name}, {e}")
+        return None
 
-    result["word_count"] = len(content)
 
-    first_line = content.splitlines()[0].strip() if content else ""
-    if first_line.startswith("# "):
-        result["title"] = first_line[2:].strip()
+def total_chapters(project_path: Path) -> int:
+    """章节总数（以磁盘上真实可解析的文件为准）"""
+    return _index(project_path).total()
 
-    # 🔥 检查 L1 索引文件是否存在
-    l1_path = project_path / ".novelai" / "indexes" / "l1_index" / f"{result['id']}.json"
-    result["has_l1_index"] = l1_path.exists()
 
-    return result
+def public_list(project_path: Path) -> List[Dict]:
+    """章节列表的对外视图：id / chapter_no / order / title / word_count / updated_at。
+
+    绝对路径不外泄，也不带前端用不到的占位字段。
+    """
+    return _index(project_path).public_list()
+
+
+# ==================== 顺序（身份不变，只动位置） ====================
+
+
+def next_chapter_no(project_path: Path) -> int:
+    """领一个新章节编号（永不复用）。落盘由调用方完成，清单登记也在同一处。"""
+    return ChapterManifest(Path(project_path)).allocate()
+
+
+def move_chapter(project_path: Path, chapter_no: int, target_order: int) -> bool:
+    """挪动某一章的显示位置。只改 chapters.json 的数组位置，
+    不碰文件、不碰编号，因此 L1 / 版本 / 图谱 / 向量全部零影响。"""
+    return ChapterManifest(Path(project_path)).move(chapter_no, target_order)
+
+
+def chapter_file_name(project_path: Path, chapter_no: int) -> Optional[str]:
+    """某章当前应有的文件名（标题投影）。磁盘上的实际路径读 entry.path。"""
+    entry = get_chapter(project_path, chapter_no)
+    return entry.expected_file_name if entry else None
+
+
+# ==================== 一致性 ====================
+
+
+def reconcile_chapters(project_path: Path) -> Dict:
+    """把磁盘上未登记的章节正式纳入顺序表（只补不删）"""
+    return _index(project_path).reconcile()
+
+
+def chapter_problems(project_path: Path) -> Dict:
+    """ghost / orphan / conflicts / drift 一次性报齐"""
+    return _index(project_path).problems()
+
+
+def repair_chapter_projections(project_path: Path, dry_run: bool = True) -> List[Dict]:
+    """把漂移的文件名重命名回应有的样子。只有这一个动作，下游全部不动。"""
+    return _index(project_path).repair_projections(dry_run=dry_run)

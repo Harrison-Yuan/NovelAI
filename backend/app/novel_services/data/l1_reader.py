@@ -1,4 +1,4 @@
-"""L1索引读取器 - 使用 ChapterRegistry 定位索引"""
+"""L1 索引读取器 —— 按规范章节标识定位索引文件"""
 
 from pathlib import Path
 from typing import Optional, Dict
@@ -27,22 +27,14 @@ class L1IndexReader:
         self.index_dir = StorageConfig.get_l1_index_dir(project_path)
     
     def read_l1_by_order(self, order: int) -> Optional[Dict]:
-        """根据章节序号读取 L1 索引
-        
-        Args:
-            order: 章节序号（1-based）
-            
-        Returns:
-            L1索引数据字典，不存在返回 None
-        """
+        """根据章节序号（第几章，1-based）读取 L1 索引"""
         from app.novel_services import chapter_utils
-        
-        l1_path = chapter_utils.get_l1_index_path(self.project_path, order)
-        if l1_path and l1_path.exists():
-            return self._read_l1_file(l1_path)
-        
-        logger.debug(f"L1索引不存在: order={order}")
-        return None
+
+        chapter = chapter_utils.get_chapter_by_order(self.project_path, order)
+        if chapter is None:
+            logger.debug(f"章节序号无对应章节: order={order}")
+            return None
+        return self.read_l1(chapter.chapter_id)
     
     def _read_l1_file(self, file_path: Path) -> Optional[Dict]:
         """读取 L1 索引文件内容"""
@@ -56,46 +48,20 @@ class L1IndexReader:
             return None
     
     def read_l1(self, chapter_id: str) -> Optional[Dict]:
-        """读取L1索引数据
-        
-        Args:
-            chapter_id: 章节ID（如 chapter_001 或 kXRYra）
-            
-        Returns:
-            L1索引数据字典，不存在返回 None
+        """按规范章节标识读取 L1 索引数据。
+
+        chapter_id 必须是 format_id() 的产物（chapter_00055）：L1 文件按身份命名，
+        定位规则只有 StorageConfig.get_l1_index_file 一处，不再各处拼路径后"降级重试"。
         """
-        # 移除可能的 .md 后缀
-        if chapter_id.endswith('.md'):
-            chapter_id = chapter_id[:-3]
-        
-        # 🔥 优先使用 Registry 获取路径
-        from app.novel_services import chapter_utils
-        l1_path = chapter_utils.get_l1_index_path_by_id(self.project_path, chapter_id)
-        if l1_path and l1_path.exists():
-            return self._read_l1_file(l1_path)
-        
-        # 降级：直接用 chapter_id 作为文件名
-        index_file = self.index_dir / f"{chapter_id}.json"
-        if index_file.exists():
-            return self._read_l1_file(index_file)
-        
-        logger.debug(f"L1索引文件不存在: {chapter_id}")
-        return None
+        index_file = StorageConfig.get_l1_index_file(self.project_path, chapter_id)
+        if not index_file.exists():
+            logger.debug(f"L1索引文件不存在: {chapter_id}")
+            return None
+        return self._read_l1_file(index_file)
     
     def exists(self, chapter_id: str) -> bool:
-        """检查L1索引是否存在
-        
-        Args:
-            chapter_id: 章节ID
-            
-        Returns:
-            是否存在
-        """
-        if chapter_id.endswith('.md'):
-            chapter_id = chapter_id[:-3]
-        
-        index_file = self.index_dir / f"{chapter_id}.json"
-        return index_file.exists()
+        """L1 索引是否已存在（只判存在；新不新鲜归 l1_coverage 管）"""
+        return StorageConfig.get_l1_index_file(self.project_path, chapter_id).exists()
     
     async def query_all_entities(
         self,
@@ -261,7 +227,9 @@ class L1IndexReader:
         
         # 确定要搜索的文件
         if chapter_ids:
-            files_to_search = [self.index_dir / f"{cid}.json" for cid in chapter_ids]
+            files_to_search = [
+                StorageConfig.get_l1_index_file(self.project_path, cid) for cid in chapter_ids
+            ]
             files_to_search = [f for f in files_to_search if f.exists()]
         else:
             files_to_search = list(self.index_dir.glob("*.json"))

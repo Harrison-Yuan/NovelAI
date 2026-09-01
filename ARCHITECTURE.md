@@ -569,8 +569,10 @@ self.l1_store.save_l1(atomic_unit)   # 所有副作用尝试完毕后才落盘
 write-last 保证的是"L1 提取整体失败时不留半个文件"，**不保证**"向量索引或图谱写失败时
 L1 不落盘"——那种情况下 L1 照常写入，只有日志里有告警。向量索引与图谱属于可重建的派生数据。
 
-L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`（`l1_index_store._get_chapter_file`），
-写完后会清掉 chapter_registry 的缓存，保证后续查询读到最新状态。
+L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有一处
+`StorageConfig.get_l1_index_file()`。`chapter_id` 是规范身份 `chapter_00035`
+（`chapter_identity.format_id(chapter_no)`），**不含标题**：标题改了身份不变，
+所以摘要不会因为一次改名而变成"从未提取"。
 
 ### 6.4 三条触发路径
 

@@ -21,20 +21,21 @@ def chapter_context_section(state: dict) -> str:
     """L0 项目上下文：章节总数 + 最新章节标题/字数"""
     try:
         from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters, get_chapter_metadata_fresh
+        from app.novel_services import chapter_utils
+
         project_path = project_context.get_project_path()
         if not project_path:
             return ""
-        total = get_total_chapters(project_path)
-        if total <= 0:
+        chapters = chapter_utils.list_chapters(project_path)
+        if not chapters:
             return ""
-        meta = get_chapter_metadata_fresh(project_path, total)
-        title = meta.get("title") or f"第{total}章"
-        wc = meta.get("word_count") or 0
+        # 取列表末尾那条，而不是"order == 总数"的那一章：编号可以有空洞
+        # （删过章），此时最大 order 与章数并不相等
+        last = chapters[-1]
         return (
             f"## 当前作品状态\n"
-            f"- 已写章节数: {total}（最后一章为第{total}章「{title}」）\n"
-            f"- 这仅表示作品已有 {total} 章，不代表用户要写第 {total+1} 章。\n"
+            f"- 已写章节数: {len(chapters)}（最后一章为第{last.order}章「{last.title}」）\n"
+            f"- 这仅表示作品已有 {len(chapters)} 章，不代表用户要写下一章。\n"
             f"  用户可能要求：续写/重写/查询/润色某章，请严格按用户指令判断目标章节。\n"
         )
     except Exception as e:
@@ -134,8 +135,7 @@ def recent_summaries_section(state: dict) -> str:
         if not project_path:
             return ""
 
-        # 🔥 章节身份取文件名 stem：新建章节是 chapter_00001_开局 这种带标题的形式，
-        # 按 chapter_{order:05d} 拼 id 会永远查不到 L1（该段恒空）
+        # 章节身份 = chapter_no 的规范形态（chapter_00042），L1 索引就按它命名
         chapters = list_chapter_files(project_path)
         if not chapters:
             return ""
@@ -168,7 +168,7 @@ def outline_context_section(state: dict) -> str:
     try:
         import json
         from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters
+        from app.novel_services import chapter_utils
 
         project_path = project_context.get_project_path()
         if not project_path:
@@ -183,7 +183,7 @@ def outline_context_section(state: dict) -> str:
         if not volumes:
             return ""
 
-        total = get_total_chapters(project_path)
+        total = chapter_utils.total_chapters(project_path)
         lines = ["## 创作大纲"]
         char_budget = 1200
 
@@ -255,9 +255,11 @@ def outline_context_section(state: dict) -> str:
 def current_context_section(state: dict) -> str:
     """L0 当前上下文：用户正在操作的章节
 
-    前端传的 current_chapter 是章节文件名 stem（chapter_00042_龙渊城），
-    不是序号。直接套进「第…章」会让模型既读不出第几章、也不能把值原样喂给
-    extract_chapter_l1，所以这里解析出真实序号+标题，并把 chapter_id 明标出来。
+    前端传的 current_chapter 是规范章节标识（chapter_00042）。这里解析成
+    「第几章 + 标题」再注入：模型既能读懂位置，也能把 chapter_id 原样喂给
+    extract_chapter_l1 / deslop_chapter。
+    解析不出来（章节已删、或切了作品）就整段不注入 —— 注入一个指不到东西的 id
+    比不注入更坏，模型会拿它去调工具然后收到「章节不存在」。
     """
     try:
         core = state.get("core", {})
@@ -267,22 +269,21 @@ def current_context_section(state: dict) -> str:
             return ""
 
         from app.services.project.project_context import project_context
-        from app.services.summary.l1_coverage import list_chapter_files
+        from app.novel_services import chapter_utils
 
         project_path = project_context.get_project_path()
-        if project_path:
-            hit = next(
-                (c for c in list_chapter_files(project_path) if c["id"] == chapter_id),
-                None,
-            )
-            if hit:
-                return (
-                    f"- 用户当前打开的章节：第{hit['order']}章「{hit['title']}」"
-                    f"（chapter_id={chapter_id}）\n"
-                )
+        if not project_path:
+            return ""
 
-        # 章节重命名会换文件名：前端手上的旧 id 可能已对不上磁盘，此时只报 id
-        return f"- 用户当前打开的章节：chapter_id={chapter_id}（序号未能解析，用 read_file 在 chapters/ 下确认）\n"
+        chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+        if chapter is None:
+            logger.debug(f"current_chapter 无法解析为已有章节，跳过注入: {chapter_id}")
+            return ""
+
+        return (
+            f"- 用户当前打开的章节：第{chapter.order}章「{chapter.title}」"
+            f"（chapter_id={chapter.chapter_id}）\n"
+        )
 
     except Exception as e:
         logger.debug(f"当前上下文获取失败: {e}")

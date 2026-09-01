@@ -8,7 +8,7 @@
 
 import re
 from typing import Optional, Dict, Any, List
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, ErrorCode
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -214,26 +214,42 @@ async def deslop_chapter(
         if not target_text:
             # 需要从文件读取
             from app.services.project.project_context import project_context
-            from app.novel_services.chapter_utils import get_chapter_by_order, get_chapter_by_id
-            from app.novel_services.data.chapter_reader import ChapterFileReader
+            from app.novel_services import chapter_utils
 
             project_path = project_context.get_project_path()
             if not project_path:
-                return ToolResult(success=False, error="未打开项目")
+                return ToolResult(
+                    success=False, error="未打开项目", error_code=ErrorCode.PROJECT_CLOSED
+                )
 
-            chapter_info = None
             if chapter_order is not None:
-                chapter_info = get_chapter_by_order(project_path, chapter_order)
+                chapter = chapter_utils.get_chapter_by_order(project_path, chapter_order)
             elif chapter_id:
-                chapter_info = get_chapter_by_id(project_path, chapter_id)
+                chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+            else:
+                return ToolResult(
+                    success=False,
+                    error="必须提供 chapter_order 或 chapter_id 之一",
+                    error_code=ErrorCode.INVALID_INPUT,
+                )
 
-            if not chapter_info:
-                return ToolResult(success=False, error="章节不存在")
+            if not chapter:
+                ref = (
+                    f"order={chapter_order}"
+                    if chapter_order is not None
+                    else f"id={chapter_id}"
+                )
+                return ToolResult(
+                    success=False, error=f"章节不存在: {ref}", error_code=ErrorCode.NOT_FOUND
+                )
 
-            cid = chapter_info["chapter_id"]
-            target_text = ChapterFileReader.read_chapter(project_path, cid)
+            target_text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
             if not target_text:
-                return ToolResult(success=False, error=f"章节文件不存在: {cid}")
+                return ToolResult(
+                    success=False,
+                    error=f"章节文件不可读: {chapter.path.name}",
+                    error_code=ErrorCode.NOT_FOUND,
+                )
 
         # ─── 规则扫描 ───
         scan_result = _scan_ai_patterns(target_text)

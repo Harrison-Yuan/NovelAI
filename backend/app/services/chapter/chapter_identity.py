@@ -50,6 +50,15 @@ _FILE_RE = re.compile(rf"^{CHAPTER_PREFIX}_(0*(\d+))(?:_(.*))?$")
 
 _ILLEGAL_SLUG_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+# 标题开头的章节标记：`第一章` `第3节` `第十二章、` `Chapter 5:` ……
+# 投影里要剥掉它 —— 编号已经由 chapter_no 那段表达过了，留着就成了
+# `chapter_00001_第一章_开棺.md` 这种自相重复的名字。
+# 只剥一个前缀，正文里的"第二章"之类不动；`序章/楔子/尾声/番外` 是真标题，不剥。
+_CHAPTER_PREFIX_RE = re.compile(
+    r"^\s*(?:第\s*[0-9零一二三四五六七八九十百千两\s]*\s*[章节话回]\s*[::、.\-－—\s]*"
+    r"|[Cc][Hh][Aa][Pp][Tt][Ee][Rr]\s*[0-9]+\s*[::、.\-－—\s]*)",
+)
+
 
 class InvalidChapterId(ValueError):
     """传入的东西不是一个章节标识。抛出来而不是返回 None：调用方用它做入口校验收口。"""
@@ -84,11 +93,12 @@ def parse_id(text: str) -> Optional[int]:
 def slugify_title(title: str) -> str:
     """标题 -> 文件名里那段可读 slug（纯函数，同一输入永远得到同一输出）。
 
-    这是"派生投影"的含义：任何一处对不上，用 scan + rename 重算即可修复，
+    这是"派生投影"的含义：任何一处对不上，用 repair_projections 重命名即可修复，
     不需要迁移、不需要兼容读、不会让任何下游失配。
     """
-    text = _ILLEGAL_SLUG_RE.sub("", (title or "").strip())
-    text = re.sub(r"\s+", "_", text)
+    text = _CHAPTER_PREFIX_RE.sub("", (title or "").strip(), count=1)
+    text = _ILLEGAL_SLUG_RE.sub("", text)
+    text = re.sub(r"\s+", "_", text.strip())
     # 首尾的点与空格在 Windows 上会被静默吞掉，留着就是一颗雷
     # 文件名永远以 `chapter_<编号>_` 打头，不可能撞上 Windows 保留设备名，无需额外前缀
     return text[:MAX_SLUG_LEN].strip("._ ")

@@ -215,6 +215,22 @@ class StorageConfig:
         return tool_outputs_dir
     
     @staticmethod
+    def get_l1_index_file(project_path: Path, chapter_id: str) -> Path:
+        """某个章节的 L1 索引文件路径 —— 全系统唯一定位处。
+
+        chapter_id 必须是 chapter_identity.format_id() 的产物（形如 chapter_00055）。
+        此前有三处各自拼这个路径（l1_index_store、chapter_utils 的"fresh 元数据"、
+        registry builder），拼法稍有差别就会出现"L1 明明在盘上却被判成从未提取"。
+        路径不存在的章节也返回正常路径：这里只负责定位，不负责判断存在与否。
+        """
+        from app.services.chapter.chapter_identity import parse_id
+
+        chapter_no = parse_id(chapter_id)
+        if chapter_no is None:
+            raise ValueError(f"L1 定位要求规范章节标识，收到的是: {chapter_id!r}")
+        return StorageConfig.get_l1_index_dir(project_path) / f"{chapter_id}.json"
+
+    @staticmethod
     def get_chapter_versions_dir(project_path: Path) -> Path:
         """获取章节版本历史存储目录
         

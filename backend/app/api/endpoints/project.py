@@ -287,112 +287,37 @@ def list_user_projects(
 @router.get("/chapters")
 async def get_project_chapters():
     """
-    获取当前项目的章节列表（从本地文件系统读取）
-    
+    获取当前项目的章节列表
+
+    顺序取 chapters.json、标题取各文件 H1、字数与时间现场派生 —— 一律走
+    chapter_utils，不在这儿再解析一遍文件名。原先这段自己 glob + 从标题里抠序号 +
+    重排 order 1..N，与工具链看到的顺序是两套，插过章或删过章就会对不上。
+
     Returns:
-        章节列表
+        章节列表：[{id, chapter_no, order, title, word_count, updated_at}]
+        id 是规范章节标识（chapter_00035），前端只当不透明键用；
+        展示一律用 order + title。绝对路径不外泄。
     """
     try:
         if not project_context.is_project_open():
             raise HTTPException(status_code=400, detail="未打开项目")
-        
+
         project_path = project_context.get_project_path()
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
-        
-        chapters_dir = project_path / "chapters"
-        if not chapters_dir.exists():
-            return {
-                "success": True,
-                "chapters": []
-            }
-        
-        # 读取所有章节文件
-        chapters = []
-        for chapter_file in chapters_dir.glob("chapter_*.md"):
-            try:
-                # 从文件名提取章节序号和标题
-                filename = chapter_file.stem  # chapter_001 或 chapter_001_标题
-                parts = filename.split("_", 2)  # 最多分割成3部分：['chapter', '001', '标题']
-                
-                if len(parts) < 2:
-                    continue
-                
-                # 🔥 只读取第一行标题（性能优化）
-                with open(chapter_file, 'r', encoding='utf-8') as f:
-                    first_line = f.readline().strip()
-                
-                # 提取标题
-                title = "未命名章节"
-                if first_line.startswith('# '):
-                    title = first_line[2:].strip()
-                
-                # 🔥 从标题提取章节序号
-                ch_num = extract_chapter_number(title)
-                
-                # 🔥 如果标题没有序号，使用文件名中的序号
-                if ch_num is None:
-                    try:
-                        file_num = int(parts[1])  # chapter_001 中的 001
-                        ch_num = file_num
-                    except (ValueError, IndexError):
-                        ch_num = 999999  # 无法提取序号，放到最后
-                        logger.warning(f"无法提取序号: {filename}")
-                
-                # 使用完整的文件名（不含扩展名）作为章节 ID
-                chapter_id = filename
-                
-                # 🔥 计算准确字数（读取文件但不存储内容）
-                with open(chapter_file, 'r', encoding='utf-8') as f:
-                    full_content = f.read()
-                
-                # 提取实际内容（跳过标题和空行）
-                lines = full_content.split('\n')
-                if lines and lines[0].startswith('# '):
-                    actual_content = '\n'.join(lines[2:]) if len(lines) > 2 else ''
-                else:
-                    actual_content = full_content
-                
-                word_count = len(actual_content.strip())
 
-                # 🔥 索引状态不在这里逐章返回：它不是章节属性，而是作品级事实，
-                # 判定口径唯一在 /api/global-index/coverage（含 text_hash 对账）。
-                # 原先此处只判"文件是否存在"，会把正文改写过的章误报成已索引。
-                chapters.append({
-                    "id": chapter_id,
-                    "title": title,
-                    "order": 0,  # 临时值，后面会重新分配
-                    "chapter_number": ch_num,  # 用于排序
-                    "word_count": word_count,
-                    "content": "",  # 列表不返回内容
-                    "created_at": None,
-                    "updated_at": None,
-                    "volume_id": None,
-                })
+        from app.novel_services import chapter_utils
 
-            except Exception as e:
-                logger.error(f"读取章节文件失败: {chapter_file}, {e}")
-                continue
-        
-        # 🔥 按章节序号排序
-        chapters.sort(key=lambda x: x["chapter_number"])
-        
-        # 🔥 调试：输出前10章的排序信息
+        chapters = chapter_utils.public_list(project_path)
         logger.info(f"章节总数: {len(chapters)}")
-        for i, ch in enumerate(chapters[:10], 1):
-            logger.info(f"  {i}. {ch['title']} (chapter_number={ch.get('chapter_number', 'N/A')})")
-        
-        # 重新分配 order
-        for i, ch in enumerate(chapters, 1):
-            ch["order"] = i
-            # 删除临时的 chapter_number 字段
-            del ch["chapter_number"]
-        
+
         return {
             "success": True,
             "chapters": chapters
         }
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"获取章节列表失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -402,12 +327,13 @@ async def get_project_chapters():
 async def get_chapter(chapter_id: str):
     """
     获取单个章节的完整内容
-    
+
     Args:
-        chapter_id: 章节ID（文件名，不含扩展名）
-        
+        chapter_id: 规范章节标识（chapter_00035）。文件名不是标识。
+
     Returns:
-        章节详细信息（包含完整内容）
+        chapter: {id, title, content, word_count, order}
+        content 是不含 H1 标题行的正文（与 /chapters/save 的写回格式互逆）
     """
     try:
         if not project_context.is_project_open():
@@ -417,35 +343,26 @@ async def get_chapter(chapter_id: str):
         if not project_path:
             raise HTTPException(status_code=400, detail="项目路径无效")
         
-        # 读取章节文件
-        chapter_file = project_path / "chapters" / f"{chapter_id}.md"
-        if not chapter_file.exists():
-            raise HTTPException(status_code=404, detail=f"章节文件不存在: {chapter_id}")
-        
-        with open(chapter_file, 'r', encoding='utf-8') as f:
-            content = f.read()
-        
-        # 提取标题
-        lines = content.split('\n')
-        title = "未命名章节"
-        actual_content = content
-        
-        if lines and lines[0].startswith('# '):
-            title = lines[0][2:].strip()
-            # 内容从第3行开始（跳过标题和空行）
-            actual_content = '\n'.join(lines[2:]) if len(lines) > 2 else ''
-        
-        # 计算字数
-        word_count = len(actual_content.strip())
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_text import body_of, count_words
 
+        chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+        if chapter is None:
+            raise HTTPException(status_code=404, detail=f"章节不存在: {chapter_id}")
+
+        text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
+        if text is None:
+            raise HTTPException(status_code=500, detail=f"章节正文不可读: {chapter.path.name}")
+        
         # 索引状态不在此返回：作品级事实，唯一口径见 /api/global-index/coverage
         return {
             "success": True,
             "chapter": {
-                "id": chapter_id,
-                "title": title,
-                "content": actual_content,
-                "word_count": word_count,
+                "id": chapter.chapter_id,
+                "order": chapter.order,
+                "title": chapter.title,
+                "content": body_of(text),
+                "word_count": count_words(text),
             }
         }
     

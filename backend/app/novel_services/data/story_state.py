@@ -280,11 +280,16 @@ _TYPE_TO_ENTITY_KEY = {
 
 
 def _chapter_id_from_path(chapter: str) -> Optional[str]:
-    """从章节相对路径解析 chapter_id（chapters/chapter_00031.md → chapter_00031）"""
-    name = Path(chapter).stem
-    if re.fullmatch(r"chapter_\d+", name):
-        return name
-    return None
+    """从章节相对路径解析规范 chapter_id（chapters/chapter_00031_开局.md → chapter_00031）
+
+    返回的是身份，不是文件名：账本里存的、L1 取的、后续按章回溯的必须是同一个键。
+    以前这里用 re.fullmatch(r"chapter_\\d+") 直接拿 stem 当身份，
+    带标题投影的文件名一律解析失败 → 这一章的记账被整段跳过。
+    """
+    from app.services.chapter.chapter_identity import chapter_no_from_file_name, format_id
+
+    chapter_no = chapter_no_from_file_name(Path(chapter).name)
+    return format_id(chapter_no) if chapter_no is not None else None
 
 
 def updates_from_l1(l1_data: Dict[str, Any]) -> Dict[str, Any]:

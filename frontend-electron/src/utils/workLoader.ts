@@ -125,9 +125,7 @@ function hydrateNovel(project: any, chaptersData: any): Novel {
     content: ch.content || '',
     order: ch.order,
     wordCount: ch.word_count || 0,
-    createdAt: ch.created_at || new Date().toISOString(),
     updatedAt: ch.updated_at || new Date().toISOString(),
-    volumeId: ch.volume_id || null,
     pending: false,
   }))
 

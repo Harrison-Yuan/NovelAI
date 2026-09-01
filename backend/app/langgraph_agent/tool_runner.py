@@ -16,15 +16,18 @@ def apply_result_grading(results: list) -> None:
     """对搜索结果按时间距离标注使用建议（三段分级）"""
     try:
         from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import get_total_chapters
+        from app.novel_services import chapter_utils
         from app.services.search.search_result_grader import grade_search_results
 
         project_path = project_context.get_project_path()
         if not project_path:
             return
-        current = get_total_chapters(project_path)
-        if current <= 0:
+        chapters = chapter_utils.list_chapters(project_path)
+        if not chapters:
             return
+        # 用最后一章的序号而非章数：编号有空洞（删过章）时两者不相等，
+        # "距当前多少章"要的是位置而不是数量
+        current = chapters[-1].order
         grade_search_results(results, current)
     except Exception:
         pass

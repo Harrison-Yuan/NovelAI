@@ -6,12 +6,13 @@ import { toast } from '@/stores/toast.store'
 
 // 章节接口
 export interface Chapter {
-  id: string  // 6位UUID
+  // 规范章节标识（chapter_00035）。前端只当不透明键用：改标题、挪顺序都不会变，
+  // 展示一律用 order + title，绝不从 id 里解析任何信息
+  id: string
   title: string
   content: string
   order: number
   wordCount: number
-  createdAt: string
   updatedAt: string
   pending?: boolean  // 是否待同步
   mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
@@ -302,7 +303,6 @@ export const useNovelStore = create<NovelState>()(
                 content: ch.content || '',
                 order: ch.order,
                 wordCount: ch.word_count || 0,
-                createdAt: ch.created_at || new Date().toISOString(),
                 updatedAt: ch.updated_at || new Date().toISOString(),
                 pending: false,
               }))
@@ -443,7 +443,6 @@ export const useNovelStore = create<NovelState>()(
                 content: response.chapter.content || '',
                 order: response.chapter.order,
                 wordCount: response.chapter.word_count || 0,
-                createdAt: response.chapter.created_at || new Date().toISOString(),
                 updatedAt: response.chapter.updated_at || new Date().toISOString(),
                 pending: false,
               }

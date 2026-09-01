@@ -55,67 +55,31 @@ async def rebuild_ln_index(project_path: str):
     logger.info(f"步骤 2: 加载章节数据")
     logger.info(f"{'='*60}")
     
-    # 从章节注册表加载
-    from app.services.chapter.chapter_registry import ChapterRegistry
-    
-    registry = ChapterRegistry(project_path)
-    chapters_data = registry.get_all_chapters()
-    
-    if not chapters_data:
-        logger.error("❌ 没有找到章节数据")
+    # 从派生章节索引加载（顺序来自 chapters.json，标题来自 H1，路径来自磁盘实况）
+    from app.novel_services import chapter_utils
+
+    entries = chapter_utils.list_chapters(project_path)
+    if not entries:
+        logger.error("❌ 没有找到章节（chapters/ 下无可解析的 chapter_NNNNN*.md）")
         return
-    
-    logger.info(f"  📚 加载了 {len(chapters_data)} 个章节")
-    
+
+    logger.info(f"  📚 加载了 {len(entries)} 个章节")
+
     # 3. 构建索引
     logger.info(f"\n{'='*60}")
     logger.info(f"步骤 3: 重建 L2+ 索引（使用新命名规则）")
     logger.info(f"{'='*60}")
-    
+
     builder = GlobalIndexBuilder(project_path, max_concurrency=50)
-    
-    # 准备章节数据
+
     chapters = []
-    for ch_data in chapters_data:
-        # 兼容不同的数据格式
-        chapter_id = ch_data.get('chapter_id') or ch_data.get('id', '')
-        if not chapter_id:
-            logger.warning(f"  ⚠️  章节数据缺少 ID: {ch_data}")
+    for e in entries:
+        content = chapter_utils.read_chapter(project_path, e.chapter_no)
+        if content is None:
+            logger.warning(f"  ⚠️  章节正文不可读: {e.path.name}")
             continue
-        
-        # 读取章节内容（支持 .txt 和 .md）
-        chapter_file_txt = project_path / "chapters" / f"{chapter_id}.txt"
-        chapter_file_md = project_path / "chapters" / f"{chapter_id}.md"
-        
-        # 尝试从 file_path 读取
-        if 'file_path' in ch_data:
-            chapter_file = project_path / ch_data['file_path']
-            if not chapter_file.exists():
-                # 尝试去掉文件名中的标题部分
-                import re
-                base_name = re.sub(r'_.*', '', chapter_file.stem)
-                chapter_file = chapter_file.parent / f"{base_name}{chapter_file.suffix}"
-        elif chapter_file_txt.exists():
-            chapter_file = chapter_file_txt
-        elif chapter_file_md.exists():
-            chapter_file = chapter_file_md
-        else:
-            logger.warning(f"  ⚠️  章节文件不存在: {chapter_id}")
-            continue
-        
-        if not chapter_file.exists():
-            logger.warning(f"  ⚠️  章节文件不存在: {chapter_file}")
-            continue
-        
-        content = chapter_file.read_text(encoding='utf-8')
-        
-        chapters.append({
-            "id": chapter_id,
-            "title": ch_data.get("title", ""),
-            "content": content,
-            "order": ch_data.get("order", 0)
-        })
-    
+        chapters.append({"id": e.chapter_id, "title": e.title, "content": content, "order": e.order})
+
     logger.info(f"  📖 准备构建 {len(chapters)} 个章节的索引")
     
     # 进度回调

@@ -11,12 +11,25 @@ from __future__ import annotations
 
 from typing import Optional
 
-# 字数口径：整篇去掉首尾空白后的字符数。
-# 沿用 /api/project/chapters 与版本 manifest 的既有口径 —— 改定义会让作者看到的
-# 历史字数集体跳变，那属于产品决策，不该混在结构改造里顺手做。
-# 要换口径（例如扣掉标题行、只计 CJK），改这一行即可，全系统同步生效。
+def body_of(text: str) -> str:
+    """取正文（不含 H1 标题行与其后的空行）—— render() 的逆运算。
+
+    编辑器与接口传的 content 一直是"不含标题的正文"，写回时再拼上 H1。
+    这个切/拼的成对规则只允许存在于此处的 render 与 body_of 两个函数里。
+    """
+    if not text:
+        return ""
+    lines = text.split("\n")
+    if lines and lines[0].startswith("# "):
+        return "\n".join(lines[2:]) if len(lines) > 2 else ""
+    return text
+
+
+# 字数口径：正文（不含 H1 标题行）去掉首尾空白后的字符数。
+# 沿用侧栏一直显示的算法，改定义会让作者看到的历史字数集体跳变 —— 那属于产品决策，
+# 不该混在结构改造里顺手做。要换口径（例如只计 CJK），改这一个函数即可，全系统同步生效。
 def count_words(text: str) -> int:
-    return len((text or "").strip())
+    return len(body_of(text).strip())
 
 
 def extract_title(text: str) -> Optional[str]:

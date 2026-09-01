@@ -16,7 +16,13 @@ import pytest
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_index import ChapterEntry, ChapterIndex, clear_memo
 from app.services.chapter.chapter_manifest import ChapterManifest
-from app.services.chapter.chapter_text import count_words, extract_title, render, replace_title
+from app.services.chapter.chapter_text import (
+    body_of,
+    count_words,
+    extract_title,
+    render,
+    replace_title,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -202,17 +208,19 @@ def test_unparsable_filename_skipped_without_inventing_order_zero(tmp_path):
 
 
 def test_public_view_exposes_no_absolute_path(tmp_path):
-    """接口只带身份、顺序、标题、字数；绝对路径不出后端。"""
+    """对外只给身份、顺序、标题、字数、时间；绝对路径与投影文件名不出后端。"""
     make_chapter(tmp_path, 1, "开局", "正文")
-    assert ChapterIndex(tmp_path).public_list() == [
-        {
-            "chapter_no": 1,
-            "chapter_id": "chapter_00001",
-            "order": 1,
-            "title": "开局",
-            "word_count": count_words(render("开局", "正文")),
-        }
-    ]
+    listed = ChapterIndex(tmp_path).public_list()
+    assert len(listed) == 1
+    view = listed[0]
+    assert view["id"] == "chapter_00001"
+    assert view["chapter_no"] == 1
+    assert view["order"] == 1
+    assert view["title"] == "开局"
+    assert view["word_count"] == count_words("正文\n")
+    assert view["updated_at"].endswith("Z")
+    # 绝对路径、文件名这些实现细节一律不外泄
+    assert set(view) == {"id", "chapter_no", "order", "title", "word_count", "updated_at"}
 
 
 # ==================== chapter_text ====================
@@ -231,6 +239,23 @@ def test_public_view_exposes_no_absolute_path(tmp_path):
 )
 def test_extract_title(text, expected):
     assert extract_title(text) == expected
+
+
+def test_word_count_excludes_title_line():
+    """字数只算正文，H1 标题行不计入 —— 与侧栏一直显示的口径一致。"""
+    assert count_words(render("开局", "正文内容")) == count_words("正文内容") == 4
+    assert count_words("正文内容") == 4  # 没有 H1 时整篇都是正文
+    assert count_words("# 只有标题") == 0
+
+
+@pytest.mark.parametrize(
+    "title,body",
+    [("开局", "正文"), ("带:冒号", "第一段\n\n第二段"), ("t", ""), ("多行标题 说明", "a\nb\nc")],
+)
+def test_render_and_body_of_are_inverse(title, body):
+    """写回拼 H1（render）与读取切 H1（body_of）必须互逆，否则每存一次格式就漂一点。"""
+    assert body_of(render(title, body)) == body
+    assert extract_title(render(title, body)) == title
 
 
 def test_replace_title_keeps_body_byte_identical():

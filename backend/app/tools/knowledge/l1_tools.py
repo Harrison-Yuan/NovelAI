@@ -1,5 +1,6 @@
 """L1 图数据查询工具"""
 
+import hashlib
 from typing import Optional
 from pathlib import Path
 from app.services.project.project_context import project_context
@@ -16,33 +17,8 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
-def _l1_is_stale(project_path, chapter_id: str, chapter_info: dict) -> bool:
-    """mtime 新鲜度检查：章节文件比 L1 索引新 → 索引过期，需重新提取
-
-    磁盘是真源（对标 Cursor/Claude Code 实践）：
-    章节被 write_file/edit_file 修改后，L1 索引不会自动失效，
-    此处通过 mtime 对比零成本判断是否需要重新提取。
-    """
-    try:
-        from pathlib import Path
-        from app.services.summary.l1_index_store import L1IndexStore
-
-        # 章节文件路径（优先 registry 的 file_path，降级为 chapters/ 目录）
-        chapter_path = Path(project_path) / chapter_info.get("file_path", "")
-        if not chapter_path.exists():
-            chapter_path = Path(project_path) / "chapters" / f"{chapter_id}.md"
-        if not chapter_path.exists():
-            return False  # 章节文件不存在，无法判断
-
-        # L1 索引文件路径
-        store = L1IndexStore(project_path)
-        l1_path = store._get_chapter_file(chapter_id)
-        if not l1_path.exists():
-            return False  # L1 不存在，走正常提取路径
-
-        return chapter_path.stat().st_mtime > l1_path.stat().st_mtime
-    except Exception:
-        return False  # 检查失败时保守返回 False（不阻塞已有 L1 的返回）
+def _text_hash(text: str) -> str:
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
 async def extract_chapter_l1(
@@ -78,12 +54,9 @@ async def extract_chapter_l1(
     """
     try:
         from app.services.project.project_context import project_context
-        from app.novel_services.chapter_utils import (
-            get_chapter_by_order, get_total_chapters, clear_cache
-        )
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_text import count_words
         from app.services.summary.l1_index_store import L1IndexStore
-        from app.services.summary.storage_config import StorageConfig
-        from app.novel_services.data.chapter_reader import ChapterFileReader
         from app.core.logging_config import get_logger
 
         _log = get_logger(__name__)
@@ -96,16 +69,20 @@ async def extract_chapter_l1(
                 error_code=ErrorCode.PROJECT_CLOSED,
             )
 
-        # 1. 解析章节信息
-        chapter_info = None
+        # 1. 定位章节：order（第几章）与规范标识两条入口，收敛成同一个 ChapterEntry
         if chapter_order is not None:
-            chapter_info = get_chapter_by_order(project_path, chapter_order)
+            chapter = chapter_utils.get_chapter_by_order(project_path, chapter_order)
         elif chapter_id:
-            from app.novel_services.chapter_utils import get_chapter_by_id
-            chapter_info = get_chapter_by_id(project_path, chapter_id)
+            chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+        else:
+            return ToolResult(
+                success=False,
+                error="必须提供 chapter_order 或 chapter_id 之一",
+                error_code=ErrorCode.INVALID_INPUT,
+            )
 
-        if not chapter_info:
-            ref = f"order={chapter_order}" if chapter_order else f"id={chapter_id}"
+        if not chapter:
+            ref = f"order={chapter_order}" if chapter_order is not None else f"id={chapter_id}"
             # 🔥 失败必须带错误码：裸 ToolResult(success=False) 会让 error_code 停在默认 OK，
             # 日志于是打出「工具执行失败 … code=OK」，execute_tool 也拿不到 code_hint。
             return ToolResult(
@@ -114,29 +91,43 @@ async def extract_chapter_l1(
                 error_code=ErrorCode.NOT_FOUND,
             )
 
-        cid = chapter_info["chapter_id"]
-        order = chapter_info.get("order", 0)
-        title = chapter_info.get("title", f"第{order}章")
+        cid = chapter.chapter_id
+        order = chapter.order
+        title = chapter.title
         _log.info(f"🔍 L1 按需提取: {cid} (order={order})")
 
-        # 2. 检查是否已有 L1（含 mtime 新鲜度校验）
+        # 2. 读原文：一次读取，既喂给新鲜度对账，也作为提取输入
+        chapter_text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
+        if chapter_text is None:
+            return ToolResult(
+                success=False,
+                error=f"章节文件不可读: {chapter.path.name}",
+                error_code=ErrorCode.NOT_FOUND,
+            )
+        word_count = count_words(chapter_text)
+
+        # 3. 新鲜度只认 text_hash 对账 —— 与 index_status 工具、侧栏覆盖度同一口径。
+        #    原先这里用 mtime 比较，覆盖度用哈希，同一章可以一边"已索引"一边"要重提"。
         store = L1IndexStore(project_path)
         existing_l1 = store.get_l1(cid)
+        stale = bool(existing_l1) and store.needs_reindex(cid, _text_hash(chapter_text))
+        if existing_l1 and stale:
+            _log.info(f"⚠️ L1 与正文不一致: {cid}，触发重新提取")
 
-        if existing_l1 and not _l1_is_stale(project_path, cid, chapter_info):
+        if existing_l1 and not stale:
             tree = existing_l1.get("tree_data", {})
             graph = existing_l1.get("graph_data", {})
             nodes = graph.get("nodes", []) if isinstance(graph, dict) else []
             events = [n for n in nodes if n.get("label") == "Event"]
             entities = [n for n in nodes if n.get("label") not in ("Event", "State")]
-            _log.info(f"✅ L1 已存在且新鲜: {cid}，直接返回摘要")
+            _log.info(f"✅ L1 已存在且与正文一致: {cid}，直接返回摘要")
             return ToolResult(
                 success=True,
                 data={
                     "chapter_id": cid,
                     "chapter_order": order,
                     "title": title,
-                    "word_count": existing_l1.get("metadata", {}).get("word_count", 0),
+                    "word_count": word_count,
                     "event_count": len(events),
                     "entity_count": len(entities),
                     "conflict_count": len(tree.get("conflicts", [])),
@@ -154,13 +145,6 @@ async def extract_chapter_l1(
                 )
             )
 
-        # 3. 读取章节原文（L1 不存在或已过期 → 重新提取）
-        if existing_l1:
-            _log.info(f"⚠️ L1 已过期（章节比索引新）: {cid}，触发重新提取")
-        chapter_text = ChapterFileReader.read_chapter(project_path, cid)
-        if not chapter_text:
-            return ToolResult(success=False, error=f"章节文件不存在: {cid}")
-
         _log.info(f"📖 读取章节原文: {cid}, {len(chapter_text)} 字符")
 
         # 4. 执行 L1 提取
@@ -174,10 +158,7 @@ async def extract_chapter_l1(
             chapter_order=order,
         )
 
-        # 5. 清理缓存（确保下次查询能读取到新 L1）
-        clear_cache(project_path)
-
-        # 6. 组装返回结果
+        # 5. 组装返回结果
         tree = atomic_unit.get("tree_data", {})
         graph = atomic_unit.get("graph_data", {})
         nodes = graph.get("nodes", []) if isinstance(graph, dict) else []
@@ -198,7 +179,7 @@ async def extract_chapter_l1(
         # 构建消息摘要
         msg_lines = [
             f"## ✅ L1 提取完成：第{order}章「{title}」",
-            f"- 字数: {len(chapter_text)}",
+            f"- 字数: {word_count}",
             f"- 事件: {len(events)} 条",
             f"- 实体: {len(entities)} 个",
             f"- 冲突: {len(conflicts)} 条",
@@ -219,7 +200,7 @@ async def extract_chapter_l1(
                 "chapter_id": cid,
                 "chapter_order": order,
                 "title": title,
-                "word_count": len(chapter_text),
+                "word_count": word_count,
                 "event_count": len(events),
                 "entity_count": len(entities),
                 "conflict_count": len(conflicts),

@@ -15,16 +15,27 @@
 
 ---
 
-## 一、章节原文（唯一事实源）
+## 一、章节原文与身份（唯一事实源）
 
 ```
-{project_path}/chapters/chapter_00001.md      # 5 位数字序号
+{project_path}/chapters/chapter_00001_开局.md     # chapter_<不可变编号>[_<标题投影>]
+{project_path}/.novelai/chapters.json             # 顺序的唯一权威（数组位置即顺序）
 ```
 
-- 首行为 `# 标题`，其后为正文
+一个事实只存一处：
+
+| 事实 | 唯一权威 | 说明 |
+|---|---|---|
+| 身份 | `chapter_no`（正整数） | 创建即固定、删除永不复用，不随标题/顺序变化 |
+| 顺序 | `chapters.json` 的数组位置 | 插章、挪章只改这里，不碰文件与编号 |
+| 标题 | 该文件首行 `# 标题` | 不在任何索引里复制一份 |
+| 文件名 | `f(chapter_no, 标题)` 派生投影 | 只为在访达里可读，永不当键，坏了用 `repair_chapter_projections` 重命名修复 |
+| 规范标识 | `chapter_identity.format_id(chapter_no)` → `chapter_00035` | **所有下游工件都用它命名/当键** |
+
 - 读写一律通过 `project_context.get_project_path()` 拼路径，禁止硬编码
-- 章节 ↔ `chapter_id` 映射：`.novelai/registry/chapter_registry.json`
-  （门面：`app/services/chapter/chapter_registry.py`）
+- 访问门面：`app/novel_services/chapter_utils`（读）；底层 `app/services/chapter/`
+  的 `chapter_identity` / `chapter_manifest` / `chapter_index`
+- 门面不提供"登记/更新章节"的函数：派生数据读时现算，写一次就多一份会漂移的真相
 
 ## 二、L1 章节索引（派生，可选）
 

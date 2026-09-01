@@ -57,10 +57,18 @@ def test_leading_zeros_canonicalize():
     "title,expected",
     [
         ("开局", "chapter_00035_开局.md"),
-        ("第一章: 开棺", "chapter_00035_第一章_开棺.md"),  # ASCII 冒号被剔除，空格转下划线
+        ("第一章 开棺", "chapter_00035_开棺.md"),  # 标题里的"第一章"与编号重复，剥掉
+        ("第3章、净区", "chapter_00035_净区.md"),
+        ("Chapter 5: 大清洗", "chapter_00035_大清洗.md"),
+        ("第一章: 开棺", "chapter_00035_开棺.md"),  # ASCII 冒号被剔除
         ("  带/斜\\杠|星号?  ", "chapter_00035_带斜杠星号.md"),
         ("", "chapter_00035.md"),
         (":::", "chapter_00035.md"),  # 净化后为空 ⇒ 退化为无 slug，而不是造出畸形名
+        # 这些是真标题，不是章节标记，不许剥
+        ("序章", "chapter_00035_序章.md"),
+        ("楔子：来源", "chapter_00035_楔子：来源.md"),  # 全角冒号是合法文件名字符，保留
+        ("番外 觉醒", "chapter_00035_番外_觉醒.md"),
+        ("第三年的夏天", "chapter_00035_第三年的夏天.md"),
     ],
 )
 def test_display_file_name(title, expected):

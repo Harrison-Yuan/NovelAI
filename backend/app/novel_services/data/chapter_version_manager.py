@@ -7,8 +7,9 @@
 - 存储路径通过 StorageConfig.get_chapter_versions_dir() 统一管理
 
 设计原则：
-- 独立于 ChapterWriter，仅管理版本快照
-- 每章一个子目录，manifest.json 记录版本元数据
+- 每章一个子目录，目录名 = 规范 chapter_id（chapter_00035，见 chapter_identity）。
+  用身份而非文件名做目录名，改标题、挪顺序都不会让版本历史成为孤儿。
+- manifest.json 记录版本元数据
 - 可扩展：max_versions 可配置，支持未来 diff/压缩等
 """
 
