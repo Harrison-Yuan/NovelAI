@@ -5,6 +5,7 @@
 from fastapi import APIRouter, HTTPException, File, UploadFile, Form, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from pathlib import Path
 from typing import Optional, List, Any
 from sqlalchemy.orm import Session
 from datetime import datetime
@@ -44,43 +45,51 @@ def bind_local_project(db: Session, user_id: int, project_path: str, work_id: st
     db.commit()
 
 
-def extract_chapter_number(title: str) -> Optional[int]:
+# ==================== 章节接口公共前置 ====================
+
+
+def _require_project_path() -> Path:
+    """未打开项目一律 400。老写法把它包在 try 里再抛 500，前端那段
+    "读 lastOpenedProjectPath 自动重开再重试"的逻辑就永远等不到 400 信号。"""
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="未打开项目")
+    project_path = project_context.get_project_path()
+    if not project_path:
+        raise HTTPException(status_code=400, detail="项目路径无效")
+    return project_path
+
+
+def _chapter_no_or_400(chapter_id: str) -> int:
+    """请求里的 chapter_id 必须是规范章节标识，否则 400。
+
+    这里刻意**不**从文件名反解：文件名带标题投影，允许它当入参就等于允许前端继续
+    拿文件名当身份（改名即换身份，那正是本次改造要消灭的东西）。
     """
-    从章节标题提取序号
-    
-    支持格式：
-    - 第X章
-    - 第X话
-    - Chapter X
-    - X章
-    - 序章、楔子等特殊章节返回 0
-    """
-    import re
-    
-    if not title:
-        return None
-    
-    # 特殊章节（序章、楔子等）
-    special_chapters = ['序章', '楔子', '引子', '序言', '前言', 'prologue']
-    for special in special_chapters:
-        if special in title.lower():
-            return 0
-    
-    # 正则匹配章节序号
-    patterns = [
-        r'第(\d+)章',
-        r'第(\d+)话',
-        r'Chapter\s*(\d+)',
-        r'chapter\s*(\d+)',
-        r'(\d+)章',
-    ]
-    
-    for pattern in patterns:
-        match = re.search(pattern, title, re.IGNORECASE)
-        if match:
-            return int(match.group(1))
-    
-    return None
+    from app.services.chapter.chapter_identity import parse_id
+
+    chapter_no = parse_id(chapter_id)
+    if chapter_no is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"chapter_id 必须是规范章节标识（形如 chapter_00035），收到: {chapter_id}",
+        )
+    return chapter_no
+
+
+def _require_chapter_no(project_path: Path, chapter_id: str) -> int:
+    """校验标识且确认这一章真的存在。"""
+    from app.novel_services import chapter_utils
+
+    chapter_no = _chapter_no_or_400(chapter_id)
+    if chapter_utils.get_chapter(project_path, chapter_no) is None:
+        raise HTTPException(status_code=404, detail=f"章节不存在: {chapter_id}")
+    return chapter_no
+
+
+def _store(project_path: Path):
+    from app.services.chapter.chapter_store import ChapterStore
+
+    return ChapterStore(project_path)
 
 
 class OpenProjectRequest(BaseModel):
@@ -380,19 +389,16 @@ async def get_chapter_versions(chapter_id: str):
     获取章节的版本历史列表
     
     Args:
-        chapter_id: 章节ID
-        
+        chapter_id: 规范章节标识（chapter_00035）——版本目录就按它命名，
+                    所以改标题、挪顺序都不会让版本历史变成孤儿
+
     Returns:
         版本列表
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
+        project_path = _require_project_path()
+        _chapter_no_or_400(chapter_id)
+
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
         version_mgr = ChapterVersionManager(project_path)
         versions = version_mgr.list_versions(chapter_id)
@@ -417,20 +423,17 @@ async def get_chapter_version_content(chapter_id: str, version: int):
     获取章节某个版本的完整内容
     
     Args:
-        chapter_id: 章节ID
+        chapter_id: 规范章节标识（chapter_00035）
         version: 版本号
         
     Returns:
         版本内容
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
+        project_path = _require_project_path()
+        _chapter_no_or_400(chapter_id)
+
+        from app.services.chapter.chapter_text import count_words
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
         version_mgr = ChapterVersionManager(project_path)
         
@@ -447,7 +450,7 @@ async def get_chapter_version_content(chapter_id: str, version: int):
             "chapter_id": chapter_id,
             "version": version,
             "content": content,
-            "word_count": len(content.strip()),
+            "word_count": count_words(content),
             "timestamp": version_meta.get("timestamp"),
             "source": version_meta.get("source")
         }
@@ -465,7 +468,7 @@ async def get_chapter_version_diff(chapter_id: str, version: int):
     获取章节某版本相对上一版本的增量差异（R3 消费端：unified diff）
 
     Args:
-        chapter_id: 章节ID
+        chapter_id: 规范章节标识（chapter_00035）
         version: 版本号
 
     Returns:
@@ -474,12 +477,8 @@ async def get_chapter_version_diff(chapter_id: str, version: int):
         - 版本不存在 → 404
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
+        project_path = _require_project_path()
+        _chapter_no_or_400(chapter_id)
 
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
         version_mgr = ChapterVersionManager(project_path)
@@ -502,16 +501,22 @@ async def get_chapter_version_diff(chapter_id: str, version: int):
 
 
 class SaveChapterRequest(BaseModel):
-    """保存章节请求"""
+    """保存章节请求。chapter_id 是规范章节标识（chapter_00035），不是文件名。"""
     chapter_id: str
     content: str
     force_version: bool = False  # 🔥 ⌘S 手动保存时强制创建版本
 
 
 class RenameChapterRequest(BaseModel):
-    """重命名章节请求"""
+    """重命名章节请求。改名不换身份：响应里的 id 与请求里的 chapter_id 相同。"""
     chapter_id: str
     title: str
+
+
+class MoveChapterRequest(BaseModel):
+    """挪动章节显示位置请求。target_order 是 1-based 的目标位次。"""
+    chapter_id: str
+    target_order: int
 
 
 @router.post("/chapters/save")
@@ -526,62 +531,22 @@ async def save_chapter_content(request: SaveChapterRequest):
         操作结果
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
-        chapters_dir = project_path / "chapters"
-        chapters_dir.mkdir(parents=True, exist_ok=True)
-        
-        # 构造文件路径
-        chapter_file = chapters_dir / f"{request.chapter_id}.md"
-        
-        # 读取现有文件以获取标题
-        title = "未命名章节"
-        old_content = ""
-        if chapter_file.exists():
-            with open(chapter_file, 'r', encoding='utf-8') as f:
-                full_content = f.read()
-                lines = full_content.split('\n')
-                if lines and lines[0].startswith('# '):
-                    title = lines[0][2:].strip()
-                old_content = full_content
-        
-        # 🔥 用户编辑保存前，备份旧版本（带去重：1分钟内不重复备份）
-        # force_version=True 时跳过去重（⌘S 手动保存）
-        if old_content.strip():
-            try:
-                from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-                version_mgr = ChapterVersionManager(project_path)
-                source = "manual_save" if request.force_version else "user_edit"
-                if request.force_version or version_mgr.should_save_version(request.chapter_id, source):
-                    version_mgr.save_version(
-                        chapter_id=request.chapter_id,
-                        content=old_content,
-                        source="user_edit"
-                    )
-            except Exception as ve:
-                logger.warning(f"⚠️ 版本备份失败（不影响保存）: {ve}")
-        
-        # 写入文件（保留标题）
-        with open(chapter_file, 'w', encoding='utf-8') as f:
-            f.write(f"# {title}\n\n")
-            f.write(request.content)
-        
-        # 计算字数
-        word_count = len(request.content.strip())
-        
-        logger.info(f"✅ 章节已保存: {request.chapter_id}, 字数: {word_count}")
-        
+        project_path = _require_project_path()
+
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+        entry = _store(project_path).save_content(
+            chapter_no, request.content, force_version=bool(request.force_version)
+        )
+
+        logger.info(f"✅ 章节已保存: {entry.chapter_id}, 字数: {entry.word_count}")
         return {
             "success": True,
-            "word_count": word_count,
+            "word_count": entry.word_count,
             "message": "章节已保存"
         }
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"保存章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -590,37 +555,29 @@ async def save_chapter_content(request: SaveChapterRequest):
 @router.delete("/chapters/{chapter_id}")
 async def delete_chapter(chapter_id: str):
     """
-    删除章节文件
-    
+    删除章节
+
+    删文件 + 把编号移出顺序表。编号不回退、永不复用 —— 否则新章会冒名领到
+    旧章的 L1 索引与版本历史（那是最难查的一类串号）。
+
     Args:
-        chapter_id: 章节ID
-        
+        chapter_id: 规范章节标识（chapter_00035）
+
     Returns:
         操作结果
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
-        chapter_file = project_path / "chapters" / f"{chapter_id}.md"
-        
-        if not chapter_file.exists():
-            raise HTTPException(status_code=404, detail="章节文件不存在")
-        
-        # 删除文件
-        chapter_file.unlink()
-        
-        logger.info(f"✅ 章节已删除: {chapter_id}")
-        
+        project_path = _require_project_path()
+
+        chapter_no = _require_chapter_no(project_path, chapter_id)
+        _store(project_path).delete(chapter_no)
         return {
             "success": True,
             "message": "章节已删除"
         }
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"删除章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -629,95 +586,44 @@ async def delete_chapter(chapter_id: str):
 class CreateChapterRequest(BaseModel):
     """创建章节请求"""
     title: str
+    at_order: Optional[int] = None  # 插入到第几章（1-based）；不给就追加到末尾
 
 
 @router.post("/chapters/create")
 async def create_chapter(request: CreateChapterRequest):
     """
     创建新章节
-    
+
+    编号由 chapters.json 单调发放（永不复用），标题里的"第N章"不参与身份与排序 ——
+    旧实现从标题文本里抠序号、还扫描全书取最大值，标题一写"第50章"就会凭空插出 49 个空洞。
+
     Args:
-        request: 包含章节标题
-        
+        request: 标题，以及可选的插入位置
+
     Returns:
-        新创建的章节信息
+        新章节信息（id 即规范章节标识，之后不会因改名/挪序而改变）
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
-        chapters_dir = project_path / "chapters"
-        chapters_dir.mkdir(exist_ok=True)
-        
-        # 🔥 从标题提取章节序号
-        ch_num = extract_chapter_number(request.title)
-        
-        if ch_num is not None:
-            # 用户指定了章节序号（如"第50章"）
-            next_order = ch_num
-            logger.info(f"从标题提取到章节序号: {next_order}")
-        else:
-            # 用户没有指定序号（如"新章节"）
-            # 扫描现有章节，找到最大序号 + 1
-            existing_chapters = list(chapters_dir.glob("chapter_*.md"))
-            max_order = 0
-            
-            for ch_file in existing_chapters:
-                try:
-                    with open(ch_file, 'r', encoding='utf-8') as f:
-                        first_line = f.readline().strip()
-                        ch_title = first_line[2:].strip() if first_line.startswith('# ') else ""
-                    
-                    num = extract_chapter_number(ch_title)
-                    if num is not None and num > max_order:
-                        max_order = num
-                except Exception as e:
-                    logger.warning(f"读取章节文件失败: {ch_file}, {e}")
-                    continue
-            
-            next_order = max_order + 1
-            logger.info(f"自动分配章节序号: {next_order} (最大序号: {max_order})")
-        
-        # 生成章节 ID（格式：chapter_序号_标题）
-        import re
-        # 清理标题中的非法字符
-        safe_title = re.sub(r'[<>:"/\\|?*]', '_', request.title)
-        chapter_id = f"chapter_{next_order:05d}_{safe_title}"
-        
-        # 创建章节文件
-        chapter_file = chapters_dir / f"{chapter_id}.md"
-        
-        # 如果文件已存在，添加时间戳避免冲突
-        if chapter_file.exists():
-            import time
-            timestamp = int(time.time())
-            chapter_id = f"chapter_{next_order:05d}_{safe_title}_{timestamp}"
-            chapter_file = chapters_dir / f"{chapter_id}.md"
-        
-        # 写入初始内容
-        with open(chapter_file, 'w', encoding='utf-8') as f:
-            f.write(f"# {request.title}\n\n")
-        
-        logger.info(f"✅ 章节已创建: {chapter_id}")
-        
+        project_path = _require_project_path()
+
+        entry = _store(project_path).create(request.title, "", at_order=request.at_order)
+
+        logger.info(f"✅ 章节已创建: {entry.chapter_id}（第{entry.order}章「{entry.title}」）")
         return {
             "success": True,
             "chapter": {
-                "id": chapter_id,
-                "title": request.title,
+                "id": entry.chapter_id,
+                "title": entry.title,
                 "content": "",
-                "order": next_order,
-                "word_count": 0,
-                "created_at": None,  # 由前端设置
-                "updated_at": None,  # 由前端设置
+                "order": entry.order,
+                "word_count": entry.word_count,
+                "updated_at": entry.updated_at,
             },
             "message": "章节已创建"
         }
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"创建章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -726,74 +632,79 @@ async def create_chapter(request: CreateChapterRequest):
 @router.put("/chapters/rename")
 async def rename_chapter(request: RenameChapterRequest):
     """
-    重命名章节
-    
+    重命名章节：改 H1 标题 + 按新标题重命名投影文件，两个动作，到此为止。
+
+    身份（chapter_no）不变，所以返回体里**没有** new_chapter_id：
+    旧实现把标题编进文件名当身份，改名要前端换掉本地键、连带换 L1 文件名与版本目录名，
+    实测一次改名就把已提取的摘要判成"从未提取"。现在这些都消失了。
+
     Args:
-        request: 包含章节ID和新标题
-        
+        request: 规范章节标识 + 新标题
+
     Returns:
-        操作结果
+        chapter: {id, title, order, updated_at}
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
-        
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-        
-        chapters_dir = project_path / "chapters"
-        old_file = chapters_dir / f"{request.chapter_id}.md"
-        
-        if not old_file.exists():
-            raise HTTPException(status_code=404, detail="章节文件不存在")
-        
-        # 从章节ID提取序号（chapter_001 -> 001）
-        parts = request.chapter_id.split("_")
-        if len(parts) >= 2:
-            order = parts[1]
-        else:
-            raise HTTPException(status_code=400, detail="无效的章节ID格式")
-        
-        # 清理标题，移除文件名中不允许的字符
-        safe_title = request.title.replace("/", "_").replace("\\", "_").replace(":", "_").replace("*", "_").replace("?", "_").replace('"', "_").replace("<", "_").replace(">", "_").replace("|", "_")
-        
-        # 新文件名：chapter_序号_标题.md
-        new_filename = f"chapter_{order}_{safe_title}.md"
-        new_file = chapters_dir / new_filename
-        
-        # 读取现有内容
-        with open(old_file, 'r', encoding='utf-8') as f:
-            lines = f.read().split('\n')
-        
-        # 更新标题（第一行）
-        if lines and lines[0].startswith('# '):
-            lines[0] = f"# {request.title}"
-        else:
-            # 如果没有标题行，添加一个
-            lines.insert(0, f"# {request.title}")
-            lines.insert(1, "")
-        
-        # 写入新文件
-        with open(new_file, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(lines))
-        
-        # 删除旧文件（如果文件名不同）
-        if old_file != new_file:
-            old_file.unlink()
-        
-        new_chapter_id = f"chapter_{order}_{safe_title}"
-        
-        logger.info(f"✅ 章节已重命名: {request.chapter_id} -> {new_chapter_id} ({request.title})")
-        
+        project_path = _require_project_path()
+
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+        title = (request.title or "").strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="章节标题不能为空")
+
+        entry = _store(project_path).rename(chapter_no, title)
+
+        logger.info(f"✅ 章节已重命名: {entry.chapter_id} -> 「{entry.title}」（身份不变）")
         return {
             "success": True,
-            "new_chapter_id": new_chapter_id,
+            "chapter": {
+                "id": entry.chapter_id,
+                "title": entry.title,
+                "order": entry.order,
+                "updated_at": entry.updated_at,
+            },
             "message": "章节已重命名"
         }
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"重命名章节失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/chapters/move")
+async def move_chapter_order(request: MoveChapterRequest):
+    """
+    挪动章节的显示位置。只改 chapters.json 的数组位置：
+    不碰文件、不碰编号，因此 L1 / 版本 / 图谱 / 向量零影响。
+
+    Args:
+        request: 规范章节标识 + 目标位置（1-based）
+
+    Returns:
+        挪动后的完整章节顺序（id 列表），前端可直接据此重排
+    """
+    try:
+        project_path = _require_project_path()
+        from app.novel_services import chapter_utils
+
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+        if not isinstance(request.target_order, int) or request.target_order < 1:
+            raise HTTPException(status_code=400, detail="target_order 必须是 >= 1 的整数")
+
+        entry = _store(project_path).move(chapter_no, request.target_order)
+        return {
+            "success": True,
+            "chapter": {"id": entry.chapter_id, "order": entry.order},
+            "chapter_order": [e.chapter_id for e in chapter_utils.list_chapters(project_path)],
+            "message": "章节顺序已更新"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"挪动章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

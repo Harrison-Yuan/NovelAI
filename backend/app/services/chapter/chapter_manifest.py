@@ -156,14 +156,22 @@ class ChapterManifest:
 
     # ==================== 变更 ====================
 
-    def allocate(self) -> int:
-        """新建一章：领一个永不复用的编号，并追加到列表末尾。"""
+    def allocate(self, order: Optional[int] = None) -> int:
+        """新建一章：领一个永不复用的编号。
+
+        order 为 None 时追加到显示顺序末尾；给了就把新编号插到那个位置（1-based，
+        越界按首/尾夹取）。插章只移动其它章的数组位置，不改任何编号。
+        """
         result: Dict = {}
 
         def _do(data: Dict) -> bool:
             no = data["next_chapter_no"]
             data["next_chapter_no"] = no + 1
-            data["chapter_nos"].append(no)
+            nos = data["chapter_nos"]
+            if order is None:
+                nos.append(no)
+            else:
+                nos.insert(min(max(int(order) - 1, 0), len(nos)), no)
             result["chapter_no"] = no
             return True
 

@@ -550,39 +550,11 @@ export const useNovelStore = create<NovelState>()(
             })
 
             const { projectApi } = await import('@/api/project.api')
-            const response = await projectApi.renameChapter(chapterId, title)
-
-            if (response.new_chapter_id && response.new_chapter_id !== chapterId) {
-              const newChapterId = response.new_chapter_id
-              set((s) => {
-                if (!s.currentNovel) return s
-                return {
-                  currentNovel: {
-                    ...s.currentNovel,
-                    chapters: s.currentNovel.chapters.map((ch) =>
-                      ch.id === chapterId ? { ...ch, id: newChapterId } : ch
-                    ),
-                  },
-                  currentChapter: s.currentChapter?.id === chapterId
-                    ? { ...s.currentChapter, id: newChapterId }
-                    : s.currentChapter,
-                  // 🔥 章节 id 变了（改标题即改文件名），tab 与脏账目的 key 必须同步替换，
-                  // 否则 tab 指向不存在的章节、未保存标记也再也清不掉
-                  openedChapterIds: s.openedChapterIds.map((id) =>
-                    id === chapterId ? newChapterId : id
-                  ),
-                  dirtyChapterIds: Object.fromEntries(
-                    Object.entries(s.dirtyChapterIds).map(([id, v]) => [
-                      id === chapterId ? newChapterId : id,
-                      v,
-                    ])
-                  ),
-                }
-              })
-              console.log('📖 章节已重命名', chapterId, '->', newChapterId, title)
-            } else {
-              console.log('📖 章节已重命名', title)
-            }
+            await projectApi.renameChapter(chapterId, title)
+            // 身份不随标题改变：不需要替换 tab / 脏账目 / chapters 里的 id。
+            // 旧实现在这里换 new_chapter_id 并连带改文件名，一次改名会让
+            // L1 索引与版本历史全部指向旧名，已提取的摘要被判成"从未提取"。
+            console.log('📖 章节已重命名', chapterId, title)
           } catch (error) {
             console.error('重命名章节失败:', error)
           }
