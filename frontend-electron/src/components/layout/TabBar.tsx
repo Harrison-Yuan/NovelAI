@@ -58,10 +58,9 @@ export function TabBar({
           } as any
         }
       >
-        <div
-          className="flex items-center gap-2 flex-1 min-w-0 pl-1"
-          style={{ WebkitAppRegion: 'no-drag' } as any}
-        >
+        {/* 整条都是 flex-1，若在此加 no-drag 会把中部区域全部变成不可拖动，
+            no-drag 只加在真正可交互的控件上（WorkSwitcher 内部已处理） */}
+        <div className="flex items-center gap-2 flex-1 min-w-0 pl-1">
           {/* 作品切换下拉 */}
           <WorkSwitcher
             currentTitle={currentTitle}
