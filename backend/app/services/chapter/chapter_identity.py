@@ -1,0 +1,121 @@
+"""章节身份：chapter_no 是全系统唯一的章节主键。
+
+## 三条真源，一句话分工
+
+    身份  chapter_no        唯一权威。整数。
+    顺序  chapters.json     唯一权威（数组位置，见 chapter_manifest）
+    标题  chapter_*.md 的 H1 唯一权威
+    文件名 f(chapter_no, H1) 派生投影，只为在访达/外部编辑器里可读，
+                             永不当键、永不参与身份、坏了可重算
+
+## 不变量 I1：身份不可变，且不携带任何可编辑信息
+
+chapter_no 是正整数：创建即固定，删除后永不复用，绝不因改标题、改顺序、挪目录而改变。
+它的规范字符串形态是 `chapter_00035`（format_id 产生），**所有落盘的派生工件都用这个形态**
+（L1 索引、版本目录、Ln、Kuzu、faiss/bm25）。章节文件名带的那段标题 slug 不属于身份。
+
+## 为什么要立这条
+
+章节的下游工件全都以"章节标识"为键。过去这个键里混进了**标题**和**顺序**两种可变量，
+于是改一次标题或插一次章，下游一次性全部失配：已有摘要被判成从未提取、版本历史成孤儿、
+图谱区间查询静默查空（Kuzu 里 `start_chapter <= $chapter_id` 是字典序比较，
+标识一换格式就全盘错乱）。把身份收敛成不携带任何可编辑信息的整数，
+"失配"这一整类故障就没有了寄主。
+
+## 不做兼容
+
+本模块只认规范形态与"派生文件名"这一种输入。历史数据由一次性迁移脚本改写成型，
+迁移后不留读取旧格式的旁路 —— 两条线必然漂移，那正是当前系统三套身份混用的由来。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Optional, Union
+
+# 身份前缀与最小零填充宽度。宽度纯属排版（超过 99999 自然进位），解析端不依赖它。
+CHAPTER_PREFIX = "chapter"
+MIN_WIDTH = 5
+
+MIN_CHAPTER_NO = 1
+
+# 文件名里章节标题 slug 的最大长度：够认出一章，又不至于造出超长文件名（跨平台路径长度友好）
+MAX_SLUG_LEN = 40
+
+_STRICT_ID_RE = re.compile(rf"^{CHAPTER_PREFIX}_(0*(\d+))$")
+# 派生文件名：chapter_<编号>[_<标题slug>]。slug 段允许任意字符（含数字），
+# 因为标题本身就可能是"35秒之后" —— 只认第一段数字为身份，其余整体视为展示文本。
+_FILE_RE = re.compile(rf"^{CHAPTER_PREFIX}_(0*(\d+))(?:_(.*))?$")
+
+_ILLEGAL_SLUG_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+class InvalidChapterId(ValueError):
+    """传入的东西不是一个章节标识。抛出来而不是返回 None：调用方用它做入口校验收口。"""
+
+
+def is_valid_chapter_no(chapter_no: object) -> bool:
+    return type(chapter_no) is int and chapter_no >= MIN_CHAPTER_NO
+
+
+def format_id(chapter_no: int) -> str:
+    """chapter_no -> 规范标识 `chapter_00035`。
+
+    非法输入必须硬失败。静默兜底会让调用方把"解析失败"当成"第 0 章"，
+    而第 0 章在映射表里会跟别的失败条目塌成同一个键 —— 这类静默串号比崩溃贵得多。
+    """
+    if not is_valid_chapter_no(chapter_no):
+        raise InvalidChapterId(f"非法章节号: {chapter_no!r}（必须是 >= {MIN_CHAPTER_NO} 的整数）")
+    return f"{CHAPTER_PREFIX}_{chapter_no:0{MIN_WIDTH}d}"
+
+
+def parse_id(text: str) -> Optional[int]:
+    """严格解析规范标识（`chapter_00035`）。带标题 slug 的文件名不是标识，返回 None。"""
+    if type(text) is not str:
+        return None
+    m = _STRICT_ID_RE.match(text.strip())
+    if not m:
+        return None
+    no = int(m.group(2))
+    return no if no >= MIN_CHAPTER_NO else None
+
+
+def slugify_title(title: str) -> str:
+    """标题 -> 文件名里那段可读 slug（纯函数，同一输入永远得到同一输出）。
+
+    这是"派生投影"的含义：任何一处对不上，用 scan + rename 重算即可修复，
+    不需要迁移、不需要兼容读、不会让任何下游失配。
+    """
+    text = _ILLEGAL_SLUG_RE.sub("", (title or "").strip())
+    text = re.sub(r"\s+", "_", text)
+    # 首尾的点与空格在 Windows 上会被静默吞掉，留着就是一颗雷
+    # 文件名永远以 `chapter_<编号>_` 打头，不可能撞上 Windows 保留设备名，无需额外前缀
+    return text[:MAX_SLUG_LEN].strip("._ ")
+
+
+def display_file_name(chapter_no: int, title: str = "") -> str:
+    """派生章节文件名：`chapter_00035_开局.md`；标题为空或净化后为空时退化为 `chapter_00035.md`。
+
+    编号唯一 ⇒ 文件名必然唯一，slug 撞不撞都无所谓，所以这里不需要去重逻辑。
+    """
+    slug = slugify_title(title)
+    base = format_id(chapter_no)
+    return f"{base}_{slug}.md" if slug else f"{base}.md"
+
+
+def chapter_no_from_file_name(name: Union[str, Path]) -> Optional[int]:
+    """从章节文件名（含历史带 slug 的形态）取回 chapter_no。
+
+    全系统只允许这一处从文件名反解身份。它是"投影 -> 真值"的还原函数，
+    不是第二套身份来源：拿到整数之后，任何路径拼接一律走 format_id，
+    绝不允许把文件名里的 slug 继续往下游传。
+    """
+    stem = name.stem if isinstance(name, Path) else Path(str(name)).name
+    if stem.endswith(".md"):
+        stem = stem[: -len(".md")]
+    m = _FILE_RE.match(stem.strip())
+    if not m:
+        return None
+    no = int(m.group(2))
+    return no if no >= MIN_CHAPTER_NO else None

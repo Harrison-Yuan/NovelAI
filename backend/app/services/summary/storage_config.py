@@ -226,6 +226,15 @@ class StorageConfig:
         return versions_dir
 
     @staticmethod
+    def get_chapters_manifest_path(project_path: Path) -> Path:
+        """章节清单文件路径（顺序与标题缓存的唯一事实源）
+
+        路径：{project_path}/.novelai/chapters.json
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        return storage_dir / "chapters.json"
+
+    @staticmethod
     def get_agent_results_dir(project_path: Path) -> Path:
         """获取 Agent 中间结果存储目录
         
