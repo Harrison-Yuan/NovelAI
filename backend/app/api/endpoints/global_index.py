@@ -444,43 +444,30 @@ async def _build_index_task(
             "total": 0
         }
         
-        # 1. 从本地文件系统加载章节
-        chapters_dir = path / "chapters"
-        if not chapters_dir.exists():
-            raise ValueError(f"章节目录不存在: {chapters_dir}")
-        
-        logger.info(f"📂 章节目录: {chapters_dir}")
-        
-        # 读取所有章节文件
+        # 1. 加载章节：身份与顺序一律走唯一真源（l1_coverage / ChapterIndex），这里只补正文。
+        #    原先这是全仓第四遍重实现"从文件名解析 order/title"，而且把文件名 stem 当身份
+        #    写进 L1 的 metadata.chapter_id —— 于是 L1 文件名跟着标题走，
+        #    改一次标题，已提取的摘要立刻变成"从未提取"。
+        from app.services.summary.l1_coverage import list_chapter_files
+
         chapters = []
-        for chapter_file in sorted(chapters_dir.glob("chapter_*.md")):
+        for ch in list_chapter_files(path):
             try:
-                with open(chapter_file, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                
-                # 解析文件名: chapter_001_标题.md
-                filename = chapter_file.stem
-                parts = filename.split('_', 2)
-                if len(parts) >= 2:
-                    order = int(parts[1])
-                    title = parts[2] if len(parts) > 2 else f"第{order}章"
-                    
-                    chapters.append({
-                        "id": filename,
-                        "title": title,
-                        "content": content,
-                        "order": order
-                    })
+                chapters.append(
+                    {
+                        "id": ch["id"],  # 规范章节标识 chapter_00035，不含标题
+                        "title": ch["title"],
+                        "content": ch["path"].read_text(encoding="utf-8"),
+                        "order": ch["order"],
+                    }
+                )
             except Exception as e:
-                logger.warning(f"读取章节文件失败: {chapter_file}, 错误: {e}")
+                logger.warning(f"读取章节文件失败: {ch['path']}, 错误: {e}")
                 continue
-        
+
         if not chapters:
-            raise ValueError(f"没有找到章节文件。章节目录: {chapters_dir}")
-        
-        # 按顺序排序
-        chapters.sort(key=lambda x: x["order"])
-        
+            raise ValueError(f"没有找到章节文件。章节目录: {path / 'chapters'}")
+
         total_chapters = len(chapters)
         logger.info(f"📚 加载了 {total_chapters} 个章节")
         

@@ -1011,26 +1011,22 @@ async def import_txt_file(
                 "current": 0
             })
 
-            # === 阶段 3: 逐章保存（报告进度） ===
+            # === 阶段 3: 批量保存（一次领号、一次登记顺序表） ===
+            # 不在这里逐章 open/写：那会绕过 ChapterStore，导入完的作品在
+            # chapters.json 里一条都没有，只能等下次打开项目被 reconcile 补上。
             total_chapters = len(chapters_data)
-            for i, chapter in enumerate(chapters_data):
-                chapter_file = project_path / "chapters" / f"chapter_{i+1:05d}.md"
-                chapter_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(chapter_file, 'w', encoding='utf-8') as f:
-                    f.write(f"# {chapter['title']}\n\n")
-                    f.write(chapter['content'])
+            entries = _store(project_path).create_many(
+                (ch["title"], ch["content"]) for ch in chapters_data
+            )
 
-                # 每保存一章或每 5% 报告一次进度
-                progress = 15 + int((i + 1) / total_chapters * 70)
-                if (i + 1) % max(1, total_chapters // 20) == 0 or i + 1 == total_chapters:
-                    yield await _sse_event({
-                        "type": "progress",
-                        "phase": "saving_chapters",
-                        "progress": progress,
-                        "message": f"正在保存章节 ({i+1}/{total_chapters})...",
-                        "total": total_chapters,
-                        "current": i + 1
-                    })
+            yield await _sse_event({
+                "type": "progress",
+                "phase": "saving_chapters",
+                "progress": 85,
+                "message": f"章节已保存 ({total_chapters}/{total_chapters})...",
+                "total": total_chapters,
+                "current": total_chapters
+            })
 
             # === 阶段 4: 更新元数据 ===
             yield await _sse_event({
@@ -1040,7 +1036,7 @@ async def import_txt_file(
                 "message": "正在更新项目配置..."
             })
 
-            total_words = sum(ch.get("length", 0) for ch in chapters_data)
+            total_words = sum(e.word_count for e in entries)
             ProjectManager._update_project_metadata(project_path, {
                 "chapter_count": total_chapters,
                 "word_count": total_words,

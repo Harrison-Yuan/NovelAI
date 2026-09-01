@@ -147,6 +147,43 @@ def test_save_backs_up_previous_version(tmp_path):
     assert entry.word_count == count_words("第二版正文")
 
 
+# ==================== create_many（导入整本） ====================
+
+
+def test_create_many_orders_and_registers_all(tmp_path):
+    entries = ChapterStore(tmp_path).create_many([("起势", "a"), ("转折", "bb")])
+
+    assert [e.chapter_no for e in entries] == [1, 2]
+    assert [e.path.name for e in entries] == ["chapter_00001_起势.md", "chapter_00002_转折.md"]
+    assert ChapterManifest(tmp_path).chapter_nos() == [1, 2]
+
+
+def test_create_many_continues_after_existing_chapters(tmp_path):
+    seed(tmp_path, ["a"])
+
+    entries = ChapterStore(tmp_path).create_many([("b", "x"), ("c", "y")])
+
+    assert [e.chapter_no for e in entries] == [2, 3]
+    assert [e.order for e in ChapterIndex(tmp_path).entries()] == [1, 2, 3]
+
+
+def test_create_many_aborts_before_writing_half_a_book(tmp_path):
+    """撞名要在落盘之前就失败：导入到一半才发现冲突会留下半本书。"""
+    (tmp_path / "chapters").mkdir(parents=True)
+    (tmp_path / "chapters" / "chapter_00001_起势.md").write_text("占位", encoding="utf-8")
+
+    with pytest.raises(ChapterNameCollision):
+        ChapterStore(tmp_path).create_many([("起势", "a"), ("转折", "b")])
+
+    assert ChapterManifest(tmp_path).chapter_nos() == []
+    assert not (tmp_path / "chapters" / "chapter_00002_转折.md").exists()
+
+
+def test_create_many_with_nothing_is_a_noop(tmp_path):
+    assert ChapterStore(tmp_path).create_many([]) == []
+    assert not ChapterManifest(tmp_path).path.exists()
+
+
 # ==================== delete / move ====================
 
 

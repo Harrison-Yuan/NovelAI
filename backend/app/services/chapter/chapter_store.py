@@ -23,7 +23,7 @@ L1 索引、版本目录、图谱、向量全都按 chapter_id 寻址，改标�
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
@@ -107,6 +107,35 @@ class ChapterStore:
         self._atomic_write(target, render(title, content))
         logger.info(f"✅ 章节已创建: {target.name} (chapter_no={chapter_no})")
         return self._entry_or_raise(chapter_no)
+
+    def create_many(self, items) -> List[ChapterEntry]:
+        """批量建章（导入整本用）。一次领号、一次登记、逐章落盘。
+
+        先校验所有目标文件名再动手：导入到一半才发现撞名，会留下半本书。
+        items 是可迭代的 (title, content)。
+        """
+        plan = list(items)
+        if not plan:
+            return []
+
+        chapter_nos = self.manifest.allocate_many(len(plan))
+        targets = [
+            self.chapters_dir / display_file_name(no, title)
+            for no, (title, _) in zip(chapter_nos, plan)
+        ]
+        taken = [t for t in targets if t.exists()]
+        if taken:
+            for no in chapter_nos:
+                self.manifest.remove(no)
+            raise ChapterNameCollision(
+                f"导入目标已被占用（{len(taken)} 个），例: {[t.name for t in taken[:3]]}"
+            )
+
+        for no, (title, content), target in zip(chapter_nos, plan, targets):
+            self._atomic_write(target, render(title, content))
+
+        logger.info(f"✅ 批量建章完成: {len(plan)} 章（{format_id(chapter_nos[0])} 起）")
+        return [self._entry_or_raise(no) for no in chapter_nos]
 
     def save_content(
         self, chapter_no: int, content: str, force_version: bool = False

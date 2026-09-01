@@ -178,6 +178,28 @@ class ChapterManifest:
         self._mutate(_do)
         return result["chapter_no"]
 
+    def allocate_many(self, count: int) -> List[int]:
+        """一次性领 count 个连续编号并全部登记到末尾（批量导入用）。
+
+        逐章 allocate() 会把整张表重写 N 次：导入一部 2000 章的书就是 2000 次全量
+        写 + 2000 次加锁，属于自己造的 O(N²)。
+        """
+        if not isinstance(count, int) or count < 0:
+            raise ValueError(f"count 必须是非负整数: {count!r}")
+        allocated: List[int] = []
+
+        def _do(data: Dict) -> bool:
+            if count == 0:
+                return False
+            start = data["next_chapter_no"]
+            allocated.extend(range(start, start + count))
+            data["next_chapter_no"] = start + count
+            data["chapter_nos"].extend(allocated)
+            return True
+
+        self._mutate(_do)
+        return allocated
+
     def register(self, chapter_no: int, order: Optional[int] = None) -> bool:
         """登记一个已有编号（迁移、或扫描到磁盘上有而未登记的文件）。
 

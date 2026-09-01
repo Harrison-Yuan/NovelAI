@@ -373,31 +373,28 @@ exports/
                 auto_extract_conflicts=auto_extract_conflicts
             )
             
-            # 5. 保存章节文件
+            # 5. 保存章节文件（统一走 ChapterStore：领编号 + 投影命名 + 登记顺序表）
             logger.info(f"💾 保存{len(chapters)}章...")
-            
-            for i, chapter in enumerate(chapters, 1):
-                chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
-                
-                # 🔥 TXT 换行 → Markdown 段落
-                content = chapter['content']
-                from app.services.project.novel_splitter import normalize_txt_paragraphs
-                content = normalize_txt_paragraphs(content)
-                
-                with open(chapter_file, 'w', encoding='utf-8') as f:
-                    f.write(f"# {chapter['title']}\n\n")
-                    f.write(content)
-            
+
+            from app.services.chapter.chapter_store import ChapterStore
+            from app.services.project.novel_splitter import normalize_txt_paragraphs
+
+            entries = ChapterStore(target_path).create_many(
+                (chapter["title"], normalize_txt_paragraphs(chapter["content"]))
+                for chapter in chapters
+            )
+            total_words = sum(e.word_count for e in entries)
+
             # 6. 更新项目元数据
             ProjectManager._update_project_metadata(target_path, {
                 "chapter_count": len(chapters),
-                "word_count": len(content)
+                "word_count": total_words,
             })
-            
+
             logger.info(f"✅ TXT导入成功: {target_path}")
             logger.info(f"   - 章节数: {len(chapters)}")
-            logger.info(f"   - 总字数: {len(content)}")
-            logger.info(f"   - 平均章节长度: {len(content) // len(chapters) if chapters else 0}字")
+            logger.info(f"   - 总字数: {total_words}")
+            logger.info(f"   - 平均章节长度: {total_words // len(chapters) if chapters else 0}字")
             
             return True
         
@@ -443,22 +440,17 @@ exports/
                 logger.warning("⚠️  无章节列表，跳过导入")
                 return True
 
-            # 保存章节文件
-            for i, chapter in enumerate(chapters, 1):
-                chapter_file = target_path / "chapters" / f"chapter_{i:05d}.md"
-                chapter_file.parent.mkdir(parents=True, exist_ok=True)
+            # 保存章节文件（统一走 ChapterStore：领编号 + 投影命名 + 登记顺序表）
+            from app.services.chapter.chapter_store import ChapterStore
+            from app.services.project.novel_splitter import normalize_txt_paragraphs
 
-                # 🔥 TXT 换行 → Markdown 段落（安全幂等，已转换的不受影响）
-                content = chapter['content']
-                from app.services.project.novel_splitter import normalize_txt_paragraphs
-                content = normalize_txt_paragraphs(content)
+            entries = ChapterStore(target_path).create_many(
+                (chapter["title"], normalize_txt_paragraphs(chapter["content"]))
+                for chapter in chapters
+            )
 
-                with open(chapter_file, 'w', encoding='utf-8') as f:
-                    f.write(f"# {chapter['title']}\n\n")
-                    f.write(content)
-
-            # 更新元数据
-            total_words = sum(ch.get("length", 0) for ch in chapters)
+            # 更新元数据：字数按唯一口径现算，不用调用方带进来的 length
+            total_words = sum(e.word_count for e in entries)
             ProjectManager._update_project_metadata(target_path, {
                 "chapter_count": len(chapters),
                 "word_count": total_words,

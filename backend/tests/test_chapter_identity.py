@@ -137,6 +137,17 @@ def test_no_in_memory_copy_between_instances(tmp_path):
     assert m.chapter_nos() == [second, first]
 
 
+def test_allocate_many_is_a_single_batch(tmp_path):
+    """批量导入必须一次领号：逐章 allocate 会把整张表重写 N 次（O(N²)）。"""
+    m = ChapterManifest(tmp_path)
+    assert m.allocate_many(3) == [1, 2, 3]
+    assert m.chapter_nos() == [1, 2, 3]
+    assert m.allocate_many(0) == []
+    assert m.allocate() == 4
+    with pytest.raises(ValueError):
+        m.allocate_many(-1)
+
+
 def test_order_is_array_position(tmp_path):
     m = ChapterManifest(tmp_path)
     nos = [m.allocate() for _ in range(3)]
