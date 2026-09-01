@@ -431,25 +431,20 @@ async def _write_file_fn(
                 os.unlink(tmp_path)
             raise
 
-        # 🔥 章节标题同步：从写入内容中提取 # 标题并更新 ChapterRegistry
+        # 🔥 章节登记同步（upsert）：写入即登记，而不是"只刷新已有条目"
+        # 原实现调 update_chapter，而它在条目不存在时直接 return False —— 新写的章节
+        # 于是永远进不了映射表，按 order 取章节的工具全部报「章节不存在」，agent 在此中断。
+        # 且返回值被忽略后还无条件打"已同步"，把故障抹进日志。
         if "chapters/chapter_" in str(resolved):
             try:
-                title_match = re.match(r'^#\s+(.+)$', content.strip().split('\n')[0]) if content.strip() else None
-                if title_match:
-                    title = title_match.group(1).strip()
-                    from app.services.chapter import ChapterRegistry
-                    reg = ChapterRegistry(project_path)
-                    match = re.search(r'chapter_0*(\d+)', resolved.stem)
-                    if match:
-                        order = int(match.group(1))
-                        reg.update_chapter(order, {
-                            "title": title,
-                            "word_count": len(content.strip()),
-                            "has_content": True,
-                        })
-                        logger.info(f"📝 章节标题已同步到映射表: order={order}, title={title}")
+                from app.services.chapter.chapter_registry_builder import ChapterRegistryBuilder
+                synced = ChapterRegistryBuilder(project_path).sync_chapter_from_file(resolved)
+                if synced:
+                    logger.info(f"📝 章节已同步到映射表: {resolved.stem}")
+                else:
+                    logger.warning(f"⚠️ 章节未同步进映射表: {resolved.stem}（映射表与正文不一致）")
             except Exception as e:
-                logger.warning(f"⚠️ 章节标题同步失败（不影响写入）: {e}")
+                logger.warning(f"⚠️ 章节登记同步失败（不影响写入）: {e}")
 
         # 🔥 自动记账：章节写入后后台调度（fire-and-forget，不阻塞写入）
         try:
@@ -718,6 +713,16 @@ async def _apply_edit(
     msg += f"\n   文件大小: {len(original_content)} → {len(new_content)} 字"
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
+
+    # 🔥 章节登记同步：编辑后刷新映射表的标题/字数/时间（与 write_file 同一 upsert）
+    # 缺这一步会让 registry 的 word_count 落后于正文——正是"同一个事实多套口径"的来源。
+    if "chapters/chapter_" in str(resolved):
+        try:
+            from app.services.chapter.chapter_registry_builder import ChapterRegistryBuilder
+            if not ChapterRegistryBuilder(project_path).sync_chapter_from_file(resolved):
+                logger.warning(f"⚠️ 章节未同步进映射表: {resolved.stem}（映射表与正文不一致）")
+        except Exception as e:
+            logger.warning(f"⚠️ 章节登记同步失败（不影响编辑）: {e}")
 
     # 🔥 自动记账：章节编辑后后台调度（fire-and-forget，不阻塞编辑）
     try:

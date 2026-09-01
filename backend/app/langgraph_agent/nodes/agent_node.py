@@ -282,8 +282,9 @@ def _verify_chapter_files(files: list) -> list:
 def _build_tool_reflection(tool_name: str, error_text: str) -> str:
     """构建工具失败反思消息（对齐 trae-agent 的 REFLECTING 步骤）
 
-    以 ⚠️[reflection] 前缀标记，_build_conversation_history 会过滤该前缀，
-    反思只作用于当前工具循环，不污染跨轮对话历史。
+    以 ⚠️[reflection] 前缀标记，注入为 user 角色（见调用处注释）：
+    _build_conversation_history 只保留 user 的原始输入与 assistant 实质性回答，
+    因此反思只作用于当前工具循环，不污染跨轮对话历史。
     """
     first_line = (error_text or "").strip().split('\n')[0][:200]
     return (
@@ -781,12 +782,22 @@ async def agent_node(state: AgentState, runtime,
 
         except Exception as e:
             logger.error(f"LLM 调用失败: {e}")
-            # 🔥 透传 API 响应体（400 根因定位：孤儿 tool / 空 tool_call_id / 上下文超限）
-            if isinstance(e, httpx.HTTPStatusError):
-                logger.error(f"   API 响应: {(e.response.text or '')[:500]}")
-            await push_content(f"\n❌ 处理失败: {e}\n")
-            if event_log:
-                event_log.record_turn_end(status="failed", final_output=f"处理失败: {e}")
+            # 🔥 透传 API 响应体（400 根因定位：孤儿 tool / 空 tool_call_id / 上下文超限）。
+            # 单独兜底：这行曾用 e.response.text 直接取流式响应体，抛 ResponseNotRead
+            # 把整个 except 打断——用户提示、turn 收尾、failed 返回全被连带跳过，
+            # 外在表现是"任务安静地停在上一句阶段结论"。诊断可以失败，故障处理不行。
+            try:
+                if isinstance(e, httpx.HTTPStatusError):
+                    logger.error(f"   API 响应: {(e.response.text or '')[:500]}")
+            except Exception as diag_err:
+                logger.warning(f"   API 响应体不可读（不影响收尾）: {diag_err}")
+            # 收尾动作各自兜底，任一环失败都不能吞掉最终那次 status=failed 返回
+            try:
+                await push_content(f"\n❌ 处理失败: {e}\n")
+                if event_log:
+                    event_log.record_turn_end(status="failed", final_output=f"处理失败: {e}")
+            except Exception as inner:
+                logger.warning(f"⚠️ 失败收尾异常（已忽略）: {inner}")
             if _owns_ctx:
                 # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
                 set_current_event_log(None)
@@ -904,10 +915,16 @@ async def agent_node(state: AgentState, runtime,
 
                     # 🔥 工具失败反思（对齐 trae-agent REFLECTING 状态）：失败时注入
                     # 反思消息（失败原因 + 修正方向），引导下一轮 LLM 修正而非盲目重试。
-                    # 反思消息以 ⚠️[reflection] 前缀标记，构建历史时过滤，不污染跨轮上下文。
+                    # role=user：这是"对模型说的话"，不是模型自己说过的话。同文件另两处
+                    # 引导注入（截断引导、空转引导）都用 user，唯独这里曾用 assistant，
+                    # 于是反思成了消息链尾部的 assistant —— DeepSeek 会把它当作待续写的
+                    # 预填轮次。两次线上 400 的样本与此完全同构：有工具失败→注入 N 条
+                    # assistant→下一轮 400；无工具失败的对照样本无反思、无 400。
+                    # （400 响应体因上面那行取证代码崩溃而从未拿到，属强相关推断。）
+                    # ⚠️[reflection] 前缀保留：便于日志识别，且不进跨轮历史。
                     if isinstance(result, Exception) or result_text.startswith(("错误:", "工具执行异常")):
                         round_injections.append({
-                            "role": "assistant",
+                            "role": "user",
                             "content": _build_tool_reflection(tool_name, result_text),
                         })
 

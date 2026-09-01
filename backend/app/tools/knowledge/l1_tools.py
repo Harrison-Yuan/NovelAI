@@ -3,7 +3,14 @@
 from typing import Optional
 from pathlib import Path
 from app.services.project.project_context import project_context
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+from app.tools.base import (
+    Tool,
+    ToolParameter,
+    ToolResult,
+    ToolCategory,
+    ParameterType,
+    ErrorCode,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -83,7 +90,11 @@ async def extract_chapter_l1(
 
         project_path = project_context.get_project_path()
         if not project_path:
-            return ToolResult(success=False, error="未打开项目，无法提取 L1 数据")
+            return ToolResult(
+                success=False,
+                error="未打开项目，无法提取 L1 数据",
+                error_code=ErrorCode.PROJECT_CLOSED,
+            )
 
         # 1. 解析章节信息
         chapter_info = None
@@ -95,7 +106,13 @@ async def extract_chapter_l1(
 
         if not chapter_info:
             ref = f"order={chapter_order}" if chapter_order else f"id={chapter_id}"
-            return ToolResult(success=False, error=f"章节不存在: {ref}")
+            # 🔥 失败必须带错误码：裸 ToolResult(success=False) 会让 error_code 停在默认 OK，
+            # 日志于是打出「工具执行失败 … code=OK」，execute_tool 也拿不到 code_hint。
+            return ToolResult(
+                success=False,
+                error=f"章节不存在: {ref}",
+                error_code=ErrorCode.NOT_FOUND,
+            )
 
         cid = chapter_info["chapter_id"]
         order = chapter_info.get("order", 0)

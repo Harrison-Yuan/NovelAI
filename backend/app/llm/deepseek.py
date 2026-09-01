@@ -279,6 +279,17 @@ class DeepSeekProvider(LLMProvider):
                     headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
                 )
                 resp = await client.send(request, stream=True)
+                if resp.status_code >= 400:
+                    # 🔥 错误响应必须先 aread() 再抛。stream=True 的响应体是惰性的，
+                    # 直接 raise_for_status() 交出去的 HTTPStatusError.response 读不出正文
+                    # ——取 .text 会抛 ResponseNotRead，而 4xx 的原因偏偏只写在那段正文里
+                    # （invalid_parameter / 内容审查 / 上下文超限）。上层曾为"透传响应体
+                    # 定位 400"写的日志行正是被它击穿：证据与故障处理一起消失。
+                    # aread() 会把内容缓冲进内存，故随后关闭 client 也不影响下游读取。
+                    try:
+                        await resp.aread()
+                    except Exception as read_err:
+                        logger.warning(f"⚠️ 读取错误响应体失败（仅影响取证）: {read_err}")
                 resp.raise_for_status()
                 return client, resp
             except Exception:

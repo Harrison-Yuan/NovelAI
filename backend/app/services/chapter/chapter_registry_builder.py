@@ -253,6 +253,38 @@ class ChapterRegistryBuilder:
                 "total_chapters": 0
             }
     
+    def sync_chapter_from_file(self, file_path: Path) -> bool:
+        """把单个章节文件同步进映射表：缺条目则登记，有条目则刷新（upsert）。
+
+        🔥 为什么必须是 upsert 而不是 update：ChapterRegistry.update_chapter 在
+        条目不存在时只会 return False（不创建）。章节第一次由 write_file 落盘时
+        映射表里还没有它，于是"同步"静默失败、这一章始终不在 registry 里，
+        随后所有按 order 取章节的工具（extract_chapter_l1 / deslop_chapter /
+        update_story_state）一律报「章节不存在: order=N」，agent 任务在那一轮中断。
+        实测两次复现，且 registry 条目要等到后续一次全量提取才被补上（晚 7 分钟）。
+
+        Returns:
+            是否同步成功（调用方必须判返回值——忽略它会打出假的"已同步"日志）
+        """
+        info = self._extract_chapter_info(file_path)
+        if not info:
+            logger.warning(f"⚠️ 无法从文件提取章节信息，映射表未同步: {file_path}")
+            return False
+
+        order = info["order"]
+        # 🔥 文件名解析不出序号时 _extract_chapter_info 会把 order 兜底成 0：
+        # 直接登记会让所有这类文件塌进同一个 "0" 条目（互相覆盖、且按真实 order 永远查不到）。
+        # 与 l1_coverage.list_chapter_files 同一立场——解析不出序号的文件不认作章节。
+        if order <= 0:
+            logger.warning(f"⚠️ 文件名无有效章节序号，映射表未同步: {file_path.name}")
+            return False
+
+        if self.registry.chapter_exists(order):
+            # created_at 不覆盖：它是章节的真实创建时间，只登记一次
+            updates = {k: v for k, v in info.items() if k not in ("order", "created_at")}
+            return self.registry.update_chapter(order, updates)
+        return self.registry.add_chapter(info)
+
     def _extract_chapter_info(self, file_path: Path, assigned_order: int = None) -> Optional[Dict]:
         """从章节文件提取信息
         
