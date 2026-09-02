@@ -2,15 +2,17 @@
 设定管理 API 端点
 
 数据源：世界圣经（world_bible/worldbuilding.json）的 concepts —— 与前端
-世界圣经面板共用同一份数据（方案A收敛：原 SQLite 概念库 WorldbuildingDB 退役）。
+设定面板共用同一份数据（原 SQLite 概念库 WorldbuildingDB 已退役）。
 
-包含：设定 CRUD + 世界观 rebuild 功能
+这里只有设定 CRUD。以前还有一个 POST /worldbuilding/rebuild：把 L1 concepts
+绕过用户直接 append 进设定库，与"候选 → 采纳"是两条并行的写入线，已删除
+（见 app/api/endpoints/bible_candidates.py）。
 """
 
 import uuid as uuid_lib
-from typing import Optional, Dict
+from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.logging_config import get_logger
@@ -46,19 +48,6 @@ class SettingUpdate(BaseModel):
     content: Optional[str] = None
 
 
-# ==================== 状态跟踪 ====================
-
-_rebuild_status: Dict[str, Dict] = {}
-
-def _set_rebuild_status(project_path, status: str, message: str):
-    from datetime import datetime
-    _rebuild_status[str(project_path)] = {
-        "status": status,
-        "message": message,
-        "updated_at": datetime.now().isoformat()
-    }
-
-
 # ==================== 世界圣经数据源辅助 ====================
 
 DEFAULT_CATEGORIES = ["世界观设定", "系统设定", "其他"]
@@ -78,15 +67,14 @@ def _short_uuid() -> str:
 
 
 def _concept_to_dict(c: Concept) -> dict:
-    """Concept → dict（兼容原 SQLite concepts 字段）"""
-    props = c.properties or {}
+    """Concept → dict（前端设定面板的字段）"""
     return {
         "id": c.id,
         "name": c.name,
         "category": c.category,
         "description": c.description,
-        "importance": props.get("importance", 5),
-        "source_chapters": props.get("source_chapters", []),
+        "importance": c.importance,
+        "source_chapters": c.origin_chapters,
     }
 
 
@@ -237,7 +225,6 @@ async def create_setting(setting: SettingCreate):
             name=setting.name,
             category=setting.category_id or "其他",
             description=setting.content or "",
-            properties={"importance": 5},
         )
         wb.worldbuilding.concepts.append(concept)
         wb.save_module("worldbuilding")
@@ -299,44 +286,3 @@ async def delete_setting(setting_id: str):
     except Exception as e:
         logger.error(f"删除设定失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-# ==================== 世界观重建 API ====================
-
-@router.post("/worldbuilding/rebuild")
-async def rebuild_worldbuilding(background_tasks: BackgroundTasks):
-    """重建世界观设定（从L1聚合并LLM整合，合并进世界圣经 concepts），后台执行"""
-    if not project_context.is_project_open():
-        raise HTTPException(status_code=400, detail="没有打开的项目")
-
-    project_path = project_context.get_project_path()
-    _set_rebuild_status(project_path, "running", "正在重建世界观设定...")
-
-    def do_rebuild():
-        import asyncio
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding as rebuild
-                result = loop.run_until_complete(rebuild(project_path))
-                _set_rebuild_status(project_path, "completed", f"重建完成，共 {result} 个concepts")
-            finally:
-                loop.close()
-        except Exception as e:
-            logger.error(f"重建失败: {e}", exc_info=True)
-            _set_rebuild_status(project_path, "failed", f"重建失败: {str(e)}")
-
-    background_tasks.add_task(do_rebuild)
-    return {"success": True, "message": "重建任务已启动", "status_url": "/api/worldbuilding/status"}
-
-
-@router.get("/worldbuilding/status")
-async def get_rebuild_status():
-    """获取重建状态"""
-    if not project_context.is_project_open():
-        raise HTTPException(status_code=400, detail="没有打开的项目")
-
-    project_path = str(project_context.get_project_path())
-    status = _rebuild_status.get(project_path, {"status": "idle", "message": "未开始重建"})
-    return {"success": True, **status}

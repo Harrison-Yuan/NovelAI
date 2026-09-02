@@ -30,7 +30,8 @@ MODULES = [
     "app.services.summary.unified_index_extractor",
     "app.services.summary.storage_config",
     "app.services.knowledge_graph.kuzu_client",
-    "app.services.worldbuilding.aggregator",
+    "app.services.worldbuilding.md_generator",
+    "app.services.world_bible.candidates",
     "app.services.character_state_service",
     "app.services.project.project_manager",
     "app.services.project.project_context",
@@ -43,6 +44,7 @@ MODULES = [
     "app.api.endpoints.graph_relationships",
     "app.api.endpoints.project",
     "app.api.endpoints.global_index",
+    "app.api.endpoints.bible_candidates",
     "app.langgraph_agent.tool_runner",
     "app.prompt_registry.providers.builtin",
 ]
@@ -72,12 +74,14 @@ def test_no_dangling_reference_to_deleted_chapter_registry():
             importlib.import_module(name)
 
 
-def test_no_dangling_reference_to_deleted_retrieval_channels():
-    """三条静默失效的检索通道，不许被重新接回来（除非先证明它写得进、读得出）。
+def test_no_dangling_reference_to_retired_channels():
+    """已退役的通道，不许被重新接回来（除非先证明它写得进、读得出）。
 
+    检索侧三条静默失效的通道：
     - 整章 faiss 向量索引：唯一写入方法零调用方，索引永远是空的
     - BM25 关键词检索：零 importer，落盘还写成进程相对路径
     - L1 实体向量库：有写入方，但喂的形态与索引器读的键不匹配，added 恒为 0
+    写入侧两条：L1 提取完直接 append 进用户设定库，与"候选 → 采纳"并行双线。
     """
     gone = [
         "app.services.search.faiss_local_search",
@@ -91,6 +95,10 @@ def test_no_dangling_reference_to_deleted_retrieval_channels():
         "app.tools.atomic.search_tool",
         "app.services.knowledge_graph.gardener_agent",
         "app.services.knowledge_graph.gardener_scheduler",
+        # 绕过用户直接往世界圣经 append 的自动写入线：圣经是用户资产，
+        # 派生数据只能走"候选 → 采纳"（app/services/world_bible/candidates.py）
+        "app.services.worldbuilding.aggregator",
+        "app.services.worldbuilding.llm_integrator",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):

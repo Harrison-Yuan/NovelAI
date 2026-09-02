@@ -413,6 +413,7 @@ word_count_tool = Tool(
 | LanceDB / FAISS / embedding | 当前**没有任何向量检索**。三条通道都已删除，见下一行 |
 | 整章正文 FAISS 向量索引 | `faiss_local_search.py` + `vector_reader.py` 已删除：唯一写入方法 `add_or_update_content` 全仓零调用方，索引永远是空的，而读通道注册成了 agent 工具，每次搜索都静默降级成关键词匹配。章节正文检索现在是显式的关键词匹配（`novel_services/query/chapter_search.py`），不再冒"语义搜索"之名 |
 | L1 实体/事件向量库 | `l1_entity_vector_store.py` + `embedding_service.py` + `openai_embedding_service.py` + 工具 `search_entities_events` 已删除。它**有**写入方（提取器每章都调），但喂进去的是 `atomic_unit`，而索引函数读的是顶层 `events/entities/relations` —— 键不存在，`added` 恒为 0，`_save_all()` 永不触发。实测旁证：`{USER_DATA_DIR}/index/faiss/` 下只有旧命名的 `l1_entities.db`，从未出现过按作品分片的 `l1_entities_<work>.db`。一个从没写过数据的东西挂着工具名，就是在教模型"这本书里没有相关实体" |
+| L1 提取后自动写入世界圣经 | `ConceptAggregator` / `llm_integrator.rebuild_worldbuilding()` / `POST /worldbuilding/rebuild` / 前端"从素材刷新设定"已删除。圣经是**用户资产**，提取是派生缓存，两者之间只有"候选 → 用户采纳"一条线（`app/services/world_bible/candidates.py`，不变量 N1/N2/N3 见 [`data-sources.md`](./data-sources.md) §十三）。这条线上还埋着一个静默失效：`aggregator.deduplicate()` 读 `source_chapter`，写入方给的是 `source_chapters`，出处章节从来没合并成功 |
 
 ---
 

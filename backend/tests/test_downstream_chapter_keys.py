@@ -156,10 +156,10 @@ def test_ln_builder_range_from_metadata_not_unit_id_regex():
     assert "parse_id" in src
 
 
-def test_worldbuilding_aggregator_skips_units_without_canonical_id(tmp_path, monkeypatch):
-    """世界观聚合不再从文件名兜底反推章节"""
+def test_bible_candidates_skip_units_without_canonical_id(tmp_path, monkeypatch):
+    """候选聚合不从文件名兜底反推章节"""
     from app.services.summary.storage_config import StorageConfig
-    from app.services.worldbuilding.aggregator import ConceptAggregator
+    from app.services.world_bible.candidates import collect_candidates
 
     l1_dir = StorageConfig.get_l1_index_dir(tmp_path)
     (l1_dir / "chapter_00007.json").write_text(
@@ -172,11 +172,10 @@ def test_worldbuilding_aggregator_skips_units_without_canonical_id(tmp_path, mon
         json.dumps({"tree_data": {"concepts": [{"name": "禁地", "importance": 9}]}}),
         encoding="utf-8",
     )
+    concepts = collect_candidates(tmp_path, kind="concepts")
 
-    concepts = ConceptAggregator(tmp_path).collect_all_concepts()
-
-    assert [c["name"] for c in concepts] == ["灵脉"]
-    assert concepts[0]["source_chapters"] == [7]
+    assert [c.name for c in concepts] == ["灵脉"]
+    assert concepts[0].origin_chapters == [7]
 
 
 # ==================== helpers ====================

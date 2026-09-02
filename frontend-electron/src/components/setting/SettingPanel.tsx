@@ -482,10 +482,9 @@ export function SettingPanel(_props: SettingPanelProps) {
               onClick={async () => {
                 try {
                   setRebuilding(true)
-                  const { rebuildWorldbuilding } = await import('@/api/setting.api')
-                  await rebuildWorldbuilding()
-                  toast.success('刷新任务已启动，请稍后刷新查看结果')
-                  // 加载数据
+                  // 重新拉取列表。以前这里先调了一次 POST /worldbuilding/rebuild：
+                  // 后端会把 L1 提取出的概念绕过用户直接写进设定库，
+                  // 现在派生数据只能作为候选等用户采纳（面板顶部的候选区）。
                   const { getSettingCategories, getSettings } = await import('@/api/setting.api')
                   const cats = await getSettingCategories()
                   setCategories(cats.map((c: any) => ({ id: c.id, name: c.name, order: c.order })))
@@ -508,7 +507,7 @@ export function SettingPanel(_props: SettingPanelProps) {
               disabled={rebuilding}
             >
               <RefreshCw className={`w-3 h-3 mr-1 ${rebuilding ? 'animate-spin' : ''}`} />
-              {rebuilding ? '刷新中...' : '从素材刷新设定'}
+              {rebuilding ? '刷新中...' : '刷新设定列表'}
             </Button>
             <p className="text-xs text-ink-secondary text-center flex items-center justify-center gap-1">
               <Lightbulb className="h-3 w-3" />

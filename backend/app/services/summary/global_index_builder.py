@@ -150,30 +150,10 @@ class GlobalIndexBuilder:
             logger.info(f"Phase 2: L2 层聚合 (每{arc_size}章→1弧)")
             logger.info(f"{'='*60}")
             
-            # 🔥 L1完成后自动触发Worldbuilding重建（后台非阻塞）
-            logger.info(f"\n🌍 L1完成，后台启动世界观设定构建...")
-            import threading
-            def build_worldbuilding_async():
-                import asyncio
-                try:
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
-                    try:
-                        from app.services.worldbuilding.llm_integrator import rebuild_worldbuilding
-                        loop.run_until_complete(rebuild_worldbuilding(self.project_path))
-                        logger.info(f"✅ 世界观设定构建完成")
-                    finally:
-                        loop.close()
-                except Exception as e:
-                    logger.warning(f"⚠️ 世界观设定构建失败（不影响主流程）: {e}")
-            
-            threading.Thread(target=build_worldbuilding_async, daemon=True).start()
-            
-            # 以前这里还有一句 from app.services.world_bible import WorldBibleSyncService
-            # + wb_sync.finalize_style()：那个类和那个方法都不存在，ImportError 被下面的
-            # except 吞成一条 warning，"填充 World Bible"从未发生过。
-            # 圣经的内容改由"候选 → 用户采纳"填（app/services/bible/bible_candidates.py），
-            # 提取阶段不再自作主张写用户资产。
+            # 提取阶段到此为止，不再往世界圣经里写任何东西。
+            # 以前这里会起一个后台线程跑 rebuild_worldbuilding()，把 L1 concepts
+            # 直接 append 进用户的设定库；圣经是用户资产，派生数据只能作为
+            # "候选"等用户采纳（app/services/world_bible/candidates.py）。
             
             # 🔥 Phase 2-n: 使用递归聚合构建所有高层级
             logger.info(f"\n{'='*60}")

@@ -46,6 +46,7 @@
 - 由 `extract_chapter_l1` 工具按需提取（一次 LLM 调用 + 5 个并行后处理步骤）
 - 读取门面：`app/novel_services/data/l1_reader.py`
 - 存储门面：`app/services/summary/l1_index_store.py`
+- 下游消费：故事状态账本（§四）、圣经候选聚合（§十三）
 - **不存在时直接读原文**；禁止因为 L1 缺失就编造摘要
 
 ## 三、Ln 递归聚合索引（派生，可选）
@@ -203,7 +204,7 @@ GET/工具 search_chapters(query, limit)
 > `CHARACTER_INDEX_DIR` / `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` /
 > `OUTLINE_INDEX_DIR` / `CACHE_DIR` / `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR`
 > 全仓零消费者或随所属模块一起消失，只在启动时凭空 mkdir 空目录。
-> 角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十三），
+> 角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十四），
 > 全局用户目录里不另建一套。
 > 若 `{USER_DATA_DIR}/index/` 还留着（`faiss/`、`bm25/` 等），是这些删除留下的孤儿，可直接删。
 
@@ -217,7 +218,52 @@ GET/工具 search_chapters(query, limit)
 - 写入方：`app/services/summary/unified_index_extractor.py`、`ln_recursive_builder.py`
 - 图查询端点：`app/api/endpoints/graph_relationships.py`、`character_relationships.py`
 
-## 十三、创作规划与配置（用户维护）
+## 十三、世界圣经（用户资产）与 L1 候选
+
+```
+{project_path}/.novelai/world_bible/characters.json        # 角色
+{project_path}/.novelai/world_bible/worldbuilding.json     # 设定（含地点/组织/概念）
+{project_path}/.novelai/world_bible/conflicts.json         # 矛盾
+{project_path}/.novelai/world_bible/foreshadowing.json     # 伏笔
+{project_path}/.novelai/world_bible/outline.json           # 大纲
+{project_path}/.novelai/world_bible/candidates_ignored.json # 用户"不要这条"的名单
+{project_path}/.novelai/world_bible/.history/               # 每次保存前的一份备份
+```
+
+- 存储：`app/services/world_bible/storage.py`；门面：`manager.py::WorldBible`
+- **圣经是用户资产**：条目只有两个来源——用户手填，或用户点"采纳"把 L1 候选写进来
+- L1 是派生缓存，永远不覆盖圣经（`app/services/world_bible/candidates.py`）
+
+### 候选（candidate）的三个不变量
+
+| 编号 | 内容 | 谁钉住它 |
+|---|---|---|
+| N1 | 派生永不覆盖手填：命中同名条目只补 `origin_chapters` | `test_adopt_never_overwrites_hand_filled_fields` |
+| N2 | 候选不落盘：每次从 `l1_index` 现算，目录里只存已采纳条目 + 忽略名单 | `test_candidates_are_never_persisted` |
+| N3 | 每条候选带 `origin_chapters`（不可变 chapter_no），面板"提及章节"就是它 | `test_character_candidate_merges_chapters_and_keeps_latest_state` |
+
+### L1 字段 → 候选 kind → 圣经条目
+
+| kind | L1 来源 | 采纳写入 |
+|---|---|---|
+| `characters` | `story_state.characters[{name,status,aliases}]` | `Character(description=最新 status, origin_chapters)` |
+| `concepts` | `tree_data.concepts[{name,category,description,importance}]` | `Concept(...)` → 设定面板 |
+| `conflicts` | `tree_data.conflicts[{type,desc,participants,status}]` | `Conflict(...)`，type/status 走枚举映射表 |
+| `foreshadowing` | `story_state.foreshadowing[{description,status}]` | `Foreshadowing(planted_at=首现章)` |
+
+`story_state` 的 locations / items / organizations 与 `tree_data.open_loops` **不进候选**：
+它们是状态跟踪与章内悬念，不是世界观设定，塞进设定面板只会与 concepts 撞车。
+
+HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ignore,restore}`
+
+> 曾经有第二条写入线：L1 提取完起后台线程跑 `rebuild_worldbuilding()`，
+> 把聚合出的 concepts 直接 append 进设定库（前端"从素材刷新设定"按钮）。
+> 它与"候选 → 采纳"语义冲突（绕过用户写用户资产），
+> 连同 `ConceptAggregator` / `llm_integrator.py` / `POST /worldbuilding/rebuild` 一起删除。
+> 顺带修掉的是：那条线上 `aggregator.deduplicate()` 读的是 `source_chapter`
+> 而写入方给的是 `source_chapters`，出处章节从来没合并成功过。
+
+## 十四、创作规划与配置（用户维护）
 
 ```
 {project_path}/.novelai/creation/outline.json     # 创作大纲
@@ -225,11 +271,10 @@ GET/工具 search_chapters(query, limit)
 {project_path}/.novelai/config/settings.json      # 项目设置
 {project_path}/.novelai/outline/                  # 大纲结构
 {project_path}/.novelai/characters/               # 人物设定
-{project_path}/.novelai/worldbuilding.md          # 世界观汇总
-{project_path}/.novelai/worldbuilding/            # 世界观分层结构
+{project_path}/.novelai/worldbuilding.md          # 设定面板的 MD 视图
 ```
 
-## 十四、SQLite（系统级）
+## 十五、SQLite（系统级）
 
 ```
 {USER_DATA_DIR}/novelai.db
@@ -244,7 +289,7 @@ GET/工具 search_chapters(query, limit)
 - ❌ 索引数据存储
 - ❌ Agent 会话状态（已由事件流承载）
 
-## 十五、运行日志（诊断产物）
+## 十六、运行日志（诊断产物）
 
 ```
 {USER_DATA_DIR}/logs/app_{date}.log       # INFO，每天轮转、留 30 天、旧的压成 zip

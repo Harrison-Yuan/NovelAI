@@ -9,6 +9,7 @@ from app.api.endpoints import (
     name_generator, settings, graph_relationships, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
+    bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
     community,  # 📢 圈子（创作者社区：交流/反馈/建议）
 )
 
@@ -50,6 +51,8 @@ api_router.include_router(worldbuilding.router, prefix="/worldbuilding", tags=["
 api_router.include_router(outline.router, prefix="/outline", tags=["world-bible-outline"])
 # 大纲模板导入（越风模板等外部来源），与 outline 共用 /outline 前缀
 api_router.include_router(outline_import.router, prefix="/outline", tags=["world-bible-outline"])
+# 📚 L1 → 圣经候选：候选列表 + 采纳 / 忽略（前端四个面板的候选区都走这里）
+api_router.include_router(bible_candidates.router, prefix="/bible", tags=["world-bible-candidates"])
 
 # 📢 圈子（创作者社区）
 api_router.include_router(community.router, prefix="/community", tags=["community"])

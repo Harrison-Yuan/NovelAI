@@ -1,11 +1,12 @@
 """
 世界圣经数据模型
 
-与 L1 提取字段统一，支持用户手动维护和 L1 自动同步
+圣经是**用户资产**：条目只由用户手填或由用户"采纳候选"产生，
+提取链路永远不直接写它（见 app/services/world_bible/candidates.py）。
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -14,8 +15,9 @@ from enum import Enum
 
 class DataSource(str, Enum):
     """数据来源"""
-    USER = "user"           # 用户手动创建
-    AGENT = "agent"         # Agent 生成
+    USER = "user"                   # 用户手动创建
+    AGENT = "agent"                 # Agent 生成
+    L1_EXTRACTED = "l1_extracted"   # 由 L1 提取候选经用户采纳写入
 
 
 class EntityType(str, Enum):
@@ -66,17 +68,6 @@ class WorldBibleMeta(BaseModel):
     version: str = Field(default="1.0.0", description="数据版本")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    last_sync_at: Optional[datetime] = Field(default=None, description="最后同步时间")
-    
-    sync_status: Dict[str, Optional[datetime]] = Field(
-        default_factory=dict,
-        description="各模块同步状态"
-    )
-    
-    stats: Dict[str, int] = Field(
-        default_factory=dict,
-        description="统计信息"
-    )
 
 
 # ==================== Outline 大纲 ====================
@@ -247,8 +238,10 @@ class Character(BaseModel):
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    synced_from_l1: bool = Field(default=False, description="是否从L1同步")
-    l1_sync_at: Optional[datetime] = Field(default=None, description="L1同步时间")
+    origin_chapters: List[int] = Field(
+        default_factory=list,
+        description="出处章节（不可变 chapter_no）。采纳候选时写入，面板的「提及章节」就是它"
+    )
 
 
 class Characters(BaseModel):
@@ -309,8 +302,10 @@ class Conflict(BaseModel):
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    synced_from_l1: bool = Field(default=False, description="是否从L1同步")
-    l1_sync_at: Optional[datetime] = Field(default=None, description="L1同步时间")
+    origin_chapters: List[int] = Field(
+        default_factory=list,
+        description="出处章节（不可变 chapter_no）"
+    )
 
 
 class Conflicts(BaseModel):
@@ -362,8 +357,10 @@ class Foreshadowing(BaseModel):
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    synced_from_l1: bool = Field(default=False, description="是否从L1同步")
-    l1_sync_at: Optional[datetime] = Field(default=None, description="L1同步时间")
+    origin_chapters: List[int] = Field(
+        default_factory=list,
+        description="出处章节（不可变 chapter_no）"
+    )
 
 
 class ForeshadowingCollection(BaseModel):
@@ -424,7 +421,6 @@ class Location(BaseModel):
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    synced_from_l1: bool = Field(default=False, description="是否从L1同步")
 
 
 class Organization(BaseModel):
@@ -447,23 +443,23 @@ class Organization(BaseModel):
 
 
 class Concept(BaseModel):
-    """概念"""
+    """概念（前端「设定」面板的数据源）"""
     id: str = Field(..., description="概念ID")
     name: str = Field(..., description="名称")
     category: str = Field(..., description="类别")
     
     description: str = Field(..., description="描述")
-    
-    properties: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="属性"
-    )
+
+    importance: int = Field(default=5, ge=1, le=10, description="重要性 [1-10]")
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-    synced_from_l1: bool = Field(default=False, description="是否从L1同步")
+    origin_chapters: List[int] = Field(
+        default_factory=list,
+        description="出处章节（不可变 chapter_no）"
+    )
 
 
 class Worldbuilding(BaseModel):

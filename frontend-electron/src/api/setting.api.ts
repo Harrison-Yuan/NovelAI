@@ -92,21 +92,3 @@ export const deleteSetting = async (settingId: string) => {
   const response = await apiClient.delete(`/api/settings/${settingId}`)
   return response.data?.data
 }
-
-// ==================== 世界观重建 API ====================
-
-/**
- * 触发世界观重建
- */
-export const rebuildWorldbuilding = async () => {
-  const response = await apiClient.post('/api/worldbuilding/rebuild')
-  return response.data
-}
-
-/**
- * 获取重建状态
- */
-export const getWorldbuildingStatus = async () => {
-  const response = await apiClient.get('/api/worldbuilding/status')
-  return response.data
-}

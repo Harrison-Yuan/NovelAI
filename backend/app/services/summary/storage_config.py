@@ -161,22 +161,6 @@ class StorageConfig:
         return plans_dir
     
     @staticmethod
-    def get_worldbuilding_dir(project_path: Path) -> Path:
-        """获取 Worldbuilding 目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        wb_dir = storage_dir / "worldbuilding"
-        wb_dir.mkdir(parents=True, exist_ok=True)
-        return wb_dir
-    
-    @staticmethod
-    def get_worldbuilding_hierarchies_dir(project_path: Path) -> Path:
-        """获取 Worldbuilding 层次结构目录"""
-        wb_dir = StorageConfig.get_worldbuilding_dir(project_path)
-        hierarchies_dir = wb_dir / "hierarchies"
-        hierarchies_dir.mkdir(parents=True, exist_ok=True)
-        return hierarchies_dir
-    
-    @staticmethod
     def get_worldbuilding_md_path(project_path: Path) -> Path:
         """获取 Worldbuilding Markdown 文件路径"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
