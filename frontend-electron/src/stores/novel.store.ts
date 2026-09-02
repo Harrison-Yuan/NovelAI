@@ -76,7 +76,8 @@ interface NovelState {
   // 侧边栏状态
   sidebarOpen: boolean
 
-  // 上次打开的项目路径（用于自动恢复）
+  // 本窗口当前作品的路径。故意不落盘（见文件末尾 partialize 的说明）：
+  // 它是"这个窗口正在编辑哪部书"，不是"上次会话打开过哪部书"
   lastOpenedProjectPath: string | null
 
   // Actions
@@ -638,6 +639,11 @@ export const useNovelStore = create<NovelState>()(
       }),
       {
         name: 'novel-storage',
+        // 🔥 lastOpenedProjectPath 故意不落盘：localStorage 在同一应用的所有窗口间共享，
+        // 持久化它等于让 A 窗口的"上次打开"覆盖 B 窗口的，聚焦同步就会替别的窗口
+        // 去 open 一个它并不想要的作品。它同时还是启动回退用的路径——作品一旦被
+        // 移走或删除，那份持久化就变成一条必然失败的 /open，用户看到的是"作品打不开"。
+        // "当前作品在哪"是本窗口的瞬时状态：活在本窗口内存里就够了。
         partialize: (state) => ({
           currentNovel: state.currentNovel,
           currentChapter: state.currentChapter,
@@ -646,7 +652,6 @@ export const useNovelStore = create<NovelState>()(
           sidebarOpen: state.sidebarOpen,
           importedTemplates: state.importedTemplates,
           deletedTemplateIds: state.deletedTemplateIds,
-          lastOpenedProjectPath: state.lastOpenedProjectPath,
         }),
       }
     )

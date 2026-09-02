@@ -13,13 +13,6 @@ declare global {
         chrome: string
         electron: string
       }
-      file: {
-        create: (options: any) => Promise<any>
-        read: (options: any) => Promise<any>
-        update: (options: any) => Promise<any>
-        delete: (options: any) => Promise<any>
-        list: (options: any) => Promise<any>
-      }
     }
     electron: {
       openDirectory: (defaultPath?: string) => Promise<{ canceled: boolean; filePaths: string[] }>

@@ -13,15 +13,7 @@ interface ImportMeta {
 }
 
 // Electron API 类型声明
-interface ElectronFileAPI {
-  create: (opts: { filename: string; content: string; needConfirm?: boolean }) => Promise<any>
-  read: (opts: { filePath: string }) => Promise<any>
-  update: (opts: { filePath: string; content: string }) => Promise<any>
-  list: () => Promise<any>
-}
-
 interface ElectronAPI {
-  file: ElectronFileAPI
   platform: string
   versions: {
     node: string

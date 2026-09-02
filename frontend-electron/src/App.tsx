@@ -31,6 +31,7 @@ import { FeedbackHost } from './components/ui/feedback'
 import { FileText } from 'lucide-react'
 import {
   ingestAndOpenWork,
+  listServerWorks,
   loadWorkById,
   loadWorkByPath,
   openWorkWindow,
@@ -91,10 +92,10 @@ function App() {
     restoreSession()
   }, [])
 
-  // 🔥 启动直达编辑器：
-  // 1) 解析窗口参数 ?work=xxx（多窗口场景，明确指定本窗口展示的作品）
-  // 2) 否则恢复后端最近打开的项目
-  // 3) 都没有 → 空编辑器引导
+  // 🔥 启动直达编辑器（三步全部只问服务端，不读任何本地持久化的作品路径）：
+  // 1) 窗口参数 ?work=xxx —— 多窗口场景，明确指定本窗口展示的作品
+  // 2) 后端当前项目 /current；为空再退到 /list 里最近打开的一部
+  // 3) 都没有 → 空编辑器引导，让用户自己从下拉里挑
   useEffect(() => {
     const boot = async () => {
       // 先清空持久化残留，避免闪旧的 currentNovel
@@ -123,11 +124,13 @@ function App() {
           if (loaded) return
         }
 
-        // 🔥 回退：本地持久化的「上次编辑作品」路径
-        // 覆盖后端 current 为空的两类场景：未登录（账号隔离返回 null）、后端重启丢失内存状态
-        const { lastOpenedProjectPath: lastPath } = useNovelStore.getState()
-        if (lastPath) {
-          const loaded = await loadWorkByPath(lastPath)
+        // 回退：服务端「最近打开的一部」（/list 按 last_opened_at 倒序，且已过滤盘上不在的）。
+        // 覆盖后端 current 为空的两类场景：未登录（账号隔离返回 null）、后端重启丢失内存状态。
+        // 只问服务端、不碰本地快照：拿一份不知道多久以前的路径去自动 /open，
+        // 失败就是用户眼里的"作品打不开"。这里原本读的正是不落盘的旧值 lastOpenedProjectPath。
+        const works = await listServerWorks()
+        if (works?.[0]) {
+          const loaded = await loadWorkByPath(works[0].path)
           if (loaded) return
         }
 

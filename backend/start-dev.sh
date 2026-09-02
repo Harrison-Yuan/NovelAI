@@ -107,20 +107,6 @@ echo -e "${BLUE}📦 同步项目依赖...${NC}"
 uv sync
 echo ""
 
-# greenlet 必须在 uv sync 之后从源码重编译（macOS ARM64）
-# 原因：uv sync 装回来的是二进制 wheel，ARM64 上需要源码编译版本
-# （greenlet 已在 pyproject.toml 里显式声明——SQLAlchemy 导入期就要它，
-#   不声明的话 uv sync 会把它当多余包卸掉，后端直接 ImportError）
-if [[ "$OSTYPE" == "darwin"* ]] && [[ "$(uname -m)" == "arm64" ]]; then
-  echo -e "${BLUE}🔧 修复 greenlet ARM64 兼容性...${NC}"
-  if uv pip install --reinstall greenlet --no-binary greenlet > /dev/null 2>&1; then
-    echo -e "${GREEN}  ✅ greenlet ARM64 版本就绪${NC}"
-  else
-    echo -e "${YELLOW}  ⚠️  greenlet 重编译失败，尝试继续...${NC}"
-  fi
-  echo ""
-fi
-
 
 # 自动执行数据库迁移
 echo -e "${BLUE}📊 执行数据库迁移...${NC}"

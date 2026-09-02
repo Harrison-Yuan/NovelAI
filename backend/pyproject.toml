@@ -11,8 +11,9 @@ dependencies = [
     "pydantic>=2.5.3",
     "sqlalchemy>=2.0.27",
     # SQLAlchemy 的导入路径就会拉 greenlet（util/_concurrency_py3k.py: from greenlet import getcurrent），
-    # 但 greenlet 不在它的硬依赖里：`uv sync` 会把它当多余包卸掉，应用随即 ImportError。
-    # start-dev.sh 里"sync 之后重编译 greenlet"只是补救，声明在这里才是根治。
+    # 但它在 SQLAlchemy 那边是**按平台条件成立**的可选依赖，`uv sync` 会把它当多余包卸掉，
+    # 应用随即 ImportError。声明在这里才是根治：以前的做法是每次启动从源码重编译一遍，
+    # 那既没解决"被卸掉"，也解决不了别的（实测官方 universal2 二进制在 arm64 上就能用）。
     "greenlet>=3.0.0",
     "alembic>=1.13.1",
     "python-multipart>=0.0.6",

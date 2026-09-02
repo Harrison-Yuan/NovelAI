@@ -30,23 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     electron: process.versions.electron,
   },
   
-  // ==================== 文件系统操作 ====================
-  file: {
-    // 创建文件
-    create: (options) => ipcRenderer.invoke('file:create', options),
-    
-    // 读取文件
-    read: (options) => ipcRenderer.invoke('file:read', options),
-    
-    // 更新文件
-    update: (options) => ipcRenderer.invoke('file:update', options),
-    
-    // 删除文件
-    delete: (options) => ipcRenderer.invoke('file:delete', options),
-    
-    // 列出目录
-    list: (options) => ipcRenderer.invoke('file:list', options),
-  },
+  // 作品数据只有后端那一条路（唯一根 ~/.novelai/projects）：主进程不开"直接写文件"的口子，
+  // 否则章节就会落到 {userData}/novels 这种没人索引的地方去——那正是"作品有两个根"。
   
   // ==================== 认证令牌安全存储（主进程 safeStorage 加密）====================
   auth: {

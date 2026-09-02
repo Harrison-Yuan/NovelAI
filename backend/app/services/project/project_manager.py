@@ -27,27 +27,19 @@ class ProjectManager:
     拆成两层之后改名只是一次 JSON 写入。
     """
     
-    # 标准目录结构
-    # 只有 chapters/ 在外面可见，其他数据都在 .novelai/ 隐藏目录下
+    # 标准目录结构：只建"不建就不像一本书"的两个根，其余一律由各自的 owner 懒建。
+    #
+    # 这里曾有 15 项，其中 10 项全仓没有任何写入方（l1_atomic_units / l2_arcs / cache /
+    # chat_history / backups / characters / worldbuilding / outline / assets / exports）：
+    # 每新建一部作品就凭空 mkdir 十个空壳。空壳不是无害的——它让 `.novelai/` 看上去
+    # 像一套数据源，于是有人进去找数据、找不到就以为"数据和界面对不上"。
+    # 反证就在同一批目录里：world_bible / config / agent / chapter_versions 都不在这张表上，
+    # 靠各自的 getter 现取现建，一直工作得很好。
+    #
+    # 守卫：tests/test_project_structure.py::test_standard_dirs_have_owners
     STANDARD_DIRS = [
-        # 用户可见目录
-        "chapters",                           # 章节文件（用户可编辑）
-        
-        # 隐藏目录（.novelai/）
-        ".novelai",
-        ".novelai/indexes",                   # 索引数据
-        ".novelai/indexes/l1_atomic_units",   # L1 原子单元
-        ".novelai/indexes/l2_arcs",           # L2 剧情弧
-        ".novelai/indexes/ln_index",          # Ln 递归聚合结果（L2/L3/.../顶层）
-        ".novelai/cache",                     # 缓存
-        ".novelai/chat_history",              # 聊天历史
-        ".novelai/tasks",                     # 任务规划记录
-        ".novelai/backups",                   # 备份
-        ".novelai/characters",                # 人物设定
-        ".novelai/worldbuilding",             # 世界观设定
-        ".novelai/outline",                   # 大纲
-        ".novelai/assets",                    # 资源文件
-        ".novelai/exports",                   # 导出文件
+        "chapters",   # 正文（用户可编辑，也是"这是一部作品"的最直观证据）
+        ".novelai",   # 作品数据根
     ]
     
     @staticmethod

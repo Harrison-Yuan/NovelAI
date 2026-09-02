@@ -20,23 +20,24 @@ export interface WorkMeta {
   updatedAt?: string
 }
 
-interface CachedWork {
+// workId → 项目路径/标题 的**离线快照**（localStorage）。
+// 它不是作品清单的第二来源：/list 成功时整表覆盖它、只返回 /list 的结果；
+// 只有 /list 打不通（未登录 / 后端没起）才拿它兜底。
+// 之前它是"并进结果里的一份"，于是服务端已经删掉的作品还留在下拉里，点它就是
+// 「项目目录不存在」——缓存和被缓存的东西平起平坐，必然漂移。
+const WORK_PATHS_KEY = 'novel.workPaths'
+
+export interface CachedWork {
   path: string
   title: string
 }
 
-// workId → 项目路径/标题 缓存（localStorage）
-// 离线 / 未登录时，作品切换下拉仍能展示本地已知作品
-const WORK_PATHS_KEY = 'novel.workPaths'
-
-export function getCachedWorkMap(): Record<string, CachedWork> {
+function readWorkCache(): Record<string, CachedWork> {
   try {
     const raw = JSON.parse(localStorage.getItem(WORK_PATHS_KEY) || '{}')
     const map: Record<string, CachedWork> = {}
     for (const [id, v] of Object.entries(raw)) {
-      if (typeof v === 'string') {
-        map[id] = { path: v, title: id } // 兼容旧格式（仅存路径）
-      } else if (v && typeof v === 'object' && (v as any).path) {
+      if (v && typeof v === 'object' && (v as any).path) {
         map[id] = { path: (v as any).path, title: (v as any).title || id }
       }
     }
@@ -46,75 +47,84 @@ export function getCachedWorkMap(): Record<string, CachedWork> {
   }
 }
 
-export function cacheWorkPath(workId: string, path: string, title = '') {
-  if (!workId || !path) return
-  const map = getCachedWorkMap()
-  // 🔥 同一路径已映射到其他 workId（重复导入生成了新 id）→ 移除旧键，避免同一作品出现两条
-  for (const [id, v] of Object.entries(map)) {
-    if (id !== workId && v.path === path) delete map[id]
-  }
-  map[workId] = { path, title: title || map[workId]?.title || workId }
+function writeWorkCache(map: Record<string, CachedWork>) {
   try {
     localStorage.setItem(WORK_PATHS_KEY, JSON.stringify(map))
   } catch {
-    /* 忽略存储失败 */
+    /* 快照写不进去不影响任何功能：它只是断网时的备用视图 */
   }
 }
 
-export function getWorkPathById(workId: string): string | undefined {
-  return getCachedWorkMap()[workId]?.path
+/** 用服务端结果整表覆盖快照：服务端少了一部，快照里就没有它 */
+function replaceWorkCache(works: WorkMeta[]) {
+  const map: Record<string, CachedWork> = {}
+  for (const w of works) map[w.workId] = { path: w.path, title: w.title }
+  writeWorkCache(map)
 }
 
-/** 本地已知作品（缓存），按最近写入顺序 */
-export function getCachedWorks(): WorkMeta[] {
-  return Object.entries(getCachedWorkMap()).map(([workId, v]) => ({
+/** 打开成功后补一条（服务端此刻可能还没来得及把它列进 /list，比如刚新建） */
+function cacheWorkPath(workId: string, path: string, title = '') {
+  if (!workId || !path) return
+  const map = readWorkCache()
+  map[workId] = { path, title: title || map[workId]?.title || workId }
+  writeWorkCache(map)
+}
+
+/** 本地已知作品（离线快照），只在 /list 不可达时使用 */
+function getCachedWorks(): WorkMeta[] {
+  return Object.entries(readWorkCache()).map(([workId, v]) => ({
     workId,
     title: v.title || workId,
     path: v.path,
   }))
 }
 
+function dedupeByPath(works: WorkMeta[]): WorkMeta[] {
+  const byPath = new Map<string, WorkMeta>()
+  for (const w of works) {
+    if (w.workId && w.path && !byPath.has(w.path)) byPath.set(w.path, w)
+  }
+  return Array.from(byPath.values())
+}
+
 /**
- * 列出账号作品（API 优先）并合并本地缓存：
- * - 已登录：API 返回绑定的作品 + 缓存中尚未绑定的本地作品（如未登录时导入的）
- * - 未登录/离线：仅返回本地缓存，作品列表不为空
+ * 向服务端要作品清单；拿不到就返回 null（**不**在这里悄悄退回快照）。
+ *
+ * 分成两个函数是为了让"能不能拿过期数据兜底"这件事由调用方决定：
+ * 下拉展示可以兜（看得见总比空白好），启动时"自动替用户打开一部书"不可以——
+ * 拿一份不知道多久以前的路径去 /open，失败就是用户眼里的"作品打不开"。
  */
-export async function listWorks(): Promise<WorkMeta[]> {
-  const cached = getCachedWorks()
+export async function listServerWorks(): Promise<WorkMeta[] | null> {
   try {
     const data = await projectApi.listProjects()
-    if (data?.success) {
-      const apiWorks: WorkMeta[] = (data.data || [])
+    if (!data?.success) return null
+    const works = dedupeByPath(
+      (data.data || [])
         .map((p: any) => ({
           workId: p.projectId || '',
           title: p.title || '',
           path: p.path || '',
           updatedAt: p.updatedAt,
         }))
-        .filter((w: WorkMeta) => w.workId && w.path) // 过滤无效条目（无 ID / 无路径无法切换）
-      // 防御性去重（按 workId）
-      const uniqueApi = Array.from(
-        new Map(apiWorks.map((w: WorkMeta) => [w.workId, w])).values()
-      )
-      const seen = new Set(uniqueApi.map((w: WorkMeta) => w.workId))
-      const merged = [...uniqueApi, ...cached.filter((w) => w.workId && w.path && !seen.has(w.workId))]
-      // 🔥 最终按路径去重：同一项目路径只保留一条（API 条目优先），
-      // 兼容历史重复导入遗留的旧 work_id 缓存
-      const byPath = new Map<string, WorkMeta>()
-      for (const w of merged) {
-        if (!byPath.has(w.path)) byPath.set(w.path, w)
-      }
-      return Array.from(byPath.values())
-    }
+        .filter((w: WorkMeta) => w.workId && w.path) // 无 ID / 无路径没法切换
+    )
+    replaceWorkCache(works) // 服务端整表覆盖快照：它少了一部，快照里就没有它
+    return works
   } catch (err) {
-    console.error('加载作品列表失败（回退本地缓存）:', err)
+    console.error('作品列表不可达:', err)
+    return null
   }
-  // 回退缓存同样按路径去重
-  const byPath = new Map<string, WorkMeta>()
-  for (const w of cached.filter((w) => w.workId && w.path)) {
-    if (!byPath.has(w.path)) byPath.set(w.path, w)
-  }
-  return Array.from(byPath.values())
+}
+
+/**
+ * 作品清单：服务端是唯一来源；只有服务端不可达时才退回本地快照。
+ *
+ * 快照此前是"并进结果里的一份"，于是服务端已经删掉的作品还留在下拉里，
+ * 点它就是「项目目录不存在」——缓存和被缓存的东西平起平坐，必然漂移。
+ */
+export async function listWorks(): Promise<WorkMeta[]> {
+  const server = await listServerWorks()
+  return server ?? dedupeByPath(getCachedWorks())
 }
 
 /** 根据打开的项目响应 + 章节列表，构造 Novel 并写入 store */
@@ -176,15 +186,17 @@ export async function loadWorkByPath(path: string): Promise<Novel | null> {
   }
 }
 
-/** 按作品 ID 打开：优先本地缓存路径，其次从作品列表解析 */
+/**
+ * 按作品 ID 打开：路径只从 /list 解析（列表不可达时才是本地快照）。
+ *
+ * 这里原本"优先本地缓存"，于是服务端已经把一部作品移走/删掉了，
+ * 缓存里那条路径还在，切换就变成一次必然失败的 /open。
+ */
 export async function loadWorkById(workId: string): Promise<Novel | null> {
-  const cached = getWorkPathById(workId)
-  if (cached) return loadWorkByPath(cached)
-
   const works = await listWorks()
   const target = works.find((w) => w.workId === workId)
   if (!target) {
-    toast.error('未找到该作品，请从作品管理中重新打开')
+    toast.error('未找到该作品，请从作品下拉里重新打开')
     return null
   }
   return loadWorkByPath(target.path)

@@ -42,6 +42,17 @@
   别再拼第二份路径判据；该函数**无副作用**（链路上的 `StorageConfig.get_*_dir(..., create=False)`）。
 - `user_local_projects.project_path` 是**绑定关系**（哪部作品属于哪个用户），不是位置的第二权威：
   路径改了要同步改它（`_relocate_bindings`），留着指老路径的行会被 `/list` 静默过滤。
+- **前端不许持久化作品路径**。清单的唯一来源是 `/list`：`localStorage['novel.workPaths']`
+  只是"/list 打不通时的离线快照"，`/list 成功一次就整表覆盖它，结果里绝不并回它`；
+  `lastOpenedProjectPath` 只活在本窗口内存里（localStorage 在同一应用的所有窗口间共享，
+  落盘等于让 A 窗口替 B 窗口决定后端当前作品）。
+  反面教材就是那次"项目目录不存在: …/迷踪谍影txt下载"：绑定表里早就没有这部书，
+  是客户端那份永不过期的副本去打的 `/open`。
+- **目录树只 eager 建两个根**：`chapters/` 与 `.novelai/`（`ProjectManager.STANDARD_DIRS`）。
+  其余目录由各自的 owner（`StorageConfig.get_xxx_dir`）现取现建。
+  这张表曾有 15 项、其中 10 项全仓无写入方，等于每建一部作品就凭空 mkdir 十个空壳；
+  空壳的真正代价是**让 `.novelai/` 看起来像一套数据源**，于是有人进去翻，翻到的却是死文件。
+  守卫：`tests/test_project_structure.py`（新加目录必须有一个"确实被人调用"的 getter）。
 
 ---
 
@@ -244,6 +255,17 @@ GET/工具 search_chapters(query, limit)
 > 角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十四），
 > 全局用户目录里不另建一套。
 > 若 `{USER_DATA_DIR}/index/` 还留着（`faiss/`、`bm25/` 等），是这些删除留下的孤儿，可直接删。
+>
+> 作品内部同样有这类孤儿。实测 `~/.novelai/projects/宇宙文明/.novelai/` 下：
+>
+> | 目录 | 状态 | 为什么还在 |
+> |---|---|---|
+> | `registry/chapter_registry.json` | 唯一有内容的一个 | `ChapterRegistry` 已退役，运行时**零读取方**（只有一次性迁移工具 `chapter_migrate.py` 认它，用来还原作者手排的顺序）。它里面照样写着 title / word_count / file_path，**长得极像权威注册表**——一本已经迁完的作品留着它，只会让人以为"界面和注册表对不上"（实测就误来过一次） |
+> | `characters/`、`worldbuilding/`、`outline/`、`assets/`、`exports/`、`backups/`、`cache/`、`chat_history/`、`indexes/l1_atomic_units/`、`indexes/l2_arcs/` | 全空 | 所属模块已删或从未存在；它们是 `STANDARD_DIRS` 当年凭空 mkdir 的壳，现在已从那张表里删掉（新作品不再长出） |
+>
+> `indexes/ln_index/`、`indexes/l2_errors/` **不在此列**：Ln 聚合（§三）还活着，只是这部作品没建过。
+> 已有的存量壳没人清：`chapter_migrate --apply` 会顺手删掉 `registry/`、`cache/`、
+> `indexes/l1_atomic_units/`、`indexes/l2_arcs/` 这几个，其余空壳直接 `rm -rf` 即可，不用对账。
 
 ## 十二、关系图谱（L1 的只读投影，无独立存储）
 
@@ -313,16 +335,24 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 ## 十四、创作规划与配置（用户维护）
 
 ```
-{project_path}/.novelai/creation/outline.json     # 创作大纲
 {project_path}/.novelai/config/project.json       # 项目元数据（work_id 等）
 {project_path}/.novelai/config/settings.json      # 项目设置
-{project_path}/.novelai/outline/                  # 大纲结构
 ```
 
-> 角色设定只落在 §十三 的 `world_bible/characters.json`。以前这里还列着
-> `.novelai/characters/`（`StorageConfig.get_characters_dir`，零调用方、
-> 一创建就凭空 mkdir 空目录）与 `.novelai/worldbuilding.md`（§十二 已说明它零读者），
-> 两者都已删除。`config/project.json` 的 `structure` 段仍写着这些目录名，
+> 这里曾列着 `.novelai/creation/outline.json`：**从来没被写过**，盘上也没有这个目录。
+> 大纲的真实位置是 §十三 的 `world_bible/outline.json`（`world_bible/storage.py` 读写、
+> `prompt_registry/providers/builtin.py` 取 L0 大纲都走那里）。对应的
+> `StorageConfig.get_creation_dir` 同样零调用方。
+> 同类待收的一处：`StorageConfig.get_world_bible_dir` 无人调用，
+> `.novelai/world_bible` 这个路径现在被拼了四遍
+> （`world_bible/storage.py:41`、`builtin.py:177`、`tracking_state.py:198`、`watch_service.py:36`）——
+> 权威定义只该有一处，这四行早晚会有一处写错。
+>
+> 这里也曾列着 `.novelai/outline/`：它没有任何写入方（`get_outline_dir` 零调用），
+> 唯一碰它的是 `tracking_state` 的一句"有没有大纲"检查——而它靠 `exists()` 判断，
+> 目录在不在都给出同一个答案。以前还列过 `.novelai/characters/` 与
+> `worldbuilding.md`（§十二 说明它零读者），三者都已删除。
+> `config/project.json` 的 `structure` 段仍写着这些目录名，
 > 那只是新建作品时写下的模板字符串，没有任何读者。
 
 ## 十五、SQLite（系统级）

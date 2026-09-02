@@ -104,36 +104,34 @@ apiClient.interceptors.response.use(
       (error as any).backendMessage = backendMessage
     }
 
-    // 处理"未打开项目"错误 - 自动重新打开项目
+    // 「未打开项目」→ 用本窗口当前的作品重新打开；只有只读请求才重放。
+    //
+    // 两处收紧都是必要的：
+    // 1) 路径来自本窗口内存（lastOpenedProjectPath 已不再落盘）。它以前是 localStorage
+    //    里的持久值：同一应用的窗口共享一份，A 窗口的"上次打开"会替 B 窗口决定后端
+    //    当前作品；作品被移走/删除之后，它更会变成一次必然失败的 /open。
+    // 2) 写请求不重放。重放一次 POST /chapters/save 等于同一份正文写两遍，
+    //    和安全中间件"异常时把整个请求再跑一遍"是同一个错。
     if (error.response?.status === 400 && backendMessage === '未打开项目') {
-      console.warn('⚠️ 检测到"未打开项目"错误，尝试自动恢复...')
+      const config = error.config as any
+      const method = (config?.method || '').toLowerCase()
+      const readOnly = method === 'get' || method === 'head'
 
-      try {
-        const { useNovelStore } = await import('@/stores/novel.store')
-        const { lastOpenedProjectPath } = useNovelStore.getState()
-
-        if (lastOpenedProjectPath) {
-          console.log('🔄 自动重新打开项目:', lastOpenedProjectPath)
-
-          // 重新打开项目
-          const reopenResponse = await apiClient.post('/api/project/open', {
-            project_path: lastOpenedProjectPath
-          })
-
-          if (reopenResponse.data.success) {
-            console.log('✅ 项目已自动重新打开')
-
-            // 重试原始请求
-            if (error.config) {
-              console.log('🔄 重试原始请求...')
-              return apiClient.request(error.config)
+      if (config && !config._reopened) {
+        config._reopened = true // 一次请求最多自愈一轮，避免"重开→仍失败→再重开"打转
+        try {
+          const { useNovelStore } = await import('@/stores/novel.store')
+          const path = useNovelStore.getState().lastOpenedProjectPath
+          if (path) {
+            const reopened = await apiClient.post('/api/project/open', { project_path: path })
+            if (reopened.data?.success && readOnly) {
+              return apiClient.request(config)
             }
           }
-        } else {
-          console.warn('⚠️ 没有保存的项目路径，无法自动恢复')
+        } catch (recoverError: any) {
+          // 恢复失败不另报错：原始错误照样往上抛，"项目目录不存在"这类信息该让用户看见
+          console.warn('⚠️ 自动重新打开作品失败:', recoverError?.message || recoverError)
         }
-      } catch (retryError) {
-        console.error('❌ 自动恢复失败:', retryError)
       }
     }
 
