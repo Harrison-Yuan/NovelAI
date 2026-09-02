@@ -80,6 +80,8 @@ interface NovelState {
   // Actions
   setLastOpenedProjectPath: (path: string | null) => void
   setCurrentNovel: (novel: Novel | null) => void
+  // 作品改名后同步展示名（work_id 不变，所以只改名字这一个字段）
+  renameCurrentNovel: (workName: string) => void
   setCurrentChapter: (chapter: Chapter | null) => void
   // 🔥 打开章节的唯一入口（已打开则只切换，不重复开 tab）
   openChapter: (chapterId: string) => Promise<void>
@@ -178,6 +180,19 @@ export const useNovelStore = create<NovelState>()(
         },
 
         setCurrentChapter: (chapter) => set({ currentChapter: chapter }),
+
+        // 作品改名：id（= work_id）是身份，绝不变；这里只换作者看到的名字。
+        // openedNovels 里也存着一份作品对象，不同步的话切回这个 tab 会看到旧名。
+        renameCurrentNovel: (workName) => {
+          const { currentNovel } = get()
+          if (!currentNovel) return
+          set({
+            currentNovel: { ...currentNovel, work_name: workName },
+            openedNovels: get().openedNovels.map((n) =>
+              n.id === currentNovel.id ? { ...n, work_name: workName } : n
+            ),
+          })
+        },
 
         // 🔥 打开章节的唯一入口：同一章节永不重复出现在 tab 条上。
         // 已打开时只切回 store 里的内容——绝不重新拉取，否则会覆盖尚未落盘的本地编辑。

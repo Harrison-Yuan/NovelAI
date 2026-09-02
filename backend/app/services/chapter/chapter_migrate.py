@@ -90,6 +90,13 @@ class ProjectPlan:
     derived_removed: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     already_current: bool = False
+    work_name: str = ""
+
+    @property
+    def label(self) -> str:
+        """给人看的作品标识。目录名以后是 work_id（一串十六进制），
+        光打印它等于没打印，所以优先用 project.json 里的作品名。"""
+        return self.work_name or self.project_path.name
 
     @property
     def is_noop(self) -> bool:
@@ -140,7 +147,10 @@ def _legacy_order(stem: str, registry: Dict[str, int]) -> Optional[int]:
 def plan_project(project_path: Path) -> ProjectPlan:
     """算出这部作品的迁移计划（不碰盘）"""
     project_path = Path(project_path)
-    plan = ProjectPlan(project_path=project_path)
+    from app.services.project.project_manager import ProjectManager
+
+    plan = ProjectPlan(project_path=project_path,
+                       work_name=ProjectManager.get_work_name(project_path))
 
     chapters_dir = project_path / CHAPTERS_DIR_NAME
     files = sorted(chapters_dir.glob(CHAPTER_FILE_GLOB)) if chapters_dir.is_dir() else []
@@ -336,7 +346,7 @@ def discover_projects(root: Path) -> List[Path]:
 
 
 def render_plan(plan: ProjectPlan) -> str:
-    lines = [f"\n📖 {plan.project_path.name}"]
+    lines = [f"\n📖 {plan.label}"]
     if plan.already_current:
         lines.append("  已是新格式，无需迁移")
         return "\n".join(lines)
@@ -361,11 +371,11 @@ def render_plan(plan: ProjectPlan) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    from app.core.settings import USER_DATA_DIR
+    from app.core.paths import PROJECTS_ROOT
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--projects-root", default=str(Path(USER_DATA_DIR) / "projects"),
-                        help="作品目录的父目录（默认 ~/.novelai/projects）")
+    parser.add_argument("--projects-root", default=PROJECTS_ROOT,
+                        help="作品目录的父目录（默认与运行时同一个根）")
     parser.add_argument("--project", action="append", default=[],
                         help="只迁移指定的作品目录，可重复")
     parser.add_argument("--apply", action="store_true", help="真正执行（默认只打印计划）")
@@ -387,7 +397,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     for plan in todo:
-        print(f"\n▶ 迁移 {plan.project_path.name}")
+        print(f"\n▶ 迁移 {plan.label}")
         apply_plan(plan)
     print("\n✅ 迁移完成。请重新打开作品，并重建全局索引（图谱/向量/Ln 会从保留的 L1 重新生成）。")
     return 0

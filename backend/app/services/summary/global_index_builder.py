@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.logging_config import get_logger
+from app.services.project.project_manager import ProjectManager
 from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
 from app.services.summary.l1_index_store import L1IndexStore
 # 旧的 L2/L3 单独处理类已废弃（_deprecated_backup_20260106/），
@@ -27,8 +28,7 @@ class GlobalIndexBuilder:
         self.max_concurrency = max_concurrency
         
         # 从项目配置获取 work_id
-        from app.api.endpoints.global_index import _get_work_id_from_project
-        self.work_id = _get_work_id_from_project(project_path)
+        self.work_id = ProjectManager.get_work_id(project_path)
         
         logger.info(f"📂 项目路径: {project_path}")
         logger.info(f"📂 work_id: {self.work_id}")

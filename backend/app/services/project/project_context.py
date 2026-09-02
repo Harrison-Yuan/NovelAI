@@ -9,6 +9,7 @@ from typing import Optional, Dict
 from datetime import datetime
 
 from app.core.logging_config import get_logger
+from app.core.settings import USER_DATA_DIR
 from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
@@ -29,7 +30,9 @@ class ProjectContext:
         if not hasattr(self, '_initialized'):
             self._current_project_path: Optional[Path] = None
             self._project_config: Optional[Dict] = None
-            self._state_file = Path.home() / ".novelai" / "project_state.json"
+            # project.json 的 mtime_ns，用于判断内存缓存是否已经落后于磁盘
+            self._config_stamp: Optional[int] = None
+            self._state_file = Path(USER_DATA_DIR) / "project_state.json"
             self._initialized = True
             
             # 🔥 启动时自动恢复上次打开的项目
@@ -107,7 +110,8 @@ class ProjectContext:
             validation_result = self._validate_project(project_path)
             if not validation_result:
                 logger.error(f"❌ 无效的NovelAI项目: {project_path}")
-                logger.error(f"   提示: 项目目录必须包含 .novelai/project.json 文件")
+                logger.error(f"   提示: 项目目录必须包含 "
+                             f"{StorageConfig.get_project_config_path(project_path)}")
                 logger.error(f"   请确保选择的是正确的项目目录，而不是父目录")
                 return False
             
@@ -168,9 +172,9 @@ class ProjectContext:
             except Exception as e:
                 logger.warning(f"⚠️ 章节清单对账失败（不影响打开）: {e}")
             
-            logger.info(f"📂 项目已打开: {config['work_name']}")
+            logger.info(f"📂 项目已打开: {config.get('work_name') or project_path}")
             logger.info(f"   路径: {project_path}")
-            logger.info(f"   work_id: {config['work_id']}")
+            logger.info(f"   work_id: {config.get('work_id')}")
             
             return True
         
@@ -193,6 +197,7 @@ class ProjectContext:
             
             self._current_project_path = None
             self._project_config = None
+            self._config_stamp = None
             
             # 🔥 清理持久化状态
             try:
@@ -209,18 +214,21 @@ class ProjectContext:
     
     def get_work_id(self) -> Optional[str]:
         """获取当前work_id"""
+        self._refresh_if_stale()
         if not self._project_config:
             return None
         return self._project_config.get('work_id')
     
     def get_work_name(self) -> Optional[str]:
         """获取当前作品名称"""
+        self._refresh_if_stale()
         if not self._project_config:
             return None
         return self._project_config.get('work_name')
     
     def get_config(self) -> Optional[Dict]:
         """获取项目配置"""
+        self._refresh_if_stale()
         return self._project_config
     
     def is_project_open(self) -> bool:
@@ -395,10 +403,44 @@ class ProjectContext:
                 except Exception as e:
                     logger.warning(f"⚠️ 保存更新后的配置失败: {e}")
             
+            self._config_stamp = self._config_mtime(config_path)
             return config
         except Exception as e:
             logger.error(f"❌ 加载配置失败: {e}")
             return None
+
+    @staticmethod
+    def _config_mtime(config_path: Path) -> Optional[int]:
+        try:
+            return config_path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def reload_config(self) -> Optional[Dict]:
+        """丢掉内存缓存，从磁盘重读当前作品的 project.json。
+
+        缓存此前一旦建立就永不失效（只有 close/open 能刷新），于是任何绕过
+        project_context 的写入——改名、别的进程编辑、脚本回填——都读不到，
+        表现为"改了作品名称，agent 还当没改"。写完配置的地方显式调一次。
+        """
+        if not self._current_project_path:
+            return None
+        config = self._load_config(self._current_project_path)
+        if config is not None:
+            self._project_config = config
+            self._save_state()
+        return config
+
+    def _refresh_if_stale(self) -> None:
+        """project.json 变了就重读——覆盖"外部直接改文件"这条我们管不着的路径。"""
+        if not self._current_project_path or self._project_config is None:
+            return
+        current = self._config_mtime(
+            StorageConfig.get_project_config_path(self._current_project_path)
+        )
+        if current is not None and current != self._config_stamp:
+            logger.info("📂 检测到 project.json 已变化，重新加载配置")
+            self.reload_config()
     
     # ==================== 索引进度管理 ====================
     

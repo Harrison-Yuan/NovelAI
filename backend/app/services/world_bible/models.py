@@ -56,9 +56,13 @@ class ForeshadowingStatus(str, Enum):
 # ==================== Meta 元数据 ====================
 
 class WorldBibleMeta(BaseModel):
-    """世界圣经元数据"""
-    project_id: str = Field(..., description="项目ID")
-    project_name: str = Field(..., description="项目名称")
+    """世界圣经元数据
+
+    以前这里存着 project_id（项目的绝对路径）和 project_name（目录名）——
+    meta.json 本身就躺在作品目录里，再抄一份"我是哪个作品"纯属冗余，
+    而且抄的是会漂的那一份：改了作品名，这里就永远是旧名。
+    作品身份与作品名一律现取 project.json。
+    """
     version: str = Field(default="1.0.0", description="数据版本")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")

@@ -138,8 +138,8 @@ async def open_project(
             config_path = StorageConfig.get_project_config_path(project_path)
             if not config_path.exists():
                 raise HTTPException(
-                    status_code=400, 
-                    detail=f"无效的NovelAI项目: 缺少 .novelai/project.json 文件。请确保选择的是正确的项目目录。"
+                    status_code=400,
+                    detail=f"无效的NovelAI项目: 缺少 {config_path} 文件。请确保选择的是正确的项目目录。",
                 )
             
             raise HTTPException(status_code=400, detail="无效的NovelAI项目")
@@ -151,7 +151,7 @@ async def open_project(
         if not project_context.is_project_open():
             logger.error(f"⚠️ 警告：项目打开成功但状态检查失败")
         else:
-            logger.info(f"✅ 项目状态已确认：{config['work_name']}")
+            logger.info(f"✅ 项目状态已确认：{config.get('work_name')}")
 
         # 绑定本地项目到当前账号（幂等）——未登录跳过绑定，不影响打开
         if current_user:
@@ -265,15 +265,16 @@ def list_user_projects(
             except Exception:
                 continue
 
-            # 兼容新旧两种配置格式
-            # 新格式: work_name, work_id, created_at, updated_at
-            # 旧格式: metadata.title, projectId, metadata.createdAt
             metadata = config.get('metadata', {})
+            work_name = (config.get('work_name') or '').strip()
+            if not work_name:
+                # 不再拿目录名冒充作品名：目录名是 work_id，作者看了也不认识。
+                # project.json 里没有 work_name 只可能是配置损坏，跳过并报出来。
+                logger.warning(f"作品缺少 work_name，跳过列表: {project_path}")
+                continue
             projects.append({
                 "path": str(project_path),
-                "title": (config.get('work_name')
-                          or metadata.get('title')
-                          or project_path.name),
+                "title": work_name,
                 "projectId": (config.get('work_id')
                               or config.get('projectId', '')),
                 "createdAt": (config.get('created_at')
@@ -769,10 +770,12 @@ async def create_empty_project(
     新建空白作品（标准目录树 + 一个空第一章，创建后直接打开）
 
     🔥 不强制登录：桌面端本地创建不依赖 token；已登录时自动绑定到账号。
-    与「导入」的区别：这里只建空作品，不写任何正文；覆盖同名作品属导入语义，此处一律拒绝。
+    与「导入」的区别：这里只建空作品，不写任何正文；同名作品一律拒绝。
+
+    目录名用 work_id 而不是作品名。旧写法把作品名当目录名，改名就等于搬目录，
+    账号绑定里的 project_path、前端缓存的 lastOpenedProjectPath、派生索引分片
+    会一起断掉——所以旧版压根不敢提供改名。身份与标签分开之后改名才成立。
     """
-    import re
-    import uuid
     from pathlib import Path
     from app.core.paths import PROJECTS_ROOT
 
@@ -781,31 +784,24 @@ async def create_empty_project(
         if not work_name:
             raise HTTPException(status_code=400, detail="作品名称不能为空")
 
-        # 目录名清洗：过滤文件系统非法字符与控制符，避免越出 projects 根目录
-        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", work_name).strip(" .")
-        if not safe_name:
-            raise HTTPException(status_code=400, detail="作品名称不合法")
-
         projects_root = Path(PROJECTS_ROOT)
         projects_root.mkdir(parents=True, exist_ok=True)
-        project_path = projects_root / safe_name
 
-        # 同名作品已存在 → 拒绝，避免静默覆盖已有内容
-        if ProjectManager.is_novelai_project(project_path):
+        # 同名作品已存在 → 拒绝。判据是配置里的 work_name，不是目录名。
+        if ProjectManager.find_work_by_name(projects_root, work_name):
             raise HTTPException(
                 status_code=409,
-                detail=f"作品《{safe_name}》已存在，请更换名称；如需覆盖请用「导入作品」",
+                detail=f"作品《{work_name}》已存在，请更换名称",
             )
 
-        work_id = str(uuid.uuid4())[:8]
+        work_id = ProjectManager.new_work_id()
+        project_path = projects_root / work_id
         if not ProjectManager.create_project(str(project_path), work_id, work_name, ""):
             raise HTTPException(status_code=500, detail="作品创建失败")
 
-        # 首章命名与导入保持一致（chapter_00001.md），保证章节列表排序规则统一
-        chapters_dir = project_path / "chapters"
-        chapters_dir.mkdir(parents=True, exist_ok=True)
-        with open(chapters_dir / "chapter_00001.md", "w", encoding="utf-8") as f:
-            f.write("# 第一章\n\n")
+        # 首章走 ChapterStore：直接写文件的旁路会在 chapters.json 里少一条登记，
+        # 作品在清单对账（open_project）之前是"有一章但没有章"的状态。
+        _store(project_path).create("第一章", "")
 
         ProjectManager._update_project_metadata(project_path, {"chapter_count": 1, "word_count": 0})
 
@@ -840,6 +836,81 @@ async def create_empty_project(
         raise
     except Exception as e:
         logger.error(f"新建作品失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class RenameWorkRequest(BaseModel):
+    """作品重命名请求。只改展示用的 work_name，目录与 work_id 都不动。"""
+    work_name: str
+
+
+@router.put("/work")
+async def rename_work(
+    request: RenameWorkRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """
+    重命名当前作品：改 project.json 的 work_name，再把所有持有旧名的地方刷新一遍。
+
+    作品名此前没有写接口——作者只能在文件系统里改目录名，而目录名正是身份，
+    结果是后端继续按老路径找、派生索引按老路径分片，agent 检测不到变化。
+    现在名字是纯标签：改它不碰目录，因此也就没有什么会断。
+
+    Returns:
+        project: {work_id, work_name, path}
+    """
+    try:
+        project_path = _require_project_path()
+        work_name = request.work_name.strip()
+        if not work_name:
+            raise HTTPException(status_code=400, detail="作品名称不能为空")
+
+        work_id = ProjectManager.get_work_id(project_path)
+        old_name = ProjectManager.get_work_name(project_path)
+
+        if work_name != old_name:
+            from app.core.paths import PROJECTS_ROOT
+
+            conflict = ProjectManager.find_work_by_name(Path(PROJECTS_ROOT), work_name)
+            if conflict and conflict.resolve() != project_path.resolve():
+                raise HTTPException(status_code=409, detail=f"作品《{work_name}》已存在，请更换名称")
+
+            ProjectManager.rename_work(project_path, work_name)
+
+        # 内存缓存不失效的话，这次改名对 agent 与前端的 current 接口都不可见
+        project_context.reload_config()
+
+        # user_local_projects.work_name 是列表页的展示副本，同步；查询失败不影响改名
+        if current_user:
+            try:
+                db.query(UserLocalProject).filter(
+                    UserLocalProject.user_id == current_user.id,
+                    UserLocalProject.project_path == str(project_path),
+                ).update({"work_name": work_name}, synchronize_session=False)
+                db.commit()
+            except Exception as bind_err:
+                logger.warning(f"同步作品名到账号绑定失败（不影响改名）: {bind_err}")
+
+        logger.info(f"✅ 作品已重命名: 《{old_name}》-> 《{work_name}》（work_id={work_id} 不变）")
+        return {
+            "success": True,
+            "project": {
+                "work_id": work_id,
+                "work_name": work_name,
+                "path": str(project_path),
+            },
+            "message": "作品已重命名",
+        }
+
+    except HTTPException:
+        raise
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"重命名作品失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -938,14 +1009,16 @@ async def import_txt_file(
     """
     raw_data = await file.read()
     user_id = current_user.id if current_user else None
-    work_name_clean = work_name
+    # 作品名只进 project.json，不进目录名，因此不再需要文件系统清洗；strip 即可
+    work_name_clean = (work_name or "").strip()
+    if not work_name_clean:
+        raise HTTPException(status_code=400, detail="作品名称不能为空")
 
     async def _sse_event(data: dict) -> str:
         """生成 SSE 事件文本"""
         return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
     async def import_generator():
-        import uuid
         import chardet
         from app.core.paths import PROJECTS_ROOT
         from app.services.project.novel_splitter import split_by_candidates
@@ -962,22 +1035,20 @@ async def import_txt_file(
             projects_root = Path(PROJECTS_ROOT)
             projects_root.mkdir(parents=True, exist_ok=True)
 
-            work_id = str(uuid.uuid4())[:8]
-            project_path = projects_root / work_name_clean
-
-            # 🔥 同名项目已存在（重复导入同一部作品）→ 复用原 work_id，
-            # 保持作品身份一致，避免新 id 造成缓存/绑定出现同一路径两条记录
-            existing_config = project_path / ".novelai" / "project.json"
-            if existing_config.exists():
-                try:
-                    existing = json.loads(existing_config.read_text(encoding="utf-8"))
-                    if existing.get("work_id"):
-                        work_id = existing["work_id"]
-                        logger.info(
-                            f"♻️ 同名作品已存在，复用 work_id: {work_id} ({work_name_clean})"
-                        )
-                except Exception:
-                    pass
+            # 目录名用 work_id（只含十六进制字符）。旧写法直接把用户输入的作品名
+            # 当目录名，既没有像 /create 那样过滤 `../`，也没清洗非法字符——
+            # 一个带斜杠的作品名就能把内容写到 projects 根目录外面去。
+            # 同名作品（重复导入同一部）→ 复用原目录与 work_id，保持身份一致。
+            existing_path = ProjectManager.find_work_by_name(projects_root, work_name_clean)
+            work_id = (
+                ProjectManager.get_work_id(existing_path)
+                if existing_path else ProjectManager.new_work_id()
+            )
+            if not work_id:
+                work_id = ProjectManager.new_work_id()
+            project_path = existing_path or projects_root / work_id
+            if existing_path:
+                logger.info(f"♻️ 同名作品已存在，复用 work_id: {work_id} ({work_name_clean})")
 
             # 创建项目结构
             if not ProjectManager.create_project(
@@ -1137,59 +1208,44 @@ async def repair_paragraphs():
 
     将 TXT 导入遗留的单 \n 段落转换为 Markdown 兼容的双 \n\n 段落格式。
     不影响标题行，只处理正文内容。安全幂等。
+
+    逐章走 ChapterStore.save_content：自己 glob + 手工切 H1 + 直接 open('w') 的写法
+    绕过了版本备份，一次批量修复能把作者的撤销余地整个抹掉；标题切分规则也与
+    chapter_text.body_of 各写一份，迟早对不上。
     """
     try:
-        if not project_context.is_project_open():
-            raise HTTPException(status_code=400, detail="未打开项目")
+        project_path = _require_project_path()
 
-        project_path = project_context.get_project_path()
-        if not project_path:
-            raise HTTPException(status_code=400, detail="项目路径无效")
-
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_text import body_of
         from app.services.project.novel_splitter import normalize_txt_paragraphs
 
-        chapters_dir = project_path / "chapters"
-        if not chapters_dir.exists():
-            return {"success": True, "total": 0, "fixed": 0, "skipped": 0}
+        store = _store(project_path)
+        chapters = chapter_utils.list_chapters(project_path)
 
         fixed = 0
         skipped = 0
         errors = 0
 
-        for f in sorted(chapters_dir.glob("chapter_*.md")):
+        for chapter in chapters:
             try:
-                with open(f, 'r', encoding='utf-8') as fh:
-                    content = fh.read()
-
-                # 提取标题行和正文
-                idx = content.find('\n')
-                if idx == -1:
+                text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
+                if text is None:
                     skipped += 1
                     continue
 
-                title_line = content[:idx]
-                if not title_line.startswith('# '):
-                    skipped += 1
-                    continue
-
-                body = content[idx + 1:].lstrip('\n\r')
-
-                # 对正文应用段落转换
+                body = body_of(text)
                 new_body = normalize_txt_paragraphs(body)
-
                 if new_body == body:
                     skipped += 1
                     continue
 
-                # 写回文件（标题和正文间保留一个空行）
-                with open(f, 'w', encoding='utf-8') as fh:
-                    fh.write(f"{title_line}\n\n{new_body}")
-
+                store.save_content(chapter.chapter_no, new_body)
                 fixed += 1
-                logger.info(f"  ✅ 已修复: {f.name}")
+                logger.info(f"  ✅ 已修复: {chapter.path.name}")
 
             except Exception as e:
-                logger.warning(f"  ⚠️  修复失败: {f.name}: {e}")
+                logger.warning(f"  ⚠️  修复失败: {chapter.chapter_id}: {e}")
                 errors += 1
 
         logger.info(f"✅ 段落修复完成: 总计{fixed+skipped+errors}章, "

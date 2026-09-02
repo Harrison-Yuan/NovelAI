@@ -41,9 +41,8 @@ async def search_chapters_semantic(
                 error="当前没有打开任何项目，请先打开一个项目"
             )
         
-        # 3. 获取项目信息
+        # 3. 获取项目路径
         project_path = project_context.get_project_path()
-        work_name = project_context.get_work_name() or "未知作品"
         
         logger.info(f"🔍 语义搜索: {query}")
         

@@ -5,9 +5,10 @@
 
 import json
 import shutil
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, List
-from datetime import datetime
 
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
@@ -16,14 +17,14 @@ logger = get_logger(__name__)
 
 
 class ProjectManager:
-    """项目管理器（项目创建/元数据，被 project.py 端点使用）
+    """项目管理器：作品身份的读写口（创建/打开/改名/元数据）
 
-    注意：services/filesystem/project_manager.py 存在同名类，职责为目录树浏览，
-    被 filesystem.py 端点使用。两者职责不同，勿合并。
+    作品有两层身份，绝不混用：
+      work_id    —— 不可变，同时是项目目录名、派生索引分片键、账号绑定键
+      work_name  —— 可变的展示标签，只存在于 project.json，不参与任何键
+    曾经 work_name 就是目录名，所以"改作品名"等于搬目录，改名这件事根本做不了；
+    拆成两层之后改名只是一次 JSON 写入。
     """
-    
-    # 项目模板目录
-    TEMPLATE_DIR = Path(__file__).parent / "templates"
     
     # 标准目录结构
     # 只有 chapters/ 在外面可见，其他数据都在 .novelai/ 隐藏目录下
@@ -139,6 +140,67 @@ class ProjectManager:
         return str(work_id).strip() if work_id else ""
 
     @staticmethod
+    def get_work_name(project_path: Path) -> str:
+        """读取作品名（可变的展示字段），缺失时返回空串。
+
+        与 work_id 的分工：work_id 是身份，决定目录名、派生索引分片、账号绑定；
+        work_name 只是作者随时能改的标签，除了给人看，不参与任何键。
+        """
+        config = ProjectManager.get_project_config(project_path) or {}
+        work_name = config.get("work_name")
+        return str(work_name).strip() if work_name else ""
+
+    @staticmethod
+    def rename_work(project_path: Path, work_name: str) -> Dict:
+        """改作品名：只动 config.json 里的 work_name，绝不动目录。
+
+        目录名以前就是作品名，改名等于搬目录——账号绑定里的 project_path、
+        前端 localStorage 里的 lastOpenedProjectPath、派生索引分片全部失效，
+        所以旧版只能靠"重新打开一遍"碰运气同步。现在目录名是 work_id，
+        改名退化成一次 JSON 字段写入，没有任何东西会跟着漂。
+
+        Returns:
+            更新后的完整配置
+        """
+        name = (work_name or "").strip()
+        if not name:
+            raise ValueError("作品名称不能为空")
+
+        config_path = StorageConfig.get_project_config_path(project_path)
+        config = ProjectManager.get_project_config(project_path)
+        if config is None:
+            raise FileNotFoundError(f"不是有效的 NovelAI 作品: {project_path}")
+
+        config["work_name"] = name
+        config["updated_at"] = datetime.now().isoformat()
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        return config
+
+    @staticmethod
+    def new_work_id() -> str:
+        """发放作品身份。8 位十六进制，只含文件名字符，可直接当目录名。"""
+        return uuid.uuid4().hex[:8]
+
+    @staticmethod
+    def find_work_by_name(projects_root: Path, work_name: str) -> Optional[Path]:
+        """按作品名找已有作品目录；没有则 None。
+
+        目录名不再承载作品名之后，"同名作品"这件事只能靠读配置来判断。
+        作品数量是"一个人写的书"的量级（几十本），整目录扫一遍的成本可忽略，
+        换来的是不必再维护一份名字→路径的索引（那份索引迟早和目录漂移）。
+        """
+        name = (work_name or "").strip()
+        if not name or not projects_root.exists():
+            return None
+        for child in sorted(projects_root.iterdir()):
+            if not child.is_dir() or not ProjectManager.is_novelai_project(child):
+                continue
+            if ProjectManager.get_work_name(child) == name:
+                return child
+        return None
+
+    @staticmethod
     def _create_project_config(
         project_path: Path,
         work_id: str,
@@ -224,7 +286,6 @@ class ProjectManager:
             json.dump(settings, f, ensure_ascii=False, indent=2)
     
     @staticmethod
-    @staticmethod
     def _create_readme(project_path: Path, work_name: str):
         """创建README"""
         readme_content = (
@@ -277,8 +338,10 @@ exports/
         config = ProjectManager.get_project_config(project_path)
         if not config:
             return
-        
-        config['metadata'].update(metadata)
+
+        # setdefault 而不是 config['metadata'].update(...)：老作品的 project.json
+        # 可能压根没有 metadata 子树，直接下标会让一次导入抛 KeyError。
+        config.setdefault("metadata", {}).update(metadata)
         config['updated_at'] = datetime.now().isoformat()
         
         config_path = StorageConfig.get_project_config_path(project_path)
@@ -313,7 +376,6 @@ exports/
             是否成功
         """
         try:
-            import uuid
             from app.services.project.novel_splitter_adapter import split_novel_content
             
             logger.info(f"📥 开始从TXT导入: {txt_path}")
@@ -361,7 +423,7 @@ exports/
                 used_encoding = 'latin1' 
             
             # 2. 生成work_id
-            work_id = str(uuid.uuid4())[:8]
+            work_id = ProjectManager.new_work_id()
             
             # 3. 创建项目结构（如果已存在则覆盖）
             target_path = Path(target_path)
@@ -436,8 +498,7 @@ exports/
             是否成功
         """
         try:
-            import uuid
-            work_id = str(uuid.uuid4())[:8]
+            work_id = ProjectManager.new_work_id()
 
             logger.info(f"📥 按用户确认方案导入: {txt_path}")
 

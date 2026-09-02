@@ -12,6 +12,7 @@ import json
 import asyncio
 
 from app.core.logging_config import get_logger
+from app.services.project.project_manager import ProjectManager
 from app.services.summary.storage_config import StorageConfig
 from app.services.summary.global_index_builder import GlobalIndexBuilder
 from app.services.summary.l1_index_store import L1IndexStore
@@ -69,38 +70,28 @@ class IndexStatsResponse(BaseModel):
     last_updated: Optional[str] = None
 
 
-def _get_work_id_from_project(project_path: Path) -> str:
-    """从项目配置文件读取 work_id"""
-    try:
-        config_file = StorageConfig.get_project_config_path(project_path)
-        if config_file.exists():
-            with open(config_file, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-                return config.get("work_id", "unknown")
-    except Exception as e:
-        logger.warning(f"读取项目配置失败: {e}")
-    return "unknown"
-
-
 def _validate_project_path(project_path: str) -> Path:
-    """验证项目路径"""
+    """验证项目路径
+
+    "是不是一个作品"只允许有一处判据（ProjectManager.is_novelai_project =
+    能不能读到 project.json）。这里以前自己判断 `.novelai` 目录是否存在，
+    于是"有个空 .novelai 但不是作品"的目录会被放行，直到索引构建中途才失败。
+    """
     path = Path(project_path)
-    
+
     # 检查路径是否存在
     if not path.exists():
         raise HTTPException(
             status_code=400,
             detail=f"项目路径不存在: {project_path}"
         )
-    
-    # 检查是否是有效的项目（包含 .novelai 目录）
-    novelai_dir = path / ".novelai"
-    if not novelai_dir.exists():
+
+    if not ProjectManager.is_novelai_project(path):
         raise HTTPException(
             status_code=400,
-            detail=f"无效的项目路径（缺少 .novelai 目录）: {project_path}"
+            detail=f"无效的项目路径（缺少 {StorageConfig.get_project_config_path(path)}）: {project_path}"
         )
-    
+
     return path
 
 
@@ -120,7 +111,7 @@ async def build_global_index(
     try:
         # 验证项目路径
         path = _validate_project_path(project_path)
-        work_id = _get_work_id_from_project(path)
+        work_id = ProjectManager.get_work_id(path)
         
         # 检查是否已在构建中
         if work_id in _build_progress and _build_progress[work_id]["status"] == "building":
@@ -179,7 +170,7 @@ async def cancel_global_index(project_path: str = Query(...)):
     可通过 /build 重新启动，自动跳过已完成的章节。
     """
     path = _validate_project_path(project_path)
-    work_id = _get_work_id_from_project(path)
+    work_id = ProjectManager.get_work_id(path)
 
     # 检查是否有进行中的构建
     if work_id not in _build_progress:
@@ -209,7 +200,7 @@ async def get_build_progress(project_path: str = Query(..., description="项目�
     try:
         # 验证项目路径
         path = _validate_project_path(project_path)
-        work_id = _get_work_id_from_project(path)
+        work_id = ProjectManager.get_work_id(path)
         
         if work_id not in _build_progress:
             # 检查是否已完成
@@ -266,7 +257,7 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
         l1_store = L1IndexStore(str(path))
         
         # 获取 work_id
-        work_id = _get_work_id_from_project(path)
+        work_id = ProjectManager.get_work_id(path)
         
         # 获取 L1 进度
         l1_count = l1_store.get_indexed_count()
@@ -433,7 +424,7 @@ async def _build_index_task(
     try:
         # 使用项目路径而不是 project_context
         path = Path(project_path)
-        work_id = _get_work_id_from_project(path)
+        work_id = ProjectManager.get_work_id(path)
         
         logger.info(f"📖 开始后台索引构建: work_id={work_id}, path={project_path}")
         

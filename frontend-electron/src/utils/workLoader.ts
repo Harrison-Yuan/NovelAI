@@ -236,3 +236,47 @@ export async function openWorkWindow(workId: string, workTitle: string): Promise
     await loadWorkById(workId)
   }
 }
+
+/**
+ * 重命名当前作品。成功返回 true。
+ *
+ * 后端只改 project.json 的 work_name，目录与 work_id 都不动；这里负责把新名字
+ * 推给其余三个持有旧名的地方：store（标题栏/侧栏）、workId→title 缓存、窗口标题。
+ * 少同步一处，就会出现"改了名字但某处还是旧的"——那正是这个功能之前的缺失形态。
+ */
+export async function renameCurrentWork(newName: string): Promise<boolean> {
+  const name = newName.trim()
+  const { currentNovel } = useNovelStore.getState()
+  if (!currentNovel) {
+    toast.error('请先打开一个作品')
+    return false
+  }
+  if (!name) {
+    toast.error('作品名称不能为空')
+    return false
+  }
+  if (name === currentNovel.work_name) return true
+
+  try {
+    const res = await projectApi.renameWork(name)
+    if (!res?.success) {
+      toast.error(res?.detail || res?.message || '重命名作品失败')
+      return false
+    }
+
+    useNovelStore.getState().renameCurrentNovel(name)
+    const path = useNovelStore.getState().lastOpenedProjectPath
+    if (path) cacheWorkPath(currentNovel.id, path, name)
+
+    const electronAPI = (window as any)?.electronAPI
+    if (electronAPI?.setWindowWork) {
+      electronAPI.setWindowWork(currentNovel.id, name).catch(() => {})
+    }
+    toast.success(`作品已重命名为《${name}》`)
+    return true
+  } catch (err: any) {
+    console.error('重命名作品失败:', err)
+    toast.error(err?.response?.data?.detail || err?.message || '重命名作品失败')
+    return false
+  }
+}

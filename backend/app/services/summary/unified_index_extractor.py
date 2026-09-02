@@ -15,6 +15,7 @@ from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import parse_id
 from app.services.chapter.chapter_text import count_words
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+from app.services.project.project_manager import ProjectManager
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
 from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.esm_graph_builder import ESMGraphBuilder  # ✅ 使用新的存储类
@@ -95,8 +96,7 @@ class UnifiedIndexExtractor:
         self.project_path = project_path
         
         # 从项目配置获取 work_id
-        from app.api.endpoints.global_index import _get_work_id_from_project
-        self.work_id = _get_work_id_from_project(project_path)
+        self.work_id = ProjectManager.get_work_id(project_path)
         
         self.kuzu_client = None
         self.l1_store = L1IndexStore(project_path)

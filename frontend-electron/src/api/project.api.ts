@@ -103,6 +103,17 @@ export const projectApi = {
     },
 
     /**
+     * 重命名当前作品
+     *
+     * 只改展示名：作品目录名是不可变的 work_id，改名不搬目录，
+     * 因此已打开的编辑器、账号绑定、索引都不受影响。同名作品返回 409。
+     */
+    renameWork: async (workName: string) => {
+        const response = await apiClient.put('/api/project/work', { work_name: workName })
+        return response.data
+    },
+
+    /**
      * 获取当前打开的项目信息
      */
     getCurrentProject: async () => {

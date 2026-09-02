@@ -155,11 +155,6 @@ class WorldBible:
         """检查世界圣经是否存在"""
         return self.storage.exists()
     
-    def initialize(self, project_name: str):
-        """初始化世界圣经"""
-        self.storage.initialize(project_name)
-        self.reload()
-    
     def to_context(self, max_chars: int = 8000) -> str:
         """
         转换为 Agent 上下文
@@ -170,10 +165,13 @@ class WorldBible:
         Returns:
             Markdown 格式的上下文
         """
+        from app.services.project.project_manager import ProjectManager
+
         sections = []
         
-        # 标题
-        sections.append(f"# 世界圣经 - {self.meta.project_name}\n")
+        # 标题（作品名现取 project.json：改名之后这里必须跟着变）
+        work_name = ProjectManager.get_work_name(self.project_path) or self.project_path.name
+        sections.append(f"# 世界圣经 - {work_name}\n")
         
         # 大纲
         if self.outline.acts:

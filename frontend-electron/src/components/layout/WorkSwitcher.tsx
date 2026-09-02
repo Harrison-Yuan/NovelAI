@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, FilePlus2, FolderOpen, Check, Search, Upload } from 'lucide-react'
-import { listWorks, type WorkMeta } from '@/utils/workLoader'
+import { ChevronDown, FilePlus2, FolderOpen, Check, Search, Upload, Pencil } from 'lucide-react'
+import { listWorks, renameCurrentWork, type WorkMeta } from '@/utils/workLoader'
 
 interface WorkSwitcherProps {
   currentTitle: string
@@ -32,17 +32,44 @@ export function WorkSwitcher({
   const [works, setWorks] = useState<WorkMeta[]>([])
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
+  // 当前作品名的行内编辑态（作品身份不变，改的只是展示名）
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [renamingBusy, setRenamingBusy] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+
+  const startRename = () => {
+    setRenameValue(currentTitle)
+    setRenaming(true)
+  }
+
+  const submitRename = async () => {
+    const name = renameValue.trim()
+    if (!name || !currentTitle) {
+      setRenaming(false)
+      return
+    }
+    setRenamingBusy(true)
+    const ok = await renameCurrentWork(name)
+    setRenamingBusy(false)
+    if (ok) {
+      setRenaming(false)
+      setOpen(false)
+    }
+  }
 
   const toggle = async () => {
     const next = !open
     setOpen(next)
     if (next) {
       setQuery('')
+      setRenaming(false)
       setLoading(true)
       const list = await listWorks()
       setWorks(list)
       setLoading(false)
+    } else {
+      setRenaming(false)
     }
   }
 
@@ -83,21 +110,50 @@ export function WorkSwitcher({
           className="absolute left-0 top-9 w-80 bg-white rounded-xl shadow-xl border border-gray-200 z-50 overflow-hidden"
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
-          {/* 搜索框 */}
+          {/* 顶部：搜索作品 / 改当前作品名（同一位置二选一，避免面板高度跳动） */}
           <div className="p-2 border-b border-gray-100">
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-gray-100">
-              <Search className="w-3.5 h-3.5 text-gray-400" />
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索作品..."
-                className="flex-1 bg-transparent text-sm outline-none placeholder:text-gray-400"
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setOpen(false)
-                }}
-              />
-            </div>
+            {renaming ? (
+              <div className="flex items-center gap-2">
+                <input
+                  autoFocus
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  placeholder="输入新的作品名称"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-gray-100 text-sm outline-none focus:ring-2 focus:ring-blue-200"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submitRename()
+                    if (e.key === 'Escape') setRenaming(false)
+                  }}
+                />
+                <button
+                  onClick={submitRename}
+                  disabled={renamingBusy || !renameValue.trim()}
+                  className="px-2.5 py-1.5 rounded-lg bg-blue-500 text-white text-xs font-medium disabled:opacity-50"
+                >
+                  {renamingBusy ? '保存中' : '保存'}
+                </button>
+                <button
+                  onClick={() => setRenaming(false)}
+                  className="px-2 py-1.5 rounded-lg text-xs text-gray-500 hover:bg-gray-100"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-gray-100">
+                <Search className="w-3.5 h-3.5 text-gray-400" />
+                <input
+                  autoFocus
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索作品..."
+                  className="flex-1 bg-transparent text-sm outline-none placeholder:text-gray-400"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setOpen(false)
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           {/* 作品列表 */}
@@ -163,6 +219,16 @@ export function WorkSwitcher({
               <FolderOpen className="w-4 h-4 text-gray-400" />
               打开本地作品
             </button>
+            {/* 改名只换展示名：作品目录与身份都不动，所以正在编辑也不会打断 */}
+            {currentWorkId && (
+              <button
+                onClick={startRename}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+              >
+                <Pencil className="w-4 h-4 text-gray-400" />
+                重命名当前作品
+              </button>
+            )}
             <div className="border-t border-gray-100 my-1" />
             <button
               onClick={() => {

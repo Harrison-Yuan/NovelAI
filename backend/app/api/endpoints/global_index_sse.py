@@ -9,13 +9,12 @@ import json
 from typing import AsyncGenerator
 
 from app.core.logging_config import get_logger
+from app.services.project.project_manager import ProjectManager
+from app.api.endpoints.global_index import _build_progress, _validate_project_path
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/global-index", tags=["global-index"])
-
-# 导入全局进度跟踪（从 global_index.py）
-from app.api.endpoints.global_index import _build_progress, _get_work_id_from_project, _validate_project_path
 
 
 async def progress_event_generator(project_path: str) -> AsyncGenerator[str, None]:
@@ -30,7 +29,7 @@ async def progress_event_generator(project_path: str) -> AsyncGenerator[str, Non
     """
     try:
         path = _validate_project_path(project_path)
-        work_id = _get_work_id_from_project(path)
+        work_id = ProjectManager.get_work_id(path)
         
         logger.info(f"🔄 开始推送索引进度: work_id={work_id}")
         

@@ -49,24 +49,18 @@ class WorldBibleStorage:
         
         if not meta_file.exists():
             # 创建默认元数据
-            meta = WorldBibleMeta(
-                project_id=str(self.project_path),
-                project_name=self.project_path.name
-            )
+            meta = WorldBibleMeta()
             self.save_meta(meta)
             return meta
         
         try:
-            with open(meta_file, "r", encoding="utf-8") as f:
+            with open(meta_file, "r", encoding='utf-8') as f:
                 data = json.load(f)
                 return WorldBibleMeta(**data)
         except Exception as e:
             logger.error(f"加载元数据失败: {e}")
             # 返回默认元数据
-            return WorldBibleMeta(
-                project_id=str(self.project_path),
-                project_name=self.project_path.name
-            )
+            return WorldBibleMeta()
     
     def save_meta(self, meta: WorldBibleMeta):
         """保存元数据"""
@@ -356,28 +350,6 @@ class WorldBibleStorage:
     def exists(self) -> bool:
         """检查世界圣经是否存在"""
         return self.wb_dir.exists() and (self.wb_dir / "meta.json").exists()
-    
-    def initialize(self, project_name: str):
-        """初始化世界圣经"""
-        try:
-            # 创建元数据
-            meta = WorldBibleMeta(
-                project_id=str(self.project_path),
-                project_name=project_name
-            )
-            self.save_meta(meta)
-            
-            # 创建空的模块文件
-            self.save_outline(Outline(), create_version=False)
-            self.save_characters(Characters(), create_version=False)
-            self.save_conflicts(Conflicts(), create_version=False)
-            self.save_foreshadowing(ForeshadowingCollection(), create_version=False)
-            self.save_worldbuilding(Worldbuilding(), create_version=False)
-            
-            logger.info(f"初始化世界圣经成功: {self.wb_dir}")
-        except Exception as e:
-            logger.error(f"初始化世界圣经失败: {e}")
-            raise
     
     def backup(self, backup_dir: Path):
         """备份世界圣经"""
