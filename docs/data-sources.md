@@ -244,7 +244,9 @@ HTTP：`app/api/endpoints/agent_results.py`
 - 目录常量：`app/core/paths.py::LOG_DIR`；唯一写入方 `app/core/logging_config.py::setup_logging`
 - **不是事实源**：删掉不影响任何数据，Agent 行为的事实源是 §六 的会话事件流
 - 以前 `logging_config` 自己写 `Path("logs")`（进程相对）：从哪儿启动就落在哪儿。
-  实测后果是 `backend/logs/` 攒了 239 个文件约 48MB——因为每次跑测试都往里追加一份。
+  实测后果是 `backend/logs/` 攒了 237 个文件 49MB——大头是每次跑测试都往里追加一份。
+  该目录连同同样进程相对的 `backend/data/`（68MB，bm25 / faiss / cursor_index /
+  kuzu_novel_graph 等已删模块的落盘残留）一并清掉了。
 - 容器部署要显式设 `USER_DATA_DIR`（`docker/docker-compose.prod.yml` 里设成 `/app`，
   日志才落在挂载的 `/app/logs`）
 

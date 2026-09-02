@@ -92,7 +92,7 @@ def test_log_dir_lives_under_user_data_dir():
     """日志必须落在用户数据目录下，不能跟着进程 CWD 走。
 
     Path("logs") 意味着"从哪儿启动就写到哪儿"：桌面端由 Electron 决定 CWD，
-    跑一次测试也会往 backend/logs 追加一份，240 个日志文件就是这么攒出来的。
+    跑一次测试也会往 backend/logs 追加一份，两百多个日志文件就是这么攒出来的。
     """
     from app.core.settings import USER_DATA_DIR
 
