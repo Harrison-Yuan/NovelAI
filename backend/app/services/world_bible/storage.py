@@ -1,13 +1,12 @@
 """
 世界圣经存储服务
 
-负责世界圣经数据的读写、版本控制和备份
+JSON 文件的读写，外加每次覆盖写之前的一份 .history 备份。
 """
 
 from pathlib import Path
 import json
 import shutil
-from typing import Optional, Dict, Any
 from datetime import datetime
 
 from app.core.logging_config import get_logger
@@ -262,7 +261,12 @@ class WorldBibleStorage:
             raise
     
     # ==================== 版本控制 ====================
-    
+    #
+    # .history 只写不读：它是误操作时的手工救命稻草（每模块留最近 10 份，
+    # 文件就是普通 JSON，需要时直接拷回去）。以前这里还有 list_versions /
+    # rollback / backup / restore 四个方法，全仓零调用方，等于"声称能回滚
+    # 但没有任何入口能用到它"，一并删掉；要做版本历史 UI 时连测试一起接。
+
     def _create_version(self, module: str):
         """创建版本备份"""
         try:
@@ -302,85 +306,4 @@ class WorldBibleStorage:
                 logger.debug(f"删除旧版本: {old_file}")
         except Exception as e:
             logger.warning(f"清理旧版本失败: {e}")
-    
-    def list_versions(self, module: str) -> list:
-        """列出版本历史"""
-        try:
-            pattern = f"{module}_*.json"
-            version_files = sorted(
-                self.history_dir.glob(pattern),
-                key=lambda f: f.stat().st_mtime,
-                reverse=True
-            )
-            
-            return [
-                {
-                    "file": f.name,
-                    "timestamp": datetime.fromtimestamp(f.stat().st_mtime),
-                    "size": f.stat().st_size
-                }
-                for f in version_files
-            ]
-        except Exception as e:
-            logger.error(f"列出版本历史失败: {e}")
-            return []
-    
-    def rollback(self, module: str, version_file: str):
-        """回滚到指定版本"""
-        try:
-            source_file = self.history_dir / version_file
-            target_file = self.wb_dir / f"{module}.json"
-            
-            if not source_file.exists():
-                raise FileNotFoundError(f"版本文件不存在: {version_file}")
-            
-            # 备份当前版本
-            self._create_version(module)
-            
-            # 恢复指定版本
-            shutil.copy2(source_file, target_file)
-            
-            logger.info(f"回滚成功: {module} → {version_file}")
-        except Exception as e:
-            logger.error(f"回滚失败: {e}")
-            raise
-    
-    # ==================== 工具方法 ====================
-    
-    def exists(self) -> bool:
-        """检查世界圣经是否存在"""
-        return self.wb_dir.exists() and (self.wb_dir / "meta.json").exists()
-    
-    def backup(self, backup_dir: Path):
-        """备份世界圣经"""
-        try:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_path = backup_dir / f"world_bible_{timestamp}"
-            
-            shutil.copytree(self.wb_dir, backup_path)
-            
-            logger.info(f"备份世界圣经成功: {backup_path}")
-            return backup_path
-        except Exception as e:
-            logger.error(f"备份世界圣经失败: {e}")
-            raise
-    
-    def restore(self, backup_path: Path):
-        """恢复世界圣经"""
-        try:
-            if not backup_path.exists():
-                raise FileNotFoundError(f"备份不存在: {backup_path}")
-            
-            # 备份当前数据
-            current_backup = self.backup(self.wb_dir.parent / "backups")
-            
-            # 删除当前数据
-            shutil.rmtree(self.wb_dir)
-            
-            # 恢复备份
-            shutil.copytree(backup_path, self.wb_dir)
-            
-            logger.info(f"恢复世界圣经成功: {backup_path}")
-        except Exception as e:
-            logger.error(f"恢复世界圣经失败: {e}")
-            raise
+

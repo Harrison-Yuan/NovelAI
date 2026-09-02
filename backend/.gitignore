@@ -71,7 +71,9 @@ data/cognee/
 
 # ==================== 模型和向量库 ====================
 # AI 模型文件（通常很大，不应提交）
-models/
+# 必须锚定到根目录：写成 models/ 会连 app/models/ 一起忽略掉，
+# 于是新加的 SQLAlchemy 模型文件被静默排除在版本控制之外（已跟踪的才幸免）
+/models/
 *.onnx
 *.onnx_data
 *.bin

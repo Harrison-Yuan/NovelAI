@@ -19,7 +19,6 @@ from app.core.logging_config import get_logger
 from app.services.project.project_context import project_context
 from app.services.world_bible.manager import WorldBible
 from app.services.world_bible.models import Concept
-from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
 
 logger = get_logger(__name__)
 
@@ -78,12 +77,6 @@ def _concept_to_dict(c: Concept) -> dict:
     }
 
 
-def _regenerate_md(wb: WorldBible) -> None:
-    """从世界圣经 concepts 重新生成 worldbuilding.md"""
-    dicts = [_concept_to_dict(c) for c in wb.worldbuilding.concepts]
-    generate_worldbuilding_markdown(dicts, wb.project_path)
-
-
 def _find_concept(wb: WorldBible, setting_id: str) -> Optional[Concept]:
     """按 id 或 name 查找概念"""
     for c in wb.worldbuilding.concepts:
@@ -138,7 +131,6 @@ async def update_setting_category(category_id: str, category: SettingCategoryUpd
                 changed = True
         if changed:
             wb.save_module("worldbuilding")
-            _regenerate_md(wb)
 
         return {"success": True, "message": "分类更新成功", "data": {"id": category.name, "name": category.name}}
     except HTTPException:
@@ -228,7 +220,6 @@ async def create_setting(setting: SettingCreate):
         )
         wb.worldbuilding.concepts.append(concept)
         wb.save_module("worldbuilding")
-        _regenerate_md(wb)
 
         return {"success": True, "message": "创建成功",
                 "data": {"id": concept.id, "name": concept.name, "category_id": concept.category, "content": concept.description}}
@@ -256,7 +247,6 @@ async def update_setting_field(setting_id: str, update_data: dict):
             concept.category = update_data["category_id"]
 
         wb.save_module("worldbuilding")
-        _regenerate_md(wb)
 
         return {"success": True, "message": "更新成功",
                 "data": {"id": concept.id, "name": concept.name, "category_id": concept.category, "content": concept.description}}
@@ -278,7 +268,6 @@ async def delete_setting(setting_id: str):
 
         wb.worldbuilding.concepts.remove(concept)
         wb.save_module("worldbuilding")
-        _regenerate_md(wb)
 
         return {"success": True, "message": "删除成功", "data": None}
     except HTTPException:

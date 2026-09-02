@@ -438,29 +438,7 @@ def adopt_candidates(project_path: Path, kind: str, keys: List[str]) -> AdoptRes
 
     if touched:
         wb.save_module(module)
-        if module == "worldbuilding":
-            _regenerate_worldbuilding_md(wb)
     return result
-
-
-def _regenerate_worldbuilding_md(wb) -> None:
-    """设定变更后刷新 worldbuilding.md 视图（与 /api/settings 的写入路径同一套）。"""
-    from app.services.worldbuilding.md_generator import generate_worldbuilding_markdown
-
-    generate_worldbuilding_markdown(
-        [
-            {
-                "id": c.id,
-                "name": c.name,
-                "category": c.category,
-                "description": c.description,
-                "importance": c.importance,
-                "source_chapters": c.origin_chapters,
-            }
-            for c in wb.worldbuilding.concepts
-        ],
-        wb.project_path,
-    )
 
 
 __all__ = [

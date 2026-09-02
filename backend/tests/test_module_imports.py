@@ -30,7 +30,6 @@ MODULES = [
     "app.services.summary.unified_index_extractor",
     "app.services.summary.storage_config",
     "app.services.knowledge_graph.kuzu_client",
-    "app.services.worldbuilding.md_generator",
     "app.services.world_bible.candidates",
     "app.services.character_state_service",
     "app.services.project.project_manager",
@@ -101,6 +100,10 @@ def test_no_dangling_reference_to_retired_channels():
         "app.services.worldbuilding.llm_integrator",
         # "角色出现在哪些章节"的第二个事实源：现在只认条目的 origin_chapters
         "app.services.character_mention_detector",
+        # 设定面板的 MD 视图：圣经 concepts 的第二处存储，且零读者
+        # （category_order 白名单还跟 L1 实际分类对不上，多数设定会被静默丢掉）
+        "app.services.worldbuilding.md_generator",
+        "app.novel_services.data.worldbuilding_reader",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):

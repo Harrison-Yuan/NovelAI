@@ -161,12 +161,6 @@ class StorageConfig:
         return plans_dir
     
     @staticmethod
-    def get_worldbuilding_md_path(project_path: Path) -> Path:
-        """获取 Worldbuilding Markdown 文件路径"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        return storage_dir / "worldbuilding.md"
-    
-    @staticmethod
     def get_outline_dir(project_path: Path) -> Path:
         """获取大纲目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
