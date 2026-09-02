@@ -25,12 +25,10 @@ const TOOL_ICONS: Record<string, string> = {
   edit_file: '✏️',
   glob: '🔍',
   grep: '🔎',
-  search: '🧠',
   web_search: '🌐',
   web_fetch: '🌐',
   ask_user: '💬',
   search_chapters: '🔍',
-  search_entities_events: '👤',
 }
 
 // ─── 工具调用卡片 ───

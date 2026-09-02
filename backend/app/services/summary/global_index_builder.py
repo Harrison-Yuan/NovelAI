@@ -169,16 +169,11 @@ class GlobalIndexBuilder:
             
             threading.Thread(target=build_worldbuilding_async, daemon=True).start()
             
-            # 🔥 L1完成后填充 World Bible（替代旧 OutlineBuilder）
-            logger.info(f"\n📋 填充 World Bible...")
-            try:
-                from app.services.world_bible import WorldBibleSyncService
-                wb_sync = WorldBibleSyncService(str(self.project_path))
-                # 统计文风众数
-                wb_sync.finalize_style()
-                logger.info(f"✅ World Bible 填充完成")
-            except Exception as e:
-                logger.warning(f"⚠️ World Bible 填充失败（不影响主流程）: {e}")
+            # 以前这里还有一句 from app.services.world_bible import WorldBibleSyncService
+            # + wb_sync.finalize_style()：那个类和那个方法都不存在，ImportError 被下面的
+            # except 吞成一条 warning，"填充 World Bible"从未发生过。
+            # 圣经的内容改由"候选 → 用户采纳"填（app/services/bible/bible_candidates.py），
+            # 提取阶段不再自作主张写用户资产。
             
             # 🔥 Phase 2-n: 使用递归聚合构建所有高层级
             logger.info(f"\n{'='*60}")

@@ -99,6 +99,7 @@ class UnifiedIndexExtractor:
         self.work_id = ProjectManager.get_work_id(project_path)
         
         self.kuzu_client = None
+        self._initialized = False
         self.l1_store = L1IndexStore(project_path)
         
         # 🔥 使用自适应并发控制器
@@ -122,9 +123,11 @@ class UnifiedIndexExtractor:
         except Exception as e:
             logger.error(f"❌ Kuzu 客户端初始化失败: {e}")
             self.kuzu_client = None
-        
-        # 初始化 LLM 服务（统一走 llm.factory 通道，见 _extract_l1_raw）
-        logger.info(f"✅ 统一索引提取器初始化完成")
+        finally:
+            # 连不上也要标记已初始化。以前的判据是 `not self.kuzu_client or not self.llm_service`，
+            # 而 self.llm_service 全仓从未赋值：Kuzu 不可用时每章重连一次（静默浪费），
+            # Kuzu 可用时第二章起直接 AttributeError —— 批量构建会从第 2 章开始全失败。
+            self._initialized = True
     
     async def _extract_l1_raw(
         self,
@@ -140,7 +143,7 @@ class UnifiedIndexExtractor:
             原始L1数据（未保存）
         """
         # 确保初始化
-        if not self.kuzu_client or not self.llm_service:
+        if not self._initialized:
             await self.initialize()
         
         # 1. 构建Prompt
@@ -363,21 +366,12 @@ class UnifiedIndexExtractor:
                 "story_state": l1_data.get("story_state"),
             }
             
-            # 6. 🔥 2026 最佳实践：后处理步骤并行 fan-out + write-last
-            #    ① L1 文件在所有副作用成功后才落盘（write-last，避免脏数据）
-            #    ② 互不依赖的步骤用 asyncio.gather 并行执行
-            #    ③ 每个步骤独立 try/except，单个失败不影响其他步骤
-            
-            async def _safe_index_entity():
-                try:
-                    from app.services.search.l1_entity_vector_store import get_l1_entity_store
-                    entity_store = await get_l1_entity_store(self.project_path)
-                    if entity_store:
-                        added = await entity_store.index_single_l1(atomic_unit)
-                        if added > 0:
-                            logger.info(f"   ✅ L1实体向量索引: +{added} 条")
-                except Exception as e:
-                    logger.warning(f"⚠️  L1实体向量索引失败: {e}")
+            # 6. 🔥 2026 最佳实践：后处理 write-last
+            #    L1 文件在所有副作用成功后才落盘，避免"索引说有一套、正文是另一套"的脏数据。
+            #    以前这里还并行一路"实体向量索引"：它喂给索引器的是 atomic_unit，
+            #    而索引器读的是顶层 events/entities/relations —— 键不存在，added 恒为 0，
+            #    于是那套 faiss 实体库从来没被写过一条，却挂着 search_entities_events 这个工具名。
+            #    整条向量通道（含两级 embedding 服务）已摘除，详见 app/services/search/__init__.py。
 
             async def _safe_write_kuzu():
                 try:
@@ -394,12 +388,9 @@ class UnifiedIndexExtractor:
                 except Exception as e:
                     logger.warning(f"⚠️  KuzuDB 写入失败: {e}")
 
-            # 🔥 并行执行所有后处理步骤
+            # 图谱骨架失败不阻塞 L1 落盘（_safe_write_kuzu 内部已吞异常并 warning）
             # （角色状态/账本由自动记账链路消费 L1 后渲染，见 story_state.auto_update_from_chapter）
-            await asyncio.gather(
-                _safe_index_entity(),
-                _safe_write_kuzu(),
-            )
+            await _safe_write_kuzu()
 
             # 🔥 Write-last：所有副作用成功后才保存 L1 文件
             self.l1_store.save_l1(atomic_unit)

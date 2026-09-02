@@ -2,7 +2,8 @@
 
 from app.novel_services.query.chapter_search import ChapterSearchService
 from app.services.project.project_context import project_context
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+from app.services.search.search_common import SearchError, normalize_query
+from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, fail, ErrorCode
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -16,8 +17,10 @@ async def search_chapters(query: str, limit: int = 5, **kwargs) -> ToolResult:
         limit: 返回章节数量，默认 5
     """
     try:
-        if not query or not query.strip():
-            return ToolResult(success=False, error="搜索查询不能为空")
+        try:
+            query = normalize_query(query)
+        except SearchError as e:
+            return fail(str(e), ErrorCode.INVALID_INPUT)
 
         if not project_context.is_project_open():
             return ToolResult(success=False, error="当前没有打开任何项目，请先打开一个项目")
@@ -69,7 +72,8 @@ search_chapters_tool = Tool(
     description=(
         "按关键词检索全部章节的正文，返回命中的章节与其身份。"
         "这是精确文本匹配（不是语义搜索）：给词或短语，别给一句提问。"
-        "要找概念而非字面词时，改用 search_entities_events 检索已提取的实体与事件。"
+        "要找概念（角色状态、伏笔、设定）而非字面词时，改用 index_status 看已提取的"
+        "章节索引，或直接 read_file 读某一章的 .novelai/indexes/l1_index/chapter_NNNNN.json。"
     ),
     category=ToolCategory.SEARCH,
     parameters=[

@@ -151,7 +151,7 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)\n"
         "- glob(pattern, path): 按模式查找文件（不要凭章节号猜章节文件名，文件名由后端生成且会变）\n"
         "- grep(pattern, glob_pattern): 文本搜索\n"
-        "- search(query): 语义搜索角色/事件/世界观\n"
+        "- search_chapters(query, limit): 按关键词检索全部章节正文（精确匹配，不是语义搜索）\n"
         "- extract_chapter_l1(chapter_id): 提取章节 L1 摘要\n"
         "- deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
@@ -223,7 +223,7 @@ def _format_tool_display(tool_name: str, args: dict) -> str:
         "write_file": lambda a: f"✏️ 写文件: {a.get('file_path', '?')} ({len(a.get('content', ''))} 字符)",
         "glob": lambda a: f"🔍 查找文件: {a.get('pattern', '?')}",
         "grep": lambda a: f"🔎 搜索文本: \"{_trunc(a.get('pattern', ''), 40)}\"",
-        "search": lambda a: f"🧠 语义搜索: \"{_trunc(a.get('query', ''), 50)}\"",
+        "search_chapters": lambda a: f"🔍 检索正文: \"{_trunc(a.get('query', ''), 50)}\"",
         "task_done": lambda a: "🏁 任务完成",
     }
     fn = displays.get(tool_name)

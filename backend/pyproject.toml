@@ -56,7 +56,7 @@ dependencies = [
     # Search Services (桌面端使用FAISS,不需要Elasticsearch和Qdrant)
     # "elasticsearch==8.11.0",
     # "qdrant-client>=1.7.0",
-    "faiss-cpu>=1.13.0",
+    # faiss-cpu：随 L1 实体向量库一起删除（那套库从没写进过一条数据）
     # Text Processing
     "chardet>=5.0.0",
     # Graph Database

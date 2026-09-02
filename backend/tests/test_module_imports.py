@@ -23,7 +23,6 @@ MODULES = [
     "app.novel_services.query.chapter_search",
     "app.services.search.search_common",
     "app.services.search.search_result_grader",
-    "app.services.search.l1_entity_vector_store",
     "app.services.summary.l1_index_store",
     "app.services.summary.l1_coverage",
     "app.services.summary.info_compressor",
@@ -35,7 +34,6 @@ MODULES = [
     "app.services.character_state_service",
     "app.services.project.project_manager",
     "app.services.project.project_context",
-    "app.tools.knowledge.entity_search_tool",
     "app.tools.knowledge.search_tools",
     "app.tools.knowledge.l1_tools",
     "app.tools.knowledge.deslop_tool",
@@ -68,6 +66,31 @@ def test_no_dangling_reference_to_deleted_chapter_registry():
         "app.novel_services.query.chapter_management",
         "app.novel_services.query.graph_query",
         "app.novel_services.data.graph_reader",
+    ]
+    for name in gone:
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(name)
+
+
+def test_no_dangling_reference_to_deleted_retrieval_channels():
+    """三条静默失效的检索通道，不许被重新接回来（除非先证明它写得进、读得出）。
+
+    - 整章 faiss 向量索引：唯一写入方法零调用方，索引永远是空的
+    - BM25 关键词检索：零 importer，落盘还写成进程相对路径
+    - L1 实体向量库：有写入方，但喂的形态与索引器读的键不匹配，added 恒为 0
+    """
+    gone = [
+        "app.services.search.faiss_local_search",
+        "app.services.search.bm25_search",
+        "app.services.search.l1_entity_vector_store",
+        "app.services.search.embedding_service",
+        "app.services.search.openai_embedding_service",
+        "app.novel_services.data.vector_reader",
+        "app.novel_services.query.semantic_search",
+        "app.tools.knowledge.entity_search_tool",
+        "app.tools.atomic.search_tool",
+        "app.services.knowledge_graph.gardener_agent",
+        "app.services.knowledge_graph.gardener_scheduler",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):

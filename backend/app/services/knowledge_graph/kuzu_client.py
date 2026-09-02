@@ -16,6 +16,7 @@ Kuzu图数据库客户端服务
 """
 
 import os
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 import kuzu
@@ -1634,23 +1635,31 @@ class KuzuGraphClient:
 _kuzu_clients: Dict[str, KuzuGraphClient] = {}
 
 
-async def get_kuzu_client() -> KuzuGraphClient:
+async def get_kuzu_client(project_path: Optional[Path] = None) -> KuzuGraphClient:
     """
-    获取当前项目的 Kuzu 客户端
-    
-    使用项目目录下的 .novelai/kuzu_graph 作为数据库路径
-    
+    获取某个项目的 Kuzu 客户端
+
+    数据库落在该项目目录下的 .novelai/indexes/kuzu（StorageConfig 是唯一路径来源）。
+
+    Args:
+        project_path: 明确知道自己在处理哪部作品的调用方必须传进来。
+            不传则退回"当前打开的项目"——HTTP 端点这类场景本来就是围绕打开的项目转的。
+            以前这个参数根本不存在，而 ln_recursive_builder 已经在按 project_path 调用，
+            于是每次都是 TypeError 被 except 吞掉：L2 的高质量关系边从没写进过图。
+
     Returns:
-        当前项目的 KuzuGraphClient 实例
+        该项目的 KuzuGraphClient 实例
     """
     from app.services.project.project_context import project_context
     
     global _kuzu_clients
-    
-    # 获取项目路径
-    project_path = project_context.get_project_path()
+
+    # 调用方没给就取当前打开的项目
+    if project_path is None:
+        project_path = project_context.get_project_path()
     if not project_path:
         raise ValueError("未打开项目，无法初始化 Kuzu 客户端")
+    project_path = Path(project_path)
     
     # 使用项目路径作为缓存键
     cache_key = str(project_path)
@@ -1660,7 +1669,7 @@ async def get_kuzu_client() -> KuzuGraphClient:
         # 使用StorageConfig统一管理路径
         db_path = StorageConfig.get_kuzu_graph_dir(project_path)
         
-        logger.debug(f"为项目 {project_path.name} 创建 KuzuDB 实例: {db_path}")
+        logger.debug(f"为项目 {Path(project_path).name} 创建 KuzuDB 实例: {db_path}")
         
         _kuzu_clients[cache_key] = KuzuGraphClient(str(db_path))
         await _kuzu_clients[cache_key].initialize()

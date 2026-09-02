@@ -410,8 +410,9 @@ word_count_tool = Tool(
 | Supervisor / intent_router / Worker 子图 | 工具循环是 `nodes/agent_node.py` 的单核循环。该阶段残留的 `app/tools/permissions.py`、`token_budget` 的各子图 max_tokens、`SUPERVISOR_MODEL`、`CoreState.subagent_results` 已因零调用方全部删除；重新评估 subagent 的前提见 [`harness-alignment.md`](./harness-alignment.md) |
 | LangGraph `interrupt()` | 需要确认时 LLM 直接把问题作为本轮回答输出，见 [`agent-rules.md`](./agent-rules.md) §人机确认 |
 | `SqliteCheckpointer` / `checkpoints.db` | 会话状态由 `.novelai/agent/events/*.jsonl` 事件流承载 |
-| LanceDB | 向量检索当前为 FAISS（`app/services/search/l1_entity_vector_store.py`，只给 L1 实体/事件用） |
+| LanceDB / FAISS / embedding | 当前**没有任何向量检索**。三条通道都已删除，见下一行 |
 | 整章正文 FAISS 向量索引 | `faiss_local_search.py` + `vector_reader.py` 已删除：唯一写入方法 `add_or_update_content` 全仓零调用方，索引永远是空的，而读通道注册成了 agent 工具，每次搜索都静默降级成关键词匹配。章节正文检索现在是显式的关键词匹配（`novel_services/query/chapter_search.py`），不再冒"语义搜索"之名 |
+| L1 实体/事件向量库 | `l1_entity_vector_store.py` + `embedding_service.py` + `openai_embedding_service.py` + 工具 `search_entities_events` 已删除。它**有**写入方（提取器每章都调），但喂进去的是 `atomic_unit`，而索引函数读的是顶层 `events/entities/relations` —— 键不存在，`added` 恒为 0，`_save_all()` 永不触发。实测旁证：`{USER_DATA_DIR}/index/faiss/` 下只有旧命名的 `l1_entities.db`，从未出现过按作品分片的 `l1_entities_<work>.db`。一个从没写过数据的东西挂着工具名，就是在教模型"这本书里没有相关实体" |
 
 ---
 

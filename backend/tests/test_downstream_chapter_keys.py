@@ -122,47 +122,6 @@ def _kuzu_schema() -> str:
     )
 
 
-def test_l1_entity_vector_store_schema_uses_chapter_no():
-    src = _read("app/services/search/l1_entity_vector_store.py")
-    assert "chapter_order INTEGER" not in src
-    assert "chapter_no INTEGER NOT NULL" in src
-    # 向量文本里不许烘进"第N章"：那是显示派生值，改名/插章会污染向量
-    assert 'f"第{chapter' not in src
-
-
-def test_l1_entity_store_is_sharded_per_work():
-    """chapter_id 只在单部作品内唯一，全局共用一份库会让两本书互相覆盖"""
-    src = _read("app/services/search/l1_entity_vector_store.py")
-    assert "l1_entities_{self.work_scope}" in src
-    assert 'self.db_path = data_dir / "l1_entities.db"' not in src
-    # 单实例全局缓存会在切换作品后继续返回上一部作品的索引
-    assert "_l1_entity_stores" in src and "global _l1_entity_store" not in src
-
-
-def _write_work_id(tmp_path, work_id):
-    from app.services.summary.storage_config import StorageConfig
-
-    config_file = StorageConfig.get_project_config_path(tmp_path)
-    config_file.parent.mkdir(parents=True, exist_ok=True)
-    config_file.write_text(json.dumps({"work_id": work_id}), encoding="utf-8")
-
-
-def test_work_scope_prefers_work_id_and_falls_back_to_path_hash(tmp_path):
-    from app.services.search.search_common import resolve_work_scope
-
-    (tmp_path / ".novelai").mkdir()
-    hashed = resolve_work_scope(tmp_path)
-    assert hashed.startswith("p") and len(hashed) == 13
-
-    _write_work_id(tmp_path, "ab12cd34")
-    assert resolve_work_scope(tmp_path) == "ab12cd34"
-
-    # 同一部作品：路径哈希与 work_id 两条路都得稳定
-    _write_work_id(tmp_path, "../../etc/passwd")
-    unsafe = resolve_work_scope(tmp_path)
-    assert "/" not in unsafe and unsafe != "ab12cd34"
-
-
 # ==================== 搜索结果的章节口径 ====================
 
 

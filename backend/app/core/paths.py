@@ -5,7 +5,8 @@
 
 这里只放**有真实消费者**的路径。原清单里的 characters / worldbuilding /
 relationships / outlines 四个"索引目录"和 cache/embeddings、cache/analysis
-两个缓存目录全仓零消费者 —— 只在每次启动时凭空 mkdir 一堆空目录，已删除。
+两个缓存目录全仓零消费者 —— 只在每次启动时凭空 mkdir 一堆空目录，已删除；
+`index/faiss` 随着 L1 实体向量库一起消失（那套库从没写进过一条）。
 作品的角色、设定、大纲、索引一律落在项目自己的 .novelai/ 下
 （唯一入口是 app/services/summary/storage_config.py），不在全局用户目录里另建一套。
 
@@ -18,11 +19,6 @@ import os
 from pathlib import Path
 
 from app.core.settings import USER_DATA_DIR
-
-# ==================== 派生索引 ====================
-
-# L1 实体/事件向量库（faiss）落盘目录
-FAISS_INDEX_DIR = os.path.join(USER_DATA_DIR, "index", "faiss")
 
 # ==================== 运行日志 ====================
 
@@ -43,5 +39,5 @@ def ensure_all_dirs():
     每个消费方自己也带 mkdir（幂等），这里集中建一次是为了 init_desktop_db
     这类初始化入口能一次性把目录摆好。
     """
-    for dir_path in (FAISS_INDEX_DIR, LOG_DIR, PROJECTS_ROOT):
+    for dir_path in (LOG_DIR, PROJECTS_ROOT):
         Path(dir_path).mkdir(parents=True, exist_ok=True)

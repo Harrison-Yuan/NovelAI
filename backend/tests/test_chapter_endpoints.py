@@ -133,6 +133,46 @@ def test_save_does_not_swallow_title(project):
     assert ChapterIndex(project).by_no(1).title == "开局"
 
 
+def test_save_schedules_bookkeeping_with_chapter_no(project, monkeypatch):
+    """保存正文必须调度自动记账——它是 L1 提取与圣经候选的唯一自动入口。
+
+    以前这条链只挂在 agent 写文件和 watcher 轮询上：作者自己 ⌘S 保存，
+    账本、L1、圣经候选一个都不更新，"角色为什么没长出来"无从解释。
+    """
+    from app.novel_services.data import story_state
+
+    calls = []
+    monkeypatch.setattr(
+        story_state, "schedule_auto_update",
+        lambda path, chapter_no, content: calls.append((path, chapter_no, content)),
+    )
+    call(api.create_chapter(api.CreateChapterRequest(title="开棺")))
+
+    call(api.save_chapter_content(
+        api.SaveChapterRequest(chapter_id="chapter_00001", content="他挖开了棺材")
+    ))
+
+    assert calls == [(project, 1, "他挖开了棺材")], "必须传不可变编号，不是文件名也不是 order"
+
+
+def test_bookkeeping_failure_does_not_break_save(project, monkeypatch):
+    """记账是附加品：它炸了也不能让作者的保存失败"""
+    from app.novel_services.data import story_state
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("LLM 服务不可用")
+
+    monkeypatch.setattr(story_state, "schedule_auto_update", boom)
+    call(api.create_chapter(api.CreateChapterRequest(title="开棺")))
+
+    res = call(api.save_chapter_content(
+        api.SaveChapterRequest(chapter_id="chapter_00001", content="正文")
+    ))
+
+    assert res["success"] is True
+    assert ChapterIndex(project).by_no(1).title == "开棺"
+
+
 # ==================== delete ====================
 
 

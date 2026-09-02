@@ -539,6 +539,18 @@ async def save_chapter_content(request: SaveChapterRequest):
             chapter_no, request.content, force_version=bool(request.force_version)
         )
 
+        # 正文一落盘就调度记账。记账链路会顺带保证 L1 索引存在且新鲜
+        # （story_state._ensure_l1：text_hash 一致就复用，不一致才花一次 LLM 重提）。
+        # 以前这条链只挂在 agent 的 write_file/edit_file 与 watcher 的 2 秒轮询上：
+        # 用户自己在编辑器里 ⌘S 保存，账本/L1/圣经候选都不会更新，
+        # "为什么角色没长出来"只能靠轮询运气。fire-and-forget，不阻塞保存。
+        try:
+            from app.novel_services.data.story_state import schedule_auto_update
+
+            schedule_auto_update(project_path, chapter_no, request.content)
+        except Exception as e:  # 记账失败绝不能让保存失败
+            logger.warning(f"⚠️ 自动记账调度失败（不影响保存）: {entry.chapter_id} ({e})")
+
         logger.info(f"✅ 章节已保存: {entry.chapter_id}, 字数: {entry.word_count}")
         return {
             "success": True,

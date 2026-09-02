@@ -163,37 +163,49 @@ HTTP：`app/api/endpoints/agent_results.py`
 - 决定哪些工具进入本轮 tool schema，消费方在
   `app/langgraph_agent/tool_schemas.py` 与 `tool_runner.py`
 
-## 十一、向量索引（派生，可选，全局用户目录）
+## 十一、检索（无索引，逐章扫正文）
+
+**当前系统里没有任何检索索引**，唯一的检索是关键词全文匹配：
 
 ```
-{USER_DATA_DIR}/index/faiss/                      # FAISS HNSW 索引（只有 L1 实体库这一份）
-{USER_DATA_DIR}/index/faiss/l1_entities_<work>.{db,index}
+GET/工具 search_chapters(query, limit)
+  → app/novel_services/query/chapter_search.py
+  → 逐章 ChapterIndex 定位 + 读正文 + 子串匹配（命中处 ±60 字作为 snippet）
 ```
 
-- 常量定义：`app/core/paths.py::FAISS_INDEX_DIR` —— 这是该目录的唯一路径来源
-- 实现：`app/services/search/l1_entity_vector_store.py` **直接复用上述常量**
-  （以前它自己从 `USER_DATA_DIR` 重拼一遍，等于"常量指 A、实际写 B"的双线，已收敛）
-- 文件按作品分片：分片键来自 `search_common.resolve_work_scope()`（`work_id`，
-  缺失时退化为项目路径短哈希）。章节编号每部作品都从 1 开始，不分片会互相覆盖
-- 消费工具：`search_entities_events`、`search`
-- **索引不可用时降级**，不阻断主流程
+- 无常驻产物、无预热、无缓存：删不掉什么，也不会与正文不同步
+- 结果带 `chapter_id` / `chapter_no` / `order` / `title`，模型可直接回传给
+  `read_file` / `extract_chapter_l1`
+- 没有相关度分数：子串匹配不排序，就不摆一个像排过序的 `score`
+- 查询规范化只有一处：`app/services/search/search_common.py::normalize_query`
 
-> `paths.py` 现在只有 `FAISS_INDEX_DIR` / `LOG_DIR` / `PROJECTS_ROOT` 三个常量，且每个都有真实
-> 消费者（守卫见 `tests/test_global_paths.py`）。原先并列的 `CHARACTER_INDEX_DIR` /
-> `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` / `OUTLINE_INDEX_DIR` / `CACHE_DIR` /
-> `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR` 全仓零消费者，只在启动时凭空 mkdir 空目录，
-> 已删除——角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十三），
+> 曾经有三条检索索引，全部静默失效，现已摘除（教训写进
+> `docs/backend-guardrails.md` §已退役组件）：
+>
+> 1. **整章正文 FAISS 向量索引**（`faiss_local_search.py` + `vector_reader.py`）：
+>    唯一写入方法 `add_or_update_content` 全仓零调用方 —— 索引永远是空的，读通道却注册成
+>    agent 工具 `search_chapters_semantic`，每次搜索都静默降级。
+> 2. **BM25 关键词检索**（`bm25_search.py`）：零 importer，且默认落盘目录写成进程相对路径
+>    `./data/bm25`，跟着启动位置漂移。`rank-bm25` / `jieba` 依赖随之去掉。
+> 3. **L1 实体/事件向量库**（`l1_entity_vector_store.py` + `embedding_service.py` +
+>    `openai_embedding_service.py` + 工具 `search_entities_events`）：**有**写入方
+>    （提取器每章都调），但喂进去的是 `atomic_unit`，而索引函数读的是顶层
+>    `events/entities/relations` —— 键根本不存在，`added` 恒为 0、`_save_all()` 永不触发。
+>    实测旁证：`{USER_DATA_DIR}/index/faiss/` 下只有旧命名的 `l1_entities.db`，
+>    从未出现过按作品分片的 `l1_entities_<work>.db`。
+>    `faiss-cpu` 依赖、`OPENAI_EMBEDDING_*` / `EMBEDDING_PROVIDER` 配置一并删除。
+>
+> 三条的共性问题不是"没接线"，而是**没人验证过它写进去的数据能被读出来**。
+> 重新引入任何索引的前提：先有一条"写入 → 读回 → 命中"的测试。
+
+> `paths.py` 现在只有 `LOG_DIR` / `PROJECTS_ROOT` 两个常量，且每个都有真实消费者
+> （守卫见 `tests/test_global_paths.py`）。原先并列的 `FAISS_INDEX_DIR` /
+> `CHARACTER_INDEX_DIR` / `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` /
+> `OUTLINE_INDEX_DIR` / `CACHE_DIR` / `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR`
+> 全仓零消费者或随所属模块一起消失，只在启动时凭空 mkdir 空目录。
+> 角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十三），
 > 全局用户目录里不另建一套。
-
-> 注意一：曾有第二套"整章正文 FAISS 向量索引"（`faiss_local_search.py` + `vector_reader.py`），
-> 唯一写入方法 `add_or_update_content` 全仓零调用方 —— 索引永远是空的，读通道却注册成 agent 工具
-> `search_chapters_semantic`，每次搜索都静默降级。两套都已删除；章节正文检索改成显式关键词匹配
-> （`novel_services/query/chapter_search.py`，工具名 `search_chapters`）。
-> 因此 `{USER_DATA_DIR}/index/faiss/vector_index.db` 若还在，是那次删除留下的孤儿文件，可直接删。
-> 注意二：`app/services/search/bm25_search.py`（BM25 关键词检索）全仓零 importer，且默认落盘目录
-> 写成进程相对路径 `./data/bm25`，跟着启动位置漂移 —— 已删除。章节正文检索只有
-> `search_chapters`（关键词全文匹配）一条路，不再并存两套关键词检索。
-> 因此 `rank-bm25` / `jieba` 两个依赖一并去掉（jieba 的唯一消费方就是 BM25 分词）。
+> 若 `{USER_DATA_DIR}/index/` 还留着（`faiss/`、`bm25/` 等），是这些删除留下的孤儿，可直接删。
 
 ## 十二、知识图谱（派生，可选）
 

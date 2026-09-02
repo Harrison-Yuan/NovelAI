@@ -1,7 +1,7 @@
 """
 L1 索引覆盖度自查工具
 
-模型侧此前只能"事后失败"才知道索引缺失：analyze_structure / search_entities_events
+模型侧此前只能"事后失败"才知道索引缺失：analyze_structure / search_chapters
 的 error 文案挡住后才反应过来。本工具把这件事前置成一次自查——
 做跨章分析前先问一句"索引够不够"，缺就并行 extract_chapter_l1 补齐。
 

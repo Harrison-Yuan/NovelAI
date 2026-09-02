@@ -311,18 +311,12 @@ DEEPSEEK_API_KEY = settings.get("DEEPSEEK_API_KEY", "", str)
 DEEPSEEK_API_BASE = settings.get("DEEPSEEK_API_BASE", "https://api.deepseek.com/v1", str)
 DEEPSEEK_V4_FLASH_MODEL = settings.get("DEEPSEEK_V4_FLASH_MODEL", "deepseek-v4-flash", str)
 DEEPSEEK_V4_PRO_MODEL = settings.get("DEEPSEEK_V4_PRO_MODEL", "deepseek-v4-pro", str)
-DEEPSEEK_EMBEDDING_MODEL = settings.get("DEEPSEEK_EMBEDDING_MODEL", "deepseek-embedding", str)
 DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)
 
 # OpenAI 配置
 OPENAI_API_KEY = settings.get("OPENAI_API_KEY", "", str)
 OPENAI_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
 
-# OpenAI Embedding 配置
-OPENAI_EMBEDDING_API_KEY = OPENAI_API_KEY  # 复用 OPENAI_API_KEY
-OPENAI_EMBEDDING_BASE_URL = OPENAI_BASE_URL  # 复用 OPENAI_BASE_URL
-OPENAI_EMBEDDING_MODEL = settings.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small", str)
-OPENAI_EMBEDDING_ENABLED = settings.get("OPENAI_EMBEDDING_ENABLED", False, bool)
-
-# 向量服务提供商（当前仅支持 OpenAI）
-EMBEDDING_PROVIDER = settings.get("EMBEDDING_PROVIDER", "openai", str)
+# Embedding 相关配置（OPENAI_EMBEDDING_* / EMBEDDING_PROVIDER / DEEPSEEK_EMBEDDING_MODEL）
+# 已随 L1 实体向量库一起删除：那套库一条数据都没写进过，配置也就没人读。
+# 要恢复语义检索，先有一个"确实写得进、验证读得出"的索引，再回来加配置。

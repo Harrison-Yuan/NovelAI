@@ -44,11 +44,11 @@
 - sequential_thinking(thought, thought_number, total_thoughts, next_thought_needed): 顺序思考：把复杂规划拆成显式、可修订、可分支的思考步骤。仅复杂规划任务(大纲/伏笔/多章冲突设计)使用
 - glob(pattern, path): 按模式查找文件。**不要**用它猜章节文件名——文件名带标题投影且会变；要定位章节用 index_status / 工具返回的 chapter_id
 - grep(pattern, glob_pattern): 文本搜索
-- search(query): 统一检索（并发查章节正文关键词 / 知识图谱 / L1 实体事件）。注意它对正文是**精确关键词匹配**，不是语义搜索：换成书里真出现的词才搜得到。结果为空时改用 grep 或直接读章节，不要因搜索无结果而中断任务
+- search_chapters(query, limit): 按关键词检索全部章节正文，返回命中的章与 chapter_id。**精确关键词匹配**，不是语义搜索：换成书里真出现的词才搜得到。结果为空时改用 grep、index_status 看已提取的摘要，或直接读章节，不要因搜索无结果而中断任务
 - web_search(query, max_results): 搜索互联网(实时资料/市场动态/平台规则)，单会话限 8 次；需详情再 web_fetch
 - web_fetch(url): 抓取网页正文(截断4000字)，访问任意URL需审批
 - extract_chapter_l1(chapter_id): 提取章节 L1 摘要。返回的 detailed_summary 即答案
-- index_status(): 查 L1 索引覆盖度与缺口的 chapter_id。跨章分析/语义检索前先确认覆盖度，缺的章用 extract_chapter_l1 补齐——analyze_structure 会静默跳过无索引的章，别把「没索引」当成「没内容」
+- index_status(): 查 L1 索引覆盖度与缺口的 chapter_id。跨章分析前先确认覆盖度，缺的章用 extract_chapter_l1 补齐——analyze_structure 会静默跳过无索引的章，别把「没索引」当成「没内容」
 - deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)，写完后自查修复
 - reverse_import(chapter_range): 逆向导入已有章节,重建角色状态/伏笔/时间线等追踪文件
 - scan_market(search_results, target_platform, genre_hint): 扫榜分析市场趋势,输出选题决策

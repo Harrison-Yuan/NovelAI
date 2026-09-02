@@ -1,22 +1,21 @@
 """全局路径常量的契约：声明了就得有人用，用了就得复用常量。
 
-`app/core/paths.py` 曾挂着 10 个常量，其中 8 个只有 `ensure_all_dirs()` 读过：
+`app/core/paths.py` 曾挂着 10 个常量，其中 9 个只有 `ensure_all_dirs()` 读过：
 每次启动凭空 mkdir 一堆空目录，没有任何代码往里写一个字节。BM25 更糟 ——
-常量指着一个目录，服务自己重拼成进程相对路径 `./data/bm25`。
+常量指着一个目录，服务自己重拼成进程相对路径 `./data/bm25`。日志也一样，
+`Path("logs")` 从哪儿启动就落在哪儿。
 
-两者的共同点是"路径要么声明了没人用，要么被拼了两遍、要么跟着 CWD 漂"。
+共同点是"路径要么声明了没人用，要么被拼了两遍、要么跟着 CWD 漂"。
 所以这里锁四件事：
 1. 每个模块级常量都要有 paths.py 之外的消费者
-2. 用全局索引目录的服务必须复用常量（不能自己从 USER_DATA_DIR 重拼）
-3. 全仓不允许出现第二处 `USER_DATA_DIR + "index"` 的拼法
-4. 全局路径常量不允许是进程相对路径；日志必须落在 USER_DATA_DIR 下
+2. 全仓不允许出现第二处 `USER_DATA_DIR + "index"` 的拼法（全局索引目录只有一个来源）
+3. 全局路径常量不允许是进程相对路径
+4. 日志必须落在 USER_DATA_DIR 下
 """
 
 import ast
 import re
 from pathlib import Path
-
-import pytest
 
 import app.core.paths as paths
 
@@ -84,7 +83,7 @@ def test_nobody_respells_the_global_index_dir():
             offenders.append(str(file.relative_to(BACKEND_ROOT)))
 
     assert not offenders, (
-        f"这些文件绕开 FAISS_INDEX_DIR 自己拼了全局索引目录：{sorted(offenders)}"
+        f"这些文件在 USER_DATA_DIR 下另拼了一个全局索引目录，绕开了 paths.py：{sorted(offenders)}"
     )
 
 
@@ -133,17 +132,3 @@ def _is_relative_root(value: ast.expr) -> bool:
         if isinstance(first, ast.Constant):
             return isinstance(first.value, str) and not first.value.startswith(("/", "~"))
     return False
-
-
-def test_l1_store_writes_into_declared_faiss_dir(tmp_path):
-    """唯一使用全局索引目录的服务，落点必须就是常量指的那个目录"""
-    pytest.importorskip("faiss")
-    from app.core.paths import FAISS_INDEX_DIR
-    from app.services.search.l1_entity_vector_store import L1EntityVectorStore
-
-    store = L1EntityVectorStore(tmp_path)
-
-    assert store.db_path.parent == Path(FAISS_INDEX_DIR)
-    assert store.index_path.parent == Path(FAISS_INDEX_DIR)
-    # 按作品分片：不同作品不能落到同一个文件上互相覆盖
-    assert store.db_path.name != "l1_entities.db"

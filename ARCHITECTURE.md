@@ -42,18 +42,18 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 | skill | 数量 | 位置 | 职责 |
 |-------|------|------|------|
-| `core` | 17 | `app/tools/atomic/` | 文件读写、检索、目标、任务、故事状态 |
-| `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、语义检索、图谱、结构分析等重型能力 |
+| `core` | 16 | `app/tools/atomic/` | 文件读写、检索、目标、任务、故事状态 |
+| `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、正文检索、图谱、结构分析等重型能力 |
 | `web` | 2 | `app/tools/web/` | 外部信息获取 |
 
 category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，含义照抄源码注释）：
 
 | category | 数量 | 源码注释 |
 |----------|------|---------|
-| `read` | 11 | 只读查询，可随意并行 |
+| `read` | 9 | 只读查询，可随意并行 |
 | `mutate` | 7 | 修改数据，需审批 |
-| `inspect` | 6 | 检查/预览，安全但耗时 |
-| `search` | 2 | 搜索（多源聚合） |
+| `inspect` | 7 | 检查/预览，安全但耗时 |
+| `search` | 2 | 搜索（`search_chapters` 正文关键词 + `web_search` 联网） |
 | `interact` | 1 | 人机交互（需用户确认的请求）→ 只有 `task_done` |
 | `run` | 0 | 启动流程，高风险——**当前无工具使用** |
 
@@ -69,10 +69,9 @@ core/read      read_file  glob  grep  query_job  read_goal
                read_story_state  read_chapter_version_diff  sequential_thinking
 core/mutate    write_file  edit_file  json_edit  create_goal  update_goal
                submit_job  update_story_state
-core/search    search
 core/interact  task_done
-knowledge/read      search_chapters  search_entities_events
-knowledge/inspect   extract_chapter_l1  analyze_structure  deslop_chapter
+knowledge/read      search_chapters
+knowledge/inspect   index_status  extract_chapter_l1  analyze_structure  deslop_chapter
                      reverse_import  scan_market  write_short_story
 web/read       web_fetch（唯一 approval_required=True 的工具）
 web/search     web_search
@@ -552,22 +551,25 @@ L1 提取会写文件系统，所以有两道防护。
 **缓存（text_hash）**：进函数先对正文取 md5，与既有 L1 的 `metadata.text_hash` 比对，
 相同则直接返回旧数据、完全不调用 LLM（L241-257）。这意味着重复读同一章的成本是一次文件读。
 
-**Write-last**：副作用先行、文件最后落盘（L333-372）：
+**Write-last**：副作用先行、文件最后落盘：
 
 ```python
-await asyncio.gather(
-    _safe_index_entity(),   # L1 实体向量索引（FAISS）
-    _safe_write_kuzu(),     # KuzuDB 骨架写入
-)
-self.l1_store.save_l1(atomic_unit)   # 所有副作用尝试完毕后才落盘
+await _safe_write_kuzu()               # KuzuDB 骨架写入（失败只 warning，不阻塞）
+self.l1_store.save_l1(atomic_unit)     # 所有副作用尝试完毕后才落盘
 ```
 
-后处理步骤**只有 2 个**（早期文档写的 5 个已不成立）：角色状态与账本改由自动记账链路
-消费 L1 之后渲染，见 `story_state.auto_update_from_chapter`。
+以前这里是一个 `asyncio.gather`，还并行跑一路 `_safe_index_entity()`（L1 实体向量索引）。
+那一路喂给索引器的是 `atomic_unit`，而索引器读的是顶层 `events/entities/relations`
+—— 这三个键在 L1 里根本不存在（它们在 `tree_data` / `graph_data` 里），于是 `added`
+恒为 0、索引文件从不落盘，而 `search_entities_events` 这个工具名一直挂着。
+整条向量通道（含两级 embedding 服务与 faiss 依赖）已摘除，见 §8.2 N13。
 
-一个必须知道的语义细节：两个步骤各自 `try/except` 并只记 `warning`，异常不外抛。所以
-write-last 保证的是"L1 提取整体失败时不留半个文件"，**不保证**"向量索引或图谱写失败时
-L1 不落盘"——那种情况下 L1 照常写入，只有日志里有告警。向量索引与图谱属于可重建的派生数据。
+后处理步骤**只剩 1 个**（早期是 5 个，砍掉向量索引后是 2 个）：角色状态与账本改由
+自动记账链路消费 L1 之后渲染，见 `story_state.auto_update_from_chapter`。
+
+一个必须知道的语义细节：这一步 `try/except` 只记 `warning`，异常不外抛。所以
+write-last 保证的是"L1 提取整体失败时不留半个文件"，**不保证**"图谱写失败时 L1 不落盘"
+——那种情况下 L1 照常写入，只有日志里有告警。图谱属于可重建的派生数据。
 
 L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有一处
 `StorageConfig.get_l1_index_file()`。`chapter_id` 是规范身份 `chapter_00035`
@@ -682,7 +684,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N10 | 越风模板导入链路未闭合 | `POST /outline/import-yuewen-template` 已注册并写入 DB `outlines` 表；但模板列表页 `OutlineTemplates.tsx` 读的是 `LocalTemplateService`（静态 `app/data/outline_templates.json`），导入结果不出现在任何列表 | 待产品决策（列表是否合并 DB 来源），本轮只登记不实现 |
 | N11 | `story_state_tools.py` 三处以 `fail(..., error_code=...)` 调用，而 `base.fail` 的形参名是 `code` —— 命中即抛 `TypeError` 而非返回 `ToolResult` | 实跑：`fail('x', error_code='PROJECT_CLOSED')` → `TypeError: fail() got an unexpected keyword argument 'error_code'`；修复后两个工具在未打开项目/缺参时正确返回 `PROJECT_CLOSED`、`INVALID_INPUT` | **已修复**：三处改为 `fail(msg, ErrorCode.X)` 并导入 `ErrorCode`。同类风险见 `docs/backend-guardrails.md` §三条最容易犯的文档错误 |
 | N12 | `file_tools.py` 的项目守卫仍返回裸 `ToolResult(success=False, error=...)`，未带 `error_code`（5 处） | `file_tools.py:112/160/227/390/789` | 待修复：应统一为 `fail(msg, ErrorCode.PROJECT_CLOSED)`，否则 LLM 拿不到可判错的 `error_code` |
-| N13 | 全局索引路径来源不统一：`paths.py` 定义了 `FAISS_INDEX_DIR` 但只有 `ensure_all_dirs()` 使用，实际服务从 `USER_DATA_DIR` 重拼 `index/faiss` | `paths.py:14` vs `l1_entity_vector_store.py:91` | **已收敛**：`l1_entity_vector_store` 改为复用 `FAISS_INDEX_DIR`；`paths.py` 同时删掉 8 个零消费者的索引/缓存目录常量（角色/世界观/关系/大纲索引、三类缓存、logs），只剩 `FAISS_INDEX_DIR` 与 `PROJECTS_ROOT`。详见 `docs/data-sources.md` §十一。（原并列的两处零调用方死通道已删除：整章向量索引 `faiss_local_search.py` + `vector_reader.py`，关键词检索 `bm25_search.py`） |
+| N13 | 全局检索索引路径来源不统一 + 三条静默失效的检索通道 | `paths.py` vs 各服务自拼 | **已收口**：三条通道全部摘除 —— 整章 faiss 向量索引（`faiss_local_search` + `vector_reader`，唯一写入方法零调用方）、BM25（`bm25_search`，零 importer 且写到 `./data/bm25`）、L1 实体向量库（`l1_entity_vector_store` + 两级 embedding 服务：有写入方，但喂的形态与索引器读的键不匹配，`added` 恒为 0，磁盘上从没出现过一份按作品分片的库）。`paths.py` 随之收敛到 `LOG_DIR` / `PROJECTS_ROOT` 两个常量，日志也不再写进程相对路径。唯一的检索现在是 `search_chapters`（逐章扫正文的关键词匹配）。详见 `docs/data-sources.md` §十一 与 `app/services/search/__init__.py` |
 
 
 ---
