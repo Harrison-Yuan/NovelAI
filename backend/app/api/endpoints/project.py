@@ -557,8 +557,9 @@ async def delete_chapter(chapter_id: str):
     """
     删除章节
 
-    删文件 + 把编号移出顺序表。编号不回退、永不复用 —— 否则新章会冒名领到
-    旧章的 L1 索引与版本历史（那是最难查的一类串号）。
+    删文件 + 把编号移出顺序表 + 清掉这一章的派生工件（L1 索引、图谱痕迹）。
+    编号不回退、永不复用 —— 否则新章会冒名领到旧章的历史（那是最难查的一类串号）。
+    版本历史**保留**：它是这一章最后已知内容的副本，用户反悔时是唯一能捞回来的东西。
 
     Args:
         chapter_id: 规范章节标识（chapter_00035）
@@ -571,6 +572,7 @@ async def delete_chapter(chapter_id: str):
 
         chapter_no = _require_chapter_no(project_path, chapter_id)
         _store(project_path).delete(chapter_no)
+        await _purge_chapter_derived(project_path, chapter_no)
         return {
             "success": True,
             "message": "章节已删除"
@@ -581,6 +583,29 @@ async def delete_chapter(chapter_id: str):
     except Exception as e:
         logger.error(f"删除章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+async def _purge_chapter_derived(project_path: Path, chapter_no: int) -> None:
+    """删掉一章之后，清掉以这一章为键的派生工件
+
+    只清可再生的东西（L1 索引、图谱里这一章的节点与边）。不该清的留在原地：
+    正文的历史版本是这一章最后已知内容的副本，用户反悔时唯一能捞回来的就是它。
+
+    图谱清理失败不改变删除结果：文件与顺序表已经删干净了，Kuzu 里残留的孤儿事件
+    会在下次整库重建时消失，绝不该把用户已经点下去的删除回滚成失败。
+    """
+    from app.services.chapter.chapter_identity import format_id
+    from app.services.summary.l1_index_store import L1IndexStore
+
+    L1IndexStore(project_path).delete_l1(format_id(chapter_no))
+
+    try:
+        from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+
+        client = await get_kuzu_client()
+        await client.clear_chapter_data(chapter_no)
+    except Exception as e:
+        logger.warning(f"章节 {chapter_no} 的图谱残留清理失败（不影响删除）: {e}")
 
 
 class CreateChapterRequest(BaseModel):
@@ -697,7 +722,7 @@ async def move_chapter_order(request: MoveChapterRequest):
         return {
             "success": True,
             "chapter": {"id": entry.chapter_id, "order": entry.order},
-            "chapter_order": [e.chapter_id for e in chapter_utils.list_chapters(project_path)],
+            "chapter_ids": [e.chapter_id for e in chapter_utils.list_chapters(project_path)],
             "message": "章节顺序已更新"
         }
 

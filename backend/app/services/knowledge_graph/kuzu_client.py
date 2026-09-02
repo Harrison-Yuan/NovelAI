@@ -3,12 +3,16 @@ Kuzu图数据库客户端服务
 
 职责:
 1. 管理Kuzu数据库连接
-2. 初始化图数据库Schema
+2. 初始化图数据库Schema（带版本守护：不匹配就整库重建）
 3. 提供实体节点CRUD操作
 4. 提供关系边CRUD操作(支持时间区间)
 5. 实现Close-Open策略(关系变更)
 
-注意: 这是独立的Kuzu实例,不影响Cognee的Kuzu集成
+章节引用一律用 `*_chapter_no` / `chapter_no` 的 INT64，存的是章节的不可变编号
+（app.services.chapter.chapter_identity 里那个）。以前这些列是 STRING，装的是
+`chapter_00035` 这种规范标识的**字符串形态**，于是"这一章之后/之前"这类比较退化成
+字典序——只要宽度不变侥幸能对上，一到 100000 章或者混进非标识字符串就静默错位。
+现在图里不再有"章节字符串"这个概念，只有整数编号。
 """
 
 import os
@@ -20,6 +24,11 @@ from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
+
+# 图 schema 版本。改列名/列类型必须 +1：Kuzu 的 CREATE ... IF NOT EXISTS 对
+# 已存在的表是静默跳过，老库会带着旧列型继续跑，写入时才会以类型错误或更糟的
+# 方式（字符串塞进 INT64 前被截断）表现出来。
+GRAPH_SCHEMA_VERSION = 2
 
 
 class KuzuGraphClient:
@@ -132,7 +141,8 @@ class KuzuGraphClient:
         return rows
     
     async def _create_schema(self):
-        """创建图数据库Schema"""
+        """创建图数据库Schema（版本不匹配时整库重建）"""
+        await self._ensure_schema_version()
         logger.info("📋 开始创建Kuzu Schema...")
         
         # 节点表定义
@@ -143,7 +153,7 @@ class KuzuGraphClient:
                 name STRING,
                 gender STRING,
                 description STRING,
-                first_appearance_chapter STRING,
+                first_appearance_no INT64,
                 PRIMARY KEY(name)
             )
             """,
@@ -169,14 +179,17 @@ class KuzuGraphClient:
             """,
             
             # 4. 事件节点(时间脊柱)
+            #    叙述顺序 = (chapter_no, seq)。以前这里是 chronological_order =
+            #    chapter_no*100+seq 的复合整数外加一个内容重复的 temporal_order，
+            #    等于把章节编号第二次编码进一个数——一章超过 99 个事件就会串到
+            #    下一章的区间里。现在 ORDER BY chapter_no, seq，一个事实一处存。
             """
             CREATE NODE TABLE IF NOT EXISTS Event(
                 id STRING,
                 summary STRING,
                 location_text STRING,
-                chapter_id STRING,
-                chronological_order INT64,
-                temporal_order INT64,
+                chapter_no INT64,
+                seq INT64,
                 time_indicator STRING,
                 importance INT64,
                 tags STRING[],
@@ -201,7 +214,7 @@ class KuzuGraphClient:
             CREATE NODE TABLE IF NOT EXISTS PersonState(
                 id STRING,
                 person_name STRING,
-                chapter_id STRING,
+                chapter_no INT64,
                 level STRING,
                 personality STRING,
                 abilities STRING,
@@ -218,7 +231,7 @@ class KuzuGraphClient:
                 name STRING,
                 type STRING,
                 description STRING,
-                start_chapter STRING,
+                start_chapter_no INT64,
                 current_status STRING,
                 importance INT64,
                 PRIMARY KEY(id)
@@ -231,7 +244,7 @@ class KuzuGraphClient:
                 alias STRING,
                 canonical_name STRING,
                 entity_type STRING,
-                created_chapter STRING,
+                created_chapter_no INT64,
                 PRIMARY KEY(alias)
             )
             """
@@ -245,8 +258,8 @@ class KuzuGraphClient:
                 FROM Person TO Person,
                 type STRING,
                 summary STRING,
-                start_chapter STRING,
-                end_chapter STRING,
+                start_chapter_no INT64,
+                end_chapter_no INT64,
                 intensity INT64
             )
             """,
@@ -255,8 +268,8 @@ class KuzuGraphClient:
             """
             CREATE REL TABLE IF NOT EXISTS LocatedAt(
                 FROM Person TO Location,
-                start_chapter STRING,
-                end_chapter STRING
+                start_chapter_no INT64,
+                end_chapter_no INT64
             )
             """,
             
@@ -264,8 +277,8 @@ class KuzuGraphClient:
             """
             CREATE REL TABLE IF NOT EXISTS HasItem(
                 FROM Person TO Item,
-                start_chapter STRING,
-                end_chapter STRING,
+                start_chapter_no INT64,
+                end_chapter_no INT64,
                 how_obtained STRING
             )
             """,
@@ -298,8 +311,8 @@ class KuzuGraphClient:
             """
             CREATE REL TABLE IF NOT EXISTS BelongsTo(
                 FROM Person TO Concept,
-                start_chapter STRING,
-                end_chapter STRING
+                start_chapter_no INT64,
+                end_chapter_no INT64
             )
             """,
             
@@ -340,7 +353,7 @@ class KuzuGraphClient:
             """
             CREATE REL TABLE IF NOT EXISTS HAPPENED_AT(
                 FROM Event TO Location,
-                chapter_id STRING
+                chapter_no INT64
             )
             """,
             
@@ -348,7 +361,7 @@ class KuzuGraphClient:
             """
             CREATE REL TABLE IF NOT EXISTS HasState(
                 FROM Person TO PersonState,
-                chapter_id STRING,
+                chapter_no INT64,
                 is_current BOOLEAN
             )
             """,
@@ -390,6 +403,74 @@ class KuzuGraphClient:
                 logger.warning(f"   ⚠️  关系表 {i}/14 已存在或创建失败: {e}")
         
         logger.info("✅ Schema创建完成")
+
+    # 重建时按依赖顺序丢弃：关系表先走 CASCADE，再丢节点表
+    _DROP_STATEMENTS = [
+        "DROP TABLE IF EXISTS INVOLVES CASCADE",
+        "DROP TABLE IF EXISTS StateAffects CASCADE",
+        "DROP TABLE IF EXISTS HasState CASCADE",
+        "DROP TABLE IF EXISTS HAPPENED_AT CASCADE",
+        "DROP TABLE IF EXISTS ConflictEvolution CASCADE",
+        "DROP TABLE IF EXISTS ConflictCauses CASCADE",
+        "DROP TABLE IF EXISTS ConflictInvolvesConcept CASCADE",
+        "DROP TABLE IF EXISTS ConflictInvolvesPerson CASCADE",
+        "DROP TABLE IF EXISTS BelongsTo CASCADE",
+        "DROP TABLE IF EXISTS PARTICIPATED CASCADE",
+        "DROP TABLE IF EXISTS CAUSED CASCADE",
+        "DROP TABLE IF EXISTS NEXT CASCADE",
+        "DROP TABLE IF EXISTS HasItem CASCADE",
+        "DROP TABLE IF EXISTS LocatedAt CASCADE",
+        "DROP TABLE IF EXISTS Interact CASCADE",
+        "DROP TABLE IF EXISTS EntityAlias CASCADE",
+        "DROP TABLE IF EXISTS Conflict CASCADE",
+        "DROP TABLE IF EXISTS PersonState CASCADE",
+        "DROP TABLE IF EXISTS Concept CASCADE",
+        "DROP TABLE IF EXISTS Event CASCADE",
+        "DROP TABLE IF EXISTS Item CASCADE",
+        "DROP TABLE IF EXISTS Location CASCADE",
+        "DROP TABLE IF EXISTS Person CASCADE",
+    ]
+
+    async def _ensure_schema_version(self):
+        """比对图 schema 版本；不一致就丢掉全部业务表重建。
+
+        图是纯派生物（数据源是盘上的 L1 JSON），重建的代价是重放提取结果，
+        而不是像章节正文那样不可再生——所以这里选择"宁可重建，绝不带着错列型跑"。
+        """
+        await self._execute_async(
+            "CREATE TABLE IF NOT EXISTS GraphMeta("
+            "key STRING, value STRING, PRIMARY KEY(key))"
+        )
+
+        current = ""
+        try:
+            rows = await self.execute_query(
+                "SELECT value FROM GraphMeta WHERE key = 'schema_version'"
+            )
+            if rows:
+                current = str(rows[0].get("value", ""))
+        except Exception as e:  # 表结构本身不对（老库没这张表）也算不一致
+            logger.warning(f"读取图 schema 版本失败，按不一致处理: {e}")
+
+        if current == str(GRAPH_SCHEMA_VERSION):
+            return
+
+        if current:
+            logger.warning(
+                f"图 schema 版本不一致（库内 {current}，代码 {GRAPH_SCHEMA_VERSION}），整库重建"
+            )
+        for stmt in self._DROP_STATEMENTS:
+            try:
+                await self._execute_async(stmt)
+            except Exception as e:
+                logger.warning(f"重建前丢弃表失败（{stmt.split()[4]}）: {e}")
+
+        await self._execute_async(
+            "MERGE (g:GraphMeta {key: 'schema_version'}) "
+            "SET g.value = $version",
+            {"version": str(GRAPH_SCHEMA_VERSION)},
+        )
+
     
     # ==================== 实体节点操作 ====================
     
@@ -398,7 +479,7 @@ class KuzuGraphClient:
         name: str,
         gender: str = "未知",
         description: str = "",
-        chapter_id: str = None
+        chapter_no: Optional[int] = None
     ) -> bool:
         """
         合并人物节点(如果存在则更新,不存在则创建)
@@ -407,7 +488,7 @@ class KuzuGraphClient:
             name: 人物名称
             gender: 性别
             description: 描述
-            chapter_id: 首次出现章节ID
+            chapter_no: 首次出现的章节编号（不可变身份），None 表示未知
             
         Returns:
             是否成功
@@ -418,7 +499,7 @@ class KuzuGraphClient:
             ON CREATE SET 
                 p.gender = $gender,
                 p.description = $description,
-                p.first_appearance_chapter = $chapter_id
+                p.first_appearance_no = $chapter_no
             ON MATCH SET
                 p.description = $description
             RETURN p
@@ -428,7 +509,7 @@ class KuzuGraphClient:
                 "name": name,
                 "gender": gender,
                 "description": description,
-                "chapter_id": chapter_id or ""
+                "chapter_no": chapter_no,
             })
             
             # logger.debug(f"   ✅ 人物节点: {name}")
@@ -536,19 +617,22 @@ class KuzuGraphClient:
         self,
         event_id: str,
         summary: str,
-        chapter_id: str,
+        chapter_no: int,
         location_text: str = "",
-        chronological_order: int = 0,
-        temporal_order: int = 0,
+        seq: int = 0,
         time_indicator: str = "",
         importance: int = 5,
         tags: Optional[List[str]] = None,
         conflict_type: Optional[str] = None,
         conflict_intensity: Optional[int] = None,
-        story_arc: Optional[str] = None,
-        sequence_in_arc: Optional[int] = None
     ) -> bool:
-        """创建事件节点"""
+        """创建事件节点
+
+        Args:
+            chapter_no: 所属章节的不可变编号
+            seq: 事件在该章内的序号（与 chapter_no 一起决定叙述顺序，
+                 不再拼成 chapter_no*100+seq 的复合值）
+        """
         try:
             # 使用 MERGE 代替 CREATE，避免主键冲突
             query = """
@@ -556,9 +640,8 @@ class KuzuGraphClient:
             ON CREATE SET
                 e.summary = $summary,
                 e.location_text = $location_text,
-                e.chapter_id = $chapter_id,
-                e.chronological_order = $chronological_order,
-                e.temporal_order = $temporal_order,
+                e.chapter_no = $chapter_no,
+                e.seq = $seq,
                 e.time_indicator = $time_indicator,
                 e.importance = $importance,
                 e.tags = $tags,
@@ -567,9 +650,8 @@ class KuzuGraphClient:
             ON MATCH SET
                 e.summary = $summary,
                 e.location_text = $location_text,
-                e.chapter_id = $chapter_id,
-                e.chronological_order = $chronological_order,
-                e.temporal_order = $temporal_order,
+                e.chapter_no = $chapter_no,
+                e.seq = $seq,
                 e.time_indicator = $time_indicator,
                 e.importance = $importance,
                 e.tags = $tags,
@@ -582,9 +664,8 @@ class KuzuGraphClient:
                 "id": event_id,
                 "summary": summary,
                 "location_text": location_text,
-                "chapter_id": chapter_id,
-                "chronological_order": chronological_order,
-                "temporal_order": temporal_order,
+                "chapter_no": chapter_no,
+                "seq": seq,
                 "time_indicator": time_indicator,
                 "importance": importance,
                 "tags": tags or [],
@@ -607,7 +688,7 @@ class KuzuGraphClient:
         to_person: str,
         rel_type: str,
         summary: str,
-        chapter_id: str,
+        chapter_no: int,
         is_new: bool,
         is_changed: bool,
         old_type: Optional[str] = None,
@@ -621,7 +702,7 @@ class KuzuGraphClient:
             to_person: 目标人物
             rel_type: 关系类型(Friend/Enemy/Teacher/Lover/Rival)
             summary: 关系描述
-            chapter_id: 当前章节ID
+            chapter_no: 当前章节编号
             is_new: 是否是新建立的关系
             is_changed: 是否是关系变化
             old_type: 如果是变化,之前的关系类型
@@ -636,8 +717,8 @@ class KuzuGraphClient:
                 # 1. 关闭旧关系
                 close_query = """
                 MATCH (a:Person {name: $from})-[r:Interact]->(b:Person {name: $to})
-                WHERE r.type = $old_type AND r.end_chapter IS NULL
-                SET r.end_chapter = $chapter_id
+                WHERE r.type = $old_type AND r.end_chapter_no IS NULL
+                SET r.end_chapter_no = $chapter_no
                 RETURN r
                 """
                 
@@ -645,7 +726,7 @@ class KuzuGraphClient:
                     "from": from_person,
                     "to": to_person,
                     "old_type": old_type,
-                    "chapter_id": chapter_id
+                    "chapter_no": chapter_no
                 })
                 
                 logger.debug(f"   🔄 关闭旧关系: {from_person}-[{old_type}]->{to_person}")
@@ -656,8 +737,8 @@ class KuzuGraphClient:
                 CREATE (a)-[r:Interact {
                     type: $type,
                     summary: $summary,
-                    start_chapter: $chapter_id,
-                    end_chapter: NULL,
+                    start_chapter_no: $chapter_no,
+                    end_chapter_no: NULL,
                     intensity: $intensity
                 }]->(b)
                 RETURN r
@@ -669,7 +750,7 @@ class KuzuGraphClient:
                     "to": to_person,
                     "type": rel_type,
                     "summary": summary,
-                    "chapter_id": chapter_id,
+                    "chapter_no": chapter_no,
                     "intensity": intensity
                 })
                 
@@ -682,8 +763,8 @@ class KuzuGraphClient:
                 CREATE (a)-[r:Interact {
                     type: $type,
                     summary: $summary,
-                    start_chapter: $chapter_id,
-                    end_chapter: NULL,
+                    start_chapter_no: $chapter_no,
+                    end_chapter_no: NULL,
                     intensity: $intensity
                 }]->(b)
                 RETURN r
@@ -695,7 +776,7 @@ class KuzuGraphClient:
                     "to": to_person,
                     "type": rel_type,
                     "summary": summary,
-                    "chapter_id": chapter_id,
+                    "chapter_no": chapter_no,
                     "intensity": intensity
                 })
                 
@@ -709,12 +790,12 @@ class KuzuGraphClient:
     
     # ==================== 查询操作 ====================
     
-    async def query_current_state(self, chapter_id: str) -> List[Dict[str, Any]]:
+    async def query_current_state(self, chapter_no: int) -> List[Dict[str, Any]]:
         """
         查询指定章节的当前状态(用于RAG)
         
         Args:
-            chapter_id: 章节ID
+            chapter_no: 章节编号
             
         Returns:
             当前有效的关系列表
@@ -722,8 +803,8 @@ class KuzuGraphClient:
         try:
             query = """
             MATCH (p:Person)-[r:Interact]->(target:Person)
-            WHERE r.start_chapter <= $chapter_id 
-              AND (r.end_chapter IS NULL OR r.end_chapter > $chapter_id)
+            WHERE r.start_chapter_no <= $chapter_no 
+              AND (r.end_chapter_no IS NULL OR r.end_chapter_no > $chapter_no)
             RETURN p.name AS from_person, 
                    r.type AS relationship_type, 
                    target.name AS to_person, 
@@ -731,7 +812,7 @@ class KuzuGraphClient:
                    r.intensity AS intensity
             """
             
-            result = await self._execute_async(query, {"chapter_id": chapter_id})
+            result = await self._execute_async(query, {"chapter_no": chapter_no})
             
             # ✅ 修复：将结果迭代移到线程池
             import asyncio
@@ -757,84 +838,63 @@ class KuzuGraphClient:
             logger.error(f"❌ 查询当前状态失败: {e}")
             return []
     
-    async def clear_chapter_data(self, chapter_id: str) -> bool:
-        """
-        清理指定章节的所有数据（用于重新提取）
-        
-        删除该章节的：
-        1. Event 节点及其所有关系
-        2. PersonState 节点及其关系
-        3. Conflict 节点及其关系
-        4. 该章节相关的 Location 节点（如果没有其他章节引用）
-        
-        注意：不删除 Person、Item、Concept 节点，因为它们可能在多个章节中出现
-        
+    async def clear_chapter_data(self, chapter_no: int) -> bool:
+        """抹掉一部图里属于某一章的全部痕迹（章节被删除时调用）
+
+        删的是"这一章产生的"节点与边：Event / PersonState / Conflict /
+        以本章为起点的 Interact·LocatedAt·HasItem·BelongsTo 边，以及只被本章
+        事件引用的 Location。Person、Item、Concept 是跨章实体，只保留。
+
+        以前有两个近乎重复的方法（clear_chapter_data / delete_chapter_data）且
+        都没有调用方，章节删除后图里会留下一堆指向空气的事件节点。
+        现在只留这一个，接在 DELETE /chapters/{id} 上。
+
         Args:
-            chapter_id: 章节ID
-            
+            chapter_no: 章节不可变编号
+
         Returns:
             是否成功
         """
         try:
-            logger.info(f"🗑️ 开始清理章节数据: {chapter_id}")
-            
-            # 1. 删除该章节的所有 Event 节点及其关系
-            delete_events_query = """
-            MATCH (e:Event {chapter_id: $chapter_id})
-            DETACH DELETE e
-            """
-            await self._execute_async(delete_events_query, {"chapter_id": chapter_id})
-            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Event 节点")
-            
-            # 2. 删除该章节的所有 PersonState 节点及其关系
-            delete_states_query = """
-            MATCH (ps:PersonState {chapter_id: $chapter_id})
-            DETACH DELETE ps
-            """
-            await self._execute_async(delete_states_query, {"chapter_id": chapter_id})
-            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 PersonState 节点")
-            
-            # 3. 删除该章节的所有 Conflict 节点及其关系
-            delete_conflicts_query = """
-            MATCH (c:Conflict {start_chapter: $chapter_id})
-            DETACH DELETE c
-            """
-            await self._execute_async(delete_conflicts_query, {"chapter_id": chapter_id})
-            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 的 Conflict 节点")
-            
-            # 4. 删除该章节开始的 Interact 关系
-            delete_interact_query = """
-            MATCH ()-[r:Interact {start_chapter: $chapter_id}]->()
-            DELETE r
-            """
-            await self._execute_async(delete_interact_query, {"chapter_id": chapter_id})
-            # logger.debug(f"   ✅ 已删除章节 {chapter_id} 开始的 Interact 关系")
-            
-            # 5. 删除该章节相关的 Location 节点（如果存在）
-            # 注意：只删除仅被该章节引用的 Location 节点
-            delete_locations_query = """
-            MATCH (l:Location)
-            WHERE NOT EXISTS {
-                MATCH (e:Event)-[:HAPPENED_AT]->(l)
-                WHERE e.chapter_id <> $chapter_id
-            }
-            AND EXISTS {
-                MATCH (e:Event {chapter_id: $chapter_id})-[:HAPPENED_AT]->(l)
-            }
-            DETACH DELETE l
-            """
-            try:
-                await self._execute_async(delete_locations_query, {"chapter_id": chapter_id})
-                # logger.debug(f"   ✅ 已删除章节 {chapter_id} 独有的 Location 节点")
-            except Exception as e:
-                # Location 节点可能不存在，忽略错误
-                logger.debug(f"   ⚠️  删除 Location 节点失败（可能不存在）: {e}")
-            
-            logger.info(f"✅ 章节数据清理完成: {chapter_id}")
+            logger.info(f"🗑️ 开始清理章节数据: chapter_no={chapter_no}")
+
+            # 按 (表, 属性) 逐条精确删除；属性名统一是 *_chapter_no，值是 INT64
+            statements = [
+                ("Event", "MATCH (e:Event {chapter_no: $no}) DETACH DELETE e"),
+                ("PersonState", "MATCH (ps:PersonState {chapter_no: $no}) DETACH DELETE ps"),
+                ("Conflict", "MATCH (c:Conflict {start_chapter_no: $no}) DETACH DELETE c"),
+                ("EntityAlias", "MATCH (a:EntityAlias {created_chapter_no: $no}) DELETE a"),
+                ("Interact", "MATCH ()-[r:Interact {start_chapter_no: $no}]->() DELETE r"),
+                ("LocatedAt", "MATCH ()-[r:LocatedAt {start_chapter_no: $no}]->() DELETE r"),
+                ("HasItem", "MATCH ()-[r:HasItem {start_chapter_no: $no}]->() DELETE r"),
+                ("BelongsTo", "MATCH ()-[r:BelongsTo {start_chapter_no: $no}]->() DELETE r"),
+                (
+                    "Location",
+                    """
+                    MATCH (l:Location)
+                    WHERE NOT EXISTS {
+                        MATCH (e:Event)-[:HAPPENED_AT]->(l)
+                        WHERE e.chapter_no <> $no
+                    }
+                    AND EXISTS {
+                        MATCH (e:Event {chapter_no: $no})-[:HAPPENED_AT]->(l)
+                    }
+                    DETACH DELETE l
+                    """,
+                ),
+            ]
+            for table, query in statements:
+                try:
+                    await self._execute_async(query, {"no": chapter_no})
+                except Exception as e:
+                    # 某张表在这个库里不存在（老项目只写过部分图层）不算失败
+                    logger.warning(f"   ⚠️  清理 {table} 失败: {e}")
+
+            logger.info(f"✅ 章节数据清理完成: chapter_no={chapter_no}")
             return True
             
         except Exception as e:
-            logger.error(f"❌ 清理章节数据失败: {chapter_id}, 错误: {e}", exc_info=True)
+            logger.error(f"❌ 清理章节数据失败: {chapter_no}, 错误: {e}", exc_info=True)
             return False
     
     # ==================== 矛盾体系操作 ====================
@@ -845,7 +905,7 @@ class KuzuGraphClient:
         name: str,
         conflict_type: str,
         description: str,
-        start_chapter: str,
+        start_chapter_no: int,
         current_status: str = "萌芽",
         importance: int = 5
     ) -> bool:
@@ -857,7 +917,7 @@ class KuzuGraphClient:
             name: 矛盾名称
             conflict_type: 矛盾类型(内心矛盾/情感矛盾/人际冲突/势力冲突/理念冲突/世界观冲突)
             description: 矛盾描述
-            start_chapter: 开始章节
+            start_chapter_no: 起始章节编号
             current_status: 当前状态(萌芽/发展/激化/缓和/解决)
             importance: 重要性(1-10)
             
@@ -871,7 +931,7 @@ class KuzuGraphClient:
                 name: $name,
                 type: $type,
                 description: $description,
-                start_chapter: $start_chapter,
+                start_chapter_no: $start_chapter_no,
                 current_status: $current_status,
                 importance: $importance
             })
@@ -883,7 +943,7 @@ class KuzuGraphClient:
                 "name": name,
                 "type": conflict_type,
                 "description": description,
-                "start_chapter": start_chapter,
+                "start_chapter_no": start_chapter_no,
                 "current_status": current_status,
                 "importance": importance
             })
@@ -960,21 +1020,21 @@ class KuzuGraphClient:
         self,
         person_name: str,
         location_name: str,
-        chapter_id: str
+        chapter_no: int
     ) -> bool:
         """
         添加 Person-Location 关系 (自动实现 Close-Open 策略)
         
         Close-Open 策略:
         1. 查询该人物当前的 LocatedAt 关系
-        2. 如果存在且 end_chapter 为 NULL,则设置 end_chapter = chapter_id
-        3. 创建新的 LocatedAt 关系, start_chapter = chapter_id
+        2. 如果存在且 end_chapter_no 为 NULL,则设置 end_chapter_no = chapter_no
+        3. 创建新的 LocatedAt 关系, start_chapter_no = chapter_no
 
         
         Args:
             person_name: 人物名称
             location_name: 地点名称
-            chapter_id: 章节ID
+            chapter_no: 章节编号
             
         Returns:
             bool: 是否成功
@@ -983,14 +1043,14 @@ class KuzuGraphClient:
             # 1. 关闭旧位置 (Close)
             close_query = """
             MATCH (p:Person {name: $person_name})-[r:LocatedAt]->(:Location)
-            WHERE r.end_chapter IS NULL
-            SET r.end_chapter = $chapter_id
+            WHERE r.end_chapter_no IS NULL
+            SET r.end_chapter_no = $chapter_no
             RETURN count(r) AS closed_count
             """
             
             result = await self._execute_async(close_query, {
                 "person_name": person_name,
-                "chapter_id": chapter_id
+                "chapter_no": chapter_no
             })
             
             # ✅ 修复：将结果读取移到线程池
@@ -1011,8 +1071,8 @@ class KuzuGraphClient:
             create_query = """
             MATCH (p:Person {name: $person_name}), (l:Location {name: $location_name})
             CREATE (p)-[r:LocatedAt {
-                start_chapter: $chapter_id,
-                end_chapter: NULL
+                start_chapter_no: $chapter_no,
+                end_chapter_no: NULL
             }]->(l)
             RETURN r
             """
@@ -1021,7 +1081,7 @@ class KuzuGraphClient:
             await self._execute_async(create_query, {
                 "person_name": person_name,
                 "location_name": location_name,
-                "chapter_id": chapter_id
+                "chapter_no": chapter_no
             })
             
             # logger.debug(f"   ✅ Person-Location: {person_name} -> {location_name}")
@@ -1035,7 +1095,7 @@ class KuzuGraphClient:
         self,
         event_id: str,
         location_name: str,
-        chapter_id: str
+        chapter_no: int
     ) -> bool:
         """
         添加 Event-Location 关系(舞台模型核心)
@@ -1043,13 +1103,13 @@ class KuzuGraphClient:
         Args:
             event_id: 事件ID
             location_name: 地点名称
-            chapter_id: 章节ID
+            chapter_no: 章节编号
         """
         try:
             query = """
             MATCH (e:Event {id: $event_id}), (l:Location {name: $location_name})
             CREATE (e)-[r:HAPPENED_AT {
-                chapter_id: $chapter_id
+                chapter_no: $chapter_no
             }]->(l)
             RETURN r
             """
@@ -1058,7 +1118,7 @@ class KuzuGraphClient:
             await self._execute_async(query, {
                 "event_id": event_id,
                 "location_name": location_name,
-                "chapter_id": chapter_id
+                "chapter_no": chapter_no
             })
             
             # logger.debug(f"   ✅ Event-Location: {event_id} -> {location_name}")
@@ -1214,7 +1274,7 @@ class KuzuGraphClient:
         alias: str,
         canonical_name: str,
         entity_type: str,
-        chapter_id: str
+        chapter_no: Optional[int] = None
     ) -> bool:
         """
         添加实体别名
@@ -1223,7 +1283,7 @@ class KuzuGraphClient:
             alias: 别名
             canonical_name: 规范名称
             entity_type: 实体类型(Person/Location/Item)
-            chapter_id: 创建章节
+            chapter_no: 创建该别名的章节编号，None 表示非章节触发（如人工合并）
         """
         try:
             query = """
@@ -1231,7 +1291,7 @@ class KuzuGraphClient:
                 alias: $alias,
                 canonical_name: $canonical_name,
                 entity_type: $entity_type,
-                created_chapter: $chapter_id
+                created_chapter_no: $chapter_no
             })
             RETURN a
             """
@@ -1240,7 +1300,7 @@ class KuzuGraphClient:
                 "alias": alias,
                 "canonical_name": canonical_name,
                 "entity_type": entity_type,
-                "chapter_id": chapter_id
+                "chapter_no": chapter_no
             })
             
             # logger.debug(f"   ✅ 添加别名: {alias} -> {canonical_name}")
@@ -1322,12 +1382,9 @@ class KuzuGraphClient:
     
     # ==================== 冲突检测 ====================
     
-    async def detect_temporal_conflicts(self, chapter_id: str = None) -> List[Dict[str, Any]]:
+    async def detect_temporal_conflicts(self) -> List[Dict[str, Any]]:
         """
-        检测时空冲突
-        
-        Args:
-            chapter_id: 可选,检测特定章节的冲突
+        检测时空冲突（同一人物同时位于多个地点）
             
         Returns:
             冲突列表,每个冲突包含:
@@ -1341,7 +1398,7 @@ class KuzuGraphClient:
             # 检测位置冲突（同一人物同时在多个地点）
             query = """
             MATCH (p:Person)-[r:LocatedAt]->(l:Location)
-            WHERE r.end_chapter IS NULL
+            WHERE r.end_chapter_no IS NULL
             WITH p.name AS person, collect(l.name) AS locations
             WHERE size(locations) > 1
             RETURN person, locations
@@ -1458,13 +1515,16 @@ class KuzuGraphClient:
             logger.error(f"❌ 检测孤岛节点失败: {e}")
             return orphans
     
-    async def merge_persons(self, source_name: str, target_name: str) -> bool:
+    async def merge_persons(
+        self, source_name: str, target_name: str, chapter_no: Optional[int] = None
+    ) -> bool:
         """
         合并人物节点(将 source 合并到 target)
         
         Args:
             source_name: 源人物名称(将被删除)
             target_name: 目标人物名称(保留)
+            chapter_no: 触发本次合并的章节编号（记进别名表，便于回溯是谁并的名）
             
         Returns:
             是否成功
@@ -1518,7 +1578,7 @@ class KuzuGraphClient:
                 alias=source_name,
                 canonical_name=target_name,
                 entity_type="Person",
-                chapter_id="merged"
+                chapter_no=chapter_no,
             )
             
             logger.info(f"   ✅ 合并完成: {source_name} -> {target_name}")
@@ -1554,83 +1614,10 @@ class KuzuGraphClient:
             return count
     
     # ==================== 章节数据管理 ====================
-    
-    async def delete_chapter_data(self, chapter_id: str):
-        """
-        删除指定章节的所有数据
-        
-        Args:
-            chapter_id: 章节ID
-        """
-        try:
-            logger.info(f"🗑️  开始删除章节 {chapter_id} 的数据...")
-            
-            # 1. 删除该章节的 Event 节点（会级联删除相关的关系，包括 HAPPENED_AT）
-            delete_events = """
-            MATCH (e:Event)
-            WHERE e.chapter_id = $chapter_id
-            DETACH DELETE e
-            """
-            result = await self._execute_async(delete_events, {"chapter_id": chapter_id})
-            logger.info(f"   ✅ 删除 Event 节点及相关关系")
-            
-            # 2. 删除该章节的人物关系（Interact）
-            delete_interact = """
-            MATCH (p1:Person)-[r:Interact]->(p2:Person)
-            WHERE r.start_chapter = $chapter_id
-            DELETE r
-            """
-            result = await self._execute_async(delete_interact, {"chapter_id": chapter_id})
-            logger.info(f"   ✅ 删除 Interact 关系")
-            
-            # 3. 删除该章节的 Conflict 节点及相关关系
-            delete_conflicts = """
-            MATCH (c:Conflict)
-            WHERE c.start_chapter = $chapter_id
-            DETACH DELETE c
-            """
-            result = await self._execute_async(delete_conflicts, {"chapter_id": chapter_id})
-            logger.info(f"   ✅ 删除 Conflict 节点及相关关系")
-            
-            # 4. 删除孤立的 Person 节点（没有任何关系的）
-            delete_orphan_persons = """
-            MATCH (p:Person)
-            WHERE NOT EXISTS {
-                MATCH (p)-[r]-()
-            }
-            DELETE p
-            """
-            result = await self._execute_async(delete_orphan_persons)
-            logger.info(f"   ✅ 清理孤立 Person 节点")
-            
-            # 5. 删除孤立的 Location 节点
-            delete_orphan_locations = """
-            MATCH (l:Location)
-            WHERE NOT EXISTS {
-                MATCH (l)-[r]-()
-            }
-            DELETE l
-            """
-            result = await self._execute_async(delete_orphan_locations)
-            logger.info(f"   ✅ 清理孤立 Location 节点")
-            
-            # 6. 删除孤立的 Item 节点
-            delete_orphan_items = """
-            MATCH (i:Item)
-            WHERE NOT EXISTS {
-                MATCH (i)-[r]-()
-            }
-            DELETE i
-            """
-            result = await self._execute_async(delete_orphan_items)
-            logger.info(f"   ✅ 清理孤立 Item 节点")
-            
-            logger.info(f"✅ 章节 {chapter_id} 的数据删除完成")
-            
-        except Exception as e:
-            logger.error(f"❌ 删除章节数据失败: {e}", exc_info=True)
-            raise
-
+    # 这一层只有一个入口：clear_chapter_data(chapter_no)（见"查询操作"之后）。
+    # 这里曾有第二个 delete_chapter_data()，与它重叠却不干净——它会无条件
+    # DELETE 掉全库所有"暂时没有边"的 Person/Location/Item 节点。删一章的代价
+    # 变成顺手清掉所有还没建立关系的角色，那是数据损失而不是清理。
     
     async def close(self):
         """关闭数据库连接"""

@@ -4,11 +4,9 @@
 """
 
 from .semantic_search import SemanticSearchService
-from .graph_query import GraphQueryService
 from .worldbuilding_search import WorldbuildingSearchService
 
 __all__ = [
     'SemanticSearchService',
-    'GraphQueryService',
     'WorldbuildingSearchService',
 ]

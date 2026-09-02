@@ -20,41 +20,35 @@ logger = get_logger(__name__)
 
 
 async def _scan_existing_chapters(project_path: Path) -> List[Dict[str, Any]]:
-    """扫描项目中的已有章节文件"""
-    chapters = []
-    chapters_dir = project_path / "chapters"
-    if not chapters_dir.exists():
-        return chapters
-    
-    import re
-    for f in sorted(chapters_dir.glob("chapter_*.md")):
-        match = re.search(r'chapter_0*(\d+)', f.stem)
-        if not match:
-            continue
-        order = int(match.group(1))
-        content = f.read_text(encoding="utf-8")
-        title_line = content.strip().split('\n')[0] if content.strip() else ""
-        title = title_line.lstrip('#').strip() if title_line.startswith('#') else f.stem
-        
-        chapters.append({
-            "order": order,
-            "chapter_id": f.stem,
-            "title": title,
-            "file_path": str(f.relative_to(project_path)),
-            "word_count": len(content.strip()),
-        })
-    
-    return chapters
+    """扫描项目中的已有章节
+
+    直接吃章节索引：这里以前自己 glob + 正则从文件名抠序号 + 手工切第一行当标题
+    + len(content) 当字数，四件事全都与系统其余部分口径不一致（文件名现在带标题
+    投影，按老正则会把 chapter_00035_开局 的编号读错）。
+    """
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_text import count_words
+
+    return [
+        {
+            "chapter_no": e.chapter_no,
+            "chapter_id": e.chapter_id,
+            "order": e.order,
+            "title": e.title,
+            "file_path": str(e.path.relative_to(project_path)),
+            "word_count": count_words(chapter_utils.read_chapter(project_path, e.chapter_no) or ""),
+        }
+        for e in chapter_utils.list_chapters(project_path)
+    ]
 
 
-async def _read_l1_data(project_path: Path, chapter_order: int) -> Optional[Dict]:
-    """读取章节的 L1 结构化数据"""
+async def _read_l1_data(project_path: Path, chapter_id: str) -> Optional[Dict]:
+    """读取章节的 L1 结构化数据（按身份取）"""
     from app.novel_services.data.l1_reader import L1IndexReader
     reader = L1IndexReader(project_path)
-    data = reader.read_l1_by_order(chapter_order)
+    data = reader.read_l1(chapter_id)
     if data:
-        l1 = data.get("l1_data", data)
-        return l1
+        return data.get("l1_data", data)
     return None
 
 
@@ -71,10 +65,8 @@ async def _build_story_state(project_path: Path, all_l1_data: List[Dict]) -> str
 
     total = {"added": 0, "updated": 0, "removed": 0, "events": 0, "foreshadowing": 0}
     for ch_data in all_l1_data:
-        ch_order = ch_data.get("chapter_order", 0)
-        chapter = f"chapters/chapter_{ch_order:05d}.md"
         updates = updates_from_l1(ch_data)
-        stats = merge_updates(project_path, chapter, updates)
+        stats = merge_updates(project_path, ch_data["chapter_no"], updates)
         for k in total:
             total[k] += stats.get(k, 0)
 
@@ -90,19 +82,18 @@ async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data:
     lines = ["# 时间线（逆向导入）\n"]
     lines.append("| 章节 | 标题 | 字数 | 核心事件 |")
     lines.append("|------|------|------|---------|")
-    
+
+    by_no = {d["chapter_no"]: d for d in all_l1_data}
     for ch in chapters:
-        order = ch["order"]
-        # Find matching L1 data
-        l1 = next((d for d in all_l1_data if d.get("chapter_order") == order), None)
+        l1 = by_no.get(ch["chapter_no"])
         core_event = ""
         if l1:
             events = l1.get("tree_data", {}).get("events", [])
             if events:
                 core_event = events[0].get("summary", "")[:50]
-        
-        lines.append(f"| 第{order}章 | {ch['title']} | {ch['word_count']} | {core_event} |")
-    
+
+        lines.append(f"| 第{ch['order']}章 | {ch['title']} | {ch['word_count']} | {core_event} |")
+
     from app.langgraph_agent.tracking_state import get_tracker
     tracker = get_tracker(project_path)
     tracker.timeline_file.write_text("\n".join(lines), encoding="utf-8")
@@ -133,14 +124,14 @@ async def reverse_import(
         if not chapters:
             return ToolResult(success=False, error="项目中无章节文件（chapters/chapter_*.md）")
         
-        # Filter by range if specified
+        # 章节范围按"第几章"（显示位置）给，内部按编号取数
         if chapter_range and chapter_range != "all":
             try:
                 parts = chapter_range.split("-")
                 start, end = int(parts[0]), int(parts[1])
                 chapters = [c for c in chapters if start <= c["order"] <= end]
             except (ValueError, IndexError):
-                pass
+                logger.warning(f"chapter_range 格式无法解析，按全部章节导入: {chapter_range!r}")
         
         logger.info(f"🔍 逆向导入: 扫描到 {len(chapters)} 章")
         
@@ -148,29 +139,30 @@ async def reverse_import(
         all_l1 = []
         missing = []
         for ch in chapters:
-            l1 = await _read_l1_data(project_path, ch["order"])
+            l1 = await _read_l1_data(project_path, ch["chapter_id"])
             if l1:
-                l1["chapter_order"] = ch["order"]
+                l1["chapter_no"] = ch["chapter_no"]
                 all_l1.append(l1)
             else:
-                missing.append(ch["order"])
+                missing.append(ch)
         
         # Trigger extraction for missing chapters
         if missing:
-            logger.info(f"📝 触发 L1 提取: {len(missing)} 章缺失 ({missing[:5]}...)")
+            logger.info(f"📝 触发 L1 提取: {len(missing)} 章缺失 "
+                        f"({[m['chapter_id'] for m in missing][:5]}...)")
             from app.tools.knowledge.l1_tools import extract_chapter_l1
-            for order in missing:
+            for ch in missing:
                 try:
-                    await extract_chapter_l1(chapter_order=order)
+                    await extract_chapter_l1(chapter_id=ch["chapter_id"])
                 except Exception as e:
-                    logger.warning(f"提取第{order}章 L1 失败: {e}")
+                    logger.warning(f"提取 {ch['chapter_id']} L1 失败: {e}")
             
             # Re-read
             all_l1 = []
             for ch in chapters:
-                l1 = await _read_l1_data(project_path, ch["order"])
+                l1 = await _read_l1_data(project_path, ch["chapter_id"])
                 if l1:
-                    l1["chapter_order"] = ch["order"]
+                    l1["chapter_no"] = ch["chapter_no"]
                     all_l1.append(l1)
         
         if not all_l1:

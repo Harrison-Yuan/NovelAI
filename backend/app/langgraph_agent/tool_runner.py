@@ -25,12 +25,18 @@ def apply_result_grading(results: list) -> None:
         chapters = chapter_utils.list_chapters(project_path)
         if not chapters:
             return
-        # 用最后一章的序号而非章数：编号有空洞（删过章）时两者不相等，
-        # "距当前多少章"要的是位置而不是数量
-        current = chapters[-1].order
-        grade_search_results(results, current)
+
+        # 结果里带的是不可变 chapter_no，分级要的是读取位置。
+        # 在这现算一次 order：位置只存在 chapters.json 的数组下标里，
+        # 让索引顺手存一份就是第二次真相。
+        order_by_no = {c.chapter_no: c.order for c in chapters}
+        for r in results:
+            if isinstance(r, dict) and "order" not in r:
+                r["order"] = order_by_no.get(r.get("chapter_no"))
+
+        grade_search_results(results, chapters[-1].order)
     except Exception:
-        pass
+        logger.debug("搜索结果分级标注失败（不影响结果返回）", exc_info=True)
 
 
 async def execute_tool(tool_name: str, arguments: dict) -> str:

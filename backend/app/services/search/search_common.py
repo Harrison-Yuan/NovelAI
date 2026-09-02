@@ -1,4 +1,4 @@
-"""搜索体系共享工具：错误语义化 + 查询规范化 + 嵌入文本 token 截断
+"""搜索体系共享工具：错误语义化 + 查询规范化 + 嵌入文本 token 截断 + 作品作用域
 
 对齐 deepseek-harness session-query 的实践：
 - 稳定错误码（closed union），区分"无结果"与"环境失败"，禁止把服务故障伪装成空结果
@@ -6,7 +6,10 @@
 - 嵌入输入按 token 截断（而非字符数），对齐模型 token 上限，避免字符截断破坏语义
 """
 
+import hashlib
+import re
 from enum import Enum
+from pathlib import Path
 from typing import Optional
 
 import tiktoken
@@ -150,3 +153,38 @@ def truncate_text_to_tokens(text: str, max_tokens: int = 8000) -> str:
         # tokenizer 不可用时保守降级：按 2 字符/token 估
         logger.warning("tiktoken 不可用，退回字符截断")
         return text[: max_tokens // 2]
+
+
+# ─────────────────────────────────────────────────────────────
+# 作品作用域（派生索引的物理隔离键）
+# ─────────────────────────────────────────────────────────────
+
+_WORK_ID_SAFE_RE = re.compile(r"^[0-9A-Za-z_-]{1,32}$")
+
+
+def resolve_work_scope(project_path: Path) -> str:
+    """返回可直接用作文件名片段的"这部作品"标识。
+
+    为什么需要它：派生索引（faiss / L1 实体库）放在全局 USER_DATA_DIR 下，
+    而 chapter_id、L1 文件名这类键**只在单部作品内唯一**——每部作品的编号都从 1
+    开始。全局共用一份库时，第二本书的 chapter_00001 会把第一本书的整段覆盖掉，
+    搜索还会跨书串内容。所以全局库必须按作品分片。
+
+    - 优先用 config.json 里的 work_id（稳定、与 Kuzu/DB 用的是同一个值）
+    - 缺失或形态不合法时退回项目绝对路径的短哈希：不报错，但换目录就得重建
+      （派生物可重建，符合"索引一律是缓存"的约定）
+    """
+    from app.services.project.project_manager import ProjectManager
+
+    work_id = ProjectManager.get_work_id(Path(project_path))
+    if work_id and _WORK_ID_SAFE_RE.match(work_id):
+        return work_id
+
+    digest = hashlib.sha1(
+        str(Path(project_path).resolve()).encode("utf-8")
+    ).hexdigest()[:12]
+    logger.warning(
+        f"作品缺少合法 work_id，派生索引改用路径哈希分片（重命名目录会触发重建）: {project_path}"
+    )
+    return f"p{digest}"
+

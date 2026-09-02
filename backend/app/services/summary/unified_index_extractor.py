@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import parse_id
+from app.services.chapter.chapter_text import count_words
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
 from app.services.summary.l1_index_store import L1IndexStore
@@ -20,6 +22,70 @@ from app.services.summary.extraction_models import L1ExtractionResult
 from pydantic import ValidationError
 
 logger = get_logger(__name__)
+
+# 伏笔事件在章内序号（seq）的起点。伏笔不是叙述流里的事件，写成
+# LOOP_SEQ_BASE + idx 让它排在同章所有真实事件之后——以前这件事靠
+# chronological_order = chapter_no*100 + 900 + idx 的复合数硬凑。
+LOOP_SEQ_BASE = 900
+
+
+def prefix_ids_with_chapter(chapter_id: str, result: Dict) -> Dict:
+    """把 LLM 吐出的本章局部 id 统一加上一章前缀，就地改写 result。
+
+    前缀一律用 chapter_id（不可变身份），不用 chapter_order：
+    用显示序号拼出来的主键会在插一章之后全体漂移，同一章重新提取一次，
+    事件主键就从 chapter_00003_evt_001 变成 chapter_00004_evt_001，
+    Kuzu 的 MERGE 认不出它是同一个事件，图谱里于是长出两份历史事件。
+
+    已经带前缀的 id 不再二次加前缀（LLM 会照抄 prompt 里的示例形态，
+    二次加前缀会让引用指向一个不存在的节点，且没有任何报错）。
+    """
+    def _prefixed(raw_id: str) -> bool:
+        return raw_id.startswith(f"{chapter_id}_")
+
+    # 1. Events
+    events = result.get("events", [])
+    event_id_map = {}  # 旧ID → 新ID
+    for idx, event in enumerate(events):
+        original_id = event.get("id") or f"evt_{idx + 1:04d}"
+        new_id = original_id if _prefixed(original_id) else f"{chapter_id}_{original_id}"
+        event_id_map[original_id] = new_id
+        event["id"] = new_id
+
+        # 参与者归一化：兼容 prompt 示例的 entities.persons 嵌套格式
+        # （手动解析路径不走 Pydantic validator，需要在这里统一）
+        if not event.get("participants"):
+            nested = event.get("entities")
+            if isinstance(nested, dict) and isinstance(nested.get("persons"), list):
+                event["participants"] = nested["persons"]
+
+        for precond in event.get("preconditions", []):
+            ref = precond.get("event_id")
+            if ref and ref in event_id_map:
+                precond["event_id"] = event_id_map[ref]
+            elif ref and not ref.startswith("chapter_"):
+                precond["event_id"] = f"{chapter_id}_{ref}"
+
+        for motiv in event.get("motivations", []):
+            ref = motiv.get("source_event")
+            if ref and ref in event_id_map:
+                motiv["source_event"] = event_id_map[ref]
+            elif ref and not ref.startswith("chapter_"):
+                motiv["source_event"] = f"{chapter_id}_{ref}"
+
+    # 2. Open Loops
+    for idx, loop in enumerate(result.get("open_loops", [])):
+        original_id = loop.get("id") or f"loop_{idx + 1:04d}"
+        if not _prefixed(original_id):
+            loop["id"] = f"{chapter_id}_{original_id}"
+
+    # 3. Conflicts
+    for idx, conflict in enumerate(result.get("conflicts", [])):
+        original_id = conflict.get("id") or f"conflict_{idx + 1:04d}"
+        if not _prefixed(original_id):
+            conflict["id"] = f"{chapter_id}_{original_id}"
+
+    return result
 
 
 class UnifiedIndexExtractor:
@@ -150,60 +216,16 @@ class UnifiedIndexExtractor:
                 result["concepts"] = []
         
         # 🔥 为所有 ID 生成全局唯一格式（避免跨章节 ID 冲突）
-        
-        # 1. Events: evt_001 → chapter_001_evt_001
-        events = result.get("events", [])
-        event_id_map = {}  # 旧ID → 新ID 的映射
-        for idx, event in enumerate(events):
-            original_id = event.get("id", f"evt_{idx+1:04d}")
-            new_id = f"chapter_{chapter_order:05d}_{original_id}"
-            event_id_map[original_id] = new_id
-            event["id"] = new_id
+        prefix_ids_with_chapter(chapter_id, result)
 
-            # 🔥 参与者归一化（兼容 prompt 示例的 entities.persons 嵌套格式，
-            # 手动解析路径不走 Pydantic validator，需在此统一）
-            if not event.get("participants"):
-                nested = event.get("entities")
-                if isinstance(nested, dict) and isinstance(nested.get("persons"), list):
-                    event["participants"] = nested["persons"]
-            
-            # 更新 preconditions 中引用的事件 ID
-            for precond in event.get("preconditions", []):
-                old_ref = precond.get("event_id")
-                if old_ref and old_ref in event_id_map:
-                    precond["event_id"] = event_id_map[old_ref]
-                elif old_ref and not old_ref.startswith("chapter_"):
-                    # 引用的是本章其他事件
-                    precond["event_id"] = f"chapter_{chapter_order:05d}_{old_ref}"
-            
-            # 更新 motivations 中引用的事件 ID
-            for motiv in event.get("motivations", []):
-                old_ref = motiv.get("source_event")
-                if old_ref and old_ref in event_id_map:
-                    motiv["source_event"] = event_id_map[old_ref]
-                elif old_ref and not old_ref.startswith("chapter_"):
-                    motiv["source_event"] = f"chapter_{chapter_order:05d}_{old_ref}"
-        
-        # 2. Open Loops: loop_001 → chapter_001_loop_001
-        open_loops = result.get("open_loops", [])
-        for idx, loop in enumerate(open_loops):
-            original_id = loop.get("id", f"loop_{idx+1:04d}")
-            loop["id"] = f"chapter_{chapter_order:05d}_{original_id}"
-        
-        # 3. Conflicts: conflict_001 → chapter_001_conflict_001
-        conflicts = result.get("conflicts", [])
-        for idx, conflict in enumerate(conflicts):
-            original_id = conflict.get("id", f"conflict_{idx+1:04d}")
-            conflict["id"] = f"chapter_{chapter_order:05d}_{original_id}"
-        
         # 5. 返回原始数据（🔥 包含tokens消耗）
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
             "chapter_title": chapter_title,
-            "events": events,  # 🔥 使用修改后的 ID
-            "open_loops": open_loops,  # 🔥 使用修改后的 ID
-            "conflicts": conflicts,    # 🔥 使用修改后的 ID
+            "events": result.get("events", []),
+            "open_loops": result.get("open_loops", []),
+            "conflicts": result.get("conflicts", []),
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "style_features": result.get("style_features"),  # 🔥 新增：文风特征
@@ -233,11 +255,19 @@ class UnifiedIndexExtractor:
             chapter_id: 章节ID
             chapter_text: 章节正文
             chapter_title: 章节标题
-            chapter_order: 章节顺序
-            
+            chapter_order: 章节显示序号（仅用于展示与提示词，不再参与任何持久化键）
+
         Returns:
             原子单元格式的数据
+
+        Raises:
+            ValueError: chapter_id 不是规范章节标识。持久化主键的入口必须硬失败，
+                放进文件名 stem（带标题投影）会造出一批"改一次标题就找不到"的键。
         """
+        chapter_no = parse_id(chapter_id)
+        if chapter_no is None:
+            raise ValueError(f"extract_chapter_l1 需要规范章节标识，收到: {chapter_id!r}")
+
         try:
             # 🔥 0. 缓存检查（基于 text_hash）
             import hashlib
@@ -308,12 +338,14 @@ class UnifiedIndexExtractor:
             
             # 5. 构建原子单元
             atomic_unit = {
-                "unit_id": f"chapter_{chapter_order:05d}",
+                # unit_id = 不可变身份。它同时是 Ln 聚合、worldbuilding 的引用键，
+                # 用顺序拼会导致插章后全体错位。
+                "unit_id": chapter_id,
                 "metadata": {
-                    "chapter_num": chapter_order,
+                    "chapter_no": chapter_no,  # 整数身份：跨章引用一律用它
                     "chapter_id": chapter_id,
                     "chapter_title": chapter_title,
-                    "word_count": len(chapter_text),
+                    "word_count": count_words(chapter_text),
                     "text_hash": current_hash,  # 用于缓存检查
                     "extracted_at": datetime.now().isoformat()
                 },
@@ -351,7 +383,7 @@ class UnifiedIndexExtractor:
                 try:
                     await self._write_skeleton_to_kuzu(
                         chapter_id,
-                        chapter_order,
+                        chapter_no,
                         {
                             "events": l1_data["events"],
                             "open_loops": l1_data["open_loops"],
@@ -518,10 +550,17 @@ class UnifiedIndexExtractor:
     async def _write_skeleton_to_kuzu(
         self,
         chapter_id: str,
-        chapter_order: int,
+        chapter_no: int,
         data: Dict
     ):
-        """将骨架数据写入 KuzuDB（优化版 + 关系推断）"""
+        """将骨架数据写入 KuzuDB（优化版 + 关系推断）
+
+        chapter_no 是不可变身份：图里所有章节引用都是这个整数，
+        事件的叙述顺序写成 (chapter_no, seq) 两个字段。
+        过去这里存的是 chapter_id 字符串、再把 chronological_order 拼成
+        chapter_no*100+idx —— 同一个编号在一张图里留下三种表示，
+        比较走字典序、排序走复合整数，插一章或删一章之后顺序悄悄错位。
+        """
         try:
             # 1. 写入事件骨架
             events = data.get("events", [])
@@ -544,10 +583,9 @@ class UnifiedIndexExtractor:
                 await self.kuzu_client.create_event(
                     event_id=event_id,
                     summary=event.get("summary", ""),
-                    chapter_id=chapter_id,
+                    chapter_no=chapter_no,
                     location_text=location_text,  # 🔥 使用事件中的地点
-                    chronological_order=chapter_order * 100 + idx,
-                    temporal_order=idx + 1,
+                    seq=idx,
                     time_indicator=time_indicator,  # 🔥 使用事件中的时间
                     importance=event.get("importance", 5),
                     tags=items,  # 🔥 使用道具作为标签
@@ -562,7 +600,7 @@ class UnifiedIndexExtractor:
                             name=person_name,
                             gender="未知",
                             description="",
-                            chapter_id=chapter_id
+                            chapter_no=chapter_no
                         )
                         await self.kuzu_client.add_event_participant(
                             event_id=event_id,
@@ -606,7 +644,7 @@ class UnifiedIndexExtractor:
                                 name=entity,
                                 gender="未知",
                                 description=f"{attr}: {new_value}",
-                                chapter_id=chapter_id
+                                chapter_no=chapter_no
                             )
                             state_change_count += 1
                         except Exception as e:
@@ -620,10 +658,9 @@ class UnifiedIndexExtractor:
                     await self.kuzu_client.create_event(
                         event_id=loop_id,
                         summary=loop.get("desc", ""),
-                        chapter_id=chapter_id,
+                        chapter_no=chapter_no,
                         location_text="",
-                        chronological_order=chapter_order * 100 + 900 + idx,
-                        temporal_order=999,
+                        seq=LOOP_SEQ_BASE + idx,
                         time_indicator="",
                         importance=8,
                         tags=["伏笔", loop.get("status", "Active")],

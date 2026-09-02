@@ -127,6 +127,18 @@ class ProjectManager:
             return None
     
     @staticmethod
+    def get_work_id(project_path: Path) -> str:
+        """读取作品稳定标识（config.json 的 work_id），缺失时返回空串。
+
+        此前这个读取散在 api/endpoints/global_index.py 里叫 _get_work_id_from_project，
+        被三个 service 反向 import——service 层依赖 endpoint 层是倒置的分层。
+        收到这里：config.json 的唯一读者就是 ProjectManager。
+        """
+        config = ProjectManager.get_project_config(project_path) or {}
+        work_id = config.get("work_id")
+        return str(work_id).strip() if work_id else ""
+
+    @staticmethod
     def _create_project_config(
         project_path: Path,
         work_id: str,

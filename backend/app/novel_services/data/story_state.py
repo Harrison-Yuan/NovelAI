@@ -4,11 +4,11 @@
 记录作品推进过程中的实体状态（角色/地点/物品/势力）、关键事件时间线与伏笔埋设/回收。
 Agent 每完成一章写入后自动记账，创作新内容前读取账本，保证前后不矛盾。
 
-Schema（schema_version=1）:
+Schema（schema_version=2）:
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "updated_at": "ISO8601 UTC",
-  "last_chapter": "chapters/chapter_01440.md",
+  "last_chapter": 1440,
   "characters":  [{"name", "aliases", "current_status", "last_seen_chapter"}],
   "locations":   [{"name", "status", "last_seen_chapter"}],
   "items":       [{"name", "status", "last_seen_chapter"}],
@@ -18,6 +18,10 @@ Schema（schema_version=1）:
                      "planted_chapter", "resolved_chapter"}],
   "notes": ""
 }
+
+所有 *_chapter / chapter 字段存的都是**不可变章节编号**（chapter_no，整数）。
+v1 存的是相对路径 "chapters/chapter_01440.md"：文件名一旦改名（标题投影也算改名）
+那一行账就指向不存在的文件，伏笔的埋设章从此无法回溯。路径不是身份，编号才是。
 """
 
 from __future__ import annotations
@@ -35,6 +39,9 @@ logger = get_logger(__name__)
 # 账本文件位置（作品项目内）
 STORY_STATE_REL_PATH = Path(".novelai") / "state" / "story_state.json"
 
+# 账本结构版本：1 = 章节引用是相对路径；2 = 章节引用是不可变编号
+STORY_STATE_SCHEMA_VERSION = 2
+
 # 参与一致性追踪的实体类型（与 update_story_state 工具参数对齐）
 ENTITY_KEYS = ["characters", "locations", "items", "organizations"]
 
@@ -46,8 +53,61 @@ _FS_STATES = {_FS_PLANTED, _FS_OPEN, _FS_RESOLVED}
 
 
 # ═══════════════════════════════════════════════════════════
+# 章节引用：账本里只允许出现 chapter_no（整数）
+# ═══════════════════════════════════════════════════════════
+
+def to_chapter_no(value: Any) -> Optional[int]:
+    """把任意历史形态的章节引用归一成不可变编号
+
+    接受三种输入，只有一种是"新写法"：
+    - int（v2 账本）→ 原样
+    - 规范标识字符串 "chapter_00035" → 解析
+    - v1 的路径/文件名 "chapters/chapter_00035_开局.md" → 从文件名投影反解
+
+    反解只在"读老账本"这一步发生，归一之后就再也回不到字符串形态。
+    """
+    from app.services.chapter.chapter_identity import (
+        chapter_no_from_file_name,
+        parse_id,
+    )
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if not isinstance(value, str):
+        return None
+
+    text = value.strip()
+    if not text:
+        return None
+    chapter_no = parse_id(text)
+    if chapter_no is not None:
+        return chapter_no
+    return chapter_no_from_file_name(Path(text).name)
+
+
+# ═══════════════════════════════════════════════════════════
 # 存取
 # ═══════════════════════════════════════════════════════════
+
+def chapter_label(project_path: Path, chapter_no: Any) -> str:
+    """把账本里的章节编号渲染成章节标签（见 ChapterEntry.display_label）
+
+    编号是身份，标签是投影：只在给人/LLM 看的那一刻算，账本里不存标签。
+    章节已被删除时明说，不拿一个空标题冒充。
+    """
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_identity import format_id
+
+    no = to_chapter_no(chapter_no)
+    if no is None:
+        return "（未知章节）"
+    entry = chapter_utils.get_chapter(project_path, no)
+    if entry is None:
+        return f"{format_id(no)}（已删除）"
+    return entry.display_label
+
 
 def story_state_path(project_path: Path) -> Path:
     """账本文件绝对路径"""
@@ -57,9 +117,9 @@ def story_state_path(project_path: Path) -> Path:
 def empty_state() -> Dict[str, Any]:
     """空账本"""
     return {
-        "schema_version": 1,
+        "schema_version": STORY_STATE_SCHEMA_VERSION,
         "updated_at": "",
-        "last_chapter": "",
+        "last_chapter": None,
         "characters": [],
         "locations": [],
         "items": [],
@@ -70,18 +130,58 @@ def empty_state() -> Dict[str, Any]:
     }
 
 
+def _migrate(state: Dict[str, Any]) -> Dict[str, Any]:
+    """把 v1 账本就地升形：所有章节引用从相对路径改成不可变编号
+
+    解析不出编号的旧引用置 None（渲染层会显示"未知章节"），
+    绝不为了好看而编一个编号出来。
+    """
+    for ent_key in ENTITY_KEYS:
+        for ent in state.get(ent_key, []) or []:
+            if isinstance(ent, dict):
+                ent["last_seen_chapter"] = to_chapter_no(ent.get("last_seen_chapter"))
+
+    for ev in state.get("timeline", []) or []:
+        if isinstance(ev, dict):
+            ev["chapter"] = to_chapter_no(ev.get("chapter"))
+
+    for fs in state.get("foreshadowing", []) or []:
+        if isinstance(fs, dict):
+            fs["planted_chapter"] = to_chapter_no(fs.get("planted_chapter"))
+            fs["resolved_chapter"] = to_chapter_no(fs.get("resolved_chapter"))
+
+    state["last_chapter"] = to_chapter_no(state.get("last_chapter"))
+    state["schema_version"] = STORY_STATE_SCHEMA_VERSION
+    return state
+
+
 def load_state(project_path: Path) -> Dict[str, Any]:
-    """读取账本；不存在或损坏时返回空账本（不抛错）"""
+    """读取账本；不存在或损坏时返回空账本（不抛错）
+
+    读到 v1（章节引用是路径字符串）时自动升形到 v2 并写回：
+    留着旧格式，下一次渲染就又会把 "chapters/chapter_x.md" 显示给 agent。
+    """
     path = story_state_path(project_path)
     if not path.exists():
         return empty_state()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("schema_version"):
-            return data
     except (json.JSONDecodeError, OSError) as e:
         logger.warning(f"⚠️ 账本解析失败，使用空账本: {path} ({e})")
-    return empty_state()
+        return empty_state()
+
+    if not (isinstance(data, dict) and data.get("schema_version")):
+        return empty_state()
+
+    if data["schema_version"] < STORY_STATE_SCHEMA_VERSION:
+        logger.info(f"📒 账本从 schema v{data['schema_version']} 升级到 v{STORY_STATE_SCHEMA_VERSION}")
+        data = _migrate(data)
+        try:
+            save_state(project_path, data)
+        except OSError as e:
+            logger.warning(f"⚠️ 账本升级写回失败（本次仍按新格式使用）: {e}")
+
+    return data
 
 
 def save_state(project_path: Path, state: Dict[str, Any]) -> None:
@@ -131,16 +231,22 @@ def _find_entity(state: Dict[str, Any], key: str, name: str) -> Optional[Dict[st
 
 def merge_updates(
     project_path: Path,
-    chapter: str,
+    chapter_no: int,
     updates: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """将一章的提取结果合并进账本，返回合并后的统计信息
 
     Args:
         project_path: 作品项目路径
-        chapter: 章节相对路径（如 chapters/chapter_01440.md）
+        chapter_no: 这一章的不可变编号（不是文件名、不是显示序号）
         updates: 提取结果（characters/locations/items/organizations/events/foreshadowing）
+
+    Raises:
+        ValueError: chapter_no 不是正整数（记账记到不存在的章上等于污染账本）
     """
+    if not isinstance(chapter_no, int) or isinstance(chapter_no, bool) or chapter_no < 1:
+        raise ValueError(f"chapter_no 必须是 >= 1 的整数，收到 {chapter_no!r}")
+
     state = load_state(project_path)
     updates = updates or {}
 
@@ -174,7 +280,7 @@ def merge_updates(
                         "current_status" if key == "characters" else "status", ""
                     )
                 )
-                existing["last_seen_chapter"] = chapter
+                existing["last_seen_chapter"] = chapter_no
                 if aliases:
                     merged = list(existing.get("aliases", []))
                     for a in aliases:
@@ -187,7 +293,7 @@ def merge_updates(
                 new_ent: Dict[str, Any] = {"name": name, status_key: status}
                 if key == "characters":
                     new_ent["aliases"] = aliases
-                new_ent["last_seen_chapter"] = chapter
+                new_ent["last_seen_chapter"] = chapter_no
                 state[key].append(new_ent)
                 stats["added"] += 1
 
@@ -202,7 +308,7 @@ def merge_updates(
                 continue
             entities = [e for e in ev.get("entities", []) if isinstance(e, str) and e]
             state["timeline"].append(
-                {"chapter": chapter, "summary": summary, "entities": entities}
+                {"chapter": chapter_no, "summary": summary, "entities": entities}
             )
             stats["events"] += 1
 
@@ -225,7 +331,7 @@ def merge_updates(
                             "id": f"fs_{len(state['foreshadowing']) + 1:04d}",
                             "description": desc,
                             "status": status,
-                            "planted_chapter": chapter,
+                            "planted_chapter": chapter_no,
                             "resolved_chapter": None,
                         }
                     )
@@ -234,11 +340,11 @@ def merge_updates(
                 target = _find_foreshadowing(state, desc, match_resolved=False)
                 if target:
                     target["status"] = _FS_RESOLVED
-                    target["resolved_chapter"] = chapter
+                    target["resolved_chapter"] = chapter_no
                     stats["foreshadowing"] += 1
 
     # ── 元信息 ──
-    state["last_chapter"] = chapter
+    state["last_chapter"] = chapter_no
     state["updated_at"] = isoformat()
 
     save_state(project_path, state)
@@ -277,19 +383,6 @@ _TYPE_TO_ENTITY_KEY = {
     "地点": "locations",
     "组织": "organizations",
 }
-
-
-def _chapter_id_from_path(chapter: str) -> Optional[str]:
-    """从章节相对路径解析规范 chapter_id（chapters/chapter_00031_开局.md → chapter_00031）
-
-    返回的是身份，不是文件名：账本里存的、L1 取的、后续按章回溯的必须是同一个键。
-    以前这里用 re.fullmatch(r"chapter_\\d+") 直接拿 stem 当身份，
-    带标题投影的文件名一律解析失败 → 这一章的记账被整段跳过。
-    """
-    from app.services.chapter.chapter_identity import chapter_no_from_file_name, format_id
-
-    chapter_no = chapter_no_from_file_name(Path(chapter).name)
-    return format_id(chapter_no) if chapter_no is not None else None
 
 
 def updates_from_l1(l1_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -423,16 +516,21 @@ def updates_from_l1(l1_data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def _ensure_l1(
-    project_path: Path, chapter_id: str, chapter_content: str
+    project_path: Path, chapter_no: int, chapter_content: str
 ) -> Optional[Dict[str, Any]]:
     """确保 L1 索引存在且新鲜（text_hash 一致），返回 L1 原子单元；失败返回 None
 
     与检索链路共用同一提取器：一次 LLM 提取，L1 索引与账本两处消费。
+    标题与显示序号都从章节索引现取——以前这里把 chapter_no 当 order 用，
+    给提取器塞了个 f"第{chapter_no}章" 当标题，删过章的书会把章节标题写错。
     """
     import hashlib
 
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_identity import format_id
     from app.services.summary.l1_index_store import L1IndexStore
 
+    chapter_id = format_id(chapter_no)
     store = L1IndexStore(project_path)
     existing = store.get_l1(chapter_id)
     digest = hashlib.md5(chapter_content.encode("utf-8")).hexdigest()
@@ -443,47 +541,52 @@ async def _ensure_l1(
     try:
         from app.services.summary.unified_index_extractor import UnifiedIndexExtractor
 
-        order = int(chapter_id.rsplit("_", 1)[1])
+        entry = chapter_utils.get_chapter(project_path, chapter_no)
         extractor = UnifiedIndexExtractor(project_path, max_concurrency=1)
         return await extractor.extract_chapter_l1(
             chapter_id=chapter_id,
             chapter_text=chapter_content,
-            chapter_title=f"第{order}章",
-            chapter_order=order,
+            chapter_title=entry.title if entry else "",
+            chapter_order=entry.order if entry else 0,
         )
     except Exception as e:
-        logger.warning(f"⚠️ L1 提取失败（自动记账降级跳过）: {e}")
+        logger.warning(f"⚠️ L1 提取失败（自动记账降级跳过）: {chapter_id} ({e})")
         return None
 
 
 async def auto_update_from_chapter(
-    project_path: Path, chapter: str, chapter_content: str
+    project_path: Path, chapter_no: int, chapter_content: str
 ) -> Optional[Dict[str, Any]]:
     """自动记账入口：消费 L1 提取结果 → 合并账本（一次提取两处消费）
 
     章节写入后后台调用。若 L1 不存在/过期，先触发统一提取器（与检索链路共用一次 LLM），
     再消费合并。失败静默，不阻塞写作。
+
+    Args:
+        chapter_no: 章节不可变编号。调用方给文件名也行——见 to_chapter_no，
+                    但那条通道只为兼容历史 watcher 回调而存在。
+
     Returns:
         合并统计；失败返回 None
     """
     try:
-        chapter_id = _chapter_id_from_path(chapter)
-        if not chapter_id:
-            logger.warning(f"⚠️ 无法解析章节 ID，跳过自动记账: {chapter}")
+        chapter_no = to_chapter_no(chapter_no)
+        if chapter_no is None:
+            logger.warning(f"⚠️ 无法解析章节编号，跳过自动记账: {chapter_no!r}")
             return None
 
-        l1 = await _ensure_l1(project_path, chapter_id, chapter_content)
+        l1 = await _ensure_l1(project_path, chapter_no, chapter_content)
         if not l1:
-            logger.warning(f"⚠️ L1 不可用，跳过自动记账: {chapter}")
+            logger.warning(f"⚠️ L1 不可用，跳过自动记账: chapter_no={chapter_no}")
             return None
 
         updates = updates_from_l1(l1)
         if not any(updates.values()):
             return None
 
-        stats = merge_updates(project_path, chapter, updates)
+        stats = merge_updates(project_path, chapter_no, updates)
         logger.info(
-            f"📒 自动记账完成 {chapter}: "
+            f"📒 自动记账完成 chapter_no={chapter_no}: "
             f"+{stats['added']} 新增 {stats['updated']} 更新 "
             f"{stats['events']} 事件 {stats['foreshadowing']} 伏笔"
         )
@@ -498,7 +601,7 @@ async def auto_update_from_chapter(
 
         return stats
     except Exception as e:
-        logger.warning(f"⚠️ 自动记账失败 {chapter}: {e}")
+        logger.warning(f"⚠️ 自动记账失败 chapter_no={chapter_no}: {e}")
         return None
 
 
@@ -509,7 +612,7 @@ async def auto_update_from_chapter(
 import asyncio
 import hashlib
 
-# 待记账内容（key=f"{project}:{chapter}" → 最新内容）；任务消费时置 None
+# 待记账内容（key=f"{project}:{chapter_no}" → 最新内容）；任务消费时置 None
 _pending: Dict[str, Optional[str]] = {}
 # 是否已有消费任务在跑（同一章节合并节流：连续写入只串行处理最新内容）
 _pending_task: Dict[str, bool] = {}
@@ -517,8 +620,8 @@ _pending_task: Dict[str, bool] = {}
 _recorded_hash: Dict[str, str] = {}
 
 
-def _pending_key(project_path: Path, chapter: str) -> str:
-    return f"{project_path}:{chapter}"
+def _pending_key(project_path: Path, chapter_no: int) -> str:
+    return f"{project_path}:{chapter_no}"
 
 
 def _content_hash(content: str) -> str:
@@ -533,12 +636,12 @@ async def _consume_pending(key: str) -> None:
             if not content:
                 break
             _pending[key] = None
-            project_str, chapter = key.split(":", 1)
+            project_str, chapter_ref = key.split(":", 1)
             digest = _content_hash(content)
             if _recorded_hash.get(key) == digest:
                 continue  # 内容未变化，跳过
             await auto_update_from_chapter(
-                Path(project_str), chapter, content
+                Path(project_str), to_chapter_no(chapter_ref), content
             )
             _recorded_hash[key] = digest
     except Exception as e:
@@ -551,10 +654,18 @@ def schedule_auto_update(project_path: Path, chapter: str, content: str) -> None
     """章节写入后调度自动记账（不阻塞写文件）
 
     同章节连续写入时，只保留最新内容，由单个后台任务串行消费。
+
+    chapter 允许是文件名/相对路径/规范标识/编号——文件写入方手里往往只有路径。
+    这里归一成编号再作键，账本里从此不存在"路径"这种身份。
     """
     if not content:
         return
-    key = _pending_key(project_path, chapter)
+    chapter_no = to_chapter_no(chapter)
+    if chapter_no is None:
+        logger.warning(f"⚠️ 章节引用解析不出编号，跳过记账调度: {chapter!r}")
+        return
+
+    key = _pending_key(project_path, chapter_no)
     _pending[key] = content
 
     # 已有任务在跑 → 更新内容后由现有任务消费

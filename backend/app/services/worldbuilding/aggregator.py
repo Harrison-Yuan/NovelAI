@@ -10,6 +10,7 @@ from typing import List, Dict, Any, Optional
 from collections import defaultdict
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import parse_id
 from app.services.project.project_context import project_context
 from app.services.summary.storage_config import StorageConfig
 
@@ -54,9 +55,12 @@ class ConceptAggregator:
                 with open(l1_file, 'r', encoding='utf-8') as f:
                     l1_data = json.load(f)
                 
-                # 提取章节号
-                chapter_id = l1_data.get('unit_id', l1_file.stem)
-                chapter_num = self._extract_chapter_num(chapter_id)
+                # 章节引用只认 L1 里的规范标识；不再从文件名兜底
+                chapter_id = l1_data.get('unit_id', '')
+                chapter_no = parse_id(chapter_id) if chapter_id else None
+                if chapter_no is None:
+                    logger.warning(f"⚠️ L1 单元缺少规范 unit_id，跳过: {l1_file.name}")
+                    continue
                 
                 # 获取concepts (在tree_data下)
                 tree_data = l1_data.get('tree_data', {})
@@ -65,7 +69,7 @@ class ConceptAggregator:
                 for concept in concepts:
                     concept_with_source = {
                         **concept,
-                        'source_chapters': [chapter_num]  # 使用数组
+                        'source_chapters': [chapter_no]  # 不可变章节编号
                     }
                     all_concepts.append(concept_with_source)
                 
@@ -157,14 +161,6 @@ class ConceptAggregator:
                 lines.append(f"- {name}: {desc} (重要性{importance}, 章节{chapters_str})")
         
         return '\n'.join(lines)
-    
-    def _extract_chapter_num(self, chapter_id: str) -> int:
-        """从chapter_id提取章节号"""
-        import re
-        match = re.search(r'chapter_(\d+)', chapter_id)
-        if match:
-            return int(match.group(1))
-        return 0
     
     def run(self) -> str:
         """

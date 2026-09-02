@@ -110,9 +110,6 @@ class ToolResult(BaseModel):
     # LLM 可读摘要（始终存在）
     message: str = ""
 
-    # 可提取的值（用于任务依赖占位符解析）
-    extractable_values: Optional[Dict[str, Any]] = None
-
     # 执行元数据
     metadata: Optional[Dict[str, Any]] = None
 
@@ -126,15 +123,13 @@ class ToolResult(BaseModel):
 # 便捷构造方法
 # ═══════════════════════════════════════════════════════════
 
-def ok(data: Any = None, message: str = "", grade: DataGrade = DataGrade.FRESH,
-       extractable_values: Optional[Dict[str, Any]] = None) -> ToolResult:
+def ok(data: Any = None, message: str = "", grade: DataGrade = DataGrade.FRESH) -> ToolResult:
     """成功结果（便捷构造）"""
     return ToolResult(
         success=True,
         data=data,
         grade=grade,
         message=message,
-        extractable_values=extractable_values,
     )
 
 

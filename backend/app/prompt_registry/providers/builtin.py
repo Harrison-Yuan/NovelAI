@@ -322,7 +322,11 @@ def index_coverage_section(state: dict) -> str:
             return ""
 
         shown = cov.pending[:8]
-        gaps = "、".join(f"第{g['order']}章" for g in shown)
+        # 缺口必须带 chapter_id 一起给：只说"第3章"，模型会去拼一个 chapter_00003，
+        # 而删过章的书第 3 章编号可能是 00007——那正好是这次改造要消灭的错认。
+        gaps = "、".join(
+            f"第{g['order']}章（{g['chapter_id']}）" for g in shown
+        )
         if len(cov.pending) > len(shown):
             gaps += " …"
 

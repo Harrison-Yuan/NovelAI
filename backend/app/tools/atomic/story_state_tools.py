@@ -19,9 +19,9 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
-def _state_summary(state: Dict[str, Any]) -> str:
+def _state_summary(state: Dict[str, Any], project_path) -> str:
     """账本人类可读摘要（供 LLM 快速判断）"""
-    lines = [f"当前章节: {state.get('last_chapter') or '(无)'}"]
+    lines = [f"当前章节: {story_state.chapter_label(project_path, state.get('last_chapter'))}"]
     for key, label in [
         ("characters", "角色"),
         ("locations", "地点"),
@@ -41,10 +41,10 @@ def _state_summary(state: Dict[str, Any]) -> str:
         lines.append(f"未回收伏笔({len(open_fs)}): " + "；".join(f["description"] for f in open_fs[:10]))
     events = state.get("timeline", [])
     if events:
-        last = events[-5:]
         lines.append("最近事件:")
-        for ev in last:
-            lines.append(f"  • [{ev['chapter']}] {ev['summary']}")
+        for ev in events[-5:]:
+            where = story_state.chapter_label(project_path, ev.get("chapter"))
+            lines.append(f"  • [{where}] {ev['summary']}")
     return "\n".join(lines)
 
 
@@ -67,10 +67,10 @@ async def _read_story_state_fn(limit: int = 500) -> ToolResult:
             state = dict(state)
             state["timeline"] = state["timeline"][-limit:]
 
-        summary = _state_summary(story_state.load_state(project_path))
+        summary = _state_summary(state, project_path)
         return ok(
             data=state,
-            message=f"📒 故事状态账本已读取（{state.get('last_chapter') or '无历史'}\n{summary}",
+            message=f"📒 故事状态账本已读取\n{summary}",
         )
     except Exception as e:
         logger.error(f"读取账本失败: {e}")
@@ -100,6 +100,7 @@ async def _update_story_state_fn(updates: Optional[Dict[str, Any]] = None) -> To
 
     Args:
         updates: {
+            "chapter_no": 本章不可变编号（可省略，省略时记到账本记录的最新章节上）,
             "characters": [{"name","aliases","status","action":"new|update|remove"}],
             "locations":  [{"name","status","action"}],
             "items":      [{"name","status","action"}],
@@ -115,16 +116,23 @@ async def _update_story_state_fn(updates: Optional[Dict[str, Any]] = None) -> To
     if not updates:
         return fail("updates 参数为必需（提交本章提取的状态变化）", ErrorCode.INVALID_INPUT)
 
-    # 章节路径：优先取 updates.chapter，否则用账本最后章节
-    chapter = str(updates.pop("chapter", "") or "").strip()
-    if not chapter:
-        last = story_state.load_state(project_path).get("last_chapter", "")
-        chapter = last or "chapters/unknown.md"
+    # 章节编号：优先取 updates.chapter_no，否则用账本最后章节。
+    # 这里不收文件名也不收"第N章"这类自由文本——那正是账本里长出第二种章节身份的方式。
+    chapter_no = story_state.to_chapter_no(updates.pop("chapter_no", None))
+    if chapter_no is None:
+        chapter_no = story_state.to_chapter_no(
+            story_state.load_state(project_path).get("last_chapter")
+        )
+    if chapter_no is None:
+        return fail(
+            "updates.chapter_no 必填：账本还没有任何章节记录，无法推断这批变化属于哪一章",
+            ErrorCode.INVALID_INPUT,
+        )
 
     try:
-        stats = story_state.merge_updates(project_path, chapter, updates)
+        stats = story_state.merge_updates(project_path, chapter_no, updates)
         msg = (
-            f"📒 账本已更新（{chapter}）: "
+            f"📒 账本已更新（{story_state.chapter_label(project_path, chapter_no)}）: "
             f"新增 {stats['added']} · 更新 {stats['updated']} · 删除 {stats['removed']} · "
             f"事件 {stats['events']} · 伏笔 {stats['foreshadowing']}"
         )
@@ -152,9 +160,11 @@ update_story_state_tool = Tool(
             name="updates", type=ParameterType.OBJECT,
             description=(
                 "状态变化对象: "
-                "{characters:[{name,aliases,status,action}], locations:[{name,status,action}], "
+                "{chapter_no:int, characters:[{name,aliases,status,action}], locations:[{name,status,action}], "
                 "items:[{name,status,action}], organizations:[{name,status,action}], "
                 "events:[{summary,entities}], foreshadowing:[{description,status}]}"
+                "。chapter_no 是章节的不可变编号（read_chapters/章节列表里的 chapter_no），"
+                "不是文件名，也不是「第几章」的显示位置；省略则记到账本当前章节上。"
             ),
             required=True,
         ),

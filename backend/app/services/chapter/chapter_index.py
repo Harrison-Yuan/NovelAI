@@ -38,6 +38,7 @@ from app.services.chapter.chapter_identity import (
     format_id,
     is_valid_chapter_no,
     parse_id,
+    starts_with_chapter_marker,
 )
 from app.services.chapter.chapter_manifest import ChapterManifest
 from app.services.chapter.chapter_text import count_words, extract_title
@@ -69,6 +70,18 @@ class ChapterEntry:
     def expected_file_name(self) -> str:
         """应有的文件名（标题投影）。与 path.name 不等 ⇒ 投影漂移，可重算修复。"""
         return display_file_name(self.chapter_no, self.title)
+
+    @property
+    def display_label(self) -> str:
+        """给人和 LLM 看的章节标签。
+
+        作者自己写了"第N章 …"就照原样用，不再冠一个位置序号（否则成了
+        "第3章 第三章 大清洗"）；没写才补"第{order}章 {title}"。
+        这是一次投影，不是事实：随时可由 order + title 重算，所以不进任何持久化结构。
+        """
+        if starts_with_chapter_marker(self.title):
+            return self.title
+        return f"第{self.order}章 {self.title}".strip()
 
     def public(self) -> Dict:
         """给接口/工具的精简视图：只暴露身份、顺序、标题、字数，不暴露绝对路径。"""

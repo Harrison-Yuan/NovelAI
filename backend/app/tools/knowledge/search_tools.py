@@ -89,12 +89,6 @@ async def search_chapters_semantic(
                 "total": total
             },
             message=message,
-            extractable_values={
-                "CHAPTER_ORDER": results[0].get("chapter_id") or results[0].get("chapter_num") if results else "",
-                "CHAPTER_ID": results[0].get("chapter_id") or results[0].get("id") if results else "",
-                "CHAPTER_IDS": [r.get("chapter_id") or r.get("id") for r in results if r.get("chapter_id") or r.get("id")],
-                "CHAPTER_ORDERS": [r.get("chapter_num") for r in results if r.get("chapter_num")]
-            }
         )
     
     except Exception as e:
@@ -126,12 +120,14 @@ def _format_search_results(query: str, results: list, source: str) -> str:
     
     # 结果列表
     for i, chapter in enumerate(results, 1):
-        chapter_num = chapter.get("chapter_num", "?")
         title = chapter.get("title", "未知章节")
         summary = chapter.get("summary", "")
         score = chapter.get("score", 0.0)
-        
-        output_lines.append(f"## {i}. 第{chapter_num}章「{title}」")
+
+        # order 是显示位置，chapter_no 是不可变身份；两者都给，
+        # 前者给人看，后者给 agent 回传给别的工具。
+        output_lines.append(f"## {i}. 第{chapter.get('order', '?')}章「{title}」")
+        output_lines.append(f"（id: {chapter.get('id', '?')}）")
         output_lines.append("")
         
         if summary:

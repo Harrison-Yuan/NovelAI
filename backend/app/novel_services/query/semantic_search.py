@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Dict, Optional
 from app.novel_services.data.vector_reader import VectorIndexReader
 from app.novel_services.data.l1_reader import L1IndexReader
+from app.services.chapter.chapter_identity import parse_id
 from app.core.logging_config import get_logger
 from app.services.search.search_common import SearchError
 
@@ -105,47 +106,46 @@ class SemanticSearchService:
     
     def _build_chapter_result(self, search_result: Dict) -> Optional[Dict]:
         """构建章节搜索结果
-        
+
         Args:
             search_result: 向量搜索结果
-            
+
         Returns:
-            章节数据字典
+            章节数据字典。id / chapter_no / order / title 全部来自章节索引，
+            这里只补摘要与分数——标题和顺序的第二份拷贝正是过去漂移的来源。
         """
         try:
             metadata = search_result.get("metadata", {})
             chapter_id = metadata.get("chapter_id")
-            
-            if not chapter_id:
+            chapter_no = parse_id(chapter_id) if chapter_id else None
+
+            if chapter_no is None:
                 return None
-            
-            # 尝试读取L1数据获取更多信息
-            l1_data = self.l1_reader.read_l1(chapter_id)
-            
+
+            from app.novel_services import chapter_utils
+
+            entry = chapter_utils.get_chapter(self.project_path, chapter_no)
+            if entry is None:
+                # 向量命中的章节已经不在盘上：宁可不返回，也不编一个标题出来
+                return None
+
+            l1_data = self.l1_reader.read_l1(entry.chapter_id)
+            summary = ""
             if l1_data:
-                # 使用L1数据
-                l1_metadata = l1_data.get("metadata", {})
-                tree_data = l1_data.get("tree_data", {})
-                
-                return {
-                    "chapter_id": chapter_id,
-                    "chapter_num": l1_metadata.get("chapter_num"),
-                    "title": l1_metadata.get("chapter_title", metadata.get("title", "")),
-                    "summary": tree_data.get("core_conflict", ""),
-                    "score": search_result.get("score", 0.0),
-                    "source": "l1_index"
-                }
-            else:
-                # 使用向量索引的元数据
-                return {
-                    "chapter_id": chapter_id,
-                    "chapter_num": metadata.get("chapter_num"),
-                    "title": metadata.get("title", ""),
-                    "summary": metadata.get("summary", ""),
-                    "score": search_result.get("score", 0.0),
-                    "source": "vector_metadata"
-                }
-        
+                summary = l1_data.get("tree_data", {}).get("core_conflict", "")
+            if not summary:
+                summary = metadata.get("summary", "")
+
+            return {
+                "chapter_id": entry.chapter_id,
+                "chapter_no": chapter_no,
+                "order": entry.order,
+                "title": entry.title,
+                "summary": summary,
+                "score": search_result.get("score", 0.0),
+                "source": "l1_index" if l1_data else "vector_metadata",
+            }
+
         except Exception as e:
             logger.error(f"构建章节结果失败: {e}")
             return None
@@ -162,26 +162,28 @@ class SemanticSearchService:
         """
         logger.info("使用文本搜索降级方案")
 
-        # 简单的文本搜索：按显示顺序遍历章节正文
+        # 简单的文本搜索：遍历全部章节正文，命中了才计数到 limit。
+        # 以前先 [:limit] 截断章节列表再匹配——那等于只在前几章里找，
+        # 第 200 章的关键词永远搜不到，却对外声称是"语义搜索"。
         from app.novel_services import chapter_utils
 
-        chapters = chapter_utils.list_chapters(self.project_path)[:limit]
-
         results = []
-        for chapter in chapters:
+        for chapter in chapter_utils.list_chapters(self.project_path):
+            if len(results) >= limit:
+                break
             content = chapter_utils.read_chapter(self.project_path, chapter.chapter_no)
-            if not content:
+            if not content or query.lower() not in content.lower():
                 continue
 
-            # 简单的文本匹配
-            if query.lower() in content.lower():
-                results.append({
-                    "chapter_id": chapter.chapter_id,
-                    "title": chapter.title,
-                    "summary": content[:100],  # 前100字
-                    "score": 0.5,  # 固定分数
-                    "source": "text_search"
-                })
+            results.append({
+                "chapter_id": chapter.chapter_id,
+                "chapter_no": chapter.chapter_no,
+                "order": chapter.order,
+                "title": chapter.title,
+                "summary": content[:100],
+                "score": 0.5,  # 固定分数
+                "source": "text_search",
+            })
         
         return {
             "source": "text_search",

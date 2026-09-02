@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import MIN_WIDTH, parse_id
 from app.services.summary.info_compressor import InfoCompressor
 
 logger = get_logger(__name__)
@@ -106,8 +107,7 @@ class LnRecursiveBuilder:
         self.project_path = project_path
         self.work_id = work_id
         self.batch_size = 10  # 10:1聚合
-        self.total_chapters = 0  # 总章节数（用于格式化）
-    
+
     async def build_all_layers(
         self,
         l1_list: List[Dict],
@@ -123,16 +123,10 @@ class LnRecursiveBuilder:
         Returns:
             顶层单元数据
         """
-        # 🔥 计算总章节数（用于命名格式化）
-        if l1_list:
-            last_meta = l1_list[-1].get("metadata", {})
-            self.total_chapters = last_meta.get("last_chapter", last_meta.get("chapter_num", len(l1_list)))
-        
         # 计算需要的层级数
         total_layers = self._calculate_layers(len(l1_list))
         logger.info(f"📊 总计需要构建 {total_layers-1} 层聚合（L2~L{total_layers}）")
         logger.info(f"   L1数量: {len(l1_list)} → 最终: 1个L{total_layers}")
-        logger.info(f"   总章节数: {self.total_chapters}")
         
         current_layer = l1_list
         current_layer_num = 1
@@ -491,57 +485,40 @@ class LnRecursiveBuilder:
         return 1 + math.ceil(math.log(l1_count, self.batch_size))
     
     def _get_chapter_range(self, source_units: List[Dict]) -> tuple:
-        """
-        从源单元的 unit_id 提取章节范围（简化版）
-        
-        逻辑：
-        - 第一个单元的 unit_id 提取起始章节
-        - 最后一个单元的 unit_id 提取结束章节
-        
-        示例：
-        - L2→L3: [L2_001-010, ..., L2_091-100] → (1, 100)
-        - L3→L4: [L3_001-100, L3_101-200] → (1, 200)
-        
+        """求一批源单元覆盖的章节编号区间（含端点）
+
+        区间从每个单元自己的 metadata.first_chapter / last_chapter 汇总，
+        取 min/max；L1 单元没有这两个字段，用 parse_id 解 unit_id 得到它唯一的章节编号。
+
+        以前这里只解首尾两个单元的 unit_id 字符串（正则匹配 L\\d+_ 或 chapter_ 两种形态）。
+        那有两个问题：一是"编号即身份"这件事被编码进两套不同宽度的字符串里再解回来，
+        改一处格式整条链就悄悄错位；二是删过章的书编号不连续，
+        端点差 ≠ 实际跨度。min/max 只多算一次，语义却不含糊。
+
         Returns:
-            (first_chapter, last_chapter)
+            (first_chapter_no, last_chapter_no)，无可用信息时为 (0, 0)
         """
-        if not source_units:
+        numbers: List[int] = []
+        for unit in source_units:
+            if not isinstance(unit, dict):
+                continue
+            meta = unit.get("metadata", {}) or {}
+            first, last = meta.get("first_chapter"), meta.get("last_chapter")
+            if isinstance(first, int) and isinstance(last, int):
+                numbers.append(first)
+                numbers.append(last)
+                continue
+            chapter_no = parse_id(unit.get("unit_id", ""))
+            if chapter_no is not None:
+                numbers.append(chapter_no)
+
+        if not numbers:
             return (0, 0)
-        
-        import re
-        
-        # 从第一个单元的 unit_id 提取起始章节
-        first_unit_id = source_units[0].get("unit_id", "")
-        
-        # 匹配 Ln 格式：L2_001-010
-        match = re.match(r'L\d+_(\d+)-\d+', first_unit_id)
-        if match:
-            first_chapter = int(match.group(1))
-        else:
-            # 匹配 L1 格式：chapter_0001
-            match = re.match(r'chapter_0*(\d+)', first_unit_id)
-            first_chapter = int(match.group(1)) if match else 0
-        
-        # 从最后一个单元的 unit_id 提取结束章节
-        last_unit_id = source_units[-1].get("unit_id", "")
-        
-        # 匹配 Ln 格式：L2_091-100
-        match = re.match(r'L\d+_\d+-(\d+)', last_unit_id)
-        if match:
-            last_chapter = int(match.group(1))
-        else:
-            # 匹配 L1 格式：chapter_0100
-            match = re.match(r'chapter_0*(\d+)', last_unit_id)
-            last_chapter = int(match.group(1)) if match else 0
-        
-        return (first_chapter, last_chapter)
-    
+        return (min(numbers), max(numbers))
+
     def _format_chapter_num(self, num: int) -> str:
-        """格式化章节编号（自动判断位数）"""
-        if self.total_chapters >= 1000:
-            return f"{num:04d}"
-        else:
-            return f"{num:03d}"
+        """格式化章节编号——与章节身份保持同一最小宽度，避免两套补零规则"""
+        return f"{num:0{MIN_WIDTH}d}"
     
     def _generate_unit_id(
         self, 

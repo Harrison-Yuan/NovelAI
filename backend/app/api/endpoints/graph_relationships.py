@@ -1,18 +1,63 @@
 """
 KùzuDB 关系图谱 API 端点
 从图数据库查询关系数据并返回给前端
+
+章节寻址规则（与全系统一致）：
+- 对外（HTTP）用规范标识字符串 chapter_00035，前端拿它做 key、两个接口之间来回传
+- 对内（Kuzu）一律 parse_id 成 INT64 chapter_no 再查，图里不存在"章节字符串"这一列
+- 展示用的"第几章"和标题来自章节索引（chapters.json 的数组位置 + 文件 H1），
+  不再去 SQLite 的 Chapter 表里找——那张表的 id 是 6 位 hash，和图里的
+  chapter_00035 从来对不上，所以以前每条查询都落进"找不到章节"的兜底分支。
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from typing import List, Dict, Any, Set, Optional
+from typing import Any, Dict, List, Optional, Set
+from pathlib import Path
+
 from app.api.deps import get_current_user, TokenUser
+from app.novel_services import chapter_utils
+from app.services.chapter.chapter_identity import format_id, parse_id
 from app.services.knowledge_graph.kuzu_client import get_kuzu_client
+from app.services.project.project_context import project_context
+from app.services.project.project_manager import ProjectManager
 from app.schemas.base import ApiResponse
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+def _require_open_work(work_id: str) -> Path:
+    """图数据只属于"当前打开的那部作品"。
+
+    Kuzu 库落在 {作品目录}/.novelai/kuzu_graph，客户端按当前项目路径取，
+    所以 URL 上的 work_id 无法选择读哪部作品的图——它只能被校验，不能被忽略。
+    传一个不相干的 work_id 却照常返回数据，等于让前端以为看到的是 A 书的图。
+    """
+    if not project_context.is_project_open():
+        raise HTTPException(status_code=400, detail="当前没有打开任何作品")
+
+    project_path = project_context.get_project_path()
+    current_work_id = ProjectManager.get_work_id(project_path)
+    if work_id and current_work_id and work_id != current_work_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"work_id 与当前打开的作品不一致（当前为 {current_work_id}）",
+        )
+    return project_path
+
+
+def _chapter_no_or_400(chapter_id: str) -> int:
+    """规范标识 → 不可变编号；形态不对就是调用方的错，直接 400"""
+    chapter_no = parse_id(chapter_id)
+    if chapter_no is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"chapter_id 必须是规范章节标识（形如 chapter_00035），收到 {chapter_id!r}",
+        )
+    return chapter_no
+
 
 @router.get("/works/{work_id}/chapters-with-graph", response_model=ApiResponse)
 async def get_chapters_with_graph(
@@ -21,100 +66,57 @@ async def get_chapters_with_graph(
 ):
     """
     获取有图谱数据的章节列表
-    
-    返回所有包含节点数据的章节，用于时间轴显示
+
+    返回所有含事件节点的章节（按读取顺序排列），用于时间轴滑块。
+    某一章被删掉后图里可能仍残留事件：那种章节没有标题可给，直接跳过，
+    而不是编一个"第0章"出来占位。
     """
-    logger.info(f"📊 收到章节列表请求: work_id={work_id}, user_id={current_user.id}")
-    
+    _require_open_work(work_id)
+
     try:
-        # 获取 KùzuDB 客户端
         kuzu_client = await get_kuzu_client()
-        
-        # 查询所有有事件节点的章节
-        chapters_query = """
+
+        rows = await kuzu_client.execute_query("""
         MATCH (e:Event)
-        RETURN DISTINCT e.chapter_id
-        ORDER BY e.chapter_id
-        """
-        
-        chapters_result = await kuzu_client.execute_query(chapters_query)
-        
-        # ✅ 从 SQLite 查询章节信息
-        from app.db.session import SessionLocal
-        from app.models import Chapter
-        
-        db = SessionLocal()
-        try:
-            chapters = []
-            for row_dict in chapters_result:
-                chapter_id = row_dict.get('e.chapter_id')
-                if not chapter_id:
-                    continue
-                
-                # 查询 SQLite 获取章节标题和序号
-                chapter = db.query(Chapter).filter(
-                    Chapter.id == chapter_id,
-                    Chapter.work_id == work_id
-                ).first()
-                
-                if not chapter:
-                    # 如果找不到章节，使用默认标题
-                    title = f"第{chapter_id.replace('chapter_', '')}章"
-                    # 🔥 安全提取数字（支持 "chapter_0007_最终成绩" 格式）
-                    import re
-                    match = re.search(r'(\d+)', chapter_id)
-                    order = int(match.group(1)) if match else 0
-                else:
-                    # 使用真实的章节标题和序号
-                    title = f"第{chapter.order}章 {chapter.title}" if chapter.title else f"第{chapter.order}章"
-                    order = chapter.order
-                
-                # 简化统计：只统计该章节的事件数量
-                stats_query = """
-                MATCH (e:Event)
-                WHERE e.chapter_id = $chapter_id
-                RETURN COUNT(e) as node_count
-                """
-                
-                stats_result = await kuzu_client.execute_query(stats_query, {'chapter_id': chapter_id})
-                node_count = stats_result[0].get('node_count', 0) if stats_result else 0
-                
-                chapters.append({
-                    'chapter_id': chapter_id,
-                    'title': title,
-                    'order': order,
-                    'node_count': node_count
-                })
-            
-            # 按序号排序
-            chapters.sort(key=lambda x: x['order'])
-            
-        finally:
-            db.close()
-        
+        WHERE e.chapter_no IS NOT NULL
+        RETURN e.chapter_no AS chapter_no, COUNT(e) AS node_count
+        ORDER BY chapter_no
+        """)
+
+        chapters: List[Dict[str, Any]] = []
+        for row in rows:
+            chapter_no = row.get("chapter_no")
+            if not isinstance(chapter_no, int):
+                continue
+            entry = chapter_utils.get_chapter(project_context.get_project_path(), chapter_no)
+            if entry is None:
+                logger.info(f"图谱里有章节 {chapter_no} 的事件，但盘上已无此章，跳过")
+                continue
+            chapters.append({
+                "chapter_id": entry.chapter_id,
+                "title": entry.display_label,
+                "order": entry.order,
+                "node_count": row.get("node_count", 0),
+            })
+
         logger.info(f"✅ 找到 {len(chapters)} 个有图谱数据的章节")
-        
         return ApiResponse(
             success=True,
             message="获取章节列表成功",
-            data={
-                "chapters": chapters,
-                "total": len(chapters)
-            }
+            data={"chapters": chapters, "total": len(chapters)},
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"❌ 获取章节列表失败: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"获取章节列表失败: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"获取章节列表失败: {str(e)}")
 
 
 @router.get("/works/{work_id}/graph-relationships", response_model=ApiResponse)
 async def get_graph_relationships(
     work_id: str,
-    chapter_id: Optional[str] = Query(None, description="筛选特定章节的图谱数据"),
+    chapter_id: Optional[str] = Query(None, description="筛选特定章节（规范标识 chapter_00035）"),
     chapter_range: Optional[int] = Query(None, description="查询前N章的数据(如10表示前10章)", ge=1, le=100),
     max_nodes: int = Query(50, description="最大节点数量", ge=10, le=500),
     max_edges: int = Query(100, description="最大边数量", ge=10, le=1000),
@@ -123,320 +125,256 @@ async def get_graph_relationships(
 ):
     """
     从 KùzuDB 获取作品的关系图谱数据
-    
+
     返回格式兼容前端 G6 图谱组件
-    包含:Person(人物)、Event(事件)节点
+    包含: Person(人物)、Event(事件)节点
     以及它们之间的各种关系(地点作为事件属性,不再是独立节点)
-    
+
     Args:
-        work_id: 作品 ID
+        work_id: 作品 ID（必须与当前打开的作品一致）
         chapter_id: 可选,筛选特定章节的图谱数据
         chapter_range: 可选,查询前N章的数据(如10表示前10章),会忽略max_nodes限制
         max_nodes: 最大节点数量(默认50,范围10-500),chapter_range时不生效
         max_edges: 最大边数量(默认100,范围10-1000)
         sort_by: 排序方式,importance(按重要性)或chapter(按章节顺序)
     """
-    logger.info(f"📊 收到关系图谱请求: work_id={work_id}, chapter_id={chapter_id}, chapter_range={chapter_range}, max_nodes={max_nodes}, max_edges={max_edges}, sort_by={sort_by}, user_id={current_user.id}")
-    
+    project_path = _require_open_work(work_id)
+
     try:
-        # 获取 KùzuDB 客户端
+        # 章节筛选：先把外部标识换算成整数编号，一次算好给后面所有查询用
+        chapter_nos: List[int] = []
+        if chapter_range:
+            chapter_nos = [
+                e.chapter_no for e in chapter_utils.list_chapters(project_path)[:chapter_range]
+            ]
+            if not chapter_nos:
+                logger.warning(f"前 {chapter_range} 章一部都没有，图谱为空")
+        elif chapter_id:
+            chapter_nos = [_chapter_no_or_400(chapter_id)]
+
         kuzu_client = await get_kuzu_client()
-        
-        nodes = []
-        edges = []
+
+        nodes: List[Dict[str, Any]] = []
+        edges: List[Dict[str, Any]] = []
         node_ids: Set[str] = set()  # 用于去重
-        
-        # ==================== 1. 查询人物节点(✅ 优化:只查询参与事件的人物)====================
+
+        # ==================== 1. 人物节点（只取在目标章节参与过事件的）====================
         try:
-            # ✅ 性能优化:只查询在指定章节有事件参与的人物
-            if chapter_id:
+            if chapter_nos:
                 persons_query = """
                 MATCH (p:Person)-[:PARTICIPATED]->(e:Event)
-                WHERE e.chapter_id = $chapter_id
+                WHERE e.chapter_no IN $chapter_nos
                 WITH DISTINCT p
                 OPTIONAL MATCH (p)-[hs:HasState]->(ps:PersonState)
                 WHERE hs.is_current = true
                 RETURN p.name, p.gender, p.description,
-                       ps.level, ps.personality, ps.abilities, ps.changes, ps.chapter_id
+                       ps.level, ps.personality, ps.abilities, ps.changes, ps.chapter_no
                 LIMIT $max_nodes
                 """
-                persons_result = await kuzu_client.execute_query(persons_query, {
-                    'chapter_id': chapter_id,
-                    'max_nodes': max_nodes
-                })
+                persons_params: Dict[str, Any] = {
+                    "chapter_nos": chapter_nos,
+                    "max_nodes": max_nodes,
+                }
             else:
-                # 全局查询:限制数量
                 persons_query = """
                 MATCH (p:Person)
                 OPTIONAL MATCH (p)-[hs:HasState]->(ps:PersonState)
                 WHERE hs.is_current = true
                 RETURN p.name, p.gender, p.description,
-                       ps.level, ps.personality, ps.abilities, ps.changes, ps.chapter_id
+                       ps.level, ps.personality, ps.abilities, ps.changes, ps.chapter_no
                 LIMIT $max_nodes
                 """
-                persons_result = await kuzu_client.execute_query(persons_query, {
-                    'max_nodes': max_nodes
-                })
-            
-            # execute_query 现在返回 List[Dict]
-            for row_dict in persons_result:
-                name = row_dict.get('p.name')
+                persons_params = {"max_nodes": max_nodes}
+
+            for row in await kuzu_client.execute_query(persons_query, persons_params):
+                name = row.get('p.name')
                 node_id = f"person_{name}"
-                
-                if node_id not in node_ids:
-                    # ✅ 将 PersonState 信息附加到人物节点
-                    node_data = {
-                        'id': node_id,
-                        'name': name,
-                        'type': 'person',
-                        'gender': row_dict.get('p.gender') or '未知',
-                        'description': row_dict.get('p.description') or ''
+                if node_id in node_ids:
+                    continue
+
+                node_data: Dict[str, Any] = {
+                    'id': node_id,
+                    'name': name,
+                    'type': 'person',
+                    'gender': row.get('p.gender') or '未知',
+                    'description': row.get('p.description') or '',
+                }
+                if row.get('ps.level'):
+                    state_no = row.get('ps.chapter_no')
+                    node_data['state'] = {
+                        'level': row.get('ps.level') or '',
+                        'personality': row.get('ps.personality') or '',
+                        'abilities': row.get('ps.abilities') or '',
+                        'changes': row.get('ps.changes') or '',
+                        'chapter_id': format_id(state_no) if isinstance(state_no, int) else '',
                     }
-                    
-                    # ✅ 添加状态信息(如果存在)
-                    if row_dict.get('ps.level'):
-                        node_data['state'] = {
-                            'level': row_dict.get('ps.level') or '',
-                            'personality': row_dict.get('ps.personality') or '',
-                            'abilities': row_dict.get('ps.abilities') or '',
-                            'changes': row_dict.get('ps.changes') or '',
-                            'chapter_id': row_dict.get('ps.chapter_id') or ''
-                        }
-                    
-                    nodes.append(node_data)
-                    node_ids.add(node_id)
+                nodes.append(node_data)
+                node_ids.add(node_id)
         except Exception as e:
             logger.warning(f"查询人物节点失败: {e}")
-        
+
         # ==================== 2. 地点节点 - 已移除 ====================
         # 地点不再作为独立节点，而是作为事件的 location_text 属性
-        
-        # ==================== 3. 查询事件节点(✅ 支持前N章查询) ====================
+
+        # ==================== 3. 事件节点 ====================
         try:
-            # ✅ 如果指定了chapter_range,先获取前N章的chapter_id列表
-            if chapter_range:
-                # 从SQLite获取前N章的chapter_id
-                from app.db.session import SessionLocal
-                from app.models import Chapter
-                
-                db = SessionLocal()
-                try:
-                    chapters = db.query(Chapter).filter(
-                        Chapter.work_id == work_id
-                    ).order_by(Chapter.order).limit(chapter_range).all()
-                    
-                    chapter_ids = [ch.id for ch in chapters]
-                    logger.info(f"📋 查询前{chapter_range}章: {chapter_ids}")
-                finally:
-                    db.close()
-                
-                if not chapter_ids:
-                    logger.warning(f"未找到前{chapter_range}章的数据")
-                    events_result = []
-                else:
-                    # 查询这些章节的所有事件(不限制数量)
-                    events_query = """
-                    MATCH (e:Event)
-                    WHERE e.chapter_id IN $chapter_ids
-                    RETURN e.id, e.summary, e.chapter_id, e.importance, e.location_text
-                    ORDER BY e.chapter_id
-                    """
-                    events_result = await kuzu_client.execute_query(events_query, {
-                        'chapter_ids': chapter_ids
-                    })
-            elif chapter_id:
-                # 单章节查询
+            if chapter_nos:
+                # 章节范围筛选优先于 max_nodes：时间轴上要看到这一章的完整事件集，
+                # 截断会让因果链中间缺一块
                 events_query = """
                 MATCH (e:Event)
-                WHERE e.chapter_id = $chapter_id
-                RETURN e.id, e.summary, e.chapter_id, e.importance, e.location_text
-                LIMIT $max_nodes
+                WHERE e.chapter_no IN $chapter_nos
+                RETURN e.id, e.summary, e.chapter_no, e.importance, e.location_text
+                ORDER BY e.chapter_no, e.seq
                 """
-                events_result = await kuzu_client.execute_query(events_query, {
-                    'chapter_id': chapter_id,
-                    'max_nodes': max_nodes
-                })
+                events_params: Dict[str, Any] = {"chapter_nos": chapter_nos}
             else:
-                # 全局查询,按排序方式
-                order_clause = "ORDER BY e.importance DESC" if sort_by == "importance" else "ORDER BY e.chapter_id"
+                order_clause = (
+                    "ORDER BY e.importance DESC"
+                    if sort_by == "importance"
+                    else "ORDER BY e.chapter_no, e.seq"
+                )
                 events_query = f"""
                 MATCH (e:Event)
-                RETURN e.id, e.summary, e.chapter_id, e.importance, e.location_text
+                RETURN e.id, e.summary, e.chapter_no, e.importance, e.location_text
                 {order_clause}
                 LIMIT $max_nodes
                 """
-                events_result = await kuzu_client.execute_query(events_query, {
-                    'max_nodes': max_nodes
-                })
-            
-            # execute_query 现在返回 List[Dict]
-            for row_dict in events_result:
-                event_id = row_dict.get('e.id')
-                summary = row_dict.get('e.summary') or ''
+                events_params = {"max_nodes": max_nodes}
+
+            for row in await kuzu_client.execute_query(events_query, events_params):
+                event_id = row.get('e.id')
+                summary = row.get('e.summary') or ''
                 node_id = f"event_{event_id}"
-                
-                if node_id not in node_ids:
-                    nodes.append({
-                        'id': node_id,
-                        'name': summary[:30] + '...' if len(summary) > 30 else summary,
-                        'type': 'event',
-                        'summary': summary,
-                        'chapter_id': row_dict.get('e.chapter_id') or '',
-                        'importance': row_dict.get('e.importance') or 5,
-                        'location_text': row_dict.get('e.location_text') or ''
-                    })
-                    node_ids.add(node_id)
+                if node_id in node_ids:
+                    continue
+
+                chapter_no = row.get('e.chapter_no')
+                nodes.append({
+                    'id': node_id,
+                    'name': summary[:30] + '...' if len(summary) > 30 else summary,
+                    'type': 'event',
+                    'summary': summary,
+                    'chapter_id': format_id(chapter_no) if isinstance(chapter_no, int) else '',
+                    'importance': row.get('e.importance') or 5,
+                    'location_text': row.get('e.location_text') or '',
+                })
+                node_ids.add(node_id)
         except Exception as e:
             logger.warning(f"查询事件节点失败: {e}")
-        
-        # ==================== 4. 查询人物关系(✅ 优化:只查询已加载人物之间的关系) ====================
+
+        # ==================== 4. 人物关系（只查已加载人物之间的）====================
         try:
-            # ✅ 性能优化:只查询已加载人物之间的关系,避免查询所有关系
-            if len(node_ids) > 0:
-                # 提取人物名称列表
-                person_names = [nid.replace('person_', '') for nid in node_ids if nid.startswith('person_')]
-                
-                if len(person_names) > 0:
-                    interact_query = """
-                    MATCH (a:Person)-[r:Interact]->(b:Person)
-                    WHERE a.name IN $person_names AND b.name IN $person_names
-                      AND (r.end_chapter IS NULL OR r.end_chapter = '')
-                    RETURN a.name, b.name, r.type, r.summary, r.intensity
-                    LIMIT $max_edges
-                    """
-                    
-                    interact_result = await kuzu_client.execute_query(interact_query, {
-                        'person_names': person_names,
-                        'max_edges': max_edges
+            person_names = [nid[len('person_'):] for nid in node_ids if nid.startswith('person_')]
+            if person_names:
+                interact_query = """
+                MATCH (a:Person)-[r:Interact]->(b:Person)
+                WHERE a.name IN $person_names AND b.name IN $person_names
+                  AND r.end_chapter_no IS NULL
+                RETURN a.name, b.name, r.type, r.summary, r.intensity
+                LIMIT $max_edges
+                """
+                interact_result = await kuzu_client.execute_query(interact_query, {
+                    'person_names': person_names,
+                    'max_edges': max_edges,
+                })
+
+                edge_index = 0
+                for row in interact_result:
+                    source_id = f"person_{row.get('a.name')}"
+                    target_id = f"person_{row.get('b.name')}"
+                    if source_id not in node_ids or target_id not in node_ids:
+                        continue
+                    edge_index += 1
+                    rel_type = row.get('r.type') or "Unknown"
+                    edges.append({
+                        "id": f"{source_id}-{target_id}-{rel_type}-{edge_index}",
+                        "source": source_id,
+                        "target": target_id,
+                        "type": "interact",
+                        "relationship_type": rel_type,
+                        "relationship_label": rel_type or "关系",
+                        "summary": row.get('r.summary') or "",
+                        "strength": row.get('r.intensity') or 5,
                     })
-                    
-                    edge_index = 0
-                    for row_dict in interact_result:
-                        source_name = row_dict.get('a.name')
-                        target_name = row_dict.get('b.name')
-                        source_id = f"person_{source_name}"
-                        target_id = f"person_{target_name}"
-                        
-                        if source_id in node_ids and target_id in node_ids:
-                            edge_index += 1
-                            rel_type = row_dict.get('r.type') or "Unknown"
-                            edges.append({
-                                "id": f"{source_id}-{target_id}-{rel_type}-{edge_index}",
-                                "source": source_id,
-                                "target": target_id,
-                                "type": "interact",
-                                "relationship_type": rel_type,
-                                "relationship_label": rel_type or "关系",
-                                "summary": row_dict.get('r.summary') or "",
-                                "strength": row_dict.get('r.intensity') or 5
-                            })
         except Exception as e:
             logger.warning(f"查询人物关系失败: {e}")
-        
-        # ==================== 5. 人物-地点关系 - 已移除 ====================
-        # 地点不再作为独立节点，因此不再有人物-地点关系
-        
-        # ==================== 6. 查询人物-事件关系(✅ 优化:只查询已加载节点之间的关系) ====================
+
+        # ==================== 5. 人物-事件关系（只查已加载节点之间的）====================
         try:
-            # ✅ 性能优化:只查询已加载的人物和事件之间的关系
-            if len(node_ids) > 0:
-                person_names = [nid.replace('person_', '') for nid in node_ids if nid.startswith('person_')]
-                event_ids = [nid.replace('event_', '') for nid in node_ids if nid.startswith('event_')]
-                
-                if len(person_names) > 0 and len(event_ids) > 0:
-                    participated_query = """
-                    MATCH (p:Person)-[r:PARTICIPATED]->(e:Event)
-                    WHERE p.name IN $person_names AND e.id IN $event_ids
-                    RETURN p.name, e.id, r.role
-                    LIMIT $max_edges
-                    """
-                    
-                    participated_result = await kuzu_client.execute_query(participated_query, {
-                        'person_names': person_names,
-                        'event_ids': event_ids,
-                        'max_edges': max_edges
+            person_names = [nid[len('person_'):] for nid in node_ids if nid.startswith('person_')]
+            event_ids = [nid[len('event_'):] for nid in node_ids if nid.startswith('event_')]
+            if person_names and event_ids:
+                participated_query = """
+                MATCH (p:Person)-[r:PARTICIPATED]->(e:Event)
+                WHERE p.name IN $person_names AND e.id IN $event_ids
+                RETURN p.name, e.id, r.role
+                LIMIT $max_edges
+                """
+                participated_result = await kuzu_client.execute_query(participated_query, {
+                    'person_names': person_names,
+                    'event_ids': event_ids,
+                    'max_edges': max_edges,
+                })
+
+                edge_index = 0
+                for row in participated_result:
+                    source_id = f"person_{row.get('p.name')}"
+                    target_id = f"event_{row.get('e.id')}"
+                    if source_id not in node_ids or target_id not in node_ids:
+                        continue
+                    edge_index += 1
+                    edges.append({
+                        'id': f"{source_id}-{target_id}-participated-{edge_index}",
+                        'source': source_id,
+                        'target': target_id,
+                        'type': 'participated',
+                        'relationship_type': 'other',
+                        'relationship_label': row.get('r.role') or '参与',
+                        'description': '',
+                        'strength': 4,
                     })
-                    
-                    edge_index = 0
-                    for row_dict in participated_result:
-                        person_name = row_dict.get('p.name')
-                        event_id = row_dict.get('e.id')
-                        source_id = f"person_{person_name}"
-                        target_id = f"event_{event_id}"
-                        
-                        if source_id in node_ids and target_id in node_ids:
-                            edge_index += 1
-                            edges.append({
-                                'id': f"{source_id}-{target_id}-participated-{edge_index}",
-                                'source': source_id,
-                                'target': target_id,
-                                'type': 'participated',
-                                'relationship_type': 'other',
-                                'relationship_label': row_dict.get('r.role') or '参与',
-                                'description': '',
-                                'strength': 4,
-                            })
         except Exception as e:
             logger.warning(f"查询人物-事件关系失败: {e}")
-        
-        # ==================== 7. 事件-地点关系 - 已移除 ====================
-        # 地点信息现在保存在事件的 location_text 属性中
-        
-        # ==================== ✅ 8. PersonState 已整合到人物节点，不再单独查询 ====================
-        # PersonState 信息现在作为人物节点的 state 字段返回
-        
-        # ==================== ✅ 9. 查询因果链(O-E-C-S)(✅ 优化:只查询已加载事件之间的因果关系)====================
+
+        # ==================== 6. 因果链（只查已加载事件之间的）====================
         try:
-            # ✅ 性能优化:只查询已加载事件之间的因果关系
-            event_ids = [nid.replace('event_', '') for nid in node_ids if nid.startswith('event_')]
-            
-            if len(event_ids) > 0:
+            event_ids = [nid[len('event_'):] for nid in node_ids if nid.startswith('event_')]
+            if event_ids:
                 causality_query = """
                 MATCH (e1:Event)-[r:CAUSED]->(e2:Event)
                 WHERE e1.id IN $event_ids AND e2.id IN $event_ids
                 RETURN e1.id, e2.id, r.causality_type
                 LIMIT $max_edges
                 """
-                
                 causality_result = await kuzu_client.execute_query(causality_query, {
                     'event_ids': event_ids,
-                    'max_edges': max_edges
+                    'max_edges': max_edges,
                 })
-                
+
                 edge_index = 0
-                for row_dict in causality_result:
-                    event1_id = row_dict.get('e1.id')
-                    event2_id = row_dict.get('e2.id')
-                    source_id = f"event_{event1_id}"
-                    target_id = f"event_{event2_id}"
-                    
-                    if source_id in node_ids and target_id in node_ids:
-                        edge_index += 1
-                        causality_type = row_dict.get('r.causality_type') or '导致'
-                        edges.append({
-                            'id': f"{source_id}-{target_id}-caused-{edge_index}",
-                            'source': source_id,
-                            'target': target_id,
-                            'type': 'causality',
-                            'relationship_type': 'causality',
-                            'relationship_label': causality_type,
-                            'description': f'因果关系: {causality_type}',
-                            'strength': 8,
-                        })
+                for row in causality_result:
+                    source_id = f"event_{row.get('e1.id')}"
+                    target_id = f"event_{row.get('e2.id')}"
+                    if source_id not in node_ids or target_id not in node_ids:
+                        continue
+                    edge_index += 1
+                    causality_type = row.get('r.causality_type') or '导致'
+                    edges.append({
+                        'id': f"{source_id}-{target_id}-caused-{edge_index}",
+                        'source': source_id,
+                        'target': target_id,
+                        'type': 'causality',
+                        'relationship_type': 'causality',
+                        'relationship_label': causality_type,
+                        'description': f'因果关系: {causality_type}',
+                        'strength': 8,
+                    })
         except Exception as e:
             logger.warning(f"查询因果链失败: {e}")
-        
-        # ==================== ✅ 10. 查询人物-状态关系（HasState）已整合到人物节点，不再单独查询 ====================
-        # HasState 关系信息现在作为人物节点的 state 字段返回
 
         logger.info(f"📊 KùzuDB 查询结果: {len(nodes)} 个节点, {len(edges)} 条边")
-        logger.info(f"   节点类型统计: Person={sum(1 for n in nodes if n['type']=='person')}, "
-                   f"Location={sum(1 for n in nodes if n['type']=='location')}, "
-                   f"Event={sum(1 for n in nodes if n['type']=='event')}")
-        logger.info(f"✅ 查询完成: {len(nodes)} 个节点, {len(edges)} 条边")
-        
-        
-        
+
         return ApiResponse(
             success=True,
             message="获取关系图谱数据成功",
@@ -448,36 +386,9 @@ async def get_graph_relationships(
                 "total_edges": len(edges)
             }
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"❌ 获取关系图谱数据失败: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"获取关系图谱数据失败: {str(e)}"
-        )
-
-
-def _map_relationship_type(kuzu_type: str) -> str:
-    """
-    将 KùzuDB 的关系类型映射到前端定义的类型
-    
-    KùzuDB: Friend, Enemy, Teacher, Lover, Rival, etc.
-    前端: family, friend, enemy, mentor, lover, other
-    """
-    type_mapping = {
-        'Friend': 'friend',
-        'Enemy': 'enemy',
-        'Teacher': 'mentor',
-        'Student': 'mentor',
-        'Lover': 'lover',
-        'Rival': 'enemy',
-        'Family': 'family',
-        'Father': 'family',
-        'Mother': 'family',
-        'Son': 'family',
-        'Daughter': 'family',
-        'Brother': 'family',
-        'Sister': 'family',
-    }
-    
-    return type_mapping.get(kuzu_type, 'other')
+        raise HTTPException(status_code=500, detail=f"获取关系图谱数据失败: {str(e)}")

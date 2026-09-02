@@ -90,6 +90,15 @@ def parse_id(text: str) -> Optional[int]:
     return no if no >= MIN_CHAPTER_NO else None
 
 
+def starts_with_chapter_marker(title: str) -> bool:
+    """标题是否自带"第N章/第N节/Chapter N"这类编号前缀
+
+    展示层用它决定要不要再补一个"第N章"：网文 H1 通常就写着"第三章 大清洗"，
+    前面再冠一个位置序号就成了"第3章 第三章 大清洗"。
+    """
+    return bool(_CHAPTER_PREFIX_RE.match((title or "").strip()))
+
+
 def slugify_title(title: str) -> str:
     """标题 -> 文件名里那段可读 slug（纯函数，同一输入永远得到同一输出）。
 

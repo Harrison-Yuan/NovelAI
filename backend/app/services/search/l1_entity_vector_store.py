@@ -10,9 +10,14 @@ L1 实体/事件向量存储
 
 设计:
 - 每条 L1 记录生成一个短文本向量
-- Event:  "第{N}章: {summary}"
+- Event:  "{summary}"
 - Entity: "{name} [{type}]: {description}"
 - Relation: "{source} --[{type}]--> {target}"
+
+  注意向量文本里**不出现章节序号**。序号是显示层的派生值（插一章就全体漂移），
+  把它烘进 embedding 会让"改名/插章"这类无关操作污染向量；需要定位章节时用
+  随记录一起存的 chapter_id / chapter_no 字段即可。
+
 - 查询时可指定 search_type='entity'|'event'|'relation'|'all'
 """
 
@@ -32,10 +37,12 @@ except ImportError:
     FAISS_AVAILABLE = False
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import parse_id
 from app.services.search.search_common import (
     SearchError,
     SearchErrorCode,
     normalize_query,
+    resolve_work_scope,
     truncate_text_to_tokens,
 )
 
@@ -43,7 +50,8 @@ logger = get_logger(__name__)
 
 # 索引 schema 守护：app_id 防止误用他人数据库，version 变化时整体重建
 _L1_APP_ID = "ainovel_l1_entity_index"
-_L1_SCHEMA_VERSION = 2
+# v3：章节引用从 chapter_order（显示序号，插一章就全体漂移）改为 chapter_no（不可变身份）。
+_L1_SCHEMA_VERSION = 3
 
 # 允许的搜索类型（closed union，杜绝任意字符串过滤）
 _SEARCH_TYPES = frozenset({"event", "entity", "relation", "all"})
@@ -55,8 +63,8 @@ class L1EntityEntry:
     id: int
     entry_type: str          # 'event' | 'entity' | 'relation'
     text: str                # 向量化文本
-    chapter_id: str
-    chapter_order: int
+    chapter_id: str          # 规范标识 chapter_00035
+    chapter_no: int          # 不可变章节编号（不是显示顺序）
     metadata: Dict[str, Any]  # 原始数据
 
 
@@ -72,16 +80,19 @@ class L1EntityVectorStore:
     def __init__(self, project_path: Path):
         if not FAISS_AVAILABLE:
             raise ImportError("Faiss not available. Install with: pip install faiss-cpu")
-        
+
         self.project_path = project_path
-        
-        # 存储路径：与整章索引同目录，独立文件
+
+        # 存储路径：与整章索引同目录，独立文件。
+        # 必须按作品分文件：chapter_id 只在单部作品内唯一（每部的编号都从 1 开始），
+        # 共用一份库会让两本书的 chapter_00001 互相覆盖。
         from app.core.settings import USER_DATA_DIR
+        self.work_scope = resolve_work_scope(project_path)
         data_dir = Path(USER_DATA_DIR) / "index" / "faiss"
         data_dir.mkdir(parents=True, exist_ok=True)
-        
-        self.db_path = data_dir / "l1_entities.db"
-        self.index_path = data_dir / "l1_entities.index"
+
+        self.db_path = data_dir / f"l1_entities_{self.work_scope}.db"
+        self.index_path = data_dir / f"l1_entities_{self.work_scope}.index"
         
         # Faiss
         self.dimension = None
@@ -146,6 +157,10 @@ class L1EntityVectorStore:
                 )
                 conn.execute("DROP TABLE IF EXISTS l1_entries")
                 conn.execute("DELETE FROM index_meta WHERE key = 'schema_version'")
+                # 必须连 faiss 文件一起删：只丢表的话，_load_or_create_index 会把旧的
+                # 向量索引读回来，于是 index.ntotal 远大于 id_to_entry 的条数，
+                # 搜出来的 vector id 在映射里不存在——整份索引静默变成半坏状态。
+                self.index_path.unlink(missing_ok=True)
 
             conn.execute(
                 "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('app_id', ?)",
@@ -162,7 +177,7 @@ class L1EntityVectorStore:
                     text TEXT NOT NULL,
                     text_hash TEXT NOT NULL,
                     chapter_id TEXT NOT NULL,
-                    chapter_order INTEGER NOT NULL,
+                    chapter_no INTEGER NOT NULL,
                     metadata_json TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(chapter_id, entry_type, text_hash)
@@ -203,7 +218,7 @@ class L1EntityVectorStore:
                         entry_type=row['entry_type'],
                         text=row['text'],
                         chapter_id=row['chapter_id'],
-                        chapter_order=row['chapter_order'] or 0,
+                        chapter_no=row['chapter_no'] or 0,
                         metadata=(
                             pickle.loads(row['metadata_json']) 
                             if row['metadata_json'] else {}
@@ -270,9 +285,13 @@ class L1EntityVectorStore:
         """
         metadata = l1_data.get("metadata", {})
         chapter_id = metadata.get("chapter_id", l1_data.get("chapter_id", ""))
-        chapter_order = metadata.get("chapter_num", l1_data.get("chapter_order", 0))
-        chapter_num_str = f"第{chapter_order}章" if chapter_order else ""
-        
+        chapter_no = parse_id(chapter_id) if chapter_id else None
+        if chapter_no is None:
+            # L1 里的章节引用必须是规范标识。历史上这里退回过 order/文件名，
+            # 于是同一章在库里可能以三种键存在，检索结果无法回溯到章节。
+            logger.warning(f"L1 记录缺少规范 chapter_id，跳过向量化: {chapter_id!r}")
+            return 0
+
         added = 0
         
         # 1. Events
@@ -281,8 +300,8 @@ class L1EntityVectorStore:
             summary = evt.get("summary", "") if isinstance(evt, dict) else ""
             if not summary:
                 continue
-            text = f"{chapter_num_str}: {summary}"
-            if await self._add_entry("event", text, chapter_id, chapter_order, evt):
+            text = summary
+            if await self._add_entry("event", text, chapter_id, chapter_no, evt):
                 added += 1
         
         # 2. Entities
@@ -299,7 +318,7 @@ class L1EntityVectorStore:
                     text += f" [{ent_type}]"
                 if desc:
                     text += f": {desc}"
-                if await self._add_entry("entity", text, chapter_id, chapter_order, ent):
+                if await self._add_entry("entity", text, chapter_id, chapter_no, ent):
                     added += 1
         
         # 3. Relations
@@ -312,7 +331,7 @@ class L1EntityVectorStore:
                 if not src or not tgt:
                     continue
                 text = f"{src} --[{rtype}]--> {tgt}"
-                if await self._add_entry("relation", text, chapter_id, chapter_order, rel):
+                if await self._add_entry("relation", text, chapter_id, chapter_no, rel):
                     added += 1
         
         return added
@@ -322,7 +341,7 @@ class L1EntityVectorStore:
         entry_type: str,
         text: str,
         chapter_id: str,
-        chapter_order: int,
+        chapter_no: int,
         raw_meta: Dict,
     ) -> bool:
         """添加一条实体到向量索引
@@ -361,7 +380,7 @@ class L1EntityVectorStore:
             entry_type=entry_type,
             text=text,
             chapter_id=chapter_id,
-            chapter_order=chapter_order,
+            chapter_no=chapter_no,
             metadata=raw_meta,
         )
         self.id_to_entry[eid] = entry
@@ -376,11 +395,11 @@ class L1EntityVectorStore:
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO l1_entries
-                    (id, entry_type, text, text_hash, chapter_id, chapter_order, metadata_json)
+                    (id, entry_type, text, text_hash, chapter_id, chapter_no, metadata_json)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, (
                     eid, entry.entry_type, entry.text, text_hash,
-                    entry.chapter_id, entry.chapter_order, meta_blob,
+                    entry.chapter_id, entry.chapter_no, meta_blob,
                 ))
                 conn.commit()
         except Exception as e:
@@ -450,7 +469,7 @@ class L1EntityVectorStore:
                 "entry_type": entry.entry_type,
                 "text": entry.text,
                 "chapter_id": entry.chapter_id,
-                "chapter_order": entry.chapter_order,
+                "chapter_no": entry.chapter_no,
                 "score": round(similarity, 4),
                 "metadata": entry.metadata,
             })
@@ -505,20 +524,32 @@ class L1EntityVectorStore:
 
 
 # ═══════════════════════════════════════════════
-# 全局实例
+# 实例缓存（按作品分片）
 # ═══════════════════════════════════════════════
 
-_l1_entity_store: Optional[L1EntityVectorStore] = None
+# 以前是单个全局变量：一旦初始化就永不更换，用户切到第二部作品时，
+# 拿到的仍是第一部作品的索引（读写路径都指向旧 project_path）。
+_l1_entity_stores: Dict[str, L1EntityVectorStore] = {}
 
 
 async def get_l1_entity_store(project_path: Path) -> Optional[L1EntityVectorStore]:
-    """获取 L1 实体向量存储实例"""
-    global _l1_entity_store
-    if _l1_entity_store is None:
+    """获取当前作品的 L1 实体向量存储实例（失败返回 None，由调用方降级）"""
+    scope = resolve_work_scope(project_path)
+    store = _l1_entity_stores.get(scope)
+    if store is None:
         try:
-            _l1_entity_store = L1EntityVectorStore(project_path)
-            await _l1_entity_store.initialize()
+            store = L1EntityVectorStore(project_path)
+            await store.initialize()
         except Exception as e:
             logger.error(f"L1 实体向量存储初始化失败: {e}")
-            _l1_entity_store = None
-    return _l1_entity_store
+            return None
+        _l1_entity_stores[scope] = store
+    return store
+
+
+def clear_l1_entity_store_cache(scope: Optional[str] = None) -> None:
+    """清掉实例缓存（测试与作品重建用）。scope 为 None 时全清。"""
+    if scope is None:
+        _l1_entity_stores.clear()
+    else:
+        _l1_entity_stores.pop(scope, None)

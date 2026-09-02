@@ -57,14 +57,15 @@ class InfoCompressor:
         all_state_changes = []
         
         for unit in ln_list:
-            # 元数据（L1: chapter_num；Ln: first_chapter+last_chapter，两级合法差异）
+            # 元数据里的章节引用：L1 是单个 chapter_no；Ln 是 first/last 区间。
+            # 两者都是不可变编号，不是"第几章"的显示位置——显示位置由章节索引现算。
             metadata = unit.get("metadata", {})
             first_ch = metadata.get("first_chapter")
             last_ch = metadata.get("last_chapter")
             if first_ch is not None and last_ch is not None:
                 chapter_num = str(first_ch) if first_ch == last_ch else f"{first_ch}-{last_ch}"
             else:
-                chapter_num = str(metadata.get("chapter_num", "?"))
+                chapter_num = str(metadata.get("chapter_no", "?"))
             chapter_title = metadata.get("chapter_title", "")
 
             tree_data = unit.get("tree_data", {})
@@ -180,11 +181,10 @@ class InfoCompressor:
     
     @staticmethod
     def _get_unit_id(unit: Dict) -> str:
-        """获取单元ID"""
+        """获取单元ID：L1 用规范章节标识，Ln 用 unit_id，两者都是不可变键"""
         if "unit_id" in unit:
             return unit["unit_id"]
-        metadata = unit.get("metadata", {})
-        return metadata.get("chapter_id", metadata.get("chapter_num", "unknown"))
+        return unit.get("metadata", {}).get("chapter_id", "unknown")
     
     @staticmethod
     def _format_summaries(summaries: List[Dict]) -> str:

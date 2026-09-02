@@ -66,7 +66,7 @@ async def search_entities_events(
                 message=f"未找到与「{query}」相关的实体/事件"
             )
 
-        message = _format_entity_results(query, results, search_type)
+        message = _format_entity_results(query, results, project_path)
 
         return ToolResult(
             success=True,
@@ -89,8 +89,13 @@ async def search_entities_events(
         return ToolResult(success=False, error=f"实体搜索失败: {str(e)}")
 
 
-def _format_entity_results(query: str, results: list, search_type: str) -> str:
-    """格式化搜索结果为 Markdown"""
+def _format_entity_results(query: str, results: list, project_path) -> str:
+    """格式化搜索结果为 Markdown
+
+    章节标签从章节索引现算：索引里存的是不可变的 chapter_no，
+    而"第几章"是读取顺序（chapters.json 数组位置）——那是派生值，
+    烘进索引就等着漂移。
+    """
     lines = [f"## 实体/事件搜索: {query}", ""]
 
     type_label = {
@@ -99,14 +104,23 @@ def _format_entity_results(query: str, results: list, search_type: str) -> str:
         "relation": "🔗 关系",
     }
 
+    from app.novel_services.chapter_utils import get_chapter
+
     for i, r in enumerate(results, 1):
         label = type_label.get(r["entry_type"], "📌")
-        chapter = f"第{r['chapter_order']}章" if r.get("chapter_order") else ""
+        chapter = _chapter_label(get_chapter(project_path, r["chapter_no"]))
         lines.append(f"{i}. {label} {r['text']}")
         lines.append(f"   - 相关度: {r['score']:.2f} | {chapter}")
         lines.append("")
 
     return "\n".join(lines)
+
+
+def _chapter_label(entry) -> str:
+    """章节条目的显示标签；章节已删除时如实说明"""
+    if entry is None:
+        return "章节已删除"
+    return entry.display_label
 
 
 search_entities_events_tool = Tool(

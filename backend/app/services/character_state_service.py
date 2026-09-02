@@ -73,9 +73,12 @@ class CharacterStateService:
 
     def _render_character_markdown(self, state: Dict) -> str:
         """角色状态 markdown"""
+        from app.novel_services.data.story_state import chapter_label
+
         lines = [
             "# 故事角色状态（由账本自动渲染 · 单一事实源）",
-            f"> 更新于 {state.get('updated_at', '')} · 截至 {state.get('last_chapter', '')}",
+            f"> 更新于 {state.get('updated_at', '')} · "
+            f"截至 {chapter_label(self.project_path, state.get('last_chapter'))}",
             "",
             "## 角色",
         ]
@@ -89,7 +92,7 @@ class CharacterStateService:
                 continue
             aliases = c.get("aliases", [])
             status = c.get("current_status", "")
-            last = c.get("last_seen_chapter", "")
+            last = chapter_label(self.project_path, c.get("last_seen_chapter"))
             alias_txt = f"（别名: {'、'.join(aliases)}）" if aliases else ""
             status_txt = status if status else "状态未知"
             lines.append(f"- {name}{alias_txt}：{status_txt}（最近: {last}）")
@@ -110,16 +113,18 @@ class CharacterStateService:
         if timeline:
             lines.append("\n## 最近关键事件")
             for ev in timeline[-10:]:
-                ch = ev.get("chapter", "")
+                where = chapter_label(self.project_path, ev.get("chapter"))
                 summary = ev.get("summary", "")
                 ents = "，".join(ev.get("entities", [])[:4])
                 suffix = f"（{ents}）" if ents else ""
-                lines.append(f"- [{ch}] {summary}{suffix}")
+                lines.append(f"- [{where}] {summary}{suffix}")
 
         return "\n".join(lines) + "\n"
 
     def _render_foreshadowing_markdown(self, state: Dict) -> str:
         """伏笔追踪 markdown（表格）"""
+        from app.novel_services.data.story_state import chapter_label
+
         lines = ["# 伏笔追踪（由账本自动渲染 · 单一事实源）", ""]
         fs = state.get("foreshadowing", [])
         if not fs:
@@ -134,8 +139,13 @@ class CharacterStateService:
                     "resolved": "🟢 已回收",
                 }
                 status = status_map.get(str(f.get("status", "")), str(f.get("status", "")))
+                planted = chapter_label(self.project_path, f.get("planted_chapter"))
+                resolved_no = f.get("resolved_chapter")
+                resolved = (
+                    chapter_label(self.project_path, resolved_no)
+                    if resolved_no is not None else "—"
+                )
                 lines.append(
-                    f"| {f.get('description', '')} | {status} | "
-                    f"{f.get('planted_chapter', '')} | {f.get('resolved_chapter') or '—'} |"
+                    f"| {f.get('description', '')} | {status} | {planted} | {resolved} |"
                 )
         return "\n".join(lines) + "\n"
