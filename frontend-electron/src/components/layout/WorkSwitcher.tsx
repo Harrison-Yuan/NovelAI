@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, FilePlus2, FolderOpen, Check, Search, Upload, Pencil } from 'lucide-react'
+import { ChevronDown, FilePlus2, Check, Search, Upload, Pencil } from 'lucide-react'
 import { listWorks, renameCurrentWork, type WorkMeta } from '@/utils/workLoader'
 
 interface WorkSwitcherProps {
@@ -15,7 +15,6 @@ interface WorkSwitcherProps {
   onSwitchWork: (work: WorkMeta) => void
   onNewWork: () => void
   onImportWork: () => void
-  onOpenWork: () => void
   onOpenPalette: () => void
 }
 
@@ -25,7 +24,6 @@ export function WorkSwitcher({
   onSwitchWork,
   onNewWork,
   onImportWork,
-  onOpenWork,
   onOpenPalette,
 }: WorkSwitcherProps) {
   const [open, setOpen] = useState(false)
@@ -209,16 +207,8 @@ export function WorkSwitcher({
               <Upload className="w-4 h-4 text-gray-400" />
               导入作品
             </button>
-            <button
-              onClick={() => {
-                setOpen(false)
-                onOpenWork()
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4 text-gray-400" />
-              打开本地作品
-            </button>
+            {/* 「入库 / 找回已有作品」不放这里：下拉是切作品的地方，不是找作品的地方。
+                它住在命令面板与空编辑器里 —— 需要它的人正处在那两个场景。 */}
             {/* 改名只换展示名：作品目录与身份都不动，所以正在编辑也不会打断 */}
             {currentWorkId && (
               <button

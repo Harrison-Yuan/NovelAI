@@ -13,6 +13,36 @@
 不存在"向量库是唯一事实源"的设定：所有索引都是**可丢弃、可重建的派生数据**。
 删除 `.novelai/indexes/` 后系统必须仍然能工作（退化为直接读原文）。
 
+### 作品住在哪里（唯一根）
+
+```
+{PROJECTS_ROOT}/<work_id>/          # app/core/paths.py::PROJECTS_ROOT，默认 ~/.novelai/projects
+{PROJECTS_ROOT}/<work_id>/chapters/
+{PROJECTS_ROOT}/<work_id>/.novelai/
+```
+
+一部作品在系统里只有**一个位置**。三个入口落盘时目录名一律用 `work_id`；
+存量作品若目录名还是作品名（早期 `/create`、`/import-txt` 把作品名当目录名），
+只要位置在根内就照常可用——**位置是唯一性的判据，目录名不是**，因此不做改名迁移。
+下文所有 `{project_path}` 都指这里。
+
+进系统只有三个入口，且三者同规则落盘：
+
+| 入口 | 端点 | 是否搬进根 |
+|---|---|---|
+| 新建 | `POST /api/project/create` | 直接建在根下 |
+| 导入 txt | `POST /api/project/import-txt` | 建在根下 |
+| **入库** | `POST /api/project/ingest` | 校验是作品 → `shutil.move` 进根并改名 `work_id` → 改掉 `user_local_projects` 里的旧路径 |
+
+- `POST /api/project/open` **不注册库外目录**：路径合法但不在根下 → 400 并指向 `/ingest`。
+  它只做"打开一部已在库内的作品"这一件事。
+- `GET /api/project/root` 存在的唯一理由：让目录选择框开在根里（前端 `projectApi.getProjectsRoot()`）。
+  以前列表读绑定表、选择框读系统默认位置，同一个用户"下拉里 3 部、框里 2 部"。
+- 判定"是不是作品"用 `ProjectManager.is_novelai_project()`（看 `.novelai/config/project.json` 在不在），
+  别再拼第二份路径判据；该函数**无副作用**（链路上的 `StorageConfig.get_*_dir(..., create=False)`）。
+- `user_local_projects.project_path` 是**绑定关系**（哪部作品属于哪个用户），不是位置的第二权威：
+  路径改了要同步改它（`_relocate_bindings`），留着指老路径的行会被 `/list` 静默过滤。
+
 ---
 
 ## 一、章节原文与身份（唯一事实源）

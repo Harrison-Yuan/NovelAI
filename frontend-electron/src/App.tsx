@@ -30,6 +30,7 @@ import { ToastContainer } from './components/ui/toast'
 import { FeedbackHost } from './components/ui/feedback'
 import { FileText } from 'lucide-react'
 import {
+  ingestAndOpenWork,
   loadWorkById,
   loadWorkByPath,
   openWorkWindow,
@@ -258,13 +259,9 @@ function App() {
     await openWorkWindow(work.workId, work.title)
   }
 
-  // 打开本地作品目录
+  // 入库 / 找回作品：选一个作品目录，收进作品库唯一根后打开
   const handleOpenWork = async () => {
-    const electronAPI = (window as any)?.electronAPI
-    const res = electronAPI?.openDirectory ? await electronAPI.openDirectory() : null
-    if (res && !res.canceled && res.filePaths?.[0]) {
-      await loadWorkByPath(res.filePaths[0])
-    }
+    await ingestAndOpenWork()
   }
 
   // 模版中心：作为右侧工具栏面板展开
@@ -297,7 +294,6 @@ function App() {
         onSwitchWork={handleSwitchWork}
         onNewWork={() => setCreateOpen(true)}
         onImportWork={() => setImportOpen(true)}
-        onOpenWork={handleOpenWork}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 

@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
 from app.api.endpoints import project as api
 from app.services.project.project_context import project_context
@@ -232,3 +232,140 @@ def test_rename_work_then_reopen_keeps_new_name(works_root):
     assert project_context.get_work_name() == "改名后"
     assert ProjectManager.find_work_by_name(works_root, "改名后") == path
     assert ProjectManager.find_work_by_name(works_root, "改名前") is None
+
+
+# ==================== 入库：把库外的作品目录收进唯一根 ====================
+
+
+def make_work(path: Path, work_id: str, work_name: str) -> Path:
+    """造一个真作品（模拟"别人给的一部书 / 从备份恢复出来的目录"）"""
+    ProjectManager.create_project(str(path), work_id, work_name, "")
+    (path / "chapters").mkdir(parents=True, exist_ok=True)
+    (path / "chapters" / "chapter_00001.md").write_text("# 开局\n\n正文一。\n", encoding="utf-8")
+    return path
+
+
+def ingest(path: Path, db=None):
+    return call(api.ingest_project(api.IngestProjectRequest(project_path=str(path)), db=db))
+
+
+def test_ingest_moves_external_work_into_root(works_root, tmp_path):
+    """库外的目录被搬进根目录，目录名换成 work_id；搬完能打开、能看见章节。"""
+    outside = make_work(tmp_path / "外来书", "abcd1234", "外来书")
+
+    res = ingest(outside)
+
+    assert res["success"] and res["moved"] is True
+    assert res["path"] == str(works_root / "abcd1234")
+    assert res["work_name"] == "外来书"
+    assert not outside.exists()
+    assert (works_root / "abcd1234" / ".novelai" / "config" / "project.json").is_file()
+
+    assert call(api.open_project(api.OpenProjectRequest(project_path=res["path"])))["success"]
+    assert [c["id"] for c in call(api.get_project_chapters())["chapters"]] == ["chapter_00001"]
+
+
+def test_ingest_inside_root_is_idempotent(works_root):
+    """已经在根里的目录原样返回：调用方不必先判断"这个要不要入库"。"""
+    call(api.create_empty_project(api.CreateProjectRequest(work_name="库内书"), db=None, current_user=None))
+    path = Path(project_context.get_project_path())
+
+    res = ingest(path)
+
+    assert res["success"] and res["moved"] is False and Path(res["path"]) == path
+
+
+def test_ingest_rejects_non_project(works_root, tmp_path):
+    junk = tmp_path / "只是张照片"
+    junk.mkdir()
+
+    with pytest.raises(HTTPException) as err:
+        ingest(junk)
+
+    assert err.value.status_code == 400
+    assert "project.json" in err.value.detail
+    assert not (junk / ".novelai").exists()  # 判定不许在用户挑的目录里留空壳
+
+
+def test_ingest_refuses_to_clobber_same_work_id(works_root, tmp_path):
+    """同一 work_id 的两份拷贝：第二份拒收，两份都留在原处，不猜哪份是真的。"""
+    first = make_work(tmp_path / "第一部", "dup00001", "第一部")
+    second = make_work(tmp_path / "第二部", "dup00001", "第二部")
+
+    assert ingest(first)["moved"] is True
+    with pytest.raises(HTTPException) as err:
+        ingest(second)
+
+    assert err.value.status_code == 409
+    assert second.exists() and (works_root / "dup00001" / "chapters").is_dir()
+    assert _work_name(works_root / "dup00001") == "第一部"
+
+
+def _work_name(path: Path) -> str:
+    return json.loads(
+        (path / ".novelai" / "config" / "project.json").read_text(encoding="utf-8")
+    ).get("work_name", "")
+
+
+def test_ingest_rewrites_binding_path(works_root, tmp_path):
+    """搬家必须顺手改掉绑定里的门牌号。
+
+    留着指向老路径的那行，`/list` 会因为"路径不存在"把它静默过滤 ——
+    作者看到的就是"我入库了一部书，然后它从列表里消失了"。
+    """
+    from sqlalchemy import create_engine, select, func
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.models import Base, UserLocalProject
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine, tables=[UserLocalProject.__table__])
+    db = sessionmaker(bind=engine)()
+    outside = make_work(tmp_path / "绑过的书", "bind0001", "绑过的书")
+    db.add(UserLocalProject(user_id=8, project_path=str(outside), work_id="bind0001",
+                            work_name="绑过的书"))
+    db.commit()
+
+    res = ingest(outside, db=db)
+
+    paths = [r.project_path for r in db.execute(select(UserLocalProject)).scalars()]
+    assert paths == [res["path"]]
+    assert db.execute(select(func.count()).select_from(UserLocalProject)).scalar_one() == 1
+
+
+# ==================== 打开：库外目录不再就地注册 ====================
+
+
+def test_open_refuses_work_outside_root(works_root, tmp_path):
+    """作品只有一个家。就地注册任意目录正是"作品有两个根"的来路：
+    列表按绑定表给 3 部、目录框按位置只看得见 2 部，两边都没错，只是不同源。"""
+    outside = make_work(tmp_path / "库外书", "out00001", "库外书")
+
+    with pytest.raises(HTTPException) as err:
+        call(api.open_project(api.OpenProjectRequest(project_path=str(outside))))
+
+    assert err.value.status_code == 400
+    assert "入库" in err.value.detail
+    assert not project_context.is_project_open()
+
+
+def test_projects_root_endpoint_points_at_the_one_root(works_root):
+    """目录选择框的开点必须就是唯一根，否则"看到的"和"列表里的"又会分家。"""
+    res = call(api.get_projects_root())
+
+    assert res["success"] and Path(res["path"]) == works_root
+
+
+def test_root_directory_itself_is_not_a_work(works_root):
+    """根目录不算"库内的一部作品"。
+
+    少这一条判断，往根里直接放一个 project.json 就会让根自己变成作品，
+    `/open` 的库外守卫会当场失效（它以为已经在库内了）。
+    """
+    assert api._under_projects_root(works_root) is False
+    assert api._under_projects_root(works_root / "676edd33") is True
+    assert api._under_projects_root(works_root / "a" / "b") is True
+

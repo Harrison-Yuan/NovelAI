@@ -107,17 +107,22 @@ class StorageConfig:
         return d
     
     @staticmethod
-    def get_config_dir(project_path: Path) -> Path:
-        """获取配置目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+    def get_config_dir(project_path: Path, create: bool = True) -> Path:
+        """获取配置目录。create=False 只问路径不建目录（判断"是不是作品"时用）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
         config_dir = storage_dir / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            config_dir.mkdir(parents=True, exist_ok=True)
         return config_dir
     
     @staticmethod
-    def get_project_config_path(project_path: Path) -> Path:
-        """获取项目配置文件路径"""
-        config_dir = StorageConfig.get_config_dir(project_path)
+    def get_project_config_path(project_path: Path, create: bool = True) -> Path:
+        """获取项目配置文件路径
+
+        create=False 是给"只想知道它在不在"的调用方用的：判定函数顺手 mkdir，
+        等于让用户在目录选择框里点一下就在别人的文件夹里留下几个空壳。
+        """
+        config_dir = StorageConfig.get_config_dir(project_path, create=create)
         return config_dir / "project.json"
     
     @staticmethod

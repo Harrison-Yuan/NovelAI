@@ -122,11 +122,11 @@ export function CommandPalette({
       },
       {
         id: 'cmd-open',
-        label: '打开本地作品',
-        hint: '',
+        label: '入库 / 找回已有作品',
+        hint: '收进作品库',
         icon: <FolderOpen className="w-4 h-4 text-amber-500" />,
         group: '命令',
-        keywords: '打开 本地 目录',
+        keywords: '入库 找回 打开 本地 目录 迁移 备份',
         run: onOpenWork,
       },
       {

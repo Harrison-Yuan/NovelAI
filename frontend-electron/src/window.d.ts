@@ -6,7 +6,7 @@ declare global {
       openEditor: (workId: string, workTitle: string) => Promise<any>
       openWorkWindow: (workId: string, workTitle: string) => Promise<any>
       setWindowWork: (workId: string, workTitle: string) => Promise<any>
-      openDirectory: () => Promise<{ canceled: boolean; filePaths: string[] }>
+      openDirectory: (defaultPath?: string) => Promise<{ canceled: boolean; filePaths: string[] }>
       platform: string
       versions: {
         node: string
@@ -22,7 +22,7 @@ declare global {
       }
     }
     electron: {
-      openDirectory: () => Promise<{ canceled: boolean; filePaths: string[] }>
+      openDirectory: (defaultPath?: string) => Promise<{ canceled: boolean; filePaths: string[] }>
     }
     /**
      * 开发期布局探针（仅 DEV 下由 main.tsx 挂载）：

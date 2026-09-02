@@ -49,7 +49,7 @@ export function EmptyEditor({ onNewWork, onImportWork, onOpenWork }: EmptyEditor
             className="flex items-center gap-3 px-4 py-3 rounded-xl bg-white border border-gray-200 text-gray-700 font-medium shadow-sm hover:shadow-md hover:border-blue-300 transition-all duration-200"
           >
             <FolderOpen className="w-5 h-5 text-gray-400" />
-            打开本地作品
+            入库 / 找回已有作品
           </button>
         </div>
 

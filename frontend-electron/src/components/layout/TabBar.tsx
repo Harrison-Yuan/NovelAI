@@ -17,7 +17,6 @@ interface TabBarProps {
   onSwitchWork: (work: WorkMeta) => void
   onNewWork: () => void
   onImportWork: () => void
-  onOpenWork: () => void
   onOpenPalette: () => void
 }
 
@@ -27,7 +26,6 @@ export function TabBar({
   onSwitchWork,
   onNewWork,
   onImportWork,
-  onOpenWork,
   onOpenPalette,
 }: TabBarProps) {
   const isSaving = useNovelStore((s) => s.isSaving)
@@ -68,7 +66,6 @@ export function TabBar({
             onSwitchWork={onSwitchWork}
             onNewWork={onNewWork}
             onImportWork={onImportWork}
-            onOpenWork={onOpenWork}
             onOpenPalette={onOpenPalette}
           />
 

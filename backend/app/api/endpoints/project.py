@@ -97,6 +97,125 @@ class OpenProjectRequest(BaseModel):
     project_path: str
 
 
+def _projects_root() -> Path:
+    """作品库唯一根目录。每次现取（不缓存字符串）：测试要能把它指到 tmp。"""
+    from app.core.paths import PROJECTS_ROOT
+
+    return Path(PROJECTS_ROOT)
+
+
+def _work_name_of(path: Path) -> str:
+    return ((ProjectManager.get_project_config(path) or {}).get("work_name") or "").strip()
+
+
+def _under_projects_root(path: Path) -> bool:
+    """作品是否住在唯一根之下（根目录自己不算一部作品）"""
+    root = _projects_root().resolve()
+    try:
+        rel = path.resolve().relative_to(root)
+    except ValueError:
+        return False
+    return rel != Path(".")
+
+
+@router.get("/root")
+async def get_projects_root():
+    """作品库根目录。
+
+    存在的意义只有一个：让"打开项目"的目录选择框开在它里面。
+    选择框开在别处，用户看到的作品就和列表里的不是同一批（实测过：列表 3 部、框里 2 部）。
+    """
+    root = _projects_root()
+    root.mkdir(parents=True, exist_ok=True)
+    return {"success": True, "path": str(root)}
+
+
+class IngestProjectRequest(BaseModel):
+    """入库请求"""
+    project_path: str
+
+
+@router.post("/ingest")
+async def ingest_project(
+    request: IngestProjectRequest,
+    db: Session = Depends(get_db),
+):
+    """把一个外部作品目录收进唯一根，返回它的新路径。
+
+    只做"校验 + 搬家 + 改掉门牌号"：不打开、不新建绑定 —— 打开与绑定还是 /open 的活，
+    前端拿到新路径照常走 loadWorkByPath。一个端点一个职责，少一处"两处都能做、结果不一致"。
+
+    目录名一律换成 work_id（与「新建」「导入」同一条规则）：目录名是身份不是标签，
+    跟着作品名走的目录，改一次名就要搬一次家。
+
+    已经在根里的原样返回（幂等）：调用方不必先判断"这个要不要入库"。
+    """
+    src = Path(request.project_path).expanduser()
+    if not src.is_dir():
+        raise HTTPException(status_code=400, detail=f"目录不存在: {request.project_path}")
+    if not ProjectManager.is_novelai_project(src):
+        raise HTTPException(
+            status_code=400,
+            detail=f"不是有效的 NovelAI 作品（缺少 .novelai/config/project.json）: {src}",
+        )
+
+    if _under_projects_root(src):
+        return {"success": True, "path": str(src), "moved": False,
+                "work_name": _work_name_of(src)}
+
+    root = _projects_root()
+    root.mkdir(parents=True, exist_ok=True)
+
+    work_id = ((ProjectManager.get_project_config(src) or {}).get("work_id") or "").strip()
+    if not work_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"作品配置缺少 work_id，无法入库（目录: {src}）。请先修好 project.json 再入库",
+        )
+
+    target = root / work_id
+    if target.exists():
+        raise HTTPException(
+            status_code=409,
+            detail=f"作品库里已有同一 work_id 的目录，不敢猜哪份是真的：{target} 与 {src}",
+        )
+
+    import shutil
+
+    try:
+        shutil.move(str(src), str(target))
+    except Exception as e:
+        logger.error(f"❌ 作品入库失败: {src} -> {target}, {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"入库失败: {e}")
+
+    retargeted = _relocate_bindings(db, str(src), str(target))
+    work_name = _work_name_of(target)
+    logger.info(
+        f"📚 作品已入库: {src} → {target}（《{work_name}》，顺带改掉 {retargeted} 条账号绑定）"
+    )
+    return {"success": True, "path": str(target), "moved": True, "work_name": work_name}
+
+
+def _relocate_bindings(db: Optional[Session], old: str, new: str) -> int:
+    """搬家之后把绑定表里的门牌号改掉。
+
+    绑定指向的是"那个目录"，不是那串字符；目录挪了就还指着老地方，于是
+    `/list` 因为路径不存在而把它静默过滤掉 —— 作者看到的正是"作品凭空少了一部"。
+    """
+    if db is None:
+        return 0
+    # 同一路径可能有两种写法（用户传的与解析过的），一并改掉
+    rows = db.query(UserLocalProject).filter(UserLocalProject.project_path.in_([old, new])).all()
+    moved = 0
+    for row in rows:
+        if row.project_path != new:
+            row.project_path = new
+            moved += 1
+    if moved:
+        db.commit()
+    return moved
+
+
 @router.post("/open")
 async def open_project(
     request: OpenProjectRequest,
@@ -105,16 +224,31 @@ async def open_project(
 ):
     """
     打开项目（本地优先：未登录也可打开；已登录时自动绑定到账号）
-    
+
     Args:
         request: 包含项目路径
-        
+
     Returns:
         项目配置信息
     """
     try:
         from pathlib import Path
-        
+
+        # 🔥 作品只有一个家：根目录之外的项目一律不就地打开，先走 /ingest 收进来。
+        #    旧写法接受任意目录"就地注册"，于是作品实际住在两个地方 ——
+        #    列表按绑定表给 3 部、目录框按位置只看得见 2 部，谁都没错，只是不同源。
+        #    有效性检查排在前面：根本不是作品的目录继续报它原来那条"缺 project.json"，
+        #    不让新规则抢走更基础的那个错误信息。
+        picked = Path(request.project_path)
+        if ProjectManager.is_novelai_project(picked) and not _under_projects_root(picked):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"该作品不在作品库目录内，请先入库（/api/project/ingest），"
+                    f"作品库: {_projects_root()}"
+                ),
+            )
+
         # 打开项目
         success = project_context.open_project(request.project_path)
         
@@ -256,7 +390,8 @@ def list_user_projects(
             if not project_path.exists():
                 continue
 
-            config_file = StorageConfig.get_project_config_path(project_path)
+            # create=False：这里只是在"判断它是不是作品"，判定不该在用户的文件夹里建目录
+            config_file = StorageConfig.get_project_config_path(project_path, create=False)
             if not config_file.exists():
                 continue
 

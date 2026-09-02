@@ -33,6 +33,28 @@ export const projectApi = {
     },
 
     /**
+     * 作品库根目录（唯一）。目录选择框用它当起点，保证"框里看到的"和"列表里的"是同一批。
+     */
+    getProjectsRoot: async (): Promise<{ success: boolean; path: string }> => {
+        const response = await apiClient.get('/api/project/root')
+        return response.data
+    },
+
+    /**
+     * 把一个库外的作品目录收进作品库（移动，目录名换成 work_id）。
+     * 只搬不开：拿到新路径后照常走 loadWorkByPath，绑定与打开仍归 /open 一家管。
+     */
+    ingestProject: async (projectPath: string): Promise<{
+        success: boolean
+        path: string
+        moved: boolean
+        work_name: string
+    }> => {
+        const response = await apiClient.post('/api/project/ingest', { project_path: projectPath })
+        return response.data
+    },
+
+    /**
      * 获取当前项目的章节列表（从本地文件系统读取）
      */
     getChapters: async () => {

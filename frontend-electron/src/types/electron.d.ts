@@ -17,7 +17,7 @@ export interface ElectronAPI {
     success: boolean
     error?: string
   }>
-  openDirectory: () => Promise<{
+  openDirectory: (defaultPath?: string) => Promise<{
     canceled: boolean
     filePaths: string[]
     error?: string

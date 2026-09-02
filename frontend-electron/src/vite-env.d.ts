@@ -28,7 +28,7 @@ interface ElectronAPI {
     chrome: string
     electron: string
   }
-  openDirectory: () => Promise<{
+  openDirectory: (defaultPath?: string) => Promise<{
     canceled: boolean
     filePaths: string[]
     error?: string

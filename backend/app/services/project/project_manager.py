@@ -109,14 +109,14 @@ class ProjectManager:
     
     @staticmethod
     def is_novelai_project(project_path: Path) -> bool:
-        """检查是否是NovelAI项目"""
-        config_path = StorageConfig.get_project_config_path(project_path)
+        """检查是否是NovelAI项目（纯判定，不建目录）"""
+        config_path = StorageConfig.get_project_config_path(project_path, create=False)
         return config_path.exists()
     
     @staticmethod
     def get_project_config(project_path: Path) -> Optional[Dict]:
         """获取项目配置"""
-        config_path = StorageConfig.get_project_config_path(project_path)
+        config_path = StorageConfig.get_project_config_path(project_path, create=False)
         
         if not config_path.exists():
             return None

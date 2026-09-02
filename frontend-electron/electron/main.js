@@ -377,12 +377,15 @@ ipcMain.handle('file:list', async (event, { dirPath }) => {
 })
 
 // 打开文件夹选择对话框
-ipcMain.handle('dialog:openDirectory', async () => {
+// defaultPath 由渲染进程传入（作品库根目录）。不传的话 macOS 会开在"上次去过的地方"，
+// 于是用户在框里看到的作品和列表里的作品不是同一批——实测过：列表 3 部、框里 2 部。
+ipcMain.handle('dialog:openDirectory', async (_event, defaultPath) => {
   try {
     const result = await dialog.showOpenDialog(mainWindow, {
       properties: ['openDirectory'],
-      title: '选择项目目录',
-      buttonLabel: '打开'
+      title: '选择作品目录',
+      buttonLabel: '入库并打开',
+      ...(typeof defaultPath === 'string' && defaultPath ? { defaultPath } : {})
     })
 
     return {

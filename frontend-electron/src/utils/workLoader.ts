@@ -190,6 +190,48 @@ export async function loadWorkById(workId: string): Promise<Novel | null> {
   return loadWorkByPath(target.path)
 }
 
+/**
+ * 「入库 / 找回作品」：选一个作品目录 → 收进作品库唯一根 → 打开它。
+ *
+ * 目录框开在作品库根目录，而不是 macOS 记住的"上次去过的地方"：开在别处时框里能看见的
+ * 作品和下拉里的不是同一批（实测：列表 3 部、框里 2 部），作者以为丢了作品，其实只是没看见。
+ * 选中库外目录时后端会把它移动进来（目录名换成 work_id）并顺手改掉绑定里的路径 ——
+ * "作品有两个根"这件事从此没有来源：唯一的入口就是这里，而它只往一个地方收。
+ */
+export async function ingestAndOpenWork(): Promise<Novel | null> {
+  const electronAPI = (window as any)?.electronAPI
+  if (!electronAPI?.openDirectory) {
+    toast.error('当前环境不能选择目录，请把作品放进作品库后再打开')
+    return null
+  }
+
+  let root = ''
+  try {
+    root = (await projectApi.getProjectsRoot()).path || ''
+  } catch {
+    // 拿不到根目录就退回系统默认位置：入库那一步仍然会把它收到正确的根里
+  }
+
+  const picked: string | undefined = (await electronAPI.openDirectory(root))?.filePaths?.[0]
+  if (!picked) return null // 用户取消，不是错误
+
+  let target = picked
+  try {
+    const res = await projectApi.ingestProject(picked)
+    if (!res?.success || !res.path) {
+      toast.error('入库失败：这个目录不是作品目录')
+      return null
+    }
+    target = res.path
+    if (res.moved) toast.success(`《${res.work_name || target}》已收入作品库`)
+  } catch (err: any) {
+    toast.error(err?.response?.data?.detail || '入库失败')
+    return null
+  }
+
+  return loadWorkByPath(target)
+}
+
 /** 冲刷当前窗口未保存内容（切换作品窗口前调用，防止跨窗口双写） */
 export async function flushPendingSave(): Promise<void> {
   const { currentChapter, saveChapterNow } = useNovelStore.getState()

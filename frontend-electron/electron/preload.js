@@ -17,8 +17,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 🔥 通知主进程当前窗口展示的作品（维护 作品→窗口 映射）
   setWindowWork: (workId, workTitle) => ipcRenderer.invoke('window:set-work', { workId, workTitle }),
   
-  // 打开文件夹选择对话框
-  openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
+  // 打开文件夹选择对话框（defaultPath：作品库根目录，保证框里看到的就是库里有的）
+  openDirectory: (defaultPath) => ipcRenderer.invoke('dialog:openDirectory', defaultPath),
   
   // 平台信息
   platform: process.platform,
