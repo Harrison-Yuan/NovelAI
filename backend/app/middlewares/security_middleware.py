@@ -50,7 +50,14 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         }
     
     async def dispatch(self, request: Request, call_next) -> Response:
-        """处理请求安全检查"""
+        """处理请求安全检查
+
+        结构与责任必须分清：**检查**出错可以放行（那是防护能力的降级），
+        **业务**出错绝不能在这里重试。旧实现在同一个 try 里包住 call_next，
+        except 分支又 `return await call_next(request)` —— 等于每个抛异常的业务请求
+        都被完整执行两遍（连带两遍写入、两遍自动记账），
+        实测旁证：一次 UNIQUE 冲突先在 dispatch 记一条 ERROR、紧接着在全局处理器又记一条。
+        """
         try:
             # 检查查询参数
             if request.query_params:
@@ -71,15 +78,13 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             if self._is_suspicious_user_agent(user_agent):
                 logger.warning(f"检测到可疑User-Agent: {request.client.host} - {user_agent}")
                 return self._create_security_error_response("检测到可疑请求来源")
-            
-            # 继续处理请求
-            response = await call_next(request)
-            return response
-            
+
         except Exception as e:
+            # 安全检查自身出错（例如 ASGI scope 里没有 client）→ 放行，不因此拦下请求
             logger.error(f"安全中间件处理异常: {str(e)}")
-            # 如果安全检查本身出错，继续处理请求
-            return await call_next(request)
+
+        # 业务只跑一次；它抛的异常照常向上冒，交给全局异常处理器定性成 500
+        return await call_next(request)
     
     def _is_suspicious_parameter(self, param_name: str, param_value: str) -> bool:
         """检查参数是否包含可疑内容"""

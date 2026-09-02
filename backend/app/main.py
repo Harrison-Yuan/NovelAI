@@ -55,6 +55,18 @@ def setup_db():
                         "ALTER TABLE wechat_login_sessions ADD COLUMN mode VARCHAR(8) DEFAULT 'login'"
                     ))
                 logger.info("已为 wechat_login_sessions 补充 mode 列")
+        # 本地模式先播种那个镜像用户：不播种，"谁来鉴权"这件事就落在每个请求的依赖里，
+        # 而它是先查后插 —— 开机那一瞬的并发请求会撞在 users.email 的 UNIQUE 索引上，
+        # 撞上的那一个直接把 POST /api/project/open 变成 500（作品打不开）。
+        if ENV == "development":
+            from app.api.deps import ensure_local_user
+            from app.db.session import SessionLocal
+
+            seed_db = SessionLocal()
+            try:
+                ensure_local_user(seed_db)
+            finally:
+                seed_db.close()
         logger.info("数据库表检查完成")
     except Exception as e:
         logger.warning(f"数据库建表检查失败: {e}")

@@ -8,13 +8,20 @@ from typing import Generator, Optional
 from dataclasses import dataclass
 from fastapi import Depends, HTTPException, status, Request, Query
 from jose import JWTError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models import User
 from app.services.auth.security import decode_access_token, hash_password
 from app.core.settings import ENV
+from app.core.logging_config import get_logger
 
+logger = get_logger(__name__)
+
+# 桌面端（ENV=development）的本地镜像用户：单机场景，token 存在即映射到它。
+# 常量只有这一处定义，启动播种与请求路径共用同一个判据。
+LOCAL_USER_EMAIL = "local@local.dev"
 
 @dataclass
 class TokenUser:
@@ -37,6 +44,8 @@ __all__ = [
     "get_optional_current_user",
     "get_current_user_id",
     "get_current_user_from_token_param",
+    "ensure_local_user",
+    "LOCAL_USER_EMAIL",
     "TokenUser",
 ]
 
@@ -58,23 +67,50 @@ def get_db() -> Generator:
         db.close()
 
 
+def ensure_local_user(db: Session) -> User:
+    """拿到本地镜像用户，没有就建一个。并发/多进程下也必须成功。
+
+    "先查后插"本身是竞态的（SELECT 与 INSERT 之间还夹着一次 ~100ms 的 argon2 哈希，
+    窗口宽得很：前端开机那一瞬往往同时打开发布给好几个鉴权请求）。竞态的代价绝不能是
+    500 —— users.email 上有 UNIQUE 索引，第二个写入者撞上去是**正常结果**，
+    它要的就是第一个写入者建好的那一行。所以：撞了 → 回滚 → 把现成的那份读回来。
+
+    实测过的坏样子（2026-09-03 01:22:49）：`UNIQUE constraint failed: users.email`
+    从依赖里抛出，`POST /api/project/open` 直接 500，用户看到的是"作品打不开"。
+    """
+    local_user = db.query(User).filter(User.email == LOCAL_USER_EMAIL).first()
+    if local_user is not None:
+        return local_user
+
+    try:
+        local_user = User(
+            email=LOCAL_USER_EMAIL,
+            password=hash_password("local-only"),  # 本地模式不参与验签，占位即可
+            name="本地用户",
+        )
+        db.add(local_user)
+        db.commit()
+        db.refresh(local_user)
+        return local_user
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(User).filter(User.email == LOCAL_USER_EMAIL).first()
+        if existing is None:
+            # 冲突却读不到：这不是竞态，是数据本身不对（例如索引与表内容不符），必须炸得明白
+            raise RuntimeError(
+                f"本地用户 {LOCAL_USER_EMAIL} 建冲突却又查不到，数据库状态不一致"
+            ) from None
+        logger.info(f"🔑 本地用户已由并发请求建好，直接复用: id={existing.id}")
+        return existing
+
+
 def _verify_token(token: str, db: Session) -> User:
     """本地验证 JWT access token 并加载用户"""
     # 本地模式（桌面端本地后端，ENV=development）：单机场景，token 存在即信任，
-    # 映射到本地镜像用户（email 固定，首次自动创建）。不解析云端签名——
+    # 映射到本地镜像用户（首次自动创建）。不解析云端签名——
     # 本地后端无服务器密钥，且本地数据本机可访问，无需强鉴权。
     if ENV == "development":
-        local_user = db.query(User).filter(User.email == "local@local.dev").first()
-        if local_user is None:
-            local_user = User(
-                email="local@local.dev",
-                password=hash_password("local-only"),
-                name="本地用户",
-            )
-            db.add(local_user)
-            db.commit()
-            db.refresh(local_user)
-        return local_user
+        return ensure_local_user(db)
 
     try:
         payload = decode_access_token(token)
