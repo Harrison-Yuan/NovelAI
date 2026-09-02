@@ -313,11 +313,7 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
                     <div className="font-medium text-ink-primary">
                       {chapter.title}
                     </div>
-                    {chapter.volume_title && (
-                      <div className="text-ink-secondary mt-0.5">
-                        {chapter.volume_title}
-                      </div>
-                    )}
+                    <div className="text-ink-secondary mt-0.5">第 {chapter.order} 章</div>
                   </div>
                 ))}
               </div>

@@ -3,7 +3,7 @@
  * 显示在编辑器右侧，包含设定分组和设定列表
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   BookOpen,
   FilePlus,
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
+import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { SettingEditPanel } from './SettingEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { toast } from '@/stores/toast.store'
@@ -84,6 +85,8 @@ export function SettingPanel(_props: SettingPanelProps) {
   }, [])
 
   // 加载分类和设定数据
+  // 采纳 L1 候选后要重新拉列表：loadData 定义在 effect 里，用 ref 指向最新那份
+  const reloadRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -125,6 +128,7 @@ export function SettingPanel(_props: SettingPanelProps) {
       }
     }
 
+    reloadRef.current = loadData
     loadData()
   }, [])
 
@@ -332,8 +336,8 @@ export function SettingPanel(_props: SettingPanelProps) {
         />
       ) : (
       <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
-          {/* 搜索框 */}
-          <div className="flex-none p-3 border-b border-line-1">
+          {/* 搜索框 + L1 候选 */}
+          <div className="flex-none p-3 border-b border-line-1 space-y-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
               <Input
@@ -343,6 +347,7 @@ export function SettingPanel(_props: SettingPanelProps) {
                 className="pl-9 h-8 text-xs"
               />
             </div>
+            <BibleCandidates kind="concepts" onAdopted={() => reloadRef.current()} />
           </div>
 
           {/* 设定列表 */}

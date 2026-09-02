@@ -3,7 +3,7 @@
  * 显示在编辑器右侧，包含四个角色分类
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   UserPlus,
   Search,
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
+import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { CharacterEditPanel } from './CharacterEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { useNovelStore } from '@/stores/novel.store'
@@ -45,7 +46,6 @@ export interface Character {
   other?: string
   relationship?: string // 与主角的关系
   status?: string // 当前状态
-  chapterIds?: string[] // 出现的章节ID列表
 }
 
 interface CharacterPanelProps {
@@ -81,6 +81,9 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   }, [])
 
   // 加载分类和角色数据
+  // 采纳 L1 候选之后要把列表拉回来：loadData 定义在 effect 里，
+  // 用一个 ref 指向最新那份，候选区就能直接触发重载（不必把整段搬出 effect）
+  const reloadRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -88,19 +91,17 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
 
         // 1. 加载分类列表
         const { getCategories, createCategory } = await import('@/api/character.api')
-        let categoriesResult = await getCategories(workId)
+        let categoriesResult = await getCategories()
 
         // 如果没有分类，创建默认分类
         if (categoriesResult.length === 0) {
           console.log('📝 没有分类，创建默认分类...')
           const mainCategory = await createCategory({
             name: '主要角色',
-            work_id: workId,
             order: 1,
           })
           const secondaryCategory = await createCategory({
             name: '次要角色',
-            work_id: workId,
             order: 2,
           })
           categoriesResult = [mainCategory, secondaryCategory]
@@ -116,7 +117,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
 
         // 2. 使用统一 API 获取角色列表
         const { getCharacters } = await import('@/api/character.api')
-        const result = await getCharacters(workId)
+        const result = await getCharacters()
 
         console.log('📋 角色列表数据:', result)
 
@@ -132,7 +133,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           other: char.other,
           relationship: char.character_relationship,
           status: char.character_status,
-          chapterIds: char.chapter_ids || [],
         }))
 
         setCharacters(loadedCharacters)
@@ -144,6 +144,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       }
     }
 
+    reloadRef.current = loadData
     if (workId) {
       loadData()
     }
@@ -167,7 +168,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       const { createCategory } = await import('@/api/character.api')
       const result = await createCategory({
         name: '新分类',
-        work_id: workId,
         order: categories.length + 1,
       })
 
@@ -253,7 +253,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       const { createCharacter } = await import('@/api/character.api')
       const result = await createCharacter({
         name: '新角色',
-        work_id: workId,
         category_id: categoryId,
       })
 
@@ -350,7 +349,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         other: details.other,
         relationship: details.relationship,
         status: details.status,
-        chapterIds: details.chapter_ids || [],
       }
 
       setSelectedCharacter(fullCharacter)
@@ -425,8 +423,8 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         />
       ) : (
       <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
-        {/* 搜索框 */}
-        <div className="flex-none p-3 border-b border-line-1">
+        {/* 搜索框 + L1 候选 */}
+        <div className="flex-none p-3 border-b border-line-1 space-y-2">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
             <Input
@@ -438,6 +436,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
               className="pl-9 h-8 text-xs"
             />
           </div>
+          <BibleCandidates kind="characters" onAdopted={() => reloadRef.current()} />
         </div>
 
         {/* 角色列表 */}
@@ -544,7 +543,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                           const { createCategory } = await import('@/api/character.api')
                           const result = await createCategory({
                             name: '默认分组',
-                            work_id: workId,
                             order: 1,
                           })
                           const newCategory: CharacterCategory = {

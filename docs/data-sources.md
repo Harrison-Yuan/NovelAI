@@ -240,7 +240,7 @@ GET/工具 search_chapters(query, limit)
 |---|---|---|
 | N1 | 派生永不覆盖手填：命中同名条目只补 `origin_chapters` | `test_adopt_never_overwrites_hand_filled_fields` |
 | N2 | 候选不落盘：每次从 `l1_index` 现算，目录里只存已采纳条目 + 忽略名单 | `test_candidates_are_never_persisted` |
-| N3 | 每条候选带 `origin_chapters`（不可变 chapter_no），面板"提及章节"就是它 | `test_character_candidate_merges_chapters_and_keeps_latest_state` |
+| N3 | 每条候选带 `origin_chapters`（不可变 chapter_no），面板"提及章节"就是它 | `test_adopted_character_mentions_come_from_origin_chapters` |
 
 ### L1 字段 → 候选 kind → 圣经条目
 

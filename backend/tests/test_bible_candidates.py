@@ -248,3 +248,26 @@ def test_endpoint_rejects_unknown_kind(project, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         call(api.list_candidates(kind="outline"))
     assert exc.value.status_code == 400
+
+
+def test_adopted_character_mentions_come_from_origin_chapters(project, monkeypatch):
+    """闭环最后一环：采纳进圣经的角色，面板的"提及章节"就是它的出处章节"""
+    from app.api.endpoints import characters_new as char_api
+    from app.services.chapter.chapter_store import ChapterStore
+    from app.services.project.project_context import project_context
+
+    ChapterStore(project).create("开棺", "雨夜，陆沉挖开了棺材。")
+    ChapterStore(project).create("追兵", "净化司的人到了。")
+    monkeypatch.setattr(project_context, "get_project_path", lambda: project)
+    write_l1(project, 1, story_state={"characters": [{"name": "陆沉", "status": "开棺"}]})
+    write_l1(project, 2, story_state={"characters": [{"name": "陆沉", "status": "逃亡"}]})
+
+    key = call(api.list_candidates(kind="characters")).data["items"][0]["key"]
+    call(api.adopt(api.AdoptRequest(kind="characters", keys=[key])))
+    char_id = WorldBibleManager.get_instance(project).characters.characters[0].id
+
+    data = call(char_api.get_character_chapters(char_id)).data
+
+    assert [i["id"] for i in data["items"]] == ["chapter_00001", "chapter_00002"]
+    assert data["items"][0] == {"id": "chapter_00001", "title": "开棺", "order": 1}
+    assert data["total"] == 2

@@ -99,6 +99,8 @@ def test_no_dangling_reference_to_retired_channels():
         # 派生数据只能走"候选 → 采纳"（app/services/world_bible/candidates.py）
         "app.services.worldbuilding.aggregator",
         "app.services.worldbuilding.llm_integrator",
+        # "角色出现在哪些章节"的第二个事实源：现在只认条目的 origin_chapters
+        "app.services.character_mention_detector",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):

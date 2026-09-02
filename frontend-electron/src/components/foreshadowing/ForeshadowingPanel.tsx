@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
+import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { foreshadowingApi } from '@/api/world-bible.api'
 import { ForeshadowingEditor } from './ForeshadowingEditor'
 import { cn } from '@/lib/utils'
@@ -223,7 +224,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   const renderList = () => (
     <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
       {/* 搜索框 */}
-      <div className="flex-none p-3 border-b border-line-1">
+      <div className="flex-none p-3 border-b border-line-1 space-y-2">
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-tertiary" />
           <Input
@@ -234,6 +235,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
             className="pl-9 h-8 text-xs"
           />
         </div>
+        <BibleCandidates kind="foreshadowing" onAdopted={loadForeshadowing} />
       </div>
 
       {/* 伏笔列表 */}

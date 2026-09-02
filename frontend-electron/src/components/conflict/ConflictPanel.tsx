@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
+import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { cn } from '@/lib/utils'
 import { getConflicts } from '@/api/conflict.api'
 import { useNovelStore } from '@/stores/novel.store'
@@ -159,8 +160,8 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
         </div>
       ) : viewMode === 'list' ? (
         <div className="h-full flex flex-col">
-          {/* 搜索框 */}
-          <div className="px-4 pt-3 pb-2 shrink-0">
+          {/* 搜索框 + L1 候选 */}
+          <div className="px-4 pt-3 pb-2 shrink-0 space-y-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
               <Input
@@ -170,6 +171,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                 className="pl-9 h-8 text-xs"
               />
             </div>
+            <BibleCandidates kind="conflicts" onAdopted={loadConflicts} />
           </div>
 
           {/* 左侧：矛盾列表；右侧：矛盾详情 */}

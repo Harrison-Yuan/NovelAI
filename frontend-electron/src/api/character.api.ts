@@ -1,12 +1,17 @@
 import { apiClient } from './client'
 
+/**
+ * 角色 API（世界圣经存储）
+ *
+ * 后端只认"当前打开的作品"，所以这里不再有 work_id：
+ * 它过去只是被回显进响应里，既不过滤也不过问，属于两头都没用的参数。
+ */
+
+/** 角色出现的章节：来自条目的 origin_chapters（采纳 L1 候选时写入的出处） */
 export interface MentionedChapter {
   id: string
   title: string
   order: number
-  volume_id?: string
-  volume_title?: string
-  mentioned_at?: string
 }
 
 export interface CharacterChaptersResponse {
@@ -16,7 +21,6 @@ export interface CharacterChaptersResponse {
 
 export interface CreateCharacterRequest {
   name: string
-  work_id: string
   description?: string
   category_id?: string
 }
@@ -28,7 +32,6 @@ export interface CreateCharacterResponse {
 
 export interface CreateCategoryRequest {
   name: string
-  work_id?: string
   order?: number
 }
 
@@ -54,16 +57,13 @@ export const createCategory = async (data: CreateCategoryRequest): Promise<Creat
 export interface CategoryListItem {
   id: string
   name: string
-  work_id?: string
   order: number
   created_at?: string
   updated_at?: string
 }
 
-export const getCategories = async (workId?: string): Promise<CategoryListItem[]> => {
-  const response = await apiClient.get('/api/characters/categories/list', {
-    params: workId ? { work_id: workId } : undefined
-  })
+export const getCategories = async (): Promise<CategoryListItem[]> => {
+  const response = await apiClient.get('/api/characters/categories/list')
   return response.data?.data || []
 }
 
@@ -120,20 +120,11 @@ export const updateCharacterField = async (
 }
 
 /**
- * 手动触发重新扫描作品的角色提及
- */
-export const rescanCharacterMentions = async (workId: string): Promise<any> => {
-  const response = await apiClient.post(`/api/characters/works/${workId}/rescan-mentions`)
-  return response.data?.data
-}
-
-/**
  * 获取角色详情
  */
 export interface CharacterDetail {
   id: string
   name: string
-  work_id: string
   category_id?: string
   description?: string
   personality?: string
@@ -142,10 +133,6 @@ export interface CharacterDetail {
   other?: string
   relationship?: string
   status?: string
-  chapter_ids?: string[]
-  character_profile?: any
-  completion_status?: string
-  completeness_score?: number
   created_at?: string
   updated_at?: string
 }
@@ -161,7 +148,6 @@ export const getCharacter = async (characterId: string): Promise<CharacterDetail
 export interface CharacterListItem {
   id: string
   name: string
-  work_id: string
   category_id?: string
   description?: string
   personality?: string
@@ -170,7 +156,6 @@ export interface CharacterListItem {
   other?: string
   character_relationship?: string
   character_status?: string
-  chapter_ids?: string[]
   created_at?: string
   updated_at?: string
 }
@@ -180,9 +165,7 @@ export interface CharacterListResponse {
   total: number
 }
 
-export const getCharacters = async (workId: string): Promise<CharacterListResponse> => {
-  const response = await apiClient.get('/api/characters/list', {
-    params: { work_id: workId }
-  })
+export const getCharacters = async (): Promise<CharacterListResponse> => {
+  const response = await apiClient.get('/api/characters/list')
   return response.data?.data || { items: [], total: 0 }
 }

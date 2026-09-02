@@ -1,11 +1,13 @@
 """
 角色 API 端点（世界圣经版）
 
-完全匹配前端 character.api.ts 的接口规范，使用世界圣经文件存储。
+使用世界圣经文件存储（.novelai/world_bible/characters.json）。
+"角色出现在哪些章节"来自条目的 origin_chapters（采纳 L1 候选时写入的出处），
+不再另起一套提及扫描。
 """
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
 from datetime import datetime
 import uuid
@@ -16,10 +18,6 @@ from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Character,
     CharacterCategory,
-    BasicInfo,
-    Personality,
-    Background,
-    CurrentState,
     DataSource,
 )
 from app.services.project.project_context import project_context
@@ -28,6 +26,15 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+# ==================== Request Models ====================
+
+class CharacterCreateRequest(BaseModel):
+    """创建角色请求"""
+    name: str
+    category_id: Optional[str] = None
+    description: Optional[str] = None
 
 
 # ==================== 工具函数 ====================
@@ -43,12 +50,11 @@ def _get_wb():
     return WorldBibleManager.get_instance(project_path)
 
 
-def _char_to_list_item(char: Character, work_id: str = "") -> dict:
+def _char_to_list_item(char: Character) -> dict:
     """将 Character 转换为列表项格式（匹配 CharacterListItem）"""
     return {
         "id": char.id,
         "name": char.name,
-        "work_id": work_id,
         "category_id": char.category_id,
         "description": char.description,
         "personality": char.personality.description,
@@ -57,18 +63,16 @@ def _char_to_list_item(char: Character, work_id: str = "") -> dict:
         "other": char.other,
         "character_relationship": char.relationship,
         "character_status": char.current_state.status,
-        "chapter_ids": [],
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
     }
 
 
-def _char_to_detail(char: Character, work_id: str = "") -> dict:
+def _char_to_detail(char: Character) -> dict:
     """将 Character 转换为详情格式（匹配 CharacterDetail）"""
     return {
         "id": char.id,
         "name": char.name,
-        "work_id": work_id,
         "category_id": char.category_id,
         "description": char.description,
         "personality": char.personality.description,
@@ -77,7 +81,6 @@ def _char_to_detail(char: Character, work_id: str = "") -> dict:
         "other": char.other,
         "relationship": char.relationship,
         "status": char.current_state.status,
-        "chapter_ids": [],
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
     }
@@ -87,7 +90,6 @@ def _char_to_detail(char: Character, work_id: str = "") -> dict:
 
 @router.get("/categories/list")
 async def list_categories(
-    work_id: Optional[str] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """获取角色分类列表"""
@@ -100,7 +102,6 @@ async def list_categories(
                 {
                     "id": c.id,
                     "name": c.name,
-                    "work_id": work_id or "",
                     "order": c.order,
                     "created_at": c.created_at.isoformat() if c.created_at else None,
                     "updated_at": c.updated_at.isoformat() if c.updated_at else None,
@@ -118,7 +119,6 @@ async def list_categories(
 @router.post("/categories/create")
 async def create_category(
     name: str = Query(...),
-    work_id: Optional[str] = Query(None),
     order: Optional[int] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
@@ -196,7 +196,6 @@ async def delete_category(
 
 @router.get("/list")
 async def list_characters(
-    work_id: Optional[str] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """获取角色列表"""
@@ -206,7 +205,7 @@ async def list_characters(
         return ApiResponse(
             success=True,
             data={
-                "items": [_char_to_list_item(c, work_id or "") for c in chars],
+                "items": [_char_to_list_item(c) for c in chars],
                 "total": len(chars),
             }
         )
@@ -219,23 +218,18 @@ async def list_characters(
 
 @router.post("/create")
 async def create_character(
-    body: dict = Body(...),
+    request: CharacterCreateRequest,
     current_user: TokenUser = Depends(get_current_user)
 ):
     """创建角色"""
     try:
-        name = body.get("name", "新角色")
-        work_id = body.get("work_id", "")
-        category_id = body.get("category_id")
-        description = body.get("description")
-
         wb = _get_wb()
 
         char = Character(
             id=f"char_{uuid.uuid4().hex[:8]}",
-            name=name,
-            category_id=category_id,
-            description=description,
+            name=request.name,
+            category_id=request.category_id,
+            description=request.description,
             source=DataSource.USER,
             created_at=datetime.now(),
             updated_at=datetime.now(),
@@ -243,7 +237,7 @@ async def create_character(
         wb.characters.characters.append(char)
         wb.save_module("characters")
 
-        logger.info(f"创建角色成功: {name}")
+        logger.info(f"创建角色成功: {request.name}")
         return ApiResponse(
             success=True,
             message="创建角色成功",
@@ -254,15 +248,6 @@ async def create_character(
     except Exception as e:
         logger.error(f"创建角色失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/works/{work_id}/rescan-mentions")
-async def rescan_mentions(
-    work_id: str,
-    current_user: TokenUser = Depends(get_current_user)
-):
-    """重新扫描作品的角色提及（世界圣经版，暂返回 stub）"""
-    return ApiResponse(success=True, message="世界圣经模式暂不支持重新扫描角色提及", data=None)
 
 
 @router.patch("/{character_id}/field")
@@ -315,17 +300,37 @@ async def get_character_chapters(
     character_id: str,
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """获取角色提及的章节列表（世界圣经暂不追踪章节提及）"""
-    return ApiResponse(
-        success=True,
-        data={"items": [], "total": 0}
-    )
+    """角色出现的章节：直接读条目的 origin_chapters（采纳候选时写入的出处）。
+
+    章节被删掉时按身份取不到就跳过，不编造条目。
+    """
+    try:
+        wb = _get_wb()
+        char = next((c for c in wb.characters.characters if c.id == character_id), None)
+        if not char:
+            raise HTTPException(status_code=404, detail="角色不存在")
+
+        from app.services.chapter.chapter_index import ChapterIndex
+
+        index = ChapterIndex(project_context.get_project_path())
+        items = []
+        for chapter_no in sorted(char.origin_chapters):
+            entry = index.by_no(chapter_no)
+            if entry is None:
+                continue
+            items.append({"id": entry.chapter_id, "title": entry.title, "order": entry.order})
+
+        return ApiResponse(success=True, data={"items": items, "total": len(items)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取角色提及章节失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/{character_id}")
 async def get_character(
     character_id: str,
-    work_id: Optional[str] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
     """获取角色详情"""
@@ -334,7 +339,7 @@ async def get_character(
         char = next((c for c in wb.characters.characters if c.id == character_id), None)
         if not char:
             raise HTTPException(status_code=404, detail="角色不存在")
-        return ApiResponse(success=True, data=_char_to_detail(char, work_id or ""))
+        return ApiResponse(success=True, data=_char_to_detail(char))
     except HTTPException:
         raise
     except Exception as e:
