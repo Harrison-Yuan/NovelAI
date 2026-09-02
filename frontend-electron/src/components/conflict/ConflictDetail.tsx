@@ -1,21 +1,22 @@
 /**
  * 矛盾详情组件（世界圣经版）
+ *
+ * 展示圣经里这一条矛盾真有的字段：类型、状态、强度、描述、参与方、时间线。
  */
 
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
-import { Edit, Trash2, Zap } from 'lucide-react'
+import { Trash2, Zap } from 'lucide-react'
 import { deleteConflict } from '@/api/conflict.api'
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictDetailProps {
   projectPath: string
   conflict: Conflict
-  onUpdate: () => void
   onDelete: () => void
 }
 
-export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: ConflictDetailProps) {
+export function ConflictDetail({ projectPath, conflict, onDelete }: ConflictDetailProps) {
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
       internal: '内在矛盾',
@@ -59,9 +60,6 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
             </div>
           </div>
           <div className="flex gap-1">
-            <Button size="sm" variant="ghost" onClick={onUpdate}>
-              <Edit className="w-4 h-4" />
-            </Button>
             <Button size="sm" variant="ghost" onClick={handleDelete}>
               <Trash2 className="w-4 h-4" />
             </Button>
@@ -133,10 +131,12 @@ export function ConflictDetail({ projectPath, conflict, onUpdate, onDelete }: Co
           </div>
         )}
 
-        {/* 占位 */}
-        <div className="text-center py-8 text-xs text-ink-tertiary">
-          更多详情功能开发中...
-        </div>
+        {/* 参与方与时间线都是圣经里的真字段，没有就不摆空区块 */}
+        {!conflict.participants?.length && !conflict.timeline?.length && !conflict.description && (
+          <div className="text-center py-8 text-xs text-ink-tertiary">
+            这条矛盾除了名字与状态之外还没有别的记录
+          </div>
+        )}
       </div>
     </ScrollArea>
   )

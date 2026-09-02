@@ -9,14 +9,12 @@ import type { Character } from './CharacterPanel'
 import { CharacterRelationshipGraph } from './CharacterRelationshipGraph'
 
 interface CharacterRelationshipDialogProps {
-  workId: string
   characters: Character[]
   currentCharacterId?: string
   onClose: () => void
 }
 
 export function CharacterRelationshipDialog({
-  workId,
   characters,
   currentCharacterId,
   onClose
@@ -47,7 +45,6 @@ export function CharacterRelationshipDialog({
         {/* 关系网内容 */}
         <div className="flex-1 overflow-hidden">
           <CharacterRelationshipGraph
-            workId={workId}
             characters={characters}
             currentCharacterId={currentCharacterId}
           />

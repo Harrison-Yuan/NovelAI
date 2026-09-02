@@ -1,5 +1,8 @@
 /**
  * 编辑角色关系对话框
+ *
+ * 圣经里关系是一张表（挂在源角色条目上），没有单条增删的接口：
+ * 改/删都是先读回那个角色的整份关系，改完那一条再整份写回去。
  */
 
 import { useState } from 'react'
@@ -7,9 +10,10 @@ import { X, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import type { CharacterRelationship } from '@/api/character-relationship.api'
-import { updateCharacterRelationship, deleteCharacterRelationship } from '@/api/character-relationship.api'
+import type { CharacterRelationship } from '@/api/character.api'
+import { updateCharacterRelationship, deleteCharacterRelationship } from '@/api/character.api'
 import { toast } from '@/stores/toast.store'
+import { getErrorMessage } from '@/utils/errorHandler'
 import { confirmDialog } from '@/components/ui/feedback'
 
 interface EditRelationshipDialogProps {
@@ -18,49 +22,47 @@ interface EditRelationshipDialogProps {
   onSuccess: () => void
 }
 
-const RELATIONSHIP_TYPES = [
-  { value: 'family', label: '家人', examples: ['父子', '母女', '兄弟', '姐妹'] },
-  { value: 'friend', label: '朋友', examples: ['好友', '挚友', '知己'] },
-  { value: 'enemy', label: '敌人', examples: ['仇敌', '对手', '竞争者'] },
-  { value: 'mentor', label: '师徒', examples: ['师父', '徒弟', '导师'] },
-  { value: 'lover', label: '爱情', examples: ['恋人', '夫妻', '情侣'] },
-  { value: 'other', label: '其他', examples: ['同事', '邻居', '陌生人'] }
-]
-
 export function EditRelationshipDialog({
   relationship,
   onClose,
   onSuccess
 }: EditRelationshipDialogProps) {
-  const [relationshipType, setRelationshipType] = useState(relationship.relationship_type)
-  const [relationshipLabel, setRelationshipLabel] = useState(relationship.relationship_label)
+  const [targetName, setTargetName] = useState(relationship.target)
+  const [relationType, setRelationType] = useState(relationship.type)
   const [description, setDescription] = useState(relationship.description || '')
-  const [strength, setStrength] = useState(relationship.strength)
-  const [isBidirectional, setIsBidirectional] = useState(relationship.is_bidirectional)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!relationshipLabel.trim()) {
-      toast.warning('请输入关系标签')
+    const target = targetName.trim()
+    if (!target) {
+      toast.warning('请填写对方是谁')
+      return
+    }
+
+    if (target === relationship.source_name) {
+      toast.warning('不能和自己建立关系')
+      return
+    }
+
+    if (!relationType.trim()) {
+      toast.warning('请填写关系词')
       return
     }
 
     try {
       setSaving(true)
-      await updateCharacterRelationship(relationship.id, {
-        relationship_type: relationshipType,
-        relationship_label: relationshipLabel.trim(),
-        description: description.trim() || undefined,
-        strength,
-        is_bidirectional: isBidirectional
+      await updateCharacterRelationship(relationship, {
+        target,
+        type: relationType.trim(),
+        description: description.trim()
       })
       onSuccess()
-    } catch (error: any) {
+    } catch (error) {
       console.error('更新关系失败:', error)
-      toast.error(error.response?.data?.detail || '更新关系失败')
+      toast.error(getErrorMessage(error))
     } finally {
       setSaving(false)
     }
@@ -69,7 +71,7 @@ export function EditRelationshipDialog({
   const handleDelete = async () => {
     const ok = await confirmDialog({
       title: '删除关系',
-      message: '确定要删除这个关系吗？删除后不可恢复。',
+      message: `确定要删除「${relationship.source_name} → ${relationship.target}」这条关系吗？`,
       danger: true,
       confirmText: '删除',
     })
@@ -77,22 +79,13 @@ export function EditRelationshipDialog({
 
     try {
       setDeleting(true)
-      await deleteCharacterRelationship(relationship.id)
+      await deleteCharacterRelationship(relationship)
       onSuccess()
-    } catch (error: any) {
+    } catch (error) {
       console.error('删除关系失败:', error)
-      toast.error(error.response?.data?.detail || '删除关系失败')
+      toast.error(getErrorMessage(error))
     } finally {
       setDeleting(false)
-    }
-  }
-
-  // 选择关系类型时自动填充示例标签
-  const handleTypeChange = (type: string) => {
-    setRelationshipType(type as any)
-    const typeInfo = RELATIONSHIP_TYPES.find(t => t.value === type)
-    if (typeInfo && typeInfo.examples.length > 0) {
-      setRelationshipLabel(typeInfo.examples[0])
     }
   }
 
@@ -112,56 +105,42 @@ export function EditRelationshipDialog({
 
         {/* 表单 */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* 关系信息 */}
+          {/* 这条关系挂在谁身上：源角色是条目本身，改不了 */}
           <div className="rounded-md border border-line-1 bg-surface-2 p-3">
             <p className="text-xs text-ink-secondary">
-              <span className="font-semibold text-ink-primary">{relationship.source_character_name}</span>
-              {' → '}
-              <span className="font-semibold text-ink-primary">{relationship.target_character_name}</span>
+              这条关系写在
+              <span className="font-semibold text-ink-primary"> {relationship.source_name} </span>
+              的角色条目上
             </p>
           </div>
 
-          {/* 关系类型 */}
+          {/* 对方 */}
           <div>
             <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系类型
-            </label>
-            <select
-              value={relationshipType}
-              onChange={(e) => handleTypeChange(e.target.value)}
-              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-            >
-              {RELATIONSHIP_TYPES.map(type => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 关系标签 */}
-          <div>
-            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系标签 <span className="text-error">*</span>
+              对方 <span className="text-error">*</span>
             </label>
             <Input
-              value={relationshipLabel}
-              onChange={(e) => setRelationshipLabel(e.target.value)}
-              placeholder="如：父子、师徒、好友"
+              value={targetName}
+              onChange={(e) => setTargetName(e.target.value)}
+              placeholder="对方的名字"
               required
             />
-            <div className="mt-1 flex flex-wrap gap-1">
-              {RELATIONSHIP_TYPES.find(t => t.value === relationshipType)?.examples.map(example => (
-                <button
-                  key={example}
-                  type="button"
-                  onClick={() => setRelationshipLabel(example)}
-                  className="rounded bg-surface-2 px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-surface-3 hover:text-ink-primary"
-                >
-                  {example}
-                </button>
-              ))}
-            </div>
+          </div>
+
+          {/* 关系词 */}
+          <div>
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
+              关系词 <span className="text-error">*</span>
+            </label>
+            <Input
+              value={relationType}
+              onChange={(e) => setRelationType(e.target.value)}
+              placeholder="如：姐姐、师徒、敌对"
+              required
+            />
+            <p className="mt-1 text-xs text-ink-tertiary">
+              图上就照这个词原样标注，不用挑分类
+            </p>
           </div>
 
           {/* 关系描述 */}
@@ -175,39 +154,6 @@ export function EditRelationshipDialog({
               placeholder="详细描述这段关系..."
               rows={3}
             />
-          </div>
-
-          {/* 关系强度 */}
-          <div>
-            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系强度: {strength}
-            </label>
-            <input
-              type="range"
-              min="1"
-              max="10"
-              value={strength}
-              onChange={(e) => setStrength(Number(e.target.value))}
-              className="w-full"
-            />
-            <div className="flex justify-between text-xs text-ink-tertiary">
-              <span>弱</span>
-              <span>强</span>
-            </div>
-          </div>
-
-          {/* 是否双向 */}
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              id="bidirectional"
-              checked={isBidirectional}
-              onChange={(e) => setIsBidirectional(e.target.checked)}
-              className="h-4 w-4"
-            />
-            <label htmlFor="bidirectional" className="text-[13px] text-ink-primary">
-              双向关系（两个角色互相有这种关系）
-            </label>
           </div>
 
           {/* 按钮 */}

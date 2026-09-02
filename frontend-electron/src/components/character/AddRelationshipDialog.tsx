@@ -1,5 +1,9 @@
 /**
  * 添加角色关系对话框
+ *
+ * 关系写在"源角色"这个圣经条目上（有向：本条目 → 对方）。
+ * 后端只有"整份覆盖某个角色的关系"，所以这里走 addCharacterRelationship：
+ * 先读回这个角色的整份关系，加上这一条再写回去。
  */
 
 import { useState } from 'react'
@@ -8,87 +12,71 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { Character } from './CharacterPanel'
-import { createCharacterRelationship } from '@/api/character-relationship.api'
+import { addCharacterRelationship } from '@/api/character.api'
 import { toast } from '@/stores/toast.store'
+import { getErrorMessage } from '@/utils/errorHandler'
 
 interface AddRelationshipDialogProps {
-  workId: string
   characters: Character[]
   defaultSourceCharacterId?: string  // 默认源角色ID
   onClose: () => void
   onSuccess: () => void
 }
 
-const RELATIONSHIP_TYPES = [
-  { value: 'family', label: '家人', examples: ['父子', '母女', '兄弟', '姐妹'] },
-  { value: 'friend', label: '朋友', examples: ['好友', '挚友', '知己'] },
-  { value: 'enemy', label: '敌人', examples: ['仇敌', '对手', '竞争者'] },
-  { value: 'mentor', label: '师徒', examples: ['师父', '徒弟', '导师'] },
-  { value: 'lover', label: '爱情', examples: ['恋人', '夫妻', '情侣'] },
-  { value: 'other', label: '其他', examples: ['同事', '邻居', '陌生人'] }
-]
+// 关系词就是一个中文词，直接写"姐姐"、"师徒"、"敌对"，图上照这个字面标注
+const RELATION_EXAMPLES = ['姐姐', '师父', '挚友', '恋人', '仇敌', '下属', '同门']
 
 export function AddRelationshipDialog({
-  workId,
   characters,
   defaultSourceCharacterId,
   onClose,
   onSuccess
 }: AddRelationshipDialogProps) {
   const [sourceCharacterId, setSourceCharacterId] = useState(defaultSourceCharacterId || '')
-  const [targetCharacterId, setTargetCharacterId] = useState('')
-  const [relationshipType, setRelationshipType] = useState('friend')
-  const [relationshipLabel, setRelationshipLabel] = useState('')
+  const [targetName, setTargetName] = useState('')
+  const [relationType, setRelationType] = useState('')
   const [description, setDescription] = useState('')
-  const [strength, setStrength] = useState(5)
-  const [isBidirectional, setIsBidirectional] = useState(true)
   const [saving, setSaving] = useState(false)
+
+  const sourceCharacter = characters.find(c => c.id === sourceCharacterId)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!sourceCharacterId || !targetCharacterId) {
+    if (!sourceCharacterId) {
       toast.warning('请选择角色')
       return
     }
 
-    if (sourceCharacterId === targetCharacterId) {
-      toast.warning('不能选择相同的角色')
+    const target = targetName.trim()
+    if (!target) {
+      toast.warning('请填写对方是谁')
       return
     }
 
-    if (!relationshipLabel.trim()) {
-      toast.warning('请输入关系标签')
+    if (target === sourceCharacter?.name) {
+      toast.warning('不能和自己建立关系')
+      return
+    }
+
+    if (!relationType.trim()) {
+      toast.warning('请填写关系词')
       return
     }
 
     try {
       setSaving(true)
-      await createCharacterRelationship({
-        work_id: workId,
-        source_character_id: sourceCharacterId,
-        target_character_id: targetCharacterId,
-        relationship_type: relationshipType,
-        relationship_label: relationshipLabel.trim(),
-        description: description.trim() || undefined,
-        strength,
-        is_bidirectional: isBidirectional
+      await addCharacterRelationship(sourceCharacterId, {
+        target,
+        type: relationType.trim(),
+        description: description.trim()
       })
       onSuccess()
-    } catch (error: any) {
+    } catch (error) {
       console.error('创建关系失败:', error)
-      toast.error(error.response?.data?.detail || '创建关系失败')
+      toast.error(getErrorMessage(error))
     } finally {
       setSaving(false)
-    }
-  }
-
-  // 选择关系类型时自动填充示例标签
-  const handleTypeChange = (type: string) => {
-    setRelationshipType(type)
-    const typeInfo = RELATIONSHIP_TYPES.find(t => t.value === type)
-    if (typeInfo && typeInfo.examples.length > 0) {
-      setRelationshipLabel(typeInfo.examples[0])
     }
   }
 
@@ -109,18 +97,18 @@ export function AddRelationshipDialog({
         {/* 表单 */}
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* 提示信息 */}
-          {defaultSourceCharacterId && (
+          {defaultSourceCharacterId && sourceCharacter && (
             <div className="rounded-md border border-line-1 bg-surface-2 p-3">
               <p className="text-xs text-ink-secondary">
-                已选择 <span className="font-semibold text-ink-primary">{characters.find(c => c.id === defaultSourceCharacterId)?.name}</span> 作为源角色
+                已选择 <span className="font-semibold text-ink-primary">{sourceCharacter.name}</span> 作为源角色
               </p>
             </div>
           )}
-          
+
           {/* 源角色 */}
           <div>
             <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              源角色
+              源角色 <span className="text-error">*</span>
             </label>
             <select
               value={sourceCharacterId}
@@ -137,61 +125,47 @@ export function AddRelationshipDialog({
             </select>
           </div>
 
-          {/* 目标角色 */}
+          {/* 对方：可以只是一个名字，不必先建角色条目 */}
           <div>
             <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              目标角色
-            </label>
-            <select
-              value={targetCharacterId}
-              onChange={(e) => setTargetCharacterId(e.target.value)}
-              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-              required
-            >
-              <option value="">请选择角色</option>
-              {characters.map(char => (
-                <option key={char.id} value={char.id}>
-                  {char.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 关系类型 */}
-          <div>
-            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系类型
-            </label>
-            <select
-              value={relationshipType}
-              onChange={(e) => handleTypeChange(e.target.value)}
-              className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-            >
-              {RELATIONSHIP_TYPES.map(type => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 关系标签 */}
-          <div>
-            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系标签 <span className="text-error">*</span>
+              对方 <span className="text-error">*</span>
             </label>
             <Input
-              value={relationshipLabel}
-              onChange={(e) => setRelationshipLabel(e.target.value)}
-              placeholder="如：父子、师徒、好友"
+              value={targetName}
+              onChange={(e) => setTargetName(e.target.value)}
+              list="relationship-target-names"
+              placeholder="对方的名字，已有角色可直接选"
+              required
+            />
+            <datalist id="relationship-target-names">
+              {characters
+                .filter(char => char.id !== sourceCharacterId)
+                .map(char => (
+                  <option key={char.id} value={char.name} />
+                ))}
+            </datalist>
+            <p className="mt-1 text-xs text-ink-tertiary">
+              对方还没建档也能写："陆沉的姐姐是白砚"里白砚只是个名字，同样是设定事实
+            </p>
+          </div>
+
+          {/* 关系词 */}
+          <div>
+            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
+              关系词 <span className="text-error">*</span>
+            </label>
+            <Input
+              value={relationType}
+              onChange={(e) => setRelationType(e.target.value)}
+              placeholder="如：姐姐、师徒、敌对"
               required
             />
             <div className="mt-1 flex flex-wrap gap-1">
-              {RELATIONSHIP_TYPES.find(t => t.value === relationshipType)?.examples.map(example => (
+              {RELATION_EXAMPLES.map(example => (
                 <button
                   key={example}
                   type="button"
-                  onClick={() => setRelationshipLabel(example)}
+                  onClick={() => setRelationType(example)}
                   className="rounded bg-surface-2 px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-surface-3 hover:text-ink-primary"
                 >
                   {example}
@@ -213,39 +187,6 @@ export function AddRelationshipDialog({
             />
           </div>
 
-          {/* 关系强度 */}
-          <div>
-            <label className="mb-1 block text-[13px] font-medium text-ink-primary">
-              关系强度: {strength}
-            </label>
-            <input
-              type="range"
-              min="1"
-              max="10"
-              value={strength}
-              onChange={(e) => setStrength(Number(e.target.value))}
-              className="w-full"
-            />
-            <div className="flex justify-between text-xs text-ink-tertiary">
-              <span>弱</span>
-              <span>强</span>
-            </div>
-          </div>
-
-          {/* 是否双向 */}
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              id="bidirectional"
-              checked={isBidirectional}
-              onChange={(e) => setIsBidirectional(e.target.checked)}
-              className="h-4 w-4"
-            />
-            <label htmlFor="bidirectional" className="text-[13px] text-ink-primary">
-              双向关系（两个角色互相有这种关系）
-            </label>
-          </div>
-
           {/* 按钮 */}
           <div className="flex justify-end gap-2 pt-2">
             <Button
@@ -257,7 +198,7 @@ export function AddRelationshipDialog({
               取消
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? '创建中...' : '创建关系'}
+              {saving ? '保存中...' : '添加关系'}
             </Button>
           </div>
         </form>

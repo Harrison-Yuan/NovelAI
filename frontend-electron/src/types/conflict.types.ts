@@ -45,10 +45,6 @@ export interface Conflict {
   source: string
   created_at: string
   updated_at: string
-
-  // 前端兼容字段（由后端数据映射而来）
-  category?: string
-  character_names?: string[]
 }
 
 // 创建矛盾请求

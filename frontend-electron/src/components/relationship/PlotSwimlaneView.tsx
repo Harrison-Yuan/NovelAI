@@ -1,86 +1,224 @@
-// @ts-nocheck - G6 类型定义与实际运行时行为不完全一致，需要跳过类型检查
+/**
+ * 剧情视图 —— 时间轴上的事件因果链
+ *
+ * 只画投影里真有的东西：事件节点（带章节、类型、重要性）与它们之间的因果边
+ * （L1 的 ENABLES / REQUIRES / TRIGGERS_EMOTION / MOTIVATED_BY）。
+ * 以前没有因果边时会按数组顺序连一条"sequence"推断边充数——图上画的是
+ * 投影里没有的事实，删了；现在没有因果边就照实说没有。
+ * 泳道按章节分组，标题用后端的 chapter_label，前端不自己编号。
+ */
 import { useEffect, useRef, useState } from 'react'
 import { Graph } from '@antv/g6'
-import { getGraphRelationships } from '../../api/graph-relationship.api'
-import type { GraphNode, GraphEdge } from '../../api/graph-relationship.api'
+import {
+    getGraphRelationships,
+    isEventNode,
+    type GraphEdge,
+    type GraphEventNode,
+} from '@/api/graph-relationship.api'
 
-interface PlotCausalityViewProps {
+interface PlotSwimlaneViewProps {
     workId: string
+    /** '' = 全书投影 */
     selectedChapter: string
 }
 
-// 事件节点数据
-interface EventNode {
-    id: string
-    label: string
-    summary: string
-    comboId: string
-    chapter_id: string
-    conflict?: string
-    conflict_intensity?: number
-    tags?: string[]
+const MAX_NODES = 50
+const MAX_EDGES = 100
+
+// 事件类型来自 L1（Setup/Climax/Resolution），没标注的走中性灰
+const EVENT_FILLS: Record<string, string> = {
+    Setup: '#3B82F6',
+    Climax: '#EF4444',
+    Resolution: '#10B981',
+}
+const DEFAULT_EVENT_FILL = '#6B7280'
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+    Setup: '铺垫',
+    Climax: '高潮',
+    Resolution: '收束',
 }
 
-// 因果边数据
-interface CausalityEdge {
-    id: string
-    source: string
-    target: string
-    type: string
-    label?: string
-    description?: string
+const fillOf = (eventType: string) => EVENT_FILLS[eventType] ?? DEFAULT_EVENT_FILL
+
+interface ChapterLane {
+    chapterId: string
+    chapterLabel: string
+    events: GraphEventNode[]
 }
 
-// Combo 数据（章节）
-interface ChapterCombo {
-    id: string
-    label: string
-}
-
-export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewProps) {
+export function PlotSwimlaneView({ workId, selectedChapter }: PlotSwimlaneViewProps) {
     const containerRef = useRef<HTMLDivElement>(null)
     const graphRef = useRef<Graph | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
-    const [selectedEvent, setSelectedEvent] = useState<EventNode | null>(null)
+    const [noCausality, setNoCausality] = useState(false)
+    const [selectedEvent, setSelectedEvent] = useState<GraphEventNode | null>(null)
 
     useEffect(() => {
-        if (!containerRef.current || !selectedChapter) return
+        if (!containerRef.current) return
+
+        let cancelled = false
 
         const loadAndRender = async () => {
             try {
                 setLoading(true)
                 setError(null)
+                setSelectedEvent(null)
 
-                // 加载图谱数据(限制数据量避免卡顿)
-                const graphData = await getGraphRelationships(workId, selectedChapter, 50, 100)
+                const graphData = await getGraphRelationships(workId, {
+                    chapterId: selectedChapter || undefined,
+                    maxNodes: MAX_NODES,
+                    maxEdges: MAX_EDGES,
+                })
+                if (cancelled) return
 
-                // 提取事件节点
-                const events = graphData.nodes.filter((n: GraphNode) => n.type === 'event')
+                // 后端把某一章的事件按叙述顺序（seq）排好返回，这里保留这个顺序
+                const lanes: ChapterLane[] = []
+                const laneIndex = new Map<string, number>()
+                graphData.nodes.forEach(node => {
+                    if (!isEventNode(node)) return
+                    const existing = laneIndex.get(node.chapter_id)
+                    if (existing === undefined) {
+                        laneIndex.set(node.chapter_id, lanes.length)
+                        lanes.push({ chapterId: node.chapter_id, chapterLabel: node.chapter_label, events: [node] })
+                        return
+                    }
+                    lanes[existing].events.push(node)
+                })
 
-                // 提取因果关系并创建 Combo
-                const { nodes, edges, combos } = extractComboGraph(events, graphData.edges)
+                const causalities = graphData.edges.filter(edge => edge.type === 'causality')
 
-                // 销毁旧的 Graph 实例
-                if (graphRef.current) {
-                    graphRef.current.destroy()
-                    graphRef.current = null
+                if (lanes.length === 0) {
+                    setNoCausality(false)
+                    setError(selectedChapter ? '这一章的 L1 里没有事件节点' : '这本书的投影里还没有事件节点')
+                    setLoading(false)
+                    return
                 }
 
-                // 渲染 Combo 图
-                renderComboGraph(nodes, edges, combos)
-
+                await renderGraph(lanes, causalities)
+                if (cancelled) return
+                setNoCausality(causalities.length === 0)
                 setLoading(false)
             } catch (err) {
+                if (cancelled) return
                 console.error('加载剧情视图失败:', err)
-                setError('加载失败，请重试')
+                setError((err as { backendMessage?: string }).backendMessage || '加载失败，请重试')
                 setLoading(false)
             }
+        }
+
+        const renderGraph = async (lanes: ChapterLane[], causalities: GraphEdge[]) => {
+            if (graphRef.current) {
+                graphRef.current.destroy()
+                graphRef.current = null
+            }
+            if (!containerRef.current) return
+
+            const graph = new Graph({
+                container: containerRef.current,
+                width: containerRef.current.offsetWidth,
+                height: containerRef.current.offsetHeight,
+                autoFit: 'view',
+                behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element', 'collapse-expand'],
+                layout: {
+                    type: 'dagre',
+                    rankdir: 'LR',
+                    ranksep: 150,
+                    nodesep: 60,
+                },
+
+                data: {
+                    nodes: lanes.flatMap(lane => lane.events.map(event => ({
+                        id: event.id,
+                        // v5 里挂在 combo 上的是 `combo` 字段（早期写成 comboId，泳道根本没生效）
+                        combo: lane.chapterId,
+                        data: { ...event },
+                    }))),
+                    edges: causalities.map(edge => ({
+                        id: edge.id,
+                        source: edge.source,
+                        target: edge.target,
+                        data: { ...edge },
+                    })),
+                    combos: lanes.map(lane => ({
+                        id: lane.chapterId,
+                        data: { label: `${lane.chapterLabel} · ${lane.events.length} 个事件` },
+                    })),
+                },
+
+                node: {
+                    type: 'rect',
+                    style: {
+                        size: [140, 56],
+                        radius: 8,
+                        fill: (d: any) => fillOf((d.data as GraphEventNode).event_type),
+                        fillOpacity: 0.9,
+                        stroke: (d: any) => fillOf((d.data as GraphEventNode).event_type),
+                        lineWidth: (d: any) => ((d.data as GraphEventNode).importance >= 8 ? 3 : 1),
+                        labelText: (d: any) => (d.data as GraphEventNode).name,
+                        labelFontSize: 11,
+                        labelFill: '#fff',
+                        labelFontWeight: 500,
+                        labelWordWrap: true,
+                        labelMaxWidth: 130,
+                    },
+                },
+
+                edge: {
+                    type: 'cubic-horizontal',
+                    style: {
+                        stroke: '#94A3B8',
+                        // 心理动机（触发情绪/动机来自）与物理因果分得开
+                        lineDash: (d: any) => (d.data?.causality_kind === 'psychological' ? [5, 5] : undefined),
+                        lineWidth: 1.5,
+                        endArrow: true,
+                        labelText: (d: any) => d.data?.relationship_label || '',
+                        labelFontSize: 10,
+                        labelFill: '#475569',
+                        labelBackground: true,
+                        labelBackgroundFill: '#FFFFFF',
+                        labelBackgroundOpacity: 0.9,
+                    },
+                },
+
+                combo: {
+                    type: 'rect',
+                    style: {
+                        fill: '#F8FAFC',
+                        fillOpacity: 0.6,
+                        stroke: '#CBD5E1',
+                        lineWidth: 1,
+                        radius: 8,
+                        labelText: (d: any) => d.data?.label || d.id,
+                        labelFontSize: 12,
+                        labelFill: '#334155',
+                        labelFontWeight: 600,
+                    },
+                },
+            })
+
+            await graph.render()
+            if (cancelled) {
+                // 范围已经切走了，这一版图形作废
+                graph.destroy()
+                return
+            }
+            graphRef.current = graph
+
+            graph.on('node:click', (event: any) => {
+                const data = event.itemId
+                    ? graph.getNodeData(event.itemId)?.data as unknown as GraphEventNode | undefined
+                    : undefined
+                if (data && data.type === 'event') setSelectedEvent(data)
+            })
+            graph.on('canvas:click', () => setSelectedEvent(null))
         }
 
         loadAndRender()
 
         return () => {
+            cancelled = true
             if (graphRef.current) {
                 graphRef.current.destroy()
                 graphRef.current = null
@@ -88,282 +226,9 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
         }
     }, [workId, selectedChapter])
 
-    // 提取 Combo 图数据
-    const extractComboGraph = (
-        events: GraphNode[],
-        edges: GraphEdge[]
-    ): { nodes: EventNode[], edges: CausalityEdge[], combos: ChapterCombo[] } => {
-        // 按章节分组事件
-        const eventsByChapter: Record<string, GraphNode[]> = {}
-        events.forEach(event => {
-            const chapterId = event.chapter_id || 'unknown'
-            if (!eventsByChapter[chapterId]) {
-                eventsByChapter[chapterId] = []
-            }
-            eventsByChapter[chapterId].push(event)
-        })
-
-        // 🔍 调试日志
-        console.log('📊 事件按章节分组:', eventsByChapter)
-        console.log('📊 章节数量:', Object.keys(eventsByChapter).length)
-        console.log('📊 第一个事件:', events[0])
-
-        // 创建 Combo（章节）
-        const combos: ChapterCombo[] = Object.keys(eventsByChapter).map(chapterId => ({
-            id: `combo-${chapterId}`,
-            label: `章节 ${chapterId}`
-        }))
-
-        // 查找因果边
-        const causalEdges = edges.filter(e => {
-            const type = e.relationship_type || e.type || ''
-            return type.includes('CAUSED') ||
-                type.includes('caused') ||
-                type.includes('led_to') ||
-                type.includes('trigger')
-        })
-
-        // 如果没有因果边，按章节顺序推断
-        const finalEdges = causalEdges.length > 0
-            ? causalEdges
-            : inferCausalityFromOrder(events)
-
-        // 构建节点数据
-        const nodes: EventNode[] = events.map(event => ({
-            id: event.id,
-            label: (event.summary || event.name || event.id).substring(0, 15),
-            summary: event.summary || event.name || event.id,
-            comboId: `combo-${event.chapter_id || 'unknown'}`,
-            chapter_id: event.chapter_id || 'unknown',
-            conflict: (event as any).properties?.conflict_type,
-            conflict_intensity: (event as any).properties?.conflict_intensity || 5,
-            tags: (event as any).properties?.tags || []
-        }))
-
-        // 构建边数据
-        const causalityEdges: CausalityEdge[] = finalEdges.map(edge => {
-            const relType = edge.relationship_type || edge.type || 'unknown'
-            return {
-                id: `${edge.source}-${edge.target}`,
-                source: edge.source,
-                target: edge.target,
-                type: relType,
-                label: getEdgeLabel(relType),
-                description: (edge as any).description || ''
-            }
-        })
-
-        return { nodes, edges: causalityEdges, combos }
-    }
-
-    // 从顺序推断因果关系
-    const inferCausalityFromOrder = (events: GraphNode[]): GraphEdge[] => {
-        const edges: GraphEdge[] = []
-        for (let i = 0; i < events.length - 1; i++) {
-            edges.push({
-                source: events[i].id,
-                target: events[i + 1].id,
-                relationship_type: 'sequence',
-                type: 'sequence'
-            })
-        }
-        return edges
-    }
-
-    // 获取边标签
-    const getEdgeLabel = (type: string): string => {
-        const labelMap: Record<string, string> = {
-            'CAUSED': '导致',
-            'caused_by': '导致',
-            'led_to': '引发',
-            'triggered': '触发',
-            'precede': '先于',
-            'sequence': '→'
-        }
-        return labelMap[type] || '→'
-    }
-
-    // 冲突等级 → 边框颜色
-    const getConflictColor = (data: any): string => {
-        const level = data?.conflict_intensity || 5
-        if (level >= 8) return '#ef4444'  // 红色 - 高冲突
-        if (level >= 5) return '#f59e0b'  // 橙色 - 中冲突
-        return '#10b981'                   // 绿色 - 铺垫
-    }
-
-    // 标签 → 节点颜色
-    const getNodeColor = (data: any): string => {
-        const tags = data?.tags || []
-        if (tags.includes('高潮')) return '#8b5cf6'
-        if (tags.includes('冲突')) return '#ef4444'
-        if (tags.includes('铺垫')) return '#3b82f6'
-
-        // 根据冲突类型
-        const conflict = data?.conflict
-        if (conflict === 'combat') return '#ef4444'
-        if (conflict === 'emotion') return '#ec4899'
-        if (conflict === 'survival') return '#f59e0b'
-        if (conflict === 'intrigue') return '#8b5cf6'
-
-        return '#6b7280'  // 默认灰色
-    }
-
-    // 渲染 Combo 图
-    const renderComboGraph = (nodes: EventNode[], edges: CausalityEdge[], combos: ChapterCombo[]) => {
-        if (!containerRef.current) return
-
-        const width = containerRef.current.offsetWidth
-        const height = containerRef.current.offsetHeight
-
-        // 创建 G6 图实例
-        const graph = new Graph({
-            container: containerRef.current,
-            width,
-            height,
-            autoFit: 'view',
-            behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element'],
-            layout: {
-                type: 'dagre',           // ✅ 使用 dagre 布局
-                rankdir: 'LR',
-                ranksep: 150,
-                nodesep: 80,
-                controlPoints: true
-            },
-            node: {
-                type: 'rect',
-                style: {
-                    size: [120, 60],
-                    radius: 8,
-                    labelText: (d: any) => d.data?.label || d.id,
-                    labelFontSize: 11,
-                    labelFill: '#fff',
-                    labelFontWeight: 500,
-                    labelMaxWidth: 110,
-                    labelWordWrap: true,
-                    labelLineHeight: 14,
-                    labelBackground: true,
-                    fill: (d: any) => getNodeColor(d.data),
-                    stroke: (d: any) => getConflictColor(d.data),
-                    lineWidth: 3
-                },
-                palette: {
-                    field: (d: any) => d.comboId,  // ✅ 按 Combo 自动着色
-                    color: ['#5B8FF9', '#5AD8A6', '#5D7092', '#F6BD16', '#E86452']
-                }
-            },
-            edge: {
-                type: 'cubic-horizontal',  // ✅ 使用 cubic 曲线
-                style: {
-                    stroke: '#94a3b8',
-                    lineWidth: (d: any) => d.data?.type === 'CAUSED' ? 2 : 1,
-                    lineDash: (d: any) => d.data?.type === 'sequence' ? [5, 5] : undefined,
-                    endArrow: true,
-                    labelText: (d: any) => d.data?.label || '',
-                    labelFontSize: 10,
-                    labelFill: '#64748b',
-                    labelBackground: true,
-                    labelBackgroundFill: '#ffffff',
-                    labelBackgroundOpacity: 0.9,
-                    labelPadding: [2, 4]
-                }
-            },
-            combo: {
-                type: 'rect',
-                style: {
-                    fill: '#f9fafb',
-                    stroke: '#d1d5db',
-                    lineWidth: 2,
-                    radius: 8,
-                    labelText: (d: any) => d.data?.label || d.id,
-                    labelFontSize: 13,
-                    labelFill: '#374151',
-                    labelFontWeight: 600,
-                    labelPlacement: 'top',
-                    labelOffsetY: -10
-                }
-            }
-        })
-
-        // 转换节点数据
-        const g6Nodes = nodes.map(node => ({
-            id: node.id,
-            comboId: node.comboId,  // ✅ 关键：关联到 Combo
-            data: node
-        }))
-
-        // 转换边数据
-        const g6Edges = edges.map(edge => ({
-            id: edge.id,
-            source: edge.source,
-            target: edge.target,
-            data: edge
-        }))
-
-        // 转换 Combo 数据
-        const g6Combos = combos.map(combo => ({
-            id: combo.id,
-            data: combo,
-            style: {  // ✅ 添加 style 属性
-                collapsed: false  // 默认展开
-            }
-        }))
-
-        // 🔍 调试日志
-        console.log('📦 Combo 数据:', g6Combos)
-        console.log('📦 节点数据（前3个）:', g6Nodes.slice(0, 3))
-        console.log('📦 节点的 comboId:', g6Nodes.map(n => ({ id: n.id, comboId: n.comboId })))
-
-        // 设置数据并渲染
-        graph.setData({
-            nodes: g6Nodes,
-            edges: g6Edges,
-            combos: g6Combos
-        })
-
-        graph.render()
-        graphRef.current = graph
-
-        // 添加节点点击事件
-        graph.on('node:click', (evt: any) => {
-            const nodeId = evt.itemId
-            const nodeData = graph.getNodeData(nodeId)
-            if (nodeData && nodeData.data) {
-                setSelectedEvent(nodeData.data as EventNode)
-            }
-        })
-
-        // 点击画布清除选中
-        graph.on('canvas:click', () => {
-            setSelectedEvent(null)
-        })
-
-        // ✅ Combo 双击折叠/展开
-        graph.on('combo:dblclick', (evt: any) => {
-            const comboId = evt.itemId
-            const comboData = graph.getComboData(comboId)
-
-            console.log('👆 双击 Combo:', comboId, '当前数据:', comboData)
-
-            // 切换折叠状态
-            const isCollapsed = comboData.style?.collapsed || false
-
-            // ✅ 确保包含所有必需字段
-            graph.updateComboData([{
-                id: comboId,  // ✅ 必须有 id
-                data: comboData.data || {},  // ✅ 保留 data
-                style: {
-                    ...comboData.style,
-                    collapsed: !isCollapsed
-                }
-            }])
-
-            console.log('✅ 已更新为:', !isCollapsed ? '折叠' : '展开')
-        })
-    }
-
     return (
         <div className="relative w-full h-full bg-surface-1">
-            {/* 事件详情面板 */}
+            {/* 事件详情 */}
             {selectedEvent && (
                 <div className="absolute top-4 right-4 z-20 w-80 rounded-xl border border-line-1 bg-surface-1 p-4 shadow-apple">
                     <div className="flex items-start justify-between mb-3">
@@ -377,73 +242,50 @@ export function PlotSwimlaneView({ workId, selectedChapter }: PlotCausalityViewP
                     </div>
 
                     <div className="space-y-3">
-                        {/* 事件摘要 */}
                         <div>
                             <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">摘要</label>
                             <p className="mt-1 text-[13px] text-ink-primary">{selectedEvent.summary}</p>
                         </div>
 
-                        {/* 章节 */}
-                        <div>
-                            <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">章节</label>
-                            <p className="mt-1 text-[13px] text-ink-secondary">{selectedEvent.chapter_id}</p>
-                        </div>
-
-                        {/* 冲突类型 */}
-                        {selectedEvent.conflict && (
+                        <div className="flex items-center gap-6">
                             <div>
-                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">冲突类型</label>
-                                <div className="mt-1 flex items-center gap-2">
-                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium" style={{
-                                        backgroundColor: getNodeColor(selectedEvent) + '20',
-                                        color: getNodeColor(selectedEvent)
-                                    }}>
-                                        {selectedEvent.conflict}
-                                    </span>
-                                    <span className="text-xs text-ink-secondary">
-                                        强度: {selectedEvent.conflict_intensity}/10
-                                    </span>
-                                </div>
+                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">章节</label>
+                                <p className="mt-1 text-[13px] text-ink-secondary">{selectedEvent.chapter_label}</p>
                             </div>
-                        )}
-
-                        {/* 标签 */}
-                        {selectedEvent.tags && selectedEvent.tags.length > 0 && (
                             <div>
-                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">标签</label>
-                                <div className="mt-1 flex flex-wrap gap-1">
-                                    {selectedEvent.tags.map((tag, index) => (
-                                        <span key={index} className="inline-flex items-center rounded bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand">
-                                            {tag}
-                                        </span>
-                                    ))}
-                                </div>
+                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">类型</label>
+                                <p className="mt-1 text-[13px] text-ink-secondary">
+                                    {EVENT_TYPE_LABELS[selectedEvent.event_type] || selectedEvent.event_type || '未标注'}
+                                </p>
                             </div>
-                        )}
-
-                        {/* 事件ID */}
-                        <div>
-                            <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">事件ID</label>
-                            <p className="mt-1 font-mono text-xs text-ink-tertiary">{selectedEvent.id}</p>
+                            <div>
+                                <label className="text-[11px] font-semibold text-ink-tertiary uppercase tracking-wide">重要性</label>
+                                <p className="mt-1 text-[13px] text-ink-secondary">{selectedEvent.importance}/10</p>
+                            </div>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {noCausality && !loading && !error && (
+                <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded bg-surface-2 px-3 py-1.5 text-[11px] text-ink-secondary">
+                    {selectedChapter
+                        ? '这一章的 L1 里没提取到事件之间的因果关系，只显示事件'
+                        : '投影里没有事件之间的因果边，只显示事件'}
                 </div>
             )}
 
             {loading && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/75">
-                    <div className="text-center">
-                        <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-brand"></div>
-                        <p className="text-ink-secondary">加载剧情逻辑图...</p>
-                    </div>
+                <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1">
+                    <div className="text-xs text-ink-secondary">加载剧情逻辑图...</div>
                 </div>
             )}
 
-            {error && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/75">
-                    <div className="text-center text-error">
-                        <p className="text-[15px] font-semibold mb-2">加载失败</p>
-                        <p>{error}</p>
+            {error && !loading && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1">
+                    <div className="text-center space-y-1">
+                        <div className="text-xs text-ink-secondary">{error}</div>
+                        <div className="text-[11px] text-ink-tertiary">图谱由 L1 提取结果现算，先把章节索引跑起来</div>
                     </div>
                 </div>
             )}

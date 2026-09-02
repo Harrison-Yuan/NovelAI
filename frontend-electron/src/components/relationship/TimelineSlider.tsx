@@ -3,16 +3,12 @@ import { Slider } from 'antd'
 import { Calendar, ChevronDown } from 'lucide-react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { cn } from '@/lib/utils'
+import type { ChapterWithGraph } from '@/api/graph-relationship.api'
 import './TimelineSlider.css'
 
-interface Chapter {
-    chapter_id: string
-    title: string
-    node_count: number
-}
-
 interface TimelineSliderProps {
-    chapters: Chapter[]
+    chapters: ChapterWithGraph[]
+    /** '' = 全书投影（不向后端传 chapter_id） */
     selectedChapter: string
     onChapterChange: (chapterId: string) => void
     loading?: boolean
@@ -35,7 +31,12 @@ export function TimelineSlider({
     const listRef = useRef<HTMLDivElement>(null)
 
     const selectedIndex = chapters.findIndex(c => c.chapter_id === selectedChapter)
-    const currentChapter = chapters[selectedIndex] || chapters[0]
+    const isWholeBook = selectedChapter === ''
+    const currentChapter = isWholeBook ? undefined : chapters[selectedIndex]
+    // 全书 = 所有事件节点之和；单章 = 该章事件数（后端的 node_count 只数事件）
+    const eventCount = currentChapter
+        ? currentChapter.node_count
+        : chapters.reduce((sum, chapter) => sum + chapter.node_count, 0)
 
     // 章节多时稀疏化标记：首、尾 + 每 step 一章，总量 ≤ MAX_MARKS
     const marks: Record<number, string> = {}
@@ -69,13 +70,13 @@ export function TimelineSlider({
 
     return (
         <div className="timeline-slider-container">
-            {/* 头部：标题 + 当前章节 + 展开/收起 */}
-            <button
-                className="timeline-header"
-                onClick={() => setListOpen((v) => !v)}
-                disabled={loading}
-            >
-                <div className="timeline-title">
+            {/* 头部：展开/收起 + 范围（全书 / 某章） */}
+            <div className="timeline-header">
+                <button
+                    className="timeline-toggle"
+                    onClick={() => setListOpen((v) => !v)}
+                    disabled={loading}
+                >
                     <Calendar className="timeline-icon" size={15} />
                     <span>时间轴</span>
                     <span className="timeline-count">{chapters.length} 章</span>
@@ -83,14 +84,22 @@ export function TimelineSlider({
                         className={cn('timeline-chevron transition-transform', listOpen && 'rotate-180')}
                         size={14}
                     />
-                </div>
+                </button>
                 <div className="timeline-info">
-                    <span className="current-chapter">{currentChapter.title}</span>
-                    <span className="node-count">
-                        {currentChapter.node_count} 个节点
+                    <button
+                        className={cn('timeline-scope', isWholeBook && 'is-active')}
+                        onClick={() => onChapterChange('')}
+                        disabled={loading}
+                        title="不筛选章节，读整本书的投影"
+                    >
+                        全书
+                    </button>
+                    <span className="current-chapter">
+                        {currentChapter ? currentChapter.title : '（无章节可筛）'}
                     </span>
+                    <span className="node-count">{eventCount} 个事件</span>
                 </div>
-            </button>
+            </div>
 
             <div className="timeline-slider">
                 <Slider
@@ -147,7 +156,7 @@ export function TimelineSlider({
                                 >
                                     <span className="timeline-row-index">{vi.index + 1}</span>
                                     <span className="timeline-row-title">{chapter.title}</span>
-                                    <span className="timeline-row-count">{chapter.node_count} 节点</span>
+                                    <span className="timeline-row-count">{chapter.node_count} 事件</span>
                                 </button>
                             )
                         })}

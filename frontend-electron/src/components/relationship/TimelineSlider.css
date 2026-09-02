@@ -10,24 +10,54 @@
     align-items: center;
     width: 100%;
     margin-bottom: 8px;
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: pointer;
     text-align: left;
 }
 
-.timeline-header:disabled {
-    cursor: not-allowed;
-}
-
-.timeline-title {
+/* 展开/收起时间轴列表 */
+.timeline-toggle {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 0;
+    border: none;
+    background: transparent;
     font-size: 13px;
     font-weight: 600;
     color: var(--ink-primary);
+    cursor: pointer;
+}
+
+.timeline-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+/* 范围切换：全书投影 vs 单章投影 */
+.timeline-scope {
+    padding: 2px 8px;
+    font-size: 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line-1);
+    background: var(--surface-1);
+    color: var(--ink-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.timeline-scope:hover:not(:disabled) {
+    background: var(--surface-2);
+}
+
+.timeline-scope.is-active {
+    border-color: var(--brand, #818cf8);
+    color: var(--brand, #818cf8);
+    background: rgba(129, 140, 248, 0.12);
+    font-weight: 500;
+}
+
+.timeline-scope:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
 }
 
 .timeline-icon {

@@ -1,23 +1,21 @@
 /**
  * 矛盾管理面板（世界圣经版）
  * 显示在编辑器右侧
+ *
+ * 只有"列表 + 详情"一件事：矛盾条目来自圣经（用户手填或采纳 L1 候选），
+ * 关系网与因果链是图谱投影的活儿（见关系图谱弹窗），这里不重复摆两个空壳页签。
  */
 
 import { useState, useEffect } from 'react'
-import { Plus, Search, Zap, Network, Clock } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Search, Zap } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
-import { cn } from '@/lib/utils'
 import { getConflicts } from '@/api/conflict.api'
 import { useNovelStore } from '@/stores/novel.store'
 import type { Conflict } from '@/types/conflict.types'
 import { ConflictDetail } from './ConflictDetail'
-import { ConflictRelationshipGraph } from './ConflictRelationshipGraph'
-import { ConflictTimeline } from './ConflictTimeline'
-import { AddConflictDialog } from './AddConflictDialog'
 
 interface ConflictPanelProps {
   workId: string
@@ -27,9 +25,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
   const { lastOpenedProjectPath } = useNovelStore()
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [selectedConflict, setSelectedConflict] = useState<Conflict | null>(null)
-  const [viewMode, setViewMode] = useState<'list' | 'graph' | 'timeline'>('list')
   const [searchQuery, setSearchQuery] = useState('')
-  const [showAddDialog, setShowAddDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const projectPath = lastOpenedProjectPath || ''
@@ -102,63 +98,13 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
     <PanelShell
       title="矛盾体系"
       icon={<Zap className="w-4 h-4" />}
-      actions={
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-7 text-xs gap-1 px-2"
-          onClick={() => setShowAddDialog(true)}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          新建矛盾
-        </Button>
-      }
-      tabs={
-        <>
-          <button
-            onClick={() => setViewMode('list')}
-            className={cn(
-              'px-2.5 py-1 text-xs rounded-full transition-colors',
-              viewMode === 'list'
-                ? 'bg-brand-300/20 text-brand-500 font-medium'
-                : 'text-ink-secondary hover:bg-surface-2'
-            )}
-          >
-            列表
-          </button>
-          <button
-            onClick={() => setViewMode('graph')}
-            className={cn(
-              'px-2.5 py-1 text-xs rounded-full transition-colors inline-flex items-center gap-1',
-              viewMode === 'graph'
-                ? 'bg-brand-300/20 text-brand-500 font-medium'
-                : 'text-ink-secondary hover:bg-surface-2'
-            )}
-          >
-            <Network className="w-3.5 h-3.5" />
-            关系网
-          </button>
-          <button
-            onClick={() => setViewMode('timeline')}
-            className={cn(
-              'px-2.5 py-1 text-xs rounded-full transition-colors inline-flex items-center gap-1',
-              viewMode === 'timeline'
-                ? 'bg-brand-300/20 text-brand-500 font-medium'
-                : 'text-ink-secondary hover:bg-surface-2'
-            )}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            时间线
-          </button>
-        </>
-      }
-      contentClassName={viewMode === 'list' ? 'p-0 space-y-0 h-full' : undefined}
+      contentClassName="p-0 space-y-0 h-full"
     >
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <span className="text-xs text-ink-tertiary">加载中...</span>
         </div>
-      ) : viewMode === 'list' ? (
+      ) : (
         <div className="h-full flex flex-col">
           {/* 搜索框 + L1 候选 */}
           <div className="px-4 pt-3 pb-2 shrink-0 space-y-2">
@@ -181,7 +127,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                 <div className="p-2 space-y-1">
                   {filteredConflicts.length === 0 ? (
                     <div className="text-center py-8 text-xs text-ink-secondary">
-                      {searchQuery ? '未找到匹配的矛盾' : '还没有创建矛盾'}
+                      {searchQuery ? '未找到匹配的矛盾' : '还没有矛盾：在上方采纳 L1 候选即可建档'}
                     </div>
                   ) : (
                     filteredConflicts.map((conflict) => (
@@ -223,7 +169,6 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                 <ConflictDetail
                   projectPath={projectPath}
                   conflict={selectedConflict}
-                  onUpdate={loadConflicts}
                   onDelete={() => {
                     loadConflicts()
                     setSelectedConflict(null)
@@ -237,34 +182,6 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
             </div>
           </div>
         </div>
-      ) : viewMode === 'graph' ? (
-        <ConflictRelationshipGraph
-          projectPath={projectPath}
-          conflicts={conflicts}
-          selectedConflictId={selectedConflict?.id}
-          onConflictSelect={(conflictId: string) => {
-            const conflict = conflicts.find(c => c.id === conflictId)
-            if (conflict) setSelectedConflict(conflict)
-          }}
-        />
-      ) : (
-        <ConflictTimeline
-          projectPath={projectPath}
-          conflict={selectedConflict}
-          onUpdate={loadConflicts}
-        />
-      )}
-
-      {/* 新建矛盾对话框 */}
-      {showAddDialog && (
-        <AddConflictDialog
-          projectPath={projectPath}
-          onClose={() => setShowAddDialog(false)}
-          onSuccess={() => {
-            setShowAddDialog(false)
-            loadConflicts()
-          }}
-        />
       )}
     </PanelShell>
   )

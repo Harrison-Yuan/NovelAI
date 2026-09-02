@@ -13,14 +13,13 @@ import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
 
 interface CharacterEditPanelProps {
   character: Character
-  characters: Character[]  // 新增：所有角色列表，用于关系网
-  workId: string  // 新增：作品ID
+  characters: Character[]  // 所有角色列表，用于关系网
   onClose?: () => void
   onSave: (character: Character) => void
   onFieldChange?: (characterId: string, field: string, value: string) => void
 }
 
-export function CharacterEditPanel({ character, characters, workId, onClose, onFieldChange }: CharacterEditPanelProps) {
+export function CharacterEditPanel({ character, characters, onClose, onFieldChange }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
@@ -325,7 +324,6 @@ export function CharacterEditPanel({ character, characters, workId, onClose, onF
       {/* 关系网弹窗 */}
       {showRelationshipDialog && (
         <CharacterRelationshipDialog
-          workId={workId}
           characters={characters}
           currentCharacterId={character.id}
           onClose={() => setShowRelationshipDialog(false)}
