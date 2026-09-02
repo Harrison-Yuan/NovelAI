@@ -95,7 +95,7 @@ novelai/
 | Agent 框架 | LangGraph（2 节点图） |
 | LLM | DeepSeek V4 (Pro / Flash), OpenAI GPT-4o |
 | 后端 | Python 3.12+, FastAPI, uv |
-| 向量搜索 | FAISS + BM25 混合 |
+| 检索 | FAISS（L1 实体/事件向量）+ 章节正文关键词检索 |
 | 图数据库 | Kuzu（嵌入式） |
 | 前端 | Electron 33, React 18, TypeScript, TipTap |
 | 认证 | Casdoor OAuth2 + JWT |

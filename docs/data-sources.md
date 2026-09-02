@@ -166,19 +166,22 @@ HTTP：`app/api/endpoints/agent_results.py`
 ## 十一、向量与全文索引（派生，可选，全局用户目录）
 
 ```
-{USER_DATA_DIR}/index/faiss/     # FAISS HNSW 索引
-{USER_DATA_DIR}/index/faiss/vector_index.db      # 整章向量元数据
+{USER_DATA_DIR}/index/faiss/     # FAISS HNSW 索引（只有 L1 实体库这一份）
 {USER_DATA_DIR}/index/faiss/l1_entities.db       # L1 实体向量元数据
 ```
 
 - 常量定义：`app/core/paths.py`（`FAISS_INDEX_DIR` / `BM25_INDEX_DIR` / …，仅 `ensure_all_dirs()` 使用）
-- 实现：`app/services/search/faiss_local_search.py`、`app/services/search/l1_entity_vector_store.py`
-  —— 两者各自从 `USER_DATA_DIR` 重新拼 `index/faiss`，**未复用 `paths.py` 常量**
-- 消费工具：`search_chapters_semantic`、`search_entities_events`、`search`
-- **索引不可用时降级为文本搜索**，不阻断主流程
+- 实现：`app/services/search/l1_entity_vector_store.py`
+  —— 它从 `USER_DATA_DIR` 重新拼 `index/faiss`，**未复用 `paths.py` 常量**
+- 消费工具：`search_entities_events`、`search`
+- **索引不可用时降级**，不阻断主流程
 
-> 注意一：文档历史版本写的 LanceDB 从未落地/已移除，当前向量检索是 **FAISS**。
-> 注意二：`app/services/search/bm25_search.py` 目前**零 importer**，且它的默认落盘目录是
+> 注意一：曾有第二套"整章正文 FAISS 向量索引"（`faiss_local_search.py` + `vector_reader.py`），
+> 唯一写入方法 `add_or_update_content` 全仓零调用方 —— 索引永远是空的，读通道却注册成 agent 工具
+> `search_chapters_semantic`，每次搜索都静默降级。两套都已删除；章节正文检索改成显式关键词匹配
+> （`novel_services/query/chapter_search.py`，工具名 `search_chapters`）。
+> 因此 `{USER_DATA_DIR}/index/faiss/vector_index.db` 若还在，是那次删除留下的孤儿文件，可直接删。
+> 注意二：`app/services/search/bm25_search.py` 目前**仍是零 importer**，且它的默认落盘目录是
 > 进程相对路径 `./data/bm25`，与 `paths.py::BM25_INDEX_DIR` 不一致——恢复 BM25 前先统一路径来源。
 
 ## 十二、知识图谱（派生，可选）

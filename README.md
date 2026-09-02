@@ -95,7 +95,7 @@ novelai/
 | Agent Framework | LangGraph (2-node graph) |
 | LLM | DeepSeek V4 (Pro / Flash), OpenAI GPT-4o |
 | Backend | Python 3.12+, FastAPI, uv |
-| Vector Search | FAISS + BM25 hybrid |
+| Retrieval | FAISS (L1 entity/event vectors) + chapter full-text keyword search |
 | Graph DB | Kuzu (embedded) |
 | Frontend | Electron 33, React 18, TypeScript, TipTap |
 | Auth | Casdoor OAuth2 + JWT |

@@ -3,10 +3,10 @@
 本模块负责业务逻辑，组合 data 层的数据，不直接进行IO操作。
 """
 
-from .semantic_search import SemanticSearchService
+from .chapter_search import ChapterSearchService
 from .worldbuilding_search import WorldbuildingSearchService
 
 __all__ = [
-    'SemanticSearchService',
+    'ChapterSearchService',
     'WorldbuildingSearchService',
 ]

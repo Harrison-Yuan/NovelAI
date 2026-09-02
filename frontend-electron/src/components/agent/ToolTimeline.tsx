@@ -26,12 +26,11 @@ const TOOL_ICONS: Record<string, string> = {
   glob: '🔍',
   grep: '🔎',
   search: '🧠',
-  search_knowledge: '🔍',
-  search_web: '🌐',
+  web_search: '🌐',
+  web_fetch: '🌐',
   ask_user: '💬',
-  search_chapters_semantic: '🔍',
+  search_chapters: '🔍',
   search_entities_events: '👤',
-  query_graph: '🕸️',
 }
 
 // ─── 工具调用卡片 ───

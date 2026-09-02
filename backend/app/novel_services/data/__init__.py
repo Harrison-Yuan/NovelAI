@@ -4,11 +4,9 @@
 """
 
 from .l1_reader import L1IndexReader
-from .vector_reader import VectorIndexReader
 from .worldbuilding_reader import WorldbuildingReader
 
 __all__ = [
     'L1IndexReader',
-    'VectorIndexReader',
     'WorldbuildingReader',
 ]

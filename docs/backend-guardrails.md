@@ -410,7 +410,8 @@ word_count_tool = Tool(
 | Supervisor / intent_router / Worker 子图 | 工具循环是 `nodes/agent_node.py` 的单核循环。该阶段残留的 `app/tools/permissions.py`、`token_budget` 的各子图 max_tokens、`SUPERVISOR_MODEL`、`CoreState.subagent_results` 已因零调用方全部删除；重新评估 subagent 的前提见 [`harness-alignment.md`](./harness-alignment.md) |
 | LangGraph `interrupt()` | 需要确认时 LLM 直接把问题作为本轮回答输出，见 [`agent-rules.md`](./agent-rules.md) §人机确认 |
 | `SqliteCheckpointer` / `checkpoints.db` | 会话状态由 `.novelai/agent/events/*.jsonl` 事件流承载 |
-| LanceDB | 向量检索当前为 FAISS（`app/services/search/faiss_local_search.py`） |
+| LanceDB | 向量检索当前为 FAISS（`app/services/search/l1_entity_vector_store.py`，只给 L1 实体/事件用） |
+| 整章正文 FAISS 向量索引 | `faiss_local_search.py` + `vector_reader.py` 已删除：唯一写入方法 `add_or_update_content` 全仓零调用方，索引永远是空的，而读通道注册成了 agent 工具，每次搜索都静默降级成关键词匹配。章节正文检索现在是显式的关键词匹配（`novel_services/query/chapter_search.py`），不再冒"语义搜索"之名 |
 
 ---
 

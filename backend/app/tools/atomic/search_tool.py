@@ -1,7 +1,7 @@
 """统一搜索工具 - 单核Agent的知识入口
 
-整合: 语义搜索 + L1索引 + 知识图谱
-对标 Cursor 的 codebase_search — 用自然语言描述需求，返回相关结果。
+并发两个源：章节正文关键词匹配 + L1 实体/事件向量检索。
+对标 Cursor 的 codebase_search —— 一次调用问遍全书。
 """
 
 from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory
@@ -42,24 +42,18 @@ async def _search_fn(
             logger.warning(f"工具 {tool_name} 调用失败: {e}")
         return None
 
-    # 并发查询三个源
+    # 并发查询两个源
     tasks = [
-        _try_call("search_chapters_semantic", query=query, limit=limit),
-        _try_call("query_graph", query_type="auto", query=query, limit=limit // 2),
+        _try_call("search_chapters", query=query, limit=limit),
         _try_call("search_entities_events", query=query, search_type="all", limit=limit // 2),
     ]
 
-    semantic_result, graph_result, entity_result = await asyncio.gather(*tasks)
+    chapter_result, entity_result = await asyncio.gather(*tasks)
 
-    if semantic_result and semantic_result.success:
-        results["semantic"] = semantic_result.data
-        results["sources"].append("semantic")
-        message_parts.append(f"\n### 语义搜索结果\n{semantic_result.message or str(semantic_result.data)[:2000]}")
-
-    if graph_result and graph_result.success:
-        results["graph"] = graph_result.data
-        results["sources"].append("graph")
-        message_parts.append(f"\n### 知识图谱结果\n{graph_result.message or str(graph_result.data)[:2000]}")
+    if chapter_result and chapter_result.success:
+        results["chapters"] = chapter_result.data
+        results["sources"].append("chapters")
+        message_parts.append(f"\n### 章节正文命中\n{chapter_result.message or str(chapter_result.data)[:2000]}")
 
     if entity_result and entity_result.success:
         results["entities"] = entity_result.data
@@ -83,8 +77,10 @@ async def _search_fn(
 search_tool = Tool(
     name="search",
     description=(
-        "统一搜索：用自然语言搜索小说的章节内容、角色信息、事件、世界观设定和知识图谱。"
-        "典型用法: search(query='张三的当前位置'), search(query='第200章的主要事件')"
+        "统一搜索：同时查章节正文（关键词精确匹配）与 L1 提取出的角色/事件/关系（语义匹配）。"
+        "典型用法: search(query='血色戒指') 找提到这东西的章；"
+        "search(query='张三的实力变化') 找角色轨迹。"
+        "正文那一路是精确匹配，不是语义搜索——用书中真出现的词才命中。"
     ),
     category=ToolCategory.SEARCH,
     parameters=[

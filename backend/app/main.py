@@ -213,17 +213,11 @@ def create_app() -> FastAPI:
         http_manager = get_http_manager()
         
         # Qwen 服务已配置（懒加载）
-        
-        # 初始化 Faiss 本地搜索服务
-        try:
-            from app.services.search.faiss_local_search import get_vector_index
-            vector_index = await get_vector_index()
-            
-            
-        except Exception as e:
-            logger.warning(f"Faiss 搜索服务初始化失败: {e}")
-        
-        
+
+        # 检索索引不在这里预热：L1 实体向量库由 get_l1_entity_store 按需建，
+        # 启动时预加载只会让冷启动多等一次 embedding 维度探测。
+
+
     # ❌ 已移除: 统一抽象索引中枢初始化(第250-258行)
     # 现在使用双通道提取系统替代
     

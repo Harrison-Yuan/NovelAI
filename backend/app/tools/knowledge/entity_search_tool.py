@@ -1,6 +1,6 @@
 """实体/事件语义搜索工具 - 基于 L1 结构化数据的细粒度检索
 
-与 search_chapters_semantic（整章粗粒度）互补：
+与 search_chapters（正文关键词精确匹配）互补：
 - 本工具搜索 events、entities、relations 级别
 - 适合 "张三的实力变化"、"某某事件的起因" 等精确查询
 """
