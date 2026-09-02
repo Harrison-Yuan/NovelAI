@@ -145,6 +145,22 @@ def chapter_no_from_file_name(name: Union[str, Path]) -> Optional[int]:
     return no if no >= MIN_CHAPTER_NO else None
 
 
+def is_chapter_shaped(path: Union[str, Path]) -> bool:
+    """路径是不是"会被索引当成章节文件的那一批"（chapters/ 直接子项里的 chapter_*.md）。
+
+    与 chapter_no_from_path 唯一的差别：这里不问编号解不解得出来。
+    ChapterIndex 按 CHAPTER_FILE_GLOB 抓文件，凡被抓到又解析不出编号的，
+    就永远落在扫描结果之外 —— 写进去的内容等于没写。
+    所以"像章节"与"是章节"必须是两个判据，写入侧靠前者拦名字，读取侧靠后者认身份。
+    """
+    p = Path(str(path))
+    return (
+        p.suffix == ".md"
+        and p.parent.name == CHAPTERS_DIR_NAME
+        and p.name.startswith(f"{CHAPTER_PREFIX}_")
+    )
+
+
 def chapter_no_from_path(path: Union[str, Path]) -> Optional[int]:
     """判断一个（相对或绝对）路径是不是某一章的正文文件，是则给出 chapter_no。
 
@@ -154,6 +170,6 @@ def chapter_no_from_path(path: Union[str, Path]) -> Optional[int]:
     于是给非章节文件加段落号、往顺序表里登记不存在的章。
     """
     p = Path(str(path))
-    if p.suffix != ".md" or p.parent.name != CHAPTERS_DIR_NAME:
+    if not is_chapter_shaped(p):
         return None
     return chapter_no_from_file_name(p.name)

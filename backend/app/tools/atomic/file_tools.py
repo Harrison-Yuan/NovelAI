@@ -29,6 +29,51 @@ def _chapter_no_of(resolved: Path) -> Optional[int]:
     return chapter_no_from_path(resolved)
 
 
+def _chapter_write_gate(project_path: Path, resolved: Path, existed: bool) -> Optional[int]:
+    """落盘前的章节身份校验：合法返回 chapter_no（非章节文件返回 None），非法抛 ValueError。
+
+    为什么必须有这道闸：写入方（模型尤其）会自己拼章节文件名。曾经真实发生的是
+    它为"排在第 1 章之前的序章"写了 chapters/chapter_00000.md —— 索引按 glob 抓到这个
+    文件却解析不出编号（编号从 1 起），于是它既不在列表、也不在检索/L1/图谱里，
+    而工具当场回报"写入成功"。内容 3299 字，静默丢了两天。
+
+    两条规则各自堵一类静默失效：
+    1. 名字像章节（chapters/chapter_*.md）却解析不出合法编号 → 拒。这类文件写下去就是孤儿。
+    2. 凭空写一章未登记的编号 → 拒。编号由 chapters.json 发放，自己数号既会数出 0，
+       也会数出与已有章撞号的名称，后者会把别人那一章的正文整篇覆盖掉。
+       新建一律走 create_chapter：它发号、按标题投影命名、并把章放到指定顺序位置。
+    """
+    from app.services.chapter.chapter_identity import (
+        MIN_CHAPTER_NO,
+        format_id,
+        is_chapter_shaped,
+    )
+    from app.services.chapter.chapter_manifest import ChapterManifest
+
+    if not is_chapter_shaped(resolved):
+        return None
+
+    no = _chapter_no_of(resolved)
+    if no is None:
+        raise ValueError(
+            f"非法章节文件名: {resolved.name}。chapters/ 下的 chapter_*.md 必须带一个"
+            f">= {MIN_CHAPTER_NO} 的整数编号，否则索引扫得到名字却认不出它是哪一章 —— "
+            f"写进去的正文在章节列表、检索、L1、图谱里全都看不见。"
+            f"新建一章请改用 create_chapter(title, content[, at_order])，"
+            f"它会发号并按标题生成文件名。"
+        )
+
+    if not existed and ChapterManifest(project_path).order_of(no) is None:
+        raise ValueError(
+            f"{format_id(no)} 没有登记在章节顺序表里，不能凭空写出来：编号只能由 "
+            f"chapters.json 发放（自己数号会数出 0，也会撞上已有章节把别人的正文整篇覆盖）。"
+            f"新建一章请用 create_chapter(title, content[, at_order])；"
+            f"想改已有章节，先用 index_status / 章节列表拿到 chapter_id 再拼路径。"
+        )
+
+    return no
+
+
 def _chapter_identity_fields(chapter_no: Optional[int]) -> dict:
     """工具出参里的章节身份字段（非章节文件返回空 dict）。
 
@@ -462,11 +507,16 @@ async def _write_file_fn(
 
     try:
         resolved = _resolve_safe_path(project_path, file_path)
+        existed = resolved.exists()
+
+        # 🔥 章节身份闸门：非法名字 / 凭空造号一律拒写，必须在建目录与写盘之前
+        chapter_no = _chapter_write_gate(project_path, resolved, existed)
+        from app.services.chapter.chapter_text import count_words
 
         # 确保父目录存在
         resolved.parent.mkdir(parents=True, exist_ok=True)
 
-        if mode == "append" and resolved.exists():
+        if mode == "append" and existed:
             existing = resolved.read_text(encoding="utf-8")
             content = existing + "\n" + content
 
@@ -474,15 +524,10 @@ async def _write_file_fn(
         content = _strip_paragraph_markers(content)
 
         # 🔥 编辑差异基准（对齐 harness meta.diffs）：写盘前的原文，用于计算 unified diff
-        existed = resolved.exists()
         before = resolved.read_text(encoding="utf-8") if existed else ""
 
-        # 🔥 章节身份：一次解析，备份键名 / 顺序表登记 / 记账判据共用
-        chapter_no = _chapter_no_of(resolved)
-        from app.services.chapter.chapter_text import count_words
-
         # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
-        if resolved.exists() and chapter_no is not None:
+        if existed and chapter_no is not None:
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
             from app.services.chapter.chapter_identity import format_id
 
@@ -606,7 +651,12 @@ read_file_tool = Tool(
 
 write_file_tool = Tool(
     name="write_file",
-    description="写入/编辑文件。章节文件会自动备份旧版本。支持 replace 和 append 模式。",
+    description=(
+        "写入/编辑文件。章节文件会自动备份旧版本。支持 replace 和 append 模式。\n"
+        "**新建章节不要用本工具**：chapters/ 下只能写已登记的章节，新章一律用 "
+        "create_chapter —— 编号由 chapters.json 发放，文件名由「编号+标题」投影，"
+        "自己拼名字要么写出索引认不出的孤儿文件，要么撞掉别人那一章的正文。"
+    ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,
     parameters=[
@@ -743,11 +793,15 @@ async def _apply_edit(
     resolved: Path, original_content: str, new_content: str,
     file_path: str, project_path: Path, applied: int = 1, context_line: str = "",
 ) -> ToolResult:
-    """编辑写盘公共流程：章节备份 → 原子写入（replace/insert/multi 共用）"""
+    """编辑写盘公共流程：章节身份闸门 → 章节备份 → 原子写入（replace/insert/multi 共用）"""
+    # 🔥 章节身份闸门：三种模式都汇到这一处写盘，闸只有这一道
+    try:
+        chapter_no = _chapter_write_gate(project_path, resolved, True)
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
+
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
-
-    chapter_no = _chapter_no_of(resolved)
 
     # 自动备份（章节文件）—— 版本目录按 chapter_id 命名，不受文件名标题投影影响
     if chapter_no is not None:
@@ -1091,4 +1145,99 @@ edit_file_tool = Tool(
                       required=False),
     ],
     function=_edit_file_fn,
+)
+
+
+# ==================== create_chapter ====================
+
+async def _create_chapter_fn(
+    title: str = "",
+    content: str = "",
+    at_order: Optional[int] = None,
+) -> ToolResult:
+    """新建章节：领编号 → 按「编号+标题」投影文件名 → 落进顺序表，三个动作一次做完。
+
+    为什么要有这个工具（而不是 write_file 直接写文件）：章节的三件事都不在正文里 ——
+    编号由 chapters.json 单调发放（永不复用）、文件名是 (编号, 标题) 的投影、
+    显示顺序是顺序表的数组位置。让写入方自己拼，历史上真出过两种事故：
+    为"排在第 1 章之前的序章"写 chapter_00000.md（编号非法 → 索引认不出 → 内容永久隐身），
+    以及数号数到已有章节上（write_file 的 replace 模式会把那一章整篇覆盖）。
+    """
+    project_path = _get_project_path()
+    if not project_path:
+        return ToolResult(success=False, error="未打开任何作品项目")
+
+    if not title or not title.strip():
+        return ToolResult(success=False, error="title 参数为必需（会成为 H1 与文件名投影）")
+
+    order: Optional[int] = None
+    if at_order is not None:
+        try:
+            order = int(at_order)
+        except (TypeError, ValueError):
+            return ToolResult(success=False, error=f"at_order 必须是整数（1-based 显示位置）: {at_order!r}")
+
+    body = content or ""
+    first_line = body.lstrip("\n").split("\n", 1)[0].strip() if body.strip() else ""
+    if first_line.startswith("# "):
+        return ToolResult(
+            success=False,
+            error="content 只要正文，标题行由 title 参数生成（这里不收两个 H1）。"
+                  "请去掉正文开头的 `# ...` 行后重试。",
+        )
+
+    from app.services.chapter.chapter_store import ChapterNameCollision, ChapterStore
+
+    try:
+        entry = ChapterStore(project_path).create(title.strip(), body, at_order=order)
+    except ChapterNameCollision as e:
+        return ToolResult(success=False, error=f"建章失败：{e}")
+    except Exception as e:
+        logger.error(f"create_chapter 执行失败: {e}")
+        return ToolResult(success=False, error=f"建章失败: {e}")
+
+    if body.strip():
+        try:
+            from app.novel_services.data.story_state import schedule_auto_update
+
+            schedule_auto_update(project_path, entry.chapter_no, entry.path.read_text(encoding="utf-8"))
+        except Exception as e:
+            logger.warning(f"⚠️ 自动记账调度失败（不影响建章）: {e}")
+
+    return ToolResult(
+        success=True,
+        data={
+            "chapter_id": entry.chapter_id,
+            "chapter_no": entry.chapter_no,
+            "order": entry.order,
+            "file_path": str(entry.path.relative_to(project_path)),
+            "word_count": entry.word_count,
+        },
+        message=(
+            f"✅ 已创建 {entry.chapter_id}（第{entry.order}章「{entry.title}」，"
+            f"{entry.word_count}字）；改正文用 write_file/edit_file 配这个路径"
+        ),
+    )
+
+
+create_chapter_tool = Tool(
+    name="create_chapter",
+    description=(
+        "新建章节的唯一入口。发号、生成文件名、进顺序表三件事都在这里做完，"
+        "所以**不要**用 write_file 在 chapters/ 下凭空造一个 chapter_xxxxx.md —— "
+        "编号得自己数（会数出 0，也会撞上已有章节被整篇覆盖），文件名得自己拼（投影规则你拿不到）。\n"
+        "at_order 是 1-based 的显示位置：不传就追加到末尾；传 1 就插到最前面（写序章/楔子用）。"
+        "返回的 chapter_id 从此固定，改名挪序都不变，后续 read_file / extract_chapter_l1 都用它。"
+    ),
+    category=ToolCategory.MUTATE,
+    risk_level=RiskLevel.LOW,
+    parameters=[
+        ToolParameter(name="title", type=ParameterType.STRING,
+                      description="章节标题（会成为正文 H1 与文件名里的投影）", required=True),
+        ToolParameter(name="content", type=ParameterType.STRING,
+                      description="正文（不含标题行）。留空则建一章空壳，之后用 edit_file 填", required=False),
+        ToolParameter(name="at_order", type=ParameterType.INTEGER,
+                      description="插入到第几章（1-based）；不传追加到末尾。越界按首/尾夹取", required=False),
+    ],
+    function=_create_chapter_fn,
 )

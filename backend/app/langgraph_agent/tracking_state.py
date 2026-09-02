@@ -192,10 +192,11 @@ class TrackingStateService:
         warnings = []
         project_path = self._base.parent.parent  # tracking/ → .novelai/ → project root
         
-        # 1. 正文多但设定少
-        chapters_dir = project_path / "chapters"
+        # 1. 正文多但设定少（章数问索引：glob 目录会把认不出编号的文件也算成一章）
+        from app.novel_services import chapter_utils
+
         world_bible_dir = project_path / ".novelai" / "world_bible"
-        chapter_count = len(list(chapters_dir.glob("chapter_*.md"))) if chapters_dir.exists() else 0
+        chapter_count = chapter_utils.total_chapters(project_path)
         setting_count = len(list(world_bible_dir.rglob("*.json"))) if world_bible_dir.exists() else 0
         if chapter_count > 10 and setting_count < 3:
             warnings.append(f"正文 {chapter_count} 章但设定文件仅 {setting_count} 个，建议补充角色/世界观设定")

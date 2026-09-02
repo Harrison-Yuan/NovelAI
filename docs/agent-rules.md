@@ -146,8 +146,9 @@ L1 工作台保留最近轮次的完整 tool_call/result → 滑出轮次交 Fla
 - `approval_required`：为真时执行前需用户确认
 - `skill`：能力包归属（`core` / `knowledge` / `web`），由 loader 按目录标注
 
-`mutate` 类工具（`write_file`、`edit_file`、`json_edit`、`update_story_state`、
-`submit_job`）默认 `risk_level=medium`。
+`mutate` 类工具中 `write_file`、`edit_file`、`json_edit`、`update_story_state`、`submit_job`
+默认 `risk_level=medium`；`create_chapter`、`create_goal`、`update_goal` 显式声明为 `low`
+（建一章不覆盖任何已有内容，编号是单调新发的）。
 
 > 历史上的 `app/tools/permissions.py`（`WorkerRole` 工具白名单）是 Supervisor 架构残留，
 > 长期零 importer，已随多子图遗产一并删除。工具可见性现在的唯一事实源是

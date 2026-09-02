@@ -36,6 +36,13 @@
 - 访问门面：`app/novel_services/chapter_utils`（读）；底层 `app/services/chapter/`
   的 `chapter_identity` / `chapter_manifest` / `chapter_index`
 - 门面不提供"登记/更新章节"的函数：派生数据读时现算，写一次就多一份会漂移的真相
+- **新建章节只有一个入口**：`ChapterStore.create()`（HTTP `POST /projects/chapters/create`、
+  agent 工具 `create_chapter` 都是它的薄封装）。发号、按标题投影文件名、进顺序表，三件事一起做
+- **`write_file` / `edit_file` 有闸门**（`file_tools._chapter_write_gate`）：`chapters/` 下
+  `chapter_*.md` 若①解析不出合法编号，或②要凭空写一章未登记的编号 → 拒写并报错。
+  曾经它静默接受 `chapter_00000.md`（编号从 1 起）并回报成功，那篇 3299 字的正文因此对
+  列表/检索/L1/图谱永久隐身。这类文件由 `ChapterIndex.problems()["unresolved"]` 报出，
+  打开作品时在日志里给一次（不静默，也不按请求刷屏）
 
 ## 二、L1 章节索引（派生，可选）
 

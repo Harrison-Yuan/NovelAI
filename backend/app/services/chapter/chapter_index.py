@@ -35,6 +35,7 @@ from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
     CHAPTERS_DIR_NAME,
     CHAPTER_FILE_GLOB,
+    MIN_CHAPTER_NO,
     chapter_no_from_file_name,
     display_file_name,
     format_id,
@@ -119,6 +120,22 @@ def clear_memo(project_path: Optional[Path] = None) -> int:
         return len(keys)
 
 
+# 已经告过警的"认不出编号"文件（绝对路径）。扫描挂在每次读路径上，不去重的话
+# 一个来历不明的文件会让日志按请求刷同一条告警 —— 刷屏的告警等于没有告警。
+# 这里只压日志：这些文件名照样从 _scan 返回、照样进 problems()，一条都不少报。
+_warned_unresolved: set = set()
+
+
+def _first_sighting(path: Path) -> bool:
+    """这个文件是否第一次被报告（进程内）。True = 该打这条日志。"""
+    key = str(path)
+    with _memo_lock:
+        if key in _warned_unresolved:
+            return False
+        _warned_unresolved.add(key)
+        return True
+
+
 class ChapterIndex:
     """按 chapters.json 的顺序，把磁盘上的章节文件呈现为一组带元数据的条目。"""
 
@@ -129,16 +146,21 @@ class ChapterIndex:
 
     # ==================== 扫描 ====================
 
-    def _scan(self) -> Tuple[Dict[int, Path], Dict[int, List[str]]]:
-        """扫描章节目录 -> ({chapter_no: 路径}, {chapter_no: [重复文件名]})
+    def _scan(self) -> Tuple[Dict[int, Path], Dict[int, List[str]], List[str]]:
+        """扫描章节目录 -> ({chapter_no: 路径}, {chapter_no: [重复文件名]}, [名字像章节却认不出的文件])
 
         编号唯一是硬前提：同一个 chapter_no 出现两个文件（例如手工复制了一份）
         会让 L1/版本目录的归属变成随机事，必须当场报出来而不是按 glob 顺序挑一个。
+
+        第三个返回值不是噪音：`chapter_00000.md`、`chapter_notes.md` 这种名字被 glob 抓到、
+        又解析不出编号的文件，会静默停在所有读路径之外 —— 内容写了但哪儿都看不见。
+        跳过它是对的（不能凭猜给它一个身份），但必须让调用方有机会报出来。
         """
         paths: Dict[int, Path] = {}
         conflicts: Dict[int, List[str]] = {}
+        unresolved: List[str] = []
         if not self.chapters_dir.is_dir():
-            return paths, conflicts
+            return paths, conflicts, unresolved
 
         # 排序后再扫：撞号时留下的那个必须是确定的，不能取决于文件系统的返回顺序
         for ch_file in sorted(self.chapters_dir.glob(CHAPTER_FILE_GLOB)):
@@ -146,7 +168,15 @@ class ChapterIndex:
                 continue
             no = chapter_no_from_file_name(ch_file.name)
             if no is None:
-                logger.warning(f"⚠️ 章节文件名解析不出编号，已跳过: {ch_file.name}")
+                unresolved.append(ch_file.name)
+                if _first_sighting(ch_file):
+                    logger.warning(
+                        f"⚠️ {ch_file.name} 名字像章节但解析不出编号"
+                        f"（chapter_ 后面必须是 >= {MIN_CHAPTER_NO} 的整数），已跳过："
+                        f"这一篇在章节列表/检索/L1/图谱里全都看不见。"
+                        f"要留住它的内容就用 create_chapter 重建（编号由 chapters.json 发放），"
+                        f"它本就不是章节就换个不以 chapter_ 开头的名字"
+                    )
                 continue
             if no in paths:
                 conflicts.setdefault(no, [paths[no].name]).append(ch_file.name)
@@ -157,7 +187,7 @@ class ChapterIndex:
                 continue
             paths[no] = ch_file
 
-        return paths, conflicts
+        return paths, conflicts, unresolved
 
     def _meta(self, path: Path, size: int, mtime_ns: int) -> Tuple[Optional[str], int]:
         """带指纹校验地取 (H1 标题, 字数)。"""
@@ -201,7 +231,7 @@ class ChapterIndex:
         磁盘上有、清单里没登记的会追加在末尾并标记 registered=False ——
         用户真实写出来的内容绝不能不显示，而丢失的文件必须显式报告而非擅自删登记。
         """
-        paths, _ = self._scan()
+        paths, _, _ = self._scan()
         nos = self.manifest.chapter_nos()
         orders = self._order_map(paths, nos)
         registered_nos = set(nos)
@@ -243,7 +273,7 @@ class ChapterIndex:
         """按身份取章。只 glob + 读这一章，不为查一章把全书读一遍。"""
         if not is_valid_chapter_no(chapter_no):
             return None
-        paths, _ = self._scan()
+        paths, _, _ = self._scan()
         path = paths.get(chapter_no)
         if path is None:
             return None
@@ -262,7 +292,7 @@ class ChapterIndex:
         return self.by_no(no) if no else None
 
     def total(self) -> int:
-        paths, _ = self._scan()
+        paths, _, _ = self._scan()
         return len(paths)
 
     def chapter_nos(self) -> List[int]:
@@ -271,14 +301,17 @@ class ChapterIndex:
     # ==================== 一致性与维护 ====================
 
     def problems(self) -> Dict:
-        """一次性把所有对不上的地方报齐：ghost / orphan / conflicts / drift。"""
-        paths, conflicts = self._scan()
+        """一次性把所有对不上的地方报齐：ghost / orphan / conflicts / drift / unresolved。"""
+        paths, conflicts, unresolved = self._scan()
         nos = self.manifest.chapter_nos()
         listed = self.entries()
         return {
             "ghost": sorted(set(nos) - set(paths)),  # 清单有、文件无
             "orphan": sorted(set(paths) - set(nos)),  # 文件有、清单无
             "conflicts": conflicts,  # 同一编号多个文件
+            # 名字像章节（chapters/chapter_*.md）却认不出编号：它不在上面任何一类里，
+            # 因为它连身份都没有，等于对全系统隐身。没有这一项，这类文件只能靠日志被发现。
+            "unresolved": unresolved,
             "drift": [
                 {
                     "chapter_no": e.chapter_no,
@@ -294,8 +327,9 @@ class ChapterIndex:
         """把磁盘上未登记的章节正式纳入顺序表（追加到末尾）。
 
         只补不删：文件暂时读不到不等于用户删了它，自动删登记会连带打乱顺序。
+        unresolved 不在补齐范围内 —— 它们没有编号，补进去就是伪造身份。
         """
-        paths, _ = self._scan()
+        paths, _, _ = self._scan()
         return self.manifest.reconcile(paths.keys())
 
     def repair_projections(self, dry_run: bool = True) -> List[Dict]:

@@ -164,6 +164,14 @@ class ProjectContext:
                     logger.warning(f"⚠️ 清单里有 {len(problems['ghost'])} 章找不到文件: {problems['ghost'][:10]}")
                 if problems["conflicts"]:
                     logger.warning(f"⚠️ 同一章节编号存在多个文件: {problems['conflicts']}")
+                if problems["unresolved"]:
+                    # 比 ghost 更糟：ghost 至少还在清单里，这类文件连身份都没有，
+                    # 列表/检索/L1/图谱全看不见，作者以为写完了其实没写。必须在打开时就报出来。
+                    logger.warning(
+                        f"⚠️ {len(problems['unresolved'])} 个文件名字像章节但解析不出编号，"
+                        f"内容对整个应用不可见: {problems['unresolved'][:5]}。"
+                        f"要保留请用 create_chapter 重建（编号由 chapters.json 发放）"
+                    )
                 if problems["drift"]:
                     logger.info(
                         f"ℹ️ {len(problems['drift'])} 章文件名与标题不符（可修复），"

@@ -129,7 +129,7 @@ def reconcile_chapters(project_path: Path) -> Dict:
 
 
 def chapter_problems(project_path: Path) -> Dict:
-    """ghost / orphan / conflicts / drift 一次性报齐"""
+    """ghost / orphan / conflicts / drift / unresolved 一次性报齐"""
     return _index(project_path).problems()
 
 

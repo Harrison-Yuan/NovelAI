@@ -1,6 +1,6 @@
 # NovelAI — AI 网文创作引擎：深度架构解析
 
-**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 26 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
+**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
 > **文档状态**：v2.0 / 2026-08-29。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
@@ -38,11 +38,11 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 ### 1.2 工具的选取原则
 
-对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 26 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
+对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 27 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
 
 | skill | 数量 | 位置 | 职责 |
 |-------|------|------|------|
-| `core` | 16 | `app/tools/atomic/` | 文件读写、检索、目标、任务、故事状态 |
+| `core` | 17 | `app/tools/atomic/` | 文件读写、建章、检索、目标、任务、故事状态 |
 | `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、索引状态、正文检索、结构分析、反向导入、扫榜 |
 | `web` | 2 | `app/tools/web/` | 外部信息获取 |
 
@@ -54,13 +54,13 @@ category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，�
 | category | 数量 | 源码注释 |
 |----------|------|---------|
 | `read` | 9 | 只读查询，可随意并行 |
-| `mutate` | 7 | 修改数据，需审批 |
+| `mutate` | 8 | 修改数据，需审批 |
 | `inspect` | 7 | 检查/预览，安全但耗时 |
 | `search` | 2 | 搜索（`search_chapters` 正文关键词 + `web_search` 联网） |
 | `interact` | 1 | 人机交互（需用户确认的请求）→ 只有 `task_done` |
 | `run` | 0 | 启动流程，高风险——**当前无工具使用** |
 
-值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 7 个 mutate 工具的
+值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 8 个 mutate 工具的
 `approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。更关键的是
 **全库没有任何代码读取 `approval_required`**（`grep -rn approval app` 只命中字段声明与文案），
 因此它目前既不是开关也不产生拦截——见 §8.2 N8。
@@ -70,8 +70,8 @@ category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，�
 ```
 core/read      read_file  glob  grep  query_job  read_goal
                read_story_state  read_chapter_version_diff  sequential_thinking
-core/mutate    write_file  edit_file  json_edit  create_goal  update_goal
-               submit_job  update_story_state
+core/mutate    write_file  edit_file  create_chapter  json_edit  create_goal
+               update_goal  submit_job  update_story_state
 core/interact  task_done
 knowledge/read      search_chapters
 knowledge/inspect   index_status  extract_chapter_l1  analyze_structure  deslop_chapter
@@ -86,14 +86,15 @@ web/search     web_search
 一次典型创作任务的工具使用路径：
 
 ```
-轮 1: read_file(L1_202) + read_file(L1_203) + read_file(chapter_00203.md, tail)
+轮 1: read_file(L1_202) + read_file(chapter_00202.md, tail) + read_story_state()
          ↓ 并行发出（asyncio.gather），3 个操作一轮完成
-轮 2: write_file(chapter_00203.md) + extract_chapter_l1(203)
-         ↓ 写后立即提取，写入+入索引一轮完成
-轮 3: task_done()   ← 主出口；若需用户拍板，直接把问题写进本轮回答文本
+轮 2: create_chapter(标题, 正文) → 回传 chapter_id 与路径
+         ↓ 新章必须发号（编号、文件名投影、顺序位置都在 chapters.json 那一侧）；
+           改已有章才用 write_file / edit_file，写正文同时自动调度 L1 提取
+轮 3: deslop_chapter(chapter_00203) → task_done()   ← 主出口；若需用户拍板，直接把问题写进本轮回答文本
 ```
 
-这就是最短路径原则的落地。工具数从 8 涨到 26 的增量（goal、job、story_state、版本差分、结构分析、索引状态）都是**新增能力面**，不是在旧工具上加参数——判断标准见 §7.3。
+这就是最短路径原则的落地。工具数从 8 涨到 27 的增量（goal、job、story_state、版本差分、结构分析、索引状态、建章）都是**新增能力面**，不是在旧工具上加参数——判断标准见 §7.3。
 
 ---
 
@@ -244,7 +245,7 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 - 移除无信息量的装饰（emoji、表格格式、反例示例）
 - **保留全部关键约束**：5 位零填充、edit 唯一匹配、extract 后禁止 read_file、标题格式
 
-> 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 26 个工具的
+> 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 27 个工具的
 > `tool_descriptions`）。压缩原则不变，长度数字不可再引用——需要时用真实请求测量。
 
 ### 3.3 工具结果透传：只做超大内容兜底截断
@@ -685,7 +686,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 
 我们选择了**手动实现工具循环**——`for round in range(20): stream = llm.stream_chat_with_tools(...)` ——每一行代码都是可控的。
 
-### 7.3 工具数从 8 到 26：判据变了吗
+### 7.3 工具数从 8 到 27：判据变了吗
 
 没变，变的是要覆盖的能力面。旧文档说"8 个已经是完整的语义基元"，这句话在当时只做了文件读写
 和检索的 Agent 上成立；一旦要接知识库、图谱、市场扫榜、后台任务，8 个就不再是完备基元。
@@ -695,6 +696,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 1. **必须是新的能力面，不是旧工具加参数**。`read_chapter_version_diff` 与 `read_file` 都能
    "看到内容"，但前者要访问版本库、要算 diff、结果要给 UI 的 DiffViewer 消费——塞进 `read_file`
    会让一个 read 工具长出两种截然不同的失败模式。
+   `create_chapter` 同理：给 `write_file` 加一个 `is_new_chapter` 参数，等于把"发号"这件事
+   留在调用方手里——它照样能写出 `chapter_00000.md` 这种索引认不出的孤儿文件。
 2. **副作用与审批边界要单独可声明**。`Tool` 上有 `risk_level` / `approval_required`，把
    `web_fetch` 拆成独立工具，才能只对这一个工具声明审批（目前只有它置 `True`），而不是给所有
    read 类工具加开关。注意：这条判据是"可声明"，审批**尚未真正生效**（§8.2 N8）。
@@ -702,7 +705,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
    两个可选参数，二选一且优先前者；`read_story_state` 只有 `limit`。工具规模上涨时，
    Schema 的 token 成本主要来自参数而非工具名。
 
-代价也确实涨上去了：tool schemas 每轮都要随请求发送，26 个工具的 Schema 比 8 个时大得多。
+代价也确实涨上去了：tool schemas 每轮都要随请求发送，27 个工具的 Schema 比 8 个时大得多。
 缓解手段是前缀缓存（§2.3 的消息顺序与 §3.1 的静态前缀）+ skill 开关（`tool_schemas.py:29-30`
 用 `skill_mgr.is_tool_enabled(tool.name)` 过滤，只暴露启用能力包内的工具），而不是回头砍工具。
 

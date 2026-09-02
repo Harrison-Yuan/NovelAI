@@ -17,6 +17,7 @@ from app.tools.atomic.file_tools import (
     read_file_tool,
     write_file_tool,
     edit_file_tool,
+    create_chapter_tool,
 )
 from app.tools.atomic.task_done_tool import task_done_tool
 
@@ -26,5 +27,6 @@ __all__ = [
     "read_file_tool",
     "write_file_tool",
     "edit_file_tool",
+    "create_chapter_tool",
     "task_done_tool",
 ]

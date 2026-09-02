@@ -247,11 +247,12 @@ async def get_index_stats(project_path: str = Query(..., description="项目根�
         # 验证项目路径
         path = _validate_project_path(project_path)
         
-        # 统计总章节数
-        chapters_dir = path / "chapters"
-        total_chapters = 0
-        if chapters_dir.exists():
-            total_chapters = len(list(chapters_dir.glob("chapter_*.md")))
+        # 统计总章节数：问索引，不要自己 glob 目录 ——
+        # glob("chapter_*.md") 会把"名字像章节但认不出编号"的文件算进来（它统计的是文件数），
+        # 于是侧栏显示的章数比列表、检索、L1 看到的多一章，覆盖率也跟着失真。
+        from app.novel_services import chapter_utils
+
+        total_chapters = chapter_utils.total_chapters(path)
         
         # 初始化存储类
         l1_store = L1IndexStore(str(path))

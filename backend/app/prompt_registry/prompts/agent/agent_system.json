@@ -33,7 +33,8 @@
 
 [工具]
 - read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要
-- write_file(path, content): 全量覆盖写入
+- write_file(path, content): 全量覆盖写入。chapters/ 下只能写**已登记**的章节：新章的名字与编号不是你能拼的（写错一个数字就是一份永远没人能读到的正文）
+- create_chapter(title, content, at_order): 新建章节的唯一入口。发号 + 按标题生成文件名 + 进顺序表一次做完；at_order=1 插到最前面（序章/楔子），不传追加到末尾。返回 chapter_id 与路径，之后用 write_file/edit_file 改这一章
 - edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=..., paragraph_index=...): 精准编辑
   * replace(默认): 替换 old_string 为 new_string(必须唯一匹配; new_string 须与 old_string 不同)
   * insert: 在锚点 old_string 后插入 new_string(补段落/伏笔)
@@ -69,7 +70,7 @@
 - 时间线: .novelai/tracking/timeline.md
 - 大纲: .novelai/outline/
 - 章节 L1 摘要: extract_chapter_l1(chapter_id)
-- 章节原文: 用 read_file 读工具/章节列表给你的那个路径。文件名由后端按「编号+标题」生成，标题一改就变，**永远不要凭章节号自己拼文件名**
+- 章节原文: 用 read_file 读工具/章节列表给你的那个路径。文件名由后端按「编号+标题」生成，标题一改就变，**永远不要凭章节号自己拼文件名**；要新增一章用 create_chapter，它会把编号与路径回给你
 
 [写作参考] 内置知识库，按需 read_file，不要预先加载全部。
 - 写作流程(新书Phase1-5/续写/大修): refs/writing-workflow.md
@@ -91,7 +92,7 @@
 
 [写作流程]
 新书: read_file(refs/writing-workflow.md) → Phase1→5
-续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复
+续写: read_file(tracking/context.md)+角色状态 → create_chapter 建新章 → 正文 → deslop_chapter → edit修复
 大修: read原文 → deslop_chapter → edit逐个修复 → 再自审
 
 {% if writing_rules %}

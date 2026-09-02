@@ -41,6 +41,8 @@ async def _chapter_audit(task, payload: Dict[str, Any]) -> Dict[str, Any]:
         raise RuntimeError("章节目录不存在")
 
     min_words = int(payload.get("min_words", 200))
+    # 这里刻意直接走磁盘而不是 ChapterIndex：盘点 job 的职责就是报出盘上的原始状态，
+    # 连"名字像章节但认不出编号"的文件也要被数到（索引会静默跳过它，那正是本 job 该发现的）
     files = sorted(chapters_dir.glob("chapter_*.md"))
     total = len(files)
     if total == 0:
