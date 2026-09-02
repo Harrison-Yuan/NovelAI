@@ -83,12 +83,13 @@ class L1EntityVectorStore:
 
         self.project_path = project_path
 
-        # 存储路径：与整章索引同目录，独立文件。
+        # 存储目录用 paths.py 的常量，不在这里重拼 USER_DATA_DIR：重拼一次就会出现
+        # "常量指向 A、实际写到 B"的双线（BM25 当年就是这么废掉的）。
         # 必须按作品分文件：chapter_id 只在单部作品内唯一（每部的编号都从 1 开始），
         # 共用一份库会让两本书的 chapter_00001 互相覆盖。
-        from app.core.settings import USER_DATA_DIR
+        from app.core.paths import FAISS_INDEX_DIR
         self.work_scope = resolve_work_scope(project_path)
-        data_dir = Path(USER_DATA_DIR) / "index" / "faiss"
+        data_dir = Path(FAISS_INDEX_DIR)
         data_dir.mkdir(parents=True, exist_ok=True)
 
         self.db_path = data_dir / f"l1_entities_{self.work_scope}.db"

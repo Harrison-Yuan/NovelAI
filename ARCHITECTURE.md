@@ -682,7 +682,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N10 | 越风模板导入链路未闭合 | `POST /outline/import-yuewen-template` 已注册并写入 DB `outlines` 表；但模板列表页 `OutlineTemplates.tsx` 读的是 `LocalTemplateService`（静态 `app/data/outline_templates.json`），导入结果不出现在任何列表 | 待产品决策（列表是否合并 DB 来源），本轮只登记不实现 |
 | N11 | `story_state_tools.py` 三处以 `fail(..., error_code=...)` 调用，而 `base.fail` 的形参名是 `code` —— 命中即抛 `TypeError` 而非返回 `ToolResult` | 实跑：`fail('x', error_code='PROJECT_CLOSED')` → `TypeError: fail() got an unexpected keyword argument 'error_code'`；修复后两个工具在未打开项目/缺参时正确返回 `PROJECT_CLOSED`、`INVALID_INPUT` | **已修复**：三处改为 `fail(msg, ErrorCode.X)` 并导入 `ErrorCode`。同类风险见 `docs/backend-guardrails.md` §三条最容易犯的文档错误 |
 | N12 | `file_tools.py` 的项目守卫仍返回裸 `ToolResult(success=False, error=...)`，未带 `error_code`（5 处） | `file_tools.py:112/160/227/390/789` | 待修复：应统一为 `fail(msg, ErrorCode.PROJECT_CLOSED)`，否则 LLM 拿不到可判错的 `error_code` |
-| N13 | 全局索引路径来源不统一：`paths.py` 定义了 `FAISS_INDEX_DIR` 但只有 `ensure_all_dirs()` 使用，实际服务从 `USER_DATA_DIR` 重拼 `index/faiss` | `paths.py:14` vs `l1_entity_vector_store.py:91` | 待收敛：让服务复用 `paths.py` 常量。详见 `docs/data-sources.md` §十一。（原并列的两处零调用方死通道已删除：整章向量索引 `faiss_local_search.py` + `vector_reader.py`，关键词检索 `bm25_search.py`） |
+| N13 | 全局索引路径来源不统一：`paths.py` 定义了 `FAISS_INDEX_DIR` 但只有 `ensure_all_dirs()` 使用，实际服务从 `USER_DATA_DIR` 重拼 `index/faiss` | `paths.py:14` vs `l1_entity_vector_store.py:91` | **已收敛**：`l1_entity_vector_store` 改为复用 `FAISS_INDEX_DIR`；`paths.py` 同时删掉 8 个零消费者的索引/缓存目录常量（角色/世界观/关系/大纲索引、三类缓存、logs），只剩 `FAISS_INDEX_DIR` 与 `PROJECTS_ROOT`。详见 `docs/data-sources.md` §十一。（原并列的两处零调用方死通道已删除：整章向量索引 `faiss_local_search.py` + `vector_reader.py`，关键词检索 `bm25_search.py`） |
 
 
 ---

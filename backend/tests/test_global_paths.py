@@ -1,0 +1,100 @@
+"""全局路径常量的契约：声明了就得有人用，用了就得复用常量。
+
+`app/core/paths.py` 曾挂着 10 个常量，其中 8 个只有 `ensure_all_dirs()` 读过：
+每次启动凭空 mkdir 一堆空目录，没有任何代码往里写一个字节。BM25 更糟 ——
+常量指着一个目录，服务自己重拼成进程相对路径 `./data/bm25`。
+
+两者的共同点是"路径要么声明了没人用，要么被拼了两遍"。所以这里锁三件事：
+1. 每个模块级常量都要有 paths.py 之外的消费者
+2. 用全局索引目录的服务必须复用常量（不能自己从 USER_DATA_DIR 重拼）
+3. 第 2 条的反面：全仓不允许再出现第二处 `USER_DATA_DIR + "index"` 的拼法
+"""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+import app.core.paths as paths
+
+PATHS_FILE = Path(paths.__file__).resolve()
+# backend/app/core/paths.py → backend/
+BACKEND_ROOT = PATHS_FILE.parents[2]
+SCAN_ROOTS = ("app", "tests")
+
+
+def _module_level_constants():
+    """模块级大写常量名。用 AST 而不是 dir()，避免把 import 进来的名字算进来。"""
+    tree = ast.parse(PATHS_FILE.read_text(encoding="utf-8"))
+    names = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id.isupper():
+                    names.append(target.id)
+    return names
+
+
+def _source_files():
+    """paths.py 之外的所有后端源码：paths.py 自己不算消费者。
+
+    带上"确实扫到东西"的断言：扫描根算错会让这两个测试变成永真，
+    而永真的守卫测试比没有测试更糟。
+    """
+    files = [
+        file
+        for sub in SCAN_ROOTS
+        for file in (BACKEND_ROOT / sub).rglob("*.py")
+        if file.resolve() != PATHS_FILE
+    ]
+    assert len(files) > 100, f"扫描范围不对：{BACKEND_ROOT} 下只找到 {len(files)} 个源文件"
+    return files
+
+
+def test_every_path_constant_has_a_consumer():
+    """零消费者的常量不是"预留"，是每次启动多建一个空目录的负担"""
+    constants = _module_level_constants()
+    assert constants, "解析不到模块级常量，测试本身需要重写"
+
+    consumed = set()
+    for file in _source_files():
+        text = file.read_text(encoding="utf-8")
+        consumed.update(name for name in constants if name in text)
+
+    orphans = sorted(set(constants) - consumed)
+    assert not orphans, (
+        f"app/core/paths.py 里这些常量全仓无人使用，只被 ensure_all_dirs() 凭空 mkdir：{orphans}"
+    )
+
+
+def test_nobody_respells_the_global_index_dir():
+    """路径只允许拼一次。第二处拼法就是"常量说 A、代码写 B"的开始。"""
+    # 本文件必然写着它禁止的写法，扫描时要跳过自己
+    here = Path(__file__).resolve()
+    respell = re.compile(r"USER_DATA_DIR[^\n]*[\"']index[\"']")
+    offenders = []
+    for file in _source_files():
+        if file.resolve() == here:
+            continue
+        text = file.read_text(encoding="utf-8")
+        if any(respell.search(line) for line in text.splitlines()):
+            offenders.append(str(file.relative_to(BACKEND_ROOT)))
+
+    assert not offenders, (
+        f"这些文件绕开 FAISS_INDEX_DIR 自己拼了全局索引目录：{sorted(offenders)}"
+    )
+
+
+def test_l1_store_writes_into_declared_faiss_dir(tmp_path):
+    """唯一使用全局索引目录的服务，落点必须就是常量指的那个目录"""
+    pytest.importorskip("faiss")
+    from app.core.paths import FAISS_INDEX_DIR
+    from app.services.search.l1_entity_vector_store import L1EntityVectorStore
+
+    store = L1EntityVectorStore(tmp_path)
+
+    assert store.db_path.parent == Path(FAISS_INDEX_DIR)
+    assert store.index_path.parent == Path(FAISS_INDEX_DIR)
+    # 按作品分片：不同作品不能落到同一个文件上互相覆盖
+    assert store.db_path.name != "l1_entities.db"

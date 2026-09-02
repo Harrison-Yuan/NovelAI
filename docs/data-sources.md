@@ -163,18 +163,26 @@ HTTP：`app/api/endpoints/agent_results.py`
 - 决定哪些工具进入本轮 tool schema，消费方在
   `app/langgraph_agent/tool_schemas.py` 与 `tool_runner.py`
 
-## 十一、向量与全文索引（派生，可选，全局用户目录）
+## 十一、向量索引（派生，可选，全局用户目录）
 
 ```
-{USER_DATA_DIR}/index/faiss/     # FAISS HNSW 索引（只有 L1 实体库这一份）
-{USER_DATA_DIR}/index/faiss/l1_entities.db       # L1 实体向量元数据
+{USER_DATA_DIR}/index/faiss/                      # FAISS HNSW 索引（只有 L1 实体库这一份）
+{USER_DATA_DIR}/index/faiss/l1_entities_<work>.{db,index}
 ```
 
-- 常量定义：`app/core/paths.py`（`FAISS_INDEX_DIR` / …，仅 `ensure_all_dirs()` 使用）
-- 实现：`app/services/search/l1_entity_vector_store.py`
-  —— 它从 `USER_DATA_DIR` 重新拼 `index/faiss`，**未复用 `paths.py` 常量**
+- 常量定义：`app/core/paths.py::FAISS_INDEX_DIR` —— 这是该目录的唯一路径来源
+- 实现：`app/services/search/l1_entity_vector_store.py` **直接复用上述常量**
+  （以前它自己从 `USER_DATA_DIR` 重拼一遍，等于"常量指 A、实际写 B"的双线，已收敛）
+- 文件按作品分片：分片键来自 `search_common.resolve_work_scope()`（`work_id`，
+  缺失时退化为项目路径短哈希）。章节编号每部作品都从 1 开始，不分片会互相覆盖
 - 消费工具：`search_entities_events`、`search`
 - **索引不可用时降级**，不阻断主流程
+
+> `paths.py` 现在只剩 `FAISS_INDEX_DIR` 与 `PROJECTS_ROOT` 两个常量。原先并列的
+> `CHARACTER_INDEX_DIR` / `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` /
+> `OUTLINE_INDEX_DIR` / `CACHE_DIR` / `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR` /
+> `LOG_DIR` 全仓零消费者，只在启动时凭空 mkdir 空目录，已删除——角色、设定、大纲、
+> 索引一律落在作品自己的 `.novelai/` 下（见 §十三），全局用户目录里不另建一套。
 
 > 注意一：曾有第二套"整章正文 FAISS 向量索引"（`faiss_local_search.py` + `vector_reader.py`），
 > 唯一写入方法 `add_or_update_content` 全仓零调用方 —— 索引永远是空的，读通道却注册成 agent 工具
