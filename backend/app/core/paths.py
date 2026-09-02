@@ -13,9 +13,6 @@ from app.core.settings import USER_DATA_DIR
 # Faiss 索引
 FAISS_INDEX_DIR = os.path.join(USER_DATA_DIR, "index", "faiss")
 
-# BM25 索引
-BM25_INDEX_DIR = os.path.join(USER_DATA_DIR, "index", "bm25")
-
 # 角色索引
 CHARACTER_INDEX_DIR = os.path.join(USER_DATA_DIR, "index", "characters")
 
@@ -55,7 +52,6 @@ def ensure_all_dirs():
     """确保所有目录存在"""
     dirs = [
         FAISS_INDEX_DIR,
-        BM25_INDEX_DIR,
         CHARACTER_INDEX_DIR,
         WORLDBUILDING_INDEX_DIR,
         RELATIONSHIP_INDEX_DIR,

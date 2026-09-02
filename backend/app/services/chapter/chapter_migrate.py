@@ -16,7 +16,7 @@
 - 文件名：按 f(chapter_no, H1) 重写成投影
 - L1 索引：文件名恰好等于 format_id(chapter_no) 的**保留**（省掉一次 LLM 重提），
   其余删除。判留不留的依据是"重命名后还能不能被按身份找到"，不是"看起来像不像"
-- Kuzu / faiss / bm25 / Ln / l2_* / registry：一律删除，下次建索引时重建
+- Kuzu / faiss / Ln / l2_* / registry：一律删除，下次建索引时重建
 
 不做兼容读：迁完之后系统里只剩一种章节身份，读不到旧格式的分支一律不留。
 """
@@ -39,7 +39,6 @@ from app.services.chapter.chapter_identity import (
     MIN_CHAPTER_NO,
     display_file_name,
     format_id,
-    is_valid_chapter_no,
 )
 from app.services.chapter.chapter_manifest import ChapterManifest
 from app.services.chapter.chapter_text import extract_title

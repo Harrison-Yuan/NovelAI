@@ -170,7 +170,7 @@ HTTP：`app/api/endpoints/agent_results.py`
 {USER_DATA_DIR}/index/faiss/l1_entities.db       # L1 实体向量元数据
 ```
 
-- 常量定义：`app/core/paths.py`（`FAISS_INDEX_DIR` / `BM25_INDEX_DIR` / …，仅 `ensure_all_dirs()` 使用）
+- 常量定义：`app/core/paths.py`（`FAISS_INDEX_DIR` / …，仅 `ensure_all_dirs()` 使用）
 - 实现：`app/services/search/l1_entity_vector_store.py`
   —— 它从 `USER_DATA_DIR` 重新拼 `index/faiss`，**未复用 `paths.py` 常量**
 - 消费工具：`search_entities_events`、`search`
@@ -181,8 +181,10 @@ HTTP：`app/api/endpoints/agent_results.py`
 > `search_chapters_semantic`，每次搜索都静默降级。两套都已删除；章节正文检索改成显式关键词匹配
 > （`novel_services/query/chapter_search.py`，工具名 `search_chapters`）。
 > 因此 `{USER_DATA_DIR}/index/faiss/vector_index.db` 若还在，是那次删除留下的孤儿文件，可直接删。
-> 注意二：`app/services/search/bm25_search.py` 目前**仍是零 importer**，且它的默认落盘目录是
-> 进程相对路径 `./data/bm25`，与 `paths.py::BM25_INDEX_DIR` 不一致——恢复 BM25 前先统一路径来源。
+> 注意二：`app/services/search/bm25_search.py`（BM25 关键词检索）全仓零 importer，且默认落盘目录
+> 写成进程相对路径 `./data/bm25`，跟着启动位置漂移 —— 已删除。章节正文检索只有
+> `search_chapters`（关键词全文匹配）一条路，不再并存两套关键词检索。
+> 因此 `rank-bm25` / `jieba` 两个依赖一并去掉（jieba 的唯一消费方就是 BM25 分词）。
 
 ## 十二、知识图谱（派生，可选）
 
