@@ -12,14 +12,17 @@
 import sys
 from pathlib import Path
 from loguru import logger
-from app.core.settings import ENV, DEBUG
+from app.core.paths import LOG_DIR
+from app.core.settings import ENV
 
 # 移除默认的 handler
 logger.remove()
 
-# 日志目录
-LOG_DIR = Path("logs")
-LOG_DIR.mkdir(exist_ok=True)
+# 日志目录由 app/core/paths.py 统一给出（{USER_DATA_DIR}/logs），这里只负责建出来。
+# 以前是本模块自己 Path("logs")：跟着进程 CWD 漂移，桌面端从哪儿启动日志就落在哪儿，
+# 跑一次测试还会往 backend/logs 追加一份。
+_LOG_DIR = Path(LOG_DIR)
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # 日志格式
 CONSOLE_FORMAT = (
@@ -77,7 +80,7 @@ def setup_logging():
     
     # 2. 文件输出 - 普通日志（带轮转）
     logger.add(
-        LOG_DIR / "app_{time:YYYY-MM-DD}.log",
+        _LOG_DIR / "app_{time:YYYY-MM-DD}.log",
         format=FILE_FORMAT,
         level="INFO",
         rotation="00:00",      # 每天午夜轮转
@@ -90,7 +93,7 @@ def setup_logging():
     
     # 3. 错误日志 - 单独文件
     logger.add(
-        LOG_DIR / "error_{time:YYYY-MM-DD}.log",
+        _LOG_DIR / "error_{time:YYYY-MM-DD}.log",
         format=FILE_FORMAT,
         level="ERROR",
         rotation="100 MB",     # 100MB 轮转
@@ -103,7 +106,7 @@ def setup_logging():
     
     # 4. 导入日志 - 单独文件（用于调试导入接口）
     logger.add(
-        LOG_DIR / "import_{time:YYYY-MM-DD}.log",
+        _LOG_DIR / "import_{time:YYYY-MM-DD}.log",
         format=FILE_FORMAT,
         level="DEBUG",
         filter=lambda record: "import" in record["name"].lower() or "📤" in record["message"] or "💾" in record["message"] or "🚀" in record["message"],
@@ -115,7 +118,7 @@ def setup_logging():
     # 5. JSON 格式日志 - 用于日志分析工具
     if ENV == "production":
         logger.add(
-            LOG_DIR / "app_json_{time:YYYY-MM-DD}.log",
+            _LOG_DIR / "app_json_{time:YYYY-MM-DD}.log",
             format=JSON_FORMAT,
             level="INFO",
             rotation="00:00",

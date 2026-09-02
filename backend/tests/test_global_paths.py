@@ -4,10 +4,12 @@
 每次启动凭空 mkdir 一堆空目录，没有任何代码往里写一个字节。BM25 更糟 ——
 常量指着一个目录，服务自己重拼成进程相对路径 `./data/bm25`。
 
-两者的共同点是"路径要么声明了没人用，要么被拼了两遍"。所以这里锁三件事：
+两者的共同点是"路径要么声明了没人用，要么被拼了两遍、要么跟着 CWD 漂"。
+所以这里锁四件事：
 1. 每个模块级常量都要有 paths.py 之外的消费者
 2. 用全局索引目录的服务必须复用常量（不能自己从 USER_DATA_DIR 重拼）
-3. 第 2 条的反面：全仓不允许再出现第二处 `USER_DATA_DIR + "index"` 的拼法
+3. 全仓不允许出现第二处 `USER_DATA_DIR + "index"` 的拼法
+4. 全局路径常量不允许是进程相对路径；日志必须落在 USER_DATA_DIR 下
 """
 
 import ast
@@ -84,6 +86,53 @@ def test_nobody_respells_the_global_index_dir():
     assert not offenders, (
         f"这些文件绕开 FAISS_INDEX_DIR 自己拼了全局索引目录：{sorted(offenders)}"
     )
+
+
+def test_log_dir_lives_under_user_data_dir():
+    """日志必须落在用户数据目录下，不能跟着进程 CWD 走。
+
+    Path("logs") 意味着"从哪儿启动就写到哪儿"：桌面端由 Electron 决定 CWD，
+    跑一次测试也会往 backend/logs 追加一份，240 个日志文件就是这么攒出来的。
+    """
+    from app.core.settings import USER_DATA_DIR
+
+    assert Path(paths.LOG_DIR).is_absolute()
+    assert Path(paths.LOG_DIR).parent == Path(USER_DATA_DIR)
+
+
+def test_no_global_artifact_uses_a_cwd_relative_path():
+    """全局产物禁止写进程相对路径：BM25（./data/bm25）和日志（./logs）都栽过。
+
+    只看模块级 *_DIR / *_ROOT / *_PATH 常量的赋值：落在项目目录下的相对名字
+    （比如迁移时删的 cache/）是合法的，不该被这条规则误伤。
+    """
+    offenders = []
+    for file in _source_files():
+        tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(file))
+        for node in tree.body:
+            if not isinstance(node, ast.Assign):
+                continue
+            for target in node.targets:
+                if not (isinstance(target, ast.Name) and target.id.isupper()):
+                    continue
+                if not target.id.endswith(("_DIR", "_ROOT", "_PATH")):
+                    continue
+                if _is_relative_root(node.value):
+                    offenders.append(f"{file.relative_to(BACKEND_ROOT)}:{node.lineno} {target.id}")
+
+    assert not offenders, f"这些全局路径常量是进程相对的：{sorted(offenders)}"
+
+
+def _is_relative_root(value: ast.expr) -> bool:
+    """常量赋值是不是"从 CWD 起算"的写法"""
+    if isinstance(value, ast.Constant):
+        return isinstance(value.value, str) and not value.value.startswith(("/", "~"))
+    if isinstance(value, ast.Call):
+        first = value.args[0] if value.args else None
+        # Path("logs") / os.path.join("data", "bm25")：首参是字面量就是相对的
+        if isinstance(first, ast.Constant):
+            return isinstance(first.value, str) and not first.value.startswith(("/", "~"))
+    return False
 
 
 def test_l1_store_writes_into_declared_faiss_dir(tmp_path):

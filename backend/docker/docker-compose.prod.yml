@@ -162,6 +162,9 @@ services:
       # 从环境变量或 .env.prod 加载其他配置
       - AINOVEL_SECRET_KEY=${AINOVEL_SECRET_KEY}
       - AINOVEL_DEBUG=false
+      # 后端把日志写到 {USER_DATA_DIR}/logs。容器里固定 USER_DATA_DIR=/app，
+      # 日志就落在下面挂载的 /app/logs（不这么设会跟着 WORKDIR 漂移）
+      - USER_DATA_DIR=/app
     volumes:
       - ./backend/logs:/app/logs
       - /etc/localtime:/etc/localtime:ro

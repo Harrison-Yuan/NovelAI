@@ -178,11 +178,12 @@ HTTP：`app/api/endpoints/agent_results.py`
 - 消费工具：`search_entities_events`、`search`
 - **索引不可用时降级**，不阻断主流程
 
-> `paths.py` 现在只剩 `FAISS_INDEX_DIR` 与 `PROJECTS_ROOT` 两个常量。原先并列的
-> `CHARACTER_INDEX_DIR` / `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` /
-> `OUTLINE_INDEX_DIR` / `CACHE_DIR` / `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR` /
-> `LOG_DIR` 全仓零消费者，只在启动时凭空 mkdir 空目录，已删除——角色、设定、大纲、
-> 索引一律落在作品自己的 `.novelai/` 下（见 §十三），全局用户目录里不另建一套。
+> `paths.py` 现在只有 `FAISS_INDEX_DIR` / `LOG_DIR` / `PROJECTS_ROOT` 三个常量，且每个都有真实
+> 消费者（守卫见 `tests/test_global_paths.py`）。原先并列的 `CHARACTER_INDEX_DIR` /
+> `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` / `OUTLINE_INDEX_DIR` / `CACHE_DIR` /
+> `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR` 全仓零消费者，只在启动时凭空 mkdir 空目录，
+> 已删除——角色、设定、大纲、索引一律落在作品自己的 `.novelai/` 下（见 §十三），
+> 全局用户目录里不另建一套。
 
 > 注意一：曾有第二套"整章正文 FAISS 向量索引"（`faiss_local_search.py` + `vector_reader.py`），
 > 唯一写入方法 `add_or_update_content` 全仓零调用方 —— 索引永远是空的，读通道却注册成 agent 工具
@@ -230,6 +231,22 @@ HTTP：`app/api/endpoints/agent_results.py`
 - ❌ 章节内容存储
 - ❌ 索引数据存储
 - ❌ Agent 会话状态（已由事件流承载）
+
+## 十五、运行日志（诊断产物）
+
+```
+{USER_DATA_DIR}/logs/app_{date}.log       # INFO，每天轮转、留 30 天、旧的压成 zip
+{USER_DATA_DIR}/logs/error_{date}.log     # ERROR，100MB 轮转、留 90 天
+{USER_DATA_DIR}/logs/import_{date}.log    # 导入链路 DEBUG，10MB 轮转、留 7 天
+{USER_DATA_DIR}/logs/app_json_{date}.log  # 仅 production，serialize=True
+```
+
+- 目录常量：`app/core/paths.py::LOG_DIR`；唯一写入方 `app/core/logging_config.py::setup_logging`
+- **不是事实源**：删掉不影响任何数据，Agent 行为的事实源是 §六 的会话事件流
+- 以前 `logging_config` 自己写 `Path("logs")`（进程相对）：从哪儿启动就落在哪儿。
+  实测后果是 `backend/logs/` 攒了 239 个文件约 48MB——因为每次跑测试都往里追加一份。
+- 容器部署要显式设 `USER_DATA_DIR`（`docker/docker-compose.prod.yml` 里设成 `/app`，
+  日志才落在挂载的 `/app/logs`）
 
 ---
 
