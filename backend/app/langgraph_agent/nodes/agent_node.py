@@ -149,11 +149,11 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要\n"
         "- write_file(path, content): 全量覆盖写入\n"
         "- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)\n"
-        "- glob(pattern, path): 按模式查找文件。文件名用5位零填充: `chapter_00195*`\n"
+        "- glob(pattern, path): 按模式查找文件（不要凭章节号猜章节文件名，文件名由后端生成且会变）\n"
         "- grep(pattern, glob_pattern): 文本搜索\n"
         "- search(query): 语义搜索角色/事件/世界观\n"
-        "- extract_chapter_l1(chapter_order): 提取章节 L1 摘要\n"
-        "- deslop_chapter(chapter_order): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
+        "- extract_chapter_l1(chapter_id): 提取章节 L1 摘要\n"
+        "- deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
         "- scan_market(...): 扫榜分析市场趋势\n"
         "- write_short_story(...): 触发短篇写作流程\n"
@@ -246,13 +246,22 @@ def _trunc(s: str, n: int) -> str:
 
 
 def _get_written_chapter_files(tool_calls_log: list) -> list:
-    """从工具调用日志中提取本轮写入/编辑过的章节文件（相对路径，去重）"""
+    """从工具调用日志中提取本轮写入/编辑过的章节文件（相对路径，去重）
+
+    判据用 chapter_identity.chapter_no_from_path（父目录必须是 chapters/ 且文件名
+    能反解出编号），不再用 `"chapters/chapter_" in fp` 这种字符串包含——后者会把
+    `mychapters/chapter_x.md`、`chapters/chapter_backup/…` 也当成章节去校验。
+    """
+    from app.services.chapter.chapter_identity import chapter_no_from_path
+
     files = []
     for tc in tool_calls_log:
         if tc.get("name") not in ("write_file", "edit_file"):
             continue
         fp = tc.get("args", {}).get("file_path", "")
-        if "chapters/chapter_" in fp and fp not in files:
+        if not fp or chapter_no_from_path(fp) is None:
+            continue
+        if fp not in files:
             files.append(fp)
     return files
 
@@ -277,6 +286,61 @@ def _verify_chapter_files(files: list) -> list:
         if not resolved.exists() or not resolved.read_text(encoding="utf-8").strip():
             missing.append(fp)
     return missing
+
+
+def _read_written_body(tool_args: dict) -> str:
+    """本轮工具"写了哪一段正文"—— write_file 直接给 content，
+    edit_file 给的是 old_string/new_string，取新串。
+
+    审计与格式护栏都吃这个值。以前只取 content，于是 edit_file 的局部改写
+    永远走不进质量闭环——而改稿恰恰是 AI 味最容易被留下的地方。
+    """
+    return tool_args.get("content") or tool_args.get("new_string") or ""
+
+
+async def _on_chapter_written(chapter_no: int) -> None:
+    """章节写完之后：通知前端刷新 + 更新追踪文件（零 LLM 调用）。
+
+    一切以 chapter_no 为入口，标题/字数/位置全部现读现算。旧实现在这里用
+    `Path(fp).stem` 当章节标识推给前端、再用正则从文件名里抠一个数字当"第几章"
+    写进追踪文件——推给前端的不是身份，写进文件的既不是编号也不是真实顺序。
+    """
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_identity import format_id
+    from app.services.project.project_context import project_context
+    from app.langgraph_agent.tracking_state import get_tracker
+
+    entry = chapter_utils.get_chapter(project_context.get_project_path(), chapter_no) \
+        if project_context.get_project_path() else None
+    if entry is None:
+        logger.warning(f"⚠️ 章节 {format_id(chapter_no)} 写盘后未在清单里，跳过追踪更新")
+        return
+
+    await push_content(
+        "",
+        actions=[{
+            "type": "chapter_saved",
+            "chapter_id": entry.chapter_id,
+            "chapter_no": str(entry.chapter_no),
+        }],
+    )
+    logger.info(f"📡 SSE 推送章节写入: {entry.chapter_id}（第{entry.order}章）")
+
+    pp = project_context.get_project_path()
+    if not pp:
+        return
+    tracker = get_tracker(pp)
+    tracker.update_context(
+        chapter_no=chapter_no,
+        summary=f"已写入（{entry.word_count}字）",
+        recent_ops=f"[Agent写入] {entry.chapter_id}",
+    )
+    tracker.append_timeline(
+        chapter_no=chapter_no,
+        chapter_title=entry.title,
+        word_count=entry.word_count,
+        core_event=f"[Agent写入] {entry.chapter_id}",
+    )
 
 
 def _build_tool_reflection(tool_name: str, error_text: str) -> str:
@@ -932,79 +996,47 @@ async def agent_node(state: AgentState, runtime,
                     if tool_name in ("write_file", "edit_file") and not isinstance(result, Exception):
                         if not result_text.startswith("错误:"):  # _execute_tool 成功返回非"错误:"开头
                             fp = tool_args.get("file_path", "")
-                            if "chapters/chapter_" in fp:
+                            from app.services.chapter.chapter_identity import (
+                                chapter_no_from_path,
+                            )
+
+                            chapter_no = chapter_no_from_path(fp)
+                            if chapter_no is not None:
                                 if tool_name == "write_file":
                                     _wrote_chapter = True
-                                    # 🔥 SSE 推送 + 追踪文件更新
-                                    try:
-                                        from pathlib import Path
-                                        ch_id = Path(fp).stem if fp else ""
+                                await _on_chapter_written(chapter_no)
+
+                                written = _read_written_body(tool_args)
+                                if written and not written.strip().split("\n")[0].lstrip().startswith("#"):
+                                    round_injections.append({
+                                        "role": "user",
+                                        "content": f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。",
+                                    })
+
+                                # 🔥 质量闭环：自动审计已写入的章节正文
+                                try:
+                                    from app.services.project.project_context import project_context
+                                    from app.services.quality import audit_text, record_debt
+
+                                    audit = await audit_text(
+                                        written,
+                                        llm_provider=llm,
+                                        skip_logical=(tool_calls_made % 3 != 0),  # 每3次工具调用做1次LLM逻辑检查
+                                    )
+                                    if not audit.passed and audit.high_issues:
+                                        # 有高风险问题 → 推送警告 + 记录债务
                                         await push_content(
-                                            "",
-                                            actions=[{"type": "chapter_saved", "chapter_id": ch_id}]
+                                            f"🔍 质量审计: {audit.summary}",
                                         )
-                                        logger.info(f"📡 SSE 推送章节写入: {ch_id}")
-
-                                        # 🔥 更新项目追踪文件（P0：零 LLM 调用）
-                                        from app.langgraph_agent.tracking_state import get_tracker
-                                        from app.services.project.project_context import project_context
-                                        pp = project_context.get_project_path()
-                                        if pp:
-                                            tracker = get_tracker(pp)
-                                            # 从写入内容提取元数据
-                                            written_content = tool_args.get("content", "")
-                                            title_line = written_content.strip().split('\n')[0] if written_content else ""
-                                            title = title_line.lstrip('#').strip() if title_line.startswith('#') else Path(fp).stem
-                                            word_count = len(written_content.strip())
-                                            # 提取章节序号
-                                            import re
-                                            m = re.search(r'chapter_0*(\d+)', str(fp))
-                                            ch_order = int(m.group(1)) if m else 0
-                                            # 更新上下文
-                                            tracker.update_context(
-                                                chapter_title=title,
-                                                chapter_file=fp,
-                                                summary=f"第{ch_order}章已写入（{word_count}字）",
-                                            )
-                                            # 追加时间线
-                                            tracker.append_timeline(
-                                                chapter_order=ch_order,
-                                                chapter_title=title,
-                                                word_count=word_count,
-                                                core_event=f"[Agent写入] 第{ch_order}章",
-                                            )
-                                            logger.info(f"📝 追踪文件已更新: {ch_id}")
-                                    except Exception as e:
-                                        logger.error(f"❌ SSE/追踪更新失败: {e}")
-                                written = tool_args.get("content", "")
-                                if written:
-                                    first_line = written.strip().split('\n')[0] if '\n' in written else written.strip()
-                                    if not first_line.startswith('#'):
-                                        round_injections.append({
-                                            "role": "user",
-                                            "content": f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。",
-                                        })
-
-                                    # 🔥 质量闭环：自动审计已写入的章节正文
-                                    try:
-                                        from app.services.quality import audit_text, decide_repair, record_debt
-                                        audit = await audit_text(
-                                            written,
-                                            llm_provider=llm,
-                                            skip_logical=(tool_calls_made % 3 != 0),  # 每3次工具调用做1次LLM逻辑检查
-                                        )
-                                        if not audit.passed and audit.high_issues:
-                                            # 有高风险问题 → 推送警告 + 记录债务
+                                        debt_project = project_context.get_project_path()
+                                        for issue in audit.high_issues[:3]:
                                             await push_content(
-                                                f"🔍 质量审计: {audit.summary}",
+                                                f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
                                             )
-                                            for issue in audit.high_issues[:3]:
-                                                await push_content(
-                                                    f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
-                                                )
-                                                record_debt(ch_order, issue)
-                                    except Exception as e:
-                                        logger.debug(f"质量审计失败: {e}")
+                                            if debt_project:
+                                                record_debt(debt_project, chapter_no, issue)
+                                except Exception as e:
+                                    logger.debug(f"质量审计失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
                     content_preview = ""

@@ -191,9 +191,12 @@ def is_watching() -> bool:
 
 async def _on_fs_observed_bookkeep(project: str, changes: list) -> None:
     """章节变化 → 自动记账（复用既有 schedule_auto_update，L1 一次提取多处消费）"""
+    from app.services.chapter.chapter_identity import chapter_no_from_path
+
     for c in changes:
         rel = c.get("path", "")
-        if not (rel.startswith("chapters/") and rel.endswith(".md")):
+        chapter_no = chapter_no_from_path(rel)
+        if chapter_no is None:
             continue
         if c.get("op") == "deleted":
             continue
@@ -204,7 +207,7 @@ async def _on_fs_observed_bookkeep(project: str, changes: list) -> None:
         try:
             from app.novel_services.data.story_state import schedule_auto_update
 
-            schedule_auto_update(Path(project), rel, content)
+            schedule_auto_update(Path(project), chapter_no, content)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"⚠️ 章节自动记账调度失败: {e}")
 

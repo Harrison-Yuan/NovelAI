@@ -27,6 +27,7 @@ from typing import List, Optional
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
+    CHAPTERS_DIR_NAME,
     display_file_name,
     format_id,
     is_valid_chapter_no,
@@ -36,8 +37,6 @@ from app.services.chapter.chapter_manifest import ChapterManifest
 from app.services.chapter.chapter_text import extract_title, render, replace_title
 
 logger = get_logger(__name__)
-
-CHAPTERS_DIR_NAME = "chapters"
 
 
 class ChapterNotFound(KeyError):

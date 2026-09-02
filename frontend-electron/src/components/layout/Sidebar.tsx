@@ -112,6 +112,7 @@ export function Sidebar() {
     deleteChapter,
     renameChapter,
     lastOpenedProjectPath,
+    dirtyChapterIds,
   } = useNovelStore()
   // 🔥 宽度不再由父组件传值：根元素读布局容器上的 --sidebar-w（Resizer 拖动时直接改它）
   const rootRef = useRef<HTMLDivElement>(null)
@@ -497,7 +498,9 @@ export function Sidebar() {
                     ) : (
                         <span className="truncate text-sm">{chapter.title}</span>
                     )}
-                    {chapter.pending && (
+                    {/* 未落盘的编辑：真源是 store 的脏账目。此前读的是 chapter.pending，
+                        而那个字段从头到尾没人写过，标记永远不亮 */}
+                    {dirtyChapterIds[chapter.id] && (
                       <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
                     )}
                   </div>

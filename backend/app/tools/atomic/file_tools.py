@@ -21,15 +21,40 @@ logger = get_logger(__name__)
 def _chapter_no_of(resolved: Path) -> Optional[int]:
     """是章节文件就返回它的 chapter_no，否则返回 None。
 
-    判据是"位于 chapters/ 下的 chapter_NNNNN[_标题].md"，靠文件名反解身份，
-    不再用 `"chapters/chapter_" in str(path)` 这种字符串包含 —— 后者对
-    `mychapters/chapter_x.md`、`chapters/chapter_backup/` 都会误判。
+    判据全系统只有一处实现（chapter_identity.chapter_no_from_path）：
+    "直接位于 chapters/ 下的 chapter_NNNNN[_标题].md"。
     """
-    from app.services.chapter.chapter_identity import chapter_no_from_file_name
+    from app.services.chapter.chapter_identity import chapter_no_from_path
 
-    if resolved.parent.name != "chapters":
-        return None
-    return chapter_no_from_file_name(resolved.name)
+    return chapter_no_from_path(resolved)
+
+
+def _chapter_identity_fields(chapter_no: Optional[int]) -> dict:
+    """工具出参里的章节身份字段（非章节文件返回空 dict）。
+
+    以前 write_file / edit_file 的成功出参只有 file_path，模型下一步要么拿路径、
+    要么自己从文件名里数编号去调 extract_chapter_l1 —— 那正是"路径当身份"的源头。
+    写完直接回传规范 id，模型就不必再做任何一次换算。
+    """
+    if chapter_no is None:
+        return {}
+    from app.services.chapter.chapter_identity import format_id
+
+    return {"chapter_id": format_id(chapter_no), "chapter_no": chapter_no}
+
+
+def _is_l1_index_file(resolved: Path, project_path: Path) -> bool:
+    """是不是 L1 索引文件（派生工件）。
+
+    判据是"落在本书的 l1_index 目录下"，不是路径字符串里含不含某个片段 ——
+    后者在项目根路径本身带那段文字时会误判，而且目录一改这里就静默失效。
+    """
+    if resolved.suffix != ".json":
+        return False
+    from app.services.summary.storage_config import StorageConfig
+
+    l1_dir = StorageConfig.get_l1_index_dir(project_path, create=False).resolve()
+    return resolved.parent == l1_dir
 
 
 def _register_chapter(project_path: Path, resolved: Path, chapter_no: int) -> None:
@@ -298,10 +323,23 @@ async def _read_file_fn(
 
         # 对章节文件自动提取元数据
         extra = {}
-        if "chapters/chapter_" in str(resolved):
+        # 判据与写入侧同一个：位于 chapters/ 下且文件名能反解出编号。
+        # 原先用 `"chapters/chapter_" in str(resolved)`，会把 mychapters/chapter_x.md、
+        # chapters/chapter_backup/… 也算成章节，给非章节文件加段落号、注入假标题。
+        chapter_no = _chapter_no_of(resolved)
+        if chapter_no is not None:
+            from app.novel_services import chapter_utils
+            from app.services.chapter.chapter_identity import format_id
+            from app.services.chapter.chapter_text import count_words
+
+            entry = chapter_utils.get_chapter(project_path, chapter_no)
             title_match = re.match(r'^#\s+(.+)$', content.strip())
+            extra["chapter_id"] = format_id(chapter_no)
+            extra["chapter_no"] = chapter_no
+            # order 现算：它是"这本现在第几章"，不是身份，删过章就和编号不相等
+            extra["display_order"] = entry.order if entry else None
             extra["title"] = title_match.group(1).strip() if title_match else "(无标题)"
-            extra["word_count"] = len(content)
+            extra["word_count"] = count_words(content)
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
 
@@ -327,7 +365,7 @@ async def _read_file_fn(
                 pass
 
         # 对 L1 索引文件：解析 JSON，提取可读摘要
-        if ".novelai/indexes/l1_index/" in str(resolved) and resolved.suffix == ".json":
+        if _is_l1_index_file(resolved, project_path):
             try:
                 parsed = json.loads(content)
                 extra["l1_data"] = parsed
@@ -436,10 +474,12 @@ async def _write_file_fn(
         content = _strip_paragraph_markers(content)
 
         # 🔥 编辑差异基准（对齐 harness meta.diffs）：写盘前的原文，用于计算 unified diff
-        before = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
+        existed = resolved.exists()
+        before = resolved.read_text(encoding="utf-8") if existed else ""
 
         # 🔥 章节身份：一次解析，备份键名 / 顺序表登记 / 记账判据共用
         chapter_no = _chapter_no_of(resolved)
+        from app.services.chapter.chapter_text import count_words
 
         # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
         if resolved.exists() and chapter_no is not None:
@@ -470,12 +510,9 @@ async def _write_file_fn(
 
         # 🔥 自动记账：章节写入后后台调度（fire-and-forget，不阻塞写入）
         try:
-            from app.novel_services.data.story_state import schedule_auto_update
-            schedule_auto_update(
-                project_path,
-                str(resolved.relative_to(project_path)),
-                content,
-            )
+            if chapter_no is not None:
+                from app.novel_services.data.story_state import schedule_auto_update
+                schedule_auto_update(project_path, chapter_no, content)
         except Exception as e:
             logger.warning(f"⚠️ 自动记账调度失败（不影响写入）: {e}")
 
@@ -497,8 +534,10 @@ async def _write_file_fn(
             data={
                 "file_path": str(resolved.relative_to(project_path)),
                 "size": len(content),
+                "word_count": count_words(content),
                 "mode": mode,
-                "action": "update" if mode == "replace" and resolved.exists() else "create_or_append",
+                "action": "update" if existed else "create",
+                **_chapter_identity_fields(chapter_no),
             },
             message=f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）",
             metadata=meta,
@@ -748,11 +787,7 @@ async def _apply_edit(
     try:
         if chapter_no is not None:
             from app.novel_services.data.story_state import schedule_auto_update
-            schedule_auto_update(
-                project_path,
-                str(resolved.relative_to(project_path)),
-                new_content,
-            )
+            schedule_auto_update(project_path, chapter_no, new_content)
     except Exception as e:
         logger.warning(f"⚠️ 自动记账调度失败（不影响编辑）: {e}")
 
@@ -776,6 +811,7 @@ async def _apply_edit(
             "old_size": len(original_content),
             "new_size": len(new_content),
             "applied": applied,
+            **_chapter_identity_fields(chapter_no),
         },
         message=msg,
         metadata=meta,

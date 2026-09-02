@@ -189,28 +189,32 @@ def _scan_ai_patterns(text: str) -> Dict[str, Any]:
 
 async def deslop_chapter(
     chapter_id: Optional[str] = None,
-    chapter_order: Optional[int] = None,
+    chapter_no: Optional[int] = None,
     text: Optional[str] = None,
     **kwargs
 ) -> ToolResult:
     """对章节文本进行 AI 味自检
 
     Args:
-        chapter_id: 章节 ID（如 chapter_00001），与 chapter_order 二选一
-        chapter_order: 章节序号（如 201），优先使用
+        chapter_id: 规范章节标识（chapter_00055），与 chapter_no 二选一
+        chapter_no: 章节编号（正整数），与 chapter_id 二选一
         text: 直接传入文本（如果提供，跳过文件读取）
         **kwargs: 其他参数
 
     Returns:
         ToolResult.data = {
+            "chapter_id": 检测对象是哪一章（提供了 text 时为 None）,
             "scan_result": {issues, summary, total_issues, severity_counts},
             "text_length": int,
             "pass": bool  # 是否通过自检
         }
+
+    入参不再接受 chapter_order：它随插章/删章漂移，同一份报告会挂到别的章节上。
     """
     try:
         target_text = text
-        
+        checked_chapter_id: Optional[str] = None
+
         if not target_text:
             # 需要从文件读取
             from app.services.project.project_context import project_context
@@ -222,27 +226,25 @@ async def deslop_chapter(
                     success=False, error="未打开项目", error_code=ErrorCode.PROJECT_CLOSED
                 )
 
-            if chapter_order is not None:
-                chapter = chapter_utils.get_chapter_by_order(project_path, chapter_order)
-            elif chapter_id:
+            if chapter_id:
                 chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+                ref = chapter_id
+            elif chapter_no is not None:
+                chapter = chapter_utils.get_chapter(project_path, chapter_no)
+                ref = f"chapter_no={chapter_no}"
             else:
                 return ToolResult(
                     success=False,
-                    error="必须提供 chapter_order 或 chapter_id 之一",
+                    error="必须提供 chapter_id（形如 chapter_00055）、chapter_no（整数）或 text 之一",
                     error_code=ErrorCode.INVALID_INPUT,
                 )
 
             if not chapter:
-                ref = (
-                    f"order={chapter_order}"
-                    if chapter_order is not None
-                    else f"id={chapter_id}"
-                )
                 return ToolResult(
                     success=False, error=f"章节不存在: {ref}", error_code=ErrorCode.NOT_FOUND
                 )
 
+            checked_chapter_id = chapter.chapter_id
             target_text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
             if not target_text:
                 return ToolResult(
@@ -258,10 +260,12 @@ async def deslop_chapter(
         # ─── 构建报告 ───
         lines = [
             f"## 🕵️ AI 味自检报告",
-            f"- 文本长度: {text_len} 字",
-            f"- 自检结果: {scan_result['summary']}",
-            "",
         ]
+        if checked_chapter_id:
+            lines.append(f"- 检测章节: {checked_chapter_id}")
+        lines.append(f"- 文本长度: {text_len} 字")
+        lines.append(f"- 自检结果: {scan_result['summary']}")
+        lines.append("")
         if scan_result["issues"]:
             lines.append("### 发现的问题")
             for issue in scan_result["issues"]:
@@ -279,6 +283,7 @@ async def deslop_chapter(
         return ToolResult(
             success=True,
             data={
+                "chapter_id": checked_chapter_id,
                 "scan_result": scan_result,
                 "text_length": text_len,
                 "pass": scan_result["total_issues"] == 0,
@@ -301,10 +306,14 @@ deslop_chapter_tool = Tool(
     ),
     category=ToolCategory.INSPECT,
     parameters=[
-        ToolParameter(name="chapter_order", type=ParameterType.INTEGER,
-                      description="章节序号（如 55），与 chapter_id 二选一，优先使用", required=False),
         ToolParameter(name="chapter_id", type=ParameterType.STRING,
-                      description="章节 ID（如 chapter_00055），与 chapter_order 二选一", required=False),
+                      description="规范章节标识（形如 chapter_00055，5 位零填充）。"
+                                  "从 index_status / 章节列表 / 其它工具返回里取，不要自己拼。",
+                      required=False),
+        ToolParameter(name="chapter_no", type=ParameterType.INTEGER,
+                      description="章节编号（正整数，与 chapter_id 同一个身份的另一种写法），"
+                                  "与 chapter_id 二选一",
+                      required=False),
         ToolParameter(name="text", type=ParameterType.STRING,
                       description="直接传入待检测文本（提供时跳过文件读取）", required=False),
     ],

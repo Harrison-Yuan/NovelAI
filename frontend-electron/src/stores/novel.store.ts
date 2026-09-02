@@ -10,12 +10,14 @@ export interface Chapter {
   // 展示一律用 order + title，绝不从 id 里解析任何信息
   id: string
   title: string
-  content: string
+  // 正文按需加载：/chapters 列表只有元数据，正文要 /chapter 单章取。
+  // 所以这里区分"没加载"（undefined）和"加载过且为空"（''）——
+  // 一律塞 '' 会让"刷新列表"看起来像"这一章被清空了"。
+  content?: string
   order: number
   wordCount: number
-  updatedAt: string
-  pending?: boolean  // 是否待同步
-  mentionedCharacters?: Array<{ id: string; name: string }>  // 提及的角色列表
+  // 最后修改时间：已加载章节取后端派生的文件 mtime，本地未保存的编辑取标脏那一刻
+  updatedAt?: string
 }
 
 // 作品接口（本地项目）
@@ -312,28 +314,44 @@ export const useNovelStore = create<NovelState>()(
             const response = await projectApi.getChapters()
 
             if (response.success && response.chapters) {
-              const chapters: Chapter[] = response.chapters.map((ch: any) => ({
-                id: ch.id,
-                title: ch.title,
-                content: ch.content || '',
-                order: ch.order,
-                wordCount: ch.word_count || 0,
-                updatedAt: ch.updated_at || new Date().toISOString(),
-                pending: false,
-              }))
-
               set((state) => {
                 if (!state.currentNovel) return state
+                // 列表接口只返回元数据，不带正文。以前这里给每章塞一个 content:''，
+                // 于是"agent 存了一章 → 前端刷新列表"就把所有已加载章节的正文抹平；
+                // 若那一章正脏着，下一次自动保存就把整章写成空文档。刷新只许改元数据。
+                const loaded = new Map(state.currentNovel.chapters.map((ch) => [ch.id, ch]))
+                const chapters: Chapter[] = response.chapters.map((ch: any) => {
+                  const known = loaded.get(ch.id)
+                  return {
+                    id: ch.id,
+                    title: ch.title,
+                    content: known?.content,
+                    order: ch.order,
+                    wordCount: ch.word_count || 0,
+                    updatedAt: ch.updated_at,
+                  }
+                })
+                const active = state.currentChapter
+                const activeFresh = active
+                  ? chapters.find((ch) => ch.id === active.id)
+                  : undefined
+
                 return {
                   currentNovel: {
                     ...state.currentNovel,
                     chapters,
                     total_words: chapters.reduce((sum, c) => sum + c.wordCount, 0),
-                  }
+                  },
+                  // 激活章节同步元数据（标题/顺序/字数在 agent 那边可能已经变了），
+                  // 正文一律保留本地那一份——编辑器显示的就是它，换掉等于丢掉未保存的输入。
+                  currentChapter:
+                    active && activeFresh
+                      ? { ...activeFresh, content: active.content, title: active.title }
+                      : state.currentChapter,
                 }
               })
 
-              console.log('📖 章节列表已刷新:', chapters.length, '个章节')
+              console.log('📖 章节列表已刷新:', response.chapters.length, '个章节')
             }
           } catch (error) {
             console.error('刷新章节列表失败:', error)
@@ -397,6 +415,14 @@ export const useNovelStore = create<NovelState>()(
             return false
           }
 
+          // 正文没加载过就不许保存：/chapters 列表只带元数据，此时 content 是 undefined，
+          // 按空串写下去就是把整章清空。脏标记只可能来自编辑器，正常流程到不了这里，
+          // 真到了说明状态不一致，宁可跳过这轮也不要覆盖用户内容。
+          if (chapter.content === undefined) {
+            console.warn('⚠️ 章节正文未加载，跳过保存:', chapterId)
+            return false
+          }
+
           let content = chapter.content
           if (isEmptyContent(content)) {
             content = ''
@@ -455,11 +481,11 @@ export const useNovelStore = create<NovelState>()(
               const chapter: Chapter = {
                 id: response.chapter.id,
                 title: response.chapter.title,
-                content: response.chapter.content || '',
+                // 新建章节确实是空文档（后端明写 content:""），这里的空是事实不是占位
+                content: response.chapter.content ?? '',
                 order: response.chapter.order,
                 wordCount: response.chapter.word_count || 0,
-                updatedAt: response.chapter.updated_at || new Date().toISOString(),
-                pending: false,
+                updatedAt: response.chapter.updated_at,
               }
 
               set((s) => {
@@ -555,11 +581,11 @@ export const useNovelStore = create<NovelState>()(
                 currentNovel: {
                   ...s.currentNovel,
                   chapters: s.currentNovel.chapters.map((ch) =>
-                    ch.id === chapterId ? { ...ch, title, updatedAt: new Date().toISOString() } : ch
+                    ch.id === chapterId ? { ...ch, title } : ch
                   ),
                 },
                 currentChapter: s.currentChapter?.id === chapterId
-                  ? { ...s.currentChapter, title, updatedAt: new Date().toISOString() }
+                  ? { ...s.currentChapter, title }
                   : s.currentChapter,
               }
             })

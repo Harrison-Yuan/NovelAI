@@ -190,7 +190,6 @@ async def sse_event_generator(
     collected_events = {
         "content": "",
         "logs": [],
-        "metadata": {},
         "reasoning_steps": {},  # round → {round, thought, actions}
         "content_by_round": {},  # round → 该轮正文（阶段回复）拼接
         "tokens_used": 0,
@@ -281,22 +280,9 @@ async def sse_event_generator(
                             "round": step_round,
                             "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
                         })
-                elif event_type == 'log' and event_data:
-                    log_meta = event_data.get("metadata", {})
-                    collected_events["logs"].append({
-                        "id": f"log_{len(collected_events['logs'])}",
-                        "log_type": log_meta.get("log_type", "thought"),
-                        "content": event_data.get("content", ""),
-                        "internal_agent": log_meta.get("internal_agent"),
-                        "tool_name": log_meta.get("tool_name"),
-                        "phase": log_meta.get("phase"),
-                        "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
-                    })
-                elif event_type == 'metadata' and event_data:
-                    metadata = event_data.get("metadata", {})
-                    if "chapter_id" in metadata:
-                        collected_events["metadata"]["chapter_id"] = metadata.get("chapter_id")
-                        collected_events["metadata"]["action"] = metadata.get("action", "update")
+                # 事件类型只有 content / thought / done / error 四种（见 sse/schema.py）。
+                # 这里曾有 'log' 与 'metadata' 两条分支：那两个类型从来没人发，
+                # 收集结果恒为空，却让人以为"章节写入是靠 metadata 事件回传的"。
             except Exception:
                 pass
 
@@ -368,9 +354,6 @@ async def sse_event_generator(
             "cost_rmb": collected_events.get("cost_rmb", 0),
         }
         
-        # 合并已收集的 metadata（如 chapter_id）
-        metadata.update(collected_events["metadata"])
-        
         # 🔥 合并正文到思考步骤：每轮 reply = 该轮阶段回复（思考后的过渡文本）
         steps_map = collected_events["reasoning_steps"]
         for r, text in collected_events["content_by_round"].items():
@@ -413,9 +396,6 @@ async def sse_event_generator(
             "context_estimated": collected_events.get("context_estimated", 0),
             "cost_rmb": collected_events.get("cost_rmb", 0),
         }
-        if "chapter_written" in collected_events:
-            stats_data["chapter_written"] = collected_events["chapter_written"]
-            logger.info(f"📡 包含章节写入: {collected_events['chapter_written']}")
 
         final_event = SSEEventBuilder.content(
             content="",

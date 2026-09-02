@@ -13,7 +13,9 @@ class NovelContext(BaseModel):
     """小说上下文信息"""
     user_id: str = Field(..., description="用户ID（自建账号 Integer 主键的字符串形式）")
     current_chapter: Optional[str] = Field(
-        None, description="当前章节标识 = 章节文件名 stem（如 chapter_00042_龙渊城），非序号"
+        None,
+        description="当前章节标识 = 规范形态 chapter_%05d（如 chapter_00042），"
+                    "不是文件名 stem、也不是第几章",
     )
     current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
     selected_text: Optional[str] = Field(None, description="选中的文本")
@@ -85,7 +87,6 @@ class CoreState(TypedDict, total=False):
     awaiting_input: bool  # 是否等待用户输入
     phase_intent: str  # 前瞻性: "下一步做什么"
     scenario: Optional[str]  # 场景类型
-    chapter_id: Optional[str]  # 当前操作的章节ID
 
     # ==================== 🔥 叙事追踪：情绪张力状态（Writing Rule Engine 驱动）====================
     plot_phase: str              # 剧情阶段: exposition/suppression/crisis/release/aftermath
@@ -233,7 +234,6 @@ def create_initial_state(
             awaiting_input=False,
             phase_intent="",
             scenario=None,
-            chapter_id=None,
 
             # 🔥 叙事追踪：情绪张力状态
             plot_phase="exposition",

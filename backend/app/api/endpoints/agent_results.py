@@ -37,7 +37,9 @@ async def get_result(
         content = materializer.get_result(result_id, session_id)
         
         if content is None:
-            raise HTTPException(status_code=404, detail=f"结果不存在或已过期: {expected_file}")
+            # 不把服务器绝对路径回给客户端：那是环境信息泄露，对前端也没有任何用处
+            logger.warning(f"⚠️ 结果未命中: result_id={result_id}, file={expected_file}")
+            raise HTTPException(status_code=404, detail=f"结果不存在或已过期: {result_id}")
         
         meta = materializer.get_result_meta(result_id, session_id)
         

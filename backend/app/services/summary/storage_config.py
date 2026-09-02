@@ -16,12 +16,14 @@ class StorageConfig:
     # 这样和 project.json、settings.json 等文件在同一个项目目录中
     
     @staticmethod
-    def get_project_storage_dir(project_path: Path) -> Path:
+    def get_project_storage_dir(project_path: Path, create: bool = True) -> Path:
         """
         获取项目的存储目录
         
         Args:
             project_path: 本地项目路径（包含 chapters/ 目录的路径）
+            create: 顺带把目录建出来。只想问路径在哪儿的调用方传 False，
+                    否则"读"操作会留下写的副作用。
             
         Returns:
             项目存储目录路径：{project_path}/.novelai/
@@ -30,38 +32,49 @@ class StorageConfig:
             project_path = Path(project_path)
         
         storage_dir = project_path / ".novelai"
-        storage_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            storage_dir.mkdir(parents=True, exist_ok=True)
         return storage_dir
     
     @staticmethod
-    def get_l1_index_dir(project_path: Path) -> Path:
-        """获取 L1 索引目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        l1_dir = storage_dir / "indexes" / "l1_index"
-        l1_dir.mkdir(parents=True, exist_ok=True)
+    def get_indexes_dir(project_path: Path, create: bool = False) -> Path:
+        """派生索引总目录：{project}/.novelai/indexes
+
+        这一层是"所有可重建产物"的边界：判据只写这一处，
+        谁要拦"直接改派生物"就比这个目录，别各自拼字符串。
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
+        indexes_dir = storage_dir / "indexes"
+        if create:
+            indexes_dir.mkdir(parents=True, exist_ok=True)
+        return indexes_dir
+
+    @staticmethod
+    def get_l1_index_dir(project_path: Path, create: bool = True) -> Path:
+        """获取 L1 索引目录（create=False 只答路径，不落目录）"""
+        l1_dir = StorageConfig.get_indexes_dir(project_path) / "l1_index"
+        if create:
+            l1_dir.mkdir(parents=True, exist_ok=True)
         return l1_dir
-    
+
     @staticmethod
     def get_l2_errors_dir(project_path: Path) -> Path:
         """获取 L2 错误目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        errors_dir = storage_dir / "indexes" / "l2_errors"
+        errors_dir = StorageConfig.get_indexes_dir(project_path) / "l2_errors"
         errors_dir.mkdir(parents=True, exist_ok=True)
         return errors_dir
     
     @staticmethod
     def get_ln_intermediate_dir(project_path: Path) -> Path:
         """获取 Ln 聚合中间过程 MD 数据目录（L1→L2, L2→L3, ...）"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        intermediate_dir = storage_dir / "indexes" / "ln_intermediate"
+        intermediate_dir = StorageConfig.get_indexes_dir(project_path) / "ln_intermediate"
         intermediate_dir.mkdir(parents=True, exist_ok=True)
         return intermediate_dir
     
     @staticmethod
     def get_ln_index_dir(project_path: Path) -> Path:
         """获取 Ln 聚合结果存储目录（L2, L3, ... 最终结果）"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        ln_dir = storage_dir / "indexes" / "ln_index"
+        ln_dir = StorageConfig.get_indexes_dir(project_path) / "ln_index"
         ln_dir.mkdir(parents=True, exist_ok=True)
         return ln_dir
     
@@ -76,9 +89,7 @@ class StorageConfig:
     @staticmethod
     def get_kuzu_graph_dir(project_path: Path) -> Path:
         """获取 Kuzu 图数据库目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        kuzu_dir = storage_dir / "indexes" / "kuzu"  # 新路径：统一到 indexes
-        return kuzu_dir  # 不自动创建，由Kuzu决定
+        return StorageConfig.get_indexes_dir(project_path) / "kuzu"
     
     @staticmethod
     def get_world_bible_dir(project_path: Path) -> Path:
@@ -123,10 +134,7 @@ class StorageConfig:
     @staticmethod
     def get_index_progress_path(project_path: Path) -> Path:
         """获取索引进度文件路径"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        indexes_dir = storage_dir / "indexes"
-        indexes_dir.mkdir(parents=True, exist_ok=True)
-        return indexes_dir / "progress.json"
+        return StorageConfig.get_indexes_dir(project_path, create=True) / "progress.json"
     
     @staticmethod
     def get_cache_dir(project_path: Path) -> Path:

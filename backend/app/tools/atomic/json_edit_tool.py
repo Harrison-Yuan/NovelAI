@@ -2,7 +2,8 @@
 
 对 JSON 结构化数据用 JSONPath 精准修改（view/set/add/remove），
 避免 write_file 全量覆盖导致的格式破坏与字段丢失。
-适用于 L1 索引、世界设定、角色状态等 JSON 数据维护。
+
+派生工件（indexes/ 下一切）与章节清单不在可写范围内，见 _protected_write_reason。
 
 JSONPath 语法（jsonpath-ng 库）：
 - $                   根元素
@@ -11,6 +12,8 @@ JSONPath 语法（jsonpath-ng 库）：
 - ..key               递归查找任意层级 key
 """
 import json
+from pathlib import Path
+from typing import Optional
 
 from app.tools.base import (
     Tool, ToolParameter, ToolResult, ParameterType, ToolCategory,
@@ -21,6 +24,47 @@ from app.tools.atomic.file_tools import _get_project_path, _resolve_safe_path
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+
+def _relative_to(base: Path, target: Path) -> bool:
+    """target 是否落在 base 之下（含 base 自身）"""
+    try:
+        target.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def _protected_write_reason(resolved: Path, project_path: Path) -> Optional[str]:
+    """这个 JSON 不许写？给出不许写的理由；可以写则返回 None。
+
+    三类东西绝不能被工具直接改：
+    - 后端 refs/rules 知识库：_resolve_safe_path 把它当只读白名单放行，
+      但 json_edit 的 set/add/remove 是真写盘 —— 不加这道判据，一次工具调用就能改掉
+      所有作品共用的写作规则，而且改的是安装目录，用户根本不知道去哪儿恢复。
+    - 派生索引（.novelai/indexes/**）：它们由章节正文重新算出来。手改一次就和正文
+      永久不一致，而下一次重建会静默把这次修改吃掉——模型看到"写入成功"，实际什么都没发生。
+    - 章节清单 chapters.json：编号分配与顺序的唯一入口是 ChapterManifest。绕过它写文件
+      能把已用过的 chapter_no 塞回去，"编号永不复用"这条身份前提就破了。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    root = Path(project_path).resolve()
+    if not _relative_to(root, resolved):
+        return "refs/rules 是后端内置知识库，对所有作品共享，工具只能读不能改。"
+
+    indexes_dir = StorageConfig.get_indexes_dir(project_path, create=False).resolve()
+    if _relative_to(indexes_dir, resolved):
+        return (
+            "indexes/ 下是派生索引，只能由正文重新提取生成。"
+            "改内容请改章节正文，改完用 extract_chapter_l1 重建这一章的索引。"
+        )
+    if resolved == StorageConfig.get_chapters_manifest_path(project_path).resolve():
+        return (
+            "chapters.json 是章节顺序与编号分配的唯一入口，"
+            "调整顺序请用 move_chapter，增删章节请用对应工具。"
+        )
+    return None
 
 
 def _parse_jsonpath(expr: str):
@@ -95,6 +139,11 @@ async def _json_edit_fn(
 
     if resolved.suffix != ".json":
         return fail(f"仅支持 JSON 文件: {file_path}", ErrorCode.INVALID_INPUT)
+
+    if operation != "view":
+        blocked = _protected_write_reason(resolved, project_path)
+        if blocked:
+            return fail(f"{file_path} 不允许编辑：{blocked}", ErrorCode.INVALID_INPUT)
 
     try:
         data = _load_json(resolved)
@@ -198,11 +247,12 @@ async def _json_edit_fn(
 json_edit_tool = Tool(
     name="json_edit",
     description=(
-        "精准编辑 JSON 文件（JSONPath 表达式定位）。"
+        "精准编辑作品自己的 JSON 配置文件（JSONPath 表达式定位）。"
         "操作: view（查看）/ set（改值）/ add（加键或数组元素）/ remove（删除）。"
-        "示例: json_edit(operation='set', file_path='.novelai/xxx.json', "
-        "json_path='$.metadata.title', value='\"新标题\"')。"
+        "示例: json_edit(operation='set', file_path='.novelai/config/project.json', "
+        "json_path='$.metadata.genre', value='\"玄幻\"')。"
         "比 write_file 全量覆盖更安全——只改目标字段，不破坏其他结构。"
+        "派生索引（.novelai/indexes/**）与 chapters.json 只可 view，改动了会被拒。"
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,

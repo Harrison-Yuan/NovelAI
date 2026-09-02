@@ -84,7 +84,7 @@ class RepairStrategy(str, Enum):
 class RepairAction:
     """一次修复操作"""
     strategy: RepairStrategy
-    target_chapter_order: int          # 目标章节序号
+    target_chapter_no: int             # 目标章节身份（chapter_no，不是第几章）
     issues: List[QualityIssue]         # 要修复的问题
     patch_content: str = ""            # patch 的内容（仅 PATCH 策略）
     patch_instructions: str = ""       # 修复指令（给 LLM 参考）
@@ -98,7 +98,7 @@ class RepairAction:
 @dataclass
 class QualityDebtItem:
     """单条质量债务"""
-    chapter_order: int
+    chapter_no: int                    # 不可变章节身份
     timestamp: str
     issue_signature: str               # 问题签名
     summary: str                       # 问题描述
@@ -111,10 +111,10 @@ class QualityDebtItem:
 class QualityDebtLedger:
     """质量债务账本"""
     debts: Dict[str, QualityDebtItem] = field(default_factory=dict)
-    """key = f'{chapter_order}:{issue_signature}'"""
+    """key = f'{chapter_no}:{issue_signature}'"""
 
     def add(self, item: QualityDebtItem) -> None:
-        key = f"{item.chapter_order}:{item.issue_signature}"
+        key = f"{item.chapter_no}:{item.issue_signature}"
         if key in self.debts:
             self.debts[key].attempt_count += 1
         else:
@@ -124,10 +124,20 @@ class QualityDebtLedger:
         return [d for d in self.debts.values() if d.attempt_count < 3]
 
     def summary(self) -> str:
+        """待回收债务（注入 system prompt）。
+
+        条目里给的是 chapter_no 的规范形态，不是"第几章"：这段文字会被模型
+        当作下一步动作的依据，而"第 N 章"在删过章的书里指不到它原本那一章。
+        """
+        from app.services.chapter.chapter_identity import format_id
+
         pending = self.get_pending()
         if not pending:
             return ""
         lines = ["## 质量待回收"]
         for d in pending:
-            lines.append(f"- 第{d.chapter_order}章: {d.summary} ({d.severity.value}, 已尝试{d.attempt_count}次)")
+            lines.append(
+                f"- {format_id(d.chapter_no)}: {d.summary} "
+                f"({d.severity.value}, 已尝试{d.attempt_count}次)"
+            )
         return "\n".join(lines)

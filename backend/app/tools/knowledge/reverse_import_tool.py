@@ -35,7 +35,6 @@ async def _scan_existing_chapters(project_path: Path) -> List[Dict[str, Any]]:
             "chapter_id": e.chapter_id,
             "order": e.order,
             "title": e.title,
-            "file_path": str(e.path.relative_to(project_path)),
             "word_count": count_words(chapter_utils.read_chapter(project_path, e.chapter_no) or ""),
         }
         for e in chapter_utils.list_chapters(project_path)
@@ -78,10 +77,15 @@ async def _build_story_state(project_path: Path, all_l1_data: List[Dict]) -> str
 
 
 async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data: List[Dict]) -> str:
-    """从所有 L1 数据重建时间线"""
+    """从所有 L1 数据重建时间线
+
+    表头与 tracking_state._TIMELINE_TEMPLATE 同构（第一列是不可变标识，第二列才是
+    第几章）：这份文件会被回注给模型当"写到哪了"读，只写"第N章"的话，删过章的
+    书里模型根本对不回是哪一章。
+    """
     lines = ["# 时间线（逆向导入）\n"]
-    lines.append("| 章节 | 标题 | 字数 | 核心事件 |")
-    lines.append("|------|------|------|---------|")
+    lines.append("| 章节 | 位置 | 标题 | 字数 | 核心事件 |")
+    lines.append("|------|------|------|------|---------|")
 
     by_no = {d["chapter_no"]: d for d in all_l1_data}
     for ch in chapters:
@@ -92,7 +96,10 @@ async def _build_timeline(project_path: Path, chapters: List[Dict], all_l1_data:
             if events:
                 core_event = events[0].get("summary", "")[:50]
 
-        lines.append(f"| 第{ch['order']}章 | {ch['title']} | {ch['word_count']} | {core_event} |")
+        lines.append(
+            f"| {ch['chapter_id']} | 第{ch['order']}章 | {ch['title']} | "
+            f"{ch['word_count']} | {core_event} |"
+        )
 
     from app.langgraph_agent.tracking_state import get_tracker
     tracker = get_tracker(project_path)
@@ -176,35 +183,46 @@ async def reverse_import(
         
         # Step 5: 更新上下文
         last_ch = chapters[-1]
+        from app.novel_services import chapter_utils
         from app.langgraph_agent.tracking_state import get_tracker
+
         tracker = get_tracker(project_path)
         tracker.update_context(
-            chapter_title=last_ch["title"],
-            chapter_file=last_ch["file_path"],
-            summary=f"已导入 {len(chapters)} 章（第1-第{last_ch['order']}章），共 {sum(c['word_count'] for c in chapters)} 字",
+            chapter_no=last_ch["chapter_no"],
+            summary=(
+                f"已导入 {len(chapters)} 章（写到 {last_ch['chapter_id']}），"
+                f"共 {sum(c['word_count'] for c in chapters)} 字"
+            ),
             recent_ops="逆向导入完成",
         )
-        
+
+        # 下一章给的是"下一个可领的编号"，不是"最后一章的显示位置 + 1"：
+        # 断号书里 order+1 既不是编号也不是有效身份，模型会照着它去拼一个不存在的 chapter_000NN。
+        from app.services.chapter.chapter_identity import format_id
+
+        next_no = chapter_utils.next_chapter_no(project_path)
+        next_id = format_id(next_no)
+
         lines = [
             f"## ✅ 逆向导入完成",
-            f"- 扫描章节: {len(chapters)} 章（第1-第{last_ch['order']}章）",
+            f"- 扫描章节: {len(chapters)} 章（最后一章 {last_ch['chapter_id']}）",
             f"- 总字数: {sum(c['word_count'] for c in chapters)}",
             f"- 账本重建: {state_result}",
             f"- 时间线重建: {time_result}",
             f"- 已 L1 索引: {len(all_l1)}/{len(chapters)} 章",
             "",
-            f"Agent 现在可以从「.novelai/tracking/context.md」读取当前进度，从第{last_ch['order']+1}章开始续写。",
+            f"Agent 现在可以从「.novelai/tracking/context.md」读取当前进度，下一章的章节标识是 {next_id}。",
             f"需要角色状态时参考「.novelai/tracking/character_state.md」，需要伏笔时参考「.novelai/tracking/foreshadowing.md」。",
         ]
-        
+
         return ToolResult(
             success=True,
             data={
                 "total_chapters": len(chapters),
                 "total_words": sum(c['word_count'] for c in chapters),
                 "l1_count": len(all_l1),
-                "range": f"第1-第{last_ch['order']}章",
-                "next_chapter": last_ch["order"] + 1,
+                "last_chapter_id": last_ch["chapter_id"],
+                "next_chapter_id": next_id,
             },
             message="\n".join(lines),
         )

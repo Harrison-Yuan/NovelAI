@@ -7,6 +7,7 @@
 import apiClient from './client'
 import { connectToChatSSE } from './sse.client'
 import type { AnySSEEvent } from '@/types/sse.types'
+import type { MessageMetadata, MessageLog } from '@/types/chat.types'
 
 // ==================== 历史消息类型 ====================
 
@@ -17,26 +18,9 @@ export interface ChatHistoryMessage {
   session_id?: string
   
   // 新版字段（2026 最佳实践）
-  metadata?: {
-    tokens?: number
-    prompt_tokens?: number
-    completion_tokens?: number
-    cache_hit_rate?: number
-    duration?: number
-    file_written?: string
-    chapter_id?: string
-    [key: string]: any
-  }
+  metadata?: MessageMetadata
   
-  logs?: Array<{
-    id: string
-    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change'
-    content: string
-    internal_agent?: string
-    tool_name?: string
-    phase?: string
-    timestamp: string
-  }>
+  logs?: MessageLog[]
   
   debug?: Array<{
     id: string

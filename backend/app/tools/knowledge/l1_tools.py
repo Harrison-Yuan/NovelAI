@@ -23,7 +23,7 @@ def _text_hash(text: str) -> str:
 
 async def extract_chapter_l1(
     chapter_id: Optional[str] = None,
-    chapter_order: Optional[int] = None,
+    chapter_no: Optional[int] = None,
     **kwargs
 ) -> ToolResult:
     """按需提取章节 L1 结构化摘要
@@ -33,14 +33,15 @@ async def extract_chapter_l1(
     并持久化到 .novelai/indexes/l1_index/。
 
     Args:
-        chapter_id: 章节 ID（如 chapter_00001），与 chapter_order 二选一
-        chapter_order: 章节序号（如 1, 201），与 chapter_id 二选一，优先 chapter_order
+        chapter_id: 规范章节标识（chapter_00055），与 chapter_no 二选一
+        chapter_no: 章节编号（正整数，同一身份的另一种形态），与 chapter_id 二选一
         **kwargs: 其他参数
 
     Returns:
         ToolResult.data = {
             "chapter_id": "chapter_00001",
-            "chapter_order": 1,
+            "chapter_no": 1,
+            "display_order": 1,
             "title": "第一章标题",
             "word_count": 3000,
             "event_count": 8,
@@ -51,6 +52,9 @@ async def extract_chapter_l1(
             "conflicts": [{"name": "...", "type": "..."}],
             "newly_extracted": true  # 是否本次新提取
         }
+
+    入参不再接受 chapter_order（显示第几章）：插一章或删一章之后，同一个 order
+    会指向完全不同的那一章，而模型无从察觉——它只会拿到一份"看起来成功"的摘要。
     """
     try:
         from app.services.project.project_context import project_context
@@ -69,20 +73,21 @@ async def extract_chapter_l1(
                 error_code=ErrorCode.PROJECT_CLOSED,
             )
 
-        # 1. 定位章节：order（第几章）与规范标识两条入口，收敛成同一个 ChapterEntry
-        if chapter_order is not None:
-            chapter = chapter_utils.get_chapter_by_order(project_path, chapter_order)
-        elif chapter_id:
+        # 1. 定位章节：身份的两种形态，收敛成同一个 ChapterEntry
+        if chapter_id:
             chapter = chapter_utils.get_chapter_by_id(project_path, chapter_id)
+            ref = chapter_id
+        elif chapter_no is not None:
+            chapter = chapter_utils.get_chapter(project_path, chapter_no)
+            ref = f"chapter_no={chapter_no}"
         else:
             return ToolResult(
                 success=False,
-                error="必须提供 chapter_order 或 chapter_id 之一",
+                error="必须提供 chapter_id（形如 chapter_00055）或 chapter_no（整数）之一",
                 error_code=ErrorCode.INVALID_INPUT,
             )
 
         if not chapter:
-            ref = f"order={chapter_order}" if chapter_order is not None else f"id={chapter_id}"
             # 🔥 失败必须带错误码：裸 ToolResult(success=False) 会让 error_code 停在默认 OK，
             # 日志于是打出「工具执行失败 … code=OK」，execute_tool 也拿不到 code_hint。
             return ToolResult(
@@ -94,7 +99,7 @@ async def extract_chapter_l1(
         cid = chapter.chapter_id
         order = chapter.order
         title = chapter.title
-        _log.info(f"🔍 L1 按需提取: {cid} (order={order})")
+        _log.info(f"🔍 L1 按需提取: {cid} (第{order}章)")
 
         # 2. 读原文：一次读取，既喂给新鲜度对账，也作为提取输入
         chapter_text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
@@ -125,7 +130,8 @@ async def extract_chapter_l1(
                 success=True,
                 data={
                     "chapter_id": cid,
-                    "chapter_order": order,
+                    "chapter_no": chapter.chapter_no,
+                    "display_order": order,
                     "title": title,
                     "word_count": word_count,
                     "event_count": len(events),
@@ -198,7 +204,8 @@ async def extract_chapter_l1(
             success=True,
             data={
                 "chapter_id": cid,
-                "chapter_order": order,
+                "chapter_no": chapter.chapter_no,
+                "display_order": order,
                 "title": title,
                 "word_count": word_count,
                 "event_count": len(events),
@@ -223,10 +230,14 @@ extract_chapter_l1_tool = Tool(
     description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
     category=ToolCategory.INSPECT,
     parameters=[
-        ToolParameter(name="chapter_order", type=ParameterType.INTEGER,
-                      description="章节序号（如 55），与 chapter_id 二选一，优先使用", required=False),
         ToolParameter(name="chapter_id", type=ParameterType.STRING,
-                      description="章节 ID（如 chapter_00055），与 chapter_order 二选一", required=False),
+                      description="规范章节标识（形如 chapter_00055，5 位零填充）。"
+                                  "从 index_status / 章节列表 / 其它工具返回里取，不要自己拼。",
+                      required=False),
+        ToolParameter(name="chapter_no", type=ParameterType.INTEGER,
+                      description="章节编号（正整数，与 chapter_id 同一个身份的另一种写法），"
+                                  "与 chapter_id 二选一",
+                      required=False),
     ],
     function=extract_chapter_l1,
 )

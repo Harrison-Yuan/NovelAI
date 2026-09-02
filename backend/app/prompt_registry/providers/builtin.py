@@ -291,10 +291,15 @@ def current_context_section(state: dict) -> str:
 
 
 def quality_debt_section(state: dict) -> str:
-    """L2 质量债务：待回收的质量问题摘要"""
+    """L2 质量债务：待回收的质量问题摘要（按作品取，A 书的债不端给 B 书）"""
     try:
+        from app.services.project.project_context import project_context
         from app.services.quality import get_quality_debt_summary
-        debt = get_quality_debt_summary()
+
+        project_path = project_context.get_project_path()
+        if not project_path:
+            return ""
+        debt = get_quality_debt_summary(project_path)
         if debt:
             return debt + "\n"
     except Exception:

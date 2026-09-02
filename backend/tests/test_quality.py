@@ -18,7 +18,7 @@ from app.services.quality import (
 
 
 @pytest.mark.asyncio
-async def test_quality_checks():
+async def test_quality_checks(tmp_path):
     # 1. 干净文本
     clean = "# 第一章\n\n天气很好。他走在街上，心情愉快。\"你好！\"他挥手说。"
     result = await audit_text(clean, skip_logical=True)
@@ -35,29 +35,61 @@ async def test_quality_checks():
         print(f"  [{issue.severity.value}] [{issue.dimension.value}] {issue.summary}")
 
     # 3. 修复策略决策
-    repair = decide_repair(result2, chapter_order=1)
+    repair = decide_repair(result2, chapter_no=1)
     print(f"✅ 修复决策: {repair.strategy.value}, 预测轮次={repair.expected_rounds}")
 
     # 4. 质量债务
-    record_debt(1, QualityIssue(
+    record_debt(tmp_path, 1, QualityIssue(
         dimension=QualityDimension.STRUCTURAL,
         severity=IssueSeverity.MEDIUM,
         summary="章尾总结体",
         signature="structural:summary_ending",
     ))
-    record_debt(1, QualityIssue(
+    record_debt(tmp_path, 1, QualityIssue(
         dimension=QualityDimension.RHYTHM,
         severity=IssueSeverity.LOW,
         summary="连续长句",
         signature="rhythm:long_sentence_chain",
     ))
-    summary = get_quality_debt_summary()
+    summary = get_quality_debt_summary(tmp_path)
     assert "质量待回收" in summary, f"应有质量债务摘要：{summary}"
     print(f"✅ 质量债务: \n{summary}")
 
     # 清理
     reset_quality_ledger()
     print(f"\n🎉 质量闭环测试全部通过！")
+
+
+@pytest.mark.asyncio
+async def test_debt_ledger_is_per_work(tmp_path):
+    """账本按作品分：一个进程同时开两部书时，A 书的债不能出现在 B 书的 prompt 里。"""
+    issue = QualityIssue(
+        dimension=QualityDimension.STRUCTURAL,
+        severity=IssueSeverity.HIGH,
+        summary="章尾总结体",
+        signature="structural:summary_ending",
+    )
+    work_a, work_b = tmp_path / "a", tmp_path / "b"
+    record_debt(work_a, 3, issue)
+
+    assert "质量待回收" in get_quality_debt_summary(work_a)
+    assert get_quality_debt_summary(work_b) == "", "另一部作品不该看到这条债务"
+
+
+@pytest.mark.asyncio
+async def test_debt_keyed_by_identity_not_position(tmp_path):
+    """债务条目里给的是章节标识，不是"第几章"——它会被注入 prompt 当行动依据。"""
+    issue = QualityIssue(
+        dimension=QualityDimension.STRUCTURAL,
+        severity=IssueSeverity.HIGH,
+        summary="视角漂移",
+        signature="structural:pov",
+    )
+    record_debt(tmp_path, 42, issue)
+
+    summary = get_quality_debt_summary(tmp_path)
+    assert "chapter_00042" in summary
+    assert "第42章" not in summary
 
 
 if __name__ == "__main__":

@@ -8,6 +8,35 @@
 // ==================== 展示相关类型 ====================
 
 /**
+ * 消息元数据 — 与后端 ws_agent 落到会话文件里的键一一对应
+ *
+ * 这里曾有 file_written / chapter_id / backup_version / word_count / duration：
+ * 那几个键属于早已不存在的 push_metadata 通道，后端从没写过。
+ * 留着它们，读代码的人会以为"哪一章被写了"能从消息元数据里查到，
+ * 而事实是章节写入只通过 content 事件里的 actions 通知前端。
+ */
+export interface MessageMetadata {
+  tokens?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  cache_hit_rate?: number
+  tokens_saved?: number
+  context_estimated?: number   // 混合记账：当前消息链估算 token 数
+  cost_rmb?: number            // 实际用量 RMB 成本（官方定价，含缓存折扣）
+}
+
+/**
+ * 执行日志条目。目前唯一的上游是 thought 事件（推理过程独立通道）。
+ */
+export interface MessageLog {
+  id: string
+  log_type: 'thought'
+  content: string
+  round?: number
+  timestamp: string
+}
+
+/**
  * Chat 消息（2026 最佳实践）
  */
 export interface ChatMessage {
@@ -30,32 +59,10 @@ export interface ChatMessage {
   }>
 
   // L1: 元数据（底部折叠）
-  metadata?: {
-    tokens?: number
-    prompt_tokens?: number
-    completion_tokens?: number
-    cache_hit_rate?: number
-    context_estimated?: number   // 混合记账：当前消息链估算 token 数
-    cost_rmb?: number            // 实际用量 RMB 成本（官方定价，含缓存折扣）
-    duration?: number
-    file_written?: string
-    chapter_id?: string
-    // 🔥 [Harness] 章节版本信息（由 applier_node push_metadata 携带）
-    backup_version?: number     // ChapterVersionManager 写入前备份的版本号
-    word_count?: number         // 写入字数
-    [key: string]: any
-  }
+  metadata?: MessageMetadata
 
   // L2: 执行日志（可选展开）
-  logs?: Array<{
-    id: string
-    log_type: 'dispatch' | 'tool_call' | 'thought' | 'phase_change' | 'answer'
-    content: string
-    internal_agent?: string
-    tool_name?: string
-    phase?: string
-    timestamp: string
-  }>
+  logs?: MessageLog[]
 
   // L3: 调试信息（开发者模式）
   debug?: Array<{

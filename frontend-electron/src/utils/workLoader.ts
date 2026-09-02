@@ -119,14 +119,14 @@ export async function listWorks(): Promise<WorkMeta[]> {
 
 /** 根据打开的项目响应 + 章节列表，构造 Novel 并写入 store */
 function hydrateNovel(project: any, chaptersData: any): Novel {
+  // /chapters 只给元数据：正文留给 openChapter 单章拉取，这里不填占位空串，
+  // 否则"未加载"和"这一章真是空的"在 store 里就分不出来了
   const chapters: Chapter[] = (chaptersData?.chapters || []).map((ch: any) => ({
     id: ch.id,
     title: ch.title,
-    content: ch.content || '',
     order: ch.order,
     wordCount: ch.word_count || 0,
-    updatedAt: ch.updated_at || new Date().toISOString(),
-    pending: false,
+    updatedAt: ch.updated_at,
   }))
 
   return {
@@ -137,15 +137,6 @@ function hydrateNovel(project: any, chaptersData: any): Novel {
     total_words: chapters.reduce((sum: number, ch: Chapter) => sum + ch.wordCount, 0),
     cover_image: undefined,
     chapters,
-    volumes: (project.volumes || []).map((v: any) => ({
-      id: v.id,
-      title: v.title,
-      order: v.order,
-      createdAt: v.created_at || new Date().toISOString(),
-      updatedAt: v.updated_at || new Date().toISOString(),
-    })),
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
   }
 }
 

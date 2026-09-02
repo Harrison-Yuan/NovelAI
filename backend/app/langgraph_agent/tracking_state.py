@@ -29,7 +29,7 @@ logger = get_logger(__name__)
 _CONTEXT_TEMPLATE = """# 写作上下文
 
 > 最后更新：{timestamp}
-> 当前章节：{chapter_title}（{chapter_file}）
+> 当前章节：{chapter_ref}
 
 ## 当前位置
 {summary}
@@ -42,8 +42,8 @@ _TIMELINE_TEMPLATE = """# 时间线
 
 > 最后更新：{timestamp}
 
-| 章节 | 标题 | 字数 | 核心事件 | 写入时间 |
-|------|------|------|---------|---------|
+| 章节 | 位置 | 标题 | 字数 | 核心事件 | 写入时间 |
+|------|------|------|------|---------|---------|
 {entries}
 """
 
@@ -80,27 +80,49 @@ class TrackingStateService:
     def timeline_file(self) -> Path:
         return self._base / "timeline.md"
     
+    # ─── 章节标识（这两个文件会被回注给模型当"写到哪了"的数据源） ───
+
+    def _project_path(self) -> Path:
+        """tracking/ → .novelai/ → 作品根目录"""
+        return self._base.parent.parent
+
+    def _chapter_ref(self, chapter_no: int) -> str:
+        """编号 → 「chapter_00042（第3章「龙渊城」）」。
+
+        以前这里落盘的是文件相对路径 + 从路径正则抠出来的"第N章"，两者都不是身份：
+        改了章节标题，路径跟着变；插了一章，那个 N 指向别的章——而模型把这份文件
+        当成"当前进度"读。现在只落不可变标识，展示位置现算。
+        """
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_identity import format_id
+
+        chapter_id = format_id(chapter_no)
+        entry = chapter_utils.get_chapter(self._project_path(), chapter_no)
+        if entry is None:
+            return chapter_id
+        return f"{chapter_id}（第{entry.order}章「{entry.title}」）"
+
     # ─── 上下文（写到哪了）───
-    
+
     def get_context(self) -> str:
         """读取当前写作上下文"""
         if self.context_file.exists():
             return self.context_file.read_text(encoding="utf-8")
         return ""
     
-    def update_context(self, chapter_title: str, chapter_file: str, 
-                       summary: str, recent_ops: str = "") -> None:
+    def update_context(self, chapter_no: int, summary: str,
+                       recent_ops: str = "") -> None:
         """更新写作上下文（覆盖写入）"""
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        chapter_ref = self._chapter_ref(chapter_no)
         content = _CONTEXT_TEMPLATE.format(
             timestamp=ts,
-            chapter_title=chapter_title,
-            chapter_file=chapter_file,
+            chapter_ref=chapter_ref,
             summary=summary,
             recent_ops=recent_ops or "写入章节",
         )
         self.context_file.write_text(content, encoding="utf-8")
-        logger.info(f"📝 上下文已更新: {chapter_file} → {chapter_title}")
+        logger.info(f"📝 上下文已更新: {chapter_ref}")
     
     # ─── 角色状态 ───
     
@@ -126,11 +148,24 @@ class TrackingStateService:
             return self.timeline_file.read_text(encoding="utf-8")
         return ""
     
-    def append_timeline(self, chapter_order: int, chapter_title: str, 
+    def append_timeline(self, chapter_no: int, chapter_title: str,
                         word_count: int, core_event: str) -> None:
-        """追加时间线条目"""
+        """追加时间线条目。
+
+        第一列是不可变标识，第二列才是"第几章"。旧版只有后者，且那个数字来自
+        对文件名的正则——删过章的书里它既不是编号也不是显示位置，条目一排下来
+        根本对不上任何一章。
+        """
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_identity import format_id
+
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-        new_line = f"| 第{chapter_order}章 | {chapter_title} | {word_count} | {core_event[:60]} | {ts} |"
+        entry = chapter_utils.get_chapter(self._project_path(), chapter_no)
+        position = f"第{entry.order}章" if entry else "（已删除）"
+        new_line = (
+            f"| {format_id(chapter_no)} | {position} | {chapter_title} | "
+            f"{word_count} | {core_event[:60]} | {ts} |"
+        )
         if self.timeline_file.exists():
             existing = self.timeline_file.read_text(encoding="utf-8")
             existing += f"\n{new_line}"
@@ -139,7 +174,7 @@ class TrackingStateService:
                 timestamp=ts, entries=new_line
             )
         self.timeline_file.write_text(existing, encoding="utf-8")
-        logger.info(f"⏱️ 时间线已更新: 第{chapter_order}章 {chapter_title}")
+        logger.info(f"⏱️ 时间线已更新: {format_id(chapter_no)} {chapter_title}")
     
     # ─── 压缩恢复用 ───
     

@@ -16,42 +16,55 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import format_id
+from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
 
 async def _load_l1_batch(project_path: Path, chapter_range: Optional[str] = None) -> List[Dict]:
     """批量加载 L1 数据
-    
+
     Args:
         project_path: 项目路径
-        chapter_range: 章节范围如 "1-30"，None 表示全部
-        
+        chapter_range: 章节范围如 "1-30"（按**显示位置**），None 表示全部
+
     Returns:
-        [{chapter_order, title, events, conflicts, open_loops, emotional_engine}, ...]
+        [{chapter_no, chapter_id, order, title, events, conflicts, open_loops, emotional_engine}, ...]
+
+    L1 文件名是 format_id(chapter_no)，所以从文件名解出来的是**编号**不是第几章。
+    旧实现把它直接命名为 order 到处显示与聚合 —— 删过一章之后整份节奏地图的
+    章号就全体错位，而报告里看不出任何异常。这里显式建一张 编号→位置 的表，
+    编号用于取数与定位，位置用于展示与范围过滤。
     """
-    from app.services.summary.storage_config import StorageConfig
-    l1_dir = StorageConfig.get_l1_index_dir(project_path)
-    if not l1_dir.exists():
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_identity import parse_id
+
+    position_by_no = {e.chapter_no: e.order for e in chapter_utils.list_chapters(project_path)}
+    if not position_by_no:
         return []
-    
+
     # 解析范围
     start, end = 1, 99999
     if chapter_range:
         m = re.match(r'(\d+)\s*-\s*(\d+)', chapter_range)
         if m:
             start, end = int(m.group(1)), int(m.group(2))
-    
+
+    l1_dir = StorageConfig.get_l1_index_dir(project_path)
+    if not l1_dir.exists():
+        return []
+
     results = []
-    import re as _re
     for fp in sorted(l1_dir.glob("chapter_*.json")):
-        m = _re.search(r'chapter_0*(\d+)', fp.stem)
-        if not m:
+        chapter_no = parse_id(fp.stem)
+        order = position_by_no.get(chapter_no) if chapter_no is not None else None
+        if order is None:
+            # 编号解析不出，或这一章已经删掉只剩孤儿索引——都不该进跨章统计
             continue
-        order = int(m.group(1))
-        if order < start or order > end:
+        if not start <= order <= end:
             continue
-        
+
         try:
             data = json.loads(fp.read_text(encoding="utf-8"))
             l1 = data.get("l1_data", data)
@@ -59,13 +72,15 @@ async def _load_l1_batch(project_path: Path, chapter_range: Optional[str] = None
             graph = l1.get("graph_data", {})
             style = l1.get("style_features", {})
             emotion = l1.get("emotional_engine", {})
-            
+
             # Extract metadata
             meta = l1.get("metadata", {})
             title = meta.get("title", data.get("title", f"第{order}章"))
-            
+
             results.append({
-                "chapter_order": order,
+                "chapter_no": chapter_no,
+                "chapter_id": format_id(chapter_no),
+                "order": order,
                 "title": title,
                 "word_count": meta.get("word_count", 0),
                 "events": tree.get("events", []) or graph.get("events", []),
@@ -77,7 +92,7 @@ async def _load_l1_batch(project_path: Path, chapter_range: Optional[str] = None
             })
         except Exception as e:
             logger.warning(f"读取 L1 {fp.name} 失败: {e}")
-    
+
     return results
 
 
@@ -95,7 +110,7 @@ def _analyze_rhythm(chapters: List[Dict]) -> Dict:
     high_emotion_orders = []
     
     for ch in chapters:
-        order = ch["chapter_order"]
+        order = ch["order"]
         
         # 冲突检测
         conflicts = ch.get("conflicts", [])
@@ -126,7 +141,7 @@ def _analyze_rhythm(chapters: List[Dict]) -> Dict:
                 flat_streaks.append({"from": streak_start, "to": item["chapter"] - 1})
                 streak_start = None
     if streak_start is not None:
-        flat_streaks.append({"from": streak_start, "to": chapters[-1]["chapter_order"]})
+        flat_streaks.append({"from": streak_start, "to": chapters[-1]["order"]})
     
     # 爽点间隔（情绪强度≥7的章节间距）
     high_gaps = []
@@ -174,7 +189,7 @@ def _analyze_golden_three(chapters: List[Dict]) -> str:
     lines = ["### 黄金三章分析", ""]
     
     for i, ch in enumerate(chapters[:3]):
-        order = ch["chapter_order"]
+        order = ch["order"]
         title = ch["title"]
         events = ch.get("events", [])
         conflicts = ch.get("conflicts", [])
@@ -233,7 +248,7 @@ def _analyze_emotional_curve(chapters: List[Dict]) -> str:
         if not ee or not isinstance(ee, dict):
             continue
         
-        order = ch["chapter_order"]
+        order = ch["order"]
         emotion = ee.get("core_emotion", "—")
         intensity = ee.get("intensity", "—")
         pattern = ee.get("trigger_pattern", "")[:30]
@@ -268,7 +283,7 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
     char_stats = defaultdict(lambda: {"count": 0, "last_chapter": 0, "types": set()})
     
     for ch in chapters:
-        order = ch["chapter_order"]
+        order = ch["order"]
         for ent in ch.get("entities", []):
             name = ent.get("name", "")
             if not name:
@@ -332,7 +347,7 @@ async def analyze_structure(
         if chapter_range:
             range_label = f"第 {chapter_range} 章分析"
         else:
-            first, last = chapters[0]["chapter_order"], chapters[-1]["chapter_order"]
+            first, last = chapters[0]["order"], chapters[-1]["order"]
             range_label = f"第 {first}-{last} 章分析"
         
         # 2. 节奏分析

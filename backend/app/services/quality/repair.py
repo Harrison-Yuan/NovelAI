@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from pathlib import Path
+from typing import Dict, Optional, Union
 
 from app.core.logging_config import get_logger
 from app.services.quality.types import (
@@ -29,7 +30,7 @@ logger = get_logger(__name__)
 
 def decide_repair(
     audit: AuditResult,
-    chapter_order: int,
+    chapter_no: int,
     attempt_count: int = 0,
 ) -> RepairAction:
     """根据审计结果决定修复策略
@@ -41,7 +42,7 @@ def decide_repair(
 
     Args:
         audit: 审计结果
-        chapter_order: 目标章节序号
+        chapter_no: 目标章节身份（不是"第几章"——修复动作要精确落到那一章）
         attempt_count: 已尝试修复次数
 
     Returns:
@@ -53,7 +54,7 @@ def decide_repair(
         # 无高风险问题，无需修复
         return RepairAction(
             strategy=RepairStrategy.PATCH,
-            target_chapter_order=chapter_order,
+            target_chapter_no=chapter_no,
             issues=[],
         )
 
@@ -62,7 +63,7 @@ def decide_repair(
         patch_instructions = _build_patch_instructions(issues)
         return RepairAction(
             strategy=RepairStrategy.PATCH,
-            target_chapter_order=chapter_order,
+            target_chapter_no=chapter_no,
             issues=issues,
             patch_instructions=patch_instructions,
             expected_rounds=min(len(issues) + 1, 3),
@@ -72,7 +73,7 @@ def decide_repair(
         # 再次修复：整章重写
         return RepairAction(
             strategy=RepairStrategy.HEAVY_REPAIR,
-            target_chapter_order=chapter_order,
+            target_chapter_no=chapter_no,
             issues=issues,
             patch_instructions=_build_rewrite_instructions(issues),
             expected_rounds=2,
@@ -82,7 +83,7 @@ def decide_repair(
         # 三次以上：暂存为质量债务
         return RepairAction(
             strategy=RepairStrategy.DEFER,
-            target_chapter_order=chapter_order,
+            target_chapter_no=chapter_no,
             issues=issues,
         )
 
@@ -115,41 +116,55 @@ def _build_rewrite_instructions(issues: list[QualityIssue]) -> str:
 # 质量债务管理
 # ═══════════════════════════════════════════════════════════
 
-_ledger: Optional[QualityDebtLedger] = None
+# 按作品分账：一个进程同时服务多部作品（多窗口共享同一个后端），
+# 只有一份全局账本会把 A 书的质量问题端给 B 书的 prompt。
+_ledgers: Dict[str, QualityDebtLedger] = {}
 
 
-def get_quality_ledger() -> QualityDebtLedger:
-    """获取全局质量债务账本"""
-    global _ledger
-    if _ledger is None:
-        _ledger = QualityDebtLedger()
-    return _ledger
+def _scope(project_path: Union[str, Path]) -> str:
+    from pathlib import Path
+
+    return str(Path(project_path).resolve())
 
 
-def reset_quality_ledger() -> None:
-    """重置质量债务账本（测试用）"""
-    global _ledger
-    _ledger = None
+def get_quality_ledger(project_path: Union[str, Path]) -> QualityDebtLedger:
+    """获取（并懒创建）这部作品的质量债务账本"""
+    scope = _scope(project_path)
+    ledger = _ledgers.get(scope)
+    if ledger is None:
+        ledger = QualityDebtLedger()
+        _ledgers[scope] = ledger
+    return ledger
+
+
+def reset_quality_ledger(project_path: Optional[Union[str, Path]] = None) -> None:
+    """重置质量债务账本（不传路径 = 全部清空，测试用）"""
+    if project_path is None:
+        _ledgers.clear()
+        return
+    _ledgers.pop(_scope(project_path), None)
 
 
 def record_debt(
-    chapter_order: int,
+    project_path: Union[str, Path],
+    chapter_no: int,
     issue: QualityIssue,
     timestamp: str = "",
 ) -> None:
     """记录一条质量债务"""
     from datetime import datetime
-    ledger = get_quality_ledger()
+
+    ledger = get_quality_ledger(project_path)
     ledger.add(QualityDebtItem(
-        chapter_order=chapter_order,
+        chapter_no=chapter_no,
         timestamp=timestamp or datetime.now().isoformat(),
         issue_signature=issue.signature,
         summary=issue.summary,
         severity=issue.severity,
     ))
-    logger.info(f"📋 质量债务记录: 第{chapter_order}章 - {issue.summary}")
+    logger.info(f"📋 质量债务记录: 章节 {chapter_no} - {issue.summary}")
 
 
-def get_quality_debt_summary() -> str:
+def get_quality_debt_summary(project_path: Union[str, Path]) -> str:
     """获取质量债务摘要（用于注入 system prompt）"""
-    return get_quality_ledger().summary()
+    return get_quality_ledger(project_path).summary()

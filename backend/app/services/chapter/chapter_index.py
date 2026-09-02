@@ -33,6 +33,8 @@ from typing import Dict, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
+    CHAPTERS_DIR_NAME,
+    CHAPTER_FILE_GLOB,
     chapter_no_from_file_name,
     display_file_name,
     format_id,
@@ -44,9 +46,6 @@ from app.services.chapter.chapter_manifest import ChapterManifest
 from app.services.chapter.chapter_text import count_words, extract_title
 
 logger = get_logger(__name__)
-
-CHAPTERS_DIR_NAME = "chapters"
-CHAPTER_FILE_GLOB = "chapter_*.md"
 
 
 @dataclass(frozen=True)
@@ -141,7 +140,8 @@ class ChapterIndex:
         if not self.chapters_dir.is_dir():
             return paths, conflicts
 
-        for ch_file in self.chapters_dir.glob(CHAPTER_FILE_GLOB):
+        # 排序后再扫：撞号时留下的那个必须是确定的，不能取决于文件系统的返回顺序
+        for ch_file in sorted(self.chapters_dir.glob(CHAPTER_FILE_GLOB)):
             if not ch_file.is_file():
                 continue
             no = chapter_no_from_file_name(ch_file.name)
@@ -150,6 +150,10 @@ class ChapterIndex:
                 continue
             if no in paths:
                 conflicts.setdefault(no, [paths[no].name]).append(ch_file.name)
+                logger.warning(
+                    f"⚠️ 同一章节编号存在多个文件，只用 {paths[no].name}，"
+                    f"忽略 {ch_file.name}（{format_id(no)}）"
+                )
                 continue
             paths[no] = ch_file
 

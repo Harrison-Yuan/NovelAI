@@ -68,10 +68,12 @@ class SSEEvent(BaseModel):
                 "is_streaming": True,
                 "is_final": False,
                 "called_tools": [
-                    {"tool": "read_file", "target": "chapters/chapter_005.md"},
-                    {"tool": "write_file", "target": "chapters/chapter_005.md", "word_count": 1234}
+                    {"tool": "read_file", "target": "chapters/chapter_00005_雨夜.md"},
+                    {"tool": "write_file", "target": "chapters/chapter_00005_雨夜.md", "word_count": 1234}
                 ],
-                "actions": [{"type": "chapter_saved", "chapter_id": "chapter_005"}],
+                # actions 里的 chapter_id 一律是规范标识（5 位零填充）。
+                # 前端拿它当不透明键用；写成 "chapter_005" 这种示例形态会被照着模仿。
+                "actions": [{"type": "chapter_saved", "chapter_id": "chapter_00005"}],
                 "session_id": "session_123",
                 "timestamp": "2024-01-20T10:30:00"
             }

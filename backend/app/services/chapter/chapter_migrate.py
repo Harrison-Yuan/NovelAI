@@ -34,6 +34,8 @@ from typing import Dict, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
+    CHAPTER_FILE_GLOB,
+    CHAPTERS_DIR_NAME,
     MIN_CHAPTER_NO,
     display_file_name,
     format_id,
@@ -45,8 +47,6 @@ from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
-CHAPTERS_DIR_NAME = "chapters"
-CHAPTER_FILE_GLOB = "chapter_*.md"
 LEGACY_REGISTRY_FILE = Path("registry") / "chapter_registry.json"
 
 # 纯派生目录：迁移时整体删掉，由下一次索引重建生成

@@ -40,6 +40,11 @@ MIN_WIDTH = 5
 
 MIN_CHAPTER_NO = 1
 
+# 章节目录名与章节文件名模式。定义在身份模块里，索引/存储/迁移器一律 import
+# 这一处 —— 各写一份字面量迟早会有一处写错，而"章节文件在哪"写错就是读不到书。
+CHAPTERS_DIR_NAME = "chapters"
+CHAPTER_FILE_GLOB = f"{CHAPTER_PREFIX}_*.md"
+
 # 文件名里章节标题 slug 的最大长度：够认出一章，又不至于造出超长文件名（跨平台路径长度友好）
 MAX_SLUG_LEN = 40
 
@@ -138,3 +143,17 @@ def chapter_no_from_file_name(name: Union[str, Path]) -> Optional[int]:
         return None
     no = int(m.group(2))
     return no if no >= MIN_CHAPTER_NO else None
+
+
+def chapter_no_from_path(path: Union[str, Path]) -> Optional[int]:
+    """判断一个（相对或绝对）路径是不是某一章的正文文件，是则给出 chapter_no。
+
+    判据是"直接位于 chapters/ 目录下的 chapter_*.md"，不是字符串包含 ——
+    `"chapters/chapter_" in str(p)` 会把 mychapters/chapter_x.md、
+    chapters/chapter_backup/notes.md、refs/项目/chapters/chapter_00001.md 全认成章节，
+    于是给非章节文件加段落号、往顺序表里登记不存在的章。
+    """
+    p = Path(str(path))
+    if p.suffix != ".md" or p.parent.name != CHAPTERS_DIR_NAME:
+        return None
+    return chapter_no_from_file_name(p.name)

@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from app.core.logging_config import get_logger
 from app.core.timezone import isoformat
@@ -57,14 +57,13 @@ _FS_STATES = {_FS_PLANTED, _FS_OPEN, _FS_RESOLVED}
 # ═══════════════════════════════════════════════════════════
 
 def to_chapter_no(value: Any) -> Optional[int]:
-    """把任意历史形态的章节引用归一成不可变编号
+    """把账本里的章节引用归一成不可变编号
 
-    接受三种输入，只有一种是"新写法"：
-    - int（v2 账本）→ 原样
-    - 规范标识字符串 "chapter_00035" → 解析
-    - v1 的路径/文件名 "chapters/chapter_00035_开局.md" → 从文件名投影反解
+    这只用于**读历史账本**：v1 的 story_state.json 里存的是
+    "chapters/chapter_00035_开局.md" 这种路径，用户作品不迁移，
+    所以读的时候要能把旧形态反解回编号；归一之后就再也回不到字符串形态。
 
-    反解只在"读老账本"这一步发生，归一之后就再也回不到字符串形态。
+    新代码一律直接传 int 编号，不要经过这里（见 schedule_auto_update）。
     """
     from app.services.chapter.chapter_identity import (
         chapter_no_from_file_name,
@@ -563,16 +562,17 @@ async def auto_update_from_chapter(
     再消费合并。失败静默，不阻塞写作。
 
     Args:
-        chapter_no: 章节不可变编号。调用方给文件名也行——见 to_chapter_no，
-                    但那条通道只为兼容历史 watcher 回调而存在。
+        chapter_no: 章节不可变编号（整数）。这里不接受路径/文件名形态 ——
+                    所有写入方手里都有编号，容忍字符串只会让"路径当身份"复用这条入口。
 
     Returns:
         合并统计；失败返回 None
     """
     try:
-        chapter_no = to_chapter_no(chapter_no)
-        if chapter_no is None:
-            logger.warning(f"⚠️ 无法解析章节编号，跳过自动记账: {chapter_no!r}")
+        from app.services.chapter.chapter_identity import is_valid_chapter_no
+
+        if not is_valid_chapter_no(chapter_no):
+            logger.warning(f"⚠️ 自动记账的章节引用不是编号，已跳过: {chapter_no!r}")
             return None
 
         l1 = await _ensure_l1(project_path, chapter_no, chapter_content)
@@ -636,12 +636,12 @@ async def _consume_pending(key: str) -> None:
             if not content:
                 break
             _pending[key] = None
-            project_str, chapter_ref = key.split(":", 1)
+            project_str, chapter_ref = key.rsplit(":", 1)
             digest = _content_hash(content)
             if _recorded_hash.get(key) == digest:
                 continue  # 内容未变化，跳过
             await auto_update_from_chapter(
-                Path(project_str), to_chapter_no(chapter_ref), content
+                Path(project_str), int(chapter_ref), content
             )
             _recorded_hash[key] = digest
     except Exception as e:
@@ -650,19 +650,20 @@ async def _consume_pending(key: str) -> None:
         _pending_task[key] = False
 
 
-def schedule_auto_update(project_path: Path, chapter: str, content: str) -> None:
+def schedule_auto_update(project_path: Path, chapter_no: int, content: str) -> None:
     """章节写入后调度自动记账（不阻塞写文件）
 
     同章节连续写入时，只保留最新内容，由单个后台任务串行消费。
 
-    chapter 允许是文件名/相对路径/规范标识/编号——文件写入方手里往往只有路径。
-    这里归一成编号再作键，账本里从此不存在"路径"这种身份。
+    chapter_no 必须是不可变编号：写入方（file_tools / watcher）手里都有编号，
+    这里不再接受路径或文件名 —— 一旦容忍，"路径当身份"就会从这条边路重新渗进来。
     """
     if not content:
         return
-    chapter_no = to_chapter_no(chapter)
-    if chapter_no is None:
-        logger.warning(f"⚠️ 章节引用解析不出编号，跳过记账调度: {chapter!r}")
+    from app.services.chapter.chapter_identity import is_valid_chapter_no
+
+    if not is_valid_chapter_no(chapter_no):
+        logger.warning(f"⚠️ 记账调度的章节引用不是编号，已跳过: {chapter_no!r}")
         return
 
     key = _pending_key(project_path, chapter_no)

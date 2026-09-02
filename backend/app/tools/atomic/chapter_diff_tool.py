@@ -36,6 +36,16 @@ async def _read_chapter_version_diff_fn(
         return fail("未打开项目，无法读取章节版本差异", ErrorCode.PROJECT_CLOSED)
 
     from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+    from app.services.chapter.chapter_identity import parse_id
+
+    # 版本目录名就是 chapter_id，未经校验直接拼路径会让
+    # "chapter_00202_开局"（文件名 stem）这类输入凭空 mkdir 出一个孤儿目录，
+    # 然后返回 NOT_FOUND —— 与 HTTP 端点 _chapter_no_or_400 同一道边界校验。
+    if parse_id(chapter_id) is None:
+        return fail(
+            f"chapter_id 必须是规范章节标识（形如 chapter_00202），收到: {chapter_id}",
+            ErrorCode.INVALID_INPUT,
+        )
 
     result = ChapterVersionManager(project_path).read_diff(chapter_id, version)
     if result is None:

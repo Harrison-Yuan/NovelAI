@@ -123,10 +123,11 @@ def _format_search_results(query: str, results: list, source: str) -> str:
         summary = chapter.get("summary", "")
         score = chapter.get("score", 0.0)
 
-        # order 是显示位置，chapter_no 是不可变身份；两者都给，
-        # 前者给人看，后者给 agent 回传给别的工具。
+        # order 是显示位置（给人看），chapter_id 是不可变身份（给 agent 回传给别的工具）。
+        # 这里原先取的是 chapter["id"]，而上游给的键叫 chapter_id —— 于是每次输出
+        # 「（id: ?）」，模型拿不到身份，只能退回"第 N 章"再喂给按 order 取章的工具。
         output_lines.append(f"## {i}. 第{chapter.get('order', '?')}章「{title}」")
-        output_lines.append(f"（id: {chapter.get('id', '?')}）")
+        output_lines.append(f"（chapter_id: {chapter.get('chapter_id', '未知')}）")
         output_lines.append("")
         
         if summary:
