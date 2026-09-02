@@ -16,6 +16,7 @@ MODULES = [
     "app.services.chapter.chapter_index",
     "app.services.chapter.chapter_text",
     "app.services.chapter.chapter_store",
+    "app.services.chapter.chapter_migrate",
     "app.novel_services.chapter_utils",
     "app.novel_services.data.story_state",
     "app.novel_services.data.l1_reader",

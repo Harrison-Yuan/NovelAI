@@ -280,18 +280,38 @@ class ChapterManifest:
         data, _ = self._mutate(_do)
         return {"added": added, "ghost": sorted(set(data["chapter_nos"]) - found)}
 
-    def rebuild_from(self, found_chapter_nos) -> List[int]:
-        """显式重建：清单损坏或首次导入时，按编号升序铺一份新表。
+    def replace_with(self, chapter_nos) -> List[int]:
+        """整表替换，**保留调用方给的顺序**。
 
-        顺序信息会丢失（这正是清单里唯一的真数据），所以只允许调用方在
-        load() 抛 ChapterManifestError 之后主动发起，绝不在读路径里自动执行。
+        这是唯一允许一次性写入未知顺序的入口：调用方必须自己保证
+        "数组位置 = 用户希望的阅读顺序"。迁移器用它把旧 registry 里排好的
+        顺序原样搬过来；除此之外没人该调它。
         """
-        nos = sorted({n for n in found_chapter_nos if is_valid_chapter_no(n)})
+        nos: List[int] = []
+        seen = set()
+        for n in chapter_nos:
+            if not is_valid_chapter_no(n):
+                raise ValueError(f"非法章节编号: {n!r}")
+            if n in seen:
+                raise ValueError(f"章节编号重复: {n}")
+            seen.add(n)
+            nos.append(n)
+
         self._save(
             {
                 "version": VERSION,
-                "next_chapter_no": (nos[-1] + 1 if nos else MIN_CHAPTER_NO),
+                "next_chapter_no": (max(nos) + 1 if nos else MIN_CHAPTER_NO),
                 "chapter_nos": nos,
             }
         )
         return nos
+
+    def rebuild_from(self, found_chapter_nos) -> List[int]:
+        """显式重建：清单损坏时按编号升序铺一份新表（磁盘扫描无从得知真实顺序）。
+
+        顺序信息会丢失（这正是清单里唯一的真数据），所以只允许调用方在
+        load() 抛 ChapterManifestError 之后主动发起，绝不在读路径里自动执行。
+        """
+        return self.replace_with(
+            sorted({n for n in found_chapter_nos if is_valid_chapter_no(n)})
+        )
