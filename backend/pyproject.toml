@@ -61,7 +61,8 @@ dependencies = [
     "chardet>=5.0.0",
     # Graph Database
     "networkx>=3.2.1",
-    "kuzu>=0.7.0",
+    # kuzu：随图谱改造一起删除。图谱现在是 L1 的只读投影（app/services/graph/projection.py），
+    # 不再另存一份图；嵌入式图库还带文件写锁，第二个进程打不开。
     "llama-cpp-python>=0.3.16",
     "huggingface-hub>=0.36.0",
     "transformers>=4.55.4",

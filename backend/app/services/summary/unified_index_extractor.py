@@ -6,15 +6,13 @@
 
 import json
 import asyncio
-import uuid
-from typing import Dict, List, Any, Optional
+from typing import Dict, List
 from datetime import datetime
 from pathlib import Path
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import parse_id
 from app.services.chapter.chapter_text import count_words
-from app.services.knowledge_graph.kuzu_client import get_kuzu_client
 from app.services.project.project_manager import ProjectManager
 from app.services.summary.unified_extraction_prompts import build_unified_extraction_prompt
 from app.services.summary.l1_index_store import L1IndexStore
@@ -24,19 +22,15 @@ from pydantic import ValidationError
 
 logger = get_logger(__name__)
 
-# 伏笔事件在章内序号（seq）的起点。伏笔不是叙述流里的事件，写成
-# LOOP_SEQ_BASE + idx 让它排在同章所有真实事件之后——以前这件事靠
-# chronological_order = chapter_no*100 + 900 + idx 的复合数硬凑。
-LOOP_SEQ_BASE = 900
-
 
 def prefix_ids_with_chapter(chapter_id: str, result: Dict) -> Dict:
     """把 LLM 吐出的本章局部 id 统一加上一章前缀，就地改写 result。
 
     前缀一律用 chapter_id（不可变身份），不用 chapter_order：
     用显示序号拼出来的主键会在插一章之后全体漂移，同一章重新提取一次，
-    事件主键就从 chapter_00003_evt_001 变成 chapter_00004_evt_001，
-    Kuzu 的 MERGE 认不出它是同一个事件，图谱里于是长出两份历史事件。
+    事件主键就从 chapter_00003_evt_001 变成 chapter_00004_evt_001 ——
+    旧图谱靠 MERGE 去重，漂移一次就多出一份历史事件；现在图谱是 L1 的投影，
+    漂移的主键会让跨章引用指向一个不存在的事件节点。
 
     已经带前缀的 id 不再二次加前缀（LLM 会照抄 prompt 里的示例形态，
     二次加前缀会让引用指向一个不存在的节点，且没有任何报错）。
@@ -98,8 +92,6 @@ class UnifiedIndexExtractor:
         # 从项目配置获取 work_id
         self.work_id = ProjectManager.get_work_id(project_path)
         
-        self.kuzu_client = None
-        self._initialized = False
         self.l1_store = L1IndexStore(project_path)
         
         # 🔥 使用自适应并发控制器
@@ -114,21 +106,7 @@ class UnifiedIndexExtractor:
     def api_semaphore(self) -> asyncio.Semaphore:
         """获取当前的API信号量（自适应）"""
         return self._concurrency_controller.semaphore
-        
-    async def initialize(self):
-        """初始化（连接 Kuzu）"""
-        try:
-            self.kuzu_client = await get_kuzu_client()
-            logger.info("✅ Kuzu 客户端初始化成功")
-        except Exception as e:
-            logger.error(f"❌ Kuzu 客户端初始化失败: {e}")
-            self.kuzu_client = None
-        finally:
-            # 连不上也要标记已初始化。以前的判据是 `not self.kuzu_client or not self.llm_service`，
-            # 而 self.llm_service 全仓从未赋值：Kuzu 不可用时每章重连一次（静默浪费），
-            # Kuzu 可用时第二章起直接 AttributeError —— 批量构建会从第 2 章开始全失败。
-            self._initialized = True
-    
+
     async def _extract_l1_raw(
         self,
         chapter_id: str,
@@ -142,10 +120,6 @@ class UnifiedIndexExtractor:
         Returns:
             原始L1数据（未保存）
         """
-        # 确保初始化
-        if not self._initialized:
-            await self.initialize()
-        
         # 1. 构建Prompt
         prompt = build_unified_extraction_prompt(chapter_text, chapter_title)
         
@@ -372,27 +346,12 @@ class UnifiedIndexExtractor:
             #    而索引器读的是顶层 events/entities/relations —— 键不存在，added 恒为 0，
             #    于是那套 faiss 实体库从来没被写过一条，却挂着 search_entities_events 这个工具名。
             #    整条向量通道（含两级 embedding 服务）已摘除，详见 app/services/search/__init__.py。
+            #
+            #    再往前还有一路"图谱骨架构写 KuzuDB"：同一份事实存两处、两处不对账，
+            #    结果一句写错的 Cypher 让那条链整体停摆很久，而 L1 照旧落盘、
+            #    图谱 API 照旧返回"成功 + 空图"。图谱现在是 L1 的只读投影，
+            #    提取阶段写完 L1 就算写完图（app/services/graph/projection.py）。
 
-            async def _safe_write_kuzu():
-                try:
-                    await self._write_skeleton_to_kuzu(
-                        chapter_id,
-                        chapter_no,
-                        {
-                            "events": l1_data["events"],
-                            "open_loops": l1_data["open_loops"],
-                            "summary": l1_data["summary"]
-                        }
-                    )
-                    logger.info(f"   ✅ KuzuDB 写入")
-                except Exception as e:
-                    logger.warning(f"⚠️  KuzuDB 写入失败: {e}")
-
-            # 图谱骨架失败不阻塞 L1 落盘（_safe_write_kuzu 内部已吞异常并 warning）
-            # （角色状态/账本由自动记账链路消费 L1 后渲染，见 story_state.auto_update_from_chapter）
-            await _safe_write_kuzu()
-
-            # 🔥 Write-last：所有副作用成功后才保存 L1 文件
             self.l1_store.save_l1(atomic_unit)
             
             logger.info(f"✅ L1提取完成: {chapter_id} (events:{len(events)}, entities:{len(entities)}, relations:{len(relations)})")
@@ -536,133 +495,3 @@ class UnifiedIndexExtractor:
                 return json.loads(json_str)
             
             raise ValueError(f"无法解析 JSON: {response[:200]}")
-    
-    
-    async def _write_skeleton_to_kuzu(
-        self,
-        chapter_id: str,
-        chapter_no: int,
-        data: Dict
-    ):
-        """将骨架数据写入 KuzuDB（优化版 + 关系推断）
-
-        chapter_no 是不可变身份：图里所有章节引用都是这个整数，
-        事件的叙述顺序写成 (chapter_no, seq) 两个字段。
-        过去这里存的是 chapter_id 字符串、再把 chronological_order 拼成
-        chapter_no*100+idx —— 同一个编号在一张图里留下三种表示，
-        比较走字典序、排序走复合整数，插一章或删一章之后顺序悄悄错位。
-        """
-        try:
-            # 1. 写入事件骨架
-            events = data.get("events", [])
-            event_id_map = {}
-            event_participants = {}  # 记录每个事件的参与者
-            
-            for idx, event in enumerate(events):
-                event_id = event.get("id", f"evt_{chapter_id}_{idx+1:02d}")
-                event_id_map[event_id] = event
-                
-                # 🔥 统一格式：Event schema 为顶层 participants
-                # location/time/items 不在 Event schema 中（LLM 输出经 Pydantic 验证即丢弃），不读取
-                participants = event.get("participants", [])
-                location_text = ""
-                time_indicator = ""
-                items = []
-                
-                event_participants[event_id] = participants
-                
-                await self.kuzu_client.create_event(
-                    event_id=event_id,
-                    summary=event.get("summary", ""),
-                    chapter_no=chapter_no,
-                    location_text=location_text,  # 🔥 使用事件中的地点
-                    seq=idx,
-                    time_indicator=time_indicator,  # 🔥 使用事件中的时间
-                    importance=event.get("importance", 5),
-                    tags=items,  # 🔥 使用道具作为标签
-                    conflict_type=event.get("type", ""),
-                    conflict_intensity=0
-                )
-                
-                # 写入参与关系
-                for person_name in participants:
-                    try:
-                        await self.kuzu_client.merge_person(
-                            name=person_name,
-                            gender="未知",
-                            description="",
-                            chapter_no=chapter_no
-                        )
-                        await self.kuzu_client.add_event_participant(
-                            event_id=event_id,
-                            person_name=person_name,
-                            role="参与者"
-                        )
-                    except Exception as e:
-                        logger.warning(f"添加参与者失败: {person_name}, {e}")
-            
-            # 2. 写入因果链
-            causality_count = 0
-            for event in events:
-                event_id = event.get("id")
-                caused_by = event.get("caused_by")
-                
-                if caused_by and caused_by in event_id_map:
-                    try:
-                        await self.kuzu_client.add_event_causality(
-                            from_event_id=caused_by,
-                            to_event_id=event_id,
-                            causality_type="导致"
-                        )
-                        causality_count += 1
-                    except Exception as e:
-                        logger.warning(f"添加因果链失败: {caused_by} -> {event_id}, {e}")
-            
-            # 🔥 混合策略：L1 只写节点（Events/Persons），关系边由 L2 阶段写入
-            # 已移除共现推断关系逻辑
-            
-            # 3. 从 events 的 effects 中提取状态变更
-            state_change_count = 0
-            for event in events:
-                for effect in event.get("effects", []):
-                    entity = effect.get("entity")
-                    state_change = effect.get("state_change", {})
-                    if entity and state_change:
-                        try:
-                            attr = state_change.get("attribute", "")
-                            new_value = state_change.get("new_value", "")
-                            await self.kuzu_client.merge_person(
-                                name=entity,
-                                gender="未知",
-                                description=f"{attr}: {new_value}",
-                                chapter_no=chapter_no
-                            )
-                            state_change_count += 1
-                        except Exception as e:
-                            logger.warning(f"写入状态变更失败: {e}")
-            
-            # 4. 写入伏笔
-            open_loops = data.get("open_loops", [])
-            for idx, loop in enumerate(open_loops):
-                loop_id = loop.get("id", f"loop_{chapter_id}_{idx+1:02d}")
-                try:
-                    await self.kuzu_client.create_event(
-                        event_id=loop_id,
-                        summary=loop.get("desc", ""),
-                        chapter_no=chapter_no,
-                        location_text="",
-                        seq=LOOP_SEQ_BASE + idx,
-                        time_indicator="",
-                        importance=8,
-                        tags=["伏笔", loop.get("status", "Active")],
-                        conflict_type="OpenLoop",
-                        conflict_intensity=0
-                    )
-                except Exception as e:
-                    logger.warning(f"写入伏笔失败: {e}")
-            
-            logger.info(f"   ✅ L1 节点写入完成: 事件{len(events)}, 因果链{causality_count}, 状态变更{state_change_count}, 伏笔{len(open_loops)}")
-            
-        except Exception as e:
-            logger.error(f"   ❌ 写入 KuzuDB 失败: {chapter_id}, {e}", exc_info=True)
-            raise

@@ -1,0 +1,192 @@
+"""手填角色关系：世界圣经是唯一的存储。
+
+取代 SQL 表 character_relationships 那条线：它写进自己的表，图谱读不到，
+角色面板写不进圣经，两条线各自空转（详见 characters_new.py 文件头）。
+这里的闭环测试锁的是"面板存下去的关系，图谱上真的看得见"。
+"""
+
+import asyncio
+import json
+
+import pytest
+
+from app.api.endpoints import characters_new as api
+from app.services.chapter.chapter_identity import format_id
+from app.services.graph import projection as proj
+from app.services.summary.esm_graph_builder import ESMGraphBuilder
+from app.services.summary.storage_config import StorageConfig
+from app.services.world_bible.manager import WorldBibleManager
+from app.services.world_bible.models import Character
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    from app.services.project.project_context import project_context
+
+    proj.clear_projection_cache()
+    WorldBibleManager.clear_cache()
+    monkeypatch.setattr(project_context, "get_project_path", lambda: tmp_path)
+    yield tmp_path
+    proj.clear_projection_cache()
+    WorldBibleManager.clear_cache()
+
+
+def call(coro):
+    return asyncio.run(coro)
+
+
+def add_character(path, char_id, name, origin_chapters=()):
+    wb = WorldBibleManager.get_instance(path)
+    wb.characters.characters.append(Character(
+        id=char_id, name=name, origin_chapters=list(origin_chapters),
+    ))
+    wb.save_module("characters")
+
+
+def req(*items):
+    return api.RelationshipsRequest(items=[api.RelationshipItem(**i) for i in items])
+
+
+# ==================== 写与读 ====================
+
+
+def test_save_relationships_persists_to_the_bible_file(project):
+    add_character(project, "c_luchen", "陆沉", origin_chapters=[1])
+
+    call(api.save_character_relationships("c_luchen", req(
+        {"target": "白砚", "type": "姐姐", "description": "墓园里的人"},
+        {"target": " 净化司员 ", "type": " 敌对 "},
+    )))
+
+    # 换一个实例重新读盘：证明真落了文件，不是只在内存里改了改
+    WorldBibleManager.clear_cache()
+    reloaded = WorldBibleManager.get_instance(project).characters.characters[0]
+    assert [(r.target, r.type, r.description) for r in reloaded.relationships] == [
+        ("白砚", "姐姐", "墓园里的人"),
+        ("净化司员", "敌对", ""),
+    ]
+    raw = json.loads(
+        (StorageConfig.get_world_bible_dir(project) / "characters.json")
+        .read_text(encoding="utf-8")
+    )
+    assert len(raw["characters"][0]["relationships"]) == 2
+
+
+def test_save_is_a_full_replace_not_an_append(project):
+    """整份覆盖：面板提交的就是用户最终想要的那张表"""
+    add_character(project, "c_luchen", "陆沉")
+    call(api.save_character_relationships("c_luchen", req(
+        {"target": "白砚", "type": "姐姐"}, {"target": "净化司员", "type": "敌对"},
+    )))
+
+    call(api.save_character_relationships("c_luchen", req({"target": "白砚", "type": "姐姐"})))
+
+    WorldBibleManager.clear_cache()
+    char = WorldBibleManager.get_instance(project).characters.characters[0]
+    assert [(r.target, r.type) for r in char.relationships] == [("白砚", "姐姐")]
+
+
+def test_list_relationships_flattens_every_character(project):
+    add_character(project, "c_luchen", "陆沉")
+    add_character(project, "c_baiyan", "白砚")
+    call(api.save_character_relationships("c_luchen", req({"target": "白砚", "type": "姐姐"})))
+    call(api.save_character_relationships("c_baiyan", req({"target": "陆沉", "type": "妹妹"})))
+
+    data = call(api.list_relationships()).data
+
+    assert data["total"] == 2
+    assert [(i["source_name"], i["target"], i["type"]) for i in data["items"]] == [
+        ("陆沉", "白砚", "姐姐"), ("白砚", "陆沉", "妹妹"),
+    ]
+    assert data["items"][0]["source_id"] == "c_luchen"
+    # 详情接口也带关系，面板才不会自己去拼第二个来源
+    detail = call(api.get_character("c_luchen")).data
+    assert detail["relationships"] == [
+        {"target": "白砚", "type": "姐姐", "description": ""},
+    ]
+
+
+def test_relationship_to_an_unregistered_name_is_kept(project):
+    """对方还没建档（例如"陆沉的姐姐是白砚"里的白砚）：这条设定也是事实，不许被静默丢掉"""
+    add_character(project, "c_luchen", "陆沉")
+    call(api.save_character_relationships("c_luchen", req({"target": "白砚", "type": "姐姐"})))
+
+    item = call(api.list_relationships()).data["items"][0]
+
+    assert item["target"] == "白砚"
+    assert "白砚" not in [c.name for c in WorldBibleManager.get_instance(project).characters.characters]
+
+
+# ==================== 拒绝什么 ====================
+
+
+def test_self_relationship_is_rejected(project):
+    add_character(project, "c_luchen", "陆沉")
+
+    with pytest.raises(api.HTTPException) as exc:
+        call(api.save_character_relationships("c_luchen", req({"target": "陆沉", "type": "心魔"})))
+
+    assert exc.value.status_code == 400
+    WorldBibleManager.clear_cache()
+    char = WorldBibleManager.get_instance(project).characters.characters[0]
+    assert char.relationships == [], "报错时不许留下半份数据"
+
+
+def test_duplicate_target_is_rejected(project):
+    add_character(project, "c_luchen", "陆沉")
+
+    with pytest.raises(api.HTTPException) as exc:
+        call(api.save_character_relationships("c_luchen", req(
+            {"target": "白砚", "type": "姐姐"}, {"target": "白砚", "type": "姐姐"},
+        )))
+
+    assert exc.value.status_code == 400
+
+
+def test_empty_target_is_rejected(project):
+    add_character(project, "c_luchen", "陆沉")
+
+    with pytest.raises(api.HTTPException) as exc:
+        call(api.save_character_relationships("c_luchen", req({"target": "  ", "type": "姐姐"})))
+
+    assert exc.value.status_code == 400
+
+
+def test_unknown_character_is_404_not_silently_saved(project):
+    with pytest.raises(api.HTTPException) as exc:
+        call(api.save_character_relationships("c_ghost", req({"target": "白砚", "type": "姐姐"})))
+
+    assert exc.value.status_code == 404
+
+
+# ==================== 闭环：存进去的关系上得了图 ====================
+
+
+def test_saved_relationship_shows_up_on_the_graph(project):
+    """闭环：面板写进去的那份，就是图谱读出来的那份（同一存储，两条断言）"""
+    l1_dir = StorageConfig.get_l1_index_dir(project)
+    (l1_dir / f"{format_id(1)}.json").write_text(
+        json.dumps({
+            "unit_id": format_id(1),
+            "graph_data": ESMGraphBuilder.build_graph({
+                "events": [{"id": format_id(1) + "_evt_0001", "summary": "陆沉开棺",
+                            "type": "Setup", "importance": 6, "participants": ["陆沉"]}],
+                "entities": [], "relations": [],
+            }),
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    add_character(project, "c_luchen", "陆沉", origin_chapters=[1])
+    call(api.save_character_relationships("c_luchen", req({"target": "白砚", "type": "姐姐"})))
+
+    from app.api.endpoints import graph_relationships as graph_api
+
+    nodes, edges = graph_api._Assembler(
+        project, graph_api._load_projection(project),
+    ).graph(None, 50, 200, "importance")
+
+    user_edges = [e for e in edges if e.get("origin") == "user"]
+    assert [(e["source"], e["target"], e["relationship_label"]) for e in user_edges] == [
+        ("person_陆沉", "person_白砚", "姐姐"),
+    ]
+    assert {n["name"] for n in nodes} == {"陆沉", "白砚", "陆沉开棺"}

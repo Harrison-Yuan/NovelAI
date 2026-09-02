@@ -1,6 +1,6 @@
 """全模块导入烟测。
 
-这些服务大多没有单测覆盖（要起 Kuzu、要读盘），改坏了只能在后端启动那一刻才发现。
+这些服务大多没有单测覆盖（要读盘、要跑 LLM），改坏了只能在后端启动那一刻才发现。
 一个 import 测试把它们全部拖进来，是成本最低的护栏——尤其是章节身份换线这种
 "改一处、三十处引用"的重构。
 """
@@ -29,7 +29,7 @@ MODULES = [
     "app.services.summary.ln_recursive_builder",
     "app.services.summary.unified_index_extractor",
     "app.services.summary.storage_config",
-    "app.services.knowledge_graph.kuzu_client",
+    "app.services.graph.projection",
     "app.services.world_bible.candidates",
     "app.services.character_state_service",
     "app.services.project.project_manager",
@@ -41,6 +41,7 @@ MODULES = [
     "app.tools.atomic.story_state_tools",
     "app.tools.atomic.file_tools",
     "app.api.endpoints.graph_relationships",
+    "app.api.endpoints.characters_new",
     "app.api.endpoints.project",
     "app.api.endpoints.global_index",
     "app.api.endpoints.bible_candidates",
@@ -92,6 +93,12 @@ def test_no_dangling_reference_to_retired_channels():
         "app.novel_services.query.semantic_search",
         "app.tools.knowledge.entity_search_tool",
         "app.tools.atomic.search_tool",
+        # 图谱：以前另存一份 Kuzu 图库，与 L1 之间没有对账 —— 一句写错的
+        # CREATE TABLE 让整条写入链停摆，读端照常返回"成功 + 空图"。
+        # 现在图谱是 L1 的只读投影（app/services/graph/projection.py）。
+        "app.services.knowledge_graph",
+        "app.services.knowledge_graph.kuzu_client",
+        "app.services.knowledge_graph.kuzu_utils",
         "app.services.knowledge_graph.gardener_agent",
         "app.services.knowledge_graph.gardener_scheduler",
         # 绕过用户直接往世界圣经 append 的自动写入线：圣经是用户资产，
@@ -104,6 +111,10 @@ def test_no_dangling_reference_to_retired_channels():
         # （category_order 白名单还跟 L1 实际分类对不上，多数设定会被静默丢掉）
         "app.services.worldbuilding.md_generator",
         "app.novel_services.data.worldbuilding_reader",
+        # 手填角色关系的第二套存储（SQL 表）：图谱读不到它、圣经写不进它，
+        # 两条线各自空转。现在只认角色条目上的 Character.relationships
+        "app.api.endpoints.character_relationships",
+        "app.schemas.character_relationship",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):

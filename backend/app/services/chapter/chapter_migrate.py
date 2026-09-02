@@ -17,6 +17,8 @@
 - L1 索引：文件名恰好等于 format_id(chapter_no) 的**保留**（省掉一次 LLM 重提），
   其余删除。判留不留的依据是"重命名后还能不能被按身份找到"，不是"看起来像不像"
 - Kuzu / faiss / Ln / l2_* / registry：一律删除，下次建索引时重建
+  （Kuzu 与 faiss 已退役，删掉就是清遗留物，不再有"重建"一说：
+  图谱现在是 L1 的只读投影，见 app/services/graph/projection.py）
 
 不做兼容读：迁完之后系统里只剩一种章节身份，读不到旧格式的分支一律不留。
 """
@@ -48,10 +50,11 @@ logger = get_logger(__name__)
 
 LEGACY_REGISTRY_FILE = Path("registry") / "chapter_registry.json"
 
-# 纯派生目录：迁移时整体删掉，由下一次索引重建生成
+# 迁移时要清掉的下游目录：派生物由下一次索引重建，已退役的（kuzu 图库）不再重建
 DERIVED_DIRS = (
     Path("registry"),
     Path("indexes") / "kuzu",
+    Path("indexes") / "kuzu.wal",
     Path("indexes") / "ln_index",
     Path("indexes") / "ln_intermediate",
     Path("indexes") / "l1_atomic_units",

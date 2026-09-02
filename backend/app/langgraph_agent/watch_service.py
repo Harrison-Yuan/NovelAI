@@ -37,7 +37,8 @@ _WATCH_ROOTS: List[Tuple[str, str]] = [
     (".novelai/state/story_state.json", "file"),
 ]
 
-# 忽略的文件（内部索引/二进制，变化无感知价值）
+# 忽略的文件（内部索引/二进制，变化无感知价值）。
+# kuzu* 是已退役图库的遗留物：老作品的目录里还躺着它，watcher 不该为二进制改动刷屏
 _IGNORED = {"worldbuilding.db", "kuzu", "kuzu.wal", ".history"}
 
 

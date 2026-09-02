@@ -90,8 +90,7 @@ data/faiss_*/
 *.faiss
 *.index
 
-# KuzuDB 数据库
-data/kuzu_*/
+# 图谱现在是 L1 的只读投影，不再有独立的图库文件
 data/graph_db/
 
 # LanceDB 向量数据库

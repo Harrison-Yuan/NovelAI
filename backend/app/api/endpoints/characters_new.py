@@ -4,9 +4,14 @@
 使用世界圣经文件存储（.novelai/world_bible/characters.json）。
 "角色出现在哪些章节"来自条目的 origin_chapters（采纳 L1 候选时写入的出处），
 不再另起一套提及扫描。
+
+手填的角色关系也存在角色条目里（char.relationships，有向：本条目 → target）。
+它是图谱上 origin=user 的那批边的唯一来源；以前另有一套 SQL 表
+（character_relationships）承载同样的事实，图谱读不到它、面板写不进圣经，
+两条线各自空转，已整体删除。
 """
 
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
 from datetime import datetime
@@ -18,6 +23,7 @@ from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Character,
     CharacterCategory,
+    CharacterRelationship,
     DataSource,
 )
 from app.services.project.project_context import project_context
@@ -81,6 +87,10 @@ def _char_to_detail(char: Character) -> dict:
         "other": char.other,
         "relationship": char.relationship,
         "status": char.current_state.status,
+        "relationships": [
+            {"target": r.target, "type": r.type, "description": r.description}
+            for r in char.relationships
+        ],
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
     }
@@ -292,6 +302,102 @@ async def update_character_field(
         raise
     except Exception as e:
         logger.error(f"更新字段失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 手填角色关系 ====================
+
+class RelationshipItem(BaseModel):
+    """一条角色关系：对方名字 + 关系词 + 说明。
+
+    关系词直接写中文（师徒 / 知己 / 敌对），图上就照这个字面标注。
+    以前 SQL 表把它拆成"英文类型 + 中文标签"两栏，两栏不一致时没人说得清
+    该信哪个，现在只留一个词。
+    """
+    target: str
+    type: str
+    description: str = ""
+
+
+class RelationshipsRequest(BaseModel):
+    """整份覆盖某个角色的关系列表（面板就是"改完这张表再存"的用法）"""
+    items: List[RelationshipItem]
+
+
+@router.get("/relationships/list")
+async def list_relationships(
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """全书手填的角色关系（图谱上 origin=user 的那批边就是这里的数据）。
+
+    边挂在"拥有这条关系的角色"上，所以 source 给 id + 名字；
+    target 只是一个名字（与写入时的字段同名）—— 对方可以还没建档
+    （"陆沉的姐姐是白砚"），那种关系照样是设定事实。
+    """
+    try:
+        wb = _get_wb()
+        items = [
+            {
+                "source_id": char.id,
+                "source_name": char.name,
+                "target": rel.target,
+                "type": rel.type,
+                "description": rel.description,
+            }
+            for char in wb.characters.characters
+            for rel in char.relationships
+        ]
+        return ApiResponse(success=True, data={"items": items, "total": len(items)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取角色关系列表失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/{character_id}/relationships")
+async def save_character_relationships(
+    character_id: str,
+    request: RelationshipsRequest,
+    current_user: TokenUser = Depends(get_current_user)
+):
+    """整份覆盖一个角色的手填关系（自动保存）"""
+    try:
+        wb = _get_wb()
+        char = next((c for c in wb.characters.characters if c.id == character_id), None)
+        if not char:
+            raise HTTPException(status_code=404, detail="角色不存在")
+
+        seen = set()
+        items = []
+        for idx, rel in enumerate(request.items, start=1):
+            target = rel.target.strip()
+            kind = rel.type.strip()
+            if not target:
+                raise HTTPException(status_code=400, detail=f"第{idx}条关系没有目标角色")
+            if target == char.name:
+                raise HTTPException(
+                    status_code=400, detail=f"第{idx}条：{char.name} 不能是自己的关系对象")
+            if (target, kind) in seen:
+                raise HTTPException(
+                    status_code=400, detail=f"第{idx}条：{target} 重复了")
+            seen.add((target, kind))
+            items.append(CharacterRelationship(
+                target=target,
+                type=kind or "关系",
+                description=rel.description.strip(),
+            ))
+
+        char.relationships = items
+        char.updated_at = datetime.now()
+        wb.save_module("characters")
+
+        logger.info(f"✅ 角色 {char.name} 的手填关系已保存：{len(items)} 条")
+        return ApiResponse(success=True, message="角色关系已保存", data={"total": len(items)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"保存角色关系失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

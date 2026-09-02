@@ -87,11 +87,6 @@ class StorageConfig:
         return tasks_dir
     
     @staticmethod
-    def get_kuzu_graph_dir(project_path: Path) -> Path:
-        """获取 Kuzu 图数据库目录"""
-        return StorageConfig.get_indexes_dir(project_path) / "kuzu"
-    
-    @staticmethod
     def get_world_bible_dir(project_path: Path) -> Path:
         """获取 World Bible 目录"""
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
@@ -167,14 +162,6 @@ class StorageConfig:
         outline_dir = storage_dir / "outline"
         outline_dir.mkdir(parents=True, exist_ok=True)
         return outline_dir
-    
-    @staticmethod
-    def get_characters_dir(project_path: Path) -> Path:
-        """获取人物设定目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        characters_dir = storage_dir / "characters"
-        characters_dir.mkdir(parents=True, exist_ok=True)
-        return characters_dir
     
     @staticmethod
     def get_assets_dir(project_path: Path) -> Path:

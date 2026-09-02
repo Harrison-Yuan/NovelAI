@@ -15,17 +15,11 @@
 #   - 实现: functools.lru_cache, cachetools
 #   - 优势: 无需外部服务,性能更好
 #
-# ✅ 全文搜索: FAISS
-#   - 位置: USER_DATA_DIR/faiss/
-#   - 优势: 高性能,嵌入式
-#
-# ✅ 向量数据库: FAISS + LanceDB
-#   - 位置: USER_DATA_DIR/cognee/vector_db/
-#   - 优势: 嵌入式,高性能
-#
-# ✅ 图数据库: Kuzu
-#   - 位置: USER_DATA_DIR/cognee/graph_db/
-#   - 优势: 嵌入式,轻量级
+# ✅ 检索与图谱: 纯 Python,数据都在作品目录里
+#   - 章节检索: 逐章扫正文 (app/novel_services/query/chapter_search.py)
+#   - 关系图谱: L1 的只读投影 (app/services/graph/projection.py)
+#   - 曾经的 FAISS 向量库 / LanceDB / Kuzu 图库都已退役:
+#     同一份事实存两处而不对账,是这一轮改造要根治的病灶
 #
 # 🎯 资源节省:
 #   - 内存: 2GB → 200MB (减少90%)

@@ -4,7 +4,7 @@
 
 将旧的目录结构迁移到新的规范结构：
 - config/: project.json, settings.json
-- indexes/: l1, faiss, kuzu, progress.json
+- indexes/: l1, progress.json
 - agent/: sessions, plans, tasks, memory.md
 - cache/, backups/, world_bible/
 """
@@ -54,7 +54,6 @@ class StorageMigration:
             self.novelai_dir / "index_progress.json",
             self.novelai_dir / "chat_history",
             self.novelai_dir / "tasks",
-            self.novelai_dir / "world_bible" / "kuzu_graph"
         ]
         
         has_old = any(p.exists() for p in old_paths)
@@ -118,12 +117,6 @@ class StorageMigration:
         tasks_dst = self.novelai_dir / "agent" / "tasks"
         if tasks_src.exists() and not tasks_dst.exists():
             self.migrations.append((tasks_src, tasks_dst))
-        
-        # 5. Kuzu 图数据库迁移到 indexes/kuzu/
-        kuzu_src = self.novelai_dir / "world_bible" / "kuzu_graph"
-        kuzu_dst = self.novelai_dir / "indexes" / "kuzu"
-        if kuzu_src.exists() and not kuzu_dst.exists():
-            self.migrations.append((kuzu_src, kuzu_dst))
     
     def execute_migrations(self):
         """执行迁移"""

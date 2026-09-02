@@ -484,7 +484,14 @@ class Character(Base):
         return f"<Character(id={self.id}, name={self.name}, user_id={self.user_id})>"
 
 class CharacterRelationship(Base):
-    """角色关系模型"""
+    """已退役：手填角色关系的唯一存储是世界圣经的角色条目
+    （Character.relationships，API 在 app/api/endpoints/characters_new.py）。
+
+    这张表留着只会诱使有人再挂一条读端上来 —— 图谱读不到它、面板写不进圣经，
+    两条线各自空转了很久。表本身仍在数据库里（不迁移历史数据），但 ORM 模型
+    与端点已删除。
+    """
+
     __tablename__ = "character_relationships"
     
     id = Column(String(6), primary_key=True, index=True)  # 6位哈希ID

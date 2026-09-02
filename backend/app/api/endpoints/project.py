@@ -585,7 +585,7 @@ async def delete_chapter(chapter_id: str):
 
         chapter_no = _require_chapter_no(project_path, chapter_id)
         _store(project_path).delete(chapter_no)
-        await _purge_chapter_derived(project_path, chapter_no)
+        _purge_chapter_derived(project_path, chapter_no)
         return {
             "success": True,
             "message": "章节已删除"
@@ -598,27 +598,20 @@ async def delete_chapter(chapter_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def _purge_chapter_derived(project_path: Path, chapter_no: int) -> None:
+def _purge_chapter_derived(project_path: Path, chapter_no: int) -> None:
     """删掉一章之后，清掉以这一章为键的派生工件
 
-    只清可再生的东西（L1 索引、图谱里这一章的节点与边）。不该清的留在原地：
-    正文的历史版本是这一章最后已知内容的副本，用户反悔时唯一能捞回来的就是它。
+    只清可再生的东西（L1 索引）。不该清的留在原地：正文的历史版本是这一章最后
+    已知内容的副本，用户反悔时唯一能捞回来的就是它。
 
-    图谱清理失败不改变删除结果：文件与顺序表已经删干净了，Kuzu 里残留的孤儿事件
-    会在下次整库重建时消失，绝不该把用户已经点下去的删除回滚成失败。
+    这里不需要"清图谱"这一步：图谱是 L1 的只读投影（app/services/graph/projection.py），
+    每次请求现算，删了 L1 就等于删了图。以前这里还要去 Kuzu 里 DELETE 一遍，
+    既可能失败留下孤儿节点，也不是图谱数据的真源。
     """
     from app.services.chapter.chapter_identity import format_id
     from app.services.summary.l1_index_store import L1IndexStore
 
     L1IndexStore(project_path).delete_l1(format_id(chapter_no))
-
-    try:
-        from app.services.knowledge_graph.kuzu_client import get_kuzu_client
-
-        client = await get_kuzu_client()
-        await client.clear_chapter_data(chapter_no)
-    except Exception as e:
-        logger.warning(f"章节 {chapter_no} 的图谱残留清理失败（不影响删除）: {e}")
 
 
 class CreateChapterRequest(BaseModel):

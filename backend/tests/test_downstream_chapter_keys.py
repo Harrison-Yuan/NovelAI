@@ -1,14 +1,15 @@
 """下游派生工件的章节键位契约（Slice 4）。
 
 身份收敛之后，"章节"在下游只能以两种形态存在：
-    L1 / 版本目录 / Ln / Kuzu / 向量库   →  chapter_no（整数）或 format_id(no)
-    给人看的标签                        →  现算，绝不落盘
+    L1 / 版本目录 / Ln / 图谱投影   →  chapter_no（整数）或 format_id(no)
+    给人看的标签                    →  现算，绝不落盘
 
 这一组测试锁的是"不许再出现第三种形态"：显示序号 order、文件名 stem、
 相对路径 chapters/chapter_x.md、复合序号 chapter_no*100+idx。
 每一种都曾在系统里当过键，也都曾因为改名或插章而静默错位。
 """
 
+import importlib
 import json
 import re
 from pathlib import Path
@@ -17,6 +18,9 @@ import pytest
 
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_store import ChapterStore
+from app.services.graph.projection import build_projection
+from app.services.summary.esm_graph_builder import ESMGraphBuilder
+from app.services.summary.storage_config import StorageConfig
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -24,6 +28,22 @@ BACKEND = Path(__file__).resolve().parents[1]
 def seed(tmp_path, titles):
     store = ChapterStore(tmp_path)
     return [store.create(t, "正文若干。").chapter_no for t in titles]
+
+
+def write_l1_graph(project, chapter_no, events=(), entities=(), relations=()):
+    """落一个带 graph_data 的 L1 单元（图由真实的 ESMGraphBuilder 现算）"""
+    unit_id = format_id(chapter_no)
+    payload = {"events": [dict(e) for e in events], "open_loops": [], "conflicts": []}
+    graph_data = ESMGraphBuilder.build_graph({
+        "events": payload["events"],
+        "entities": [dict(x) for x in entities],
+        "relations": [dict(r) for r in relations],
+    })
+    l1_dir = StorageConfig.get_l1_index_dir(project)
+    (l1_dir / f"{unit_id}.json").write_text(
+        json.dumps({"unit_id": unit_id, "graph_data": graph_data}, ensure_ascii=False),
+        encoding="utf-8",
+    )
 
 
 # ==================== L1 原子单元的键 ====================
@@ -34,7 +54,7 @@ def test_event_and_loop_ids_are_prefixed_by_identity_not_position():
 
     用显示序号拼出来的键会在插一章之后全体漂移：同一章重新提取一次，
     主键从 chapter_00003_evt_001 变成 chapter_00004_evt_001，
-    Kuzu 的 MERGE 认不出它是同一个事件，图谱里就留下两份历史事件。
+    跨章引用（后一章的动机指向前一章的事件）就此指到一个不存在的节点。
     """
     from app.services.summary.unified_index_extractor import prefix_ids_with_chapter
 
@@ -82,44 +102,61 @@ def test_extract_chapter_l1_refuses_non_canonical_id(tmp_path):
             ))
 
 
-# ==================== 派生库里的章节列 ====================
+# ==================== 图谱投影的章节键 ====================
 
 
-def test_kuzu_chapter_columns_are_integer_typed():
-    """图里不许再有 STRING 形态的章节列：字典序比较迟早会错位"""
-    schema = _kuzu_schema()
+def test_projection_chapter_keys_are_integers(tmp_path):
+    """投影里章节只能是整数：字符串键迟早按字典序比较错位"""
+    write_l1_graph(tmp_path, 10, events=[{
+        "id": "evt_0001", "summary": "甲", "type": "Setup", "importance": 5,
+        "participants": ["陆沉"],
+    }])
 
-    bad = re.findall(r"(\w*chapter\w*)\s+STRING", schema)
-    assert bad == [], f"Kuzu 里仍有字符串章节列: {bad}"
-    assert set(re.findall(r"(\w*(?:chapter_no|appearance_no))\s+INT64", schema)) == {
-        "chapter_no", "start_chapter_no", "end_chapter_no",
-        "created_chapter_no", "first_appearance_no",
-    }
+    p = build_projection(tmp_path)
 
-
-def test_kuzu_event_order_is_not_a_composite_number():
-    """不许把章节编号二次编码进 chronological_order = no*100+idx"""
-    assert "chronological_order" not in _kuzu_schema()
-    assert "temporal_order" not in _kuzu_schema()
-    assert "chapter_no * 100" not in _read("app/services/summary/unified_index_extractor.py")
+    assert all(isinstance(e.chapter_no, int) for e in p.events)
+    assert all(isinstance(s.chapter_no, int) for s in p.states)
+    assert all(isinstance(r.chapter_no, int) for r in p.relationships)
+    assert all(isinstance(no, int) for no in p.chapters)
 
 
-def test_kuzu_graph_is_cleared_when_chapter_deleted():
-    """删章必须同时清图：否则图里永远留着指向已删章节的事件"""
-    code = _read("app/services/knowledge_graph/kuzu_client.py")
-    assert "async def clear_chapter_data(self, chapter_no: int)" in code
-    assert "async def delete_chapter_data" not in code
-    # 而且真被接上了：删章端点要调用它
-    assert "clear_chapter_data" in _read("app/api/endpoints/project.py")
+def test_event_seq_is_position_within_chapter_only(tmp_path):
+    """章内序号就是数组位置：绝不乘上章节号拼成一个"全局序"。
+
+    复合序（chapter_no*100+idx）曾在三处各拼各的，插一章之后新旧序同时存在，
+    时间轴按哪个排全看运气。
+    """
+    write_l1_graph(tmp_path, 10, events=[
+        {"id": "evt_0001", "summary": "甲", "type": "Setup", "importance": 5, "participants": []},
+        {"id": "evt_0002", "summary": "乙", "type": "Climax", "importance": 5, "participants": []},
+    ])
+
+    p = build_projection(tmp_path)
+
+    assert [e.seq for e in p.events] == [0, 1]
+    src = _read("app/services/summary/unified_index_extractor.py")
+    assert "chapter_no * 100" not in src and "LOOP_SEQ_BASE" not in src
 
 
-def _kuzu_schema() -> str:
-    """只取 CREATE TABLE 的 DDL 字符串，绕开解释历史的注释"""
-    src = _read("app/services/knowledge_graph/kuzu_client.py")
-    body = src.split("async def _create_schema", 1)[1].split("# 执行节点表创建", 1)[0]
-    return "\n".join(
-        line for line in body.splitlines() if not line.strip().startswith("#")
-    )
+def test_graph_has_no_store_of_its_own():
+    """图谱不许再有自己的存储。
+
+    曾经它是 L1 + Kuzu 两份事实，而 Kuzu 那份因为一句写错的 Cypher 停摆了
+    很久都没人发现：写端报错被吞、读端返回空图。删掉这层存储，
+    "两处不对账"这一整类故障就没有了寄主 —— 这条测试是它的墓碑。
+    """
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.services.knowledge_graph")
+
+    # 注释里还可以讲"kuzu 为什么被拆"，代码里不许再引它
+    for rel in ("app/api/endpoints/project.py",
+                "app/services/summary/unified_index_extractor.py",
+                "app/services/summary/ln_recursive_builder.py",
+                "app/api/endpoints/graph_relationships.py"):
+        src = _read(rel)
+        assert "knowledge_graph" not in src, rel
+        assert "get_kuzu_client" not in src, rel
+    assert not hasattr(StorageConfig, "get_kuzu_graph_dir")
 
 
 # ==================== 搜索结果的章节口径 ====================

@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 
 from app.api.endpoints import (
-    character_relationships,
     payments, ws_agent, ws_agent_sessions,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     wechat_login,  # 💬 微信扫码登录
@@ -31,8 +30,7 @@ api_router.include_router(wechat_login.router, prefix="/auth/wechat", tags=["aut
 api_router.include_router(payments.router, prefix="/payment", tags=["payment"]) 
 api_router.include_router(name_generator.router, prefix="/name-generator", tags=["name-generator"])
 api_router.include_router(settings.router, tags=["settings"])
-api_router.include_router(character_relationships.router, tags=["character-relationships"])
-# knowledge_graph.router 已废弃，移至 _deprecated_backup_20260109/
+# 手填角色关系已并入世界圣经的角色条目（characters_new 的 /characters/relationships/*）
 api_router.include_router(graph_relationships.router, tags=["graph-relationships"])
 api_router.include_router(global_index.router)
 api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
