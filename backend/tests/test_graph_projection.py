@@ -299,7 +299,7 @@ def test_endpoint_merges_bible_relationships_as_user_origin(project):
         ("person_陆沉", "person_白砚", "姐姐"),
     ]
     bai = next(n for n in nodes if n["name"] == "白砚")
-    assert bai["chapter_count"] == 1, "出处章节取自圣经，不是编一个 0 出来"
+    assert bai["chapter_count"] == 0, "手填关系不是出场记录：把陆沉的出处章算到白砚头上就是编造"
 
 
 # ==================== 端点装配 ====================

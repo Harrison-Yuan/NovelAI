@@ -87,14 +87,14 @@ def _chapter_no_or_400(chapter_id: str) -> int:
 def _user_relationships(path: Path) -> Tuple[RelationshipEdge, ...]:
     """世界圣经里手填的角色关系。
 
-    chapter_no 记的是这个角色最后出场的章节（用于"多少章出现过"的统计），
-    但手填关系是设定层面的事实，不是某一章里发生的事 —— 所以筛选章节时
-    只要两端人物都在图上，这条边就在。
+    chapter_no 一律给 0：手填关系是设定层的事实，不属于任何一章。
+    把"陆沉第 12 章出场"算到"陆沉的姐姐是白砚"头上，等于替白砚编了一次出场 ——
+    出场章数只从参与事件统计（_chapter_counts 会跳过 chapter_no<=0 的边）。
+    切章节时这条边不跟着切：只要两端人物都在图上，这条边就在。
     """
     wb = WorldBibleManager.get_instance(path)
     edges: List[RelationshipEdge] = []
     for char in wb.characters.characters:
-        chapters = sorted(char.origin_chapters)
         for rel in char.relationships:
             target = (rel.target or "").strip()
             if not target or target == char.name:
@@ -105,7 +105,7 @@ def _user_relationships(path: Path) -> Tuple[RelationshipEdge, ...]:
                     target=target,
                     relation_type=(rel.type or "关系").strip(),
                     sentiment=0.0,
-                    chapter_no=chapters[-1] if chapters else 0,
+                    chapter_no=0,
                     origin="user",
                 )
             )
@@ -153,7 +153,7 @@ class _Assembler:
             if no is not None:
                 counts.setdefault(p.person, set()).add(no)
         for r in self.projection.relationships:
-            # 手填关系可能一个出处章节都没有（chapter_no=0），那不是一章，别计入出场章数
+            # 手填关系固定是 chapter_no=0（设定层，不属于任何一章），不参与出场统计
             if r.chapter_no <= 0:
                 continue
             counts.setdefault(r.source, set()).add(r.chapter_no)
