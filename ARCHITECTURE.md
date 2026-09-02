@@ -1,6 +1,6 @@
 # NovelAI — AI 网文创作引擎：深度架构解析
 
-**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
+**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 26 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
 > **文档状态**：v2.0 / 2026-08-29。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
@@ -28,7 +28,7 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 ```
 用户输入 → AgentRuntime.run()
-             └─ 后台任务: agent_node()  ← LLM + 27 工具循环（最多 20 轮）
+             └─ 后台任务: agent_node()  ← LLM + 26 工具循环（最多 20 轮）
              └─ 前台透传: SSE 队列（token 级流式）
 ```
 
@@ -38,13 +38,16 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 ### 1.2 工具的选取原则
 
-对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 27 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
+对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 26 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
 
 | skill | 数量 | 位置 | 职责 |
 |-------|------|------|------|
 | `core` | 16 | `app/tools/atomic/` | 文件读写、检索、目标、任务、故事状态 |
-| `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、正文检索、图谱、结构分析等重型能力 |
+| `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、索引状态、正文检索、结构分析、反向导入、扫榜 |
 | `web` | 2 | `app/tools/web/` | 外部信息获取 |
+
+> 注意 `knowledge` 里**没有图谱工具**：图谱是 HTTP 端点现算的 L1 投影（§6.5），
+> Agent 读图谱数据的路径是读 `l1_index/*.json`，不是调一个图谱工具。
 
 category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，含义照抄源码注释）：
 
@@ -90,7 +93,7 @@ web/search     web_search
 轮 3: task_done()   ← 主出口；若需用户拍板，直接把问题写进本轮回答文本
 ```
 
-这就是最短路径原则的落地。工具数从 8 涨到 27 的增量（goal、job、story_state、版本差分、图谱、结构分析）都是**新增能力面**，不是在旧工具上加参数——判断标准见 §7.3。
+这就是最短路径原则的落地。工具数从 8 涨到 26 的增量（goal、job、story_state、版本差分、结构分析、索引状态）都是**新增能力面**，不是在旧工具上加参数——判断标准见 §7.3。
 
 ---
 
@@ -241,7 +244,7 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 - 移除无信息量的装饰（emoji、表格格式、反例示例）
 - **保留全部关键约束**：5 位零填充、edit 唯一匹配、extract 后禁止 read_file、标题格式
 
-> 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 27 个工具的
+> 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 26 个工具的
 > `tool_descriptions`）。压缩原则不变，长度数字不可再引用——需要时用真实请求测量。
 
 ### 3.3 工具结果透传：只做超大内容兜底截断
@@ -551,45 +554,52 @@ L1 提取会写文件系统，所以有两道防护。
 **缓存（text_hash）**：进函数先对正文取 md5，与既有 L1 的 `metadata.text_hash` 比对，
 相同则直接返回旧数据、完全不调用 LLM（L241-257）。这意味着重复读同一章的成本是一次文件读。
 
-**Write-last**：副作用先行、文件最后落盘：
+**Write-last**：所有解析与校验成功后，才把 L1 文件落盘：
 
 ```python
-await _safe_write_kuzu()               # KuzuDB 骨架写入（失败只 warning，不阻塞）
-self.l1_store.save_l1(atomic_unit)     # 所有副作用尝试完毕后才落盘
+self.l1_store.save_l1(atomic_unit)     # 唯一的写盘动作
 ```
 
-以前这里是一个 `asyncio.gather`，还并行跑一路 `_safe_index_entity()`（L1 实体向量索引）。
-那一路喂给索引器的是 `atomic_unit`，而索引器读的是顶层 `events/entities/relations`
-—— 这三个键在 L1 里根本不存在（它们在 `tree_data` / `graph_data` 里），于是 `added`
-恒为 0、索引文件从不落盘，而 `search_entities_events` 这个工具名一直挂着。
-整条向量通道（含两级 embedding 服务与 faiss 依赖）已摘除，见 §8.2 N13。
+以前这一行之前还并排跑着两路副作用，现在都不存在了：
 
-后处理步骤**只剩 1 个**（早期是 5 个，砍掉向量索引后是 2 个）：角色状态与账本改由
-自动记账链路消费 L1 之后渲染，见 `story_state.auto_update_from_chapter`。
+- `_safe_write_kuzu()` —— 把图谱骨架写进 KuzuDB。它与 `graph_data` 是同一份事实的两处存储，
+  中间没有对账：那句写错的 `CREATE TABLE` 让整条链停摆很久，写端异常被 `except` 吞成
+  一条 `warning`，读端照常返回"成功 + 空图"。图谱现在是 **L1 的只读投影**
+  （`app/services/graph/projection.py`，见 §6.5），提取写完 L1 就算写完了图。
+- `_safe_index_entity()` —— L1 实体向量索引。喂进去的是 `atomic_unit`，
+  而索引器读的是顶层 `events/entities/relations`（这三个键在 L1 里根本不存在），
+  于是 `added` 恒为 0、索引文件从不落盘，而 `search_entities_events` 这个工具名一直挂着。
+  整条向量通道（含两级 embedding 服务与 faiss 依赖）已摘除，见 §8.2 N13。
 
-一个必须知道的语义细节：这一步 `try/except` 只记 `warning`，异常不外抛。所以
-write-last 保证的是"L1 提取整体失败时不留半个文件"，**不保证**"图谱写失败时 L1 不落盘"
-——那种情况下 L1 照常写入，只有日志里有告警。图谱属于可重建的派生数据。
+后处理步骤**只剩 1 个**（早期是 5 个）：角色状态与账本改由自动记账链路消费 L1 之后渲染，
+见 `story_state.auto_update_from_chapter`。
+
+删章时也不再"清图"：`_purge_chapter_derived` 只删 L1 文件，图随 L1 一起消失。
 
 L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有一处
 `StorageConfig.get_l1_index_file()`。`chapter_id` 是规范身份 `chapter_00035`
 （`chapter_identity.format_id(chapter_no)`），**不含标题**：标题改了身份不变，
 所以摘要不会因为一次改名而变成"从未提取"。
 
-### 6.4 三条触发路径
+### 6.4 触发路径
 
 注意同名：service 方法 `UnifiedIndexExtractor.extract_chapter_l1()` 与 Agent 工具
-`extract_chapter_l1`（`tools/knowledge/l1_tools.py:221` 注册，`category=INSPECT`）共用一个名字，
+`extract_chapter_l1`（`tools/knowledge/l1_tools.py` 注册，`category=INSPECT`）共用一个名字，
 后者是前者的薄封装。
 
-1. **Agent 主动按需提取**：`read_file` 读到 `.novelai/indexes/l1_index/chapter_NNNNN.json`
-   不存在时，LLM 按 System Prompt 的指引调用 `extract_chapter_l1(chapter_order=203)`。工具会先查
-   已有 L1 并做 mtime 新鲜度校验（`_l1_is_stale`：章节文件比索引新则重提取），命中就直接返回、
-   不调模型，返回体带 `newly_extracted: false`。
-2. **懒触发**：`novel_services/query/chapter_query.py:84-112`。读到某章而 L1 不存在时，
-   用 `loop.create_task()` 起一个后台提取任务，当前请求不阻塞，本次仍返回"无 L1"的结果。
-3. **批处理**：`api/endpoints/global_index.py:616/747` 实例化 `GlobalIndexBuilder`，由它在
-   重建全局索引时逐章调用（`global_index_builder.py:293/324`）。
+1. **保存即提取（主路径）**：章节正文一落盘就调度自动记账，
+   `story_state.schedule_auto_update()` → `auto_update_from_chapter()`，
+   发现 L1 缺失或 `text_hash` 过期时触发一次提取，同一次提取多处消费。
+   写入方有三处，全都走这条：`api/endpoints/project.py` 的写章端点、
+   `tools/atomic/file_tools.py`（Agent 写正文）、`langgraph_agent/watch_service.py`
+   （用户在外部编辑器里改文件）。
+2. **Agent 主动按需提取**：`read_file` 读到 `.novelai/indexes/l1_index/chapter_NNNNN.json`
+   不存在时，LLM 按 System Prompt 的指引调用 `extract_chapter_l1(chapter_id="chapter_00042")`。
+   工具会先查已有 L1 并做新鲜度校验，命中就直接返回、不调模型，
+   返回体带 `newly_extracted: false`。跨章分析前先用 `index_status` 问缺口，再按缺口补齐。
+3. **批处理**：`api/endpoints/global_index.py` 实例化 `GlobalIndexBuilder`，
+   由它在重建全局索引时逐章调用。
+4. **导入已有小说**：`tools/knowledge/reverse_import_tool.py` 对缺 L1 的章节批量补提。
 
 `submit_job` 目前帮不上这条链路：`services/background_tasks.py` 用的是
 `register_job_handler(job_type, handler)` 注册制，而全库只注册了一个类型
@@ -597,6 +607,49 @@ L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有�
 
 工具返回的 `detailed_summary` 就是章节摘要，另外还回 `event_count` / `entity_count` /
 `conflict_count` / `open_loop_count` 四个计数——**不需要再 `read_file` 那个 L1 JSON 确认结果**。
+
+### 6.5 关系图谱：L1 的只读投影
+
+图谱不是一个存储，是一段现算的代码：`app/services/graph/projection.py`。
+
+```
+l1_index/*.json 的 graph_data ──┐
+                                ├─→ build_projection() ─→ Projection（不可变）─→ /graph-relationships
+world_bible/characters.json ────┘        ↑ 指纹 (name, size, mtime_ns) 命中则复用
+  的 Character.relationships
+```
+
+`Projection` 里六样东西，各自只有一个来源：事件 / 实体 / 参与 / 因果 / 关系 / 状态变更。
+前五个从 `graph_data` 的 nodes+edges 现算（`ESMGraphBuilder` 是 `graph_data` 的唯一生产者），
+第六个（手填关系）从圣经角色条目读，并进 `relationships` 时标 `origin="user"` 并优先于
+提取出的同向边 —— 用户说过"他们是师徒"，比提取器猜的"敌对"更该出现在图上。
+
+**为什么不做成存储**（这一段是本轮改造的结论，别再走回头路）：
+
+1. **两处事实必然漂移**。以前这里是 L1 + KuzuDB 两份，中间没有任何对账机制。
+2. **规模不需要图库**。一本 400 章的书约 3-4 千事件、1-2 万条边，这里的查询全是
+   "某一章的邻域"和"按重要性取前 N"，字典遍历毫秒级；图库的图遍历能力一次也没用上。
+3. **嵌入式图库带文件写锁**。后端在跑的时候，重建脚本、诊断脚本、测试全都打不开它。
+
+**维护方案**——将来要动图谱时按这几条走：
+
+| 想加的东西 | 加在哪 | 说明 |
+|---|---|---|
+| 新的事件/实体字段 | `ESMGraphBuilder` 的 `graph_data`（生产者）+ `projection._build` 的对应 dataclass | 两端各一处，不新增落盘文件 |
+| 新的边类型 | `projection.py` 的 `_PHYSICAL_CAUSALITY` / `_PSYCHOLOGICAL_CAUSALITY` 词表 + 端点的 `_CAUSALITY_LABELS` | 词表与中文标注必须同时改，图上才有字 |
+| 新的视图（时间轴、泳道、按人物筛选） | 只加 `_Assembler` 的方法，**不加存储、不加端点** | 投影已经是全量数据，视图是切片 |
+| 用户可编辑的新事实 | 世界圣经的条目字段 + 一条覆盖式 API | 派生数据永远不许写进圣经（不变量 N1） |
+
+三条硬约束：
+
+- **图上不许出现盘上没有的边**。前端曾经按章节顺序自造 `sequence` "因果"边，
+  那是把叙述顺序当因果，读者看到的推理链是编出来的 —— 已删。
+- **展示用的章节标题一律现算**（`chapter_utils.get_chapter().display_label`），
+  且挂在每次请求的 `_Assembler` 实例上。挂到模块级字典上会把 A 书第 1 章的标题
+  贴到 B 书第 1 章上，`test_chapter_labels_are_not_shared_across_works` 钉住这条。
+- **章节一律用 `chapter_no` 整数寻址**，`chapter_id` 只在 HTTP 边界出现，
+  进来就 `parse_id`。字典序比较章节标识是旧图谱区间查询静默查空的根因
+  （不变量 I1，见 `chapter_identity.py` 文件头）。
 
 ---
 
@@ -632,7 +685,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 
 我们选择了**手动实现工具循环**——`for round in range(20): stream = llm.stream_chat_with_tools(...)` ——每一行代码都是可控的。
 
-### 7.3 工具数从 8 到 27：判据变了吗
+### 7.3 工具数从 8 到 26：判据变了吗
 
 没变，变的是要覆盖的能力面。旧文档说"8 个已经是完整的语义基元"，这句话在当时只做了文件读写
 和检索的 Agent 上成立；一旦要接知识库、图谱、市场扫榜、后台任务，8 个就不再是完备基元。
@@ -649,7 +702,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
    两个可选参数，二选一且优先前者；`read_story_state` 只有 `limit`。工具规模上涨时，
    Schema 的 token 成本主要来自参数而非工具名。
 
-代价也确实涨上去了：tool schemas 每轮都要随请求发送，27 个工具的 Schema 比 8 个时大得多。
+代价也确实涨上去了：tool schemas 每轮都要随请求发送，26 个工具的 Schema 比 8 个时大得多。
 缓解手段是前缀缓存（§2.3 的消息顺序与 §3.1 的静态前缀）+ skill 开关（`tool_schemas.py:29-30`
 用 `skill_mgr.is_tool_enabled(tool.name)` 过滤，只暴露启用能力包内的工具），而不是回头砍工具。
 
@@ -666,14 +719,14 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | 交接后上下文信息可能丢失 | Flash LLM 的蒸馏压缩比 ~20:1 | 可考虑在交接时保留完整的 L1 索引引用路径（而非摘要文本） |
 | 15 轮 + 85% token 才触发交接 | 80-120K token 范围内的对话质量未测试底线 | 可动态调整交接阈值 |
 
-### 8.2 遗留问题清单（2026-08-29 核查，含本轮处置结果）
+### 8.2 遗留问题清单（2026-08-29 起逐条核查，含后续各轮处置结果）
 
 以下是重写本文档时逐条 Grep/实跑验证出来的缺口，编号沿用审计记录：
 
 | 编号 | 问题 | 事实依据 | 处置 |
 |------|------|---------|------|
 | N1 | 三条会话端点是空实现/假实现：`POST /sessions`、`GET /sessions/{id}/history`、`DELETE /sessions/{id}` | `ws_agent_sessions.py`，前端零调用 | **已修复**：`POST /sessions` 删除（会话由事件流派生，创建空会话只会造出幽灵条目）；`history` 真读 `project_context.get_chat_history()`；`DELETE` 真删 `events/{id}.jsonl`——先做 `^[\w.\-]{1,128}$` 校验、未打开项目 404、执行中 409，再在会话锁内 unlink 并 `cleanup_lock` |
-| N2 | 大面积死端点：13 个端点文件全部路由零消费者，另有 9 个文件部分死 | 路由 × 前端调用面交叉审计 | **已清理**：13 个文件整体删除 + 9 个文件修剪死路由 + `router.py` 同步注册；前端侧 `novel.api.ts` 中四条零后端/零调用的封装与 `OutlineTemplates.tsx` 的模板删除死链一并移除。清理后 `api_router` 共 118 条路由 |
+| N2 | 大面积死端点：13 个端点文件全部路由零消费者，另有 9 个文件部分死 | 路由 × 前端调用面交叉审计 | **已清理**：13 个文件整体删除 + 9 个文件修剪死路由 + `router.py` 同步注册；前端侧 `novel.api.ts` 中四条零后端/零调用的封装与 `OutlineTemplates.tsx` 的模板删除死链一并移除。路由数不写死在这里，实跑命令见 `docs/backend-guardrails.md` §实跑校验命令 |
 | N3 | `events/{session_id}.jsonl` 只追加、无归档无删除入口 | `event_log.py` 无清理 API | **部分解决**：单会话真删已由 N1 的 `DELETE` 提供；跨会话归档/批量清理仍缺 |
 | N4 | 过期注释：`unified_index_extractor.py` 曾写 `chunk_map`；`agent_node.py` 曾写 `agent_system.yaml`（实为 `.json`） | 全库 Grep 仅此一处 | **已修正** |
 | N5 | Supervisor / 多子图架构的零调用方残留 | `tools/permissions.py` 整文件、`token_budget.py` 各子图 max_tokens（14 函数 + 6 常量）、`llm_config.SUPERVISOR_MODEL`、`CoreState.subagent_results` / `max_iterations`、`state.py` 的 `StateEvent` / `ScratchpadVersion`、`log_utils.summarize_subagent_result`、`ws_agent.get_phase_from_node` / `get_phase_display` | **已清理**：全名复核（含 `tests/`）确认零调用方后删除；`token_budget.py` 由 156 行收敛到 40 行。是否引入 subagent 的决策记录见 `docs/harness-alignment.md` §「决策：不引入 subagent」 |
@@ -685,6 +738,12 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N11 | `story_state_tools.py` 三处以 `fail(..., error_code=...)` 调用，而 `base.fail` 的形参名是 `code` —— 命中即抛 `TypeError` 而非返回 `ToolResult` | 实跑：`fail('x', error_code='PROJECT_CLOSED')` → `TypeError: fail() got an unexpected keyword argument 'error_code'`；修复后两个工具在未打开项目/缺参时正确返回 `PROJECT_CLOSED`、`INVALID_INPUT` | **已修复**：三处改为 `fail(msg, ErrorCode.X)` 并导入 `ErrorCode`。同类风险见 `docs/backend-guardrails.md` §三条最容易犯的文档错误 |
 | N12 | `file_tools.py` 的项目守卫仍返回裸 `ToolResult(success=False, error=...)`，未带 `error_code`（5 处） | `file_tools.py:112/160/227/390/789` | 待修复：应统一为 `fail(msg, ErrorCode.PROJECT_CLOSED)`，否则 LLM 拿不到可判错的 `error_code` |
 | N13 | 全局检索索引路径来源不统一 + 三条静默失效的检索通道 | `paths.py` vs 各服务自拼 | **已收口**：三条通道全部摘除 —— 整章 faiss 向量索引（`faiss_local_search` + `vector_reader`，唯一写入方法零调用方）、BM25（`bm25_search`，零 importer 且写到 `./data/bm25`）、L1 实体向量库（`l1_entity_vector_store` + 两级 embedding 服务：有写入方，但喂的形态与索引器读的键不匹配，`added` 恒为 0，磁盘上从没出现过一份按作品分片的库）。`paths.py` 随之收敛到 `LOG_DIR` / `PROJECTS_ROOT` 两个常量，日志也不再写进程相对路径。唯一的检索现在是 `search_chapters`（逐章扫正文的关键词匹配）。详见 `docs/data-sources.md` §十一 与 `app/services/search/__init__.py` |
+| N14 | 图谱另存一份 KuzuDB，与 L1 之间没有对账，整条写入链已停摆 | `_ensure_schema_version` 写 `CREATE TABLE`（kuzu 只认 `CREATE NODE TABLE`）→ 每次 init 抛错，半成品还进了缓存（日志里"❌失败"后紧跟"✅成功"）；实测盘上 14 张表里 Interact/CAUSED/HasState/Location/Item/Concept/Conflict/EntityAlias **全为 0**，而 `caused_by` 早已从 `extraction_models.py` 删除、读端还在读，`PersonState`/`HasState` 只读不写 | **已根治**：图库整条删除（`services/knowledge_graph/` 1787 行 + 两处写入链 + `kuzu` 依赖），图谱改成 **L1 的只读投影** `app/services/graph/projection.py`（详见 §6.5）。真作品实测：25 事件 / 14 人物 / 47 参与 / **35 条因果边** / 20 关系 / 29 状态变更 —— 因果与状态这两类是 Kuzu 一次也没写成功过的 |
+| N15 | `worldbuilding.md` 是设定的第二处存储，且零读者 | 唯一读端点 `get_worldbuilding_markdown` 全仓零调用；`md_generator.category_order` 白名单与 L1 实际分类对不上，多数设定会被静默丢掉 | **已删除**：`app/services/worldbuilding/` 整包、`settings.py` 里 `_regenerate_md` 的 4 处调用、`WorldbuildingReader`。设定面板读的是 `/api/worldbuilding/*` → 圣经 JSON，一条线 |
+| N16 | 手填角色关系另存一张 SQL 表，图谱读不到它 | `character_relationships.py` 读写 `character_relationships` 表，而投影只认圣经的 `Character.relationships`；且它的 `create` 要求 `characters` 表里有该角色 —— 那张表在文件系统版圣经上线后再没有写入方，实测盘上只剩 2025-11 的测试残渣；文件里还有一处 `F821`（`new_relationship` 未定义）被 `except` 吞掉 | **已并源**：端点/schema/ORM 模型删除，改为 `GET /characters/relationships/list` + `PUT /characters/{id}/relationships`，数据存在角色条目上；关系词只留一个中文词（原来"英文类型 + 中文标签"两栏会互相矛盾）。闭环测试 `test_saved_relationship_shows_up_on_the_graph` |
+| N17 | 前端把位置参数传错，图谱时间轴换章完全无效；泳道图还会自造因果边 | `getGraphRelationships(workId, selectedChapter, 50, 100)` 的第 3 位是 `chapter_range`，于是实际发出 `chapter_range=50` 且后端 `chapter_range` 优先级更高；`PlotSwimlaneView.inferCausalityFromOrder()` 在没有因果边时按数组顺序连"sequence"边，把叙述顺序当因果；节点 tooltip 读的 `data.state.{level,personality,abilities,changes}` 来自从没写过的 `PersonState`，整块永不渲染 | **已修复**：API 改具名参数对象并删掉 `chapter_range`/`combos`/`location_text`/`gender` 等恒空字段；泳道图删掉自造边与 `properties.conflict_*` 这些后端从不返回的字段，只画真 `causality` 边；tooltip 改读 `states[]` + `chapter_label`。同时修掉 G6 v5 下从未生效的 `comboId` 写法（v5 要 `combo`） |
+| N18 | `.gitignore` 的 `models/` 规则未锚定，会静默忽略任何新增的 `app/models/*.py` | 规则匹配任意层级目录名；`git ls-files backend/app/models` 显示已有 2 个文件被跟踪（所以现有代码没炸），但新加一个 model 文件会不进版本库 | **已修正**：改成 `/models/` 只锚定 backend 根目录那一个 |
+| N19 | 矛盾面板有 5 个"暂未实现"却伪装成接口的函数，外加 3 个"开发中"占位页 | `conflict.api.ts` 里 `return []` / `return null`；`ConflictRelationshipGraph` / `ConflictTimeline` / `AddConflictDialog` 全是占位壳 | **已删除**（含"新建矛盾"入口，因为那个入口只会弹出"开发中"）。要恢复手填矛盾，应该照 `POST /api/conflicts`（真路由）做一个真表单，而不是把占位页接回来 |
 
 
 ---

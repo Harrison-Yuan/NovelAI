@@ -414,6 +414,9 @@ word_count_tool = Tool(
 | 整章正文 FAISS 向量索引 | `faiss_local_search.py` + `vector_reader.py` 已删除：唯一写入方法 `add_or_update_content` 全仓零调用方，索引永远是空的，而读通道注册成了 agent 工具，每次搜索都静默降级成关键词匹配。章节正文检索现在是显式的关键词匹配（`novel_services/query/chapter_search.py`），不再冒"语义搜索"之名 |
 | L1 实体/事件向量库 | `l1_entity_vector_store.py` + `embedding_service.py` + `openai_embedding_service.py` + 工具 `search_entities_events` 已删除。它**有**写入方（提取器每章都调），但喂进去的是 `atomic_unit`，而索引函数读的是顶层 `events/entities/relations` —— 键不存在，`added` 恒为 0，`_save_all()` 永不触发。实测旁证：`{USER_DATA_DIR}/index/faiss/` 下只有旧命名的 `l1_entities.db`，从未出现过按作品分片的 `l1_entities_<work>.db`。一个从没写过数据的东西挂着工具名，就是在教模型"这本书里没有相关实体" |
 | L1 提取后自动写入世界圣经 | `ConceptAggregator` / `llm_integrator.rebuild_worldbuilding()` / `POST /worldbuilding/rebuild` / 前端"从素材刷新设定"已删除。圣经是**用户资产**，提取是派生缓存，两者之间只有"候选 → 用户采纳"一条线（`app/services/world_bible/candidates.py`，不变量 N1/N2/N3 见 [`data-sources.md`](./data-sources.md) §十三）。这条线上还埋着一个静默失效：`aggregator.deduplicate()` 读 `source_chapter`，写入方给的是 `source_chapters`，出处章节从来没合并成功 |
+| `worldbuilding.md` 设定视图 | `app/services/worldbuilding/`（md_generator 等）+ 设置端点里的 `_regenerate_md` 四处调用 + `WorldbuildingReader` 已删除：设定面板的读者是 `/api/worldbuilding/*` 读圣经 JSON，这个 MD 零读者；它的 `category_order` 白名单还跟 L1 实际分类对不上，多数设定会被静默丢掉。**一个没人读的视图比没有视图更危险**，它让人以为"设定已经同步了" |
+| KuzuDB 图数据库 | `app/services/knowledge_graph/`（`kuzu_client.py` 1692 行 + `kuzu_utils.py`）、`cleanup_location_nodes.py`、两处写入链（提取器的 `_write_skeleton_to_kuzu`、Ln 的 `_sync_relationships_to_kuzu`）、`StorageConfig.get_kuzu_graph_dir`、`kuzu` 依赖全部删除。**图谱是 L1 的只读投影**（`app/services/graph/projection.py`），删了 L1 就是删了图，没有"清图"这一步。停摆经过：`_ensure_schema_version` 写了 `CREATE TABLE`（kuzu 只认 `CREATE NODE TABLE`）→ 每次 init 抛错，但半成品已进缓存，日志里"❌失败"之后紧跟"✅成功"；写端异常被 `except` 吞掉，读端照常返回"成功 + 空图"。实测盘上 26 Person / 39 Event / 132 PARTICIPATED，而 Interact、CAUSED、HasState、Location、Item 等**全为 0**，14 张表从未被写过。同一份事实存两处而两处不对账，就是这个下场 |
+| 角色关系的 SQL 表 | `app/api/endpoints/character_relationships.py` + `app/schemas/character_relationship.py` + ORM 模型已删除，手填关系只存在世界圣经的角色条目上（`Character.relationships`，API 在 `characters_new.py` 的 `/characters/relationships/list` 与 `PUT /characters/{id}/relationships`）。旧线两头都断：图谱（Kuzu）读不到它，而它的 `create` 要求 `characters` 表里有该角色 —— 那张表在文件系统版圣经上线后再没有任何写入方，实测盘上只剩 2025-11 的测试残渣 |
 
 ---
 
@@ -435,7 +438,7 @@ word_count_tool = Tool(
 ```bash
 cd backend
 
-# 工具总数与分布（应与 ARCHITECTURE.md 一致；2026-08-29 实测为 27）
+# 工具总数与分布（应与 ARCHITECTURE.md 一致；2026-09-03 实测为 26）
 .venv/bin/python -c "
 from collections import Counter
 from app.tools.loader import auto_load_tools
@@ -447,6 +450,12 @@ for k, v in sorted(Counter(t.category.value for t in ts).items()):
     print(f'{k:8} {v}')
 for k, v in sorted(Counter(t.skill for t in ts).items()):
     print(f'skill:{k:8} {v}')
+"
+
+# 路由总数（改端点/删端点后复核；文档里不冻结这个数字，只给实测入口）
+.venv/bin/python -c "
+from app.api.router import api_router
+print('ROUTES', len(api_router.routes))
 "
 
 # 未使用符号（只关心本次改动涉及的文件；与 HEAD 计数比对可判断是否新增债务）

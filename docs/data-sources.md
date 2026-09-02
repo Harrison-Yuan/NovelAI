@@ -208,15 +208,25 @@ GET/工具 search_chapters(query, limit)
 > 全局用户目录里不另建一套。
 > 若 `{USER_DATA_DIR}/index/` 还留着（`faiss/`、`bm25/` 等），是这些删除留下的孤儿，可直接删。
 
-## 十二、知识图谱（派生，可选）
+## 十二、关系图谱（L1 的只读投影，无独立存储）
 
-```
-{project_path}/.novelai/indexes/kuzu/       # KuzuDB 嵌入式图库
-```
+图谱**没有自己的存储**：每次请求从 `l1_index/*.json` 的 `graph_data` 现算
+（`app/services/graph/projection.py`，带 `(name, size, mtime_ns)` 指纹缓存），
+再并上世界圣经角色条目里手填的关系（`origin=user`）。
 
-- 客户端：`app/services/knowledge_graph/kuzu_client.py`
-- 写入方：`app/services/summary/unified_index_extractor.py`、`ln_recursive_builder.py`
-- 图查询端点：`app/api/endpoints/graph_relationships.py`、`character_relationships.py`
+| 事实 | 唯一来源 |
+|---|---|
+| 事件、参与者、事件间因果/动机、状态变更 | `l1_index/*.json` 的 `graph_data`（`ESMGraphBuilder` 的产物） |
+| 手填的角色关系 | `world_bible/characters.json` 的 `Character.relationships`（API：`characters_new.py`） |
+| 图上的人/物/地点标签 | `graph_data` 里的实体 label，认不出的兜底成 person |
+
+- 读端点：`app/api/endpoints/graph_relationships.py`（`/graph-relationships`、`/chapters-with-graph`）
+- 没有"重建图谱"这一步：删了 L1 就是删了图，`_purge_chapter_derived` 只管删 L1
+- 以前这里另存一份 KuzuDB 图库（`services/knowledge_graph/`，已删）。同一份事实存两处、
+  两处之间没有对账，结果一句写错的 `CREATE TABLE` 让整条写入链停摆了很久，
+  盘上只剩一个 7MB 的旧 schema 库，而读端照常返回"成功 + 空图"
+- 也以前角色关系另存一张 SQL 表（`character_relationships`，端点与 schema 已删）：
+  图谱读不到它，角色面板写不进圣经，两条线各自空转
 
 ## 十三、世界圣经（用户资产）与 L1 候选
 
@@ -270,9 +280,13 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 {project_path}/.novelai/config/project.json       # 项目元数据（work_id 等）
 {project_path}/.novelai/config/settings.json      # 项目设置
 {project_path}/.novelai/outline/                  # 大纲结构
-{project_path}/.novelai/characters/               # 人物设定
-{project_path}/.novelai/worldbuilding.md          # 设定面板的 MD 视图
 ```
+
+> 角色设定只落在 §十三 的 `world_bible/characters.json`。以前这里还列着
+> `.novelai/characters/`（`StorageConfig.get_characters_dir`，零调用方、
+> 一创建就凭空 mkdir 空目录）与 `.novelai/worldbuilding.md`（§十二 已说明它零读者），
+> 两者都已删除。`config/project.json` 的 `structure` 段仍写着这些目录名，
+> 那只是新建作品时写下的模板字符串，没有任何读者。
 
 ## 十五、SQLite（系统级）
 
@@ -325,3 +339,6 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 2. 硬编码项目路径或用户目录路径
 3. 跨项目访问
 4. 把索引当事实源（索引永远可删可重建）
+5. 给一个派生事实另建第二处存储。图谱曾经同时存在于 `l1_index` 与 KuzuDB，
+   中间没有对账：写端报错被吞、读端返回空图，停摆很久无人察觉。
+   需要"另一种形状看同一份数据"时，写一个**现算的投影**，不要写一份副本
