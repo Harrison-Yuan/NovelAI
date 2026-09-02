@@ -644,6 +644,18 @@ export const useNovelStore = create<NovelState>()(
         // 去 open 一个它并不想要的作品。它同时还是启动回退用的路径——作品一旦被
         // 移走或删除，那份持久化就变成一条必然失败的 /open，用户看到的是"作品打不开"。
         // "当前作品在哪"是本窗口的瞬时状态：活在本窗口内存里就够了。
+        version: 1,
+        // partialize 只管"往后写什么"，读回来时是把整份旧快照合并进 state：
+        // 老版本已经把这个键写进了用户的 localStorage，不在这里抹掉，它会一路活下来，
+        // 于是"停止持久化"只对全新安装成立，对恰好是最需要修的那台机器无效。
+        migrate: (persisted: unknown, from: number) => {
+          if (!persisted || typeof persisted !== 'object' || from >= 1) return persisted
+          const { lastOpenedProjectPath, ...rest } = persisted as Record<string, unknown>
+          if (lastOpenedProjectPath) {
+            console.warn('🧹 丢弃持久化的 lastOpenedProjectPath：作品位置只认服务端', lastOpenedProjectPath)
+          }
+          return rest
+        },
         partialize: (state) => ({
           currentNovel: state.currentNovel,
           currentChapter: state.currentChapter,
