@@ -175,6 +175,20 @@ class ProjectManager:
         """发放作品身份。8 位十六进制，只含文件名字符，可直接当目录名。"""
         return uuid.uuid4().hex[:8]
 
+    # 备份目录的命名标记。见 app/core/paths.py::MIGRATION_BACKUP_ROOT 的说明。
+    BACKUP_MARKER = ".migration-backup-"
+
+    @staticmethod
+    def is_library_entry(path: Path) -> bool:
+        """作品库里的一个条目算不算"一部作品"（只看名字，不读内容）。
+
+        备份目录里有 chapters/、也有一份 work_name 一模一样的 project.json，
+        凡是"扫一遍作品库"的逻辑都会把它数成第二部书——迁移器会去改备份里的文件名，
+        同名检查会在真作品和备份之间摇摆。所以这条判据只写一次，谁扫库谁用它。
+        """
+        name = path.name
+        return path.is_dir() and not name.startswith(".") and ProjectManager.BACKUP_MARKER not in name
+
     @staticmethod
     def find_work_by_name(projects_root: Path, work_name: str) -> Optional[Path]:
         """按作品名找已有作品目录；没有则 None。
@@ -187,7 +201,7 @@ class ProjectManager:
         if not name or not projects_root.exists():
             return None
         for child in sorted(projects_root.iterdir()):
-            if not child.is_dir() or not ProjectManager.is_novelai_project(child):
+            if not ProjectManager.is_library_entry(child) or not ProjectManager.is_novelai_project(child):
                 continue
             if ProjectManager.get_work_name(child) == name:
                 return child

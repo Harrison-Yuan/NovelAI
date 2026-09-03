@@ -1,7 +1,8 @@
 """一次性迁移器（chapter_migrate）的行为契约。
 
 这一步会改用户真实作品里的文件名，所以每一处动作都要能被测出来：
-编号绝不重新分配、已存在的 L1 尽量保住、派生物删干净、dry-run 不碰盘。
+编号绝不重新分配、已存在的 L1 尽量保住、派生物删干净、dry-run 不碰盘、
+备份落在作品库**外面**且永不互相覆盖。
 """
 
 import json
@@ -10,6 +11,7 @@ from pathlib import Path
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_migrate import (
     apply_plan,
+    discover_projects,
     plan_project,
     render_plan,
 )
@@ -190,14 +192,73 @@ def test_derived_dirs_removed_registry_included(tmp_path):
     assert (novelai / "indexes" / "l1_index").exists()
 
 
-def test_backup_is_made_before_touching_anything(tmp_path):
+def test_backup_is_made_before_touching_anything(tmp_path, monkeypatch):
+    backup_root = tmp_path / "migration-backups"
+    monkeypatch.setattr("app.core.paths.MIGRATION_BACKUP_ROOT", str(backup_root))
     make_legacy_project(tmp_path / "book", [(1, "第一章 甲", "原正文")])
     apply_plan(plan_project(tmp_path / "book"))
 
-    backups = list(tmp_path.glob("book.migration-backup-*"))
+    backups = list(backup_root.glob("book.migration-backup-*"))
     assert len(backups) == 1
     old = backups[0] / "chapters" / "chapter_00001.md"
     assert old.read_text(encoding="utf-8") == render("第一章 甲", "原正文")
+
+
+def test_backup_does_not_pollute_the_projects_library(tmp_path, monkeypatch):
+    """备份绝不能落在作品库里：它是作品的完整副本（带 chapters/ 与 project.json），
+    扫库的每一处都会把它数成第二部书——实测迁完再跑 dry-run，它说要迁的就是这份备份，
+    真跑一次还会去改备份里的文件名，把"改名前的现场"自己毁掉。
+    """
+    projects_root = tmp_path / "projects"
+    backup_root = tmp_path / "migration-backups"
+    monkeypatch.setattr("app.core.paths.MIGRATION_BACKUP_ROOT", str(backup_root))
+    make_legacy_project(projects_root / "book", [(1, "第一章 甲", "原正文")])
+
+    apply_plan(plan_project(projects_root / "book"))
+
+    # 作品库里只剩那一部真作品
+    assert discover_projects(projects_root) == [projects_root / "book"]
+    # 再算一次计划：迁完的作品应当"无需迁移"，而不是"还剩一部要迁（那份备份）"
+    assert all(p.already_current for p in map(plan_project, discover_projects(projects_root)))
+
+    # 备份落在库外，并且原样保留着改名之前的文件名
+    backups = list(backup_root.glob("book.migration-backup-*"))
+    assert len(backups) == 1 and backups[0].is_relative_to(backup_root)
+    assert (backups[0] / "chapters" / "chapter_00001.md").is_file()
+    assert not (projects_root / "book" / "chapters" / "chapter_00001.md").exists()
+
+
+def test_two_backups_never_overwrite_each_other(tmp_path, monkeypatch):
+    """备份目录名只精确到秒：同秒跑两次、或两部同名作品（不同目录）都会撞上同一个名字。
+    撞车的后果不是报错就是了——是把第一份备份覆盖掉，而备份存在的唯一理由就是
+    "改坏了还能回到改名之前"。所以要各自留一份。
+    """
+    from app.services.chapter.chapter_migrate import _backup_project
+
+    backup_root = tmp_path / "migration-backups"
+    monkeypatch.setattr("app.core.paths.MIGRATION_BACKUP_ROOT", str(backup_root))
+    first = tmp_path / "projects" / "book"
+    make_legacy_project(first, [(1, "第一章 甲", "原正文")])
+
+    a = _backup_project(first)
+    b = _backup_project(first)
+
+    assert a != b
+    assert (a / "chapters" / "chapter_00001.md").is_file()
+    assert (b / "chapters" / "chapter_00001.md").is_file()
+
+
+def test_library_scan_skips_backups_and_hidden_entries(tmp_path):
+    """库里已经存在的旧备份（改规则之前留下的）也必须被跳过"""
+    from app.services.project.project_manager import ProjectManager
+
+    for name in ("书甲", "书甲.migration-backup-20260101-000000", ".隐藏"):
+        (tmp_path / name / "chapters").mkdir(parents=True)
+
+    assert discover_projects(tmp_path) == [tmp_path / "书甲"]
+    assert ProjectManager.is_library_entry(tmp_path / "书甲") is True
+    assert ProjectManager.is_library_entry(tmp_path / "书甲.migration-backup-20260101-000000") is False
+    assert ProjectManager.is_library_entry(tmp_path / ".隐藏") is False
 
 
 # ==================== dry-run 与幂等 ====================

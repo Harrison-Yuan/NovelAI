@@ -32,6 +32,12 @@ LOG_DIR = os.path.join(USER_DATA_DIR, "logs")
 # 作品根目录：放在 USER_DATA_DIR 下（避免 macOS Documents 权限限制）
 PROJECTS_ROOT = os.path.join(USER_DATA_DIR, "projects")
 
+# 迁移备份根目录：**必须**在 PROJECTS_ROOT 之外。
+# 备份是作品目录的完整副本（有 chapters/、也有一份 work_name 相同的 project.json），
+# 落在作品库里就会被任何"扫一遍作品库"的逻辑当成第二部真作品 ——
+# 实测：刚迁完再跑一次 dry-run，它说要迁的正是那份备份。
+MIGRATION_BACKUP_ROOT = os.path.join(USER_DATA_DIR, "migration-backups")
+
 
 def ensure_all_dirs():
     """确保全局骨架目录存在。
@@ -39,5 +45,5 @@ def ensure_all_dirs():
     每个消费方自己也带 mkdir（幂等），这里集中建一次是为了 init_desktop_db
     这类初始化入口能一次性把目录摆好。
     """
-    for dir_path in (LOG_DIR, PROJECTS_ROOT):
+    for dir_path in (LOG_DIR, PROJECTS_ROOT, MIGRATION_BACKUP_ROOT):
         Path(dir_path).mkdir(parents=True, exist_ok=True)

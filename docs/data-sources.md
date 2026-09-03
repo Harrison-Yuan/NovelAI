@@ -247,7 +247,8 @@ GET/工具 search_chapters(query, limit)
 > 三条的共性问题不是"没接线"，而是**没人验证过它写进去的数据能被读出来**。
 > 重新引入任何索引的前提：先有一条"写入 → 读回 → 命中"的测试。
 
-> `paths.py` 现在只有 `LOG_DIR` / `PROJECTS_ROOT` 两个常量，且每个都有真实消费者
+> `paths.py` 现在只有 `LOG_DIR` / `PROJECTS_ROOT` / `MIGRATION_BACKUP_ROOT` 三个常量，
+> 且每个都有真实消费者
 > （守卫见 `tests/test_global_paths.py`）。原先并列的 `FAISS_INDEX_DIR` /
 > `CHARACTER_INDEX_DIR` / `WORLDBUILDING_INDEX_DIR` / `RELATIONSHIP_INDEX_DIR` /
 > `OUTLINE_INDEX_DIR` / `CACHE_DIR` / `EMBEDDING_CACHE_DIR` / `ANALYSIS_CACHE_DIR`

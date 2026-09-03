@@ -7,7 +7,9 @@
 ## 为什么必须显式 --apply
 
 这一步会**改名用户真实作品里的文件**。dry-run 先把每一处动作列出来，
-看完再落地；落地前整个 .novelai 目录会被复制一份到 .novelai.migration-backup-<ts>/。
+看完再落地；落地前把 `chapters/` 与 `.novelai/` 整份复制到
+`{USER_DATA_DIR}/migration-backups/<作品目录名>.migration-backup-<时间戳>/`
+——故意放在作品库外面，理由见 `_backup_project`。
 
 ## 迁移的边界
 
@@ -272,13 +274,33 @@ def _backup_project(project_path: Path) -> Optional[Path]:
     """把要动到的东西整个复制一份：chapters/ 与 .novelai/。
 
     只备 .novelai 是不够的——迁移同时会改章节文件名。
+
+    备份落在 MIGRATION_BACKUP_ROOT（作品库**外面**）。原先写的是
+    `project_path.parent / "{name}.migration-backup-{ts}"`，也就是落在作品库里面：
+    备份目录自带 chapters/ 和一份 work_name 相同的 project.json，于是"扫一遍作品库"
+    的每一处都会把它数成第二部书——实测跑完一次迁移，dry-run 立刻报"共 2 部作品，
+    需要迁移 1 部"，要迁的正是那份备份：再跑一次就会去改备份里的文件名，
+    备份本身也就废了。
     """
+    from app.core.paths import MIGRATION_BACKUP_ROOT
+    from app.services.project.project_manager import ProjectManager
+
     parts = [project_path / CHAPTERS_DIR_NAME, project_path / ".novelai"]
     if not any(p.exists() for p in parts):
         return None
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dst = project_path.parent / f"{project_path.name}.migration-backup-{stamp}"
+    backup_root = Path(MIGRATION_BACKUP_ROOT)
+    backup_root.mkdir(parents=True, exist_ok=True)
+    base = f"{project_path.name}{ProjectManager.BACKUP_MARKER}{stamp}"
+    # 备份只精确到秒，而"备份已存在"绝不能被覆盖：同名作品（不同目录）、
+    # 同一秒内跑两次都会撞上来，撞上一次就换一个后缀。
+    n = 0
+    while True:
+        dst = backup_root / (base if n == 0 else f"{base}-{n}")
+        if not dst.exists():
+            break
+        n += 1
     for part in parts:
         if part.is_dir():
             shutil.copytree(part, dst / part.name)
@@ -341,10 +363,20 @@ def _drop_derived(plan: ProjectPlan) -> None:
 
 
 def discover_projects(root: Path) -> List[Path]:
+    """作品库里待迁移的作品。
+
+    判据用 ProjectManager.is_library_entry：备份目录里同样有 chapters/，
+    认它为一部作品就会去改它（那正是"备份"要留下的改名前现场）。
+    """
+    from app.services.project.project_manager import ProjectManager
+
     root = Path(root)
     if not root.is_dir():
         return []
-    return [p for p in sorted(root.iterdir()) if (p / CHAPTERS_DIR_NAME).is_dir()]
+    return [
+        p for p in sorted(root.iterdir())
+        if ProjectManager.is_library_entry(p) and (p / CHAPTERS_DIR_NAME).is_dir()
+    ]
 
 
 def render_plan(plan: ProjectPlan) -> str:
@@ -395,13 +427,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     todo = [p for p in plans if not p.is_noop]
     print(f"\n共 {len(plans)} 部作品，需要迁移 {len(todo)} 部")
     if not args.apply:
-        print("这是 dry-run。确认无误后加 --apply 执行（执行前会自动备份 .novelai）。")
+        print("这是 dry-run。确认无误后加 --apply 执行"
+              "（执行前会把 chapters/ 与 .novelai/ 备份到作品库外的 migration-backups/）。")
         return 0
 
     for plan in todo:
         print(f"\n▶ 迁移 {plan.label}")
         apply_plan(plan)
-    print("\n✅ 迁移完成。请重新打开作品，并重建全局索引（图谱/向量/Ln 会从保留的 L1 重新生成）。")
+    print("\n✅ 迁移完成。请重新打开作品。Ln/进度等派生物已清掉，下次建索引时从保留的 L1 重建；"
+          "图谱是 L1 的只读投影，没有「重建图谱」这一步。")
     return 0
 
 
