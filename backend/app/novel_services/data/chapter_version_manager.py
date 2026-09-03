@@ -10,7 +10,9 @@
 - 每章一个子目录，目录名 = 规范 chapter_id（chapter_00035，见 chapter_identity）。
   用身份而非文件名做目录名，改标题、挪顺序都不会让版本历史成为孤儿。
 - manifest.json 记录版本元数据
-- 可扩展：max_versions 可配置，支持未来 diff/压缩等
+- **落盘的只有全量快照**。差异（diff）是两份快照的派生值，读时现算，不存第二份事实：
+  存了就迟早和真相不一致，而 difflib 一次只要几毫秒（见 read_diff）。
+- 可扩展：max_versions 可配置，超出按 FIFO 淘汰
 """
 
 import json
@@ -18,7 +20,9 @@ import time
 from pathlib import Path
 from typing import Optional, Dict
 
+from app.services.chapter.chapter_text import body_of, count_words
 from app.services.summary.storage_config import StorageConfig
+from app.tools.diff import compute_unified_diff, diff_stats
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -44,14 +48,16 @@ class ChapterVersionManager:
         """保存当前内容为新版本
         
         Args:
-            chapter_id: 章节ID，如 "chapter_00202"
-            content: 章节完整内容
-            source: 来源标记，如 "ghostwriter_rewrite"、"user_edit"
+            chapter_id: 规范章节标识，如 "chapter_00202"
+            content: 章节**整份文件**内容（含 H1 标题行）
+            source: 来源标记，实际取值只有 manual_save / user_edit（保存路径）与
+                    pre_write_backup / pre_edit_backup（AI 改写前）
             
         Returns:
             版本信息 dict: {"version": 3, "timestamp": 1707801234, "file": "v003_xxx.md"}
         """
-        chapter_dir = self._get_chapter_dir(chapter_id)
+        chapter_dir = self._chapter_dir(chapter_id)
+        chapter_dir.mkdir(parents=True, exist_ok=True)
         manifest = self._load_manifest(chapter_id)
         
         # 计算新版本号
@@ -66,35 +72,19 @@ class ChapterVersionManager:
         # 写入内容
         version_path.write_text(content, encoding="utf-8")
 
-        # 🔥 增量补丁（对齐 harness diff 回放）：相对上一版本的 unified diff，供审计/增量查看。
-        # 恢复仍用全量快照（patch 仅作差异展示，不参与恢复，避免截断导致不可用）。
-        patch_file: Optional[str] = None
-        if existing_versions:
-            prev_path = chapter_dir / existing_versions[-1]["file"]
-            if prev_path.exists():
-                try:
-                    from app.tools.diff import compute_unified_diff
-                    prev_content = prev_path.read_text(encoding="utf-8")
-                    diff = compute_unified_diff(prev_content, content, label=chapter_id)
-                    if diff:
-                        patch_file = f"v{new_version:03d}_{timestamp}.patch"
-                        (chapter_dir / patch_file).write_text(diff, encoding="utf-8")
-                except Exception:  # noqa: BLE001
-                    pass  # 补丁生成失败不影响版本保存
-        
-        # 构建版本元数据
+        # 构建版本元数据（字数与全系统同一口径：正文去标题，见 chapter_text.count_words。
+        # 过去这里是 len(整份文件.strip())，于是版本行显示的字数总比编辑器大一点）
         version_info = {
             "version": new_version,
             "timestamp": timestamp,
             "source": source,
-            "word_count": len(content.strip()),
+            "word_count": count_words(content),
             "file": version_file,
-            "patch": patch_file,
         }
-        
+
         # 更新 manifest
         existing_versions.append(version_info)
-        
+
         # FIFO 淘汰
         while len(existing_versions) > self._max_versions:
             oldest = existing_versions.pop(0)
@@ -102,12 +92,6 @@ class ChapterVersionManager:
             if oldest_path.exists():
                 oldest_path.unlink()
                 logger.debug(f"🗑️ 淘汰旧版本: {oldest['file']}")
-            # 同步清理增量补丁
-            oldest_patch = oldest.get("patch")
-            if oldest_patch:
-                patch_path = chapter_dir / oldest_patch
-                if patch_path.exists():
-                    patch_path.unlink()
         
         manifest["versions"] = existing_versions
         manifest["chapter_id"] = chapter_id
@@ -171,32 +155,35 @@ class ChapterVersionManager:
         return manifest.get("versions", [])
     
     def get_version_content(self, chapter_id: str, version: int) -> Optional[str]:
-        """读取某版本的完整内容"""
+        """读取某版本的完整内容（版本不存在或快照文件缺失 → None）"""
         manifest = self._load_manifest(chapter_id)
-        versions = manifest.get("versions", [])
-        
-        target = next((v for v in versions if v["version"] == version), None)
+        target = next(
+            (v for v in manifest.get("versions", []) if v["version"] == version), None
+        )
         if target is None:
             return None
-        
-        version_path = self._get_chapter_dir(chapter_id) / target["file"]
-        if not version_path.exists():
-            logger.warning(f"⚠️ 版本文件不存在: {version_path}")
-            return None
-        
-        return version_path.read_text(encoding="utf-8")
+        return self._read_version_file(chapter_id, target)
     
     def read_diff(self, chapter_id: str, version: int) -> Optional[Dict]:
-        """读取某版本相对上一版本的增量差异（R3 消费端：统一入口读 .patch）
+        """某版本相对上一版本的差异 —— 两版快照现算，不落任何补丁文件。
+
+        以前这里读的是 `save_version` 顺手写的 `.patch`。那份补丁有三处会失真：
+        写入时截到 4000 字符（长章节的差异永远不完整）、生成失败被 `except: pass` 吞掉、
+        FIFO 淘汰只删对应那一份而基准那一版的快照也可能已经没了。
+        要留一个"迟早和真相不一致"的派生物，就得再写一套对账；而两个快照本来就在盘上，
+        现算一次 difflib 只要几毫秒。所以：**差异不存盘，读时现算，算完就是准的。**
 
         Args:
-            chapter_id: 章节ID
+            chapter_id: 规范章节标识（chapter_00035）
             version: 版本号
 
         Returns:
-            {"diff": str, "version": int, "from_version": int|None, "present": bool}
-            - version=1 或该版本无 patch → diff 为空串、from_version=None
-            - 版本不存在 → None
+            {"diff","version","from_version","reason","stats"}；版本不存在 → None。
+            reason 是"为什么没有差异"，None 表示确实有差异可看：
+              - initial            这是第 1 版，没有上一版可比
+              - baseline_missing   上一版已被 FIFO 淘汰，无从比较
+              - unchanged          两版一字不差（重复备份会产生这种版本）
+            绝不拿空 diff 冒充"没有变化"：那是三种完全不同的事实。
         """
         manifest = self._load_manifest(chapter_id)
         versions = manifest.get("versions", [])
@@ -204,21 +191,74 @@ class ChapterVersionManager:
         if target is None:
             return None
 
-        from_version = version - 1 if version > 1 else None
-        patch = target.get("patch")
-        if not patch:
-            return {"diff": "", "version": version, "from_version": from_version, "present": False}
+        prev = next((v for v in versions if v["version"] == version - 1), None)
+        result = {
+            "diff": "",
+            "version": version,
+            "from_version": (version - 1) if prev else None,
+            "reason": None,
+            "stats": {"added": 0, "removed": 0},
+        }
+        if version == 1:
+            # 真正的首版：它按定义就没有上一版
+            return {**result, "reason": "initial"}
+        if prev is None:
+            # 上一版已被 FIFO 淘汰（不在这份 manifest 里了）——
+            # 这和"这是第一版"是两件事，绝不能都报成 initial
+            return {**result, "reason": "baseline_missing"}
 
-        patch_path = self._get_chapter_dir(chapter_id) / patch
-        if not patch_path.exists():
-            return {"diff": "", "version": version, "from_version": from_version, "present": False}
+        old_text = self._read_version_file(chapter_id, prev)
+        new_text = self._read_version_file(chapter_id, target)
+        if old_text is None or new_text is None:
+            return {**result, "from_version": version - 1, "reason": "baseline_missing"}
+
+        diff = compute_unified_diff(old_text, new_text, label=chapter_id)
+        if not diff:
+            return {**result, "reason": "unchanged"}
 
         return {
-            "diff": patch_path.read_text(encoding="utf-8"),
+            "diff": diff,
             "version": version,
-            "from_version": from_version,
-            "present": True,
+            "from_version": version - 1,
+            "reason": None,
+            "stats": diff_stats(diff),
         }
+
+    def diff_against(self, chapter_id: str, version: int, content: str) -> Optional[Dict]:
+        """某一版与"手上这份正文"的差异（编辑器里未存/已存但没成版的内容）。
+
+        单独一个入口，是为了让前端不必自己再实现一遍 diff —— 两种算法迟早算出两种结果。
+        两边必须是同一种东西：快照是**整份文件**（含 H1），而编辑器递给这里的 content
+        一直是**不含 H1 的正文**（`/chapters/save` 与 `GET /chapter` 都是这个口径）。
+        直接拿整份文件和正文比，每次都会多出一条"H1 被删了"的假差异，
+        所以这里把快照剥成正文再比（切 H1 的规则只在 chapter_text 那一处）。
+
+        返回结构同 read_diff，reason 多一种：same_as_version（正文与那一版一字不差）。
+        """
+        manifest = self._load_manifest(chapter_id)
+        target = next((v for v in manifest.get("versions", []) if v["version"] == version), None)
+        if target is None:
+            return None
+
+        base = {
+            "diff": "", "version": version, "from_version": version,
+            "against": "content", "reason": None, "stats": {"added": 0, "removed": 0},
+        }
+        old_text = self._read_version_file(chapter_id, target)
+        if old_text is None:
+            return {**base, "reason": "baseline_missing"}
+
+        diff = compute_unified_diff(body_of(old_text), content, label=chapter_id)
+        if not diff:
+            return {**base, "reason": "same_as_version"}
+        return {**base, "diff": diff, "stats": diff_stats(diff)}
+
+    def _read_version_file(self, chapter_id: str, meta: Dict) -> Optional[str]:
+        """按 manifest 里那条记录读快照正文；文件不在就返回 None（不猜、不建）"""
+        path = self._chapter_dir(chapter_id) / str(meta.get("file", ""))
+        if not meta.get("file") or not path.exists():
+            return None
+        return path.read_text(encoding="utf-8")
     
     def get_latest_version(self, chapter_id: str) -> Optional[int]:
         """获取最新版本号"""
@@ -231,19 +271,14 @@ class ChapterVersionManager:
         manifest = self._load_manifest(chapter_id)
         return len(manifest.get("versions", []))
     
-    # 🔥 去重阈值（秒），按 source 分类
-    _DEDUP_THRESHOLDS = {
-        "user_edit": 60,         # 用户编辑：1 分钟内不重复备份（防3秒自动保存刷屏）
-        "pre_write_backup": 0,   # AI 写入前：始终备份
-        "pre_rollback": 0,       # 回滚前：始终备份
-        "pre_polish": 0,         # 润色前：始终备份
-    }
+    # 去重窗口（秒）：只有落在窗口里的 source 会被跳过，其余一律立即备份。
+    # 为什么只有 user_edit 需要窗口：编辑器每 3 秒防抖落盘一次，不去重就会把 10 个
+    # 版本名额在几小时内刷满几乎相同的快照。而 manual_save（⌘S）与 AI 改写前的备份
+    # 都是"明确动过一次"，必须留痕。
+    _DEDUP_THRESHOLDS = {"user_edit": 60}
     
     def should_save_version(self, chapter_id: str, source: str = "") -> bool:
-        """判断是否应该保存新版本（去重逻辑）
-        
-        - user_edit: 5 分钟内已有同 source 的版本则跳过
-        - 其他 source: 始终保存
+        """判断是否应该保存新版本（见 _DEDUP_THRESHOLDS：比的是最近一版的时间）
         
         Returns:
             True 表示应该保存
@@ -273,15 +308,18 @@ class ChapterVersionManager:
     
     # ==================== 内部方法 ====================
     
-    def _get_chapter_dir(self, chapter_id: str) -> Path:
-        """获取章节版本目录（自动创建）"""
-        chapter_dir = self._versions_dir / chapter_id
-        chapter_dir.mkdir(parents=True, exist_ok=True)
-        return chapter_dir
-    
+    def _chapter_dir(self, chapter_id: str) -> Path:
+        """章节版本目录（纯拼接，不建目录）
+
+        读路径一律用它。以前读也会顺手 mkdir，结果是"查一个不存在的章节版本"
+        在盘上凭空留下空目录 —— 判定/读取函数不得有写副作用，同一套原则。
+        目录只在真正写快照/manifest 时创建。
+        """
+        return self._versions_dir / chapter_id
+
     def _load_manifest(self, chapter_id: str) -> dict:
-        """加载章节版本 manifest"""
-        manifest_path = self._get_chapter_dir(chapter_id) / self.MANIFEST_FILE
+        """加载章节版本 manifest（无目录/无文件 = 还没有版本，不建目录）"""
+        manifest_path = self._chapter_dir(chapter_id) / self.MANIFEST_FILE
         if manifest_path.exists():
             try:
                 return json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -295,8 +333,9 @@ class ChapterVersionManager:
         }
     
     def _save_manifest(self, chapter_id: str, manifest: dict) -> None:
-        """保存章节版本 manifest"""
-        manifest_path = self._get_chapter_dir(chapter_id) / self.MANIFEST_FILE
+        """保存章节版本 manifest（目录在这里按需创建）"""
+        manifest_path = self._chapter_dir(chapter_id) / self.MANIFEST_FILE
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2),
             encoding="utf-8"

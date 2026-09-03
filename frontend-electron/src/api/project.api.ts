@@ -23,6 +23,24 @@ export interface IndexCoverage {
     pending: IndexGap[]
 }
 
+/**
+ * 章节版本差异（后端 read_diff / diff_against 的返回，字段一一对应）
+ *
+ * reason 为 null 才代表"确有差异可看"；空 diff 一律带着原因回来，
+ * 免得前端把"上一版已被淘汰"显示成"这一版什么都没改"。
+ */
+export interface VersionDiffResult {
+    success: boolean
+    chapter_id: string
+    diff: string
+    version: number
+    from_version: number | null
+    reason: 'initial' | 'baseline_missing' | 'unchanged' | 'same_as_version' | null
+    stats: { added: number; removed: number }
+    /** 仅 diff-vs-content 返回：差异的另一边是"手上这份正文"而非某个版本 */
+    against?: 'content'
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -198,13 +216,35 @@ export const projectApi = {
     },
 
     /**
-     * 获取章节某版本相对上一版本的增量差异（unified diff）
+     * 章节版本差异（unified diff）
+     *
+     * reason 说清"为什么没有差异"：initial 首版无上一版 / baseline_missing 上一版已被
+     * FIFO 清理 / unchanged 两版一字不差；reason 为 null 才表示确有 diff 可看。
+     * 空 diff 与"无变化"是两件事，UI 不得混用同一句文案。
      */
     getChapterVersionDiff: async (chapterId: string, version: number) => {
         const response = await apiClient.get('/api/project/chapter/version-diff', {
             params: { chapter_id: chapterId, version }
         })
-        return response.data
+        return response.data as VersionDiffResult
+    },
+
+    /**
+     * 某一版快照 vs 手上这份正文（编辑器里尚未成版的改动）
+     *
+     * diff 算法只在后端一处：前端不自己实现第二套逐行比较。
+     */
+    diffChapterVersionAgainstContent: async (
+        chapterId: string,
+        version: number,
+        content: string
+    ) => {
+        const response = await apiClient.post('/api/project/chapter/diff-vs-content', {
+            chapter_id: chapterId,
+            version,
+            content
+        })
+        return response.data as VersionDiffResult
     },
 
     // ==================== 全局索引 ====================

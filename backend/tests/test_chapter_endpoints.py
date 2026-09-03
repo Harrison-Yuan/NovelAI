@@ -214,3 +214,68 @@ def test_no_project_is_400_not_500(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             call(coro)
         assert exc.value.status_code == 400, "未打开项目必须是 400，前端的自动重开兜底依赖这个信号"
+
+
+# ==================== 版本差异 ====================
+
+
+def seed_versions(project, texts):
+    from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+
+    mgr = ChapterVersionManager(project)
+    for t in texts:
+        mgr.save_version("chapter_00001", t, source="user_edit")
+    return mgr
+
+
+def test_version_diff_response_shape_is_minimal(project):
+    """/chapter/version-diff 的响应就是那 7 个字段：不夹带无关数据，也不漏掉 reason"""
+    seed_versions(project, ["正文 v1\n", "正文 v1\n新增一行\n"])
+
+    res = call(api.get_chapter_version_diff("chapter_00001", 2))
+
+    assert set(res) == {
+        "success", "chapter_id", "diff", "version", "from_version", "reason", "stats"
+    }, f"响应字段漂移: {sorted(res)}"
+    assert res["reason"] is None and res["from_version"] == 1
+    assert res["stats"] == {"added": 1, "removed": 0}
+
+
+def test_version_diff_says_why_there_is_nothing_to_show(project):
+    """空差异必须带原因：initial 与 unchanged 是两件事，前端据此分文案"""
+    seed_versions(project, ["同一份正文\n", "同一份正文\n"])
+
+    assert call(api.get_chapter_version_diff("chapter_00001", 1))["reason"] == "initial"
+    assert call(api.get_chapter_version_diff("chapter_00001", 2))["reason"] == "unchanged"
+
+    with pytest.raises(HTTPException) as exc:
+        call(api.get_chapter_version_diff("chapter_00001", 9))
+    assert exc.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc:
+        call(api.get_chapter_version_diff("chapter_00001_开局", 1))
+    assert exc.value.status_code == 400, "文件名不是章节标识"
+
+
+def test_diff_vs_content_compares_editor_buffer(project):
+    """正文 vs 某版：差异算在后端，前端不必再实现一套 diff"""
+    seed_versions(project, ["# 开局\n\n正文一段\n"])
+
+    res = call(api.post_chapter_diff_vs_content(api.DiffVsContentRequest(
+        chapter_id="chapter_00001", version=1, content="正文一段\n作者新写的一句\n"
+    )))
+
+    assert res["against"] == "content" and res["reason"] is None
+    assert "+作者新写的一句" in res["diff"]
+    assert "开局" not in res["diff"], "编辑器递来的正文不含 H1，标题不该变成假差异"
+
+    same = call(api.post_chapter_diff_vs_content(api.DiffVsContentRequest(
+        chapter_id="chapter_00001", version=1, content="正文一段\n"
+    )))
+    assert same["reason"] == "same_as_version"
+
+    with pytest.raises(HTTPException) as exc:
+        call(api.post_chapter_diff_vs_content(api.DiffVsContentRequest(
+            chapter_id="chapter_00001", version=7, content="x"
+        )))
+    assert exc.value.status_code == 404

@@ -62,11 +62,9 @@ query → tool         # 循环依赖
 | `error` | str | 失败原因（面向用户可读） |
 | `grade` | DataGrade | 数据新鲜度：`fresh` / `cached` / `estimated` / `stale` / `empty` |
 | `message` | str | 补充说明 |
-| `extractable_values` | dict | 供后续轮次引用的关键值 |
-| `metadata` | dict | 扩展信息（**数据来源放这里**） |
 
-> `ToolResult` **没有** `source` 字段。历史上要求"必须标注 source"的写法已失效，
-> 需要说明来源时使用 `metadata={"source": "l1_index"}`，或直接靠 `grade` 表达新鲜度。
+**字段清单就是这几个**（`app/tools/base.py::ToolResult`）。曾经的 `metadata` 扩展口袋已删除：
+它唯一的使用者是 `write_file` / `edit_file` 夹带的 unified diff，而那份 diff 在事件流里零读者。
 
 **必须用便捷构造函数，不要手写字面量**：
 
@@ -428,6 +426,7 @@ word_count_tool = Tool(
 | 每次启动从源码重编译 greenlet | `start-dev.sh` 里 `uv pip install --reinstall greenlet --no-binary greenlet`。它要治的病是 `uv sync` 把 greenlet 当多余包卸掉 → 后端 ImportError，而那早已由 `pyproject.toml` 显式声明 `greenlet` 根治；重编译这一半既没解决"被卸掉"也解决不了别的——实测 venv 里装的就是官方 `cp312-cp312-macosx_11_0_universal2` 二进制（venv 的 python 是 arm64-only，源码编译不可能产出 universal2），`.so` 带 arm64 切片，后端与全量测试都跑在它上面。而且脚本只要命令退出码为 0 就打 ✅，失败也只打 ⚠️ 继续：每次启动做一次没人验证的无用功。已删除，声明留在 pyproject |
 | 迁移备份落在作品库里 | `_backup_project` 把 `chapters/` + `.novelai/` 整份复制到 `project_path.parent`，也就是 `PROJECTS_ROOT` 里面。备份自带 `chapters/`、又带一份 `work_name` 完全相同的 `project.json`，于是**任何扫作品库的逻辑都会把它数成第二部书**：`discover_projects` 出 2 部，dry-run 立刻报告"需要迁移 1 部"——要迁的正是那份备份，真跑一次就会去改备份里的文件名，备份本身（"改坏了还能回到改名之前"的唯一凭据）随之作废。实测就是这次 `--apply` 之后当场发现的。现在备份落在 `{USER_DATA_DIR}/migration-backups/`（作品库外），扫库统一走 `ProjectManager.is_library_entry` 跳过备份与 `.` 开头的条目，且备份名撞车时加后缀而不覆盖。测试：`test_chapter_migrate.py` 的 4 条备份/扫描用例 |
 | 鉴权依赖里裸做"先查后插" | 本地模式（`ENV=development`）的镜像用户 `local@local.dev` 过去在每个鉴权请求的依赖里"查不到就建"，而查与插之间还夹着一次 ~100ms 的 argon2 哈希；开机那一瞬前端并发打好几个鉴权请求，撞在 `users.email` 的 UNIQUE 索引上就是 500（`POST /api/project/open` 失败 = 作品打不开）。现在播种挪到启动的 `setup_db()`，请求路径上的 `deps.ensure_local_user()` 撞约束时回滚并复用已存在的那一行（冲突却读不到才炸，且炸得明白） |
+| 差异落盘（`.patch` 与事件流 `meta.diffs`） | 同一份"改了什么"存了三处：版本目录里的 `vNNN_时间戳.patch`、会话事件流 `tool/result.meta.diffs`、以及两份全量快照。补丁三处会失真——写入时截断到 4000 字符（长章节的差异永远不完整）、生成失败被 `except: pass` 吞掉、FIFO 淘汰只删对应那一份而基准那一版也可能已经没了；而 `meta.diffs` 是**纯写侧**：`ToolResult.metadata` 全仓只有这两个生产者，事件流的 `meta` 零读者（`/sessions/{id}/events` 的 `_event_summary` 直接把它丢掉，前端搜 `diffs`/`diff_stats` 0 命中），`harness-alignment.md` 里"回放时逐字复现 diff 卡片"从来只是文案。现在**差异不落盘**：`read_diff` / `diff_against` 读两份快照现算，`reason` 说清"为什么没有差异"（initial / baseline_missing / unchanged / same_as_version），`MAX_DIFF_CHARS` 与 `ToolResult.metadata`、事件流 `meta` 一并删除。派生值一旦落盘就变成第二份事实，而它不会自我申报过时——**要么每读必算，要么就要写一套对账**，这里算一次只要几毫秒。测试：`tests/test_chapter_versions_diff.py` |
 
 ---
 

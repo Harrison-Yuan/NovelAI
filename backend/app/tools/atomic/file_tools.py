@@ -523,9 +523,6 @@ async def _write_file_fn(
         # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
         content = _strip_paragraph_markers(content)
 
-        # 🔥 编辑差异基准（对齐 harness meta.diffs）：写盘前的原文，用于计算 unified diff
-        before = resolved.read_text(encoding="utf-8") if existed else ""
-
         # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
         if existed and chapter_no is not None:
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
@@ -561,19 +558,10 @@ async def _write_file_fn(
         except Exception as e:
             logger.warning(f"⚠️ 自动记账调度失败（不影响写入）: {e}")
 
-        # 🔥 写入差异（对齐 harness meta.diffs）：before/after unified diff → ToolResult.metadata
-        meta: Optional[dict] = None
-        try:
-            from app.tools.diff import compute_unified_diff, diff_stats
-
-            diff = compute_unified_diff(
-                before, content, label=str(resolved.relative_to(project_path))
-            )
-            if diff:
-                meta = {"diffs": diff, "diff_stats": diff_stats(diff)}
-        except Exception:  # noqa: BLE001
-            pass  # diff 计算失败不影响写入
-
+        # 不在这里产出 diff：写入前的原文已由 save_version 落成快照，
+        # 差异是"两份快照的派生值"，谁要看谁现算（见 chapter_version_manager.read_diff）。
+        # 曾经这里算一份 unified diff 塞进 ToolResult.metadata 再写进会话事件流，
+        # 全仓零读者 —— 只写不读的派生物正是我们一直在清理的那一类东西。
         return ToolResult(
             success=True,
             data={
@@ -585,7 +573,6 @@ async def _write_file_fn(
                 **_chapter_identity_fields(chapter_no),
             },
             message=f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）",
-            metadata=meta,
         )
     except ValueError as e:
         return ToolResult(success=False, error=str(e))
@@ -845,19 +832,8 @@ async def _apply_edit(
     except Exception as e:
         logger.warning(f"⚠️ 自动记账调度失败（不影响编辑）: {e}")
 
-    # 🔥 编辑差异（对齐 harness meta.diffs）：before/after unified diff → ToolResult.metadata
-    # registry.execute 会把它写入会话事件流 tool/result.meta.diffs，回放可逐字复现。
-    meta: Optional[dict] = None
-    try:
-        from app.tools.diff import compute_unified_diff, diff_stats
-
-        rel = str(resolved.relative_to(project_path))
-        diff = compute_unified_diff(original_content, new_content, label=rel)
-        if diff:
-            meta = {"diffs": diff, "diff_stats": diff_stats(diff)}
-    except Exception:  # noqa: BLE001
-        pass  # diff 计算失败不影响编辑
-
+    # 差异不在此产出：original_content 已作为 pre_edit_backup 快照落盘，
+    # 要看改动就去读两份快照现算（read_chapter_version_diff / version-diff 端点）。
     return ToolResult(
         success=True,
         data={
@@ -868,7 +844,6 @@ async def _apply_edit(
             **_chapter_identity_fields(chapter_no),
         },
         message=msg,
-        metadata=meta,
     )
 
 

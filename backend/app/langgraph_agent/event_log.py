@@ -295,7 +295,6 @@ class SessionEventLog:
         result: str = "",
         duration_ms: float = 0,
         error: str = "",
-        meta: Optional[Dict[str, Any]] = None,
     ) -> int:
         return self.append(EventType.TOOL_RESULT, {
             "name": tool_name,
@@ -303,8 +302,9 @@ class SessionEventLog:
             "result": _clip(result, _TOOL_RESULT_MAX),
             "duration_ms": round(duration_ms, 2),
             "error": _clip(error, 1000) if error else None,
-            # 🔥 meta.diffs：编辑类工具的 before/after unified diff（对齐 harness meta.diffs）
-            "meta": meta or None,
+            # 这里曾有 "meta"：编辑类工具把 unified diff 塞进来（对齐 harness meta.diffs），
+            # 全仓零读者。写操作的可解释性走版本快照 + read_chapter_version_diff，
+            # 事件流只记"调了哪个工具、结果如何"这一份事实。
         })
 
     # ── 分叉 / 修复 / 血缘（对齐 harness SessionStore.fork + interruptedTurnClosers） ──

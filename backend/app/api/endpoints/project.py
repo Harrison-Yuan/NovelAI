@@ -49,8 +49,8 @@ def bind_local_project(db: Session, user_id: int, project_path: str, work_id: st
 
 
 def _require_project_path() -> Path:
-    """未打开项目一律 400。老写法把它包在 try 里再抛 500，前端那段
-    "读 lastOpenedProjectPath 自动重开再重试"的逻辑就永远等不到 400 信号。"""
+    """未打开项目一律 400。老写法把它包在 try 里再抛 500，前端 axios 拦截器那段
+    "GET 撞 400 就自动重开再重试一次"的自愈逻辑靠的就是 400 这个信号。"""
     if not project_context.is_project_open():
         raise HTTPException(status_code=400, detail="未打开项目")
     project_path = project_context.get_project_path()
@@ -601,15 +601,17 @@ async def get_chapter_version_content(chapter_id: str, version: int):
 @router.get("/chapter/version-diff")
 async def get_chapter_version_diff(chapter_id: str, version: int):
     """
-    获取章节某版本相对上一版本的增量差异（R3 消费端：unified diff）
+    章节某版本相对上一版本的差异（两版快照现算，不落盘）
 
     Args:
         chapter_id: 规范章节标识（chapter_00035）
         version: 版本号
 
     Returns:
-        diff 文本（unified diff 格式）
-        - version=1 或无 patch → diff 为空串、present=False
+        {"diff","version","from_version","reason","stats"}
+        - diff 为 unified diff 文本；reason 为 None 时才有内容可看
+        - reason: initial（第 1 版无上一版）| baseline_missing（基准版已被淘汰）
+                  | unchanged（两版一字不差）
         - 版本不存在 → 404
     """
     try:
@@ -633,6 +635,51 @@ async def get_chapter_version_diff(chapter_id: str, version: int):
         raise
     except Exception as e:
         logger.error(f"获取版本差异失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class DiffVsContentRequest(BaseModel):
+    """某一版快照 vs 手上这份正文（编辑器里未成版的改动）。chapter_id 是规范章节标识。"""
+    chapter_id: str
+    version: int
+    content: str
+
+
+@router.post("/chapter/diff-vs-content")
+async def post_chapter_diff_vs_content(request: DiffVsContentRequest):
+    """
+    指定版本与传入正文的差异 —— 算法只在后端一处，前端不再自己实现一遍 diff
+
+    Args:
+        request: chapter_id / version（作为基准的那一版）/ content（当前正文）
+
+    Returns:
+        与 /chapter/version-diff 同构，另带 against="content"；
+        reason 多一种 same_as_version（正文与那一版一字不差）。版本不存在 → 404
+    """
+    try:
+        project_path = _require_project_path()
+        _chapter_no_or_400(request.chapter_id)
+
+        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+        version_mgr = ChapterVersionManager(project_path)
+
+        result = version_mgr.diff_against(
+            request.chapter_id, request.version, request.content
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"版本 v{request.version} 不存在")
+
+        return {
+            "success": True,
+            "chapter_id": request.chapter_id,
+            **result,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取正文与版本差异失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

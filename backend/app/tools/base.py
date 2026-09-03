@@ -110,9 +110,9 @@ class ToolResult(BaseModel):
     # LLM 可读摘要（始终存在）
     message: str = ""
 
-    # 执行元数据
-    metadata: Optional[Dict[str, Any]] = None
-
+    # 注意：这里曾有 `metadata` 扩展字段，唯一用途是让 write_file/edit_file 夹带
+    # unified diff 进会话事件流（无人读取）。差异属于"两份快照的派生值"，
+    # 谁需要谁现算（chapter_version_manager.read_diff），不再往结果里塞二等公民。
     # 注意：不要启用 use_enum_values——它会将显式赋值的枚举字段转成
     # 字符串（而默认值字段保持枚举），导致 result.error_code/grade 类型不确定，
     # 下游 .value 访问崩溃（'str' object has no attribute 'value'）。

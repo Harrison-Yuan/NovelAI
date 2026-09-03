@@ -210,7 +210,7 @@ class ChapterStore:
                 mgr.save_version(
                     chapter_id=chapter_id,
                     content=old_text,
-                    source="user_edit",
+                    source=source,
                 )
         except Exception as e:
             # 备份失败不阻塞保存：正文比旧版本快照重要，但必须留下痕迹

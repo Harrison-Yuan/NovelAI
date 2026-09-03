@@ -1,17 +1,16 @@
 """unified diff 计算（对齐 DeepSeek Harness tool-fs/diff.ts 的 computeHunkDiffs）
 
-用途：
-- edit_file / write_file 每次写入前，对 before/after 生成 unified diff（3 行上下文），
-  随 tool/result.meta.diffs 持久化到会话事件流——回放时逐字复现 diff 卡片。
-- diff 文本超长时截断（对齐 TOOL_RESULT_MAX_CHARS 量级），避免事件流膨胀。
+全仓唯一的 diff 算法：章节版本差异（chapter_version_manager.read_diff /
+diff_against）与任何"两份文本比一比"的需求都走这里，
+避免出现第二套逐行比较逻辑（两套算法迟早算出两种结果）。
+
+不做长度截断：diff 是"读的时候算出来的答案"，截断的答案就是错的答案。
+需要控制体积的是消费方（例如给 LLM 的 message 自己裁预览），不是这里。
 """
 from __future__ import annotations
 
 import difflib
 from typing import Dict
-
-# diff 文本截断上限（字符），对齐工具结果截断量级
-MAX_DIFF_CHARS = 4000
 
 
 def compute_unified_diff(old_text: str, new_text: str, label: str = "file") -> str:
@@ -26,8 +25,7 @@ def compute_unified_diff(old_text: str, new_text: str, label: str = "file") -> s
         lineterm="",
         n=3,
     )
-    diff = "\n".join(diff_lines)
-    return diff[:MAX_DIFF_CHARS]
+    return "\n".join(diff_lines)
 
 
 def diff_stats(diff: str) -> Dict[str, int]:

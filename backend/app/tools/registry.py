@@ -232,8 +232,6 @@ class ToolRegistry:
                         result=str(result.message or result.data or "")[:4000],
                         duration_ms=duration_ms,
                         error=result.error if not result.success else "",
-                        # 🔥 编辑类工具的 unified diff（ToolResult.metadata.diffs）
-                        meta=getattr(result, "metadata", None),
                     )
             except Exception:
                 pass

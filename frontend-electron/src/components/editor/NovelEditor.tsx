@@ -478,6 +478,9 @@ export function NovelEditor() {
           <VersionHistoryBar
             onPreviewContent={handlePreviewContent}
             refreshKey={versionRefreshKey}
+            // 「当前正文」取 store 里这份（含未落盘改动）：预览历史版本时编辑器内容
+            // 被换成了那一版的快照，只有 store 里仍是作者手上正在写的那一份
+            getCurrentContent={() => currentChapter?.content ?? null}
           />
         </div>
         <div className="flex items-center gap-4">

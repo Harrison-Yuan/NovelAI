@@ -145,7 +145,9 @@ notices.jsonl 与 R1 事件流同样**无清理**。项目长期写作下它只�
 ## R3 — 差分（写操作的可解释产物）
 
 harness 的立场是：diff 不是给 UI 加的花边，而是「模型改了什么」这件事的一等记录。
-本项目把它做成三层都能消费的同一个产物。
+本项目的落地方式与之有一处**有意的偏离**：harness 把 diff 当产物存下来，
+我们把它当**派生值现算**——因为写操作已经留下了全量快照，再存一份差异就是第二份事实，
+而第二份事实迟早和真相不一致（历史上的 `.patch` 正是这样：截断、静默失败、基准被淘汰后失真）。
 
 ### 计算层
 
@@ -154,39 +156,60 @@ harness 的立场是：diff 不是给 UI 加的花边，而是「模型改了什
 | 实现 | `backend/app/tools/diff.py` |
 | 函数 | `compute_unified_diff(old, new, label)`——`difflib.unified_diff`，上下文 `n=3`，无变化返回空串 |
 | 统计 | `diff_stats(diff)` → 新增/删除行数（排除 `+++`/`---` 头） |
-| 截断 | `MAX_DIFF_CHARS = 4000`（L14），与 `tool/result` 的记录上限同量级，防止事件流膨胀 |
+| 截断 | **无**。截断的答案就是错的答案；要控制体积由消费方自己裁预览（如给 LLM 的 message） |
 
-两个生产方：
-`tools/atomic/file_tools.py` 的 `write_file`（L468-474）与 `edit_file`（L738-743）在写入前生成
-diff，返回 `metadata = {"diffs": diff, "diff_stats": diff_stats(diff)}`，由 `registry.execute()`
-写入 `tool/result` 事件（`tools/registry.py:221-222` 传 `meta`）——**回放时逐字复现 diff 卡片**，
-靠的是 R1 而不是另一份存储。
-`novel_services/data/chapter_version_manager.py`（L68-92）在保存章节版本时对
-「上一版全文 vs 本版全文」算 diff，落成 `vNNN_时间戳.patch` 文件并把路径记进 manifest。
-注释原文说明用途边界：**恢复仍用全量快照，patch 仅作差异展示**，避免截断导致不可用。
+唯一的生产方是章节版本库：`write_file` / `edit_file` / 保存章节时先落一份改动前的**全文快照**
+（`chapter_version_manager.save_version`，来源标记 `pre_write_backup` / `pre_edit_backup` /
+`manual_save` / `user_edit`），差异在被问到的时候由两份快照现算。
+
+> 曾经的第二条生产链路——`file_tools` 把 unified diff 塞进 `ToolResult.metadata`，
+> 再由 `registry.execute()` 写进 `tool/result` 事件的 `meta.diffs`——已整体拆除：
+> 事件流的 `meta` 全仓零读者，`ToolResult.metadata` 也随之失去唯一使用者。
+> 「回放时逐字复现 diff 卡片」当时只是文档承诺，并未实现。
 
 ### 版本库层
 
-`chapter_version_manager.read_diff(chapter_id, version)`（L188）读的是**已存的 `.patch`**，
-不重算：返回 `{"diff", "version", "from_version", "present"}`；`version=1` 或该版本无 patch →
-`diff` 为空串、`from_version=None`；版本不存在 → `None`。
+`chapter_version_manager.read_diff(chapter_id, version)`：取该版与前一版的快照现算，
+返回 `{"diff", "version", "from_version", "reason", "stats"}`；版本不存在 → `None`。
+
+`reason` 是"为什么没有差异"，`None` 才表示确有内容可看：
+
+| reason | 事实 | 前端文案位置 |
+|--------|------|--------------|
+| `initial` | 第 1 版，按定义没有上一版 | `DiffViewer.tsx` `EMPTY_HINTS` |
+| `baseline_missing` | 上一版已被 FIFO 清理，无从比较 | 同上 |
+| `unchanged` | 两版一字不差（重复备份会有） | 同上 |
+| `same_as_version` | 仅 `diff_against` 返回：正文与那一版一字不差 | 同上 |
+
+`diff_against(chapter_id, version, content)`：某一版 vs **手上这份正文**（未成版的改动），
+额外带 `against="content"`。算法只此一处，前端不实现第二套逐行比较。
+
+读路径一律无写副作用（`_chapter_dir` 只拼路径，目录在写快照/manifest 时才建）。
 
 ### 消费层（HTTP → 前端）
 
 ```
-chapter_version_manager.read_diff()            # novel_services/data/chapter_version_manager.py:188
-  → GET /api/project/chapter/version-diff      # api/endpoints/project.py:624
-    → frontend-electron/src/api/project.api.ts:142
-      → components/.../DiffViewer.tsx
-        → VersionHistoryBar.tsx:11 / :325
+chapter_version_manager.read_diff()            # novel_services/data/chapter_version_manager.py
+  → GET  /api/project/chapter/version-diff     # api/endpoints/project.py
+  → POST /api/project/chapter/diff-vs-content  # 同一层，正文 vs 某版
+    → frontend-electron/src/api/project.api.ts （VersionDiffResult 与后端字段一一对应）
+      → components/editor/DiffViewer.tsx       # 按 reason 分文案 + 显示 +n/−n
+        → components/editor/VersionHistoryBar.tsx
 ```
+
+入口常驻状态栏：没有版本时显示灰态「无历史版本」并可点开菜单看说明，
+不再整块消失（入口消失等于功能消失）。
 
 ### Agent 侧消费
 
-`read_chapter_version_diff` 工具（`backend/app/tools/atomic/chapter_diff_tool.py:71`，
-`ToolCategory.READ`）让模型自己能读差分，不必把两版正文都塞进上下文。
+`read_chapter_version_diff` 工具（`backend/app/tools/atomic/chapter_diff_tool.py`，
+`ToolCategory.READ`）让模型自己能读差分，不必把两版正文都塞进上下文；
+`reason` 非空时按原因据实汇报，version 猜错时错误信息里带回可用版本号。
+系统提示词的 `[工具]` 与 `[输出] 交付内容` 两处点名它——**注册了却没人引导它被调用，
+等于没有这条能力**（历史上正是如此：189 条请求里 129 条带着它，调用 0 次）。
 
-端到端校验脚本：`backend/scripts/verify_r3_consumer.py`。
+契约测试：`backend/tests/test_chapter_versions_diff.py`（三态、FIFO 基准缺失、
+不截断、无落盘产物、读无副作用、来源标记、Agent 工具消费端）。
 
 ---
 
@@ -414,7 +437,7 @@ harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，�
 |------|------|------|------|------|
 | R1 | 事件溯源 | 闭环（4 类唯一写入方） | 闭环（HTTP 回放 / 会话列表 / 跨轮重建） | 单会话真删已就绪，仍无归档与批量清理（N3） |
 | R2 | 实时感知 | 闭环（轮询 → `fs/observed` → notices） | 闭环（agent 注入「📌 外部环境变化」） | notices 无清理；`tools/executed` 未接入 |
-| R3 | 差分 | 闭环（写入前生成 → 随 `tool/result` 持久化） | 闭环（版本库 / HTTP / DiffViewer / Agent 工具） | — |
+| R3 | 差分 | 闭环（写入前落**全文快照**，差异不落盘） | 闭环（现算 read_diff / HTTP×2 / DiffViewer / Agent 工具） | — |
 | E3 | 能力包 | 闭环（Definition + Provider 标注） | 闭环（注入过滤 + 执行拒止） | HTTP 配置面已删除，开关只能改 `skills.json` |
 | — | 审批策略 | `pre-execute` 接缝就绪 | **生产无监听器** | `approval_required` 声明了但没有任何代码读取它，`web_fetch` 的「需审批」目前只是文案（N8） |
 

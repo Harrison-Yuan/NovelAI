@@ -122,13 +122,22 @@
 ## 五、章节版本与差分（R3）
 
 ```
-{project_path}/.novelai/chapter_versions/
+{project_path}/.novelai/chapter_versions/{chapter_id}/
+    manifest.json     # 版本元数据（版本号 / 时间 / 来源 / 快照文件名）
+    vNNN_时间戳.md     # 全量快照 —— 这里落盘的**只有快照**
 ```
 
-- 门面：`app/novel_services/data/chapter_version_manager.py`（`read_diff` 等）
-- HTTP：`GET /api/project/chapter/version-diff`
-- 工具：`read_chapter_version_diff`
-- 前端：`frontend-electron/src/components/**/DiffViewer.tsx`
+- **差异不落盘**：diff 是两份快照的派生值，`read_diff()` 读时现算。
+  存第二份事实就迟早和真相打架（历史上的 `.patch` 截断 4000 字符、生成失败静默吞掉、
+  FIFO 淘汰基准后失真——三处都是这么坏的）
+- `read_diff(chapter_id, version)` → `{diff, version, from_version, reason, stats}`；
+  `reason ∈ initial | baseline_missing | unchanged`（`None` 才表示确有差异）
+- `diff_against(chapter_id, version, content)` → 某一版 vs 手上这份正文（未成版的改动）
+- 门面：`app/novel_services/data/chapter_version_manager.py`
+- HTTP：`GET /api/project/chapter/version-diff`、`POST /api/project/chapter/diff-vs-content`
+- 工具：`read_chapter_version_diff`（Agent 侧审计自己改了什么；系统提示词点名引导）
+- 前端：`components/editor/DiffViewer.tsx` ← `VersionHistoryBar.tsx`（状态栏常驻入口）
+- 读路径无写副作用：查询不存在的章节不会在版本库里留下目录
 
 ## 六、会话事件流（Agent 行为的唯一事实源，R1）
 
@@ -399,7 +408,8 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 2. 文件/索引不存在时返回明确错误（`not_found()` / `fail(..., ErrorCode.NOT_FOUND)`）
 3. 派生数据缺失时降级，或提示重建，**绝不返回凭印象生成的内容**
 4. 返回结果时如实填写 `grade`（`FRESH` / `CACHED` / `ESTIMATED` / `STALE` / `EMPTY`）
-   标识数据新鲜度——`ToolResult` **没有** `source` 字段，来源信息放 `metadata`
+   标识数据新鲜度——`ToolResult` **没有** `source` / `metadata` 字段，
+   来源与可信度就靠 `grade` 与 `message` 表达，不要为一次性需求新增扩展口袋
 
 ### ❌ 绝对禁止
 
