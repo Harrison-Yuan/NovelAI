@@ -179,9 +179,11 @@ class ToolRegistry:
         # 🔥 循环守卫：重复调用检测（防死循环，对齐 2026 业界实践）。
         # 相同「工具 + 参数签名」≥3 次 → 阻止执行并返回错误，
         # 配合 agent_node 的工具失败反思，引导 LLM 换策略而非盲目重试。
-        from app.tools.loop_guard import get_current_guard
+        # 只读工具豁免：index_status() 这类无参数工具签名恒定，按旧判据会在
+        # 同一会话第 3 次起被永久拦死，而"改完再复验一遍"正是它的正常用法。
+        from app.tools.loop_guard import get_current_guard, repeats_are_harmless
         guard = get_current_guard()
-        if guard:
+        if guard and not repeats_are_harmless(tool):
             dup_err = guard.check_and_record(tool_name, parameters)
             if dup_err:
                 logger.warning(f"🔄 重复调用拦截: {tool_name}: {dup_err[:120]}")

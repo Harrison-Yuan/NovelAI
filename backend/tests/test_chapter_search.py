@@ -90,4 +90,76 @@ def test_no_hit_is_not_an_error(tmp_path):
 
     outcome = search(tmp_path, "根本不存在的词")
 
-    assert outcome == {"results": [], "total": 0}
+    assert outcome == {"results": [], "total": 0, "truncated": False}
+
+
+# ═════════════════ truncated：这一趟到底扫完了没有 ═════════════════
+#
+# "命中几章"和"是否已经翻完全书"是两件事，缺了后者，前者的数字就会被当成对全书的结论。
+# 一个只有 12 章、命中 1 章的检索，和一个 500 章、凑满 limit 就停手的检索，都回报
+# total=5 —— 前者是完整答案，后者只覆盖了一部分。
+
+
+def test_truncated_is_false_when_the_whole_book_was_scanned(tmp_path):
+    """命中数远小于 limit ⇒ 一路扫到最后一章 ⇒ 这个 total 是完整答案。"""
+    bodies = ["平平无奇的开场。" for _ in range(11)] + ["墓室尽头刻着血色戒指四字。"]
+    seed(tmp_path, bodies)
+
+    outcome = search(tmp_path, "血色戒指", limit=3)
+
+    assert outcome["total"] == 1
+    assert outcome["truncated"] is False, "全书翻完了，不该自报「还没扫完」"
+
+
+def test_truncated_is_true_when_it_stopped_early(tmp_path):
+    seed(tmp_path, ["每章都有戒指。" for _ in range(6)])
+
+    outcome = search(tmp_path, "戒指", limit=2)
+
+    assert outcome["total"] == 2
+    assert outcome["truncated"] is True, "凑满 limit 就停手，后面的章节没打开过"
+
+
+def test_truncated_is_false_when_limit_exceeds_the_book(tmp_path):
+    seed(tmp_path, ["戒指", "戒指", "戒指"])
+
+    outcome = search(tmp_path, "戒指", limit=99)
+
+    assert outcome["total"] == 3
+    assert outcome["truncated"] is False
+
+
+def test_truncated_is_false_when_the_last_chapter_is_the_only_hit(tmp_path):
+    """命中数**恰好等于** limit，但那是全书唯一一次命中且落在最后一章。
+
+    这是 `truncated` 必须由扫描者给出、不能由 `len(results) == limit` 猜的分界用例：
+    那个式子在这里会得到 True，而这一趟其实从头翻到了尾，"就这一章"是完整答案。
+    误报的代价不只是啰嗦：它教模型不信任一个本来正确的结论，于是它再去搜一遍。
+    """
+    bodies = ["平平无奇的开场。" for _ in range(11)] + ["墓室尽头刻着血色戒指四字。"]
+    seed(tmp_path, bodies)
+
+    outcome = search(tmp_path, "血色戒指", limit=1)
+
+    assert outcome["total"] == 1
+    assert outcome["truncated"] is False, "一路扫到最后一章才命中，没有'没扫过'的章节"
+
+
+def test_truncated_is_true_when_the_hit_is_early_and_limit_is_met(tmp_path):
+    """同一个词命中在第 1 章、limit=1 ⇒ 后面 11 章确实没翻开过 ⇒ 必须申报。"""
+    bodies = ["墓室尽头刻着血色戒指四字。"] + ["平平无奇的开场。" for _ in range(11)]
+    seed(tmp_path, bodies)
+
+    outcome = search(tmp_path, "血色戒指", limit=1)
+
+    assert outcome["total"] == 1
+    assert outcome["truncated"] is True
+
+
+def test_truncated_is_false_for_a_full_scan_with_no_hit(tmp_path):
+    """没命中 ≠ 没扫过。整本翻完一处没有，truncated 必须为 False。"""
+    seed(tmp_path, ["什么都没有发生。", "也没有别的事情。"])
+
+    outcome = search(tmp_path, "根本不存在的词", limit=1)
+
+    assert outcome["truncated"] is False

@@ -45,13 +45,17 @@ def test_edit_file_strips_paragraph_markers_on_write(monkeypatch, tmp_path):
 
 
 def _setup(tmp_path):
-    """构造临时章节文件"""
+    """构造临时章节文件（审阅模式关掉：本文件验的是三种 mode 的匹配与落盘，
+    开着审阅会让改动停在提案阶段，chapter.read_text() 永远看不到新内容）。"""
+    from app.services.chapter.chapter_proposal import set_review_enabled
+
     chapter = tmp_path / "chapters" / "chapter_003.md"
     chapter.parent.mkdir(parents=True)
     chapter.write_text(
         "# 第三章\n\n他推开门，走进雨里。\n\n风很大，他裹紧了外套。\n",
         encoding="utf-8",
     )
+    set_review_enabled(tmp_path, False)
     return chapter
 
 

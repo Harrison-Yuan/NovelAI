@@ -1,9 +1,6 @@
 import {
-  Search,
-  BookText,
   Map,
   Users,
-  Lightbulb,
   Sparkles,
   Zap,
   GitBranch,
@@ -28,27 +25,14 @@ interface RightToolbarProps {
 
 export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
   const tools: ToolbarItem[] = [
-    {
-      id: 'proofread',
-      label: '校对',
-      icon: <Search className="w-5 h-5" />,
-      disabled: true,
-      disabledTooltip: '即将上线',
-    },
-    {
-      id: 'dictionary',
-      label: '词库',
-      icon: <BookText className="w-5 h-5" />,
-      disabled: true,
-      disabledTooltip: '即将上线',
-    },
+    
+    
     { id: 'outline', label: '大纲', icon: <Map className="w-5 h-5" /> },
     { id: 'templates', label: '模版', icon: <LayoutTemplate className="w-5 h-5" /> },
     { id: 'characters', label: '角色', icon: <Users className="w-5 h-5" /> },
     { id: 'conflicts', label: '矛盾', icon: <Zap className="w-5 h-5" /> },
     { id: 'foreshadowing', label: '伏笔', icon: <GitBranch className="w-5 h-5" /> },
     { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
-    { id: 'inspiration', label: '灵感', icon: <Lightbulb className="w-5 h-5" />, disabled: true, disabledTooltip: '即将上线' },
     { id: 'quick-name', label: '取名', icon: <Sparkles className="w-5 h-5" /> },
     { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
     { id: 'ai-assistant', label: '妙笔', icon: <Sparkles className="w-5 h-5" /> },

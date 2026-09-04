@@ -4,7 +4,7 @@
 三阶流水线（2026 最佳实践）：
 
 L1 工作台（原始数据窗口）
-  保留 system + user + 最近 L1_KEEP_ROUNDS 轮完整工具交互。
+  保留 system + user + 最近一段完整工具交互（额度 = 窗口的 L1_RETAIN_TOKEN_RATIO）。
   超出窗口的轮次被"滑出" → 进入 L2 压缩队列。
 
 L2 压缩池（轻量 LLM 蒸馏）
@@ -13,7 +13,7 @@ L2 压缩池（轻量 LLM 蒸馏）
   成本：每次压缩 ~200-500 input tokens → 50-100 output tokens。
 
 交接机制（断点存档/重启）
-  当 token 用量 > HANDOFF_TOKEN_RATIO 或轮次 > HANDOFF_ROUND_THRESHOLD 时:
+  当 token 用量 > HANDOFF_TOKEN_RATIO 时（**只看压力，不看轮数**）:
     1. 调用 LLM 生成 handoff 协议（任务进度 + 已获取信息 + 下一步）
     2. 清空 messages，注入 handoff 作为 user context
     3. 重置轮次计数，Agent 以"新实例"继续执行
@@ -21,6 +21,10 @@ L2 压缩池（轻量 LLM 蒸馏）
 
 import asyncio
 import json
+import re
+import time
+import uuid
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from app.core.logging_config import get_logger
 
@@ -30,12 +34,10 @@ logger = get_logger(__name__)
 # 配置常量
 # ═══════════════════════════════════════════════════════════
 
-L1_KEEP_ROUNDS = 4           # L1 工作台保留最近 N 轮
-L1_TOKEN_RATIO = 0.5         # 🔥 仅当消息量达到上下文窗口 50% 时才允许 L1 滑出（防止短对话被过早压缩）
+L1_TOKEN_RATIO = 0.8         # 🔥 消息量达上下文窗口 80% 才开始滑出（对齐 harness thresholdRatio）
+L1_RETAIN_TOKEN_RATIO = 0.16 # 🔥 逐字保留的最近上下文预算 = 窗口的 16%（对齐 harness retainRatio）
 L2_EVICT_BUFFER_MIN = 2      # 累积 N 个被驱逐轮次后触发 L2 压缩
 HANDOFF_TOKEN_RATIO = 0.85   # 触发交接的 token 比例
-HANDOFF_ROUND_THRESHOLD = 15  # 触发交接的轮次阈值
-TOOL_RESULT_MAX_CHARS = 4000  # 单条工具结果截断长度
 COMPRESSED_STATE_MAX_CHARS = 800  # L2 压缩状态注入上限
 
 
@@ -170,6 +172,30 @@ def _find_rounds(messages: list) -> List[Tuple[int, int]]:
         else:
             i += 1
     return rounds
+
+
+def _tail_start(messages: list, rounds: List[Tuple[int, int]], retain_tokens: int) -> int:
+    """最近上下文的保留起点：能整体装进 retain_tokens 的**最早**那一轮的起始下标。
+
+    为什么按 token 而不按轮数：一轮可以是 20 字的确认，也可以是 4000 字的整章正文，
+    两者相差两百倍。"保留最近 4 轮"名义上是个预算，实际是个和真实占用无关的数字 ——
+    碰上连着几轮长正文就爆窗，碰上短问答又白留一堆空位。
+
+    切点只落在轮次边界上（绝不会劈开 assistant 的 tool_calls 与它对应的 tool 结果），
+    这是 DeepSeek/OpenAI 消息链合法性的硬要求。所以可切的位置只有 len(rounds) 个。
+
+    Returns:
+        rounds[k][0]，k ∈ [0, len(rounds)-1]；**至少保留最新一轮**，即便它单独就已超出
+        预算 —— 一轮内部没法再安全劈开，硬切只会造出孤儿 tool 消息。
+    """
+    keep = len(rounds) - 1
+    while keep > 0:
+        candidate = rounds[keep - 1][0]
+        if estimate_messages_tokens(messages[candidate:]) <= retain_tokens:
+            keep -= 1          # 装得下就再多留一轮
+        else:
+            break
+    return rounds[keep][0]
 
 
 def _round_text(messages: list, start: int, end: int, max_chars: int = 800) -> str:
@@ -369,8 +395,8 @@ async def compact_or_handoff(
     """上下文预算管理的统一入口
 
     每轮 LLM 调用前执行一次，按顺序检查:
-    1. 是否需要交接（token > 85% 且轮次 > 15）
-    2. 是否需要 L1 滑出 + L2 压缩（L1 超过窗口）
+    1. 是否需要交接（压力 > 85% 窗口；**只看压力，不看轮数**）
+    2. 是否需要 L1 滑出 + L2 压缩（压力 > 80% 窗口，逐字保留额度按 token 算）
     3. 工具结果截断
 
     Args:
@@ -418,7 +444,10 @@ async def compact_or_handoff(
     # ═══════════════════════════════════════════════
     # 检查交接条件
     # ═══════════════════════════════════════════════
-    if token_ratio >= HANDOFF_TOKEN_RATIO and state.total_rounds >= HANDOFF_ROUND_THRESHOLD:
+    # 判据只有压力一项。以前还要求"轮数 ≥ 15"，而它挂在 MAX_TOOL_ROUNDS=20 的帽下 ——
+    # 意味着交接实际从来没有触发过：能到 85% 压力的对话几乎不可能已经跑了 15 轮
+    # （一两个超大工具结果就够了）。留着那条只会让这道闸看着存在、其实从不落下。
+    if token_ratio >= HANDOFF_TOKEN_RATIO:
         logger.warning(
             f"📋 触发交接: token_ratio={token_ratio:.1%}, rounds={state.total_rounds}"
         )
@@ -455,33 +484,34 @@ async def compact_or_handoff(
     # ═══════════════════════════════════════════════
     # L1 滑出 + L2 压缩（仅超限触发）
     # ═══════════════════════════════════════════════
-    # 🔥 必须同时满足「轮次超窗口」和「消息量达上下文窗口 50%」才滑出，
-    # 短对话完全透传，不打断消息链。
-    if token_ratio >= L1_TOKEN_RATIO and len(rounds) > L1_KEEP_ROUNDS:
-        # 需要滑出最旧的轮次
-        remove_count = len(rounds) - L1_KEEP_ROUNDS
-        remove_idx = set()
+    # 🔥 只在消息量达到窗口 80% 之后才动消息链：短对话完全透传，一次压缩都不做。
+    # 阈值从 50% 抬到 80% 的理由很直接 —— 0.5 等于把一百万的窗口当五十万用，还远没
+    # 接近上限就开始逐字丢细节，而那些细节正是"记得前文怎么写的"的全部依据。
+    if token_ratio >= L1_TOKEN_RATIO and rounds:
+        retain_tokens = int(context_length * L1_RETAIN_TOKEN_RATIO)
+        cut = _tail_start(messages, rounds, retain_tokens)
+        victims = [(s, e) for (s, e) in rounds if s < cut]
 
-        for ri in range(remove_count):
-            start, end = rounds[ri]
-            # 收集被驱逐的内容 → L2 缓冲
-            summary = _round_text(messages, start, end)
-            tool_content = ""
-            for j in range(start, end):
-                if _role(messages[j]) == "tool":
-                    tool_content = _content_str(messages[j])[:500]
-                    break
-            state.eviction_buffer.append((summary, tool_content))
+        if victims:
+            remove_idx = set()
+            for start, end in victims:
+                # 收集被驱逐的内容 → L2 缓冲
+                summary = _round_text(messages, start, end)
+                tool_content = ""
+                for j in range(start, end):
+                    if _role(messages[j]) == "tool":
+                        tool_content = _content_str(messages[j])[:500]
+                        break
+                state.eviction_buffer.append((summary, tool_content))
 
-            for j in range(start, end):
-                remove_idx.add(j)
+                for j in range(start, end):
+                    remove_idx.add(j)
 
-        messages = [m for idx, m in enumerate(messages) if idx not in remove_idx]
-        logger.info(
-            f"🪟 L1 滑出: 驱逐 {remove_count} 轮, "
-            f"保留最近 {L1_KEEP_ROUNDS} 轮, "
-            f"L2 缓冲: {len(state.eviction_buffer)} 条"
-        )
+            messages = [m for idx, m in enumerate(messages) if idx not in remove_idx]
+            logger.info(
+                f"🪟 L1 滑出: 驱逐 {len(victims)} 轮, 保留起点 idx={cut}"
+                f"（逐字预算 {retain_tokens} tokens）, L2 缓冲: {len(state.eviction_buffer)} 条"
+            )
 
     # ═══════════════════════════════════════════════
     # L2 压缩触发
@@ -546,13 +576,207 @@ async def compact_or_handoff(
     return messages, False
 
 
+def compact_after_overflow(messages: list) -> Tuple[list, bool]:
+    """provider 明确回了"超出窗口"之后的强制压缩。返回 (新消息链, 是否真的压小了)。
+
+    与常规滑出的三点区别（对齐 harness 的 context-overflow 分支）：
+
+      1. **不看阈值。** 能走到这里说明已经撞墙，"占窗口 80% 才动"这类比例判据当场失效
+         —— 继续拿它判断只会得出"无需压缩"，然后原样再撞一次。
+      2. **逐字保留额度按 0 给**，只留最新一轮。一轮内部不可劈：assistant 的 tool_calls
+         与它对应的 tool 结果分家，DeepSeek 直接 400（还是同一个错，只是换了个理由）。
+      3. 不追求"压到某个长度"，只追求"比刚才小"。压不动就返回 False，让调用方把原始
+         错误如实交回，而不是原地撞第二次。
+
+    被丢弃的轮次照样进 L2 缓冲，不做静默蒸发 —— 下一轮压缩状态会被注回链尾。
+    这一步刻意**不额外调 LLM**：恢复路径上再引入一次网络往返，只会多一个失败点。
+    """
+    state = get_compactor_state()
+    rounds = _find_rounds(messages)
+    if len(rounds) < 2:
+        return messages, False
+
+    first_start = rounds[0][0]
+    cut = rounds[-1][0]
+
+    # 轮次之前的头部（system + 首条 user + 既有进度状态）逐字保留
+    kept = [m for i, m in enumerate(messages) if i < first_start or i >= cut]
+    before = estimate_messages_tokens(messages)
+    after = estimate_messages_tokens(kept)
+    if after >= before:
+        # 压不小（例如头部本身就超重）：本轮什么都不改，交回原始错误
+        logger.warning(f"🩹 溢出恢复无进展：{before} → {after} tokens，保持原链")
+        return messages, False
+
+    for start, end in rounds[:-1]:
+        summary = _round_text(messages, start, end)
+        tool_content = ""
+        for j in range(start, end):
+            if _role(messages[j]) == "tool":
+                tool_content = _content_str(messages[j])[:500]
+                break
+        state.eviction_buffer.append((summary, tool_content))
+
+    logger.warning(f"🩹 溢出恢复: {before} → {after} tokens（只留最新一轮）")
+    # 消息链已被改写，服务端权威基线不再描述它 → 重置，下一轮退化为全量估算
+    _reset_api_baseline()
+    return kept, True
+
+
 # ═══════════════════════════════════════════════════════════
-# 工具结果截断
+# 工具结果进历史前的收口：截断 / 溢出落盘
 # ═══════════════════════════════════════════════════════════
 
-def truncate_tool_result(text: str, max_chars: int = TOOL_RESULT_MAX_CHARS) -> str:
-    """截断工具返回结果，保留头尾"""
+# 单条工具结果允许占用的 inline 预算（字符）。
+#
+# 旧写法是调用点现拼一个 `8000 + 4000`，而模块里另有一个 `TOOL_RESULT_MAX_CHARS = 4000`
+# 只当默认形参、从来没被真正用过 —— 一个从不生效的常量与一个魔法数并存，读代码的人
+# 会以为上限是 4000（本轮排查就这么记错过一次，写进了方案表）。收成一处。
+#
+# 20000 的依据：一章 5000 字正文连 ¶N 段落号一起约 6500 字符，三条完整章节放得下；
+# 一次 50 条命中的 grep（每条 200 字符 + 路径）约 14000，也在预算内。
+# 这根线该兜的是"异常大"，不是"正常大"。
+TOOL_RESULT_INLINE_CHARS = 20000
+
+# 这些工具不做溢出：它们自带分页。read_file(path, offset, limit) 本来就能续读，
+# 把它的尾部另存一份反而造出 read → spill → read 的循环（harness 也跳过 read 的结果）。
+_SPILL_EXEMPT_TOOLS = frozenset({"read_file"})
+
+# 每部作品最多留多少份溢出全文。这些是模型的临时缓存、不是用户数据，
+# 但它们躺在作者的作品目录里，不能无限堆。
+_SPILL_KEEP_FILES = 40
+# 单份全文的字节上限：再大的多半是异常堆栈或误操作，不值得为它写盘。
+_SPILL_MAX_BYTES = 2_000_000
+# 通知文案自己要占的预算。留着它才能保证"替换后的整体不超过 max_chars"。
+_SPILL_NOTICE_RESERVE = 600
+
+
+_TRUNCATION_MARK = "\n... [中间 {0} 字符已截断] ...\n"
+# 标记里除那个数字以外的固定文字长度。数字最多和"原文总长"同位数，所以拿
+# len(str(len(text))) 兜它，不用循环试。
+_TRUNCATION_MARK_FIXED = len(_TRUNCATION_MARK.format(""))
+
+
+def truncate_tool_result(
+    text: str, max_chars: int = TOOL_RESULT_INLINE_CHARS
+) -> str:
+    """截断工具返回结果，保留头尾。
+
+    这是一条**信息已经丢失**的路径：中间那段没了，而且拿不回来。只在两种情况下用它 ——
+    结果本来就能分页续读（read_file），或者落盘失败/内容过大不便存盘。
+
+    预算含标记自己：旧写法 `half = max_chars // 2` 之后又往两头各贴一份原文，标记那
+    二十几个字符全算在账外，结果恒定超出 max_chars（实测 20026 > 20000）。bound_tool_result
+    的第一条纪律"替换后整体不超过预算"要靠这里兑现，否则为省空间做的截断比预算还长。
+    """
     if len(text) <= max_chars:
         return text
-    half = max_chars // 2
-    return f"{text[:half]}\n... [中间 {len(text) - max_chars} 字符已截断] ...\n{text[-half:]}"
+    budget = max_chars - _TRUNCATION_MARK_FIXED - len(str(len(text)))
+    half = budget // 2
+    if half < 1:
+        return text[:max_chars]
+    return _TRUNCATION_MARK.format(len(text) - 2 * half).join((text[:half], text[-half:]))
+
+
+def _spill_file_name(tool_name: str) -> str:
+    """`20260904-153000_grep_a1b2c3d4.txt`
+
+    时间戳打头 ⇒ 按文件名排序就等于按时间排序，清理时不必逐个 stat。
+    工具名要净化：它来自注册表，但路径分隔符一旦混进来就是越界写。
+    """
+    safe = re.sub(r"[^0-9A-Za-z_.-]", "_", tool_name or "tool")[:40] or "tool"
+    return f"{time.strftime('%Y%m%d-%H%M%S')}_{safe}_{uuid.uuid4().hex[:8]}.txt"
+
+
+def _prune_spill(out_dir: Path) -> None:
+    """只留最近 _SPILL_KEEP_FILES 份。删不掉的不报错——缓存清理不该影响主流程。"""
+    try:
+        files = sorted(
+            (p for p in out_dir.glob("*.txt") if p.is_file()),
+            key=lambda p: p.name,
+        )
+        for stale in files[:-_SPILL_KEEP_FILES] if len(files) > _SPILL_KEEP_FILES else []:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+    except OSError as e:
+        logger.debug(f"溢出目录清理失败（忽略）: {e}")
+
+
+def spill_full_result(project_path: Path, tool_name: str, text: str) -> Optional[str]:
+    """把全文写进 .novelai/tool_outputs/，返回**相对作品根**的路径；写不了就返回 None。
+
+    返回相对路径而不是绝对路径，是为了让模型能把它原样塞回 read_file 的 file_path ——
+    那条路径要求相对作品根（越界会被 _resolve_safe_path 拒掉）。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    try:
+        out_dir = StorageConfig.get_tool_outputs_dir(Path(project_path))
+        path = out_dir / _spill_file_name(tool_name)
+        path.write_text(text, encoding="utf-8")
+        _prune_spill(out_dir)
+        try:
+            return str(path.relative_to(Path(project_path)))
+        except ValueError:
+            return str(path)
+    except OSError as e:
+        # 落盘失败绝不能把一次成功的工具调用变成失败：交回普通截断即可。
+        logger.warning(f"⚠️ 工具结果溢出落盘失败（改用普通截断）: {e}")
+        return None
+
+
+def bound_tool_result(
+    project_path: Optional[Path],
+    tool_name: str,
+    text: str,
+    max_chars: int = TOOL_RESULT_INLINE_CHARS,
+) -> str:
+    """工具结果入历史前的收口：装得下原样进，装不下留头尾 + 把全文溢到盘上。
+
+    和纯截断的差别就是那句"中间 N 字符已截断"背后的东西：旧行为下那 N 个字符**永久
+    消失**，模型唯一能猜的是"再调一次这个工具"，而它拿到的是同一个超长结果、同一刀
+    截断 —— 于是只能凭开头结尾脑补，或者反复重试烧轮次。grep / search_chapters /
+    analyze_structure 这类没有分页参数的工具尤其无解。
+
+    三条纪律（对齐 harness 的 spill-policy）：
+      1. **替换后的整体不超过 max_chars** —— 通知文案自己也要算进预算，否则"为了省
+         空间而做的截断"反而更长。
+      2. **落盘失败保留原结果** —— 一次缓存写不进去，不该把成功的调用变成 error。
+      3. **read_file 豁免** —— 它本来就能 offset/limit 续读，溢出去只会造循环。
+    """
+    if len(text) <= max_chars:
+        return text
+
+    if project_path is None or tool_name in _SPILL_EXEMPT_TOOLS:
+        return truncate_tool_result(text, max_chars)
+
+    if len(text.encode("utf-8")) > _SPILL_MAX_BYTES:
+        logger.warning(
+            f"⚠️ 工具结果过大不做溢出（{tool_name}: {len(text)} 字符），仅截断"
+        )
+        return truncate_tool_result(text, max_chars)
+
+    preview_budget = max_chars - _SPILL_NOTICE_RESERVE
+    if preview_budget < 400:
+        # 预算小到装不下像样的预览，就别演"我留了个链接"了，直接截
+        return truncate_tool_result(text, max_chars)
+
+    saved = spill_full_result(project_path, tool_name, text)
+    if saved is None:
+        return truncate_tool_result(text, max_chars)
+
+    half = preview_budget // 2
+    dropped = len(text) - 2 * half
+    # 措辞是"本次输出全文"，不是"结果完整全文"：落盘的是**送进模型的那段文本**的全文，
+    # 而那段文本是 `tool_runner` 渲染出来的，渲染器有权不渲染某些东西（例如
+    # `data["content"]` 超 8000 字符时的头尾兜底）。说成"工具拿到的全都在这儿"就把
+    # 一个不由这里保证的性质保证掉了 —— 而这个函数恰恰无法感知上游渲染了什么。
+    notice = (
+        f"[中间 {dropped} 字符未包含（本次结果共 {len(text)} 字符）。"
+        f"本次输出全文已存到 {saved}，"
+        f'用 read_file(file_path="{saved}", offset=行号, limit=行数) 续读。'
+        "这是工具输出缓存，不是作品内容，检索不会命中它。]"
+    )
+    return f"{text[:half]}\n{notice}\n{text[-half:]}"

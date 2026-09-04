@@ -428,6 +428,9 @@ word_count_tool = Tool(
 | 鉴权依赖里裸做"先查后插" | 本地模式（`ENV=development`）的镜像用户 `local@local.dev` 过去在每个鉴权请求的依赖里"查不到就建"，而查与插之间还夹着一次 ~100ms 的 argon2 哈希；开机那一瞬前端并发打好几个鉴权请求，撞在 `users.email` 的 UNIQUE 索引上就是 500（`POST /api/project/open` 失败 = 作品打不开）。现在播种挪到启动的 `setup_db()`，请求路径上的 `deps.ensure_local_user()` 撞约束时回滚并复用已存在的那一行（冲突却读不到才炸，且炸得明白） |
 | 差异落盘（`.patch` 与事件流 `meta.diffs`） | 同一份"改了什么"存了三处：版本目录里的 `vNNN_时间戳.patch`、会话事件流 `tool/result.meta.diffs`、以及两份全量快照。补丁三处会失真——写入时截断到 4000 字符（长章节的差异永远不完整）、生成失败被 `except: pass` 吞掉、FIFO 淘汰只删对应那一份而基准那一版也可能已经没了；而 `meta.diffs` 是**纯写侧**：`ToolResult.metadata` 全仓只有这两个生产者，事件流的 `meta` 零读者（`/sessions/{id}/events` 的 `_event_summary` 直接把它丢掉，前端搜 `diffs`/`diff_stats` 0 命中），`harness-alignment.md` 里"回放时逐字复现 diff 卡片"从来只是文案。现在**差异不落盘**：`read_diff` / `diff_against` 读两份快照现算，`reason` 说清"为什么没有差异"（initial / baseline_missing / unchanged / same_as_version），`MAX_DIFF_CHARS` 与 `ToolResult.metadata`、事件流 `meta` 一并删除。派生值一旦落盘就变成第二份事实，而它不会自我申报过时——**要么每读必算，要么就要写一套对账**，这里算一次只要几毫秒。测试：`tests/test_chapter_versions_diff.py` |
 
+| 单条工具结果的一刀切纯截断（`TOOL_RESULT_MAX_CHARS = 4000` / 调用点现拼的 `8000 + 4000`） | 一个从不生效的死常量与一个魔法数并存，读代码的人会以为上限是 4000（本轮排查就据此记错过一次方案表）。真正的毛病是**截断即丢弃**：中间那段永久消失，而 grep / `search_chapters` / `analyze_structure` 都没有分页参数，模型再调一次只会拿到同一刀截断，于是凭头尾脑补或反复重试烧轮次。现在收成 `message_compactor.bound_tool_result` 一处：阈值 `TOOL_RESULT_INLINE_CHARS = 20000`，装不下则头尾 + 全文溢到 `.novelai/tool_outputs/` 并回可续读路径（三条纪律见 `ARCHITECTURE.md` §3.3，落盘语义见 `data-sources.md` §九）。配套修正：`truncate_tool_result` 以前把标记那二十几个字符算在预算外，恒定超长（实测 20026 > 20000），"为省空间做的截断"比预算还长 |
+| 渲染层的第二刀（`tool_runner` 里写死的 `matches[:20]` / `results[:10]`） | 它比工具自己声明的边界收得还早：grep 的 `max_matches` 默认 50、`search_chapters` 的 `limit` 默认 5，渲染却只给 20 / 10 条，而消息照写"在 50 处找到匹配"—— 模型数得出 20 条、看不到任何一句"只列了前 20 条"，更糟的是**后面那些条目连落盘的机会都没有**（`bound_tool_result` 拿到的是砍过的文本，它能救"送进模型这段"的中段，救不了"上游根本没渲染"的部分）。现在列表整条渲染，体积统一由 `bound_tool_result` 一处收口。**判据是可恢复性，不是体积**：能续读的那一刀留（它会落盘并回路径），不能续读的那一刀删。配套：工具自己的上限必须自我申报 —— `grep` 撞 `max_matches` 时在消息里写"已停止扫描，后面还有文件没看过，这不是全部"；`search_chapters` 由服务层给出 `truncated`（含义是**还有章节没被打开过**，不是"还有章节命中"，只能由扫描者给出，调用方拿 `len(results) == limit` 猜不出来）。另挡掉两个假阴性入口：`max_matches=0` 旧行为是返回 1 条 + `success=True`；`limit=0` 旧行为是返回空列表 + "没有任何一章的正文包含「q」"—— 对着明明每章都写着那个词的书下肯定结论。现在两者一律拒。测试：`tests/test_result_completeness_disclosure.py`、`tests/test_chapter_search.py` 的 truncated 组 |
+
 ---
 
 ## 📐 文档一致性（改代码时同步改哪里）
@@ -437,7 +440,8 @@ word_count_tool = Tool(
 | 新增/删除工具模块、工具数变化 | `ARCHITECTURE.md` 工具清单（数字必须等于实跑值） |
 | 工具 `category` / `risk_level` / `approval_required` / `skill` 变更 | 本文 §新增工具检查项 + `ARCHITECTURE.md` §1.2 |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
-| 循环退出阈值（`MAX_TOOL_ROUNDS` / `TOKEN_BUDGET` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
+| 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
+| 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |
 | Agent 单轮输出预算（`AGENT_MAX_OUTPUT_TOKENS`） | `app/langgraph_agent/token_budget.py`（单一来源，节点内禁止硬编码 `max_tokens`） |
 | `turn/end.status` 三态（`truncated` / `failed` / `completed`） | `docs/agent-rules.md` 循环退出条件节 |
 | EventBus / 事件溯源 / 差分 / 能力包任一基座变更 | [`harness-alignment.md`](./harness-alignment.md)（R1/R2/R3/E3 唯一权威定义） |

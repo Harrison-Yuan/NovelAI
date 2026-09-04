@@ -51,6 +51,59 @@ class LLMResponse(BaseModel):
     reasoning_content: str = ""
 
 
+class ContextOverflowError(Exception):
+    """请求超出模型的上下文窗口。
+
+    这是唯一一类**可以自己救自己**的 provider 失败：把消息链压小一点再发一次，大概率
+    就成了，而不是等网络好转或让用户重述需求。所以它必须能被 isinstance 判出来 ——
+    所有 HTTP 失败过去都收敛成 `Exception("API 返回错误: 400: {body}")`，对用户够用，
+    对上层却是聋的，而 400 里"超长"又最容易和"参数非法""内容审查"混成一团。
+    """
+
+    def __init__(self, message: str, *, status_code: int = 400, body: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
+
+# 各家把"超长"说成什么。小写字面量匹配，刻意不用正则。
+_OVERFLOW_MARKERS = (
+    "context_length_exceeded",
+    "context length",
+    "maximum context",
+    "too many tokens",
+    "input tokens exceed",
+    "reduce the length",
+    "prompt is too long",
+)
+
+
+def looks_like_context_overflow(status_code: int, body: str) -> bool:
+    """这个错误到底是"超长"，还是"参数非法/内容审查"？只有前者值得压缩重试。
+
+    锁死在 400：401/403/429 的正文里偶然出现这些词也不该触发压缩。措辞判断本身偏宽松
+    是有意的 —— 误判的代价是白花一次压缩、再撞一次同样的 400（行为与今天一致），
+    漏判的代价是用户看到一句不透明的报错、任务就地停下。两边不对称。
+    """
+    if status_code != 400:
+        return False
+    low = (body or "").lower()
+    return any(marker in low for marker in _OVERFLOW_MARKERS)
+
+
+def context_overflow_error(
+    status_code: int, body: str
+) -> Optional[ContextOverflowError]:
+    """是超长就给出类型化错误；不是就返回 None，让调用方按原路径处理。"""
+    if not looks_like_context_overflow(status_code, body):
+        return None
+    return ContextOverflowError(
+        f"上下文已超出模型窗口（HTTP {status_code}）。",
+        status_code=status_code,
+        body=(body or "")[:300],
+    )
+
+
 class LLMProvider(ABC):
     """LLM 提供商基类（Seam Definition）
 

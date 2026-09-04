@@ -72,6 +72,27 @@ class SessionTokenStats:
     def tokens_saved(self) -> int:
         """节省的 tokens（缓存命中的按0.1倍计算，节省90%）"""
         return int(self.cache_hit_tokens * 0.9)
+
+    def cost_rmb(self, model: str | None = None) -> float:
+        """本次会话已花费的人民币 —— 按三档真实单价换算，不是 token 计数。
+
+        为什么成本闸必须用它而不是 total_tokens：`prompt_tokens` 里绝大多数是**缓存
+        命中**，DeepSeek 命中 0.02 元/M、未命中 1.0 元/M，差 50 倍。拿
+        `prompt + completion` 当预算，等于按最贵的那档给最便宜的部分记账 —— 长任务每轮
+        重发同一段前缀，于是真正该被拦的"读得多但都命中缓存"最先被封，而反复重打未命中
+        前缀的失控循环反倒还有额度。
+
+        未配置定价的模型（estimate_cost_rmb 返回 0）会让成本闸形同不存在，调用方需自己
+        决定那种情况下要不要退回到按 token 判。
+        """
+        from app.core.llm_config import llm_config
+
+        return llm_config.estimate_cost_rmb(
+            cache_hit_tokens=self.cache_hit_tokens,
+            cache_miss_tokens=self.cache_miss_tokens,
+            output_tokens=self.completion_tokens,
+            model=model,
+        )
     
     def add(self, prompt_tokens: int = 0, completion_tokens: int = 0, 
             cache_hit: int = 0, cache_miss: int = 0,

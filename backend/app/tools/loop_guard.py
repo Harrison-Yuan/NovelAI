@@ -8,17 +8,50 @@
 - 相同签名 ≥ 3 次 → 阻止执行，返回可操作错误
   （配合 agent_node 的工具失败反思机制，引导 LLM 换策略而非盲目重试）
 
+**只读工具不进这道闸**，见 repeats_are_harmless。
+
 会话隔离：contextvars（任务隔离，多会话并发安全），
 生命周期由 agent_node 管理（set_current_guard / 结束时置 None）。
 """
 import contextvars
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, TYPE_CHECKING
+
+from app.tools.base import RiskLevel, ToolCategory
+
+if TYPE_CHECKING:
+    from app.tools.base import Tool
 
 # 相同签名的调用次数阈值（对齐 Gemini 规则：相同参数最多 2 次，第 3 次拦截）
 DUPLICATE_CALL_THRESHOLD = 3
 # 长字符串参数截断长度：只取头部代表意图（防大 content 淹没签名，且分段写入不误伤）
 _SIGNATURE_STR_MAX = 200
+
+# 再调一次不会产生任何副作用的分类
+_READ_CATEGORIES = frozenset({ToolCategory.READ, ToolCategory.INSPECT, ToolCategory.SEARCH})
+
+
+def repeats_are_harmless(tool: "Tool") -> bool:
+    """这个工具用**完全相同的参数**再调一次，会不会造成损害？
+
+    守卫要拦的是"反复应用同一个改动"（double-apply）和"反复触发同一个流程"，
+    不是"反复读同一份东西"。而重复调用读工具不但无害，有好几种正是设计好的用法：
+
+      - `index_status()`：**没有参数**，签名恒定 ⇒ 按旧判据同一会话里第 3 次起
+        这个工具永久不可用。而它的说明正写着"跨章分析前调用"，且 `extract_chapter_l1`
+        补完索引之后必须再查一次才能确认补齐 —— 重查是它的正常用法。
+      - `deslop_chapter(chapter_id)`：按报告改完，拿同样参数复验一遍，这是它唯一的
+        正确闭环。
+      - `read_file(path, offset, limit)`：期间作者或别的工具动过盘，重读同一份。
+
+    读工具真的 loop 起来，代价只是浪费一轮 —— 那由轮次安全网兜，不该由这里承担。
+    harness 对此的态度更彻底：重复检测 **advisory, not veto**，连拦都不拦
+    （dsh-repeat-tool-reminder：明确写了"升级到 blocking 未实现"）。
+
+    判据要 category 与 risk_level **两条独立信号同时说"无害"**才算无害：
+    只声明了 READ 类却把风险标在 MEDIUM/HIGH 的工具，照样留在守卫里。
+    """
+    return tool.category in _READ_CATEGORIES and tool.risk_level == RiskLevel.LOW
 
 
 class LoopGuardState:

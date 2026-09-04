@@ -37,7 +37,10 @@ class SSEEvent(BaseModel):
         default=None, description="本轮执行的工具列表（内嵌，不展示）"
     )
     actions: Optional[List[Dict[str, str]]] = Field(
-        default=None, description="需要触发的副作用（如刷新章节列表），action.type ∈ [chapter_saved, ...]"
+        default=None,
+        description="需要触发的副作用（如刷新章节列表），action.type ∈ "
+                    "[chapter_saved, proposal_pending]。"
+                    "proposal_pending 表示该章有待审改动，值都在提案接口里取，不塞进事件。",
     )
 
     # 🔽 思考步骤归属：Agent tool loop 轮次（1-based），用于前端按轮组织思考卡片

@@ -27,16 +27,22 @@ class ChapterSearchService:
         """逐章做子串匹配，返回前 limit 个命中。
 
         Returns:
-            {"results": [...], "total": int}
+            {"results": [...], "total": int, "truncated": bool}
             每条含 chapter_id / chapter_no / order / title / snippet。
             不再给 score：匹配没有相关度排序，填一个常数只会让模型以为它被排过序。
+
+        `truncated` 是**"还有章节没打开过"**，不是"还有章节命中"——凑够 limit 就提前
+        停手是为了不整库读盘，但代价是这一趟的结论只覆盖扫过的那部分。调用方拿到
+        truncated=True 时不得把 results 的条数当成"全书共有几章命中"。
         """
         from app.novel_services import chapter_utils
 
         needle = query.casefold()
         results: List[Dict] = []
+        truncated = False
         for chapter in chapter_utils.list_chapters(self.project_path):
             if len(results) >= limit:
+                truncated = True
                 break
             content = chapter_utils.read_chapter(self.project_path, chapter.chapter_no)
             if not content:
@@ -53,8 +59,8 @@ class ChapterSearchService:
                 "snippet": _around_match(content, position, len(needle)),
             })
 
-        logger.info(f"🔎 关键词检索「{query}」命中 {len(results)} 章")
-        return {"results": results, "total": len(results)}
+        logger.info(f"🔎 关键词检索「{query}」命中 {len(results)} 章（扫完={not truncated}）")
+        return {"results": results, "total": len(results), "truncated": truncated}
 
 
 def _around_match(content: str, position: int, needle_length: int, span: int = 60) -> str:

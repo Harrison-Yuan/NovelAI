@@ -41,6 +41,51 @@ export interface VersionDiffResult {
     against?: 'content'
 }
 
+/**
+ * 一处独立可采纳的改动（后端段落级 diff 的一个 hunk）
+ *
+ * old / new 是**段落数组**而不是拼好的字符串，也不是 unified diff 文本：
+ * 红绿两色直接按数组渲染，前端不需要（也不许）实现第二套 diff —— 两套算法
+ * 迟早算出两种结果，而这里算错一次就意味着用户在同意的不是他看到的东西。
+ */
+export interface ProposalHunk {
+    index: number
+    kind: 'insert' | 'replace' | 'delete'
+    old: string[]
+    new: string[]
+    /** 改动发生在哪一段之后：冲突时告诉用户"本来在这一段后面" */
+    anchor: string
+    /** false = 章节正文已被改动，这一处对不上号，只能重新审阅 */
+    locatable: boolean
+    added: number
+    removed: number
+}
+
+/** 一份待审提案：AI 想改的东西，磁盘上还没有 */
+export interface ChapterProposal {
+    id: string
+    /** 产出它的工具：edit_file（局部改写）/ write_file（整章重写） */
+    source_tool: string
+    created_at: number
+    /** 非空 = 基线已变动，整份提案不可采纳。stale 表示"作者后来又改过" */
+    conflict: { index: number; anchor: string; stale: boolean } | null
+    hunks: ProposalHunk[]
+}
+
+/**
+ * 一处改动 + 客户端补上的定位信息
+ *
+ * 摊平成"章节内一个扁平序列"是为了内联渲染：正文里每一处红绿都要能独立
+ * 发出"采纳这一处 / 放弃这一处"，而那需要同时知道它属于哪份提案、是第几处。
+ */
+export interface InlineHunk extends ProposalHunk {
+    /** `${proposalId}:${index}` —— 渲染与跳转用的稳定键 */
+    key: string
+    proposalId: string
+    /** 这份提案一共几处，用于「本提案还剩 N 处」 */
+    proposalSize: number
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -227,6 +272,92 @@ export const projectApi = {
             params: { chapter_id: chapterId, version }
         })
         return response.data as VersionDiffResult
+    },
+
+    // ==================== 章节改动提案（审阅模式） ====================
+
+    /**
+     * 某章当前有哪些待审改动
+     *
+     * 每次都是后端对着磁盘现算的视图：提案产生之后作者可能自己又改过正文
+     * （编辑器 3 秒防抖自动保存），拿缓存的差异去点同意就会盖掉自己的改动。
+     */
+    getChapterProposals: async (chapterId: string) => {
+        const response = await apiClient.get('/api/project/chapter/proposals', {
+            params: { chapter_id: chapterId }
+        })
+        return response.data as {
+            success: boolean
+            chapter_id: string
+            review_enabled: boolean
+            proposals: ChapterProposal[]
+        }
+    },
+
+    /**
+     * 采纳提案 —— 这一刻才真正写盘
+     *
+     * hunkIndexes 省略 = 全部采纳；传 [1,3] 就只落这两处，其余保持待审。
+     * 409 表示正文自提案后又变了：不写任何东西，需重新拉取列表再审。
+     */
+    applyChapterProposal: async (chapterId: string, proposalId: string, hunkIndexes?: number[]) => {
+        const response = await apiClient.post('/api/project/chapter/proposals/apply', {
+            chapter_id: chapterId,
+            proposal_id: proposalId,
+            ...(hunkIndexes && hunkIndexes.length ? { hunk_indexes: hunkIndexes } : {})
+        })
+        return response.data as {
+            success: boolean
+            word_count: number
+            applied: number
+            remaining: number
+            message: string
+        }
+    },
+
+    /**
+     * 拒绝提案 —— 删掉这条待审记录
+     *
+     * 章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么。
+     */
+    rejectChapterProposal: async (chapterId: string, proposalId: string) => {
+        const response = await apiClient.post('/api/project/chapter/proposals/reject', {
+            chapter_id: chapterId,
+            proposal_id: proposalId
+        })
+        return response.data as { success: boolean; remaining: number }
+    },
+
+    /**
+     * 放弃提案里的**一处**改动（其余各处继续待审）
+     *
+     * 与"部分采纳"是两件事：采纳会把选中的写进正文，这里只把这一处从提案上摘掉，
+     * 正文一个字都不动。正文里每处绿块自带一对 ✓/✕，✕ 走的就是这条。
+     */
+    dropChapterProposalHunk: async (chapterId: string, proposalId: string, hunkIndex: number) => {
+        const response = await apiClient.post('/api/project/chapter/proposals/drop-hunk', {
+            chapter_id: chapterId,
+            proposal_id: proposalId,
+            hunk_index: hunkIndex
+        })
+        return response.data as { success: boolean; remaining: number }
+    },
+
+    /** 本书是否处于审阅模式（AI 改已有章节先出提案，由作者逐处决定） */
+    getReviewMode: async () => {
+        const response = await apiClient.get('/api/project/review-mode')
+        return response.data as { success: boolean; enabled: boolean }
+    },
+
+    /**
+     * 切换审阅模式。关闭不会清掉已有提案。
+     *
+     * 这个开关刻意放在项目配置里而不是每次 AI 调用时传：审不审是作者的偏好，
+     * 交给模型决定就等于它随时可能"忘了传"而绕过审阅。
+     */
+    setReviewMode: async (enabled: boolean) => {
+        const response = await apiClient.post('/api/project/review-mode', { enabled })
+        return response.data as { success: boolean; enabled: boolean }
     },
 
     /**

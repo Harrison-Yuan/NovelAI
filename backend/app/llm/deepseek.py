@@ -4,7 +4,13 @@ DeepSeek LLM 提供商
 """
 
 from typing import List, AsyncGenerator, Optional, Dict, Any, Union
-from app.llm.base import LLMProvider, LLMResponse, Message, ToolCall
+from app.llm.base import (
+    LLMProvider,
+    LLMResponse,
+    Message,
+    ToolCall,
+    context_overflow_error,
+)
 from app.llm.retry_utils import retry_async
 from app.core.logging_config import get_logger
 import httpx
@@ -180,6 +186,11 @@ class DeepSeekProvider(LLMProvider):
         except httpx.HTTPStatusError as e:
             body = (e.response.text or "")[:300]
             logger.error(f"❌ DeepSeek API HTTP 错误: {e.response.status_code} - {body}")
+            # 上下文超长要单独抬出来：它是唯一一类上层能自救的失败（压缩后重试），
+            # 混在一句"API 返回错误: 400"里就只能整个任务失败收场。
+            overflow = context_overflow_error(e.response.status_code, body)
+            if overflow is not None:
+                raise overflow from None
             raise Exception(f"API 返回错误: {e.response.status_code}: {body}")
         except Exception as e:
             logger.error(f"❌ DeepSeek API 调用失败: {type(e).__name__}: {e}")
@@ -290,6 +301,12 @@ class DeepSeekProvider(LLMProvider):
                         await resp.aread()
                     except Exception as read_err:
                         logger.warning(f"⚠️ 读取错误响应体失败（仅影响取证）: {read_err}")
+                    # 正文已经缓冲进内存了，这里才读得到"超长"这件事。抬成类型化错误后
+                    # 交给 agent 循环去压缩重试；下面的 client 清理由外层 except 负责。
+                    overflow = context_overflow_error(resp.status_code, resp.text or "")
+                    if overflow is not None:
+                        logger.error(f"❌ 上下文超出模型窗口: {(resp.text or '')[:200]}")
+                        raise overflow
                 resp.raise_for_status()
                 return client, resp
             except Exception:

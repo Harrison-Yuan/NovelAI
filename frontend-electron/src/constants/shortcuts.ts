@@ -22,6 +22,8 @@ export const SHORTCUTS: ShortcutDef[] = [
   { id: 'editor.replace', label: '替换', combo: 'cmd+h', keys: ['⌘', 'H'], group: '编辑' },
   { id: 'editor.save', label: '保存当前章节（含版本备份）', combo: 'cmd+s', keys: ['⌘', 'S'], group: '编辑' },
   { id: 'editor.repair-paragraphs', label: '段落格式修复', combo: 'cmd+shift+p', keys: ['⌘', '⇧', 'P'], group: '编辑' },
+  { id: 'editor.proposal-prev', label: '上一处 AI 改动', combo: 'cmd+shift+[', keys: ['⌘', '⇧', '['], group: '编辑' },
+  { id: 'editor.proposal-next', label: '下一处 AI 改动', combo: 'cmd+shift+]', keys: ['⌘', '⇧', ']'], group: '编辑' },
   { id: 'app.command-palette', label: '命令面板', combo: 'cmd+k', keys: ['⌘', 'K'], group: '导航' },
   {
     id: 'app.shortcuts',

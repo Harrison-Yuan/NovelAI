@@ -95,11 +95,12 @@ LLM 在同一个循环里自主决定调用哪个工具、按什么顺序调用�
 | 机制 | 阈值 | 定义位置 | 说明 |
 |------|------|---------|------|
 | 正常出口 | — | `task_done` 工具 | 主出口，LLM 显式声明完成 |
-| Token 预算 | 500,000 累计 | `agent_node.TOKEN_BUDGET` | 硬成本熔断，兜底异常长任务 |
+| 成本熔断 | 会话花费 ≥ ¥3.0（80% 处先给一次软提醒） | `agent_node.COST_BUDGET_RMB` / `COST_WARN_RATIO` | **按人民币计，不再按累计 token**：旧口径把缓存命中按未命中的 50 倍计价，最先封杀的恰是最便宜的活动。两档都只注入提示、不中断循环 |
 | 截断防护 | 本次任务内累计第 3 次 `finish_reason=length` 的空输出 | `agent_node.TRUNCATION_RETRY_LIMIT` | 输出预算耗尽，与空转分账；每次撞顶都置粘性 `turn_truncated` |
 | 空转防护 | 本次任务内累计第 3 次无工具且无输出（前 2 次注入引导语） | `agent_node.NO_PROGRESS_LIMIT` | 无进展检测，优先于轮次上限；任一工具成功即归零 |
-| 轮次上限 | 20 轮 | `agent_node.MAX_TOOL_ROUNDS` | 安全网，非主出口；触发即置 `auto_stopped` |
-| 重复调用防护 | 同名同参连续 3 次 | `tools/loop_guard.DUPLICATE_CALL_THRESHOLD` | 死循环检测 |
+| 轮次上限 | 80 轮 | `agent_node.MAX_TOOL_ROUNDS` | 纯安全网，非主出口；触发即置 `auto_stopped`。对齐 harness：其 tool loop 无任何步数上限（`while (true)` + 数据驱动退出），我们因桌面端花用户 API key 才保留一根 |
+| 重复调用防护 | 同名同参连续 3 次 | `tools/loop_guard.DUPLICATE_CALL_THRESHOLD` | 死循环检测；**只读工具豁免**（`repeats_are_harmless`）—— `index_status()` 零参数、签名恒定，按旧判据会在同一会话第 3 次起永久不可用 |
+| 上下文溢出恢复 | provider 回 400「超出窗口」→ 强制压缩后重发，最多 1 次 | `agent_node.MAX_OVERFLOW_RECOVERIES` + `message_compactor.compact_after_overflow` | 唯一一类可自愈的 provider 失败。不看阈值、逐字保留额度按 0 给、只留「头部 + 最新一轮」；压不动返回 `False` 交回原错误，绝不原地撞第二次。前提是 `ContextOverflowError` 能把"超长"和"参数非法/内容审查"分开 |
 | 取消 | 用户点击停止 | `langgraph_agent/cancellation_manager.py` | 轮间检查 |
 
 ### `turn/end.status` 三态（粘性）

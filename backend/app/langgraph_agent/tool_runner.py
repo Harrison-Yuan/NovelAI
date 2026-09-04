@@ -39,12 +39,24 @@ def apply_result_grading(results: list) -> None:
         logger.debug("搜索结果分级标注失败（不影响结果返回）", exc_info=True)
 
 
-async def execute_tool(tool_name: str, arguments: dict) -> str:
+async def execute_tool(
+    tool_name: str,
+    arguments: dict,
+    on_result=None,
+) -> str:
     """执行工具并返回格式化结果
 
     🔥 统一走 registry.execute()：恢复审批检查 + 工具执行追踪（tracing）。
     之前直接 tool.execute() 绕过了 registry 的审批/追踪层，导致
     approval_required 与工具执行统计失效。
+
+    Args:
+        on_result: 可选回调，成功时收到原始 ToolResult。
+            格式化给 LLM 看的字符串**丢掉了 data**，而编排层要判断的
+            （这一轮改了哪一章）恰恰在 data 里。以前只能从入参反推文件路径
+            再解析编号 —— create_chapter 没有 file_path 参数，反推直接失败，
+            于是"通知前端/质量审计"整块静默跳过：AI 说建好了，作者看不见。
+            让工具自己声明效果，比让编排层猜它改了什么可靠。
     """
     from app.tools.registry import get_tool_registry
 
@@ -77,6 +89,14 @@ async def execute_tool(tool_name: str, arguments: dict) -> str:
             hint = code_hint.get(result.error_code.value, "")
             return f"错误: {result.error}{hint}"
 
+        # 🔥 成功结果的结构化效果交给编排层（失败没有效果可声明）
+        if on_result is not None:
+            try:
+                on_result(result)
+            except Exception:
+                # 回调出错绝不能改变工具本身的结果：LLM 看到的字符串照发
+                logger.debug("execute_tool on_result 回调失败", exc_info=True)
+
         lines = [result.message or ""]
 
         # 🔥 2026 最佳实践：数据分级标签
@@ -95,11 +115,19 @@ async def execute_tool(tool_name: str, arguments: dict) -> str:
 
         # 🔥 结构化 matches（grep/glob 等返回的详细匹配结果）
         # 校验：有 output_schema 的工具 data 结构一定正确
+        #
+        # 列表**整条渲染**，不在这里砍第二刀。以前这里写死 `matches[:20]` / `results[:10]`，
+        # 而工具自己已经声明了边界（grep 的 max_matches 默认 50、search_chapters 的 limit）
+        # —— 渲染层比工具的声明收得更早：模型看到"在 50 处找到匹配"，明细却只有 20 条，
+        # 剩下那 30 条**连落盘的机会都没有**，因为 bound_tool_result 拿到的是已经砍过的文本。
+        # 体积由 `message_compactor.bound_tool_result` 一处兜：装得下原样进历史，
+        # 装不下留头尾并把全文落盘给出可续读路径。第二刀不可恢复、第一刀可恢复，
+        # 该只留哪一刀很清楚。
         if isinstance(data, dict):
             matches = data.get("matches")
             if matches and isinstance(matches, list) and len(matches) > 0:
                 lines.append("")
-                for i, m in enumerate(matches[:20]):
+                for i, m in enumerate(matches):
                     if isinstance(m, dict):
                         parts = []
                         if m.get("file"):
@@ -116,7 +144,7 @@ async def execute_tool(tool_name: str, arguments: dict) -> str:
             if search_results and isinstance(search_results, list) and len(search_results) > 0:
                 apply_result_grading(search_results)
                 lines.append("")
-                for i, r in enumerate(search_results[:10]):
+                for i, r in enumerate(search_results):
                     if isinstance(r, dict):
                         title = r.get("title", r.get("text", ""))
                         score = r.get("score", "")
@@ -131,6 +159,9 @@ async def execute_tool(tool_name: str, arguments: dict) -> str:
                 # 🔥 完整透传：正常章节（≤8000 字符）不截断，完整进入对话历史。
                 # 历史中的原文信息完整 → LLM 可直接复用（配合 [历史复用] 规则），
                 # 减少重复读取。仅超大内容对称截断兜底，防止单条消息过大。
+                # 与上面两条列表同理，这一刀也应收口到 bound_tool_result：read_file 是
+                # 唯一自带分页的工具（offset/limit），所以它被那边豁免，这 8000 就成了
+                # 它实际的体积闸门。差别在于它**申报了**：省略标记里写着少了多少字符。
                 if clen > 8000:
                     half = 4000
                     head = content[:half]

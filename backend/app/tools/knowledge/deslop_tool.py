@@ -214,6 +214,7 @@ async def deslop_chapter(
     try:
         target_text = text
         checked_chapter_id: Optional[str] = None
+        review_note = ""
 
         if not target_text:
             # 需要从文件读取
@@ -253,6 +254,15 @@ async def deslop_chapter(
                     error_code=ErrorCode.NOT_FOUND,
                 )
 
+            # 下面这份报告评的是**磁盘上的正文**。若这一章还压着未生效的提案，模型刚
+            # 写的那些字根本不在被检文本里 —— 不说明这一点，它会照着报告去"修"一段
+            # 自己没写出来、甚至即将被作者放弃的文字。
+            from app.services.chapter.chapter_proposal import pending_review_note
+
+            review_note = pending_review_note(
+                project_path, chapter.chapter_no, target_text
+            )
+
         # ─── 规则扫描 ───
         scan_result = _scan_ai_patterns(target_text)
         text_len = len(target_text)
@@ -266,6 +276,9 @@ async def deslop_chapter(
         lines.append(f"- 文本长度: {text_len} 字")
         lines.append(f"- 自检结果: {scan_result['summary']}")
         lines.append("")
+        if review_note:
+            lines.append(review_note.strip())
+            lines.append("")
         if scan_result["issues"]:
             lines.append("### 发现的问题")
             for issue in scan_result["issues"]:

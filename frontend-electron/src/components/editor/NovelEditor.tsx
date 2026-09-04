@@ -11,6 +11,14 @@ import { countWords } from '@/utils/wordCount'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
+import { ProposalInlineBar } from '@/components/editor/ProposalInlineBar'
+import {
+  createProposalPlugin,
+  dispatchProposals,
+  proposalKey,
+} from '@/components/editor/proposalDecorations'
+import { selectInlineHunks, useProposalStore } from '@/stores/proposal.store'
+import { toast } from '@/stores/toast.store'
 import { SearchBar } from '@/components/editor/SearchBar'
 import { EditorSettingsFloating } from '@/components/editor/EditorSettingsFloating'
 import { useShortcut } from '@/shortcuts/useShortcut'
@@ -165,6 +173,60 @@ export function NovelEditor() {
       }
     }
   }, [editor, currentChapter?.content, currentChapter?.id])
+
+  // 🔥 换章即换审阅对象：留着上一章的待审项渲染在新章里，
+  // 用户会对着毫不相干的段落点"采纳"。
+  useEffect(() => {
+    void useProposalStore.getState().focusChapter(currentChapter?.id ?? null)
+  }, [currentChapter?.id])
+
+  // 🔥 内联审阅：AI 的改动直接渲染在正文原位（红=被改的原文，绿=将要换成什么）
+  //
+  // 走 store.subscribe 而不是 React props：推进编辑器只需要一次 dispatch，
+  // 为它重渲染整个 NovelEditor（含 TipTap）不值，也徒增一次 setContent 竞态的机会。
+  useEffect(() => {
+    if (!editor) return
+
+    editor.registerPlugin(
+      createProposalPlugin({
+        onAccept: (h) => {
+          useProposalStore
+            .getState()
+            .accept(h.proposalId, [h.index])
+            .catch((e) => toast.error(`采纳失败：${e?.message || e}`))
+        },
+        onReject: (h) => {
+          useProposalStore
+            .getState()
+            .dropHunk(h.proposalId, h.index)
+            .catch((e) => toast.error(`放弃失败：${e?.message || e}`))
+        },
+      })
+    )
+
+    const push = () => {
+      // 预览历史版本时挂起内联渲染：此刻 doc 里装的是那一版的快照，
+      // 提案的段落锚点会去匹配快照文本 —— 命中了就把毫不相干的段落标红，
+      // 没命中就什么都不显示。两种都在撒谎，不如整块不画。
+      if (isPreviewMode) {
+        dispatchProposals(editor.view, [], null)
+        return
+      }
+      const s = useProposalStore.getState()
+      dispatchProposals(
+        editor.view,
+        selectInlineHunks(s.proposals, s.chapterId),
+        s.current
+      )
+    }
+    push()
+    const unsubscribe = useProposalStore.subscribe(push)
+
+    return () => {
+      unsubscribe()
+      editor.unregisterPlugin(proposalKey)
+    }
+  }, [editor, isPreviewMode])
 
   // 当章节切换时，清除所有定时器并重置编辑状态
   useEffect(() => {
@@ -482,6 +544,10 @@ export function NovelEditor() {
             // 被换成了那一版的快照，只有 store 里仍是作者手上正在写的那一份
             getCurrentContent={() => currentChapter?.content ?? null}
           />
+          {/* 🔥 AI 改稿审阅的控制端：改动渲染在正文原位，这里只放跳转与批量处理。
+              预览历史版本时一并收起 —— 上面的内联渲染已挂起，只留一排"3 处待审"
+              却看不到对应改动，等于摆了个对不上号的计数器。 */}
+          {!isPreviewMode && <ProposalInlineBar />}
         </div>
         <div className="flex items-center gap-4">
           <TokensDisplay />

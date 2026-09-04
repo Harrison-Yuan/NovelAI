@@ -18,6 +18,7 @@ import pytest
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_index import ChapterIndex, clear_memo
 from app.services.chapter.chapter_manifest import ChapterManifest
+from app.services.chapter.chapter_proposal import set_review_enabled
 from app.services.chapter.chapter_store import ChapterStore
 from app.services.chapter.chapter_text import render
 from app.tools.atomic import file_tools
@@ -37,12 +38,19 @@ def _clean_memo():
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """打开一本已有一章的作品（chapters.json 里登记着 chapter_no=1）"""
+    """打开一本已有一章的作品（chapters.json 里登记着 chapter_no=1）
+
+    这里显式关掉审阅模式：本文件验的是**写入闸门**（身份非法就拒写），前提是
+    write_file 真的会写盘。审阅模式开着时"改已有章节"会变成产出提案而不是落盘，
+    那是另一条链路（见 test_chapter_review_gate.py），两种闸门混在一个用例里
+    失败时分不清是哪一道拦的。
+    """
     (tmp_path / "chapters").mkdir(parents=True, exist_ok=True)
     ChapterManifest(tmp_path).register(1)
     (tmp_path / "chapters" / "chapter_00001_开局.md").write_text(
         render("开局", "他推开门，走进雨里。"), encoding="utf-8"
     )
+    set_review_enabled(tmp_path, False)
     monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
     return tmp_path
 

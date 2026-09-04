@@ -2,20 +2,6 @@ import { create } from 'zustand'
 import { devtools, persist, createJSONStorage } from 'zustand/middleware'
 import type { ChatMessage } from '@/types/chat.types'
 
-// 编辑操作类型
-export interface EditOperation {
-  type: 'insert' | 'replace' | 'delete' | 'edit'
-  position?: {
-    line?: number
-    column?: number
-    offset?: number
-  }
-  old_text?: string | null
-  new_text?: string
-  reasoning?: string
-  confidence?: number
-}
-
 // 作品会话类型（按作品隔离）
 export interface WorkChatSession {
   workId: string
@@ -391,26 +377,6 @@ export const useChatStore = create<ChatState>()(
                   ...s,
                   messages: s.messages.map((m) =>
                     m.id === messageId ? { ...m, content: m.content + chunk } : m
-                  ),
-                  updatedAt: new Date(),
-                }
-              : s
-          ),
-        })),
-
-      addEditOperation: (sessionId: string, messageId: string) =>
-        set((state) => ({
-          sessions: state.sessions.map((s) =>
-            s.id === sessionId
-              ? {
-                  ...s,
-                  messages: s.messages.map((m) =>
-                    m.id === messageId
-                      ? {
-                          ...m,
-                          // editOperations 字段已废弃，不再使用
-                        }
-                      : m
                   ),
                   updatedAt: new Date(),
                 }

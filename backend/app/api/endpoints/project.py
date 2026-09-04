@@ -683,6 +683,340 @@ async def post_chapter_diff_vs_content(request: DiffVsContentRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ==================== 章节改动提案（审阅模式） ====================
+##
+## 提案是"尚未生效的改动"：AI 改已有章节时先落在这里，磁盘上的正文一个字没动。
+## 因此这三个端点是整套审阅体验的收口 —— 采纳才写盘，拒绝只是删掉一条记录。
+
+
+class ProposalApplyRequest(BaseModel):
+    """采纳提案。hunk_indexes 省略 = 全部采纳；给了就只采纳列出的那几处。"""
+    chapter_id: str
+    proposal_id: str
+    hunk_indexes: Optional[List[int]] = None
+
+
+class ProposalRejectRequest(BaseModel):
+    """拒绝提案：丢弃未生效的改动，章节保持原样。"""
+    chapter_id: str
+    proposal_id: str
+
+
+def _chapter_body(project_path: Path, chapter_no: int) -> str:
+    """读某一章当前在磁盘上的正文（不含 H1）。
+
+    口径与 GET /chapter 完全一致：审阅面板比的是"编辑器里那份"，
+    提案采纳后写的也是那一份。中间只要有一次 H1 的加/剥不对称，
+    就会出现"H1 被删了"这种根本不存在的差异（见 chapter_version_manager.diff_against）。
+    """
+    from app.novel_services import chapter_utils
+    from app.services.chapter.chapter_text import body_of
+
+    text = chapter_utils.read_chapter(project_path, chapter_no)
+    if text is None:
+        raise HTTPException(status_code=500, detail=f"章节正文不可读: {chapter_no}")
+    return body_of(text)
+
+
+@router.get("/chapter/proposals")
+async def get_chapter_proposals(chapter_id: str):
+    """
+    某章当前有哪些待审改动，以及它们在**当前正文**上各自会长成什么样。
+
+    每次读都对着磁盘现算：提案产生之后用户可能自己又改过（编辑器 3 秒防抖自动保存），
+    缓存一份视图就会让人基于过期的差异点同意。
+
+    Args:
+        chapter_id: 规范章节标识（chapter_00035）
+
+    Returns:
+        {"success","chapter_id","review_enabled","proposals":[{
+            id, source_tool, created_at, conflict, hunks:[{index,kind,old,new,
+            added,removed,anchor,locatable}]}]}
+        conflict 非空表示该提案已与当前正文对不上，hunks 仅供辨认、不可采纳。
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, chapter_id)
+
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            is_review_enabled,
+            proposal_view,
+        )
+
+        current_body = _chapter_body(project_path, chapter_no)
+        proposals = [
+            {"id": p.id, "source_tool": p.source_tool, "created_at": p.created_at,
+             **proposal_view(p, current_body)}
+            for p in ChapterProposalStore(project_path).list_pending(chapter_no)
+        ]
+        return {
+            "success": True,
+            "chapter_id": chapter_id,
+            "review_enabled": is_review_enabled(project_path),
+            "proposals": proposals,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取待审提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chapter/proposals/apply")
+async def post_chapter_proposal_apply(request: ProposalApplyRequest):
+    """
+    采纳提案中选定的改动 —— 这一刻才真正写盘。
+
+    事务性：选中的任何一处定位不上就整体不写并回 409，绝不写半成品。
+    这不是保守，是唯一的正确选择 —— 半份改动既不通顺，也没法靠再点一次撤销。
+
+    只采纳了一部分时，**未被采纳的那些仍留在同一份提案上待审**：内联审阅里
+    每处改动各有一对 ✓/✕，用户点了其中一处不该顺手作废其余几处。
+
+    走 ChapterStore.save_content 而不是自己写文件：备份、原子替换、标题保留、
+    派生工件记账这些规矩全在那一处，绕开它就会有一份第二套写盘路径。
+
+    Args:
+        request: chapter_id / proposal_id / hunk_indexes（省略 = 全部）
+
+    Returns:
+        {"success","word_count","applied","remaining","message"}
+        applied = 本次写入的处数；remaining = 该章**剩余待审提案份数**
+        （部分采纳后这份提案仍在，所以它会大于 0）
+        提案不存在 → 404；与当前正文冲突 → 409
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            LocateError,
+            apply_hunks,
+        )
+
+        store = ChapterProposalStore(project_path)
+        proposal = store.get(chapter_no, request.proposal_id)
+        if proposal is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"提案不存在或已被处理: {request.proposal_id}",
+            )
+
+        selected, applied_indexes = _selected_hunks(proposal, request.hunk_indexes)
+        current_body = _chapter_body(project_path, chapter_no)
+
+        try:
+            new_body = apply_hunks(current_body, selected)
+        except LocateError as e:
+            # 409 而不是 500：这不是故障，是"基线已经变了，请重新审阅"这一种正常状态
+            raise HTTPException(status_code=409, detail={
+                "reason": "conflict",
+                "index": e.index,
+                "anchor": e.hunk.preview()["anchor"],
+                "message": "章节正文自提案产生后已改动，这一处已无法定位。请重新审阅后再采纳。",
+            })
+
+        entry = _store(project_path).save_content(chapter_no, new_body, force_version=True)
+
+        # 只采纳了一部分 → 剩下的继续挂在同一份提案上等用户，不能顺手作废。
+        # 采纳全部（或省略 hunk_indexes）才是"这份提案处理完了"。
+        applied = set(applied_indexes)
+        rest = [h for i, h in enumerate(proposal.hunks) if i not in applied]
+        if rest:
+            store.replace_hunks(proposal, rest)
+        else:
+            store.delete(chapter_no, proposal.id)
+
+        remaining = len(store.list_pending(chapter_no))
+        try:
+            from app.novel_services.data.story_state import schedule_auto_update
+
+            schedule_auto_update(project_path, chapter_no, new_body)
+        except Exception as e:  # 记账失败不能让采纳失败——改动已经写进正文了
+            logger.warning(f"⚠️ 自动记账调度失败（不影响采纳）: {entry.chapter_id} ({e})")
+
+        logger.info(
+            f"✅ 提案已采纳: {entry.chapter_id} {proposal.id}"
+            f"（{len(selected)}/{len(proposal.hunks)} 处），剩余待审 {remaining}"
+        )
+        return {
+            "success": True,
+            "word_count": entry.word_count,
+            "applied": len(selected),
+            "remaining": remaining,
+            "message": f"已采纳 {len(selected)} 处改动",
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"采纳提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _selected_hunks(proposal, indexes: Optional[List[int]]):
+    """按用户勾选的序号取 hunks，保持文档顺序（顺序错乱会让锚点互相打架）。
+
+    同时回传这些序号在原提案中的位置 —— 采纳完要把"没被采纳的那些"留回提案，
+    靠的是原下标，不是内容（两处改动可能一模一样）。
+    """
+    if not indexes:
+        return list(proposal.hunks), list(range(len(proposal.hunks)))
+    known = set(range(len(proposal.hunks)))
+    unknown = sorted(set(indexes) - known)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"hunk_indexes 越界: {unknown}（本提案共 {len(proposal.hunks)} 处改动）",
+        )
+    picked = sorted(set(indexes))
+    return [proposal.hunks[i] for i in picked], picked
+
+
+class ProposalDropHunkRequest(BaseModel):
+    """放弃提案中的某一处改动（其余各处保持待审）。"""
+    chapter_id: str
+    proposal_id: str
+    hunk_index: int
+
+
+@router.post("/chapter/proposals/drop-hunk")
+async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
+    """
+    拒绝提案里的**一处**改动 —— 内联审阅里每处改动自己的 ✕ 走这里。
+
+    与"部分采纳"是两件事：采纳会把选中的写进正文，这里只把这一处从提案上摘掉，
+    正文一个字都不动。所以它不需要走 ChapterStore，也就没有冲突可言。
+
+    Returns:
+        {"success","remaining"}；提案已因此清空时 remaining 反映章节剩余提案数。
+        提案/序号不存在 → 404 / 400
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.services.chapter.chapter_proposal import ChapterProposalStore
+
+        store = ChapterProposalStore(project_path)
+        proposal = store.get(chapter_no, request.proposal_id)
+        if proposal is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"提案不存在或已被处理: {request.proposal_id}",
+            )
+        if not (0 <= request.hunk_index < len(proposal.hunks)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"hunk_index 越界: {request.hunk_index}（本提案共 {len(proposal.hunks)} 处改动）",
+            )
+
+        rest = [h for i, h in enumerate(proposal.hunks) if i != request.hunk_index]
+        store.replace_hunks(proposal, rest)
+
+        remaining = len(store.list_pending(chapter_no))
+        logger.info(
+            f"🗑️ 已放弃一处改动: 第{chapter_no}章 {request.proposal_id}"
+            f"[{request.hunk_index}]，剩余待审 {remaining}"
+        )
+        return {"success": True, "remaining": remaining}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"放弃单处改动失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chapter/proposals/reject")
+async def post_chapter_proposal_reject(request: ProposalRejectRequest):
+    """
+    拒绝提案 —— 删掉这条待审记录即可，章节从来没有任何时刻被改动过。
+
+    这正是"推迟写入"换来的东西：回退不是一个反向操作，而是"那次操作根本没发生"。
+
+    Returns:
+        {"success","remaining"}；提案不存在 → 404
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.services.chapter.chapter_proposal import ChapterProposalStore
+
+        store = ChapterProposalStore(project_path)
+        if not store.delete(chapter_no, request.proposal_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"提案不存在或已被处理: {request.proposal_id}",
+            )
+
+        remaining = len(store.list_pending(chapter_no))
+        logger.info(f"🗑️ 提案已拒绝: 第{chapter_no}章 {request.proposal_id}，剩余待审 {remaining}")
+        return {"success": True, "remaining": remaining}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"拒绝提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ReviewModeRequest(BaseModel):
+    """审阅模式开关。enabled=true 时 AI 改已有章节会先出提案，由作者逐处决定。"""
+    enabled: bool
+
+
+@router.get("/review-mode")
+async def get_review_mode():
+    """
+    本书是否处于审阅模式。
+
+    开关是**作者**的偏好，不是模型每次调用能传的参数：交给模型决定就等于
+    它随时可能"忘了传"而绕过审阅 —— 那正是要防的静默失效。
+    所以读的是项目配置，前端只在设置界面调它一次。
+    """
+    try:
+        project_path = _require_project_path()
+
+        from app.services.chapter.chapter_proposal import is_review_enabled
+
+        return {"success": True, "enabled": is_review_enabled(project_path)}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"读取审阅模式失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/review-mode")
+async def post_review_mode(request: ReviewModeRequest):
+    """
+    切换审阅模式。关闭不会清掉已有提案 —— 那等于偷偷丢掉作者还没看的东西。
+    """
+    try:
+        project_path = _require_project_path()
+
+        from app.services.chapter.chapter_proposal import set_review_enabled
+
+        if not set_review_enabled(project_path, request.enabled):
+            raise HTTPException(status_code=500, detail="审阅设置写入失败")
+
+        logger.info(f"🔍 审阅模式已{'开启' if request.enabled else '关闭'}")
+        return {"success": True, "enabled": request.enabled}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"切换审阅模式失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 class SaveChapterRequest(BaseModel):
     """保存章节请求。chapter_id 是规范章节标识（chapter_00035），不是文件名。"""
     chapter_id: str

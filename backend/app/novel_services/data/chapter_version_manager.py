@@ -2,7 +2,7 @@
 章节版本历史管理器 - 独立模块
 
 职责：
-- 每个章节维护最新 N 个版本（默认 10），FIFO 淘汰
+- 快照分两档、各留各的名额（作者手改 / AI 改写前），档内各自 FIFO 淘汰
 - 支持保存版本、回滚、列出版本、读取指定版本内容
 - 存储路径通过 StorageConfig.get_chapter_versions_dir() 统一管理
 
@@ -12,7 +12,7 @@
 - manifest.json 记录版本元数据
 - **落盘的只有全量快照**。差异（diff）是两份快照的派生值，读时现算，不存第二份事实：
   存了就迟早和真相不一致，而 difflib 一次只要几毫秒（见 read_diff）。
-- 可扩展：max_versions 可配置，超出按 FIFO 淘汰
+- 两档名额都是构造参数（max_versions / max_milestones），淘汰按档独立进行
 """
 
 import json
@@ -28,19 +28,38 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+# 编辑器自己产出的两种快照：作者敲键盘（3 秒防抖落盘）与 ⌘S 手动保存。
+_EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
+
+
 class ChapterVersionManager:
     """章节版本历史管理器
-    
-    每章保留最新 max_versions 个版本，超出时 FIFO 淘汰最旧版本。
+
+    快照按来源分两档，各留各的名额，档内各自 FIFO 淘汰：
+
+      editor     作者手改（user_edit / manual_save）    默认 10 版
+      milestone  AI 即将覆盖掉的那一份正文               默认 10 版
+
+    为什么不能是一个池子：以前 10 个名额归一条按时间等权的 FIFO，作者连打十分钟字
+    （user_edit 六十秒一版）就能把某次 AI 整章改写前的快照冲掉 —— 而那一版恰恰是
+    **唯一能撤销那次改动的东西**。名额混在一起时，最频繁的来源必然挤掉最值钱的来源；
+    把 10 提到 100 也只是把这个过程拉长，要分开的是淘汰压力本身。
     """
-    
+
     DEFAULT_MAX_VERSIONS = 10
+    DEFAULT_MAX_MILESTONES = 10
     MANIFEST_FILE = "manifest.json"
-    
-    def __init__(self, project_path: Path, max_versions: int = DEFAULT_MAX_VERSIONS):
+
+    def __init__(
+        self,
+        project_path: Path,
+        max_versions: int = DEFAULT_MAX_VERSIONS,
+        max_milestones: int = DEFAULT_MAX_MILESTONES,
+    ):
         self._project_path = Path(project_path)
         self._versions_dir = StorageConfig.get_chapter_versions_dir(self._project_path)
         self._max_versions = max_versions
+        self._max_milestones = max_milestones
     
     # ==================== 核心接口 ====================
     
@@ -85,17 +104,13 @@ class ChapterVersionManager:
         # 更新 manifest
         existing_versions.append(version_info)
 
-        # FIFO 淘汰
-        while len(existing_versions) > self._max_versions:
-            oldest = existing_versions.pop(0)
-            oldest_path = chapter_dir / oldest["file"]
-            if oldest_path.exists():
-                oldest_path.unlink()
-                logger.debug(f"🗑️ 淘汰旧版本: {oldest['file']}")
-        
+        # 按档淘汰（不是全局 FIFO，见类文档）
+        existing_versions = self._evict(chapter_dir, existing_versions)
+
         manifest["versions"] = existing_versions
         manifest["chapter_id"] = chapter_id
         manifest["max_versions"] = self._max_versions
+        manifest["max_milestones"] = self._max_milestones
         self._save_manifest(chapter_id, manifest)
         
         logger.info(
@@ -307,7 +322,50 @@ class ChapterVersionManager:
         return True
     
     # ==================== 内部方法 ====================
-    
+
+    def _tier_of(self, source: str) -> str:
+        """这一版快照归哪一档。
+
+        判据刻意取"**不是**编辑器产出的"，而不是列举 AI 的两个 source。反着写会留下
+        一个静默失效的口子：将来新增一个写章入口、忘了把它的 source 登记进来，它那份
+        唯一可回滚的快照就会被作者的键盘挤掉 —— 正是本模块要修的那个故障，而且换了
+        个来源名字再犯一次。按现在的写法，没登记的新来源顶多多占一个里程碑名额
+        （看得见、有上限），丢不了稿。
+        """
+        return "editor" if source in _EDITOR_SOURCES else "milestone"
+
+    def _keep_of(self, tier: str) -> int:
+        return self._max_versions if tier == "editor" else self._max_milestones
+
+    def _evict(self, chapter_dir: Path, versions: list) -> list:
+        """按档各自 FIFO：只丢掉超出**本档**名额的那些最旧版，并删掉对应快照文件。
+
+        Args:
+            versions: 已按版本号升序的元数据列表（含刚追加的那一版）
+        """
+        by_tier: Dict[str, list] = {"editor": [], "milestone": []}
+        for meta in versions:  # 升序，所以每档列表的头部就是本档最旧
+            by_tier[self._tier_of(meta["source"])].append(meta)
+
+        doomed = []
+        for tier, metas in by_tier.items():
+            excess = len(metas) - self._keep_of(tier)
+            if excess > 0:
+                doomed.extend(metas[:excess])
+
+        if not doomed:
+            return versions
+
+        doomed_versions = {meta["version"] for meta in doomed}
+        for meta in doomed:
+            path = chapter_dir / meta["file"]
+            if path.exists():
+                path.unlink()
+                logger.debug(
+                    f"🗑️ 淘汰 {self._tier_of(meta['source'])} 档旧版本: {meta['file']}"
+                )
+        return [m for m in versions if m["version"] not in doomed_versions]
+
     def _chapter_dir(self, chapter_id: str) -> Path:
         """章节版本目录（纯拼接，不建目录）
 
@@ -329,6 +387,7 @@ class ChapterVersionManager:
         return {
             "chapter_id": chapter_id,
             "max_versions": self._max_versions,
+            "max_milestones": self._max_milestones,
             "versions": [],
         }
     

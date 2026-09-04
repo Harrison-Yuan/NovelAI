@@ -204,11 +204,33 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 
 ```
 {project_path}/.novelai/agent/results/      # 查询结果、草稿等卡片化产物
-{project_path}/.novelai/tool_outputs/       # 工具大输出落盘
+{project_path}/.novelai/tool_outputs/       # 超长工具输出的全文缓存（模型侧，非用户数据）
 {project_path}/.novelai/agent/tasks/        # 任务目录
 ```
 
 HTTP：`app/api/endpoints/agent_results.py`
+
+### `tool_outputs/` —— 超长工具输出的落盘缓存
+
+写入方：`app/langgraph_agent/message_compactor.py::bound_tool_result`（在 `agent_node`
+把 tool 消息追加进链之前调用）。一条工具结果超过 `TOOL_RESULT_INLINE_CHARS = 20000` 字符时，
+进历史的是头尾 + 一句"本次输出全文已存到 …"，全文写在这里，模型可以用
+`read_file(".novelai/tool_outputs/xxx.txt", offset, limit)` 续读中间那段。
+
+- 文件名 `YYYYmmdd-HHMMSS_<工具名>_<8位随机>.txt`。时间戳打头 ⇒ 字典序即时间序，清理不必逐个 stat。
+- **只留最近 40 份**（`_SPILL_KEEP_FILES`），每次写入后就地 GC；超过 2MB 的结果不写盘（`_SPILL_MAX_BYTES`）。
+- 落盘失败**不会**把成功的工具调用变成 error，只退回普通头尾截断。
+- `read_file` 自己的结果一律不落盘（它本来就能分页，落盘会造 read → spill → read 循环）。
+- 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（判据 `file_tools._is_visible`）。这是有意的：
+  这份文本是**作品内容的副本**，被当成内容检索到就等于同一份东西喂两遍，还会污染"正文里有几处"的计数。
+- 不放 `agent/results/`：那边进 `index.json`、在聊天里以链接卡片出现，是给人看的成果。
+- 删掉整个目录不影响任何功能：里面只有模型下一轮就要忘掉的东西。
+
+> 这个条目在本文件里躺了很久，但**从来没有一个写入方** —— 实测 `~/.novelai/projects/宇宙文明/.novelai/`
+> 下没有 `tool_outputs/`。一个只在文档里存在的落盘位置比没有这个位置更糟：它让人以为
+> "超长工具结果已经处理过了"。现在它真的有写入方了，2026-09-04 在真实作品上端到端验过：
+> 60057 字符 → 收口后 19630，落盘 106761 字节与原文逐字相等，`read_file` 从第 21 行读回被截掉的记号，
+> `glob **/*` 7 个可见文件里不含它，`grep` 拿它独有的句子搜是 0 命中而拿正文里的句子搜是 2 命中。
 
 ## 十、能力包配置（E3）
 
@@ -236,6 +258,15 @@ GET/工具 search_chapters(query, limit)
   `read_file` / `extract_chapter_l1`
 - 没有相关度分数：子串匹配不排序，就不摆一个像排过序的 `score`
 - 查询规范化只有一处：`app/services/search/search_common.py::normalize_query`
+- **`limit` 是"凑够就停手"，不是"只扫前 limit 章"**：服务层因此回一个 `truncated`，
+  含义是**还有章节没被打开过**（不是"还有章节命中"）。它只能由扫描者给出 —— 调用方拿
+  `len(results) == limit` 猜不出来：全书 12 章只命中 1 章时 `limit=3` 也满足这个式子，
+  而那一趟其实翻完了整本书。`truncated=True` 时结果头部会写
+  "后面的章节没有翻开过……不是全书的完整命中数"。
+- `limit < 1` 直接拒绝。旧行为是 `limit=0` 让循环在第一章节上 break、返回空列表，
+  然后原样走进那条"没有任何一章的正文包含「q」"——对着明明都写着那个词的书说一句
+  斩钉截铁的假话。`grep` 的 `max_matches` 同理由（0 会让它在第一条命中上就停手，
+  却返回 1 条 + `success=True`）。
 
 > 曾经有三条检索索引，全部静默失效，现已摘除（教训写进
 > `docs/backend-guardrails.md` §已退役组件）：

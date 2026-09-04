@@ -41,7 +41,12 @@ export interface ContentEvent {
   is_final: boolean
   called_tools?: Array<Record<string, any>>  // 内嵌的工具调用信息（不主动展示）
   conclusion?: string                        // 该轮阶段性结论（查了什么→结果→进展→下一步）
-  actions?: Array<{type: string; [key: string]: string}>  // 副作用（如刷新章节列表）
+  /**
+   * 副作用。type：
+   * - chapter_saved：正文已落盘，刷章节列表
+   * - proposal_pending：AI 交来待审提案，**磁盘没动**，只刷审阅面板
+   */
+  actions?: Array<{type: string; [key: string]: string}>
   stats?: TokenStatsData  // 会话级 Token 统计（流结束时推送）
   session_id?: string
   round?: number  // tool loop 轮次（thought/called_tools 归属到同一思考步骤）

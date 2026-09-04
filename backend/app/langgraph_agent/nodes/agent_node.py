@@ -12,13 +12,15 @@ from typing import Dict, Any, Optional, List
 import httpx
 
 from app.llm.factory import get_llm_provider
+from app.llm.base import ContextOverflowError
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model, get_agent_max_output_tokens
 from app.langgraph_agent.sse import push_content, push_thought
 from app.langgraph_agent.message_compactor import (
+    bound_tool_result,
+    compact_after_overflow,
     compact_or_handoff,
     reset_compactor_state,
-    truncate_tool_result,
 )
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.event_log import set_current_event_log
@@ -30,12 +32,49 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 # 最大工具调用轮次（安全网，非主出口——主出口是 task_done 显式完成 / 最终回答）
-MAX_TOOL_ROUNDS = 20
+#
+# 为什么从 20 抬到 80：harness（deepseek-harness）的 tool loop 直接写成 `while (true)`，
+# 源码里没有任何步数常量，README 把它明列为已知限制（"No built-in turn budget"），
+# 退出完全由数据驱动 —— 模型不再发 tool_call，或工具结果带 concludesTurn。
+# 我们不敢照抄"没有上限"，因为这是桌面端、烧的是用户自己的 API key，必须留一根兜底。
+# 但 20 根本不叫安全网，它是**常态出口**：一次都没读原文、没做跨章核对的整章创作
+# 能在 20 轮里塞下，而"读三章旧文再动笔"的正常流程立刻就撞墙。
+#
+# 收口交给下面两根更准的闸（成本熔断 + 上下文压缩阈值），它们才分得清
+# "这任务真需要这么多步"和"这循环跑偏了"。
+MAX_TOOL_ROUNDS = 80
 
-# 🔥 会话 Token 预算（累计 input+output）：熔断异常长任务，防成本失控。
-# 正常创作任务（8-15 轮 × 约 40K/轮）远达不到；仅兜底异常循环。
-# 对齐 2026 业界实践：轮次上限不够精确，token/时间预算是更硬的成本熔断。
-TOKEN_BUDGET = 500_000
+# 🔥 会话成本熔断（单位：**人民币元**）。
+#
+# 为什么不再是"累计 token 500,000"：原先的口径是 prompt_tokens + completion_tokens，
+# 而 prompt_tokens 里绝大部分是**缓存命中**——DeepSeek 命中 0.02 元/M、未命中 1.0 元/M，
+# 差 50 倍。长任务每轮重发的都是同一段前缀，于是旧口径在**惩罚最便宜的那件事**：
+# 一次 20 轮、每轮 150K 上下文（80% 命中）的重活实际花费约 0.77 元，
+# 却会在第 4 轮就撞掉 500K 的帽（此时真实花费不到一毛）。
+#
+# 现在按 llm_config.estimate_cost_rmb 的三档价换算成钱，帽设 3 元；到 80% 先注入一次
+# 收尾指令。两道都**只是注入提示、不中断循环**（与 harness 的 advisory 立场一致）：
+# 硬停会把已经烧掉的钱和已经写了一半的正文一起作废，那比让用户多等一轮糟。
+COST_BUDGET_RMB = 3.0
+COST_WARN_RATIO = 0.8
+
+# 🔥 上下文溢出后的恢复次数（每轮最多压一次重发；任何一次成功响应即清零）。
+#
+# 这条常量是"质量信任长度"那个争论的答案 —— 我们**不**预先设一个 `min(窗口, 128K)`
+# 的信任上限，理由三条：
+#   1. DeepSeek 自己的 harness 给 deepseek-v4-flash 配的就是 DEFAULT_CONTEXT_WINDOW
+#      = 1_000_000，且出厂 bundle 里没有任何 modelPolicies / thresholdRatio 覆盖 ——
+#      官方用法就是 0.8 × 1M 打在长上下文上。这是能拿到的最权威依据。
+#   2. 当年那条 128K 硬上限写的理由其实是**可达性**论证（"0.85×1M=850K 才触发交接，
+#      实际交接永远不会触达"），不是质量测量。它是在用一条长度上限解一个"阈值够不着"的
+#      问题，而那个问题这次已经从别处解掉了（删交接的轮数条件 + 抬轮次帽）。
+#   3. 压力估算器实测不低估中文：tiktoken 就绪时 1.22 token/字，降级路径也已改成偏保守。
+#
+# 但"没有实测依据"这件事是真的 —— 所以对策不是猜一个信任长度（那是预防性猜测，猜小了就
+# 白白丢上下文），而是**信错了也能自愈**：provider 明确回 400 超长时强制压缩重发一次。
+# 上限取 1，对齐 harness 的 maxOverflowRetries 默认值：压一次还装不下，说明超重的是
+# 头部本身（system + 工具定义），那不是重试能解决的。
+MAX_OVERFLOW_RECOVERIES = 1
 
 # 🔥 空转防护上限：本次任务内允许注入引导语的次数（仅在无可见进展时累加）。
 # 超过后自动终止（Loop Engineering 分层退出：无进展检测 > 硬性轮次上限）。
@@ -141,17 +180,19 @@ def _fallback_system_prompt(state: AgentState) -> str:
     确保升级过程中不中断服务。
     """
     static = (
-        "你是一个写网文的 AI 助手。核心原则：每轮工具循环=一次API调用，用最少轮次完成任务。\n\n"
-        "[思考] 调用工具前想三件事(控制在80字内): 当前任务/调哪个工具为什么/还需几轮。\n\n"
-        "[预算] 共 20 轮。简单查询 1-3 轮,创作 8-15 轮,复杂 15-20 轮。"
-        "剩余≤3轮时停止收集,直接输出。20轮内完不成的,最后回复须包含:已完成内容+还需用户做什么。\n\n"
+        "你是一个写网文的 AI 助手。核心原则：把任务真的做完，而不是尽快收尾。\n\n"
+        "[思考] 调用工具前想三件事(控制在80字内): 当前任务/调哪个工具为什么/还缺哪些信息。\n\n"
+        "[节奏] 轮次不是考核指标。互相独立的查询在同一轮并行发出；"
+        "但不要为了少用几轮把多个问题合并成一次模糊查询——返工比多花一轮贵。"
+        "信息没齐就别收尾，也别用\"要不要我继续\"把活儿推回给用户。\n\n"
         "[工具]\n"
         "- read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要\n"
         "- write_file(path, content): 全量覆盖写入\n"
         "- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)\n"
         "- glob(pattern, path): 按模式查找文件（不要凭章节号猜章节文件名，文件名由后端生成且会变）\n"
         "- grep(pattern, glob_pattern): 文本搜索\n"
-        "- search_chapters(query, limit): 按关键词检索全部章节正文（精确匹配，不是语义搜索）\n"
+        "- search_chapters(query, limit): 按关键词逐章检索正文（默认凑满 5 章就停手，"
+        "停手时「没有更多」不成立；精确匹配，不是语义搜索）\n"
         "- extract_chapter_l1(chapter_id): 提取章节 L1 摘要\n"
         "- deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
         "- reverse_import(chapter_range): 逆向导入已有章节\n"
@@ -161,7 +202,6 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "- task_done(summary): 完成后调用,宣告本轮结束\n\n"
         "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
         "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
-        "[最短路径] 核心指标是轮次数,不是工具调用数。\n\n"
         "[推荐流程]\n"
         "新书: read_file(refs/writing-workflow.md) → Phase1→5\n"
         "续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复\n"
@@ -171,6 +211,20 @@ def _fallback_system_prompt(state: AgentState) -> str:
     )
 
     return static
+
+
+def _result_spill_root():
+    """超长工具结果的落盘根目录 = 当前打开的作品根。
+
+    没开作品就没有可写的相对目录，返回 None，bound_tool_result 退回纯截断
+    （不报错、不丢结果）。
+    """
+    try:
+        from app.services.project.project_context import project_context
+
+        return project_context.get_project_path()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -201,15 +255,17 @@ def _get_session_event_log(session_id: str):
         return None
 
 
-async def _execute_tool(tool_name: str, arguments: dict) -> str:
+async def _execute_tool(tool_name: str, arguments: dict, on_result=None) -> str:
     """执行工具并返回格式化结果
 
     🔥 已迁移到 app.langgraph_agent.tool_runner.execute_tool（统一执行入口，
     含审批/追踪/E3 Skill 过滤）。此处保留薄包装避免散落调用点重复 import。
+
+    on_result 透传给 tool_runner：拿回结构化工具结果（见其 docstring）。
     """
     from app.langgraph_agent.tool_runner import execute_tool as _run
 
-    return await _run(tool_name, arguments)
+    return await _run(tool_name, arguments, on_result)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -298,6 +354,57 @@ def _read_written_body(tool_args: dict) -> str:
     return tool_args.get("content") or tool_args.get("new_string") or ""
 
 
+def _h1_missing_for(tool_name: str, content: str) -> bool:
+    """这一次写入是否漏了 H1 标题行 —— 只对 write_file 有意义。
+
+    write_file 是唯一以"整份文件"为写入单位的工具，它的 content 本该带 # 标题。
+    另外两个写章工具递到这里的是完全不同的东西：
+
+      edit_file      → new_string，正文中间某一段的片段，本来就不可能以 # 开头
+      create_chapter → content 按契约**必须不含** H1（标题由工具自己 render 出来，
+                       开头带 # 会被直接拒收）
+
+    所以"首行是不是 #"这个问题，对这两者永远回答"不是"。护栏原先不分工具地一律
+    校验，于是每一次局部改写都会注入一条假的"⚠️ 缺少 # 标题，请立即用 edit_file
+    修正"——模型真照着补，就把第二个 H1 插进了段落中间。
+
+    空内容返回 False：没什么可校验的，也不该为此催模型去补一个标题。
+    """
+    if tool_name != "write_file":
+        return False
+    if not content or not content.strip():
+        return False
+    return not content.strip().split("\n")[0].lstrip().startswith("#")
+
+
+# 会改动章节正文的工具名单。注意判据不是这张名单，而是工具自己声明的 chapter_no
+# （见 _chapter_write_effect）；名单只回答"这一类工具算不算在写正文"。
+CHAPTER_WRITE_TOOLS = ("write_file", "edit_file", "create_chapter")
+
+
+def _chapter_write_effect(tool_name: str, data: dict) -> Optional[int]:
+    """这一轮工具是否真的改掉了某一章的正文？是则返回 chapter_no，否则 None。
+
+    为什么不再从入参反推：旧写法是 `chapter_no_from_path(tool_args["file_path"])`，
+    而 create_chapter 压根没有 file_path 参数 —— 反推得 None，于是"通知前端重拉列表"
+    和"质量审计"整块静默跳过。结果是 AI 回报"章节已生成"、盘上数据全对，
+    作者却刷新半天也看不见。这类"编排层替工具猜它改了什么"的猜错没有任何一处会发现，
+    因为工具名会一直加、名单不会有人回头核对。
+
+    现在读工具回传的 data：三个写章工具都带 chapter_no，将来新增的写章工具
+    只需在名单里署个名，效果不必再被猜第二遍。
+
+    审阅模式下的提案**不算写盘**：它一个字都没写，出参却同样带着 chapter_no，
+    必须用 proposal_id 把它择出去 —— 否则前端会在改动尚未生效时就去重读正文。
+    """
+    if tool_name not in CHAPTER_WRITE_TOOLS:
+        return None
+    if data.get("proposal_id"):
+        return None
+    no = data.get("chapter_no")
+    return no if isinstance(no, int) else None
+
+
 async def _on_chapter_written(chapter_no: int) -> None:
     """章节写完之后：通知前端刷新 + 更新追踪文件（零 LLM 调用）。
 
@@ -341,6 +448,33 @@ async def _on_chapter_written(chapter_no: int) -> None:
         word_count=entry.word_count,
         core_event=f"[Agent写入] {entry.chapter_id}",
     )
+
+
+async def _on_chapter_proposed(file_path: str) -> None:
+    """改动进了待审队列之后通知前端：这一章有待审项。
+
+    与 _on_chapter_written 的根本区别是**这里什么都不更新**：追踪账本、时间线、
+    字数摘要写的都是"已发生的改动"，而提案尚未生效。记进去就等于往账本里写假账，
+    下一轮上下文恢复时模型会以为自己已经改过这一章。
+    """
+    from app.services.chapter.chapter_identity import chapter_no_from_path, format_id
+    from app.services.chapter.chapter_proposal import ChapterProposalStore
+    from app.services.project.project_context import project_context
+
+    chapter_no = chapter_no_from_path(file_path)
+    pp = project_context.get_project_path()
+    if chapter_no is None or not pp:
+        return
+
+    chapter_id = format_id(chapter_no)
+    pending = ChapterProposalStore(pp).count_pending_by_chapter().get(chapter_id, 0)
+    await push_content("", actions=[{
+        "type": "proposal_pending",
+        "chapter_id": chapter_id,
+        "chapter_no": str(chapter_no),
+        "pending": str(pending),
+    }])
+    logger.info(f"📡 SSE 推送待审提案: {chapter_id}（累计 {pending} 份）")
 
 
 def _build_tool_reflection(tool_name: str, error_text: str) -> str:
@@ -714,7 +848,9 @@ async def agent_node(state: AgentState, runtime,
     final_output = ""
     tool_calls_made = 0
     _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
-    budget_exhausted = False  # 🔥 Token 预算熔断标志（只注入一次提醒）
+    budget_exhausted = False  # 🔥 成本触顶标志（触顶指令只注入一次，之后不再判成本）
+    cost_warned = False       # 🔥 接近上限的软提醒标志（80% 处一次，不影响是否继续跑）
+    overflow_recoveries = 0   # 🔥 本轮上下文的溢出恢复次数（成功响应即清零）
     
     # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
     tool_calls_log: List[Dict[str, Any]] = []
@@ -751,23 +887,38 @@ async def agent_node(state: AgentState, runtime,
             api_baseline_msg_count = None
             await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
 
-        # 🔥 Token 预算熔断：会话累计 token 达上限 → 提醒 LLM 直接收尾（只触发一次）。
-        # 对齐 2026 业界实践：轮次上限 + token 预算双保险，防长任务成本失控。
+        # 🔥 成本熔断：按**人民币**判，不再按累计 token（口径依据见 COST_BUDGET_RMB 的说明）。
+        # 两档都只注入提示、不中断循环：硬停会把已经烧掉的钱和写了一半的正文一起作废。
+        # 80% 那一档不 continue —— 为一句话白花一轮请求才是真的浪费。
         if session_id and not budget_exhausted:
             from app.llm.token_tracker import get_token_tracker
-            used = get_token_tracker().get_stats(session_id).total_tokens
-            if used >= TOKEN_BUDGET:
+            spent = get_token_tracker().get_stats(session_id).cost_rmb(model)
+
+            if spent >= COST_BUDGET_RMB:
                 budget_exhausted = True
-                logger.warning(f"⏰ Token 预算耗尽: session={session_id}, total={used}")
-                await push_content("\n*⏰ Token 预算已耗尽，请停止工具调用，直接产出结果。*\n")
+                logger.warning(f"⏰ 会话成本触顶: session={session_id}, spent=¥{spent:.2f}")
+                await push_content("\n*⏰ 本次会话的成本上限已用完，请停止工具调用，直接产出结果。*\n")
                 store.append({
                     "role": "user",
                     "content": (
-                        "⚠️ 会话 Token 预算已耗尽。请立即停止调用工具，直接输出最终结果；"
-                        "若任务已完成，请调用 task_done 收尾。"
+                        f"⚠️ 本次会话已花费约 ¥{spent:.2f}，达到成本上限 ¥{COST_BUDGET_RMB}。"
+                        "请停止调用工具，直接输出最终结果；若任务已完成，调用 task_done 收尾，"
+                        "并如实说明哪些部分还没做完。"
                     ),
                 })
                 continue
+
+            if not cost_warned and spent >= COST_BUDGET_RMB * COST_WARN_RATIO:
+                cost_warned = True
+                logger.info(f"⏳ 会话成本接近上限: session={session_id}, spent=¥{spent:.2f}")
+                store.append({
+                    "role": "user",
+                    "content": (
+                        f"提示：本次会话已花费约 ¥{spent:.2f}（上限 ¥{COST_BUDGET_RMB}）。"
+                        "不必现在就停，但请把手头这一步做完就交付，别再开新的信息收集；"
+                        "确实还剩较多工作时，把已完成的部分先交出来并说明剩下的是什么。"
+                    ),
+                })
 
         # 🔥 推理文本缓冲区：整段累积，超长或 content 开始时 flush。
         # 阈值 100 字：兼顾流式实时性与思考卡片不碎片化。
@@ -844,7 +995,31 @@ async def agent_node(state: AgentState, runtime,
                     f"工具调用 {len(response.tool_calls or [])} 个），turn 标记为 truncated"
                 )
 
+            # 拿到响应就说明这条链在当前模型上发得出去，溢出恢复计数归零
+            # （对齐 harness：任何一次成功的 assistant 响应都重新开始一轮恢复预算）
+            overflow_recoveries = 0
+
         except Exception as e:
+            # 🔥 上下文超长是唯一一类"改小一点再发"就能救的 provider 失败。
+            # 不恢复的话它的表现就是任务在最需要上下文的时候整体失败，还给不出原因——
+            # 一句 "API 返回错误: 400: {...}" 摊在用户面前。判据与恢复策略见
+            # message_compactor.compact_after_overflow。
+            if (
+                isinstance(e, ContextOverflowError)
+                and overflow_recoveries < MAX_OVERFLOW_RECOVERIES
+            ):
+                recovered, changed = compact_after_overflow(store.get_all())
+                if changed:
+                    overflow_recoveries += 1
+                    store.reset(recovered)
+                    # 链已被改写，上一轮的权威基线不再描述它 → 下一轮全量估算重建
+                    api_baseline_msg_count = None
+                    await push_content("\n*📉 上下文超出模型窗口，已压缩历史后重试本轮。*\n")
+                    logger.warning(
+                        f"🩹 溢出恢复重试: session={session_id}, 第 {overflow_recoveries} 次"
+                    )
+                    continue
+
             logger.error(f"LLM 调用失败: {e}")
             # 🔥 透传 API 响应体（400 根因定位：孤儿 tool / 空 tool_call_id / 上下文超限）。
             # 单独兜底：这行曾用 e.response.text 直接取流式响应体，抛 ResponseNotRead
@@ -945,10 +1120,20 @@ async def agent_node(state: AgentState, runtime,
                     logger.info(f"⏹️ 取消后跳过工具执行: session={session_id}")
                     break
 
+                # 🔥 工具声明的效果（tc_id → ToolResult.data）：格式化给 LLM 的字符串
+                # 会丢掉 data，而下面"改了哪一章"的判断恰恰要靠它。
+                tool_effects: Dict[str, dict] = {}
+
                 # 并行执行所有工具（asyncio.gather 减少总延迟）
                 results = await asyncio.gather(*[
-                    _execute_tool(name, args)
-                    for _, name, args, _ in parallel_tasks
+                    _execute_tool(
+                        name,
+                        args,
+                        lambda r, tcid=tc_id: tool_effects.__setitem__(
+                            tcid, dict(r.data or {})
+                        ),
+                    )
+                    for _, name, args, tc_id in parallel_tasks
                 ], return_exceptions=True)
 
                 # 🔥 本轮工具结果之后的注入消息（反思/警告）统一收集，全部 tool 响应
@@ -966,14 +1151,14 @@ async def agent_node(state: AgentState, runtime,
                     else:
                         result_text = result
 
-                    result_summary = _format_result_summary(result_text)
-                    # 🔥 工具结果入链前统一截断（对齐 Codex Output Truncation：
-                    # 工具输出入历史即截断，保留头尾 + 警告标记，防单条结果撑爆上下文）。
-                    # 阈值 = 章节全文透传上限(8000) + 摘要配额(4000)：只兜底异常超大
-                    # 结果（如超大 grep/错误堆栈），正常 ≤8000 章节仍完整进入历史供复用。
-                    result_text = truncate_tool_result(
-                        result_text, max_chars=8000 + 4000
-                    )
+                    # 🔥 工具结果入链前统一收口（对齐 Codex Output Truncation + harness
+                    # spill-policy）：装得下原样进；装不下留头尾，并把**全文另存到作品目录**
+                    # 且把可续读的路径回给模型。旧行为是中间那段永久消失，而 grep /
+                    # search_chapters / analyze_structure 都没有分页参数，模型再调一次
+                    # 只会拿到同一刀截断。阈值与豁免规则见 bound_tool_result。
+                    # 下面两处 _format_result_summary 都在这一步**之后**算：推给前端的摘要
+                    # 必须与模型真正看到的那段一致，不能拿收口前的全文去概括。
+                    result_text = bound_tool_result(_result_spill_root(), tool_name, result_text)
                     # 🔥 原子化配对：tool 响应（tool_call_id 匹配上一条 assistant 声明）
                     store.append_tool_result(tc_id, result_text)
 
@@ -992,25 +1177,38 @@ async def agent_node(state: AgentState, runtime,
                             "content": _build_tool_reflection(tool_name, result_text),
                         })
 
-                    # 🔥 输出护栏：章节文件写入后校验格式
-                    if tool_name in ("write_file", "edit_file") and not isinstance(result, Exception):
-                        if not result_text.startswith("错误:"):  # _execute_tool 成功返回非"错误:"开头
-                            fp = tool_args.get("file_path", "")
-                            from app.services.chapter.chapter_identity import (
-                                chapter_no_from_path,
-                            )
+                    # 🔥 写盘之后的三件事：通知前端 / 标题护栏 / 质量审计。
+                    # 判据是**工具自己声明**的 chapter_no，不再从入参反推文件路径 ——
+                    # 见 _chapter_write_effect，create_chapter 正是栽在那种反推上。
+                    effect = tool_effects.get(tc_id) or {}
+                    if not isinstance(result, Exception):
+                        from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
 
-                            chapter_no = chapter_no_from_path(fp)
+                        if effect.get("proposal_id") or result_text.startswith(PROPOSAL_MARKER):
+                            # 审阅模式：磁盘一个字都没动。"已写入"那一整套后续动作必须整块跳过 ——
+                            # 推 chapter_saved 会让前端去重读一份没变的正文；质量审计会去评**原文**
+                            # 并据此警告模型"你写的内容有 AI 味"（它写的内容还没落地）；
+                            # 追踪账本则会记下一次根本没有发生的改动。
+                            await _on_chapter_proposed(tool_args.get("file_path", ""))
+                        else:
+                            chapter_no = _chapter_write_effect(tool_name, effect)
                             if chapter_no is not None:
-                                if tool_name == "write_file":
+                                # 整章级写入（覆盖全章 / 新建带正文）才算"本回合产出了正文"，
+                                # 它管着回合末的最终审计要不要跑（edit_file 只改片段，不算）
+                                if tool_name in ("write_file", "create_chapter"):
                                     _wrote_chapter = True
                                 await _on_chapter_written(chapter_no)
 
                                 written = _read_written_body(tool_args)
-                                if written and not written.strip().split("\n")[0].lstrip().startswith("#"):
+
+                                # 🔥 H1 护栏：判据自己会按工具甄别（见 _h1_missing_for）
+                                if _h1_missing_for(tool_name, written):
                                     round_injections.append({
                                         "role": "user",
-                                        "content": f"⚠️ 你写入的 {fp} 缺少 # 标题。请立即用 edit_file 修正。",
+                                        "content": (
+                                            f"⚠️ 你写入的 {tool_args.get('file_path', '')} "
+                                            "缺少 # 标题。请立即用 edit_file 修正。"
+                                        ),
                                     })
 
                                 # 🔥 质量闭环：自动审计已写入的章节正文

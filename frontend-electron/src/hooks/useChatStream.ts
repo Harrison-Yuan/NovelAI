@@ -210,6 +210,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             }).catch(err => {
               console.error('[SSE] ❌ 刷新章节列表失败:', err)
             })
+          } else if (action.type === 'proposal_pending' && action.chapter_id) {
+            // AI 交来的不是"已改好的正文"而是"等你点同意的提案"：磁盘没动，
+            // 所以这里绝不刷章节列表（那只会重读一份没变的正文），
+            // 只刷审阅面板 —— 面板展开就是这套流程唯一的"改完了"信号。
+            console.log('[SSE] 📝 待审提案:', action.chapter_id)
+            import('@/stores/proposal.store').then(({ useProposalStore }) => {
+              void useProposalStore.getState().refresh()
+            }).catch(err => {
+              console.error('[SSE] ❌ 刷新待审提案失败:', err)
+            })
           }
         }
       }
@@ -270,6 +280,18 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setIsStreaming(false)
       messageIdRef.current = ''
       sessionIdRef.current = ''
+
+      // 🔥 回合收尾无条件重拉一次章节列表。
+      //
+      // 为什么要有这层兜底：列表是磁盘的派生视图，而"通知前端重拉"是一串按工具名
+      // 点名的白名单——漏一个（create_chapter 就漏过）作者就得重开作品才看见新章。
+      // 逐条通知仍保留（长任务中途就该看见），但正确性不该依赖"每个写盘工具都记得推"。
+      // 一次回合就一个廉价请求，换来的是任何漏推都会在回合结束时自动纠偏。
+      import('@/stores/novel.store').then(({ useNovelStore }) => {
+        useNovelStore.getState().refreshChapterList()
+      }).catch(err => {
+        console.error('[SSE] ❌ 回合结束刷新章节列表失败:', err)
+      })
     }
   }, [options])
 

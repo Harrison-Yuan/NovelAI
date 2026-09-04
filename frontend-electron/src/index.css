@@ -141,6 +141,96 @@ body.is-resizing {
   color: #fff;
 }
 
+/* 🔥 AI 改稿的内联审阅（proposalDecorations 基于 ProseMirror Decoration 渲染）
+   - proposal-old：提案要改掉的原文。仍在磁盘上、尚未生效，所以是"划掉"而不是"消失"。
+   - proposal-new：采纳后会换成的新文。它是 widget，不在文档里 —— 因此字数统计、
+     复制、自动保存看到的都还是原文；采纳之前，改动确实还不存在于文件中。
+   配色刻意与查找高亮（黄/橙）区分：那是"找到的词"，这是"待决的改动"。
+   语义色取 DESIGN_STANDARD 的 Apple 定义（success #34c759 / error #ff3b30）。 */
+.proposal-old {
+  background-color: rgba(255, 59, 48, 0.13);
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 59, 48, 0.6);
+  text-decoration-thickness: 1px;
+  border-radius: 2px;
+}
+.proposal-old-current {
+  background-color: rgba(255, 59, 48, 0.24);
+}
+
+.proposal-widget {
+  margin: 2px 0 10px;
+}
+.proposal-widget-current .proposal-new {
+  box-shadow: 0 0 0 1px rgba(52, 199, 89, 0.55);
+}
+
+.proposal-new {
+  border-left: 2px solid #34c759;
+  background-color: rgba(52, 199, 89, 0.11);
+  border-radius: 0 4px 4px 0;
+  padding: 3px 10px;
+}
+.proposal-new-para {
+  /* 段落排版完全交给下面 .novel-editor-content .ProseMirror p 那条规则：
+     绿字必须和周围正文同款（首行缩进、行距、字号），否则读者看到的
+     不是"改完的这一章"而是"贴上去的一块补丁"。 */
+  white-space: pre-wrap;
+  color: #1f7a35;
+}
+.dark .proposal-new-para {
+  color: #6ee787;
+}
+.proposal-delete-note {
+  color: #b2504a;
+  font-size: 12px;
+  font-style: italic;
+}
+.dark .proposal-delete-note {
+  color: #ff9f99;
+}
+
+.proposal-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding-left: 10px;
+  font-size: 11px;
+}
+.proposal-label {
+  color: var(--ink-tertiary);
+}
+.proposal-bar-spacer {
+  flex: 1 1 auto;
+}
+.proposal-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: filter 0.15s ease, background-color 0.15s ease;
+}
+.proposal-btn-accept {
+  background-color: #34c759;
+  color: #fff;
+}
+.proposal-btn-accept:hover {
+  filter: brightness(0.94);
+}
+.proposal-btn-reject {
+  background-color: transparent;
+  border-color: var(--line-2);
+  color: var(--ink-secondary);
+}
+.proposal-btn-reject:hover {
+  background-color: var(--surface-3);
+}
+
 /* 段落样式 - 每段首行缩进两个字符。
    刻意不设段间距：中文正文由首行缩进 + 行距主导观感，多一个"段间距"滑杆
    只会和行距互相干扰（默认值本来就是 0）。 */

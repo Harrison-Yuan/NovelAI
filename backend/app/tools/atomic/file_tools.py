@@ -9,7 +9,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional, Tuple
 
 from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory, RiskLevel, ok, fail, not_found
 from app.tools.registry import get_tool_registry
@@ -118,6 +118,76 @@ def _register_chapter(project_path: Path, resolved: Path, chapter_no: int) -> No
         logger.warning(f"⚠️ 章节登记失败（正文已写入）: {resolved.name}, {e}")
 
 
+# ==================== 审阅闸门 ====================
+
+
+def _review_gate(
+    project_path: Path,
+    chapter_no: Optional[int],
+    existed: bool,
+    old_content: str,
+    new_content: str,
+    source_tool: str,
+) -> Optional[ToolResult]:
+    """改动只登记成待审提案、没有落盘时返回 ToolResult；不该拦或无改动可拦时返回 None。
+
+    只管三种情况同时成立的那一类：**已有章节**的**正文**改动。
+    - 新建章节不拦 —— 它没有基线，diff 会整篇是绿的，拦下来只会让写作流程卡死。
+    - 非章节文件（state / outline / 索引等记账）不拦 —— 那是 Agent 的账本，不是作品。
+    - 正文一字不差时放行落盘。此时差异只可能是 H1 标题行或空行，属于结构而非内容：
+      扣着不写反而会让"write_file 漏了 # 标题 → 用 edit_file 补"这条护栏原地打转，
+      而补标题根本不可能丢正文。标题本身要改走 PUT /chapters/rename。
+
+    返回的 message 必须把"没有生效"说清楚：模型若以为改动已落盘，会基于不存在的
+    结果继续往下走（读回原文、重复提交同一处改动），那比不启用审阅更糟。
+    """
+    if chapter_no is None or not existed:
+        return None
+
+    from app.services.chapter.chapter_proposal import (
+        PROPOSAL_MARKER,
+        ChapterProposalStore,
+        is_review_enabled,
+    )
+    from app.services.chapter.chapter_identity import format_id
+    from app.services.chapter.chapter_text import body_of
+
+    if not is_review_enabled(project_path):
+        return None
+
+    old_body, new_body = body_of(old_content), body_of(new_content)
+    if old_body == new_body:
+        return None
+
+    chapter_id = format_id(chapter_no)
+    store = ChapterProposalStore(project_path)
+    try:
+        proposal = store.create(chapter_no, old_body, new_body, source_tool=source_tool)
+    except RuntimeError as e:
+        return ToolResult(success=False, error=str(e))
+
+    if proposal is None:
+        return None
+
+    n = len(proposal.hunks)
+    logger.info(f"🔍 审阅模式：{chapter_id} 的 {n} 处改动已转为待审提案，未写盘")
+    return ToolResult(
+        success=True,
+        data={
+            "proposal_id": proposal.id,
+            "hunk_count": n,
+            "pending": len(store.list_pending(chapter_no)),
+            **_chapter_identity_fields(chapter_no),
+        },
+        message=(
+            f"{PROPOSAL_MARKER}（**尚未生效**）：{chapter_id}，{n} 处改动。\n"
+            f"   磁盘上仍是原文，作者逐处同意后才会写入。\n"
+            f"   不要重复提交同一处改动，也不要当作已改好继续往下走；"
+            f"接着改别处可以正常调用工具，系统会把它们并列成同一批待审项。"
+        ),
+    )
+
+
 def _get_project_path() -> Optional[Path]:
     """获取当前打开的项目路径"""
     try:
@@ -195,6 +265,62 @@ def _display_rel_path(project_path: Path, resolved: Path) -> str:
         return str(resolved)
 
 
+# ==================== glob / grep 共用的搜索根 ====================
+
+
+def _search_base(project_path: Path, resolved: Path) -> Path:
+    """resolved 归属于哪个根：某个后端知识库目录，否则作品根。"""
+    for base_dir in REFS_DIRS.values():
+        root = base_dir.resolve()
+        try:
+            resolved.relative_to(root)
+            return root
+        except ValueError:
+            continue
+    return project_path
+
+
+def _resolve_search_dir(project_path: Path, path: str) -> Tuple[Path, Path]:
+    """解析搜索目录，并连带返回它的**归属根**。
+
+    归属根是给"屏蔽隐藏路径"和"换算相对路径"这两处判据用的：它们的基准都必须从
+    这个根起算，不能从绝对路径的祖级起算（见 _is_visible）。
+
+    裸的 "refs" / "rules" 也认成搜索目录。_resolve_refs_path 服务于 read_file、
+    要求带上子路径，所以 glob(path="refs") 在旧实现里会落到作品目录下并不存在的
+    refs/，模型规规矩矩照着白名单查一次，拿到的却是一句"这里没有文件"。
+    """
+    stripped = (path or ".").strip() or "."
+    if stripped in (".", "./"):
+        return project_path, project_path
+
+    for name, base_dir in REFS_DIRS.items():
+        if stripped == name:
+            root = base_dir.resolve()
+            return root, root
+
+    resolved = _resolve_safe_path(project_path, stripped)  # 越界仍抛 ValueError
+    return resolved, _search_base(project_path, resolved)
+
+
+def _is_visible(base: Path, target: Path) -> bool:
+    """target 是否在 base 之下、且那一段相对路径里没有隐藏项。
+
+    旧写法是 `any(p.startswith('.') for p in target.parts)`，拿的是整条**绝对**路径。
+    作品根目录本身就住在 ~/.novelai/projects/ 下（app/core/paths.py::PROJECTS_ROOT），
+    祖路径里的 .novelai 会被一起数进来，于是任何一次查找都"命中隐藏路径"、结果整批
+    丢弃 —— glob 与 grep 在每一部真实作品里都只回 0 条，而且回的是 success=True
+    加一句"找到 0 个匹配文件"，模型便据此断定"作者没写过这一章"。
+
+    要屏蔽的从来是作品目录**内部**的 .novelai/ 记账区。意图没变，只是基准挪对了。
+    """
+    try:
+        rel = target.relative_to(base)
+    except ValueError:
+        return False
+    return not any(part.startswith(".") for part in rel.parts)
+
+
 # ==================== glob ====================
 
 async def _glob_fn(
@@ -211,30 +337,63 @@ async def _glob_fn(
     if not project_path:
         return ToolResult(success=False, error="未打开任何作品项目")
 
-    try:
-        search_dir = _resolve_safe_path(project_path, path)
-        matches = sorted(search_dir.glob(pattern))
-
-        # 排除隐藏文件和目录
-        files = [
-            m for m in matches
-            if m.is_file() and not any(part.startswith('.') for part in m.parts)
-        ]
-
-        # 返回相对于项目根目录的路径
-        rel_paths = [str(f.relative_to(project_path)) for f in files]
-
+    pat = (pattern or "").strip()
+    if not pat:
         return ToolResult(
-            success=True,
-            data={"matches": rel_paths, "count": len(rel_paths)},
-            message=f"找到 {len(rel_paths)} 个匹配文件: {', '.join(rel_paths[:20])}"
-            + ("..." if len(rel_paths) > 20 else ""),
+            success=False,
+            error="pattern 不能为空。找全部章节用 pattern='chapters/chapter_*.md'。",
         )
+    if pat.startswith("/") or pat.startswith("~"):
+        # pathlib 对绝对模式直接抛 NotImplementedError，那句话是写给开发者的、
+        # 模型看了不知道该怎么改；这里换成可执行的指令。
+        return ToolResult(
+            success=False,
+            error=f"pattern 是相对 path 的模式，不能是绝对路径（收到 '{pat}'）。把目录挪到 path 参数里。",
+        )
+
+    try:
+        search_dir, base = _resolve_search_dir(project_path, path)
     except ValueError as e:
         return ToolResult(success=False, error=str(e))
-    except Exception as e:
-        logger.error(f"glob 执行失败: {e}")
-        return ToolResult(success=False, error=f"glob 失败: {e}")
+
+    if not search_dir.is_dir():
+        # 与"没有匹配"分开报：前者是路径写错了，后者才需要换 pattern。
+        # 混成一句"找到 0 个"，模型会以为那目录下真的没东西。
+        return ToolResult(
+            success=False,
+            error=f"搜索目录不存在: {path}。作品正文在 chapters/ 下。",
+        )
+
+    try:
+        matches = sorted(search_dir.glob(pat))
+    except (NotImplementedError, ValueError) as e:
+        return ToolResult(success=False, error=f"glob 模式无效: {pat} → {e}")
+
+    files = [m for m in matches if m.is_file() and _is_visible(base, m)]
+    rel_paths = [_display_rel_path(project_path, f) for f in files]
+
+    if not rel_paths:
+        return ToolResult(
+            success=True,
+            data={"matches": [], "count": 0},
+            message=(
+                f"没有文件匹配 '{pat}'（该目录下共扫到 {len(matches)} 个路径）。"
+                "章节文件名形如 chapters/chapter_00005_标题.md —— 编号五位补零、"
+                "后面还接标题，所以 chapter_5.md、chapter_00005.md 都匹配不上。"
+                "这只代表没匹配上，不代表作品里没有相应内容。"
+            ),
+        )
+
+    return ToolResult(
+        success=True,
+        data={"matches": rel_paths, "count": len(rel_paths)},
+        # message 只报数，路径由 `tool_runner` 从 data.matches 整条渲染。
+        # 以前这里还枚举前 20 条，于是**同一批路径在同一段文本里出现两遍**、
+        # 第 21 条之后又只出现一遍 —— 模型得自己去重，还得推断"重复的那 20 条
+        # 和后面那些是不是同一个东西"。grep 一直是"在 N 处找到" + 明细只走 data，
+        # 这条与它对齐：一份数据一条通道。
+        message=f"找到 {len(rel_paths)} 个匹配文件",
+    )
 
 
 # ==================== grep ====================
@@ -242,7 +401,7 @@ async def _glob_fn(
 async def _grep_fn(
     pattern: str = "",
     path: str = ".",
-    glob_pattern: str = "*.md",
+    glob_pattern: str = "**/*.md",
     max_matches: int = 50,
     case_sensitive: bool = False,
 ) -> ToolResult:
@@ -262,41 +421,106 @@ async def _grep_fn(
     if not pattern:
         return ToolResult(success=False, error="pattern 参数为必需")
 
+    if max_matches < 1:
+        # 传 0 或负数不会报错，只会让内层循环在第一条命中上就 break：返回 1 条、
+        # 却回报 success=True + "在 1 处找到匹配"。那是一个看起来完整的假答案。
+        return ToolResult(
+            success=False,
+            error=f"max_matches 至少为 1（收到 {max_matches}）。想要更少结果就传 1，不要用 0。",
+        )
+
+    file_pat = (glob_pattern or "").strip()
+    if not file_pat:
+        return ToolResult(success=False, error="glob_pattern 不能为空。全部章节用 '**/*.md'。")
+    if file_pat.startswith("/") or file_pat.startswith("~"):
+        return ToolResult(
+            success=False,
+            error=f"glob_pattern 是相对 path 的模式，不能是绝对路径（收到 '{file_pat}'）。把目录挪到 path 参数里。",
+        )
+
     try:
         import re as _re
-        search_dir = _resolve_safe_path(project_path, path)
+        search_dir, base = _resolve_search_dir(project_path, path)
+    except ValueError as e:
+        return ToolResult(success=False, error=str(e))
 
+    if not search_dir.is_dir():
+        return ToolResult(
+            success=False,
+            error=f"搜索目录不存在: {path}。作品正文在 chapters/ 下。",
+        )
+
+    try:
         flags = 0 if case_sensitive else _re.IGNORECASE
         try:
             regex = _re.compile(pattern, flags)
         except _re.error as e:
             return ToolResult(success=False, error=f"正则表达式无效: {e}")
 
+        try:
+            candidates = sorted(search_dir.glob(file_pat))
+        except (NotImplementedError, ValueError) as e:
+            return ToolResult(success=False, error=f"glob_pattern 无效: {file_pat} → {e}")
+
         results = []
-        for file_path in sorted(search_dir.glob(glob_pattern)):
-            if file_path.is_file() and not any(p.startswith('.') for p in file_path.parts):
-                try:
-                    content = file_path.read_text(encoding="utf-8")
-                except Exception:
-                    continue
+        scanned = 0
+        for file_path in candidates:
+            if not (file_path.is_file() and _is_visible(base, file_path)):
+                continue
+            scanned += 1
+            try:
+                content = file_path.read_text(encoding="utf-8")
+            except Exception:
+                continue
 
-                for line_no, line in enumerate(content.splitlines(), 1):
-                    if regex.search(line):
-                        rel_path = str(file_path.relative_to(project_path))
-                        results.append({
-                            "file": rel_path,
-                            "line": line_no,
-                            "content": line.strip()[:200],
-                        })
-                        if len(results) >= max_matches:
-                            break
-                if len(results) >= max_matches:
-                    break
+            for line_no, line in enumerate(content.splitlines(), 1):
+                if regex.search(line):
+                    results.append({
+                        "file": _display_rel_path(project_path, file_path),
+                        "line": line_no,
+                        "content": line.strip()[:200],
+                    })
+                    if len(results) >= max_matches:
+                        break
+            if len(results) >= max_matches:
+                break
 
+        if not results:
+            # 说清"扫了 N 个文件都没这句"和"一个文件都没扫到"是两回事：
+            # 只有前者才能让模型放心地断定正文里确实没有该内容。
+            if not scanned:
+                detail = (
+                    f"没有任何文件匹配 glob_pattern='{file_pat}'，本次一个字都没读。"
+                )
+            else:
+                detail = f"已完整搜索 {scanned} 个文件。"
+                # 真读完了还没找到，才需要补一句"另一种找不到的原因"。搜 refs/ 知识库
+                # 时不补：那里头本来就没有待审提案，说了只会把模型往错方向引。
+                if base == project_path:
+                    from app.services.chapter.chapter_proposal import unmerged_review_note
+
+                    detail += unmerged_review_note(project_path)
+            return ToolResult(
+                success=True,
+                data={"matches": [], "count": 0},
+                message=f"'{pattern}' 无匹配。{detail}",
+            )
+
+        # 撞上上限时**必须自我申报**。`count` 是"我收集到多少条"，不是"全书有多少处"：
+        # 不写这一句，"在 50 处找到"会被读成"一共就 50 处"，而真实命中可能上百。
+        # 这与 glob 曾经"返回 0 条 + success=True"是同一类病 —— 对不完整的结果
+        # 给出完整的口吻。
+        hit_cap = len(results) >= max_matches
+        cap_note = (
+            f"（已达 max_matches={max_matches} 上限并停止扫描，后面还有文件没看过，"
+            f"这不是全部。要更全就调大 max_matches，要更省就收窄 pattern 或把 path 指到具体目录。）"
+            if hit_cap
+            else ""
+        )
         return ToolResult(
             success=True,
             data={"matches": results, "count": len(results)},
-            message=f"在 {len(results)} 处找到 '{pattern}' 的匹配",
+            message=f"在 {len(results)} 处找到 '{pattern}' 的匹配{cap_note}",
         )
     except ValueError as e:
         return ToolResult(success=False, error=str(e))
@@ -368,6 +592,7 @@ async def _read_file_fn(
 
         # 对章节文件自动提取元数据
         extra = {}
+        review_note = ""
         # 判据与写入侧同一个：位于 chapters/ 下且文件名能反解出编号。
         # 原先用 `"chapters/chapter_" in str(resolved)`，会把 mychapters/chapter_x.md、
         # chapters/chapter_backup/… 也算成章节，给非章节文件加段落号、注入假标题。
@@ -375,6 +600,7 @@ async def _read_file_fn(
         if chapter_no is not None:
             from app.novel_services import chapter_utils
             from app.services.chapter.chapter_identity import format_id
+            from app.services.chapter.chapter_proposal import pending_review_note
             from app.services.chapter.chapter_text import count_words
 
             entry = chapter_utils.get_chapter(project_path, chapter_no)
@@ -387,6 +613,12 @@ async def _read_file_fn(
             extra["word_count"] = count_words(content)
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
+
+            # 这一章压着未生效的提案时必须说一句：模型读回来看到原文，默认结论就是
+            # "刚才那次没写进去"，于是原样重提一遍，提案库里多出近似重复的一份。
+            # 只说状态、不把待审内容混进 content：那条数一旦落成"合并稿"，模型会以为
+            # 改动已生效并接着往下写，而作者随时可能点"放弃"（见 pending_review_note）。
+            review_note = pending_review_note(project_path, chapter_no, content)
 
             # L1 段落坐标：每个段落块首行加 ¶N 前缀（段落号按全文计算，不受行切片影响）
             para_map = _chapter_line_paragraph_map(content)
@@ -464,6 +696,8 @@ async def _read_file_fn(
             msg_parts.append(f" | {extra['word_count']}字")
         if extra.get("is_l1_index") and result_text:
             msg_parts.append(f"\n{result_text}")
+        if review_note:
+            msg_parts.append(review_note)
 
         return ToolResult(
             success=True,
@@ -523,14 +757,22 @@ async def _write_file_fn(
         # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
         content = _strip_paragraph_markers(content)
 
+        old_content = resolved.read_text(encoding="utf-8") if existed else ""
+
+        # 🔥 审阅闸门：整章重写比局部替换更需要人看 —— 一次 write_file 就能盖掉全章。
+        # 必须在备份之前：被拒绝的重写不该吃掉一个版本名额。
+        gated = _review_gate(
+            project_path, chapter_no, existed, old_content, content, "write_file"
+        )
+        if gated is not None:
+            return gated
+
         # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
         if existed and chapter_no is not None:
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
             from app.services.chapter.chapter_identity import format_id
 
-            version_mgr = ChapterVersionManager(project_path)
-            old_content = resolved.read_text(encoding="utf-8")
-            version_mgr.save_version(
+            ChapterVersionManager(project_path).save_version(
                 chapter_id=format_id(chapter_no),
                 content=old_content,
                 source="pre_write_backup",
@@ -587,12 +829,15 @@ glob_tool = Tool(
     name="glob",
     description=(
         "按 glob 模式查找文件，返回匹配的文件路径列表。"
-        "典型用法: glob(pattern='chapters/chapter_*.md') 获取所有章节文件列表"
+        "pattern 是相对 path 的模式（不能带绝对路径），path 是相对作品根目录的起始目录。"
+        "典型用法: glob(pattern='chapters/chapter_*.md') 取全部章节文件。"
+        "章节文件名形如 chapter_00005_标题.md（编号五位补零 + 标题），"
+        "凭章节号猜完整文件名必然落空 —— 用 chapter_*.md 再按编号挑。"
     ),
     category=ToolCategory.READ,
     parameters=[
         ToolParameter(name="pattern", type=ParameterType.STRING,
-                      description="glob 模式，如 '**/*.md', 'chapters/chapter_203.md'", required=True),
+                      description="glob 模式，如 '**/*.md', 'chapters/chapter_*.md'", required=True),
         ToolParameter(name="path", type=ParameterType.STRING,
                       description="搜索起始目录，相对于项目根目录，默认 '.'", required=False),
     ],
@@ -601,7 +846,10 @@ glob_tool = Tool(
 
 grep_tool = Tool(
     name="grep",
-    description="在项目文件中搜索文本模式（支持正则），返回匹配的文件、行号和内容",
+    description=(
+        "在项目文件中搜索文本模式（支持正则），返回匹配的文件、行号和内容。"
+        "默认递归搜索全部 .md（含 chapters/ 下的正文）。"
+    ),
     category=ToolCategory.READ,
     parameters=[
         ToolParameter(name="pattern", type=ParameterType.STRING,
@@ -609,9 +857,10 @@ grep_tool = Tool(
         ToolParameter(name="path", type=ParameterType.STRING,
                       description="搜索目录，默认 '.'", required=False),
         ToolParameter(name="glob_pattern", type=ParameterType.STRING,
-                      description="文件名过滤，默认 '*.md'", required=False),
+                      description="文件名过滤，默认 '**/*.md'", required=False),
         ToolParameter(name="max_matches", type=ParameterType.INTEGER,
-                      description="最大返回数，默认 50", required=False),
+                      description="最多收集多少条命中，默认 50；凑满就停止扫描，"
+                                  "此时返回的是上限而非全书总数", required=False),
         ToolParameter(name="case_sensitive", type=ParameterType.BOOLEAN,
                       description="区分大小写，默认 false", required=False),
     ],
@@ -693,32 +942,14 @@ _ANCHOR_HINT = "建议使用包含独特标点的 1-2 句短锚点（如某句�
 # ─────────────────────────────────────────────
 
 def _split_paragraphs(content: str) -> list:
-    """切分段落（空行分隔的连续非空行块，标题块也算一段）。
+    """切分段落（¶N 坐标的唯一来源就是 chapter_text.split_paragraphs）。
 
-    Returns:
-        [(start_char, end_char, text)] —— 全文中的字符区间 + 段落原文，
-        索引即 ¶N（1-based = 列表下标 + 1）。text 不含首尾空行。
+    这里只做转发：段号的定义必须与审阅面板展示的 diff 单元同源，两套切法会切出
+    两套段号 —— 模型按 ¶7 定位、界面却显示成第 6 段，这种错位比直接报错更难发现。
     """
-    paras = []
-    block_start = None
-    block_lines: List[str] = []
-    offset = 0
-    for line in content.split("\n"):
-        line_len = len(line) + 1  # + '\n'
-        if line.strip():
-            if block_start is None:
-                block_start = offset
-                block_lines = []
-            block_lines.append(line)
-        elif block_start is not None:
-            text = "\n".join(block_lines)
-            paras.append((block_start, block_start + len(text), text))
-            block_start = None
-        offset += line_len
-    if block_start is not None:
-        text = "\n".join(block_lines)
-        paras.append((block_start, block_start + len(text), text))
-    return paras
+    from app.services.chapter.chapter_text import split_paragraphs
+
+    return split_paragraphs(content)
 
 
 def _chapter_line_paragraph_map(content: str) -> dict:
@@ -789,6 +1020,15 @@ async def _apply_edit(
 
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
+
+    # 🔥 审阅闸门：开了审阅的已有章节，改动在这里止步 —— 不备份、不落盘。
+    # 顺序很要紧：备份必须发生在闸门之后，否则一个被拒绝的提案会白占掉
+    # 每章只有 10 个的版本名额，把真正的手动保存历史挤出窗口。
+    gated = _review_gate(
+        project_path, chapter_no, True, original_content, new_content, "edit_file"
+    )
+    if gated is not None:
+        return gated
 
     # 自动备份（章节文件）—— 版本目录按 chapter_id 命名，不受文件名标题投影影响
     if chapter_no is not None:

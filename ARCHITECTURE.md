@@ -106,15 +106,28 @@ AI 写网文和 AI 写代码的最大区别：**代码每行是独立的，网�
 
 这是我们对标 Cursor/Claude Code 2026 标准的上下文预算管理方案。
 
+**第零阶：工具结果入链前的收口（spill）**
+
+不属于"压缩"，因为它在任何压缩发生之前就决定了一条结果能占多少字。详见 §3.3：
+装得下原样进，装不下留头尾 + 把本次输出全文落到 `.novelai/tool_outputs/` 并回一个可续读的路径。
+这一层是**字节**判据（字符数），后面几层才按 token / 码点判。
+
 **第一阶：L1 工作台**
 
-保留最近 4 轮完整的 tool_call + tool_result 消息对。超出 4 轮的最旧轮次被"滑出"——不是丢弃，而是进入 L2 压缩缓冲池。
+逐字保留最近一段完整的 tool_call + tool_result 消息对，额度是窗口的 16%。装不下的最旧轮次被"滑出"——不是丢弃，而是进入 L2 压缩缓冲池。
 
-配置在 `message_compactor.py` 第 33-37 行：
+配置在 `message_compactor.py` 的常量区：
 ```python
-L1_KEEP_ROUNDS = 4           # L1 工作台保留最近 N 轮
-L2_EVICT_BUFFER_MIN = 2      # 累积 N 个被驱逐轮次后触发 L2 压缩
+L1_TOKEN_RATIO = 0.8          # 消息量达窗口 80% 才开始滑出（对齐 harness thresholdRatio）
+L1_RETAIN_TOKEN_RATIO = 0.16  # 逐字保留额度 = 窗口 16%（对齐 harness retainRatio）
+L2_EVICT_BUFFER_MIN = 2       # 累积 N 个被驱逐轮次后触发 L2 压缩
 ```
+
+**保留额度按 token，不按轮数。** 以前是 `L1_KEEP_ROUNDS = 4`，而一轮可以是 20 字的确认、
+也可以是 4000 字的整章正文，两者相差两百倍——"保留 4 轮"名义上是预算，实际和真实占用
+无关：连着几轮长正文就爆窗，短问答又白留一堆空位。切点只落在轮次边界上（绝不劈开
+assistant 的 tool_calls 与它对应的 tool 结果），且**至少保留最新一轮**——一轮内部没法
+再安全劈开，硬切只会造出孤儿 tool 消息。
 
 **第二阶：L2 压缩池**
 
@@ -130,24 +143,44 @@ L2_EVICT_BUFFER_MIN = 2      # 累积 N 个被驱逐轮次后触发 L2 压缩
 
 **第三阶：交接（Handoff）**
 
-当总 tokens 超过上下文窗口的 85%（硬上限 128K）且轮次 ≥ 15 时，触发交接协议：
+当总 tokens 超过上下文窗口的 85% 时，触发交接协议：
 
 1. Flash LLM 将当前消息列表蒸馏为「交接协议」（包含任务目标、已完成进度、关键发现、下一步）
 2. 清空消息列表，只保留 System Prompt + 交接协议
 3. 新实例从交接协议恢复执行
 
 ```python
-HANDOFF_TOKEN_RATIO = 0.85    # 触发交接的 token 比例
-HANDOFF_ROUND_THRESHOLD = 15  # 触发交接的轮次阈值
+HANDOFF_TOKEN_RATIO = 0.85    # 触发交接的压力比例（唯一判据）
 ```
 
-**关键细节**：DeepSeek V4 的 `context_length` 配置为 1,000,000，但实际超过 128K 后模型质量显著衰减。我们做了硬上限：
+**判据只有压力一项。** 以前还要求"轮数 ≥ 15"，可它挂在当时的 `MAX_TOOL_ROUNDS = 20` 帽下——
+能冲到 85% 压力的对话几乎不可能已经跑了 15 轮（一两个超大工具结果就够了），所以那道闸看着
+存在、实际从不落下。轮数不属于压力，两件事不该乘在一起。
+
+**关键细节**：DeepSeek V4 的 `context_length` 配置为 1,000,000，全部阈值都按这个窗口取比例。
+ 早期版本曾有 `context_length = min(配置值, 128_000)` 的硬上限（理由是"超过 128K 后质量显著
+ 衰减"），已随 V4 官方 1M 配置移除，**且不再恢复**。三条依据：
+
+ 1. DeepSeek 自己的 harness 给 `deepseek-v4-flash` 配的就是 `DEFAULT_CONTEXT_WINDOW =
+    1_000_000`，出厂 bundle 里没有任何 `modelPolicies` / `thresholdRatio` 覆盖——官方用法
+    就是 0.8 × 1M。
+ 2. 当年那条上限的书面理由是**可达性**论证（"0.85×1M=850K 才触发交接，实际交接永远不会
+    触达"），不是质量测量；那个问题已经由"删交接的轮数条件 + 抬轮次帽"从别处解掉了。
+ 3. 估算器不低估中文：真实正文实测 cl100k ≈ **1.47 token/汉字**，tiktoken 缺失时的降级
+    路径也按 1.5 计。两条路径的偏差**恒为正**（中文 +2%、英文 +12%）——最坏是早压一点，
+    不会反过来撞穿窗口。
+
+ 但"没有长上下文的质量实测"这一点仍然成立，所以对策不是在前面猜一个信任长度（猜小了白白
+ 丢上下文），而是**信错了能自愈**：
 
 ```python
-context_length = min(llm_config.get_context_length(model), 128_000)
+MAX_OVERFLOW_RECOVERIES = 1   # agent_node.py，对齐 harness maxOverflowRetries 默认值
 ```
 
-如果不用这个上限，0.85 × 1,000,000 = 850K token 才触发交接，实际上交接机制永远不会触达。
+provider 回 400 且响应体是"超出窗口"时，`compact_after_overflow()` 不看阈值、逐字保留
+额度按 0 给，只留「头部 + 最新一轮」，重发本轮一次；压不动就返回 `False`，把原始错误
+如实交回，绝不原地撞第二次。前提是"超长"能和"参数非法/内容审查"分得开——为此把
+`ContextOverflowError` 做成了类型化异常（判据 `looks_like_context_overflow`，锁死在 400）。
 
 ### 2.2 抗注意力漂移：最近回复锚点
 
@@ -248,28 +281,60 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 > 933 字符是压缩动作发生时的快照，当前模板渲染后长度随工具数增长（8 → 27 个工具的
 > `tool_descriptions`）。压缩原则不变，长度数字不可再引用——需要时用真实请求测量。
 
-### 3.3 工具结果透传：只做超大内容兜底截断
+### 3.3 工具结果透传：兜底截断 + 溢出落盘
 
 早期策略是对超过 3000 字符的工具结果保留头尾各 1500 字符。实践中发现这**制造了重复读取**：
 历史里的原文被截断，LLM 下一轮无法复用，只好再 `read_file` 一次，反而多烧一轮完整请求。
 
-现行策略（`langgraph_agent/tool_runner.py`）改为完整透传 + 超大兜底：
+现行策略是完整透传 + 两道兜底：
+
+**第一道**（`langgraph_agent/tool_runner.py`）——渲染期，针对 `data["content"]`：
 
 ```python
 if clen > 8000:
     half = 4000
-    lines.append(f"{content[:half]}\n\n... [中间省略 {clen - 8000} 字符] ...\n\n{content[-half:]}")
+    lines.append(f"{head}\n\n... [中间省略 {clen - 8000} 字符] ...\n\n{tail}")
 else:
     lines.append(content)   # 正常章节（≤8000 字符）完整进入对话历史
 ```
 
 配合 System Prompt 的 `[历史复用]` 规则：历史中的原文信息完整，LLM 可直接引用，减少重复读取。
-头尾保留的原理仍然成立（LLM 对文本首尾的理解最强），但它现在只是**防单条消息过大的兜底**，
-不再是常规压缩手段，阈值也从 3000/1500 提到 8000/4000。
 
-另有两处独立的裁剪，与上面不是一回事，别混淆：
-- `message_compactor.truncate_tool_result()` —— 服务于 L1 滑出 / L2 压缩。
-- `event_log._clip()` —— 服务于事件落盘（`_TOOL_RESULT_MAX = 4000`），只影响日志，不影响发给模型的内容。
+> 第一道**以前还管列表**：`matches[:20]` / `results[:10]`。那比工具自己声明的边界
+> （grep 的 `max_matches` 默认 50、search_chapters 的 `limit` 默认 5）收得还早，
+> 于是后面那些条目**连落盘的机会都没有** —— 第二道拿到的已经是砍过的文本，
+> 它能救"送进模型这段"的中段，救不了"上游根本没渲染"的部分。已删除：列表整条渲染，
+> 体积统一交第二道收口。**判据是可恢复性，不是体积**：能续读的那一刀留，不能续读的那一刀删。
+
+> 配一条同源纪律：**一份数据一条通道**。明细只走 `data`、由渲染器整条打印，
+> `message` 只报数。`glob` 曾在 message 里另列前 20 条路径，与渲染器那份是同一批东西 ——
+> 前 20 条在同一段文本里出现两次、第 21 条之后出现一次，模型得自己去重。已改（`grep` 一直是对的）。
+
+**第二道**（`message_compactor.bound_tool_result`，`agent_node` 在 tool 消息入链前调用）——
+针对**整段渲染结果**，阈值 `TOOL_RESULT_INLINE_CHARS = 20000`：装得下原样进；装不下留头尾，
+并把本次输出的全文写到 `{project}/.novelai/tool_outputs/`，把可续读的相对路径回给模型。
+
+第二道存在的理由是纯截断救不回来：旧行为下中间那段**永久消失**，而 grep /
+`search_chapters` / `analyze_structure` 都没有分页参数，模型再调一次只会拿到同一刀截断，
+于是只能凭头尾脑补，或者反复重试烧轮次。三条纪律：
+
+| 纪律 | 为什么 |
+|---|---|
+| 替换后整体不超过预算 | 通知文案自己也算进预算。`truncate_tool_result` 以前按 `half = max_chars // 2` 拼，标记那二十几个字符全在账外，恒定超预算（实测 20026 > 20000） |
+| 落盘失败保留原结果，退回头尾截断 | 一次缓存写不进去，不该把成功的工具调用变成 error |
+| `read_file` 豁免 | 它本来就能 `offset/limit` 续读，溢出去只会造 read → spill → read 循环 |
+
+缓存 GC：每次写入后按文件名（时间戳打头）排序，只留最近 `_SPILL_KEEP_FILES = 40` 份；
+超过 `_SPILL_MAX_BYTES = 2MB` 的结果不写盘（那多半是异常堆栈）。它在 `.novelai/` 下，
+所以 glob / grep 检索不到（判据 `file_tools._is_visible`），能读回它的只有 `read_file`。
+
+措辞是"本次输出全文"而不是"结果完整全文"：落盘的是**渲染结果**的全文，而渲染器有权
+不渲染某些东西（`data["content"]` 超 8000 字符就是它自己的头尾兜底），收口层感知不到上游。
+
+另有一处裁剪与上面不是一回事：`event_log._clip()` 服务于事件落盘（`_TOOL_RESULT_MAX = 4000`），
+只影响日志，不影响发给模型的内容。
+
+测试：`tests/test_tool_result_spill.py`
 
 ### 3.4 write_file vs edit_file 的选择
 
@@ -357,11 +422,12 @@ _CLEANUP_PATTERNS = [
 | 优先级 | 条件 | 常量 | 性质 |
 |--------|------|------|------|
 | 主出口 | LLM 主动调用 `task_done` | — | 正常完成 |
-| 1 | 会话累计 token ≥ 500,000 | `TOKEN_BUDGET` | 成本熔断 |
+| 1 | 会话花费 ≥ ¥3.0（≥80% 先软提醒一次） | `COST_BUDGET_RMB` | 成本熔断；**按人民币不按累计 token**，两档都只注入提示不中断 |
 | 2a | 本次任务内累计第 3 次 `finish_reason=length` 的空输出（前 2 次注入续写引导） | `TRUNCATION_RETRY_LIMIT` | 输出预算耗尽；**不计入空转** |
 | 2b | 本次任务内累计第 3 次无工具调用且无内容输出（前 2 次注入引导语） | `NO_PROGRESS_LIMIT` | 空转检测；工具成功即归零 |
-| 3 | 轮次 ≥ 20 | `MAX_TOOL_ROUNDS` | 安全网 |
-| 并行 | 重复调用同一工具同一参数 ≥ 3 次 | `tools/loop_guard.py` | 循环卡死防护 |
+| 3 | 轮次 ≥ 80 | `MAX_TOOL_ROUNDS` | 纯安全网（harness 无此上限，桌面端才留） |
+| 并行 | 重复调用同一工具同一参数 ≥ 3 次（只读工具豁免） | `tools/loop_guard.py` | 循环卡死防护 |
+| 并行 | provider 回 400「超出窗口」 | `MAX_OVERFLOW_RECOVERIES` | **可自愈**：强制压缩后重发一轮，最多 1 次 |
 | 并行 | 用户点击停止 | `cancellation_manager` | 人工中断 |
 
 **「截断」与「空转」必须分账**：`thinking=enabled` 下思考过程与正文共享 `max_tokens`，
@@ -375,12 +441,19 @@ token 计费——`max_tokens` 只是上限声明，不预扣、不排队、不�
 任一轮撞顶即置粘性 `turn_truncated`，`turn/end.status` 记 `truncated`（优先于 `failed` / `completed`），
 后续轮次正常完成也不得降级回「完整」——对齐 harness `agent-loop` 的 max-tokens sticky 规则。
 
-**预算提前告知**（System Prompt）：
+**节奏告知**（System Prompt）——刻意**不再**告知轮次，也不再把轮数当考核指标：
 ```
-[预算] 共 20 轮。简单查询 1-3 轮,创作 8-15 轮,复杂 15-20 轮。
+[节奏] 轮次不是考核指标。互相独立的查询在同一轮并行发出；
+但不要为了少用几轮把多个问题合并成一次模糊查询——返工比多花一轮贵。
 ```
 
-**轮次倒计时提醒**：剩余 ≤3 轮时推送，LLM 看到后会主动停止收集信息、开始产出（L633-635）：
+> 这一条换过方向。旧提示词写着「核心原则：用最少轮次完成任务」「[预算] 共 20 轮，
+> 简单查询 1-3 轮，创作 8-15 轮」「[最短路径] 核心指标是轮次数」——那是在**主动训练模型
+> 尽早收手**，帽抬到多少都没用，只要模型被教导"少几轮 = 好"，它就会在信息没齐时收尾、
+> 或者把三个独立问题合并成一次模糊查询。harness 的循环里没有任何轮次压力，因为它没有
+> 轮次概念。
+
+**轮次倒计时提醒**：剩余 ≤3 轮时推送（80 轮帽下这是真正的紧急状态，而非常态）：
 
 ```python
 remaining = MAX_TOOL_ROUNDS - round_num
@@ -388,19 +461,26 @@ if remaining <= 3:
     await push_content(f"\n*⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。*\n")
 ```
 
-**Token 预算熔断**（只触发一次，注入一条 user 消息引导收尾，L653-667）：
+**成本熔断**（按**人民币**而非累计 token；两档都只注入提示、不中断循环）：
 
 ```python
-used = get_token_tracker().get_stats(session_id).total_tokens
-if used >= TOKEN_BUDGET and not budget_exhausted:
+spent = get_token_tracker().get_stats(session_id).cost_rmb(model)
+if spent >= COST_BUDGET_RMB:                       # ¥3.0：停止工具调用
     budget_exhausted = True
-    store.append({"role": "user", "content":
-        "⚠️ 会话 Token 预算已耗尽。请立即停止调用工具，直接输出最终结果；"
-        "若任务已完成，请调用 task_done 收尾。"})
+    store.append({"role": "user", "content": "…达到成本上限…如实说明哪些部分还没做完"})
     continue
+if not cost_warned and spent >= COST_BUDGET_RMB * COST_WARN_RATIO:   # ¥2.4：软提醒一次
+    cost_warned = True
+    store.append({"role": "user", "content": "…不必现在就停，但请把手头这一步做完就交付…"})
 ```
 
-**20 轮耗尽时的优雅降级**（`for...else` 分支，L1010 起，替代粗暴截断）：
+> 旧口径是 `prompt_tokens + completion_tokens >= 500_000`，而 `prompt_tokens` 里绝大部分是
+> **缓存命中**：DeepSeek 命中 0.02 元/M、未命中 1.0 元/M，差 50 倍。旧口径等于按最贵那档给
+> 最便宜的部分记账，一次 20 轮、每轮 150K 上下文（80% 命中）的重活实际只花约 ¥0.77，
+> 却会在第 4 轮就撞帽。换算全部走 `llm_config.estimate_cost_rmb`（三档真实单价）。
+> **已知边界**：未配置定价的模型换算为 0，成本闸形同不存在，此时只剩轮次安全网兜底。
+
+**轮次耗尽时的优雅降级**（`for...else` 分支，替代粗暴截断）：
 
 ==旧行为==
 ```

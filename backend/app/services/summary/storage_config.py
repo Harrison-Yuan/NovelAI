@@ -186,7 +186,22 @@ class StorageConfig:
     
     @staticmethod
     def get_tool_outputs_dir(project_path: Path) -> Path:
-        """获取工具输出目录"""
+        """放不下的工具输出溢到这里的全文文件。
+
+        路径：{project_path}/.novelai/tool_outputs/
+
+        这个目录名系统里早就有了，也一直写在 docs/data-sources.md §九里，但**从来没有
+        一个消费者** —— 一个只在文档里存在的落盘位置，比没有这个位置更糟：它会让人以为
+        超长工具结果已经被处理过了。真正的写入方是
+        `app/langgraph_agent/message_compactor.py::bound_tool_result`。
+
+        刻意不放 `agent/results/`：那边是给人看的成果（进 index.json、在聊天里以链接
+        卡片出现）。混在一起，一次超长的 grep 结果就会凭空变成一张用户卡片。
+
+        它在 `.novelai/` 里，所以 glob / grep 天然搜不到（判据见 `file_tools._is_visible`）
+        —— 溢出文件不是作品内容，不该被当成内容检索到。能读回它的只有 read_file，
+        靠的就是它接受作品内任意相对路径。
+        """
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
         tool_outputs_dir = storage_dir / "tool_outputs"
         tool_outputs_dir.mkdir(parents=True, exist_ok=True)
@@ -229,6 +244,21 @@ class StorageConfig:
         return storage_dir / "chapters.json"
 
     @staticmethod
+    def get_proposals_dir(project_path: Path) -> Path:
+        """章节改动提案目录（审阅模式下 AI 改动的暂存处）
+
+        路径：{project_path}/.novelai/proposals/{chapter_id}/prop_xxxx.json
+
+        与 chapter_versions 同一个理由按 chapter_id 分目录：改标题、挪顺序都不会
+        让待审改动成为孤儿。这里存的是**尚未生效**的改动，删掉即等于用户拒绝；
+        章节正文从头到尾没有被它碰过。
+        """
+        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        proposals_dir = storage_dir / "proposals"
+        proposals_dir.mkdir(parents=True, exist_ok=True)
+        return proposals_dir
+
+    @staticmethod
     def get_agent_results_dir(project_path: Path) -> Path:
         """获取 Agent 中间结果存储目录
         
@@ -241,5 +271,4 @@ class StorageConfig:
         results_dir = storage_dir / "agent" / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
         return results_dir
-
 
