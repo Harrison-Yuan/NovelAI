@@ -42,7 +42,7 @@ export interface VersionDiffResult {
 }
 
 /**
- * 一处独立可采纳的改动（后端段落级 diff 的一个 hunk）
+ * 一处独立可保留的改动（后端段落级 diff 的一个 hunk）
  *
  * old / new 是**段落数组**而不是拼好的字符串，也不是 unified diff 文本：
  * 红绿两色直接按数组渲染，前端不需要（也不许）实现第二套 diff —— 两套算法
@@ -67,7 +67,7 @@ export interface ChapterProposal {
     /** 产出它的工具：edit_file（局部改写）/ write_file（整章重写） */
     source_tool: string
     created_at: number
-    /** 非空 = 基线已变动，整份提案不可采纳。stale 表示"作者后来又改过" */
+    /** 非空 = 基线已变动，整份提案不可保留。stale 表示"作者后来又改过" */
     conflict: { index: number; anchor: string; stale: boolean } | null
     hunks: ProposalHunk[]
 }
@@ -76,7 +76,7 @@ export interface ChapterProposal {
  * 一处改动 + 客户端补上的定位信息
  *
  * 摊平成"章节内一个扁平序列"是为了内联渲染：正文里每一处红绿都要能独立
- * 发出"采纳这一处 / 放弃这一处"，而那需要同时知道它属于哪份提案、是第几处。
+ * 发出"保留这一处 / 撤回这一处"，而那需要同时知道它属于哪份提案、是第几处。
  */
 export interface InlineHunk extends ProposalHunk {
     /** `${proposalId}:${index}` —— 渲染与跳转用的稳定键 */
@@ -295,9 +295,9 @@ export const projectApi = {
     },
 
     /**
-     * 采纳提案 —— 这一刻才真正写盘
+     * 保留提案（后端叫 apply）—— 这一刻才真正写盘
      *
-     * hunkIndexes 省略 = 全部采纳；传 [1,3] 就只落这两处，其余保持待审。
+     * hunkIndexes 省略 = 全部保留；传 [1,3] 就只落这两处，其余保持待审。
      * 409 表示正文自提案后又变了：不写任何东西，需重新拉取列表再审。
      */
     applyChapterProposal: async (chapterId: string, proposalId: string, hunkIndexes?: number[]) => {
@@ -316,7 +316,7 @@ export const projectApi = {
     },
 
     /**
-     * 拒绝提案 —— 删掉这条待审记录
+     * 撤回整份提案 —— 删掉这条待审记录
      *
      * 章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么。
      */
@@ -329,9 +329,9 @@ export const projectApi = {
     },
 
     /**
-     * 放弃提案里的**一处**改动（其余各处继续待审）
+     * 撤回提案里的**一处**改动（其余各处继续待审）
      *
-     * 与"部分采纳"是两件事：采纳会把选中的写进正文，这里只把这一处从提案上摘掉，
+     * 与"部分保留"是两件事：保留会把选中的写进正文，这里只把这一处从提案上摘掉，
      * 正文一个字都不动。正文里每处绿块自带一对 ✓/✕，✕ 走的就是这条。
      */
     dropChapterProposalHunk: async (chapterId: string, proposalId: string, hunkIndex: number) => {
