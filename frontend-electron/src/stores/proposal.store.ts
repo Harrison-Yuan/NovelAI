@@ -5,15 +5,15 @@
  *
  * 1. **状态的唯一真相在后端磁盘上**，本 store 只是 `/chapter/proposals` 的一份缓存。
  *    所以任何一次决策（保留/撤回）之后都必须重新拉取，而不是本地乐观地改数组 ——
- *    保留会改变整份视图（其余提案可能因此变成冲突），本地算不出来。
+ *    保留会改写正文，其余提案里被波及的那一处可能就落不了地了，本地算不出来。
  *
  * 2. **只缓存当前打开的那一章**。提案是"章"级的、且随时可能因作者自己改稿而失效，
  *    攒着一本作品的全部提案既没意义又会全是过期数据。
  *
- * 3. 409（基线已变动）不当错误弹提示：那是"请重新审阅"这一种正常状态，
- *    重新拉列表就会看到带冲突标记的提案。
+ * 3. 409 不当错误弹提示：那是"这一处的原话已被作者改掉"这一种正常状态。后端一个字都
+ *    没写，重新拉一次列表即可 —— 被改掉的那一处会被摘走，同一份提案里其余各处照旧留着。
  *
- * 4. 保留之前先把编辑器里没落盘的改动冲出去。后端的冲突判定比的是**磁盘**，
+ * 4. 保留之前先把编辑器里没落盘的改动冲出去。后端的定位判定比的是**磁盘**，
  *    而编辑器每 3 秒才防抖落盘一次 —— 不先 flush 就会出现"磁盘没变、缓冲区变了"
  *    这个它看不见的空档，随后刷新正文会把作者正在敲的那几句话整段抹掉。
  */
@@ -44,10 +44,14 @@ async function syncChapterWithDisk(chapterId: string) {
 }
 
 /**
- * 把"提案 → 若干处改动"摊平成内联渲染要的形状。
+ * 把"提案 → 若干处改动"摊平成章节内一个扁平序列，供内联渲染。
  *
- * 有冲突的提案整份跳过：它的 hunk 已经定位不上正文了，画出来只会是在错误的位置
- * 上标一片红。冲突的存在由顶栏那行提示负责说明，不靠正文里的手势。
+ * 之所以要摊平：正文里每一处红绿都得能独立发出"保留这一处 / 撤回这一处"，
+ * 而那需要同时知道它属于哪份提案、是第几处。
+ *
+ * 后端返回的每一处都点得动：作者把哪一处的原话改掉了，那一处就在拉取时被摘走，
+ * 其余各处照旧留着（判据落在「处」上，不是「份」上）。所以这里没有"跳过冲突项"
+ * 这一类分支 —— 那种状态已经不存在，多留一段判断就是留一个永远不会走的路口。
  */
 export function selectInlineHunks(
     proposals: ChapterProposal[],
@@ -56,11 +60,10 @@ export function selectInlineHunks(
     if (!proposalChapter) return []
     const out: InlineHunk[] = []
     for (const p of proposals) {
-        if (p.conflict) continue
         for (const h of p.hunks) {
             out.push({
                 ...h,
-                key: `${p.id}:${h.index}`,
+                key: `${p.id}:${h.id}`,
                 proposalId: p.id,
                 proposalSize: p.hunks.length,
             })
@@ -79,7 +82,7 @@ interface ProposalState {
     loading: boolean
     /** 正在处理的提案 id：让对应按钮转圈，避免连点两次发出两个请求 */
     busyId: string | null
-    /** 当前聚焦的那一处改动（`proposalId:index`），用于正文里的高亮与跳转 */
+    /** 当前聚焦的那一处改动（`proposalId:hunkId`），用于正文里的高亮与跳转 */
     current: string | null
     /**
      * 本次会话在本章已经保留了多少处改动。
@@ -95,10 +98,10 @@ interface ProposalState {
     refresh: () => Promise<void>
     loadReviewMode: () => Promise<void>
     setReviewEnabled: (enabled: boolean) => Promise<void>
-    /** hunkIndexes 省略 = 全部保留这一份提案 */
-    accept: (proposalId: string, hunkIndexes?: number[]) => Promise<void>
+    /** hunkIds 省略 = 全部保留这一份提案；传 id 就只保留那几处（按 id 不按第几处） */
+    accept: (proposalId: string, hunkIds?: string[]) => Promise<void>
     /** 撤回这一处改动（正文不动，其余各处继续待审） */
-    dropHunk: (proposalId: string, hunkIndex: number) => Promise<void>
+    dropHunk: (proposalId: string, hunkId: string) => Promise<void>
     reject: (proposalId: string) => Promise<void>
     /**
      * 一次性处理完这一章的所有**待审**改动。
@@ -109,7 +112,7 @@ interface ProposalState {
     acceptAll: () => Promise<void>
     rejectAll: () => Promise<void>
     /**
-     * 聚焦到某一处改动（`proposalId:index`），null = 取消聚焦。
+     * 聚焦到某一处改动（`proposalId:hunkId`），null = 取消聚焦。
      *
      * "跳到下一处"的**顺序**不在这里算：顺序依据的是各处在文档里的实际位置，
      * 而那只有编辑器视图解析得出（本 store 只有提案数据，不知道它落在第几段）。
@@ -151,11 +154,12 @@ export const useProposalStore = create<ProposalState>()(
                     if (get().chapterId !== chapterId) return
                     const stillThere =
                         !!get().current &&
-                        res.proposals.some(
-                            (p) => !p.conflict && p.hunks.some((h) => `${p.id}:${h.index}` === get().current)
+                        res.proposals.some((p) =>
+                            p.hunks.some((h) => `${p.id}:${h.id}` === get().current)
                         )
-                    // 聚焦的那一处被保留掉/变成冲突之后，current 必须跟着落地成 null，
-                    // 否则顶栏会显示"第 3 处 / 共 2 处"这种不存在的定位
+                    // 聚焦的那一处被保留掉、或因为作者改掉了它的原话而被摘走之后，
+                    // current 必须跟着落地成 null，否则顶栏会显示"第 3 处 / 共 2 处"
+                    // 这种不存在的定位
                     set({ proposals: res.proposals, reviewEnabled: res.review_enabled, current: stillThere ? get().current : null })
                 } catch (error) {
                     console.error('[proposal] 拉取待审提案失败:', error)
@@ -181,14 +185,14 @@ export const useProposalStore = create<ProposalState>()(
                 set({ reviewEnabled: enabled })
             },
 
-            accept: async (proposalId, hunkIndexes) => {
+            accept: async (proposalId, hunkIds) => {
                 const { chapterId } = get()
                 if (!chapterId) return
                 set({ busyId: proposalId })
                 try {
-                    // 先冲掉编辑器里未落盘的改动，冲突判定才是对着作者看到的那份正文做的
+                    // 先冲掉编辑器里未落盘的改动，定位判定才是对着作者看到的那份正文做的
                     await syncChapterWithDisk(chapterId)
-                    const res = await projectApi.applyChapterProposal(chapterId, proposalId, hunkIndexes)
+                    const res = await projectApi.applyChapterProposal(chapterId, proposalId, hunkIds)
                     // 计数取后端回的实际写入处数，不取"请求里传了几处"：
                     // 传 3 处不等于写 3 处，报高了会少算"全撤回打不到的范围"
                     set({ acceptedHere: get().acceptedHere + res.applied })
@@ -196,8 +200,10 @@ export const useProposalStore = create<ProposalState>()(
                     await get().refresh()
                 } catch (error: any) {
                     if (error?.response?.status === 409) {
-                        // 正文自提案后又变了：后端什么都没写。重拉一次，
-                        // 冲突的那份提案会带着 conflict 回来。
+                        // 两种都一样处理：conflict = 这一处的原文被作者改掉了；
+                        // gone = 这个 id 已不在提案上（客户端那份列表旧了）。
+                        // 后端都一个字没写。重拉一次界面就回到事实：那一处消失了，
+                        // 同一份提案里其余各处还在原位等他点头。
                         await get().refresh()
                         return
                     }
@@ -208,17 +214,24 @@ export const useProposalStore = create<ProposalState>()(
                 }
             },
 
-            dropHunk: async (proposalId, hunkIndex) => {
+            dropHunk: async (proposalId, hunkId) => {
                 const { chapterId } = get()
                 if (!chapterId) return
                 set({ busyId: proposalId })
                 try {
-                    await projectApi.dropChapterProposalHunk(chapterId, proposalId, hunkIndex)
-                    await get().refresh()
-                } catch (error) {
-                    console.error('[proposal] 撤回单处改动失败:', error)
-                    throw error
+                    await projectApi.dropChapterProposalHunk(chapterId, proposalId, hunkId)
+                } catch (error: any) {
+                    if (error?.response?.status !== 409) {
+                        console.error('[proposal] 撤回单处改动失败:', error)
+                        throw error
+                    }
+                    // 409 gone：那一处已经不在提案上了（被作者改掉、或在别处撤过）。
+                    // 作者要的"不要这处改动"其实已经成立，不该弹错误吓他 —— 重拉界面
+                    // 就会把那块绿字收掉。
                 } finally {
+                    // 成功、409、别的失败，三种都要重拉；busyId 的复位也不能留在 try 末尾 ——
+                    // 那样非 409 抛错时它永久留着，这一章的按钮就再也点不动了。
+                    await get().refresh()
                     set({ busyId: null })
                 }
             },
@@ -240,16 +253,14 @@ export const useProposalStore = create<ProposalState>()(
 
             acceptAll: async () => {
                 const { chapterId, proposals } = get()
-                if (!chapterId) return
-                // 只送没有冲突的：冲突的那份后端必然回 409，一批里混着发
-                // 会让"全保留"变成部分成功，比直接失败更难解释。
-                const ok = proposals.filter((p) => !p.conflict)
-                if (ok.length === 0) return
+                if (!chapterId || proposals.length === 0) return
+                // 列表里的每一份都可以直送：落不了地的那些在拉取时就被后端摘走了，
+                // 不存在"先挑一遍避开冲突项"这种事。
                 set({ busyId: BATCH })
                 let wrote = false
                 try {
                     await syncChapterWithDisk(chapterId)
-                    for (const p of ok) {
+                    for (const p of proposals) {
                         try {
                             const res = await projectApi.applyChapterProposal(chapterId, p.id)
                             // 写成功一份就立刻累加，不等整批跑完：中途抛错时这个数
@@ -259,7 +270,7 @@ export const useProposalStore = create<ProposalState>()(
                             wrote = true
                         } catch (error: any) {
                             if (error?.response?.status !== 409) throw error
-                            break // 基线已变动，剩下的先别乱写，交回人工重审
+                            break // 这一处已被作者改掉原话，剩下的先别乱写，交回人工重审
                         }
                     }
                     if (wrote) await syncChapterWithDisk(chapterId)
@@ -309,7 +320,3 @@ export const useProposalStore = create<ProposalState>()(
         { name: 'ProposalStore' }
     )
 )
-
-/** 还有多少处改动待审（面板标题上的角标） */
-export const countPendingHunks = (proposals: ChapterProposal[]): number =>
-    proposals.reduce((sum, p) => sum + p.hunks.length, 0)

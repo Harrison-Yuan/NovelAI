@@ -6,8 +6,9 @@
    同一句话在章里出现两遍时，第二处不能被拉回第一处的位置。
 3. 未被触碰的区间逐字节原样 —— 采纳一处改动不得顺带重排全章空行
    （那会让 text_hash 变化、索引判 stale、L1 全量重提取）。
-4. 定位失败时报冲突而不是硬写 —— 基线被用户改过之后，宁可让用户重审，
-   也不能覆盖他自己的改动（这是静默丢稿的唯一入口）。
+4. 定位失败时拒写而不是硬写 —— 作者改掉了那一处的原话，宁可摘掉这处改动，
+   也不能覆盖他自己的字。但"失效"只算**那一处本身**：作者改在这章别处不算失效
+   （曾经用整章指纹当判据，把一堆完全能落地的改动当垃圾回收了 —— 见 chapter_proposal 模块开头）。
 """
 
 import json
@@ -20,8 +21,10 @@ from app.services.chapter.chapter_proposal import (
     ChapterProposalStore,
     Hunk,
     Proposal,
+    applicable_hunks,
     apply_hunks,
     compute_hunks,
+    hunk_is_applicable,
     is_review_enabled,
     proposal_view,
     set_review_enabled,
@@ -199,11 +202,28 @@ def test_identical_text_creates_nothing(tmp_path):
 
 def test_pending_cap_rejects_overflow(tmp_path):
     store = ChapterProposalStore(tmp_path)
+    # 同一份基线：一章在某一刻只有一个正文，挂着的提案自然都以它为基线。
+    # （基线不同就不该叫"两份待审"了 —— create 会先回收旧的，见
+    # test_create_recycles_stale_proposals）
     for i in range(MAX_PENDING_PER_CHAPTER):
-        assert store.create(1, f"段{i}。", f"段{i}改。") is not None
+        assert store.create(1, "正文。", f"正文改{i}。") is not None
 
     with pytest.raises(RuntimeError):
-        store.create(1, "另一段。", "另一段改。")
+        store.create(1, "正文。", "正文改999。")
+
+
+def test_create_recycles_stale_proposals(tmp_path):
+    """写新提案前必须先回收基线已漂移的旧提案，否则它们会把这一章的额度顶死。
+
+    旧行为：失效提案不渲染在正文里（作者看不见、也没有出口），却一直占着
+    MAX_PENDING_PER_CHAPTER —— 攒够 20 份，这一章再也提不出新改动，只能报"已达上限"。
+    """
+    store = ChapterProposalStore(tmp_path)
+    dead = store.create(1, "旧正文。", "旧正文改。")
+    alive = store.create(1, "新正文。", "新正文改。")
+
+    assert store.get(1, dead.id) is None, "上一份的基线已被后来的改动甩开，该收走"
+    assert [p.id for p in store.list_pending(1)] == [alive.id]
 
 
 def test_delete_is_reject(tmp_path):
@@ -228,8 +248,10 @@ def test_corrupt_file_skipped_not_fatal(tmp_path):
 
 def test_count_pending_by_chapter(tmp_path):
     store = ChapterProposalStore(tmp_path)
+    # 同一章的两份提案共用一个基线：基线不同就留不住两份（create 会回收旧的），
+    # 用两个不同基线来造"两份待审"这条路已经走不通了。
     store.create(1, "一。", "一变。")
-    store.create(1, "二。", "二变。")
+    store.create(1, "一。", "二变。")
     store.create(2, "三。", "三变。")
 
     assert store.count_pending_by_chapter() == {"chapter_00001": 2, "chapter_00002": 1}
@@ -263,35 +285,79 @@ def test_proposal_survives_roundtrip(tmp_path):
     got = store.get(1, prop.id)
 
     assert got.hunks == prop.hunks
-    assert got.baseline_hash == prop.baseline_hash
 
 
-# ==================== 展示与冲突 ====================
+# ==================== 生效性判据与展示 ====================
 
 
-def test_view_reports_conflict_instead_of_fake_diff():
-    hunk = Hunk(old=("二。",), new=("二变。",), after="一。")
-    prop = Proposal(
-        id="prop_t", chapter_no=1, hunks=(hunk,),
-        baseline_hash="x", source_tool="edit_file", created_at=0,
+def one_proposal(hunks):
+    return Proposal(
+        id="prop_t", chapter_no=1, hunks=tuple(hunks),
+        source_tool="edit_file", created_at=0,
     )
 
-    view = proposal_view(prop, "一。\n\n二被用户删了。")
 
-    assert view["conflict"] is not None
-    assert view["conflict"]["index"] == 0
-    assert all(h["locatable"] is False for h in view["hunks"])
+def test_hunk_id_recognises_the_change_not_its_position():
+    """id 是"哪一处改动"的答案，而且这个答案不受它是第几处影响。"""
+    a = Hunk(old=("二。",), new=("二变。",), after="一。")
+    twin = Hunk(old=("二。",), new=("二变。",), after="一。")
+    elsewhere = Hunk(old=("二。",), new=("二变。",), after="另一段。")
+
+    assert a.id == twin.id, "同样的改动就是同一个身份 —— 摘掉旁边的兄弟也不会改名"
+    assert a.id != elsewhere.id, "发生的地方不同就是两件事"
+    assert a.id.startswith("h") and len(a.id) == 11
 
 
-def test_view_marks_baseline_as_stale(tmp_path):
-    """基线指纹对不上时要说出来：这是"用户后来又改过"的唯一线索。"""
+def test_view_carries_no_conflict_or_locatable_field():
+    """视图只摊开 hunks。
+
+    "看得见但点不动"这种状态已经不存在了：落不了地的在返回前就被摘走，所以接口不必
+    再带 conflict / locatable，前端也不必为它多画一条解释。
+    """
+    view = proposal_view(one_proposal([Hunk(old=("二。",), new=("二变。",), after="一。")]))
+
+    assert list(view[0]) == ["id", "kind", "old", "new", "anchor", "added", "removed"]
+    assert view[0]["old"] == ["二。"] and view[0]["new"] == ["二变。"]
+
+
+def test_editing_another_paragraph_does_not_make_a_change_dead():
+    """这次修掉的 bug。
+
+    作者在这章**别处**改了字：整章指纹变了，可这处改动碰的那一段还原封不动在正文里，
+    apply 打得上。以前用整章指纹当失效判据，这种提案会被当场回收 —— 作者还没看过的
+    改动就这么没了（实测作品里的第二章就是这份状态）。
+    """
+    hunk = Hunk(old=("二。",), new=("二变。",), after="一。")
+
+    body_after_other_edit = "一。\n\n二。\n\n第三段被作者整段重写了。"
+
+    assert hunk_is_applicable(hunk, body_after_other_edit) is True
+    assert applicable_hunks(one_proposal([hunk]), body_after_other_edit) == [hunk]
+
+
+def test_only_rewriting_that_very_paragraph_kills_the_change():
+    hunk = Hunk(old=("二。",), new=("二变。",), after="一。")
+
+    assert hunk_is_applicable(hunk, "一。\n\n二被作者换成了别的话。") is False
+
+
+def test_prune_drops_the_dead_hunk_and_keeps_the_living_ones(tmp_path):
+    """判据落在「处」上，不落在「份」上：一份两处，坏一处不该连累另一处。"""
     store = ChapterProposalStore(tmp_path)
-    prop = store.create(1, "一。\n\n二。", "一。\n\n二变。")
+    prop = store.create(1, "一。\n\n二。\n\n三。", "一变。\n\n二变。\n\n三。")
+    assert len(prop.hunks) == 2, "改第一、第二段各一处 ⇒ 两处（相邻等长改写会被逐段拆开）"
 
-    assert proposal_view(prop, "一。\n\n二。")["conflict"] is None
-    assert proposal_view(prop, "一。\n\n二。\n\n三。")["hunks"][0]["locatable"] is True
-    moved = store.get(1, prop.id)
-    assert proposal_view(moved, "一。\n\n二被改得面目全非。")["conflict"]["stale"] is True
+    dropped, pruned = store.prune_unapplicable(1, "一。\n\n二被作者改写了。\n\n三。")
+
+    assert (dropped, pruned) == (0, 1)
+    kept = store.get(1, prop.id)
+    assert [(h.old, h.new) for h in kept.hunks] == [(("一。",), ("一变。",))]
+
+    # 剩下那一处也被改掉原话时，这份提案才真的没东西可留
+    dropped, pruned = store.prune_unapplicable(1, "一被作者改写了。\n\n二被作者改写了。\n\n三。")
+
+    assert (dropped, pruned) == (1, 1)
+    assert store.list_pending(1) == []
 
 
 # ==================== 审阅开关 ====================

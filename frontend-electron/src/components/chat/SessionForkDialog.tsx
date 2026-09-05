@@ -1,3 +1,12 @@
+/**
+ * 会话分叉对话框 —— 挑一条对话事件当边界，复制出新会话继续聊。
+ *
+ * 它以前叫 VersionHistoryDialog，按钮标题也是"版本历史"：那是把一个与稿件毫无关系的
+ * 入口放上了"版本历史"这个名字。这里管的是聊天会话的事件流，不是章节快照；作品里
+ * "版本历史"只能指稿子（见 components/editor/VersionHistoryBar），两个入口同名，
+ * 作者点开必然找错地方。
+ */
+
 import { useState, useEffect, useMemo } from 'react'
 import {
   Dialog,
@@ -81,7 +90,7 @@ function eventTag(type: string) {
   return map[type] || type
 }
 
-export function VersionHistoryDialog({
+export function SessionForkDialog({
   open,
   onOpenChange,
   sessionId,

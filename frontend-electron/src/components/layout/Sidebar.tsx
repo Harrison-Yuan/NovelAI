@@ -2,6 +2,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { VirtualList } from '@/components/layout/VirtualList'
+import { ManuscriptChangesPanel } from '@/components/layout/ManuscriptChangesPanel'
 import { useState, useRef, useEffect } from 'react'
 import { Search, Clock, Pencil, Trash2, Database } from 'lucide-react'
 import { toast } from '@/stores/toast.store'
@@ -420,6 +421,9 @@ export function Sidebar() {
           )}
         </div>
       </div>
+
+      {/* 全书那本"还有什么悬着"的账：AI 改动未确认时唯一能一眼看见的地方 */}
+      <ManuscriptChangesPanel />
 
       {/* 可滚动区域：章节列表（虚拟化，只渲染可视区，根治拖动 reflow） */}
       <div className="flex-1 overflow-hidden pl-3 py-3 pr-1">

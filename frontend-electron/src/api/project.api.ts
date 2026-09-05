@@ -46,17 +46,25 @@ export interface VersionDiffResult {
  *
  * old / new 是**段落数组**而不是拼好的字符串，也不是 unified diff 文本：
  * 红绿两色直接按数组渲染，前端不需要（也不许）实现第二套 diff —— 两套算法
- * 迟早算出两种结果，而这里算错一次就意味着用户在同意的不是他看到的东西。
+ * 迟早算出两种结果，而这里算错一次就意味着用户点头的不是他看到的东西。
+ *
+ * 这里没有 conflict / locatable 一类的字段：能进列表的每一处都点得动，
+ * 落不了地的（作者把那一处的原话本身改掉了）在后端返回前就被摘走了。
  */
 export interface ProposalHunk {
-    index: number
+    /**
+     * 这一处改动的身份（后端由 old+new+after 算出）。
+     *
+     * 采纳与撤回都按它寻址，不按"第几处"：同一份提案里另一处被摘掉之后序号会整体
+     * 前移，按序号点就会写到作者没点的那一处上去 —— 批准了一件事、稿子里进去另一件事。
+     */
+    id: string
+    /** insert = 纯新增（old 为空，没有原文可标红）；delete = 纯删除（new 为空） */
     kind: 'insert' | 'replace' | 'delete'
     old: string[]
     new: string[]
-    /** 改动发生在哪一段之后：冲突时告诉用户"本来在这一段后面" */
+    /** 改动发生在哪一段之后：纯新增靠它定位，也用来告诉作者"加在这儿" */
     anchor: string
-    /** false = 章节正文已被改动，这一处对不上号，只能重新审阅 */
-    locatable: boolean
     added: number
     removed: number
 }
@@ -67,8 +75,6 @@ export interface ChapterProposal {
     /** 产出它的工具：edit_file（局部改写）/ write_file（整章重写） */
     source_tool: string
     created_at: number
-    /** 非空 = 基线已变动，整份提案不可保留。stale 表示"作者后来又改过" */
-    conflict: { index: number; anchor: string; stale: boolean } | null
     hunks: ProposalHunk[]
 }
 
@@ -79,11 +85,36 @@ export interface ChapterProposal {
  * 发出"保留这一处 / 撤回这一处"，而那需要同时知道它属于哪份提案、是第几处。
  */
 export interface InlineHunk extends ProposalHunk {
-    /** `${proposalId}:${index}` —— 渲染与跳转用的稳定键 */
+    /** `${proposalId}:${hunkId}` —— 渲染与跳转用的稳定键 */
     key: string
     proposalId: string
     /** 这份提案一共几处，用于「本提案还剩 N 处」 */
     proposalSize: number
+}
+
+/**
+ * 全书改动总览里的一章：这章还悬着多少处未落地的 AI 改动、最近有没有动过
+ *
+ * pending_hunks 只数**还能落地**的那些：作者把某一处的原话本身改掉了，那一处就
+ * 落不了地，后端自动摘走 —— 既不计也不显示。摆一个作者清理不了的概念，不如不摆。
+ */
+export interface ChapterChangeEntry {
+    chapter_id: string
+    order: number
+    title: string
+    pending_proposals: number
+    pending_hunks: number
+    /** 章节文件的最后修改时间（ISO）；不是版本快照的时间 */
+    updated_at: string
+}
+
+export interface ChapterChangesOverview {
+    success: boolean
+    /** 全书还悬着几处改动：作者一眼要看的数 */
+    pending_hunks_total: number
+    recent_days: number
+    /** 只含"还悬着"或"最近 recent_days 天动过"的章，悬着多的在前 */
+    chapters: ChapterChangeEntry[]
 }
 
 export const projectApi = {
@@ -264,7 +295,7 @@ export const projectApi = {
      * 章节版本差异（unified diff）
      *
      * reason 说清"为什么没有差异"：initial 首版无上一版 / baseline_missing 上一版已被
-     * FIFO 清理 / unchanged 两版一字不差；reason 为 null 才表示确有 diff 可看。
+     * 淘汰 / unchanged 两版一字不差；reason 为 null 才表示确有 diff 可看。
      * 空 diff 与"无变化"是两件事，UI 不得混用同一句文案。
      */
     getChapterVersionDiff: async (chapterId: string, version: number) => {
@@ -272,6 +303,48 @@ export const projectApi = {
             params: { chapter_id: chapterId, version }
         })
         return response.data as VersionDiffResult
+    },
+
+    // ==================== 回撤与版本标注 ====================
+
+    /**
+     * 退回某一版 —— 作者的回撤出口。
+     *
+     * 后端先把当前正文存成一版（pre_rollback）再写回目标版，所以这一步不是不可逆
+     * 动作：点错了立刻在版本列表里退回去就是。目标版也不会被删。
+     * saved_current_version 为 null = 没产生保护版（这一章原本没有正文）。
+     */
+    rollbackChapter: async (chapterId: string, version: number) => {
+        const response = await apiClient.post('/api/project/chapter/rollback', {
+            chapter_id: chapterId,
+            version
+        })
+        return response.data as {
+            success: boolean
+            chapter_id: string
+            word_count: number
+            restored_version: number
+            saved_current_version: number | null
+        }
+    },
+
+    /**
+     * 给某一版写标记与说明（git 的 tag 与 commit message 那两件事）
+     *
+     * 只传要改的字段：传 '' 是"清空这个字段"，不传是"这个字段不动" —— 两者必须
+     * 分得开，否则改标记会顺手把作者写的说明抹掉。至少给一个，否则后端 400。
+     */
+    annotateChapterVersion: async (
+        chapterId: string,
+        version: number,
+        patch: { label?: string; note?: string }
+    ) => {
+        const response = await apiClient.put('/api/project/chapter/version-annotate', {
+            chapter_id: chapterId,
+            version,
+            ...patch
+        })
+        return response.data as { success: boolean; version: number; label: string; note: string }
     },
 
     // ==================== 章节改动提案（审阅模式） ====================
@@ -297,14 +370,16 @@ export const projectApi = {
     /**
      * 保留提案（后端叫 apply）—— 这一刻才真正写盘
      *
-     * hunkIndexes 省略 = 全部保留；传 [1,3] 就只落这两处，其余保持待审。
-     * 409 表示正文自提案后又变了：不写任何东西，需重新拉取列表再审。
+     * hunkIds 省略 = 全部保留；传两个 id 就只落这两处，其余保持待审。按 id 而不是
+     * 按第几处寻址：序号会在一旁某处被摘掉之后前移，按序号点就可能写到没点的那处上。
+     * 409 有两种，都不写任何东西：reason=conflict（这一处的原文被作者改掉了）、
+     * reason=gone（请求里的 id 已不在提案上，客户端那份列表旧了）。两种都重拉一次。
      */
-    applyChapterProposal: async (chapterId: string, proposalId: string, hunkIndexes?: number[]) => {
+    applyChapterProposal: async (chapterId: string, proposalId: string, hunkIds?: string[]) => {
         const response = await apiClient.post('/api/project/chapter/proposals/apply', {
             chapter_id: chapterId,
             proposal_id: proposalId,
-            ...(hunkIndexes && hunkIndexes.length ? { hunk_indexes: hunkIndexes } : {})
+            ...(hunkIds && hunkIds.length ? { hunk_ids: hunkIds } : {})
         })
         return response.data as {
             success: boolean
@@ -333,12 +408,13 @@ export const projectApi = {
      *
      * 与"部分保留"是两件事：保留会把选中的写进正文，这里只把这一处从提案上摘掉，
      * 正文一个字都不动。正文里每处绿块自带一对 ✓/✕，✕ 走的就是这条。
+     * hunkId 已不在提案上 → 409 gone（那一处本来就已经没了），前端借这个码重拉界面。
      */
-    dropChapterProposalHunk: async (chapterId: string, proposalId: string, hunkIndex: number) => {
+    dropChapterProposalHunk: async (chapterId: string, proposalId: string, hunkId: string) => {
         const response = await apiClient.post('/api/project/chapter/proposals/drop-hunk', {
             chapter_id: chapterId,
             proposal_id: proposalId,
-            hunk_index: hunkIndex
+            hunk_id: hunkId
         })
         return response.data as { success: boolean; remaining: number }
     },
@@ -376,6 +452,19 @@ export const projectApi = {
             content
         })
         return response.data as VersionDiffResult
+    },
+
+    // ==================== 全书改动总览 ====================
+
+    /**
+     * 全书视角：哪些章还压着未落地的 AI 改动、哪些章最近动过
+     *
+     * 左侧栏「稿件改动」面板的数据源。它数的账与读侧注解、正文里那套内联审阅同源
+     * （后端同一个函数），所以不会出现"侧栏说 3 处、正文里数出 2 块绿"。
+     */
+    getChapterChanges: async (): Promise<ChapterChangesOverview> => {
+        const response = await apiClient.get('/api/project/chapters/changes')
+        return response.data as ChapterChangesOverview
     },
 
     // ==================== 全局索引 ====================

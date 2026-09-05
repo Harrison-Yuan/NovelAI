@@ -7,13 +7,24 @@ write_file / edit_file 原本直接改磁盘：改完磁盘上只有一份真相
 "同意"这个动作根本不存在，"回退"只能反向覆写一遍。要做出逐行对比、可同意可回退的
 审阅体验，唯一的办法是**把写入本身推迟**：AI 产出提案，用户决策之前磁盘基线一字不动。
 
-只存两样事实
+只存一样事实
 ------------
-hunks          段落级的 {old, new} 对 —— "AI 想改哪里、改成什么"
-baseline_hash  提案产生时整章正文的指纹 —— 用来告诉用户"你后来又改过了"
+hunks  段落级的 {old, new} 对 —— "AI 想改哪里、改成什么"
+
+一份提案还能不能要，问的是"这些 {old,new} 还在这份正文上定位得上"（is_applicable），
+因此不需要另存一份"产生时的整章指纹"。这个字段存在过，而它的用法是错的，值得留在这里：
+
+它被当作失效判据 —— 整章指纹一变就把提案回收。但"作者在这章别处敲了一个字"同样会让它
+变，于是**一批完全能落地的改动被静默删掉**（实测作品：作者改了第二章别处，那份提案要
+替换的原文还原封不动躺在正文里，apply_hunks 打上去照样成功）。根因是这条判据与 apply
+的判据（段落定位）不等价：整章指纹过严，又换不来任何安全性 —— 真正会盖掉作者改动的那种
+情形（他改的正好是被替换的那一段），段落定位本身就已经失败，apply 必然 409。
+**判据必须和"这件事会不会出错"同源，不能找一个相关的量来代理。**
 
 差异（diff）照旧不落盘：它是 hunks 的派生值，谁要看谁现算（见 app.tools.diff，
-与 chapter_version_manager 同一个原则 —— 存了就迟早和真相不一致）。
+与 chapter_version_manager 同一个原则 —— 存了就迟早和真相不一致）。每处改动的 id
+同理，也是 (old,new,after) 的哈希：正因为它派生自内容，才既不用给旧提案补一次迁移，
+也不会因为摘掉旁边的兄弟而变 —— 它认内容，不认位置。
 
 为什么锚点是段落文本而不是行号
 ------------------------------
@@ -49,7 +60,7 @@ from app.tools.diff import compute_unified_diff, diff_stats
 
 logger = get_logger(__name__)
 
-# 单章最多同时挂多少个提案：防失控（模型反复提交会挤爆审阅面板，
+# 单章最多同时挂多少个提案：防失控（模型反复提交会让待审项越堆越长，
 # 也更可能是它绕圈子而不是真有新改动）。超出时拒收新提案并回报已有数量。
 MAX_PENDING_PER_CHAPTER = 20
 
@@ -82,6 +93,24 @@ class Hunk:
     old: Tuple[str, ...]
     new: Tuple[str, ...]
     after: Optional[str] = None
+
+    @property
+    def id(self) -> str:
+        """这一处改动的身份 —— 由内容算出来，不占存储、不需要给旧提案迁移。
+
+        为什么不能用"它是这份提案里的第几处"当身份（接口以前就是这么寻址的）：提案会被
+        摘短 —— 某一处被作者改掉原话、或部分采纳后只剩几处 —— 序号就整体前移，作者屏幕
+        上那块绿和后端按序号取到的那一处不再是同一个东西，点下去写的可能是他没点的改动。
+        摘掉旁边的兄弟不会改变这一处的内容，所以内容算出的 id 不会漂。
+
+        一处改动的身份就是 (old, new, after) 三元组。同一份提案里两处三元组完全相同的
+        改动共享一个 id，点一次 = 这两处一起处理 —— 它们连"发生在哪一段之后"都一样，
+        是同一个动作的两个副本，不存在"写入了没被批准的内容"。
+        """
+        payload = json.dumps(
+            [list(self.old), list(self.new), self.after], ensure_ascii=False
+        )
+        return "h" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:10]
 
     @property
     def kind(self) -> str:
@@ -118,7 +147,6 @@ class Proposal:
     id: str
     chapter_no: int
     hunks: Tuple[Hunk, ...]
-    baseline_hash: str
     source_tool: str
     created_at: float
 
@@ -131,7 +159,6 @@ class Proposal:
             "id": self.id,
             "chapter_no": self.chapter_no,
             "hunks": [h.to_dict() for h in self.hunks],
-            "baseline_hash": self.baseline_hash,
             "source_tool": self.source_tool,
             "created_at": self.created_at,
         }
@@ -143,7 +170,6 @@ class Proposal:
             id=str(raw["id"]),
             chapter_no=int(raw["chapter_no"]),
             hunks=hunks,
-            baseline_hash=str(raw.get("baseline_hash") or ""),
             source_tool=str(raw.get("source_tool") or ""),
             created_at=float(raw.get("created_at") or 0),
         )
@@ -186,10 +212,6 @@ def compute_hunks(old_body: str, new_body: str) -> List[Hunk]:
         after = old_paras[i1 - 1] if i1 > 0 else None
         hunks.append(Hunk(old=old_run, new=new_run, after=after))
     return hunks
-
-
-def baseline_fingerprint(body: str) -> str:
-    return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 # ==================== 定位与拼装 ====================
@@ -312,52 +334,60 @@ def apply_hunks(body: str, hunks: Sequence[Hunk]) -> str:
     return out
 
 
-# ==================== 展示（派生值，读时现算） ====================
+# ==================== 生效性判定 与 展示 ====================
 
 
-def proposal_view(proposal: Proposal, current_body: str) -> Dict:
-    """提案在当前磁盘正文上的可审阅形态。
+def hunk_is_applicable(hunk: Hunk, current_body: str) -> bool:
+    """一处改动还能不能落到这份正文上 —— 全仓唯一的失效判据。
 
-    比的是"现在这份"而不是提案诞生时的基线：基线之后用户自己又改过的部分必须显形，
-    否则同意动作会连带盖掉他后来的改动。定位失败时给冲突事实而不是假差异。
+    判的就是 apply 这一处会不会失败：单独拿它试定位一遍，不抛 LocateError 即可。
+    逐处判而不是逐份判，是因为"这份提案里第 2 处被作者改掉了"不该连累第 1、3 处 ——
+    每一处都有独立下落本来就是内联审阅的前提（每段各有一对 ✓/✕）。
 
-    返回值只有两样：conflict（有没有对不上）与 hunks（逐处改动）。
+    为什么不用"提案产生时的整章指纹"当判据（这里曾经用过，并且误删过可用的提案）：
+    作者在这章任何别处改一个字都会让整章指纹变，而那些改动与这一段毫不相干。判据
+    必须就是"这件事会不会出错"本身，不能拿一个相关的量来代理 —— 模块开头记着实测现场。
+    """
+    try:
+        apply_hunks(current_body, [hunk])
+    except LocateError:
+        return False
+    return True
+
+
+def applicable_hunks(proposal: Proposal, current_body: str) -> List[Hunk]:
+    """这份提案里还落得了地的那些处（按文档顺序；被作者改掉原话的会被剔掉）。"""
+    return [h for h in proposal.hunks if hunk_is_applicable(h, current_body)]
+
+
+def proposal_view(proposal: Proposal) -> List[Dict]:
+    """逐处改动的可审阅形态：[{id, kind, old, new, added, removed, anchor}]
+
+    id 是给作者点的那把把手（采纳/撤回都按它寻址），不是位置序号 —— 序号会在一旁
+    某处被摘掉之后整体前移，把手就会指向另一处改动。
+
+    不需要 current_body —— 这一层只把 hunks 摊开，红绿两色各自来自它自己的
+    {old, new}，与磁盘上那份正文无关。"还能不能落地"由 is_applicable 单独回答：
+    判定与展示分家，展示侧就不会再发生"拿展示的输入顺手当判据"那种事。
+
     整份文件的 unified diff 与提案级行数统计都不给 —— 它们都能由 hunks 推出，
     而界面正是逐处渲染的；多送一份就多出一种"两处显示不一致"的可能。
-    """
-    stale = baseline_fingerprint(current_body) != proposal.baseline_hash
-    try:
-        apply_hunks(current_body, proposal.hunks)
-    except LocateError as e:
-        return {
-            "conflict": {
-                "index": e.index,
-                "anchor": e.hunk.preview()["anchor"],
-                "stale": stale,
-            },
-            "hunks": _hunk_views(proposal, located=False),
-        }
-    return {"conflict": None, "hunks": _hunk_views(proposal, located=True)}
+    落不了地的提案根本走不到这里（读端已回收），所以也不再需要 conflict 字段。
 
-
-def _hunk_views(proposal: Proposal, located: bool) -> List[Dict]:
-    """逐处改动的视图：{index, kind, old, new, added, removed, anchor, locatable}
-
-    单处只由它自己的 {old,new} 决定，与文档其它部分无关 —— 这正是"逐段采纳"
-    能成立的前提：勾掉任何一段都不影响其余段的展示与定位。
-    old / new 是段落数组而不是拼好的字符串：前端据此分别着红/绿，
-    不必（也不许）再实现一遍 diff —— 两套算法迟早算出两种结果。
+    old / new 是**段落数组**而不是拼好的字符串：前端据此分别着红/绿，不必（也不许）
+    再实现一遍 diff —— 两套算法迟早算出两种结果，而这里算错一次就意味着用户点头的
+    不是他看到的那份。单处只由它自己的 {old,new} 决定，与文档其它部分无关 ——
+    这正是"逐段采纳"能成立的前提。
     """
     views = []
-    for i, hunk in enumerate(proposal.hunks):
+    for hunk in proposal.hunks:
         text = compute_unified_diff("\n\n".join(hunk.old), "\n\n".join(hunk.new), label="hunk")
         views.append({
-            "index": i,
+            "id": hunk.id,
             "kind": hunk.kind,
             "old": list(hunk.old),
             "new": list(hunk.new),
             "anchor": hunk.preview()["anchor"],
-            "locatable": located,
             **diff_stats(text),
         })
     return views
@@ -405,13 +435,22 @@ class ChapterProposalStore:
         """登记一份提案；无实质差异或重复提交时返回 None。
 
         重复提交必须收敛成一份：模型会在"自检→修复→再自检"的循环里把同一处改动
-        再提一遍，每次生成新提案就让审阅面板越堆越长，用户分不清哪条是最新的。
+        再提一遍，每次生成新提案就让待审项越堆越长，用户分不清哪条是最新的。
         """
         chapter_id = format_id(chapter_no)
-        if len(self.list_pending(chapter_no)) >= MAX_PENDING_PER_CHAPTER:
+        # 先摘掉落不了地的，再查额度：顺序反了的话，积压的废改动会把新改动挡在门外。
+        # old_body 就是**此刻磁盘上的正文**（write_file / edit_file 两道闸门都是先读盘
+        # 再调这里），所以这一次判定与作者随后打开那一章时 GET 得到的判据完全一致。
+        dropped, pruned = self.prune_unapplicable(chapter_no, old_body)
+        if dropped or pruned:
+            logger.info(
+                f"🧹 {chapter_id} 回收 {pruned} 处已失效改动（{dropped} 份提案随之清空）"
+            )
+        pending = self.list_pending(chapter_no)
+        if len(pending) >= MAX_PENDING_PER_CHAPTER:
             raise RuntimeError(
-                f"{chapter_id} 已有 {MAX_PENDING_PER_CHAPTER} 份提案待审，"
-                f"请先在审阅面板处理后再提交新改动。"
+                f"{chapter_id} 已有 {len(pending)} 份提案待审，"
+                f"已达上限 {MAX_PENDING_PER_CHAPTER}。请先让作者处理正文里的待审改动。"
             )
 
         hunks = compute_hunks(old_body, new_body)
@@ -419,7 +458,7 @@ class ChapterProposalStore:
             return None
 
         signature = self._signature(chapter_no, hunks)
-        for existing in self.list_pending(chapter_no):
+        for existing in pending:
             if self._signature(chapter_no, existing.hunks) == signature:
                 logger.info(f"⏭️ 重复提案已合并: {chapter_id} {existing.id}")
                 return existing
@@ -428,7 +467,6 @@ class ChapterProposalStore:
             id=f"prop_{uuid.uuid4().hex[:12]}",
             chapter_no=chapter_no,
             hunks=tuple(hunks),
-            baseline_hash=baseline_fingerprint(old_body),
             source_tool=source_tool,
             created_at=time.time(),
         )
@@ -456,6 +494,24 @@ class ChapterProposalStore:
         path.unlink()
         return True
 
+    def prune_unapplicable(self, chapter_no: int, current_body: str) -> Tuple[int, int]:
+        """把落不了地的改动从盘上摘掉，返回 (整份删掉的份数, 摘掉的处数)。
+
+        **逐处摘，不是整份删**：一份提案三处改动，作者改掉其中一处的原话，另外两处
+        还在等他点头 —— 连着一起丢就是第二次误删（判据从整章指纹换成段落定位要修的
+        正是这类账）。摘到一处不剩才删记录 —— replace_hunks 本来就管这件事。
+        """
+        dropped = pruned = 0
+        for existing in self.list_pending(chapter_no):
+            live = applicable_hunks(existing, current_body)
+            dead = len(existing.hunks) - len(live)
+            if dead <= 0:
+                continue
+            pruned += dead
+            if self.replace_hunks(existing, live) is None:
+                dropped += 1
+        return dropped, pruned
+
     def replace_hunks(
         self, proposal: Proposal, hunks: Sequence[Hunk]
     ) -> Optional[Proposal]:
@@ -473,7 +529,6 @@ class ChapterProposalStore:
             id=proposal.id,
             chapter_no=proposal.chapter_no,
             hunks=tuple(hunks),
-            baseline_hash=proposal.baseline_hash,
             source_tool=proposal.source_tool,
             created_at=proposal.created_at,
         )
@@ -597,6 +652,36 @@ def set_review_enabled(project_path: Path, enabled: bool) -> bool:
 ## "作品里的一处实际矛盾"，而且模型毫无线索，因为它"核对过"。
 
 
+def pending_review_summary(
+    project_path: Path, chapter_no: Optional[int], current_file: str
+) -> Dict:
+    """某章待审提案的计数 —— 读侧注解与"全书改动"总览共用同一份判定。
+
+    Args:
+        current_file: 这一章**当前在磁盘上的整份文本**（含 H1）。标题由本函数自己剥，
+            理由与 pending_review_note 相同：加/剥不对称会数出假的失效份数。
+
+    Returns:
+        {"proposals": 还能落地的份数, "hunks": 还能落地的处数}
+
+        两个数都只算 is_applicable 通过的那些：定位不上的改动永远点不动，把它们算进
+        "还有几处待审"会同时骗到两个对象 —— 模型以为作者还有一堆确认要点，作者打开
+        总览却数不出那么多块红绿。
+    """
+    if chapter_no is None:
+        return {"proposals": 0, "hunks": 0}
+
+    proposals = ChapterProposalStore(Path(project_path)).list_pending(chapter_no)
+    if not proposals:
+        return {"proposals": 0, "hunks": 0}
+
+    body = body_of(current_file or "")
+    # 只数、不删：这是读路径（模型注解、全书总览都会走），回收留给 GET /chapter/proposals
+    # 与 create 那两处。判据一致，所以这里数出来的和作者随后看到的必然是同一批。
+    usable = [ls for ls in (applicable_hunks(p, body) for p in proposals) if ls]
+    return {"proposals": len(usable), "hunks": sum(len(ls) for ls in usable)}
+
+
 def pending_review_note(
     project_path: Path, chapter_no: Optional[int], current_file: str
 ) -> str:
@@ -611,23 +696,14 @@ def pending_review_note(
     """
     if chapter_no is None:
         return ""
-    proposals = ChapterProposalStore(Path(project_path)).list_pending(chapter_no)
-    if not proposals:
+    summary = pending_review_summary(project_path, chapter_no, current_file)
+    if not summary["proposals"]:
         return ""
 
-    fingerprint = baseline_fingerprint(body_of(current_file or ""))
-    stale = sum(1 for p in proposals if p.baseline_hash != fingerprint)
-    hunks = sum(len(p.hunks) for p in proposals)
-
     note = (
-        f"\n\n📝 本章另有 {len(proposals)} 份待审提案（共 {hunks} 处改动）**尚未生效**，"
-        "你看到的仍是磁盘原文。这不是「没写进去」，别再提交同一处改动。"
+        f"\n\n📝 本章另有 {summary['proposals']} 份待审提案（共 {summary['hunks']} 处改动）"
+        "**尚未生效**，你看到的仍是磁盘原文。这不是「没写进去」，别再提交同一处改动。"
     )
-    if stale:
-        note += (
-            f"其中 {stale} 份与当前正文已经对不上（作者后来又改过），"
-            "需由作者在审阅面板处理，不要由你重提。"
-        )
     return note
 
 

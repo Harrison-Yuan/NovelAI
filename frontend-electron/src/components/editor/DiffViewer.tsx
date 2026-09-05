@@ -27,7 +27,7 @@ interface DiffViewerProps {
 
 const EMPTY_HINTS: Record<NonNullable<VersionDiffResult['reason']>, string> = {
     initial: '这是第一个版本，没有可比的上一版',
-    baseline_missing: '上一版已被版本库清理（每章只保留最近的若干版），无从比较',
+    baseline_missing: '上一版已从版本历史里淘汰，无从比较',
     unchanged: '这一版与上一版一字不差，没有任何改动',
     same_as_version: '当前正文与这一版一字不差，没有未保存的改动',
 }

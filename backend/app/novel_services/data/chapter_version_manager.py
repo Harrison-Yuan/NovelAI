@@ -2,8 +2,10 @@
 章节版本历史管理器 - 独立模块
 
 职责：
-- 快照分两档、各留各的名额（作者手改 / AI 改写前），档内各自 FIFO 淘汰
-- 支持保存版本、回滚、列出版本、读取指定版本内容
+- 快照分两档、各用各的保留曲线（作者手改 = 时间衰减；AI 改写前 = 只做溢出淘汰）
+- 支持保存版本、给版本写标记与说明、列出版本、读取指定版本内容
+  （**把某一版写回正文**这件事不在这里：那是一次保存，得走 ChapterStore.save_content，
+    本模块只负责"那一版存在、读得出来"）
 - 存储路径通过 StorageConfig.get_chapter_versions_dir() 统一管理
 
 设计原则：
@@ -12,7 +14,7 @@
 - manifest.json 记录版本元数据
 - **落盘的只有全量快照**。差异（diff）是两份快照的派生值，读时现算，不存第二份事实：
   存了就迟早和真相不一致，而 difflib 一次只要几毫秒（见 read_diff）。
-- 两档名额都是构造参数（max_versions / max_milestones），淘汰按档独立进行
+- 两档的保留参数都是构造参数（max_versions / max_milestones），淘汰按档独立进行
 """
 
 import json
@@ -33,21 +35,35 @@ _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 
 
 class ChapterVersionManager:
-    """章节版本历史管理器
+    """章节版本历史管理器 —— 作者的"退得回去"
 
-    快照按来源分两档，各留各的名额，档内各自 FIFO 淘汰：
+    快照按来源分两档，各用各的保留曲线：
 
-      editor     作者手改（user_edit / manual_save）    默认 10 版
-      milestone  AI 即将覆盖掉的那一份正文               默认 10 版
+      editor     作者手改（user_edit / manual_save）    时间衰减，总量兜底 80 版
+      milestone  AI 即将覆盖掉的那一份正文、回滚前的当前稿   只做溢出淘汰，上限 300 版
 
-    为什么不能是一个池子：以前 10 个名额归一条按时间等权的 FIFO，作者连打十分钟字
+    为什么两档不能共用一条曲线：以前 10 个名额归一条按时间等权的 FIFO，作者连打十分钟字
     （user_edit 六十秒一版）就能把某次 AI 整章改写前的快照冲掉 —— 而那一版恰恰是
     **唯一能撤销那次改动的东西**。名额混在一起时，最频繁的来源必然挤掉最值钱的来源；
     把 10 提到 100 也只是把这个过程拉长，要分开的是淘汰压力本身。
+
+    为什么手改档不能像过去那样"只留最近 10 版"：写小说的改稿周期是按天、按周算的 ——
+    "上周那版更好，退回去再改改"是常态需求，而 10 版 × 60 秒去重 ≈ 只覆盖十几分钟。
+    所以这一档改成**按时间衰减**：最近一天全留，一周内每天留最后一版，再往上每周留一版。
+    越旧的时段留得越稀，但**永远不会整段消失**。
     """
 
-    DEFAULT_MAX_VERSIONS = 10
-    DEFAULT_MAX_MILESTONES = 10
+    # 手改档：这个窗口之内一律全留（作者正在反复改，每一版都可能是他要回去的地方）
+    EDITOR_FRESH_WINDOW = 24 * 3600
+    # 到这个窗口为止，按"自然日"归并，每天留最后一版；更旧的按周归并
+    EDITOR_DAILY_WINDOW = 7 * 24 * 3600
+    # 衰减之后仍然超这个总数时，从最旧开始丢 —— 兜住单章的体积，不是主要淘汰手段
+    DEFAULT_MAX_VERSIONS = 80
+    # 里程碑档不做时间衰减：每一份都对应一次具体的、可能毁掉整章的动作
+    DEFAULT_MAX_MILESTONES = 300
+    # 作者给一版写的标记与说明的长度上限（见 annotate）
+    MAX_LABEL_CHARS = 20
+    MAX_NOTE_CHARS = 200
     MANIFEST_FILE = "manifest.json"
 
     def __init__(
@@ -56,6 +72,11 @@ class ChapterVersionManager:
         max_versions: int = DEFAULT_MAX_VERSIONS,
         max_milestones: int = DEFAULT_MAX_MILESTONES,
     ):
+        """
+        Args:
+            max_versions: 手改档的**总量**上限（衰减之后再套这一层，正常走不到）
+            max_milestones: 里程碑档的溢出上限
+        """
         self._project_path = Path(project_path)
         self._versions_dir = StorageConfig.get_chapter_versions_dir(self._project_path)
         self._max_versions = max_versions
@@ -120,45 +141,52 @@ class ChapterVersionManager:
         
         return version_info
     
-    def rollback(self, chapter_id: str, version: Optional[int] = None) -> Optional[str]:
-        """回滚到指定版本
-        
-        Args:
-            chapter_id: 章节ID
-            version: 目标版本号，None 表示回滚到上一个版本
-            
+    def annotate(
+        self,
+        chapter_id: str,
+        version: int,
+        label: Optional[str] = None,
+        note: Optional[str] = None,
+    ) -> Optional[Dict]:
+        """给某一版写上作者给的标记与说明。传 None 表示这个字段不动，传 "" 表示清空。
+
+        为什么要这两个字段：一版只有"时间 + 来源 + 字数"，作者三天后回来看到的是
+        二十行"自动保存 14:32 3,102 字"，哪一版是"把人物动机改对了的那版"毫无线索。
+        git 用 commit message 解决，这里用 label（"定稿"/"投稿版"，tag 的路子）
+        加 note（这一版改了什么）解决。
+
+        **系统一律不代填**：来源标签已经说明这一版是谁产生的，再让机器编一句"改动说明"
+        只会造出一堆像是作者写的假话。所以 save_version 不写这两个键，只有作者能写。
+
         Returns:
-            恢复的内容字符串，或 None（版本不存在时）
+            更新后的版本元数据；版本不存在 → None。
+
+        Raises:
+            ValueError: 标记或说明超长 —— 超长的东西在列表里会被截成看不懂的半截，
+                        不如当场拒掉。
         """
+        if label is not None and len(label.strip()) > self.MAX_LABEL_CHARS:
+            raise ValueError(
+                f"标记最长 {self.MAX_LABEL_CHARS} 个字，当前 {len(label.strip())} 个"
+            )
+        if note is not None and len(note.strip()) > self.MAX_NOTE_CHARS:
+            raise ValueError(
+                f"说明最长 {self.MAX_NOTE_CHARS} 个字，当前 {len(note.strip())} 个"
+            )
+
         manifest = self._load_manifest(chapter_id)
-        versions = manifest.get("versions", [])
-        
-        if not versions:
-            logger.warning(f"⚠️ {chapter_id} 没有历史版本")
+        target = next(
+            (v for v in manifest.get("versions", []) if v["version"] == version), None
+        )
+        if target is None:
             return None
-        
-        if version is None:
-            # 回滚到上一个版本（倒数第二个）
-            if len(versions) < 2:
-                # 只有一个版本，回滚到这个版本本身
-                target = versions[0]
-            else:
-                target = versions[-2]
-        else:
-            # 查找指定版本
-            target = next((v for v in versions if v["version"] == version), None)
-            if target is None:
-                logger.warning(f"⚠️ {chapter_id} 版本 v{version} 不存在")
-                return None
-        
-        # 读取版本内容
-        content = self.get_version_content(chapter_id, target["version"])
-        if content is None:
-            logger.error(f"❌ 无法读取 {chapter_id} 版本 v{target['version']} 的内容")
-            return None
-        
-        logger.info(f"⏪ 回滚 {chapter_id} 至 v{target['version']}")
-        return content
+
+        if label is not None:
+            target["label"] = label.strip()
+        if note is not None:
+            target["note"] = note.strip()
+        self._save_manifest(chapter_id, manifest)
+        return target
     
     def list_versions(self, chapter_id: str) -> list:
         """列出某章节所有版本元数据
@@ -196,7 +224,7 @@ class ChapterVersionManager:
             {"diff","version","from_version","reason","stats"}；版本不存在 → None。
             reason 是"为什么没有差异"，None 表示确实有差异可看：
               - initial            这是第 1 版，没有上一版可比
-              - baseline_missing   上一版已被 FIFO 淘汰，无从比较
+              - baseline_missing   上一版已被淘汰，无从比较
               - unchanged          两版一字不差（重复备份会产生这种版本）
             绝不拿空 diff 冒充"没有变化"：那是三种完全不同的事实。
         """
@@ -218,7 +246,7 @@ class ChapterVersionManager:
             # 真正的首版：它按定义就没有上一版
             return {**result, "reason": "initial"}
         if prev is None:
-            # 上一版已被 FIFO 淘汰（不在这份 manifest 里了）——
+            # 上一版已被淘汰（不在这份 manifest 里了）——
             # 这和"这是第一版"是两件事，绝不能都报成 initial
             return {**result, "reason": "baseline_missing"}
 
@@ -287,9 +315,9 @@ class ChapterVersionManager:
         return len(manifest.get("versions", []))
     
     # 去重窗口（秒）：只有落在窗口里的 source 会被跳过，其余一律立即备份。
-    # 为什么只有 user_edit 需要窗口：编辑器每 3 秒防抖落盘一次，不去重就会把 10 个
-    # 版本名额在几小时内刷满几乎相同的快照。而 manual_save（⌘S）与 AI 改写前的备份
-    # 都是"明确动过一次"，必须留痕。
+    # 为什么只有 user_edit 需要窗口：编辑器每 3 秒防抖落盘一次，不去重就会攒出一堆
+    # 只差几个字的快照 —— 它们互相之间没有可退的价值，却会把真正有用的那一版挤远。
+    # 而 manual_save（⌘S）与 AI 改写前的备份都是"明确动过一次"，必须留痕。
     _DEDUP_THRESHOLDS = {"user_edit": 60}
     
     def should_save_version(self, chapter_id: str, source: str = "") -> bool:
@@ -334,24 +362,64 @@ class ChapterVersionManager:
         """
         return "editor" if source in _EDITOR_SOURCES else "milestone"
 
-    def _keep_of(self, tier: str) -> int:
-        return self._max_versions if tier == "editor" else self._max_milestones
+    def _bucket_of(self, meta: Dict, now: float) -> tuple:
+        """这份旧快照归哪个时段桶 —— 同一个桶里只留最新那一版。
 
-    def _evict(self, chapter_dir: Path, versions: list) -> list:
-        """按档各自 FIFO：只丢掉超出**本档**名额的那些最旧版，并删掉对应快照文件。
+        24 小时之内的不走这里（一律全留，见 _decay_doomed）；一周之内按自然日归并，
+        更久的按 ISO 周归并。用本地日历而不是秒数整除，是为了让"每天留一版"真的对上
+        作者心里的"那一天" —— 跨零点写作时，按 86400 取整会把两天算成一桶。
+        """
+        ts = meta.get("timestamp", 0) or 0
+        if now - ts < self.EDITOR_DAILY_WINDOW:
+            return ("day", time.strftime("%Y-%m-%d", time.localtime(ts)))
+        stamped = time.localtime(ts)
+        return ("week", stamped.tm_year, time.strftime("%W", stamped))
+
+    def _decay_doomed(self, metas: list, now: float) -> list:
+        """手改档该丢的那些：先按时间衰减，再套总量兜底。metas 需按版本号升序。"""
+        buckets: Dict[tuple, list] = {}
+        doomed: list = []
+        for meta in metas:
+            if now - (meta.get("timestamp", 0) or 0) < self.EDITOR_FRESH_WINDOW:
+                continue  # 最近一天：全留
+            buckets.setdefault(self._bucket_of(meta, now), []).append(meta)
+        # 桶内是升序的，所以每一桶的最后一个就是那一时段最新的一版
+        for group in buckets.values():
+            doomed.extend(group[:-1])
+
+        # 总量兜底：衰减之后还超上限，才从最旧开始丢（正常写作走不到这一层）
+        survivors = {m["version"] for m in metas} - {m["version"] for m in doomed}
+        over = len(survivors) - self._max_versions
+        if over > 0:
+            for meta in metas:
+                if over <= 0:
+                    break
+                if meta["version"] in survivors:
+                    doomed.append(meta)
+                    survivors.discard(meta["version"])
+                    over -= 1
+        return doomed
+
+    def _evict(self, chapter_dir: Path, versions: list, now: Optional[float] = None) -> list:
+        """分档淘汰，并删掉被淘汰版本的快照文件。
+
+        两档各走各的：手改档按时间衰减（见 _decay_doomed），里程碑档只在超过硬上限时
+        从最旧开始丢 —— 它不做衰减，因为每一份都对应一次可能毁掉整章的动作。
 
         Args:
             versions: 已按版本号升序的元数据列表（含刚追加的那一版）
+            now: 判定"多久以前"的基准时刻。默认当前时间；测试里注入才能造出
+                 "上周那版该不该被丢"这种场景，而不必真等一周。
         """
+        now = time.time() if now is None else now
         by_tier: Dict[str, list] = {"editor": [], "milestone": []}
         for meta in versions:  # 升序，所以每档列表的头部就是本档最旧
             by_tier[self._tier_of(meta["source"])].append(meta)
 
-        doomed = []
-        for tier, metas in by_tier.items():
-            excess = len(metas) - self._keep_of(tier)
-            if excess > 0:
-                doomed.extend(metas[:excess])
+        doomed = self._decay_doomed(by_tier["editor"], now)
+        excess = len(by_tier["milestone"]) - self._max_milestones
+        if excess > 0:
+            doomed.extend(by_tier["milestone"][:excess])
 
         if not doomed:
             return versions

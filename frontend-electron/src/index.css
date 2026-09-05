@@ -185,8 +185,24 @@ body.is-resizing {
      空格会被折叠、换行会被吃掉。取值必须和正文那条一致。 */
   white-space: break-spaces;
 }
+/* 纯新增的那一处没有红色可看，光靠绿块会被读成"红色丢了"。这一行就是回答
+   "红色去哪了"的：这里原本就没有文字。放在绿字**上面**，因为它是这块绿字的说明。 */
+.proposal-kind {
+  display: inline-block;
+  margin-bottom: 2px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  background-color: rgba(52, 199, 89, 0.18);
+  color: #1d7a34;
+}
+.dark .proposal-kind {
+  color: #7ce39a;
+}
 /* 只把真正变了的那几个字标出来：字色与正文相同，靠底色 + 下划线做增量。
-   整段染绿等于一整片都是"改动的形状"，反而看不出改在哪。 */
+   整段染绿等于一整片都是"改动的形状"，反而看不出改在哪。
+   只在"一段换一段"时用；整段新写的没有增量可言（见 proposalDecorations 的 paired）。 */
 .proposal-diff-add {
   background-color: rgba(52, 199, 89, 0.22);
   border-radius: 2px;

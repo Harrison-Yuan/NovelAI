@@ -241,17 +241,27 @@ function buildWidget(
     // 悄悄进了文档，而且字数、复制、保存全都算它。
     wrap.setAttribute('contenteditable', 'false')
 
+    if (!hunk.old.length && hunk.new.length) {
+        // 纯新增没有红色可看。不写清楚，作者看到的就是"一整块绿 + 该出现的红色不见了"，
+        // 第一反应是红色丢了 —— 而这份改动确实从来没有旧文可对。
+        const kind = document.createElement('div')
+        kind.className = 'proposal-kind'
+        kind.textContent = '新增一段 · 这里原本没有文字'
+        wrap.appendChild(kind)
+    }
+
     if (hunk.new.length) {
         const body = document.createElement('div')
         body.className = 'proposal-new'
-        // 段落数对得上才逐对做字级比对。对不上（AI 把两段并成一段、或插了新段）时
-        // 拿旧文当 base 就是在猜配对，猜错的代价是高亮指着没变的字说"这里变了" ——
-        // 那种情况下宁可整段标出来：整段都是新的，本来就是实话。
-        const paired = hunk.old.length === hunk.new.length
+        // 只有"一段换一段"才做字级比对。段落数不等（AI 把两段并成一段、或插了新段）时
+        // 拿旧文当 base 就是在猜配对，猜错的代价是高亮指着没变的字说"这里变了"；
+        // 那种整段都是新写的，绿底已经说完了，再给每个字加下划线只是一整条绿色横线。
+        const paired = hunk.old.length === hunk.new.length && hunk.old.length > 0
         hunk.new.forEach((para, i) => {
             const p = document.createElement('p')
             p.className = 'proposal-new-para'
-            appendDiffText(p, paired ? hunk.old[i] : '', para)
+            if (paired) appendDiffText(p, hunk.old[i], para)
+            else p.textContent = para
             body.appendChild(p)
         })
         wrap.appendChild(body)

@@ -13,7 +13,7 @@ import { useCallback } from 'react'
 import { Check, ChevronDown, ChevronUp, Loader2, ShieldCheck, Undo2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/stores/editor.store'
-import { countPendingHunks, selectInlineHunks, useProposalStore } from '@/stores/proposal.store'
+import { selectInlineHunks, useProposalStore } from '@/stores/proposal.store'
 import { proposalKey } from '@/components/editor/proposalDecorations'
 import { toast } from '@/stores/toast.store'
 import { useShortcut } from '@/shortcuts/useShortcut'
@@ -48,7 +48,6 @@ export function ProposalInlineBar() {
 
     const hunks = selectInlineHunks(proposals, chapterId)
     const total = hunks.length
-    const conflicts = countPendingHunks(proposals.filter((p) => p.conflict))
     const at = hunks.findIndex((h) => h.key === current)
 
     /**
@@ -59,10 +58,7 @@ export function ProposalInlineBar() {
      * 由按钮自己说出来，而不是等用户发现"撤回怎么没把我刚才那处退掉"。
      */
     const rejectTip =
-        (total === 0
-            ? '这些改动已经对不上当前正文，撤回只是把待审记录清掉，正文一个字都不会变'
-            : `撤回这 ${total} 处未保留的改动，正文一个字都不会变`) +
-        (total > 0 && conflicts > 0 ? `；另外 ${conflicts} 处已失效的一并丢弃` : '') +
+        `撤回这 ${total} 处未保留的改动，正文一个字都不会变` +
         (acceptedHere > 0
             ? `。已保留的 ${acceptedHere} 处已经写进正文，不在撤回范围内 —— ` +
               '要回退请在下方「版本历史」里挑保留前的那一版'
@@ -117,7 +113,10 @@ export function ProposalInlineBar() {
         },
     })
 
-    if (total === 0 && conflicts === 0 && !busyId) return null
+    // 落不了地的改动在这里根本不出现：拉取时后端已把"原话被作者改掉"的那一处摘走
+    // （见 GET /chapter/proposals）。作者不需要知道"改动会失效"这件事，
+    // 更不需要一个按钮去清理自己看不见的东西。
+    if (total === 0 && !busyId) return null
 
     return (
         // 底色刻意不设：外层容器已是 #f5f5f5（NovelEditor 根节点），这一条只是压在
@@ -138,12 +137,6 @@ export function ProposalInlineBar() {
                     AI 改动 <span className="font-mono">{total}</span> 处待审
                 </span>
             </span>
-
-            {conflicts > 0 && (
-                <span className="text-amber-700 dark:text-amber-400" title="这些改动已对不上当前正文：可让 AI 重做，或用右侧的撤回按钮一并丢弃">
-                    {conflicts} 处已失效
-                </span>
-            )}
 
             {acceptedHere > 0 && (
                 // 摆在"待审 N 处"旁边而不是批量按钮旁边：它是状态，不是操作。
@@ -187,32 +180,30 @@ export function ProposalInlineBar() {
             <span className="flex-1" />
 
             {total > 0 && (
-                <button
-                    disabled={!!busyId}
-                    onClick={runBatch('全保留', acceptAll)}
-                    className="flex h-6 items-center gap-1 rounded bg-primary px-2 font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-40"
-                    title={`保留全部 ${total} 处改动（已保留的不在内，它们无需再确认）`}
-                >
-                    <Check className="h-3 w-3" />
-                    全保留
-                </button>
-            )}
-
-            {/* 撤回的门槛比保留宽：失效的那些没有正文可写（全保留对它无用），
-                但待审记录还挂在章上 —— 总得有个地方能把它们清掉。正文里也不会有 ✓/✕
-                画在失效提案上（位置已经对不上了），所以这里是它们唯一的出口。 */}
-            {total + conflicts > 0 && (
-                <button
-                    disabled={!!busyId}
-                    // rejectAll 不吃 reject：单份失败它自己吞掉并继续清，最后 refresh。
-                    // 没清掉的那些会以"还在待审"的形式摆在同一条栏上，不需要再弹一次。
-                    onClick={() => void rejectAll()}
-                    className="flex h-6 items-center gap-1 rounded border border-line-1 px-2 text-ink-secondary transition-colors hover:bg-surface-3 disabled:opacity-40"
-                    title={rejectTip}
-                >
-                    <Undo2 className="h-3 w-3" />
-                    {total > 0 ? `全撤回（${total}）` : `清掉失效（${conflicts}）`}
-                </button>
+                <>
+                    <button
+                        disabled={!!busyId}
+                        onClick={runBatch('全保留', acceptAll)}
+                        className="flex h-6 items-center gap-1 rounded bg-primary px-2 font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-40"
+                        title={`保留全部 ${total} 处改动（已保留的不在内，它们无需再确认）`}
+                    >
+                        <Check className="h-3 w-3" />
+                        全保留
+                    </button>
+                    {/* 两个按钮的射程完全一样：都是这 total 处。落不了地的那一类不会走到
+                        这里 —— 拉取时后端已经摘走了，作者手上没有需要清理的东西。 */}
+                    <button
+                        disabled={!!busyId}
+                        // rejectAll 不吃 reject：单份失败它自己吞掉并继续清，最后 refresh。
+                        // 没清掉的那些会以"还在待审"的形式摆在同一条栏上，不需要再弹一次。
+                        onClick={() => void rejectAll()}
+                        className="flex h-6 items-center gap-1 rounded border border-line-1 px-2 text-ink-secondary transition-colors hover:bg-surface-3 disabled:opacity-40"
+                        title={rejectTip}
+                    >
+                        <Undo2 className="h-3 w-3" />
+                        全撤回（{total}）
+                    </button>
+                </>
             )}
 
             <label

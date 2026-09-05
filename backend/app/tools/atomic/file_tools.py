@@ -944,7 +944,7 @@ _ANCHOR_HINT = "建议使用包含独特标点的 1-2 句短锚点（如某句�
 def _split_paragraphs(content: str) -> list:
     """切分段落（¶N 坐标的唯一来源就是 chapter_text.split_paragraphs）。
 
-    这里只做转发：段号的定义必须与审阅面板展示的 diff 单元同源，两套切法会切出
+    这里只做转发：段号的定义必须与正文内联审阅展示的 diff 单元同源，两套切法会切出
     两套段号 —— 模型按 ¶7 定位、界面却显示成第 6 段，这种错位比直接报错更难发现。
     """
     from app.services.chapter.chapter_text import split_paragraphs

@@ -4,10 +4,13 @@
 user_edit 受编辑器 3 秒防抖驱动（去重窗口 60 秒 ⇒ 每分钟一版），于是十几分钟的
 正常写作就能把某次 pre_write_backup（AI 即将覆盖掉的那份正文，**唯一能撤销那次
 改动的东西**）整批冲掉。把 10 提到 100 也不解决 —— 最频繁的来源照样吃满队列，
-要分开的是淘汰压力，所以改成两档各留各的名额。
+要分开的是淘汰压力，所以改成两档各走各的保留曲线。
+
+手改档后来又从"只留最近 N 版"改成了按时间衰减，理由在这文件最后一个类里。
 """
 
 import json
+import time
 from pathlib import Path
 
 from app.novel_services.data.chapter_version_manager import ChapterVersionManager
@@ -32,6 +35,22 @@ def manifest_versions(project, chapter_id=CID):
     这样它才能用来核对那个方法有没有偷偷改动顺序。"""
     raw = json.loads((versions_dir(project, chapter_id) / "manifest.json").read_text())
     return [v["version"] for v in raw["versions"]]
+
+
+def age_versions(project, day_offsets, chapter_id=CID):
+    """把已有版本按顺序"变旧"：day_offsets[i] 是第 i+1 版距今多少天。
+
+    改的是盘上的 manifest.json，而不是给生产代码开一个注入假时钟的口子 ——
+    判定读的就是这份时间戳，所以这样测出来的东西和线上跑的判据是同一个。
+    快照文件名里那个时间戳（v003_1707801234.md）不动：它是给人看的投影，
+    所有判定都走 meta["timestamp"] 与 meta["file"]。
+    """
+    path = versions_dir(project, chapter_id) / "manifest.json"
+    raw = json.loads(path.read_text())
+    now = time.time()
+    for meta, days in zip(raw["versions"], day_offsets):
+        meta["timestamp"] = int(now - days * 86400)
+    path.write_text(json.dumps(raw), encoding="utf-8")
 
 
 class TestMilestonesAreNotEvictedByTyping:
@@ -116,7 +135,7 @@ class TestTierAssignmentIsFailSafe:
         assert editor_versions == [2, 3]
 
 
-class TestOrderingAndRollbackStillHold:
+class TestOrderingAndSnapshotReadsStillHold:
     def test_version_numbers_stay_globally_monotonic(self, tmp_path):
         """两档共用一个序号空间：read_diff 比的是 version-1，序号不能按档各编一套。"""
         mgr = ChapterVersionManager(tmp_path, max_versions=1, max_milestones=1)
@@ -129,14 +148,21 @@ class TestOrderingAndRollbackStillHold:
         assert numbers == sorted(numbers)
         assert numbers[-1] == 4, "最新版本号等于累计次数，与档位无关"
 
-    def test_rollback_without_version_lands_on_the_previous_snapshot(self, tmp_path):
+    def test_any_surviving_version_reads_back_its_own_content(self, tmp_path):
+        """读哪一版都行，且**不猜**：这里没有"默认上一版"那种便利参数。
+
+        原先有个 rollback(version=None) 取 versions[-2] 当"上一版"。两档保留曲线不同
+        又叠了时间衰减之后，"倒数第二条"完全可能是半年前 AI 改写前的备份 —— 那不是
+        上一版，那是另一次事故。名字撒谎的方法删了，退回动作改由端点用
+        ChapterStore.save_content 落地（见 test_chapter_rollback.py）。
+        """
         mgr = ChapterVersionManager(tmp_path, max_versions=3, max_milestones=3)
         mgr.save_version(CID, "甲\n", source=MILESTONE)
         mgr.save_version(CID, "乙\n", source=EDITOR)
         mgr.save_version(CID, "丙\n", source=MILESTONE)
 
-        assert mgr.rollback(CID) == "乙\n"
-        assert mgr.rollback(CID, version=1) == "甲\n"
+        assert [mgr.get_version_content(CID, n) for n in (1, 2, 3)] == ["甲\n", "乙\n", "丙\n"]
+        assert mgr.get_version_content(CID, 9) is None
 
     def test_a_tight_editor_budget_does_not_borrow_from_the_milestone_tier(self, tmp_path):
         """手改档只留 1 版时，AI 备份一行都不该少 —— 名额不互通是双向的。"""
@@ -153,16 +179,26 @@ class TestOrderingAndRollbackStillHold:
 
 
 class TestDefaultsAreTheDocumentedOnes:
-    def test_default_budget_is_ten_per_tier(self, tmp_path):
+    def test_default_budgets_are_wide_per_tier(self):
+        """默认额度钉在这里，别在代码里飘：手改 80 是衰减之后的总量兜底，里程碑 300 是硬上限。
+
+        旧默认（各 10）撑不住写作的节奏 —— 手改档 60 秒去重 × 10 版只覆盖十几分钟，
+        而"上周那版更好，退回去再改改"是常态需求。
+        """
+        assert ChapterVersionManager.DEFAULT_MAX_VERSIONS == 80
+        assert ChapterVersionManager.DEFAULT_MAX_MILESTONES == 300
+
+    def test_nothing_dies_within_the_last_day(self, tmp_path):
+        """一天以内不衰减、也够不到总量上限：作者正在反复改，每一版都可能是回点。"""
         mgr = ChapterVersionManager(tmp_path)
         for i in range(30):
             mgr.save_version(CID, f"手改{i}\n", source=EDITOR)
             mgr.save_version(CID, f"AI前{i}\n", source=MILESTONE)
 
         versions = mgr.list_versions(CID)
-        assert len(versions) == 20, "默认共 20 版：两档各 10，不是原来的 10 版混池"
-        assert len([v for v in versions if v["source"] == EDITOR]) == 10
-        assert len([v for v in versions if v["source"] == MILESTONE]) == 10
+        assert len(versions) == 60, "全部落在「刚刚」，谁都不该被淘汰"
+        assert len([v for v in versions if v["source"] == EDITOR]) == 30
+        assert len([v for v in versions if v["source"] == MILESTONE]) == 30
 
     def test_manifest_records_both_budgets(self, tmp_path):
         ChapterVersionManager(tmp_path, max_versions=4, max_milestones=7).save_version(
@@ -171,3 +207,77 @@ class TestDefaultsAreTheDocumentedOnes:
         manifest = json.loads((versions_dir(tmp_path) / "manifest.json").read_text())
         assert manifest["max_versions"] == 4
         assert manifest["max_milestones"] == 7
+
+
+class TestEditorTierDecaysByAge:
+    """手改档改成按时间衰减：越旧的时段留得越稀，但任何一段历史都不会整段消失。
+
+    取代的是"只留最近 N 版"。那个窗口在写作场景里几乎没有意义：作者 60 秒一版
+    地敲，10 版只覆盖十几分钟，而他真正会说的是"上周那版更好，退回去再改改"。
+    """
+
+    def test_older_than_a_day_collapses_to_one_per_day(self, tmp_path):
+        mgr = ChapterVersionManager(tmp_path)
+        for i in range(6):
+            mgr.save_version(CID, f"正文 {i}\n", source=EDITOR)
+        age_versions(tmp_path, [1.5, 1.5, 2.5, 2.5, 3.5, 3.5])
+
+        mgr.save_version(CID, "今天这版\n", source=EDITOR)
+
+        # 三个旧日各留当天最后一版（2、4、6），今天这一版另算
+        assert [v["version"] for v in mgr.list_versions(CID)] == [2, 4, 6, 7]
+        assert mgr.get_version_content(CID, 4) == "正文 3\n", "留下的那版还得读得出来"
+
+    def test_older_than_a_week_collapses_to_one_per_week(self, tmp_path):
+        mgr = ChapterVersionManager(tmp_path)
+        for i in range(4):
+            mgr.save_version(CID, f"正文 {i}\n", source=EDITOR)
+        age_versions(tmp_path, [10, 10, 20, 45])
+
+        mgr.save_version(CID, "今天这版\n", source=EDITOR)
+
+        assert [v["version"] for v in mgr.list_versions(CID)] == [2, 3, 4, 5]
+
+    def test_a_months_old_draft_is_still_reachable(self, tmp_path):
+        """衰减的目标不是"丢东西"，是"别把每一版都当成等价的东西留着"。
+
+        断一个月前那天只有一版可退 —— 那一版就是那天最后的形态，作者要退的正是它。
+        """
+        mgr = ChapterVersionManager(tmp_path)
+        for i in range(8):
+            mgr.save_version(CID, f"那天改了第 {i} 稿\n", source=EDITOR)
+        age_versions(tmp_path, [31] * 8)
+
+        mgr.save_version(CID, "今天这版\n", source=EDITOR)
+
+        kept = [v["version"] for v in mgr.list_versions(CID)]
+        assert kept == [8, 9], "同一天（同一周）里只留最后一版，加今天这版"
+        assert mgr.get_version_content(CID, 8) == "那天改了第 7 稿\n"
+
+    def test_milestones_never_decay(self, tmp_path):
+        """AI 改写前的备份放一年也该在：这一档只有硬上限会碰它，不做时间衰减。
+
+        每一份都对应一次具体的、可能毁掉整章的动作；它不像手改那样密集，
+        所以"留稀一点"换来的空间，配不上丢错一次的代价。
+        """
+        mgr = ChapterVersionManager(tmp_path)
+        for i in range(5):
+            mgr.save_version(CID, f"AI 改写前 {i}\n", source=MILESTONE)
+        age_versions(tmp_path, [400, 200, 100, 60, 30])
+
+        mgr.save_version(CID, "今天这版是手改\n", source=EDITOR)
+
+        left = [v for v in mgr.list_versions(CID) if v["source"] == MILESTONE]
+        assert len(left) == 5, "五份 AI 备份一份都不该被时间衰减掉"
+
+    def test_fresh_versions_survive_even_when_old_ones_collapse(self, tmp_path):
+        """衰减只动旧的。今天正在改的那几版绝对不能被归并掉 —— 那是作者手上这稿的退路。"""
+        mgr = ChapterVersionManager(tmp_path)
+        for i in range(4):
+            mgr.save_version(CID, f"旧稿 {i}\n", source=EDITOR)
+        age_versions(tmp_path, [10, 10, 10, 10])
+        for i in range(3):
+            mgr.save_version(CID, f"今天 {i}\n", source=EDITOR)
+
+        kept = [v["version"] for v in mgr.list_versions(CID)]
+        assert kept == [4, 5, 6, 7], "旧的四周并成一版（v4），今天的三版一版不少"

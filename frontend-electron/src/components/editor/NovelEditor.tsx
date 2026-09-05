@@ -190,16 +190,18 @@ export function NovelEditor() {
     editor.registerPlugin(
       createProposalPlugin({
         onAccept: (h) => {
+          // 按 h.id 寻址，不按"这是第几处"：另一处被摘掉之后序号会前移，
+          // 按序号点就会写到作者没点的那一处上去
           useProposalStore
             .getState()
-            .accept(h.proposalId, [h.index])
+            .accept(h.proposalId, [h.id])
             .catch((e) => toast.error(`保留失败：${e?.message || e}`))
         },
         onReject: (h) => {
           // 撤回的是**这一处**未保留的改动，正文一个字不动；整份提案的其余各处继续待审
           useProposalStore
             .getState()
-            .dropHunk(h.proposalId, h.index)
+            .dropHunk(h.proposalId, h.id)
             .catch((e) => toast.error(`撤回失败：${e?.message || e}`))
         },
       })

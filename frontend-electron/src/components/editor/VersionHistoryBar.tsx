@@ -5,6 +5,8 @@
  * - 切换到任意历史版本预览，或回到当前版本
  * - 每一版可看"相对上一版的差异"
  * - 可看"当前正文 vs 某一版"（未成版的改动也是改动，别只比对已成版的）
+ * - **退回这一版**：回撤的出口。退回前系统先把当前稿存一版，所以这一步可逆
+ * - 给某一版写标记与说明：一版只有"时间 + 来源 + 字数"，三天后挑不出要的那版
  * - 没有差异时按后端 reason 说清是哪一种事实，绝不统一显示成"初始版本"
  */
 
@@ -12,13 +14,23 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { projectApi, type VersionDiffResult } from '@/api/project.api'
 import { DiffViewer } from '@/components/editor/DiffViewer'
+import { confirmDialog } from '@/components/ui/feedback'
+import { toast } from '@/stores/toast.store'
 
 interface VersionInfo {
   version: number
   timestamp: string
   source: string
   word_count?: number
+  /** 作者写的标记（tag 的路子）与说明（commit message 的路子）；系统不代填 */
+  label?: string
+  note?: string
 }
+
+// 与后端 ChapterVersionManager.MAX_LABEL_CHARS / MAX_NOTE_CHARS 同值：
+// 超长后端直接 400，这里只是让输入框不把要截掉的字打进作者眼里
+const MAX_LABEL_CHARS = 20
+const MAX_NOTE_CHARS = 200
 
 interface DiffViewState {
   /** 面板标题：说清"谁 vs 谁"。标题写 v3 vs v2 而内容写"初始版本"就是自相矛盾 */
@@ -41,6 +53,12 @@ function diffTitle(res: VersionDiffResult): string {
   return res.from_version !== null ? `${mine} vs v${res.from_version}` : `${mine}（无上一版）`
 }
 
+/** 失败原因：后端的 detail 是给作者看的人话（版本不存在、说明超长），优先用它 */
+function errorText(err: unknown): string {
+  const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+  return detail || '操作失败，请重试'
+}
+
 export function VersionHistoryBar({
   onPreviewContent,
   refreshKey,
@@ -52,6 +70,11 @@ export function VersionHistoryBar({
   const [activeVersion, setActiveVersion] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [diffView, setDiffView] = useState<DiffViewState | null>(null)
+  /** 正在标注的那一版（null = 没有编辑框摊开） */
+  const [editing, setEditing] = useState<{ version: number; label: string; note: string } | null>(
+    null
+  )
+  const [isSavingMeta, setIsSavingMeta] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const diffPanelRef = useRef<HTMLDivElement>(null)
@@ -79,6 +102,7 @@ export function VersionHistoryBar({
     setActiveVersion(null)
     setIsMenuOpen(false)
     setDiffView(null)
+    setEditing(null)
     onPreviewRef.current?.(null)
     loadVersions()
   }, [currentChapter?.id, loadVersions])
@@ -105,6 +129,8 @@ export function VersionHistoryBar({
       ) {
         setIsMenuOpen(false)
         setDiffView(null)
+        // 摊开的标注框跟着菜单一起收：下次打开菜单不该莫名带着上次没保存的半截字
+        setEditing(null)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -187,8 +213,93 @@ export function VersionHistoryBar({
   const handleBackToCurrent = () => {
     setActiveVersion(null)
     setDiffView(null)
+    setEditing(null)
     onPreviewContent?.(null)
     setIsMenuOpen(false)
+  }
+
+  /**
+   * 退回某一版。
+   *
+   * 发请求前必须先把编辑器里未落盘的改动冲出去：后端存的"当前稿"是**磁盘上那份**，
+   * 而编辑器 3 秒才防抖落盘一次。不 flush，作者正在敲的那几句话既进不了保护快照、
+   * 又会在随后的重读里被抹掉 —— 一个号称可逆的操作实际吃掉了字。
+   * 冲不干净（脏标记还在）就直接收手，不带着未落盘的改动往下走。
+   */
+  const handleRollback = async (version: number) => {
+    const chapterId = currentChapter?.id
+    if (!chapterId || isLoading) return
+
+    const target = versions.find((v) => v.version === version)
+    const ok = await confirmDialog({
+      title: `退回 v${version}`,
+      message:
+        `编辑器里的正文会被 v${version}` +
+        `${target ? `（${sourceLabel(target.source).text} · ${formatTime(target.timestamp)}）` : ''}替换。\n\n` +
+        '当前这稿不会丢：退回前系统会先把现在这份存成一版，退错了可以在这里再退回去。',
+      confirmText: '退回这一版',
+    })
+    if (!ok) return
+
+    setIsLoading(true)
+    try {
+      const store = useNovelStore.getState()
+      if (store.dirtyChapterIds[chapterId]) {
+        await store.saveChapterNow(chapterId)
+        if (useNovelStore.getState().dirtyChapterIds[chapterId]) {
+          toast.error('未保存的改动没能落盘，先按 ⌘S 保存再退回')
+          return
+        }
+      }
+
+      const res = await projectApi.rollbackChapter(chapterId, version)
+      if (res.success) {
+        setActiveVersion(null)
+        setDiffView(null)
+        setEditing(null)
+        setIsMenuOpen(false)
+        // 传 null = 退出预览并从磁盘重读：退回后的正文由此进编辑器
+        onPreviewContent?.(null)
+        await loadVersions()
+        toast.success(
+          res.saved_current_version
+            ? `已退回 v${version}，退回前那稿存为 v${res.saved_current_version}`
+            : `已退回 v${version}`
+        )
+      }
+    } catch (err) {
+      console.error('[VersionHistory] 退回失败:', err)
+      toast.error(errorText(err))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleSaveAnnotation = async () => {
+    if (!currentChapter?.id || !editing || isSavingMeta) return
+
+    setIsSavingMeta(true)
+    try {
+      const res = await projectApi.annotateChapterVersion(
+        currentChapter.id,
+        editing.version,
+        { label: editing.label, note: editing.note }
+      )
+      if (res.success) {
+        // 用后端回来的值回写：它才是 strip 之后真正存下来的那份
+        setVersions((prev) =>
+          prev.map((v) =>
+            v.version === editing.version ? { ...v, label: res.label, note: res.note } : v
+          )
+        )
+        setEditing(null)
+      }
+    } catch (err) {
+      console.error('[VersionHistory] 标注版本失败:', err)
+      toast.error(errorText(err))
+    } finally {
+      setIsSavingMeta(false)
+    }
   }
 
   // 格式化时间
@@ -218,7 +329,7 @@ export function VersionHistoryBar({
       pre_edit_backup: { text: 'AI编辑前', color: 'text-purple-500' },
       manual_save: { text: '手动保存', color: 'text-blue-500' },
       user_edit: { text: '自动保存', color: 'text-gray-400' },
-      pre_rollback: { text: '回滚前', color: 'text-amber-500' },
+      pre_rollback: { text: '退回前', color: 'text-amber-500' },
       pre_polish: { text: '润色前', color: 'text-green-500' },
     }
     return labels[source] || { text: source || '未知', color: 'text-gray-400' }
@@ -281,7 +392,7 @@ export function VersionHistoryBar({
       {isMenuOpen && (
         <div
           ref={menuRef}
-          className="absolute bottom-full left-0 z-50 mb-2 w-72 overflow-hidden rounded-lg border border-line-1 bg-surface-1 shadow-apple"
+          className="absolute bottom-full left-0 z-50 mb-2 w-80 overflow-hidden rounded-lg border border-line-1 bg-surface-1 shadow-apple"
           style={{ maxHeight: '360px' }}
         >
           {/* 菜单头部 */}
@@ -338,60 +449,178 @@ export function VersionHistoryBar({
             {/* 历史版本（从新到旧） */}
             {[...versions].reverse().map((v) => {
               const src = sourceLabel(v.source)
+              const active = activeVersion === v.version
               return (
-                <div
-                  key={v.version}
-                  className={`
-                    w-full flex items-center gap-2 px-3 py-2.5 text-[13px] transition-colors
-                    border-b border-line-1 last:border-0
-                    ${activeVersion === v.version ? 'bg-brand/10' : 'hover:bg-surface-2'}
-                  `}
-                >
-                  <button
-                    onClick={() => handleSelectVersion(v.version)}
-                    disabled={isLoading}
-                    className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                <div key={v.version} className="border-b border-line-1 last:border-0">
+                  <div
+                    className={`
+                      flex items-center gap-2 px-3 py-2.5 text-[13px] transition-colors
+                      ${active ? 'bg-brand/10' : 'hover:bg-surface-2'}
+                    `}
                   >
-                    <div
-                      className={`w-2 h-2 rounded-full flex-shrink-0 ${activeVersion === v.version ? 'bg-brand' : 'bg-ink-tertiary/40'}`}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-ink-primary">v{v.version}</span>
-                        <span className={`text-xs ${src.color}`}>{src.text}</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-ink-tertiary">
-                        <span>{formatTime(v.timestamp)}</span>
-                        {v.word_count !== undefined && (
-                          <span>{v.word_count.toLocaleString()} 字</span>
+                    <button
+                      onClick={() => handleSelectVersion(v.version)}
+                      disabled={isLoading}
+                      className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                    >
+                      <div
+                        className={`w-2 h-2 rounded-full flex-shrink-0 ${active ? 'bg-brand' : 'bg-ink-tertiary/40'}`}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-ink-primary flex-shrink-0">
+                            v{v.version}
+                          </span>
+                          <span className={`text-xs flex-shrink-0 ${src.color}`}>{src.text}</span>
+                          {v.label && (
+                            <span
+                              className="truncate rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
+                              title={`标记：${v.label}`}
+                            >
+                              {v.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-ink-tertiary">
+                          <span>{formatTime(v.timestamp)}</span>
+                          {v.word_count !== undefined && (
+                            <span>{v.word_count.toLocaleString()} 字</span>
+                          )}
+                        </div>
+                        {v.note && (
+                          <div className="truncate text-xs text-ink-secondary" title={v.note}>
+                            {v.note}
+                          </div>
                         )}
                       </div>
+                      {active && (
+                        <span className="text-xs text-brand flex-shrink-0">预览中</span>
+                      )}
+                    </button>
+
+                    {/* 三个动作都是图标钮：菜单只有 320px，带文字的按钮会把版本信息挤没 */}
+                    <div className="flex flex-shrink-0 items-center gap-0.5">
+                      <button
+                        onClick={() => handleShowDiff(v.version)}
+                        disabled={isLoading}
+                        title={`查看 v${v.version} 相对 v${v.version - 1} 的差异`}
+                        aria-label={`查看 v${v.version} 的差异`}
+                        className="flex items-center rounded px-1.5 py-1 text-ink-tertiary transition-colors hover:bg-brand/10 hover:text-brand"
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M8 7l-4 5 4 5m8-10l4 5-4 5M13 5l-2 14"
+                          />
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() => handleRollback(v.version)}
+                        disabled={isLoading}
+                        title={`退回 v${v.version}（当前稿会先存一版，不会丢）`}
+                        aria-label={`退回 v${v.version}`}
+                        className="flex items-center rounded px-1.5 py-1 text-ink-tertiary transition-colors hover:bg-amber-500/15 hover:text-amber-600"
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"
+                          />
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() =>
+                          setEditing(
+                            editing?.version === v.version
+                              ? null
+                              : { version: v.version, label: v.label || '', note: v.note || '' }
+                          )
+                        }
+                        disabled={isLoading}
+                        title={v.label || v.note ? '编辑标记与说明' : '给这一版写标记与说明'}
+                        aria-label={`标注 v${v.version}`}
+                        className={`
+                          flex items-center rounded px-1.5 py-1 transition-colors
+                          hover:bg-brand/10 hover:text-brand
+                          ${editing?.version === v.version ? 'bg-brand/10 text-brand' : 'text-ink-tertiary'}
+                        `}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M20.6 13.4L13.4 20.6a2 2 0 0 1-2.8 0l-6.2-6.2a2 2 0 0 1-.6-1.4V5a2 2 0 0 1 2-2h7.4a2 2 0 0 1 1.4.6l6 6a2 2 0 0 1 0 2.8z"
+                          />
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 8h.01" />
+                        </svg>
+                      </button>
                     </div>
-                    {activeVersion === v.version && (
-                      <span className="text-xs text-brand flex-shrink-0">预览中</span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => handleShowDiff(v.version)}
-                    disabled={isLoading}
-                    title={`查看 v${v.version} 相对 v${v.version - 1} 的差异`}
-                    className="flex flex-shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] text-ink-tertiary transition-colors hover:bg-brand/10 hover:text-brand"
-                  >
-                    <svg
-                      className="w-3.5 h-3.5"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M8 7l-4 5 4 5m8-10l4 5-4 5M13 5l-2 14"
+                  </div>
+
+                  {/* 标注编辑：标记是"tag"（定稿/投稿版），说明是"这一版改了什么" */}
+                  {editing?.version === v.version && (
+                    <div className="space-y-1.5 border-t border-line-1 bg-surface-2 px-3 py-2">
+                      <input
+                        value={editing.label}
+                        maxLength={MAX_LABEL_CHARS}
+                        autoFocus
+                        placeholder={`标记（${MAX_LABEL_CHARS} 字内，如「定稿」）`}
+                        onChange={(e) => setEditing({ ...editing, label: e.target.value })}
+                        className="w-full rounded border border-line-1 bg-surface-1 px-2 py-1 text-xs text-ink-primary focus:outline-none focus:ring-1 focus:ring-brand"
                       />
-                    </svg>
-                    差异
-                  </button>
+                      <input
+                        value={editing.note}
+                        maxLength={MAX_NOTE_CHARS}
+                        placeholder={`这一版改了什么（${MAX_NOTE_CHARS} 字内）`}
+                        onChange={(e) => setEditing({ ...editing, note: e.target.value })}
+                        onKeyDown={(e) => {
+                          // IME 组合态按 Enter 是上屏候选词，不该当成"保存"
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            void handleSaveAnnotation()
+                          } else if (e.key === 'Escape') {
+                            setEditing(null)
+                          }
+                        }}
+                        className="w-full rounded border border-line-1 bg-surface-1 px-2 py-1 text-xs text-ink-primary focus:outline-none focus:ring-1 focus:ring-brand"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => setEditing(null)}
+                          className="rounded px-2 py-0.5 text-[11px] text-ink-tertiary transition-colors hover:bg-surface-1"
+                        >
+                          取消
+                        </button>
+                        <button
+                          onClick={handleSaveAnnotation}
+                          disabled={isSavingMeta}
+                          className="rounded bg-brand px-2 py-0.5 text-[11px] text-white transition-opacity disabled:opacity-50"
+                        >
+                          {isSavingMeta ? '保存中…' : '保存'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}

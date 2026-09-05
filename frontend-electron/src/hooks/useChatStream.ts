@@ -213,7 +213,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           } else if (action.type === 'proposal_pending' && action.chapter_id) {
             // AI 交来的不是"已改好的正文"而是"等你点同意的提案"：磁盘没动，
             // 所以这里绝不刷章节列表（那只会重读一份没变的正文），
-            // 只刷审阅面板 —— 面板展开就是这套流程唯一的"改完了"信号。
+            // 只刷审阅状态 —— 正文里长出那几块红绿，就是这套流程唯一的"改完了"信号。
             console.log('[SSE] 📝 待审提案:', action.chapter_id)
             import('@/stores/proposal.store').then(({ useProposalStore }) => {
               void useProposalStore.getState().refresh()

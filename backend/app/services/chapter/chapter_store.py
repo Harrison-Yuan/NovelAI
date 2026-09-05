@@ -137,19 +137,30 @@ class ChapterStore:
         return [self._entry_or_raise(no) for no in chapter_nos]
 
     def save_content(
-        self, chapter_no: int, content: str, force_version: bool = False
+        self,
+        chapter_no: int,
+        content: str,
+        force_version: bool = False,
+        version_source: str = "",
     ) -> ChapterEntry:
         """保存正文。content 是不含 H1 的正文（与 body_of/read 返回的形态一致）。
 
         标题从现有 H1 取回并保留：前端保存正文时不携带标题，
         若这里不保留，一次自动保存就会把标题行抹掉。
+
+        Args:
+            force_version: 覆盖之前一定先存一版（⌘S、采纳提案走这一条）
+            version_source: 显式指定那一版的来源标记，非空即隐含 force_version。
+                给的是"这一版凭什么值得留"的语义：退回某一版之前存下的当前稿标
+                pre_rollback，而不是混进"手动保存"里 —— 作者翻历史时要能认出
+                "我退回之前那一版长什么样"。
         """
         entry = self._entry_or_raise(chapter_no)
         chapter_id = entry.chapter_id
 
         old_text = entry.path.read_text(encoding="utf-8") if entry.path.exists() else ""
         if old_text.strip():
-            self._backup(chapter_id, old_text, force_version)
+            self._backup(chapter_id, old_text, force_version, version_source)
 
         # 标题以现有 H1 为准；老文件没有 H1 时用顺序表算出的兜底名
         title = extract_title(old_text) or entry.title
@@ -200,13 +211,17 @@ class ChapterStore:
 
     # ==================== 版本 ====================
 
-    def _backup(self, chapter_id: str, old_text: str, force_version: bool) -> None:
+    def _backup(
+        self, chapter_id: str, old_text: str, force_version: bool, version_source: str = ""
+    ) -> None:
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
 
         try:
             mgr = ChapterVersionManager(self.project_path)
-            source = "manual_save" if force_version else "user_edit"
-            if force_version or mgr.should_save_version(chapter_id, source):
+            source = version_source or ("manual_save" if force_version else "user_edit")
+            # 显式给了来源就等于"这一版必须留"：调用方知道自己在干什么（AI 覆盖前、
+            # 退回前），不该再被 user_edit 那个 60 秒去重窗口悄悄吞掉。
+            if force_version or version_source or mgr.should_save_version(chapter_id, source):
                 mgr.save_version(
                     chapter_id=chapter_id,
                     content=old_text,
