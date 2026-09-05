@@ -149,7 +149,7 @@ class ChapterStore:
         若这里不保留，一次自动保存就会把标题行抹掉。
 
         Args:
-            force_version: 覆盖之前一定先存一版（⌘S、采纳提案走这一条）
+            force_version: 覆盖之前一定先存一版（⌘S 走这一条）
             version_source: 显式指定那一版的来源标记，非空即隐含 force_version。
                 给的是"这一版凭什么值得留"的语义：退回某一版之前存下的当前稿标
                 pre_rollback，而不是混进"手动保存"里 —— 作者翻历史时要能认出
@@ -179,7 +179,11 @@ class ChapterStore:
         entry = self._entry_or_raise(chapter_no)
 
         old_text = entry.path.read_text(encoding="utf-8")
-        self._backup(entry.chapter_id, old_text, force_version=True)
+        # 改名不动正文，存下来的是"改名前那一版"：它属于里程碑档，不该和作者敲键盘
+        # 产生的快照共用一条衰减曲线（标 manual_save 时它会被当成一次普通手改挤掉）
+        self._backup(
+            entry.chapter_id, old_text, force_version=True, version_source="rename"
+        )
         self._atomic_write(entry.path, replace_title(old_text, title))
 
         target = self.chapters_dir / display_file_name(chapter_no, title)

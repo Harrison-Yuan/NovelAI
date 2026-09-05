@@ -329,15 +329,18 @@ export const projectApi = {
     },
 
     /**
-     * 给某一版写标记与说明（git 的 tag 与 commit message 那两件事）
+     * 给某一版写标记与说明（git 的 tag 与 commit message 那两件事），或钉住 / 解钉它
      *
      * 只传要改的字段：传 '' 是"清空这个字段"，不传是"这个字段不动" —— 两者必须
      * 分得开，否则改标记会顺手把作者写的说明抹掉。至少给一个，否则后端 400。
+     *
+     * pinned 是保护位，与 label 各存各的：解钉必须显式传 false，改名字不会解除保护。
+     * 响应只回 label / note：钉没钉上、还剩几个名额要整张表才算得准，调用方重拉列表。
      */
     annotateChapterVersion: async (
         chapterId: string,
         version: number,
-        patch: { label?: string; note?: string }
+        patch: { label?: string; note?: string; pinned?: boolean }
     ) => {
         const response = await apiClient.put('/api/project/chapter/version-annotate', {
             chapter_id: chapterId,
@@ -345,6 +348,26 @@ export const projectApi = {
             ...patch
         })
         return response.data as { success: boolean; version: number; label: string; note: string }
+    },
+
+    /**
+     * 定稿：把**磁盘上现在这一份**钉成一版，从此不参与任何淘汰
+     *
+     * 后端钉的是读出来的那份正文，所以调用前必须先把编辑器里的脏稿落盘。
+     * reused=true 表示最新一版与当前正文一字不差，只是把它钉上，没有新建快照。
+     * 名额已满 → 409 reason=pinned_limit（后端不会替你丢一个旧的定稿）。
+     */
+    finalizeChapter: async (chapterId: string, label?: string) => {
+        const response = await apiClient.post('/api/project/chapter/finalize', {
+            chapter_id: chapterId,
+            ...(label ? { label } : {})
+        })
+        return response.data as {
+            success: boolean
+            version: number
+            reused: boolean
+            pinned_count: number
+        }
     },
 
     // ==================== 章节改动提案（审阅模式） ====================

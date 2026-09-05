@@ -775,11 +775,15 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
 
 
 class ChapterVersionAnnotateRequest(BaseModel):
-    """给某一版写作者自己的标记与说明。None = 这个字段不动，"" = 清空。"""
+    """给某一版写作者自己的标记与说明，或者钉住 / 解钉它。
+
+    None = 这个字段不动，"" = 清空。pinned 没有"不动"以外的第三种：True 钉、False 解钉。
+    """
     chapter_id: str
     version: int
     label: Optional[str] = None
     note: Optional[str] = None
+    pinned: Optional[bool] = None
 
 
 @router.put("/chapter/version-annotate")
@@ -793,22 +797,35 @@ async def put_chapter_version_annotate(request: ChapterVersionAnnotateRequest):
     **只有作者能写这两个字段**，系统一律不代填 —— 来源标签已经说明这一版是谁产生的，
     再让机器编一句"改动说明"只会造出像是人写的假话。
 
+    pinned 也走这里：钉住 = 把这一版交给"事后认领"（作者翻历史时才发现某版值得留），
+    而**解钉只有这里能做** —— 定稿接口只管钉、不管解，取消定稿必须是一次明确的
+    pinned=false，不能靠"把名字改了"顺手解除保护（见 annotate 的 docstring）。
+
     Returns:
-        {"success","version","label","note"}；版本不存在 → 404；超长 / 什么都没给 → 400。
+        {"success","version","label","note"}；版本不存在 → 404；
+        超长 / 什么都没给 → 400；钉住数已满 → 409 reason=pinned_limit。
+        钉没钉上不必回给前端：定稿序号与名额要整表才算得准，前端本来就是重拉一次列表。
     """
+    # 在 try 之前导入：except 子句里要用 PinnedLimitReached 这个名字，
+    # 而 except 求值时函数内的局部名可能还没绑定（异常发生在 import 之前）→ UnboundLocalError
+    from app.novel_services.data.chapter_version_manager import (
+        ChapterVersionManager,
+        PinnedLimitReached,
+    )
+
     try:
         project_path = _require_project_path()
         _chapter_no_or_400(request.chapter_id)
 
-        if request.label is None and request.note is None:
+        if request.label is None and request.note is None and request.pinned is None:
             raise HTTPException(
-                status_code=400, detail="label 与 note 至少要给一个（都不给就是没有要改的东西）"
+                status_code=400,
+                detail="label / note / pinned 至少要给一个（都不给就是没有要改的东西）",
             )
 
-        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-
         meta = ChapterVersionManager(project_path).annotate(
-            request.chapter_id, request.version, request.label, request.note
+            request.chapter_id, request.version, request.label, request.note,
+            request.pinned,
         )
         if meta is None:
             raise HTTPException(status_code=404, detail=f"版本 v{request.version} 不存在")
@@ -822,11 +839,82 @@ async def put_chapter_version_annotate(request: ChapterVersionAnnotateRequest):
 
     except HTTPException:
         raise
+    except PinnedLimitReached as e:
+        raise HTTPException(status_code=409, detail={
+            "reason": "pinned_limit",
+            "limit": e.limit,
+            "message": f"这一章已经定了 {e.limit} 稿，先到版本历史里取消一个再定",
+        })
     except ValueError as e:
         # 长度不合法是调用方的错，原话回过去比默默截断有用
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"标注版本失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ChapterFinalizeRequest(BaseModel):
+    """定稿：把现在这一版钉住。label 可空 —— 空着就叫"定稿 #N"，系统不代填。"""
+    chapter_id: str
+    label: Optional[str] = None
+
+
+@router.post("/chapter/finalize")
+async def post_chapter_finalize(request: ChapterFinalizeRequest):
+    """作者点头："这一版我认了，别把它弄丢。"
+
+    与"保存"的区别就是钉住与否：保存只是写盘，快照仍会随时间衰减、被后来的改动挤出
+    名额；定稿把这一版从两条淘汰曲线里整个摘出来（见 _evict）。没有这一步，
+    "上个月那版才是对的"迟早会退无可退 —— 手动保存那一档只留最近 80 版、旧的按周收敛。
+
+    **钉的是磁盘上现在这一份**，不是编辑器里那份：前端调这个接口之前必须先保存
+    （和退回一样，脏稿不冲干净就不该定稿，否则定的是作者没看过的东西）。
+    也不走 save_content —— 那条路存的是"被覆盖掉的上一稿"，定稿要保的是当前稿。
+
+    Returns:
+        {"success","version","reused","pinned_count"}
+        reused=True 表示最新一版和当前正文一字不差，只把它钉上、没有新建快照。
+        本章没有正文 → 400；钉住数已达上限 → 409 reason=pinned_limit；标记超长 → 400。
+    """
+    # 同 annotate：except 子句要读这个名字，必须在 try 之前完成导入
+    from app.novel_services.data.chapter_version_manager import (
+        ChapterVersionManager,
+        PinnedLimitReached,
+    )
+
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_text import body_of
+
+        text = chapter_utils.read_chapter(project_path, chapter_no)
+        if not text or not body_of(text).strip():
+            raise HTTPException(status_code=400, detail="这一章还没有正文，没有可定稿的内容")
+
+        result = ChapterVersionManager(project_path).finalize(
+            request.chapter_id, text, (request.label or "").strip()
+        )
+        logger.info(
+            f"📌 定稿 {request.chapter_id} -> v{result['version']}"
+            f"（{'复用已有快照' if result['reused'] else '新建快照'}，"
+            f"本章共 {result['pinned_count']} 个定稿）"
+        )
+        return {"success": True, **result}
+
+    except HTTPException:
+        raise
+    except PinnedLimitReached as e:
+        raise HTTPException(status_code=409, detail={
+            "reason": "pinned_limit",
+            "limit": e.limit,
+            "message": f"这一章已经定了 {e.limit} 稿，先到版本历史里取消一个再定",
+        })
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"定稿失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1081,7 +1169,12 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
                 "message": "这一处的原文已被改动，无法定位。请重新审阅后再采纳。",
             })
 
-        entry = _store(project_path).save_content(chapter_no, new_body, force_version=True)
+        # 标 pre_accept 而不是笼统的"手动保存"：这一版是"AI 要改掉之前的原稿"，
+        # 它是唯一能撤销这次采纳的东西，必须留在里程碑档（不随时间衰减），
+        # 也不能混在 ⌘S 那一堆里让作者翻历史时认不出来。
+        entry = _store(project_path).save_content(
+            chapter_no, new_body, force_version=True, version_source="pre_accept"
+        )
 
         # 只采纳了一部分 → 剩下的继续挂在同一份提案上等用户，不能顺手作废。
         # 采纳全部（或省略 hunk_ids）才是"这份提案处理完了"。

@@ -3,7 +3,7 @@
 
 职责：
 - 快照分两档、各用各的保留曲线（作者手改 = 时间衰减；AI 改写前 = 只做溢出淘汰）
-- 支持保存版本、给版本写标记与说明、列出版本、读取指定版本内容
+- 支持保存版本、给版本写标记与说明、把某一版钉住（定稿）、列出版本、读取指定版本内容
   （**把某一版写回正文**这件事不在这里：那是一次保存，得走 ChapterStore.save_content，
     本模块只负责"那一版存在、读得出来"）
 - 存储路径通过 StorageConfig.get_chapter_versions_dir() 统一管理
@@ -34,6 +34,20 @@ logger = get_logger(__name__)
 _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 
 
+class PinnedLimitReached(Exception):
+    """这一章钉住（定稿）的版本已经到上限。
+
+    单独一个类型，是为了让接口能原样回一句人话（"本章已有 30 个定稿，先取消一个"），
+    而不是把它混进 ValueError 里靠字符串猜。调用方**必须**把它回给用户 —— 静默不钉
+    等于告诉作者"你定稿了"而实际上没有。
+    """
+
+    def __init__(self, chapter_id: str, limit: int):
+        self.chapter_id = chapter_id
+        self.limit = limit
+        super().__init__(f"{chapter_id} 已钉住 {limit} 个版本，无法再定稿")
+
+
 class ChapterVersionManager:
     """章节版本历史管理器 —— 作者的"退得回去"
 
@@ -46,6 +60,9 @@ class ChapterVersionManager:
     （user_edit 六十秒一版）就能把某次 AI 整章改写前的快照冲掉 —— 而那一版恰恰是
     **唯一能撤销那次改动的东西**。名额混在一起时，最频繁的来源必然挤掉最值钱的来源；
     把 10 提到 100 也只是把这个过程拉长，要分开的是淘汰压力本身。
+
+    除此之外还有一层**钉住（定稿）**：作者点过"定稿"的那些版本完全不进上面两条曲线，
+    每章最多 PINNED_MAX 个，到顶是拒绝新增而不是挤掉旧的（见 _require_pinned_room）。
 
     为什么手改档不能像过去那样"只留最近 10 版"：写小说的改稿周期是按天、按周算的 ——
     "上周那版更好，退回去再改改"是常态需求，而 10 版 × 60 秒去重 ≈ 只覆盖十几分钟。
@@ -64,6 +81,10 @@ class ChapterVersionManager:
     # 作者给一版写的标记与说明的长度上限（见 annotate）
     MAX_LABEL_CHARS = 20
     MAX_NOTE_CHARS = 200
+    # 每章允许钉住（定稿）多少个版本。到顶是**拒绝并说明**，绝不自动丢一个 ——
+    # 静默丢定稿等于骗作者"我替你保护过了"，那是这套机制里唯一不可原谅的失败。
+    # 一章连载不会定稿三十次；30 × 整份正文（数 KB）≈ 每章 <200KB。
+    PINNED_MAX = 30
     MANIFEST_FILE = "manifest.json"
 
     def __init__(
@@ -84,17 +105,37 @@ class ChapterVersionManager:
     
     # ==================== 核心接口 ====================
     
-    def save_version(self, chapter_id: str, content: str, source: str = "") -> dict:
+    def save_version(
+        self,
+        chapter_id: str,
+        content: str,
+        source: str = "",
+        pinned: bool = False,
+    ) -> dict:
         """保存当前内容为新版本
-        
+
         Args:
             chapter_id: 规范章节标识，如 "chapter_00202"
             content: 章节**整份文件**内容（含 H1 标题行）
-            source: 来源标记，实际取值只有 manual_save / user_edit（保存路径）与
-                    pre_write_backup / pre_edit_backup（AI 改写前）
-            
+            source: 为什么留这一版。全部取值（档位由 _tier_of 判，不在 _EDITOR_SOURCES
+                里的一律算里程碑档、不随时间衰减）：
+
+                  user_edit         编辑器 3 秒防抖自动保存      手改档
+                  manual_save       ⌘S 手动保存                  手改档
+                  rename            改标题之前那一版              里程碑
+                  pre_write_backup  AI 整章重写要覆盖掉的那一版   里程碑
+                  pre_edit_backup   AI 局部改写要覆盖掉的那一版   里程碑
+                  pre_accept        采纳 AI 改动之前那一版        里程碑
+                  pre_rollback      退回某一版之前手上的那一版    里程碑
+                  finalized         作者定稿                      里程碑
+
+                留空 = 未知来源，按里程碑处理（宁可多占一个不衰减的名额，也不能让
+                一个新写盘入口的快照被作者的键盘挤掉 —— 见 _tier_of）。
+            pinned: 钉住这一版（定稿）。钉住的**不参与任何淘汰**，见 _evict。
+
         Returns:
-            版本信息 dict: {"version": 3, "timestamp": 1707801234, "file": "v003_xxx.md"}
+            版本信息 dict: {"version": 3, "timestamp": 1707801234, "file": "v003_xxx.md",
+            "source":..., "word_count":...}；pinned 为真时多一个 "pinned": True。
         """
         chapter_dir = self._chapter_dir(chapter_id)
         chapter_dir.mkdir(parents=True, exist_ok=True)
@@ -103,6 +144,10 @@ class ChapterVersionManager:
         # 计算新版本号
         existing_versions = manifest.get("versions", [])
         new_version = (existing_versions[-1]["version"] + 1) if existing_versions else 1
+
+        # 名额在**动盘之前**检查：钉不住却已经把快照写出来，会留下一版"看着像定稿"的孤儿
+        if pinned:
+            self._require_pinned_room(chapter_id, existing_versions)
         
         # 生成版本文件
         timestamp = int(time.time())
@@ -121,6 +166,10 @@ class ChapterVersionManager:
             "word_count": count_words(content),
             "file": version_file,
         }
+        # 只在为真时写这个键：给每一条快照都补一个 "pinned": false 是纯噪声，
+        # 也让旧 manifest 无需迁移（读侧一律用 meta.get("pinned")）
+        if pinned:
+            version_info["pinned"] = True
 
         # 更新 manifest
         existing_versions.append(version_info)
@@ -140,20 +189,78 @@ class ChapterVersionManager:
         )
         
         return version_info
-    
+
+    def finalize(self, chapter_id: str, content: str, label: str = "") -> Dict:
+        """把"此刻这一份正文"钉成定稿。
+
+        Args:
+            chapter_id: 规范章节标识
+            content: 章节**整份文件**内容（含 H1），由调用方从盘上读
+            label: 作者给的标记（"投稿版"）。留空 = 不写，前端按钉住序号显示"定稿 #N"
+
+        Returns:
+            {"version": int, "reused": bool, "pinned_count": int}
+            reused=True 表示没有新建快照，只是把已有的最新一版钉住了。
+
+        为什么**不走 ChapterStore.save_content**：那条路的 `_backup` 存的是
+        "被这次写入覆盖掉的旧文本"，而定稿要保的恰恰是"现在这一份"。走 save_content
+        等于把定稿钉在上一稿上 —— 差一版，且看不出来。
+
+        为什么先跟最新一版比：作者刚刚 ⌘S 过、或防抖刚存过版，这一版正文盘上已经有了。
+        再存一份一字不差的快照并钉住，会用掉两个名额装同一份正文，还让"定稿 #N"的序号
+        凭空跳一号。逐字相同（比整份文件，不比正文哈希 —— 口径与 read_diff 一致）就只钉。
+
+        一个副作用要知道（真数据实测）：新建那一版会照常触发一次淘汰，所以定稿这一下
+        可能顺手把**没被钉住的**旧快照归并掉。它保护的是"这一版"，不是"整条历史" ——
+        想让哪一版永远留着，就去钉它（版本列表里那一行的钉住钮）。
+        """
+        clean_label = self._clean_label(label)
+        manifest = self._load_manifest(chapter_id)
+        versions = manifest.get("versions", [])
+        latest = versions[-1] if versions else None
+
+        if latest is not None and self._read_version_file(chapter_id, latest) == content:
+            if not latest.get("pinned"):
+                self._require_pinned_room(chapter_id, versions)
+                latest["pinned"] = True
+            if clean_label:
+                latest["label"] = clean_label
+            self._save_manifest(chapter_id, manifest)
+            return {
+                "version": latest["version"],
+                "reused": True,
+                "pinned_count": self._count_pinned(versions),
+            }
+
+        meta = self.save_version(chapter_id, content, source="finalized", pinned=True)
+        if clean_label:
+            self.annotate(chapter_id, meta["version"], label=clean_label)
+        return {
+            "version": meta["version"],
+            "reused": False,
+            "pinned_count": self.pinned_count(chapter_id),
+        }
+
     def annotate(
         self,
         chapter_id: str,
         version: int,
         label: Optional[str] = None,
         note: Optional[str] = None,
+        pinned: Optional[bool] = None,
     ) -> Optional[Dict]:
-        """给某一版写上作者给的标记与说明。传 None 表示这个字段不动，传 "" 表示清空。
+        """给某一版写作者给的标记与说明，或者钉住 / 解钉它。
+
+        传 None 表示这个字段不动，传 "" 表示清空（pinned 没有"不动"以外的第三种）。
 
         为什么要这两个字段：一版只有"时间 + 来源 + 字数"，作者三天后回来看到的是
         二十行"自动保存 14:32 3,102 字"，哪一版是"把人物动机改对了的那版"毫无线索。
         git 用 commit message 解决，这里用 label（"定稿"/"投稿版"，tag 的路子）
         加 note（这一版改了什么）解决。
+
+        为什么 pinned 不复用 label：label 是自由文本，钉住是"这一版不许被淘汰"。
+        把定稿做成"label 非空"，等于让保护挂在一个可有可无的字符串上 —— 作者改个名字
+        顺手就把保护解除了，而且不会察觉。两者各自独立、各自可空。
 
         **系统一律不代填**：来源标签已经说明这一版是谁产生的，再让机器编一句"改动说明"
         只会造出一堆像是作者写的假话。所以 save_version 不写这两个键，只有作者能写。
@@ -164,11 +271,11 @@ class ChapterVersionManager:
         Raises:
             ValueError: 标记或说明超长 —— 超长的东西在列表里会被截成看不懂的半截，
                         不如当场拒掉。
+            PinnedLimitReached: 要把这一版钉住，但本章钉住的版本已达 PINNED_MAX。
+                                解钉永远允许，不受这个限制。
         """
-        if label is not None and len(label.strip()) > self.MAX_LABEL_CHARS:
-            raise ValueError(
-                f"标记最长 {self.MAX_LABEL_CHARS} 个字，当前 {len(label.strip())} 个"
-            )
+        if label is not None:
+            label = self._clean_label(label)
         if note is not None and len(note.strip()) > self.MAX_NOTE_CHARS:
             raise ValueError(
                 f"说明最长 {self.MAX_NOTE_CHARS} 个字，当前 {len(note.strip())} 个"
@@ -182,12 +289,21 @@ class ChapterVersionManager:
             return None
 
         if label is not None:
-            target["label"] = label.strip()
+            target["label"] = label
         if note is not None:
             target["note"] = note.strip()
+        if pinned is not None:
+            if pinned:
+                # 已经钉着的不占新名额（作者可能只是顺手又点了保存标记）；解钉永不限制
+                if not target.get("pinned"):
+                    self._require_pinned_room(chapter_id, manifest.get("versions", []))
+                target["pinned"] = True
+            else:
+                # 不留 "pinned": false —— 与 save_version 同规矩，读侧一律 .get("pinned")
+                target.pop("pinned", None)
         self._save_manifest(chapter_id, manifest)
         return target
-    
+
     def list_versions(self, chapter_id: str) -> list:
         """列出某章节所有版本元数据
         
@@ -313,6 +429,10 @@ class ChapterVersionManager:
         """获取版本总数"""
         manifest = self._load_manifest(chapter_id)
         return len(manifest.get("versions", []))
+
+    def pinned_count(self, chapter_id: str) -> int:
+        """这一章钉住（定稿）了多少版 —— 用来显示"定稿 N"和还剩几个名额"""
+        return self._count_pinned(self._load_manifest(chapter_id).get("versions", []))
     
     # 去重窗口（秒）：只有落在窗口里的 source 会被跳过，其余一律立即备份。
     # 为什么只有 user_edit 需要窗口：编辑器每 3 秒防抖落盘一次，不去重就会攒出一堆
@@ -350,6 +470,29 @@ class ChapterVersionManager:
         return True
     
     # ==================== 内部方法 ====================
+
+    def _clean_label(self, label: str) -> str:
+        """去空白 + 长度把关（annotate 与 finalize 共用一条规则，别写两遍）"""
+        stripped = (label or "").strip()
+        if len(stripped) > self.MAX_LABEL_CHARS:
+            raise ValueError(
+                f"标记最长 {self.MAX_LABEL_CHARS} 个字，当前 {len(stripped)} 个"
+            )
+        return stripped
+
+    def _count_pinned(self, versions: list) -> int:
+        return sum(1 for meta in versions if meta.get("pinned"))
+
+    def _require_pinned_room(self, chapter_id: str, versions: list) -> None:
+        """钉新版前查名额。到顶就抛，**不自动解钉任何一个**。
+
+        为什么宁可报错也不"丢最旧那个定稿"：定稿的全部意义是"作者说这一版不许丢"。
+        悄悄替他丢一版，他三天后回来找不到，会以为这套东西不可信 —— 而这一次他是对的。
+        30 个名额写在这里，是让人看得见边界的。
+        """
+        used = self._count_pinned(versions)
+        if used >= self.PINNED_MAX:
+            raise PinnedLimitReached(chapter_id, self.PINNED_MAX)
 
     def _tier_of(self, source: str) -> str:
         """这一版快照归哪一档。
@@ -406,14 +549,19 @@ class ChapterVersionManager:
         两档各走各的：手改档按时间衰减（见 _decay_doomed），里程碑档只在超过硬上限时
         从最旧开始丢 —— 它不做衰减，因为每一份都对应一次可能毁掉整章的动作。
 
+        **钉住的版本（定稿）完全不进这两条曲线**。它们各自有上限（PINNED_MAX），到顶是
+        在写入侧拒绝，而不是在这里挤掉谁。
+
         Args:
             versions: 已按版本号升序的元数据列表（含刚追加的那一版）
             now: 判定"多久以前"的基准时刻。默认当前时间；测试里注入才能造出
                  "上周那版该不该被丢"这种场景，而不必真等一周。
         """
         now = time.time() if now is None else now
+        # 先挑掉钉住的：衰减看的是来源与时间，它不知道"作者说过这版不许丢"这件事
+        candidates = [m for m in versions if not m.get("pinned")]
         by_tier: Dict[str, list] = {"editor": [], "milestone": []}
-        for meta in versions:  # 升序，所以每档列表的头部就是本档最旧
+        for meta in candidates:  # 升序，所以每档列表的头部就是本档最旧
             by_tier[self._tier_of(meta["source"])].append(meta)
 
         doomed = self._decay_doomed(by_tier["editor"], now)

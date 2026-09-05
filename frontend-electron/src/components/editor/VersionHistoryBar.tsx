@@ -6,6 +6,7 @@
  * - 每一版可看"相对上一版的差异"
  * - 可看"当前正文 vs 某一版"（未成版的改动也是改动，别只比对已成版的）
  * - **退回这一版**：回撤的出口。退回前系统先把当前稿存一版，所以这一步可逆
+ * - **定稿**：把现在这一版钉住，从此不参与任何淘汰（列表可按「定稿 / 全部」分层看）
  * - 给某一版写标记与说明：一版只有"时间 + 来源 + 字数"，三天后挑不出要的那版
  * - 没有差异时按后端 reason 说清是哪一种事实，绝不统一显示成"初始版本"
  */
@@ -25,12 +26,14 @@ interface VersionInfo {
   /** 作者写的标记（tag 的路子）与说明（commit message 的路子）；系统不代填 */
   label?: string
   note?: string
+  /** 保护位（定稿）。与 label 各存各的：改名字不会解除保护 */
+  pinned?: boolean
 }
 
-// 与后端 ChapterVersionManager.MAX_LABEL_CHARS / MAX_NOTE_CHARS 同值：
-// 超长后端直接 400，这里只是让输入框不把要截掉的字打进作者眼里
+// 与后端 ChapterVersionManager.MAX_LABEL_CHARS / MAX_NOTE_CHARS / PINNED_MAX 同值
 const MAX_LABEL_CHARS = 20
 const MAX_NOTE_CHARS = 200
+const PINNED_MAX = 30
 
 interface DiffViewState {
   /** 面板标题：说清"谁 vs 谁"。标题写 v3 vs v2 而内容写"初始版本"就是自相矛盾 */
@@ -53,10 +56,13 @@ function diffTitle(res: VersionDiffResult): string {
   return res.from_version !== null ? `${mine} vs v${res.from_version}` : `${mine}（无上一版）`
 }
 
-/** 失败原因：后端的 detail 是给作者看的人话（版本不存在、说明超长），优先用它 */
+/** 失败原因：后端的 detail 是给作者看的人话（版本不存在、说明超长），优先用它。
+ *  结构化 detail（如 pinned_limit）带 message 字段，读它而不是读整个对象 */
 function errorText(err: unknown): string {
-  const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-  return detail || '操作失败，请重试'
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  const message = (detail as { message?: string } | undefined)?.message
+  return message || '操作失败，请重试'
 }
 
 export function VersionHistoryBar({
@@ -75,6 +81,12 @@ export function VersionHistoryBar({
     null
   )
   const [isSavingMeta, setIsSavingMeta] = useState(false)
+  /** 定稿的命名框（null = 没摊开）。留空 = 不写标记，列表里显示派生的「定稿 #N」 */
+  const [finalizing, setFinalizing] = useState(false)
+  const [finalLabel, setFinalLabel] = useState('')
+  const [isFinalizing, setIsFinalizing] = useState(false)
+  /** 列表分层：true = 只看定稿 */
+  const [onlyPinned, setOnlyPinned] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const diffPanelRef = useRef<HTMLDivElement>(null)
@@ -103,6 +115,9 @@ export function VersionHistoryBar({
     setIsMenuOpen(false)
     setDiffView(null)
     setEditing(null)
+    setFinalizing(false)
+    setFinalLabel('')
+    setOnlyPinned(false)
     onPreviewRef.current?.(null)
     loadVersions()
   }, [currentChapter?.id, loadVersions])
@@ -129,8 +144,9 @@ export function VersionHistoryBar({
       ) {
         setIsMenuOpen(false)
         setDiffView(null)
-        // 摊开的标注框跟着菜单一起收：下次打开菜单不该莫名带着上次没保存的半截字
+        // 摊开的标注框、定稿框跟着菜单一起收：下次打开不该莫名带着上次没提交的半截字
         setEditing(null)
+        setFinalizing(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -219,12 +235,24 @@ export function VersionHistoryBar({
   }
 
   /**
+   * 把编辑器里未落盘的改动冲干净。
+   *
+   * 后端读的永远是**磁盘上那份**：不 flush，作者正在敲的那几句话既进不了快照、
+   * 又会在随后的重读里被抹掉。返回 false = 没冲干净，调用方必须收手，
+   * 不能带着未落盘的改动去退回或定稿（那是要落盘的动作，不是预览）。
+   */
+  const flushDraft = useCallback(async (chapterId: string) => {
+    const store = useNovelStore.getState()
+    if (!store.dirtyChapterIds[chapterId]) return true
+    await store.saveChapterNow(chapterId)
+    return !useNovelStore.getState().dirtyChapterIds[chapterId]
+  }, [])
+
+  /**
    * 退回某一版。
    *
    * 发请求前必须先把编辑器里未落盘的改动冲出去：后端存的"当前稿"是**磁盘上那份**，
-   * 而编辑器 3 秒才防抖落盘一次。不 flush，作者正在敲的那几句话既进不了保护快照、
-   * 又会在随后的重读里被抹掉 —— 一个号称可逆的操作实际吃掉了字。
-   * 冲不干净（脏标记还在）就直接收手，不带着未落盘的改动往下走。
+   * 而编辑器 3 秒才防抖落盘一次。冲不干净就直接收手，不带着未落盘的改动往下走。
    */
   const handleRollback = async (version: number) => {
     const chapterId = currentChapter?.id
@@ -243,13 +271,9 @@ export function VersionHistoryBar({
 
     setIsLoading(true)
     try {
-      const store = useNovelStore.getState()
-      if (store.dirtyChapterIds[chapterId]) {
-        await store.saveChapterNow(chapterId)
-        if (useNovelStore.getState().dirtyChapterIds[chapterId]) {
-          toast.error('未保存的改动没能落盘，先按 ⌘S 保存再退回')
-          return
-        }
+      if (!(await flushDraft(chapterId))) {
+        toast.error('未保存的改动没能落盘，先按 ⌘S 保存再退回')
+        return
       }
 
       const res = await projectApi.rollbackChapter(chapterId, version)
@@ -302,6 +326,98 @@ export function VersionHistoryBar({
     }
   }
 
+  /**
+   * 定稿：把现在这一版钉住。
+   *
+   * 与"保存"的区别只在淘汰：保存下来的快照照样会随时间衰减、被后来的改动挤出名额，
+   * 钉住的那一版则完全不参与淘汰。所以这一步是给"上个月那版才是对的"留一张长期票。
+   * 必须先 flush —— 后端钉的是磁盘上那份，带着未落盘的改动定稿，定的就不是作者
+   * 眼前这一版。名额满了后端会 409（它不会替作者丢一个旧的定稿）。
+   */
+  const handleFinalize = async () => {
+    const chapterId = currentChapter?.id
+    if (!chapterId || isFinalizing) return
+
+    setIsFinalizing(true)
+    try {
+      if (!(await flushDraft(chapterId))) {
+        toast.error('未保存的改动没能落盘，先按 ⌘S 保存再定稿')
+        return
+      }
+      const res = await projectApi.finalizeChapter(chapterId, finalLabel.trim())
+      if (res.success) {
+        setFinalizing(false)
+        setFinalLabel('')
+        await loadVersions()
+        toast.success(
+          res.reused
+            ? `已定稿 v${res.version}（与刚保存的那版相同，没有重复留档）`
+            : `已定稿 v${res.version}，这一版不会被淘汰`
+        )
+      }
+    } catch (err) {
+      console.error('[VersionHistory] 定稿失败:', err)
+      toast.error(errorText(err))
+      // 走到这里之前已经先落过盘（可能因此多了一版），失败也要让列表回到真相上
+      await loadVersions()
+    } finally {
+      setIsFinalizing(false)
+    }
+  }
+
+  /** 解钉：取消保护是一个"会让某一版重新可能消失"的动作，必须二次确认 */
+  const handleUnpin = async (version: number) => {
+    if (!currentChapter?.id || isLoading) return
+    const ok = await confirmDialog({
+      title: `取消 v${version} 的定稿`,
+      message:
+        '取消之后这一版重新参与淘汰：作者继续改稿、AI 继续改写，它迟早会从历史里消失。\n\n' +
+        '（只是取消保护，那一版的正文和作者写的标记都不动。）',
+      confirmText: '取消定稿',
+    })
+    if (!ok) return
+
+    setIsLoading(true)
+    try {
+      const res = await projectApi.annotateChapterVersion(currentChapter.id, version, {
+        pinned: false,
+      })
+      if (res.success) {
+        await loadVersions()
+        toast.success(`已取消 v${version} 的定稿`)
+      }
+    } catch (err) {
+      console.error('[VersionHistory] 取消定稿失败:', err)
+      toast.error(errorText(err))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  /** 事后认领：在历史列表里把某一版直接钉住（与「定稿」同一件事，只是对象是旧版） */
+  const handlePin = async (version: number) => {
+    if (!currentChapter?.id || isLoading) return
+
+    setIsLoading(true)
+    try {
+      const res = await projectApi.annotateChapterVersion(currentChapter.id, version, {
+        pinned: true,
+      })
+      if (res.success) {
+        await loadVersions()
+        toast.success(`v${version} 已定稿，这一版不会被淘汰`)
+      }
+    } catch (err) {
+      console.error('[VersionHistory] 定稿失败:', err)
+      toast.error(errorText(err))
+      // 失败很可能是这一版刚刚被淘汰（定稿那次写入自己就会触发衰减）：
+      // 不刷新的话，列表会一直摆着一行点不动的旧数据
+      await loadVersions()
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   // 格式化时间
   const formatTime = (timestamp: string) => {
     try {
@@ -327,16 +443,32 @@ export function VersionHistoryBar({
     const labels: Record<string, { text: string; color: string }> = {
       pre_write_backup: { text: 'AI写入前', color: 'text-purple-500' },
       pre_edit_backup: { text: 'AI编辑前', color: 'text-purple-500' },
+      pre_accept: { text: '采纳AI前', color: 'text-purple-500' },
       manual_save: { text: '手动保存', color: 'text-blue-500' },
       user_edit: { text: '自动保存', color: 'text-gray-400' },
+      rename: { text: '改名前', color: 'text-cyan-600' },
       pre_rollback: { text: '退回前', color: 'text-amber-500' },
       pre_polish: { text: '润色前', color: 'text-green-500' },
+      finalized: { text: '定稿', color: 'text-emerald-600' },
     }
     return labels[source] || { text: source || '未知', color: 'text-gray-400' }
   }
 
   const latestVersion = versions.length ? versions[versions.length - 1].version : null
   const hasVersions = versions.length > 0
+  /** 钉住的版本按版本号升序 —— 「定稿 #N」的 N 由这里推导，不落盘（派生值不存第二份事实） */
+  const pinnedVersions = versions.filter((v) => v.pinned)
+  const finalizedCount = pinnedVersions.length
+  const finalNameOf = (version: number) => {
+    const idx = pinnedVersions.findIndex((v) => v.version === version)
+    return idx < 0 ? '' : `定稿 #${idx + 1}`
+  }
+  /** 最后一个定稿之后又改了几版 —— 提醒"你手上的稿子已经不是定稿那一版了"，弱提示不是拦路 */
+  const lastPinned = finalizedCount ? pinnedVersions[finalizedCount - 1].version : null
+  const editsAfterFinal =
+    lastPinned === null ? 0 : versions.filter((v) => v.version > lastPinned).length
+  // 最后一个定稿被解掉时自动退回"全部版本"，不许出现一片空白
+  const shownVersions = onlyPinned && pinnedVersions.length ? pinnedVersions : versions
 
   return (
     <div className="relative">
@@ -344,7 +476,7 @@ export function VersionHistoryBar({
       <button
         ref={btnRef}
         onClick={() => setIsMenuOpen(!isMenuOpen)}
-        title={hasVersions ? '版本历史' : '还没有历史版本：每次保存与 AI 改写前会自动留一版'}
+        title={hasVersions ? '版本历史：预览、退回、定稿' : '还没有历史版本：每次保存与 AI 改写前会自动留一版'}
         className={`
           flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors
           ${
@@ -377,6 +509,26 @@ export function VersionHistoryBar({
               ? `当前版本 v${latestVersion} · ${versions.length} 版`
               : '无历史版本'}
         </span>
+        {/* 定稿数常亮在入口上：作者随时知道"我这一章留了几个不会丢的版本"。
+            后面那截是弱提示 —— 定稿之后又改了几版，说明手上这稿已经不是定稿那一版 */}
+        {activeVersion === null && finalizedCount > 0 && (
+          <span
+            title={
+              editsAfterFinal > 0
+                ? `已定稿 ${finalizedCount} 版，${editsAfterFinal} 版是定稿之后又改的`
+                : `已定稿 ${finalizedCount} 版`
+            }
+            className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"
+          >
+            <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.6L6 21V4z" />
+            </svg>
+            {finalizedCount}
+            {editsAfterFinal > 0 && (
+              <span className="text-amber-600 dark:text-amber-400">· 又改 {editsAfterFinal} 版</span>
+            )}
+          </span>
+        )}
         <svg
           className={`w-3 h-3 transition-transform ${isMenuOpen ? '' : 'rotate-180'}`}
           fill="none"
@@ -393,26 +545,119 @@ export function VersionHistoryBar({
         <div
           ref={menuRef}
           className="absolute bottom-full left-0 z-50 mb-2 w-80 overflow-hidden rounded-lg border border-line-1 bg-surface-1 shadow-apple"
-          style={{ maxHeight: '360px' }}
+          style={{ maxHeight: '440px' }}
         >
           {/* 菜单头部 */}
           <div className="flex items-center justify-between border-b border-line-1 bg-surface-2 px-3 py-2">
             <span className="text-xs font-medium text-ink-secondary">版本历史</span>
-            {hasVersions && (
+            <div className="flex items-center gap-1">
+              {hasVersions && (
+                <button
+                  onClick={handleDiffVsCurrent}
+                  disabled={isLoading || !getCurrentContent}
+                  title={
+                    getCurrentContent
+                      ? `当前正文与 v${activeVersion ?? latestVersion} 的差异`
+                      : '当前不可用'
+                  }
+                  className="rounded px-1.5 py-0.5 text-[11px] text-ink-tertiary transition-colors hover:bg-brand/10 hover:text-brand disabled:opacity-40"
+                >
+                  正文 vs v{activeVersion ?? latestVersion}
+                </button>
+              )}
+              {/* 定稿入口：与"保存"的差别只在"这一版不许丢"，所以放在历史面板里而不是保存按钮旁。
+                  预览某一版时按下去，钉住的却是"手上那份"—— 屏幕上看的和点头的对不上，
+                  所以预览态直接禁用，退出预览再定。 */}
               <button
-                onClick={handleDiffVsCurrent}
-                disabled={isLoading || !getCurrentContent}
+                onClick={() => {
+                  setFinalizing(!finalizing)
+                  setEditing(null)
+                }}
+                disabled={isFinalizing || activeVersion !== null}
                 title={
-                  getCurrentContent
-                    ? `当前正文与 v${activeVersion ?? latestVersion} 的差异`
-                    : '当前不可用'
+                  activeVersion !== null
+                    ? '正在预览历史版本，先回到当前版本再定稿'
+                    : '把现在这一版钉住：不参与淘汰，随时退得回来'
                 }
-                className="rounded px-1.5 py-0.5 text-[11px] text-ink-tertiary transition-colors hover:bg-brand/10 hover:text-brand disabled:opacity-40"
+                className={`
+                  rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-40
+                  ${
+                    finalizing
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      : 'text-ink-tertiary hover:bg-emerald-500/15 hover:text-emerald-600'
+                  }
+                `}
               >
-                正文 vs v{activeVersion ?? latestVersion}
+                定稿
               </button>
-            )}
+            </div>
           </div>
+
+          {/* 定稿命名：可空。留空时列表显示按钉住顺序推导的「定稿 #N」，后端不落这个派生值 */}
+          {finalizing && (
+            <div className="space-y-1.5 border-b border-line-1 bg-surface-2 px-3 py-2">
+              <div className="text-[11px] text-ink-tertiary">
+                钉住编辑器里现在这一版（未保存的改动会先落盘），它不再随时间被淘汰。
+                {finalizedCount >= PINNED_MAX && ` 本章 ${PINNED_MAX} 个定稿名额已用满。`}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={finalLabel}
+                  maxLength={MAX_LABEL_CHARS}
+                  autoFocus
+                  placeholder={`给这一版起个名（${MAX_LABEL_CHARS} 字内，可留空）`}
+                  onChange={(e) => setFinalLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    // IME 组合态按 Enter 是上屏候选词，不该当成"定稿"
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void handleFinalize()
+                    } else if (e.key === 'Escape') {
+                      setFinalizing(false)
+                    }
+                  }}
+                  className="flex-1 rounded border border-line-1 bg-surface-1 px-2 py-1 text-xs text-ink-primary focus:outline-none focus:ring-1 focus:ring-brand"
+                />
+                <button
+                  onClick={() => void handleFinalize()}
+                  disabled={isFinalizing}
+                  className="flex-shrink-0 rounded bg-emerald-600 px-2 py-1 text-[11px] text-white transition-opacity disabled:opacity-50"
+                >
+                  {isFinalizing ? '定稿中…' : '定稿'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 分层：定稿是"作者点名要留的那些"，混在几十版流水里等于没有 */}
+          {finalizedCount > 0 && (
+            <div className="flex items-center gap-1 border-b border-line-1 px-3 py-1.5">
+              {[
+                { key: false, text: `全部版本 ${versions.length}` },
+                { key: true, text: `定稿 ${finalizedCount}` },
+              ].map((tab) => (
+                <button
+                  key={String(tab.key)}
+                  onClick={() => setOnlyPinned(tab.key)}
+                  className={`
+                    rounded px-1.5 py-0.5 text-[11px] transition-colors
+                    ${
+                      onlyPinned === tab.key
+                        ? 'bg-brand/10 text-brand'
+                        : 'text-ink-tertiary hover:bg-surface-2'
+                    }
+                  `}
+                >
+                  {tab.text}
+                </button>
+              ))}
+              {editsAfterFinal > 0 && !onlyPinned && (
+                <span className="ml-auto text-[11px] text-ink-tertiary">
+                  定稿后又改了 {editsAfterFinal} 版
+                </span>
+              )}
+            </div>
+          )}
 
           {/* 版本列表（可滚动） */}
           <div className="overflow-y-auto" style={{ maxHeight: '300px' }}>
@@ -434,7 +679,13 @@ export function VersionHistoryBar({
               />
               <div className="flex-1 min-w-0">
                 <div className="font-medium">当前版本</div>
-                <div className="text-xs text-ink-tertiary">最新编辑内容</div>
+                {/* 弱提示：定稿之后又改了几版，说明手上这稿已经不是点头那一版。
+                    只说事实、不拦路 —— 继续改是常态，不是错误 */}
+                <div className="text-xs text-ink-tertiary">
+                  {editsAfterFinal > 0
+                    ? `最新编辑内容 · ${finalNameOf(lastPinned ?? 0)} 之后又改了 ${editsAfterFinal} 版`
+                    : '最新编辑内容'}
+                </div>
               </div>
               {activeVersion === null && <span className="text-xs text-brand">✓</span>}
             </button>
@@ -446,8 +697,8 @@ export function VersionHistoryBar({
               </div>
             )}
 
-            {/* 历史版本（从新到旧） */}
-            {[...versions].reverse().map((v) => {
+            {/* 历史版本（从新到旧；只看定稿时过滤掉其余那些） */}
+            {[...shownVersions].reverse().map((v) => {
               const src = sourceLabel(v.source)
               const active = activeVersion === v.version
               return (
@@ -471,8 +722,20 @@ export function VersionHistoryBar({
                           <span className="font-medium text-ink-primary flex-shrink-0">
                             v{v.version}
                           </span>
+                          {/* 定稿序号是派生值：作者给过 label 就显示 label，没给就显示「定稿 #N」 */}
+                          {v.pinned && (
+                            <span
+                              className="flex flex-shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1 text-[11px] text-emerald-600 dark:text-emerald-400"
+                              title="这一版已定稿，不参与淘汰"
+                            >
+                              <svg className="h-2.5 w-2.5" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.6L6 21V4z" />
+                              </svg>
+                              {v.label || finalNameOf(v.version)}
+                            </span>
+                          )}
                           <span className={`text-xs flex-shrink-0 ${src.color}`}>{src.text}</span>
-                          {v.label && (
+                          {!v.pinned && v.label && (
                             <span
                               className="truncate rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
                               title={`标记：${v.label}`}
@@ -498,8 +761,31 @@ export function VersionHistoryBar({
                       )}
                     </button>
 
-                    {/* 三个动作都是图标钮：菜单只有 320px，带文字的按钮会把版本信息挤没 */}
+                    {/* 动作都是图标钮：菜单只有 320px，带文字的按钮会把版本信息挤没 */}
                     <div className="flex flex-shrink-0 items-center gap-0.5">
+                      {/* 钉住 / 解钉。解钉是"让这一版重新可能消失"，所以要二次确认 */}
+                      <button
+                        onClick={() => (v.pinned ? handleUnpin(v.version) : handlePin(v.version))}
+                        disabled={isLoading}
+                        title={
+                          v.pinned
+                            ? `取消 v${v.version} 的定稿（取消后它会被正常淘汰）`
+                            : `把 v${v.version} 定稿：这一版不再被淘汰`
+                        }
+                        aria-label={v.pinned ? `取消定稿 v${v.version}` : `定稿 v${v.version}`}
+                        className={`
+                          flex items-center rounded px-1.5 py-1 transition-colors
+                          ${
+                            v.pinned
+                              ? 'text-emerald-600 hover:bg-red-500/10 hover:text-red-500 dark:text-emerald-400'
+                              : 'text-ink-tertiary hover:bg-emerald-500/15 hover:text-emerald-600'
+                          }
+                        `}
+                      >
+                        <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.6L6 21V4z" />
+                        </svg>
+                      </button>
                       <button
                         onClick={() => handleShowDiff(v.version)}
                         disabled={isLoading}
