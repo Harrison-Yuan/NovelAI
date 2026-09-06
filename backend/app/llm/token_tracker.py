@@ -16,8 +16,8 @@ logger = get_logger(__name__)
 _current_session_id: ContextVar[Optional[str]] = ContextVar('current_session_id', default=None)
 
 
-def set_current_session(session_id: str):
-    """设置当前会话ID（用于token统计）"""
+def set_current_session(session_id: Optional[str]):
+    """设置当前会话ID（用于token统计）；传 None 表示解绑"""
     _current_session_id.set(session_id)
 
 

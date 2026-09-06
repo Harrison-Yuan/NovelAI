@@ -20,6 +20,7 @@ L2 压缩池（轻量 LLM 蒸馏）
 """
 
 import asyncio
+import contextvars
 import json
 import re
 import time
@@ -352,7 +353,7 @@ async def _generate_handoff(
 
 
 # ═══════════════════════════════════════════════════════════
-# 运行时状态（模块级，跟随 agent_node 生命周期）
+# 运行时状态（contextvar，一个 turn 一份）
 # ═══════════════════════════════════════════════════════════
 
 class CompactorState:
@@ -365,20 +366,42 @@ class CompactorState:
         self.l2_pending: Optional[asyncio.Task] = None  # 后台 L2 压缩任务
 
 
-_compactor_state: Optional[CompactorState] = None
+# 状态挂在 contextvar 上，而不是模块级全局变量。压缩池是"某一次运行的私有账本"：
+# 它记录 L2 已蒸馏到什么程度、哪些轮次还压在驱逐缓冲里、后台压缩任务句柄。
+# 放在模块级就意味着全进程共享一份 —— 并发运行的两个 turn 会互相把对方的缓冲清掉，
+# 交接次数与 handoff 判定也会读到对方的轮数。
+_current_compactor_state: "contextvars.ContextVar[Optional[CompactorState]]" = (
+    contextvars.ContextVar("compactor_state", default=None)
+)
 
 
-def reset_compactor_state():
-    """重置压缩器状态（新会话开始时调用）"""
-    global _compactor_state
-    _compactor_state = CompactorState()
+def set_current_compactor_state(state: Optional[CompactorState]) -> None:
+    """绑定/解绑（传 None）当前运行的压缩器状态 —— 由 AgentRunContext 调用"""
+    _current_compactor_state.set(state)
+
+
+def current_compactor_state() -> Optional[CompactorState]:
+    """当前绑定的状态，未绑定时返回 None。
+
+    与 get_compactor_state() 的区别就是不惰性创建 —— AgentRunContext 进入时要
+    如实记录"外面有没有一份"，才能原样恢复。
+    """
+    return _current_compactor_state.get()
+
+
+def reset_compactor_state() -> CompactorState:
+    """开一份全新的压缩器状态并绑定到当前运行（每个 turn 开始时调用）"""
+    state = CompactorState()
+    _current_compactor_state.set(state)
+    return state
 
 
 def get_compactor_state() -> CompactorState:
-    global _compactor_state
-    if _compactor_state is None:
-        _compactor_state = CompactorState()
-    return _compactor_state
+    state = _current_compactor_state.get()
+    if state is None:
+        # 不在 Agent 运行上下文中（独立调用 / 测试）：就地开一份，行为可继续
+        state = reset_compactor_state()
+    return state
 
 
 # ═══════════════════════════════════════════════════════════
@@ -547,8 +570,8 @@ async def compact_or_handoff(
         tracking_ctx = ""
         try:
             from app.langgraph_agent.tracking_state import get_tracker
-            from app.services.project.project_context import project_context
-            pp = project_context.get_project_path()
+            from app.langgraph_agent.run_context import current_project_path
+            pp = current_project_path()
             if pp:
                 tracker = get_tracker(pp)
                 tracking_ctx = tracker.build_context_summary()

@@ -186,12 +186,14 @@ web_fetch_tool = Tool(
     description=(
         "抓取指定 URL 的网页正文（截断 4000 字符）。"
         "配合 web_search 使用：搜索结果给摘要，需要完整内容时用本工具取单页。"
-        "仅支持 http/https；访问任意 URL，需审批。"
+        "仅支持 http/https；访问的是站外任意 URL，调用会被记入审计日志。"
     ),
     parameters=[
         ToolParameter(name="url", type=ParameterType.STRING,
                       description="要抓取的页面 URL", required=True),
     ],
     function=_web_fetch_fn,
-    approval_required=True,  # 访问任意 URL，高风险操作需审批
+    # 声明被 tools.registry.audit_approval_declarations 读取：口径是审计放行，
+    # 不中断询问用户。改成硬拦截只需让那条策略返回 fail。
+    approval_required=True,
 )

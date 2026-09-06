@@ -8,9 +8,9 @@
 5. 钩子异常安全（钩子抛异常不中断执行/不崩溃）
 6. 事件流埋点在瀑布管道中仍然生效
 
-审批的承载方式已从 set_approval_hook 兼容层改为"注册一个 pre-execute 钩子"
-（registry.execute 不再读 tool.approval_required），故此处不再单列审批用例：
-拦截→PERMISSION_DENIED 已由用例 1 覆盖。
+审批的承载方式是"注册一个 pre-execute 钩子"：registry.execute 把工具本体与
+调用方身份打包成 ToolCallContext 交给钩子，策略自己决定放不放行（见
+test_pre_hook_sees_caller_identity）。
 """
 import sys
 import asyncio
@@ -49,7 +49,7 @@ def test_pre_hook_blocks_execution():
     tool = _make_tool("blocked_tool")
     registry.register(tool)
 
-    async def _block(name, params):
+    async def _block(name, params, ctx):
         return fail("策略拦截：禁止调用", ErrorCode.PERMISSION_DENIED)
 
     registry.add_pre_execute_hook(_block)
@@ -70,15 +70,15 @@ def test_pre_hook_waterfall_stops_at_first_block():
     registry.register(_make_tool("wf_tool"))
     order = []
 
-    async def _hook1(name, params):
+    async def _hook1(name, params, ctx):
         order.append("hook1")
         return None  # 放行
 
-    async def _hook2(name, params):
+    async def _hook2(name, params, ctx):
         order.append("hook2")
         return fail("hook2 拦截", ErrorCode.PERMISSION_DENIED)
 
-    async def _hook3(name, params):
+    async def _hook3(name, params, ctx):
         order.append("hook3")
         return None
 
@@ -99,7 +99,7 @@ def test_pre_hook_pass_through_allows_execution():
     tool = _make_tool("pass_tool")
     registry.register(tool)
 
-    async def _pass(name, params):
+    async def _pass(name, params, ctx):
         return None
 
     registry.add_pre_execute_hook(_pass)
@@ -136,7 +136,7 @@ def test_hook_exception_is_safe():
     registry = get_tool_registry()
     registry.register(_make_tool("safe_tool"))
 
-    async def _broken_pre(name, params):
+    async def _broken_pre(name, params, ctx):
         raise RuntimeError("pre 钩子内部错误")
 
     async def _broken_post(name, params, result):
@@ -178,6 +178,91 @@ def test_event_log_emitted_in_waterfall():
     _reset()
 
 
+def test_pre_hook_sees_caller_identity():
+    """钩子必须看得到「谁在调」和「工具声明了什么」
+
+    签名只有 (tool_name, parameters) 时，任何按调用者区分的策略都写不出来：
+    审批要求、限流额度、审计归属都要么问"谁"要么问"这个工具的声明"，
+    而声明只有注册表知道。这是 N8 的前置 —— 没有它，装了监听器也只能对所有人一样。
+    """
+    from app.langgraph_agent.run_context import AgentRunContext
+
+    _reset()
+    registry = get_tool_registry()
+
+    async def _risky_fn(url: str = ""):
+        return ok(message="已取回")
+
+    risky = Tool(
+        name="risky_tool", description="需审批的测试工具", function=_risky_fn,
+        risk_level=RiskLevel.HIGH, approval_required=True,
+    )
+    registry.register(risky)
+
+    seen = []
+
+    async def _record(name, params, ctx):
+        seen.append((ctx.session_id, ctx.tool.approval_required, ctx.tool.risk_level))
+        return None
+
+    registry.add_pre_execute_hook(_record)
+
+    # 不在任何运行内：session_id 为 None，但工具声明照样读得到
+    asyncio.run(registry.execute("risky_tool", {"url": "http://x"}))
+    assert seen == [(None, True, RiskLevel.HIGH)]
+
+    # 在运行内：session_id 跟着走
+    seen.clear()
+
+    async def inside():
+        async with AgentRunContext(session_id="sess_actor", project_path=None):
+            return await registry.execute("risky_tool", {"url": "http://x"})
+
+    asyncio.run(inside())
+    assert seen == [("sess_actor", True, RiskLevel.HIGH)], "钩子没拿到调用方会话"
+    _reset()
+
+
+def test_builtin_policy_reads_and_allows():
+    """内建策略真的读了 approval_required，并且只记不拦
+
+    N8 登记的原话是「approval_required 声明了但没有任何代码读取它，web_fetch 的
+    「需审批」目前只是文案」。这条测试钉住两件事：声明被读到了（能观察到审计行），
+    且口径是审计放行 —— 一旦哪天改成硬拦截，这里必须跟着改，而不是悄悄改行为。
+
+    审计行走 loguru（本仓统一日志门面），所以用临时 sink 观察而不是 pytest 的 caplog。
+    """
+    from loguru import logger as _loguru
+
+    _reset()
+    registry = get_tool_registry()
+    registry.install_builtin_policies()
+    registry.install_builtin_policies()   # 幂等：重复装配不得叠加审计行
+
+    async def _fetch(url: str = ""):
+        return ok(message="已取回")
+
+    registry.register(Tool(
+        name="web_fetch_like", description="站外抓取", function=_fetch,
+        risk_level=RiskLevel.HIGH, approval_required=True,
+    ))
+    registry.register(_make_tool("quiet_tool"))
+
+    seen = []
+    sink = _loguru.add(lambda m: seen.append(m.record["message"]), level="WARNING")
+    try:
+        hit = asyncio.run(registry.execute("web_fetch_like", {"url": "http://x"}))
+        miss = asyncio.run(registry.execute("quiet_tool", {}))
+    finally:
+        _loguru.remove(sink)
+
+    assert hit.success and miss.success, "审计策略不得改变放行结果"
+    audits = [m for m in seen if "审批策略=审计放行" in m]
+    assert len(audits) == 1, f"声明了 approval_required 的工具应只有一条审计，实得 {audits}"
+    assert "web_fetch_like" in audits[0]
+    _reset()
+
+
 if __name__ == "__main__":
     tests = [
         test_pre_hook_blocks_execution,
@@ -186,6 +271,8 @@ if __name__ == "__main__":
         test_post_hook_rewrites_result,
         test_hook_exception_is_safe,
         test_event_log_emitted_in_waterfall,
+        test_pre_hook_sees_caller_identity,
+        test_builtin_policy_reads_and_allows,
     ]
     for fn in tests:
         fn()

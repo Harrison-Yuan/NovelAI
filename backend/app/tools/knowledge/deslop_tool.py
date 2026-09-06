@@ -218,10 +218,10 @@ async def deslop_chapter(
 
         if not target_text:
             # 需要从文件读取
-            from app.services.project.project_context import project_context
+            from app.langgraph_agent.run_context import current_project_path
             from app.novel_services import chapter_utils
 
-            project_path = project_context.get_project_path()
+            project_path = current_project_path()
             if not project_path:
                 return ToolResult(
                     success=False, error="未打开项目", error_code=ErrorCode.PROJECT_CLOSED

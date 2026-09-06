@@ -169,6 +169,70 @@ def test_new_provider_registers_and_usable():
     assert "qwen-max" not in factory.get_available_models()
 
 
+# ═══════════════════ 5. 流式结果的隔离粒度 = 一次调用 ═══════════════════
+
+def test_stream_results_isolated_per_call():
+    """并发流式调用不得互踩结果
+
+    Provider 实例按模型名缓存复用（factory.get_llm_provider），所以"同模型的两次
+    并发调用"共享同一个实例是常态而非边角：agent 循环已用 asyncio.gather 并行执行
+    同轮工具，任一工具内部再调一次 LLM 即撞上。修复前结果挂在实例的 _stream_result
+    上，后填入的覆盖先填入的，调用方读到别人的响应。
+    """
+    from app.llm.base import StreamResult
+
+    class _EchoProvider(LLMProvider):
+        supports_tools = True
+
+        async def chat(self, messages, temperature=0.7, max_tokens=1000, **kwargs):
+            return LLMResponse(content="")
+
+        async def stream_chat(
+            self, messages, temperature=0.7, max_tokens=1000, result=None, **kwargs
+        ):
+            tag = messages[-1]["content"]
+            # 交替让出控制权：两次调用的 chunk 互相穿插
+            for i in range(3):
+                await asyncio.sleep(0)
+                yield f"{tag}#{i}"
+
+    provider = _EchoProvider(api_key="k", model="echo")  # 同一个实例
+
+    async def once(tag):
+        slot = StreamResult()
+        chunks = []
+        async for c in provider.stream_chat_with_tools(
+            messages=[{"role": "user", "content": tag}], tools=None, result=slot
+        ):
+            chunks.append(c)
+        return "".join(chunks), slot.response
+
+    async def run():
+        return await asyncio.gather(once("A"), once("B"))
+
+    (a_chunks, a_resp), (b_chunks, b_resp) = asyncio.run(run())
+
+    assert "A#0" in a_chunks and "B#1" not in a_chunks, "A 不得读到 B 的 chunk"
+    assert "B#0" in b_chunks and "A#1" not in b_chunks, "B 不得读到 A 的 chunk"
+    assert a_resp.content == "A#0A#1A#2", f"A 的结果槽位被写脏: {a_resp.content!r}"
+    assert b_resp.content == "B#0B#1B#2", f"B 的结果槽位被写脏: {b_resp.content!r}"
+
+
+def test_provider_has_no_cross_call_mutable_state():
+    """契约：Provider 实例不得再持有跨调用的可变结果位
+
+    结构约束而非行为约束 —— 只要结果挂在实例上，并发调用的互踩就只能靠调用方
+    自觉规避。测试替身里再出现 _stream_result 同样应当被 this 断言拦下。
+    """
+    from app.llm.deepseek import DeepSeekProvider
+    from app.llm.openai import OpenAIProvider
+
+    for cls in (DeepSeekProvider, OpenAIProvider):
+        instance = cls(api_key="k")
+        assert "_stream_result" not in vars(instance), f"{cls.__name__} 又长出了跨调用状态位"
+        assert not hasattr(cls, "_stream_result"), f"{cls.__name__} 仍暴露 _stream_result"
+
+
 if __name__ == "__main__":
     tests = [
         test_register_and_get_provider_class,
@@ -180,6 +244,8 @@ if __name__ == "__main__":
         test_provider_capability_declarations,
         test_get_llm_provider_uses_registry,
         test_new_provider_registers_and_usable,
+        test_stream_results_isolated_per_call,
+        test_provider_has_no_cross_call_mutable_state,
     ]
     for fn in tests:
         fn()

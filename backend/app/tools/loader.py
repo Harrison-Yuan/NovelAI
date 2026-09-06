@@ -5,6 +5,7 @@
 1. 自动扫描 app/tools/ 下的所有模块（递归）
 2. 查找模块级 Tool 对象（`xxx_tool = Tool(...)`，统一注册方式）
 3. 自动注册到 ToolRegistry
+4. 注册完顺手装配内建策略（pre-execute 审批/审计），宿主同为该注册表实例
 
 注册方式唯一：模块级 `xxx_tool` 对象（2026 收敛，无第二套注册路径）。
 """
@@ -85,7 +86,11 @@ def auto_load_tools() -> int:
     
     # 开始递归扫描
     scan_directory(tools_dir)
-    
+
+    # 工具装完顺手装配策略：策略的宿主和工具一样是注册表实例，
+    # 分两处注册只会多一个"忘了调"的失败模式。
+    registry.install_builtin_policies()
+
     logger.info(f"🔧 自动加载工具完成，共 {loaded_count} 个工具")
     
     # 打印工具分类统计

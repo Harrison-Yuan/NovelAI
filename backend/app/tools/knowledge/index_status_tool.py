@@ -33,10 +33,10 @@ async def index_status(**kwargs) -> ToolResult:
         ToolResult.data = {"total": int, "indexed": int, "pending_count": int}
     """
     try:
-        from app.services.project.project_context import project_context
+        from app.langgraph_agent.run_context import current_project_path
         from app.services.summary.l1_coverage import compute_l1_coverage
 
-        project_path = project_context.get_project_path()
+        project_path = current_project_path()
         if not project_path:
             return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)
 

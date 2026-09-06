@@ -1,7 +1,7 @@
 """章节正文检索 Agent 工具"""
 
 from app.novel_services.query.chapter_search import ChapterSearchService
-from app.services.project.project_context import project_context
+from app.langgraph_agent.run_context import current_project_path
 from app.services.search.search_common import SearchError, normalize_query
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, fail, ErrorCode
 from app.core.logging_config import get_logger
@@ -22,7 +22,8 @@ async def search_chapters(query: str, limit: int = 5, **kwargs) -> ToolResult:
         except SearchError as e:
             return fail(str(e), ErrorCode.INVALID_INPUT)
 
-        if not project_context.is_project_open():
+        project_path = current_project_path()
+        if not project_path:
             return ToolResult(success=False, error="当前没有打开任何项目，请先打开一个项目")
 
         if limit < 1:
@@ -34,7 +35,6 @@ async def search_chapters(query: str, limit: int = 5, **kwargs) -> ToolResult:
                 error=f"limit 至少为 1（收到 {limit}）。想看更少结果就传 1，不要用 0。",
             )
 
-        project_path = project_context.get_project_path()
         outcome = await ChapterSearchService(project_path).search_chapters(
             query=query, limit=limit
         )

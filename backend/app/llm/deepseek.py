@@ -8,6 +8,7 @@ from app.llm.base import (
     LLMProvider,
     LLMResponse,
     Message,
+    StreamResult,
     ToolCall,
     context_overflow_error,
 )
@@ -245,10 +246,14 @@ class DeepSeekProvider(LLMProvider):
         tools: Optional[List[Dict[str, Any]]] = None,
         temperature: float = 0.7,
         max_tokens: int = 4000,
+        result: Optional[StreamResult] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
         """流式聊天 + 工具调用。yield "#reasoning text" 或 "#content text"。
-        流结束后通过 llm._stream_result 获取结构化结果。"""
+        结构化结果写入调用方传入的 `result` 槽位（见 StreamResult）。
+
+        `result` 是具名参数而非 **kwargs 的一员：它绝不能混进发给服务端的 payload。
+        """
         from app.llm.token_tracker import get_token_tracker, get_current_session
         from app.llm.prompt_cache_utils import record_cache_usage
 
@@ -413,7 +418,7 @@ class DeepSeekProvider(LLMProvider):
         # 但 usage 本身必须传下去——它是响应对象与 llm/response 事件里
         # 唯一的单轮用量来源，此前一律传 0 让事件流的 usage 字段恒为空。
         _u = stream_usage or {}
-        self._stream_result = self._finalize_response(
+        response = self._finalize_response(
             messages=messages,
             content=accumulated_content,
             finish_reason=finish_reason,
@@ -426,15 +431,22 @@ class DeepSeekProvider(LLMProvider):
             cache_miss_tokens=_u.get("prompt_cache_miss_tokens", 0),
             record_tokens=False,
         )
+        if result is not None:
+            result.fill(response)
 
     async def stream_chat(
         self,
         messages: List[Union[Message, Dict[str, Any]]],
         temperature: float = 0.7,
         max_tokens: int = 1000,
+        result: Optional[StreamResult] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
-        """DeepSeek 流式聊天完成"""
+        """DeepSeek 流式聊天完成
+
+        这条路径不走统一后处理（无净化、无事件流埋点），因此不填 `result` 槽位 ——
+        调用方拿到空响应。带工具的轮次请走 stream_chat_with_tools()。
+        """
         
         from app.llm.token_tracker import get_token_tracker, get_current_session
         from app.llm.prompt_cache_utils import record_cache_usage

@@ -12,6 +12,7 @@
 权限策略可插拔：审批、白名单、限流、审计全部是事件监听器，注册即生效。
 新增策略（如 E2B 沙箱前检、配额限制）只需 add_pre_execute_hook()。
 """
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Callable, Awaitable
 from app.tools.base import Tool, ToolResult, ToolCategory, RiskLevel, ErrorCode, fail
 from app.events.bus import get_event_bus, MODE_SERIAL, MODE_WATERFALL
@@ -19,19 +20,82 @@ from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+
+@dataclass(frozen=True)
+class ToolCallContext:
+    """本次工具调用的请求方身份 —— 策略判"该怎么办"时的依据。
+
+    钩子此前只拿到 (tool_name, parameters)，等于假定"同一个工具不分谁在调，
+    策略都一样"。这个假定的覆盖面正在收窄：工具层需要按调用者区分审批要求、
+    限流额度与审计归属，而这些信息在 (tool_name, parameters) 里一个都没有。
+
+    - `session_id`：发起本次调用的会话；None 表示不在任何 Agent 运行内
+      （HTTP 端点、后台任务直接调工具）。
+    - `tool`：注册表里的工具本体，`approval_required` / `risk_level` / `skill`
+      都从这里读——策略要看的正是"这个工具声明了什么"，而声明只有注册表知道。
+    """
+
+    session_id: Optional[str]
+    tool: Tool
+
+
 # 钩子签名：
-#   PreExecuteHook  (tool_name, parameters) -> Optional[ToolResult]
+#   PreExecuteHook  (tool_name, parameters, ctx) -> Optional[ToolResult]
 #     返回非 None → 短路拦截（拒绝执行），返回结果直接作为 execute() 返回值
 #   PostExecuteHook (tool_name, parameters, result) -> Optional[ToolResult]
 #     返回非 None → 替换最终结果（供审计改写/兜底纠错）
 
-PreExecuteHook = Callable[[str, Dict], Awaitable[Optional[ToolResult]]]
+PreExecuteHook = Callable[[str, Dict, "ToolCallContext"], Awaitable[Optional[ToolResult]]]
 PostExecuteHook = Callable[[str, Dict, ToolResult], Awaitable[Optional[ToolResult]]]
 
 # 事件名（与 harness 命名一致，供外部监听）
 EVENT_PRE_EXECUTE = "tools/pre-execute"
 EVENT_POST_EXECUTE = "tools/post-execute"
 EVENT_EXECUTED = "tools/executed"
+
+
+def _current_session_id() -> Optional[str]:
+    """发起本次工具调用的会话 id；不在任何 Agent 运行内时为 None。
+
+    惰性 import：工具层是底座，运行上下文建在它之上，模块级互相引用会成环。
+    """
+    try:
+        from app.langgraph_agent.run_context import get_run_context
+        ctx = get_run_context()
+        return ctx.session_id if ctx is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def audit_approval_declarations() -> PreExecuteHook:
+    """声明了 approval_required 的工具：记一笔，放行。
+
+    这个监听器存在的理由是消除"接缝有、生产无策略"：Tool.approval_required
+    此前全仓零读取方，它既不是开关也不产生拦截，而 web_fetch 的描述与系统提示词
+    都写着「需审批」。现在的口径是**审计放行** —— 高风险调用留下带会话归属的
+    日志行，但不中断用户手上正在跑的活儿。
+
+    为什么不是"真的停下来等人确认"：那需要一条 SSE → 前端确认 → 回执端点 → 挂起
+    等待的往返通道，是一个独立特性，不是本策略的一个开关。等它落地时改这里
+    返回 fail(PERMISSION_DENIED) 或返回一个待确认结果即可，接缝与签名都已就位。
+
+    为什么不再往会话事件流里加一个 approval 字段：record_tool_result 处就写着
+    前车之鉴 —— 曾经塞进去的 meta.diffs 因全仓零读者被整体拆除。声明了却没人读
+    的字段就是第二份事实，迟早和真相不一致。工具"被调过"这件事本来就有
+    tool/call 事件承载，不需要再记一遍。
+    """
+    async def _audit(
+        tool_name: str, parameters: Dict, ctx: "ToolCallContext"
+    ) -> Optional[ToolResult]:
+        if ctx.tool.approval_required:
+            logger.warning(
+                f"🔍 审批策略=审计放行: {tool_name} "
+                f"risk={ctx.tool.risk_level.value} "
+                f"session={ctx.session_id or '（不在 Agent 运行内）'}"
+            )
+        return None
+
+    return _audit
 
 
 class ToolRegistry:
@@ -43,6 +107,21 @@ class ToolRegistry:
         # 🔥 瀑布钩子管道托管到全局 EventBus（统一扩展点，注册即生效）
         self._bus = get_event_bus()
         self._disposers: List[Callable[[], None]] = []
+        self._policies_installed = False
+
+    # ═══════════════════════ 内建策略 ═══════════════════════
+
+    def install_builtin_policies(self) -> None:
+        """装配内建策略（幂等）。由 tools/loader.auto_load_tools() 在装载工具后调用。
+
+        没有这一步，"审批链"就只是接缝：`add_pre_execute_hook` 挂在 EventBus 上，
+        生产环境一个监听器都不注册，`Tool.approval_required` 全仓零读取方 ——
+        web_fetch 的文案与系统提示词写着「需审批」，实际直接执行。
+        """
+        if self._policies_installed:
+            return
+        self._policies_installed = True
+        self.add_pre_execute_hook(audit_approval_declarations())
 
     # ═══════════════════════ 钩子注册（Seam：注册即扩展） ═══════════════════════
 
@@ -53,9 +132,11 @@ class ToolRegistry:
         任一监听器返回 ToolResult 即短路拒绝执行。
         钩子抛异常 → 转为 INTERNAL fail 拦截（策略异常不放行）。
         """
-        async def _safe_hook(tool_name: str, parameters: Dict) -> Optional[ToolResult]:
+        async def _safe_hook(
+            tool_name: str, parameters: Dict, ctx: "ToolCallContext"
+        ) -> Optional[ToolResult]:
             try:
-                return await hook(tool_name, parameters)
+                return await hook(tool_name, parameters, ctx)
             except Exception as e:
                 logger.error(f"❌ pre-execute 钩子异常: {tool_name}: {e}")
                 return fail(f"策略检查失败: {e}", ErrorCode.INTERNAL)
@@ -191,7 +272,8 @@ class ToolRegistry:
 
         # 🔥 pre-execute 瀑布（tools/pre-execute，serial 模式）：
         # 审批/白名单/限流等策略在此短路。任一监听器返回 ToolResult → 拒绝执行。
-        blocked = await self._bus.serial(EVENT_PRE_EXECUTE, tool_name, parameters)
+        ctx = ToolCallContext(session_id=_current_session_id(), tool=tool)
+        blocked = await self._bus.serial(EVENT_PRE_EXECUTE, tool_name, parameters, ctx)
         if blocked is not None:
             return blocked
 

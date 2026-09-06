@@ -15,11 +15,11 @@ logger = get_logger(__name__)
 def apply_result_grading(results: list) -> None:
     """对搜索结果按时间距离标注使用建议（三段分级）"""
     try:
-        from app.services.project.project_context import project_context
+        from app.langgraph_agent.run_context import current_project_path
         from app.novel_services import chapter_utils
         from app.services.search.search_result_grader import grade_search_results
 
-        project_path = project_context.get_project_path()
+        project_path = current_project_path()
         if not project_path:
             return
         chapters = chapter_utils.list_chapters(project_path)

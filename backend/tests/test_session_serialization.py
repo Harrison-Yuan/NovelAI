@@ -1,0 +1,168 @@
+"""一次对话轮是一个临界区。
+
+事件流 append-only，只存在一个"先后"。两个并发请求各自往里追加，交错出来的
+顺序就是错的，且事后无法修正（修正 = 改写已落盘的事件，违反 R1）。
+
+锁本身早就有（`api/locks.SessionLockManager`），但只挂在 DELETE 与 fork 上；
+最该串行化的写入路径 —— POST /chat —— 反而裸奔。这组测试钉住三件事：
+锁确实覆盖了整轮、异常与提前断开都不能漏锁、用户消息的写入点在锁之内。
+"""
+import asyncio
+import sys
+
+import pytest
+
+import app.api.endpoints.ws_agent as wa
+from app.api.locks import session_lock_manager
+
+
+class _StubRuntime:
+    """产出若干条 SSE 文本，取代真 runtime（本文件测的是锁，不是循环）
+
+    每条之间必须真的让出事件循环 —— 否则并发两轮根本不会交错，
+    "没有锁也一样"，那条顺序断言就成了空断言。
+    """
+
+    def __init__(self, messages):
+        self._messages = messages
+
+    async def run(self, user_input, session_id, context_data, user_id):
+        for msg in self._messages:
+            await asyncio.sleep(0)
+            yield msg
+        await asyncio.sleep(0)
+
+
+def _patch_env(monkeypatch, runtime):
+    """把生成器外部的三样东西换掉：runtime、对话落库、模型层"""
+    import app.langgraph_agent.runtime as rt
+
+    monkeypatch.setattr(rt, "get_runtime", lambda: runtime)
+    written = []
+    monkeypatch.setattr(
+        wa.project_context, "save_chat_message",
+        lambda sid, msg: written.append((sid, msg["role"])),
+    )
+    return written
+
+
+SSE_CONTENT = 'event: content\ndata: {"content": "正文", "round": 1}\n\n'
+
+
+def _drain_all(gen):
+    async def go():
+        return [m async for m in gen]
+    return asyncio.run(go())
+
+
+def test_lock_released_after_generator_completes(monkeypatch):
+    """正常收尾必须放锁，否则同一会话的第二条消息永远排队"""
+    _patch_env(monkeypatch, _StubRuntime([SSE_CONTENT]))
+
+    _drain_all(wa.sse_event_generator(
+        user_input="第一条", user_id="1", session_id="sess_lock_1",
+        context_data={}, db=None,
+    ))
+
+    async def check():
+        lock = await session_lock_manager.get_lock("sess_lock_1")
+        assert not lock.locked(), "生成器结束后锁仍被持有"
+    asyncio.run(check())
+
+
+def test_lock_released_when_consumer_abandons_stream(monkeypatch):
+    """客户端中途断开（生成器被 aclose）同样不能漏锁
+
+    漏锁的后果不是报错而是**下一次对话永久无响应**：前端看到的是一个再也不
+    吐字的 SSE 连接，日志里一个字都没有。真实断开就发生在外层生成器停在
+    `yield` 的那一刻，所以这里取到一条就 aclose。
+    """
+    runtime = _StubRuntime([SSE_CONTENT, SSE_CONTENT])
+    _patch_env(monkeypatch, runtime)
+
+    async def abandon():
+        gen = wa.sse_event_generator(
+            user_input="断开的请求", user_id="1", session_id="sess_lock_2",
+            context_data={}, db=None,
+        )
+        agen = gen.__aiter__()
+        await agen.__anext__()   # 拿到第一条就撒手
+        await gen.aclose()       # 模拟连接断开
+
+    asyncio.run(asyncio.wait_for(abandon(), timeout=10))
+
+    async def check():
+        lock = await session_lock_manager.get_lock("sess_lock_2")
+        assert not lock.locked(), "消费者断开后锁泄漏"
+    asyncio.run(check())
+
+
+def test_same_session_turns_do_not_interleave(monkeypatch):
+    """同一会话两个并发请求：各自的「写 user → 跑 → 写 assistant」不得交错"""
+    written = _patch_env(monkeypatch, _StubRuntime([SSE_CONTENT]))
+
+    async def two_turns():
+        first = wa.sse_event_generator(
+            user_input="A", user_id="1", session_id="sess_seq", context_data={}, db=None
+        )
+        second = wa.sse_event_generator(
+            user_input="B", user_id="1", session_id="sess_seq", context_data={}, db=None
+        )
+        # 同时开流：第二个必须等第一个把 assistant 写完才开始写自己的 user
+        await asyncio.gather(_collect(first), _collect(second))
+
+    async def _collect(gen):
+        async for _ in gen:
+            pass
+
+    asyncio.run(asyncio.wait_for(two_turns(), timeout=10))
+
+    roles = [r for _sid, r in written]
+    assert roles == ["user", "assistant", "user", "assistant"], (
+        f"事件流写入顺序被交错: {roles}"
+    )
+
+
+# ═══════════════════════ notices 游标按消费者分份 ═══════════════════════
+
+
+def test_notices_cursor_is_per_consumer(tmp_path):
+    """一个消费者推进游标，不得替别人"看过"
+
+    共用一份游标时，谁先读谁就替所有人消费掉了 —— 另一个消费者永远收不到这条
+    通知，而它可能恰是最需要知道外部改过什么的那个（例如并行工作的子运行）。
+    """
+    from app.langgraph_agent import notices
+
+    for i in range(3):
+        notices.append_notice(tmp_path, op="modified", relpath=f"c{i}.md")
+
+    got_a = notices.read_unconsumed_notices(tmp_path, consumer="agent")
+    assert len(got_a) == 3
+    notices.mark_consumed(tmp_path, got_a[-1]["seq"], consumer="agent")
+
+    # agent 看过 ≠ 别人看过
+    assert len(notices.read_unconsumed_notices(tmp_path, consumer="subrun")) == 3, (
+        "另一个消费者的通知被 agent 的消费动作吞掉了"
+    )
+    assert notices.read_unconsumed_notices(tmp_path, consumer="agent") == []
+
+
+def test_legacy_single_seq_cursor_belongs_to_default_consumer(tmp_path):
+    """老格式（整份文件只有一个全局 seq）按默认消费者认账
+
+    直接判 0 的后果是：升级后第一件事就是把历史通知当成"从没看过"再注入一遍。
+    """
+    from app.langgraph_agent import notices
+
+    notices.append_notice(tmp_path, op="added", relpath="old.md")
+    cursor = notices._cursor_path(tmp_path)
+    cursor.parent.mkdir(parents=True, exist_ok=True)
+    cursor.write_text('{"seq": 1}', encoding="utf-8")
+
+    assert notices._read_cursor(tmp_path, notices.DEFAULT_CONSUMER) == 1
+    assert notices._read_cursor(tmp_path, "someone_else") == 0
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-v"]))

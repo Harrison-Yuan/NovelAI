@@ -1,11 +1,14 @@
 """AgentRunContext 统一会话上下文测试
 
 验证：
-1. 进入绑定全部 contextvar（event_log / loop_guard / token / sse_queue）
-2. 退出统一清理（无泄漏），异常路径同样清理
+1. 进入绑定全部 contextvar（event_log / loop_guard / token / sse_queue / compactor）
+2. 退出恢复到进入前的绑定（无泄漏），异常路径同样恢复
 3. get_run_context 单一访问点
 4. agent_node 在 RunContext 内复用（不自建）、独立调用时自建两种模式
 5. 事件流 / token 记账 / SSE 推送经 contextvar 落到本 run 上下文
+6. 嵌套运行：内层退出不得清空外层的绑定
+7. 压缩池跟着运行走（不是全进程一份）
+8. 作品路径以 RunContext 为准，不跟"界面上开着哪本书"走
 """
 import sys
 import asyncio
@@ -131,6 +134,97 @@ def test_agent_node_uses_runtime_context():
     asyncio.run(run_once())
 
 
+def test_nested_run_context_restores_outer_bindings():
+    """内层运行退出后，外层的绑定必须还在（同一条协程链上嵌套）
+
+    退出时一律置 None 是实现不了的：内层的退出把外层的 event_log / sse_queue
+    一起清空，外层后续轮次读到 None —— 事件既不落事实源也不报错，
+    push_content 只 warn 一句就丢掉。恢复外层绑定是"一次运行可以派生子运行"
+    的地基，也是这里唯一不可让的约束。
+    """
+    async def run_once():
+        outer = AgentRunContext(session_id="outer", project_path=None)
+        async with outer:
+            outer_events, outer_queue = (
+                get_current_event_log(), get_sse_queue(),
+            )
+            inner = AgentRunContext(session_id="inner", project_path=None)
+            async with inner:
+                assert get_current_session() == "inner"
+                assert get_sse_queue() is not outer_queue
+
+            assert get_run_context() is outer, "内层退出后没把外层上下文还回来"
+            assert get_current_session() == "outer"
+            assert get_current_event_log() is outer_events, "外层事件流被内层退出清空"
+            assert get_sse_queue() is outer_queue, "外层 SSE 队列被内层退出清空"
+
+    asyncio.run(run_once())
+
+
+def test_compactor_state_is_per_run_context():
+    """压缩池跟着运行走，不再是全进程一份
+
+    L1 滑出缓冲 / L2 压缩池 / 交接计数是"这一次运行"的私有账本。挂在模块级
+    意味着并发运行的两个 turn 互相把对方的缓冲清掉 —— 一方的上下文被另一方压缩。
+    """
+    from app.langgraph_agent.message_compactor import (
+        CompactorState,
+        get_compactor_state,
+        current_compactor_state,
+        set_current_compactor_state,
+    )
+
+    async def run_once():
+        # 先放一份"运行之外"的池当哨兵，退出后必须原样回到它 —— 否则断言在
+        # 单跑时会因为"本来就是 None"而变成空断言。
+        outside = CompactorState()
+        set_current_compactor_state(outside)
+
+        async with AgentRunContext(session_id="c1", project_path=None) as outer:
+            assert get_compactor_state() is not outside, "运行没开自己的池"
+            outer_state = get_compactor_state()
+            outer_state.compressed_state = "外层已蒸馏的内容"
+            outer_state.eviction_buffer.append(("t1", "r1"))
+
+            async with AgentRunContext(session_id="c2", project_path=None) as inner:
+                inner_state = get_compactor_state()
+                assert inner_state is not outer_state, "内外层共用了一份压缩池"
+                inner_state.compressed_state = "内层的内容"
+
+            assert get_compactor_state() is outer_state, "内层退出没归还外层的池"
+            assert outer_state.compressed_state == "外层已蒸馏的内容"
+            assert outer_state.eviction_buffer == [("t1", "r1")], "外层缓冲被内层清掉"
+
+        assert current_compactor_state() is outside, "退出后没恢复到进入前的绑定"
+        set_current_compactor_state(None)
+
+    asyncio.run(run_once())
+
+
+def test_project_path_follows_the_run_not_the_opened_work(monkeypatch):
+    """运行中的作品路径以 RunContext 为准
+
+    全局单例表示的是"界面上开着哪本书"。用户在一次长任务跑的过程中切换到另一本
+    书，运行中的 agent 若现读全局，下一步就会往新书里写旧书的章节。
+    """
+    from app.langgraph_agent.run_context import current_project_path
+    from app.services.project import project_context as pc
+
+    where = Path(tempfile.mkdtemp())
+    monkeypatch.setattr(pc.project_context, "get_project_path", lambda: where)
+    assert current_project_path() == where, "不在运行内时应回落到当前打开的作品"
+
+    mine = Path(tempfile.mkdtemp())
+    async def run_once():
+        async with AgentRunContext(session_id="p1", project_path=mine):
+            assert current_project_path() == mine, "运行内仍读到全局切换后的作品"
+            async with AgentRunContext(session_id="p2", project_path=None):
+                assert current_project_path() is None, "内层未声明路径却继承了外层"
+            assert current_project_path() == mine
+
+    asyncio.run(run_once())
+
+
 if __name__ == "__main__":
     tests = [
         test_enter_binds_all_exit_releases_all,
@@ -139,6 +233,9 @@ if __name__ == "__main__":
         test_nested_context_isolated,
         test_event_log_recorded_via_context,
         test_agent_node_uses_runtime_context,
+        test_nested_run_context_restores_outer_bindings,
+        test_compactor_state_is_per_run_context,
+        test_project_path_follows_the_run_not_the_opened_work,
     ]
     for fn in tests:
         fn()

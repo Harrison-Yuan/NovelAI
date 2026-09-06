@@ -109,8 +109,6 @@ def test_stream_4xx_error_body_is_readable(monkeypatch):
 class _RaisingLLM:
     """stream_chat_with_tools 建立流时就收到 400"""
 
-    _stream_result = None
-
     def __init__(self, exc):
         self._exc = exc
 
@@ -149,12 +147,12 @@ class _ScriptedLLM:
     def __init__(self, script):
         self._script = list(script)
         self.calls = []
-        self._stream_result = None
 
-    async def stream_chat_with_tools(self, messages=None, tools=None, **kwargs):
+    async def stream_chat_with_tools(self, messages=None, tools=None, result=None, **kwargs):
         self.calls.append(list(messages or []))
         resp = self._script.pop(0) if self._script else _resp(content="收尾")
-        self._stream_result = resp
+        if result is not None:
+            result.fill(resp)
         if resp.content:
             yield "#content" + resp.content
 

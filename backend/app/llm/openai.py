@@ -5,8 +5,8 @@ OpenAI LLM 提供商（Seam Provider 层）
 通用补偿逻辑（响应净化 / token 记账 / 事件流埋点）由基类
 `LLMProvider._finalize_response` 统一完成（Seam Definition 层共享）。
 """
-from typing import List, Union, Dict, Any, AsyncGenerator
-from app.llm.base import LLMProvider, LLMResponse, Message
+from typing import List, Union, Dict, Any, AsyncGenerator, Optional
+from app.llm.base import LLMProvider, LLMResponse, Message, StreamResult
 import httpx
 import json
 
@@ -94,6 +94,7 @@ class OpenAIProvider(LLMProvider):
         messages: List[Union[Message, Dict[str, Any]]],
         temperature: float = 0.7,
         max_tokens: int = 1000,
+        result: Optional[StreamResult] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
         """OpenAI 流式聊天完成（usage 由统一后处理在流结束时记账）"""
@@ -150,7 +151,7 @@ class OpenAIProvider(LLMProvider):
                         continue
 
         # 🔥 统一后处理：净化 + token 记账 + 事件流埋点（Seam Definition 层共享）
-        self._stream_result = self._finalize_response(
+        finalized = self._finalize_response(
             messages=messages,
             content=accumulated_content,
             finish_reason=finish_reason,
@@ -160,3 +161,5 @@ class OpenAIProvider(LLMProvider):
             cache_hit_tokens=0,
             cache_miss_tokens=usage.get("prompt_tokens", 0),
         )
+        if result is not None:
+            result.fill(finalized)

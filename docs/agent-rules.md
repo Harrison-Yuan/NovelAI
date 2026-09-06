@@ -144,7 +144,9 @@ L1 工作台保留最近轮次的完整 tool_call/result → 滑出轮次交 Fla
 
 - `category`：`read` / `inspect` / `mutate` / `run` / `interact` / `search`
 - `risk_level`：`low` / `medium` / `high`
-- `approval_required`：为真时执行前需用户确认
+- `approval_required`：为真时执行前会经过 pre-execute 策略并留下审计行（当前口径是
+  **审计放行**，不中断询问用户；改成硬拦截只需让 `registry.audit_approval_declarations`
+  返回 fail）
 - `skill`：能力包归属（`core` / `knowledge` / `web`），由 loader 按目录标注
 
 `mutate` 类工具中 `write_file`、`edit_file`、`json_edit`、`update_story_state`、`submit_job`

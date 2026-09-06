@@ -104,11 +104,39 @@ def context_overflow_error(
     )
 
 
+class StreamResult:
+    """一次流式调用的结构化结果槽位：调用方创建，Provider 在流末尾填入。
+
+    它取代此前挂在 Provider 实例上的 `_stream_result`。实例是按模型名缓存复用的
+    （`llm/factory.get_llm_provider`），把结果存在实例上等于把「一次调用」的产物
+    存进「一个长命对象」—— 同模型的两次并发流式调用会互相覆盖，后开始的那次读到
+    前一次的响应。这个缺陷不依赖任何新架构就能触发：agent 循环已用 `asyncio.gather`
+    并行执行同轮工具，任一工具内部再调一次 LLM 即撞上。
+
+    隔离粒度因此从「实例」降到「调用」：槽位随调用创建、随调用销毁，Provider 本身
+    不再持有任何跨调用可变状态。
+    """
+
+    __slots__ = ("response", "filled")
+
+    def __init__(self) -> None:
+        self.response: LLMResponse = LLMResponse(content="")
+        self.filled: bool = False
+
+    def fill(self, response: LLMResponse) -> None:
+        """Provider 在流末尾写入结构化结果。"""
+        self.response = response
+        self.filled = True
+
+
 class LLMProvider(ABC):
     """LLM 提供商基类（Seam Definition）
 
     Provider 只需实现协议适配（chat / stream_chat / stream_chat_with_tools），
     通用的响应净化、token 统计、事件流埋点由 `_finalize_response` 统一完成。
+
+    实现约定：Provider 不得持有跨调用的可变状态。一次调用的产物要么随返回值走，
+    要么随调用方传入的 `StreamResult` 槽位走。
     """
 
     # Provider 能力声明（Seam 契约的一部分）
@@ -121,8 +149,6 @@ class LLMProvider(ABC):
         self.api_key = api_key
         self.model = model
         self.kwargs = kwargs
-        # 流式调用的结构化结果（Provider 在流结束时设置，Consumer 直接访问）
-        self._stream_result = LLMResponse(content="")
 
     # ── 协议层抽象 ──
 
@@ -143,9 +169,14 @@ class LLMProvider(ABC):
         messages: List[Message],
         temperature: float = 0.7,
         max_tokens: int = 1000,
+        result: Optional[StreamResult] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
-        """流式聊天完成"""
+        """流式聊天完成
+
+        `result` 是具名参数：它绝不能随 **kwargs 混进发给服务端的 payload。
+        Provider 若不产出结构化结果，可以不填这个槽位（调用方读到的是空响应）。
+        """
         pass
 
     async def chat_with_tools(
@@ -169,16 +200,25 @@ class LLMProvider(ABC):
         tools: Optional[List[Dict[str, Any]]] = None,
         temperature: float = 0.7,
         max_tokens: int = 4000,
+        result: Optional[StreamResult] = None,
         **kwargs
     ) -> AsyncGenerator[str, None]:
         """
         流式聊天 + 工具调用。yield "#reasoning ..." / "#content ..." 前缀文本。
-        流结束后通过 self._stream_result 获取结构化结果。
+        结构化结果写入调用方传入的 `result` 槽位（见 StreamResult）。
 
         基类提供默认实现：退化为 stream_chat（Provider 不实现时）。
         """
-        async for chunk in self.stream_chat(messages, temperature, max_tokens, **kwargs):
+        accumulated = ""
+        async for chunk in self.stream_chat(
+            messages, temperature, max_tokens, result=result, **kwargs
+        ):
+            accumulated += chunk
             yield "#content" + chunk
+        # Provider 的 stream_chat 若已给出结构化结果（OpenAI 会），沿用它；
+        # 没有结果可用时才退化成"把正文原样包一层"。
+        if result is not None and not result.filled:
+            result.fill(LLMResponse(content=accumulated))
 
     # ── 统一后处理管道（所有 Provider 共享）──
 

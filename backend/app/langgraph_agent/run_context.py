@@ -1,7 +1,7 @@
 """AgentRunContext — 会话级运行上下文（统一生命周期）
 
 对齐 DeepSeek Harness 的 Context 抽象：一次 Agent 执行 = 一个 RunContext，
-统一注册/释放会话级 contextvar，根治手动置 None 泄漏：
+统一注册/释放会话级 contextvar：
 
 | 组件 | contextvar | 读取方 |
 |---|---|---|
@@ -9,9 +9,13 @@
 | loop_guard  | get_current_guard     | 工具注册表（重复调用检测） |
 | token_session| get_current_session  | LLM 统一后处理（token 记账） |
 | sse_queue   | get_sse_queue         | push_content / push_thought 等 |
+| compactor   | current_compactor_state | 上下文压缩三阶流水线 |
 
-生命周期：`async with AgentRunContext(...)` 进入时绑定全部 contextvar，
-退出时统一清理——Agent 的任意出口（正常/异常/取消）都不会泄漏。
+生命周期：`async with AgentRunContext(...)` 进入时先捕获外层绑定再绑定本运行的组件，
+退出时**原样恢复外层**——Agent 的任意出口（正常/异常/取消）都不泄漏，也不误伤外层。
+
+这条"捕获—恢复"是嵌套运行的前提：退出时一律置 None 会让子运行的退出把父运行的
+绑定一起清掉，父的后续轮次读到 None 且不报错（SSE 队列丢失时 push_content 只 warn）。
 
 对齐 dsh 的价值：
 - 单一访问点：get_run_context() 一次拿全会话级组件
@@ -26,6 +30,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.core.logging_config import get_logger
+from app.langgraph_agent.message_compactor import CompactorState
 from app.tools.loop_guard import LoopGuardState
 
 logger = get_logger(__name__)
@@ -43,6 +48,24 @@ _current_run_context: "contextvars.ContextVar[Optional['AgentRunContext']]" = co
 def get_run_context() -> Optional["AgentRunContext"]:
     """获取当前 Agent 运行上下文（未在 Agent 执行中时返回 None）"""
     return _current_run_context.get()
+
+
+def current_project_path() -> Optional[Path]:
+    """本次运行正在操作的作品路径。
+
+    在 Agent 运行中，权威是 RunContext 带进来的那一份；不在运行中（HTTP 端点、
+    后台任务、脚本）没有"本次运行"这回事，回落到系统当前打开的作品。
+
+    工具层与运行时内部一律经此取路径，不再各自现读全局单例：全局单例只表示
+    「用户界面上开着哪本书」，不表示「这一次 Agent 执行在哪本书上工作」。两者
+    在单核顺序执行下恰好重合，一旦并发就会分叉 —— 子运行在另一本书上工作，
+    却读到用户刚切换过去的那本。
+    """
+    ctx = _current_run_context.get()
+    if ctx is not None:
+        return ctx.project_path
+    from app.services.project.project_context import project_context
+    return project_context.get_project_path()
 
 
 # ═══════════════════════════════════════════════════════════
@@ -65,6 +88,9 @@ class AgentRunContext:
         self._event_log = None
         self._loop_guard = None
         self._sse_queue = None
+        self._compactor_state = None
+        # 进入前各 contextvar 的原值；退出时据此恢复（None 表示进入前就没有绑定）
+        self._outer: Optional[dict] = None
 
     # ── 组件访问 ──
 
@@ -99,42 +125,76 @@ class AgentRunContext:
             self._sse_queue = asyncio.Queue()
         return self._sse_queue
 
+    @property
+    def compactor_state(self) -> CompactorState:
+        """上下文压缩器状态（L1 滑出 / L2 压缩池 / 交接计数）"""
+        if self._compactor_state is None:
+            self._compactor_state = CompactorState()
+        return self._compactor_state
+
     # ── 生命周期 ──
 
     async def __aenter__(self) -> "AgentRunContext":
-        """进入：绑定全部会话级 contextvar"""
-        # 注册 RunContext 自身（供 get_run_context() 访问）
-        _current_run_context.set(self)
+        """进入：记住外层绑定，再绑定本运行的全部会话级 contextvar"""
+        from app.langgraph_agent.event_log import (
+            get_current_event_log,
+            set_current_event_log,
+        )
+        from app.tools.loop_guard import get_current_guard, set_current_guard
+        from app.langgraph_agent.sse.service import (
+            _current_sse_queue as _sse_ctx_var,
+        )
+        from app.llm.token_tracker import get_current_session, set_current_session
+        from app.langgraph_agent.message_compactor import (
+            current_compactor_state,
+            set_current_compactor_state,
+        )
 
-        # 绑定各组件 contextvar（现有读取点无需改动）
+        # 外层原值必须逐条记住。运行上下文是可以嵌套的（子运行在同一条协程链上
+        # 开自己的 RunContext），进入时如实捕获、退出时原样恢复，嵌套才成立。
+        self._outer = {
+            "run_context": get_run_context(),
+            "event_log": get_current_event_log(),
+            "guard": get_current_guard(),
+            "sse_queue": _sse_ctx_var.get(),
+            "session": get_current_session(),
+            "compactor": current_compactor_state(),
+        }
+
+        _current_run_context.set(self)
+        set_current_event_log(self.event_log)
+        set_current_guard(self.loop_guard)
+        _sse_ctx_var.set(self.sse_queue)
+        set_current_session(self.session_id)
+        set_current_compactor_state(self.compactor_state)
+
+        logger.debug(f"🟢 RunContext 进入: session={self.session_id}")
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """退出：恢复到进入前的绑定（正常/异常/取消均走此路径）
+
+        此前的实现是一律置 None。嵌套运行下那等于子的退出把父的绑定清空：
+        父的后续轮次读到 event_log=None、sse_queue=None，push_content 因
+        「无绑定队列」直接丢事件且不报错（sse/service.py 只 warn）。
+        """
         from app.langgraph_agent.event_log import set_current_event_log
         from app.tools.loop_guard import set_current_guard
         from app.langgraph_agent.sse.service import (
             _current_sse_queue as _sse_ctx_var,
         )
         from app.llm.token_tracker import set_current_session
-
-        set_current_event_log(self.event_log)
-        set_current_guard(self.loop_guard)
-        _sse_ctx_var.set(self.sse_queue)
-        set_current_session(self.session_id)
-
-        logger.debug(f"🟢 RunContext 进入: session={self.session_id}")
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        """退出：统一清理全部 contextvar（正常/异常/取消均走此路径）"""
-        from app.langgraph_agent.event_log import set_current_event_log
-        from app.tools.loop_guard import set_current_guard
-        from app.langgraph_agent.sse.service import (
-            _current_sse_queue as _sse_ctx_var,
+        from app.langgraph_agent.message_compactor import (
+            set_current_compactor_state,
         )
-        from app.llm.token_tracker import clear_current_session
 
-        set_current_event_log(None)
-        set_current_guard(None)
-        _sse_ctx_var.set(None)
-        clear_current_session()
-        _current_run_context.set(None)
+        outer = self._outer or {}
+        _current_run_context.set(outer.get("run_context"))
+        set_current_event_log(outer.get("event_log"))
+        set_current_guard(outer.get("guard"))
+        _sse_ctx_var.set(outer.get("sse_queue"))
+        set_current_session(outer.get("session"))
+        set_current_compactor_state(outer.get("compactor"))
+        self._outer = None
 
         logger.debug(f"🔴 RunContext 退出: session={self.session_id}")

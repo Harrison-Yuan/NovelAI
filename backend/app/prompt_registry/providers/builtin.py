@@ -17,13 +17,23 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+def _run_project_path():
+    """本次运行所属的作品路径。
+
+    上下文段是给模型看的，必须跟着「这次运行在哪本书上」走。直接读全局单例会让
+    子运行拿到父作品（或者用户刚切换过去的那本书）的章节数、角色状态与质量债务，
+    而模型无从得知这份上下文不是它正在写的那本。
+    """
+    from app.langgraph_agent.run_context import current_project_path
+    return current_project_path()
+
+
 def chapter_context_section(state: dict) -> str:
     """L0 项目上下文：章节总数 + 最新章节标题/字数"""
     try:
-        from app.services.project.project_context import project_context
         from app.novel_services import chapter_utils
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
         chapters = chapter_utils.list_chapters(project_path)
@@ -46,9 +56,8 @@ def chapter_context_section(state: dict) -> str:
 def character_state_section(state: dict) -> str:
     """L2 角色状态：滚动更新的角色档案"""
     try:
-        from app.services.project.project_context import project_context
         from app.services.character_state_service import CharacterStateService
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
         service = CharacterStateService(project_path)
@@ -127,11 +136,10 @@ def plot_phase_section(state: dict) -> str:
 def recent_summaries_section(state: dict) -> str:
     """L1 最近章节摘要：从 L1 JSON 提取"""
     try:
-        from app.services.project.project_context import project_context
         from app.services.summary.l1_index_store import L1IndexStore
         from app.services.summary.l1_coverage import list_chapter_files
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
 
@@ -167,10 +175,9 @@ def outline_context_section(state: dict) -> str:
     """L0 大纲：从 WorldBible outline.json 提取"""
     try:
         import json
-        from app.services.project.project_context import project_context
         from app.novel_services import chapter_utils
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
 
@@ -268,10 +275,9 @@ def current_context_section(state: dict) -> str:
         if not chapter_id:
             return ""
 
-        from app.services.project.project_context import project_context
         from app.novel_services import chapter_utils
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
 
@@ -293,10 +299,9 @@ def current_context_section(state: dict) -> str:
 def quality_debt_section(state: dict) -> str:
     """L2 质量债务：待回收的质量问题摘要（按作品取，A 书的债不端给 B 书）"""
     try:
-        from app.services.project.project_context import project_context
         from app.services.quality import get_quality_debt_summary
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
         debt = get_quality_debt_summary(project_path)
@@ -315,10 +320,9 @@ def index_coverage_section(state: dict) -> str:
     而不是等 analyze_structure 静默跳过后把「没索引」当成「没内容」。
     """
     try:
-        from app.services.project.project_context import project_context
         from app.services.summary.l1_coverage import compute_l1_coverage
 
-        project_path = project_context.get_project_path()
+        project_path = _run_project_path()
         if not project_path:
             return ""
 

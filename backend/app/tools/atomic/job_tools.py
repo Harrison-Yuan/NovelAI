@@ -16,17 +16,15 @@ from app.tools.base import (
 
 
 def _run_ctx():
-    """当前会话运行上下文（拿 user_id / project_path 归属）"""
+    """当前会话运行上下文（拿 user_id 归属）"""
     from app.langgraph_agent.run_context import get_run_context
     return get_run_context()
 
 
-def _effective_project_path(ctx) -> Optional[Any]:
-    """项目路径：优先 RunContext，兜底 project_context（桌面端单项目）"""
-    if ctx and ctx.project_path:
-        return ctx.project_path
-    from app.services.project.project_context import project_context
-    return project_context.get_project_path() if project_context.is_project_open() else None
+def _project_path():
+    """本次调用所属作品的路径"""
+    from app.langgraph_agent.run_context import current_project_path
+    return current_project_path()
 
 
 # ==================== submit_job ====================
@@ -40,7 +38,7 @@ async def _submit_job_fn(
 
     ctx = _run_ctx()
     user_id = ctx.user_id if (ctx and ctx.user_id is not None) else 0
-    project_path = _effective_project_path(ctx)
+    project_path = _project_path()
 
     if job_type not in task_manager._job_handlers:
         available = ", ".join(task_manager.list_job_types()) or "（无）"
@@ -99,8 +97,7 @@ submit_job_tool = Tool(
 async def _query_job_fn(job_id: str) -> ToolResult:
     from app.services.background_tasks import task_manager
 
-    ctx = _run_ctx()
-    project_path = _effective_project_path(ctx)
+    project_path = _project_path()
 
     task = task_manager.restore_job(job_id, project_path=project_path)
     if not task:

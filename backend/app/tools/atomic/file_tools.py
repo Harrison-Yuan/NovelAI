@@ -189,11 +189,10 @@ def _review_gate(
 
 
 def _get_project_path() -> Optional[Path]:
-    """获取当前打开的项目路径"""
+    """本次工具调用所属作品的路径（运行中取 RunContext，否则取当前打开的项目）"""
     try:
-        from app.services.project.project_context import project_context
-        if project_context.is_project_open():
-            return project_context.get_project_path()
+        from app.langgraph_agent.run_context import current_project_path
+        return current_project_path()
     except Exception as e:
         logger.error(f"获取项目路径失败: {e}")
     return None

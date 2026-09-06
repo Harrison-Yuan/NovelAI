@@ -4,16 +4,20 @@ WatchService 检测到项目文件变化后，把变化摘要追加到
 `.novelai/agent/notices.jsonl`（append-only，项目级，不污染会话事件流）。
 
 agent 下一轮构建动态上下文时，读取「未消费」的 notices 注入
-「📌 外部环境变化」区块，然后推进消费游标
+「📌 外部环境变化」区块，然后推进**自己那份**消费游标
 （`.novelai/agent/notices_cursor.json`），避免重复注入。
 
 设计原则：
 - 事件溯源：notices.jsonl 是 append-only 事实源，游标只记录"已看到哪"
 - 无状态消费：read_unconsumed_notices 是纯函数（读取 + 过滤）
+- **游标按消费者分份**：同一项目可以有多个消费者（对话循环、后台任务、
+  将来的子运行）。共用一份游标时，谁先读谁就替所有人"看过"了 —— 另一个
+  消费者永远拿不到这条通知，而它恰是最需要知道外部改过什么的那个。
 """
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -26,8 +30,14 @@ _NOTICES_DIR = Path(".novelai") / "agent"
 _NOTICES_FILE = "notices.jsonl"
 _CURSOR_FILE = "notices_cursor.json"
 
+# 默认消费者：对话主循环。游标文件曾经只有一个全局 seq，那份值归它。
+DEFAULT_CONSUMER = "agent"
+
 # 单次注入的最大条数（防止一次注入过多刷屏）
 MAX_INJECT = 10
+
+# 游标是 read-modify-write（要多份共存就必须先读再合并），同进程内先互斥
+_cursor_io_lock = threading.Lock()
 
 
 def _notices_path(project_path: Path) -> Path:
@@ -85,9 +95,13 @@ def append_notice(
 # ═══════════════════════════════════════════════════════════════
 
 
-def read_unconsumed_notices(project_path: Path, limit: int = MAX_INJECT) -> List[Dict[str, Any]]:
-    """读取未消费的通知（游标之后，最多 limit 条，按时间序）"""
-    cursor = _read_cursor(project_path)
+def read_unconsumed_notices(
+    project_path: Path,
+    limit: int = MAX_INJECT,
+    consumer: str = DEFAULT_CONSUMER,
+) -> List[Dict[str, Any]]:
+    """读取该消费者尚未消费的通知（自己游标之后，最多 limit 条，按时间序）"""
+    cursor = _read_cursor(project_path, consumer)
     records: List[Dict[str, Any]] = []
     try:
         path = _notices_path(project_path)
@@ -110,13 +124,26 @@ def read_unconsumed_notices(project_path: Path, limit: int = MAX_INJECT) -> List
     return records[-limit:]  # 保留最新的 limit 条
 
 
-def mark_consumed(project_path: Path, seq: int) -> None:
-    """推进消费游标（seq：已注入的最后一条通知序号）"""
+def mark_consumed(project_path: Path, seq: int, consumer: str = DEFAULT_CONSUMER) -> None:
+    """推进该消费者自己的游标（seq：它已注入的最后一条通知序号）
+
+    只动自己那一份，别的人照旧看得见。
+    """
     try:
-        path = _cursor_path(project_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"seq": int(seq)}, f)
+        with _cursor_io_lock:
+            path = _cursor_path(project_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = _read_cursor_file(path)
+            cursors = data.get("consumers")
+            if not isinstance(cursors, dict):
+                cursors = {}
+            # 单调前进：并发下后到的旧 seq 不得把游标倒回去（倒回 = 重复注入）
+            prev = _cursor_of(data, consumer, cursors)
+            cursors[consumer] = max(prev, int(seq))
+            tmp = path.with_suffix(".json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"consumers": cursors}, f, ensure_ascii=False)
+            tmp.replace(path)
     except Exception as e:  # noqa: BLE001
         logger.debug(f"推进通知游标失败: {e}")
 
@@ -162,12 +189,41 @@ def _last_seq(path: Path) -> int:
         return 0
 
 
-def _read_cursor(project_path: Path) -> int:
+def _read_cursor_file(path: Path) -> Dict[str, Any]:
+    """读游标文件原样（不存在 / 读坏 → 空字典）"""
+    if not path.exists():
+        return {}
     try:
-        path = _cursor_path(project_path)
-        if not path.exists():
-            return 0
         with open(path, "r", encoding="utf-8") as f:
-            return int(json.load(f).get("seq", 0))
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001
-        return 0
+        return {}
+
+
+def _cursor_of(
+    data: Dict[str, Any], consumer: str, cursors: Optional[Dict[str, Any]] = None
+) -> int:
+    """取某个消费者的游标位置。
+
+    旧格式（整份文件只有一个全局 seq）按默认消费者认账。那是"全项目只有一个
+    消费者"时代留下的位置，直接判 0 会让升级后第一件事就是把历史通知当成
+    "从没看过"再注入一遍。
+    """
+    if cursors is None:
+        cursors = data.get("consumers")
+    if isinstance(cursors, dict) and consumer in cursors:
+        try:
+            return int(cursors[consumer])
+        except (TypeError, ValueError):
+            return 0
+    if consumer == DEFAULT_CONSUMER and "consumers" not in data:
+        try:
+            return int(data.get("seq", 0))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def _read_cursor(project_path: Path, consumer: str = DEFAULT_CONSUMER) -> int:
+    return _cursor_of(_read_cursor_file(_cursor_path(project_path)), consumer)

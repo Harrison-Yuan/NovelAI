@@ -325,8 +325,8 @@ async def analyze_structure(
         ToolResult 包含多维度结构分析报告
     """
     try:
-        from app.services.project.project_context import project_context
-        pp = project_context.get_project_path()
+        from app.langgraph_agent.run_context import current_project_path
+        pp = current_project_path()
         if not pp:
             return ToolResult(success=False, error="未打开项目")
         

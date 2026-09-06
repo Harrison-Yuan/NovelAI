@@ -335,8 +335,8 @@ async def scan_market(
         if output_file:
             try:
                 from pathlib import Path
-                from app.services.project.project_context import project_context
-                pp = project_context.get_project_path()
+                from app.langgraph_agent.run_context import current_project_path
+                pp = current_project_path()
                 if pp:
                     fp = Path(pp) / output_file
                     fp.parent.mkdir(parents=True, exist_ok=True)

@@ -186,6 +186,7 @@ async def sse_event_generator(
     4. AgentRuntime.run() 返回 AsyncGenerator[SSE messages]
     """
     from app.langgraph_agent.runtime import get_runtime
+    from app.api.locks import session_lock_manager
 
     collected_events = {
         "content": "",
@@ -197,8 +198,25 @@ async def sse_event_generator(
         "completion_tokens": 0,
     }
 
+    # 🔥 会话级串行：一次对话轮 = 「写 user 消息 → 跑 agent → 写 assistant 消息」
+    # 一整段，必须是一个临界区。事件流是 append-only 的，只存在一个"先后"；
+    # 两个并发请求各自往里追加，交错出来的顺序就是错的，而且没人能事后修正
+    # （要修正得改写已落盘的事件，那违反 R1）。
+    # 此前这把锁只管着 DELETE 与 fork，最该串行化的写入路径反而裸奔。
+    session_lock = await session_lock_manager.get_lock(session_id)
+    await session_lock.acquire()
+
     try:
         logger.info(f"📡 SSE 连接已建立: session={session_id}, user={user_id}")
+
+        # 🔥 用户消息在本请求真正开跑时才落库（而不是端点收到请求时）：
+        # 排在锁后面的请求若提前写入，事件流里会出现"用户先说了第二句、
+        # 助手才回答第一句"这种从未发生的顺序。
+        project_context.save_chat_message(session_id, {
+            "role": "user",
+            "content": user_input,
+            "timestamp": datetime.now().isoformat(),
+        })
 
         # 🔥 初始化 Token 统计
         from app.llm.token_tracker import set_current_session, get_token_tracker
@@ -431,6 +449,10 @@ async def sse_event_generator(
         except Exception:
             pass
 
+        # 🔥 释放会话锁：放在最后，确保"写入 → 执行 → 写入"整段都在锁内
+        if session_lock.locked():
+            session_lock.release()
+
         # 🔥 清理 session_id ContextVar
         from app.llm.token_tracker import clear_current_session
         clear_current_session()
@@ -479,12 +501,8 @@ async def chat_with_agent(
         
         logger.info(f"💬 Chat request: user={current_user.id}, session={session_id}")
 
-        # 🔥 保存用户消息（确保刷新后历史可恢复）
-        project_context.save_chat_message(session_id, {
-            "role": "user",
-            "content": user_input,
-            "timestamp": datetime.now().isoformat(),
-        })
+        # 用户消息由 sse_event_generator 在拿到会话锁之后写入 —— 写在这里的
+        # 话，排队的请求会先于上一轮的回复落库，事件流顺序就成了假的。
 
         # 🔥 使用新的统一 SSE 架构
         return StreamingResponse(

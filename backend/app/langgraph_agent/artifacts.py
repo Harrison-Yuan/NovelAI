@@ -12,7 +12,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from app.core.logging_config import get_logger
-from app.services.project.project_context import project_context
 
 logger = get_logger(__name__)
 
@@ -126,7 +125,11 @@ class ArtifactStore:
     """Artifact 存储管理"""
     
     def __init__(self, project_path: Optional[Path] = None):
-        self.project_path = project_path or project_context.get_project_path()
+        # 未显式传入时取「本次运行所属的作品」，而不是"界面上开着哪本书"
+        if project_path is None:
+            from app.langgraph_agent.run_context import current_project_path
+            project_path = current_project_path()
+        self.project_path = project_path
     
     def _get_tasks_dir(self, session_id: str) -> Path:
         """获取任务目录"""

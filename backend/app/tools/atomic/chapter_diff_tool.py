@@ -4,34 +4,18 @@ Agent 对话内查看某版本相对上一版本的变化（unified diff）。
 数据源与前端 DiffViewer / GET /api/project/chapter/version-diff 完全一致：
 统一走 ChapterVersionManager.read_diff（两版快照现算，差异不落盘）。
 """
-from typing import Optional, Any
-
 from app.tools.base import (
     Tool, ToolParameter, ToolResult, ParameterType,
     ToolCategory, RiskLevel, ok, fail, ErrorCode,
 )
 
 
-def _run_ctx():
-    """当前会话运行上下文（拿 project_path 归属）"""
-    from app.langgraph_agent.run_context import get_run_context
-    return get_run_context()
-
-
-def _effective_project_path(ctx) -> Any | None:
-    """项目路径：优先 RunContext，兜底 project_context（桌面端单项目）"""
-    if ctx and ctx.project_path:
-        return ctx.project_path
-    from app.services.project.project_context import project_context
-    return project_context.get_project_path() if project_context.is_project_open() else None
-
-
 async def _read_chapter_version_diff_fn(
     chapter_id: str,
     version: int,
 ) -> ToolResult:
-    ctx = _run_ctx()
-    project_path = _effective_project_path(ctx)
+    from app.langgraph_agent.run_context import current_project_path
+    project_path = current_project_path()
     if not project_path:
         return fail("未打开项目，无法读取章节版本差异", ErrorCode.PROJECT_CLOSED)
 

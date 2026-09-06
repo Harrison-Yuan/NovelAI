@@ -18,7 +18,6 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 from app.core.logging_config import get_logger
-from app.services.project.project_context import project_context
 from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
@@ -77,7 +76,11 @@ class ResultMaterializer:
     """
 
     def __init__(self, project_path: Optional[Path] = None):
-        self.project_path = project_path or project_context.get_project_path()
+        # 未显式传入时取「本次运行所属的作品」，而不是"界面上开着哪本书"
+        if project_path is None:
+            from app.langgraph_agent.run_context import current_project_path
+            project_path = current_project_path()
+        self.project_path = project_path
 
     def _get_results_dir(self, session_id: str) -> Path:
         """获取会话结果目录"""

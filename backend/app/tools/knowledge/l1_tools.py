@@ -3,7 +3,6 @@
 import hashlib
 from typing import Optional
 from pathlib import Path
-from app.services.project.project_context import project_context
 from app.tools.base import (
     Tool,
     ToolParameter,
@@ -57,7 +56,7 @@ async def extract_chapter_l1(
     会指向完全不同的那一章，而模型无从察觉——它只会拿到一份"看起来成功"的摘要。
     """
     try:
-        from app.services.project.project_context import project_context
+        from app.langgraph_agent.run_context import current_project_path
         from app.novel_services import chapter_utils
         from app.services.chapter.chapter_text import count_words
         from app.services.summary.l1_index_store import L1IndexStore
@@ -65,7 +64,7 @@ async def extract_chapter_l1(
 
         _log = get_logger(__name__)
 
-        project_path = project_context.get_project_path()
+        project_path = current_project_path()
         if not project_path:
             return ToolResult(
                 success=False,

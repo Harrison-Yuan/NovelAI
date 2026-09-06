@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional, List
 import httpx
 
 from app.llm.factory import get_llm_provider
-from app.llm.base import ContextOverflowError
+from app.llm.base import ContextOverflowError, StreamResult
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model, get_agent_max_output_tokens
 from app.langgraph_agent.sse import push_content, push_thought
@@ -20,10 +20,10 @@ from app.langgraph_agent.message_compactor import (
     bound_tool_result,
     compact_after_overflow,
     compact_or_handoff,
-    reset_compactor_state,
 )
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.event_log import set_current_event_log
+from app.langgraph_agent.run_context import current_project_path, get_run_context
 from app.tools.loop_guard import set_current_guard, LoopGuardState
 from app.langgraph_agent.tool_schemas import get_tool_schemas
 from app.langgraph_agent.tool_runner import sanitize_messages_for_api
@@ -128,9 +128,8 @@ def _build_dynamic_context(state: AgentState) -> str:
             read_unconsumed_notices,
             render_notices,
         )
-        from app.services.project.project_context import project_context
 
-        project = project_context.get_project_path()
+        project = current_project_path()
         if project is not None:
             records = read_unconsumed_notices(project)
             if records:
@@ -214,15 +213,13 @@ def _fallback_system_prompt(state: AgentState) -> str:
 
 
 def _result_spill_root():
-    """超长工具结果的落盘根目录 = 当前打开的作品根。
+    """超长工具结果的落盘根目录 = 本次运行的作品根。
 
     没开作品就没有可写的相对目录，返回 None，bound_tool_result 退回纯截断
     （不报错、不丢结果）。
     """
     try:
-        from app.services.project.project_context import project_context
-
-        return project_context.get_project_path()
+        return current_project_path()
     except Exception:  # noqa: BLE001
         return None
 
@@ -243,10 +240,9 @@ def _get_session_event_log(session_id: str):
     events/{session_id}.jsonl，conversation_history / trajectory 均为派生视图。
     """
     try:
-        from app.services.project.project_context import project_context
         from app.langgraph_agent.event_log import open_session_event_log
 
-        pp = project_context.get_project_path()
+        pp = current_project_path()
         if not pp:
             return None
         return open_session_event_log(pp, session_id)
@@ -325,9 +321,8 @@ def _get_written_chapter_files(tool_calls_log: list) -> list:
 def _verify_chapter_files(files: list) -> list:
     """校验章节文件是否存在且非空，返回未通过校验的文件列表"""
     from pathlib import Path
-    from app.services.project.project_context import project_context
 
-    pp = project_context.get_project_path()
+    pp = current_project_path()
     if not pp:
         return files
     project_root = Path(pp).resolve()
@@ -414,11 +409,10 @@ async def _on_chapter_written(chapter_no: int) -> None:
     """
     from app.novel_services import chapter_utils
     from app.services.chapter.chapter_identity import format_id
-    from app.services.project.project_context import project_context
     from app.langgraph_agent.tracking_state import get_tracker
 
-    entry = chapter_utils.get_chapter(project_context.get_project_path(), chapter_no) \
-        if project_context.get_project_path() else None
+    pp = current_project_path()
+    entry = chapter_utils.get_chapter(pp, chapter_no) if pp else None
     if entry is None:
         logger.warning(f"⚠️ 章节 {format_id(chapter_no)} 写盘后未在清单里，跳过追踪更新")
         return
@@ -433,7 +427,6 @@ async def _on_chapter_written(chapter_no: int) -> None:
     )
     logger.info(f"📡 SSE 推送章节写入: {entry.chapter_id}（第{entry.order}章）")
 
-    pp = project_context.get_project_path()
     if not pp:
         return
     tracker = get_tracker(pp)
@@ -459,10 +452,9 @@ async def _on_chapter_proposed(file_path: str) -> None:
     """
     from app.services.chapter.chapter_identity import chapter_no_from_path, format_id
     from app.services.chapter.chapter_proposal import ChapterProposalStore
-    from app.services.project.project_context import project_context
 
     chapter_no = chapter_no_from_path(file_path)
-    pp = project_context.get_project_path()
+    pp = current_project_path()
     if chapter_no is None or not pp:
         return
 
@@ -790,8 +782,6 @@ async def agent_node(state: AgentState, runtime,
     # 本节点只记录轮次生命周期（turn/start）。对话消息（user/assistant）
     # 由 ws_agent → project_context 统一写入事件流，不重复记录。
     # 轨迹（trajectory）作为事件流的派生视图，不再维护独立轨迹文件。
-    from app.langgraph_agent.run_context import get_run_context
-
     ctx = get_run_context()
     _owns_ctx = False
     if ctx is not None:
@@ -855,8 +845,9 @@ async def agent_node(state: AgentState, runtime,
     # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
     tool_calls_log: List[Dict[str, Any]] = []
 
-    # 🔥 重置压缩器状态（新会话从零开始）
-    reset_compactor_state()
+    # 压缩器状态由 AgentRunContext 持有并绑定（一个 turn 一份）。
+    # 独立调用（测试 / 未来子运行直调）没有 RunContext 时，get_compactor_state()
+    # 会就地开一份。
 
     # 🔥 记录本轮消息起始位置，用于提取原始 assistant/tool 消息
     msg_count_before = len(store)
@@ -930,6 +921,9 @@ async def agent_node(state: AgentState, runtime,
             # 🔥 混合记账基线：本次请求的消息数（LLM 响应后由 token_tracker
             # 记录权威 prompt_tokens，下一轮以它为基线估算新增部分）。
             api_baseline_msg_count = len(store)
+            # 结果槽位按轮创建：Provider 实例按模型缓存复用，把响应存在实例上
+            # 会让并发调用互相覆盖（见 llm.base.StreamResult）。
+            stream_result = StreamResult()
             stream = llm.stream_chat_with_tools(
                 messages=store.get_all(),
                 tools=tool_schemas,
@@ -944,6 +938,7 @@ async def agent_node(state: AgentState, runtime,
                 # 这一个效果，而那应该由人决定，不该由一次截断替用户决定。
                 reasoning_effort="high",
                 thinking={"type": "enabled"},
+                result=stream_result,
             )
 
             async for chunk in stream:
@@ -951,7 +946,7 @@ async def agent_node(state: AgentState, runtime,
                 if get_cancellation_manager().is_cancelled(session_id):
                     logger.info(f"⏹️ LLM 流取消: session={session_id}, round={round_num + 1}")
                     await stream.aclose()
-                    response = llm._stream_result
+                    response = stream_result.response
                     break
 
                 if chunk.startswith("#reasoning"):
@@ -981,7 +976,7 @@ async def agent_node(state: AgentState, runtime,
                 await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
                 reasoning_buffer = ""
 
-            response = llm._stream_result
+            response = stream_result.response
 
             # 🔥 粘性记录：本轮只要撞到输出上限，整个 turn 的结果就不再算作"完整"。
             # 放在轮末统一判定而不是空输出的分诊分支里——后者会漏掉
@@ -1213,7 +1208,6 @@ async def agent_node(state: AgentState, runtime,
 
                                 # 🔥 质量闭环：自动审计已写入的章节正文
                                 try:
-                                    from app.services.project.project_context import project_context
                                     from app.services.quality import audit_text, record_debt
 
                                     audit = await audit_text(
@@ -1226,7 +1220,7 @@ async def agent_node(state: AgentState, runtime,
                                         await push_content(
                                             f"🔍 质量审计: {audit.summary}",
                                         )
-                                        debt_project = project_context.get_project_path()
+                                        debt_project = current_project_path()
                                         for issue in audit.high_issues[:3]:
                                             await push_content(
                                                 f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
@@ -1368,6 +1362,7 @@ async def agent_node(state: AgentState, runtime,
                 ),
             })
             # 🟢 允许 LLM 以文本提问方式请用户决定是否继续（无 ask_user 工具）
+            fallback_result = StreamResult()
             stream = llm.stream_chat_with_tools(
                 messages=store.get_all(),
                 tools=tool_schemas,
@@ -1379,6 +1374,7 @@ async def agent_node(state: AgentState, runtime,
                 max_tokens=get_agent_max_output_tokens(),
                 reasoning_effort="low",
                 thinking={"type": "enabled"},
+                result=fallback_result,
             )
             _reasoning_buf = ""
             async for chunk in stream:
@@ -1394,7 +1390,7 @@ async def agent_node(state: AgentState, runtime,
                         _reasoning_buf = ""
             if _reasoning_buf:
                 await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
-            response = llm._stream_result
+            response = fallback_result.response
             # 🔥 兜底总结自己也被截断时，同样要留下痕迹（这条路径原先会静默返回空正文，
             # 然后落到 except 那句硬编码文案，用户完全不知道真实原因）
             if (getattr(response, "finish_reason", "") or "").lower() == "length":

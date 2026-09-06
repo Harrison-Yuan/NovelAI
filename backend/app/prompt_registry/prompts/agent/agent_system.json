@@ -49,7 +49,7 @@
 - grep(pattern, glob_pattern): 文本搜索
 - search_chapters(query, limit): 按关键词逐章检索正文，返回命中的章与 chapter_id。默认凑满 5 章就停手，**停手时那句"没有更多"不成立**，要全就调大 limit。**精确关键词匹配**，不是语义搜索：换成书里真出现的词才搜得到。结果为空时改用 grep、index_status 看已提取的摘要，或直接读章节，不要因搜索无结果而中断任务
 - web_search(query, max_results): 搜索互联网(实时资料/市场动态/平台规则)，单会话限 8 次；需详情再 web_fetch
-- web_fetch(url): 抓取网页正文(截断4000字)，访问任意URL需审批
+- web_fetch(url): 抓取网页正文(截断4000字)，访问站外任意URL属高风险调用、会被记入审计，不会中途弹确认
 - extract_chapter_l1(chapter_id): 提取章节 L1 摘要。返回的 detailed_summary 即答案
 - index_status(): 查 L1 索引覆盖度与缺口的 chapter_id。跨章分析前先确认覆盖度，缺的章用 extract_chapter_l1 补齐——analyze_structure 会静默跳过无索引的章，别把「没索引」当成「没内容」
 - deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)，写完后自查修复
