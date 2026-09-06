@@ -136,24 +136,56 @@ class SessionEventLog:
         self._path = events_file
         self._session_id = session_id
         self._seq = 0
+        # 🔥 轮次坐标续接：turn = 本会话第几个用户轮，等于文件中 turn/start 的条数。
+        # tool/* 事件靠它归轮，而**每轮都会新建一个 SessionEventLog 打开同一文件**
+        # （见下方 seq 续接的注释），不续接的话第 2 轮之后的工具全部落在 turn 1。
+        self._turn = 0
+        # 内层工具轮（agent 的 round_num）。None = 当前不在任何工具轮内
+        # （用户消息处理、turn 收尾等），此时 tool/* 事件不带 step。
+        self._round: Optional[int] = None
         events_file.parent.mkdir(parents=True, exist_ok=True)
         # 🔥 seq 续接：已有文件从最后一条事件的 seq 继续，
         # 避免跨轮恢复（每轮新建 SessionEventLog 打开同一文件）时 seq 重复。
         try:
             if events_file.exists() and events_file.stat().st_size > 0:
                 last_seq = 0
+                turns = 0
                 with open(events_file, "r", encoding="utf-8") as f:
                     for line in f:
                         line = line.strip()
                         if not line:
                             continue
                         try:
-                            last_seq = json.loads(line).get("seq", 0)
+                            record = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        last_seq = record.get("seq", last_seq)
+                        if record.get("type") == EventType.TURN_START:
+                            turns += 1
                 self._seq = last_seq
+                self._turn = turns
         except Exception as e:
             logger.warning(f"事件流 seq 恢复失败: {e}")
+
+    @property
+    def current_turn(self) -> int:
+        """当前用户轮序号（1 起）。"""
+        return self._turn
+
+    @property
+    def current_round(self) -> Optional[int]:
+        """当前内层工具轮序号；None = 不在工具轮内。"""
+        return self._round
+
+    def set_round(self, round_num: Optional[int]) -> None:
+        """设置当前内层工具轮，供此后 tool/* 事件盖章。
+
+        轮次由 agent 循环告知事件流，而不是让 tool/call 的参数一路穿三层
+        （agent_node → tool_runner → registry）带下来：这三层谁都不生产这个数，
+        穿过去只是把搬运成本变成第二套真相。真正必须穿的是 call_id —— 它由模型
+        铸造，除模型之外没人知道。
+        """
+        self._round = round_num
 
     @property
     def path(self) -> Path:
@@ -210,7 +242,9 @@ class SessionEventLog:
         return self.append(EventType.SESSION_TITLE, {"title": _clip(title, 200)})
 
     def record_turn_start(self, user_input: str, model: str = "") -> int:
+        self._turn += 1
         return self.append(EventType.TURN_START, {
+            "turn": self._turn,
             "user_input": _clip(user_input, 500),
             "model": model,
         })
@@ -235,6 +269,8 @@ class SessionEventLog:
     def record_step(self, state: str = "start", round_num: Optional[int] = None) -> int:
         """记录 Agent 步骤边界"""
         etype = EventType.STEP_START if state == "start" else EventType.STEP_END
+        if state == "start":
+            self._round = round_num
         return self.append(etype, {"round": round_num})
 
     def record_llm_request(
@@ -282,10 +318,37 @@ class SessionEventLog:
             data["reasoning_chars"] = len(reasoning)
         return self.append(EventType.LLM_RESPONSE, data)
 
-    def record_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> int:
+    def record_tool_call(
+        self,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        call_id: Optional[str] = None,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+    ) -> int:
+        """记录一次工具**派发**（不是完成）。
+
+        ⚠️ 调用时点很关键：必须在工具真正跑起来**之前**。这样
+        `tool/call` 就是"派发时刻"的记录，于是
+        - running = 有 call 无配对 result
+        - lost（派发后卡死/被取消）= 同上且 turn 已收尾
+        两个状态都能从事件流派生，不需要另设 tool/start 事件。
+        反过来，若在结果出来之后才记，卡死的工具就零痕迹，而一次调用还会
+        在日志里留下两条事件 —— 那正是本次重构要消灭的"过程被记录两次"。
+        理由见 docs/transcript-projection.md §6.3。
+
+        arguments 原样落盘（不再做"仅标量"过滤）：嵌套结构正是 UI 要展示的，
+        而过滤会让 write_file 的 content、glob 的 pattern 在日志里凭空消失。
+
+        turn / step 缺省取事件流自己的当前坐标（`record_turn_start` / `set_round`
+        维护）：这两个数调用方也是"转述者"，不传比传了更不容易错。
+        """
         return self.append(EventType.TOOL_CALL, {
             "name": tool_name,
-            "arguments": {k: v for k, v in arguments.items() if isinstance(v, (str, int, float, bool)) or v is None},
+            "call_id": call_id,
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
+            "arguments": arguments,
         })
 
     def record_tool_result(
@@ -295,13 +358,42 @@ class SessionEventLog:
         result: str = "",
         duration_ms: float = 0,
         error: str = "",
+        call_id: Optional[str] = None,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+        error_code: Optional[str] = None,
+        synthesized: bool = False,
     ) -> int:
+        """记录一次工具的结果。
+
+        任何一条 tool/call 都必须配一条 tool/result —— 包括"工具不存在 / 参数校验
+        失败 / 重复调用拦截 / 被 pre-execute 策略拒绝 / 抛异常"这些**没有真的跑起来**
+        的路径。它们同样是作者该看见的结果（"这次调用被拒了，原因是参数无效"），
+        而旧实现里这些路径整条不产生事件，于是"这一轮到底调了几次工具"这个问题
+        从事实源里就答不出来。
+
+        truncated / total_chars 是**强制申报**：UI 不得把局部画成全部，
+        所以裁剪发生时必须留痕裁了多少。
+
+        synthesized=True 表示这条 result 是崩溃修复补写的，工具真实结果**未知**
+        （既可能成功了没来得及记，也可能根本没执行完）。投影据此把节点画成 lost
+        而非 failed —— 让 UI 去认 error 文案等于把结论重新变成散文解析。
+        """
+        text = str(result or "")
+        clipped = _clip(text, _TOOL_RESULT_MAX)
         return self.append(EventType.TOOL_RESULT, {
             "name": tool_name,
+            "call_id": call_id,
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
             "success": success,
-            "result": _clip(result, _TOOL_RESULT_MAX),
+            "result": clipped,
+            "truncated": len(text) > _TOOL_RESULT_MAX,
+            "total_chars": len(text),
             "duration_ms": round(duration_ms, 2),
             "error": _clip(error, 1000) if error else None,
+            "error_code": error_code,
+            "synthesized": synthesized,
             # 这里曾有 "meta"：编辑类工具把 unified diff 塞进来（对齐 harness meta.diffs），
             # 全仓零读者。写操作的可解释性走版本快照 + read_chapter_version_diff，
             # 事件流只记"调了哪个工具、结果如何"这一份事实。
@@ -390,6 +482,13 @@ class SessionEventLog:
         - 幂等：修复后尾部闭合（末事件 turn/end），再次调用无操作
         - 恢复码：TOOL_OUTCOME_UNKNOWN（进程中断，工具结果未知）
 
+        ⚠️ 未配对的工具调用现在**可能有多条**：`tool/call` 记在派发时刻，
+        而同轮多工具是 asyncio.gather 并发的，于是"三条 call 只回来两条"是正常形态。
+        旧实现只记最后一个（`pending_tool: Optional[str]`），另两条会永远停在
+        "执行中"。这里必须为**每一条**未配对调用合成 closer，
+        并用 `synthesized=True` 与真实结果区分 —— 投影据此画 lost，
+        而不是让 UI 去认 error 文案。
+
         Returns:
             追加的 closer seq 列表（空 = 无需要修复）
         """
@@ -402,9 +501,11 @@ class SessionEventLog:
         # 状态机：追踪 open turn / open step / 未配对 tool call
         open_turn = False
         open_step = False
-        pending_tool: Optional[str] = None
+        pending: List[Dict[str, Any]] = []  # 未配对 call（保持入流顺序）
+        by_call_id: Dict[str, Dict[str, Any]] = {}
         for e in events:
             t = e.get("type")
+            d = e.get("data", {}) or {}
             if t == EventType.TURN_START:
                 open_turn = True
             elif t == EventType.TURN_END:
@@ -414,16 +515,38 @@ class SessionEventLog:
             elif t == EventType.STEP_END:
                 open_step = False
             elif t == EventType.TOOL_CALL:
-                pending_tool = e.get("data", {}).get("name")
+                entry = {
+                    "name": d.get("name"),
+                    "call_id": d.get("call_id"),
+                    "turn": d.get("turn"),
+                    "step": d.get("step"),
+                }
+                pending.append(entry)
+                if entry["call_id"]:
+                    by_call_id[entry["call_id"]] = entry
             elif t == EventType.TOOL_RESULT:
-                pending_tool = None
+                cid = d.get("call_id")
+                if cid and cid in by_call_id:
+                    victim = by_call_id.pop(cid)
+                else:
+                    # 无 call_id（改造前的旧事件）：按名字配最早那条未配对 call
+                    victim = next(
+                        (p for p in pending if p["name"] == d.get("name")), None
+                    )
+                    if victim is None:
+                        continue
+                pending.remove(victim)
 
         added: List[int] = []
-        if pending_tool:
+        for p in pending:
             added.append(self.record_tool_result(
-                tool_name=pending_tool,
+                tool_name=p["name"],
                 success=False,
                 error="TOOL_OUTCOME_UNKNOWN（进程中断，工具结果未知）",
+                call_id=p["call_id"],
+                turn=p["turn"],
+                step=p["step"],
+                synthesized=True,
             ))
         if open_step:
             added.append(self.record_step("end"))

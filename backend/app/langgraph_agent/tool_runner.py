@@ -5,7 +5,7 @@
 - sanitize_messages_for_api：清理消息链非法条目，防 DeepSeek 400
 - apply_result_grading：搜索结果时间距离分级标注
 """
-from typing import Any, List
+from typing import Any, List, Optional
 
 from app.core.logging_config import get_logger
 
@@ -43,12 +43,14 @@ async def execute_tool(
     tool_name: str,
     arguments: dict,
     on_result=None,
+    call_id: Optional[str] = None,
 ) -> str:
     """执行工具并返回格式化结果
 
-    🔥 统一走 registry.execute()：恢复审批检查 + 工具执行追踪（tracing）。
-    之前直接 tool.execute() 绕过了 registry 的审批/追踪层，导致
-    approval_required 与工具执行统计失效。
+    🔥 统一走 registry.execute()：审批检查 + 工具执行追踪（tracing）+ 事件流埋点
+    + E3 Skill 过滤都在那里。之前这里各自拦一道再放行，结果是**被拦掉的那两种
+    （工具不存在 / 能力包禁用）根本不产生事件**，而它们恰是作者最该看见的失败。
+    拦截下沉到 registry 的执行管线里，埋点才能覆盖全部出口。
 
     Args:
         on_result: 可选回调，成功时收到原始 ToolResult。
@@ -57,23 +59,14 @@ async def execute_tool(
             再解析编号 —— create_chapter 没有 file_path 参数，反推直接失败，
             于是"通知前端/质量审计"整块静默跳过：AI 说建好了，作者看不见。
             让工具自己声明效果，比让编排层猜它改了什么可靠。
+        call_id: 模型铸造的 tool_call id，原样带到事件流（配对靠它不靠位置）。
     """
     from app.tools.registry import get_tool_registry
 
     registry = get_tool_registry()
-    if not registry.get(tool_name):
-        available = ", ".join(sorted(t.name for t in registry.list_tools()))
-        return f"错误: 工具 '{tool_name}' 不存在，可用工具: [{available}]"
-
-    # 🔥 E3 Skill（Consumer）：能力包被禁用时拒绝执行（防绕过注入直接调用）
-    from app.tools.skills import get_skill_manager
-    skill_mgr = get_skill_manager()
-    if not skill_mgr.is_tool_enabled(tool_name):
-        skill = skill_mgr.tool_skill(tool_name)
-        return f"错误: 工具 '{tool_name}' 属于能力包「{skill}」，该能力包已禁用，无法执行。"
 
     try:
-        result = await registry.execute(tool_name, arguments)
+        result = await registry.execute(tool_name, arguments, call_id=call_id)
 
         # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
         if not result.success:

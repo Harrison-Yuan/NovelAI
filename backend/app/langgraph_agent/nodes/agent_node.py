@@ -251,17 +251,21 @@ def _get_session_event_log(session_id: str):
         return None
 
 
-async def _execute_tool(tool_name: str, arguments: dict, on_result=None) -> str:
+async def _execute_tool(
+    tool_name: str, arguments: dict, on_result=None, call_id=None
+) -> str:
     """执行工具并返回格式化结果
 
     🔥 已迁移到 app.langgraph_agent.tool_runner.execute_tool（统一执行入口，
     含审批/追踪/E3 Skill 过滤）。此处保留薄包装避免散落调用点重复 import。
 
     on_result 透传给 tool_runner：拿回结构化工具结果（见其 docstring）。
+    call_id 透传：模型铸造的 tool_call id 要一路带到事件流，同轮并发调用的
+    call/result 配对靠它，不靠数组下标。
     """
     from app.langgraph_agent.tool_runner import execute_tool as _run
 
-    return await _run(tool_name, arguments, on_result)
+    return await _run(tool_name, arguments, on_result, call_id=call_id)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -859,6 +863,10 @@ async def agent_node(state: AgentState, runtime,
 
     for round_num in range(MAX_TOOL_ROUNDS):
         logger.info(f"🔄 Tool loop round {round_num + 1}/{MAX_TOOL_ROUNDS}, messages={len(store)}")
+        # 🔥 轮次坐标交给事件流，本轮内派发的 tool/call + tool/result 据此归轮。
+        # 值与推给前端的 round 是同一个数（round_num + 1），两边不会各记一套。
+        if event_log:
+            event_log.set_round(round_num + 1)
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
         remaining = MAX_TOOL_ROUNDS - round_num
         if remaining <= 3:
@@ -1120,6 +1128,9 @@ async def agent_node(state: AgentState, runtime,
                 tool_effects: Dict[str, dict] = {}
 
                 # 并行执行所有工具（asyncio.gather 减少总延迟）
+                # ⚠️ tc_id 必须传进去：三条工具并发跑，事件流里的 call/result 靠
+                # call_id 配对。少了它，展示层只能退回按下标配 —— 而并发下
+                # "哪个结果对应哪次调用"从数组顺序里根本读不出来。
                 results = await asyncio.gather(*[
                     _execute_tool(
                         name,
@@ -1127,6 +1138,7 @@ async def agent_node(state: AgentState, runtime,
                         lambda r, tcid=tc_id: tool_effects.__setitem__(
                             tcid, dict(r.data or {})
                         ),
+                        call_id=tc_id,
                     )
                     for _, name, args, tc_id in parallel_tasks
                 ], return_exceptions=True)

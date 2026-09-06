@@ -228,15 +228,90 @@ class ToolRegistry:
         self,
         tool_name: str,
         parameters: Dict,
+        *,
+        call_id: Optional[str] = None,
     ) -> ToolResult:
-        """执行工具（pre-execute 瀑布 → 工具本体 → post-execute 瀑布）
+        """执行工具，并把这一次调用完整地记进会话事件流。
 
         Args:
-            tool_name: 工具名称
-            parameters: 工具参数
+            call_id: 模型铸造的 tool_call id。它决定"哪条 result 配哪条 call"，
+                必须一路带到展示层 —— 同轮多工具是 asyncio.gather 并发执行的
+                （agent_node.py L1123），靠数组位置配对会错。缺省时本方法自己造一个，
+                保证「一条 call 必有一条 result」这个不变式不被破坏。
 
-        Returns:
-            ToolResult
+        轮次坐标（turn / step）**不在这里传**：事件流自己知道现在是第几轮，
+        从调用点穿参数过去只会造出第二个来源（详见 event_log.set_round）。
+
+        埋点收口在这里（而不是各调用点各自记），且**任何出口都记 result**：
+        工具不存在 / 参数非法 / 重复拦截 / 被策略拒绝 / 抛异常，全都是作者该看见的结果。
+        """
+        import time
+        import uuid
+
+        started = time.time()
+        cid = call_id or f"call_{uuid.uuid4().hex[:16]}"
+
+        # 1. 派发即记录 —— 在工具真的跑起来之前。卡死的工具因此也留痕，
+        #    而 running / lost 两个状态才能纯靠事件流派生（见 event_log 同注释）。
+        self._record_call(tool_name, parameters, cid)
+
+        try:
+            result = await self._run_pipeline(tool_name, parameters)
+        except Exception as e:  # pragma: no cover - _run_pipeline 内部已兜异常
+            logger.error(f"❌ 工具执行异常: {tool_name}, {e}")
+            result = fail(str(e), ErrorCode.INTERNAL)
+
+        # 2. 唯一的结果埋点：覆盖全部出口
+        self._record_result(tool_name, result, (time.time() - started) * 1000, cid)
+        return result
+
+    # ── 事件流埋点（唯一出口） ──
+
+    @staticmethod
+    def _current_event_log():
+        try:
+            from app.langgraph_agent.event_log import get_current_event_log
+            return get_current_event_log()
+        except Exception:
+            return None
+
+    def _record_call(self, tool_name, parameters, call_id) -> None:
+        event_log = self._current_event_log()
+        if not event_log:
+            return
+        try:
+            event_log.record_tool_call(
+                tool_name, parameters, call_id=call_id,
+            )
+        except Exception as e:  # 埋点失败绝不改变工具的执行结果
+            logger.warning(f"事件流埋点失败(tool/call): {e}")
+
+    def _record_result(self, tool_name, result, duration_ms, call_id) -> None:
+        event_log = self._current_event_log()
+        if not event_log:
+            return
+        try:
+            event_log.record_tool_result(
+                tool_name=tool_name,
+                success=result.success,
+                # 不做 [:4000] 预截：裁剪与"裁了多少"的申报由 record_tool_result 统一负责
+                result=str(result.message or result.data or ""),
+                duration_ms=duration_ms,
+                error=result.error if not result.success else "",
+                call_id=call_id,
+                error_code=None if result.success else (
+                    result.error_code.value if result.error_code else None
+                ),
+            )
+        except Exception as e:
+            logger.warning(f"事件流埋点失败(tool/result): {e}")
+
+    async def _run_pipeline(
+        self, tool_name: str, parameters: Dict
+    ) -> ToolResult:
+        """工具执行管线：pre-execute 瀑布 → 工具本体 → post-execute 瀑布
+
+        事件流埋点不在这里（由 execute() 统一收口），本方法只管出结果。
         """
         import time
 
@@ -247,6 +322,18 @@ class ToolRegistry:
             return fail(
                 f"工具 '{tool_name}' 不存在，可用工具: [{available}]",
                 ErrorCode.NOT_FOUND,
+            )
+
+        # 🔥 E3 Skill（Consumer）：能力包被禁用时拒绝执行（防绕过注入直接调用）。
+        # 从 tool_runner 下沉到这里 —— 拦在埋点之外，等于"模型调了个被禁的工具"
+        # 这件事在事实源里根本不存在。
+        from app.tools.skills import get_skill_manager
+        skill_mgr = get_skill_manager()
+        if not skill_mgr.is_tool_enabled(tool_name):
+            skill = skill_mgr.tool_skill(tool_name)
+            return fail(
+                f"工具 '{tool_name}' 属于能力包「{skill}」，该能力包已禁用，无法执行。",
+                ErrorCode.PERMISSION_DENIED,
             )
 
         # 🔥 参数运行时校验（对齐 trae-agent 工具级校验）：
@@ -302,23 +389,10 @@ class ToolRegistry:
             except ImportError:
                 pass
 
-            # 🔥 会话事件流（对齐 dsh「模型可见即已记录」）：tool/call + tool/result
-            # 追加到会话唯一事实源。工具层统一埋点，覆盖所有调用入口。
-            # trajectory 是事件流的派生视图，不再维护独立轨迹文件。
-            try:
-                from app.langgraph_agent.event_log import get_current_event_log
-                event_log = get_current_event_log()
-                if event_log:
-                    event_log.record_tool_call(tool_name, parameters)
-                    event_log.record_tool_result(
-                        tool_name=tool_name,
-                        success=result.success,
-                        result=str(result.message or result.data or "")[:4000],
-                        duration_ms=duration_ms,
-                        error=result.error if not result.success else "",
-                    )
-            except Exception:
-                pass
+            # 会话事件流（tool/call + tool/result）不在这里记 —— 由 execute() 收口。
+            # 这里曾有一处埋点，它造成两个后果：① 与 execute() 的埋点重复；
+            # ② 它写在工具跑完**之后**才记 call，卡死/提前返回的调用在日志里彻底消失，
+            # 于是"正在执行"这个状态无从派生。删掉，不要补回来。
 
             # 🔥 工具执行完成广播（tools/executed，emit 模式）：
             # 供 watch/notice、指标、审计等外部监听器订阅（不依赖返回值）。

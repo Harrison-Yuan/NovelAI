@@ -77,6 +77,7 @@
 | P10 | 8 个组件零 importer | `ExecutionStepsViewer` `TaskList` `ProgressBar` `FileReadIndicator` `ResultCard`/`ResultModal` `OperationHistoryPanel` `PreviewDialog` `sse.store.ts` —— `ResultCard` 依赖的 `inline_results` 后端已产出、前端从不渲染 |
 | P11 | 局部数据从不声明"这是局部" | summary 无 `truncated`/`total`；`_clip` 的省略标记只在日志里 |
 | P12 | `logs` 实时恒空、刷新后才有值 | [useChatStream.ts](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/hooks/useChatStream.ts) 只在 L58/105/127 把 `logs` 初始化成 `[]`，从不写入；后端只在保存时折（ws_agent.py L293-299）。dev 面板 [ToolTimeline.tsx#L119-128](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/components/agent/ToolTimeline.tsx#L119-L128) 确实渲染它，但每条再截 80 字 |
+| P13 | 工具**没跑起来**的五条路径整条零事件 | 埋点写在 `result = await tool.execute(...)` 之后，于是"工具不存在 / 参数校验失败 / 重复调用拦截 / 被 pre-execute 策略拒绝 / 本体抛异常"五条提前返回**一条都不产生**；`tool_runner.execute_tool` 自己在更外面又拦两道（不存在、能力包禁用），也在埋点之外。作者的 agent 反复撞墙而面板显示"这一轮什么都没干" |
 
 **共同根因**：过程没有唯一权威表示，因此每个够得着数据的消费面各自折一份。
 现在**同时存在三份折叠**：① Python 保存期（`ws_agent.py` 的 `collected_events`）
@@ -348,10 +349,19 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 
 | 事件 | 新增 | 说明 |
 |---|---|---|
-| `tool/call` | `callId`、`turn`、`step`、`started_at` | `arguments` 从"仅标量"放宽为全量 JSON（P7 解），大 payload 走 §6.3 的 locator |
-| `tool/result` | `callId`、`truncated`、`total_bytes`、`result_ref` | 配对靠 `callId` 不靠位置（P4 解） |
-| `llm/response` | `reasoning_ref`、`content_ref` | 见 §6.3 |
-| `turn/end` | `reason`（`completed\|failed\|auto_stopped\|aborted`）、`aborted_by`（`user\|parent\|guard`） | 现 `status` 三态保留，取消原因新增 |
+| `tool/call` | `call_id`、`turn`、`step` | `arguments` 从"仅标量"放宽为全量 JSON（P7 解）。~~`started_at`~~ **不加**：`tool/call` 现在就是派发时刻的记录，封套里的 `ts` 即开始时间，再存一份是第二个真相 |
+| `tool/result` | `call_id`、`truncated`、`total_chars`、`error_code`、`synthesized` | 配对靠 `call_id` 不靠位置（P4 解）；`truncated/total_chars` 是**强制申报**（UI 不得把局部画成全部）；`synthesized=True` 标记崩溃修复补写的 closer，投影据此画 `lost` 而非 `failed` |
+| `llm/response` | `reasoning_ref`、`content_ref` | 见 §6.3，**未实现** |
+| `turn/end` | `reason`（`completed\|failed\|auto_stopped\|aborted`）、`aborted_by`（`user\|parent\|guard`） | 现 `status` 三态保留，取消原因新增；**未实现** |
+| `turn/start` | `turn` | 用户轮序号（= 文件中 turn/start 的条数），投影按它归轮 |
+
+**轮次坐标不从调用点穿参数。** 原设计让 `turn`/`step` 沿
+`agent_node → tool_runner → registry.execute` 一路带下来，实现时否掉了：这三层
+谁都不生产这两个数，穿过去等于把"事件流自己知道的"变成"调用方转述的"，转述就有
+第二套账。改成 `SessionEventLog` 自持坐标（`record_turn_start` 递增 turn、
+`set_round` 设当前工具轮，值与推给前端的 `round` 同一个数），`record_tool_*` 缺省时
+自己盖章。**唯一必须穿的是 `call_id`** —— 它由模型铸造，除模型之外没人知道。
+`registry.execute` 因此只多一个 `call_id` 形参。
 
 ### 6.3 新增事件类型
 
@@ -558,6 +568,26 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 
 **不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。旧会话读到时
 投影折成 `diagnostics:"legacy_format"` 并如实显示，不假装能还原。
+
+### 9.1 实现进度（随做随记，含对规格的偏离）
+
+| 步 | 内容 | 状态 |
+|---|---|---|
+| 1 | `tool/call` 移到派发时刻 + `execute()` 收口埋点（P5/P13）；`call_id` 贯穿 `agent_node → tool_runner → registry`；轮次坐标由事件流自持 | ✅ |
+| 2 | `transcript.py` 投影权威 + `fold()`；`assistant/attempt` / `notice`；删 `collected_events` 折叠；SSE 改事件本体；前端 merge-only；删【阶段结论】链路；激活 goal 车道 | ⬜ |
+
+**步 1 相对规格的两处偏离**（都是实现时才看见的）：
+
+1. **两道前置拦截从 `tool_runner` 下沉进 `registry._run_pipeline`**。规格只说"埋点
+   收口到 execute()"，但"工具不存在"和"能力包禁用"这两道闸当时立在 `execute()`
+   **之外**，收口收不全 —— 它们仍是零事件出口。不收进来，§10.9 那条
+   "`done` 节点数 == `tool/result` 事件数"的恒等式对这两条路径永远不成立。
+2. **崩溃修复从"补最后一条"改成"补每一条"**。规格 §6.3 说 `lost` 靠
+   "未配对 call + repair 已合成 closer"派生，却没注意旧 `repair_interrupted_events`
+   用 `pending_tool: Optional[str]` 只记最后一个。派发时埋点之后，"三条 call 只回来
+   两条"是并发下的常态，只补一条会让另两条**永远**显示"执行中"。
+   同时补写的 closer 加 `synthesized=True`：投影要区分"工具真失败了"和
+   "结果未知"，而让 UI 去认 `TOOL_OUTCOME_UNKNOWN` 文案等于把结论退回散文解析。
 
 ---
 
