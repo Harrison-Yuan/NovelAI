@@ -94,6 +94,10 @@ class ToolNode:
     count_total: Optional[int] = None
     # 这一条是 repair 补写的 closer：工具真实结果未知，画 lost 不画 failed
     synthesized: bool = False
+    # 这一格的"调用↔结果"配对是**猜的**：事件来自没有 `call_id` 的旧格式（改造前），
+    # 只能按到达顺序 + 同名配对。界面必须把它标出来 —— 并发下同名调用是有的，
+    # 而那种时刻结果回来的顺序与调用顺序无关（§2.4 讲的就是这件事）。
+    legacy_pairing: bool = False
 
 
 @dataclass(frozen=True)
@@ -214,6 +218,8 @@ class _Builder:
     started_ts: str = ""
     ended_ts: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # 旧格式（没有 call_id）的调用还等着配对的那几格，按到达顺序
+    legacy_calls: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class Projector:
@@ -237,6 +243,9 @@ class Projector:
         self._pending_user_text: Optional[str] = None
         # 已交出去的 diagnostics 条数（patch 只带增量的那一段）
         self._diag_cursor = 0
+        # 旧格式只报**一次**：48 个工具轮报 48 遍"这里缺凭据"会把真正值得看的
+        # 那条诊断淹掉，而作者对这件事只有一个决定要做（"这是历史，将就看"）。
+        self._legacy_noted = False
         self._flushed = False
 
     # ── 内部 ──
@@ -257,6 +266,30 @@ class Projector:
         out = tuple(self._diagnostics[self._diag_cursor:])
         self._diag_cursor = len(self._diagnostics)
         return out
+
+    def _note_legacy_format(self, seq: Any) -> None:
+        """整条流只报一次："这是改造前的格式，工具调用的配对凭据不存在"。"""
+        if self._legacy_noted:
+            return
+        self._legacy_noted = True
+        self._diagnostic(
+            "legacy_format", seq,
+            "事件流里没有 call_id（改造前写入的会话）。工具调用与结果按到达顺序、"
+            "同名配对 —— 同一轮里并发调用同一个工具时，结果可能配错人。",
+        )
+
+    def _adopt_legacy_call(self, b: "_Builder", name: Any) -> Optional[Dict[str, Any]]:
+        """旧格式的结果找一个还没配上的调用；找不到就交回 None 走孤儿那一格。
+
+        为什么允许这种"按顺序猜"：新格式永远带 `call_id`，这里头一行代码都不会走。
+        它存在的唯一理由是把历史读明白 —— 而 §10.6 定的调子是"如实显示，不假装能还原"，
+        所以配对结果带着 `legacy_pairing` 标记交给界面去标注，不冒充可信的配对。
+        """
+        wanted = (name or "").strip()
+        for i, node in enumerate(b.legacy_calls):
+            if not wanted or node.get("name") == wanted:
+                return b.legacy_calls.pop(i)
+        return None
 
     # ── 一条事件进，一次变化出 ──
 
@@ -333,7 +366,9 @@ class Projector:
 
         if etype == EventType.TOOL_CALL:
             b = self._builder(turn)
-            call_id = data.get("call_id") or f"seq_{seq}"
+            raw_call_id = data.get("call_id")
+            legacy = raw_call_id is None
+            call_id = raw_call_id or f"seq_{seq}"
             node_id = f"tool:{call_id}"
             pres = present(data.get("name") or "", data.get("arguments") or {}, None)
             node = {
@@ -360,6 +395,13 @@ class Projector:
                 self._diagnostic("duplicate_call_id", seq, str(call_id))
                 node["node_id"] = f"{node_id}#{seq}"
                 node_id = node["node_id"]
+            if legacy:
+                # 改造前的事件没有 call_id（`tool/call` 里只有 name + arguments）。
+                # 不假装能还原：这一格打上 legacy_pairing 标记，结果来了也只是
+                # "按到达顺序猜给它"，并且整条流只报一次 `legacy_format` 诊断。
+                node["legacy_pairing"] = True
+                b.legacy_calls.append(node)
+                self._note_legacy_format(seq)
             b.nodes.append(node)
             b.by_node_id[node_id] = node
             return self._patch(b, seq, touched=[node])
@@ -369,6 +411,8 @@ class Projector:
             call_id = data.get("call_id")
             node_id = f"tool:{call_id}" if call_id else None
             node = b.by_node_id.get(node_id) if node_id else None
+            if node is None and not call_id:
+                node = self._adopt_legacy_call(b, data.get("name"))
             if node is None:
                 # 孤儿 result：单独成格并记 diagnostic。
                 # 静默丢掉就是"这一轮到底调了什么"永远查不清，那正是 P13 的病。
@@ -611,6 +655,7 @@ def _to_node(n: Dict[str, Any]) -> Any:
             error_code=n.get("error_code"), locations=tuple(n.get("locations") or ()),
             count=n.get("count"), count_total=n.get("count_total"),
             synthesized=n.get("synthesized", False),
+            legacy_pairing=n.get("legacy_pairing", False),
         )
     if n.get("_type") == _NOTICE:
         return NoticeNode(

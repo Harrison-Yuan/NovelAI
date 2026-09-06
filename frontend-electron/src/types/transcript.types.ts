@@ -56,8 +56,13 @@ export interface ToolNode {
   count?: number | null
   /** 工具申报的总数（与 count 不等时说明只展示了一部分） */
   count_total?: number | null
-  /** 这一格是崩溃修复补写的 closer：结果未知，画 lost 不画 failed */
+  /** 这一格是崩溃恢复时补写的收尾：结果未知，画 lost 不画 failed */
   synthesized?: boolean
+  /**
+   * 这一格"调用↔结果"的配对是**按到达顺序猜的**：事件来自没有 call_id 的旧格式。
+   * 界面必须标出来 —— 同一轮并发调用同一个工具时，结果可能配错人。
+   */
+  legacy_pairing?: boolean
 }
 
 export interface NoticeNode {

@@ -224,6 +224,145 @@ def test_empty_assistant_message_never_becomes_the_answer():
     assert t.answer == "有内容的回答" and t.answer_seq == 2
 
 
+def test_legacy_session_without_call_ids_still_reads_as_one_cell_per_call():
+    """改造前的会话（事件里没有 call_id）也要读得懂，但**不许假装配对可信**。
+
+    盘上真实存在这种会话（实测：两条，最长 48 个工具轮）。它们今天的下场是
+    每个工具轮画两格 —— 一格永远"执行中"（其实结果就在下一条里），
+    再加一格"未配对结果"，并把 48 条 `unpaired_result` 糊满诊断区。
+    定案（§10.6）是"如实显示，不假装能还原"：按到达顺序 + 同名配成一格，
+    整条流只报一次 `legacy_format`，并在那一格上留 `legacy_pairing` 让界面标注。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "web_search", "arguments": {"query": "A"}}),        # 没有 call_id
+        _ev(3, EventType.TOOL_CALL, "t3", {
+            "name": "read_file", "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}}),
+        _ev(4, EventType.TOOL_RESULT, "t4", {
+            "name": "web_search", "success": True, "result": "命中 A",
+            "duration_ms": 900.0, "truncated": False, "total_chars": 4}),
+        _ev(5, EventType.TOOL_RESULT, "t5", {
+            "name": "read_file", "success": True, "result": "正文",
+            "duration_ms": 12.0, "truncated": False, "total_chars": 2}),
+        _ev(6, EventType.ASSISTANT_MESSAGE, "t6", {"content": "查完了"}),
+        _ev(7, EventType.TURN_END, "t7", {"status": "completed"}),
+    ]
+    t = fold(events).turns[0]
+
+    tools = _tools(t)
+    assert len(tools) == 2, f"两个工具轮该折成两格，实得 {len(tools)}"
+    assert [n.state for n in tools] == ["ok", "ok"], (
+        f"结果没配上：{[(n.name, n.state) for n in tools]}"
+    )
+    assert all(n.legacy_pairing for n in tools), "猜来的配对必须自带标记，不许冒充可信"
+    # 逐格比内容，不能只比集合：只看"两个结果都在"的话，把结果配错人也测不出来
+    assert [(n.name, n.result) for n in tools] == [
+        ("web_search", "命中 A"), ("read_file", "正文")
+    ], "同名之外还要按到达顺序配，错一个就是另一格的事实"
+
+    diags = [d["kind"] for d in fold(events).diagnostics]
+    assert diags == ["legacy_format"], (
+        f"旧格式该整条流只报一次（报 48 遍会把值得看的诊断淹掉），实得 {diags}"
+    )
+
+
+def test_new_format_session_never_touches_the_legacy_path():
+    """带 call_id 的正常流里，那条按顺序猜的旁路必须一步都不走。
+
+    它是一段"只为读历史而存在"的代码；要是它能悄悄影响新数据，P4 那个
+    "按位置配对必然错"的教训就换个门牌号回来了。
+    """
+    tr = fold(_tool_events())
+    assert tr.diagnostics == (), f"正常流不该冒出诊断：{tr.diagnostics}"
+    assert all(not n.legacy_pairing for n in _tools(tr.turns[0]))
+
+
+def test_legacy_result_with_no_call_left_behind_is_still_reported():
+    """旧格式里真多出来一条结果（没有对应的调用）：仍走孤儿格 + 记一条。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_RESULT, "t2", {
+            "name": "grep", "success": True, "result": "?", "total_chars": 1}),
+    ]
+    tr = fold(events)
+    tools = _tools(tr.turns[0])
+    assert len(tools) == 1 and tools[0].headline != ""
+    kinds = [d["kind"] for d in tr.diagnostics]
+    assert "unpaired_result" in kinds, "无凭据可配的结果不许静默挂靠到别的地方"
+
+
+def test_legacy_pairing_follows_the_tool_name_not_just_the_arrival_order():
+    """旧格式里结果回来的顺序与调用顺序**不同**时，靠工具名找回正确的那一格。
+
+    这条才是"按顺序猜"真正的难点，也是它值得留一个标记的原因：同一轮里
+    `asyncio.gather` 并发跑 web_search(9s) 与 read_file(0.01s)，先回来的自然是快的
+    那个。纯按到达顺序配会把两段事实互换 —— 互换之后每一格看起来都很正常，
+    这正是最难查的那类错。名字能救回大部分，救不回的（同名并发）由标记兜着说清楚。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {"name": "web_search", "arguments": {"query": "A"}}),
+        _ev(3, EventType.TOOL_CALL, "t3", {"name": "read_file", "arguments": {"file_path": "x"}}),
+        _ev(4, EventType.TOOL_RESULT, "t4", {                    # 快的先回来
+            "name": "read_file", "success": True, "result": "正文", "total_chars": 2}),
+        _ev(5, EventType.TOOL_RESULT, "t5", {
+            "name": "web_search", "success": True, "result": "命中 A", "total_chars": 4}),
+    ]
+    tools = _tools(fold(events).turns[0])
+    assert [(n.name, n.result) for n in tools] == [
+        ("web_search", "命中 A"), ("read_file", "正文")
+    ], "结果按到达顺序配给了下一个人 —— 名字才是这里的唯一凭据"
+
+
+def test_a_legacy_call_answers_at_most_one_result():
+    """旧格式的一格调用最多只接一个结果：多出来的那条另立一格并记诊断。
+
+    不这样做的话，第二条结果会**覆盖**第一条，于是"这一轮到底跑了几个工具"
+    从一个可数的事实变成一个看不出来的洞（P13 的病根）。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {"name": "grep", "arguments": {"pattern": "星纹"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {
+            "name": "grep", "success": True, "result": "第一次", "total_chars": 3}),
+        _ev(4, EventType.TOOL_RESULT, "t4", {
+            "name": "grep", "success": True, "result": "第二次", "total_chars": 3}),
+    ]
+    tr = fold(events)
+    tools = _tools(tr.turns[0])
+    assert len(tools) == 2, f"两个结果该是两格（其中一格没有调用可配），实得 {len(tools)}"
+    assert [n.result for n in tools] == ["第一次", "第二次"], (
+        "第二条结果把第一条覆盖了 —— 少了一次工具调用，而且没人知道"
+    )
+    assert "unpaired_result" in [d["kind"] for d in tr.diagnostics]
+
+
+def test_a_real_call_id_never_gets_answered_by_the_legacy_guesser():
+    """混合流（改造中途写的会话）：带 call_id 的结果**不许**去认领没有 call_id 的调用。
+
+    这条是那条旁路的边界。有了它，"按顺序猜"就被关在旧数据里 ——
+    否则它会变成一个更坏的东西：拿着真凭据的结果假装认得路，把 P4 那类错配
+    重新引进新数据。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {                    # 旧格式的一格
+            "name": "grep", "arguments": {"pattern": "星纹"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {                  # 新格式，但 call 不见了
+            "name": "grep", "call_id": "call_zzz", "success": True,
+            "result": "3 处", "total_chars": 3}),
+    ]
+    tr = fold(events)
+    tools = _tools(tr.turns[0])
+    assert len(tools) == 2, "那条结果没有凭据可配到这一格上，该另立一格"
+    assert [n.state for n in tools] == ["running", "ok"] or \
+           [n.state for n in tools] == ["lost", "ok"]
+    assert "unpaired_result" in [d["kind"] for d in tr.diagnostics]
+    assert not any(n.state == "ok" and n.result == "3 处" and n.legacy_pairing
+                   for n in tools), "带 call_id 的结果被塞进了旧格式那一格"
+
+
 def test_goal_card_keeps_its_title_through_a_progress_only_update():
     """只报进度的 update 不许把目标卡的标题擦掉。
 

@@ -168,6 +168,15 @@ const ToolRow: React.FC<{ node: ToolNode; isTail: boolean; devMode: boolean }> =
         <span className="flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200">
           {node.headline || node.name}
         </span>
+        {/* 旧格式的历史：这一格的"调用↔结果"是按到达顺序猜配的，不藏着 */}
+        {node.legacy_pairing && (
+          <span
+            className="shrink-0 text-[10px] px-1 rounded bg-gray-200/70 dark:bg-gray-700/70 text-gray-500 dark:text-gray-400"
+            title="这条会话记于改造之前，事件里没有配对凭据（call_id）。结果按到达顺序、同名配对给这次调用；同一轮并发调用同一个工具时可能配错人。"
+          >
+            旧格式
+          </span>
+        )}
         {node.count != null && (
           <span className="shrink-0 text-[11px] text-gray-400">
             {node.count_total != null ? `${node.count}/${node.count_total}` : node.count}
