@@ -57,6 +57,10 @@ class EventType:
     TOOL_CALL = "tool/call"
     TOOL_RESULT = "tool/result"
     GOAL_CHANGE = "goal/change"
+    # 系统提示一等事件（取代"塞进正文流的 roundless push_content"，P3 解）。
+    # 与 notices.py 的"外部环境变化通知"不是一回事：那个是给**模型**看的
+    # 项目文件变化（项目级 jsonl + 消费游标），这个是给**作者**看的系统话术。
+    NOTICE = "notice"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -66,6 +70,7 @@ class EventType:
 _LLM_REQUEST_MSG_MAX = 2000   # llm/request 单条消息最大记录长度
 _TOOL_RESULT_MAX = 4000       # tool/result 单条结果最大记录长度
 _FINAL_OUTPUT_MAX = 4000      # turn/end 最终输出最大记录长度
+_NOTICE_MAX = 500             # notice 单条最大长度（系统话术，超了就不是提示而是正文）
 
 
 def _clip(text: Any, limit: int) -> str:
@@ -317,6 +322,36 @@ class SessionEventLog:
         if reasoning:
             data["reasoning_chars"] = len(reasoning)
         return self.append(EventType.LLM_RESPONSE, data)
+
+    def record_notice(
+        self,
+        kind: str,
+        text: str,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+    ) -> int:
+        """记录一条系统提示（notice）—— 说给作者听、不由模型叙述的话。
+
+        kind 是**这件事是什么**，不是**它听起来多严重**：
+        budget（成本熔断）/ overflow（上下文溢出压缩）/ handoff（上下文交接重置）/
+        limit（撞到轮次或输出预算上限并因此停下）/ quality（审查与审计发现）/
+        failure（这轮炸了）/ info（其余状态播报）。
+        语气从主题派生很容易，反过来不行 —— 存 `warn` 就永远不知道它 warn 的是什么，
+        前端也就没法给"成本熔断"配已花费金额、给"撞到上限"配「继续」按钮。
+
+        以前这类话走 `push_content(不带 round)`，于是它们被前端按 round 排序顶到
+        整条链最前（P3），并且和模型正文共用一个通道 —— 作者分不清哪句是 Agent 说的、
+        哪句是系统说的。错误尤其致命：`❌ 处理失败` 以前长得像正文（P8）。
+
+        turn / step 与 tool/* 同源（事件流自持坐标），所以一条 notice 天然知道它发生在
+        哪一轮，前端不需要靠"有没有 round"猜。
+        """
+        return self.append(EventType.NOTICE, {
+            "kind": kind,
+            "text": _clip(text, _NOTICE_MAX),
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
+        })
 
     def record_tool_call(
         self,

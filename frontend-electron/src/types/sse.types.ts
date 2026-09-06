@@ -13,6 +13,7 @@ export type AgentType = "Assistant" | "Supervisor" | "Ghostwriter" | "LoreKeeper
 export enum EventType {
   CONTENT = "content",   // 最终回复正文（流式追加）
   THOUGHT = "thought",   // 模型推理过程（独立通道，折叠展示）
+  NOTICE = "notice",     // 系统提示（说话人是系统，不是模型）
   DONE = "done",         // 会话结束
 }
 
@@ -67,6 +68,31 @@ export interface ThoughtEvent {
 }
 
 /**
+ * notice 的主题：记的是"这件事是什么"，不是"听起来多严重"。
+ * 语气从主题派生很容易（见 AgentMessageCard 的 NOTICE_TONE），反过来不行 ——
+ * 存成 warn 就永远不知道它 warn 的是什么，也就没法给"成本熔断"配已花费金额、
+ * 给"撞到上限"配「继续」按钮。
+ */
+export type NoticeKind =
+  | "budget"     // 会话成本触顶
+  | "overflow"   // 上下文超窗，已压缩后重试
+  | "handoff"    // 上下文交接重置
+  | "limit"      // 撞到轮次 / 输出预算上限并因此停下
+  | "quality"    // 审查与审计发现
+  | "failure"    // 这轮炸了
+  | "info"       // 其余状态播报
+
+export interface NoticeEvent {
+  type: EventType.NOTICE
+  content: string
+  kind: NoticeKind
+  is_streaming: false
+  is_final: false
+  session_id?: string
+  timestamp: string
+}
+
+/**
  * 会话结束事件
  */
 export interface DoneEvent {
@@ -80,7 +106,7 @@ export interface DoneEvent {
 
 // ==================== 联合类型 ====================
 
-export type AnySSEEvent = ContentEvent | ThoughtEvent | DoneEvent
+export type AnySSEEvent = ContentEvent | ThoughtEvent | NoticeEvent | DoneEvent
 
 // ==================== 辅助类型 ====================
 

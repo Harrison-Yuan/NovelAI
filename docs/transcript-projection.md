@@ -368,10 +368,33 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 ```
 assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, truncated, total}
                                           ← 每轮一次；承载现在只活在 reasoning_steps 块里的
-                                             thought / reply 全文（§2.2 的"升格"）
-notice        {turn, step?, kind, text}  ← 系统提示一等事件，取代 15 处 roundless push_content
-                                          （P2/P3 解：不再被塞进 round 容器）
+                                             thought / reply 全文（§2.2 的"升格"）**未实现**
+notice        {turn, step, kind, text}    ← ✅ 已实现。系统提示一等事件，取代 15 处
+                                          roundless push_content（P2/P3 解：不再被塞进 round 容器）
+                                          kind ∈ budget | overflow | handoff | limit
+                                               | quality | failure | info
+                                          text 上限 500 字符（超了就不是提示而是正文，不该走这条道）
 ```
+
+**kind 记"这件事是什么"，不记"听起来多严重"**（写实现时把设计初稿的
+`info|warn|error|finding` 换掉了）：语气能从主题派生（`failure→红`、
+`budget/limit→黄`、`quality→灰斜体`），主题不能从语气反推。存成 `warn` 之后
+就永远不知道它 warn 的是成本还是轮次，前端也就没法给"成本熔断"配已花费金额、
+给"撞到上限"配「继续」按钮 —— 那些正是这四类提示各自唯一该有的出口。
+语气映射放在前端（`NOTICE_TONE`），因为它是纯呈现，不是事实。
+
+**`notice` 的实现要点：`push_notice` 一次调用同时做两件事** —— 写进事件流 + 推给前端。
+顺序不能反、更不能只做一件：只做后者就是 P12（实时看得见、刷新就没了），
+只做前者就是"作者当场看不见"。这两件事在同一个函数里发生，
+比"靠 ws_agent 折叠时补一份"少一个可能失配的环节。
+
+顺带修掉 P8：`push_error` 以前构造 `type="content"` + `is_final=True`，
+错误因此与正文同形，前端无从分辨；现在它走 `notice(kind="error")`。
+`SSEEventBuilder.error` 一并删除 —— 留着它，下一个错误场景就会顺手用回去。
+
+`agent_node` 里"不许再有 roundless 且正文非空的 `push_content`"由
+`tests/test_notice_lane.py::test_agent_node_has_no_roundless_content_push`
+用 AST 扫源码守住（不是数行数）。这条防的是"后来者把系统话术补回正文通道"。
 
 **曾设计过 `tool/start`，本轮删掉 —— 记录理由以免被"补回来"。**
 
@@ -574,7 +597,14 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 步 | 内容 | 状态 |
 |---|---|---|
 | 1 | `tool/call` 移到派发时刻 + `execute()` 收口埋点（P5/P13）；`call_id` 贯穿 `agent_node → tool_runner → registry`；轮次坐标由事件流自持 | ✅ |
-| 2 | `transcript.py` 投影权威 + `fold()`；`assistant/attempt` / `notice`；删 `collected_events` 折叠；SSE 改事件本体；前端 merge-only；删【阶段结论】链路；激活 goal 车道 | ⬜ |
+| 2 | `notice` 一等事件 + `push_notice`（落盘与出流在同一次调用里）替掉 15 处 roundless `push_content`；`push_error` 改走 notice(kind=error)（P3/P8） | ✅ |
+| 3 | `transcript.py` 投影权威 + `fold()`；`assistant/attempt`；删 `collected_events` 折叠；SSE 改事件本体；前端 merge-only；删【阶段结论】链路；激活 goal 车道 | ⬜ |
+
+**步 2 留下的一个已知空窗**（步 3 关闭）：notice 现在只进事件流，不再被
+`ws_agent.collected_events` 折进 `reasoning_steps`，所以**刷新后的历史暂时看不到
+系统提示**。这不算回归 —— 以前它们被折进第 1 轮正文开头，那正是 P3 这个 bug
+本身；"看得见但顺序是反的"不值得当兼容包袱背着。步 3 的投影从事件流读，
+刷新前后才可能是同一份东西。
 
 **步 1 相对规格的两处偏离**（都是实现时才看见的）：
 

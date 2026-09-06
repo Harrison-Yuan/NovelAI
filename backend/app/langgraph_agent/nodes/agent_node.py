@@ -15,7 +15,7 @@ from app.llm.factory import get_llm_provider
 from app.llm.base import ContextOverflowError, StreamResult
 from app.langgraph_agent.state import AgentState, update_core
 from app.langgraph_agent.token_budget import get_worker_model, get_agent_max_output_tokens
-from app.langgraph_agent.sse import push_content, push_thought
+from app.langgraph_agent.sse import push_content, push_notice, push_thought
 from app.langgraph_agent.message_compactor import (
     bound_tool_result,
     compact_after_overflow,
@@ -636,8 +636,8 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
 
         # ─── 汇总规则结果 ───
         if issues_found:
-            await push_content(
-                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}"
+            await push_notice(
+                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}", kind="quality",
             )
 
         # ─── 维度2: LLM 兜底 (核心一致度) ───
@@ -661,7 +661,7 @@ async def _self_review(llm, final_output: str, user_input: str) -> None:
             )
             result = (response.content if hasattr(response, 'content') else str(response)).strip()
             if result and "无问题" not in result and "一致" not in result:
-                await push_content(f"🔍 逻辑审查: {result}")
+                await push_notice(f"🔍 逻辑审查: {result}", kind="quality")
         except Exception as e:
             # 只降级不阻断主流程，但必须留痕：外层静默 pass 会把"预算不足导致空返回"
             # 伪装成"模型认为没问题"，是本仓反复踩过的排查黑洞。
@@ -870,7 +870,10 @@ async def agent_node(state: AgentState, runtime,
         # 🔥 轮次警告：剩余 ≤3 轮时提醒 LLM 规划产出
         remaining = MAX_TOOL_ROUNDS - round_num
         if remaining <= 3:
-            await push_content(f"\n*⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。*\n")
+            await push_notice(
+                f"⏳ 剩余 {remaining} 轮工具调用。请停止收集信息，直接产出结果。",
+                kind="limit",
+            )
 
         # 🔥 上下文预算管理：L1 滑出 + L2 压缩 + 交接检查（对全量视图操作）
         messages = store.get_all()
@@ -884,7 +887,7 @@ async def agent_node(state: AgentState, runtime,
         if was_handoff:
             # 交接重置了消息链 → 基线失效，下一轮全量估算重建
             api_baseline_msg_count = None
-            await push_content(f"\n*🔄 交接完成：Agent 上下文已重置*\n")
+            await push_notice("🔄 交接完成：Agent 上下文已重置", kind="handoff")
 
         # 🔥 成本熔断：按**人民币**判，不再按累计 token（口径依据见 COST_BUDGET_RMB 的说明）。
         # 两档都只注入提示、不中断循环：硬停会把已经烧掉的钱和写了一半的正文一起作废。
@@ -896,7 +899,10 @@ async def agent_node(state: AgentState, runtime,
             if spent >= COST_BUDGET_RMB:
                 budget_exhausted = True
                 logger.warning(f"⏰ 会话成本触顶: session={session_id}, spent=¥{spent:.2f}")
-                await push_content("\n*⏰ 本次会话的成本上限已用完，请停止工具调用，直接产出结果。*\n")
+                await push_notice(
+                    "⏰ 本次会话的成本上限已用完，请停止工具调用，直接产出结果。",
+                    kind="budget",
+                )
                 store.append({
                     "role": "user",
                     "content": (
@@ -1017,7 +1023,9 @@ async def agent_node(state: AgentState, runtime,
                     store.reset(recovered)
                     # 链已被改写，上一轮的权威基线不再描述它 → 下一轮全量估算重建
                     api_baseline_msg_count = None
-                    await push_content("\n*📉 上下文超出模型窗口，已压缩历史后重试本轮。*\n")
+                    await push_notice(
+                        "📉 上下文超出模型窗口，已压缩历史后重试本轮。", kind="overflow",
+                    )
                     logger.warning(
                         f"🩹 溢出恢复重试: session={session_id}, 第 {overflow_recoveries} 次"
                     )
@@ -1035,7 +1043,7 @@ async def agent_node(state: AgentState, runtime,
                 logger.warning(f"   API 响应体不可读（不影响收尾）: {diag_err}")
             # 收尾动作各自兜底，任一环失败都不能吞掉最终那次 status=failed 返回
             try:
-                await push_content(f"\n❌ 处理失败: {e}\n")
+                await push_notice(f"❌ 处理失败: {e}", kind="failure")
                 if event_log:
                     event_log.record_turn_end(status="failed", final_output=f"处理失败: {e}")
             except Exception as inner:
@@ -1229,13 +1237,14 @@ async def agent_node(state: AgentState, runtime,
                                     )
                                     if not audit.passed and audit.high_issues:
                                         # 有高风险问题 → 推送警告 + 记录债务
-                                        await push_content(
-                                            f"🔍 质量审计: {audit.summary}",
+                                        await push_notice(
+                                            f"🔍 质量审计: {audit.summary}", kind="quality",
                                         )
                                         debt_project = current_project_path()
                                         for issue in audit.high_issues[:3]:
-                                            await push_content(
-                                                f"  ⚠️ [{issue.dimension.value}] {issue.summary}",
+                                            await push_notice(
+                                                f"⚠️ [{issue.dimension.value}] {issue.summary}",
+                                                kind="quality",
                                             )
                                             if debt_project:
                                                 record_debt(debt_project, chapter_no, issue)
@@ -1308,7 +1317,7 @@ async def agent_node(state: AgentState, runtime,
                         "（含思考过程）都用完了，正文还没落笔就被截断。"
                         "这不是你的需求有问题——请让我继续，或把任务缩小到一个场景。"
                     )
-                    await push_content(clean_text)
+                    await push_notice(clean_text, kind="limit")
                     store.append({"role": "assistant", "content": clean_text})
                     final_output = clean_text
                     auto_stopped = True
@@ -1332,7 +1341,7 @@ async def agent_node(state: AgentState, runtime,
                     "这不是你的需求有问题——也可能是单次回复撞到输出上限被截断，"
                     "或我卡在了某一步。你可以让我继续，或把任务缩小到单章、单一步骤。"
                 )
-                await push_content(clean_text)
+                await push_notice(clean_text, kind="limit")
                 store.append({"role": "assistant", "content": clean_text})
                 final_output = clean_text
                 auto_stopped = True
@@ -1415,7 +1424,7 @@ async def agent_node(state: AgentState, runtime,
                 store.append({"role": "assistant", "content": final_output})
         except Exception:
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
-            await push_content(f"\n{final_output}\n")
+            await push_notice(final_output, kind="limit")
 
     # 🔥 turn 结果三态（粘性，优先级 truncated > failed > completed）：
     #   truncated  —— 任一轮撞到输出上限（正文或工具调用被截，结果不可信为"完整"）
@@ -1451,17 +1460,17 @@ async def agent_node(state: AgentState, runtime,
             )
             if not final_audit.passed:
                 audit_line = f"🔍 最终审计: {final_audit.summary}"
-                await push_content(audit_line)
+                await push_notice(audit_line, kind="quality")
                 # 🔥 审计结果进入消息链 → 下一轮 LLM 可关联（用户"修复这两个低级问题"
                 # 等指代）。只推给前端不 append 的话，锚点提取不到 → 答非所问。
                 store.append({"role": "assistant", "content": audit_line})
                 for issue in final_audit.high_issues[:2]:
-                    issue_line = f"  ⚠️ [{issue.dimension.value}] {issue.summary}"
-                    await push_content(issue_line)
+                    issue_line = f"⚠️ [{issue.dimension.value}] {issue.summary}"
+                    await push_notice(issue_line, kind="quality")
                     store.append({"role": "assistant", "content": issue_line})
             elif final_audit.issues:
                 audit_line = f"✅ 质量检查: {final_audit.summary}"
-                await push_content(audit_line)
+                await push_notice(audit_line, kind="quality")
                 # 🔥 同上：审计摘要进历史（含问题数量与维度），供用户指代时绑定
                 store.append({"role": "assistant", "content": audit_line})
         except Exception as e:

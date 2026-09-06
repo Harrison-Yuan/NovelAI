@@ -128,6 +128,39 @@ async def push_thought(
     await _push(event)
 
 
+async def push_notice(
+    text: str,
+    kind: str = "info",
+    session_id: Optional[str] = None,
+):
+    """系统提示：落进事件流 + 推给前端，**一次调用两件事都做完**。
+
+    取代此前 15 处 `push_content(不带 round)` 的系统话术。那些话以前挤在正文通道里：
+    - 前端按 round 排序，无轮的它们被顶到整条链最前（P3）；
+    - `❌ 处理失败` 与模型正文长得一模一样（P8）。
+
+    kind 记的是"这件事是什么"（budget / overflow / handoff / limit / quality /
+    failure / info），不是"听起来多严重" —— 语气能从主题派生，主题不能从语气反推。
+    见 event_log.record_notice。
+
+    notice **不带轮次坐标给前端**：它自成一条车道、按 seq 定位，
+    "发生在哪一轮"由事件流自己盖章（record_notice 的 step），前端无需转述。
+
+    为什么在这里落盘而不是让 ws_agent 折叠时补：折叠层补出来的东西只在刷新后存在，
+    实时看不见（P12 就是这么来的）。写这一行和推这一条同时发生，
+    "实时"与"回放"才不可能各折一份。
+    """
+    try:
+        from app.langgraph_agent.event_log import get_current_event_log
+        event_log = get_current_event_log()
+        if event_log:
+            event_log.record_notice(kind, text)
+    except Exception as e:  # 落盘失败不该阻止提示送达，但要留痕
+        logger.warning(f"notice 落盘失败: {e}")
+    event = SSEEventBuilder.notice(text=text, kind=kind, session_id=session_id)
+    await _push(event)
+
+
 async def push_done(session_id: Optional[str] = None):
     """推送会话结束标记"""
     event = SSEEventBuilder.done(session_id=session_id)
@@ -138,6 +171,10 @@ async def push_error(
     content: str,
     session_id: Optional[str] = None,
 ):
-    """推送错误（用 content 类型 + is_final=True 表示）"""
-    event = SSEEventBuilder.error(content=content, session_id=session_id)
-    await _push(event)
+    """推送错误 —— 走 notice 车道，不再伪装成正文（P8 解）。
+
+    旧实现把错误包成 `type="content"` + `is_final=True`，前端因此没有任何办法
+    区分"这是 Agent 的回答"和"这轮炸了"：红色的失败提示长得像正文，
+    而 DONE 之后它还会被当成最终回复存进历史。
+    """
+    await push_notice(content, kind="failure", session_id=session_id)

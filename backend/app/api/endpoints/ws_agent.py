@@ -298,9 +298,13 @@ async def sse_event_generator(
                             "round": step_round,
                             "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
                         })
-                # 事件类型只有 content / thought / done / error 四种（见 sse/schema.py）。
+                # 事件类型只有 content / thought / notice / done 四种（见 sse/schema.py）。
                 # 这里曾有 'log' 与 'metadata' 两条分支：那两个类型从来没人发，
                 # 收集结果恒为空，却让人以为"章节写入是靠 metadata 事件回传的"。
+                #
+                # notice **故意不在这里收集**：系统提示由 push_notice 直接写进会话事件流
+                # （唯一事实源），再在这里折一份就是"同一份过程写两次"——那正是
+                # docs/transcript-projection.md §2.1 的病根。历史回放改由投影读事件流。
             except Exception:
                 pass
 

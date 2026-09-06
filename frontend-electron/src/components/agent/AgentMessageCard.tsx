@@ -20,6 +20,18 @@ interface AgentMessageCardProps {
   message: ChatMessage
 }
 
+/** notice 主题 → 语气色。后端只存主题（"这是什么"），语气在这里派生：
+ *  主题能推出语气，语气推不出主题。 */
+const NOTICE_TONE: Record<string, string> = {
+  failure: 'text-red-600 dark:text-red-400 font-medium',
+  budget: 'text-amber-600 dark:text-amber-400',
+  limit: 'text-amber-600 dark:text-amber-400',
+  overflow: 'text-gray-500 dark:text-gray-400',
+  handoff: 'text-gray-500 dark:text-gray-400',
+  quality: 'text-gray-600 dark:text-gray-300 italic',
+  info: 'text-gray-500 dark:text-gray-400',
+}
+
 export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) => {
   const isDevMode = useDevModeStore((state) => state.isEnabled)
   const thinkingSteps = message.thinkingSteps
@@ -62,6 +74,22 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 )}
               </React.Fragment>
             ))}
+
+          {/* 🔥 系统提示车道：说话人是系统，不是模型，所以绝不并进正文渲染。
+              精确插进"发生时的位置"要等投影按 seq 归并（docs/transcript-projection.md §7），
+              这里先保证两件事：不顶到链首、不与模型回答同色同形。 */}
+          {message.notices && message.notices.length > 0 && (
+            <div className="space-y-1 py-1">
+              {message.notices.map((n, i) => (
+                <div
+                  key={`${n.timestamp}_${i}`}
+                  className={`text-xs leading-relaxed ${NOTICE_TONE[n.kind] || NOTICE_TONE.info}`}
+                >
+                  {n.text}
+                </div>
+              ))}
+            </div>
+          )}
 
           {message.content && (
             <div className="prose prose-sm dark:prose-invert max-w-none prose-p:leading-relaxed prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none">

@@ -20,6 +20,7 @@ from datetime import datetime
 EventType = Literal[
     "content",         # 最终回复正文（流式追加）
     "thought",         # 模型推理过程（独立通道）
+    "notice",          # 系统提示（主题分档：budget/overflow/handoff/limit/quality/failure/info）
     "done",            # ✅ 会话结束标记
 ]
 
@@ -52,6 +53,12 @@ class SSEEvent(BaseModel):
     # 由 LLM 在 tool_calls 消息的 content 中按【阶段结论】标记输出，后端透传
     conclusion: Optional[str] = Field(
         default=None, description="该轮阶段性结论（查询内容、结果、进展与下一步动作）"
+    )
+
+    # 🔽 系统提示类别（仅 type="notice" 有值）—— 记"这件事是什么"，不记"多严重"
+    kind: Optional[str] = Field(
+        default=None,
+        description="notice 主题：budget | overflow | handoff | limit | quality | failure | info",
     )
 
     # 🔽 会话级 Token 统计（流结束时推送，前端用于展示消耗）
@@ -133,6 +140,28 @@ class SSEEventBuilder:
         )
 
     @staticmethod
+    def notice(
+        text: str,
+        kind: str = "info",
+        session_id: Optional[str] = None,
+    ) -> SSEEvent:
+        """构建系统提示事件。
+
+        与 content 的区别不是"格式不同"，而是**说话人不同**：content 是模型在回答，
+        notice 是系统在说话（轮次预警、成本熔断、压缩告知、失败、审计发现）。
+        两者混在一个通道里时，前端按 round 排序会把无轮的 notice 顶到整条链最前，
+        作者读到的顺序与真实发生顺序相反。
+        """
+        return SSEEvent(
+            type="notice",
+            content=text,
+            kind=kind,
+            is_streaming=False,
+            is_final=False,
+            session_id=session_id,
+        )
+
+    @staticmethod
     def done(
         session_id: Optional[str] = None,
     ) -> SSEEvent:
@@ -140,20 +169,6 @@ class SSEEventBuilder:
         return SSEEvent(
             type="done",
             content="",
-            is_streaming=False,
-            is_final=True,
-            session_id=session_id,
-        )
-
-    @staticmethod
-    def error(
-        content: str,
-        session_id: Optional[str] = None,
-    ) -> SSEEvent:
-        """构建错误事件（仍用 content 类型，但标记为 final）"""
-        return SSEEvent(
-            type="content",
-            content=f"\n\n❌ {content}\n\n",
             is_streaming=False,
             is_final=True,
             session_id=session_id,

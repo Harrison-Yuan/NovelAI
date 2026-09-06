@@ -12,6 +12,7 @@ import {
   type AnySSEEvent,
   EventType,
   type ContentEvent,
+  type NoticeEvent,
   type ThoughtEvent,
 } from '@/types/sse.types'
 import type { ChatMessage } from '@/types/chat.types'
@@ -36,6 +37,45 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    * 处理统一 content / done 事件
    */
   const handleSSEEvent = useCallback((event: AnySSEEvent) => {
+    if (event.type === EventType.NOTICE) {
+      // 🔥 系统提示自成一条车道：按到达顺序追加，绝不并进正文或思考步骤。
+      // 这些句子以前走 push_content(不带 round)，前端按 round 排序时它们被顶到
+      // 整条链最前 —— 作者先看到"⏳ 剩余轮次"再看到 Agent 干了什么，顺序是反的。
+      const noticeEvent = event as NoticeEvent
+
+      if (completedRef.current) return
+      if (!noticeEvent.content) return
+
+      setCurrentMessage(prev => {
+        const base: ChatMessage = prev ?? {
+          id: messageIdRef.current || `msg_${Date.now()}`,
+          role: 'assistant',
+          content: '',
+          timestamp: noticeEvent.timestamp,
+          isStreaming: true,
+          session_id: noticeEvent.session_id || '',
+          metadata: {},
+          logs: [],
+          debug: [],
+        }
+        if (!messageIdRef.current) messageIdRef.current = base.id
+        if (!sessionIdRef.current) sessionIdRef.current = base.session_id || ''
+        setIsStreaming(true)
+        return {
+          ...base,
+          notices: [
+            ...(base.notices || []),
+            {
+              kind: noticeEvent.kind || 'info',
+              text: noticeEvent.content,
+              timestamp: noticeEvent.timestamp,
+            },
+          ],
+        }
+      })
+      return
+    }
+
     if (event.type === EventType.THOUGHT) {
       // 🔥 推理过程独立通道：按 tool loop 轮次（round）累积到 thinkingSteps，
       // 每轮一段思考；无 round 时归入兜底步骤 0

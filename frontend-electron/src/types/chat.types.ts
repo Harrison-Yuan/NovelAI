@@ -58,6 +58,15 @@ export interface ChatMessage {
     }>
   }>
 
+  // 🔥 系统提示（说话人是系统，不是模型）：成本熔断 / 上下文压缩 / 交接 / 撞上限停下 /
+  // 审计发现 / 失败。按到达顺序累积，自成一条车道 —— 绝不并进 content 或 thinkingSteps，
+  // 那等于把"系统说的话"伪装成"模型的回答"。
+  notices?: Array<{
+    kind: 'budget' | 'overflow' | 'handoff' | 'limit' | 'quality' | 'failure' | 'info'
+    text: string
+    timestamp: string
+  }>
+
   // L1: 元数据（底部折叠）
   metadata?: MessageMetadata
 
