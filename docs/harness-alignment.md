@@ -29,15 +29,21 @@
 
 | 事件名 | 常量位置 | 模式 | 广播方 | 监听方 | 状态 |
 |--------|---------|------|--------|--------|------|
-| `tools/pre-execute` | `tools/registry.py:32` | serial | `registry.execute()` L178 | 仅 `add_pre_execute_hook()`（L49）转注 | **接缝有、生产无监听器**（只有 `tests/test_tool_hooks.py` 注册） |
-| `tools/post-execute` | `tools/registry.py:33` | waterfall | `registry.execute()` L197 | 同上 | 同上 |
-| `tools/executed` | `tools/registry.py:34` | emit | `registry.execute()` L230 | 无 | 预留广播点 |
+| `tools/pre-execute` | `tools/registry.py:52` | serial | `registry.execute()` L276 | `install_builtin_policies()`（L114，由 `tools/loader.py` 在装载后调用）装的 `audit_approval_declarations()`（L70）；`add_pre_execute_hook()`（L128）转注 | **闭环（audit-only）**：`approval_required` 有读取方，记一笔 WARNING 后放行，不拦截 |
+| `tools/post-execute` | `tools/registry.py:53` | waterfall | `registry.execute()` L295 | 仅 `add_post_execute_hook()`（L149）转注 | **接缝有、生产无监听器**（只有 `tests/test_tool_hooks.py` 注册） |
+| `tools/executed` | `tools/registry.py:54` | emit | `registry.execute()` L326 | 无 | 预留广播点 |
 | `fs/observed` | `langgraph_agent/watch_service.py:27` | emit | `watch_service.py:146` | `watch_service.py:82/83` 两个默认消费者 | **闭环** |
 | `jobs/status` | `services/background_tasks.py:30` | emit | `background_tasks.py:416` | `services/job_handlers.py:139` | **闭环** |
 | `goal/change` | `langgraph_agent/event_log.py:59`（EventType） | — | `langgraph_agent/goal.py:145` | 无事件监听器；目标由 `fold_goals(events)` 从事件流派生 | 派生式，不靠监听器 |
 
 `tools/executed` 的注释写着「为 watch/notice 预留」——诚实的说法是：目前确实没有订阅者，
 R2 的感知来自磁盘轮询而不是工具执行广播。
+
+**N8 的口径是 audit-only，不是「审批已可用」。** 闭合的是「声明有没有人读」这一段：
+钩子签名从 `(tool_name, parameters)` 扩成携带 `ToolCallContext`（`session_id` + `Tool`），
+于是策略第一次看得见调用者是谁、声明了什么风险。刻意只记不拦——拦截会把一个从未在
+真实流量上跑过的判定路径直接放到用户的写作会话里。要变成真护栏，需要的是配置面与
+UI 确认，那是另一件事。
 
 ---
 
@@ -65,10 +71,26 @@ goal/change
 
 | 写入方 | 方法 |
 |--------|------|
-| `api/endpoints/ws_agent.py` 对话落库 | `record_chat_message`（L214） |
+| `api/endpoints/ws_agent.py` 对话落库 | `project_context.save_chat_message`（调用点 L214 user / L392 assistant） |
 | agent 生命周期 | `record_turn_start` / `record_turn_end` / `record_step` |
 | LLM 客户端层 | `record_llm_request` / `record_llm_response` |
 | 工具注册表 | `registry.execute()` 内统一埋点（`tools/registry.py:207-225`） |
+
+### 写入必须串行，且落点必须跟着运行走
+
+事件流 append-only，只存在一个"先后"。三条不变量：
+
+| 不变量 | 事实 |
+|---|---|
+| **一轮对话 = 一个临界区** | 「写 user → 跑 agent → 写 assistant」整段在 `session_lock_manager` 的会话锁内（`ws_agent.py:205-206` 取锁，L453-454 `finally` 释放）。此前这把锁只管 DELETE 与 fork，最该串行化的写入路径反而裸奔。 |
+| **用户消息在真正开跑时才落库** | 写入点在生成器锁**内**（L214），不在端点收到请求时。排队的第二句若提前写入，事件流里会出现"用户先说了第二句、助手才回答第一句"这种从未发生的顺序——且无人能事后修正。 |
+| **落点以运行为权威** | `save_chat_message` 走 `_event_log_project_path()` → `current_project_path()`，不再现读全局单例。写错目录无法事后纠正（纠正 = 改写已落盘事件，违反 R1）。 |
+
+第三条是 2026-09-06 补的漏：那轮"作品路径以 RunContext 为唯一权威"的改造覆盖了**读侧**
+（工具、提示词、产物），漏掉了 R1 的**写侧** —— 而写侧才是不可逆的那一侧。
+`project_path=None` 的运行（"这次执行不属于任何作品"）此前会回落一次全局，把对话塞进
+界面上恰好开着的那本书里。回归由 `test_run_context.py::test_chat_events_land_in_the_running_work`
+与 `::test_run_without_a_work_does_not_write_into_the_opened_one` 钉住。
 
 体积控制只对轨迹生效，**对话消息不裁剪**：`_LLM_REQUEST_MSG_MAX = 2000`、
 `_TOOL_RESULT_MAX = 4000`、`_FINAL_OUTPUT_MAX = 4000`（L66-68）。
@@ -128,12 +150,18 @@ goal/change
 |----|------|
 | 实现 | `backend/app/langgraph_agent/notices.py` |
 | 事实源 | `{project}/.novelai/agent/notices.jsonl`（append-only，**项目级**，不污染会话事件流） |
-| 游标 | `{project}/.novelai/agent/notices_cursor.json`——只记录「已看到哪」 |
-| 单次注入上限 | `MAX_INJECT = 10`（L30） |
-| 写入 / 读取 | `append_notice()`（L50）/ `read_unconsumed_notices(project_path, limit)`（L88） |
+| 游标 | `{project}/.novelai/agent/notices_cursor.json`——只记录「已看到哪」，**按消费者分份**（`{"consumers": {name: seq}}`） |
+| 单次注入上限 | `MAX_INJECT = 10`（L37） |
+| 写入 / 读取 | `append_notice()`（L60）/ `read_unconsumed_notices(project_path, limit, consumer)`（L98）/ `mark_consumed(project_path, seq, consumer)`（L127） |
 
-消费方：`langgraph_agent/nodes/agent_node.py:69-83` 在构建动态上下文时读未消费 notices，
-经 `render_notices()` 注入「📌 外部环境变化」区块；`services/job_handlers.py:107-114` 是第二个消费者。
+消费方**目前只有一个**：`langgraph_agent/nodes/agent_node.py:127-141` 在构建动态上下文时读
+未消费 notices，经 `render_notices()` 注入「📌 外部环境变化」区块。
+`services/job_handlers.py:109-116` 是**第二个生产者**（`jobs/status → append_notice`），不是消费者
+—— 上一版把它记成了消费者，顺手记一笔以免下一个人再查一遍。
+
+那为什么现在就给游标加 `consumer` 维度：多生产者已经就位，多消费者只差一个（后台任务侧读取、
+或将来的子运行）。共用一份游标时，谁先读谁就替所有人"看过"了。旧格式（单个 `seq`）读出后
+归入默认消费者 `agent`，不迁移、不丢历史位置。
 
 ### 缺口
 
@@ -370,6 +398,12 @@ harness 生产代码从不设置 temperature，可选字段一律「不发而非
 
 harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，理由是本项目曾实现等价架构并主动删除。
 
+> **2026-09-06 复述**：因"要并行产出多个角色"重新调研过一轮，结论仍是**不引入**，
+> 但依据换了位置——四条理由里只有第 1 条（场景反向）是本项目特有的，其余三条
+> 都只解释"为什么现在不做"，不解释"为什么不该做"。本轮落了 Stage 0（并发与委派的
+> 地基，见 R1 的写入不变量与下文 N8 收口），**没有**落任何 subagent 语义。
+> 下面「本节的现状修正」记录了哪些外部证据已失效，评估时请以那里为准。
+
 ### 前提事实：这是回头路，不是新路
 
 | 证据 | 位置 |
@@ -395,31 +429,51 @@ harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，�
 
 ### harness 侧的规模与复杂度重心
 
-`packages/subagent/`：11 个包，`src` 11221 行，`tests` 22612 行（src:test ≈ 1:2），11 份 `invariant.ts`。
+`packages/subagent/`：10 个包，`src` 10897 行，`tests`（`*.spec.ts` + `*.e2e.ts`）20745 行
+（src:test ≈ 1:1.9）。不变量文件只有 2 份（`subagent/src/invariant.ts`、
+`tool-subagent/src/invariant.ts`）——不变量集中在核心包，不是每包一份。
 复杂度**不在委派本身**：
 
 | 能力 | 实现规模 |
 |---|---|
-| 一次性 spawn（全新上下文，返回 tool result） | `subagent-spawn-in-process/src/index.ts` 100 行 |
-| fork（继承父已完成轮次前缀） | `subagent-fork-in-process/src/index.ts` 131 行 |
-| **可续跑子 agent（continuable）** | `subagent/src/continuation.ts` **1569 行** |
+| 一次性 spawn（全新上下文，返回 tool result） | `subagent-spawn-in-process/src/index.ts` 70 行 |
+| fork（继承父已完成轮次前缀） | `subagent-fork-in-process/src/index.ts` 95 行 |
+| **可续跑子 agent（continuable）** | `subagent/src/continuation.ts` **1727 行** |
 
-贵的全是「儿子活着时父怎么办」：residency、settlement、FIFO、树级取消（自顶向下停/自底向上放）、冷恢复、descriptor 版本化。
+（行数随 harness 上游漂移；本节数字在 `d347e70390` 上重测。上一版记的是 11 个包 / 11221
+行 / 1569 行，差值主要来自 continuable 仍在长。）
+
+贵的全是「儿子活着时父怎么办」：residency、settlement、FIFO、树级取消（自顶向下停/自底向上放）、冷恢复、descriptor 版本化。委派动作本身是那 70 行。
 
 ### 不对齐的四条理由
 
-1. **场景反向。** harness 的委派价值主张写进模型可见文案（`tool-subagent/src/index.ts:267-272`）：
-   *"returns its result, **not its intermediate steps**"*。写代码时丢掉中间步骤是优点；
+1. **场景反向。** harness 的委派价值主张写进模型可见文案（`tool-subagent/src/index.ts:258,269`）：
+   *"You receive its result, not its intermediate steps"*。写代码时丢掉中间步骤是优点；
    网文创作时中间步骤（读了哪段、为什么这么处理）**就是一致性依据**，蒸馏回传恰好丢掉它。
-   harness 自己在子侧提示里也承认这个漏洞（`tool-subagent-report/src/index.ts:57-61`）。
+   ~~harness 自己在子侧提示里也承认这个漏洞（`tool-subagent-report/src/index.ts:57-61`）~~
+   —— 该包已从 `packages/subagent/` 移除，这条证据作废；但结论不依赖它，理由 1 本身成立。
 2. **瓶颈不在此。** 事故会话实测 1M 窗口、缓存命中 90.09%、整 turn 成本 ¥0.0843。
    真实瓶颈是输出预算配错与退出判定错，已在本轮修掉。
-3. **前置缺失。** harness 把子的审批钉死为 `'never'`（`child-agent.ts:235-240`），前提是审批策略
-   本身是 per-session 折叠的；本项目审批链尚未闭合（N8：`approval_required` 声明了无人读）。
+3. **前置缺失。** harness 把子的审批钉死为 `'never'`（`subagent/src/child-agent.ts:245`，
+   且仅在 approval 能力被 compose 时钉），前提是审批策略本身是 per-session 折叠的。
+   ~~本项目审批链尚未闭合（N8）~~ —— N8 已按 audit-only 收口（见上文事件表），
+   但仍**不满足这条的前提**：audit-only 的策略不会拦，因此"子的审批钉死为 never"
+   在本项目等价于"子和父一样只被记账"，省不掉的是 per-session 折叠这一层。
    另外缺 lineage header（`parentSession` / `delegationDepth` / `seedLength`）与后台 jobs 结算通道。
-4. **一处基座级互斥无法绕开。** harness 主动禁用了 continuable 的 fork
-   （`subagent-fork-in-process/src/index.ts:84-89` TODO + `bundle/base/cordis.patch.yml:361-366`）：
-   子侧注入 `report` 工具与 prompt 段会排在继承历史之前，打掉 fork 赖以成立的 KV-cache 前缀复用。
+4. **基座级互斥：已不再是硬阻塞，但对本项目仍然成立。** 上一版记的「harness 主动禁用了
+   continuable 的 fork（`subagent-fork-in-process/src/index.ts:84-89` TODO）」**已被 harness
+   自己推翻**：该文件现在实现了 `prepareContinuable()`，
+   `packages/bundle/base/cordis.patch.yml:373` 的 fork 行仍留 `backgroundMode: one-shot`，
+   但 `cordis` / `standard` / `ptc` 三个 CLI preset 都已把 fork 绑到 continuable
+   （`presets/cordis/agent.cordis.yml:185`、`standard:197`、`ptc:204`）。
+   官方注解（`.agents/notes/implemented/architecture/2026-08-10-fork-children-stay-one-shot.md:11`）
+   把原因说得很清楚：*"That restriction was a consequence of the former child-only return tool,
+   not an intrinsic property of continuable fork."* —— 挡前缀复用的是那个**已删除的**子侧专用
+   返回工具，不是 continuable 本身。
+   **但这恰好在我们的用例上复活**：同一份注解限定 *"A fork delegation that applies a child
+   persona or `toolFilter` may still change the request head"*。我们要的是**并行产出多个角色**，
+   每个子必然带自己的 persona，fork 赖以成立的「父已完成轮次前缀逐字节复用」当场失效。
+   所以这条从"互斥"降级为"我们的用法拿不到 fork 的红利"——不是不能做，是别指望它省钱。
 
 ### 重新评估的触发条件（满足任一即应重启该讨论）
 
@@ -428,6 +482,21 @@ harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，�
 - 有实测数据显示父上下文的缓存命中率被检索量打下来
 
 届时的第一版应**只做 one-shot spawn，明确不做 continuable**，并先完成第 3 条的两个前置。
+
+### 本节的现状修正（2026-09-06）
+
+上面四条理由的**结论仍然成立**，但其中两条援引的 harness 证据已经失效（理由 1 的
+`tool-subagent-report` 包被删除；理由 4 的「主动禁用 continuable fork」被上游推翻并已改为
+三个 preset 发布），已在原条目上就地标注，不改写为"当时判断错了"——当时判断是对的，
+只是依据漂移了。这类失效是本文档引用第三方仓库时的固有风险，因此修订时一律附上
+被测 commit（`d347e70390`）。
+
+另一个变化是**地基**：并发/委派的前置阻塞（流式结果挂在 Provider 实例上、压缩池是模块级
+单例、`AgentRunContext.__aexit__` 置 None 而非恢复外层、作品路径现读全局单例）已在
+`refactor/agent-concurrency-foundation` 上清掉，理由 3 说的「审批链尚未闭合」也按
+audit-only 收口。也就是说：**第 3 条的前置从"两个都不具备"变成"lineage header 与结算通道
+缺，地基与审批读取方不缺"**。这不构成引入 subagent 的理由，只意味着将来真要引入时
+不必先补一轮地基手术。
 
 ---
 
@@ -439,12 +508,15 @@ harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，�
 | R2 | 实时感知 | 闭环（轮询 → `fs/observed` → notices） | 闭环（agent 注入「📌 外部环境变化」） | notices 无清理；`tools/executed` 未接入 |
 | R3 | 差分 | 闭环（写入前落**全文快照**，差异不落盘） | 闭环（现算 read_diff / HTTP×2 / DiffViewer / Agent 工具） | — |
 | E3 | 能力包 | 闭环（Definition + Provider 标注） | 闭环（注入过滤 + 执行拒止） | HTTP 配置面已删除，开关只能改 `skills.json` |
-| — | 审批策略 | `pre-execute` 接缝就绪 | **生产无监听器** | `approval_required` 声明了但没有任何代码读取它，`web_fetch` 的「需审批」目前只是文案（N8） |
+| — | 审批策略 | `pre-execute` 接缝就绪 + 内建策略装配点（`install_builtin_policies`） | **闭环（audit-only）** | `approval_required` 有读取方并记审计；但只放行不拦截，`web_fetch` 的文案已改成如实描述（N8 收口） |
 
-N1-N13 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
+N1-N20 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
 
 ---
 
-**最后更新**: 2026-08-29（首次建立；随 `dev@f6d278ae4` 之后的工作区逐条 Grep/实跑核实。
-同日 N1/N2 处置完成后同步了本文的端点行号与缺口描述；同日新增「思考模式与输出预算」一节，
-其中 harness 侧证据均为实地 Read 核对，非转述）
+**最后更新**: 2026-09-06（harness 侧证据在 `d347e70390` 重测：`packages/subagent/` 由 11 包
+变 10 包（`tool-subagent-report` 已删除），三档实现行数改写，continuable fork 的"主动禁用"
+已被上游推翻。本项目侧随 `refactor/agent-concurrency-foundation` 同步：N8 按 audit-only 收口、
+事件表与完成度总览相应改写。首建于 2026-08-29，随 `dev@f6d278ae4` 之后的工作区逐条
+Grep/实跑核实；同日 N1/N2 处置完成后同步了端点行号与缺口描述；同日新增「思考模式与
+输出预算」一节，其中 harness 侧证据均为实地 Read 核对，非转述）

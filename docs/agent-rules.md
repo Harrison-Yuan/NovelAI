@@ -8,7 +8,7 @@
 ## 核心原则
 
 1. **数据来自工具**：所有关于作品的事实必须来自工具返回值，绝不编造。
-2. **项目隔离**：只能操作当前打开的项目，路径一律由 `project_context` 提供。
+2. **项目隔离**：只能操作本次运行所属的项目，路径一律由 `run_context.current_project_path()` 提供。
 3. **最短路径**：核心指标是**轮次数**，不是工具调用数。同层数据一轮并行读完。
 4. **显式收尾**：任务完成由 LLM 调用 `task_done` 结束，不靠轮次耗尽兜底。
 
@@ -18,22 +18,33 @@
 
 ### 强制约束
 
-- ✅ 所有工具都基于 `project_context.get_project_path()` 解析路径
+- ✅ 所有工具都基于 `run_context.current_project_path()` 解析路径
 - ✅ 相对路径以项目根为基准，禁止绝对路径穿越
 - ❌ 禁止访问其他项目的数据
 - ❌ 禁止在未打开项目时执行文件类操作
 
 ### 技术实现
 
-每个文件类工具执行前统一取项目路径，再做路径收敛（见 `tools/atomic/file_tools.py`）：
+**路径权威是"本次运行"，不是"界面上开着哪本书"。** `project_context` 的全局单例只表示
+用户当前打开了哪个作品；一次 Agent 执行可能在另一个作品上工作（将来的子运行、并行产出
+多角色），两者必须分开。`current_project_path()` 的优先级：
+
+1. 在 `AgentRunContext` 内 → 取该运行的 `project_path`（**包括显式的 `None`**：运行声明
+   "不属于任何作品"时绝不回落，否则无作品的运行会把对话塞进界面上开着的那本书）
+2. 不在运行内（HTTP 端点等）→ 回落到 `project_context.get_project_path()`
+
+工具自己仍包一层 `_get_project_path()` 做判空与收敛：
 
 ```python
-project_path = _get_project_path()          # 内部判 project_context.is_project_open()
+project_path = _get_project_path()          # 内部走 current_project_path()
 if not project_path:
     return ToolResult(success=False, error="未打开任何作品项目")
 
 resolved = _resolve_safe_path(project_path, file_path)   # 越界（../ 穿越）抛错
 ```
+
+同一条规则覆盖三层：**读**（工具、提示词上下文段）、**写**（`save_chat_message` 落事件流、
+产物 materialize）。写侧尤其要紧——事件流 append-only，落错目录等于永久写进别的书里。
 
 `ok` / `fail` / `not_found` / `empty_result` 是 `app/tools/base.py` 提供的便捷构造函数，
 新代码优先使用它们而不是手写 `ToolResult(...)` 字面量。注意 `fail` 的第二个位置参数名是 `code`。
@@ -101,7 +112,7 @@ LLM 在同一个循环里自主决定调用哪个工具、按什么顺序调用�
 | 轮次上限 | 80 轮 | `agent_node.MAX_TOOL_ROUNDS` | 纯安全网，非主出口；触发即置 `auto_stopped`。对齐 harness：其 tool loop 无任何步数上限（`while (true)` + 数据驱动退出），我们因桌面端花用户 API key 才保留一根 |
 | 重复调用防护 | 同名同参连续 3 次 | `tools/loop_guard.DUPLICATE_CALL_THRESHOLD` | 死循环检测；**只读工具豁免**（`repeats_are_harmless`）—— `index_status()` 零参数、签名恒定，按旧判据会在同一会话第 3 次起永久不可用 |
 | 上下文溢出恢复 | provider 回 400「超出窗口」→ 强制压缩后重发，最多 1 次 | `agent_node.MAX_OVERFLOW_RECOVERIES` + `message_compactor.compact_after_overflow` | 唯一一类可自愈的 provider 失败。不看阈值、逐字保留额度按 0 给、只留「头部 + 最新一轮」；压不动返回 `False` 交回原错误，绝不原地撞第二次。前提是 `ContextOverflowError` 能把"超长"和"参数非法/内容审查"分开 |
-| 取消 | 用户点击停止 | `langgraph_agent/cancellation_manager.py` | 轮间检查 |
+| 取消 | 用户点击停止 | `langgraph_agent/cancellation_manager.py` | 轮间检查。取消是**成树的**：`create_token(session_id, parent_session_id)` 建父子边，`cancel()` 沿 `descendants()` 自顶向下连坐（子不牵连父）；一个 session 可挂多个 task，task 靠 done-callback 自动摘除 |
 
 ### `turn/end.status` 三态（粘性）
 
@@ -174,7 +185,7 @@ L1 工作台保留最近轮次的完整 tool_call/result → 滑出轮次交 Fla
 - 编造数据、假装成功、猜测字段
 - 使用描述性占位符（如 `chapter_[需要从xxx提取]`）
 - 硬编码项目路径
-- 绕过 `project_context` 访问文件系统
+- 绕过 `current_project_path()`（及 `_resolve_safe_path` 的收敛）直接访问文件系统
 - 修改后端核心代码（Agent 只操作作品数据，不操作系统）
 
 ---

@@ -9,6 +9,7 @@
 6. 嵌套运行：内层退出不得清空外层的绑定
 7. 压缩池跟着运行走（不是全进程一份）
 8. 作品路径以 RunContext 为准，不跟"界面上开着哪本书"走
+9. 对话落库（写侧）同样跟着运行走；运行声明"无作品"时不许落到界面上开着的书
 """
 import sys
 import asyncio
@@ -225,6 +226,50 @@ def test_project_path_follows_the_run_not_the_opened_work(monkeypatch):
     asyncio.run(run_once())
 
 
+def test_chat_events_land_in_the_running_work(monkeypatch):
+    """对话落库（R1 唯一事实源的写入路径）跟着运行走，不跟界面上开着的书走
+
+    这条是上一条的镜像：current_project_path() 管的是"读"，而 save_chat_message
+    是"写"。事件流 append-only，写进错的书就再也拿不回来 —— 改等于改写已落盘的事件。
+    并行产多角色时，子运行的 user/assistant 消息若落在父作品目录里，两份血缘一起坏。
+    """
+    from app.services.project.project_context import project_context
+
+    opened = Path(tempfile.mkdtemp())     # 界面上开着的书
+    running = Path(tempfile.mkdtemp())    # 本次运行实际在写的书
+
+    # 模拟"界面开着 opened，但这次运行在 running 上"
+    monkeypatch.setattr(project_context, "_current_project_path", opened)
+
+    async def run_once():
+        async with AgentRunContext(session_id="child-1", project_path=running):
+            project_context.save_chat_message("child-1", {"role": "user", "content": "写第三卷"})
+
+    asyncio.run(run_once())
+
+    assert (running / ".novelai" / "agent" / "events" / "child-1.jsonl").exists(), (
+        "对话没落在运行的作品里")
+    assert not (opened / ".novelai" / "agent" / "events" / "child-1.jsonl").exists(), (
+        "对话泄漏到了界面上开着的作品里")
+
+
+def test_run_without_a_work_does_not_write_into_the_opened_one(monkeypatch):
+    """运行显式声明"不属于任何作品"时，不许把对话塞进界面上开着的那本书"""
+    from app.services.project.project_context import project_context
+
+    opened = Path(tempfile.mkdtemp())
+    monkeypatch.setattr(project_context, "_current_project_path", opened)
+
+    async def run_once():
+        async with AgentRunContext(session_id="orphan", project_path=None):
+            project_context.save_chat_message("orphan", {"role": "user", "content": "hi"})
+
+    asyncio.run(run_once())
+
+    assert not (opened / ".novelai" / "agent" / "events" / "orphan.jsonl").exists(), (
+        "无作品的运行把对话写进了界面上开着的书")
+
+
 if __name__ == "__main__":
     tests = [
         test_enter_binds_all_exit_releases_all,
@@ -236,6 +281,8 @@ if __name__ == "__main__":
         test_nested_run_context_restores_outer_bindings,
         test_compactor_state_is_per_run_context,
         test_project_path_follows_the_run_not_the_opened_work,
+        test_chat_events_land_in_the_running_work,
+        test_run_without_a_work_does_not_write_into_the_opened_one,
     ]
     for fn in tests:
         fn()

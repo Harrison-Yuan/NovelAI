@@ -2,9 +2,10 @@
 
 **一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
-> **文档状态**：v2.0 / 2026-08-29。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写。
+> **文档状态**：v2.1 / 2026-09-06。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
+> v2.1 增补 §8.2 N20（并发与委派的地基）并收口 N8 口径。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
-> [docs/harness-alignment.md](file:///Users/harrison/myDocument/novelai/docs/harness-alignment.md)。
+> [docs/harness-alignment.md](./docs/harness-alignment.md)。
 
 ---
 
@@ -61,9 +62,10 @@ category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，�
 | `run` | 0 | 启动流程，高风险——**当前无工具使用** |
 
 值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 8 个 mutate 工具的
-`approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。更关键的是
-**全库没有任何代码读取 `approval_required`**（`grep -rn approval app` 只命中字段声明与文案），
-因此它目前既不是开关也不产生拦截——见 §8.2 N8。
+`approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。
+`approval_required` 现在**有读取方**（`registry.install_builtin_policies()` 装的审计策略），
+但**仍然不产生拦截**——audit-only 只记一笔 WARNING 后放行，所以它今天既不是开关也不护栏；
+见 §8.2 N8。
 
 完整清单（实跑可得，校验命令见 `docs/backend-guardrails.md`）：
 
@@ -780,7 +782,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
    留在调用方手里——它照样能写出 `chapter_00000.md` 这种索引认不出的孤儿文件。
 2. **副作用与审批边界要单独可声明**。`Tool` 上有 `risk_level` / `approval_required`，把
    `web_fetch` 拆成独立工具，才能只对这一个工具声明审批（目前只有它置 `True`），而不是给所有
-   read 类工具加开关。注意：这条判据是"可声明"，审批**尚未真正生效**（§8.2 N8）。
+   read 类工具加开关。注意：这条判据是"可声明"，声明现在**有人读**（audit-only 记账），
+   但审批**仍不生效**——只放行不拦截（§8.2 N8）。
 3. **参数越少越好，靠默认值兜底**。`extract_chapter_l1` 只有 `chapter_order` / `chapter_id`
    两个可选参数，二选一且优先前者；`read_story_state` 只有 `limit`。工具规模上涨时，
    Schema 的 token 成本主要来自参数而非工具名。
@@ -815,7 +818,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N5 | Supervisor / 多子图架构的零调用方残留 | `tools/permissions.py` 整文件、`token_budget.py` 各子图 max_tokens（14 函数 + 6 常量）、`llm_config.SUPERVISOR_MODEL`、`CoreState.subagent_results` / `max_iterations`、`state.py` 的 `StateEvent` / `ScratchpadVersion`、`log_utils.summarize_subagent_result`、`ws_agent.get_phase_from_node` / `get_phase_display` | **已清理**：全名复核（含 `tests/`）确认零调用方后删除；`token_budget.py` 由 156 行收敛到 40 行。是否引入 subagent 的决策记录见 `docs/harness-alignment.md` §「决策：不引入 subagent」 |
 | N6 | `writing_rules/*.json` 的 `activation` / `injection` 字段无消费方 | `grep -rn activation app --include='*.py'` 零命中 | 保留作配置面，见 §5.3 |
 | N7 | `E2B 沙箱前检` 只存在于 `registry.py:13` 的注释设想 | 无对应实现 | 属未开工项，不算缺陷 |
-| N8 | 工具审批未生效：`approval_required` 无读取方，`tools/pre-execute` 接缝生产环境零监听器 | `add_pre_execute_hook` 仅 `tests/test_tool_hooks.py` 调用 | 待实现（`web_fetch` 的描述与 System Prompt 都承诺"需审批"，实际直接执行）。`tests/test_tool_hooks.py` 7 项目前失败即此缺口的表现 |
+| N8 | 工具审批未生效：`approval_required` 无读取方，`tools/pre-execute` 接缝生产环境零监听器 | `add_pre_execute_hook` 仅 `tests/test_tool_hooks.py` 调用 | **已收口（audit-only）**：钩子签名扩为携带 `ToolCallContext`（`session_id` + `Tool`），`loader.py` 经 `registry.install_builtin_policies()` 装 `audit_approval_declarations()` —— 声明了 `approval_required` 的工具记一笔 WARNING 后放行。**刻意只记不拦**：把一个从未在真实流量上跑过的判定路径直接放进用户的写作会话，风险大于收益。原来"`web_fetch` 需审批"的文案（工具描述 + System Prompt + `docs/agent-rules.md`）已改成如实描述。要升级成真护栏，缺的是配置面与 UI 确认，不是再一个钩子 |
 | N9 | `deepseek_service.py`（约 1520 行）HTTP 入口已摘除，成为零引用服务 | 唯一入口 `POST /api/deepseek/call` 前端零调用，`endpoints/deepseek.py` 已删除 | service 与 `app/schemas/deepseek.py`、`init_deepseek_templates.py` 暂留。实际 LLM 调用走 `get_llm_provider()`（见 `endpoints/name_generator.py`），后续需决定：接入 Provider 体系或整体下线 |
 | N10 | 越风模板导入链路未闭合 | `POST /outline/import-yuewen-template` 已注册并写入 DB `outlines` 表；但模板列表页 `OutlineTemplates.tsx` 读的是 `LocalTemplateService`（静态 `app/data/outline_templates.json`），导入结果不出现在任何列表 | 待产品决策（列表是否合并 DB 来源），本轮只登记不实现 |
 | N11 | `story_state_tools.py` 三处以 `fail(..., error_code=...)` 调用，而 `base.fail` 的形参名是 `code` —— 命中即抛 `TypeError` 而非返回 `ToolResult` | 实跑：`fail('x', error_code='PROJECT_CLOSED')` → `TypeError: fail() got an unexpected keyword argument 'error_code'`；修复后两个工具在未打开项目/缺参时正确返回 `PROJECT_CLOSED`、`INVALID_INPUT` | **已修复**：三处改为 `fail(msg, ErrorCode.X)` 并导入 `ErrorCode`。同类风险见 `docs/backend-guardrails.md` §三条最容易犯的文档错误 |
@@ -827,6 +830,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N17 | 前端把位置参数传错，图谱时间轴换章完全无效；泳道图还会自造因果边 | `getGraphRelationships(workId, selectedChapter, 50, 100)` 的第 3 位是 `chapter_range`，于是实际发出 `chapter_range=50` 且后端 `chapter_range` 优先级更高；`PlotSwimlaneView.inferCausalityFromOrder()` 在没有因果边时按数组顺序连"sequence"边，把叙述顺序当因果；节点 tooltip 读的 `data.state.{level,personality,abilities,changes}` 来自从没写过的 `PersonState`，整块永不渲染 | **已修复**：API 改具名参数对象并删掉 `chapter_range`/`combos`/`location_text`/`gender` 等恒空字段；泳道图删掉自造边与 `properties.conflict_*` 这些后端从不返回的字段，只画真 `causality` 边；tooltip 改读 `states[]` + `chapter_label`。同时修掉 G6 v5 下从未生效的 `comboId` 写法（v5 要 `combo`） |
 | N18 | `.gitignore` 的 `models/` 规则未锚定，会静默忽略任何新增的 `app/models/*.py` | 规则匹配任意层级目录名；`git ls-files backend/app/models` 显示已有 2 个文件被跟踪（所以现有代码没炸），但新加一个 model 文件会不进版本库 | **已修正**：改成 `/models/` 只锚定 backend 根目录那一个 |
 | N19 | 矛盾面板有 5 个"暂未实现"却伪装成接口的函数，外加 3 个"开发中"占位页 | `conflict.api.ts` 里 `return []` / `return null`；`ConflictRelationshipGraph` / `ConflictTimeline` / `AddConflictDialog` 全是占位壳 | **已删除**（含"新建矛盾"入口，因为那个入口只会弹出"开发中"）。要恢复手填矛盾，应该照 `POST /api/conflicts`（真路由）做一个真表单，而不是把占位页接回来 |
+| N20 | 五处进程级/实例级可变状态挂错粒度，使"同进程并发两个 Agent 运行"从原理上不可能成立 | 流式结果挂在**按模型名缓存复用**的 Provider 实例上（`llm._stream_result`）；压缩池是模块级单变量；`AgentRunContext.__aexit__` 把 contextvar 置 `None` 而非恢复外层；作品路径在工具/提示词层现读全局单例；取消注册表一会话一个 task 且不认识父子 | **已解决**（`refactor/agent-concurrency-foundation`）：`StreamResult` 槽位由调用方持有；压缩池进 `AgentRunContext`；`__aenter__` 捕获外层、`__aexit__` 逐条恢复；`current_project_path()` 成为读与写两侧的唯一路径权威（含 `save_chat_message` 的事件流落点）；取消注册表成树 + 一会话多 task。另补 POST /chat 的会话临界区与 notices 的分消费者游标。**这一条不影响单会话单运行的今天，因此当时不构成缺陷——它是"并行/委派"的前置地基**，见 `docs/harness-alignment.md` §「决策：不引入 subagent」的 2026-09-06 复述 |
 
 
 ---

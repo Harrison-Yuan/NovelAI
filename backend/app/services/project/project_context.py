@@ -257,6 +257,18 @@ class ProjectContext:
             raise ValueError("当前没有打开的项目")
         return StorageConfig.get_tasks_dir(self._current_project_path)
     
+    def _event_log_project_path(self) -> Optional[Path]:
+        """事件流应当落在哪个作品下。
+
+        直接委托 current_project_path()：它已经内置了"运行内取运行、运行外取全局"的分流。
+        这里**不再**补一次回落到 `self._current_project_path` —— 运行显式声明
+        project_path=None 意思是"这次执行不属于任何作品"，再回落一次就等于把它
+        的对话塞进界面上恰好开着的那本书里。
+        """
+        from app.langgraph_agent.run_context import current_project_path
+
+        return current_project_path()
+
     def save_chat_message(self, session_id: str, message: Dict):
         """
         保存对话消息（按会话ID）→ 会话事件流（append-only，唯一事实源）
@@ -276,12 +288,17 @@ class ProjectContext:
         """
         logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
 
-        if not self.is_project_open():
-            logger.warning(f"⚠️ 项目未打开,无法保存消息")
+        # 作品路径以「本次运行」为权威，而不是全局单例。事件流是 append-only 的唯一事实源，
+        # 一旦写错目录就无法事后纠正（纠正等于改写已落盘的事件，违反 R1）。
+        # 全局单例只表示「界面上开着哪本书」；子运行在另一本书上工作时，它的 user/assistant
+        # 消息必须落在自己那本书的 jsonl 里。
+        project_path = self._event_log_project_path()
+        if not project_path:
+            logger.warning("⚠️ 既无运行上下文也未打开项目,无法保存消息")
             return
 
         from app.langgraph_agent.event_log import open_session_event_log
-        event_log = open_session_event_log(self._current_project_path, session_id)
+        event_log = open_session_event_log(project_path, session_id)
 
         role = message.get("role", "user")
         content = message.get("content", "")
