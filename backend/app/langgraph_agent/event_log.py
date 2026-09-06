@@ -103,6 +103,29 @@ def session_created_header(
     }
 
 
+def child_delegation_depth(
+    parent_depth: int, parent_session: str, child_session: str
+) -> int:
+    """下一层的深度，以及"不许往下派"的判据（分叉与委派**共用这一处闸**）。
+
+    两条派子路径（`fork()` 与 one-shot 子运行）各自写一遍深度判据，
+    就一定会长出不一致的阈值 —— 而"哪条路径能派到第几层"这件事，
+    是 runaway 唯一的防线。
+
+    Raises:
+        ValueError: 成环（父子同一个会话）/ 超出 `MAX_DELEGATION_DEPTH`
+    """
+    if parent_session == child_session:
+        raise ValueError("不能从会话自身分叉（血缘会成环）")
+    depth = parent_depth + 1
+    if depth > MAX_DELEGATION_DEPTH:
+        raise ValueError(
+            f"委派深度已达上限 {MAX_DELEGATION_DEPTH}（本会话深度 {parent_depth}）："
+            "再往下派，就没有人能为结果负责了"
+        )
+    return depth
+
+
 # ═══════════════════════════════════════════════════════════
 # 体积控制阈值（仅对 LLM 请求轨迹/工具结果生效；对话消息不裁剪）
 # ═══════════════════════════════════════════════════════════
@@ -575,14 +598,8 @@ class SessionEventLog:
         否则 `seed_info()`（读首事件）看到的会是祖父的谱系，而"这段历史是父的已完成轮次"
         这个判据也就断了。继承的是**深度**（`delegation_depth + 1`），不是那张头。
         """
-        if new_session_id == self._session_id:
-            raise ValueError("不能从会话自身分叉（血缘会成环）")
-        depth = self.delegation_depth + 1
-        if depth > MAX_DELEGATION_DEPTH:
-            raise ValueError(
-                f"委派深度已达上限 {MAX_DELEGATION_DEPTH}（本会话深度 "
-                f"{self.delegation_depth}）：再往下派，就没有人能为结果负责了"
-            )
+        depth = child_delegation_depth(
+            self.delegation_depth, self._session_id, new_session_id)
 
         target_path = self._path.parent / f"{new_session_id}.jsonl"
         if target_path.exists():
@@ -978,3 +995,38 @@ def open_session_event_log(project_path: Path, session_id: str) -> SessionEventL
     except Exception as e:
         logger.warning(f"事件流崩溃修复失败: {e}")
     return log
+
+
+def open_delegated_child_log(
+    project_path: Path, parent_log: SessionEventLog, child_session_id: str
+) -> SessionEventLog:
+    """开一个**委派**出来的子会话（one-shot：全新上下文，不复制父历史）。
+
+    与 `fork()` 的区别就是"带不带种子"：分叉带走"父已经做完的轮次"，服务于
+    "从中间继续"；委派什么也不带，子从任务描述起笔，服务于"并行产出多个角色"。
+    两者共用的只有血缘判据 `child_delegation_depth` —— 一处闸，两个入口。
+
+    不复制父历史不是省 IO，是这次委派的语义：子带自己的 persona，父的消息链前缀
+    对它既不必要也不该复用（`harness-alignment.md` 理由 4 讲的就是这件事）。
+
+    Raises:
+        ValueError: 缺参数 / 成环或超深 / 子会话已有事件（不静默续写别人的流）
+    """
+    if not project_path or not str(child_session_id or "").strip():
+        raise ValueError(
+            "委派需要 project_path 与子会话 ID：缺一样就写不出一条可恢复的血缘，"
+            "也不能让子落到临时目录里假装跑成功了"
+        )
+    depth = child_delegation_depth(
+        parent_log.delegation_depth, parent_log.session_id, child_session_id)
+
+    child = open_session_event_log(project_path, child_session_id)
+    if next(child.iter_events(), None) is not None:
+        raise ValueError(f"子会话已有事件，拒绝重复开: {child_session_id}")
+    child.record_session_created(
+        parent_session=parent_log.session_id,
+        boundary_seq=None,
+        seed_length=0,
+        delegation_depth=depth,
+    )
+    return child

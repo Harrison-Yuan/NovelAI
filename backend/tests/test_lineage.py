@@ -255,3 +255,27 @@ def test_the_child_stream_folds_with_the_same_projector(tmp_path):
     assert [(n.name, n.state) for n in last.nodes if isinstance(n, ToolNode)] == [
         ("grep", "ok")]
     assert tr.diagnostics == (), f"血缘头/种子标记不该冒诊断：{tr.diagnostics}"
+
+
+def test_both_child_paths_share_one_depth_gate():
+    """两条派子路径（`fork()` 与 one-shot 委派）必须过**同一处**闸。
+
+    阈值这种东西一旦有两份实现，就一定会漂移：一条能派到第 3 层、另一条到第 5 层，
+    而"哪条路径能派多深"是 runaway 唯一的防线。这条封条不测数字，测"判据只出现一次"。
+    """
+    import ast
+    import inspect
+
+    module = sys.modules[SessionEventLog.__module__]
+    src = inspect.getsource(module)
+    assert src.count("depth > MAX_DELEGATION_DEPTH") == 1, (
+        "深度判据只许写一次；多出来的那一处就是某条派子路径自己另立的闸"
+    )
+    # 而且两个入口都真的调了它
+    tree = ast.parse(src)
+    callers = set()
+    for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]:
+        for call in (ast.walk(fn) if fn.name != "child_delegation_depth" else []):
+            if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "child_delegation_depth":
+                callers.add(fn.name)
+    assert callers == {"fork", "open_delegated_child_log"}, f"派子入口与闸的接线：{callers}"

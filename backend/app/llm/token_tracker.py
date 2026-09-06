@@ -119,6 +119,21 @@ class SessionTokenStats:
         if prompt_tokens > 0:
             self.last_prompt_tokens = prompt_tokens
     
+    def absorb_spend(self, other: "SessionTokenStats") -> None:
+        """把另一次运行**花掉的量**并进本账（委派结算通道用，见 `settle_child_run`）。
+
+        刻意不并 `last_prompt_tokens` / `context_estimated`：那两格说的是
+        "我此刻这条消息链有多大"，是混合记账与压缩判据的输入。子运行的上下文
+        与父的不是同一件事，并进来会让父的基线凭空跳一截 —— 于是下一轮该压缩的
+        时候不压缩（或者反过来）。用 `add()` 并账就会踩这个坑，所以单开一处。
+        """
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.reasoning_tokens += other.reasoning_tokens
+        self.content_tokens += other.content_tokens
+        self.cache_hit_tokens += other.cache_hit_tokens
+        self.cache_miss_tokens += other.cache_miss_tokens
+
     def reset(self):
         """重置统计"""
         self.prompt_tokens = 0
@@ -218,6 +233,27 @@ class TokenTracker:
             logger.info(f"📊 Token统计结束: session={session_id}, total={stats.total_tokens} (prompt={stats.prompt_tokens}, completion={stats.completion_tokens})")
             return stats
 
+    def settle_child_session(
+        self, child_session_id: str, parent_session_id: str
+    ) -> SessionTokenStats:
+        """结束子会话，并把它的用量并进父会话；返回子那份最终值。
+
+        取走 + 并账在**同一把锁**里做：并行派多个子时，两个子同时结算，
+        分两步（先 pop 再 add）就会有一个子的账落在"父还没被创建出来"的条目上，
+        或者更糟 —— 两边都基于同一份旧值算和，后写的覆盖前写的。
+        """
+        with self._session_lock:
+            child = self._sessions.pop(child_session_id, None) or SessionTokenStats()
+            parent = self._sessions.get(parent_session_id)
+            if parent is None:
+                parent = self._sessions[parent_session_id] = SessionTokenStats()
+            parent.absorb_spend(child)
+            logger.info(
+                f"💰 子运行结算: {child_session_id} → {parent_session_id} "
+                f"(+{child.total_tokens} tokens，父累计 {parent.total_tokens})"
+            )
+            return child
+
 
 # 全局实例
 _token_tracker: Optional[TokenTracker] = None
@@ -249,4 +285,23 @@ def build_turn_metadata(stats: SessionTokenStats, model: Optional[str] = None) -
         "context_estimated": stats.context_estimated,
         "cost_rmb": stats.cost_rmb(model),
     }
+
+
+def settle_child_run(
+    child_session_id: str,
+    parent_session_id: str,
+    model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """子运行结束时的结算：把它的账并进父会话，并返回那份账的上线形态。
+
+    为什么这条必须存在（`harness-alignment.md` 里委派的前置 2）：成本熔断读的是
+    **父会话**的 `cost_rmb`。子跑的是真模型、花的是真钱，如果那本账留在子 session
+    里，父的预算永远看不见它 —— 委派就成了绕开熔断的后门，而且是最容易忘的那种：
+    它不报错，只是数字偏小。
+
+    换算不在这里做：交给 `build_turn_metadata`（全仓唯一一处）。返回的那份快照
+    是给父侧引用节点显示"这一层花了多少"用的，不是第二本账。
+    """
+    child = get_token_tracker().settle_child_session(child_session_id, parent_session_id)
+    return build_turn_metadata(child, model)
 
