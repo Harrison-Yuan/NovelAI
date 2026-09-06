@@ -18,6 +18,7 @@ import pytest
 
 from app.langgraph_agent.event_log import EventType, get_current_event_log
 from app.langgraph_agent.run_context import AgentRunContext
+from app.llm.token_tracker import get_token_tracker
 from app.tools.base import ErrorCode, ToolCategory, RiskLevel
 from app.tools.loop_guard import repeats_are_harmless
 from app.tools.presentation import KIND_OTHER, present
@@ -260,6 +261,84 @@ def test_timeout_maps_to_a_timeout_error_code(monkeypatch, in_parent_run):
     result, _ = asyncio.run(in_parent_run(_call))
     assert result.success is False and result.error_code is ErrorCode.TIMEOUT
     assert result.data["state"] == "timeout"
+
+
+def test_two_parallel_spawns_stay_separate_and_both_settle(monkeypatch, tmp_path):
+    """一轮里并发派两个子（就是"同时产出多个角色"的形状）：两格不许互相串。
+
+    `agent_node` 同轮的多个 tool_calls 是 `asyncio.gather` 并发执行的，所以这条不是
+    假想场景，而是并行委派的真实形态。它要住的三件事都是"看起来只错一次"的那类：
+    - 两个子的账**各结一次、不漏不重**（并发结算撞同一把锁，也撞同一个父条目）；
+    - 父事件流里两条 call 两条 result 按 call_id 各归各的（按名字或顺序配就串了）；
+    - 两个委派指针分别指向两个不同的子会话（如果指针是从"最近一次委派"这种全局位
+      置捞的，两格会长得一模一样，而看上去完全正常）。
+    """
+    from app.langgraph_agent.transcript import ToolNode, fold_session
+    from app.tools.loader import auto_load_tools
+    from app.tools.registry import get_tool_registry, reset_tool_registry
+
+    calls = {"n": 0}
+
+    class _PerChildLLM:
+        """每个子各被调一次，回答里带上是哪一个 —— 串了就能看出来。"""
+
+        async def stream_chat_with_tools(self, messages=None, tools=None, result=None, **kwargs):
+            from app.llm.token_tracker import get_token_tracker
+
+            calls["n"] += 1
+            joined = " ".join(str(m.get("content") or "") for m in (messages or []))
+            which = "B" if "苏执视角 B" in joined else "A"
+            resp = _resp(f"角色 {which} 的稿子")
+            if result is not None:
+                result.fill(resp)
+            get_token_tracker().add_tokens(prompt_tokens=2_000, completion_tokens=200,
+                                          cache_hit=1_000, cache_miss=1_000)
+            yield "#content" + resp.content
+
+        async def chat(self, *args, **kwargs):
+            return SimpleNamespace(content="")
+
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _PerChildLLM())
+
+    async def _run():
+        async with AgentRunContext(session_id="sess_par", project_path=tmp_path) as rc:
+            log = rc.event_log
+            log.record_turn_start("同时写两个角色")
+            log.set_round(1)
+            reset_tool_registry()
+            auto_load_tools()
+            registry = get_tool_registry()
+            try:
+                return await asyncio.gather(
+                    registry.execute("spawn_subagent", {"task": "林念视角 A"}, call_id="cA"),
+                    registry.execute("spawn_subagent", {"task": "苏执视角 B"}, call_id="cB"),
+                ), log
+            finally:
+                reset_tool_registry()
+
+    results, log = asyncio.run(_run())
+    assert all(r.success for r in results), [r.error for r in results]
+    a, b = results
+    assert a.data["child_session_id"] != b.data["child_session_id"], "两个子共用了同一条流"
+    assert calls["n"] == 2, f"两个子应各发一次模型调用，实得 {calls['n']}"
+
+    parent = get_token_tracker().get_stats("sess_par")
+    assert parent.prompt_tokens == 4_000 and parent.completion_tokens == 400, (
+        "两个子各 2000/200，父账要正好两份 —— 少一份是后门，多一份是假账"
+    )
+
+    cells = [n for n in fold_session(log).turns[-1].nodes if isinstance(n, ToolNode)]
+    assert [c.call_id for c in cells] == ["cA", "cB"], "两格按派发顺序，各归各的 call_id"
+    by_call = {c.call_id: c for c in cells}
+    assert by_call["cA"].delegation["child_session_id"] == a.data["child_session_id"]
+    assert by_call["cB"].delegation["child_session_id"] == b.data["child_session_id"]
+    assert {c.state for c in cells} == {"ok"}
+
+    # 两个子各自的过程里，只有自己的那份正文
+    for res, who in ((a, "A"), (b, "B")):
+        body = (log.path.parent / f"{res.data['child_session_id']}.jsonl").read_text("utf-8")
+        assert f"角色 {who} 的稿子" in body
+        assert f"角色 {'B' if who == 'A' else 'A'} 的稿子" not in body, "两个子写到同一条流里了"
 
 
 def test_presentation_says_delegation_not_a_job_and_never_crashes():

@@ -20,7 +20,7 @@ sys.path.insert(0, '.')
 import pytest
 
 from app.langgraph_agent.event_log import (
-    EventType, MAX_DELEGATION_DEPTH, get_current_event_log,
+    EventType, MAX_DELEGATION_DEPTH, get_current_event_log, open_session_event_log,
 )
 from app.langgraph_agent.run_context import AgentRunContext
 from app.llm.token_tracker import (
@@ -216,6 +216,17 @@ def test_one_shot_spawn_runs_in_its_own_session_and_settles(tmp_path, monkeypatc
     parent = tracker.get_stats("sess_spawn_p")
     assert parent.prompt_tokens == 100 + 8_000
     assert out.metadata["tokens"] == 8_800, "快照是子那一份，不含父原有的"
+
+    # 子**自己**那条 `assistant/message` 上挂的账，必须是子自己的簿（不是父的）。
+    # 这一格是"下一轮的记性"：写错会话，子的下一轮看到自己花了父的钱，
+    # 而父的面板上这一轮凭空多出两倍 —— 两处数字各自都还"看着合理"。
+    from app.langgraph_agent.transcript import fold_session
+
+    kid = fold_session(open_session_event_log(tmp_path, out.child_session_id))
+    assert kid.turns[-1].metadata == out.metadata, (
+        f"子写在自己流里的那份账与结算快照不是同一本：{kid.turns[-1].metadata}"
+    )
+    assert kid.turns[-1].metadata["prompt_tokens"] == 8_000
 
 
 def test_spawn_does_not_close_the_parents_live_turn(tmp_path, monkeypatch):
