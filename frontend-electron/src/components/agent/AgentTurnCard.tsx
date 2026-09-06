@@ -37,6 +37,9 @@ interface AgentTurnCardProps {
   streaming: boolean
   /** 打开另一条会话（委派那一格用来跳到子的全过程）。不传就没有那个入口。 */
   onOpenSession?: (sessionId: string) => void
+  /** 某条子会话的实时过程（它的补丁借父那条流出流过来）。
+   *  不传 = 这一层不做内嵌展示，委派那一格就只给指针与跳转。 */
+  childTurns?: (sessionId: string) => TurnView[]
 }
 
 /** notice 主题 → 语气。后端只存主题（"这是什么"），语气在这里派生：
@@ -145,7 +148,8 @@ const ToolRow: React.FC<{
   isTail: boolean
   devMode: boolean
   onOpenSession?: (sessionId: string) => void
-}> = ({ node, isTail, devMode, onOpenSession }) => {
+  childTurns?: (sessionId: string) => TurnView[]
+}> = ({ node, isTail, devMode, onOpenSession, childTurns }) => {
   const [expanded, setExpanded] = useState(false)
   const running = node.state === 'running'
   const detail = node.error || node.result || ''
@@ -198,6 +202,17 @@ const ToolRow: React.FC<{
       </button>
       {expanded && (
         <div className="px-2.5 py-2 text-[11px] space-y-1 bg-gray-50/60 dark:bg-gray-900/40 border-t border-gray-200/60 dark:border-gray-700/60">
+          {/* 委派：先就地看子**正在做**的那几格，再给指针与跳转。
+              这块画的是子自己那份投影（补丁借父这条流过来的），不是这里转述的摘要 ——
+              所以父侧不需要为它新增任何"是子运行"的判断，样式也是同一套行组件。 */}
+          {node.delegation?.child_session_id && childTurns && (
+            <DelegatedProcess
+              turns={childTurns(node.delegation.child_session_id)}
+              streaming={running}
+              onOpenSession={onOpenSession}
+              childTurns={childTurns}
+            />
+          )}
           {/* 委派：指针 + 一个入口。子的步数与钱**不在这里重述** ——
               点进去看到的是同一份投影，而不是父侧抄来的第二份。 */}
           {node.delegation?.child_session_id && (
@@ -314,13 +329,28 @@ function nodeKey(n: TranscriptNode): string {
   return n.node_id
 }
 
-export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({ turn, streaming, onOpenSession }) => {
+function turnIsEmpty(turn: TurnView): boolean {
+  return turn.nodes.length === 0 && !turn.goal && !turn.answer && !turn.live
+}
+
+/** 一轮的内容：四条车道按发生顺序排。
+ *
+ *  抽出来只多了一个用处：**子那一轮可以就地画在父那一格里**（见 `DelegatedProcess`）。
+ *  刻意不写一份"子的过程专用"的渲染 —— 同一份投影走同一条渲染路径，
+ *  否则"父侧不需要为子运行加分支"这条反向验证就当场破了。 */
+const TurnBody: React.FC<{
+  turn: TurnView
+  streaming: boolean
+  onOpenSession?: (sessionId: string) => void
+  childTurns?: (sessionId: string) => TurnView[]
+}> = ({ turn, streaming, onOpenSession, childTurns }) => {
   const devMode = useDevModeStore((s) => s.isEnabled)
   const badge = turn.status ? STATUS_BADGE[turn.status] : undefined
 
-  if (turn.nodes.length === 0 && !turn.goal && !turn.answer && !turn.live) {
+  if (turnIsEmpty(turn)) {
+    // 流已经在跑了、第一轮还没折出任何一格：给一个占位，别让人以为没反应
     return streaming ? (
-      <div className="px-4 py-2 text-[12px] text-gray-400">
+      <div className="text-[12px] text-gray-400 flex items-center gap-1">
         正在开始…
         <Bouncing />
       </div>
@@ -328,53 +358,106 @@ export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({ turn, streaming, o
   }
 
   return (
+    <div className="space-y-2">
+      {turn.goal && <GoalRow goal={turn.goal} />}
+
+      {turn.nodes.map((node, i) => {
+        if (node.node_type === 'attempt') {
+          return <AttemptRow key={nodeKey(node)} node={node} />
+        }
+        if (node.node_type === 'notice') return <NoticeRow key={nodeKey(node)} node={node} />
+        return (
+          <ToolRow
+            key={nodeKey(node)}
+            node={node}
+            isTail={streaming && i === turn.nodes.length - 1}
+            devMode={devMode}
+            onOpenSession={onOpenSession}
+            childTurns={childTurns}
+          />
+        )
+      })}
+
+      {/* 逐字预览中的那一格。事实（answer / 同步长的 attempt）一落地就被清掉，
+          所以它只代表"此刻还在生成"，不会与事实并存成两份。 */}
+      {turn.live && <LiveRow kind={turn.live.kind} text={turn.live.text} />}
+
+      {turn.answer && (
+        <div className="prose prose-sm dark:prose-invert max-w-none prose-p:leading-relaxed prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.answer}</ReactMarkdown>
+        </div>
+      )}
+
+      {badge && <div className={cn('text-xs', badge.tone)}>{badge.text}</div>}
+
+      {!!turn.metadata?.tokens && (
+        <div className="border-t border-gray-200 dark:border-gray-700 mt-2 pt-1.5">
+          <TokenStats
+            tokens_used={turn.metadata.tokens}
+            prompt_tokens={turn.metadata.prompt_tokens}
+            completion_tokens={turn.metadata.completion_tokens}
+            cache_hit_rate={turn.metadata.cache_hit_rate}
+            tokens_saved={turn.metadata.tokens_saved}
+            context_estimated={turn.metadata.context_estimated}
+            cost_rmb={turn.metadata.cost_rmb}
+            showCost
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 委派那一格里就地看子的过程。
+ *
+ *  `turns` 是子**自己那份投影**（补丁借父这条流出流，前端按帧的 session_id 分开装），
+ *  所以这里既没有第二份折叠，也不需要"等子跑完才看得见"。
+ *  一格都没有就不画：这一块说的是"它此刻在做什么"，说不出来就宁可不说话 ——
+ *  完整记录本来就在下面那个入口里。 */
+const DelegatedProcess: React.FC<{
+  turns: TurnView[]
+  streaming: boolean
+  onOpenSession?: (sessionId: string) => void
+  childTurns?: (sessionId: string) => TurnView[]
+}> = ({ turns, streaming, onOpenSession, childTurns }) => {
+  if (turns.length === 0) return null
+  return (
+    <div className="space-y-2 rounded-lg border border-indigo-200/70 dark:border-indigo-800/50 bg-indigo-50/40 dark:bg-indigo-950/20 px-2 py-1.5">
+      <div className="flex items-center gap-1 text-[10px] font-medium text-indigo-500 dark:text-indigo-300">
+        那个助手正在做
+        {streaming && <Bouncing />}
+      </div>
+      {turns.map((t, i) => (
+        <TurnBody
+          key={t.turn}
+          turn={t}
+          streaming={streaming && i === turns.length - 1}
+          onOpenSession={onOpenSession}
+          childTurns={childTurns}
+        />
+      ))}
+    </div>
+  )
+}
+
+export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({
+  turn,
+  streaming,
+  onOpenSession,
+  childTurns,
+}) => {
+  if (turnIsEmpty(turn) && !streaming) return null
+
+  return (
     <div className="flex px-4">
       <div className="flex-1 min-w-0">
-        <div className="bg-white dark:bg-gray-800 rounded-2xl space-y-2 py-1 px-3">
-          {turn.goal && <GoalRow goal={turn.goal} />}
-
-          {turn.nodes.map((node, i) => {
-            if (node.node_type === 'attempt') {
-              return <AttemptRow key={nodeKey(node)} node={node} />
-            }
-            if (node.node_type === 'notice') return <NoticeRow key={nodeKey(node)} node={node} />
-            return (
-              <ToolRow
-                key={nodeKey(node)}
-                node={node}
-                isTail={streaming && i === turn.nodes.length - 1}
-                devMode={devMode}
-                onOpenSession={onOpenSession}
-              />
-            )
-          })}
-
-          {/* 逐字预览中的那一格。事实（answer / 同步长的 attempt）一落地就被清掉，
-              所以它只代表"此刻还在生成"，不会与事实并存成两份。 */}
-          {turn.live && <LiveRow kind={turn.live.kind} text={turn.live.text} />}
-
-          {turn.answer && (
-            <div className="prose prose-sm dark:prose-invert max-w-none prose-p:leading-relaxed prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.answer}</ReactMarkdown>
-            </div>
-          )}
-
-          {badge && <div className={cn('text-xs', badge.tone)}>{badge.text}</div>}
-
-          {!!turn.metadata?.tokens && (
-            <div className="border-t border-gray-200 dark:border-gray-700 mt-2 pt-1.5">
-              <TokenStats
-                tokens_used={turn.metadata.tokens}
-                prompt_tokens={turn.metadata.prompt_tokens}
-                completion_tokens={turn.metadata.completion_tokens}
-                cache_hit_rate={turn.metadata.cache_hit_rate}
-                tokens_saved={turn.metadata.tokens_saved}
-                context_estimated={turn.metadata.context_estimated}
-                cost_rmb={turn.metadata.cost_rmb}
-                showCost
-              />
-            </div>
-          )}
+        <div className="bg-white dark:bg-gray-800 rounded-2xl py-1 px-3">
+          <TurnBody
+            turn={turn}
+            streaming={streaming}
+            onOpenSession={onOpenSession}
+            childTurns={childTurns}
+          />
         </div>
       </div>
     </div>

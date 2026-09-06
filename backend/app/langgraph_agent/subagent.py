@@ -9,6 +9,7 @@
 | 父 ↔ 子的血缘 | 子文件首事件的 `session/created`（`open_delegated_child_log` 写） |
 | 父侧那一格指向子 | 父流里的 `subagent/spawn`（**派发时刻**就有，按 call_id 归格） |
 | 子花掉的钱 | `settle_child_run` 并回父会话的账（成本熔断因此看得见子） |
+| 子的实时进度 | 子的投影 patch **借父那条队列**出流（`AgentRunContext(relay_queue=…)`），每一帧仍写着子的 session_id |
 | 父侧面板上那一格 | 就是那次工具调用的 `ToolNode`（派发即 running，返回即 ok/error） |
 
 刻意**不做**的那一半：continuable（子活着时父怎么办 —— residency、settlement 队列、
@@ -137,6 +138,7 @@ async def run_subagent_once(
         open_delegated_child_log, open_session_event_log,
     )
     from app.langgraph_agent.run_context import AgentRunContext
+    from app.langgraph_agent.sse.service import get_sse_queue
     from app.langgraph_agent.state import NovelContext, create_initial_state
     from app.langgraph_agent.nodes.agent_node import agent_node
     from app.langgraph_agent.transcript import fold_session
@@ -176,11 +178,19 @@ async def run_subagent_once(
     mgr = get_cancellation_manager()
     mgr.create_token(child_session_id, parent_session_id=parent_session_id)
 
+    # 子的出流**借父那条队列**：子不在任何 HTTP 请求里，它自己那份队列没有读者，
+    # patch 推进去就是丢进黑洞 —— 于是"作者实时看到子在写什么"这件事没法成立。
+    # 谁的流有人在读，就借谁的走。归属不变：每一帧仍写着子的 session_id
+    # （投影钩子按子的运行上下文盖章），前端据此分桶，不会把子的第 3 轮画到父的第 3 轮上。
+    # 在这里取（还在父的上下文里），不在 `_body` 里取 —— 那里第一步就要换成子的上下文。
+    relay_queue = get_sse_queue()
+
     async def _body():
-        # RunContext 在子里自己开：子的 event_log / sse_queue / token 会话
-        # 都是它自己的那一份，退出时恢复外层（嵌套契约已由 run_context 的测试钉住）。
+        # RunContext 在子里自己开：子的 event_log / token 会话都是它自己的那一份，
+        # 退出时恢复外层（嵌套契约已由 run_context 的测试钉住）。
         async with AgentRunContext(
-            session_id=child_session_id, project_path=project_path, user_id=user_id
+            session_id=child_session_id, project_path=project_path, user_id=user_id,
+            relay_queue=relay_queue,
         ):
             return await agent_node(state, None)
 

@@ -439,5 +439,140 @@ def test_the_seed_path_reports_the_same_diagnostics_as_replay(tmp_path):
     assert on_the_wire == replay, f"实时 {on_the_wire} != 重放 {replay}"
 
 
+# ═════════════ 4. 借道：子运行的进度走父那条流 ═════════════
+#
+# 子不在任何 HTTP 请求里，它自己那份 SSE 队列没有读者。`AgentRunContext(relay_queue=…)`
+# 让它把 patch 寄到父的队列上 —— 谁的流有人在读就借谁的走。借道不改归属：
+# 每一帧仍带着自己的 session_id，前端据此分桶（少了它就会把子的第 3 轮画到父的第 3 轮上）。
+
+def test_a_childs_progress_rides_the_parents_stream(monkeypatch, tmp_path):
+    """派一个子：它的过程要出现在**父那条流**上，并且每一帧写着子的会话 id。"""
+    from app.langgraph_agent.subagent import run_subagent_once
+    from app.tools.registry import get_tool_registry
+
+    async def _fake_execute(tool_name, parameters, *, call_id=None):
+        from app.tools.base import ToolResult
+        return ToolResult(success=True, message=f"读了 {parameters}", data=None)
+
+    monkeypatch.setattr(get_tool_registry(), "_run_pipeline", _fake_execute, raising=False)
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _ScriptedLLM([
+        _resp("子先读一眼原文", [SimpleNamespace(
+            id="kid_1", name="read_file",
+            arguments={"file_path": "chapters/chapter_00005_雨夜.md"})]),
+        _resp("子写出来的那章正文。"),
+    ]))
+
+    async def go():
+        async with AgentRunContext(session_id=SESSION, project_path=tmp_path) as ctx:
+            ctx.event_log.record_turn_start("派个子写第7章")
+            ctx.event_log.record_tool_call("spawn_subagent", {"task": "写第7章"}, call_id="cS")
+            out = await run_subagent_once(
+                "写第7章", parent_log=ctx.event_log, project_path=tmp_path, call_id="cS")
+            return out, _drain()
+
+    out, frames = asyncio.run(go())
+    assert out.ok, out.error
+    parsed = [d for _, d in map(_parse, frames)]
+    kid, parent = out.child_session_id, SESSION
+
+    assert all(d.get("session_id") for d in parsed), (
+        f"有帧没写自己属于哪条会话：{[d.get('session_id') for d in parsed]}"
+    )
+    frames_of_kid = [d for d in parsed if d["session_id"] == kid]
+    frames_of_parent = [d for d in parsed if d["session_id"] == parent]
+    assert frames_of_kid, "子的进度没寄到父这条流上（作者看不见子在写什么）"
+    assert frames_of_parent, "借道把父自己的帧挤掉了"
+
+    # 子那一侧看得见它自己的过程：工具格 + 答案 + 收尾（面板据此停转圈）
+    kid_tools = [n for d in frames_of_kid for n in (d.get("patch") or {}).get("nodes", [])
+                 if n["node_type"] == "tool"]
+    assert {n["call_id"] for n in kid_tools} == {"kid_1"}, (
+        f"子那一格没出流，实得 {[(n['name'], n['state']) for n in kid_tools]}"
+    )
+    kid_texts = json.dumps([d.get("patch") for d in frames_of_kid], ensure_ascii=False)
+    assert "子写出来的那章正文。" in kid_texts
+    assert any((d.get("patch") or {}).get("status") for d in frames_of_kid), (
+        "子那一轮收尾了却没出流：内嵌的那块面板会一直转圈"
+    )
+    # 归属不串：父的帧里一个字节都不该出现子的正文
+    parent_texts = json.dumps([d.get("patch") for d in frames_of_parent], ensure_ascii=False)
+    assert "子写出来的那章正文。" not in parent_texts, "子的过程混进了父的帧里"
+    assert "spawn_subagent" in parent_texts, "父那一格（这次委派本身）仍在父的帧里"
+
+    # 顺序本身就是"派发即指针 + 借道"的合取：父的 spawn 帧先到，子的帧随后
+    order = [d["session_id"] for d in parsed]
+    assert order.index(kid) > order.index(parent), f"子的帧比父的派发还早到：{order}"
+
+    # 逐字预览那一类帧同样要标着归属。它们不是事实（随后被 patch 覆盖），
+    # 但它们在**借道**这条流上 —— 没标就会被并进父那一格的 live 里，
+    # 于是父的正文预览里凭空长出半句子的话。
+    previews = [d for et, d in map(_parse, frames) if et in ("content", "thought")]
+    assert previews, "子在逐字生成，预览帧本该在这条流上"
+    assert all(d["session_id"] == kid for d in previews), (
+        f"子的预览没标归属：{[d.get('session_id') for d in previews]}"
+    )
+
+
+def test_two_children_do_not_blend_into_one_another(monkeypatch, tmp_path):
+    """并发两个子：三条会话的帧混在同一条流里，各归各的归属。
+
+    这是"同屏产出多个角色"的真实形状。串了会怎样：两个子长得一模一样，
+    而看上去完全正常 —— 没有任何一条错误会因此冒出来。
+    """
+    from app.langgraph_agent.subagent import run_subagent_once
+    from app.tools.registry import get_tool_registry
+
+    async def _fake_execute(tool_name, parameters, *, call_id=None):
+        from app.tools.base import ToolResult
+        return ToolResult(success=True, message="读了", data=None)
+
+    monkeypatch.setattr(get_tool_registry(), "_run_pipeline", _fake_execute, raising=False)
+
+    class _PerChildLLM:
+        async def stream_chat_with_tools(self, messages=None, tools=None, result=None, **kw):
+            joined = " ".join(str(m.get("content") or "") for m in (messages or []))
+            who = "B" if "苏执视角 B" in joined else "A"
+            resp = _resp(f"角色 {who} 的稿子")
+            if result is not None:
+                result.fill(resp)
+            yield "#content" + resp.content
+
+        async def chat(self, *args, **kw):
+            return SimpleNamespace(content="")
+
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _PerChildLLM())
+
+    async def go():
+        async with AgentRunContext(session_id="sess_two", project_path=tmp_path) as ctx:
+            ctx.event_log.record_turn_start("同时写两个角色")
+            a, b = await asyncio.gather(
+                run_subagent_once("林念视角 A", parent_log=ctx.event_log,
+                                  project_path=tmp_path, call_id="cA"),
+                run_subagent_once("苏执视角 B", parent_log=ctx.event_log,
+                                  project_path=tmp_path, call_id="cB"),
+            )
+            return a, b, _drain()
+
+    a, b, frames = asyncio.run(go())
+    assert a.ok and b.ok, (a.error, b.error)
+    parsed = [d for _, d in map(_parse, frames)]
+    by_sid = {}
+    for d in parsed:
+        by_sid.setdefault(d["session_id"], []).append(
+            json.dumps(d.get("patch"), ensure_ascii=False))
+
+    assert {"sess_two", a.child_session_id, b.child_session_id} <= set(by_sid), (
+        f"三条会话都该在这条流上出现，实得 {sorted(by_sid)}"
+    )
+    for who, other in ((a, b), (b, a)):
+        mine = "".join(by_sid[who.child_session_id])
+        theirs = "".join(by_sid[other.child_session_id])
+        tag = f"角色 {'A' if who is a else 'B'} 的稿子"
+        assert tag in mine, f"{tag} 没出现在它自己的会话里"
+        assert tag not in theirs and tag not in "".join(by_sid["sess_two"]), (
+            f"{tag} 串到别人的帧里去了"
+        )
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

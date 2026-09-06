@@ -81,13 +81,26 @@ class AgentRunContext:
             # agent_node / LLM / 工具层通过 contextvar 自动访问
     """
 
-    def __init__(self, session_id: str, project_path: Optional[Path] = None, user_id: Optional[int] = None):
+    def __init__(self, session_id: str, project_path: Optional[Path] = None,
+                 user_id: Optional[int] = None,
+                 relay_queue: Optional["asyncio.Queue"] = None):
+        """
+        Args:
+            relay_queue: 把本次运行的出流**寄到别人那条队列**上（子运行用）。
+                默认 None = 自己建一份。为什么要能寄：子运行不在任何 HTTP 请求里，
+                它自己那份队列没有读者 —— patch 推进去就是丢进黑洞，于是"作者实时
+                看到子在写什么"这件事没法成立。谁的流有人在读，就借谁的走。
+                借道不改归属：每一帧仍带着**本次运行**的 session_id
+                （见 `sse.service.wire_session_id`），前端据此分桶，
+                不会把子的第 3 轮画到父的第 3 轮上。
+        """
         self.session_id = session_id
         self.project_path = project_path
         self.user_id = user_id
         self._event_log = None
         self._loop_guard = None
-        self._sse_queue = None
+        # 给了 relay 就等于"这份队列已经有了"，下面的懒建因此不会触发
+        self._sse_queue = relay_queue
         self._compactor_state = None
         # 投影出流的摘钩函数（__aenter__ 装、__aexit__ 卸），见下方说明
         self._detach_projection: Optional[Any] = None

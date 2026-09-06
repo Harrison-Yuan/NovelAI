@@ -69,6 +69,12 @@ async def _push(event: SSEEvent):
     if queue is None:
         logger.warning("⚠️ 无绑定 SSE 队列（当前 run 未初始化），事件被丢弃")
         return
+    # 每一帧都要说得出自己是**哪条会话**发出来的。父运行借道给子运行之后
+    # （`AgentRunContext(relay_queue=…)`），一条 SSE 连接上会同时流着两条会话的
+    # 补丁，前端只能按这个字段分桶 —— 缺了它，子的第 3 轮就会长到父的第 3 轮上。
+    # 归属由运行盖章，不由调用方转述（与 `_coordinates()` 同一个理由）。
+    if event.session_id is None:
+        event.session_id = wire_session_id()
     try:
         sse_msg = format_sse_message(event)
         await queue.put(sse_msg)
@@ -76,7 +82,21 @@ async def _push(event: SSEEvent):
         logger.error(f"❌ 推送 SSE 事件失败: {e}")
 
 
-# ==================== 轮次坐标（由事件流盖章） ====================
+# ==================== 归属（会话 / 轮次坐标，都由运行侧盖章） ====================
+
+def wire_session_id() -> Optional[str]:
+    """这一帧属于哪条会话 —— 从运行上下文取，不接受调用方转述。
+
+    与下面的 `_coordinates()` 同一个理由：会话归属是"这一次运行"的事实，
+    运行上下文就是它的产地。以前它是 `push_content` / `push_thought` 的一个可选形参，
+    而**全仓没有一个调用点传过** —— 于是这个字段一律为 None，等于没有。
+    它现在有了读者：子运行的进度寄在父那条流上（`AgentRunContext(relay_queue=…)`），
+    一份视图同时收到两条会话的补丁，少了归属就会把子的第 3 轮画到父的第 3 轮上。
+    """
+    from app.langgraph_agent.run_context import get_run_context
+    ctx = get_run_context()
+    return ctx.session_id if ctx is not None else None
+
 
 def _coordinates() -> tuple:
     """(turn, step) —— 从事件流自己读，不接受调用方转述。
@@ -103,13 +123,13 @@ async def push_content(
     is_streaming: bool = True,
     is_final: bool = False,
     actions: Optional[List[Dict[str, str]]] = None,
-    session_id: Optional[str] = None,
 ):
     """推送正文**预览**（逐字）。
 
     这不是事实：事实是收尾那条 `assistant/message`，它经由事件流变成投影 patch
     覆盖回来。所以这里刻意不接受 `round=` 形参 —— 一旦可以传，就有人会传，
-    传的就是第二套轮次坐标。
+    传的就是第二套轮次坐标。会话归属同理（这里曾有一个 `session_id` 形参，
+    全仓没有一个调用点传过；现在由 `_push` 从运行上下文盖章）。
     """
     turn, step = _coordinates()
     event = SSEEventBuilder.content(
@@ -117,7 +137,6 @@ async def push_content(
         is_streaming=is_streaming,
         is_final=is_final,
         actions=actions,
-        session_id=session_id,
         turn=turn,
         step=step,
     )
@@ -128,7 +147,6 @@ async def push_thought(
     content: str,
     is_streaming: bool = True,
     is_final: bool = False,
-    session_id: Optional[str] = None,
 ):
     """推送推理**预览**（逐字，独立通道，不混入正文）。
 
@@ -141,7 +159,6 @@ async def push_thought(
         content=content,
         is_streaming=is_streaming,
         is_final=is_final,
-        session_id=session_id,
         turn=turn,
         step=step,
     )
@@ -244,7 +261,7 @@ def install_projection_sink(event_log, session_id: Optional[str] = None):
         if queue is None:
             return
         frame = format_sse_message(SSEEventBuilder.process(
-            patch_to_dict(patch), session_id=session_id,
+            patch_to_dict(patch), session_id=session_id or wire_session_id(),
         ))
         # put_nowait：sink 是同步回调（append 里调的），这里 await 不了。
         # asyncio.Queue 无上限，put_nowait 不会抛 QueueFull。

@@ -74,7 +74,9 @@ class SSEEvent(BaseModel):
     # 也曾有 `conclusion`（模型按【阶段结论】标记输出、后端 rfind 反解）——
     # 实测命中率 33.9%，整条链路已删，理由见 docs/transcript-projection.md §4.2 / §6.4。
 
-    # 会话元数据
+    # 会话元数据。**每一帧都盖着发它的那次运行的会话 id**（由 service 盖章，
+    # 不由调用方传）：子运行的进度借父那条 SSE 队列出流之后，一条连接上会同时
+    # 流着两套过程，前端只能按这个字段分桶 —— 缺了它就是把子的第 3 轮画到父的第 3 轮上。
     session_id: Optional[str] = None
     timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
 
