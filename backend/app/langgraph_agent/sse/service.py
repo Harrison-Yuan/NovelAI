@@ -187,6 +187,36 @@ async def push_done(session_id: Optional[str] = None):
 
 # ==================== 投影出流（事件流 → 前端） ====================
 
+def _trailing_user_messages(event_log) -> list:
+    """取事件流**末尾连续**的几条 `user/message`（按原始顺序）。
+
+    为什么需要它们：`user/message` 由传输层在拿到会话锁之后、本运行上下文建立
+    之前写入（它记录的是"这句话到达过"，写入方该是传输层，不是 agent）。
+    那次写入用的是另一个 `SessionEventLog` 实例，且此刻投影还没挂上 ——
+    于是实时那条流里唯独缺 `user_text`，刷新后才补上。缺的不是数据，是**喂给投影的时机**。
+
+    修法因此不是"让前端自己补一份"（那会长成第二份折叠），也不是"换个地方写"
+    （那会把归属改错），而是装钩之后把这几条已经落盘的事件走**同一条** `_sink`
+    喂进去。只取末尾连续的那几条：再往前的每一格客户端都已经看见过了 ——
+    把历史上每句话都喂一遍，会折出一堆"没人认领"的假诊断。
+    """
+    from app.langgraph_agent.event_log import EventType
+
+    try:
+        events = list(event_log.iter_events())
+    except Exception as e:
+        # 种子读不到只是"这一轮暂时看不见作者那句话"，不该把整条投影出流一起关掉
+        logger.warning(f"⚠️ 投影种子读取失败（轮次照常出流）: {e}")
+        return []
+    pending = []
+    for record in reversed(events):
+        if record.get("type") != EventType.USER_MESSAGE:
+            break
+        pending.append(record)
+    pending.reverse()
+    return pending
+
+
 def install_projection_sink(event_log, session_id: Optional[str] = None):
     """把投影挂在事件流上：每落地一条事件，就推一份 patch。
 
@@ -224,6 +254,13 @@ def install_projection_sink(event_log, session_id: Optional[str] = None):
         patch = projector.feed(record)
         if patch is not None:
             _push_patch(patch)
+
+    # 种子：本次运行开始前已经落盘、还没被任何轮次认领的那几句用户消息。
+    # 走 `_sink` 这同一条路（而不是另开一次 feed 并把返回值丢掉）——
+    # "事件 → 补丁 → 出流"必须只有一条路，否则种子里折出来的诊断就会掉队，
+    # 而掉队的方式恰好是"测试全绿、线上少一条"。
+    for record in _trailing_user_messages(event_log):
+        _sink(record)
 
     event_log.set_sink(_sink)
 

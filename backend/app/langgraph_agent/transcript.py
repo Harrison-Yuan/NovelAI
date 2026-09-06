@@ -261,6 +261,26 @@ class Projector:
     # ── 一条事件进，一次变化出 ──
 
     def feed(self, event: Dict[str, Any]) -> Optional[TurnPatch]:
+        """喂一条事件，返回这次造成的可见变化。
+
+        外面套这一层只为一条保证：**诊断不会因为某个分支"这格没变"而掉队**。
+        折叠里到处是 `return None`（这条事件不产生可见变化），而"没产生变化"和
+        "没产生变化但发现事件流本身缺了一格"是两件事 —— 后者必须出去。
+        让每个 `return None` 的分支各自记得带 diagnostics，就等于再养出一份
+        "每处都要记得"的纪律，而那正是本次重构拆掉的东西。
+        """
+        patch = self._fold_event(event)
+        if patch is None:
+            pending = self._new_diagnostics()
+            if pending:
+                seq = event.get("seq")
+                patch = TurnPatch(
+                    turn=None, seq=seq if isinstance(seq, int) else 0,
+                    diagnostics=pending,
+                )
+        return patch
+
+    def _fold_event(self, event: Dict[str, Any]) -> Optional[TurnPatch]:
         seq = event.get("seq")
         if isinstance(seq, int):
             self._last_seq = max(self._last_seq, seq)
@@ -274,7 +294,15 @@ class Projector:
         step = data.get("step")
 
         if etype == EventType.USER_MESSAGE:
-            self._pending_user_text = str(data.get("content") or "")
+            text = str(data.get("content") or "")
+            if self._pending_user_text:
+                # 连续两句都没人认领（进程在两句之间被换过）：前一句不会有机会
+                # 再被任何轮次读到。丢是不得不丢（本轮的答案只对应最后一句），
+                # 但必须留痕 —— 否则作者看见的就是"我说过的那句话凭空没了"。
+                self._diagnostic(
+                    "unattached_user_message", seq, self._pending_user_text[:80]
+                )
+            self._pending_user_text = text
             return None
 
         if etype == EventType.TURN_START:

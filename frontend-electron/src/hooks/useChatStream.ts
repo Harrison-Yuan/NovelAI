@@ -30,7 +30,6 @@ import {
 } from '@/types/sse.types'
 import {
   applyPatch,
-  applyUserEcho,
   appendLive,
   clearLive,
   emptyTranscript,
@@ -57,9 +56,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const completedRef = useRef(false)
   const activeTurnRef = useRef<number | null>(null)
   const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃
-  // 作者那句话的本地回声。实时流里没有它（`user/message` 由传输层在投影挂上 sink
-  // 之前写入），刷新之后它会由投影自己带出来 —— 见 transcriptStore.applyUserEcho。
-  const userEchoRef = useRef<string>('')
 
   const setActive = useCallback((turn: number | null) => {
     activeTurnRef.current = turn
@@ -80,7 +76,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const endOfStream = useCallback(() => {
     completedRef.current = true
     setIsStreaming(false)
-    userEchoRef.current = ''
     if (activeTurnRef.current !== null) {
       setTranscript(prev => clearLive(prev, activeTurnRef.current as number))
     }
@@ -115,14 +110,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const patch = (event as ProcessEvent).patch
         if (!patch) return
         if (patch.turn !== null && patch.turn !== undefined) setActive(patch.turn)
-        setTranscript(prev => {
-          const next = applyPatch(prev, patch)
-          if (patch.turn === null || patch.turn === undefined || !userEchoRef.current) {
-            return next
-          }
-          // 本轮出生时补上作者那句话；投影自己带来 user_text 时以投影为准
-          return applyUserEcho(next, patch.turn, userEchoRef.current)
-        })
+        setTranscript(prev => applyPatch(prev, patch))
         return
       }
 
@@ -172,7 +160,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setError(null)
       completedRef.current = false
       setIsStreaming(true)
-      userEchoRef.current = message
       const sid = (context?.session_id as string) || ''
       sessionIdRef.current = sid
       setActive(null)
@@ -220,7 +207,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       sseClientRef.current = null
     }
     setIsStreaming(false)
-    userEchoRef.current = ''
     // 后端写下 turn/end(interrupted) 需要一点时间：稍等一下再读那份权威
     await new Promise((r) => setTimeout(r, 400))
     if (sessionIdRef.current) void hydrate(sessionIdRef.current)
@@ -229,7 +215,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   /** 换会话：整份状态换成那个会话的投影（同一形状，实时那条流照旧往上并） */
   const open = useCallback(async (sessionId: string) => {
     sessionIdRef.current = sessionId
-    userEchoRef.current = ''
     completedRef.current = true
     setActive(null)
     if (!sessionId) {
@@ -254,7 +239,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       sseClientRef.current = null
     }
     sessionIdRef.current = ''
-    userEchoRef.current = ''
     setActive(null)
     setTranscript(emptyTranscript())
     setError(null)

@@ -422,7 +422,8 @@ def test_the_frontend_merge_is_a_translation_not_a_second_design():
         f"只在后端 {set(patch_scalar_fields()) - frontend_fields}"
     )
 
-    for banned in ("lastReply", "called_tools", "thinkingSteps", "findIndex("):
+    for banned in ("lastReply", "called_tools", "thinkingSteps", "findIndex(",
+                   "Echo", "echo"):
         assert banned not in src, f"前端合并里又出现了推导句式：{banned}"
     # 唯一允许的重排是"按轮号升序显示"（listTurns 里那次），它讲的是版式不是折叠；
     # applyPatch 里一次都不许有 —— 到达顺序就是发生顺序。

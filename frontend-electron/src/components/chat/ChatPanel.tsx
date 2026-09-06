@@ -171,9 +171,8 @@ export function ChatPanel() {
     const userMessage = currentInput
     setCurrentInput('')
 
-    // 用户那句话由传输层写进事件流；界面上这一轮出生时由 hook 补一次本地回声
-    // （见 lib/transcriptStore.applyUserEcho）。这里不再自己 push 一条气泡 ——
-    // 那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
+    // 用户那句话由传输层写进事件流，并由投影带回来（`turn.user_text`）——
+    // 这里不再自己 push 一条气泡：那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
     await send(userMessage, {
       session_id: currentSessionId, // 传递当前会话ID
       work_id: currentNovel.id,

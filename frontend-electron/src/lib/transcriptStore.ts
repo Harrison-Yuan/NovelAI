@@ -147,27 +147,6 @@ export function clearLive(state: TranscriptState, turn: number): TranscriptState
   return withTurn(state, { ...prev, live: null })
 }
 
-/**
- * 本地回声：把"我刚说的那句话"填进正在跑的这一轮。
- *
- * 这是**已知缺口的临时补丁**，不是折叠：投影本来就该带 `user_text`，
- * 但 `user/message` 目前由传输层在拿到会话锁之后、运行上下文建立之前写入
- * （另一个 SessionEventLog 实例，且此刻投影还没挂上 sink），
- * 所以它进不了实时那条流。刷新之后它照样会被 `GET /transcript` 折出来 ——
- * 也就是说这两个时刻填进**同一个字段**的是同一句话的两种到达方式，
- * 而不是两套解释。正解在后端（把这条写入挪进运行上下文之内），
- * 见 docs/transcript-projection.md §9.1 步 4b 的偏离记录。
- */
-export function applyUserEcho(
-  state: TranscriptState,
-  turn: number,
-  text: string
-): TranscriptState {
-  const prev = state.turns.get(turn)
-  if (!prev || prev.user_text) return state   // 事实源带来的那份优先
-  return withTurn(state, { ...prev, user_text: text })
-}
-
 /** GET /transcript 的响应 → 同一份状态。历史与实时共用一个形状，这就是全部要点 */
 export function fromTranscriptResponse(data: TranscriptResponse): TranscriptState {
   const turns = new Map<number, TurnView>()

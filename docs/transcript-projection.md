@@ -604,7 +604,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 4a | **写入方收回**：`assistant/message` 由 `agent_node` 收尾时写（含 token 记账），`record_chat_message` 收为显式白名单；**删 `ws_agent.collected_events` 全套**（含 `reasoning_steps` / `logs` 落盘与手算记账）；投影补 `user_text`，`/transcript` 从此是 UI 的单一数据源；取消轮补 `interrupted` 第四态 | ✅ |
 | 4b-1 | **投影出流**：`transcript.py` 长出 `Projector`（`feed` 一条事件 → 一份 `TurnPatch`），`fold()` 退成它的一次性用法；投影挂在 `SessionEventLog.append` 之后（`install_projection_sink`）——"进了事实源"与"出了流"是同一个动作；SSE 新增 `process` 帧；轮次坐标由事件流盖章（`_coordinates()`），`push_*` 的签名里不再有 `round`/`step`/`turn`；删 `called_tools` 整条搬运链 | ✅ |
 | 4b-2 | **前端 merge-only**：`lib/transcriptStore.ts`（后端 `merge_patch` 那三条规则的翻译）+ `types/transcript.types.ts`（wire 形状镜像）；`useChatStream` 重写为"只并 patch、只写 `turn.live`"；`AgentTurnCard` 按节点到达顺序渲染四条车道；历史改读 `GET /sessions/{id}/transcript`；删 `handleSSEEvent` 那 380 行、`toChatMessage`、`AgentMessageCard`/`ThoughtBlock`/`ToolTimeline`、`sse.store.ts`、`getChatHistory` 的前端消费、`notice` 帧、`stats` 帧 | ✅ |
-| 4b-3 | `next` 车道的前端呈现已在 4b-2 内（`GoalRow`）；余下：`user/message` 挪进运行上下文，撤掉本地回声 | ⬜ |
+| 4b-3 | `user/message` 接进实时投影（装钩后把末尾那几句走**同一条** `_sink` 喂进去），撤掉前端本地回声；`Projector.feed` 外面加一层保证"分支返回 None 时诊断照样出流" | ✅ |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -623,10 +623,19 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    这本账本来就长在 `assistant/message` 那条消息上（4a 起 `agent_node` 就是这么写的），
    让它跟着消息进事件流，出流就是顺手的事。传输层于是重新变回"不记账"：
    `build_turn_metadata` 的调用点从两处变回一处。
-4. **`user/message` 进不了实时那条流**（已知缺口，4b-3 关闭）。传输层在拿到会话锁之后、
-   运行上下文建立之前写这条消息，用的是另一个 `SessionEventLog` 实例，且此刻 sink 还没挂上。
-   前端因此补一次**本地回声**（`applyUserEcho`）：它填的是投影同一个 `user_text` 字段，
-   刷新后由 `GET /transcript` 覆盖成事实源那份 —— 是两个时刻的两种到达方式，不是两套解释。
+4. **`user/message` 靠"种子"进实时流**（4b-3 关闭，做法与规格设想的不同）。
+   这句话是本次运行里唯一一件发生在"本 run 的事件流绑定"之前的事：传输层在拿到会话锁
+   之后立刻写它（记录的是"这句话到达过"，写入方本该是传输层），而运行上下文在它之后才建立。
+   缺的从来不是数据，是**喂给投影的时机**。两种 tempting 的修法都被否掉：
+   挪写入点会把归属改错（4a 的封条就是为此写的），前端自己补一份回声则直接长成第二份折叠
+   —— 4b-2 曾短暂用过本地回声，4b-3 把它删了，并在 `transcriptStore.ts` 的封条里
+   禁掉了 `echo` 这个名字，防止它作为一种"兜底"长回来。
+   现在的做法：`install_projection_sink` 装钩后，把事件流**末尾连续**的那几条
+   `user/message` 交给同一条 `_sink` 喂一遍。要点是"同一条路"：
+   变异验证里有一条专门测"种子绕过 `_sink` 自己 `feed` 并丢掉返回值" ——
+   那条写法眼下看不出差别，但它折出来的诊断会静默消失，而消失的方式正是"测试全绿、线上少一条"。
+   同时 `Projector.feed` 外面套了一层：分支返回 `None`（这格没变）时，它顺手记下的诊断
+   仍要成一份补丁出去。"没产生可见变化"和"没变化但发现事件流缺一格"是两件事。
 5. **收尾多一次 `hydrate`**。DONE 之后前端重读一遍全量投影。投影是事件流的纯函数，
    所以这次对账是免费的正确性：实时那条路任何一格没对上，收尾就把它摆平。
    它同时是 §10.1 那条等值测试在**生产路径上**的兑现 —— 测试只能证明代码对，这一笔证明这一次运行对。
@@ -653,6 +662,13 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 `patch_scalar_fields()`（为了和前端对账，见上）而并进了新的 M14，同样被杀。
 为此新增 M13–M16 四条：其中 M13 第一次写成"往事件里塞一个假 note"——那不构成漂移，
 事件流本就是事实源，写了就自洽；换成"目标新增字段而 `_SNAPSHOT_KEYS` 漏了"才是真形状。
+
+**变异验证（4b-3）**：6 条，全杀。第一轮（种子写成"直接 `feed` 并丢返回值"的版本）
+有 2 条存活 —— N2（把历史上每句话都喂一遍）与 N4（`feed` 那层 wrapper 拆掉），
+存活的原因都是**诊断被静默丢掉而不是丢错了地方**：那正是最难看见的一种错。
+修法是把种子改回走同一条 `_sink`（于是"多出"与"掉队"都变成线上可观察的差异），
+并把 N4 的断言写在 `feed(b)` 的返回值上而不是 flush 之后 —— 靠 flush 兜底也能
+把诊断送出去，但那是第二条路，而"要有人记得在收尾补一次"正是本次拆掉的东西。
 
 **步 4a 相对规格的三处自行决定**（都是动手时才看清的）：
 

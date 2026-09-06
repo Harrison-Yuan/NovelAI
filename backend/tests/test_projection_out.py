@@ -25,7 +25,9 @@ from app.langgraph_agent.sse.service import (
     get_sse_queue, initialize_sse_queue, install_projection_sink, reset_sse_queue,
 )
 from app.langgraph_agent.state import NovelContext, create_initial_state
-from app.langgraph_agent.transcript import fold_session, transcript_to_dict
+from app.langgraph_agent.transcript import (
+    fold_session, Projector, transcript_to_dict,
+)
 
 # nodes/__init__ 把 agent_node 这个名字重绑成了函数，只能走 sys.modules 拿模块
 an = importlib.import_module("app.langgraph_agent.nodes.agent_node")
@@ -41,6 +43,19 @@ def _parse(frame: str):
         elif line.startswith("data: "):
             data = json.loads(line[6:])
     return etype, data
+
+
+def _drain():
+    """取空当前 run 的 SSE 队列（本文件的断言都按"这一批帧"为单位写）"""
+    frames = []
+    q = get_sse_queue()
+    while q is not None and not q.empty():
+        frames.append(q.get_nowait())
+    return frames
+
+
+def _record(seq, etype, data, ts="t"):
+    return {"seq": seq, "ts": ts, "type": etype, "data": data}
 
 
 def _patches(frames):
@@ -309,6 +324,119 @@ def test_answer_arrives_as_a_node_not_as_a_transcription(monkeypatch, tmp_path):
     assert answers == ["第5章已改好。"], (
         "过渡语（" + "先看一眼原文" + "）不该作为答案出现，它属于 attempt 那一格"
     )
+
+
+def test_the_users_own_words_are_there_from_the_first_patch(tmp_path):
+    """作者那句话是实时流的**第一个字段**，不是刷新之后才补上的。
+
+    `user/message` 是本次运行里唯一一件发生在"本 run 的事件流绑定"之前的事
+    （传输层写完才建运行上下文）。缺的从来不是数据，是喂给投影的时机 ——
+    所以装钩之前要把尾部那几条 `user/message` 按同一个 `feed` 喂进去。
+    少了这一步，前端就只能自己补一份回声，而"自己补的那一份"历来就是第二份折叠
+    的起点（P12 只剩这一个入口，堵住它）。
+
+    样本里刻意先放一**整轮**已完成的对话：种子只能取尾部那一句。
+    把历史上每句话都喂一遍的写法会红 —— 它既会把前一句报成"没人认领"，
+    也会让前端凭空多出一格已经看见过的东西。
+    """
+    from app.langgraph_agent.event_log import set_current_event_log
+
+    async def go():
+        # 传输层用的是**另一个** SessionEventLog 实例写这些话 —— 缺口成立的前提
+        writer = open_session_event_log(tmp_path, "seed")
+        writer.record_chat_message("user", "上一轮问的那句")
+        writer.record_turn_start("上一轮问的那句")
+        writer.record_turn_end(status="completed")
+        writer.record_chat_message("user", "把第五章节奏收紧，砍掉回忆段")
+
+        log = open_session_event_log(tmp_path, "seed")
+        set_current_event_log(log)
+        initialize_sse_queue()
+        detach = install_projection_sink(log, "seed")
+        try:
+            log.record_turn_start("把第五章节奏收紧")
+            log.record_notice("limit", "⏳ 剩余 3 轮")
+            frames = _drain()
+        finally:
+            detach()
+            reset_sse_queue()
+            set_current_event_log(None)
+        return frames, log
+
+    frames, log = asyncio.run(go())
+    patches = _patches(frames)
+    carried = [p.get("user_text") for p in patches if p.get("user_text")]
+    assert carried == ["把第五章节奏收紧，砍掉回忆段"], (
+        f"实时流里作者那句话出现在 {carried}，应当只在新一轮出生时出现一次"
+    )
+    dropped = [d for p in patches for d in p["diagnostics"]
+               if d["kind"] == "unattached_user_message"]
+    assert dropped == [], f"种子把已经认领过的历史也喂了一遍：{dropped}"
+
+    # 双路等值：这一格实时与刷新必须是同一个值，不是"实时靠前端补"
+    replay = fold_session(log)
+    assert replay.turns[-1].user_text == "把第五章节奏收紧，砍掉回忆段"
+    assert replay.turns[0].user_text == "上一轮问的那句"
+
+
+def test_two_unclaimed_user_messages_leave_a_trace_instead_of_vanishing():
+    """连着两句都没被轮次认领：前一句必须**当场**留痕，不能悄悄被后一句盖掉。
+
+    断言写在 `feed(b)` 的返回值上，而不是"最后 flush 出来的诊断集合"上：
+    靠 flush 兜底也能把这条诊断送出去，但那是**另一条路**（事件当场没出流、
+    等收尾才补）—— 而"要有人记得在收尾时补一次"正是本次重构拆掉的那类纪律。
+    """
+    a = _record(1, EventType.USER_MESSAGE, {"content": "在吗？"})
+    b = _record(2, EventType.USER_MESSAGE, {"content": "帮我改第五章"})
+
+    projector = Projector()
+    assert projector.feed(a) is None, "第一条只是挂起，还没有任何可见变化"
+    second = projector.feed(b)
+    assert second is not None, (
+        "被盖掉的那句在**它被盖掉的那一刻**就该出流，不该等收尾才想起来"
+    )
+    assert [(d["kind"], d["detail"]) for d in second.diagnostics] == [
+        ("unattached_user_message", "在吗？")
+    ]
+    assert second.turn is None, "这句讲的是事件流自己的事，不该凭空长出一轮"
+
+
+def test_the_seed_path_reports_the_same_diagnostics_as_replay(tmp_path):
+    """种子出流的那条路，诊断必须与全量重放**同一批**（一条不多，一条不少）。
+
+    这条钉的是刚踩到的那个坑：种子如果直接调 `Projector.feed` 并把返回值丢掉，
+    它折出来的诊断就静默消失 —— 测试全绿、线上少一条，且没有任何人会知道。
+    """
+    from app.langgraph_agent.event_log import set_current_event_log
+
+    async def go():
+        writer = open_session_event_log(tmp_path, "twopending")
+        writer.record_chat_message("user", "在吗？")
+        writer.record_chat_message("user", "帮我改第五章")   # 上一轮崩在这两句之间
+        log = open_session_event_log(tmp_path, "twopending")
+        set_current_event_log(log)
+        initialize_sse_queue()
+        detach = install_projection_sink(log, "twopending")
+        try:
+            frames = _drain()
+        finally:
+            detach()                       # flush 在这里补最后一条
+            frames += _drain()
+            reset_sse_queue()
+            set_current_event_log(None)
+        return frames, log
+
+    frames, log = asyncio.run(go())
+    on_the_wire = sorted(
+        (d["kind"], d["detail"]) for p in _patches(frames) for d in p["diagnostics"]
+    )
+    replay = sorted(
+        (d["kind"], d["detail"]) for d in fold_session(log).diagnostics
+    )
+    assert ("unattached_user_message", "在吗？") in on_the_wire, (
+        "被后一句盖掉的那句实时没留痕 —— 作者会以为自己没说过"
+    )
+    assert on_the_wire == replay, f"实时 {on_the_wire} != 重放 {replay}"
 
 
 if __name__ == "__main__":
