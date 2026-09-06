@@ -582,21 +582,42 @@ class TranscriptDelta:
 
 ## 8. 与 subagent 的衔接（本方案的前瞻性验收）
 
+> **落地后的更正（步 5）**：下面第二、四条是设计阶段的设想，实现时两处都改了形。
+> 差异记在原文旁边，不要按设想版去读代码。
+
 Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架构里它**不需要新概念**：
 
-- 子运行 = 另一条 `events/{child_session}.jsonl`，同一套事件字典；
-- 父侧 `subagent/start` 工具调用产生一个 `ToolNode{name:"spawn_XXX", sub_calls:...}`，
-  其 `presentation` 里带 `{child_session_id, mode, state, counts}`；
-- 聚合读 = 对 child session 调同一个 `fold()`；
-- 取消级联已在 Stage 0 的 `cancellation_manager` 成树，投影只需把子节点画成 `aborted_by:"parent"`。
+- 子运行 = 另一条 `events/{child_session}.jsonl`，同一套事件字典 ✅（`subagent.py`）；
+- ~~父侧 `subagent/start` 工具调用产生一个 `ToolNode{name:"spawn_XXX", sub_calls:...}`，
+  其 `presentation` 里带 `{child_session_id, mode, state, counts}`~~
+  → **实际形态**：`spawn_subagent` 就是普通的一次工具调用（`tool/call` + `tool/result`，
+  running/ok/error 全按 §6.3 派生，不需要任何新事件类型），结果事件多带一个
+  **委派指针** `delegation = {child_session_id, delegation_depth, state}`，
+  投影把它原样搬到那一格的 `ToolNode.delegation` 上。
+  两处与设想的差别是有理由的：**没有 `sub_calls`**（子的节点不复制进父的流 —— 那是
+  第二份折叠，且子还没跑完时父侧那份必然是旧的）；**指针里没有 `counts`**
+  （子的步数与账活在子自己的投影里，展开时读那一份，抄过来就有两处会各说一遍）。
+  `mode`（one-shot / continuable）也没进事件流：本次只实现 one-shot，
+  给一个恒等于常量的字段是零读者的装饰。
+- 聚合读 = 对 child session 调同一个 `fold()` ✅（`GET /sessions/{child}/transcript`，
+  前端那一格的"看它的全过程"就是跳过去）；
+- ~~投影只需把子节点画成 `aborted_by:"parent"`~~ → **实际**：取消级联由已成树的
+  `cancellation_manager` 负责（无需投影配合），子的结局以 `state=cancelled` 从子自己的
+  `turn/end` 派生上来。父侧那一格则永远是 `ok`/`error` —— 那是"这次调用返回了什么"，
+  与"子里面发生了什么"是两件事，不该混在一格里。
 
 **反向验证（本方案的关键测试）**：若在实现时发现"必须给前端加一个特殊分支才能显示子运行"，
 即说明 `Transcript` 类型选错了。子运行的 transcript 与父的必须是同一个类型 ——
 这比任何 UI 设计都更能证明架构选对了。
+→ **验过了，结论是成立**：`AgentTurnCard` 里没有任何 `if (是子运行)` 的分支，
+多的只是那一格里一个可选字段与一个跳转按钮；子的流喂给同一个 `fold_session()`
+折出同一个 `Transcript`（`test_lineage.py::test_the_child_stream_folds_with_the_same_projector`、
+`test_subagent_tool.py::test_successful_delegation_returns_structured_data`）。
 
 呈现层按 §4.1 走**并列比较 + 可 diff**（多角色产物要同屏看），不采用 harness 的树导航；
 而"同屏比较 N 份稿"这件事落在**提案层**扩展，不在 transcript 里造答复锚点（§4.4）。
-父侧 transcript 只画一个引用节点：`ToolNode{name:"spawn_*", sub_calls:[...], state:...}`。
+父侧 transcript 只画一个引用节点：~~`ToolNode{name:"spawn_*", sub_calls:[...], state:...}`~~
+→ `ToolNode{name:"spawn_subagent", delegation:{...}}`。
 
 ---
 
@@ -627,6 +648,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 4c | **补 §10 的三个洞**（一次只读审计翻出来的）：并发派发→`fold` 的联合断言（含 lost）、wire 形状跨语言对账替 golden、`trajectory()` 的配对改道投影（顺手修掉本重构自己引入的错配） | ✅ 见 §10.13 |
 | 5-前1 | §8 的**前置 1（lineage header）**：血缘头补 `delegation_depth` 并收成唯一产地、深度闸 `MAX_DELEGATION_DEPTH`、三条拒绝（成环/超深/目标已存在）不留半截文件、`fork()` 不再复制父自己的头；这条链子第一次有测试（12 条） | ✅ |
 | 5-前2 | §8 的**前置 2（结算通道）**：`settle_child_run` 把子的用量并进父会话（成本熔断因此看得见子），并的是花掉的量、不并上下文基线，取走+并账同锁；`run_subagent_once`（one-shot 子运行入口：独立 session、独立 RunContext、结论取子的投影、三种结局、任何出口都结算） | ✅ |
+| 5 | **`spawn_subagent` 工具 + 父侧引用节点**：委派就是普通的一次工具调用（无新事件类型），结果事件多带一个**委派指针** `{child_session_id, delegation_depth, state}`，经 registry → 事件流 → `ToolNode.delegation` → 前端镜像逐层按字段走（不解析散文），前端那一格多一个"看它的全过程"跳转。§10.7 与 §8 的反向验证就此闭合 | ✅ 见 §8 更正 |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -786,9 +808,13 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    → **已做，见 §10.12**：`legacy_format` 一条 + 每格 `legacy_pairing` 标记。
 7. **subagent 前瞻性**：用两条手工 jsonl（父+子）断言同一个 `fold()` 出两个
    同型 `Transcript`，父侧引用节点可解析到子 id —— §8 反向验证的自动化版本。
-   → **拆成两半推进**：子流同型可折这一半已有化身
-   （`test_lineage.py::test_the_child_stream_folds_with_the_same_projector`），
-   父侧引用节点要等 spawn 本体（前置 2 结算通道 → 工具 → 投影）。
+   → **已完成，而且比设想更强**：两侧都不是手工事件。
+   父侧那一格由真工具经真 `registry.execute` 落盘再折（
+   `test_subagent_tool.py::test_successful_delegation_returns_structured_data`
+   断言 `node.delegation.child_session_id` 可解析、且折叠路径的措辞与刚返回时同一句）；
+   子侧同型可折见 `test_lineage.py::test_the_child_stream_folds_with_the_same_projector`；
+   "前端不许为子运行加分支"是靠 §10.2 那条跨语言形状对账 + `delegation` 只有指针这一事实
+   共同守住的（见 §8 的落地更正）。
 8. **配对负例**（P4 的防线，必须先红后绿）：手工排布 3 组 `request/response` 交替 +
    2 组 `call/result` 交叠，断言 `RESP_n` 配 `REQ_n`、`result_n` 配 `call_n`。
    这条同时是 §2.4 那条"反例纪律"的可执行化身 —— 没有它，`next()+sorted()+<seq`

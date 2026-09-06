@@ -629,6 +629,19 @@ def test_the_wire_shape_is_the_frontend_type_mirror():
             f"只在后端 {sorted(only_back)}"
         )
 
+    # 委派指针不在这张表里（它不是节点，是节点里的一个嵌套结构），单独对一次：
+    # 前端的 DelegationPointer 与后端 DELEGATION_POINTER_FIELDS 必须是同一组名字。
+    from app.langgraph_agent.event_log import DELEGATION_POINTER_FIELDS, delegation_from_data
+
+    assert mirror("DelegationPointer") == set(DELEGATION_POINTER_FIELDS), (
+        "委派指针两侧字段不一致"
+    )
+    assert set(delegation_from_data(
+        {"child_session_id": "c", "delegation_depth": 1, "state": "completed",
+         "counts": {"x": 1}})) == set(DELEGATION_POINTER_FIELDS), (
+        "取指针的那处多带/少带了字段"
+    )
+
 
 def _rich_events():
     """把四条车道 + 坏数据一次装下的事件流（双路等值的样本）。"""

@@ -263,6 +263,34 @@ def _submit_job(args, result):
     return Presentation(KIND_OTHER, f"派了个后台任务：{args.get('job_type') or '未命名'}")
 
 
+#: 子运行的结局 → 作者读到的那个词。**取自事件的 state 字段**，
+#: 不去读子的正文猜成败（那又是散文解析）。
+_DELEGATION_DONE = {
+    "completed": "做完了", "failed": "失败了",
+    "timeout": "超时被停下", "cancelled": "被取消",
+}
+
+
+def _spawn_subagent(args, result):
+    """委派：一句话讲清"另外派了一个人去做什么"，做成了没有另说。
+
+    `job` 与 `subagent` 的分别也在这句里：后台任务是"排一个批处理"，
+    委派是"再找一个人"——作者对后者的期待是"它写的东西我也能翻"，
+    所以这里不写"提交了个任务"，写"另派了一个助手"。
+    """
+    task = str(args.get("task") or "").strip()
+    tail = f"：{_q(task)}" if task else ""
+    data = _result_data(result)
+    done = _DELEGATION_DONE.get(str(data.get("state") or ""))
+    if not done:
+        return Presentation(KIND_OTHER, f"另派了一个助手去做{tail}" if tail
+                            else "另派了一个助手去做一件事")
+    # 只说"做完了/失败了"，不复述子跑了几步、花了多少：那些是**子那一格**的内容，
+    # 在父侧这一行里再写一遍，就成了两处会各说一遍的同一个事实。
+    return Presentation(KIND_OTHER, f"另派了一个助手去做{tail} —— {done}" if tail
+                        else f"另派了一个助手去做一件事 —— {done}")
+
+
 def _task_done(args, result):
     return Presentation(KIND_OTHER, "声明本轮任务完成")
 
@@ -296,6 +324,7 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "update_goal": _goal_change,
     "sequential_thinking": _sequential_thinking,
     "submit_job": _submit_job,
+    "spawn_subagent": _spawn_subagent,
     "task_done": _task_done,
 }
 

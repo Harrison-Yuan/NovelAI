@@ -1,6 +1,6 @@
 # NovelAI — AI 网文创作引擎：深度架构解析
 
-**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
+**一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 28 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
 > **文档状态**：v2.1 / 2026-09-06。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
 > v2.1 增补 §8.2 N20（并发与委派的地基，已解决）与 N21（过程折叠三份不权威，方案待审），并收口 N8 口径。
@@ -40,18 +40,18 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 ### 1.2 工具的选取原则
 
-对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 27 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
+对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 28 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
 
 | skill | 数量 | 位置 | 职责 |
 |-------|------|------|------|
-| `core` | 17 | `app/tools/atomic/` | 文件读写、建章、检索、目标、任务、故事状态 |
+| `core` | 18 | `app/tools/atomic/` | 文件读写、建章、检索、目标、任务、故事状态、委派 |
 | `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、索引状态、正文检索、结构分析、反向导入、扫榜 |
 | `web` | 2 | `app/tools/web/` | 外部信息获取 |
 
 > 注意 `knowledge` 里**没有图谱工具**：图谱是 HTTP 端点现算的 L1 投影（§6.5），
 > Agent 读图谱数据的路径是读 `l1_index/*.json`，不是调一个图谱工具。
 
-category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，含义照抄源码注释）：
+category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 6 类，含义照抄源码注释）：
 
 | category | 数量 | 源码注释 |
 |----------|------|---------|
@@ -60,7 +60,7 @@ category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 5 类，�
 | `inspect` | 7 | 检查/预览，安全但耗时 |
 | `search` | 2 | 搜索（`search_chapters` 正文关键词 + `web_search` 联网） |
 | `interact` | 1 | 人机交互（需用户确认的请求）→ 只有 `task_done` |
-| `run` | 0 | 启动流程，高风险——**当前无工具使用** |
+| `run` | 1 | 启动流程，高风险 → `spawn_subagent`（此前一直是 0，它是第一个） |
 
 值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 8 个 mutate 工具的
 `approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。
@@ -76,6 +76,7 @@ core/read      read_file  glob  grep  query_job  read_goal
 core/mutate    write_file  edit_file  create_chapter  json_edit  create_goal
                update_goal  submit_job  update_story_state
 core/interact  task_done
+core/run       spawn_subagent（委派一个独立上下文的子 Agent，one-shot）
 knowledge/read      search_chapters
 knowledge/inspect   index_status  extract_chapter_l1  analyze_structure  deslop_chapter
                      reverse_import  scan_market  write_short_story

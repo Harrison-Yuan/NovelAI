@@ -32,6 +32,22 @@ export type NoticeKind =
   | "failure"    // 这轮炸了
   | "info"       // 其余状态播报
 
+/**
+ * 委派指针：这一格工具调用派生了一个**子运行**（`spawn_subagent`）。
+ *
+ * 只有指针：子的过程与账都在子自己那条 transcript 里
+ * （`GET /sessions/{child_session_id}/transcript`，同一个投影、同一套类型）。
+ * 父侧不抄第二份 —— 抄了就有两处会各说一遍、且子还在跑时父侧那份必然先变成假话。
+ * 权威在后端 `event_log.DELEGATION_POINTER_FIELDS`，改字段两边一起动。
+ */
+export interface DelegationPointer {
+  child_session_id: string
+  /** 在委派链上的第几层（用户直接发起的会话是 0） */
+  delegation_depth?: number
+  /** 子的结局：completed / failed / timeout / cancelled —— 由子的 turn/end 派生，不是猜的 */
+  state?: string
+}
+
 export interface ToolNode {
   node_type: "tool"
   node_id: string
@@ -63,6 +79,8 @@ export interface ToolNode {
    * 界面必须标出来 —— 同一轮并发调用同一个工具时，结果可能配错人。
    */
   legacy_pairing?: boolean
+  /** 这一格派生了一个子运行：只有指针。展开看的是子那条 transcript */
+  delegation?: DelegationPointer | null
 }
 
 export interface NoticeNode {

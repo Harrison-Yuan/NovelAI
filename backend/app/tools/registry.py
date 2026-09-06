@@ -291,6 +291,7 @@ class ToolRegistry:
         if not event_log:
             return
         try:
+            from app.langgraph_agent.event_log import delegation_from_data
             event_log.record_tool_result(
                 tool_name=tool_name,
                 success=result.success,
@@ -302,6 +303,9 @@ class ToolRegistry:
                 error_code=None if result.success else (
                     result.error_code.value if result.error_code else None
                 ),
+                # 委派指针：这一次调用如果派生了一个子会话，id 必须按字段进事实源。
+                # 判据不在这层（不在这里数工具名），见 delegation_from_data。
+                delegation=delegation_from_data(result.data),
             )
         except Exception as e:
             logger.warning(f"事件流埋点失败(tool/result): {e}")

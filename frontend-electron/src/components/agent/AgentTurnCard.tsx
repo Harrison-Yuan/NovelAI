@@ -35,6 +35,8 @@ interface AgentTurnCardProps {
   turn: TurnView
   /** 这一轮是否正在流式生成（只有尾部那一格该跳动，不是整卡都跳） */
   streaming: boolean
+  /** 打开另一条会话（委派那一格用来跳到子的全过程）。不传就没有那个入口。 */
+  onOpenSession?: (sessionId: string) => void
 }
 
 /** notice 主题 → 语气。后端只存主题（"这是什么"），语气在这里派生：
@@ -62,6 +64,15 @@ const TOOL_STATE_MARK: Record<string, string> = {
   ok: 'text-green-600 dark:text-green-400',
   error: 'text-red-500',
   lost: 'text-amber-500',
+}
+
+/** 子运行的结局（由子自己那条流的 turn/end 派生，不是这里推的）。
+ *  四种分开写是因为作者的下一步动作不同：超时是"改小点或调大闸"，取消是"我不要了"。 */
+const DELEGATION_STATE_LABEL: Record<string, string> = {
+  completed: '做完了',
+  failed: '失败了',
+  timeout: '超时被停下',
+  cancelled: '被取消',
 }
 
 function firstLine(text: string): string {
@@ -138,11 +149,12 @@ const AttemptRow: React.FC<{ node: AttemptNode }> = ({ node }) => {
 
 /** done 车道的一格：一次工具调用。默认只有一行**作品语言**的 headline，
  *  展开才是工具语言（name / args / result）—— 那层细节给开发者模式。 */
-const ToolRow: React.FC<{ node: ToolNode; isTail: boolean; devMode: boolean }> = ({
-  node,
-  isTail,
-  devMode,
-}) => {
+const ToolRow: React.FC<{
+  node: ToolNode
+  isTail: boolean
+  devMode: boolean
+  onOpenSession?: (sessionId: string) => void
+}> = ({ node, isTail, devMode, onOpenSession }) => {
   const [expanded, setExpanded] = useState(false)
   const running = node.state === 'running'
   const detail = node.error || node.result || ''
@@ -177,6 +189,15 @@ const ToolRow: React.FC<{ node: ToolNode; isTail: boolean; devMode: boolean }> =
             旧格式
           </span>
         )}
+        {/* 这一格派生了一个子运行：收着也知道下面还有一整条过程可看 */}
+        {node.delegation?.child_session_id && (
+          <span
+            className="shrink-0 text-[10px] px-1 rounded bg-indigo-100/80 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300"
+            title="这一格派生了一个独立上下文的子运行。它的全过程单独存成一条会话，展开可以看。"
+          >
+            子运行
+          </span>
+        )}
         {node.count != null && (
           <span className="shrink-0 text-[11px] text-gray-400">
             {node.count_total != null ? `${node.count}/${node.count_total}` : node.count}
@@ -186,6 +207,33 @@ const ToolRow: React.FC<{ node: ToolNode; isTail: boolean; devMode: boolean }> =
       </button>
       {expanded && (
         <div className="px-2.5 py-2 text-[11px] space-y-1 bg-gray-50/60 dark:bg-gray-900/40 border-t border-gray-200/60 dark:border-gray-700/60">
+          {/* 委派：指针 + 一个入口。子的步数与钱**不在这里重述** ——
+              点进去看到的是同一份投影，而不是父侧抄来的第二份。 */}
+          {node.delegation?.child_session_id && (
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              <span className="font-mono text-[10px] text-gray-400 truncate max-w-[16rem]">
+                {node.delegation.child_session_id}
+              </span>
+              {node.delegation.delegation_depth != null && (
+                <span className="text-[10px] text-gray-400">
+                  第 {node.delegation.delegation_depth} 层
+                </span>
+              )}
+              {node.delegation.state && (
+                <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                  {DELEGATION_STATE_LABEL[node.delegation.state] || node.delegation.state}
+                </span>
+              )}
+              {onOpenSession && (
+                <button
+                  onClick={() => onOpenSession(node.delegation!.child_session_id)}
+                  className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  看它的全过程
+                </button>
+              )}
+            </div>
+          )}
           <div className="font-mono text-gray-500 dark:text-gray-400">{node.name}</div>
           {devMode && Object.keys(node.args || {}).length > 0 && (
             <pre className="whitespace-pre-wrap break-all opacity-70 text-gray-500 dark:text-gray-400">
@@ -280,7 +328,7 @@ function nodeKey(n: TranscriptNode): string {
   return n.node_id
 }
 
-export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({ turn, streaming }) => {
+export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({ turn, streaming, onOpenSession }) => {
   const devMode = useDevModeStore((s) => s.isEnabled)
   const badge = turn.status ? STATUS_BADGE[turn.status] : undefined
 
@@ -310,6 +358,7 @@ export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({ turn, streaming })
                 node={node}
                 isTail={streaming && i === turn.nodes.length - 1}
                 devMode={devMode}
+                onOpenSession={onOpenSession}
               />
             )
           })}

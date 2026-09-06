@@ -375,7 +375,11 @@ export function ChatPanel() {
                     </div>
                   </div>
                 )}
-                <AgentTurnCard turn={turn} streaming={isStreaming && turn.turn === activeTurn} />
+                <AgentTurnCard
+                  turn={turn}
+                  streaming={isStreaming && turn.turn === activeTurn}
+                  onOpenSession={handleSessionChange}
+                />
               </div>
             ))}
 

@@ -539,6 +539,7 @@ class SessionEventLog:
         step: Optional[int] = None,
         error_code: Optional[str] = None,
         synthesized: bool = False,
+        delegation: Optional[Dict[str, Any]] = None,
     ) -> int:
         """记录一次工具的结果。
 
@@ -554,10 +555,15 @@ class SessionEventLog:
         synthesized=True 表示这条 result 是崩溃修复补写的，工具真实结果**未知**
         （既可能成功了没来得及记，也可能根本没执行完）。投影据此把节点画成 lost
         而非 failed —— 让 UI 去认 error 文案等于把结论重新变成散文解析。
+
+        delegation 是**委派指针**（`delegation_from_data` 那份三格结构）：一次调用
+        派生了哪个子会话、在第几层、子以什么状态收尾。它必须是字段而不是文本 ——
+        前端要能顺着 id 去读子的全程，而从结果句子里正则一个 id 出来，
+        就是本次重构一路在拆的那种"让某一层去认散文"。
         """
         text = str(result or "")
         clipped = _clip(text, _TOOL_RESULT_MAX)
-        return self.append(EventType.TOOL_RESULT, {
+        data: Dict[str, Any] = {
             "name": tool_name,
             "call_id": call_id,
             "turn": self._turn if turn is None else turn,
@@ -573,7 +579,10 @@ class SessionEventLog:
             # 这里曾有 "meta"：编辑类工具把 unified diff 塞进来（对齐 harness meta.diffs），
             # 全仓零读者。写操作的可解释性走版本快照 + read_chapter_version_diff，
             # 事件流只记"调了哪个工具、结果如何"这一份事实。
-        })
+        }
+        if delegation:
+            data["delegation"] = delegation
+        return self.append(EventType.TOOL_RESULT, data)
 
     # ── 分叉 / 修复 / 血缘（对齐 harness SessionStore.fork + interruptedTurnClosers） ──
 
@@ -975,6 +984,31 @@ def set_current_event_log(event_log: Optional[SessionEventLog]) -> None:
 def get_current_event_log() -> Optional[SessionEventLog]:
     """获取当前会话的事件流"""
     return _current_event_log.get()
+
+
+#: 委派指针：一次工具调用如果派生了一个子会话，这件事必须由结果**按字段**带上线。
+#: 只有指针，没有子的 counts/账 —— 那些事实已经活在子自己的投影里，抄一份到父侧
+#: 就是第二个事实源（而且父侧那份会在子继续跑的时候变成假话）。
+DELEGATION_POINTER_FIELDS = ("child_session_id", "delegation_depth", "state")
+
+
+def delegation_from_data(data: Any) -> Optional[Dict[str, Any]]:
+    """从工具返回的 `data` 里取出委派指针；不是委派就返回 None。
+
+    判据只看 `child_session_id` 这一个硬前提：缺它就不算一次委派。
+    不去猜"这个工具是不是子运行类工具"——那份清单会长成第二份真相。
+    """
+    if not isinstance(data, dict):
+        return None
+    child = data.get("child_session_id")
+    if not isinstance(child, str) or not child.strip():
+        return None
+    out: Dict[str, Any] = {"child_session_id": child.strip()}
+    for key in ("delegation_depth", "state"):
+        value = data.get(key)
+        if value is not None:
+            out[key] = value
+    return out
 
 
 def open_session_event_log(project_path: Path, session_id: str) -> SessionEventLog:
