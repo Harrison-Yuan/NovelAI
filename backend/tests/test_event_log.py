@@ -7,8 +7,11 @@
 4. contextvars 任务隔离（未注册时返回 None）
 5. 客户端层 / 工具层下沉链路（与旧 trajectory_recorder 同模式，已统一到事件流）
 6. 派发时刻埋点：tool/call 先于工具本体、失败出口也成对、并发靠 call_id 配对、
-   轮次坐标自持、崩溃修复闭合每一条未配对 call
-   （规格见 docs/transcript-projection.md §6.2 / §10.3-10.4）
+   轮次坐标自持、崩溃修复闭合每一条未配对 call，以及"并发派发经 registry 落盘后
+   fold()"的联合断言（lost 那一格只有这一层能守住）
+7. trajectory 的配对来源：call/result 取投影（不许自己扫 tool 事件）、
+   request/response 按顺序认领
+   （规格见 docs/transcript-projection.md §6.2 / §10.3-10.4 / §10.8 / §10.13）
 """
 import sys
 import json
@@ -183,6 +186,72 @@ def test_trajectory_derived_from_events():
         assert traj["agent_steps"][0]["tool_calls"][0]["name"] == "read_file"
         assert traj["agent_steps"][0]["tool_results"][0]["success"] is True
         assert traj["tool_call_count"] == 1
+
+
+def test_trajectory_pairs_by_identity_not_by_position():
+    """§10.8 配对负例：4 条 request 配 3 条 response（中间一次重试）+ call/result 交叠。
+
+    这是 §2.4 那条"反例纪律"的可执行化身。`trajectory()` 原来自己写了两句
+    `next(x for s, x in sorted(...) if s < seq)`：
+    - request 那半取的是**最早**那条，于是第 2、3 次调用配的都是第 1 次的消息链；
+    - call 那半取的是"最近一条在前的 call"，而 `tool/call` 现在记在派发时刻、
+      result 按完成顺序回来 —— 交叠时两条结果会配到同一个人身上。
+    两种错法都长得像正常工作（字段齐全、条数对得上），只是每条事实都安错了对象。
+    现在工具那半直接取投影（配对只有一份实现），request 那半按顺序认领。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        log = SessionEventLog(Path(tmp) / "events" / "sess_traj_pair.jsonl", "sess_traj_pair")
+        log.record_turn_start("续写第7章")
+        for i in (1, 2):
+            log.record_llm_request([{"role": "user", "content": f"第{i}次消息链"}])
+            log.record_llm_response(_make_response(f"第{i}次回复"))
+        # 第 3 次之前有一次请求没换来响应（超窗压缩后重试的常见形态）：
+        # response 认领的必须是它**最近**那条未被认领的 request，认领"最早那条"
+        # 或"最新那条"都不对 —— 前者会把重试前那份消息链当成实际输入。
+        log.record_llm_request([{"role": "user", "content": "第3次(重试前)消息链"}])
+        log.record_llm_request([{"role": "user", "content": "第3次消息链"}])
+        log.record_llm_response(_make_response("第3次回复"))
+        log.record_tool_call("read_file", {"file_path": "a.md"}, call_id="c1")
+        log.record_tool_call("grep", {"pattern": "星纹"}, call_id="c2")
+        log.record_tool_result("grep", True, result="命中 3 处", call_id="c2")   # 快的先回来
+        log.record_tool_result("read_file", True, result="正文……", call_id="c1")
+        log.record_tool_call("web_search", {"query": "宋代冠服"}, call_id="c3")  # 没回来
+        log.record_turn_end(status="completed", final_output="第7章已续写")
+        traj = log.trajectory()
+
+    # request ↔ response：各配各的那一次，不是全都配第一次
+    got = [it["input_messages"][0]["content"] for it in traj["llm_interactions"]]
+    assert got == ["第1次消息链", "第2次消息链", "第3次消息链"], f"response 配错了 request：{got}"
+    assert [it["response"]["content"] for it in traj["llm_interactions"]] == [
+        "第1次回复", "第2次回复", "第3次回复"]
+
+    # call ↔ result：步骤按派发顺序排，参数各归各的
+    steps = traj["agent_steps"]
+    assert [s["tool_calls"][0]["name"] for s in steps] == ["read_file", "grep", "web_search"]
+    assert [s["tool_calls"][0]["arguments"] for s in steps] == [
+        {"file_path": "a.md"}, {"pattern": "星纹"}, {"query": "宋代冠服"}]
+    # 结果各归各的格子（步骤按派发顺序排，所以第 2 格的 result 来自后回来的那条）
+    assert [s["tool_results"][0]["result"] for s in steps] == ["正文……", "命中 3 处", ""]
+    # 派发后没回来的那条：仍然算一次调用（旧实现按 result 数，会少报），
+    # 而成败是**未知**（None），不是 False —— 记成失败等于替作者下结论。
+    assert traj["tool_call_count"] == 3
+    assert steps[2]["tool_results"][0]["success"] is None
+
+
+def test_trajectory_does_not_pair_tools_itself():
+    """配对只有一份：`trajectory()` 里不许再出现自己扫 tool 事件的代码。
+
+    它曾有一份私有实现（"认领最近一条在前的 call"），并发下必然错配（§2.4 / P4）。
+    行为层的测试不一定抓得到重新写回来的那份（顺序流上它是对的），而"同一个事实
+    两份折叠"这件事本身就要拦 —— 本次重构的靶子从头到尾都是它。
+    """
+    import inspect
+    from app.langgraph_agent.event_log import SessionEventLog as _S
+
+    src = inspect.getsource(_S.trajectory)
+    for banned in ("TOOL_CALL", "TOOL_RESULT", "call_by_seq", "req_by_seq"):
+        assert banned not in src, f"trajectory() 又自己扫工具事件了：{banned}"
+    assert "fold_session" in src, "工具步骤必须取投影那一份配对"
 
 
 def test_derived_token_stats_and_tool_calls():
@@ -468,6 +537,107 @@ def test_concurrent_tools_pair_by_call_id():
         assert by_id[g["call_id"]]["name"] == g["name"], (
             f"{g['call_id']}: 结果配到了别的调用上"
         )
+
+
+def test_concurrent_dispatch_folds_into_the_right_cells():
+    """并发派发经 registry 落盘后 fold()：四格各归各的 args/result，卡死那条画 lost。
+
+    §10.3 的 lost 半边与 §10.4 的配对必须在这一层汇合，因为 UI 读的就是这一层。
+    两边分别都绿过的测试盖不住它：事件层只验 jsonl 里 call_id 成对（投影怎么折它不管），
+    投影层的事件又是手写的（写入方把埋点挪到哪它都不知道）。于是"把 `_record_call`
+    挪回 await 之后"这种改动 —— 卡死的那条连 call 都不进流，界面上那一格不是画错，
+    是**整格消失**，而上面两层全都毫无反应。
+    """
+    import asyncio
+    from app.tools.base import Tool, ToolParameter, ParameterType, ok
+    from app.langgraph_agent.transcript import ToolNode, fold_session
+
+    def _probe(name: str, delay: float) -> Tool:
+        async def _fn(label: str = ""):
+            await asyncio.sleep(delay)
+            return ok(message=f"{label}·结果")
+
+        return Tool(
+            name=name,
+            description="探针",
+            parameters=[ToolParameter(
+                name="label", type=ParameterType.STRING, description="标记", required=False,
+            )],
+            function=_fn,
+        )
+
+    hang_args = {
+        "label": "t_hang",
+        # 参数必须**原样**进事件流（P7）：裁剪过的 args 会让作者看到一次"我明明传了
+        # 一整章内容，界面却说只传了个路径"的假指控。
+        "content": "星纹" * 3000,
+        "nested": {"chapter": 5, "tags": ["雨夜", "追兵"]},
+    }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        registry, log = _tool_layer(tmp, "sess_fold_conc")
+        try:
+            for nm, d in (("t_slow", 0.09), ("t_mid", 0.06), ("t_fast", 0.01)):
+                registry.register(_probe(nm, d))
+            registry.register(_probe("t_hang", 30.0))
+
+            async def _go():
+                log.record_turn_start("并发探针")
+                log.set_round(1)
+                hanging = asyncio.create_task(
+                    registry.execute("t_hang", hang_args, call_id="call_hang")
+                )
+                for _ in range(500):  # 等派发真的落进事件流（不是等它跑完）
+                    await asyncio.sleep(0)
+                    if any(
+                        e["type"] == EventType.TOOL_CALL
+                        and e["data"]["name"] == "t_hang"
+                        for e in log.read_all()
+                    ):
+                        break
+                else:  # pragma: no cover - 派发没进流，后面全是空断言
+                    raise AssertionError("t_hang 的 tool/call 从未落进事件流")
+                done = await asyncio.gather(*[
+                    registry.execute(nm, {"label": nm}, call_id=cid)
+                    for nm, cid in (("t_slow", "call_1"), ("t_mid", "call_2"), ("t_fast", "call_3"))
+                ])
+                hanging.cancel()
+                try:
+                    await hanging
+                except asyncio.CancelledError:
+                    pass
+                log.record_turn_end(status="completed")
+                return done
+
+            results = asyncio.run(_go())
+            assert len(results) == 3 and all(r.success for r in results)
+            transcript = fold_session(log)
+        finally:
+            _tool_layer_off()
+
+    turn = transcript.turns[0]
+    cells = [n for n in turn.nodes if isinstance(n, ToolNode)]
+    # 格子按**派发**顺序排（t_hang 最先派发、最后都不回来；另三条按 fast→mid→slow
+    # 完成）：这是"作者看到的顺序"与"模型说的顺序"能够对上、而不必让前端再排一次的
+    # 结构保证。
+    assert [c.name for c in cells] == ["t_hang", "t_slow", "t_mid", "t_fast"]
+
+    by_id = {c.call_id: c for c in cells}
+    assert len(by_id) == 4, "四个 call_id 必须折成四格，一条都不许串到别人身上"
+    for cid, name in (("call_1", "t_slow"), ("call_2", "t_mid"), ("call_3", "t_fast")):
+        cell = by_id[cid]
+        assert cell.name == name
+        assert cell.args.get("label") == name
+        assert cell.result == f"{name}·结果", f"{cid}: 结果配到了别的调用上"
+        assert cell.state == "ok"
+    assert by_id["call_hang"].args == hang_args, "args 必须原样可见（含嵌套与长文本）"
+    # 卡死的那条：有 call 无 result 且本轮已收尾 → lost。它既不是 ok 也不是 error，
+    # 因为"没回来"不等于"失败了"（结果未知，编成失败就是替作者下结论）。
+    assert by_id["call_hang"].state == "lost"
+    assert by_id["call_hang"].result is None
+    assert turn.counts["tool_calls"] == 4
+    # lost 是从事件流派生出来的正常状态，不是异常 —— 不该有诊断陪跑。
+    assert transcript.diagnostics == ()
 
 
 def test_tool_events_carry_turn_and_round():

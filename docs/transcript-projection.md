@@ -153,6 +153,18 @@ N8 的 `approval_required` 声明了零读取方）。
 顺带记一条反例纪律：`next(gen)` 配 `sorted()` + `< seq` 这个写法在本仓属于**已知陷阱**，
 新增投影一律用 `callId` 显式配对或 `bisect` 取前驱，不得再用该句式。
 
+> **实现时的更正（步 4 之后）。** 上面"trajectory 今天无害"的判断在 `tool/call` 移到
+> 派发时刻之后**不再成立**：那份私有配对的前提是"call 与 result 一前一后紧挨着进流"，
+> 而并发把前提拿掉了 —— 于是 `agent_steps[].tool_calls[].arguments` 从"偶尔错"变成
+> "同轮多工具必错"，而 `analyze_trajectory.py` 的 `print_timeline` **确实读这一格**。
+> 所以"不动它"这条决定作废，改成**不让它自己配对**：`agent_steps` 直接取
+> `fold_session()` 的 done 车道（配对回到只有一份），`llm_interactions` 那半
+> 因为投影不消费 `llm/request`，只能留在这里，改为"一条 response 认领它之前
+> 最近一条尚未被认领的 request"（原写法取的是**最早**那条，第 2、3 次调用配的都是
+> 第 1 次的消息链）。两句 `next(... sorted(...) if s < seq)` 从此在全仓消失，
+> 并由 `test_trajectory_does_not_pair_tools_itself` 封住"别再自己扫 tool 事件"。
+> 见 §10.13。
+
 ---
 
 ## 3. 与 harness 的对照
@@ -551,7 +563,7 @@ class TranscriptDelta:
 | `toChatMessage` 字段映射 | 删除；历史走同一 fold 入口 |
 | `ws_agent.py` 的 `collected_events` 全套 | 删除（折叠归 transcript.py） |
 | `AgentMessageCard` 的 `sortedSteps` + `lastReplyIdx` | 删除；后端给 `answer_anchor_seq` |
-| `event_log.trajectory()` | **不动它，也不复用它**（见 §2.4：它带着 P4 的错配，不能当新权威的基座）。改为 `analyze_trajectory.py` 切到 transcript，随后整函数删除 |
+| `event_log.trajectory()` | **工具步骤那半改为投影的薄适配**（`agent_steps` 取 `fold_session()`，见 §2.4 更正）；LLM 请求/响应那半留在原处但改成顺序认领。它仍不是新权威的基座，也不给 UI 用 |
 
 ### 7.3 增量折叠
 
@@ -596,7 +608,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | **改** | `record_chat_message` 收为显式白名单签名；`conversation()` 不动；SSE 载荷改为事件本体 + delta（含 `goal/change`，§6.5）；15 处 roundless `push_content` 改 `push_notice`；`_format_result_summary` 改供 `truncated/total`；`agent_system.json` 那整段格式约定换成"进度由系统展示 + 下一步用 `update_goal`"（§6.4） |
 | **删** | `assistant/message` 的 `reasoning_steps`+`logs`；**整条【阶段结论】链路**（`_extract_phase_conclusion` / `round_conclusion` / `conclusion` 字段 / `push_content(conclusion=)` / ws_agent 的"仅取首个非空值"，逐项清单见 §6.4）；`ws_agent.py` 的 `collected_events` 折叠；`sse/schema.py` 的 `EventType=content\|thought\|done`；`toChatMessage`；前端 `handleSSEEvent`；`sse.store.ts`（整文件，它本就没接完）；`useChatStream` 里 `is_final` 忽略逻辑 |
 | **激活** | `ExecutionStepsViewer`→`done` 车道工具列表；`TaskList`→`next` 车道 `GoalCard`（§6.5，它在等的就是这份数据）；`ResultCard`→`inline_results`（P10）；`FileReadIndicator`→`presentation.locations`；`ProgressBar`→§4.5 后端可核对分母 |
-| **不动** | 模型上下文构建路径（§2.3 的结构保证 + §4.4 依赖它成立）；R1 写入方；`goal/change` 写入侧（§6.5：字段与单 active 约束已完备，只接出流）；`trajectory()` 与其消费脚本（§2.4 —— 它有 P4 错配，本次不碰不复用，另案处理） |
+| **不动** | 模型上下文构建路径（§2.3 的结构保证 + §4.4 依赖它成立）；R1 写入方；`goal/change` 写入侧（§6.5：字段与单 active 约束已完备，只接出流）；`trajectory()` 的消费脚本 `analyze_trajectory.py`（§2.4 更正后 `trajectory()` 只改了配对来源，脚本一行未动） |
 
 **不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。旧会话读到时
 投影折成 `diagnostics:"legacy_format"` 并如实显示，不假装能还原。
@@ -612,6 +624,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 4b-1 | **投影出流**：`transcript.py` 长出 `Projector`（`feed` 一条事件 → 一份 `TurnPatch`），`fold()` 退成它的一次性用法；投影挂在 `SessionEventLog.append` 之后（`install_projection_sink`）——"进了事实源"与"出了流"是同一个动作；SSE 新增 `process` 帧；轮次坐标由事件流盖章（`_coordinates()`），`push_*` 的签名里不再有 `round`/`step`/`turn`；删 `called_tools` 整条搬运链 | ✅ |
 | 4b-2 | **前端 merge-only**：`lib/transcriptStore.ts`（后端 `merge_patch` 那三条规则的翻译）+ `types/transcript.types.ts`（wire 形状镜像）；`useChatStream` 重写为"只并 patch、只写 `turn.live`"；`AgentTurnCard` 按节点到达顺序渲染四条车道；历史改读 `GET /sessions/{id}/transcript`；删 `handleSSEEvent` 那 380 行、`toChatMessage`、`AgentMessageCard`/`ThoughtBlock`/`ToolTimeline`、`sse.store.ts`、`getChatHistory` 的前端消费、`notice` 帧、`stats` 帧 | ✅ |
 | 4b-3 | `user/message` 接进实时投影（装钩后把末尾那几句走**同一条** `_sink` 喂进去），撤掉前端本地回声；`Projector.feed` 外面加一层保证"分支返回 None 时诊断照样出流" | ✅ |
+| 4c | **补 §10 的三个洞**（一次只读审计翻出来的）：并发派发→`fold` 的联合断言（含 lost）、wire 形状跨语言对账替 golden、`trajectory()` 的配对改道投影（顺手修掉本重构自己引入的错配） | ✅ 见 §10.13 |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -753,12 +766,16 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    它一红就说明又裂出了第二份折叠。
 2. **投影契约**：对真实作品跑一次完整 turn，`Transcript` 快照落 golden 文件；
    任何字段变化都必须显式更新 golden。
+   → **改用跨语言形状对账**（`test_the_wire_shape_is_the_frontend_type_mirror`），不落 json
+   值快照：理由与它盯的是哪道缝，见 §10.13。
 3. **断言承重**（本仓规矩）：删掉 `callId` 配对改回按位置 → P4 相关测试必须红；
    把 `record_tool_call` 移回 `await` **之后** → `running` 与 `state:"lost"` 两条都必须红
    （这正是 §6.3 那个"不新增事件、只移动一行"的设计能守住的方式）；
    `notice` 改回 roundless content → P3 红。
+   → 三个方向的变异都验过了，见 §10.13。
 4. **并发真测**：同轮 `asyncio.gather` 塞 3 个不同耗时工具，断言 3 个 `ToolNode`
    的参数/结果**配对正确**（这是现状必然错的场景，必须先红后绿）。
+   → 已做，且提到 `ToolNode` 层：见 §10.13。
 5. **体积实测**：真实长会话开 thinking 模式跑完，量 `jsonl` 字节与冷启动
    `fold()` 耗时；超阈值走 ref 的路径必须实测命中一次，不能只在代码里存在。
    → **已量，见 §10.12**：fold 最快到不需要缓存，ref 外置与 §7.3 快照均决定暂缓；
@@ -771,6 +788,9 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    2 组 `call/result` 交叠，断言 `RESP_n` 配 `REQ_n`、`result_n` 配 `call_n`。
    这条同时是 §2.4 那条"反例纪律"的可执行化身 —— 没有它，`next()+sorted()+<seq`
    会在下一次写投影时被抄袭回来。
+   → **已做，见 §10.13**：`call/result` 那半落在投影（`test_tools_pair_by_call_id_not_by_position`
+   + §10.13 那条联合断言）；`request/response` 那半的读者不是投影（它不消费
+   `llm/request`），唯一做这种配对的地方是 `event_log.trajectory()` —— 负例于是钉在那儿。
 9. **车道覆盖率**（§4.2 原则的量化验收）：对任意一条含工具调用的会话，`done` 车道
    节点数必须 **== `tool/result` 事件数**，恒等式不依赖模型配合。这条就是 33.9% 那个
    数字的解药 —— 它把"模型有没有汇报"从正确性的前置条件里彻底移除。
@@ -826,6 +846,56 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 **§10.11 基线对照 —— 未做。** 它要"跑一次同类任务"（真实 LLM 调用），量三件事：
 `done` 覆盖 100%、`next` 车道使用率显著高于 12%、提示词那段格式约定的 token 确实省了。
 前两项需要一次真实运行，本机没有可用的历史样本可比 —— 记为待办而不是给个编的数字。
+
+### 10.13 补上的三个缺口（审计问"每条验收有没有可执行化身"，答案是三处没有）
+
+一次只读审计（对着 §10 逐条找测试）翻出三个"文档里写了、代码里没有化身"的洞。
+补完之后各自的变异全杀，记在这里以免下一个人以为 golden 还得再补。
+
+**一、§10.3 的 lost 半边与 §10.4 的并发配对缺一层联合断言。**
+两边的测试各绿各的，中间是空的：事件层只验 jsonl 里 `call_id` 成对（投影怎么折它不管），
+投影层的事件又是手写的（写入方把埋点挪到哪它都不知道）。补
+`test_concurrent_dispatch_folds_into_the_right_cells` —— 真 `asyncio.gather` 跑三个不同耗时
+工具，外加一条**只派发不返回**的（`create_task` 后取消，模拟卡死），落盘后 `fold_session()`，
+断言四格按**派发**顺序排、`args`/`result` 各归各的 `call_id`、卡死那格 `state == "lost"`、
+`args` 原样可见（含嵌套与 6000 字长文本）、且**没有任何诊断陪跑**（lost 是派生出来的
+正常状态，不是异常）。变异 5 条全杀：
+
+| 变异 | 结果 |
+|---|---|
+| `_record_call` 挪回 `await` 之后（卡死的调用零痕迹） | 杀 |
+| `tool/call` 事件丢 `call_id` | 杀 |
+| `tool/result` 事件丢 `call_id` | 杀 |
+| `turn/end` 不把 `running` 翻成 `lost` | 杀 |
+| `args` 只留标量（旧实现的过滤器复活） | 杀 |
+
+**二、§10.2 的 golden 快照：换成跨语言形状对账，不落 json 值快照。**
+值快照在这份数据上会退化成噪音 —— 事件里带着 `ts` / `seq` / `duration_ms`，每次跑都不一样，
+只能靠 `--update-golden` 消音，而一个需要经常"更新以通过"的基线不配叫验收。
+契约真正会坏的地方是**字段名**：后端把 `headline` 改名，前端读到的是永久的 `undefined`，
+而两侧的类型检查互相看不见对方（`tsc` 不知道后端发什么，pytest 不知道前端读什么）。
+所以 `test_the_wire_shape_is_the_frontend_type_mirror` 把 9 个上线结构
+（四种节点 + `TurnPatch` / `TurnView` / `TranscriptResponse` / `ProjectionDiagnostic` / `TurnMetadata`）
+的字段集合与 `transcript.types.ts` 那份镜像逐字对账，唯一豁免是 `TurnView.live`
+（它只活在浏览器内存里，从来不上线）。变异 5 条全杀，其中一条专门**改前端**
+（镜像里凭空多一个字段），用来证明这个测试不是空转：如果正则一个字段都没解析出来，
+后端加字段也不会红。
+
+**三、§10.8 的 `request/response` 负例落地在 `trajectory()`，并顺手改掉一处本重构引入的真 bug。**
+投影不消费 `llm/request`，所以那句"配 `RESP_n` 与 `REQ_n`"在投影里没有对应物 ——
+但全仓确实有一处在做这种配对，就是 `event_log.trajectory()`，而且它两份都是错的：
+`llm_interactions` 用 `next(r for s, r in sorted(...) if s < seq)` 取的是**最早**那条 request
+（第 2、3 次调用配的都是第 1 次的消息链），`agent_steps` 用同一句式取"最近一条在前的 call"
+—— 后半句在 §2.4 里被判定为"今天无害"，而那个判定**被本重构自己的改动否证了**：
+`tool/call` 移到派发时刻 + 并发之后，它变成"同轮多工具必错配"，而 `analyze_trajectory.py`
+的 `print_timeline` 确实读这一格。处理方式见 §2.4 的更正块：工具那半改为取投影（配对只有一份），
+request 那半改成顺序认领（含"两条 request 中间没有 response"的重试形态）。
+封条 `test_trajectory_does_not_pair_tools_itself` 禁止 `trajectory()` 再出现
+`TOOL_CALL` / `TOOL_RESULT` / 那两个私有索引变量，变异 5 条全杀。
+
+审计里剩下的两项**没有落成代码**，是明确的待办而非纸面悬案：§10.7 / §8 的 subagent
+同型折叠（实现与测试双缺，`transcript.py` 里连字段都还没有），以及 §10.11 基线对照
+（需要一次真实 LLM 运行，见 §10.12 末段）。
 
 ### 10.1 本文写作过程中的三次自我纠正（记录以免被后来者当作既定事实重犯）
 

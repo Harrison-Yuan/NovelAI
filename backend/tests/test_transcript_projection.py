@@ -570,6 +570,66 @@ def test_the_frontend_merge_is_a_translation_not_a_second_design():
     assert "sort" not in body, "applyPatch 里不许重排"
 
 
+# 前端镜像里刻意多出来的字段：不是后端漏发，而是它压根不上线（只活在浏览器内存里）。
+_TS_EXTRA_FIELDS = {"TurnView": {"live"}}
+
+
+def test_the_wire_shape_is_the_frontend_type_mirror():
+    """后端序列化出的字段集合，必须与 `transcript.types.ts` 那份镜像逐字相同。
+
+    §10.2 要的是"契约变了必须显式改一次"。这里用**跨语言形状对账**而不是 json 值快照：
+    事件里带着 `ts` / `seq` / `duration_ms`，值快照每跑一次都不一样，最后只会退化成
+    一句 `--update-golden`；而契约真正会坏的地方是**字段名** —— 后端把 `headline`
+    改名，前端读到的是永久的 `undefined`，而两侧的类型检查互相看不见对方。
+    形状对账没有噪音，盯的恰好是这道缝。
+    """
+    import re
+    from app.langgraph_agent.transcript import (
+        AttemptNode, GoalCard, Transcript, TurnPatch, node_to_dict, patch_to_dict,
+        transcript_to_dict, turn_to_dict,
+    )
+    from app.llm.token_tracker import SessionTokenStats, build_turn_metadata
+
+    ts = Path(__file__).resolve().parents[2] / "frontend-electron/src/types/transcript.types.ts"
+    if not ts.exists():
+        pytest.skip("没有前端目录（后端单独检出）时跳过对账")
+    src = ts.read_text(encoding="utf-8")
+
+    def mirror(name: str) -> set:
+        block = re.search(r"export interface %s \{(.*?)\n\}" % name, src, re.S)
+        assert block, f"前端镜像里找不到 {name}，它对不上后端了还是被删了？"
+        body = re.sub(r"/\*\*.*?\*/", "", block.group(1), flags=re.S)   # 去 JSDoc
+        body = re.sub(r"//[^\n]*", "", body)                            # 去行内注释
+        return set(re.findall(r"^\s*(\w+)\??\s*:", body, re.M))
+
+    def keys_of(node) -> set:
+        return set(node_to_dict(node))
+
+    wire = {
+        "ToolNode": keys_of(ToolNode(
+            node_id="n", call_id="c", name="grep", turn=1, step=1, kind="search",
+            headline="在全书找了「星纹」", args={}, state="ok", started_ts="")),
+        "NoticeNode": keys_of(NoticeNode(node_id="n", turn=1, step=1, kind="info", text="x")),
+        "AttemptNode": keys_of(AttemptNode(node_id="n", turn=1, step=1)),
+        "GoalCard": keys_of(GoalCard(node_id="g", goal_id="g", title="t", status="active")),
+        "TurnPatch": set(patch_to_dict(TurnPatch(turn=1, seq=1))),
+        "TurnView": set(turn_to_dict(TurnProcess(turn=1))),
+        # 端点响应 = `{"session_id": ..., **transcript_to_dict(...)}`
+        "TranscriptResponse": {"session_id"} | set(transcript_to_dict(Transcript())),
+        "ProjectionDiagnostic": {"kind", "seq", "detail"},
+        "TurnMetadata": set(build_turn_metadata(SessionTokenStats())),
+    }
+
+    for name, backend in wire.items():
+        front = mirror(name)
+        only_front = front - backend - _TS_EXTRA_FIELDS.get(name, set())
+        only_back = backend - front
+        assert not only_front and not only_back, (
+            f"{name} 两侧字段不一致：只在前端 {sorted(only_front)}，"
+            f"只在后端 {sorted(only_back)}"
+        )
+
+
 def _rich_events():
     """把四条车道 + 坏数据一次装下的事件流（双路等值的样本）。"""
     return [

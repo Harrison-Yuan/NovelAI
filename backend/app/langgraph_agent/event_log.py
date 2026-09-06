@@ -781,6 +781,16 @@ class SessionEventLog:
 
         从事件流重建，供 analyze_trajectory 等调试分析直接消费——
         不再维护独立的轨迹文件。
+
+        ⚠️ 工具步骤这一半**不在这里配对**，直接取 `transcript.fold_session()` 的投影。
+        这里曾自己写过一份"认领最近一条在前的 call"，而 `tool/call` 现在记在**派发时刻**、
+        同轮多工具又是 `asyncio.gather` 并发 —— 那份私有配对必然错配（P4），而它错的字段
+        没有读者，于是永远不会有报修。同一个事实只允许一份配对。
+
+        LLM 请求/响应那一半投影不消费（`llm/request` 是分析用事件），配对只能留在这里：
+        一条 response 认领它**之前最近一条尚未被认领的** request。原先写的是"最早那条"
+        （`next(r for s, r in sorted(...) if s < seq)`），于是第 2、3 次调用配的是第 1 次的
+        消息链 —— 那个句式在 §2.4 里被记为全仓已知陷阱。
         """
         events = list(self.iter_events())
         meta = self.session_meta()
@@ -803,18 +813,18 @@ class SessionEventLog:
                 elif status == "failed":
                     success = False
 
-        # llm_interactions：llm/request + llm/response 配对
+        # llm_interactions：llm/request + llm/response 配对（顺序认领，见上面 docstring）
         llm_interactions: List[Dict[str, Any]] = []
-        req_by_seq: Dict[int, Dict[str, Any]] = {}
+        pending_req: Dict[str, Any] = {}
         for e in events:
-            if e.get("type") == EventType.LLM_REQUEST:
-                req_by_seq[e["seq"]] = e["data"]
-        for e in events:
-            if e.get("type") != EventType.LLM_RESPONSE:
+            etype = e.get("type")
+            if etype == EventType.LLM_REQUEST:
+                pending_req = e["data"]
                 continue
+            if etype != EventType.LLM_RESPONSE:
+                continue
+            req, pending_req = pending_req, {}
             d = e["data"]
-            # 关联最近一次在其之前的 llm/request
-            req = next((r for s, r in sorted(req_by_seq.items()) if s < e["seq"]), {})
             llm_interactions.append({
                 "round": None,
                 "timestamp": e.get("ts", ""),
@@ -828,33 +838,31 @@ class SessionEventLog:
                 },
             })
 
-        # agent_steps：tool/call + tool/result 配对（对齐旧 calling_tool 步骤）
+        # agent_steps：直接取投影的 done 车道（配对规则只有一份，见上面 docstring）
+        from app.langgraph_agent.transcript import ToolNode, fold_session
+
         agent_steps: List[Dict[str, Any]] = []
-        call_by_seq: Dict[int, Dict[str, Any]] = {}
-        for e in events:
-            if e.get("type") == EventType.TOOL_CALL:
-                call_by_seq[e["seq"]] = e["data"]
-        for e in events:
-            if e.get("type") != EventType.TOOL_RESULT:
-                continue
-            d = e["data"]
-            call = next((c for s, c in sorted(call_by_seq.items()) if s < e["seq"]), {})
-            name = d.get("name", call.get("name", ""))
-            agent_steps.append({
-                "step_number": len(agent_steps) + 1,
-                "round": None,
-                "timestamp": e.get("ts", ""),
-                "state": "calling_tool",
-                "tool_calls": [{"name": name, "arguments": call.get("arguments", {})}],
-                "tool_results": [{
-                    "name": name,
-                    "success": d.get("success"),
-                    "result": d.get("result", ""),
-                    "duration_ms": d.get("duration_ms"),
-                    "error": d.get("error"),
-                }],
-                "error": d.get("error"),
-            })
+        for tp in fold_session(self).turns:
+            for node in tp.nodes:
+                if not isinstance(node, ToolNode):
+                    continue
+                agent_steps.append({
+                    "step_number": len(agent_steps) + 1,
+                    "round": node.step,
+                    "timestamp": node.started_ts,
+                    "state": "calling_tool",
+                    "tool_calls": [{"name": node.name, "arguments": node.args}],
+                    "tool_results": [{
+                        "name": node.name,
+                        # running / lost 的成败是**未知**，不是 False：把卡死的调用记成
+                        # "失败"等于替作者下结论（与投影画 lost 不画 failed 同一个理由）。
+                        "success": {"ok": True, "error": False}.get(node.state),
+                        "result": node.result or "",
+                        "duration_ms": node.duration_ms,
+                        "error": node.error,
+                    }],
+                    "error": node.error,
+                })
 
         return {
             "session_id": self._session_id,
@@ -864,6 +872,8 @@ class SessionEventLog:
             "end_time": meta.get("updated_at", ""),
             "success": success,
             "final_result": final_result,
+            # 数的是**派发**的调用（含没回来的）：旧实现按 result 事件数，
+            # 于是"崩在第 3 个工具上"的那一次看起来只调了 2 个。
             "tool_call_count": len(agent_steps),
             "llm_interactions": llm_interactions,
             "agent_steps": agent_steps,
