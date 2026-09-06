@@ -325,6 +325,13 @@ frontend-electron/out/
 frontend-electron/.webpack/
 frontend-electron/release/
 
+# 前端源码里的 lib/ 是**源码**，不是 Python 构建产物。
+# 上面第 22 行那条裸 `lib/`（setuptools 模板带进来的）会把它整个吞掉 ——
+# 结果是 frontend-electron/src/lib/ 下的文件从来没进过版本库，
+# 新克隆的仓库里 `cn()` 这个全项目都在 import 的工具函数是缺的。
+!frontend-electron/src/lib/
+!frontend-electron/src/lib/**
+
 # Python 测试覆盖
 .coverage
 htmlcov/
