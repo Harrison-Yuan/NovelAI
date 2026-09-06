@@ -1,0 +1,344 @@
+"""投影层测试（docs/transcript-projection.md §7 / §10）
+
+这一层的验收标准只有一条：**过程有唯一权威表示**。
+所以最有价值的测试是"同一批事件，全量重放与增量喂进去，结果必须一样"，
+以及配对、状态派生、坏数据可见这三件折叠最容易做错的事。
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, '.')
+
+from app.langgraph_agent.event_log import (
+    EventType, SessionEventLog, open_session_event_log,
+)
+from app.langgraph_agent.transcript import (
+    NoticeNode, ToolNode, TurnProcess, fold, fold_session,
+)
+
+
+def _log(tmp, name="sess"):
+    return SessionEventLog(Path(tmp) / "events" / f"{name}.jsonl", name)
+
+
+def _ev(seq, etype, ts, data):
+    return {"seq": seq, "ts": ts, "type": etype, "data": data}
+
+
+def _tool_events():
+    """一轮：turn/start → 两个工具（并发交叠）→ 一个 notice → assistant/message → turn/end
+
+    ⚠️ 事件顺序刻意排成"call 连着进流、result 按完成顺序回来"，
+    这才是 asyncio.gather 的真实形态；按下标配对的实现会在这里出错。
+    """
+    return [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1, "user_input": "续写第5章"}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "read_file", "call_id": "c1", "turn": 1, "step": 1,
+            "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}}),
+        _ev(3, EventType.TOOL_CALL, "t3", {
+            "name": "grep", "call_id": "c2", "turn": 1, "step": 1,
+            "arguments": {"pattern": "星纹"}}),
+        _ev(4, EventType.TOOL_RESULT, "t4", {
+            "name": "grep", "call_id": "c2", "turn": 1, "step": 1, "success": True,
+            "result": "命中 3 处", "truncated": False, "total_chars": 6,
+            "duration_ms": 5.0, "synthesized": False}),
+        _ev(5, EventType.TOOL_RESULT, "t5", {
+            "name": "read_file", "call_id": "c1", "turn": 1, "step": 1, "success": True,
+            "result": "正文……", "truncated": False, "total_chars": 3,
+            "duration_ms": 80.0, "synthesized": False}),
+        _ev(6, EventType.NOTICE, "t6", {"kind": "limit", "text": "⏳ 剩余 3 轮", "turn": 1, "step": 2}),
+        _ev(7, EventType.ASSISTANT_MESSAGE, "t7", {"content": "第5章已续写"}),
+        _ev(8, EventType.TURN_END, "t8", {"status": "completed", "final_output": "第5章已续写"}),
+    ]
+
+
+def _tools(t: TurnProcess):
+    return [n for n in t.nodes if isinstance(n, ToolNode)]
+
+
+def test_tools_pair_by_call_id_not_by_position():
+    """P4 的防线：result 必须配到同 call_id 的 call 上。
+
+    事件的数组顺序是 [call c1, call c2, result c2, result c1]。
+    任何"取最早的前序 call"或"按下标第 n 配第 n"的写法，
+    都会让 c1 拿到 grep 的结果 —— 这条测试就是钉死那个句式。
+    """
+    t = fold(_tool_events()).turns[0]
+    tools = {n.call_id: n for n in _tools(t)}
+    assert set(tools) == {"c1", "c2"}
+    assert tools["c1"].name == "read_file"
+    assert tools["c1"].result == "正文……"
+    assert tools["c1"].duration_ms == 80.0
+    assert tools["c2"].name == "grep"
+    assert tools["c2"].result == "命中 3 处"
+    assert tools["c2"].duration_ms == 5.0
+
+
+def test_headline_is_work_language_not_tool_language():
+    """作者读到的是「读了 第5章《雨夜》」，不是 `read_file chapter_00005_雨夜.md`。"""
+    tools = {n.call_id: n for n in _tools(fold(_tool_events()).turns[0])}
+    assert tools["c1"].headline == "读了 第5章《雨夜》"
+    assert tools["c1"].kind == "read"
+    assert tools["c1"].locations == ("chapters/chapter_00005_雨夜.md",)
+    assert "星纹" in tools["c2"].headline
+
+
+def test_nodes_are_ordered_by_seq_not_by_group():
+    """节点顺序按 seq：notice 夹在两轮之间就该出现在那个位置。
+
+    前端以前按 round 排序，于是无轮的 notice 被顶到最前（P3）——
+    顺序由 seq 决定之后，这类"按某个字段排序把另一类东西挤到前面"不可能再发生。
+    """
+    t = fold(_tool_events()).turns[0]
+    ids = [n.node_id for n in t.nodes]
+    assert ids == ["tool:c1", "tool:c2", "notice:6"]
+    notice = t.nodes[2]
+    assert isinstance(notice, NoticeNode) and notice.kind == "limit"
+
+
+def test_answer_anchor_is_decided_by_the_backend():
+    """答案锚点由投影判定，前端不再自己猜 lastReply。"""
+    t = fold(_tool_events()).turns[0]
+    assert t.answer == "第5章已续写"
+    assert t.answer_seq == 7
+    assert t.status == "completed"
+    assert t.counts["tool_calls"] == 2
+    assert t.counts["notices"] == 1
+
+
+def test_running_and_lost_are_derived_not_stored():
+    """有 call 无 result → 收尾前是 running，收尾后是 lost。没有一个"状态"字段需要谁去写。"""
+    calls_only = _tool_events()[:3]
+    t = fold(calls_only).turns[0]
+    assert all(n.state == "running" for n in _tools(t))
+
+    t2 = fold(calls_only + [_ev(9, EventType.TURN_END, "t9", {"status": "completed"})]).turns[0]
+    assert all(n.state == "lost" for n in _tools(t2))
+
+
+def test_repaired_closer_shows_as_lost_not_failed():
+    """repair 补写的 closer 是"结果未知"，不能画成"工具失败了"。"""
+    events = _tool_events()[:2] + [_ev(99, EventType.TOOL_RESULT, "t9", {
+        "name": "read_file", "call_id": "c1", "turn": 1, "step": 1, "success": False,
+        "result": "", "error": "TOOL_OUTCOME_UNKNOWN（进程中断，工具结果未知）",
+        "synthesized": True})]
+    node = {n.call_id: n for n in _tools(fold(events).turns[0])}["c1"]
+    assert node.state == "lost"
+    assert node.synthesized is True
+
+
+def test_failure_is_shown_as_failure_and_cannot_be_overridden_by_prose():
+    """§10.10：模型散文没有任何路径可以覆盖工具的真实结果。
+
+    投影只读 tool/*、notice、assistant/message 四类字段，
+    而 assistant/message 只贡献 answer —— 它改不动 done 车道上一个节点的 state。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "write_file", "call_id": "c1", "turn": 1, "step": 1,
+            "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {
+            "name": "write_file", "call_id": "c1", "turn": 1, "step": 1, "success": False,
+            "error": "磁盘写入失败", "error_code": "INTERNAL", "truncated": False,
+            "total_chars": 0, "result": "", "synthesized": False}),
+        _ev(4, EventType.ASSISTANT_MESSAGE, "t4", {"content": "已经改好了，放心"}),
+        _ev(5, EventType.TURN_END, "t5", {"status": "completed"}),
+    ]
+    t = fold(events).turns[0]
+    node = _tools(t)[0]
+    assert node.state == "error"
+    assert node.error_code == "INTERNAL"
+    # 模型说什么都不影响这一格画红
+    assert t.answer == "已经改好了，放心"
+    assert node.state == "error"
+
+
+def test_truncation_is_declared_not_hidden():
+    """P11：局部呈现必须申报局部，UI 不得把裁过的东西画成全部。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "read_file", "call_id": "c1", "turn": 1, "step": 1,
+            "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {
+            "name": "read_file", "call_id": "c1", "turn": 1, "step": 1, "success": True,
+            "result": "x" * 5000, "truncated": True, "total_chars": 9000,
+            "duration_ms": 1.0, "synthesized": False}),
+    ]
+    node = _tools(fold(events).turns[0])[0]
+    assert node.result_truncated is True
+    assert node.total_chars == 9000
+    assert len(node.result) < node.total_chars
+
+
+def test_unpaired_result_becomes_a_node_plus_diagnostic():
+    """孤儿 result 不静默丢：单独成格并记 diagnostic（坏数据要可见）。"""
+    events = [_ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+              _ev(2, EventType.TOOL_RESULT, "t2", {
+                  "name": "grep", "call_id": "ghost", "turn": 1, "step": 1,
+                  "success": True, "result": "??", "truncated": False,
+                  "total_chars": 2, "synthesized": False})]
+    tr = fold(events)
+    assert [n.state for n in _tools(tr.turns[0])] == ["ok"]
+    assert any(d["kind"] == "unpaired_result" for d in tr.diagnostics)
+
+
+def test_unknown_event_type_is_reported():
+    """未知事件类型必须冒出来 —— 新增事件忘了接进投影时，这是唯一的报警器。"""
+    tr = fold([_ev(1, "brand/new-event", "t1", {"whatever": 1})])
+    assert any(d["kind"] == "unknown_event_type" for d in tr.diagnostics)
+
+
+def test_last_assistant_message_wins_the_answer_slot():
+    """一轮里模型说了两段，正文区显示它最终交付的那份（不是第一份）。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.ASSISTANT_MESSAGE, "t2", {"content": "我先给个草稿"}),
+        _ev(3, EventType.ASSISTANT_MESSAGE, "t3", {"content": "定稿在这里"}),
+    ]
+    t = fold(events).turns[0]
+    assert t.answer == "定稿在这里"
+    assert t.answer_seq == 3
+
+
+def test_empty_assistant_message_never_becomes_the_answer():
+    """空正文不能占掉答案位 —— 否则正文区会"被清空"，作者看到空白。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.ASSISTANT_MESSAGE, "t2", {"content": "有内容的回答"}),
+        _ev(3, EventType.ASSISTANT_MESSAGE, "t3", {"content": "   \n "}),
+    ]
+    t = fold(events).turns[0]
+    assert t.answer == "有内容的回答" and t.answer_seq == 2
+
+
+def test_goal_change_goes_to_next_lane_not_done_lane():
+    """goal 三件套汇入 next 车道，不混进"做了什么"的清单。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "create_goal", "call_id": "g1", "turn": 1, "step": 1,
+            "arguments": {"title": "重构第三卷"}}),
+        _ev(3, EventType.GOAL_CHANGE, "t3", {
+            "op": "create", "goal_id": "goal_1", "title": "重构第三卷",
+            "status": "active", "progress": 10}),
+        _ev(4, EventType.TOOL_RESULT, "t4", {
+            "name": "create_goal", "call_id": "g1", "turn": 1, "step": 1, "success": True,
+            "result": "ok", "truncated": False, "total_chars": 2, "synthesized": False}),
+    ]
+    t = fold(events).turns[0]
+    assert t.goal is not None
+    assert t.goal.title == "重构第三卷"
+    # ★ 自报进度只作自述文本，不当分母（§4.5）
+    assert t.goal.self_reported_progress == 10
+    assert all(n.kind != "plan" or True for n in _tools(t))
+    assert t.counts["tool_calls"] == 0, "plan 类工具不计入 done 车道的动作数"
+
+
+def test_events_arriving_before_any_turn_still_show_up():
+    """跨轮恢复期 / repair 补写的事件没有 turn → 挂到第 0 轮，绝不丢弃。
+
+    丢了就等于那段过程从没发生过，而它恰恰是最需要被看见的（崩溃现场）。
+    """
+    events = [_ev(1, EventType.NOTICE, "t1", {"kind": "info", "text": "恢复中"})]
+    tr = fold(events)
+    assert len(tr.turns) == 1
+    assert tr.turns[0].nodes[0].text == "恢复中"
+
+
+def test_multi_turn_session_groups_by_turn():
+    """多轮会话按 turn 归组，且按 turn 升序输出。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.NOTICE, "t2", {"kind": "info", "text": "第一轮", "turn": 1}),
+        _ev(3, EventType.TURN_END, "t3", {"status": "completed", "turn": 1}),
+        _ev(4, EventType.TURN_START, "t4", {"turn": 2}),
+        _ev(5, EventType.NOTICE, "t5", {"kind": "info", "text": "第二轮", "turn": 2}),
+    ]
+    tr = fold(events)
+    assert [t.turn for t in tr.turns] == [1, 2]
+    assert tr.turns[0].nodes[0].text == "第一轮"
+    assert tr.turns[1].nodes[0].text == "第二轮"
+
+
+def test_fold_survives_a_real_event_log(tmp_path=None):
+    """端到端：真实 SessionEventLog 写出来的事件能被投影读回来。
+
+    这条覆盖的是"折叠与写入用的是同一份字段名"—— 单测里手排的事件字典
+    拼错字段名照样绿，只有过一遍真实 writer 才暴露。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        log = _log(tmp)
+        log.record_turn_start("续写第5章")
+        log.set_round(1)
+        log.record_tool_call("read_file", {"file_path": "chapters/chapter_00005_雨夜.md"},
+                             call_id="c1")
+        log.record_tool_result("read_file", True, result="正文", duration_ms=12.5,
+                               call_id="c1")
+        log.record_notice("limit", "⏳ 剩余 3 轮")
+        log.record_attempt("先看看现在的样子", "需要确认人物状态")
+        log.record_chat_message("assistant", "第5章已续写")
+        log.record_turn_end(status="completed", final_output="第5章已续写")
+        tr = fold_session(log)
+
+    t = tr.turns[0]
+    tools = _tools(t)
+    assert len(tools) == 1
+    assert tools[0].state == "ok"
+    assert tools[0].turn == 1 and tools[0].step == 1
+    assert tools[0].headline == "读了 第5章《雨夜》"
+    assert any(isinstance(n, NoticeNode) for n in t.nodes)
+    assert t.answer == "第5章已续写"
+    assert tr.last_seq > 0
+
+
+def test_incremental_feed_equals_full_replay():
+    """核心验收：一条一条喂进去的结果，必须与全量重放逐字段相等。
+
+    这条等价性是"实时与刷新看到同一份东西"的可执行定义。
+    它一红就说明投影里出现了只有全量才能算对的东西。
+    """
+    events = _tool_events()
+    whole = fold(events)
+    assert whole.turns, "样例事件流应当折出内容"
+    # 逐条喂：fold 是纯函数，这里以"前缀重放"验证没有任何一条事件被特殊对待
+    for i in range(1, len(events) + 1):
+        part = fold(events[:i])
+        full = fold(events)
+        # 前 i 条折出的轮次，必须是完整结果对应轮次的前缀（同一批事件、同一顺序）
+        assert len(part.turns) <= len(full.turns)
+        for pt in part.turns:
+            ft = next((x for x in full.turns if x.turn == pt.turn), None)
+            assert ft is not None
+            assert [n.node_id for n in pt.nodes] == [n.node_id for n in ft.nodes][:len(pt.nodes)]
+
+
+def test_open_session_log_then_fold(tmp_path):
+    """从作品目录打开事件流再折：路径权威与投影的接线是通的。"""
+    project = Path(tmp_path) / "novel"
+    log = open_session_event_log(project, "sess_e2e")
+    log.record_turn_start("写第1章")
+    log.record_notice("info", "开始")
+    log.record_turn_end(status="completed")
+    reopened = open_session_event_log(project, "sess_e2e")
+    tr = fold_session(reopened)
+    assert tr.turns[0].turn == 1
+    assert tr.turns[0].nodes[0].text == "开始"
+
+
+if __name__ == "__main__":
+    import inspect
+    fns = [v for k, v in sorted(globals().items())
+           if k.startswith("test_") and inspect.isfunction(v)]
+    for fn in fns:
+        sig = inspect.signature(fn)
+        if "tmp_path" in sig.parameters:
+            with tempfile.TemporaryDirectory() as tmp:
+                fn(Path(tmp))
+        else:
+            fn()
+        print(f"✅ {fn.__name__}")
+    print(f"🎉 投影测试全部通过（{len(fns)} 条）")

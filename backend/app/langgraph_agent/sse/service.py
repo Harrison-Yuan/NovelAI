@@ -81,15 +81,12 @@ async def push_content(
     actions: Optional[List[Dict[str, str]]] = None,
     session_id: Optional[str] = None,
     round: Optional[int] = None,
-    conclusion: Optional[str] = None,
 ):
     """
     推送正文内容流。
 
     最终回复文本（用户可见）通过此函数推送。
     工具调用信息通过 called_tools 内嵌，前端不主动展示但可用于触发副作用。
-    conclusion 为该轮阶段性结论（查了什么 → 结果 → 进展 → 下一步），
-    由 LLM 在 tool_calls 消息的 content 中输出，后端透传给前端展示。
     """
     event = SSEEventBuilder.content(
         content=content,
@@ -99,7 +96,6 @@ async def push_content(
         actions=actions,
         session_id=session_id,
         round=round,
-        conclusion=conclusion,
     )
     await _push(event)
 

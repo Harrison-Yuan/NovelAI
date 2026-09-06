@@ -41,7 +41,6 @@ export interface ContentEvent {
   is_streaming: boolean
   is_final: boolean
   called_tools?: Array<Record<string, any>>  // 内嵌的工具调用信息（不主动展示）
-  conclusion?: string                        // 该轮阶段性结论（查了什么→结果→进展→下一步）
   /**
    * 副作用。type：
    * - chapter_saved：正文已落盘，刷章节列表

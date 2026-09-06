@@ -6,15 +6,17 @@
  *
  * 按轮次组织（对齐 Trae/Claude Code Think-Act 节奏）：
  * - round > 0 时标题显示「第 N 轮思考」
- * - 每轮底部展示「阶段性结论」：优先展示 LLM 输出的结论（查了什么 → 得到什么
- *   → 进展到哪 → 下一步做什么）；未输出结论时兜底展示该轮工具动作 + 结果摘要；
- *   两者皆无（纯思考轮）则不展示，避免"本轮思考完成"这类无信息占位。
+ * - 每轮底部展示该轮的工具动作 + 结果摘要；没有动作（纯思考轮）则不展示，
+ *   避免"本轮思考完成"这类无信息占位。
+ *   （这里曾优先展示 LLM 按 prompt 产出的「阶段性结论」，整条链路已删：
+ *    它转述的正是下面这些动作与结果，而后端从 tool/call + tool/result 就知道，
+ *    实测模型只有 33.9% 的轮次真的写了它。见 docs/transcript-projection.md §4.2）
  * - 该轮阶段回复（reply）由外层直接渲染在卡片下方（可见正文），不折叠
  *
  * 呈现策略（对齐 deepseek-harness 的 ReasoningRow）：
  * - 默认折叠，且**不因流式生成而自动展开**。原始思维链（reasoning_content）是给模型
  *   自己用的草稿，不是交付物；默认视图只给一行重点，全文由用户主动展开承担。
- * - 折叠行摘要优先级：LLM 的【阶段结论】→ 思考文本单行（生成中取末行＝此刻在想什么，
+ * - 折叠行摘要优先级：思考文本单行（生成中取末行＝此刻在想什么，
  *   结束后取首行＝这段思考的起点）→ 该轮工具动作名。
  * - 展开体不设高度上限：主动展开即主动阅读全文，加滚动条只会把重点藏得更深。
  * - isStreaming 语义是「本轮是否为流式尾部」（对齐 harness 的 running props），
@@ -47,7 +49,6 @@ interface ThoughtBlockProps {
   text: string
   isStreaming: boolean // 本轮是否为流式尾部，非整条消息的流式状态
   round?: number
-  conclusion?: string // 该轮阶段性结论（LLM 输出）
   actions?: ThoughtStepAction[]
   isLastStep?: boolean
 }
@@ -56,7 +57,6 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
   text,
   isStreaming,
   round,
-  conclusion,
   actions,
   isLastStep,
 }) => {
@@ -64,22 +64,18 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
   // 🔥 不设"流式即自动展开"的副作用（对齐 harness：expanded 初值 false，无任何自动展开）。
   // 自动展开等于把模型草稿摊到用户脸上——思维链天然冗长无重点，用户要的是那一行结论。
 
-  const hasConclusion = !!(conclusion && conclusion.trim())
   const hasActions = !!(actions && actions.length > 0)
-  // 🔥 该轮有实质阶段性结论（LLM 结论或工具动作）才展示；纯思考轮不显示占位
-  const showPhase = hasConclusion || hasActions
+  // 🔥 该轮有工具动作才展示；纯思考轮不显示占位
+  const showPhase = hasActions
   const hasContent = !!(text || showPhase)
   if (!hasContent && !isStreaming) return null
 
   const title = round ? `第 ${round} 轮思考` : '思考过程'
 
-  // 🔥 折叠行摘要三级优先：阶段结论（模型按 prompt 产出的重点）→ 思考单行
-  //（生成中取末行、结束取首行）→ 工具动作名。前两级互斥于"没有重点可看"的占位。
+  // 🔥 折叠行摘要两级：思考单行（生成中取末行、结束取首行）→ 工具动作名。
   const thoughtLine = text ? (isStreaming ? latestLine(text) : firstLine(text)) : ''
-  const foldedSummary = hasConclusion
-    ? conclusion!.trim()
-    : thoughtLine || (hasActions ? actions!.map((a) => a.name).join(' · ') : '')
-  const foldedLabel = hasConclusion ? '阶段性结论' : thoughtLine ? '思路' : '本轮动作'
+  const foldedSummary = thoughtLine || (hasActions ? actions!.map((a) => a.name).join(' · ') : '')
+  const foldedLabel = thoughtLine ? '思路' : '本轮动作'
 
   return (
     <div className="border border-purple-200/50 dark:border-purple-800/50 rounded-lg overflow-hidden">
@@ -113,31 +109,23 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
             <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-purple-400 rounded-sm animate-pulse align-middle" />
           )}
 
-          {/* 🔥 阶段性结论：LLM 结论优先，工具动作+结果兜底 */}
+          {/* 🔥 本轮做了什么：工具动作 + 结果摘要（后端从事件流折出来，不由模型复述） */}
           {showPhase && (
             <div className="border-t border-purple-200/50 dark:border-purple-700/50 pt-1.5 mt-1.5 space-y-1">
               <div className="text-[11px] font-semibold text-purple-500 dark:text-purple-400 tracking-wide">
-                阶段性结论
+                本轮动作
               </div>
-              {hasConclusion ? (
-                <div className="text-purple-400/80 break-words">{conclusion!.trim()}</div>
-              ) : (
-                <>
-                  {actions!.map((a, i) => (
-                    <div key={i} className="flex items-start gap-1">
-                      <span className="text-purple-500 dark:text-purple-400 font-medium shrink-0">
-                        → {a.name}
-                      </span>
-                      {a.summary && (
-                        <span className="text-purple-400/80 break-words">{a.summary}</span>
-                      )}
-                    </div>
-                  ))}
-                  <div className="text-[11px] text-purple-400/70 pt-0.5">
-                    {isLastStep ? '任务完成' : `已完成 ${actions!.length} 项操作`}
-                  </div>
-                </>
-              )}
+              {actions!.map((a, i) => (
+                <div key={i} className="flex items-start gap-1">
+                  <span className="text-purple-500 dark:text-purple-400 font-medium shrink-0">
+                    → {a.name}
+                  </span>
+                  {a.summary && <span className="text-purple-400/80 break-words">{a.summary}</span>}
+                </div>
+              ))}
+              <div className="text-[11px] text-purple-400/70 pt-0.5">
+                {isLastStep ? '任务完成' : `已完成 ${actions!.length} 项操作`}
+              </div>
             </div>
           )}
         </div>

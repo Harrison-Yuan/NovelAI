@@ -491,27 +491,6 @@ def _build_tool_reflection(tool_name: str, error_text: str) -> str:
     )
 
 
-def _extract_phase_conclusion(content: str) -> str:
-    """从 LLM 的 tool_calls 消息 content 中提取该轮【阶段结论】
-
-    格式约定（见 agent_system prompt [输出] 段）：
-        【阶段结论】查询了什么数据；得到什么结果；当前进展；下一步动作。
-
-    只认最后的标记段；无标记返回空串（前端改用工具动作+结果兜底展示，
-    避免出现"本轮思考完成"这类无信息占位）。
-    """
-    if not content:
-        return ""
-    marker = "阶段结论"
-    pos = content.rfind(marker)
-    if pos < 0:
-        return ""
-    tail = content[pos + len(marker):]
-    # 去掉【】与冒号等装饰符
-    tail = tail.lstrip("【】:：。 ").strip()
-    return tail
-
-
 def _is_substantive(text: str) -> bool:
     """🔥 判断 assistant 消息是否有实质性内容，过滤中间态过渡性噪声
 
@@ -1108,17 +1087,18 @@ async def agent_node(state: AgentState, runtime,
                     "function": {"name": tc.name, "arguments": args_str},
                 })
             assistant_content = response.content or ""
-            # 🔥 该轮阶段性结论：LLM 在 tool_calls 消息 content 中按【阶段结论】标记输出
-            # （查询了什么 → 得到什么结果 → 进展到哪 → 下一步做什么）
-            round_conclusion = _extract_phase_conclusion(assistant_content)
-            if round_conclusion:
-                logger.info(f"📌 阶段结论(round {round_num + 1}): {round_conclusion[:80]}")
+            reasoning_content = getattr(response, "reasoning_content", "") or ""
             # 🔥 原子化配对：assistant 声明 tool_calls（含 reasoning_content 回传）
             store.append_assistant_tool_round(
                 assistant_content,
                 tool_calls_for_api,
-                getattr(response, "reasoning_content", "") or "",
+                reasoning_content,
             )
+            # 🔥 本轮"说了什么 + 想了什么"进事件流（过程正文的事实源）。
+            # 以前这些字只活在 assistant/message 的 reasoning_steps 副块里，
+            # 与 tool/* 事件描述同一轮却各写一次 —— 那份不一致就是 §2.1 的病根。
+            if event_log:
+                event_log.record_attempt(assistant_content, reasoning_content)
 
             # 🔥 2026 最短路径：同轮工具并行执行（asyncio.gather 减少总延迟）
             parallel_tasks = []  # (index, tool_name, tool_args, tc_id)
@@ -1156,7 +1136,7 @@ async def agent_node(state: AgentState, runtime,
                 # DeepSeek 要求 assistant(tool_calls) 块后必须紧跟其全部 tool 响应，
                 # 中间插入其他角色消息会破坏配对，导致下一轮 400。
                 round_injections: List[Any] = []
-                # 🔥 本轮执行的工具（阶段结论）：每轮结束即时推送，归属本轮思考步骤
+                # 🔥 本轮执行的工具清单：每轮结束即时推送，归属本轮思考步骤
                 round_called_tools: List[Dict[str, Any]] = []
 
                 # 按序处理结果（推 log + 追加到 messages）
@@ -1266,7 +1246,7 @@ async def agent_node(state: AgentState, runtime,
                         "content_preview": content_preview,
                     })
                     tool_calls_made += 1
-                    # 🔥 本轮工具即时收集（阶段结论按轮推送，不再攒到 run 结束）
+                    # 🔥 本轮工具即时收集（按轮推送，不攒到 run 结束）
                     round_called_tools.append({
                         "name": tool_name,
                         "args": {k: v for k, v in tool_args.items()
@@ -1279,13 +1259,14 @@ async def agent_node(state: AgentState, runtime,
             if round_injections:
                 store.extend(round_injections)
 
-            # 🔥 补发本轮 called_tools + 阶段性结论：归属本轮思考步骤（前端 ThoughtBlock 展示）
+            # 🔥 补发本轮 called_tools：归属本轮思考步骤（前端 ThoughtBlock 展示）。
+            # 这份"把工具清单塞进 content 事件"的搬运将在投影切换那一笔里删掉 ——
+            # tool/call + tool/result 已经是事实源，done 车道由投影从它们折出。
             if round_called_tools:
                 await push_content(
                     "", is_streaming=False,
                     called_tools=round_called_tools,
                     round=round_num + 1,
-                    conclusion=round_conclusion or None,
                 )
                 # 🔥 只要有工具成功执行就算"可见进展" → 重置无进展计数。
                 # 语义是"连续无进展"，不是"整个任务只允许失败 2 次"；
@@ -1362,7 +1343,7 @@ async def agent_node(state: AgentState, runtime,
         # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         store.append({"role": "assistant", "content": clean_text})
-        # 🔥 called_tools 已按轮即时推送（阶段结论归属各轮），此处不再攒批补发
+        # 🔥 called_tools 已按轮即时推送，此处不再攒批补发
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")

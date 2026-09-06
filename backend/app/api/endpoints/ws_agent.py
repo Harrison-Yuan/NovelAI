@@ -266,22 +266,22 @@ async def sse_event_generator(
                             collected_events["content_by_round"].get(step_round, "") + content_chunk
                         )
 
-                    # 🔥 收集该轮工具调用（阶段性结论：思考后做了什么动作）+ LLM 输出的阶段结论
+                    # 🔥 收集该轮工具调用（思考后做了什么动作）
                     called_tools = event_data.get("called_tools")
-                    conclusion = event_data.get("conclusion")
-                    if called_tools or conclusion:
+                    if called_tools:
                         step_round = event_data.get("round") or 1
                         step = collected_events["reasoning_steps"].setdefault(
                             step_round, {"round": step_round, "thought": "", "actions": []}
                         )
-                        if called_tools:
-                            step["actions"].extend(
-                                {"name": ct.get("name"), "summary": ct.get("summary")}
-                                for ct in called_tools if ct.get("name")
-                            )
-                        # 🔥 阶段结论（查了什么→结果→进展→下一步）：仅取首个非空值
-                        if conclusion and not step.get("conclusion"):
-                            step["conclusion"] = conclusion
+                        step["actions"].extend(
+                            {"name": ct.get("name"), "summary": ct.get("summary")}
+                            for ct in called_tools if ct.get("name")
+                        )
+                        # 这里曾有第二段：把模型按【阶段结论】标记输出的散文
+                        # "仅取首个非空值"存进 step["conclusion"]。整条链路已删 ——
+                        # 它转述的是后端从 tool/call + tool/result 就知道的东西，
+                        # 而"仅取首个"意味着同一轮多次汇报时后面的**静默丢弃**。
+                        # 理由见 docs/transcript-projection.md §4.2。
                 elif event_type == 'thought' and event_data:
                     # 🔥 推理过程独立通道：收集进 logs（不混入 content 历史，避免污染下一轮上下文）
                     thought_text = event_data.get("content", "")

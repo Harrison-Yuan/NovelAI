@@ -598,13 +598,29 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 |---|---|---|
 | 1 | `tool/call` 移到派发时刻 + `execute()` 收口埋点（P5/P13）；`call_id` 贯穿 `agent_node → tool_runner → registry`；轮次坐标由事件流自持 | ✅ |
 | 2 | `notice` 一等事件 + `push_notice`（落盘与出流在同一次调用里）替掉 15 处 roundless `push_content`；`push_error` 改走 notice(kind=error)（P3/P8） | ✅ |
-| 3 | `transcript.py` 投影权威 + `fold()`；`assistant/attempt`；删 `collected_events` 折叠；SSE 改事件本体；前端 merge-only；删【阶段结论】链路；激活 goal 车道 | ⬜ |
+| 3 | `presentation` 领域语言（27 个工具全覆盖 + 漏登记必红）；`assistant/attempt` 事件 + `record_attempt`；**`transcript.py` 投影权威**（`fold` / 节点类型 / diagnostics）；`GET /sessions/{id}/transcript`；**整条【阶段结论】链路删除**（含提示词那段格式约定） | ✅ |
+| 4 | 删 `collected_events` 折叠 + `reasoning_steps`/`logs` 落盘；SSE 改推投影节点；前端 merge-only；激活 goal 车道 | ⬜ |
 
-**步 2 留下的一个已知空窗**（步 3 关闭）：notice 现在只进事件流，不再被
+**步 3 相对规格的一处偏离**：`presentation` 落在**一张中心表**
+（[app/tools/presentation.py](../backend/app/tools/presentation.py)）而不是 27 个工具各自实现方法。
+三条理由：措辞必须并排看才一致（"读了/改了/找了/自检了"这套动词散到 27 个文件一定长成三种说法）；
+它是纯函数（只吃 args + 结果，不碰磁盘），能脱开运行环境单测；
+而"集中表会漏登记新工具"这个唯一失效方式，由
+`test_every_registered_tool_has_a_presentation` 变成会红的东西 —— 比"每人自觉在自己的文件里加"更强，
+因为分散写的漏登记是**静默**降级成通用卡，没人会知道。
+
+**`kind` 记主题不记语气**（notice 与 presentation 两处同一条规则）：
+语气能从主题派生，主题不能从语气反推。
+
+**步 2 留下的一个已知空窗**（**步 4 关闭**）：notice 现在只进事件流，不再被
 `ws_agent.collected_events` 折进 `reasoning_steps`，所以**刷新后的历史暂时看不到
 系统提示**。这不算回归 —— 以前它们被折进第 1 轮正文开头，那正是 P3 这个 bug
-本身；"看得见但顺序是反的"不值得当兼容包袱背着。步 3 的投影从事件流读，
+本身，"看得见但顺序是反的"不值得当兼容包袱背着。步 4 让历史改读 `/transcript`，
 刷新前后才可能是同一份东西。
+
+同一条空窗也适用于 `assistant/attempt`：它已经在写，但历史回放还没读它
+（`reasoning_steps` 仍在写、仍是 UI 的数据来源）。**步 4 是切换，不是新增**，
+所以中间这几笔提交里 UI 的过程展示走的是旧通路 —— 分支未到可运行状态。
 
 **步 1 相对规格的两处偏离**（都是实现时才看见的）：
 

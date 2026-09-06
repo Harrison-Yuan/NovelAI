@@ -1,0 +1,316 @@
+"""工具调用的领域语言（docs/transcript-projection.md §4.3）
+
+UI 输出 `→ read_file chapter_00005_雨夜.md` 是**工具语言**；作者要读的是**作品语言**：
+「读了第5章《雨夜》」。本模块把一次工具调用翻译成一句话 + 一个动作意图，
+供 `done` 车道渲染。
+
+为什么是一张中心表而不是 27 个工具各自实现一个方法：
+1. 措辞必须并排看才一致（"读了 / 改了 / 找了 / 自检了" 这套动词），分散到 27 个文件
+   里一定会长成三种说法；
+2. 表是纯函数（只吃 args + 结果，不碰磁盘），能脱开运行环境单测；
+3. "有没有漏"由 `test_tool_presentation.py` 钉住 —— 注册表里每个工具都必须在表里，
+   新增工具没写句子就红。集中表的静默漏项风险正是靠这条测试消掉的。
+
+kind 是**动作意图**不是工具名：前端按 kind 决定图标与展开方式，按工具名决定不了任何事。
+`plan` 类（goal 三件套）不进 `done` 车道 —— 它是 `next` 车道的内容，见 §6.5。
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Optional, Tuple
+
+# 动作意图（借 harness ToolCallKind 的分法，收敛成本项目用得上的 7 档）
+KIND_READ = "read"        # 读作品内的东西
+KIND_SEARCH = "search"    # 在全书找东西
+KIND_EDIT = "edit"        # 改动了作品（作者最该看清的一档）
+KIND_FETCH = "fetch"      # 取站外资料
+KIND_CHECK = "check"      # 自检 / 分析，不改盘
+KIND_PLAN = "plan"        # 目标变更 → 汇入 next 车道
+KIND_OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Presentation:
+    """一次工具调用面向作者的呈现"""
+    kind: str
+    headline: str
+    # 命中的作品对象（章节 id / 文件相对路径），供"点了能跳过去"
+    locations: Tuple[str, ...] = ()
+    # 命中数与总数：count 是"这一条讲了多少"，total 是"实际有多少"。
+    # 两者不等即局部呈现，UI 必须说出来，不得把局部画成全部（P11）。
+    count: Optional[int] = None
+    total: Optional[int] = None
+
+
+# ── 入参侧的小工具（纯字符串，不碰磁盘） ──
+
+_CHAPTER_FILE = re.compile(r"chapter_(\d{5})_(.+?)\.md$")
+
+
+def chapter_from_path(path: Any) -> Optional[Tuple[int, str]]:
+    """从 `chapters/chapter_00005_雨夜.md` 解析出 (5, "雨夜")；解析不出返回 None。
+
+    只吃文件名，不查索引：呈现层不该为了写一句话去读盘 —— 那会让 fold 的
+    每一次调用都带上磁盘 I/O，而它是要在每帧增量里跑的。
+    文件名不合规范时退回原始路径，宁可土一点，也不猜一个错的章号。
+    """
+    if not isinstance(path, str):
+        return None
+    m = _CHAPTER_FILE.search(path)
+    if not m:
+        return None
+    return int(m.group(1)), m.group(2)
+
+
+def _subject(args: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
+    """把一次调用指向的**作品对象**说成中文短语，并给出可跳转的位置。
+
+    依次认 `file_path` / `chapter_id` / `chapter_no` / `path`。
+    返回的短语要么是"第5章《雨夜》"，要么退回文件名 —— 后者说明文件名不合规范，
+    宁缺不造：猜错章号比显示文件名糟糕得多。
+    """
+    locs: Tuple[str, ...] = ()
+
+    label = _subject_from_chapter_no(args.get("chapter_no"))
+    if label:
+        return label, locs
+
+    for key in ("file_path", "chapter_id", "path"):
+        raw = args.get(key)
+        if not raw:
+            continue
+        parsed = chapter_from_path(raw)
+        if parsed:
+            no, title = parsed
+            return f"第{no}章《{title}》", (str(raw),)
+        if key == "chapter_id":
+            return f"章节 {raw}", (str(raw),)
+        return f"`{raw}`", (str(raw),)
+    return "（未指明对象）", locs
+
+
+def _subject_from_chapter_no(no: Any) -> Optional[str]:
+    """只有章号没有标题时的说法：宁可写"第5章"也不编标题。"""
+    if isinstance(no, int):
+        return f"第{no}章"
+    return None
+
+
+def _result_data(result: Any) -> Dict[str, Any]:
+    data = getattr(result, "data", None)
+    return data if isinstance(data, dict) else {}
+
+
+def _count_pairs(args: Dict[str, Any], result: Any) -> Tuple[Optional[int], Optional[int]]:
+    """(呈现条数, 工具申报的总数)。取不到就都是 None —— 不猜。
+
+    两个数分开是有原因的：grep 的 data 里有 `count`（命中总数）也有 `matches`
+    （受 max_matches 限制的实际返回条数），只报一个就等于把"局部"画成"全部"（P11）。
+    工具没申报总数时两者相等，那是"我不知道还有更多"，不是"我保证没有更多"。
+    """
+    data = _result_data(result)
+    listed = None
+    for key in ("matches", "results", "chapters", "items"):
+        val = data.get(key)
+        if isinstance(val, list):
+            listed = len(val)
+            break
+
+    def _int(key: str) -> Optional[int]:
+        val = data.get(key)
+        return val if isinstance(val, int) else None
+
+    if listed is None:
+        declared = _int("total") if _int("total") is not None else _int("count")
+        return declared, declared
+    declared = _int("total")
+    total = declared if declared is not None and declared >= listed else listed
+    return listed, total
+
+
+def _q(text: Any) -> str:
+    """把用户/模型给的字词包成「」并截断，防止一句话被超长 query 撑爆。"""
+    s = str(text or "").strip().replace("\n", " ")
+    if not s:
+        return "（空）"
+    return f"「{s[:40]}{'…' if len(s) > 40 else ''}」"
+
+
+# ── 每个工具一句 ──
+
+def _read_file(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_READ, f"读了 {what}", locs)
+
+
+def _read_story_state(args, result):
+    return Presentation(KIND_READ, "读了故事状态与人物关系")
+
+
+def _read_goal(args, result):
+    return Presentation(KIND_PLAN, "回看了当前目标")
+
+
+def _read_version_diff(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_READ, f"比对了 {what} 的历史版本差异", locs)
+
+
+def _query_job(args, result):
+    return Presentation(KIND_READ, "查了后台任务的进度")
+
+
+def _grep(args, result):
+    count, total = _count_pairs(args, result)
+    suffix = f"，命中 {count} 处" if count is not None else ""
+    return Presentation(KIND_SEARCH, f"在全书搜了 {_q(args.get('pattern'))}{suffix}",
+                        count=count, total=total)
+
+
+def _glob(args, result):
+    count, total = _count_pairs(args, result)
+    suffix = f"，找到 {count} 个" if count is not None else ""
+    return Presentation(KIND_SEARCH, f"按 {_q(args.get('pattern'))} 找文件{suffix}",
+                        count=count, total=total)
+
+
+def _search_chapters(args, result):
+    count, total = _count_pairs(args, result)
+    suffix = f"，命中 {count} 处" if count is not None else ""
+    return Presentation(KIND_SEARCH, f"在正文里检索了 {_q(args.get('query'))}{suffix}",
+                        count=count, total=total)
+
+
+def _web_search(args, result):
+    count, total = _count_pairs(args, result)
+    suffix = f"，拿到 {count} 条" if count is not None else ""
+    return Presentation(KIND_FETCH, f"上网搜了 {_q(args.get('query'))}{suffix}",
+                        count=count, total=total)
+
+
+def _web_fetch(args, result):
+    url = str(args.get("url") or "")
+    host = re.sub(r"^https?://", "", url).split("/")[0]
+    return Presentation(KIND_FETCH, f"抓取了 {host or '外部页面'}")
+
+
+def _scan_market(args, result):
+    return Presentation(KIND_FETCH, "扫了站外同类作品的数据")
+
+
+def _write_file(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_EDIT, f"写了 {what}", locs)
+
+
+def _edit_file(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_EDIT, f"改了 {what}", locs)
+
+
+def _json_edit(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_EDIT, f"改了 {what} 的结构化字段", locs)
+
+
+def _create_chapter(args, result):
+    title = str(args.get("title") or "").strip()
+    return Presentation(KIND_EDIT, f"新建了章节《{title}》" if title else "新建了一个章节")
+
+
+def _update_story_state(args, result):
+    return Presentation(KIND_EDIT, "更新了故事状态")
+
+
+def _deslop(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_CHECK, f"自检了 {what} 的水位", locs)
+
+
+def _index_status(args, result):
+    return Presentation(KIND_CHECK, "查了索引的覆盖情况")
+
+
+def _analyze_structure(args, result):
+    return Presentation(KIND_CHECK, "分析了章节结构与节奏")
+
+
+def _extract_l1(args, result):
+    what, locs = _subject(args)
+    return Presentation(KIND_CHECK, f"抽取了 {what} 的一级索引", locs)
+
+
+def _reverse_import(args, result):
+    return Presentation(KIND_CHECK, "把已有正文反向导入索引")
+
+
+def _write_short_story(args, result):
+    return Presentation(KIND_CHECK, "生成了一篇样章草稿")
+
+
+def _goal_change(args, result):
+    return Presentation(KIND_PLAN, "更新了下一步计划")
+
+
+def _sequential_thinking(args, result):
+    n = args.get("thought_number")
+    tail = f"（第 {n} 步）" if isinstance(n, int) else ""
+    return Presentation(KIND_OTHER, f"往下想了一步{tail}")
+
+
+def _submit_job(args, result):
+    return Presentation(KIND_OTHER, f"派了个后台任务：{args.get('job_type') or '未命名'}")
+
+
+def _task_done(args, result):
+    return Presentation(KIND_OTHER, "声明本轮任务完成")
+
+
+#: 工具名 → 呈现函数。**注册表里的每个工具都必须在这里出现**，
+#: 由 tests/test_tool_presentation.py 守住（漏一个就红）。
+PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
+    "read_file": _read_file,
+    "read_story_state": _read_story_state,
+    "read_goal": _read_goal,
+    "read_chapter_version_diff": _read_version_diff,
+    "query_job": _query_job,
+    "grep": _grep,
+    "glob": _glob,
+    "search_chapters": _search_chapters,
+    "web_search": _web_search,
+    "web_fetch": _web_fetch,
+    "scan_market": _scan_market,
+    "write_file": _write_file,
+    "edit_file": _edit_file,
+    "json_edit": _json_edit,
+    "create_chapter": _create_chapter,
+    "update_story_state": _update_story_state,
+    "deslop_chapter": _deslop,
+    "index_status": _index_status,
+    "analyze_structure": _analyze_structure,
+    "extract_chapter_l1": _extract_l1,
+    "reverse_import": _reverse_import,
+    "write_short_story": _write_short_story,
+    "create_goal": _goal_change,
+    "update_goal": _goal_change,
+    "sequential_thinking": _sequential_thinking,
+    "submit_job": _submit_job,
+    "task_done": _task_done,
+}
+
+
+def present(tool_name: str, args: Optional[Dict[str, Any]], result: Any = None) -> Presentation:
+    """把一次工具调用翻译成作者看得懂的话。
+
+    未登记的工具**不静默兜底成 other**：抛不出来（呈现不能拖垮主流程），
+    但会把工具名如实写在句子里，让"漏登记"在 UI 上就看得见 ——
+    测试负责在 CI 里拦住它，这条负责在漏网时不让作者对着空白猜。
+    """
+    fn = PRESENTATIONS.get(tool_name)
+    if fn is None:
+        return Presentation(KIND_OTHER, f"调用了 {tool_name}")
+    try:
+        return fn(args or {}, result)
+    except Exception:  # 呈现失败绝不影响事实：退回工具名本身
+        return Presentation(KIND_OTHER, f"调用了 {tool_name}")

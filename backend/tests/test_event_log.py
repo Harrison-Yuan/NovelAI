@@ -525,6 +525,31 @@ def test_repair_closes_every_unpaired_call():
         assert len(again) == len(events)
 
 
+def test_attempt_declares_its_own_truncation():
+    """过程正文超阈值时必须申报截了多少 —— 投影不能把裁过的东西画成全文。
+
+    这一条同时钉住"不设闸"的反面：thinking 模式下单轮 reasoning 可达数万字符，
+    没有闸门就是每轮膨胀几十 KB；有了闸门但不申报，就是作者看到半句话还以为是全部。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        log = SessionEventLog(Path(tmp) / "events" / "sess_att.jsonl", "sess_att")
+        log.record_turn_start("续写")
+        log.set_round(2)
+        log.record_attempt(text="甲" * 9000, reasoning="短")
+        events = log.read_all()
+        history = log.conversation_history()
+    data = events[-1]["data"]
+
+    assert data["text_truncated"] is True
+    assert data["total_text_chars"] == 9000
+    assert len(data["text"]) < 9000
+    assert data["reasoning_truncated"] is False
+    assert data["turn"] == 1 and data["step"] == 2
+    # 事件类型不是 assistant/message：过程正文绝不能进跨轮上下文（conversation 只认那两种）
+    assert events[-1]["type"] == EventType.ASSISTANT_ATTEMPT
+    assert history == [], "attempt 混进模型上下文就等于把每轮碎语喂回模型"
+
+
 def test_append_does_not_lose_old_events():
     """append-only：重复写入不覆盖旧事件"""
 
@@ -565,6 +590,7 @@ if __name__ == "__main__":
         test_concurrent_tools_pair_by_call_id,
         test_tool_events_carry_turn_and_round,
         test_repair_closes_every_unpaired_call,
+        test_attempt_declares_its_own_truncation,
         test_append_does_not_lose_old_events,
         test_open_session_event_log_creates_dir,
     ]

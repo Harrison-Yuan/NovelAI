@@ -61,6 +61,11 @@ class EventType:
     # 与 notices.py 的"外部环境变化通知"不是一回事：那个是给**模型**看的
     # 项目文件变化（项目级 jsonl + 消费游标），这个是给**作者**看的系统话术。
     NOTICE = "notice"
+    # 一轮里模型说的话与想的。以前这些字只活在 `assistant/message.reasoning_steps`
+    # 这个副块里（§2.1：同一份过程在同一个文件里被写两次的现场），
+    # 而 assistant/message 的正文才是模型上下文的事实源 —— 副块升格成正事件，
+    # 才谈得上"过程有唯一权威表示"。
+    ASSISTANT_ATTEMPT = "assistant/attempt"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -71,6 +76,10 @@ _LLM_REQUEST_MSG_MAX = 2000   # llm/request 单条消息最大记录长度
 _TOOL_RESULT_MAX = 4000       # tool/result 单条结果最大记录长度
 _FINAL_OUTPUT_MAX = 4000      # turn/end 最终输出最大记录长度
 _NOTICE_MAX = 500             # notice 单条最大长度（系统话术，超了就不是提示而是正文）
+# attempt 内联阈值。刻意与 _TOOL_RESULT_MAX 同量级：thinking 模式下单轮 reasoning
+# 可达数万字符（本仓实测一次 turn 的 completion 达 30991 token），不设闸就是
+# 每轮膨胀几十 KB。外置 blob（*_ref）等实测逼出来再加。
+_ATTEMPT_MAX = 8000
 
 
 def _clip(text: Any, limit: int) -> str:
@@ -322,6 +331,39 @@ class SessionEventLog:
         if reasoning:
             data["reasoning_chars"] = len(reasoning)
         return self.append(EventType.LLM_RESPONSE, data)
+
+    def record_attempt(
+        self,
+        text: str = "",
+        reasoning: str = "",
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+    ) -> int:
+        """记录这一轮模型**说了什么、想了什么**（过程正文的事实源）。
+
+        替代 `assistant/message.reasoning_steps` 副块里的 thought/reply 两份散文。
+        之所以值得单独成事件而不留在副块：副块与 tool/* 事件描述的是同一轮，
+        两边各写一次就必然对不上（§2.1）；而它又不是"交付给作者的答案"，
+        不能并进 assistant/message —— 那条是跨轮上下文的来源，混进去等于
+        把每轮的过渡碎语都喂回模型。
+
+        全文内联，超阈值裁并申报（`*_truncated` + `total_*_chars`）。
+        外置 blob（`*_ref`）等实测体积逼出来再加，不预先建第二套引用。
+        """
+        body = str(text or "")
+        think = str(reasoning or "")
+        clip_body = _clip(body, _ATTEMPT_MAX)
+        clip_think = _clip(think, _ATTEMPT_MAX)
+        return self.append(EventType.ASSISTANT_ATTEMPT, {
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
+            "text": clip_body,
+            "text_truncated": len(body) > _ATTEMPT_MAX,
+            "total_text_chars": len(body),
+            "reasoning": clip_think,
+            "reasoning_truncated": len(think) > _ATTEMPT_MAX,
+            "total_reasoning_chars": len(think),
+        })
 
     def record_notice(
         self,

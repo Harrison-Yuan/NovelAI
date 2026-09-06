@@ -58,7 +58,6 @@ export const AgentMessageCard: React.FC<AgentMessageCardProps> = ({ message }) =
                 <ThoughtBlock
                   round={step.round}
                   text={step.content}
-                  conclusion={step.conclusion}
                   actions={step.actions}
                   /* 🔥 「本轮是否为流式尾部」而非「整条消息是否在流式」：
                      传消息级标志会让已完成的早轮一起跳动、一起展开，

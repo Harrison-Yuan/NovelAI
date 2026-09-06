@@ -195,47 +195,38 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         })
       }
 
-      // 🔥 处理内嵌的 called_tools / conclusion（阶段性结论归属到对应思考步骤）
+      // 🔥 处理内嵌的 called_tools（该轮做了什么，归属到对应思考步骤）
       const ctList = contentEvent.called_tools
-      const conclusion = contentEvent.conclusion
-      if ((ctList && ctList.length > 0) || conclusion) {
+      if (ctList && ctList.length > 0) {
         setCurrentMessage(prev => {
           if (!prev) return prev  // prev 为 null 无法携带，跳过
           const round = contentEvent.round ?? 0
           const steps = [...(prev.thinkingSteps || [])]
-          const actions = ctList ? ctList.map(ct => ({
+          const actions = ctList.map(ct => ({
             name: String(ct.name || ''),
             summary: ct.summary ? String(ct.summary) : undefined,
-          })) : []
+          }))
           const idx = steps.findIndex(s => s.round === round)
           if (idx >= 0) {
             steps[idx] = {
               ...steps[idx],
-              ...(conclusion ? { conclusion } : {}),
-              ...(actions.length > 0
-                ? { actions: [...(steps[idx].actions || []), ...actions] }
-                : {}),
+              actions: [...(steps[idx].actions || []), ...actions],
             }
           } else {
-            const newStep: { round: number; content: string; conclusion?: string; actions?: typeof actions } = { round, content: '' }
-            if (conclusion) newStep.conclusion = conclusion
-            if (actions.length > 0) newStep.actions = actions
-            steps.push(newStep)
+            steps.push({ round, content: '', actions })
           }
           return {
             ...prev,
             thinkingSteps: steps,
-            called_tools: ctList
-              ? [
-                  ...(prev.called_tools || []),
-                  ...ctList.map(ct => ({
-                    name: String(ct.name || ''),
-                    args: (ct.args || {}) as Record<string, string>,
-                    success: Boolean(ct.success),
-                    summary: ct.summary ? String(ct.summary) : undefined,
-                  })),
-                ]
-              : prev.called_tools,
+            called_tools: [
+              ...(prev.called_tools || []),
+              ...ctList.map(ct => ({
+                name: String(ct.name || ''),
+                args: (ct.args || {}) as Record<string, string>,
+                success: Boolean(ct.success),
+                summary: ct.summary ? String(ct.summary) : undefined,
+              })),
+            ],
           }
         })
       }

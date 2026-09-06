@@ -66,12 +66,11 @@ export interface ChatHistoryMessage {
   internal_thoughts?: any[]
   stream_records?: any[]
 
-  // 🔥 按轮次组织的思考步骤（后端保存，每轮思考 + 阶段回复 + 该轮动作决策=阶段性结论）
+  // 🔥 按轮次组织的思考步骤（后端保存，每轮思考 + 阶段回复 + 该轮工具动作）
   reasoning_steps?: Array<{
     round: number
     thought: string
     reply?: string
-    conclusion?: string   // 该轮阶段性结论（查了什么→结果→进展→下一步）
     actions?: Array<{ name: string; summary?: string }>
   }>
 }

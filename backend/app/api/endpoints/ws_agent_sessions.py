@@ -6,6 +6,7 @@
 
 会话在事件流模型下由首次消息写入自动产生，因此不提供「创建空会话」端点。
 """
+from pathlib import Path
 from typing import Any, Dict
 import re
 
@@ -80,6 +81,51 @@ async def get_session_history(
         raise
     except Exception as e:
         logger.error(f"Get history error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/sessions/{session_id}/transcript")
+async def get_session_transcript(
+    session_id: str,
+    current_user: TokenUser = Depends(get_current_user),
+):
+    """会话过程投影 —— 作者看得见的一切，都从这里出去。
+
+    与 `/history` 的分工要说清，否则迟早会长出第二套呈现口径：
+    - `/history` = **对话事实源**（user/assistant 的 message），给跨轮上下文与"聊了什么"用；
+    - `/transcript` = **过程投影**（做了什么 / 正在做什么 / 下一步 / 结论），给 UI 用。
+    两者都从同一份事件流派生，但读的不是同一批事件，所以不会互相抄。
+
+    刻意**不提供 since_seq 增量参数**：投影是纯函数，回放永远给全量。
+    加一个"从某条开始折"的入口，就是给"部分正确"留一个合法形态 ——
+    而增量真正的来源是 SSE，它推的是同一个投影产出的节点。
+    """
+    from dataclasses import asdict
+
+    from app.langgraph_agent.event_log import open_session_event_log
+    from app.langgraph_agent.transcript import fold_session
+
+    try:
+        events_file = _session_events_file(session_id)
+        if not events_file.exists():
+            raise HTTPException(status_code=404, detail=f"会话不存在: {session_id}")
+
+        log = open_session_event_log(
+            Path(project_context.get_project_path()), session_id
+        )
+        transcript = fold_session(log)
+        return {
+            "session_id": session_id,
+            "last_seq": transcript.last_seq,
+            "turns": [asdict(t) for t in transcript.turns],
+            # 坏行 / 未配对 / 未知事件类型：随输出一等返回，前端要能画出"这里少一条"
+            "diagnostics": list(transcript.diagnostics),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get transcript error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -49,11 +49,11 @@ class SSEEvent(BaseModel):
         default=None, description="tool loop 轮次（1-based），thought 事件与 called_tools 借此归属到同一思考步骤"
     )
 
-    # 🔽 该轮阶段性结论：查了什么 → 得到什么 → 进展到哪 → 下一步做什么
-    # 由 LLM 在 tool_calls 消息的 content 中按【阶段结论】标记输出，后端透传
-    conclusion: Optional[str] = Field(
-        default=None, description="该轮阶段性结论（查询内容、结果、进展与下一步动作）"
-    )
+    # 注意：这里曾有 `conclusion` —— "该轮阶段性结论"，由模型在正文里按
+    # 【阶段结论】标记输出、后端 rfind 反解出来透传给前端。整条链路已删：
+    # 它在真实会话里只命中 33.9%（§1.0 实测），而它转述的内容
+    # （调了什么工具、结果如何）后端本来就知道（tool/call + tool/result）。
+    # "凡是后端已经知道的，绝不让模型转述"—— 转述必然造出第二套账。
 
     # 🔽 系统提示类别（仅 type="notice" 有值）—— 记"这件事是什么"，不记"多严重"
     kind: Optional[str] = Field(
@@ -105,7 +105,6 @@ class SSEEventBuilder:
         stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
         round: Optional[int] = None,
-        conclusion: Optional[str] = None,
     ) -> SSEEvent:
         """构建正文内容事件"""
         return SSEEvent(
@@ -118,7 +117,6 @@ class SSEEventBuilder:
             stats=stats or None,
             session_id=session_id,
             round=round,
-            conclusion=conclusion,
         )
 
     @staticmethod
