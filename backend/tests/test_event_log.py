@@ -708,6 +708,37 @@ def test_repair_closes_every_unpaired_call():
         assert len(again) == len(events)
 
 
+def test_reading_a_live_session_does_not_close_its_turn():
+    """读一条**还在写**的会话不许把那一轮关掉。
+
+    崩溃修复的判据是"末事件不是 turn/end"，而活轮次的末事件天然不是。
+    作者展开看子运行的实时过程、页面在跑着的时候刷新，走的都是这条读路径 ——
+    一次只读操作往事实源里写进 `turn/end(interrupted)` 与一串 `lost`，
+    而那些结论没有一件发生过，且这条流之后还要被同一个运行继续往下写。
+    """
+    from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+
+    with tempfile.TemporaryDirectory() as tmp:
+        project = Path(tmp) / "novel"
+        log = open_session_event_log(project, "sess_live")
+        log.record_turn_start("写一章")
+        log.record_tool_call("spawn_subagent", {"task": "写"}, call_id="c1")
+
+        mgr = get_cancellation_manager()
+        mgr.create_token("sess_live")
+        try:
+            seen = open_session_event_log(project, "sess_live")   # 别人来读这一条
+            types = [e["type"] for e in seen.read_all()]
+            assert EventType.TURN_END not in types, f"读一次就把活轮关了：{types}"
+            assert EventType.TOOL_RESULT not in types, "在跑的工具不该被合成成 lost"
+        finally:
+            mgr.cleanup("sess_live")
+
+        # 令牌一撤，它就退回"崩溃留下的孤儿流"那个身份：修复照做（幂等，可重放）
+        after = open_session_event_log(project, "sess_live").read_all()
+        assert [e["type"] for e in after].count(EventType.TURN_END) == 1
+
+
 def test_attempt_declares_its_own_truncation():
     """过程正文超阈值时必须申报截了多少 —— 投影不能把裁过的东西画成全文。
 

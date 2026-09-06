@@ -2,10 +2,11 @@
 
 真正干活的是 `langgraph_agent/subagent.py`（那边有 13 条），这里只管四件事：
 1. 缺前提时**如实失败**（不在运行内 / 没打开作品 / 血缘闸拒），而不是抛出去翻掉整轮；
-2. 成功与失败都回一份结构化 data（父侧引用节点要按字段读，不解析散文）；
+2. 一次委派在父侧那一格上留下的**是指针**（字段，不是散文），且**派发时刻**就在；
 3. 它在注册表里的身份（RUN + HIGH）意味着**不豁免**重复调用拦截 —— 这是有意的；
-4. 一次委落在父的事件流里恰好是 `tool/call` + `tool/result` **一对**（done 车道那一格），
-   而子的过程在它自己那条流里 —— 这是 §8"不需要新概念"在事实源层的形状。
+4. 一次委落在父的事件流里恰好是 `tool/call` + `tool/result` **一对**（done 车道那一格）
+   加**一条** `subagent/spawn`，而子的过程在它自己那条流里
+   —— 这是 §8"不需要新概念"在事实源层的形状。
 """
 import asyncio
 import importlib
@@ -52,6 +53,18 @@ class _ScriptedLLM:
 
 def _child_script():
     return [_resp("子的一轮成品正文。")]
+
+
+def _spawn_events(log):
+    return [e for e in log.iter_events() if e["type"] == EventType.SUBAGENT_SPAWN]
+
+
+def _child_session_of(log, call_id):
+    """从父的事件流里问："这次调用派生了哪条子会话？"（指针唯一的载体在这里）"""
+    for e in _spawn_events(log):
+        if e["data"].get("call_id") == call_id:
+            return e["data"]["child_session_id"]
+    raise AssertionError(f"父流里没有 {call_id} 的委派事件")
 
 
 def _execute(task="把第5章改成林念视角", call_id="call_spawn"):
@@ -149,13 +162,14 @@ def test_spawn_refuses_without_an_open_book(monkeypatch, clean_registry):
     assert result.error_code is ErrorCode.PROJECT_CLOSED
 
 
-def test_successful_delegation_returns_structured_data(monkeypatch, in_parent_run):
-    """成功：data 里是字段（父侧那一格按字段读），message 里是给模型看的结论。
+def test_successful_delegation_puts_a_pointer_on_the_cell(monkeypatch, in_parent_run):
+    """成功：message 里是给模型看的结论，父侧那一格上是指针（字段，不是散文）。
 
-    顺带钉住"一次委派在父的事实源里就是 done 车道的一格"：一条 call、一条 result，
-    没有第三条 —— 子的过程在它自己那条流里，父侧不重复记一遍。
+    顺带钉住两件事：
+    - 一次委派在父的**结果**事件上不带结构化载荷（指针另有载体，见下条）；
+    - 父的事件流里那次调用恰好是 `tool/call` + `tool/result` 一对（done 车道那一格），
+      子的过程在它自己那条流里 —— 这是 §8"不需要新概念"在事实源层的形状。
     """
-    from app.langgraph_agent.subagent import STATE_COMPLETED
     from app.tools.registry import get_tool_registry
 
     monkeypatch.setattr(an, "get_llm_provider", lambda model: _ScriptedLLM(_child_script()))
@@ -166,41 +180,114 @@ def test_successful_delegation_returns_structured_data(monkeypatch, in_parent_ru
 
     result, log = asyncio.run(in_parent_run(_call))
     assert result.success is True, result.error
-    data = result.data
-    assert set(data) == {"child_session_id", "delegation_depth", "state"}, (
-        "指针就这三格：子的 counts 与账活在子自己的投影里，抄过来就是第二个事实源"
+    assert result.data is None, (
+        "指针只在 subagent/spawn 那一条上；结果里再带一份就是第二个事实源"
     )
-    assert data["state"] == STATE_COMPLETED and data["delegation_depth"] == 1
-    assert data["child_session_id"].startswith("sess_tool_p_sub_")
     assert "子的一轮成品正文" in result.message
+    child = _child_session_of(log, "c1")
+    assert child.startswith("sess_tool_p_sub_")
 
     # §10.7 的正身：父侧那一格**按字段**解析得到子的会话 id（不靠正则结果文本）
     from app.langgraph_agent.transcript import ToolNode, fold_session, node_to_dict
 
     node = [n for n in fold_session(log).turns[-1].nodes if isinstance(n, ToolNode)][0]
-    assert node.delegation == data, f"委派指针没进投影：{node.delegation}"
-    assert node_to_dict(node)["delegation"]["child_session_id"] == data["child_session_id"]
-    # 重放路径的措辞：present() 只能从事件的**结构化那格**读到 state，
-    # 结果文本里并没有"completed"这个词可解析（父侧那一行与刚返回时说的是同一句话）
-    assert "做完了" in node.headline, f"折叠时那句话说不出来：{node.headline}"
+    assert node.delegation == {"child_session_id": child, "delegation_depth": 1}, (
+        f"委派指针没进投影，或抄了不该抄的字段：{node.delegation}"
+    )
+    assert node_to_dict(node)["delegation"]["child_session_id"] == child
+    # 措辞只说"派了谁去做什么"，成败由那一格的 state 说：present() 在刚返回与
+    # 重放两个时刻喂进来的东西不同，那句话却必须相同
+    assert node.headline == "另派了一个助手去做：「改成林念视角」", node.headline
+    assert node.state == "ok"
     assert "tokens" not in node.headline and "跑了" not in node.headline, (
         "父侧这一行不复述子的步数与钱 —— 那是展开后子那一格的内容"
     )
 
-    types = [e["type"] for e in log.read_all()]
+    events = log.read_all()
+    types = [e["type"] for e in events]
     pair = [t for t in types if t.startswith("tool/")]
     assert pair == [EventType.TOOL_CALL, EventType.TOOL_RESULT], (
         f"一次调用留下 {len(pair)} 条 tool 事件：过程又被记了一次"
     )
-    call = log.read_all()[types.index(EventType.TOOL_CALL)]["data"]
+    assert types.count(EventType.SUBAGENT_SPAWN) == 1, "一次委派只派生一条子会话"
+    call = events[types.index(EventType.TOOL_CALL)]["data"]
     assert call["call_id"] == "c1" and call["name"] == "spawn_subagent"
     assert call["arguments"]["task"] == "改成林念视角", "入参原样落盘，呈现层才有话可说"
+    assert "delegation" not in events[types.index(EventType.TOOL_RESULT)]["data"], (
+        "结果事件上不该再挂指针：那要等子跑完才有，而指针得在派发时就有"
+    )
 
     # 子的过程在它自己那条流里，且父会话一个字节都没混进去
-    child_file = log.path.parent / f"{data['child_session_id']}.jsonl"
+    child_file = log.path.parent / f"{child}.jsonl"
     assert child_file.exists()
     assert "子的一轮成品正文" in child_file.read_text(encoding="utf-8")
     assert "spawn_subagent" not in child_file.read_text(encoding="utf-8")
+
+
+def test_pointer_is_there_before_the_child_finishes(monkeypatch, tmp_path):
+    """派发即指针：子还在跑，父侧那一格就已经能跳到子的全过程。
+
+    这是 `subagent/spawn` 存在的全部理由。指针若骑在 `tool/result` 上，
+    这段最长可达一整章的时间里那一格只有一个跳动的点，作者无从知道
+    "下面还有一整条过程可看"，而那条过程此刻正在写。
+    """
+    from app.langgraph_agent.transcript import ToolNode, fold_session
+    from app.tools.loader import auto_load_tools
+    from app.tools.registry import get_tool_registry, reset_tool_registry
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class _BlockingLLM:
+        """子正在生成中途卡住：这时父那一格是 running，而委派事件已经落盘。"""
+
+        async def stream_chat_with_tools(self, messages=None, tools=None, result=None, **kw):
+            started.set()
+            await asyncio.wait_for(release.wait(), 30)
+            resp = _resp("子写完了的那段正文。")
+            if result is not None:
+                result.fill(resp)
+            yield "#content" + resp.content
+
+        async def chat(self, *args, **kw):
+            return SimpleNamespace(content="")
+
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _BlockingLLM())
+
+    async def _go():
+        async with AgentRunContext(session_id="sess_early", project_path=tmp_path) as rc:
+            log = rc.event_log
+            log.record_turn_start("派个子")
+            reset_tool_registry()
+            auto_load_tools()
+            try:
+                call = asyncio.ensure_future(get_tool_registry().execute(
+                    "spawn_subagent", {"task": "写一章"}, call_id="cE"))
+                await asyncio.wait_for(started.wait(), 30)
+                # 用上下文里那一份 log 折：另开一个句柄会跑崩溃修复，
+                # 而父此刻正在这轮中间（见 test_subagent_spawn 里同款钉子）
+                mid = [n for n in fold_session(log).turns[-1].nodes
+                       if isinstance(n, ToolNode)]
+                # 此刻父的流里：派发与委派都有，结果还没有 —— 这正是指针必须换载体的原因
+                live = [e["type"] for e in log.iter_events()]
+                release.set()
+                await call
+            finally:
+                reset_tool_registry()
+            tail = [n for n in fold_session(log).turns[-1].nodes if isinstance(n, ToolNode)]
+            return mid, tail, live
+
+    mid, tail, live = asyncio.run(_go())
+    assert [n.call_id for n in mid] == ["cE"]
+    assert mid[0].state == "running", "那一格还在跑（结果事件尚未落盘）"
+    assert mid[0].delegation and mid[0].delegation["child_session_id"], (
+        "子还没跑完，指针就已该在"
+    )
+    assert EventType.SUBAGENT_SPAWN in live and EventType.TOOL_RESULT not in live, (
+        f"指针比结果还晚到，或结果提前了：{live}"
+    )
+    assert tail[0].state == "ok"
+    assert tail[0].delegation == mid[0].delegation, "指针在结果到达后不该变样"
 
 
 def test_lineage_refusal_becomes_a_typed_error(monkeypatch, tmp_path):
@@ -236,12 +323,14 @@ def test_lineage_refusal_becomes_a_typed_error(monkeypatch, tmp_path):
     # 拒了也要在事实源里留痕：这一格是 error，不是"没发生过"
     types = [e["type"] for e in log.read_all() if e["type"].startswith("tool/")]
     assert types == [EventType.TOOL_CALL, EventType.TOOL_RESULT]
+    assert not _spawn_events(log), "血缘闸拒掉的委派没派生出任何子会话，就不该有那条事件"
     assert not list(log.path.parent.glob("sess_deep_sub_*")), "拒了就不该留下半截子会话"
 
 
 def test_timeout_maps_to_a_timeout_error_code(monkeypatch, in_parent_run):
     """超时用 TIMEOUT 码：作者与模型要分得清"它没做完"与"它做砸了"。"""
     import app.langgraph_agent.subagent as sa
+    from app.langgraph_agent.transcript import ToolNode, fold_session
     from app.tools.registry import get_tool_registry
 
     monkeypatch.setattr(an, "get_llm_provider",
@@ -258,9 +347,14 @@ def test_timeout_maps_to_a_timeout_error_code(monkeypatch, in_parent_run):
         return await get_tool_registry().execute(
             "spawn_subagent", {"task": "写很长"}, call_id="cT")
 
-    result, _ = asyncio.run(in_parent_run(_call))
+    result, log = asyncio.run(in_parent_run(_call))
     assert result.success is False and result.error_code is ErrorCode.TIMEOUT
-    assert result.data["state"] == "timeout"
+    assert "timeout" in result.error
+    assert result.data is None
+    # 子被砍断，可那一格仍然指得回它：作者点开看的是"它跑到哪儿停了"
+    cell = [n for n in fold_session(log).turns[-1].nodes if isinstance(n, ToolNode)][0]
+    assert cell.state == "error" and cell.error_code == "TIMEOUT"
+    assert cell.delegation["child_session_id"] == _child_session_of(log, "cT")
 
 
 def test_two_parallel_spawns_stay_separate_and_both_settle(monkeypatch, tmp_path):
@@ -318,9 +412,13 @@ def test_two_parallel_spawns_stay_separate_and_both_settle(monkeypatch, tmp_path
 
     results, log = asyncio.run(_run())
     assert all(r.success for r in results), [r.error for r in results]
-    a, b = results
-    assert a.data["child_session_id"] != b.data["child_session_id"], "两个子共用了同一条流"
     assert calls["n"] == 2, f"两个子应各发一次模型调用，实得 {calls['n']}"
+
+    # 两条委派事件各带自己的凭据。若 call_id 是从某个"最近一次调用"的全局位置捞的，
+    # 两个指针会指向同一条子会话，而看上去完全正常。
+    spawns = {e["data"]["call_id"]: e["data"]["child_session_id"] for e in _spawn_events(log)}
+    assert set(spawns) == {"cA", "cB"}, f"两次并发委派应各留一条事件：{spawns}"
+    assert spawns["cA"] != spawns["cB"], "两个子共用了同一条流"
 
     parent = get_token_tracker().get_stats("sess_par")
     assert parent.prompt_tokens == 4_000 and parent.completion_tokens == 400, (
@@ -330,33 +428,33 @@ def test_two_parallel_spawns_stay_separate_and_both_settle(monkeypatch, tmp_path
     cells = [n for n in fold_session(log).turns[-1].nodes if isinstance(n, ToolNode)]
     assert [c.call_id for c in cells] == ["cA", "cB"], "两格按派发顺序，各归各的 call_id"
     by_call = {c.call_id: c for c in cells}
-    assert by_call["cA"].delegation["child_session_id"] == a.data["child_session_id"]
-    assert by_call["cB"].delegation["child_session_id"] == b.data["child_session_id"]
+    assert by_call["cA"].delegation["child_session_id"] == spawns["cA"]
+    assert by_call["cB"].delegation["child_session_id"] == spawns["cB"]
     assert {c.state for c in cells} == {"ok"}
 
     # 两个子各自的过程里，只有自己的那份正文
-    for res, who in ((a, "A"), (b, "B")):
-        body = (log.path.parent / f"{res.data['child_session_id']}.jsonl").read_text("utf-8")
+    for cid, who in (("cA", "A"), ("cB", "B")):
+        body = (log.path.parent / f"{spawns[cid]}.jsonl").read_text(encoding="utf-8")
         assert f"角色 {who} 的稿子" in body
         assert f"角色 {'B' if who == 'A' else 'A'} 的稿子" not in body, "两个子写到同一条流里了"
 
 
 def test_presentation_says_delegation_not_a_job_and_never_crashes():
-    """措辞：派的是"一个人"，不是"一个任务"；没结果时也说得出这一格在干什么。"""
+    """措辞：派的是"一个人"，不是"一个任务"；成败不在句子里，在那一格的 state。"""
     running = present("spawn_subagent", {"task": "通读前十章找伏笔漏洞"}, None)
     assert running.kind == KIND_OTHER
     assert "助手" in running.headline and "通读前十章" in running.headline
     assert "任务" not in running.headline, "与 submit_job 的措辞必须分得开"
+    # 不替子复述步数与钱，也不猜结局：那些是**展开后**子那一格的内容
+    assert "步" not in running.headline and "tokens" not in running.headline
+    assert "做完" not in running.headline and "失败" not in running.headline, (
+        "措辞里写结局 = 第二份折叠，而且派发那一刻结果根本还没有"
+    )
+    # 刚返回与重放（投影喂进来的那份）说的是同一句话 —— 措辞只有一份
+    again = present("spawn_subagent", {"task": "通读前十章找伏笔漏洞"},
+                    SimpleNamespace(data=None, success=True))
+    assert again.headline == running.headline
 
-    done = present("spawn_subagent", {"task": "通读前十章"},
-                   SimpleNamespace(data={"state": "completed"}))
-    assert "做完了" in done.headline
-    # 不替子复述步数与钱：那是展开后子那一格的内容，两处各说一遍必漂移
-    assert "步" not in done.headline and "tokens" not in done.headline
-    # 重放路径（投影喂进来的那份）说的是同一句话 —— 措辞只有一份
-    assert done.headline == "另派了一个助手去做：「通读前十章」 —— 做完了"
-
-    bad = present("spawn_subagent", {"task": 3}, SimpleNamespace(data="not-a-dict"))
-    assert isinstance(bad.headline, str) and bad.headline
-    for junk in ({}, {"task": None}, {"task": ""}):
+    for junk in ({}, {"task": None}, {"task": ""}, {"task": 3}):
         assert present("spawn_subagent", junk, None).headline
+    assert present("spawn_subagent", {"task": "x"}, SimpleNamespace(data="not-a-dict")).headline

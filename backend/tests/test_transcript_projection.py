@@ -165,6 +165,73 @@ def test_failure_is_shown_as_failure_and_cannot_be_overridden_by_prose():
     assert node.state == "error"
 
 
+def test_delegation_pointer_lands_on_the_cell_that_spawned_it():
+    """指针出自 `subagent/spawn`（派发时刻），并按 call_id 归到发起它的那一格。
+
+    事件顺序刻意是 call → spawn（**没有 result**）：这就是子还在跑的那段时间，
+    而那一格已经说得出"下面有一整条过程可看"。指针若挂在 result 上，
+    这段时间里作者看到的只有一个跳动的点。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "spawn_subagent", "call_id": "cA", "turn": 1, "step": 1,
+            "arguments": {"task": "写林念视角"}}),
+        _ev(3, EventType.SUBAGENT_SPAWN, "t3", {
+            "call_id": "cA", "turn": 1, "step": 1,
+            "child_session_id": "s_sub_1", "delegation_depth": 1}),
+    ]
+    node = _tools(fold(events).turns[0])[0]
+    assert node.state == "running", "结果还没回来，而指针已经到了"
+    assert node.delegation == {"child_session_id": "s_sub_1", "delegation_depth": 1}
+
+
+def test_two_pointers_do_not_walk_to_the_wrong_cell():
+    """并发两格：指针按 call_id 各归各的，位置一律不管用。"""
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.TOOL_CALL, "t2", {"name": "spawn_subagent", "call_id": "cA",
+                                           "turn": 1, "step": 1, "arguments": {}}),
+        _ev(3, EventType.TOOL_CALL, "t3", {"name": "spawn_subagent", "call_id": "cB",
+                                           "turn": 1, "step": 1, "arguments": {}}),
+        _ev(4, EventType.SUBAGENT_SPAWN, "t4", {"call_id": "cB", "turn": 1, "step": 1,
+                                                "child_session_id": "s_sub_B",
+                                                "delegation_depth": 1}),
+        _ev(5, EventType.SUBAGENT_SPAWN, "t5", {"call_id": "cA", "turn": 1, "step": 1,
+                                                "child_session_id": "s_sub_A",
+                                                "delegation_depth": 1}),
+    ]
+    by_call = {n.call_id: n for n in _tools(fold(events).turns[0])}
+    assert by_call["cA"].delegation["child_session_id"] == "s_sub_A"
+    assert by_call["cB"].delegation["child_session_id"] == "s_sub_B"
+
+
+def test_unhosted_pointer_is_reported_not_swallowed():
+    """挂不上的指针必须响：丢掉就等于"子存在，父侧却看不出来这一格派生过什么"。
+
+    两种挂不上：没有凭据（不经 registry 的直调），或凭据对不上任何一格。
+    """
+    def _orphaned(call_id):
+        return fold([
+            _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+            _ev(2, EventType.TOOL_CALL, "t2", {"name": "grep", "call_id": "c1",
+                                               "turn": 1, "step": 1, "arguments": {}}),
+            _ev(3, EventType.SUBAGENT_SPAWN, "t3", {"call_id": call_id, "turn": 1,
+                                                    "step": 1, "child_session_id": "s_sub_9",
+                                                    "delegation_depth": 1}),
+        ])
+
+    for bad in (None, "ghost"):
+        tr = _orphaned(bad)
+        assert [d["kind"] for d in tr.diagnostics] == ["unattached_delegation"], (
+            f"凭据 {bad!r} 的那条委派没有响出来：{tr.diagnostics}"
+        )
+        tools = _tools(tr.turns[0])
+        assert len(tools) == 1 and tools[0].delegation is None, (
+            "一条挂不上的事件不许长出第二格，也不许偷偷挂到别的地方"
+        )
+
+
 def test_truncation_is_declared_not_hidden():
     """P11：局部呈现必须申报局部，UI 不得把裁过的东西画成全部。"""
     events = [
@@ -193,6 +260,24 @@ def test_unpaired_result_becomes_a_node_plus_diagnostic():
     tr = fold(events)
     assert [n.state for n in _tools(tr.turns[0])] == ["ok"]
     assert any(d["kind"] == "unpaired_result" for d in tr.diagnostics)
+
+
+def test_every_event_type_is_recognised_by_the_projection():
+    """加一类事件就得同时回答"它怎么画"：折成可见的东西，或明列沉默事件。
+
+    不这么做会怎样：新事件照样写进事实源，投影走到 default 分支报一条
+    `unknown_event_type` —— 那只有**读**这条会话的人看得见，加事件的人看不见。
+    `subagent/spawn` 正是最容易漏的形状：它不产生节点，只往已有那一格挂个指针。
+    """
+    from app.langgraph_agent import event_log as el
+
+    names = sorted(v for k, v in vars(el.EventType).items()
+                   if isinstance(v, str) and not k.startswith("_"))
+    assert len(names) >= 10, "取事件类型清单的那句假设不成立了，这条封条会空转"
+    for name in names:
+        tr = fold([_ev(1, name, "t1", {"turn": 1})])
+        kinds = [d["kind"] for d in tr.diagnostics]
+        assert "unknown_event_type" not in kinds, f"投影不认识 {name}：{kinds}"
 
 
 def test_unknown_event_type_is_reported():
@@ -631,15 +716,15 @@ def test_the_wire_shape_is_the_frontend_type_mirror():
 
     # 委派指针不在这张表里（它不是节点，是节点里的一个嵌套结构），单独对一次：
     # 前端的 DelegationPointer 与后端 DELEGATION_POINTER_FIELDS 必须是同一组名字。
-    from app.langgraph_agent.event_log import DELEGATION_POINTER_FIELDS, delegation_from_data
+    from app.langgraph_agent.event_log import DELEGATION_POINTER_FIELDS, delegation_pointer
 
     assert mirror("DelegationPointer") == set(DELEGATION_POINTER_FIELDS), (
         "委派指针两侧字段不一致"
     )
-    assert set(delegation_from_data(
-        {"child_session_id": "c", "delegation_depth": 1, "state": "completed",
-         "counts": {"x": 1}})) == set(DELEGATION_POINTER_FIELDS), (
-        "取指针的那处多带/少带了字段"
+    assert set(delegation_pointer(
+        {"call_id": "c1", "child_session_id": "c", "delegation_depth": 1,
+         "state": "completed", "counts": {"x": 1}})) == set(DELEGATION_POINTER_FIELDS), (
+        "取指针的那处多带/少带了字段（尤其：子的结局不许抄进父侧那一格）"
     )
 
 
@@ -652,6 +737,11 @@ def _rich_events():
             "turn": 1, "step": 1, "text": "先看一眼原文", "reasoning": "要确认人物状态",
             "text_truncated": False, "reasoning_truncated": False}),
         *_tool_events()[1:],          # 第 2 条起：两个并发工具 + notice + 答案 + turn/end
+        # 委派事件也进来：它是唯一一条"不产生节点、只改已有那一格"的事件，
+        # 增量那条路最容易在这种地方漏掉 touched
+        _ev(19, EventType.SUBAGENT_SPAWN, "t19", {
+            "turn": 1, "step": 1, "call_id": "c1",
+            "child_session_id": "sess_sub_1", "delegation_depth": 1}),
         _ev(20, EventType.GOAL_CHANGE, "t20", {
             "turn": 1, "op": "update", "goal_id": "goal_1", "title": "重写第三卷",
             "status": "active", "progress": 40}),

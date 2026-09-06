@@ -7,6 +7,7 @@
 |---|---|
 | 子的过程 | 子自己那条 `events/{child}.jsonl`（同一套事件字典） |
 | 父 ↔ 子的血缘 | 子文件首事件的 `session/created`（`open_delegated_child_log` 写） |
+| 父侧那一格指向子 | 父流里的 `subagent/spawn`（**派发时刻**就有，按 call_id 归格） |
 | 子花掉的钱 | `settle_child_run` 并回父会话的账（成本熔断因此看得见子） |
 | 父侧面板上那一格 | 就是那次工具调用的 `ToolNode`（派发即 running，返回即 ok/error） |
 
@@ -101,6 +102,7 @@ async def run_subagent_once(
     *,
     parent_log,
     project_path: Path,
+    call_id: Optional[str] = None,
     user_id: Optional[int] = None,
     model: Optional[str] = None,
     timeout_s: int = DEFAULT_SPAWN_TIMEOUT_S,
@@ -109,17 +111,21 @@ async def run_subagent_once(
 
     Args:
         task: 交给子的任务描述（就是子的第一条用户消息）
-        parent_log: 父会话的事件流 —— **必须用运行上下文里那一份**
+        parent_log: 父会话的事件流 —— **用运行上下文里那一份**
             （`get_current_event_log()`），不要在这里 `open_session_event_log(父)`：
-            打开一个会话就会跑崩溃修复，而此刻父正处在自己那一轮**中间**
-            （最后一条事件就是这次 spawn 的 tool/call），修复会给它补出 closer
-            并写一条 `turn/end` —— 等于把父还在跑的轮当场关掉。
+            打开一个会话会跑崩溃修复。正在跑的父由取消树里的令牌标着"有活写入方"，
+            修复因此会跳过它 —— 但那只是**这条路径**安全，换个不在运行内的父会话 id
+            就照着活轮补 `turn/end` 了。同一个句柄还省一次开文件与一遍全量读。
             父会话 id 也从这里取，不另设参数：两处说同一件事就有两处会不一致。
         project_path: 子在**哪本书**上工作 —— 必传，不从全局"当前打开的作品"猜：
             那个单例表示"界面上开着哪本书"，父子并发时它会被人改掉（见
             `run_context.current_project_path` 的同款理由）。缺它就直接拒绝，
             不能让子落进临时目录"假装跑成功"。
         timeout_s: 时间闸，到点取消子并记 `timeout`
+        call_id: 发起这次委派的 tool_call id —— 委派指针的**归属凭据**。
+            由 `spawn_subagent` 从 `registry.get_current_call_id()` 取来。缺了它
+            委派照样跑（子的会话与血缘头都在），但父侧那一格挂不上指针，
+            投影会报 `unattached_delegation` —— 响，而不是静默丢掉。
 
     本函数**会抛** `ValueError`（血缘闸拒绝：成环 / 超深 / 缺参数 / 子会话已存在）——
     那是调用方（spawn 工具）该如实告诉模型的失败，不是运行时故障。
@@ -149,6 +155,16 @@ async def run_subagent_once(
     # 血缘闸（成环 / 超深）在这里就会拒 —— 拒在**开文件之前**，不留半截子会话
     child_log = open_delegated_child_log(project_path, parent_log, child_session_id)
     depth = child_log.delegation_depth
+
+    # 指针在**派发时刻**进父的流 —— 作者的"展开看它"要在那一格还转圈时就能点，
+    # 而不是等子把一整章写完。这是这条事件存在的全部理由。
+    if not call_id:
+        logger.warning(
+            f"⚠️ 委派没拿到 call_id（{child_session_id}）：父侧那一格挂不上指针，"
+            "投影会记 unattached_delegation。经 registry 调用不会有这个问题。"
+        )
+    parent_log.record_subagent_spawn(
+        child_session_id=child_session_id, delegation_depth=depth, call_id=call_id)
 
     uid = str(user_id if user_id is not None else "")
     state = create_initial_state(

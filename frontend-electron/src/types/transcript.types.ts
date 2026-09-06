@@ -38,14 +38,15 @@ export type NoticeKind =
  * 只有指针：子的过程与账都在子自己那条 transcript 里
  * （`GET /sessions/{child_session_id}/transcript`，同一个投影、同一套类型）。
  * 父侧不抄第二份 —— 抄了就有两处会各说一遍、且子还在跑时父侧那份必然先变成假话。
+ * **连子的结局都不抄**：那一格的成败用 `ToolNode.state`（ok / error / lost）说，
+ * 子做得怎样去子那条流里看。指针出自 `subagent/spawn`，也就是**派发那一刻** ——
+ * 所以这一格还在转圈的时候就能点进去看子的实时进度。
  * 权威在后端 `event_log.DELEGATION_POINTER_FIELDS`，改字段两边一起动。
  */
 export interface DelegationPointer {
   child_session_id: string
   /** 在委派链上的第几层（用户直接发起的会话是 0） */
   delegation_depth?: number
-  /** 子的结局：completed / failed / timeout / cancelled —— 由子的 turn/end 派生，不是猜的 */
-  state?: string
 }
 
 export interface ToolNode {

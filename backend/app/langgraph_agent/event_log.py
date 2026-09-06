@@ -68,6 +68,7 @@ class EventType:
     # 而 assistant/message 的正文才是模型上下文的事实源 —— 副块升格成正事件，
     # 才谈得上"过程有唯一权威表示"。
     ASSISTANT_ATTEMPT = "assistant/attempt"
+    SUBAGENT_SPAWN = "subagent/spawn"   # 这次调用派生了哪条子会话（派发时刻就有）
 
 
 # ═══════════════════════════════════════════════════════════
@@ -539,7 +540,6 @@ class SessionEventLog:
         step: Optional[int] = None,
         error_code: Optional[str] = None,
         synthesized: bool = False,
-        delegation: Optional[Dict[str, Any]] = None,
     ) -> int:
         """记录一次工具的结果。
 
@@ -556,10 +556,8 @@ class SessionEventLog:
         （既可能成功了没来得及记，也可能根本没执行完）。投影据此把节点画成 lost
         而非 failed —— 让 UI 去认 error 文案等于把结论重新变成散文解析。
 
-        delegation 是**委派指针**（`delegation_from_data` 那份三格结构）：一次调用
-        派生了哪个子会话、在第几层、子以什么状态收尾。它必须是字段而不是文本 ——
-        前端要能顺着 id 去读子的全程，而从结果句子里正则一个 id 出来，
-        就是本次重构一路在拆的那种"让某一层去认散文"。
+        这里**没有**委派指针：一次调用派生了哪条子会话，写在 `subagent/spawn` 里
+        （派发时刻就有），不写在结果里（那要等到子跑完）。见 `record_subagent_spawn`。
         """
         text = str(result or "")
         clipped = _clip(text, _TOOL_RESULT_MAX)
@@ -580,9 +578,37 @@ class SessionEventLog:
             # 全仓零读者。写操作的可解释性走版本快照 + read_chapter_version_diff，
             # 事件流只记"调了哪个工具、结果如何"这一份事实。
         }
-        if delegation:
-            data["delegation"] = delegation
         return self.append(EventType.TOOL_RESULT, data)
+
+    def record_subagent_spawn(
+        self,
+        child_session_id: str,
+        delegation_depth: int,
+        call_id: Optional[str] = None,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+    ) -> int:
+        """记录"这一次工具调用派生了哪条子会话" —— 在**派发时刻**，不是子跑完时。
+
+        为什么是独立一条事件，而不是塞进 `tool/result`：那条结果要等子把一整章写完
+        才落盘，而父侧那一格最需要指针的恰恰是那段还在转圈的时间（作者要能点开看
+        子的实时进度）。载体一换，指针的到达时间就从"子结束时"变成"派发时"。
+
+        为什么这里**没有**子的结局（state）：子怎么收尾由子自己的 `turn/end` 说话，
+        父侧那一格的成败由 `tool/result` 说话。这里再记一份就是第三处真相，
+        而它必然与另外两处不同步（父侧那份在子继续跑时先变成假话）。
+
+        `call_id` 是这条指针的**归属凭据**：缺它，事件落进了流却找不到属于哪一格
+        （投影因此报 `unattached_delegation`，而不是静默丢掉）。它必须由发起调用的
+        那一层（`tools.registry.current_call_id`）带下来，不能在这一层猜。
+        """
+        return self.append(EventType.SUBAGENT_SPAWN, {
+            "call_id": call_id,
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
+            "child_session_id": child_session_id,
+            "delegation_depth": delegation_depth,
+        })
 
     # ── 分叉 / 修复 / 血缘（对齐 harness SessionStore.fork + interruptedTurnClosers） ──
 
@@ -986,14 +1012,14 @@ def get_current_event_log() -> Optional[SessionEventLog]:
     return _current_event_log.get()
 
 
-#: 委派指针：一次工具调用如果派生了一个子会话，这件事必须由结果**按字段**带上线。
-#: 只有指针，没有子的 counts/账 —— 那些事实已经活在子自己的投影里，抄一份到父侧
-#: 就是第二个事实源（而且父侧那份会在子继续跑的时候变成假话）。
-DELEGATION_POINTER_FIELDS = ("child_session_id", "delegation_depth", "state")
+#: 委派指针：一次工具调用如果派生了一个子会话，父侧那一格就带上指向它的坐标。
+#: 只有指针，没有子的 counts / 账 / 结局 —— 那些事实已经活在子自己的投影里，
+#: 抄一份到父侧就是第二个事实源（而且子继续跑的时候父侧那份会先变成假话）。
+DELEGATION_POINTER_FIELDS = ("child_session_id", "delegation_depth")
 
 
-def delegation_from_data(data: Any) -> Optional[Dict[str, Any]]:
-    """从工具返回的 `data` 里取出委派指针；不是委派就返回 None。
+def delegation_pointer(data: Any) -> Optional[Dict[str, Any]]:
+    """从 `subagent/spawn` 事件的 data 里取出委派指针；不成形就返回 None。
 
     判据只看 `child_session_id` 这一个硬前提：缺它就不算一次委派。
     不去猜"这个工具是不是子运行类工具"——那份清单会长成第二份真相。
@@ -1004,11 +1030,27 @@ def delegation_from_data(data: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(child, str) or not child.strip():
         return None
     out: Dict[str, Any] = {"child_session_id": child.strip()}
-    for key in ("delegation_depth", "state"):
-        value = data.get(key)
-        if value is not None:
-            out[key] = value
+    if data.get("delegation_depth") is not None:
+        out["delegation_depth"] = data["delegation_depth"]
     return out
+
+
+def has_live_writer(session_id: str) -> bool:
+    """本进程里是否**有人正在写**这条会话。
+
+    判据取自取消树：一次运行活着的期间持有它的取消令牌
+    （父在 `ws_agent` 的请求生命周期内，子在 `run_subagent_once` 的 `finally` 里清）。
+    不用"文件最后修改时间够不够新"那种猜法 —— 一次模型调用可以安静几十秒，
+    而那正是它还在跑的时候。
+    """
+    if not session_id:
+        return False
+    try:
+        from app.langgraph_agent.cancellation_manager import get_cancellation_manager
+        return session_id in get_cancellation_manager().get_active_sessions()
+    except Exception as e:
+        logger.warning(f"活跃运行查询失败（按「没有活写入方」处理）: {e}")
+        return False
 
 
 def open_session_event_log(project_path: Path, session_id: str) -> SessionEventLog:
@@ -1017,11 +1059,20 @@ def open_session_event_log(project_path: Path, session_id: str) -> SessionEventL
     路径：{project_path}/.novelai/agent/events/{session_id}.jsonl
     打开时自动执行崩溃修复（对齐 harness Session.fromRestore）：
     检测未闭合的 turn/step/工具调用并合成 closers，保证回放合法。
+
+    ⚠️ **有人正在写时绝不修复**。修复的判据是"末事件不是 `turn/end`"，
+    而一个**还活着的轮次**的末事件天然不是 —— 给它补一条 closer 等于往事实源里
+    写一件没发生过的结论（`turn/end(interrupted)` + 每个在跑的工具一条 `lost` 结果），
+    而这条流之后还要被同一个运行继续往下写，那些合成事件撤不回来。
+    读一条活会话是正常需求（作者展开看子运行的实时过程、页面在跑着的时候刷新），
+    所以这里必须区分"崩溃留下的孤儿流"与"还在写的那一份"。
     """
     from app.services.summary.storage_config import StorageConfig
     events_dir = StorageConfig.get_project_storage_dir(project_path) / "agent" / "events"
     events_dir.mkdir(parents=True, exist_ok=True)
     log = SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)
+    if has_live_writer(session_id):
+        return log
     try:
         repaired = log.repair_interrupted_events()
         if repaired:

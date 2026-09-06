@@ -52,10 +52,23 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const [activeTurn, setActiveTurn] = useState<number | null>(null)
 
   const sessionIdRef = useRef<string>('')
+  const viewedRef = useRef<string>('')
   const sseClientRef = useRef<any>(null)
   const completedRef = useRef(false)
   const activeTurnRef = useRef<number | null>(null)
   const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃
+
+  /** 这条流上的补丁属于**我正在看的那个会话**吗？
+   *
+   *  一份视图只装一个会话的投影。跳去看某次委派派出的子运行（或直接切会话）之后，
+   *  原来那条流还在跑、还在推帧 —— 把它们并进现在这份投影里，画的就是假话：
+   *  别人的第 3 轮会长在我的第 3 轮上。丢掉不影响正确性：事实源仍在被那条流写满，
+   *  切回去是重读一次全量折叠（`open`），一格都不会少。
+   */
+  const patchBelongsToView = useCallback(
+    () => viewedRef.current !== '' && viewedRef.current === sessionIdRef.current,
+    [],
+  )
 
   const setActive = useCallback((turn: number | null) => {
     activeTurnRef.current = turn
@@ -76,11 +89,17 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const endOfStream = useCallback(() => {
     completedRef.current = true
     setIsStreaming(false)
+    if (!patchBelongsToView()) {
+      // 屏幕上已经是另一条会话（例如跳去看某个子运行的全过程）：这条流的收尾
+      // 不该动现在这份投影，更不该拿这条流的会话 id 去复核它。
+      // （外围刷新在 DONE 分支里，与本判断无关：章节列表是磁盘的派生视图，与在看谁无关。）
+      return
+    }
     if (activeTurnRef.current !== null) {
       setTranscript(prev => clearLive(prev, activeTurnRef.current as number))
     }
     if (sessionIdRef.current) void hydrate(sessionIdRef.current)
-  }, [hydrate])
+  }, [hydrate, patchBelongsToView])
 
   const runActions = useCallback((actions: ContentEvent['actions']) => {
     for (const action of actions || []) {
@@ -109,6 +128,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       case EventType.PROCESS: {
         const patch = (event as ProcessEvent).patch
         if (!patch) return
+        if (!patchBelongsToView()) return
         if (patch.turn !== null && patch.turn !== undefined) setActive(patch.turn)
         setTranscript(prev => applyPatch(prev, patch))
         return
@@ -119,7 +139,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // ⛔ 收尾之后不再收预览：尾巴上的帧不该把已经定稿的那格改活
         if (completedRef.current) return
         const ev = event as ContentEvent | ThoughtEvent
+        // 副作用先看：章节列表与待审面板是**磁盘**的派生视图，跟"屏幕上在看哪条会话"无关
         if (ev.type === EventType.CONTENT) runActions((ev as ContentEvent).actions)
+        if (!patchBelongsToView()) return
         if (!ev.content) return
         if (ev.turn === null || ev.turn === undefined) {
           // 坐标由事件流盖章；缺了就是后端有问题。这里**不猜**它属于哪一轮 ——
@@ -153,7 +175,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         return
       }
     }
-  }, [endOfStream, options, runActions, setActive])
+  }, [endOfStream, options, patchBelongsToView, runActions, setActive])
 
   const send = useCallback(async (message: string, context?: Record<string, any>) => {
     try {
@@ -162,6 +184,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setIsStreaming(true)
       const sid = (context?.session_id as string) || ''
       sessionIdRef.current = sid
+      viewedRef.current = sid        // 发出去的那一轮就是正在看的这条
       setActive(null)
 
       const currentRequestId = ++requestIdRef.current
@@ -214,7 +237,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
   /** 换会话：整份状态换成那个会话的投影（同一形状，实时那条流照旧往上并） */
   const open = useCallback(async (sessionId: string) => {
-    sessionIdRef.current = sessionId
+    // 只改"在看谁"，不改"哪条流在跑"：后者属于那个真正在运行的会话，
+    // 混在一起就会让父运行的收尾去复核子的投影。
+    viewedRef.current = sessionId
     completedRef.current = true
     setActive(null)
     if (!sessionId) {
@@ -239,6 +264,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       sseClientRef.current = null
     }
     sessionIdRef.current = ''
+    viewedRef.current = ''
     setActive(null)
     setTranscript(emptyTranscript())
     setError(null)
@@ -250,7 +276,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     transcript,
     diagnostics: transcript.diagnostics,
     activeTurn,
-    isStreaming,
+    // "正在跑"必须是**屏幕上这条**在跑：切去看子运行之后，父那条流还在推，
+    // 但那一轮不在眼前 —— 照原样返回会让界面拿父的轮次号去点亮子的那一格。
+    isStreaming: isStreaming && viewedRef.current === sessionIdRef.current,
     error,
     send,
     cancel,

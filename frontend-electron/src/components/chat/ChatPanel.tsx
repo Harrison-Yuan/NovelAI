@@ -27,6 +27,13 @@ import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
+/** 跳去看某条子运行的全过程时，隔多久重读一次它的投影、最多读多少轮。
+ *  3s：与一次工具调用的量级相称，也让"它正在写第几段"看得出在动；
+ *  200 轮 ≈ 10 分钟：后端那道子运行时间闸到点必然写下收尾，用不到这么多轮，
+ *  它是给"那条流出了别的状况"留的兜底，不是给人设计的等待时长。 */
+const WATCH_CHILD_MS = 3000
+const WATCH_CHILD_MAX_ROUNDS = 200
+
 export function ChatPanel() {
   const {
     currentInput,
@@ -71,6 +78,9 @@ export function ChatPanel() {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lastLoadedSessionRef = useRef<string | null>(null)
+  const watchRoundsRef = useRef(0)
+  // 正在"跟着刷"的那条会话（展开某次委派去看子运行时设上，收尾或切走就撤）
+  const [watching, setWatching] = useState<string | null>(null)
 
   // 🔥 用户滚动状态：自动滚底 vs 用户主动查看历史
   // 默认自动滚底，用户向上滚动时暂停，滚回底部时恢复
@@ -170,6 +180,7 @@ export function ChatPanel() {
 
     const userMessage = currentInput
     setCurrentInput('')
+    setWatching(null) // 自己发起了一轮：实时那条流从此是眼前这份的权威，别再拿快照盖它
 
     // 用户那句话由传输层写进事件流，并由投影带回来（`turn.user_text`）——
     // 这里不再自己 push 一条气泡：那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
@@ -201,6 +212,7 @@ export function ChatPanel() {
 
   const handleSessionChange = async (sessionId: string | null) => {
     console.log('🔄 切换会话:', sessionId)
+    setWatching(null) // 人在别处了，之前那份"跟着刷"就此结束
 
     // ✅ 更新 store 中的 currentSessionId；投影由 useEffect 去读
     if (sessionId) {
@@ -213,6 +225,38 @@ export function ChatPanel() {
       resetStream()
     }
   }
+
+  // ── 展开某次委派看子运行的全过程 ───────────────────────────────
+  // 那一格上只有指针（子的过程不在父的流里，那是第二份折叠），所以"看它"= 切过去读
+  // 子自己那份投影。而子通常**还在跑**：一份视图只装一条实时流（另一条会话的补丁
+  // 不能并进来，那会画成假话），于是这里改成定时重读它的折叠 —— 判据取自投影本身：
+  // 末轮没有 status，就是还没收尾。
+  const openChildTranscript = async (sessionId: string) => {
+    await handleSessionChange(sessionId)
+    watchRoundsRef.current = 0
+    setWatching(sessionId)
+  }
+
+  useEffect(() => {
+    if (!watching) return
+    const last = turns[turns.length - 1]
+    if (last?.status) {
+      setWatching(null) // 它结束了：再刷只是白读
+      return
+    }
+    if (watchRoundsRef.current >= WATCH_CHILD_MAX_ROUNDS) {
+      // 上限是兜底：后端那道时间闸到点会给子写下收尾，真到这儿说明那条流出了别的状况。
+      // 继续每几秒重读一份永远不动的投影，不如停下来让作者自己决定要不要刷新。
+      console.warn('[watch] 停止跟踪子会话投影（达到刷新上限）:', watching)
+      setWatching(null)
+      return
+    }
+    watchRoundsRef.current += 1
+    const timer = setInterval(() => {
+      void open(watching)
+    }, WATCH_CHILD_MS)
+    return () => clearInterval(timer)
+  }, [watching, turns, open])
 
   // 🔥 取消当前请求
   const handleCancel = async () => {
@@ -377,19 +421,23 @@ export function ChatPanel() {
                 )}
                 <AgentTurnCard
                   turn={turn}
-                  streaming={isStreaming && turn.turn === activeTurn}
-                  onOpenSession={handleSessionChange}
+                  streaming={
+                    (isStreaming || watching !== null) &&
+                    turn.turn === (watching ? turns[turns.length - 1]?.turn : activeTurn)
+                  }
+                  onOpenSession={openChildTranscript}
                 />
               </div>
             ))}
 
             {/* 投影没折出这一轮、但流已经在跑（例如第一个补丁还没到）：
-                给一个占位，别让人以为点没反应。 */}
-            {isStreaming && activeTurn === null && (
+                给一个占位，别让人以为点没反应。跳来看子运行时同理 —— 它那一轮
+                可能还没写下第一条事件。 */}
+            {(isStreaming && activeTurn === null) || (watching !== null && turns.length === 0) ? (
               <div className="px-4 py-2 text-[12px] text-gray-400 flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在开始…
               </div>
-            )}
+            ) : null}
 
             {/* 投影自己在喊"这里少了一点什么"：这是关于事件流的话，不属于任何一轮，
                 所以画在过程外面，而且绝不静默吞掉（规格 §7.4）。 */}

@@ -389,6 +389,11 @@ notice        {turn, step, kind, text}    ← ✅ 已实现。系统提示一等
                                           kind ∈ budget | overflow | handoff | limit
                                                | quality | failure | info
                                           text 上限 500 字符（超了就不是提示而是正文，不该走这条道）
+subagent/spawn  {turn, step, call_id, child_session_id, delegation_depth}
+                                          ← ✅ 步 6。"这次工具调用派生了一条子会话"。
+                                          形状特殊：它**不产生节点**，只按 call_id 往已有
+                                          那一格挂 `delegation` 指针（挂不上报诊断）。
+                                          刻意不带子的结局/步数/账 —— 见 §8 的三处差别。
 ```
 
 **kind 记"这件事是什么"，不记"听起来多严重"**（写实现时把设计初稿的
@@ -582,7 +587,7 @@ class TranscriptDelta:
 
 ## 8. 与 subagent 的衔接（本方案的前瞻性验收）
 
-> **落地后的更正（步 5）**：下面第二、四条是设计阶段的设想，实现时两处都改了形。
+> **落地后的更正（步 5 / 步 6）**：下面第二、四条是设计阶段的设想，实现时两处都改了形。
 > 差异记在原文旁边，不要按设想版去读代码。
 
 Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架构里它**不需要新概念**：
@@ -591,19 +596,30 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 - ~~父侧 `subagent/start` 工具调用产生一个 `ToolNode{name:"spawn_XXX", sub_calls:...}`，
   其 `presentation` 里带 `{child_session_id, mode, state, counts}`~~
   → **实际形态**：`spawn_subagent` 就是普通的一次工具调用（`tool/call` + `tool/result`，
-  running/ok/error 全按 §6.3 派生，不需要任何新事件类型），结果事件多带一个
-  **委派指针** `delegation = {child_session_id, delegation_depth, state}`，
-  投影把它原样搬到那一格的 `ToolNode.delegation` 上。
-  两处与设想的差别是有理由的：**没有 `sub_calls`**（子的节点不复制进父的流 —— 那是
-  第二份折叠，且子还没跑完时父侧那份必然是旧的）；**指针里没有 `counts`**
-  （子的步数与账活在子自己的投影里，展开时读那一份，抄过来就有两处会各说一遍）。
-  `mode`（one-shot / continuable）也没进事件流：本次只实现 one-shot，
+  running/ok/error 全按 §6.3 派生）。委派本身是**新增的一等事件** `subagent/spawn`
+  （第 4 类"控制面"事件，不产生节点，只往已有那一格上挂东西），
+  父侧那一格因此带一个 **委派指针** `delegation = {child_session_id, delegation_depth}`，
+  投影按 `call_id` 把它归到发起它的那一格的 `ToolNode.delegation` 上。
+  三处与设想的差别都是有理由的：
+  **没有 `sub_calls`**（子的节点不复制进父的流 —— 那是第二份折叠，且子还没跑完时
+  父侧那份必然是旧的）；**指针里没有 `counts`**（子的步数与账活在子自己的投影里，
+  展开时读那一份，抄过来就有两处会各说一遍）；
+  **指针里也没有 `state`**（步 6 定案：子的结局由子自己的 `turn/end` 说话，
+  父侧那一格的成败由 `tool/result` 说话，再加第三份必然不同步）。
+  `mode`（one-shot / continuable）同样没进事件流：本次只实现 one-shot，
   给一个恒等于常量的字段是零读者的装饰。
+- **载体为什么最终落在独立事件上**（步 6，实现过一次才看清）：步 5 曾把指针骑在
+  `tool/result` 上，代价是指针的到达时间 = 子跑完的时刻。而"这一格下面有一整条
+  过程可看"恰恰在那之前的整段时间里最有用（子写的是一整章，最长可达分钟级），
+  那段时间作者只看到一个跳动的点。换成 `subagent/spawn` 后指针在**派发那一刻**就在，
+  展开即可读子的实时投影（同一个 `/transcript` 端点，无需等子结束）。
+  为此工具本体需要看得见自己这次调用的凭据 —— `registry` 暴露一个
+  `current_call_id` 上下文变量（并发下各 Task 独立，见 §10.7 的化身）。
 - 聚合读 = 对 child session 调同一个 `fold()` ✅（`GET /sessions/{child}/transcript`，
   前端那一格的"看它的全过程"就是跳过去）；
 - ~~投影只需把子节点画成 `aborted_by:"parent"`~~ → **实际**：取消级联由已成树的
-  `cancellation_manager` 负责（无需投影配合），子的结局以 `state=cancelled` 从子自己的
-  `turn/end` 派生上来。父侧那一格则永远是 `ok`/`error` —— 那是"这次调用返回了什么"，
+  `cancellation_manager` 负责（无需投影配合），子的结局从子自己的 `turn/end` 派生。
+  父侧那一格则永远是 `ok`/`error`/`lost` —— 那是"这次调用返回了什么"，
   与"子里面发生了什么"是两件事，不该混在一格里。
 
 **反向验证（本方案的关键测试）**：若在实现时发现"必须给前端加一个特殊分支才能显示子运行"，
@@ -612,7 +628,9 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 → **验过了，结论是成立**：`AgentTurnCard` 里没有任何 `if (是子运行)` 的分支，
 多的只是那一格里一个可选字段与一个跳转按钮；子的流喂给同一个 `fold_session()`
 折出同一个 `Transcript`（`test_lineage.py::test_the_child_stream_folds_with_the_same_projector`、
-`test_subagent_tool.py::test_successful_delegation_returns_structured_data`）。
+`test_subagent_tool.py::test_successful_delegation_puts_a_pointer_on_the_cell`）。
+步 6 换载体时前端一行逻辑都没动（只有那个可选字段少了一格 `state`）——
+这本身就是这条反向验证想测的东西。
 
 呈现层按 §4.1 走**并列比较 + 可 diff**（多角色产物要同屏看），不采用 harness 的树导航；
 而"同屏比较 N 份稿"这件事落在**提案层**扩展，不在 transcript 里造答复锚点（§4.4）。
@@ -648,7 +666,8 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 4c | **补 §10 的三个洞**（一次只读审计翻出来的）：并发派发→`fold` 的联合断言（含 lost）、wire 形状跨语言对账替 golden、`trajectory()` 的配对改道投影（顺手修掉本重构自己引入的错配） | ✅ 见 §10.13 |
 | 5-前1 | §8 的**前置 1（lineage header）**：血缘头补 `delegation_depth` 并收成唯一产地、深度闸 `MAX_DELEGATION_DEPTH`、三条拒绝（成环/超深/目标已存在）不留半截文件、`fork()` 不再复制父自己的头；这条链子第一次有测试（12 条） | ✅ |
 | 5-前2 | §8 的**前置 2（结算通道）**：`settle_child_run` 把子的用量并进父会话（成本熔断因此看得见子），并的是花掉的量、不并上下文基线，取走+并账同锁；`run_subagent_once`（one-shot 子运行入口：独立 session、独立 RunContext、结论取子的投影、三种结局、任何出口都结算） | ✅ |
-| 5 | **`spawn_subagent` 工具 + 父侧引用节点**：委派就是普通的一次工具调用（无新事件类型），结果事件多带一个**委派指针** `{child_session_id, delegation_depth, state}`，经 registry → 事件流 → `ToolNode.delegation` → 前端镜像逐层按字段走（不解析散文），前端那一格多一个"看它的全过程"跳转。§10.7 与 §8 的反向验证就此闭合 | ✅ 见 §8 更正 |
+| 5 | **`spawn_subagent` 工具 + 父侧引用节点**：委派就是普通的一次工具调用（`tool/call` + `tool/result` 那一对不变），结果事件多带一个**委派指针**，经 registry → 事件流 → `ToolNode.delegation` → 前端镜像逐层按字段走（不解析散文），前端那一格多一个"看它的全过程"跳转 | ✅ 见 §8 更正（指针载体随后换掉了，见下一行） |
+| 6 | **派发即指针**：指针从 `tool/result` 搬到新增的一等事件 `subagent/spawn` 上，投影按 `call_id` 归格（挂不上就报 `unattached_delegation`，不静默丢）；为此 `registry` 暴露 `current_call_id` 上下文变量；指针缩成两格（删掉 `state` —— 子的结局只在子自己的 `turn/end` 说一次）；措辞不再预告成败；补两条封条（新增事件类型必须让投影表态 / 工具本体看得见自己的凭据）。**前置修复**：`open_session_event_log` 从此不对"还有活写入方"的会话跑崩溃修复（读一条活会话曾会把它那一轮关掉），前端的视图也据此把"在跑的那条流"与"在看的那会话"分成两个坐标 —— 展开看子的实时投影走的正是这条读路径 | ✅ 见 §10.14 |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -810,8 +829,9 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    同型 `Transcript`，父侧引用节点可解析到子 id —— §8 反向验证的自动化版本。
    → **已完成，而且比设想更强**：两侧都不是手工事件。
    父侧那一格由真工具经真 `registry.execute` 落盘再折（
-   `test_subagent_tool.py::test_successful_delegation_returns_structured_data`
-   断言 `node.delegation.child_session_id` 可解析、且折叠路径的措辞与刚返回时同一句）；
+   `test_subagent_tool.py::test_successful_delegation_puts_a_pointer_on_the_cell`
+   断言 `node.delegation.child_session_id` 可解析，
+   `test_pointer_is_there_before_the_child_finishes` 断言指针在**子还没跑完**时就已在）；
    子侧同型可折见 `test_lineage.py::test_the_child_stream_folds_with_the_same_projector`；
    "前端不许为子运行加分支"是靠 §10.2 那条跨语言形状对账 + `delegation` 只有指针这一事实
    共同守住的（见 §8 的落地更正）。
@@ -927,6 +947,80 @@ request 那半改成顺序认领（含"两条 request 中间没有 response"的�
 审计里剩下的两项**没有落成代码**，是明确的待办而非纸面悬案：§10.7 / §8 的 subagent
 同型折叠（实现与测试双缺，`transcript.py` 里连字段都还没有），以及 §10.11 基线对照
 （需要一次真实 LLM 运行，见 §10.12 末段）。
+
+**（后续更正）** 前一项已在 §10.14 落地，这里保留原文是为了记下"当时确实没有"；
+后一项仍未做。
+
+### 10.14 委派指针换载体：从"子跑完才有"到"派发那一刻就有"
+
+§10.7 首次落地（步 5）时，委派指针骑在 `tool/result` 上。功能是对的，体验上有一整段空窗：
+父侧那一格从派发到子收尾之间（写一整章 = 分钟级）只有一个跳动的点，
+作者不知道下面有一整条过程可看，而那条过程此刻正在写。
+换载体之后（步 6）指针出自独立的 `subagent/spawn` 事件，在 `tool/call` 与 `tool/result`
+**之间**落盘，展开就能读到子的实时投影（同一个 `/transcript` 端点）。
+
+三处顺带的收敛，都是"一种事实只允许一种形态"的旧账：
+
+1. **指针从三格缩成两格**：删掉 `state`。子的结局由子自己的 `turn/end` 说，
+   父侧那一格的成败由 `tool/result` 说（`node.state` + `error_code`），
+   第三份必然与那两处不同步 —— 而且它只能在子跑完时才存在，正好是这次要修的那段空窗。
+2. **措辞不再预告成败**：`_spawn_subagent` 只说"另派了一个助手去做：「…」"。
+   原来那份"—— 做完了"要从结果里读 `state`，于是呈现层为一格可选字段多养了一张映射表。
+3. **工具返回值不再带 `data`**：指针只有一个来源之后，结果里再放一份就是第二个通道。
+
+支撑它的是 `registry` 暴露的 `current_call_id` 上下文变量：委派要在**自己这一格**上挂指针，
+就得认得自己这次调用的凭据。用 contextvar 而不是实例属性，是因为同轮的多个工具
+由 `asyncio.gather` 并发且 `await` 会交错 —— contextvar 在每个 `Task` 里是独立副本。
+不经 `registry.execute` 的直调拿不到凭据，此时**响而不丢**：事件照样写，
+投影报 `unattached_delegation`。
+
+新增两条封条：
+`test_every_event_type_is_recognised_by_the_projection`（加一类事件必须让投影表态，
+否则只有读会话的人看得见漏接）与
+`test_tool_body_sees_its_own_call_id_and_not_its_neighbours`（并发调用各看各的凭据，
+调用结束必须复原）。`_rich_events()` 里加进一条 spawn 事件，
+于是"增量 = 全量"那条双路等值也覆盖了这种**只改已有那一格**的形状。
+
+**顺带挖出并修掉一个更大的既有缺陷：读一条活会话会把它关掉。**
+`open_session_event_log()` 打开时跑崩溃修复，而修复的判据是"末事件不是 `turn/end`" ——
+一个**还在写**的轮次的末事件天然不是。于是 `/transcript` 每被读一次，就往事实源里
+合成一条 `turn/end(interrupted)` 加上"每个在跑的工具一条 `lost` 结果"，
+而那些结论没一件发生过，这条流之后还要被同一个运行继续写下去（撤不回来）。
+运行中的会话被读是常态：页面在跑着的时候刷新、切走再切回、以及这次的"轮询子的投影"。
+修法是给修复加判据 `has_live_writer(session_id)` —— 取消树里持有令牌 = 一次运行活着，
+这是仓库里已经有的那份事实，不需要新加"谁在写"的登记表；
+不用"文件 mtime 够不够新"那种猜法，一次模型调用可以安静几十秒而它正在跑。
+（限同一进程内：桌面端单后端进程，成立。）
+
+前端的"跟着刷"因此才安全，同时补了一处**必须**的隔离：一份视图只装一条实时流，
+跳去看子之后父那条流还在推帧，把它们并到子的投影上就是"别人的第 3 轮长在我的第 3 轮上"。
+`useChatStream` 因此把"哪条流在跑"与"屏幕上在看谁"拆成两个坐标，
+不属于眼前这份的补丁丢掉（事实源仍在被写满，切回去是重读一次全量折叠），
+`isStreaming` 也随之改成"**屏幕上这条**在跑"。
+副作用（重拉章节列表 / 待审面板）不受影响 —— 它们是磁盘的派生视图，与在看谁无关。
+
+变异 14 条全杀：
+
+| 变异 | 结果 |
+|---|---|
+| 派发事件不带 `call_id`（那一格永远挂不上指针） | 杀 |
+| 指针按位置归格（`b.nodes[-1]`，并发委派必串） | 杀 |
+| 挂不上的指针静默丢掉（不报诊断） | 杀 |
+| `registry` 没把凭据交给工具本体（set 成 None） | 杀 |
+| 指针写到子的流里而不是父的流 | 杀 |
+| 指针延后到子跑完才写（回到旧空窗） | 杀 |
+| `DELEGATION_POINTER_FIELDS` 申报里加回 `state` | 杀 |
+| 取指针时把 `state` 抄进来 | 杀 |
+| 工具返回值里再带一份指针（两个通道说同一件事） | 杀 |
+| 措辞里加回"—— 做完了" | 杀 |
+| 加了事件类型却忘了接进投影 | 杀 |
+| 折叠分支在，但那一格没标进 patch（实时看不见指针） | 杀 |
+| 去掉"有活写入方"判据（读一次就把还在跑的轮关掉） | 杀 |
+| 该判据写反（崩溃修复从此永不生效） | 杀 |
+
+仍未做的两件事（不是纸面悬案，是明确的下一步）：子的进度目前靠前端**跳过去轮询**看到，
+"子的 patch 直接并进父的流"要 sink fan-out + 前端按会话分桶（两份视图同屏才谈得上）；
+§10.11 基线实跑（需要一次真实 LLM 调用）。
 
 ### 10.1 本文写作过程中的三次自我纠正（记录以免被后来者当作既定事实重犯）
 

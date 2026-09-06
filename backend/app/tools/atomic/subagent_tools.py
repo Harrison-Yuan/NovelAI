@@ -23,6 +23,7 @@ async def _spawn_fn(task: str) -> ToolResult:
     from app.langgraph_agent.event_log import get_current_event_log
     from app.langgraph_agent.run_context import current_project_path, get_run_context
     from app.langgraph_agent.subagent import STATE_TIMEOUT, run_subagent_once
+    from app.tools.registry import get_current_call_id
 
     parent_log = get_current_event_log()
     if parent_log is None:
@@ -41,6 +42,7 @@ async def _spawn_fn(task: str) -> ToolResult:
     try:
         outcome = await run_subagent_once(
             task, parent_log=parent_log, project_path=project_path,
+            call_id=get_current_call_id(),
             user_id=ctx.user_id if ctx else None,
         )
     except ValueError as e:
@@ -49,20 +51,12 @@ async def _spawn_fn(task: str) -> ToolResult:
     except Exception as e:
         return fail(f"子运行启动失败：{e}", ErrorCode.INTERNAL)
 
-    # 只有**指针**三格。子的 counts / 账不进这里 —— 它们活在子自己的投影里，
-    # 抄一份到父侧就是第二个事实源，而且子继续跑时父侧那份会先变成假话。
-    # （给模型看的结论文本里另有摘要，那是话，不是字段。）
-    data = {
-        "child_session_id": outcome.child_session_id,
-        "delegation_depth": outcome.delegation_depth,
-        "state": outcome.state,
-    }
+    # 返回值里**没有**委派指针：那件事由 `subagent/spawn` 事件说（派发时刻就说），
+    # 结果只带"模型该读的那句话"。同一件事从两个通道上线，早晚各说一遍不一样的。
     if outcome.ok:
-        return ok(data=data, message=outcome.to_tool_message())
+        return ok(message=outcome.to_tool_message())
     code = ErrorCode.TIMEOUT if outcome.state == STATE_TIMEOUT else ErrorCode.INTERNAL
-    return ToolResult(
-        success=False, error=outcome.to_tool_message(), error_code=code, data=data,
-    )
+    return fail(outcome.to_tool_message(), code)
 
 
 spawn_subagent_tool = Tool(

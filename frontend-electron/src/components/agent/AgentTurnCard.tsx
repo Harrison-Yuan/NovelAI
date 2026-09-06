@@ -66,15 +66,6 @@ const TOOL_STATE_MARK: Record<string, string> = {
   lost: 'text-amber-500',
 }
 
-/** 子运行的结局（由子自己那条流的 turn/end 派生，不是这里推的）。
- *  四种分开写是因为作者的下一步动作不同：超时是"改小点或调大闸"，取消是"我不要了"。 */
-const DELEGATION_STATE_LABEL: Record<string, string> = {
-  completed: '做完了',
-  failed: '失败了',
-  timeout: '超时被停下',
-  cancelled: '被取消',
-}
-
 function firstLine(text: string): string {
   const i = text.indexOf('\n')
   return i === -1 ? text : text.slice(0, i)
@@ -217,11 +208,6 @@ const ToolRow: React.FC<{
               {node.delegation.delegation_depth != null && (
                 <span className="text-[10px] text-gray-400">
                   第 {node.delegation.delegation_depth} 层
-                </span>
-              )}
-              {node.delegation.state && (
-                <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                  {DELEGATION_STATE_LABEL[node.delegation.state] || node.delegation.state}
                 </span>
               )}
               {onOpenSession && (

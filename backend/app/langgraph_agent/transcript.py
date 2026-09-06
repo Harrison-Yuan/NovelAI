@@ -30,7 +30,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from app.langgraph_agent.event_log import EventType
+from app.langgraph_agent.event_log import EventType, delegation_pointer
 from app.tools.presentation import KIND_PLAN, present
 
 # 工具结果的展示上限：事件流里存了 4000 字，UI 折叠态只给一句，
@@ -98,9 +98,10 @@ class ToolNode:
     # 只能按到达顺序 + 同名配对。界面必须把它标出来 —— 并发下同名调用是有的，
     # 而那种时刻结果回来的顺序与调用顺序无关（§2.4 讲的就是这件事）。
     legacy_pairing: bool = False
-    # 委派指针：这一次调用派生了一个子运行。只有指针（子的会话 id / 深度 / 结局），
-    # **不抄子的 counts 与账** —— 那些事实活在子自己的投影里，抄过来就是第二个事实源，
-    # 而且子还在跑的时候父侧那一份必然先变成假话。前端顺这个 id 去读子的全程。
+    # 委派指针：这一次调用派生了一个子运行。只有指针（子的会话 id / 深度），
+    # **不抄子的 counts / 账 / 结局** —— 那些事实活在子自己的投影里，抄过来就是
+    # 第二个事实源，而且子还在跑的时候父侧那一份必然先变成假话。
+    # 指针出自 `subagent/spawn`（派发时刻），所以这一格转着圈的时候就能点开看子的全过程。
     delegation: Optional[Dict[str, Any]] = None
 
 
@@ -447,10 +448,6 @@ class Projector:
             node["total_chars"] = data.get("total_chars")
             node["result_truncated"] = bool(data.get("truncated"))
             node["synthesized"] = synthesized
-            # 委派指针按字段搬过来（有就有，没有就没有）：这里不解析结果文本找子会话 id
-            deleg = data.get("delegation")
-            if isinstance(deleg, dict) and deleg.get("child_session_id"):
-                node["delegation"] = dict(deleg)
             # 结果一到，head 就用**带结果**的呈现重算一次：
             # "在全书找了「星纹」，命中 3 章" 里的 3 只有结果里才有。
             pres = present(node["name"], node.get("args") or {}, _ResultShim(data))
@@ -505,6 +502,26 @@ class Projector:
                 "_seq": seq,
             }
             b.nodes.append(node)
+            return self._patch(b, seq, touched=[node])
+
+        if etype == EventType.SUBAGENT_SPAWN:
+            # 委派指针：把"这一格下面还有一整条子会话可看"挂到**发起它的那一格**上。
+            # 载体是独立一条事件而不是 tool/result，为的是**派发时刻**就挂上 ——
+            # 结果要等子跑完才落盘，而那一段正是作者最需要知道"这里有东西在跑"的时间。
+            b = self._builder(turn)
+            call_id = data.get("call_id")
+            node = b.by_node_id.get(f"tool:{call_id}") if call_id else None
+            deleg = delegation_pointer(data)
+            if node is None or deleg is None:
+                # 挂不上：要么派发时没带凭据（直调 run_subagent_once），要么凭据对不上
+                # 任何一格。丢掉就是"子明明存在，父侧却看不出来这格派生过什么" —— 必须响。
+                self._diagnostic("unattached_delegation", seq, str(call_id))
+                return None
+            if node.get("delegation"):
+                # 同一格派生过两个子：后一个会盖掉前一个，而那条子会话就此隐形。
+                # 现状下不该发生（一次工具调用只跑一次委派），发生了就是接缝裂开。
+                self._diagnostic("duplicate_delegation", seq, str(call_id))
+            node["delegation"] = deleg
             return self._patch(b, seq, touched=[node])
 
         if etype == EventType.GOAL_CHANGE:
@@ -638,12 +655,6 @@ class _ResultShim:
                 self.data = parsed if isinstance(parsed, dict) else None
             except Exception:
                 self.data = None
-        # 委派那一格是结构化落盘的（不靠解析结果文本），present() 也该看得到 ——
-        # 否则同一句话在"刚返回"与"重放"两个时刻会说出来两种样子。
-        if self.data is None:
-            deleg = event_data.get("delegation")
-            if isinstance(deleg, dict):
-                self.data = dict(deleg)
 
 
 _SILENT_EVENTS = frozenset({

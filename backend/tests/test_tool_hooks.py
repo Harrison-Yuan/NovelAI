@@ -178,6 +178,46 @@ def test_event_log_emitted_in_waterfall():
     _reset()
 
 
+def test_tool_body_sees_its_own_call_id_and_not_its_neighbours():
+    """工具本体看得见自己这次调用的凭据，而且并发下各看各的。
+
+    `spawn_subagent` 要在**派发时刻**就往父的流里写一条带 call_id 的委派事件，
+    而那正是同轮里可能有好几个工具在交错跑的时刻。这里不测委派，只测那根柱子：
+    凭据没传到 / 传串了，上面那一层怎么写都是错的。
+    """
+    from app.tools.registry import get_current_call_id
+
+    _reset()
+    registry = get_tool_registry()
+    gate = asyncio.Event()
+    inside = {"n": 0}
+
+    async def _peek():
+        cid = get_current_call_id()
+        # 两个调用都进来了才放行：读到凭据的那一刻**必然**是并发交错的时刻
+        inside["n"] += 1
+        if inside["n"] >= 2:
+            gate.set()
+        else:
+            await asyncio.wait_for(gate.wait(), 5)
+        return ok(message=f"看了 {cid}")
+
+    registry.register(Tool(name="peek", description="测试工具", function=_peek))
+
+    async def _run():
+        return await asyncio.gather(
+            registry.execute("peek", {}, call_id="cid_1"),
+            registry.execute("peek", {}, call_id="cid_2"),
+        )
+
+    results = asyncio.run(_run())
+    assert [r.message for r in results] == ["看了 cid_1", "看了 cid_2"], (
+        f"并发调用互相看见了别人的凭据（委派指针会串格）：{[r.message for r in results]}"
+    )
+    assert get_current_call_id() is None, "调用结束没复原，后面的代码会顶着别人的身份跑"
+    _reset()
+
+
 def test_pre_hook_sees_caller_identity():
     """钩子必须看得到「谁在调」和「工具声明了什么」
 

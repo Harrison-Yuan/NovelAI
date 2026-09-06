@@ -12,6 +12,7 @@
 权限策略可插拔：审批、白名单、限流、审计全部是事件监听器，注册即生效。
 新增策略（如 E2B 沙箱前检、配额限制）只需 add_pre_execute_hook()。
 """
+import contextvars
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Callable, Awaitable
 from app.tools.base import Tool, ToolResult, ToolCategory, RiskLevel, ErrorCode, fail
@@ -19,6 +20,25 @@ from app.events.bus import get_event_bus, MODE_SERIAL, MODE_WATERFALL
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+#: 正在执行的那一次工具调用的凭据（`call_id`）。
+#:
+#: 为什么工具本体需要看到它：`spawn_subagent` 要在**派发时刻**就往父的事件流里写一条
+#: `subagent/spawn`（父侧那一格得在子还在跑的时候就带上指针），而那条指针必须说得出
+#: "属于哪一格" —— 也就是本次调用的 call_id。从参数里传的话，等于每个需要它的工具
+#: 都要在模型可见的签名上多一格，而它根本不是模型该填的东西。
+#:
+#: 用 contextvar 而不是实例属性，是为了并发下的正确归属：同轮的多个工具由
+#: `asyncio.gather` 并发执行，而 `await` 会让它们交错。contextvar 在每个
+#: `Task` 里是独立副本，所以两个并发调用各看到自己那一个。
+_current_call_id: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
+    "current_tool_call_id", default=None
+)
+
+
+def get_current_call_id() -> Optional[str]:
+    """本次工具调用的 call_id；不在任何工具执行之内则返回 None。"""
+    return _current_call_id.get()
 
 
 @dataclass(frozen=True)
@@ -255,11 +275,14 @@ class ToolRegistry:
         #    而 running / lost 两个状态才能纯靠事件流派生（见 event_log 同注释）。
         self._record_call(tool_name, parameters, cid)
 
+        token = _current_call_id.set(cid)
         try:
             result = await self._run_pipeline(tool_name, parameters)
         except Exception as e:  # pragma: no cover - _run_pipeline 内部已兜异常
             logger.error(f"❌ 工具执行异常: {tool_name}, {e}")
             result = fail(str(e), ErrorCode.INTERNAL)
+        finally:
+            _current_call_id.reset(token)
 
         # 2. 唯一的结果埋点：覆盖全部出口
         self._record_result(tool_name, result, (time.time() - started) * 1000, cid)
@@ -291,7 +314,6 @@ class ToolRegistry:
         if not event_log:
             return
         try:
-            from app.langgraph_agent.event_log import delegation_from_data
             event_log.record_tool_result(
                 tool_name=tool_name,
                 success=result.success,
@@ -303,9 +325,6 @@ class ToolRegistry:
                 error_code=None if result.success else (
                     result.error_code.value if result.error_code else None
                 ),
-                # 委派指针：这一次调用如果派生了一个子会话，id 必须按字段进事实源。
-                # 判据不在这层（不在这里数工具名），见 delegation_from_data。
-                delegation=delegation_from_data(result.data),
             )
         except Exception as e:
             logger.warning(f"事件流埋点失败(tool/result): {e}")

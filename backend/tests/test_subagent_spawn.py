@@ -193,7 +193,7 @@ def test_one_shot_spawn_runs_in_its_own_session_and_settles(tmp_path, monkeypatc
             parent_log.record_tool_call("spawn_subagent", {"task": "写一段"}, call_id="call_sp")
             return parent_log, await run_subagent_once(
                 "写一段开场", parent_log=parent_log, project_path=tmp_path,
-                model="deepseek-v4-flash",
+                call_id="call_sp", model="deepseek-v4-flash",
             )
 
     parent_log, out = asyncio.run(run_once())
@@ -202,6 +202,19 @@ def test_one_shot_spawn_runs_in_its_own_session_and_settles(tmp_path, monkeypatc
     assert out.delegation_depth == 1
     assert out.answer.startswith("这是子写出来的成品正文"), "结论取自子的投影，不是模型转述"
     assert out.counts.get("tool_calls", 0) >= 1, "子跑过的工具数要能报出来（父侧那一格显示它）"
+
+    # 指针写在**父**的流里，且带的是发起它那次调用的凭据（父侧那一格据此归位）
+    spawn = [e for e in parent_log.iter_events() if e["type"] == EventType.SUBAGENT_SPAWN]
+    assert len(spawn) == 1, "一次委派在父的流里就留一条委派事件"
+    data = spawn[0]["data"]
+    assert set(data) == {"call_id", "turn", "step",
+                         "child_session_id", "delegation_depth"}, (
+        f"指针的格子不该多也不该少（尤其不该有子的结局）：{sorted(data)}"
+    )
+    assert data["call_id"] == "call_sp"
+    assert data["child_session_id"] == out.child_session_id
+    assert data["delegation_depth"] == 1
+    assert data["turn"] == 1, "轮次坐标由事件流自持地盖章，不是谁传进来的"
 
     # 子的事件流：血缘头 + 它自己的那一轮
     child_file = tmp_path / ".novelai" / "agent" / "events" / f"{out.child_session_id}.jsonl"
