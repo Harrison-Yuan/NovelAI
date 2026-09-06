@@ -17,7 +17,7 @@ from app.langgraph_agent.event_log import (
 )
 from app.langgraph_agent.transcript import (
     NoticeNode, ToolNode, TurnProcess, fold, fold_session,
-    merge_patch, new_state, Projector, state_to_transcript,
+    merge_patch, new_state, patch_scalar_fields, Projector, state_to_transcript,
 )
 
 
@@ -52,7 +52,13 @@ def _tool_events():
             "result": "正文……", "truncated": False, "total_chars": 3,
             "duration_ms": 80.0, "synthesized": False}),
         _ev(6, EventType.NOTICE, "t6", {"kind": "limit", "text": "⏳ 剩余 3 轮", "turn": 1, "step": 2}),
-        _ev(7, EventType.ASSISTANT_MESSAGE, "t7", {"content": "第5章已续写"}),
+        # 记账跟着答案走（4a 起它是 assistant/message 的一个字段）。双路等值必须连它一起比：
+        # 那本账是面板上唯一会被人当成"钱"来读的数，实时与刷新不一致不是小事。
+        _ev(7, EventType.ASSISTANT_MESSAGE, "t7", {
+            "content": "第5章已续写",
+            "metadata": {"tokens": 1200, "prompt_tokens": 1000, "completion_tokens": 200,
+                         "cache_hit_rate": 0.6, "tokens_saved": 600,
+                         "context_estimated": 900, "cost_rmb": 0.03}}),
         _ev(8, EventType.TURN_END, "t8", {"status": "completed", "final_output": "第5章已续写"}),
     ]
 
@@ -218,6 +224,69 @@ def test_empty_assistant_message_never_becomes_the_answer():
     assert t.answer == "有内容的回答" and t.answer_seq == 2
 
 
+def test_goal_card_keeps_its_title_through_a_progress_only_update():
+    """只报进度的 update 不许把目标卡的标题擦掉。
+
+    目标卡是一条**覆盖式**的格子（同一个 goal_id 覆盖同一格）。若每个事件只带改动的那几个
+    字段，第二次事件就会交出一张"有进度、没名字"的卡 —— 作者会看见自己的目标凭空变成一串 ID。
+    """
+    events = [
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
+        _ev(2, EventType.GOAL_CHANGE, "t2", {
+            "op": "create", "goal_id": "goal_1", "title": "重构第三卷",
+            "status": "active", "progress": 0}),
+        _ev(3, EventType.GOAL_CHANGE, "t3", {
+            "op": "update", "goal_id": "goal_1", "progress": 40}),
+    ]
+    goal = fold(events).turns[0].goal
+    assert goal.title == "重构第三卷", "标题被一次不带标题的更新擦掉了"
+    assert goal.self_reported_progress == 40
+    assert goal.node_id == "goal:goal_1", "同一目标的多次变更必须覆盖同一格"
+
+
+def test_goal_update_event_carries_a_full_snapshot(tmp_path):
+    """写入方封条：`update_goal` 落进事件流的那条记录必须自带标题。
+
+    投影是**增量消费**的：SSE 那一份 Projector 从本次运行开始折，看不见上一轮的目标卡。
+    所以"卡上有什么"必须由事件自己说清楚，而不是靠前一条事件 ——
+    否则就是"实时看一串 ID、刷新才有标题"，本次重构要消灭的正是这个形状。
+    """
+    import asyncio
+
+    from app.langgraph_agent.event_log import set_current_event_log
+    from app.langgraph_agent.goal import create_goal
+    from app.tools.atomic.goal_tools import _update_goal_fn
+
+    log = _log(str(tmp_path), "goal")
+    set_current_event_log(log)
+    try:
+        create_goal(log, "完成三章大纲", "验收：三章都有标题")
+        asyncio.run(_update_goal_fn(progress=40))
+    finally:
+        set_current_event_log(None)
+
+    changes = [e["data"] for e in log.read_all() if e["type"] == EventType.GOAL_CHANGE]
+    assert len(changes) == 2
+    assert changes[-1]["title"] == "完成三章大纲"
+    assert changes[-1]["description"] == "验收：三章都有标题"
+    assert changes[-1]["progress"] == 40
+    # 快照不改变语义：这条真实事件流照样折得出同一张卡
+    assert fold(log.read_all()).turns[0].goal.title == "完成三章大纲"
+
+    # ★ 快照不许与 goal 系统自己的状态漂移。"每条事件带全量"是一次**复制**，
+    #   而复制迟早会不一致 —— 这里拿事件里那份与目标系统折出来的那份逐字段对账。
+    from app.langgraph_agent.goal import get_active_goal, goal_snapshot
+
+    current = goal_snapshot(get_active_goal(log))
+    assert {key: changes[-1][key] for key in current} == current, (
+        "事件自带的那份快照与 `fold_goals` 折出的状态不一致（两份真相）"
+    )
+    card = fold(log.read_all()).turns[0].goal
+    assert (card.title, card.status, card.self_reported_progress) == (
+        current["title"], current["status"], current["progress"]
+    )
+
+
 def test_goal_change_goes_to_next_lane_not_done_lane():
     """goal 三件套汇入 next 车道，不混进"做了什么"的清单。"""
     events = [
@@ -328,6 +397,37 @@ def test_user_message_without_a_turn_is_reported_not_dropped():
     tr = fold(events)
     assert tr.turns == ()
     assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+
+
+def test_the_frontend_merge_is_a_translation_not_a_second_design():
+    """前端那份合并（`src/lib/transcriptStore.ts`）必须只并同一组字段、只做那三条规则。
+
+    上面那条双路等值比的是 Python 里的参考合并 `merge_patch`。光有它不够：
+    前端少翻译一个字段（比如刚加的 `metadata`），Python 侧全绿、线上照样丢数据。
+    所以这里对两次账：
+    1. **字段清单**与 `patch_scalar_fields()` 逐字相同（两边必须一起改）；
+    2. 合并里**不许出现推导句式**（排序、找最后一个、按名字搜格子）——
+       那些就是"第二份折叠"长回来的样子，而它回来的样子通常是一行顺手加的兜底。
+    """
+    import re
+
+    store = Path(__file__).resolve().parents[2] / "frontend-electron/src/lib/transcriptStore.ts"
+    if not store.exists():
+        pytest.skip("没有前端目录（后端单独检出）时跳过对账")
+    src = store.read_text(encoding="utf-8")
+
+    frontend_fields = set(re.findall(r"patch\.(\w+)\s*!=\s*null", src))
+    assert frontend_fields == set(patch_scalar_fields()), (
+        f"前后端并的字段不是同一组：只在前端 {frontend_fields - set(patch_scalar_fields())}，"
+        f"只在后端 {set(patch_scalar_fields()) - frontend_fields}"
+    )
+
+    for banned in ("lastReply", "called_tools", "thinkingSteps", "findIndex("):
+        assert banned not in src, f"前端合并里又出现了推导句式：{banned}"
+    # 唯一允许的重排是"按轮号升序显示"（listTurns 里那次），它讲的是版式不是折叠；
+    # applyPatch 里一次都不许有 —— 到达顺序就是发生顺序。
+    body = src.split("export function applyPatch")[1].split("export function")[0]
+    assert "sort" not in body, "applyPatch 里不许重排"
 
 
 def _rich_events():

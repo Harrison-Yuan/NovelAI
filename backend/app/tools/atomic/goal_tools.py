@@ -17,6 +17,7 @@ from app.tools.base import (
 from app.langgraph_agent.goal import (
     create_goal as _create_goal,
     get_active_goal,
+    goal_snapshot,
     goal_to_prompt,
     record_goal_change,
     GoalOp,
@@ -121,7 +122,11 @@ async def _update_goal_fn(
     if not fields:
         return fail("至少提供 progress/status/note 之一", ErrorCode.INVALID_INPUT)
 
-    record_goal_change(log, GoalOp.UPDATE, goal.goal_id, **fields)
+    # 事件自带完整快照（改动覆盖在快照之上）：只写增量会让实时那一路折出一张
+    # 没有标题的目标卡，刷新之后才有。理由见 goal.goal_snapshot。
+    record_goal_change(
+        log, GoalOp.UPDATE, goal.goal_id, **{**goal_snapshot(goal), **fields}
+    )
     updated = get_active_goal(log)
     return ok(
         data=updated.to_dict() if updated else None,

@@ -230,10 +230,11 @@ def test_live_patches_reproduce_the_replay_transcript(monkeypatch, tmp_path):
         if p["turn"] is None:
             continue
         t = turns.setdefault(p["turn"], {"nodes": {}, "answer": "", "status": None,
-                                         "counts": {}, "goal": None})
+                                         "counts": {}, "goal": None,
+                                         "user_text": "", "metadata": {}})
         for node in p["nodes"]:
             t["nodes"][node["node_id"]] = node      # 覆盖内容，不挪位置
-        for key in ("answer", "status", "counts", "goal"):
+        for key in ("answer", "status", "counts", "goal", "user_text", "metadata"):
             if p.get(key) is not None:
                 t[key] = p[key]
 
@@ -247,6 +248,8 @@ def test_live_patches_reproduce_the_replay_transcript(monkeypatch, tmp_path):
             "answer": t["answer"],
             "status": t["status"],
             "counts": t["counts"],
+            "user_text": t["user_text"],
+            "metadata": t["metadata"],
         }
         for no, t in sorted(turns.items())
     ]
@@ -258,10 +261,41 @@ def test_live_patches_reproduce_the_replay_transcript(monkeypatch, tmp_path):
             "answer": r["answer"],
             "status": r["status"],
             "counts": r["counts"],
+            "user_text": r["user_text"],
+            "metadata": r["metadata"],
         }
         for r in replay["turns"]
     ]
     assert live_turns == replay_same, "实时与刷新折出了两份不同的过程"
+
+
+def test_turn_accounting_arrives_with_the_answer_not_as_a_second_frame(monkeypatch, tmp_path):
+    """记账（token / 命中率 / 成本）跟着答案那一格出流，不再单独占一帧。
+
+    它以前是一帧"正文为空、只带 stats 的 content 事件"。三样东西因此叠在一起：
+    空正文的正文事件是反类型；反类型会被前端当成最终回复再存一遍；
+    而这本账本来就长在 `assistant/message` 那条消息上 —— 它已经有自己的格子。
+    """
+    log, frames = _run_real_agent(monkeypatch, tmp_path)
+    patches = _patches(frames)
+
+    with_meta = [p["metadata"] for p in patches if p.get("metadata")]
+    assert len(with_meta) == 1, f"一轮一次记账，实得 {len(with_meta)}"
+    meta = with_meta[0]
+    assert {"tokens", "prompt_tokens", "completion_tokens", "cache_hit_rate",
+            "cost_rmb"} <= set(meta), f"记账字段不全：{sorted(meta)}"
+
+    # 与事件流里那条 assistant/message 是**同一份**换算，不是第二次算出来的
+    msgs = [e for e in log.read_all() if e["type"] == EventType.ASSISTANT_MESSAGE]
+    assert meta == msgs[-1]["data"]["metadata"], "实时那本账与落盘那本账不是同一本"
+
+    assert not [d for _, d in map(_parse, frames) if d.get("stats")], (
+        "stats 帧不许回来：记账走 patch.metadata，与答案同格同时到"
+    )
+
+    # 双路等值：刷新那条路（全量重放）拿到的必须是同一个数
+    replay = transcript_to_dict(fold_session(log))
+    assert replay["turns"][-1]["metadata"] == meta
 
 
 def test_answer_arrives_as_a_node_not_as_a_transcription(monkeypatch, tmp_path):

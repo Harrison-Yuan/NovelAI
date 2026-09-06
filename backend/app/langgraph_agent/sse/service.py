@@ -3,8 +3,9 @@ SSE 推送服务 — per-run 队列 + 投影出流
 
 两类出口：
 - `install_projection_sink`：事件流每落地一条 → 折一份投影 patch 出流。
-  "干了什么 / 正在干什么 / 接下来干什么"全走这一条，**不需要任何人记得推**。
-- `push_content` / `push_thought` / `push_notice`：逐字预览与系统提示。
+  "干了什么 / 正在干什么 / 接下来干什么"三条车道都在里面，**不需要任何人记得推**。
+  系统提示（notice）也走这一条：`push_notice` 只负责落进事实源。
+- `push_content` / `push_thought`：逐字**预览**。
   预览不是事实，事实是随后落地的 `assistant/attempt` 与 `assistant/message`
   （它们经由投影 patch 覆盖同一格）。
 
@@ -103,7 +104,6 @@ async def push_content(
     is_final: bool = False,
     actions: Optional[List[Dict[str, str]]] = None,
     session_id: Optional[str] = None,
-    stats: Optional[Dict[str, Any]] = None,
 ):
     """推送正文**预览**（逐字）。
 
@@ -117,7 +117,6 @@ async def push_content(
         is_streaming=is_streaming,
         is_final=is_final,
         actions=actions,
-        stats=stats,
         session_id=session_id,
         turn=turn,
         step=step,
@@ -152,11 +151,10 @@ async def push_thought(
 async def push_notice(
     text: str,
     kind: str = "info",
-    session_id: Optional[str] = None,
 ):
-    """系统提示：落进事件流 + 推给前端，**一次调用两件事都做完**。
+    """系统提示：写进事件流。**出流由投影钩子负责，不在这里推。**
 
-    取代此前 15 处 `push_content(不带 round)` 的系统话术。那些话以前挤在正文通道里：
+    取代此前 15 处 `push_content(不带轮次)` 的系统话术。那些话以前挤在正文通道里：
     - 前端按 round 排序，无轮的它们被顶到整条链最前（P3）；
     - `❌ 处理失败` 与模型正文长得一模一样（P8）。
 
@@ -164,22 +162,21 @@ async def push_notice(
     failure / info），不是"听起来多严重" —— 语气能从主题派生，主题不能从语气反推。
     见 event_log.record_notice。
 
-    notice **不带轮次坐标给前端**：它自成一条车道、按 seq 定位，
-    "发生在哪一轮"由事件流自己盖章（record_notice 的 step），前端无需转述。
-
-    为什么在这里落盘而不是让 ws_agent 折叠时补：折叠层补出来的东西只在刷新后存在，
-    实时看不见（P12 就是这么来的）。写这一行和推这一条同时发生，
-    "实时"与"回放"才不可能各折一份。
+    这里曾有一句"记完再 `_push` 一个 notice 帧"，签名里也曾有 `session_id`
+    （那是给帧准备的，事件流自己知道是哪个会话）。删掉的理由不是少写一行：
+    那样同一条提示有**两种上线形态**（notice 帧 + NoticeNode 补丁），
+    前端要么画两遍要么挑一遍 —— 而"挑哪一遍画"就是第二份折叠。
+    投影挂在落地点之后，落进事实源的东西结构上不可能不出流。
     """
-    try:
-        from app.langgraph_agent.event_log import get_current_event_log
-        event_log = get_current_event_log()
-        if event_log:
-            event_log.record_notice(kind, text)
-    except Exception as e:  # 落盘失败不该阻止提示送达，但要留痕
-        logger.warning(f"notice 落盘失败: {e}")
-    event = SSEEventBuilder.notice(text=text, kind=kind, session_id=session_id)
-    await _push(event)
+    from app.langgraph_agent.event_log import get_current_event_log
+
+    event_log = get_current_event_log()
+    if event_log is None:
+        # 没有事件流就没有投影，也就没有出流 —— 与旧实现（无 SSE 队列绑定 → _push
+        # 直接 warn 丢弃）丢的是同一批。留一句响的，别让它静默消失。
+        logger.warning(f"⚠️ notice 无处可去（当前不在任何运行上下文内）: {text[:80]}")
+        return
+    event_log.record_notice(kind, text)
 
 
 async def push_done(session_id: Optional[str] = None):
@@ -241,7 +238,6 @@ def install_projection_sink(event_log, session_id: Optional[str] = None):
 
 async def push_error(
     content: str,
-    session_id: Optional[str] = None,
 ):
     """推送错误 —— 走 notice 车道，不再伪装成正文（P8 解）。
 
@@ -249,4 +245,4 @@ async def push_error(
     区分"这是 Agent 的回答"和"这轮炸了"：红色的失败提示长得像正文，
     而 DONE 之后它还会被当成最终回复存进历史。
     """
-    await push_notice(content, kind="failure", session_id=session_id)
+    await push_notice(content, kind="failure")

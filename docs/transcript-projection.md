@@ -602,7 +602,57 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 2 | `notice` 一等事件 + `push_notice`（落盘与出流在同一次调用里）替掉 15 处 roundless `push_content`；`push_error` 改走 notice(kind=error)（P3/P8） | ✅ |
 | 3 | `presentation` 领域语言（27 个工具全覆盖 + 漏登记必红）；`assistant/attempt` 事件 + `record_attempt`；**`transcript.py` 投影权威**（`fold` / 节点类型 / diagnostics）；`GET /sessions/{id}/transcript`；**整条【阶段结论】链路删除**（含提示词那段格式约定） | ✅ |
 | 4a | **写入方收回**：`assistant/message` 由 `agent_node` 收尾时写（含 token 记账），`record_chat_message` 收为显式白名单；**删 `ws_agent.collected_events` 全套**（含 `reasoning_steps` / `logs` 落盘与手算记账）；投影补 `user_text`，`/transcript` 从此是 UI 的单一数据源；取消轮补 `interrupted` 第四态 | ✅ |
-| 4b | SSE 改推投影节点/delta（同一 fold 产出）；前端 merge-only（删 `handleSSEEvent` / `toChatMessage` / `sse.store.ts` / `is_final` 忽略逻辑）；历史改读 `/transcript`；激活 goal 车道 | ⬜ |
+| 4b-1 | **投影出流**：`transcript.py` 长出 `Projector`（`feed` 一条事件 → 一份 `TurnPatch`），`fold()` 退成它的一次性用法；投影挂在 `SessionEventLog.append` 之后（`install_projection_sink`）——"进了事实源"与"出了流"是同一个动作；SSE 新增 `process` 帧；轮次坐标由事件流盖章（`_coordinates()`），`push_*` 的签名里不再有 `round`/`step`/`turn`；删 `called_tools` 整条搬运链 | ✅ |
+| 4b-2 | **前端 merge-only**：`lib/transcriptStore.ts`（后端 `merge_patch` 那三条规则的翻译）+ `types/transcript.types.ts`（wire 形状镜像）；`useChatStream` 重写为"只并 patch、只写 `turn.live`"；`AgentTurnCard` 按节点到达顺序渲染四条车道；历史改读 `GET /sessions/{id}/transcript`；删 `handleSSEEvent` 那 380 行、`toChatMessage`、`AgentMessageCard`/`ThoughtBlock`/`ToolTimeline`、`sse.store.ts`、`getChatHistory` 的前端消费、`notice` 帧、`stats` 帧 | ✅ |
+| 4b-3 | `next` 车道的前端呈现已在 4b-2 内（`GoalRow`）；余下：`user/message` 挪进运行上下文，撤掉本地回声 | ⬜ |
+
+**步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
+
+1. **投影挂在落地点之后，不挂在 `push_*` 上**。规格 §5 只说"SSE 推投影节点"，没说挂钩位置。
+   挂在各个 `push_*` 调用点上，等于要求每个产生事件的人**另外记得**推一份给前端 ——
+   忘一处就是 P12，而这类遗忘是静默的、没人会去补测试。挂在 `append` 之后，
+   "写进事实源"与"出流"就是同一个动作，结构上做不成只做一半。
+2. **`notice` 帧整个删掉**（规格 §6.3 只说它是一等事件，没要求删帧）。
+   4b-1 过渡期里同一条提示有两种上线形态：notice 帧 + 投影里的 `NoticeNode`。
+   两种形态时前端必须挑一种画，而"挑哪种画"本身就是第二份折叠。
+   `push_notice` 现在只落盘（`test_push_notice_lands_once_in_the_stream_and_once_on_the_wire`）。
+   代价：没有事件流就没有出流 —— 这种丢失必须是**响的**（`logger.warning`），
+   见 `test_notice_without_an_event_stream_reaches_nobody_and_says_so`。
+3. **`stats` 帧删掉，记账改走 `patch.metadata`**。它原来骑在一帧"正文为空、只带 stats 的
+   content 事件"上 —— 空正文的正文事件是反类型，而反类型会被前端当成最终回复再存一遍。
+   这本账本来就长在 `assistant/message` 那条消息上（4a 起 `agent_node` 就是这么写的），
+   让它跟着消息进事件流，出流就是顺手的事。传输层于是重新变回"不记账"：
+   `build_turn_metadata` 的调用点从两处变回一处。
+4. **`user/message` 进不了实时那条流**（已知缺口，4b-3 关闭）。传输层在拿到会话锁之后、
+   运行上下文建立之前写这条消息，用的是另一个 `SessionEventLog` 实例，且此刻 sink 还没挂上。
+   前端因此补一次**本地回声**（`applyUserEcho`）：它填的是投影同一个 `user_text` 字段，
+   刷新后由 `GET /transcript` 覆盖成事实源那份 —— 是两个时刻的两种到达方式，不是两套解释。
+5. **收尾多一次 `hydrate`**。DONE 之后前端重读一遍全量投影。投影是事件流的纯函数，
+   所以这次对账是免费的正确性：实时那条路任何一格没对上，收尾就把它摆平。
+   它同时是 §10.1 那条等值测试在**生产路径上**的兑现 —— 测试只能证明代码对，这一笔证明这一次运行对。
+
+**新增的三道封条**（4b-2，都过了变异验证）：
+
+- `test_the_frontend_merge_is_a_translation_not_a_second_design`：前端的合并只允许并
+  `patch_scalar_fields()` 那一组字段，且 `applyPatch` 里不许出现排序/`findIndex`/
+  `lastReply`/`called_tools`/`thinkingSteps` 这类推导句式。
+  双路等值测的是 Python 里那份参考合并，前端少翻译一个字段时它是绿的、线上照样丢数据 ——
+  这条补的就是那个缝（变异 M15：把 `transcriptStore.ts` 里 `metadata` 那一行删掉，会红）。
+- `test_goal_card_keeps_its_title_through_a_progress_only_update` +
+  `test_goal_update_event_carries_a_full_snapshot`：目标卡是覆盖式的一格，
+  只带增量的事件会让"第 2 轮报进度"实时折出一张**没名字**的卡。
+  修法是写入方每条 `goal/change` 都自带快照（`goal_snapshot`），投影再做缺字段兜底。
+  快照是一次复制，所以同一笔测试里还对了两次账：事件里那份 == `fold_goals` 折出的那份。
+- `test_transport_failure_arrives_as_a_diagnostic_not_as_an_answer`：ws_agent 自己抛出来的
+  错走 `diagnostics`（`kind=stream_aborted`，`turn=None`），不再包成 `content(is_final=True)`。
+  说话人是传输层，说的是"这条流断了"，不是"助手答了一句 ❌…"。
+
+**变异验证（4b-2）**：15 条，全杀。第一轮有 2 条存活 —— M5/M6（合并规则、累计状态出口
+各自丢掉 `metadata`）。原因不是断言写错，而是**双路等值那两条样本事件里根本没带 metadata**：
+把记账补进 `_tool_events()` 之后 M6 立刻被杀；M5 的锚点则因为合并清单被抽成
+`patch_scalar_fields()`（为了和前端对账，见上）而并进了新的 M14，同样被杀。
+为此新增 M13–M16 四条：其中 M13 第一次写成"往事件里塞一个假 note"——那不构成漂移，
+事件流本就是事实源，写了就自洽；换成"目标新增字段而 `_SNAPSHOT_KEYS` 漏了"才是真形状。
 
 **步 4a 相对规格的三处自行决定**（都是动手时才看清的）：
 

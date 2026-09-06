@@ -62,7 +62,7 @@ def test_push_without_queue_drops_safely():
     async def run_once():
         reset_sse_queue()
         await push_content("应在无队列时被丢弃")
-        await push_error("error", session_id="x")
+        await push_error("error")
 
     asyncio.run(run_once())  # 不应抛异常
 

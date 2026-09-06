@@ -41,6 +41,18 @@ _RESULT_INLINE_MAX = 600
 # 节点类型标记（内部用）：_Builder 里存可变 dict，出口按这个字段转 frozen 节点。
 _TOOL, _NOTICE, _ATTEMPT = "tool", "notice", "attempt"
 
+# goal/change 的动作 → 目标状态。写在这里而不是去 import goal.py 的 fold：
+# 投影要的是"这一条事件把目标卡摆成什么样"，goal.py 的 `apply_goal_event` 要的是
+# "整个目标系统的状态演化（含单 active 约束）"。后者要读全量事件流，
+# 拿它做投影等于要求实时那条流先重放一遍历史 —— 那是另一种形态的第二份折叠。
+_GOAL_OP_STATUS = {
+    "create": "active",
+    "pause": "paused",
+    "resume": "active",
+    "complete": "completed",
+    "block": "blocked",
+}
+
 
 def _text(value: Any, limit: int) -> Tuple[str, bool]:
     """截断并申报是否截断。返回 (文本, 被截)。"""
@@ -138,6 +150,7 @@ class TurnProcess:
     counts: Dict[str, int] = field(default_factory=dict)
     started_ts: str = ""
     ended_ts: str = ""
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -171,6 +184,10 @@ class TurnPatch:
     started_ts: Optional[str] = None
     ended_ts: Optional[str] = None
     diagnostics: Tuple[Dict[str, Any], ...] = ()
+    # 本轮的 token / 成本记账（跟着答案一起从 assistant/message 来）。
+    # 它曾在 SSE 里单独占一帧："content 帧，正文为空，只带 stats"。空正文的
+    # 正文事件是一个反类型 —— 而这份账本来就长在答案那条消息上。
+    metadata: Optional[Dict[str, Any]] = None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -196,6 +213,7 @@ class _Builder:
     status: Optional[str] = None
     started_ts: str = ""
     ended_ts: str = ""
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 class Projector:
@@ -411,13 +429,26 @@ class Projector:
 
         if etype == EventType.GOAL_CHANGE:
             b = self._builder(turn)
+            goal_id = str(data.get("goal_id") or "")
+            # op → 状态。语气能从主题派生，这里同理：状态能从动作推出。
+            op_status = _GOAL_OP_STATUS.get(data.get("op"))
+            prev = b.goal or {}
             b.goal = {
-                "node_id": f"goal:{data.get('goal_id') or seq}",
-                "goal_id": str(data.get("goal_id") or ""),
-                "title": str(data.get("title") or ""),
-                "status": str(data.get("status") or "active"),
-                "note": data.get("note"),
-                "self_reported_progress": data.get("progress"),
+                # node_id 只跟 goal_id：一个目标的多次变更覆盖同一格，而不是长出好几张卡
+                "node_id": f"goal:{goal_id or seq}",
+                "goal_id": goal_id,
+                # 缺字段就从上一张卡补 —— 一张目标卡必须自己说得出自己是什么。
+                # 生产者在每条 goal/change 里都写了完整快照（见 goal_tools._update_goal_fn），
+                # 这里补的是改造之前落在磁盘上的那些只写增量的旧事件。
+                "title": str(data.get("title") or prev.get("title") or goal_id),
+                "status": str(
+                    op_status or data.get("status") or prev.get("status") or "active"
+                ),
+                "note": data.get("note") if data.get("note") is not None else prev.get("note"),
+                "self_reported_progress": (
+                    data.get("progress") if data.get("progress") is not None
+                    else prev.get("self_reported_progress")
+                ),
                 "updated_seq": seq or 0,
             }
             return self._patch(b, seq, goal=GoalCard(**b.goal))
@@ -425,6 +456,9 @@ class Projector:
         if etype == EventType.ASSISTANT_MESSAGE:
             b = self._builder(turn)
             content = str(data.get("content") or "")
+            meta = data.get("metadata")
+            if isinstance(meta, dict) and meta:
+                b.metadata = dict(meta)
             # 答案锚点取**最后一条非空** assistant/message：一轮里模型可能先说一段
             # 再补一段，正文区要显示的是它最终交付的那份。
             # 以前这个判断在前端（useChatStream 按插入序找 lastReply），
@@ -432,7 +466,9 @@ class Projector:
             if content.strip():
                 b.answer_seq = seq
                 b.answer = content
-                return self._patch(b, seq, answer=content, answer_seq=seq)
+                return self._patch(
+                    b, seq, answer=content, answer_seq=seq, metadata=b.metadata or None
+                )
             return None
 
         if etype in _SILENT_EVENTS:
@@ -583,6 +619,7 @@ def _finalize(b: _Builder) -> TurnProcess:
         goal=GoalCard(**b.goal) if b.goal else None,
         answer_seq=b.answer_seq, answer=b.answer, status=b.status,
         counts=_counts(b), started_ts=b.started_ts, ended_ts=b.ended_ts,
+        metadata=dict(b.metadata),
     )
 
 
@@ -593,6 +630,17 @@ def new_state() -> Dict[str, Any]:
     "静默丢掉一整轮"。这里给一个形状，测试也用同一个形状。
     """
     return {"turns": {}, "diagnostics": []}
+
+
+def patch_scalar_fields() -> Tuple[str, ...]:
+    """patch 里"按字段名覆盖"的那组轮次级标量 —— 合并规则的组成部分。
+
+    单独成一个函数只有一个原因：前端那份翻译（`src/lib/transcriptStore.ts`）必须
+    并**同一组**字段。双路等值那条测试比的是这里的参考合并，前端少并一个字段时它是绿的，
+    线上却照样丢数据 —— 于是这份清单成了两边对账的东西（见同名测试）。
+    """
+    return ("user_text", "goal", "answer", "answer_seq", "status",
+            "counts", "started_ts", "ended_ts", "metadata")
 
 
 def merge_patch(state: Dict[str, Any], patch: TurnPatch) -> Dict[str, Any]:
@@ -615,8 +663,7 @@ def merge_patch(state: Dict[str, Any], patch: TurnPatch) -> Dict[str, Any]:
         # dict 保序 = 到达顺序。重复 node_id 覆盖内容但**不挪位置** ——
         # tool/result 修的是那一格，不是把它移到末尾。
         turn["nodes"][node.node_id] = node
-    for key in ("user_text", "goal", "answer", "answer_seq", "status",
-                "counts", "started_ts", "ended_ts"):
+    for key in patch_scalar_fields():
         value = getattr(patch, key)
         if value is not None:
             turn[key] = value
@@ -640,6 +687,7 @@ def state_to_transcript(state: Dict[str, Any], last_seq: int = 0) -> Transcript:
             counts=dict(t.get("counts") or {}),
             started_ts=t.get("started_ts", "") or "",
             ended_ts=t.get("ended_ts", "") or "",
+            metadata=dict(t.get("metadata") or {}),
         ))
     return Transcript(
         turns=tuple(turns),
@@ -686,6 +734,7 @@ def patch_to_dict(patch: TurnPatch) -> Dict[str, Any]:
         "counts": patch.counts,
         "started_ts": patch.started_ts,
         "ended_ts": patch.ended_ts,
+        "metadata": patch.metadata,
         "diagnostics": list(patch.diagnostics),
     }
 
@@ -716,6 +765,7 @@ def turn_to_dict(t: TurnProcess) -> Dict[str, Any]:
         "counts": dict(t.counts),
         "started_ts": t.started_ts,
         "ended_ts": t.ended_ts,
+        "metadata": dict(t.metadata),
     }
 
 

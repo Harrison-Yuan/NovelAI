@@ -292,8 +292,17 @@ def test_transport_layer_no_longer_folds_the_process():
     """
     tree = ast.parse(Path(wa.__file__).read_text(encoding="utf-8"))
     dump = ast.dump(tree)
-    for banned in ("reasoning_steps", "collected_events", "estimate_cost_rmb"):
+    for banned in ("reasoning_steps", "collected_events", "estimate_cost_rmb",
+                   "build_turn_metadata"):
         assert banned not in dump, f"传输层又长出了过程折叠：{banned}"
+
+    # 记账也不许从这一层出发：换算只有一处（agent_node 写 assistant/message 时调），
+    # 传输层再算一遍就是第二本账 —— 数字对不上时没人能判断哪本是真的。
+    stats_kwargs = [
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.keyword) and node.arg in ("stats", "stats_data")
+    ]
+    assert not stats_kwargs, f"传输层又在推记账帧：行 {stats_kwargs}"
 
     saved_roles = [
         _role_of(node) for node in ast.walk(tree)
@@ -303,6 +312,51 @@ def test_transport_layer_no_longer_folds_the_process():
     ]
     assert "assistant" not in saved_roles, "assistant 消息的写入方是 agent_node，不是传输层"
     assert "user" in saved_roles, "user 消息仍由传输层写（它记录的是「这句话到达过」）"
+
+
+def test_transport_failure_arrives_as_a_diagnostic_not_as_an_answer(monkeypatch):
+    """流自己被截断时，前端该听见"这条流断了"，不是"助手答了一句 ❌…"。
+
+    旧实现在这里发的是 `content(is_final=True, content="❌ ...")`：
+    作者看见的是助手说了一句报错，而 DONE 之后那句还会被当作最终回复。
+    这与 agent_node 里那句 `❌ 处理失败` 走 notice 是同一件事的两侧 ——
+    说话人不同（一个是模型，一个是传输层），所以车道也必须不同。
+    """
+    import json
+
+    class _Boom:
+        async def run(self, user_input, session_id, context_data, user_id):
+            yield 'event: done\ndata: {"type": "done"}\n\n'
+            raise RuntimeError("LLM 400 bad request")
+
+    import app.langgraph_agent.runtime as rt
+    monkeypatch.setattr(rt, "get_runtime", lambda: _Boom())
+    monkeypatch.setattr(
+        wa.project_context, "save_chat_message", lambda sid, msg: None
+    )
+
+    async def go():
+        return [m async for m in wa.sse_event_generator(
+            user_input="会炸的一条", user_id="1", session_id="sess_abort",
+            context_data={}, db=None,
+        )]
+
+    frames = asyncio.run(go())
+    body = "\n".join(frames)
+    assert "LLM 400" in body, "失败原因必须到达前端，不能只留在服务端日志里"
+
+    diag_frames = [f for f in frames if f.startswith("event: process")]
+    assert diag_frames, "传输层失败该以投影 diagnostic 的形式出流"
+    patch = json.loads(diag_frames[0].split("data: ", 1)[1])["patch"]
+    assert patch["turn"] is None, "这条讲的是流本身，不属于任何一轮 —— 不该长出空轮卡"
+    assert [d["kind"] for d in patch["diagnostics"]] == ["stream_aborted"]
+
+    assert not [f for f in frames if f.startswith("event: content")], (
+        "报错不许再从正文通道出来（那是 P8 换个 caller 复发）"
+    )
+    assert any(f.startswith("event: done") for f in frames[-2:]), (
+        "失败收尾仍要 DONE：不发它，界面会一直停在「正在生成」"
+    )
 
 
 def test_save_chat_message_refuses_process_attachments(monkeypatch, tmp_path):

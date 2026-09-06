@@ -1,60 +1,74 @@
 /**
- * SSE 事件类型定义 — 精简版
+ * SSE 事件类型定义
  *
- * 设计哲学：推理与回复在协议层分离（对齐 Anthropic thinking block / DeepSeek reasoning_content）。
- * 事件类型：content（正文）/ thought（推理过程，折叠展示）/ done（会话结束）。
- * 工具调用信息以 called_tools / actions 内嵌在 content 事件中，前端不主动展示。
+ * 车道分法（对齐后端 sse/schema.py）：
+ * - `process`：**投影节点的增量补丁**。"干了什么 / 正在干什么 / 接下来干什么"都在里面。
+ *   它是后端 `transcript.Projector` 折出来的，前端只按 node_id 合并（见 lib/transcriptStore.ts）。
+ * - `content` / `thought`：模型正在逐字生成的**预览**。它不是事实，
+ *   落盘的 `assistant/message` / `assistant/attempt` 会用同一个键覆盖它。
+ * - `done`：会话结束。
+ *
+ * 曾有的一条纪律是"只有 content/done 两种类型，其余信息一律内嵌进 content 的字段"。
+ * 它被推翻了：内嵌字段没有身份，前端只能靠猜 —— called_tools 猜"做了什么"、
+ * 无轮的 content 猜"谁在说话"。P1/P3/P8/P12 全是这一个原因的四种表现。
  */
+
+import type { TurnPatch } from './transcript.types'
 
 // ==================== 事件类型 ====================
 
 export type AgentType = "Assistant" | "Supervisor" | "Ghostwriter" | "LoreKeeper" | "Architect" | "Polisher"
 
 export enum EventType {
-  CONTENT = "content",   // 最终回复正文（流式追加）
-  THOUGHT = "thought",   // 模型推理过程（独立通道，折叠展示）
-  NOTICE = "notice",     // 系统提示（说话人是系统，不是模型）
+  PROCESS = "process",   // 投影节点增量（三条车道）
+  CONTENT = "content",   // 答案逐字预览
+  THOUGHT = "thought",   // 推理逐字预览
   DONE = "done",         // 会话结束
 }
 
-// ==================== 基础事件结构 ====================
+/**
+ * 本轮的 token / 成本记账跟着 `patch.metadata` 走（与答案同格、同时到），
+ * 所以它的类型属于投影那一份：见 transcript.types 的 `TurnMetadata`。
+ * 它曾单独骑在一帧"正文为空的 content 事件"上（字段名叫 stats）—— 那是一帧反类型。
+ */
+export type { TurnMetadata } from './transcript.types'
 
 /**
- * 会话级 Token 统计（由 final content 事件的 stats 字段承载）
+ * 投影增量帧
  */
-export interface TokenStatsData {
-  tokens?: number
-  prompt_tokens?: number
-  completion_tokens?: number
-  cache_hit_rate?: number
-  tokens_saved?: number
-  context_estimated?: number   // 混合记账：当前消息链估算 token 数
-  cost_rmb?: number            // 实际用量 RMB 成本（官方定价，含缓存折扣）
+export interface ProcessEvent {
+  type: EventType.PROCESS
+  patch: TurnPatch
+  session_id?: string
+  timestamp: string
 }
 
 /**
- * 正文内容事件（内嵌工具调用信息）
+ * 答案的逐字预览。
+ *
+ * `turn` / `step` 由**事件流**盖章（后端 `_coordinates()`），不由调用方传 ——
+ * 以前这个数叫 `round` 且可传可不传：不传的那几路被前端按轮排序顶到整条链最前（P3），
+ * 传的又与事件流那份不一致（P2：前端 `?? 0`、后端 `or 1`）。
  */
 export interface ContentEvent {
   type: EventType.CONTENT
   content: string
   is_streaming: boolean
   is_final: boolean
-  called_tools?: Array<Record<string, any>>  // 内嵌的工具调用信息（不主动展示）
   /**
    * 副作用。type：
    * - chapter_saved：正文已落盘，刷章节列表
    * - proposal_pending：AI 交来待审提案，**磁盘没动**，只刷审阅面板
    */
   actions?: Array<{type: string; [key: string]: string}>
-  stats?: TokenStatsData  // 会话级 Token 统计（流结束时推送）
   session_id?: string
-  round?: number  // tool loop 轮次（thought/called_tools 归属到同一思考步骤）
+  turn?: number | null
+  step?: number | null
   timestamp: string
 }
 
 /**
- * 推理过程事件（独立通道，不混入正文）
+ * 推理的逐字预览（独立通道，不混入正文）
  */
 export interface ThoughtEvent {
   type: EventType.THOUGHT
@@ -62,34 +76,17 @@ export interface ThoughtEvent {
   is_streaming: boolean
   is_final: boolean
   session_id?: string
-  round?: number  // tool loop 轮次（1-based）
+  turn?: number | null
+  step?: number | null
   timestamp: string
 }
 
 /**
- * notice 的主题：记的是"这件事是什么"，不是"听起来多严重"。
- * 语气从主题派生很容易（见 AgentMessageCard 的 NOTICE_TONE），反过来不行 ——
- * 存成 warn 就永远不知道它 warn 的是什么，也就没法给"成本熔断"配已花费金额、
- * 给"撞到上限"配「继续」按钮。
+ * notice 没有自己的帧类型：系统提示是投影里的 `NoticeNode`，跟着 `process` 帧来。
+ * 它曾有第二种上线形态（notice 帧），前端因此必须决定"画哪一遍" —— 而那个决定
+ * 就是第二份折叠。主题（kind）的语义见 transcript.types 的 NoticeKind。
  */
-export type NoticeKind =
-  | "budget"     // 会话成本触顶
-  | "overflow"   // 上下文超窗，已压缩后重试
-  | "handoff"    // 上下文交接重置
-  | "limit"      // 撞到轮次 / 输出预算上限并因此停下
-  | "quality"    // 审查与审计发现
-  | "failure"    // 这轮炸了
-  | "info"       // 其余状态播报
-
-export interface NoticeEvent {
-  type: EventType.NOTICE
-  content: string
-  kind: NoticeKind
-  is_streaming: false
-  is_final: false
-  session_id?: string
-  timestamp: string
-}
+export type { NoticeKind } from './transcript.types'
 
 /**
  * 会话结束事件
@@ -105,7 +102,11 @@ export interface DoneEvent {
 
 // ==================== 联合类型 ====================
 
-export type AnySSEEvent = ContentEvent | ThoughtEvent | NoticeEvent | DoneEvent
+export type AnySSEEvent =
+  | ProcessEvent
+  | ContentEvent
+  | ThoughtEvent
+  | DoneEvent
 
 // ==================== 辅助类型 ====================
 

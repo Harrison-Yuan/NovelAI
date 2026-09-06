@@ -1,88 +1,17 @@
 /**
- * Chat API - 完全重构版本
- * 
- * 基于新的 SSE 架构
+ * Chat API —— 会话清单与过程投影
+ *
+ * 这里曾有 `getChatHistory` 与那份 `ChatHistoryMessage`（带着 `reasoning_steps`、
+ * `logs`、`tool_calls`、`stream_records` 等十来个"后端可能还在返回"的字段）。
+ * 它是 UI 的第二个数据源：一份只到"聊了什么"，过程靠前端自己从那些副本里拼。
+ * 现在过程与话都在同一份投影里（`getTranscript`），第二份就没有存在的位置了 ——
+ * 后端那个 `/chat/history` 端点仍在（跨轮上下文与导出要用），前端不再消费它。
  */
 
 import apiClient from './client'
 import { connectToChatSSE } from './sse.client'
 import type { AnySSEEvent } from '@/types/sse.types'
-import type { MessageMetadata, MessageLog } from '@/types/chat.types'
-
-// ==================== 历史消息类型 ====================
-
-export interface ChatHistoryMessage {
-  role: 'user' | 'assistant'
-  content: string
-  timestamp: string
-  session_id?: string
-  
-  // 新版字段（2026 最佳实践）
-  metadata?: MessageMetadata
-  
-  logs?: MessageLog[]
-  
-  debug?: Array<{
-    id: string
-    content: string
-    event_type?: string
-    node_id?: string
-    state_snapshot?: Record<string, any>
-    timestamp: string
-  }>
-  
-  inline_results?: Array<{
-    result_id: string
-    title: string
-    result_type: string
-    preview: string
-    word_count: number
-    created_at: string
-    session_id: string
-    file_name: string
-  }>
-  
-  taskReviewRequest?: {
-    reason: string
-    options: Array<{
-      id: string
-      label: string
-      description?: string
-    }>
-    timestamp: string
-  }
-  
-  // 旧版字段（向后兼容，后端可能还在返回）
-  tokens_used?: number
-  prompt_tokens?: number
-  completion_tokens?: number
-  cache_hit_tokens?: number
-  cache_miss_tokens?: number
-  cache_hit_rate?: number
-  tokens_saved?: number
-  plan?: any
-  subagent_logs?: any[]
-  tool_calls?: any[]
-  internal_thoughts?: any[]
-  stream_records?: any[]
-
-  // 🔥 按轮次组织的思考步骤（后端保存，每轮思考 + 阶段回复 + 该轮工具动作）
-  reasoning_steps?: Array<{
-    round: number
-    thought: string
-    reply?: string
-    actions?: Array<{ name: string; summary?: string }>
-  }>
-}
-
-export interface ChatHistoryResponse {
-  success: boolean
-  data: {
-    messages: ChatHistoryMessage[]
-    total: number
-    session_id?: string
-  }
-}
+import type { TranscriptResponse } from '@/types/transcript.types'
 
 // ==================== 会话类型 ====================
 
@@ -105,13 +34,16 @@ export interface ChatSessionsResponse {
 // ==================== API 函数 ====================
 
 /**
- * 获取对话历史
+ * 获取会话过程投影（作者看得见的一切：做了什么 / 正在做什么 / 下一步 / 结论）
+ *
+ * 这是 UI 的**唯一**数据源。`/chat/history` 那份对话事实与它的分工是：
+ * - `/history` = 对话事实源（跨轮上下文、导出）；
+ * - `/transcript` = 过程投影，包含每一轮的 `user_text`。
+ * 两者从同一份事件流派生，但读的不是同一批事件，所以不会互相抄。
  */
-export async function getChatHistory(
-  sessionId: string
-): Promise<ChatHistoryResponse> {
-  const response = await apiClient.get<ChatHistoryResponse>(
-    `/api/ws-agent/chat/history?session_id=${encodeURIComponent(sessionId)}`
+export async function getTranscript(sessionId: string): Promise<TranscriptResponse> {
+  const response = await apiClient.get<TranscriptResponse>(
+    `/api/ws-agent/sessions/${encodeURIComponent(sessionId)}/transcript`
   )
   return response.data
 }

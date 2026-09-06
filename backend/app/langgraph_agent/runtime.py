@@ -187,7 +187,7 @@ class AgentRuntime:
 
             except Exception as e:
                 logger.error(f"❌ Agent 执行失败: {e}", exc_info=True)
-                await push_error(content=f"执行失败: {str(e)}", session_id=session_id)
+                await push_error(content=f"执行失败: {str(e)}")
                 # 🔥 必须在此补一次排空：上面的消费循环在 agent_task 完成时就 break 了，
                 # 队列再无读者，这条错误事件只会进队列不出流 —— 前端表现为"安静地停在
                 # 上一句"，用户拿不到任何失败原因（实测两次 400 均如此）。

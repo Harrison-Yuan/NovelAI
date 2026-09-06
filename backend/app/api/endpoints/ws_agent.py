@@ -248,57 +248,40 @@ async def sse_event_generator(
             yield sse_message
 
         logger.info(f"✅ SSE 流结束: session={session_id}")
-        
-        # 🔥 Token / 成本记账：换算只有一处（token_tracker.build_turn_metadata），
-        # 这里读的是与 agent_node 写进 assistant/message 的**同一份换算**。
-        # 以前本层自己手算 cache_hit_rate / tokens_saved / cost_rmb 再落盘，
-        # 于是同一件事有两本账 —— 数字对不上时没人能判断哪本是真的。
-        from app.llm.token_tracker import build_turn_metadata, get_token_tracker
 
-        try:
-            stats_data = build_turn_metadata(
-                get_token_tracker().get_stats(session_id),
-                context_data.get("model"),
-            )
-        except Exception as e:
-            # 统计取不到不影响收尾：DONE 必须发出去，否则界面永远停在"正在生成"
-            logger.warning(f"⚠️ Token 统计获取失败: {e}")
-            stats_data = {}
+        # 🔥 AI 回复与本轮记账都不在这里产生：写它们的人是 agent_node
+        # （它是答案的产生者，记账跟着答案走）。传输层再从 SSE 帧里反推一遍
+        # 等于把过程折第二次 —— collected_events / reasoning_steps / logs 三份副本已删。
+        #
+        # 这里曾收尾发过一帧"正文为空、只带 stats 的 content 事件"。删掉不是省一次推送：
+        # 那本账（token / 命中率 / 成本）本来就长在 assistant/message 那条消息上，
+        # 现在它跟着消息一起进事件流，由投影带出（TurnPatch.metadata）。
+        # 空正文的正文事件是一个反类型，而反类型会被前端当成"最终回复"再存一遍。
 
-        logger.info(f"📊 本轮记账: {stats_data}")
-
-        # 🔥 AI 回复不在这里保存了：写它的人是 agent_node —— 它手上就攥着
-        # final_output，传输层再从 SSE 帧里反推一遍等于把过程折第二次。
-        # （原先这里还会顺手落 logs / reasoning_steps 两份过程副本，一并删除。）
-
-        # 🔥 发送 content 事件（含 Token 统计，通过语义化 stats 字段承载）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
 
-        final_event = SSEEventBuilder.content(
-            content="",
-            is_streaming=False,
-            is_final=True,
-            stats=stats_data,
-            session_id=session_id,
-        )
-        yield format_sse_message(final_event)
-        
-        # 🔥 发送 done 事件
         done_event = SSEEventBuilder.done(session_id=session_id)
         yield format_sse_message(done_event)
         logger.info(f"📡 已发送会话结束信号: session={session_id}")
-        
+
     except Exception as e:
         logger.error(f"❌ SSE stream error: {e}", exc_info=True)
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
-        
-        error_event = SSEEventBuilder.content(
-            content=f"\n\n❌ {str(e)}\n\n",
-            is_streaming=False,
-            is_final=True,
-            session_id=session_id,
+        from app.langgraph_agent.transcript import TurnPatch, patch_to_dict
+
+        # 传输层自己出的错，说的是"这条流断了"，不是"Agent 回答了什么"。
+        # 旧实现把它包成 content(is_final=True)：作者看见的是助手"说"了一句 ❌…，
+        # 而 DONE 之后它还会被当作最终回复存进历史（P8 的同一副样子，换个 caller）。
+        # diagnostic 不属于任何一轮，前端画在过程区外面。
+        abort = TurnPatch(
+            turn=None,
+            seq=0,
+            diagnostics=({"kind": "stream_aborted", "seq": 0, "detail": str(e)},),
         )
-        yield format_sse_message(error_event)
+        yield format_sse_message(SSEEventBuilder.process(
+            patch_to_dict(abort), session_id=session_id,
+        ))
+        yield format_sse_message(SSEEventBuilder.done(session_id=session_id))
     
     finally:
         # 🔥 清理取消令牌（正常结束/取消/异常统一清理）

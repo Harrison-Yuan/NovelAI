@@ -1,424 +1,277 @@
 /**
- * Chat 流式处理 Hook — 精简版
+ * Chat 流式处理 Hook —— **只做合并，不做折叠**
  *
- * 设计哲学：只处理 content / done 两种事件类型。
- * 所有工具调用信息通过 content 事件的 called_tools / actions 字段内嵌，
- * 前端不主动展示，仅用于触发副作用（如刷新章节列表）。
+ * 这里曾经是本仓的第二份过程折叠（`handleSSEEvent` 那 380 行）：
+ * 按 `round ?? 0` 分组累积 thinkingSteps、从 called_tools 里拼"本轮做了什么"、
+ * DONE 时遍历步骤找 `lastReply` 当最终回复、把 stats 帧并进 metadata。
+ * 每一份这样的推导都要猜后端的意图，而猜的那部分就是 bug 的产地：
+ * P2（前端 `?? 0` / 后端 `or 1`）、P3（无轮话术排到链首）、P9（收尾丢正文）、
+ * P12（实时与刷新两套形状）全部来自这里。
+ *
+ * 现在只有四类事，且没有一件是"从事件推出结构"：
+ * 1. `process` 帧 → `applyPatch`（后端 `merge_patch` 那三条规则的翻译）；
+ * 2. `content` / `thought` 帧 → 追加到 `turn.live`（逐字预览，事实一落地就被覆盖）；
+ * 3. `content.actions` → 副作用（让前端重读磁盘，与"过程长什么样"无关）；
+ * 4. `done` → 收尾，并从 `GET /transcript` 复核一遍。
+ *
+ * 第 4 条值得说明：投影是事件流的纯函数，所以"读完流再对一次账"是**免费**的正确性 ——
+ * 实时那一路只要有任何一格没对上，收尾这一次就把它摆平。
  */
 
-import { useState, useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { connectToChatSSE } from '@/api/sse.client'
+import { getTranscript } from '@/api/chat.api'
 import {
-  type AnySSEEvent,
   EventType,
+  type AnySSEEvent,
   type ContentEvent,
-  type NoticeEvent,
+  type ProcessEvent,
   type ThoughtEvent,
 } from '@/types/sse.types'
-import type { ChatMessage } from '@/types/chat.types'
+import {
+  applyPatch,
+  applyUserEcho,
+  appendLive,
+  clearLive,
+  emptyTranscript,
+  fromTranscriptResponse,
+  listTurns,
+  type TranscriptState,
+} from '@/lib/transcriptStore'
+import type { TurnView } from '@/types/transcript.types'
 
 interface UseChatStreamOptions {
-  onMessageComplete?: (message: ChatMessage) => void
+  /** 一轮流结束（正常 DONE）之后的回调，用于刷新外围视图 */
+  onStreamEnd?: () => void
   onError?: (error: Error) => void
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
-  const [currentMessage, setCurrentMessage] = useState<ChatMessage | null>(null)
+  const [transcript, setTranscript] = useState<TranscriptState>(emptyTranscript)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+  const [activeTurn, setActiveTurn] = useState<number | null>(null)
 
-  const messageIdRef = useRef<string>('')
   const sessionIdRef = useRef<string>('')
   const sseClientRef = useRef<any>(null)
   const completedRef = useRef(false)
-  const requestIdRef = useRef(0)  // 🔥 递增序号，过滤旧连接延迟事件
+  const activeTurnRef = useRef<number | null>(null)
+  const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃
+  // 作者那句话的本地回声。实时流里没有它（`user/message` 由传输层在投影挂上 sink
+  // 之前写入），刷新之后它会由投影自己带出来 —— 见 transcriptStore.applyUserEcho。
+  const userEchoRef = useRef<string>('')
 
-  /**
-   * 处理统一 content / done 事件
-   */
+  const setActive = useCallback((turn: number | null) => {
+    activeTurnRef.current = turn
+    setActiveTurn(turn)
+  }, [])
+
+  /** 用事后的全量投影复核实时状态：同一份纯函数的另一次调用，不是第二套解释 */
+  const hydrate = useCallback(async (sessionId: string) => {
+    if (!sessionId) return
+    try {
+      setTranscript(fromTranscriptResponse(await getTranscript(sessionId)))
+    } catch (e) {
+      // 复核失败不该毁掉已经看见的东西：留着实时那一份，把话喊出来
+      console.error('[SSE] ❌ 投影复核失败（保留实时状态）:', e)
+    }
+  }, [])
+
+  const endOfStream = useCallback(() => {
+    completedRef.current = true
+    setIsStreaming(false)
+    userEchoRef.current = ''
+    if (activeTurnRef.current !== null) {
+      setTranscript(prev => clearLive(prev, activeTurnRef.current as number))
+    }
+    if (sessionIdRef.current) void hydrate(sessionIdRef.current)
+  }, [hydrate])
+
+  const runActions = useCallback((actions: ContentEvent['actions']) => {
+    for (const action of actions || []) {
+      if (action.type === 'chapter_saved' && action.chapter_id) {
+        console.log('[SSE] 📡 章节保存，刷新列表:', action.chapter_id)
+        import('@/stores/novel.store').then(({ useNovelStore }) => {
+          useNovelStore.getState().refreshChapterList()
+        }).catch((err) => {
+          console.error('[SSE] ❌ 刷新章节列表失败:', err)
+        })
+      } else if (action.type === 'proposal_pending' && action.chapter_id) {
+        // AI 交来的不是"已改好的正文"而是"等你点同意的提案"：磁盘没动，
+        // 所以这里绝不刷章节列表（那只会重读一份没变的正文），只刷审阅面板。
+        console.log('[SSE] 📝 待审提案:', action.chapter_id)
+        import('@/stores/proposal.store').then(({ useProposalStore }) => {
+          void useProposalStore.getState().refresh()
+        }).catch((err) => {
+          console.error('[SSE] ❌ 刷新待审提案失败:', err)
+        })
+      }
+    }
+  }, [])
+
   const handleSSEEvent = useCallback((event: AnySSEEvent) => {
-    if (event.type === EventType.NOTICE) {
-      // 🔥 系统提示自成一条车道：按到达顺序追加，绝不并进正文或思考步骤。
-      // 这些句子以前走 push_content(不带 round)，前端按 round 排序时它们被顶到
-      // 整条链最前 —— 作者先看到"⏳ 剩余轮次"再看到 Agent 干了什么，顺序是反的。
-      const noticeEvent = event as NoticeEvent
-
-      if (completedRef.current) return
-      if (!noticeEvent.content) return
-
-      setCurrentMessage(prev => {
-        const base: ChatMessage = prev ?? {
-          id: messageIdRef.current || `msg_${Date.now()}`,
-          role: 'assistant',
-          content: '',
-          timestamp: noticeEvent.timestamp,
-          isStreaming: true,
-          session_id: noticeEvent.session_id || '',
-          metadata: {},
-          logs: [],
-          debug: [],
-        }
-        if (!messageIdRef.current) messageIdRef.current = base.id
-        if (!sessionIdRef.current) sessionIdRef.current = base.session_id || ''
-        setIsStreaming(true)
-        return {
-          ...base,
-          notices: [
-            ...(base.notices || []),
-            {
-              kind: noticeEvent.kind || 'info',
-              text: noticeEvent.content,
-              timestamp: noticeEvent.timestamp,
-            },
-          ],
-        }
-      })
-      return
-    }
-
-    if (event.type === EventType.THOUGHT) {
-      // 🔥 推理过程独立通道：按 tool loop 轮次（round）累积到 thinkingSteps，
-      // 每轮一段思考；无 round 时归入兜底步骤 0
-      const thoughtEvent = event as ThoughtEvent
-
-      // ⛔ 消息已完成，忽略后续事件
-      if (completedRef.current) return
-
-      if (!thoughtEvent.content) return
-
-      setCurrentMessage(prev => {
-        const base: ChatMessage = prev ?? {
-          id: messageIdRef.current || `msg_${Date.now()}`,
-          role: 'assistant',
-          content: '',
-          timestamp: thoughtEvent.timestamp,
-          isStreaming: true,
-          session_id: thoughtEvent.session_id || '',
-          metadata: {},
-          logs: [],
-          debug: [],
-        }
-        // 首次事件也初始化 messageIdRef / sessionIdRef（thought 可能先于 content 到达）
-        if (!messageIdRef.current) messageIdRef.current = base.id
-        if (!sessionIdRef.current) sessionIdRef.current = base.session_id || ''
-        setIsStreaming(true)
-
-        const round = thoughtEvent.round ?? 0
-        const steps = [...(base.thinkingSteps || [])]
-        const idx = steps.findIndex(s => s.round === round)
-        if (idx >= 0) {
-          steps[idx] = { ...steps[idx], content: steps[idx].content + thoughtEvent.content }
-        } else {
-          steps.push({ round, content: thoughtEvent.content })
-        }
-        return {
-          ...base,
-          thinkingSteps: steps,
-        }
-      })
-      return
-    }
-
-    if (event.type === EventType.CONTENT) {
-      const contentEvent = event as ContentEvent
-
-      // ⛔ 消息已完成，忽略后续事件（防止质量审计等后置事件污染）
-      if (completedRef.current) {
-        console.log('[SSE] ⛔ CONTENT ignored: completedRef=true')
+    switch (event.type) {
+      case EventType.PROCESS: {
+        const patch = (event as ProcessEvent).patch
+        if (!patch) return
+        if (patch.turn !== null && patch.turn !== undefined) setActive(patch.turn)
+        setTranscript(prev => {
+          const next = applyPatch(prev, patch)
+          if (patch.turn === null || patch.turn === undefined || !userEchoRef.current) {
+            return next
+          }
+          // 本轮出生时补上作者那句话；投影自己带来 user_text 时以投影为准
+          return applyUserEcho(next, patch.turn, userEchoRef.current)
+        })
         return
       }
 
-      // 初始化消息
-      if (!messageIdRef.current) {
-        console.log('[SSE] 🆕 Initializing message from content event')
-        messageIdRef.current = `msg_${Date.now()}`
-        sessionIdRef.current = contentEvent.session_id || ''
-
-        setCurrentMessage({
-          id: messageIdRef.current,
-          role: 'assistant',
-          content: contentEvent.content,
-          timestamp: contentEvent.timestamp,
-          isStreaming: true,
-          session_id: sessionIdRef.current,
-          metadata: {},
-          logs: [],
-          debug: [],
-        })
-
-        setIsStreaming(true)
-      } else {
-        // 追加内容
-        setCurrentMessage(prev => {
-          if (!prev) {
-            console.log('[SSE] ⚠️ CONTENT prev=null, creating fresh')
-            // 🔥 修复 race condition：send() 的占位消息尚未提交，
-            // SSE 事件就先到了，prev 为 null。在此直接创建新消息。
-            messageIdRef.current = messageIdRef.current || `msg_${Date.now()}`
-            sessionIdRef.current = contentEvent.session_id || ''
-            return {
-              id: messageIdRef.current,
-              role: 'assistant',
-              content: contentEvent.content,
-              timestamp: contentEvent.timestamp,
-              isStreaming: true,
-              session_id: sessionIdRef.current,
-              metadata: {},
-              logs: [],
-              debug: [],
-              // 🔥 阶段回复归属到该轮思考步骤
-              thinkingSteps: [
-                { round: contentEvent.round ?? 0, content: '', reply: contentEvent.content },
-              ],
-            }
-          }
-          console.log('[SSE] 📝 Appending content, prev.len=', prev.content.length, '+', contentEvent.content.length)
-          // 🔥 阶段回复按轮次归属：追加到 thinkingSteps[round].reply
-          const steps = [...(prev.thinkingSteps || [])]
-          const round = contentEvent.round ?? 0
-          const idx = steps.findIndex(s => s.round === round)
-          if (contentEvent.content) {
-            if (idx >= 0) {
-              steps[idx] = {
-                ...steps[idx],
-                reply: (steps[idx].reply || '') + contentEvent.content,
-              }
-            } else {
-              steps.push({ round, content: '', reply: contentEvent.content })
-            }
-          }
-          return {
-            ...prev,
-            content: prev.content + contentEvent.content,
-            thinkingSteps: steps,
-          }
-        })
-      }
-
-      // 🔥 处理内嵌的 called_tools（该轮做了什么，归属到对应思考步骤）
-      const ctList = contentEvent.called_tools
-      if (ctList && ctList.length > 0) {
-        setCurrentMessage(prev => {
-          if (!prev) return prev  // prev 为 null 无法携带，跳过
-          const round = contentEvent.round ?? 0
-          const steps = [...(prev.thinkingSteps || [])]
-          const actions = ctList.map(ct => ({
-            name: String(ct.name || ''),
-            summary: ct.summary ? String(ct.summary) : undefined,
-          }))
-          const idx = steps.findIndex(s => s.round === round)
-          if (idx >= 0) {
-            steps[idx] = {
-              ...steps[idx],
-              actions: [...(steps[idx].actions || []), ...actions],
-            }
-          } else {
-            steps.push({ round, content: '', actions })
-          }
-          return {
-            ...prev,
-            thinkingSteps: steps,
-            called_tools: [
-              ...(prev.called_tools || []),
-              ...ctList.map(ct => ({
-                name: String(ct.name || ''),
-                args: (ct.args || {}) as Record<string, string>,
-                success: Boolean(ct.success),
-                summary: ct.summary ? String(ct.summary) : undefined,
-              })),
-            ],
-          }
-        })
-      }
-
-      // 🔥 处理内嵌的副作用（如刷新章节列表）
-      if (contentEvent.actions) {
-        for (const action of contentEvent.actions) {
-          if (action.type === 'chapter_saved' && action.chapter_id) {
-            console.log('[SSE] 📡 章节保存，刷新列表:', action.chapter_id)
-            import('@/stores/novel.store').then(({ useNovelStore }) => {
-              useNovelStore.getState().refreshChapterList()
-            }).catch(err => {
-              console.error('[SSE] ❌ 刷新章节列表失败:', err)
-            })
-          } else if (action.type === 'proposal_pending' && action.chapter_id) {
-            // AI 交来的不是"已改好的正文"而是"等你点同意的提案"：磁盘没动，
-            // 所以这里绝不刷章节列表（那只会重读一份没变的正文），
-            // 只刷审阅面板 —— 面板展开就是这套流程唯一的"改完了"信号。
-            console.log('[SSE] 📝 待审提案:', action.chapter_id)
-            import('@/stores/proposal.store').then(({ useProposalStore }) => {
-              void useProposalStore.getState().refresh()
-            }).catch(err => {
-              console.error('[SSE] ❌ 刷新待审提案失败:', err)
-            })
-          }
+      case EventType.CONTENT:
+      case EventType.THOUGHT: {
+        // ⛔ 收尾之后不再收预览：尾巴上的帧不该把已经定稿的那格改活
+        if (completedRef.current) return
+        const ev = event as ContentEvent | ThoughtEvent
+        if (ev.type === EventType.CONTENT) runActions((ev as ContentEvent).actions)
+        if (!ev.content) return
+        if (ev.turn === null || ev.turn === undefined) {
+          // 坐标由事件流盖章；缺了就是后端有问题。这里**不猜**它属于哪一轮 ——
+          // 猜一次就长回 P3（无轮的话术被排到整条链最前）。
+          console.warn('[SSE] ⚠️ 预览帧没有轮次坐标，已丢弃:', ev.content.slice(0, 40))
+          return
         }
-      }
-
-      // 🔥 处理会话级 Token 统计（final content 事件携带）
-      if (contentEvent.stats) {
-        const s = contentEvent.stats
-        setCurrentMessage(prev => {
-          if (!prev) return prev
-          return {
-            ...prev,
-            metadata: {
-              ...(prev.metadata || {}),
-              tokens: s.tokens,
-              prompt_tokens: s.prompt_tokens,
-              completion_tokens: s.completion_tokens,
-              cache_hit_rate: s.cache_hit_rate,
-              tokens_saved: s.tokens_saved,
-              context_estimated: s.context_estimated,
-              cost_rmb: s.cost_rmb,
-            },
-          }
-        })
-      }
-
-      // 🔥 注意：不再通过 content.is_final 标记完成
-      // 所有完成事件统一由 DONE 事件处理，防止后置事件污染消息状态
-    } else if (event.type === EventType.DONE) {
-      // 会话结束
-      if (completedRef.current) {
-        console.log('[SSE] ⛔ DONE ignored: completedRef=true')
+        const turn = ev.turn
+        setActive(turn)
+        setTranscript(prev => appendLive(
+          prev, turn, ev.step,
+          ev.type === EventType.CONTENT ? 'content' : 'thought',
+          ev.content,
+        ))
         return
       }
-      console.log('[SSE] 🏁 DONE received, about to complete')
-      completedRef.current = true
 
-      setCurrentMessage(prev => {
-        if (!prev) {
-          console.log('[SSE] ⛔ DONE handler: prev is null, message lost!')
-          return null
-        }
-        console.log('[SSE] ✅ DONE handler: completing message, content len=', prev.content.length)
-        // 🔥 收敛正文为最终回复（最后一个有 reply 的轮次），与后端保存语义一致：
-        // 阶段回复留在 thinkingSteps[].reply，正文区只显示最终结论
-        const steps = prev.thinkingSteps || []
-        let lastReply = ''
-        for (const s of steps) {
-          if (s.reply) lastReply = s.reply
-        }
-        const completedMessage: ChatMessage = {
-          ...prev,
-          isStreaming: false,
-          content: lastReply || prev.content,
-        }
-        options.onMessageComplete?.(completedMessage)
-        return null
-      })
-      setIsStreaming(false)
-      messageIdRef.current = ''
-      sessionIdRef.current = ''
-
-      // 🔥 回合收尾无条件重拉一次章节列表。
-      //
-      // 为什么要有这层兜底：列表是磁盘的派生视图，而"通知前端重拉"是一串按工具名
-      // 点名的白名单——漏一个（create_chapter 就漏过）作者就得重开作品才看见新章。
-      // 逐条通知仍保留（长任务中途就该看见），但正确性不该依赖"每个写盘工具都记得推"。
-      // 一次回合就一个廉价请求，换来的是任何漏推都会在回合结束时自动纠偏。
-      import('@/stores/novel.store').then(({ useNovelStore }) => {
-        useNovelStore.getState().refreshChapterList()
-      }).catch(err => {
-        console.error('[SSE] ❌ 回合结束刷新章节列表失败:', err)
-      })
+      case EventType.DONE: {
+        if (completedRef.current) return
+        endOfStream()
+        // 回合收尾无条件重拉一次章节列表。
+        // 列表是磁盘的派生视图，而"通知前端重拉"是一串按工具名点名的白名单 ——
+        // 漏一个（create_chapter 就漏过）作者就得重开作品才看见新章。
+        // 逐条通知仍保留（长任务中途就该看见），但正确性不该依赖"每个写盘工具都记得推"。
+        import('@/stores/novel.store').then(({ useNovelStore }) => {
+          useNovelStore.getState().refreshChapterList()
+        }).catch(err => {
+          console.error('[SSE] ❌ 回合结束刷新章节列表失败:', err)
+        })
+        options.onStreamEnd?.()
+        return
+      }
     }
-  }, [options])
+  }, [endOfStream, options, runActions, setActive])
 
-  /**
-   * 发送消息
-   */
-  const send = useCallback(async (
-    message: string,
-    context?: Record<string, any>
-  ) => {
+  const send = useCallback(async (message: string, context?: Record<string, any>) => {
     try {
       setError(null)
       completedRef.current = false
       setIsStreaming(true)
+      userEchoRef.current = message
+      const sid = (context?.session_id as string) || ''
+      sessionIdRef.current = sid
+      setActive(null)
 
-      // 立即显示占位消息
-      const thinkingId = `msg_${Date.now()}`
-      messageIdRef.current = thinkingId
-      sessionIdRef.current = ''
-      setCurrentMessage({
-        id: thinkingId,
-        role: 'assistant',
-        content: '',
-        timestamp: new Date().toISOString(),
-        isStreaming: true,
-        session_id: '',
-        metadata: {},
-        logs: [],
-        debug: [],
-      })
-
-      const { currentSessionId } = await import('@/stores/chat.store').then(m => m.useChatStore.getState())
-
-      // 🔥 递增请求序号，旧连接的延迟事件会因序号不匹配而被丢弃
       const currentRequestId = ++requestIdRef.current
-      console.log(`[SSE] 🚀 send() requestId=${currentRequestId}, completedRef reset to false`)
-
       const client = connectToChatSSE(
         message,
-        { ...context, session_id: currentSessionId },
+        { ...context, session_id: sid },
         {
           onEvent: (event) => {
-            // 🔥 丢弃旧连接的延迟事件（序号不匹配说明有新请求取代了当前连接）
+            // 丢弃旧连接的延迟事件（序号不匹配说明有新请求取代了当前连接）
             if (requestIdRef.current !== currentRequestId) {
-              console.log('[SSE] 🗑️ Dropping stale event, expected requestId:', currentRequestId, 'actual:', requestIdRef.current)
+              console.log('[SSE] 🗑️ 丢弃旧连接的事件, expected requestId:', currentRequestId)
               return
             }
-            console.log('[SSE] Event received:', event.type, JSON.stringify(event).substring(0, 100))
             handleSSEEvent(event)
           },
-          onError: (error) => {
-            console.error('[SSE] Connection error:', error)
-            setError(error)
+          onError: (err) => {
+            console.error('[SSE] Connection error:', err)
+            setError(err)
             setIsStreaming(false)
-            options.onError?.(error)
+            options.onError?.(err)
           },
         }
       )
 
       sseClientRef.current = client
       client.connect()
-    } catch (error) {
-      const err = error as Error
+    } catch (e) {
+      const err = e as Error
       setError(err)
       setIsStreaming(false)
       options.onError?.(err)
     }
-  }, [handleSSEEvent, options])
+  }, [handleSSEEvent, options, setActive])
 
-  const cancel = useCallback(() => {
+  /** 断开前端连接；后端由调用方的 cancelSession 通知，之后用投影复核拿回权威状态 */
+  const cancel = useCallback(async () => {
     if (sseClientRef.current) {
       try {
         sseClientRef.current.disconnect()
-      } catch (error) {
-        console.error('[SSE] Failed to disconnect:', error)
+      } catch (e) {
+        console.error('[SSE] Failed to disconnect:', e)
       }
       sseClientRef.current = null
     }
     setIsStreaming(false)
-    setError(null)
-  }, [])
+    userEchoRef.current = ''
+    // 后端写下 turn/end(interrupted) 需要一点时间：稍等一下再读那份权威
+    await new Promise((r) => setTimeout(r, 400))
+    if (sessionIdRef.current) void hydrate(sessionIdRef.current)
+  }, [hydrate])
+
+  /** 换会话：整份状态换成那个会话的投影（同一形状，实时那条流照旧往上并） */
+  const open = useCallback(async (sessionId: string) => {
+    sessionIdRef.current = sessionId
+    userEchoRef.current = ''
+    completedRef.current = true
+    setActive(null)
+    if (!sessionId) {
+      setTranscript(emptyTranscript())
+      return
+    }
+    try {
+      setTranscript(fromTranscriptResponse(await getTranscript(sessionId)))
+    } catch (e) {
+      console.error('[SSE] 加载会话投影失败:', e)
+      setTranscript(emptyTranscript())
+    }
+  }, [setActive])
 
   const reset = useCallback(() => {
-    cancel()
-    setCurrentMessage(null)
-    setError(null)
-    messageIdRef.current = ''
+    if (sseClientRef.current) {
+      try {
+        sseClientRef.current.disconnect()
+      } catch {
+        /* 已经断了 */
+      }
+      sseClientRef.current = null
+    }
     sessionIdRef.current = ''
-  }, [cancel])
+    userEchoRef.current = ''
+    setActive(null)
+    setTranscript(emptyTranscript())
+    setError(null)
+  }, [setActive])
 
+  const turns: TurnView[] = listTurns(transcript)
   return {
-    currentMessage,
+    turns,
+    transcript,
+    diagnostics: transcript.diagnostics,
+    activeTurn,
     isStreaming,
     error,
     send,
     cancel,
+    open,
     reset,
+    hydrate,
   }
 }

@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState, useCallback, startTransition } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import { useChatStore } from '@/stores/chat.store'
 import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
-import { AgentMessageCard } from '@/components/agent/AgentMessageCard'
+import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { JobsDialog } from './JobsDialog'
-import type { ChatMessage } from '@/types/chat.types'
-import { getChatHistory, getChatSessions, chatApi, type ChatHistoryMessage } from '@/api/chat.api'
+import { getChatSessions, chatApi } from '@/api/chat.api'
 import {
   Send,
   Plus,
@@ -22,40 +21,11 @@ import {
   Users,
   Bug,
   ListTodo,
+  AlertTriangle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
-
-/**
- * 历史消息 → ChatMessage
- * 🔥 思考过程在协议层走独立 thought 通道，后端按 tool loop 轮次保存为 reasoning_steps
- * （每轮：思考 + 阶段回复 + 动作决策=阶段性结论），这里直接映射到 thinkingSteps。
- */
-function toChatMessage(msg: ChatHistoryMessage, sessionId: string, index: number): ChatMessage {
-  const thinkingSteps =
-    msg.reasoning_steps && msg.reasoning_steps.length > 0
-      ? msg.reasoning_steps.map((s) => ({
-          round: s.round,
-          content: s.thought || '',
-          reply: s.reply,
-          actions: s.actions,
-        }))
-      : undefined
-  return {
-    id: `${sessionId}_${index}`,
-    role: msg.role,
-    content: msg.content,
-    timestamp: msg.timestamp,
-    metadata: msg.metadata,
-    logs: msg.logs,
-    debug: msg.debug,
-    inline_results: msg.inline_results,
-    taskReviewRequest: msg.taskReviewRequest,
-    thinkingSteps,
-    isStreaming: false,
-  }
-}
 
 export function ChatPanel() {
   const {
@@ -70,26 +40,23 @@ export function ChatPanel() {
   const { currentNovel, currentChapter } = useNovelStore()
   const { toast } = useToast()
 
-  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
+  // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
+  // 跑起来之后 SSE 推的补丁往同一份状态上并（见 hooks/useChatStream）。
   const {
-    currentMessage,
+    turns,
+    diagnostics,
+    activeTurn,
     isStreaming,
     send,
     cancel: cancelStream,
+    open,
+    reset: resetStream,
   } = useChatStream({
-    onMessageComplete: async (completedMessage) => {
-      // 消息完成后，添加到消息列表
-      console.log('✅ 消息流式传输完成, content长度:', completedMessage?.content?.length)
-
-      if (completedMessage) {
-        setMessages((prev) => [...prev, completedMessage])
-      }
-    },
     onError: (error) => {
       console.error('Chat error:', error)
       toast({
@@ -130,48 +97,17 @@ export function ChatPanel() {
     if (autoScroll && messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: 'auto' })
     }
-  }, [messages, currentMessage, autoScroll])
+  }, [turns, activeTurn, isStreaming, autoScroll])
 
-  // 🔥 组件挂载时，如果有 currentSessionId 且 messages 为空，重新加载历史
+  // 切会话 / 组件挂载：读那份会话的投影。只有这一个入口 ——
+  // 没有"历史那套形状 + 实时那套形状"两回事，所以也没有两者对不上的可能（P12）。
   useEffect(() => {
-    const loadHistoryOnMount = async () => {
-      // 如果没有会话ID，跳过
-      if (!currentSessionId) {
-        return
-      }
-
-      // 如果已经加载过这个会话，跳过
-      if (lastLoadedSessionRef.current === currentSessionId) {
-        return
-      }
-
-      // 如果 messages 不为空且是当前会话的消息，标记为已加载并跳过
-      if (messages.length > 0 && messages[0]?.id?.startsWith(currentSessionId)) {
-        lastLoadedSessionRef.current = currentSessionId
-        return
-      }
-
-      console.log('🔄 组件重新挂载，恢复会话历史:', currentSessionId)
-      try {
-        const historyResponse = await getChatHistory(currentSessionId)
-        if (historyResponse.success && historyResponse.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) =>
-            toChatMessage(msg, currentSessionId, index)
-          )
-          startTransition(() => {
-            setMessages(historyMessages)
-          })
-          lastLoadedSessionRef.current = currentSessionId
-          console.log('✅ 已恢复会话历史:', historyMessages.length, '条消息')
-        }
-      } catch (error) {
-        console.error('恢复会话历史失败:', error)
-      }
-    }
-
-    loadHistoryOnMount()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSessionId])
+    if (!currentSessionId) return
+    if (lastLoadedSessionRef.current === currentSessionId) return
+    lastLoadedSessionRef.current = currentSessionId
+    console.log('🔄 恢复会话投影:', currentSessionId)
+    open(currentSessionId)
+  }, [currentSessionId, open])
 
   // 初始化会话 - 自动加载最后一次会话
   useEffect(() => {
@@ -180,7 +116,8 @@ export function ChatPanel() {
       if (!currentNovel?.id) return
 
       try {
-        // 🔥 如果已经有 currentSessionId（页面刷新恢复），跳过初始化（由上面的 useEffect 处理）
+        // 🔥 如果已经有 currentSessionId（页面刷新恢复），跳过初始化
+        //（上面的 useEffect 已经把那份投影读进来了）
         if (currentSessionId) {
           return
         }
@@ -192,21 +129,9 @@ export function ChatPanel() {
           const lastSession = response.data.sessions[0]
           console.log('📂 自动加载最后会话:', lastSession.session_id, lastSession.title)
 
-          // 设置为当前会话
+          // 设置为当前会话；投影由上面那个 useEffect 去读
           const { setCurrentSession } = useChatStore.getState()
           setCurrentSession(lastSession.session_id)
-
-          // 加载该会话的历史
-          const historyResponse = await getChatHistory(lastSession.session_id)
-          if (historyResponse.success && historyResponse.data.messages.length > 0) {
-            const historyMessages: ChatMessage[] = historyResponse.data.messages.map((msg, index) =>
-              toChatMessage(msg, lastSession.session_id, index)
-            )
-            startTransition(() => {
-              setMessages(historyMessages)
-            })
-            console.log('✅ 加载最后会话历史:', historyMessages.length, '条消息')
-          }
         } else {
           // 如果没有历史会话,创建新会话
           console.log('🆕 没有历史会话,创建新会话')
@@ -220,10 +145,7 @@ export function ChatPanel() {
     }
 
     initializeSession()
-  }, [currentNovel?.id, createSession])
-
-  // 🔥 移除这个 useEffect，因为历史加载已经在 initializeSession 中处理
-  // 避免重复加载和依赖循环问题
+  }, [currentNovel?.id, currentSessionId, createSession])
 
   // 自动调整 textarea 高度
   useEffect(() => {
@@ -238,34 +160,20 @@ export function ChatPanel() {
 
     // 检查是否选择了作品
     if (!currentNovel?.id) {
-      // 添加系统提示消息
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `system_${Date.now()}`,
-          role: 'assistant',
-          content: '请先在左侧选择一部作品，然后我才能帮助您进行创作。',
-          timestamp: new Date().toISOString(),
-        },
-      ])
+      // 这句话没有对应的"一轮运行"，所以它不进投影（投影只折事件流里发生过的事）
+      toast({
+        title: '请先选择作品',
+        description: '选中一部作品之后，我才能帮助您进行创作。',
+      })
       return
     }
 
     const userMessage = currentInput
     setCurrentInput('')
 
-    // 添加用户消息
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `user_${Date.now()}`,
-        role: 'user',
-        content: userMessage,
-        timestamp: new Date().toISOString(),
-      },
-    ])
-
-    // 🔥 发送到 Agent，包含 session_id
+    // 用户那句话由传输层写进事件流；界面上这一轮出生时由 hook 补一次本地回声
+    // （见 lib/transcriptStore.applyUserEcho）。这里不再自己 push 一条气泡 ——
+    // 那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
     await send(userMessage, {
       session_id: currentSessionId, // 传递当前会话ID
       work_id: currentNovel.id,
@@ -284,8 +192,8 @@ export function ChatPanel() {
   }
 
   const handleNewSession = () => {
-    // 清空当前消息
-    setMessages([])
+    // 清空投影（新会话还没有事件流，也就没有任何可折的东西）
+    resetStream()
     // 重置加载标记
     lastLoadedSessionRef.current = null
     // 创建新会话
@@ -295,34 +203,15 @@ export function ChatPanel() {
   const handleSessionChange = async (sessionId: string | null) => {
     console.log('🔄 切换会话:', sessionId)
 
-    // ✅ 更新 store 中的 currentSessionId
+    // ✅ 更新 store 中的 currentSessionId；投影由 useEffect 去读
     if (sessionId) {
       const { setCurrentSession } = useChatStore.getState()
       setCurrentSession(sessionId)
-    }
-
-    // 清空当前消息
-    setMessages([])
-    // 重置加载标记
-    lastLoadedSessionRef.current = null
-
-    // 如果选择了会话，加载该会话的历史
-    if (sessionId) {
-      try {
-        const response = await getChatHistory(sessionId)
-        if (response.success && response.data.messages.length > 0) {
-          const historyMessages: ChatMessage[] = response.data.messages.map((msg, index) =>
-            toChatMessage(msg, sessionId, index)
-          )
-          startTransition(() => {
-            setMessages(historyMessages)
-          })
-          lastLoadedSessionRef.current = sessionId
-          console.log('✅ 加载会话历史:', historyMessages.length, '条消息')
-        }
-      } catch (error) {
-        console.error('加载会话历史失败:', error)
-      }
+      lastLoadedSessionRef.current = sessionId
+      open(sessionId)
+    } else {
+      lastLoadedSessionRef.current = null
+      resetStream()
     }
   }
 
@@ -446,7 +335,7 @@ export function ChatPanel() {
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto overflow-x-hidden chat-scrollbar"
       >
-        {messages.length === 0 && !isStreaming ? (
+        {turns.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 space-y-6">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center">
               <Sparkles className="h-8 w-8 text-white" />
@@ -474,27 +363,50 @@ export function ChatPanel() {
           </div>
         ) : (
           <div className="py-4 space-y-4">
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={cn(message.role === 'user' ? 'flex justify-end px-4' : '')}
-              >
-                {message.role === 'user' ? (
-                  /* 用户消息 - Cursor 风格 */
-                  <div className="max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
-                    <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
-                      {message.content}
+            {/* 一轮 = 作者那句话 + Agent 干过的一切。二者来自同一份投影，
+                所以刷新前后是同一个形状，不需要这里再拼一次。 */}
+            {turns.map((turn) => (
+              <div key={turn.turn} className="space-y-2">
+                {turn.user_text && (
+                  <div className="flex justify-end px-4">
+                    <div className="max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
+                      <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+                        {turn.user_text}
+                      </div>
                     </div>
                   </div>
-                ) : (
-                  /* 🔥 AI 消息 - 使用统一的 AgentMessageCard 组件 */
-                  <AgentMessageCard message={message} />
                 )}
+                <AgentTurnCard turn={turn} streaming={isStreaming && turn.turn === activeTurn} />
               </div>
             ))}
 
-            {/* 当前流式消息 */}
-            {currentMessage && <AgentMessageCard message={currentMessage} />}
+            {/* 投影没折出这一轮、但流已经在跑（例如第一个补丁还没到）：
+                给一个占位，别让人以为点没反应。 */}
+            {isStreaming && activeTurn === null && (
+              <div className="px-4 py-2 text-[12px] text-gray-400 flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在开始…
+              </div>
+            )}
+
+            {/* 投影自己在喊"这里少了一点什么"：这是关于事件流的话，不属于任何一轮，
+                所以画在过程外面，而且绝不静默吞掉（规格 §7.4）。 */}
+            {diagnostics.length > 0 && (
+              <div className="mx-4 rounded-lg border border-amber-300/60 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/25 px-3 py-2 space-y-1">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  事件流有 {diagnostics.length} 处不完整（下面的过程可能有缺格）
+                </div>
+                {diagnostics.slice(-5).map((d, i) => (
+                  <div
+                    key={`${d.kind}_${i}`}
+                    className="text-[11px] text-amber-700/80 dark:text-amber-400/80"
+                  >
+                    {d.kind}
+                    {d.seq != null && ` #${d.seq}`}：{d.detail}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div ref={messagesEndRef} />
           </div>

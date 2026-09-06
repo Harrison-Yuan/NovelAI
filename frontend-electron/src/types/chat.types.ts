@@ -37,36 +37,18 @@ export interface MessageLog {
 }
 
 /**
- * Chat 消息（2026 最佳实践）
+ * Chat 消息（会话清单里的那条对话事实：role / content / timestamp / 记账）
+ *
+ * 这里曾有 `thinkingSteps` / `notices` / `called_tools` 三组字段 —— 它们是前端
+ * 自己折出来的那份过程（按 round 分组、按到达顺序累积）。过程现在只有一个产地：
+ * 后端 `transcript.py` 的投影，形状见 `types/transcript.types.ts` 的 `TurnView`。
+ * 留着这些字段名，就等于给"再折一次"留了一个合法的落点。
  */
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string           // L0: 核心内容（最终回复正文，默认展示）
   timestamp: string
-
-  // 🔥 按轮次组织的思考步骤（对齐 Trae/Claude Code Think-Act 节奏）
-  // 每轮 = 一段思考 + 阶段回复 + 该轮工具动作，历史从后端 reasoning_steps 恢复。
-  // 曾有一个 conclusion 字段承载"LLM 自己汇报的阶段性结论"，整条链路已删：
-  // 它转述的正是 actions 里的东西，而实测模型只有 33.9% 的轮次真写了它。
-  thinkingSteps?: Array<{
-    round: number
-    content: string        // 该轮思考文本（模型推理）
-    reply?: string         // 该轮阶段回复（思考后的过渡文本；最终轮回复即最终结论）
-    actions?: Array<{      // 该轮做了什么（工具名 + 结果摘要）
-      name: string
-      summary?: string
-    }>
-  }>
-
-  // 🔥 系统提示（说话人是系统，不是模型）：成本熔断 / 上下文压缩 / 交接 / 撞上限停下 /
-  // 审计发现 / 失败。按到达顺序累积，自成一条车道 —— 绝不并进 content 或 thinkingSteps，
-  // 那等于把"系统说的话"伪装成"模型的回答"。
-  notices?: Array<{
-    kind: 'budget' | 'overflow' | 'handoff' | 'limit' | 'quality' | 'failure' | 'info'
-    text: string
-    timestamp: string
-  }>
 
   // L1: 元数据（底部折叠）
   metadata?: MessageMetadata
@@ -91,14 +73,6 @@ export interface ChatMessage {
 
   // 会话信息
   session_id?: string
-
-  // 🔧 工具调用信息（开发者模式展示）
-  called_tools?: Array<{
-    name: string
-    args: Record<string, string>
-    success: boolean
-    summary?: string
-  }>
 
   // 任务审核数据
   taskReviewRequest?: {

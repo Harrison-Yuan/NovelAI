@@ -97,6 +97,22 @@ def _new_goal_id() -> str:
     return f"goal_{uuid.uuid4().hex[:12]}"
 
 
+#: 一条 goal/change 事件应当自带的完整快照（不含 goal_id / 时间戳，那些由写入方补）
+_SNAPSHOT_KEYS = ("title", "description", "status", "progress", "note", "rounds_started")
+
+
+def goal_snapshot(goal: Goal) -> Dict[str, Any]:
+    """把目标当前的全部可见字段摊成一份快照。
+
+    为什么要**每条事件都带全量**而不是只带改动的那几个字段：投影是增量消费的
+    （SSE 那一份 Projector 从本次运行开始折，看不见上一轮的目标卡）。只写增量时，
+    "第 2 轮 update_goal(progress=50)" 在实时那一路会折出一张**没有标题**的目标卡，
+    刷新之后才有 —— 正是本次重构要消灭的 P12 形状。
+    事件流仍是唯一事实源，变的只是每条事件把自己说完整。
+    """
+    return {key: getattr(goal, key) for key in _SNAPSHOT_KEYS}
+
+
 # ═══════════════════════════════════════════════════════════════════
 # 写入（唯一入口：追加 goal/change 事件）
 # ═══════════════════════════════════════════════════════════════════
@@ -168,6 +184,8 @@ def create_goal(
         description=description,
         progress=0,
         status=GoalStatus.ACTIVE,
+        note="",
+        rounds_started=0,
     )
     return Goal(
         goal_id=gid,

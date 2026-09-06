@@ -26,7 +26,6 @@ EventType = Literal[
     "process",         # ✅ 投影节点增量（done / now / next 三条车道）
     "content",         # 正文预览（流式追加，最终被 assistant/message 覆盖）
     "thought",         # 推理预览（流式追加，最终被 assistant/attempt 覆盖）
-    "notice",          # 系统提示（过渡期保留；投影的 NoticeNode 落地后删除）
     "done",            # ✅ 会话结束标记
 ]
 
@@ -35,10 +34,10 @@ EventType = Literal[
 
 class SSEEvent(BaseModel):
     type: EventType
-    # 过渡期的 notice/process 帧没有文本，content 因此从必填改为可空。
+    # 过渡期的 process 帧没有文本，content 因此从必填改为可空。
     # 若强行让 process 也塞一段文本进 content，等于逼它"自己讲一遍节点里有什么" ——
     # 而"后端已经知道的绝不让模型（或任何一层）转述"正是本次重构的立身原则。
-    content: str = Field("", description="预览文本（仅 content / thought / notice 帧有值）")
+    content: str = Field("", description="预览文本（仅 content / thought 帧有值）")
     is_streaming: bool = Field(True, description="是否正在流式推送")
     is_final: bool = Field(False, description="是否为最后一块")
 
@@ -63,23 +62,17 @@ class SSEEvent(BaseModel):
     turn: Optional[int] = Field(default=None, description="用户轮序号（1-based）")
     step: Optional[int] = Field(default=None, description="工具轮序号（1-based）；曾用名 round")
 
-    # 注意：这里曾有 `round` 与 `called_tools`。
+    # 注意：这里曾有 `round` / `called_tools` / `kind` / `stats`。
     # `round` 改名 `step` 是因为它和事件流里那个字段本来就是同一个数，
-    # 两个名字就会长出两套解释（P2 的"前端 ?? 0 / 后端 or 1"）。
+    # 两个名字就会长出两套解释（P2 的"前端 `?? 0` / 后端 `or 1`"）。
     # `called_tools` 删除是因为它转述了 tool/call + tool/result 已经记下的东西。
+    # `kind`（notice 主题）删除是因为 notice 帧整体没了 —— 系统提示现在是投影里的
+    # NoticeNode，同一条话**只有一种上线形态**；两种形态时前端必须挑一种画，
+    # 而"挑哪种"就是第二份折叠。
+    # `stats` 删除是因为它曾骑在一帧"正文为空的 content 事件"上；那本账跟着
+    # assistant/message 进事件流，由 patch.metadata 带出。
     # 也曾有 `conclusion`（模型按【阶段结论】标记输出、后端 rfind 反解）——
     # 实测命中率 33.9%，整条链路已删，理由见 docs/transcript-projection.md §4.2 / §6.4。
-
-    # 🔽 系统提示类别（仅 type="notice" 有值）—— 记"这件事是什么"，不记"多严重"
-    kind: Optional[str] = Field(
-        default=None,
-        description="notice 主题：budget | overflow | handoff | limit | quality | failure | info",
-    )
-
-    # 🔽 会话级 Token 统计（流结束时推送，前端用于展示消耗）
-    stats: Optional[Dict[str, Any]] = Field(
-        default=None, description="会话级 token 统计：{tokens, prompt_tokens, completion_tokens, cache_hit_rate, tokens_saved}"
-    )
 
     # 会话元数据
     session_id: Optional[str] = None
@@ -129,7 +122,6 @@ class SSEEventBuilder:
         is_streaming: bool = True,
         is_final: bool = False,
         actions: Optional[List[Dict[str, str]]] = None,
-        stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
         turn: Optional[int] = None,
         step: Optional[int] = None,
@@ -141,7 +133,6 @@ class SSEEventBuilder:
             is_streaming=is_streaming,
             is_final=is_final,
             actions=actions or None,
-            stats=stats or None,
             session_id=session_id,
             turn=turn,
             step=step,
@@ -165,28 +156,6 @@ class SSEEventBuilder:
             session_id=session_id,
             turn=turn,
             step=step,
-        )
-
-    @staticmethod
-    def notice(
-        text: str,
-        kind: str = "info",
-        session_id: Optional[str] = None,
-    ) -> SSEEvent:
-        """构建系统提示事件。
-
-        与 content 的区别不是"格式不同"，而是**说话人不同**：content 是模型在回答，
-        notice 是系统在说话（轮次预警、成本熔断、压缩告知、失败、审计发现）。
-        两者混在一个通道里时，前端按 round 排序会把无轮的 notice 顶到整条链最前，
-        作者读到的顺序与真实发生顺序相反。
-        """
-        return SSEEvent(
-            type="notice",
-            content=text,
-            kind=kind,
-            is_streaming=False,
-            is_final=False,
-            session_id=session_id,
         )
 
     @staticmethod
