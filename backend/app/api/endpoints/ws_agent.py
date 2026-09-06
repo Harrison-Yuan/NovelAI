@@ -188,21 +188,20 @@ async def sse_event_generator(
     from app.langgraph_agent.runtime import get_runtime
     from app.api.locks import session_lock_manager
 
-    collected_events = {
-        "content": "",
-        "logs": [],
-        "reasoning_steps": {},  # round → {round, thought, actions}
-        "content_by_round": {},  # round → 该轮正文（阶段回复）拼接
-        "tokens_used": 0,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-    }
+    # 这里曾经有一个 `collected_events`：把流出去的 SSE 帧再折一遍，拼出
+    # 每轮思考、每轮正文、工具动作，最后拼成 assistant/message + reasoning_steps + logs
+    # 落盘。它是全仓第四份过程折叠，也是唯一一份"传输层替业务层记账"的 ——
+    # 过程在事件流里本来就有一份（tool/* / notice / assistant/attempt / assistant/message），
+    # 折第二次必然对不上。删除的理由与替代方案见 docs/transcript-projection.md §2.1 / §9.1。
+    # 本层现在只做三件事：写 user 消息、透传 SSE、收尾通知。
 
     # 🔥 会话级串行：一次对话轮 = 「写 user 消息 → 跑 agent → 写 assistant 消息」
     # 一整段，必须是一个临界区。事件流是 append-only 的，只存在一个"先后"；
     # 两个并发请求各自往里追加，交错出来的顺序就是错的，而且没人能事后修正
     # （要修正得改写已落盘的事件，那违反 R1）。
     # 此前这把锁只管着 DELETE 与 fork，最该串行化的写入路径反而裸奔。
+    # 注意"写 assistant 消息"如今发生在 agent_node 内部（它是产生答案的人），
+    # 但仍在本锁的临界区内：锁是按 session_id 取的，谁拿到谁独占这条事件流。
     session_lock = await session_lock_manager.get_lock(session_id)
     await session_lock.acquire()
 
@@ -245,179 +244,35 @@ async def sse_event_generator(
                 logger.info(f"⏹️ SSE 已取消，提前结束: {session_id}")
                 break
 
-            # 解析事件收集数据（用于后续 Token 统计等）
-            try:
-                lines = sse_message.strip().split('\n')
-                event_type = None
-                event_data = None
-                for line in lines:
-                    if line.startswith('event: '):
-                        event_type = line[7:].strip()
-                    elif line.startswith('data: '):
-                        event_data = json.loads(line[6:])
-
-                if event_type == 'content' and event_data:
-                    content_chunk = event_data.get("content", "")
-                    if content_chunk:
-                        # 🔥 按轮次收集正文：阶段回复归属到产生它的思考轮次，
-                        # 最终回复由保存时从最后一个有正文的轮次提取
-                        step_round = event_data.get("round") or 1
-                        collected_events["content_by_round"][step_round] = (
-                            collected_events["content_by_round"].get(step_round, "") + content_chunk
-                        )
-
-                    # 🔥 收集该轮工具调用（思考后做了什么动作）
-                    called_tools = event_data.get("called_tools")
-                    if called_tools:
-                        step_round = event_data.get("round") or 1
-                        step = collected_events["reasoning_steps"].setdefault(
-                            step_round, {"round": step_round, "thought": "", "actions": []}
-                        )
-                        step["actions"].extend(
-                            {"name": ct.get("name"), "summary": ct.get("summary")}
-                            for ct in called_tools if ct.get("name")
-                        )
-                        # 这里曾有第二段：把模型按【阶段结论】标记输出的散文
-                        # "仅取首个非空值"存进 step["conclusion"]。整条链路已删 ——
-                        # 它转述的是后端从 tool/call + tool/result 就知道的东西，
-                        # 而"仅取首个"意味着同一轮多次汇报时后面的**静默丢弃**。
-                        # 理由见 docs/transcript-projection.md §4.2。
-                elif event_type == 'thought' and event_data:
-                    # 🔥 推理过程独立通道：收集进 logs（不混入 content 历史，避免污染下一轮上下文）
-                    thought_text = event_data.get("content", "")
-                    if thought_text:
-                        step_round = event_data.get("round") or 1
-                        step = collected_events["reasoning_steps"].setdefault(
-                            step_round, {"round": step_round, "thought": "", "actions": []}
-                        )
-                        step["thought"] += thought_text
-                        collected_events["logs"].append({
-                            "id": f"thought_{len(collected_events['logs'])}",
-                            "log_type": "thought",
-                            "content": thought_text,
-                            "round": step_round,
-                            "timestamp": event_data.get("timestamp", datetime.now().isoformat()),
-                        })
-                # 事件类型只有 content / thought / notice / done 四种（见 sse/schema.py）。
-                # 这里曾有 'log' 与 'metadata' 两条分支：那两个类型从来没人发，
-                # 收集结果恒为空，却让人以为"章节写入是靠 metadata 事件回传的"。
-                #
-                # notice **故意不在这里收集**：系统提示由 push_notice 直接写进会话事件流
-                # （唯一事实源），再在这里折一份就是"同一份过程写两次"——那正是
-                # docs/transcript-projection.md §2.1 的病根。历史回放改由投影读事件流。
-            except Exception:
-                pass
-
+            # 🔥 这里过去逐帧解析 SSE 再折一遍过程 —— 见函数开头那段说明。
             yield sse_message
 
         logger.info(f"✅ SSE 流结束: session={session_id}")
         
-        # 🔥 从 token_tracker 获取 Token 统计
+        # 🔥 Token / 成本记账：换算只有一处（token_tracker.build_turn_metadata），
+        # 这里读的是与 agent_node 写进 assistant/message 的**同一份换算**。
+        # 以前本层自己手算 cache_hit_rate / tokens_saved / cost_rmb 再落盘，
+        # 于是同一件事有两本账 —— 数字对不上时没人能判断哪本是真的。
+        from app.llm.token_tracker import build_turn_metadata, get_token_tracker
+
         try:
-            from app.llm.token_tracker import get_token_tracker
-            tracker = get_token_tracker()
-            token_stats = tracker.get_stats(session_id)
-            
-            logger.info(f"📊 Token 统计查询: session_id={session_id}, token_stats={token_stats}")
-            
-            if token_stats and token_stats.total_tokens > 0:
-                collected_events["tokens_used"] = token_stats.total_tokens
-                collected_events["prompt_tokens"] = token_stats.prompt_tokens
-                collected_events["completion_tokens"] = token_stats.completion_tokens
-                # 🔥 上下文估算（混合记账结果，最后估算的消息链 token 数）
-                collected_events["context_estimated"] = token_stats.context_estimated
-                
-                # 🔥 计算缓存命中率
-                cache_hit = token_stats.cache_hit_tokens
-                cache_miss = token_stats.cache_miss_tokens
-                total_cache = cache_hit + cache_miss
-                cache_hit_rate = (cache_hit / total_cache * 100) if total_cache > 0 else 0
-                tokens_saved = cache_hit  # 缓存命中的 token 就是节省的 token
-
-                # 🔥 实际用量 RMB 成本换算（官方定价，缓存命中按折扣价计费）
-                # 未命中输入 = max(API 报告的 cache_miss, prompt - cache_hit)，
-                # 兜底 cache_miss 未上报的场景（如非缓存模式）。
-                from app.core.llm_config import llm_config
-                unhit_input = max(cache_miss, collected_events["prompt_tokens"] - cache_hit)
-                collected_events["cost_rmb"] = llm_config.estimate_cost_rmb(
-                    cache_hit_tokens=cache_hit,
-                    cache_miss_tokens=unhit_input,
-                    output_tokens=collected_events["completion_tokens"],
-                )
-                
-                logger.info(f"📊 Token 统计: 总计={collected_events['tokens_used']}, "
-                           f"prompt={collected_events['prompt_tokens']}, "
-                           f"completion={collected_events['completion_tokens']}, "
-                           f"缓存命中率={cache_hit_rate:.1f}%, "
-                           f"成本=¥{collected_events['cost_rmb']:.4f}")
-            else:
-                logger.warning(f"⚠️ Token 统计为空或为 0: token_stats={token_stats}")
-                cache_hit = 0
-                cache_miss = 0
-                cache_hit_rate = 0
-                tokens_saved = 0
-                collected_events["cost_rmb"] = 0.0
+            stats_data = build_turn_metadata(
+                get_token_tracker().get_stats(session_id),
+                context_data.get("model"),
+            )
         except Exception as e:
-            logger.warning(f"⚠️ 获取 Token 统计失败: {e}", exc_info=True)
-            cache_hit = 0
-            cache_miss = 0
-            cache_hit_rate = 0
-            tokens_saved = 0
-            collected_events["cost_rmb"] = 0.0
-        
-        # 🔥 保存 AI 回复（使用新版数据结构 - 2026 最佳实践）
-        # 构建完整的 metadata
-        metadata = {
-            "tokens": collected_events["tokens_used"],
-            "prompt_tokens": collected_events["prompt_tokens"],
-            "completion_tokens": collected_events["completion_tokens"],
-            "cache_hit_rate": cache_hit_rate,
-            "context_estimated": collected_events.get("context_estimated", 0),
-            "cost_rmb": collected_events.get("cost_rmb", 0),
-        }
-        
-        # 🔥 合并正文到思考步骤：每轮 reply = 该轮阶段回复（思考后的过渡文本）
-        steps_map = collected_events["reasoning_steps"]
-        for r, text in collected_events["content_by_round"].items():
-            step = steps_map.setdefault(r, {"round": r, "thought": "", "actions": []})
-            step["reply"] = text
-        for step in steps_map.values():
-            step.setdefault("reply", "")
-        reasoning_steps = sorted(steps_map.values(), key=lambda s: s["round"])
+            # 统计取不到不影响收尾：DONE 必须发出去，否则界面永远停在"正在生成"
+            logger.warning(f"⚠️ Token 统计获取失败: {e}")
+            stats_data = {}
 
-        # 🔥 最终回复 = 最后一个有正文的轮次（阶段回复不混入 content，
-        # 避免呈现为「思考1、思考2、一段混合回复」；阶段回复随 reasoning_steps.reply 展示）
-        final_reply = ""
-        for step in reasoning_steps:
-            if step["reply"]:
-                final_reply = step["reply"]
-        collected_events["content"] = final_reply
+        logger.info(f"📊 本轮记账: {stats_data}")
 
-        project_context.save_chat_message(session_id, {
-            "role": "assistant",
-            "content": collected_events["content"],
-            "timestamp": datetime.now().isoformat(),
-            "metadata": metadata,
-            "logs": collected_events["logs"],
-            # 🔥 按轮次组织的思考步骤（每轮：思考 + 阶段回复 + 动作决策=阶段性结论）
-            "reasoning_steps": reasoning_steps,
-        })
-        logger.info(f"💾 AI回复已保存: {len(collected_events['content'])} 字符, "
-                   f"{len(collected_events['logs'])} 条日志, "
-                   f"{collected_events['tokens_used']} tokens")
-        
+        # 🔥 AI 回复不在这里保存了：写它的人是 agent_node —— 它手上就攥着
+        # final_output，传输层再从 SSE 帧里反推一遍等于把过程折第二次。
+        # （原先这里还会顺手落 logs / reasoning_steps 两份过程副本，一并删除。）
+
         # 🔥 发送 content 事件（含 Token 统计，通过语义化 stats 字段承载）
         from app.langgraph_agent.sse import SSEEventBuilder, format_sse_message
-
-        stats_data = {
-            "tokens": collected_events["tokens_used"],
-            "prompt_tokens": collected_events["prompt_tokens"],
-            "completion_tokens": collected_events["completion_tokens"],
-            "cache_hit_rate": cache_hit_rate,
-            "tokens_saved": tokens_saved,
-            "context_estimated": collected_events.get("context_estimated", 0),
-            "cost_rmb": collected_events.get("cost_rmb", 0),
-        }
 
         final_event = SSEEventBuilder.content(
             content="",

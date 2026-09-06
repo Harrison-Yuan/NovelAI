@@ -4,7 +4,7 @@ Token 使用统计追踪器
 用于在Agent执行期间累积token消耗，并在session_end事件中返回给前端
 """
 
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from threading import Lock
 from dataclasses import dataclass, field
 from contextvars import ContextVar
@@ -70,8 +70,19 @@ class SessionTokenStats:
     
     @property
     def tokens_saved(self) -> int:
-        """节省的 tokens（缓存命中的按0.1倍计算，节省90%）"""
+        """节省的 tokens（缓存命中的按0.1倍计费，所以省了90%）"""
         return int(self.cache_hit_tokens * 0.9)
+
+    @property
+    def unhit_input_tokens(self) -> int:
+        """真正按未命中价计费的那段输入。
+
+        为什么不直接用 API 报的 `cache_miss_tokens`：它有不上报的场景（非缓存模式、
+        旧响应体缺字段），那时按 0 计等于**把最贵的一档记成免费**。
+        `prompt - cache_hit` 是同一件事的本地推算，取两者较大才是保守的那本账。
+        正常上报时二者相等，这个 max 不改变任何数字，只在漏报时兜住。
+        """
+        return max(self.cache_miss_tokens, self.prompt_tokens - self.cache_hit_tokens)
 
     def cost_rmb(self, model: str | None = None) -> float:
         """本次会话已花费的人民币 —— 按三档真实单价换算，不是 token 计数。
@@ -89,7 +100,7 @@ class SessionTokenStats:
 
         return llm_config.estimate_cost_rmb(
             cache_hit_tokens=self.cache_hit_tokens,
-            cache_miss_tokens=self.cache_miss_tokens,
+            cache_miss_tokens=self.unhit_input_tokens,
             output_tokens=self.completion_tokens,
             model=model,
         )
@@ -218,4 +229,24 @@ def get_token_tracker() -> TokenTracker:
     if _token_tracker is None:
         _token_tracker = TokenTracker()
     return _token_tracker
+
+
+def build_turn_metadata(stats: SessionTokenStats, model: Optional[str] = None) -> Dict[str, Any]:
+    """一次运行的 token / 成本记账 —— 全仓**只有这一处**换算。
+
+    以前这段换算写在 `ws_agent.sse_event_generator` 里，把 `SessionTokenStats`
+    的字段一个个手算成 dict。那意味着：谁想把这份账落到别处（事件流、导出、
+    账单页）就得再抄一遍，而抄的人手上没有 `unhit_input_tokens` 那段兜底注释，
+    数字就会静默分叉。归属也一样重要 —— 记账的是"这次运行"，写它的应该是运行本身，
+    不是碰巧还负责传 SSE 的那一层。
+    """
+    return {
+        "tokens": stats.total_tokens,
+        "prompt_tokens": stats.prompt_tokens,
+        "completion_tokens": stats.completion_tokens,
+        "cache_hit_rate": stats.cache_hit_rate,
+        "tokens_saved": stats.tokens_saved,
+        "context_estimated": stats.context_estimated,
+        "cost_rmb": stats.cost_rmb(model),
+    }
 

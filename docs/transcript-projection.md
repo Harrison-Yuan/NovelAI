@@ -366,9 +366,11 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 ### 6.3 新增事件类型
 
 ```
-assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, truncated, total}
+assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, text_truncated,
+                                          reasoning_truncated, total_*_chars}
                                           ← 每轮一次；承载现在只活在 reasoning_steps 块里的
-                                             thought / reply 全文（§2.2 的"升格"）**未实现**
+                                             thought / reply 全文（§2.2 的"升格"）✅ 已实现
+                                          ref 外置**未实现**（等 §10.5 实测体积逼出来再加）
 notice        {turn, step, kind, text}    ← ✅ 已实现。系统提示一等事件，取代 15 处
                                           roundless push_content（P2/P3 解：不再被塞进 round 容器）
                                           kind ∈ budget | overflow | handoff | limit
@@ -599,7 +601,39 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 1 | `tool/call` 移到派发时刻 + `execute()` 收口埋点（P5/P13）；`call_id` 贯穿 `agent_node → tool_runner → registry`；轮次坐标由事件流自持 | ✅ |
 | 2 | `notice` 一等事件 + `push_notice`（落盘与出流在同一次调用里）替掉 15 处 roundless `push_content`；`push_error` 改走 notice(kind=error)（P3/P8） | ✅ |
 | 3 | `presentation` 领域语言（27 个工具全覆盖 + 漏登记必红）；`assistant/attempt` 事件 + `record_attempt`；**`transcript.py` 投影权威**（`fold` / 节点类型 / diagnostics）；`GET /sessions/{id}/transcript`；**整条【阶段结论】链路删除**（含提示词那段格式约定） | ✅ |
-| 4 | 删 `collected_events` 折叠 + `reasoning_steps`/`logs` 落盘；SSE 改推投影节点；前端 merge-only；激活 goal 车道 | ⬜ |
+| 4a | **写入方收回**：`assistant/message` 由 `agent_node` 收尾时写（含 token 记账），`record_chat_message` 收为显式白名单；**删 `ws_agent.collected_events` 全套**（含 `reasoning_steps` / `logs` 落盘与手算记账）；投影补 `user_text`，`/transcript` 从此是 UI 的单一数据源；取消轮补 `interrupted` 第四态 | ✅ |
+| 4b | SSE 改推投影节点/delta（同一 fold 产出）；前端 merge-only（删 `handleSSEEvent` / `toChatMessage` / `sse.store.ts` / `is_final` 忽略逻辑）；历史改读 `/transcript`；激活 goal 车道 | ⬜ |
+
+**步 4a 相对规格的三处自行决定**（都是动手时才看清的）：
+
+1. **答案不是 `final_output`**。规格 §7.2 定义答案锚点为"最后一个无 tool-call 的
+   settled assistant"，而 `final_output` 是**累计视图** —— 每轮的过渡语（"我先看一眼
+   原文"）也在里面。直接拿它当 `assistant/message`，作者会把同一句话读两遍：
+   正文区一次、过程区一次（过渡语已经有 `assistant/attempt` 这条车道）。
+   因此 `agent_node` 新增 `answer_text`，规则是"凡正文尘埃落定成一条 assistant
+   消息的地方就赋值，最后写入者即答案"，并由
+   `test_answer_lane_is_not_a_transcription_of_the_tool_events` 钉住。
+2. **`turn/end.final_output` 与 `assistant/message.content` 允许不同**。前者是审计视图
+   （累计），后者是交付视图（本轮那段答案）。这不是"第二套账" —— 它们回答的是两个问题，
+   且都由同一次收尾、同一批变量算出。失败轮两者刻意相同（那轮没交付别的东西）。
+3. **投影开始读 `user/message`**。规格把 `/history` 与 `/transcript` 分工成
+   "对话事实源 / 过程投影"，实现 4a 时发现那是错的：一个界面同时吃两份接口，
+   迟早长出两套渲染口径（P2 就是这么来的）。改成 `TurnProcess.user_text` 取
+   `user/message` **原文**（不是 `turn/start.user_input` 那份 500 字摘要），
+   `/transcript` 成为 UI 唯一数据源；`/history` 退回它剩下的职责 —— 跨轮上下文。
+
+**成本口径也合并了**（顺路，因为记账归属本来就要定）：
+`unhit_input_tokens = max(cache_miss, prompt - cache_hit)` 从 ws_agent 的手算搬进
+`SessionTokenStats`，于是"面板显示的成本"与"成本熔断依据的成本"是同一个函数；
+`tokens_saved` 从手算的"= cache_hit"改成数据类口径（命中按 1 折计费 → 省 9 成）。
+漏报 `cache_miss` 时按 0 记等于把最贵的一档记成免费，这条由
+`test_unreported_cache_miss_is_not_billed_as_free` 用"与如实上报同价"钉住
+（先前那版断言 `cost_rmb() > 0` 是空断言 —— 变异验证里它活了下来，已改）。
+
+**步 4a 留下的空窗（4b 关闭）**：`notice` / `assistant/attempt` 已经落盘且被投影读出，
+但历史 UI 还在读 `/history` —— 那里已不再产 `reasoning_steps`，所以**刷新后暂时只剩
+正文，看不见过程**。实时那条路（SSE content/thought/notice）未变。
+这是"切换"必然经过的中间态，不是回归。
 
 **步 3 相对规格的一处偏离**：`presentation` 落在**一张中心表**
 （[app/tools/presentation.py](../backend/app/tools/presentation.py)）而不是 27 个工具各自实现方法。

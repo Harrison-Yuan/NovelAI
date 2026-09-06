@@ -273,18 +273,19 @@ class ProjectContext:
         """
         保存对话消息（按会话ID）→ 会话事件流（append-only，唯一事实源）
 
-        支持保存结构化数据（计划、子代理日志、工具调用等）
-
         Args:
             session_id: 会话ID
-            message: 消息内容，支持以下字段：
+            message: 消息内容，支持的字段：
                 - role: "user" | "assistant"
                 - content: 文本内容
-                - metadata: 元数据（Token统计、缓存命中率等）
-                - logs: 执行日志（阶段切换、思考过程、工具调用）
-                - debug: 调试信息（可选）
-                - inline_results: 结果文件链接（可选）
-                - taskReviewRequest: 任务审核请求（可选）
+                - metadata: 本次运行的 token / 成本记账（仅 assistant 有）
+
+        只认这三个键。以前这里把除 role/content/timestamp 之外的键**全部**透传给
+        `record_chat_message`，所以 `logs`、`reasoning_steps`、`debug`、
+        `inline_results` 这些"调用方临时想到的附件"能一路写进事实源 ——
+        而它们记录的过程在事件流里早就有了（`tool/*` / `notice` /
+        `assistant/attempt`），且形态更差、还没人负责对齐。过程是**事件**，
+        不是消息的附件。透传关掉，未知键显式告警，不静默丢。
         """
         logger.info(f"📝 save_chat_message 被调用: session_id={session_id}, role={message.get('role')}")
 
@@ -302,10 +303,14 @@ class ProjectContext:
 
         role = message.get("role", "user")
         content = message.get("content", "")
-        # 保留全部结构化字段（metadata/logs/debug/inline_results/taskReviewRequest 等）
-        # timestamp 由事件流统一管理（append 自动打 ts，conversation 视图派生），调用方传入会与签名冲突
-        extra = {k: v for k, v in message.items() if k not in ("role", "content", "timestamp")}
-        event_log.record_chat_message(role, content, **extra)
+        metadata = message.get("metadata")
+        unknown = set(message) - {"role", "content", "timestamp", "metadata"}
+        if unknown:
+            logger.warning(
+                f"⚠️ 消息附件被忽略 {sorted(unknown)}：过程请写成事件，"
+                f"不要再往 assistant/message 里塞副本（见 docs/transcript-projection.md §2.1）"
+            )
+        event_log.record_chat_message(role, content, metadata=metadata)
 
         # 🔥 标题：第一条 user 消息时生成（事件流派生 session_meta 判断）
         meta = event_log.session_meta()

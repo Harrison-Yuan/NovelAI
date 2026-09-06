@@ -6,9 +6,11 @@
 - 派生视图：conversation / trajectory / token_stats / session_meta
   全部从事件流计算——不维护任何平行的中间产物
 
-本模块是会话数据的**唯一写入方**：
-- ws_agent 保存对话消息 → record_chat_message（user/message, assistant/message）
-- agent 生命周期 → record_turn_start / record_turn_end
+本模块是会话数据的**唯一写入口**（谁调用哪个 record_* 要说清，否则"事实源"会被
+误当成"只有一个写入方"）：
+- user/message → ws_agent（"这句话到达过"只有传输层知道）
+- assistant/message → agent_node 收尾时（答案的产生者写自己的答案）
+- agent 生命周期 → record_turn_start / record_turn_end / record_notice / record_attempt
 - LLM 客户端层 → record_llm_request / record_llm_response
 - 工具注册表 → record_tool_call / record_tool_result
 
@@ -269,15 +271,28 @@ class SessionEventLog:
             "final_output": _clip(final_output, _FINAL_OUTPUT_MAX),
         })
 
-    def record_chat_message(self, role: str, content: str, **extra: Any) -> int:
+    def record_chat_message(
+        self,
+        role: str,
+        content: str,
+        *,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
         """记录对话消息（user/assistant，跨轮上下文事实源）
 
-        保留完整结构化数据（metadata / logs / debug / inline_results 等），
-        content 不裁剪——对话消息是会话历史的一部分，必须完整可回放。
+        content 不裁剪 —— 对话消息是会话历史的一部分，必须完整可回放。
+
+        形参刻意收窄成"只有 metadata"，不再 `**extra` 透传。这不是洁癖：
+        `logs` 与 `reasoning_steps` 两个副块当初就是从那个 `**extra` 一路畅通
+        写进事件的，于是同一份过程在 `assistant/message` 里又存了一份劣化副本，
+        而事件流本身早就有了 `tool/*`、`notice`、`assistant/attempt`。
+        过程 belongs 在事件流里，一条消息的"附件"不该由调用方想塞什么塞什么 ——
+        签名收窄之后，第二份副本没有入口。要加新字段，先想清楚它是不是事件。
         """
         etype = EventType.ASSISTANT_MESSAGE if role == "assistant" else EventType.USER_MESSAGE
         data: Dict[str, Any] = {"content": content}
-        data.update(extra)
+        if metadata:
+            data["metadata"] = metadata
         return self.append(etype, data)
 
     def record_step(self, state: str = "start", round_num: Optional[int] = None) -> int:

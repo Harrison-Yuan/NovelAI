@@ -272,6 +272,7 @@ def test_fold_survives_a_real_event_log(tmp_path=None):
     """
     with tempfile.TemporaryDirectory() as tmp:
         log = _log(tmp)
+        log.record_chat_message("user", "续写第5章，节奏快一点")
         log.record_turn_start("续写第5章")
         log.set_round(1)
         log.record_tool_call("read_file", {"file_path": "chapters/chapter_00005_雨夜.md"},
@@ -292,7 +293,38 @@ def test_fold_survives_a_real_event_log(tmp_path=None):
     assert tools[0].headline == "读了 第5章《雨夜》"
     assert any(isinstance(n, NoticeNode) for n in t.nodes)
     assert t.answer == "第5章已续写"
+    assert t.user_text == "续写第5章，节奏快一点"
     assert tr.last_seq > 0
+
+
+def test_user_text_is_the_message_not_the_turn_summary():
+    """投影里的"作者说了什么"取 user/message 原文，不取 turn/start 那份摘要。
+
+    `turn/start.user_input` 是裁到 500 字的（事件流里那字段本就是给人看个开头）。
+    拿它当对话正文，长指令会在 UI 上被腰斩 —— 而作者会以为 agent 看见了全文。
+    """
+    long_ask = "把第三卷的十章全部重排一遍，要求：" + "每一章都要有钩子；" * 120
+    assert len(long_ask) > 500
+    with tempfile.TemporaryDirectory() as tmp:
+        log = _log(tmp)
+        log.record_chat_message("user", long_ask)
+        log.record_turn_start(long_ask)          # ← 这条里存的是裁剪版
+        log.record_turn_end(status="completed")
+        t = fold_session(log).turns[0]
+    assert t.user_text == long_ask
+    assert t.user_text != long_ask[:500]
+
+
+def test_user_message_without_a_turn_is_reported_not_dropped():
+    """说了却没人认领的一句话（进程在 turn/start 前就断了）必须留痕。
+
+    悄悄丢掉的后果是作者看见"我从没说过这句"，而事实源里明明写着 ——
+    那种时刻整块面板的可信度归零，比少画一个气泡严重得多。
+    """
+    events = [_ev(1, EventType.USER_MESSAGE, "t1", {"content": "在吗？"})]
+    tr = fold(events)
+    assert tr.turns == ()
+    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
 
 
 def test_incremental_feed_equals_full_replay():

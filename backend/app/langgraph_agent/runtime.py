@@ -20,8 +20,8 @@ AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 "确认即执行"规则自然继续（对齐 Claude Code/Cursor 对话流模式）。
 
 🔥 架构变更：SqliteCheckpointer 已退役（supervisor 遗产）。
-跨轮上下文统一由 ws_agent 每轮写入的聊天历史文件承载，
-不再保存全量 AgentState 快照。
+跨轮上下文由会话事件流承载 —— user/message 由 ws_agent 写、assistant/message 由
+agent_node 写，读取方是 `SessionEventLog.conversation()`；不再保存全量 AgentState 快照。
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ class AgentRuntime:
             logger.info(f"🆕 新建会话: {session_id}")
 
             # ── 🔥 跨轮上下文恢复：从事件流（唯一事实源）──
-            # checkpoint 已退役，对话消息由 ws_agent → project_context 写入事件流。
+            # user/message 由 ws_agent 写入，assistant/message 由 agent_node 写入。
             # 末尾的当前轮 user 消息会在本轮由 agent_node 重新追加，此处剔除避免重复。
             try:
                 from app.services.project.project_context import project_context as _pc
@@ -178,7 +178,8 @@ class AgentRuntime:
                 if isinstance(raw, dict):
                     # 正常完成（agent 确认问题已作为文本回答输出并进入 conversation_history，
                     # 用户下轮回复后自然继续——无中断机制）。
-                    # 跨轮上下文持久化由 ws_agent 保存对话消息到事件流完成，此处无需额外落盘。
+                    # 跨轮上下文持久化由 agent_node 收尾时写 assistant/message 完成，
+                    # 本层无需额外落盘（它拿不到 final_output —— 那是节点的产物）。
                     await push_done(session_id=session_id)
 
                 elif isinstance(raw, Exception):

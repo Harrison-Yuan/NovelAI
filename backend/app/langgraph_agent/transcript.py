@@ -121,6 +121,10 @@ class GoalCard:
 class TurnProcess:
     """一个用户轮的过程。四车道在这里按 turn/step 归组。"""
     turn: int
+    # 作者这一轮说了什么。来自 user/message 原文（不裁剪）—— 不是 turn/start 里
+    # 那份 500 字的 `user_input` 摘要。投影是 UI 的唯一数据源，"聊了什么"和
+    # "干了什么"分在两个接口里，迟早长成两套渲染口径。
+    user_text: str = ""
     nodes: Tuple[Any, ...] = ()
     goal: Optional[GoalCard] = None
     # 答案锚点：本轮最终正文落在哪条 assistant/message 的 seq 上。
@@ -152,6 +156,7 @@ class _Builder:
     而一次 tool/result 只动三个字段。可变留在内部，输出仍然是不可变的。
     """
     turn: int
+    user_text: str = ""
     nodes: List[Dict[str, Any]] = field(default_factory=list)
     by_call_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     goal: Optional[Dict[str, Any]] = None
@@ -180,6 +185,9 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
     # 绝不丢弃 —— 丢了就等于那段过程从没发生过。
     fallback_turn = 0
     current_turn = fallback_turn
+    # `user/message` 落在 `turn/start` **之前**（传输层先写用户消息，agent 后开轮次），
+    # 所以它得先挂在这里，等下一个轮次出生时认领。丢了它就是"作者说的话没进历史"。
+    pending_user_text: Optional[str] = None
 
     def builder(turn: int) -> _Builder:
         b = builders.get(turn)
@@ -202,10 +210,17 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
         turn = current_turn if turn is None else int(turn)
         step = data.get("step")
 
+        if etype == EventType.USER_MESSAGE:
+            pending_user_text = str(data.get("content") or "")
+            continue
+
         if etype == EventType.TURN_START:
             current_turn = int(data.get("turn") or (current_turn + 1 if current_turn else 1))
             b = builder(current_turn)
             b.started_ts = ts
+            if pending_user_text is not None:
+                b.user_text = pending_user_text
+                pending_user_text = None
             continue
         if etype == EventType.TURN_END:
             b = builder(current_turn)
@@ -363,6 +378,11 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
     turns: List[TurnProcess] = []
     for turn in sorted(order):
         turns.append(_finalize(builders[turn]))
+    if pending_user_text:
+        # 说了却没人认领的一句话：轮次从没为它开过（进程在 turn/start 前就断了，
+        # 或这是一条改造前的旧事件）。如实留痕，绝不悄悄丢掉 —— 丢掉之后
+        # 作者看到的是"我根本没说过这句"，而事实源里明明有。
+        _diagnostic(diagnostics, "unattached_user_message", last_seq, pending_user_text[:80])
     return Transcript(turns=tuple(turns), diagnostics=tuple(diagnostics), last_seq=last_seq)
 
 
@@ -396,7 +416,7 @@ _SILENT_EVENTS = frozenset({
     # 这些是"给分析用"的记录，不产生作者可见节点。列出来而不是靠 default 分支
     # 归到 unknown —— 未知事件类型必须报警，已知的沉默事件不该天天报警。
     EventType.SESSION_CREATED, EventType.SESSION_END_SEED, EventType.SESSION_TITLE,
-    EventType.USER_MESSAGE, EventType.LLM_REQUEST, EventType.LLM_RESPONSE,
+    EventType.LLM_REQUEST, EventType.LLM_RESPONSE,
     EventType.STEP_START, EventType.STEP_END,
 })
 
@@ -442,7 +462,7 @@ def _finalize(b: _Builder) -> TurnProcess:
             1 for x in nodes if isinstance(x, ToolNode) and x.kind == KIND_PLAN
         )
     return TurnProcess(
-        turn=b.turn, nodes=tuple(nodes), goal=goal,
+        turn=b.turn, user_text=b.user_text, nodes=tuple(nodes), goal=goal,
         answer_seq=b.answer_seq, answer=b.answer, status=b.status,
         counts=counts, started_ts=b.started_ts, ended_ts=b.ended_ts,
     )

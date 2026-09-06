@@ -251,6 +251,37 @@ def _get_session_event_log(session_id: str):
         return None
 
 
+def _record_assistant_answer(
+    event_log, session_id: str, text: str, model: Optional[str] = None
+) -> None:
+    """本轮交付的答案写进事件流 —— **由产生它的人写**，不由传输层反推。
+
+    这条 `assistant/message` 以前是 `ws_agent` 从 SSE 帧里折出来的：把带 round 的
+    content chunk 拼成"每轮阶段回复"，再取"最后一个非空的轮次"当最终回复。那是
+    第四份折叠，也是最脆的一份 —— 它的正确性依赖推送时机、`round` 缺省值
+    （前端 `?? 0`、后端 `or 1`，同一个字段两套解释，P2 的成因），以及"模型这轮
+    到底有没有把话说完"。而写入方手上本来就攥着这轮交付的那段正文
+    （`answer_text`，见它的定义处为什么不是 `final_output`），中间绕一趟网络
+    序列化只会丢信息。
+
+    token 记账也一并由这里算：`build_turn_metadata` 是全仓唯一的换算处，
+    与传输层收尾那帧 stats 同源（同一函数、同一份 `SessionTokenStats`）。
+    """
+    if event_log is None or not (text or "").strip():
+        return
+    try:
+        from app.llm.token_tracker import build_turn_metadata, get_token_tracker
+
+        stats = get_token_tracker().get_stats(session_id)
+        event_log.record_chat_message(
+            "assistant", text, metadata=build_turn_metadata(stats, model)
+        )
+    except Exception as e:
+        # 写失败不能掀翻收尾：正文已经流式推给用户了，这里丢的是"下一轮的记性"。
+        # 但它必须留下声音 —— 静默丢的结果是作者觉得 agent 失忆，查不到原因。
+        logger.error(f"❌ assistant/message 写入失败（本轮答案不会进入下轮上下文）: {e}")
+
+
 async def _execute_tool(
     tool_name: str, arguments: dict, on_result=None, call_id=None
 ) -> str:
@@ -762,8 +793,8 @@ async def agent_node(state: AgentState, runtime,
     # 独立调用（测试 / 未来 subagent 直调）时自建并手动清理。
     # LLM 交互（llm/request + llm/response）由 LLM 客户端层统一埋点，
     # 工具执行（tool/call + tool/result）由 registry.execute 统一埋点，
-    # 本节点只记录轮次生命周期（turn/start）。对话消息（user/assistant）
-    # 由 ws_agent → project_context 统一写入事件流，不重复记录。
+    # 本节点记录轮次生命周期（turn/start）并在收尾写 assistant/message；
+    # user/message 由 ws_agent 写（"这句话到达过"只有传输层知道）。
     # 轨迹（trajectory）作为事件流的派生视图，不再维护独立轨迹文件。
     ctx = get_run_context()
     _owns_ctx = False
@@ -819,11 +850,23 @@ async def agent_node(state: AgentState, runtime,
 
     # 4. 工具使用循环
     final_output = ""
+    # 🔥 交付给作者的那段正文 —— 与 final_output 不是一回事，别合并。
+    # `final_output` 是**累计视图**：每轮的过渡语（"我先看一眼原文"）也进它，
+    # 供图状态、审计和 turn/end 使用。而 `assistant/message` 记的是"这一轮最终
+    # 说了什么"，即最后一个没有工具调用的那一轮（规格 §7.2 的答案锚点定义）。
+    # 过渡语有它自己的车道（`assistant/attempt`），塞进答案里就是让作者把同一句
+    # 话读两遍 —— 一遍在正文区，一遍在过程区。
+    # 每个"正文轮尘埃落定"的地方都要赋值，最后写进去的那条就是答案。
+    answer_text = ""
     tool_calls_made = 0
     _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
     budget_exhausted = False  # 🔥 成本触顶标志（触顶指令只注入一次，之后不再判成本）
     cost_warned = False       # 🔥 接近上限的软提醒标志（80% 处一次，不影响是否继续跑）
     overflow_recoveries = 0   # 🔥 本轮上下文的溢出恢复次数（成功响应即清零）
+    # 🔥 用户中途取消：走的是协作式 break（不是 CancelledError），循环正常退出，
+    # 所以收尾必须知道自己是被取消退出的 —— 否则那一轮的 turn_status 会写成
+    # completed，而"completed 却没有答案"在投影里就是数据在撒谎。
+    turn_cancelled = False
     
     # 🔥 工具调用日志（用于注入摘要到 conversation_history，不展示给用户）
     tool_calls_log: List[Dict[str, Any]] = []
@@ -961,6 +1004,15 @@ async def agent_node(state: AgentState, runtime,
 
             if get_cancellation_manager().is_cancelled(session_id):
                 logger.info(f"⏹️ 本轮已取消: session={session_id}")
+                turn_cancelled = True
+                # 🔥 已经流出去的半段正文得留在事实源里（P9 的解）。
+                # 取消是"作者叫停"，不是"这段话说过了就算没说"：不留痕的话，
+                # 刷新后那段文字凭空消失，而它当时明明一个字一个字显示在屏幕上。
+                # 用 stream_result 而不是 response —— 后者要到下面才赋值，
+                # 从这里取会踩到未定义（流跑完才发现已取消那条路径）。
+                partial = (getattr(stream_result.response, "content", "") or "").strip()
+                if partial:
+                    answer_text = partial
                 break
 
             # 🔥 轮末 flush：流结束后残留的推理文本（< 阈值未触发流式、或最后一段）
@@ -1021,17 +1073,27 @@ async def agent_node(state: AgentState, runtime,
             except Exception as diag_err:
                 logger.warning(f"   API 响应体不可读（不影响收尾）: {diag_err}")
             # 收尾动作各自兜底，任一环失败都不能吞掉最终那次 status=failed 返回
+            #
+            # 🔥 失败轮也要留下一份完整答案：把"已经流出去的那半段正文"和失败原因
+            # 合成一条 assistant/message。以前这里的 turn/end 只写错误句、正文由
+            # ws_agent 从 SSE 帧反推，于是"这一轮到底说了什么"有两份且互相不认识 ——
+            # 而下一轮恢复上下文时读的是事件流，缺了这份就等于模型忘了自己失败过。
+            failed_answer = (
+                f"{final_output}\n\n处理失败: {e}".strip()
+                if final_output else f"处理失败: {e}"
+            )
             try:
                 await push_notice(f"❌ 处理失败: {e}", kind="failure")
+                _record_assistant_answer(event_log, session_id, failed_answer, model)
                 if event_log:
-                    event_log.record_turn_end(status="failed", final_output=f"处理失败: {e}")
+                    event_log.record_turn_end(status="failed", final_output=failed_answer)
             except Exception as inner:
                 logger.warning(f"⚠️ 失败收尾异常（已忽略）: {inner}")
             if _owns_ctx:
                 # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
                 set_current_event_log(None)
                 set_current_guard(None)
-            return update_core(state, final_output=f"处理失败: {e}", status="failed",
+            return update_core(state, final_output=failed_answer, status="failed",
                               conversation_history=list(conversation_history) + [{"role": "user", "content": user_input}])
 
         # 解析响应
@@ -1065,6 +1127,7 @@ async def agent_node(state: AgentState, runtime,
                 if clean_text:
                     final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
                     store.append({"role": "assistant", "content": clean_text})
+                    answer_text = clean_text
                 logger.info(f"✅ task_done 显式完成: round={round_num + 1}, 输出={len(clean_text)}字")
                 break
 
@@ -1109,6 +1172,10 @@ async def agent_node(state: AgentState, runtime,
                 # 🔥 取消检查：取消后不再执行工具（避免残留副作用）
                 if get_cancellation_manager().is_cancelled(session_id):
                     logger.info(f"⏹️ 取消后跳过工具执行: session={session_id}")
+                    turn_cancelled = True
+                    # 同上（P9）：这一轮的过渡语已经逐字流出去了，叫停不能把它擦掉
+                    if display_text:
+                        answer_text = display_text
                     break
 
                 # 🔥 工具声明的效果（tc_id → ToolResult.data）：格式化给 LLM 的字符串
@@ -1301,6 +1368,7 @@ async def agent_node(state: AgentState, runtime,
                     await push_notice(clean_text, kind="limit")
                     store.append({"role": "assistant", "content": clean_text})
                     final_output = clean_text
+                    answer_text = clean_text
                     auto_stopped = True
                     break
                 store.append({
@@ -1325,6 +1393,7 @@ async def agent_node(state: AgentState, runtime,
                 await push_notice(clean_text, kind="limit")
                 store.append({"role": "assistant", "content": clean_text})
                 final_output = clean_text
+                answer_text = clean_text
                 auto_stopped = True
                 break
             store.append({
@@ -1343,6 +1412,7 @@ async def agent_node(state: AgentState, runtime,
         # 正常最终回答：累计 final_output + 进历史（供下一轮指代绑定）
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         store.append({"role": "assistant", "content": clean_text})
+        answer_text = clean_text
         # 🔥 called_tools 已按轮即时推送，此处不再攒批补发
         break
     else:
@@ -1403,32 +1473,29 @@ async def agent_node(state: AgentState, runtime,
             # 否则下一轮 LLM 看不到自己提议的"下一步"（如"需要我继续执行 reverse_import 吗"）。
             if final_output and final_output.strip():
                 store.append({"role": "assistant", "content": final_output})
+                answer_text = final_output
         except Exception:
             final_output = f"任务已完成部分内容，但达到工具调用上限（{MAX_TOOL_ROUNDS}轮）。您可以继续描述需求，Agent 将在下一轮继续执行。"
+            answer_text = final_output
             await push_notice(final_output, kind="limit")
 
-    # 🔥 turn 结果三态（粘性，优先级 truncated > failed > completed）：
-    #   truncated  —— 任一轮撞到输出上限（正文或工具调用被截，结果不可信为"完整"）
-    #   failed     —— 分层退出被真正触发（空转超限 / 截断超限 / 轮次安全网）
-    #   completed  —— 走主出口（task_done 或正常最终回答）
+    # 🔥 turn 结果四态（粘性，优先级 interrupted > truncated > failed > completed）：
+    #   interrupted —— 用户中途取消（答案只写了一半，谈不上成功）
+    #   truncated   —— 任一轮撞到输出上限（正文或工具调用被截，结果不可信为"完整"）
+    #   failed      —— 分层退出被真正触发（空转超限 / 截断超限 / 轮次安全网）
+    #   completed   —— 走主出口（task_done 或正常最终回答）
     # 此前事件流与图状态都恒记 completed，事故会话里被空转防护误杀的那一轮
     # 与真正成功的轮次在数据上完全无法区分。
-    turn_status = "truncated" if turn_truncated else "failed" if auto_stopped else "completed"
+    turn_status = (
+        "interrupted" if turn_cancelled
+        else "truncated" if turn_truncated
+        else "failed" if auto_stopped
+        else "completed"
+    )
 
     logger.info(
         f"✅ Agent 收尾: {len(final_output)} 字, {tool_calls_made} 次工具调用, 状态={turn_status}"
     )
-
-    # 🔥 会话事件流：记录轮次结束（status/final_output）。
-    # 对话消息（assistant）由 ws_agent → project_context 统一写入事件流，
-    # 这里只补轮次生命周期，不重复记录 assistant/message。
-    if event_log:
-        event_log.record_turn_end(status=turn_status, final_output=final_output)
-
-    if _owns_ctx:
-        # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
-        set_current_event_log(None)
-        set_current_guard(None)
 
     # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
     if _wrote_chapter and final_output:
@@ -1456,6 +1523,23 @@ async def agent_node(state: AgentState, runtime,
                 store.append({"role": "assistant", "content": audit_line})
         except Exception as e:
             logger.debug(f"最终审计失败: {e}")
+
+    # 🔥 轮次收尾：答案落事件流，再落 turn/end —— 顺序有意义。
+    # 1) 审计必须排在前面：它自己是一次 LLM 调用，那笔 token 属于本轮真实花费。
+    #    写在它后面会让面板上显示的成本低于作者实际掏的钱，而"账对不对"是这块
+    #    面板唯一的价值来源。
+    # 2) assistant/message 排在 turn/end 前面：投影里 `turn/end` 是闭合事件，
+    #    闭合之后再冒出一条本轮的消息，时间线上就是"轮次结束了 agent 又说话了"。
+    # 3) `_owns_ctx` 的清理也移到这里：以前它排在审计之前，独立调用（子运行 /
+    #    测试直调）的审计 notice 因此无处可去 —— 提示只出流不落盘，正是 P12。
+    _record_assistant_answer(event_log, session_id, answer_text, model)
+    if event_log:
+        event_log.record_turn_end(status=turn_status, final_output=final_output)
+
+    if _owns_ctx:
+        # 独立调用自建上下文 → 手动清理；RunContext 模式由 __aexit__ 统一清理
+        set_current_event_log(None)
+        set_current_guard(None)
 
     # 🔥 净化对话历史（工具轮中间消息 → 摘要替代，避免污染下一轮上下文）
     from app.langgraph_agent.message_compactor import estimate_tokens as _est_tokens

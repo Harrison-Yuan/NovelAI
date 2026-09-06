@@ -31,6 +31,12 @@ class _StubRuntime:
             await asyncio.sleep(0)
             yield msg
         await asyncio.sleep(0)
+        # 🔥 助手消息由"运行内部"写 —— 真实实现里它是 agent_node（答案的产生者）。
+        # 桩必须照做这一笔，否则本文件的断言就退化成"锁只管住了 user 那一下"，
+        # 而这恰好是重构后最容易漏锁的半段：临界区的右端点从传输层移进了业务层。
+        wa.project_context.save_chat_message(
+            session_id, {"role": "assistant", "content": "正文"}
+        )
 
 
 def _patch_env(monkeypatch, runtime):

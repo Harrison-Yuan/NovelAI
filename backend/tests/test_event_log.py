@@ -17,6 +17,8 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, '.')
 
 from app.langgraph_agent.event_log import (
@@ -104,8 +106,14 @@ def test_derived_conversation_history():
         ]
 
 
-def test_conversation_keeps_structured_fields():
-    """派生视图：conversation 保留完整结构化字段（metadata/logs/timestamp）"""
+def test_conversation_keeps_metadata_and_nothing_else():
+    """派生视图：`assistant/message` 只带 metadata，过程副块再无入口。
+
+    `logs` / `reasoning_steps` 是过去从 `**extra` 漏进来的两份过程副本 ——
+    它们与 `tool/*`、`notice`、`assistant/attempt` 描述同一件事，形态更差。
+    签名收窄后这里断言的是"**传了就进不去**"，而不是"传了会红"：
+    收窄的理由是关掉副本，不是给调用方添编译期负担。
+    """
     with tempfile.TemporaryDirectory() as tmp:
         log = SessionEventLog(Path(tmp) / "events" / "sess_f.jsonl", "sess_f")
         log.record_chat_message("user", "续写第3章")
@@ -113,8 +121,6 @@ def test_conversation_keeps_structured_fields():
             "assistant",
             "第3章已续写",
             metadata={"tokens": 500, "cache_hit_rate": 0.8},
-            logs=[{"log_type": "thought", "content": "先读大纲"}],
-            timestamp="2026-08-15T10:00:00",
         )
 
         messages = log.conversation()
@@ -123,8 +129,15 @@ def test_conversation_keeps_structured_fields():
         assert messages[0]["content"] == "续写第3章"
         assert messages[1]["role"] == "assistant"
         assert messages[1]["metadata"]["tokens"] == 500
-        assert messages[1]["logs"][0]["log_type"] == "thought"
-        assert messages[1]["timestamp"] == "2026-08-15T10:00:00"
+        # 时间戳只有一个来源：事件封套的 ts。调用方再传一份就是第二个时钟。
+        assert messages[1]["timestamp"]
+
+        with pytest.raises(TypeError):
+            log.record_chat_message("assistant", "x", logs=[{"a": 1}])
+        with pytest.raises(TypeError):
+            log.record_chat_message(
+                "assistant", "x", reasoning_steps=[{"round": 1, "thought": "..."}]
+            )
 
 
 def test_session_meta_derives_title_and_counts():
@@ -578,7 +591,7 @@ if __name__ == "__main__":
     tests = [
         test_full_lifecycle_events,
         test_derived_conversation_history,
-        test_conversation_keeps_structured_fields,
+        test_conversation_keeps_metadata_and_nothing_else,
         test_session_meta_derives_title_and_counts,
         test_trajectory_derived_from_events,
         test_derived_token_stats_and_tool_calls,
