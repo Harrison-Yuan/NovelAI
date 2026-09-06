@@ -181,13 +181,13 @@ def test_compactor_state_is_per_run_context():
         outside = CompactorState()
         set_current_compactor_state(outside)
 
-        async with AgentRunContext(session_id="c1", project_path=None) as outer:
+        async with AgentRunContext(session_id="c1", project_path=None):
             assert get_compactor_state() is not outside, "运行没开自己的池"
             outer_state = get_compactor_state()
             outer_state.compressed_state = "外层已蒸馏的内容"
             outer_state.eviction_buffer.append(("t1", "r1"))
 
-            async with AgentRunContext(session_id="c2", project_path=None) as inner:
+            async with AgentRunContext(session_id="c2", project_path=None):
                 inner_state = get_compactor_state()
                 assert inner_state is not outer_state, "内外层共用了一份压缩池"
                 inner_state.compressed_state = "内层的内容"
