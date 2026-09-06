@@ -625,6 +625,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 4b-2 | **前端 merge-only**：`lib/transcriptStore.ts`（后端 `merge_patch` 那三条规则的翻译）+ `types/transcript.types.ts`（wire 形状镜像）；`useChatStream` 重写为"只并 patch、只写 `turn.live`"；`AgentTurnCard` 按节点到达顺序渲染四条车道；历史改读 `GET /sessions/{id}/transcript`；删 `handleSSEEvent` 那 380 行、`toChatMessage`、`AgentMessageCard`/`ThoughtBlock`/`ToolTimeline`、`sse.store.ts`、`getChatHistory` 的前端消费、`notice` 帧、`stats` 帧 | ✅ |
 | 4b-3 | `user/message` 接进实时投影（装钩后把末尾那几句走**同一条** `_sink` 喂进去），撤掉前端本地回声；`Projector.feed` 外面加一层保证"分支返回 None 时诊断照样出流" | ✅ |
 | 4c | **补 §10 的三个洞**（一次只读审计翻出来的）：并发派发→`fold` 的联合断言（含 lost）、wire 形状跨语言对账替 golden、`trajectory()` 的配对改道投影（顺手修掉本重构自己引入的错配） | ✅ 见 §10.13 |
+| 5-前1 | §8 的**前置 1（lineage header）**：血缘头补 `delegation_depth` 并收成唯一产地、深度闸 `MAX_DELEGATION_DEPTH`、三条拒绝（成环/超深/目标已存在）不留半截文件、`fork()` 不再复制父自己的头；这条链子第一次有测试（12 条） | ✅ |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -784,6 +785,9 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    → **已做，见 §10.12**：`legacy_format` 一条 + 每格 `legacy_pairing` 标记。
 7. **subagent 前瞻性**：用两条手工 jsonl（父+子）断言同一个 `fold()` 出两个
    同型 `Transcript`，父侧引用节点可解析到子 id —— §8 反向验证的自动化版本。
+   → **拆成两半推进**：子流同型可折这一半已有化身
+   （`test_lineage.py::test_the_child_stream_folds_with_the_same_projector`），
+   父侧引用节点要等 spawn 本体（前置 2 结算通道 → 工具 → 投影）。
 8. **配对负例**（P4 的防线，必须先红后绿）：手工排布 3 组 `request/response` 交替 +
    2 组 `call/result` 交叠，断言 `RESP_n` 配 `REQ_n`、`result_n` 配 `call_n`。
    这条同时是 §2.4 那条"反例纪律"的可执行化身 —— 没有它，`next()+sorted()+<seq`

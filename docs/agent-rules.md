@@ -87,11 +87,15 @@ resolved = _resolve_safe_path(project_path, file_path)   # 越界（../ 穿越�
 当前架构是**单核工具循环**：无 intent_router、无 Supervisor、无 Worker 子图。
 LLM 在同一个循环里自主决定调用哪个工具、按什么顺序调用。
 
-> **已否决：引入 subagent / 恢复多子图。** 本项目实现过 Supervisor + Worker 并主动删除，
-> 删除理由（上下文割裂、路由开销、决策不透明）至今成立。完整论证、量化对照与
-> 「什么条件下应重新评估」见 [`harness-alignment.md`](./harness-alignment.md) §「决策：不引入 subagent」。
-> 新增能力请先走那条判断。当时遗留的零调用方脚手架（`permissions.py`、`CoreState.subagent_results`
-> 等）已一并删除，代码里**不存在**任何子图地基。
+> **否决已重启（2026-09-07）。** 本项目曾实现 Supervisor + Worker 并主动删除，删除理由
+> （上下文割裂、路由开销、决策不透明）与完整论证见
+> [`harness-alignment.md`](./harness-alignment.md) §「决策：不引入 subagent」。该节的
+> 「重新评估的触发条件」被"并行产出多个角色（各带 persona）+ 工作进程隔离"命中，
+> 于是按**该节自己规定的形态**开工：**只做 one-shot spawn，明确不做 continuable**，
+> 且先完成两个前置（lineage header ✅ / 结算通道 ⏳）。
+> 新增能力仍然要先走那条判断，别把这次重启当成"以后想加就加"。
+> 当时遗留的零调用方脚手架（`permissions.py`、`CoreState.subagent_results` 等）已一并删除，
+> 子运行走的是「独立 session + 独立 events jsonl」，**不是**子图。
 
 ```
 用户输入 → agent_node: for round in range(MAX_TOOL_ROUNDS)

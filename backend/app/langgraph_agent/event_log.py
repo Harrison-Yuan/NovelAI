@@ -71,6 +71,39 @@ class EventType:
 
 
 # ═══════════════════════════════════════════════════════════
+# 血缘（lineage）：一个会话是谁生的、生在第几层
+# ═══════════════════════════════════════════════════════════
+
+# 委派深度上限。分叉与委派都可以嵌套，但"子派孙、孙派重孙"没有闸就会长成
+# 一次无人负责的 runaway（每一层都在花真钱、每一层都不再是那个人发起的意图）。
+# 3 = 用户直接发起的会话（0）→ 子（1）→ 孙（2）→ 曾孙（3）。
+MAX_DELEGATION_DEPTH = 3
+
+
+def session_created_header(
+    session_id: str,
+    parent_session: Optional[str] = None,
+    boundary_seq: Optional[int] = None,
+    seed_length: int = 0,
+    delegation_depth: int = 0,
+) -> Dict[str, Any]:
+    """血缘头（`session/created` 的 data）的**唯一产地**。
+
+    为什么要收成一个函数：`record_session_created` 走 `append()`，`fork()` 却在
+    新建文件的裸 `f.write` 里**又写了一份同样的 dict**。两份字段清单意味着
+    "给血缘加一个字段，只有一处会漏"——而血缘这种东西漏了不会报错，
+    只会让恢复时把子工作当成父历史（`seed_info()` 读到 None 一样能跑）。
+    """
+    return {
+        "session_id": session_id,
+        "parent_session": parent_session,
+        "boundary_seq": boundary_seq,
+        "seed_length": seed_length,
+        "delegation_depth": delegation_depth,
+    }
+
+
+# ═══════════════════════════════════════════════════════════
 # 体积控制阈值（仅对 LLM 请求轨迹/工具结果生效；对话消息不裁剪）
 # ═══════════════════════════════════════════════════════════
 
@@ -258,14 +291,18 @@ class SessionEventLog:
         parent_session: Optional[str] = None,
         boundary_seq: Optional[int] = None,
         seed_length: int = 0,
+        delegation_depth: int = 0,
     ) -> int:
-        """记录会话创建事件（血缘头，fork/resume 时携带父会话信息）"""
-        return self.append(EventType.SESSION_CREATED, {
-            "session_id": self._session_id,
-            "parent_session": parent_session,
-            "boundary_seq": boundary_seq,
-            "seed_length": seed_length,
-        })
+        """记录会话创建事件（血缘头，fork / 委派子运行时携带父会话信息）
+
+        字段清单不在这里写，走 `session_created_header()`（唯一产地）。
+        这条写入方今天只有"委派一个全新上下文的子运行"会用到（父会话不需要
+        回答"我是谁生的"），但它与 `fork()` 共用一处的意义正是：**加一个字段只有一处会漏**。
+        """
+        return self.append(EventType.SESSION_CREATED, session_created_header(
+            self._session_id, parent_session=parent_session, boundary_seq=boundary_seq,
+            seed_length=seed_length, delegation_depth=delegation_depth,
+        ))
 
     def record_goal_change(self, op: str, goal_id: str, **fields: Any) -> int:
         """记录目标变更事件（goal/change）
@@ -530,12 +567,30 @@ class SessionEventLog:
 
         Returns:
             新会话的 SessionEventLog
+
+        Raises:
+            ValueError: 目标已存在 / 分叉给自己 / 超出委派深度上限
+
+        ⚠️ 父自己的血缘头**不复制**：一个文件里只能有一条 `session/created`，
+        否则 `seed_info()`（读首事件）看到的会是祖父的谱系，而"这段历史是父的已完成轮次"
+        这个判据也就断了。继承的是**深度**（`delegation_depth + 1`），不是那张头。
         """
+        if new_session_id == self._session_id:
+            raise ValueError("不能从会话自身分叉（血缘会成环）")
+        depth = self.delegation_depth + 1
+        if depth > MAX_DELEGATION_DEPTH:
+            raise ValueError(
+                f"委派深度已达上限 {MAX_DELEGATION_DEPTH}（本会话深度 "
+                f"{self.delegation_depth}）：再往下派，就没有人能为结果负责了"
+            )
+
         target_path = self._path.parent / f"{new_session_id}.jsonl"
         if target_path.exists():
             raise ValueError(f"目标会话已存在: {new_session_id}")
 
-        seed_events = list(self.iter_events())
+        seed_events = [
+            e for e in self.iter_events() if e.get("type") != EventType.SESSION_CREATED
+        ]
         if boundary_seq is not None:
             seed_events = [e for e in seed_events if e.get("seq", 0) <= boundary_seq]
 
@@ -545,12 +600,11 @@ class SessionEventLog:
                 "seq": 0,
                 "ts": datetime.now().isoformat(),
                 "type": EventType.SESSION_CREATED,
-                "data": {
-                    "session_id": new_session_id,
-                    "parent_session": self._session_id,
-                    "boundary_seq": boundary_seq,
-                    "seed_length": len(seed_events),
-                },
+                "data": session_created_header(
+                    new_session_id, parent_session=self._session_id,
+                    boundary_seq=boundary_seq, seed_length=len(seed_events),
+                    delegation_depth=depth,
+                ),
             }, ensure_ascii=False) + "\n")
             # 复制父事件（原样保留 seq 与内容）
             for e in seed_events:
@@ -565,27 +619,34 @@ class SessionEventLog:
 
         return SessionEventLog(target_path, new_session_id)
 
+    @property
+    def delegation_depth(self) -> int:
+        """本会话在委派/分叉链上的深度：用户直接发起的会话是 0。
+
+        旧文件没有这个字段（血缘头曾只有三格），读不到就是 0 —— 这不是兜底，
+        是它本来的语义：那批会话都是用户直接发起的。
+        """
+        try:
+            return int(self.seed_info().get("delegation_depth") or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def seed_info(self) -> Dict[str, Any]:
-        """血缘信息（fork/resume 元数据，派生自首事件 session/created）
+        """血缘信息（fork/委派 元数据，派生自首事件 session/created）
 
         Returns:
-            {session_id, parent_session, boundary_seq, seed_length, forked}
+            {session_id, parent_session, boundary_seq, seed_length, forked, delegation_depth}
         """
-        info: Dict[str, Any] = {
-            "session_id": self._session_id,
-            "parent_session": None,
-            "boundary_seq": None,
-            "seed_length": 0,
-            "forked": False,
-        }
+        info: Dict[str, Any] = session_created_header(self._session_id)
+        info["forked"] = bool(info["parent_session"])
         try:
             first = next(self.iter_events(), None)
             if first and first.get("type") == EventType.SESSION_CREATED:
                 d = first.get("data", {})
-                info["parent_session"] = d.get("parent_session")
-                info["boundary_seq"] = d.get("boundary_seq")
-                info["seed_length"] = d.get("seed_length", 0)
-                info["forked"] = bool(d.get("parent_session"))
+                for key in info:
+                    if key != "session_id" and key in d:
+                        info[key] = d[key]
+                info["forked"] = bool(info["parent_session"])
         except Exception:
             pass
         return info
