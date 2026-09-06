@@ -3,7 +3,8 @@
 **一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 27 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
 > **文档状态**：v2.1 / 2026-09-06。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
-> v2.1 增补 §8.2 N20（并发与委派的地基）并收口 N8 口径。
+> v2.1 增补 §8.2 N20（并发与委派的地基，已解决）与 N21（过程折叠三份不权威，方案待审），并收口 N8 口径。
+> 会话过程的呈现重构规格见 [docs/transcript-projection.md](./docs/transcript-projection.md)。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
 > [docs/harness-alignment.md](./docs/harness-alignment.md)。
 
@@ -831,6 +832,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N18 | `.gitignore` 的 `models/` 规则未锚定，会静默忽略任何新增的 `app/models/*.py` | 规则匹配任意层级目录名；`git ls-files backend/app/models` 显示已有 2 个文件被跟踪（所以现有代码没炸），但新加一个 model 文件会不进版本库 | **已修正**：改成 `/models/` 只锚定 backend 根目录那一个 |
 | N19 | 矛盾面板有 5 个"暂未实现"却伪装成接口的函数，外加 3 个"开发中"占位页 | `conflict.api.ts` 里 `return []` / `return null`；`ConflictRelationshipGraph` / `ConflictTimeline` / `AddConflictDialog` 全是占位壳 | **已删除**（含"新建矛盾"入口，因为那个入口只会弹出"开发中"）。要恢复手填矛盾，应该照 `POST /api/conflicts`（真路由）做一个真表单，而不是把占位页接回来 |
 | N20 | 五处进程级/实例级可变状态挂错粒度，使"同进程并发两个 Agent 运行"从原理上不可能成立 | 流式结果挂在**按模型名缓存复用**的 Provider 实例上（`llm._stream_result`）；压缩池是模块级单变量；`AgentRunContext.__aexit__` 把 contextvar 置 `None` 而非恢复外层；作品路径在工具/提示词层现读全局单例；取消注册表一会话一个 task 且不认识父子 | **已解决**（`refactor/agent-concurrency-foundation`）：`StreamResult` 槽位由调用方持有；压缩池进 `AgentRunContext`；`__aenter__` 捕获外层、`__aexit__` 逐条恢复；`current_project_path()` 成为读与写两侧的唯一路径权威（含 `save_chat_message` 的事件流落点）；取消注册表成树 + 一会话多 task。另补 POST /chat 的会话临界区与 notices 的分消费者游标。**这一条不影响单会话单运行的今天，因此当时不构成缺陷——它是"并行/委派"的前置地基**，见 `docs/harness-alignment.md` §「决策：不引入 subagent」的 2026-09-06 复述 |
+| N21 | 会话「过程」有三份互不相等的折叠，UI 显示不全与刷新前后不一致是必然结果 | ① Python 保存期 `ws_agent.py` 的 `collected_events` ② TS 实时期 `useChatStream.handleSSEEvent` ③ Python 分析期 `event_log.trajectory()`。同一份工具调用既在 `tool/call`+`tool/result` 事件里、又在 `assistant/message.reasoning_steps` 副块里（劣化副本）。另：`trajectory()` 的 `next()+sorted()+<seq` 配对**实跑已复现错配**（因该字段零消费者而无声） | **已诊断，方案待审**：见 [`docs/transcript-projection.md`](./docs/transcript-projection.md)。方向 = 采纳 harness「UI 是事件流的可重放投影」这条纪律，但把折叠权威放后端 `transcript.py`（对 harness 的唯一主动偏离）。N20 是它的前置：并发地基没清之前做这件事，会把错配同时放大到 N 个运行上 |
 
 
 ---

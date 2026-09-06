@@ -510,7 +510,7 @@ audit-only 收口。也就是说：**第 3 条的前置从"两个都不具备"�
 | E3 | 能力包 | 闭环（Definition + Provider 标注） | 闭环（注入过滤 + 执行拒止） | HTTP 配置面已删除，开关只能改 `skills.json` |
 | — | 审批策略 | `pre-execute` 接缝就绪 + 内建策略装配点（`install_builtin_policies`） | **闭环（audit-only）** | `approval_required` 有读取方并记审计；但只放行不拦截，`web_fetch` 的文案已改成如实描述（N8 收口） |
 
-N1-N20 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
+N1-N21 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
 
 ---
 

@@ -1,0 +1,421 @@
+# 会话过程投影（Transcript Projection）—— 设计文档
+
+> **状态**：待审。本文是一次重构的规格，不是渐进改造的路线图。
+> **对齐对象**：`deepseek-harness/`（证据 commit `d347e70390`）。
+> **关联**：R1 事件溯源的约束定义见 [harness-alignment.md](./harness-alignment.md)；
+> 缺口登记见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)（本文落地后新增 N21）。
+
+---
+
+## 0. 结论先行
+
+**方向**：采纳 harness 的纪律「UI 是事件流的可重放投影」，但把**折叠权威放在后端**
+（Python 模块 `transcript.py`），这是对 harness 的唯一主动偏离。前端降级为
+「按 id 合并 + 渲染」，不再有第二份折叠逻辑。
+
+**为什么这不是打补丁**：现状的病根不是"SSE 字段太少"，而是**过程被记录了两次、
+形态不同、写入方不同**。加字段只会让第 4 份折叠出现。本方案删除冗余表示、
+把过程升格为一等事件、并只留一个折叠出口。
+
+**一条必须提前说的修正**：我此前在讨论中把 `reasoning_steps` 整块判定为"纯冗余"，
+**这个判断部分错了**，详见 §2.2。按错的判断直接删块会销毁思考全文。本文以修正后的
+结论为准。
+
+---
+
+## 1. 现象清单（已逐条核实，附行号）
+
+| # | 现象 | 证据 |
+|---|---|---|
+| P1 | 同一轮工具调用在 jsonl 里有两种表示 | `tool/call`+`tool/result`（[registry.py#L311-318](file:///Users/bq_yuan/myDocument/novel/backend/app/tools/registry.py#L311-L318)）与 `assistant/message.reasoning_steps[].actions`（[ws_agent.py#L277-280](file:///Users/bq_yuan/myDocument/novel/backend/app/api/endpoints/ws_agent.py#L277-L280)） |
+| P2 | 刷新前后思维链结构不同 | 前端 `round ?? 0`（[useChatStream.ts#L66](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/hooks/useChatStream.ts#L66)）vs 落盘 `round or 1`（[ws_agent.py#L263](file:///Users/bq_yuan/myDocument/novel/backend/app/api/endpoints/ws_agent.py#L263)） |
+| P3 | 系统提示顶到整条链最前 | **15 处** `push_content` 不带 round 且正文非空（agent_node.py L635/660/865/879/891/1012/1030/1220/1225/1299/1323/1406/1442/1448/1452），而 [AgentMessageCard.tsx#L27](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/components/agent/AgentMessageCard.tsx#L27) 按 round 升序排。另有 2 处 roundless 但正文为空（L420/L463 纯 actions 推送），被前端 `if (contentEvent.content)` 挡住不建卡 |
+| P4 | `trajectory()` 的配对**今天是错的**（已实跑复现） | [event_log.py#L602](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/event_log.py#L602) 与 [#L578](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/event_log.py#L578) 都写 `next((c for s,c in sorted(...) if s < e["seq"]), {})` —— `next()` 取的是**第一个**满足条件者，即"最早的前序事件"，不是注释暗示的"最近的"，且**匹配后不消费**。实测三轮 `request/response` 交替：`RESP_2`、`RESP_3` 全部配到 `REQ_1`；两个 `tool/result` 全部认领第一个 `tool/call` 的参数 |
+| P5 | 卡死/被取消的工具零痕迹 | `record_tool_call` 写在 `await tool.execute()` **之后**（registry.py L284 → L311） |
+| P6 | UI 只看到工具结果第 1 行 100 字，日志里有 4000 字 | `_format_result_summary`（agent_node.py L285-293）vs `_TOOL_RESULT_MAX = 4000` |
+| P7 | 工具入参白名单只有 4 键 | agent_node.py L1241-1242 / L1251-1252：`("file_path","question","query","chapter_id")`；`content`/`pattern`/`edits` 永不出后端 |
+| P8 | 错误伪装成正文 | [schema.py#L148-160](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/sse/schema.py#L148-L160) `error()` 返回 `type="content"`；前端无 error 分支 |
+| P9 | 取消时已流出的正文无标记、可能被丢 | 无 `interrupted` 概念；`DONE` 用插入序猜末轮（useChatStream.ts L267-276） |
+| P10 | 8 个组件零 importer | `ExecutionStepsViewer` `TaskList` `ProgressBar` `FileReadIndicator` `ResultCard`/`ResultModal` `OperationHistoryPanel` `PreviewDialog` `sse.store.ts` —— `ResultCard` 依赖的 `inline_results` 后端已产出、前端从不渲染 |
+| P11 | 局部数据从不声明"这是局部" | summary 无 `truncated`/`total`；`_clip` 的省略标记只在日志里 |
+| P12 | `logs` 实时恒空、刷新后才有值 | [useChatStream.ts](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/hooks/useChatStream.ts) 只在 L58/105/127 把 `logs` 初始化成 `[]`，从不写入；后端只在保存时折（ws_agent.py L293-299）。dev 面板 [ToolTimeline.tsx#L119-128](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/components/agent/ToolTimeline.tsx#L119-L128) 确实渲染它，但每条再截 80 字 |
+
+**共同根因**：过程没有唯一权威表示，因此每个够得着数据的消费面各自折一份。
+现在**同时存在三份折叠**：① Python 保存期（`ws_agent.py` 的 `collected_events`）
+② TS 实时期（`useChatStream.handleSSEEvent`）③ Python 分析期（`event_log.trajectory()`）。
+P2/P3/P9/P12 都是必然结果，与谁写错无关 —— 三份代码不可能长期一致。
+
+---
+
+## 2. 根因分析
+
+### 2.1 同一份文件里，过程被写了两次
+
+```
+events/{session}.jsonl
+├─ tool/call     {name, arguments 全量}                       ← registry 边执行边写
+├─ tool/result   {name, success, result≤4000, duration_ms, error}
+├─ step/start|end {round}
+├─ llm/request · llm/response
+│
+└─ assistant/message {content, metadata, logs,
+                      reasoning_steps:[{round, thought, reply, conclusion,
+                                        actions:[{name, summary≤100}]}]}   ← ws_agent 结束时折一遍
+```
+
+[record_chat_message](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/event_log.py#L224-L233)
+用 `**extra` 无约束地把任意键塞进事件 `data`，这就是第 2 份表示能进同一个文件的机制原因。
+
+### 2.2 但 `reasoning_steps` 不是纯冗余（修正我此前的判断）
+
+逐字段核对"这份数据在别处是否还存在"：
+
+| 字段 | 别处有吗 | 结论 |
+|---|---|---|
+| `actions[].name/summary` | 有，且更好：`tool/call`+`tool/result` 有全量参数、4000 字结果、`duration_ms`、`success`、`error` | **真冗余，且是劣化副本** → 删 |
+| `conclusion` | 半有：`llm/response.content` 存了该轮 content（含阶段结论），但**裁剪到 2000 字**（`_LLM_REQUEST_MSG_MAX`） | 需扩事件，不能只靠删 |
+| `reply`（该轮可见正文） | 半有：同样落在 `llm/response.content`，同样裁剪 | 同上 |
+| `thought`（推理全文） | **没有！** [event_log.py#L276-281](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/event_log.py#L276-L281) 明确只记 `reasoning_chars` 长度不记全文，理由写在注释里："全文落进事件流会让 jsonl 每轮膨胀数万字符" | **`reasoning_steps.thought` 是思考全文唯一的持久副本** → 直接删等于销毁它 |
+
+所以真实的处置是两件事，不是一件：
+1. **删劣化副本**（`actions`）；
+2. **把放错地方的唯一权威升格为一等事件**（`thought` / 每轮 `reply`）。
+
+第 2 件是本方案里最重的一块，也是"不能打补丁"的具体理由：它必须新增持久事件类型，
+并回答体积问题（§6.3）。
+
+### 2.3 为什么这个洞至今没爆：只有人会看到错的
+
+模型侧**已经是单一真相**：跨轮上下文走
+[conversation_history()](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/event_log.py#L477-L479)
+从日志派生（[runtime.py#L121](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/runtime.py#L121)）。
+双真相只存在于**展示侧**。所以模型看到的永远是对的，错的只呈现给人 —— 缺反馈回路，
+因此能长期潜伏。这也说明修复不会触碰模型上下文，风险面比看起来小。
+
+### 2.4 P4 今天无害，而这正是它最危险的地方
+
+实跑确认 `trajectory()` 的配对错位只体现在 `llm_interactions[].input_messages` /
+`tools_available` 两个字段上，而 `analyze_trajectory.py` **只读 `it["response"]`**
+（来自 response 事件本身，正确），从不读 `input_messages`。所以：
+
+- **Token 统计、工具步骤、最终结果 —— 都是对的**，脚本输出看起来完全正常；
+- 唯一错的那两个字段**零消费者**，于是没有任何人会看到异常。
+
+一个已经错了但因为没有读者而永不报错的函数，是本仓反复出现的同一类问题
+（对比 `ARCHITECTURE.md` §8.2 的 N14：KuzuDB 的表"全为 0"却每次 init 报 ✅；
+N8 的 `approval_required` 声明了零读取方）。
+
+**它直接改变本文一处决策**：§7.2 原打算把 `trajectory()` "改写成 transcript 的薄适配"。
+不能这么做 —— 把带错误配对的实现当基座，等于把 P4 移植进新权威，而且新权威一旦
+真的被 UI 消费 `input_messages`，错配就从"无人看见"变成"用户看见"。
+改为：**`transcript.py` 全新实现配对（靠 `callId`，见 §6.2），`trajectory()` 保留原状并
+在其 docstring 里就地标注 P4**，等 `analyze_trajectory.py` 切到 transcript 后整函数删除。
+
+顺带记一条反例纪律：`next(gen)` 配 `sorted()` + `< seq` 这个写法在本仓属于**已知陷阱**，
+新增投影一律用 `callId` 显式配对或 `bisect` 取前驱，不得再用该句式。
+
+---
+
+## 3. 与 harness 的对照
+
+### 3.1 全盘接收
+
+| 概念 | harness 位置 | 收它的理由 |
+|---|---|---|
+| 事件即传输：只转 `SessionEvent` 本体 + 一种瞬态 text delta | `conversation.zh.md:11,45` | 这是消灭双真相的**机制**，不是纪律。历史和实时供同一批数据，就只可能有一份折叠 |
+| `callId` 铸造一次、贯穿 provider→日志→投影→DOM | `llm/types.ts:91-98`、`core/session/src/types.ts:319`、`records.ts:160-166` | P4 已经在并发下错配，不只是不优雅 |
+| 状态派生不存字段：`running` = 缺 result 臂；耗时 = `time - callTime` | `chat-nodes.ts:118-129`、`StatsLine.tsx:58-60` | 少一个会漂移的字段 |
+| 过程/答复一等边界 `TurnProcessSpec` | `contract/turn-process.ts`、`assistant-content.ts:9-14` | 我们现在靠"最后一条有 reply 的轮"猜答复，猜错就顶掉正文（P9） |
+| `interrupted: true` + 合成 seq 冻结前缀 | `core/session/src/types.ts:294-297`、`assistant.ts:211-224` | 已流出的正文是用户资产 |
+| `truncated` + `total` 强制随局部数据出现 | `presentation.ts:224-253` | UI 永不把局部画成全部 |
+| 工具自声明呈现、`presentationMeta` 落盘一次 | `core/tools/src/index.ts:204-211` | 给模型的 `render` 是有损文本；卡片不该回头解析文本 |
+| 折叠永不抛错；坏数据折成**可见的禁用行** | `projection.ts:139-156`、note `:117-126` | 我们 `except JSONDecodeError: continue`（event_log.py L450-451）是**静默隐去**。用户必须能区分"没有"和"坏了" |
+| 哨兵值必须 JSON 可序列化（用 `null` 不用 `undefined`） | `projection-types.ts:58-63` | 真实 bug 类；我们 `exclude_none=True` 已踩在同一坑边上 |
+
+### 3.2 明确不接收
+
+| 不接收 | 它在防什么，我们为什么没有 |
+|---|---|
+| Remote / packed `follow`+`page` / `attemptId` / `rebaseline` / `abandonment` | 跨网络、服务端权威、客户端落后导致的竞态。我们同进程、本地回环、无版本偏斜 |
+| Cordis 插件 + Slots 四分享 props + 动态半包加载 | 第三方扩展 GUI。我们无此需求 |
+| `ProjectionDefinition` 的 host `StateMap` / client `wire` 双层受众表 | 防"内部状态误入 API 载荷"，服务于多消费平台。我们投影输出即 UI 输入，只有一层 |
+| 列表取值三级阶梯 + projection cache + session-query corpus | "一次列表扫 N 个 child 整日志"的成本。我们单用户本地会话数很小 |
+| 三件套 i18n 文档与文案门禁 | 中文单语言产品 |
+| **并发子 agent 的交互答案**：每 child 独立会话 + 页头懒加载 ARIA 树 | 见 §4.1 —— 这是我们比它判断得更准的地方 |
+| per-file 100% 覆盖门、keyless 快照、Playwright golden aria | 内容工具的迭代速度税负 |
+
+### 3.3 装配位置：本文对 harness 的唯一主动偏离
+
+harness 把 node 装配放在**客户端**（`packages/client/ui-conversation` + `ui-chat`），
+Host 只投影横切聚合值。我们反道而行。
+
+**选后端的理由**：我们只有一个 Electron 前端，没有"多端共享后端"这回事。放后端白拿三件事——
+① `trajectory()`、调试面板、将来的 subagent 聚合读全部复用同一份；
+② **投影可被 pytest 覆盖**，而现在的 TS reducer 是 0 覆盖，P2/P3 这类错位正是漏在那个空档里；
+③ 前端 reducer 归零后，"刷新前后不一致"从"需要纪律维持"变成"结构上不可能"。
+
+**为什么不选另一边（客户端，严格照搬 harness）**：那要求我们同时自建投影契约测试 +
+双端类型码生成，才能保证 Python 写日志与 TS 读日志不漂移。为一个前端付这个成本不划算，
+而 harness 付它是因为它确实有 CLI/Web/第三方多个消费面。
+
+**代价（诚实记录）**：客户端失去本地二次组装自由度（虚拟化分桶、局部重排都要后端配合）；
+投影逻辑跑在请求路径上，需要增量折叠而非每次全量重折（§7.3）。
+
+---
+
+## 4. 我们比 harness 判断得更准的两处，保留并自建
+
+### 4.1 过程可见取向：默认展开"依据"，而非收纳"日志"
+
+harness 默认把过程折成一条 `N 次工具调用 · M 条消息 · K 个 subagent`
+（`TurnProcessNodeView.tsx:13-40`）。这对 coding 对——中间步骤是噪声，产物即时可验证。
+
+但 [harness-alignment.md 否决理由 1](./harness-alignment.md) 是我们自己写下的洞察：
+*网文创作时中间步骤（读了哪段、为什么这么处理）**就是一致性依据***。作者看 AI 改稿，
+真正要审的是"它凭什么这么写"。所以我们的默认视图应是**依据可见、可追责、可回查**，
+而不是"收纳起来别烦我"。
+
+具体差别落成三条呈现规则：
+- 工具节点的**摘要**默认可见（不是只在 dev 模式），因为它就是"读了哪段"；
+- 每轮 `conclusion`（查了什么→得到什么→下一步）作为**一等内容块**渲染，不与 thought 混排；
+- 写作类工具（`write_file`/`edit_file`/`create_chapter`）节点必须直连**可 diff 的差异入口**，
+  这是创作场景的刚需，而 harness 的 `DiffCallView` 是为代码文件设计的，形态不同。
+
+### 4.2 进度：我们有真实分母，harness 没有
+
+harness 明说"无步数上限，因此没有步数进度条"，唯一百分比是上下文占用
+（`context-occupancy.ts:15-25`）。这是它的**缺失**而非优越 —— 网文创作有天然分母：
+
+| 分母 | 来源 |
+|---|---|
+| 已写字数 / 目标字数 | 章节文件 + goal |
+| 本章大纲节点完成度 | outline |
+| 伏笔回收清单进度 | foreshadowing |
+| 一致性检查通过率 | quality checks |
+
+这些是**任务级**进度，与 harness 的 turn 级计数正交。投影必须同时供
+`turnProcess.counts`（过程规模）与 `progress`（任务分母），后者缺数据时**如实缺席**，
+绝不用轮次伪造成百分比。
+
+---
+
+## 5. 目标架构
+
+```
+┌ L0 唯一事实源  events/{session}.jsonl（子运行各自一条，见 §8）
+│               过程只有一种表示：一等事件。无 message 内嵌副块。
+│
+├ L1 唯一折叠权威 backend/app/langgraph_agent/transcript.py
+│               fold(events, since=None) → TranscriptDelta | Transcript
+│               · 纯函数、永不抛错、坏数据 → diagnostic 节点
+│               · turn / step 坐标；callId 配对；状态派生；耗时现算
+│               · progress 聚合（§4.2）
+│
+├ L2 传输（同一批对象，两个来源）
+│   实时  SSE: {event:{seq,ts,type,data}} | {delta:{kind:text|reasoning, ...}}
+│   回放  GET /sessions/{id}/transcript?since_seq=N → {events[]} + 聚合值
+│   ★ 两者字段完全同构；前端 fold 入口只有一个
+│
+└ L3 呈现 客户端 nodes: Map<nodeId, Node>，按 seq 合并（幂等）
+          TurnProcessBar / ToolCard(callId) / ReasoningRow / NoticeRow / ResultCard / CandidatePanel
+          ★ 零折叠逻辑：不算 round、不猜 lastReply、不拆 called_tools
+```
+
+`conversation()` **保持不变**：它只读 `user/message`/`assistant/message`（event_log.py L469），
+新增的过程事件类型天然不进模型上下文。这是本方案不触碰模型行为的结构保证。
+
+---
+
+## 6. 事件字典（目标）
+
+### 6.1 保留原样
+`session/created` `session/title` `session/end-seed` `turn/start` `turn/end`
+`user/message` `assistant/message` `llm/request` `step/start` `step/end` `goal/change`
+
+### 6.2 扩字段
+
+| 事件 | 新增 | 说明 |
+|---|---|---|
+| `tool/call` | `callId`、`turn`、`step`、`started_at` | `arguments` 从"仅标量"放宽为全量 JSON（P7 解），大 payload 走 §6.3 的 locator |
+| `tool/result` | `callId`、`truncated`、`total_bytes`、`result_ref` | 配对靠 `callId` 不靠位置（P4 解） |
+| `llm/response` | `reasoning_ref`、`content_ref` | 见 §6.3 |
+| `turn/end` | `reason`（`completed\|failed\|auto_stopped\|aborted`）、`aborted_by`（`user\|parent\|guard`） | 现 `status` 三态保留，取消原因新增 |
+
+### 6.3 新增事件类型
+
+```
+tool/start    {callId, turn, step, name, args_ref?}      ← 派发前写（P5 解：卡死也留痕）
+assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, truncated, total}
+                                          ← 每轮一次；承载现在只活在 reasoning_steps 块里的
+                                             thought / reply 全文（§2.2 的"升格"）
+notice        {turn, step?, kind, text}  ← 系统提示一等事件，取代 15 处 roundless push_content
+                                          （P2/P3 解：不再被塞进 round 容器）
+```
+
+**体积策略**（这是本方案唯一新增的持久数据）：
+`reasoning` / `text` 全文**默认内联**进 `assistant/attempt`；单字段超阈值
+（建议 8 KB，与工具 spill 的 20000 字符阈值分开）时改写 `*_ref` 指向
+`.novelai/agent/blobs/{sha}.txt`，事件里留 `{ref, bytes, truncated:false}`。
+—— **复用既有 spill 机制的形态，不新发明第二套引用。**
+
+体积账（必须算清，否则这是对 §2.2 那条正确顾虑的倒退）：
+thinking 模式单轮 reasoning 实测可到数万字符，80 轮最坏情况数 MB/会话。
+对照现状：`reasoning_steps` 块本来就把同等信息存在同一个文件里，
+**所以"内联 + 超阈值外置"不比现状膨胀，只是把它从副块搬到正位。**
+真正新增的只有 `tool/start`（每调用几十字节）与 `notice`。
+
+### 6.4 删除
+
+`assistant/message` 的 `reasoning_steps`、`logs` 两个副块（前者的 `thought`/`reply` 迁到
+`assistant/attempt`、`actions` 迁到 `tool/*`、系统提示迁到 `notice`；后者与 `thought` 事件
+完全重复，且实时路径从不填充、只有刷新后才出现——P12 是"三份折叠"的又一处必然结果）。
+`record_chat_message(**extra)` 改为**显式白名单签名** —— 无约束的 `**extra` 是 P1
+得以发生的机制原因，关掉它才算根治。
+
+---
+
+## 7. 投影输出类型
+
+```python
+@dataclass(frozen=True)
+class ToolNode:
+    call_id: str; name: str; turn: int; step: int
+    args: dict                      # 全量
+    state: Literal["running","ok","error","lost"]   # lost = 有 start 无 result
+    started_at: str; duration_ms: float | None      # 现算，不存
+    result: str | None; result_ref: str | None
+    truncated: bool; total_bytes: int | None
+    error: str | None
+    presentation: dict | None       # 工具自声明的 presentationMeta
+    sub_calls: tuple["ToolNode", ...]   # 预留：将来子运行的委派调用
+
+@dataclass(frozen=True)
+class TurnProcess:
+    turn: int
+    answer_anchor_seq: int | None   # 判定：最后一个「无 tool-call 的 settled assistant」
+    foldable: bool
+    counts: dict                    # {tool_calls, notices, reasoning_chars}  ★刻意不含委派数
+    inline_reasoning: bool
+
+@dataclass(frozen=True)
+class TranscriptDelta:
+    upsert: tuple[Node, ...]        # nodeId 幂等合并
+    remove: tuple[str, ...]         # 瞬态前缀被终稿替换
+    turn_process: TurnProcess | None
+    progress: dict | None           # §4.2，缺数据即 None，不伪造
+    diagnostics: tuple[dict, ...]   # 坏行 / 未配对 / 未知事件类型
+```
+
+### 7.1 三个必须显式的设计点
+
+1. **`state:"lost"`**：有 `tool/start` 无 `tool/result` → 画成"派发后未完成"，
+   对齐 harness「坏数据可见但不导航」。这同时解决 P5 的语义空洞。
+2. **`counts` 刻意排除委派数**（harness `turn-process.ts:183-190` 同规则）：
+   子运行是独立 transcript，把它塞进父的工具计数会**用父的进度冒充总进度**。
+   这正是我们并行多角色场景里最容易犯的错。
+3. **`diagnostics` 是输出的一等字段**，不是日志。前端必须能画出"这里少一条"，
+   否则重放正确性无法被用户发现。
+
+### 7.2 与现状的替换关系
+
+| 现在 | 之后 |
+|---|---|
+| `useChatStream.handleSSEEvent` 三分支 | 客户端 `merge(delta)`，无判断 |
+| `toChatMessage` 字段映射 | 删除；历史走同一 fold 入口 |
+| `ws_agent.py` 的 `collected_events` 全套 | 删除（折叠归 transcript.py） |
+| `AgentMessageCard` 的 `sortedSteps` + `lastReplyIdx` | 删除；后端给 `answer_anchor_seq` |
+| `event_log.trajectory()` | **不动它，也不复用它**（见 §2.4：它带着 P4 的错配，不能当新权威的基座）。改为 `analyze_trajectory.py` 切到 transcript，随后整函数删除 |
+
+### 7.3 增量折叠
+
+`fold(events, since_seq)` 必须支持从上次水位续折，不能每帧全量重读 jsonl
+—— 这是把装配放后端换来的真实成本。要求：`SessionEventLog` 维护
+`(seq → fold_state)` 快照点（每 N 事件落一次），冷启动读最近快照 + 续折。
+**快照是缓存不是事实源**，删掉必须能仅凭 jsonl 完全重算（对齐 R1）。
+
+---
+
+## 8. 与 subagent 的衔接（本方案的前瞻性验收）
+
+Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架构里它**不需要新概念**：
+
+- 子运行 = 另一条 `events/{child_session}.jsonl`，同一套事件字典；
+- 父侧 `subagent/start` 工具调用产生一个 `ToolNode{name:"spawn_XXX", sub_calls:...}`，
+  其 `presentation` 里带 `{child_session_id, mode, state, counts}`；
+- 聚合读 = 对 child session 调同一个 `fold()`；
+- 取消级联已在 Stage 0 的 `cancellation_manager` 成树，投影只需把子节点画成 `aborted_by:"parent"`。
+
+**反向验证（本方案的关键测试）**：若在实现时发现"必须给前端加一个特殊分支才能显示子运行"，
+即说明 `Transcript` 类型选错了。子运行的 transcript 与父的必须是同一个类型 ——
+这比任何 UI 设计都更能证明架构选对了。
+
+呈现层按 §4.1 走**并列候选面板 + 可 diff**（多角色产物要同屏比较），
+不采用 harness 的树导航。
+
+---
+
+## 9. 重构范围（一次做完）
+
+| 动作 | 明细 |
+|---|---|
+| **建** | `langgraph_agent/transcript.py`（投影权威）；`callId` 铸造（agent_node 的 `tc_id` 下沉进 `registry.execute()`）；`tool/start` / `assistant/attempt` / `notice` 三类事件；`/sessions/{id}/transcript` 端点；spill `*_ref` 读写 |
+| **改** | `record_chat_message` 收为显式白名单签名；`conversation()` 不动；SSE 载荷改为事件本体 + delta；15 处 roundless `push_content` 改 `push_notice`；`_format_result_summary` 改供 `truncated/total`；工具新增可选 `presentation()` |
+| **删** | `assistant/message` 的 `reasoning_steps`+`logs`；`ws_agent.py` 的 `collected_events` 折叠；`sse/schema.py` 的 `EventType=content\|thought\|done`；`toChatMessage`；前端 `handleSSEEvent`；`sse.store.ts`（整文件，它本就没接完）；`useChatStream` 里 `is_final` 忽略逻辑 |
+| **激活** | `ExecutionStepsViewer`→`ToolNode` 列表；`TaskList`→goal/进度；`ResultCard`→`inline_results`（P10）；`FileReadIndicator`→`presentation.locations`；`ProgressBar`→§4.2 真分母 |
+| **不动** | 模型上下文构建路径（§2.3 的结构保证）；R1 写入方；`trajectory()` 与其消费脚本（§2.4 —— 它有 P4 错配，本次不碰不复用，另案处理） |
+
+**不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。旧会话读到时
+投影折成 `diagnostics:"legacy_format"` 并如实显示，不假装能还原。
+
+---
+
+## 10. 验证策略
+
+重构必须有能证明"只剩一份真相"的测试，光看渲染不算。
+
+1. **双路等值（核心）**：同一次运行，「实时 SSE 增量合并」与「事后全量重放」
+   得到的 `Transcript` **逐字段相等**。这条测试是本次重构的验收定义 ——
+   它一红就说明又裂出了第二份折叠。
+2. **投影契约**：对真实作品跑一次完整 turn，`Transcript` 快照落 golden 文件；
+   任何字段变化都必须显式更新 golden。
+3. **断言承重**（本仓规矩）：删掉 `callId` 配对改回按位置 → P4 相关测试必须红；
+   删 `tool/start` → `state:"lost"` 那条必须红；`notice` 改回 roundless content → P3 红。
+4. **并发真测**：同轮 `asyncio.gather` 塞 3 个不同耗时工具，断言 3 个 `ToolNode`
+   的参数/结果**配对正确**（这是现状必然错的场景，必须先红后绿）。
+5. **体积实测**：真实长会话开 thinking 模式跑完，量 `jsonl` 字节与冷启动
+   `fold()` 耗时；超阈值走 ref 的路径必须实测命中一次，不能只在代码里存在。
+6. **legacy 可见性**：读一条改造前的旧会话，断言 UI 拿到 `diagnostics` 而非空白或异常。
+7. **subagent 前瞻性**：用两条手工 jsonl（父+子）断言同一个 `fold()` 出两个
+   同型 `Transcript`，父侧引用节点可解析到子 id —— §8 反向验证的自动化版本。
+8. **配对负例**（P4 的防线，必须先红后绿）：手工排布 3 组 `request/response` 交替 +
+   2 组 `call/result` 交叠，断言 `RESP_n` 配 `REQ_n`、`result_n` 配 `call_n`。
+   这条同时是 §2.4 那条"反例纪律"的可执行化身 —— 没有它，`next()+sorted()+<seq`
+   会在下一次写投影时被抄袭回来。
+
+### 10.1 本文写作过程中的两次自我纠正（记录以免被后来者当作既定事实重犯）
+
+| 原判断 | 实跑结果 | 修正 |
+|---|---|---|
+| "`reasoning_steps` 是纯冗余，删掉即可" | 错。`thought` 全文在别处**不存在**（`llm/response` 只存 `reasoning_chars`） | 拆成两件事：删劣化副本 `actions`，把 `thought`/`reply` **升格**为 `assistant/attempt`（§2.2） |
+| "无 callId 导致并发下**已经**错配" | 现象对、机理错。真实原因是 `next()` 取最早而非最近、且不消费；因此**不需要并发就已经错**，并发只是让它更显眼 | P4 改写为实测结论（§2.4），并因此否决了"复用 trajectory 当基座" |
+
+两条都是**读代码读不出来、跑一次才知道**的差别。本文其余断言同样按此标准：
+凡给行号者皆实地 Read 过，凡"实测"字样者皆有探针复现。
+
+---
+
+## 11. 风险与未决
+
+| 风险 | 应对 |
+|---|---|
+| reasoning 全文持久化让 jsonl 膨胀，桌面端磁盘与 fold 耗时都受影响 | §6.3 外置 ref + §7.3 快照；且**先实测再决定阈值**，不拍脑袋 |
+| 投影在后端 = 每次 UI 刷新都可能触发折叠 | §7.3 增量 + 只在事件到达时推 delta（不轮询重算） |
+| 前端拿到"结构变了"的 SSE 会整块白屏 | L3 的合并必须未知节点类型**降级为 diagnostics 可见**，不抛错（对齐 §3.1 第 8 条） |
+| `presentation()` 要给 27 个工具补，工作量被低估 | 允许缺省为 `GenericToolNode`；按 category 分档优先补 `mutate` 类 |
+| **未决**：`conclusion` 由 LLM 按【阶段结论】标记从 content 里解析 —— 这是"解析文本"，违反 §3.1 第 7 条 | 应改为让工具/循环结构化产出，或明确接受它是模型散文而非字段。**需产品判断**：作者看到的"阶段结论"该不该是模型原文 |
+| **未决**：过程/答复边界在网文场景下是否总是单一答复？多角色并行时可能出现"一份 turn 多个候选答复" | `answer_anchor_seq` 是单数。若确认要并列候选，这里应设计成 `answer_anchors[]`（对 harness 的第二处主动偏离，需尽早定） |
+
+---
+
+**文档版本**：v1.0 / 2026-09-06。§1 现象与 §2.2 字段核对均基于
+`refactor/agent-concurrency-foundation@36e686291`；harness 侧证据基于 `d347e70390`。
