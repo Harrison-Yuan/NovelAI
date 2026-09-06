@@ -55,26 +55,32 @@ UI 确认，那是另一件事。
 | 存储 | `{project_path}/.novelai/agent/events/{session_id}.jsonl`，一行一事件，只追加 |
 | 核心约束 | 「模型可见即已记录」：任何进入上下文的内容都能从事件流重建；**不维护任何平行的中间产物** |
 
-### 事件域（`EventType`，L45-59）
+### 事件域（`EventType`，L51-73）
 
 ```
 session/created  session/end-seed  session/title
 turn/start       turn/end
-user/message     assistant/message
-step/start       step/end
+user/message     assistant/message     assistant/attempt
 llm/request      llm/response
-tool/call        tool/result
-goal/change
+tool/call        tool/result           subagent/spawn
+goal/change      notice
+step/start       step/end   ← 只读：新写入方已不存在，历史 jsonl 里还有
 ```
+
+（`assistant/attempt` / `notice` / `subagent/spawn` 是投影重构三步里新增的，
+形状与理由见 `transcript-projection.md` §6.3。）
 
 ### 唯一写入方（4 类）
 
 | 写入方 | 方法 |
 |--------|------|
-| `api/endpoints/ws_agent.py` 对话落库 | `project_context.save_chat_message`（调用点 L214 user / L392 assistant） |
-| agent 生命周期 | `record_turn_start` / `record_turn_end` / `record_step` |
+| `api/endpoints/ws_agent.py` 对话落库 | `project_context.save_chat_message`（user 在锁内 L214；**assistant 已改由 agent_node 写**） |
+| agent 生命周期 | `record_turn_start` / `record_turn_end` / `record_notice` / `record_attempt` / `record_goal_change` |
 | LLM 客户端层 | `record_llm_request` / `record_llm_response` |
-| 工具注册表 | `registry.execute()` 内统一埋点（`tools/registry.py:207-225`） |
+| 工具注册表 / 子运行 | `registry.execute()` 内统一埋点（派发时刻）；`run_subagent_once` 写 `subagent/spawn` |
+
+`record_step`（L387）与 `step/*` 两个常量**故意留着**：历史会话的 jsonl 里有这些事件，
+拿掉常量，投影读老会话就会把它们折成满屏假告警。它是只读常量，不是待清理的死代码。
 
 ### 写入必须串行，且落点必须跟着运行走
 
@@ -82,9 +88,9 @@ goal/change
 
 | 不变量 | 事实 |
 |---|---|
-| **一轮对话 = 一个临界区** | 「写 user → 跑 agent → 写 assistant」整段在 `session_lock_manager` 的会话锁内（`ws_agent.py:205-206` 取锁，L453-454 `finally` 释放）。此前这把锁只管 DELETE 与 fork，最该串行化的写入路径反而裸奔。 |
+| **一轮对话 = 一个临界区** | 「写 user → 跑 agent → 写 assistant」整段在 `session_lock_manager` 的会话锁内（`ws_agent.py:205-206` 取锁，`finally` 里 L306 释放）。此前这把锁只管 DELETE 与 fork，最该串行化的写入路径反而裸奔。 |
 | **用户消息在真正开跑时才落库** | 写入点在生成器锁**内**（L214），不在端点收到请求时。排队的第二句若提前写入，事件流里会出现"用户先说了第二句、助手才回答第一句"这种从未发生的顺序——且无人能事后修正。 |
-| **落点以运行为权威** | `save_chat_message` 走 `_event_log_project_path()` → `current_project_path()`，不再现读全局单例。写错目录无法事后纠正（纠正 = 改写已落盘事件，违反 R1）。 |
+| **落点以运行为权威** | `save_chat_message` 走 `_event_log_project_path()`（`project_context.py:260`）→ `current_project_path()`，不再现读全局单例。写错目录无法事后纠正（纠正 = 改写已落盘事件，违反 R1）。 |
 
 第三条是 2026-09-06 补的漏：那轮"作品路径以 RunContext 为唯一权威"的改造覆盖了**读侧**
 （工具、提示词、产物），漏掉了 R1 的**写侧** —— 而写侧才是不可逆的那一侧。
@@ -93,25 +99,32 @@ goal/change
 与 `::test_run_without_a_work_does_not_write_into_the_opened_one` 钉住。
 
 体积控制只对轨迹生效，**对话消息不裁剪**：`_LLM_REQUEST_MSG_MAX = 2000`、
-`_TOOL_RESULT_MAX = 4000`、`_FINAL_OUTPUT_MAX = 4000`（L66-68）。
+`_TOOL_RESULT_MAX = 4000`、`_FINAL_OUTPUT_MAX = 4000`（L138-140）。
 
 ### 派生视图（全部从事件流计算）
 
-`conversation()` / `conversation_history()` / `session_meta()` / `token_stats()` /
-`tool_calls()` / `trajectory()`；此外 `fork(new_session_id, boundary_seq)`（L296）实现会话分叉，
-`seed_info()`（L344）区分父历史与子工作，`repair_interrupted_events()`（L369）修复进程崩溃留下的
-半截事件。
+只有三个：`conversation()`（L822，跨轮上下文与 `/chat/history` 的唯一来源）、
+`session_meta()`（L838，会话清单）、`trajectory()`（L867，`scripts/analyze_trajectory.py` 的分析入口）。
+曾有 `conversation_history()` / `token_stats()` / `tool_calls()` 三个视图与
+`events_of_type()`，零读者（只有自己的测试在读）且各自与一份现役实现重复，已随零读者清理删除。
+
+此外 `fork(new_session_id, boundary_seq)`（L619）实现会话分叉，
+`seed_info()`（L690）区分父历史与子工作，`repair_interrupted_events()`（L710）修复进程崩溃留下的
+半截事件（`open_session_event_log` 对**还有活写入方**的会话跳过修复）。
 
 ### 消费方
 
 | 消费者 | 用途 |
 |--------|------|
-| `api/endpoints/ws_agent_sessions.py:50`（`GET /sessions/{id}/history`） | 经 `project_context.get_chat_history()` 由事件流派生对话 |
-| `api/endpoints/ws_agent_sessions.py:86`（`DELETE /sessions/{id}`） | 整文件下线事件流（执行中 409、锁内 unlink） |
-| `api/endpoints/ws_agent_sessions.py:221`（`GET /sessions/{id}/events`）、`:267`（`POST /sessions/{id}/fork`） | 事件回放与分叉的 HTTP 出口 |
-| `services/project/project_context.py:272 / 300 / 327` | 用 `session_meta()` 组装会话列表 |
-| `langgraph_agent/run_context.py:72-86` | 轮次状态绑定事件流（`event_log` 属性按需打开会话文件） |
-| `langgraph_agent/nodes/agent_node.py:178-183` | 跨轮上下文重建 |
+| `ws_agent_sessions.py:51`（`GET /sessions/{id}/history`） | 经 `project_context.get_chat_history()` 由事件流派生对话 |
+| `ws_agent_sessions.py:127`（`DELETE /sessions/{id}`） | 整文件下线事件流（执行中 409、锁内 unlink） |
+| `ws_agent_sessions.py:262`（`GET /sessions/{id}/events`）、`:308`（`POST /sessions/{id}/fork`） | 事件回放与分叉的 HTTP 出口 |
+| `project_context.py` 的 `session_meta()` 三处调用（L316 / L344 / L371） | 组装会话列表 |
+| `run_context.py:113` 的 `event_log` 属性 | 一次运行绑定一条会话事件流（按需打开会话文件） |
+| `runtime.py` 的「跨轮上下文恢复」段（`_pc.get_chat_history` → `state.core.conversation_history`） | 每轮开跑前从事件流重建消息链 |
+| `transcript.py` 的 `Projector` / `fold_session` | **过程的唯一上线形态**（HTTP `/transcript` 与 SSE `process` 帧同一份折叠，见 `transcript-projection.md`） |
+
+> 行号会漂。这一张表 2026-09-07 逐个核对过一遍；再发现对不上，以符号为准。
 
 ### 缺口
 
@@ -422,7 +435,7 @@ harness 实现了完整的 subagent 能力。经调研后**决定不对齐**，�
 | `tools/permissions.py` 整文件（`WorkerRole` / `TOOL_PERMISSIONS` / `get_allowed_tools`） | 零 importer —— 它正是 harness `toolFilter` + `tools.restrict()` 的对应物 |
 | `token_budget.py` 的 `get_supervisor_budget` / `supervisor_*_max_tokens` / `ghostwriter_*` / `architect_*` / `polisher_*` / `lorekeeper_*` 共 14 个函数 + 6 个常量 | 全部只有定义行 |
 | `llm_config.SUPERVISOR_MODEL` / `get_supervisor_context_budget` | 零调用；后者 docstring 还指向不存在的 `context_budget_monitor` |
-| `log_utils.summarize_subagent_result` | 零调用 |
+| `log_utils.summarize_subagent_result` | 零调用；**整个 `app/core/log_utils.py` 已在零读者清理中删除**（模块本身零 importer，见 `tests/test_module_imports.py` 的零读者封条） |
 | `CoreState.subagent_results` / `max_iterations` | 只写不读 |
 | `state.py` 的 `StateEvent` / `ScratchpadVersion` 两个 TypedDict | 零引用，字段全是 `worker_started` / `scratchpad_updated` 时代的产物 |
 | `ws_agent.get_phase_from_node` / `get_phase_display` | 零调用，映射表里全是已删除的节点名 |

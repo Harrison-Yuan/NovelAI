@@ -32,9 +32,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from app.core.logging_config import get_logger
 from app.langgraph_agent.state import AgentState, create_initial_state
 from app.langgraph_agent.nodes.agent_node import agent_node
-from app.langgraph_agent.sse import (
-    push_done, push_error,
-)
+from app.langgraph_agent.sse import push_error
 
 logger = get_logger(__name__)
 
@@ -70,8 +68,8 @@ class AgentRuntime:
         1. 创建 RunContext（统一绑定 event_log/loop_guard/token/sse_queue）
         2. 从事件流恢复对话链 + 后台启动 agent_node
         3. 前台并发读取 SSE 队列并 yield（流式）
-        4. agent_node 返回 → 处理结果
-        5. 结束时推送 done 事件，RunContext 退出统一清理
+        4. agent_node 返回 → 只在异常时补一帧 error（正常完成不做任何事）
+        5. RunContext 退出统一清理；DONE 由传输层盖
         """
         from app.langgraph_agent.state import NovelContext
         from app.langgraph_agent.run_context import AgentRunContext
@@ -173,16 +171,12 @@ class AgentRuntime:
                         continue
 
                 # ── 4. 处理结果 ──
+                # 正常完成时本层什么都不做：答案与本轮记账由 agent_node 写进事件流，
+                # DONE 由传输层（ws_agent）盖 —— "结束"说的是这条 HTTP 流，不是那次运行。
+                # 这里曾有 `await push_done(...)`：那是一帧**到不了前端**的 DONE，
+                # 上面的消费循环在 agent_task 完成时就 break 了，队列再无读者。
                 raw = result_holder[0] if result_holder else None
-
-                if isinstance(raw, dict):
-                    # 正常完成（agent 确认问题已作为文本回答输出并进入 conversation_history，
-                    # 用户下轮回复后自然继续——无中断机制）。
-                    # 跨轮上下文持久化由 agent_node 收尾时写 assistant/message 完成，
-                    # 本层无需额外落盘（它拿不到 final_output —— 那是节点的产物）。
-                    await push_done(session_id=session_id)
-
-                elif isinstance(raw, Exception):
+                if isinstance(raw, Exception):
                     raise raw
 
             except Exception as e:

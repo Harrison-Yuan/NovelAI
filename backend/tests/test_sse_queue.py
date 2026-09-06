@@ -10,7 +10,7 @@ import asyncio
 sys.path.insert(0, '.')
 
 from app.langgraph_agent.sse.service import (
-    initialize_sse_queue, get_sse_queue, reset_sse_queue,
+    set_sse_queue, get_sse_queue,
     push_content, push_done, push_error,
 )
 
@@ -18,8 +18,9 @@ from app.langgraph_agent.sse.service import (
 def test_per_run_queue_isolation():
     """两个 run 并发，各自队列互不串扰"""
     async def run_session(name: str):
-        # 每个 run 独立队列（模拟 runtime.run() 入口）
-        q = initialize_sse_queue()
+        # 每个 run 独立队列（照 AgentRunContext 的做法：绑定并记住外层，退出恢复）
+        q: asyncio.Queue = asyncio.Queue()
+        outer = set_sse_queue(q)
         try:
             await push_content(f"content-{name}")
             await push_done(session_id=name)
@@ -29,7 +30,7 @@ def test_per_run_queue_isolation():
                 msgs.append(q.get_nowait())
             return msgs
         finally:
-            reset_sse_queue()
+            set_sse_queue(outer)
 
     async def main():
         # 并发启动两个会话（contextvar 任务隔离）
@@ -47,11 +48,11 @@ def test_per_run_queue_isolation():
 
 
 def test_queue_contextvar_not_leak():
-    """run 结束后 contextvar 解除绑定（不泄漏）"""
+    """绑定被恢复后，外层读不到内层的队列（不泄漏）"""
     async def run_once():
-        initialize_sse_queue()
-        reset_sse_queue()
-        assert get_sse_queue() is None, "run 结束后队列绑定应被解除"
+        outer = set_sse_queue(asyncio.Queue())
+        set_sse_queue(outer)
+        assert get_sse_queue() is None, "恢复后队列绑定应回到外层（这里外层是没有）"
 
     asyncio.run(run_once())
     assert get_sse_queue() is None
@@ -60,7 +61,7 @@ def test_queue_contextvar_not_leak():
 def test_push_without_queue_drops_safely():
     """未初始化队列时 push 不崩溃（安全丢弃）"""
     async def run_once():
-        reset_sse_queue()
+        set_sse_queue(None)
         await push_content("应在无队列时被丢弃")
         await push_error("error")
 

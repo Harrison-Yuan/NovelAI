@@ -15,12 +15,12 @@ SSE 推送服务 — per-run 队列 + 投影出流
 called_tools 猜"做了什么"（只拿到前 100 字和 4 个入参键）、
 无轮的 content 猜"这是谁在说话"（P3/P8 都从那来）。
 
-🔥 并发安全（架构债修复）：队列不再使用全局单例，而是 per-run 队列，
-通过 contextvars 绑定到当前 Agent 运行上下文：
-- runtime.run() 调用 initialize_sse_queue() 创建本 run 队列并绑定 contextvar
-- agent_node 内部 push_content/push_thought 通过 contextvar 取到本 run 队列
+🔥 并发安全（架构债修复）：队列不是全局单例，而是 per-run 队列，
+由 `AgentRunContext` 绑定到当前 Agent 运行上下文：
+- 进入运行时 `set_sse_queue(ctx.sse_queue)`（`ctx.sse_queue` 懒建一份），
+  并拿回外层那一份；退出时原样恢复 —— 嵌套运行（子运行）因此不会清掉父的绑定
+- `push_content` / `push_thought` 等经 `get_sse_queue()` 取到本 run 队列
 - 多会话并发各自持有独立队列，杜绝跨会话串扰
-- 保留 initialize_sse_queue/get_sse_queue/reset_sse_queue API 兼容
 """
 
 import asyncio
@@ -39,26 +39,22 @@ _current_sse_queue: "contextvars.ContextVar[Optional[asyncio.Queue]]" = contextv
 )
 
 
-def initialize_sse_queue() -> asyncio.Queue:
-    """创建当前 run 的 SSE 队列并绑定到 contextvar
-
-    每次调用创建全新队列——多会话并发各自隔离。
-    """
-    queue: asyncio.Queue = asyncio.Queue()
-    _current_sse_queue.set(queue)
-    logger.debug("✅ 本 run SSE 队列已创建并绑定")
-    return queue
-
-
 def get_sse_queue() -> Optional[asyncio.Queue]:
     """获取当前 run 的 SSE 队列（contextvar）"""
     return _current_sse_queue.get()
 
 
-def reset_sse_queue():
-    """重置当前 run 的 SSE 队列绑定（run 结束后清理 contextvar）"""
-    _current_sse_queue.set(None)
-    logger.debug("🔄 本 run SSE 队列已解除绑定")
+def set_sse_queue(queue: Optional[asyncio.Queue]) -> Optional[asyncio.Queue]:
+    """绑定本 run 的出流队列，返回**外层那一份**。
+
+    这是唯一的绑入口子：以前这里还挂着 `initialize_sse_queue()` / `reset_sse_queue()`
+    两个"API 兼容"函数 —— 它们自己建队列、退出时一律置 None，于是同一件事有两条路，
+    而生产代码一条都不走（只有测试在用）。真正的那条路在 `AgentRunContext` 里：
+    它需要"记住外层、退出恢复"，因为运行是可以嵌套的。
+    """
+    previous = _current_sse_queue.get()
+    _current_sse_queue.set(queue)
+    return previous
 
 
 # ==================== 推送核心 ====================

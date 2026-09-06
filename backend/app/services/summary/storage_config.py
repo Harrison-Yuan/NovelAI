@@ -195,8 +195,11 @@ class StorageConfig:
         超长工具结果已经被处理过了。真正的写入方是
         `app/langgraph_agent/message_compactor.py::bound_tool_result`。
 
-        刻意不放 `agent/results/`：那边是给人看的成果（进 index.json、在聊天里以链接
-        卡片出现）。混在一起，一次超长的 grep 结果就会凭空变成一张用户卡片。
+        这里只放**模型上下文要读回**的溢出全文。它曾与另一类落盘混为一谈：
+        `agent/results/`（给人看的成果卡片 + index.json）—— 那条链的写入方
+        `ResultMaterializer.materialize()` 全仓零调用，两个只读端点因此永远返回空，
+        整条已删除（见 app/api/router.py 的说明）。真要做"成果卡片"，
+        那是新的写入方 + 新的一侧展示，不是把这里当它的存放处。
 
         它在 `.novelai/` 里，所以 glob / grep 天然搜不到（判据见 `file_tools._is_visible`）
         —— 溢出文件不是作品内容，不该被当成内容检索到。能读回它的只有 read_file，
@@ -257,18 +260,4 @@ class StorageConfig:
         proposals_dir = storage_dir / "proposals"
         proposals_dir.mkdir(parents=True, exist_ok=True)
         return proposals_dir
-
-    @staticmethod
-    def get_agent_results_dir(project_path: Path) -> Path:
-        """获取 Agent 中间结果存储目录
-        
-        路径：{project_path}/.novelai/agent/results/
-        
-        存储 Agent 产出的查询结果、草稿等中间产物，
-        以文件形式保存，在聊天中以链接卡片展示。
-        """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        results_dir = storage_dir / "agent" / "results"
-        results_dir.mkdir(parents=True, exist_ok=True)
-        return results_dir
 

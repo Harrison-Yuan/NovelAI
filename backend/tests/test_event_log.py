@@ -3,7 +3,9 @@
 验证 P-任务1 会话事件流（append-only 唯一事实源）：
 1. 生命周期事件：turn/start → user/message → llm/request/response → tool/call/result → assistant/message → turn/end
 2. append-only 落盘 JSONL（每行一条 JSON，按序读取）
-3. 派生视图：conversation / conversation_history / token_stats / tool_calls / session_meta / trajectory
+3. 派生视图：conversation / session_meta / trajectory
+   （另四个视图 events_of_type / conversation_history / token_stats / tool_calls 已删 ——
+   零读者，且各自与一份现役实现重复；理由写在 event_log.py「派生视图」那段注释里）
 4. contextvars 任务隔离（未注册时返回 None）
 5. 客户端层 / 工具层下沉链路（与旧 trajectory_recorder 同模式，已统一到事件流）
 6. 派发时刻埋点：tool/call 先于工具本体、失败出口也成对、并发靠 call_id 配对、
@@ -89,24 +91,6 @@ def test_full_lifecycle_events():
         resp = events[3]["data"]
         assert resp["usage"]["prompt_tokens"] == 100
         assert resp["tool_calls"][0]["name"] == "write_file"
-
-
-def test_derived_conversation_history():
-    """派生视图：conversation_history 只含 user/assistant 消息（按序）"""
-    with tempfile.TemporaryDirectory() as tmp:
-        log = SessionEventLog(Path(tmp) / "events" / "sess_h.jsonl", "sess_h")
-        log.record_turn_start("你好")
-        log.record_chat_message("user", "你好")
-        log.record_llm_request([{"role": "user", "content": "你好"}])
-        log.record_llm_response(_make_response("我是助手", with_tool_calls=False))
-        log.record_chat_message("assistant", "我是助手")
-        log.record_turn_end(status="completed")
-
-        history = log.conversation_history()
-        assert history == [
-            {"role": "user", "content": "你好"},
-            {"role": "assistant", "content": "我是助手"},
-        ]
 
 
 def test_conversation_keeps_metadata_and_nothing_else():
@@ -254,25 +238,6 @@ def test_trajectory_does_not_pair_tools_itself():
     assert "fold_session" in src, "工具步骤必须取投影那一份配对"
 
 
-def test_derived_token_stats_and_tool_calls():
-    """派生视图：token 统计累加 + 工具调用记录"""
-    with tempfile.TemporaryDirectory() as tmp:
-        log = SessionEventLog(Path(tmp) / "events" / "sess_t.jsonl", "sess_t")
-        log.record_llm_response(_make_response())
-        log.record_llm_response(_make_response())
-        log.record_tool_call("read_file", {"file_path": "x.md"})
-        log.record_tool_call("write_file", {"file_path": "y.md"})
-
-        stats = log.token_stats()
-        assert stats["prompt_tokens"] == 200
-        assert stats["completion_tokens"] == 100
-        assert stats["cache_hit_tokens"] == 120
-        assert stats["total_tokens"] == 300
-
-        calls = log.tool_calls()
-        assert [c["name"] for c in calls] == ["read_file", "write_file"]
-
-
 def test_contextvar_isolation():
     """contextvars 任务隔离：未注册时返回 None"""
     set_current_event_log(None)
@@ -305,6 +270,11 @@ def test_client_layer_recording():
         assert types == [EventType.LLM_REQUEST, EventType.LLM_RESPONSE]
         # 响应含 token 用量
         assert events[1]["data"]["usage"]["prompt_tokens"] == 10
+        # 🔥 请求那一半必须说出**是哪个模型**看到的这段上下文。
+        # `record_llm_request` 一直有 `model` 形参，而唯一的调用点（统一后处理管道）
+        # 从来没传 —— 于是这个字段恒为空串，"这条上下文发给了哪个模型"在事实源里
+        # 是问不出来的（多模型混跑之后连事后分析都做不了）。
+        assert events[0]["data"]["model"] == "deepseek-v4-flash"
 
 
 def test_tool_layer_recording():
@@ -751,7 +721,8 @@ def test_attempt_declares_its_own_truncation():
         log.set_round(2)
         log.record_attempt(text="甲" * 9000, reasoning="短")
         events = log.read_all()
-        history = log.conversation_history()
+        # 跨轮上下文就是 conversation() 那一份（runtime 恢复对话链走的也是它）
+        context_messages = log.conversation()
     data = events[-1]["data"]
 
     assert data["text_truncated"] is True
@@ -761,7 +732,7 @@ def test_attempt_declares_its_own_truncation():
     assert data["turn"] == 1 and data["step"] == 2
     # 事件类型不是 assistant/message：过程正文绝不能进跨轮上下文（conversation 只认那两种）
     assert events[-1]["type"] == EventType.ASSISTANT_ATTEMPT
-    assert history == [], "attempt 混进模型上下文就等于把每轮碎语喂回模型"
+    assert context_messages == [], "attempt 混进模型上下文就等于把每轮碎语喂回模型"
 
 
 def test_append_does_not_lose_old_events():
@@ -774,8 +745,7 @@ def test_append_does_not_lose_old_events():
         log.record_chat_message("user", "第三条")
 
         assert len(log.read_all()) == 3
-        history = log.conversation_history()
-        assert [h["content"] for h in history] == ["第一条", "第二条", "第三条"]
+        assert [m["content"] for m in log.conversation()] == ["第一条", "第二条", "第三条"]
 
 
 def test_open_session_event_log_creates_dir():
@@ -791,11 +761,9 @@ def test_open_session_event_log_creates_dir():
 if __name__ == "__main__":
     tests = [
         test_full_lifecycle_events,
-        test_derived_conversation_history,
         test_conversation_keeps_metadata_and_nothing_else,
         test_session_meta_derives_title_and_counts,
         test_trajectory_derived_from_events,
-        test_derived_token_stats_and_tool_calls,
         test_contextvar_isolation,
         test_client_layer_recording,
         test_tool_layer_recording,

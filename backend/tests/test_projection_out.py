@@ -22,7 +22,7 @@ from app.langgraph_agent.event_log import (
 )
 from app.langgraph_agent.run_context import AgentRunContext
 from app.langgraph_agent.sse.service import (
-    get_sse_queue, initialize_sse_queue, install_projection_sink, reset_sse_queue,
+    get_sse_queue, set_sse_queue, install_projection_sink,
 )
 from app.langgraph_agent.state import NovelContext, create_initial_state
 from app.langgraph_agent.transcript import (
@@ -54,6 +54,13 @@ def _drain():
     return frames
 
 
+def _bind_queue() -> asyncio.Queue:
+    """给这"一次运行"绑一份出流队列（生产里这一步由 AgentRunContext 做）"""
+    q: asyncio.Queue = asyncio.Queue()
+    set_sse_queue(q)
+    return q
+
+
 def _record(seq, etype, data, ts="t"):
     return {"seq": seq, "ts": ts, "type": etype, "data": data}
 
@@ -77,7 +84,7 @@ def test_writing_an_event_alone_emits_a_patch(tmp_path):
     """
     async def go():
         log = open_session_event_log(tmp_path, SESSION)
-        initialize_sse_queue()
+        _bind_queue()
         detach = install_projection_sink(log, SESSION)
         try:
             log.record_turn_start("续写第5章")
@@ -88,7 +95,7 @@ def test_writing_an_event_alone_emits_a_patch(tmp_path):
                 frames.append(q.get_nowait())
         finally:
             detach()
-            reset_sse_queue()
+            set_sse_queue(None)
         return frames
 
     frames = asyncio.run(go())
@@ -126,7 +133,7 @@ def test_projection_failure_cannot_break_the_write(tmp_path):
 def test_detach_stops_the_flow_and_restores_the_previous_sink(tmp_path):
     """摘钩要还回上一层的槽，而不是一律清空（嵌套运行时才不会互相关掉）"""
     log = open_session_event_log(tmp_path, "nested")
-    initialize_sse_queue()
+    _bind_queue()
     outer_calls = []
     log.set_sink(outer_calls.append)
 
@@ -142,7 +149,7 @@ def test_detach_stops_the_flow_and_restores_the_previous_sink(tmp_path):
 
     detach()
     log.record_notice("info", "内层已经摘钩")
-    reset_sse_queue()
+    set_sse_queue(None)
     assert [r["data"]["text"] for r in outer_calls] == ["内层已经摘钩"], (
         "detach 把上一层的投影一起关掉了"
     )
@@ -351,7 +358,7 @@ def test_the_users_own_words_are_there_from_the_first_patch(tmp_path):
 
         log = open_session_event_log(tmp_path, "seed")
         set_current_event_log(log)
-        initialize_sse_queue()
+        _bind_queue()
         detach = install_projection_sink(log, "seed")
         try:
             log.record_turn_start("把第五章节奏收紧")
@@ -359,7 +366,7 @@ def test_the_users_own_words_are_there_from_the_first_patch(tmp_path):
             frames = _drain()
         finally:
             detach()
-            reset_sse_queue()
+            set_sse_queue(None)
             set_current_event_log(None)
         return frames, log
 
@@ -415,14 +422,14 @@ def test_the_seed_path_reports_the_same_diagnostics_as_replay(tmp_path):
         writer.record_chat_message("user", "帮我改第五章")   # 上一轮崩在这两句之间
         log = open_session_event_log(tmp_path, "twopending")
         set_current_event_log(log)
-        initialize_sse_queue()
+        _bind_queue()
         detach = install_projection_sink(log, "twopending")
         try:
             frames = _drain()
         finally:
             detach()                       # flush 在这里补最后一条
             frames += _drain()
-            reset_sse_queue()
+            set_sse_queue(None)
             set_current_event_log(None)
         return frames, log
 

@@ -249,8 +249,9 @@ interface NovelState {
 ### 环境变量
 
 - `VITE_API_BASE_URL`: 后端 API 地址
-- `VITE_APP_NAME`: 应用名称
-- `VITE_APP_VERSION`: 应用版本
+- `VITE_AUTH_API_BASE_URL`: 认证接口地址（微信扫码 / 设备授权）
+- `VITE_COMMUNITY_API_BASE_URL`: 社区接口地址
+- `VITE_WEB_BASE_URL`: Web 端地址（登录回跳）
 
 ## 🔧 常见问题
 

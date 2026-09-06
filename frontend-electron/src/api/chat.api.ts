@@ -9,8 +9,6 @@
  */
 
 import apiClient from './client'
-import { connectToChatSSE } from './sse.client'
-import type { AnySSEEvent } from '@/types/sse.types'
 import type { TranscriptResponse } from '@/types/transcript.types'
 
 // ==================== 会话类型 ====================
@@ -60,30 +58,11 @@ export async function getChatSessions(): Promise<ChatSessionsResponse> {
 
 /**
  * Chat API 对象
+ *
+ * 曾有 `sendMessage`：它是 `connectToChatSSE` 的一层薄壳，标着 @deprecated
+ * 且没有任何调用方（发送只走 `hooks/useChatStream` 的 `send`）。
  */
 export const chatApi = {
-  /**
-   * 发送消息到 Agent（SSE 流式响应）
-   * 
-   * @deprecated 使用 connectToChatSSE 替代
-   */
-  async sendMessage(
-    message: string,
-    context: Record<string, any> = {},
-    onEvent: (event: AnySSEEvent) => void
-  ): Promise<void> {
-    console.warn('[chatApi.sendMessage] This method is deprecated, use connectToChatSSE instead')
-    
-    const client = connectToChatSSE(message, context, {
-      onEvent,
-      onError: (error) => {
-        console.error('[chatApi] SSE error:', error)
-      }
-    })
-    
-    client.connect()
-  },
-
   /**
    * 取消正在执行的会话
    */

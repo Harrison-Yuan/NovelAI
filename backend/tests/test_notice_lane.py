@@ -25,7 +25,7 @@ from app.langgraph_agent.event_log import (
     EventType, SessionEventLog, open_session_event_log, set_current_event_log,
 )
 from app.langgraph_agent.sse import (
-    initialize_sse_queue, install_projection_sink, reset_sse_queue,
+    set_sse_queue, install_projection_sink,
 )
 from app.langgraph_agent.sse.service import get_sse_queue, push_error, push_notice
 
@@ -51,6 +51,13 @@ def _drain():
     return frames
 
 
+def _bind_queue() -> asyncio.Queue:
+    """给这"一次运行"绑一份出流队列（生产里这一步是 AgentRunContext 干的）"""
+    q: asyncio.Queue = asyncio.Queue()
+    set_sse_queue(q)
+    return q
+
+
 def _notice_nodes(frames):
     """从 process 帧里取出 NoticeNode（notice 车道唯一的上线形态）。"""
     out = []
@@ -73,14 +80,14 @@ def test_push_notice_lands_once_in_the_stream_and_once_on_the_wire():
         with tempfile.TemporaryDirectory() as tmp:
             log = SessionEventLog(Path(tmp) / "events" / "s.jsonl", "s")
             set_current_event_log(log)
-            initialize_sse_queue()
+            _bind_queue()
             detach = install_projection_sink(log, "s")
             try:
                 await push_notice("⏳ 剩余 3 轮工具调用", kind="limit")
                 frames = _drain()
             finally:
                 detach()
-                reset_sse_queue()
+                set_sse_queue(None)
                 set_current_event_log(None)
             return log.read_all(), frames
 
@@ -110,12 +117,12 @@ def test_notice_without_an_event_stream_reaches_nobody_and_says_so():
 
     async def run_once():
         set_current_event_log(None)
-        initialize_sse_queue()
+        _bind_queue()
         try:
             await push_notice("没人接收的提示", kind="info")
             return _drain()
         finally:
-            reset_sse_queue()
+            set_sse_queue(None)
 
     import app.langgraph_agent.sse.service as svc
     real = svc.logger
@@ -156,13 +163,13 @@ def test_notice_turn_coordinate_is_self_stamped():
         with tempfile.TemporaryDirectory() as tmp:
             log = SessionEventLog(Path(tmp) / "events" / "s2.jsonl", "s2")
             set_current_event_log(log)
-            initialize_sse_queue()
+            _bind_queue()
             try:
                 log.record_turn_start("续写")
                 log.set_round(4)
                 await push_notice("📉 已压缩历史后重试本轮", kind="info")
             finally:
-                reset_sse_queue()
+                set_sse_queue(None)
                 set_current_event_log(None)
             return log.read_all()
 
@@ -178,14 +185,14 @@ def test_push_error_goes_through_the_notice_lane_not_content():
         with tempfile.TemporaryDirectory() as tmp:
             log = SessionEventLog(Path(tmp) / "events" / "s3.jsonl", "s3")
             set_current_event_log(log)
-            initialize_sse_queue()
+            _bind_queue()
             detach = install_projection_sink(log, "s3")
             try:
                 await push_error("执行失败: boom")
                 frames = _drain()
             finally:
                 detach()
-                reset_sse_queue()
+                set_sse_queue(None)
                 set_current_event_log(None)
             return frames
 
@@ -248,7 +255,7 @@ def test_preview_frames_carry_the_event_stream_coordinates(tmp_path):
     async def go():
         log = open_session_event_log(tmp_path, "coords")
         set_current_event_log(log)
-        initialize_sse_queue()
+        _bind_queue()
         try:
             log.record_turn_start("续写第5章")
             log.set_round(3)
@@ -259,7 +266,7 @@ def test_preview_frames_carry_the_event_stream_coordinates(tmp_path):
             while not q.empty():
                 frames.append(q.get_nowait())
         finally:
-            reset_sse_queue()
+            set_sse_queue(None)
             set_current_event_log(None)
         return frames
 
@@ -283,6 +290,40 @@ def test_agent_node_no_longer_ships_tool_lists():
     )
 
 
+def test_an_overlong_notice_shouts_instead_of_looking_short(tmp_path):
+    """notice 超阈值：当场喊，而不是安静裁成一句"看起来本来就这么短"的话。
+
+    与 `record_attempt` 的分别写在 `record_notice` 的 docstring 里（那边申报进
+    事件、由 UI 画"（已截断）"；这边只喊日志）。这条测试钉的是**不许两种都不做**：
+    原先 `_clip` 一声不响，作者看到半句话还以为是全部（P11 那个病灶的小号版本）。
+    """
+    import app.langgraph_agent.event_log as el
+
+    log = open_session_event_log(tmp_path, "long_notice")
+    long_text = "戒" * (500 + 137)
+
+    seen = []
+    real = el.logger
+
+    class _Recorder:
+        def warning(self, msg, *a, **k):
+            seen.append(str(msg))
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    el.logger = _Recorder()
+    try:
+        log.record_notice("info", long_text)
+    finally:
+        el.logger = real
+
+    data = log.read_all()[-1]["data"]
+    assert len(data["text"]) < len(long_text), "超阈值仍然要裁（不裁就是把 jsonl 当正文仓库）"
+    assert "中间省略" in data["text"], "裁过 must 留下标记：`_clip` 保留头尾 + 省略段"
+    assert seen and "notice 超过" in seen[0], "裁了必须说，不能静默"
+
+
 if __name__ == "__main__":
     for fn in (
         test_push_notice_lands_once_in_the_stream_and_once_on_the_wire,
@@ -293,6 +334,7 @@ if __name__ == "__main__":
         test_push_helpers_refuse_caller_supplied_coordinates,
         test_agent_node_does_not_transcribe_coordinates,
         test_agent_node_no_longer_ships_tool_lists,
+        test_an_overlong_notice_shouts_instead_of_looking_short,
     ):
         fn()
         print(f"✅ {fn.__name__}")

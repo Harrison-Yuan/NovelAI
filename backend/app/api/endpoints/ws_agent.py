@@ -284,6 +284,16 @@ async def sse_event_generator(
         yield format_sse_message(SSEEventBuilder.done(session_id=session_id))
     
     finally:
+        # 🔥 回收本轮的 token 账：`start_session` 在这里往进程级单例的 dict 里
+        # 放了一个条目，此前全仓没有任何一处调用 `end_session`（子运行有
+        # `settle_child_session` 会 pop 自己那条，父会话没人管）——
+        # 于是每聊一轮，字典里就多一条永不分手的记录。
+        try:
+            from app.llm.token_tracker import get_token_tracker
+            get_token_tracker().end_session(session_id)
+        except Exception:
+            pass
+
         # 🔥 清理取消令牌（正常结束/取消/异常统一清理）
         try:
             from app.langgraph_agent.cancellation_manager import get_cancellation_manager
@@ -370,10 +380,10 @@ async def chat_with_agent(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==================== 会话管理 / 分叉 / Skill 配置端点已迁移 ====================
-# 2026 重构：以下端点拆分到独立模块，保持 /ws-agent 前缀与前端路径不变：
-#   - app/api/endpoints/ws_agent_sessions.py（会话 CRUD + 事件时间线 + fork）
-#   - app/api/endpoints/ws_agent_skills.py（能力包配置）
+# ==================== 会话管理 / 事件时间线 / 分叉端点已迁移 ====================
+# 2026 重构：这些端点拆分到 app/api/endpoints/ws_agent_sessions.py
+# （会话 CRUD + 事件时间线 + fork），保持 /ws-agent 前缀与前端路径不变；
 # 挂载见 app/api/router.py。
+# （注释里曾还列着一个 `ws_agent_skills.py`「能力包配置」—— 那个模块从来没有存在过。）
 
 

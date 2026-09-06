@@ -17,7 +17,8 @@ import type { TurnPatch } from './transcript.types'
 
 // ==================== 事件类型 ====================
 
-export type AgentType = "Assistant" | "Supervisor" | "Ghostwriter" | "LoreKeeper" | "Architect" | "Polisher"
+// 曾有 `AgentType`（Assistant / Supervisor / Ghostwriter / …）挂在帧上：
+// 那条"多智能体路由"早已不在，而事件的归属本来就由 `session_id` 说清。
 
 export enum EventType {
   PROCESS = "process",   // 投影节点增量（三条车道）
@@ -31,7 +32,6 @@ export enum EventType {
  * 所以它的类型属于投影那一份：见 transcript.types 的 `TurnMetadata`。
  * 它曾单独骑在一帧"正文为空的 content 事件"上（字段名叫 stats）—— 那是一帧反类型。
  */
-export type { TurnMetadata } from './transcript.types'
 
 /**
  * 投影增量帧
@@ -86,7 +86,6 @@ export interface ThoughtEvent {
  * 它曾有第二种上线形态（notice 帧），前端因此必须决定"画哪一遍" —— 而那个决定
  * 就是第二份折叠。主题（kind）的语义见 transcript.types 的 NoticeKind。
  */
-export type { NoticeKind } from './transcript.types'
 
 /**
  * 会话结束事件
@@ -108,25 +107,3 @@ export type AnySSEEvent =
   | ThoughtEvent
   | DoneEvent
 
-// ==================== 辅助类型 ====================
-
-export enum SSEConnectionState {
-  IDLE = "idle",
-  CONNECTING = "connecting",
-  CONNECTED = "connected",
-  DISCONNECTED = "disconnected",
-  ERROR = "error"
-}
-
-export type SSEEventHandler = (event: AnySSEEvent) => void
-export type SSEErrorHandler = (error: Error) => void
-
-export interface SSEConnectionOptions {
-  onEvent: SSEEventHandler
-  onError?: SSEErrorHandler
-  onConnect?: () => void
-  onDisconnect?: () => void
-  reconnect?: boolean
-  reconnectDelay?: number
-  maxReconnectAttempts?: number
-}

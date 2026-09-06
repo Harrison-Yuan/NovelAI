@@ -150,17 +150,25 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 | 事件类型（`event_log.EventType`） | 写入方 |
 |---------|--------|
 | `session/created`、`session/end-seed`、`session/title` | ws_agent、会话 fork |
-| `turn/start`、`turn/end`、`step/start`、`step/end` | agent_node |
-| `user/message`、`assistant/message` | ws_agent → project_context |
+| `turn/start`、`turn/end` | agent_node |
+| `user/message` | ws_agent（"这句话到达过"只有传输层知道） |
+| `assistant/message` | agent_node 收尾时（答案的产生者写自己的答案） |
+| `assistant/attempt` | agent_node（一轮里模型说的与想的，**不进**跨轮上下文） |
 | `llm/request`、`llm/response` | LLM 客户端层 |
-| `tool/call`、`tool/result` | 工具执行层 |
+| `tool/call`、`tool/result` | 工具注册表（`call` 记在**派发时刻**） |
+| `subagent/spawn` | `run_subagent_once`（派发那一刻就有，不等子跑完） |
 | `goal/change` | goal 工具 |
+| `notice` | `push_notice` / `push_error`（给作者看的系统话术） |
+| `step/start`、`step/end` | **只读**：新的写入方已不存在，但历史 jsonl 里有；常量留着，否则投影读老会话会满屏假告警 |
 
 体积控制：`llm/request` 单条消息、`tool/result`、`turn/end` 最终输出均截断
 （阈值见 `event_log._LLM_REQUEST_MSG_MAX` 等），**对话消息不裁剪**。
 
-派生视图（`conversation` / `conversation_history` / `trajectory` / `token_stats`
-/ `session_meta`）全部由事件流计算，**不存在第二份消息表**。
+派生视图只有三个：`conversation`（跨轮上下文与 `/chat/history` 的唯一来源）、
+`session_meta`（会话清单）、`trajectory`（`scripts/analyze_trajectory.py` 的分析入口）。
+**不存在第二份消息表**。曾有 `conversation_history` / `token_stats` / `tool_calls`
+三个视图，各自与一份现役实现重复而无人读，随本轮清理删除（理由见
+`event_log.py` 的"派生视图"注释与 `tests/test_event_log.py`）。
 
 访问方式：
 
@@ -203,12 +211,16 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 ## 九、Agent 产出物
 
 ```
-{project_path}/.novelai/agent/results/      # 查询结果、草稿等卡片化产物
 {project_path}/.novelai/tool_outputs/       # 超长工具输出的全文缓存（模型侧，非用户数据）
 {project_path}/.novelai/agent/tasks/        # 任务目录
 ```
 
-HTTP：`app/api/endpoints/agent_results.py`
+> `agent/results/`（"查询结果、草稿等卡片化产物" + `index.json`）与它的两个只读端点
+> `app/api/endpoints/agent_results.py` 已整体删除：唯一写入方
+> `app/langgraph_agent/result_materializer.py::materialize()` 全仓零调用，
+> 于是端点永远返回 404 / 空列表（GET 本身还会把空目录建出来），前端也从没调过。
+> 这与 §八里那条"索引永远是空的"的检索链是同一个病灶。
+> **老会话盘上可能还留着 `.novelai/agent/results/` 目录**：现在没有任何代码读它，可直接删。
 
 ### `tool_outputs/` —— 超长工具输出的落盘缓存
 
@@ -223,7 +235,7 @@ HTTP：`app/api/endpoints/agent_results.py`
 - `read_file` 自己的结果一律不落盘（它本来就能分页，落盘会造 read → spill → read 循环）。
 - 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（判据 `file_tools._is_visible`）。这是有意的：
   这份文本是**作品内容的副本**，被当成内容检索到就等于同一份东西喂两遍，还会污染"正文里有几处"的计数。
-- 不放 `agent/results/`：那边进 `index.json`、在聊天里以链接卡片出现，是给人看的成果。
+- 这里只放**模型下一轮要读回**的东西。"给人看的成果卡片"是另一件事，那条链已删除（见本节开头）。
 - 删掉整个目录不影响任何功能：里面只有模型下一轮就要忘掉的东西。
 
 > 这个条目在本文件里躺了很久，但**从来没有一个写入方** —— 实测 `~/.novelai/projects/宇宙文明/.novelai/`

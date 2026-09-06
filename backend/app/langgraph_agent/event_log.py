@@ -3,7 +3,7 @@
 对齐 DeepSeek Harness 的会话事件理念：
 - 「模型可见即已记录」：所有到达模型的内容都能从事件流重建
 - append-only JSONL：追加式写入，天然支持回放 / fork / 遥测
-- 派生视图：conversation / trajectory / token_stats / session_meta
+- 派生视图：conversation / trajectory / session_meta
   全部从事件流计算——不维护任何平行的中间产物
 
 本模块是会话数据的**唯一写入口**（谁调用哪个 record_* 要说清，否则"事实源"会被
@@ -20,10 +20,14 @@
 - session/title              会话标题
 - turn/start, turn/end       轮次生命周期
 - user/message, assistant/message   对话消息（跨轮上下文事实源）
-- step/start, step/end       Agent 步骤
+- assistant/attempt          一轮里模型说的与想的（过程正文，不进上下文）
 - llm/request, llm/response  模型请求/响应（含 token 用量）
-- tool/call, tool/result      工具调用/结果
+- tool/call, tool/result      工具调用/结果（call 记在派发时刻）
+- subagent/spawn             这次调用派生了哪条子会话（同为派发时刻）
 - goal/change                目标变更（fold_goal 派生当前目标）
+- notice                     系统提示（给作者看的话术）
+- step/start, step/end       只读：新的写入方已不存在，但老会话的 jsonl 里有。
+                             常量必须留着 —— 拿掉它，投影读历史会话会满屏假告警。
 
 存储：{project_path}/.novelai/agent/events/{session_id}.jsonl
 """
@@ -142,7 +146,12 @@ _ATTEMPT_MAX = 8000
 
 
 def _clip(text: Any, limit: int) -> str:
-    """裁剪长内容（保留头尾 + 中间省略标记）"""
+    """裁剪长内容（保留头尾 + 中间省略标记）。
+
+    `limit`  bound 的是**保留下来的正文**（头 limit/2 + 尾 limit/2），不是返回值长度：
+    那句 `...[中间省略 N 字符]...` 是额外加上去的，所以裁过的串会比 limit 长出二十来字符。
+    别拿 `len(_clip(s, N)) <= N` 当断言 —— 那条恒不等式不存在。
+    """
     if text is None:
         return ""
     s = str(text)
@@ -487,10 +496,23 @@ class SessionEventLog:
 
         turn / step 与 tool/* 同源（事件流自持坐标），所以一条 notice 天然知道它发生在
         哪一轮，前端不需要靠"有没有 round"猜。
+
+        超阈值的处理与 `record_attempt` **刻意不同**：那边是"裁了就在事件里申报"
+        （`text_truncated` 一路到 UI 画成"（已截断）"），这边是"裁了就当场喊"。
+        理由：notice 是我们自己写的固定话术，`_NOTICE_MAX = 500` 超了说明这条
+        已经不再是提示而是正文 —— 那是要改文案的人当场知道，不是让作者在一格
+        UI 上看见"这句话本来就这么短"。而为一个今天零发生的场景先铺一条
+        `truncated` 上线通道，就是本轮清理正在删的那类东西（零读者的字段）。
         """
+        notice_text = str(text or "")
+        if len(notice_text) > _NOTICE_MAX:
+            logger.warning(
+                f"⚠️ notice 超过 {_NOTICE_MAX} 字符被裁断（kind={kind}）："
+                f"系统提示不该承载正文，请改走投影节点或工具结果。原文 {len(notice_text)} 字符"
+            )
         return self.append(EventType.NOTICE, {
             "kind": kind,
-            "text": _clip(text, _NOTICE_MAX),
+            "text": _clip(notice_text, _NOTICE_MAX),
             "turn": self._turn if turn is None else turn,
             "step": self._round if step is None else step,
         })
@@ -805,10 +827,15 @@ class SessionEventLog:
     def read_all(self) -> List[Dict[str, Any]]:
         return list(self.iter_events())
 
-    def events_of_type(self, event_type: str) -> List[Dict[str, Any]]:
-        return [e for e in self.iter_events() if e.get("type") == event_type]
-
     # ── 派生视图 ──
+    # 这里曾有 `events_of_type` / `conversation_history` / `token_stats` / `tool_calls`
+    # 四个视图，读者分别是零个与"只有自己的测试"：
+    # - `conversation_history` 那份 role/content 收窄，`runtime` 已经从 `conversation()`
+    #   现做（两份实现 = 两份可能不一致的收窄规则）；
+    # - token 记账的唯一上线形态是投影里的 `turn.metadata`（每轮一份、与答案同格），
+    #   会话级累加那份没有任何地方展示；
+    # - 工具调用的配对与展示全在 `transcript.fold_*` 那一份投影里。
+    # 留着它们的代价不是几行代码，是"第五个读事件流的地方"看着像合法的。
 
     def conversation(self) -> List[Dict[str, Any]]:
         """派生完整对话历史（含 timestamp 与全部结构化字段）
@@ -825,10 +852,6 @@ class SessionEventLog:
             msg.setdefault("timestamp", e.get("ts", ""))
             messages.append(msg)
         return messages
-
-    def conversation_history(self) -> List[Dict[str, Any]]:
-        """派生跨轮对话历史（仅 role/content，供 LLM 消息构建）"""
-        return [{"role": m["role"], "content": m["content"]} for m in self.conversation()]
 
     def session_meta(self) -> Dict[str, Any]:
         """派生会话元数据（title / created_at / updated_at / message_count）
@@ -858,36 +881,6 @@ class SessionEventLog:
             if e.get("type") == EventType.SESSION_TITLE:
                 meta["title"] = e["data"].get("title", "")
         return meta
-
-    def token_stats(self) -> Dict[str, int]:
-        """派生会话 token 统计（累加 llm/response 用量）"""
-        stats = {
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "cache_hit_tokens": 0,
-            "cache_miss_tokens": 0,
-            "total_tokens": 0,
-        }
-        for e in self.iter_events():
-            if e.get("type") != EventType.LLM_RESPONSE:
-                continue
-            usage = e.get("data", {}).get("usage", {})
-            p = usage.get("prompt_tokens") or 0
-            c = usage.get("completion_tokens") or 0
-            stats["prompt_tokens"] += p
-            stats["completion_tokens"] += c
-            stats["cache_hit_tokens"] += usage.get("cache_hit_tokens") or 0
-            stats["cache_miss_tokens"] += usage.get("cache_miss_tokens") or 0
-            stats["total_tokens"] += p + c
-        return stats
-
-    def tool_calls(self) -> List[Dict[str, Any]]:
-        """派生工具调用记录（按 seq 顺序）"""
-        calls: List[Dict[str, Any]] = []
-        for e in self.iter_events():
-            if e.get("type") == EventType.TOOL_CALL:
-                calls.append({"seq": e["seq"], "name": e["data"].get("name"), "arguments": e["data"].get("arguments")})
-        return calls
 
     def trajectory(self) -> Dict[str, Any]:
         """派生 Agent 轨迹（对齐旧 TrajectoryRecorder 落盘结构）

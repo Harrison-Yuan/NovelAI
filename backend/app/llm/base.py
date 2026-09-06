@@ -286,7 +286,7 @@ class LLMProvider(ABC):
             from app.langgraph_agent.event_log import get_current_event_log
             event_log = get_current_event_log()
             if event_log:
-                event_log.record_llm_request(messages, tools)
+                event_log.record_llm_request(messages, tools, model=self.model)
                 event_log.record_llm_response(response)
         except Exception:
             pass

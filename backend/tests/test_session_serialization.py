@@ -170,5 +170,77 @@ def test_legacy_single_seq_cursor_belongs_to_default_consumer(tmp_path):
     assert notices._read_cursor(tmp_path, "someone_else") == 0
 
 
+# ═══════════════════ 一轮的收尾：结束帧与那本账 ═══════════════════
+
+
+def _frame_events(frames):
+    out = []
+    for f in frames:
+        for line in f.strip().split("\n"):
+            if line.startswith("event: "):
+                out.append(line[7:].strip())
+    return out
+
+
+def test_exactly_one_done_frame_per_turn(monkeypatch):
+    """一轮在 SSE 上**只**出现一个 `done`。
+
+    结束帧有过两个产地：`runtime.run()` 收尾时 `push_done()` 进队列，传输层
+    （本文件的生成器）自己再发一帧。前者落在"消费循环已经 break"之后 ——
+    队列再无读者，那帧安静地消失，所以真正的 bug 不是"前端收到两次"，而是
+    **有一个看起来会发 DONE 的地方其实一句都没发**：读代码的人（和未来的
+    第二个消费者）会以为结束信号产自运行侧。
+    现在结束只有一个产地：这条 HTTP 流关掉的那一刻。
+    """
+    _patch_env(monkeypatch, _StubRuntime([SSE_CONTENT, SSE_CONTENT]))
+
+    frames = _drain_all(wa.sse_event_generator(
+        user_input="收尾", user_id="1", session_id="sess_done_one",
+        context_data={}, db=None,
+    ))
+    assert _frame_events(frames).count("done") == 1, f"结束帧数不对：{_frame_events(frames)}"
+
+
+def test_runtime_does_not_emit_its_own_done():
+    """封条：运行侧不许再往队列里塞 DONE（它那时已经没有读者了）。
+
+    上一条测的是"上线只有一帧"，这一条钉的是"别把第二个产地写回来" ——
+    它写回来的时候不会让上一条变红（那帧根本到不了前端），只会让下一次
+    接第二个消费者的人少一帧。这种"现在不坏、以后必坏"只能靠形状拦住。
+
+    判据取"模块里没有这个名字"而不是"源码里没有这串字"：runtime 的注释里
+    要留着 `push_done` 讲清楚为什么不再有它，而那不影响事实 ——
+    要重新发帧就必须把符号重新 import 进来。
+    """
+    import app.langgraph_agent.runtime as rt
+
+    assert not hasattr(rt, "push_done"), (
+        "runtime 又 import 了 push_done：它的消费循环在 agent_task 完成时就 break，"
+        "那帧进的是再无读者的队列。结束属于传输层。"
+    )
+    assert hasattr(rt, "push_error"), "错误帧仍由运行侧补（它在 break 之前推，有人读）"
+
+
+def test_token_accounting_is_reclaimed_after_the_turn(monkeypatch):
+    """开的那本账必须在同一轮的 `finally` 里关掉。
+
+    `start_session` 往**进程级单例**的 dict 里放一个条目，而 `end_session`
+    生产零调用（子运行有 `settle_child_session` 会 pop 自己那条，父会话没人管）
+    —— 后果不是算错账，是每聊一轮就永久多一条记录：一个长命的后端进程单调吃内存。
+    """
+    from app.llm.token_tracker import get_token_tracker
+
+    _patch_env(monkeypatch, _StubRuntime([SSE_CONTENT]))
+
+    _drain_all(wa.sse_event_generator(
+        user_input="算账", user_id="1", session_id="sess_token_reclaim",
+        context_data={}, db=None,
+    ))
+
+    assert "sess_token_reclaim" not in get_token_tracker()._sessions, (
+        "那一轮的 token 账没被回收"
+    )
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

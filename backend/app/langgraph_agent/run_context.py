@@ -157,7 +157,8 @@ class AgentRunContext:
         )
         from app.tools.loop_guard import get_current_guard, set_current_guard
         from app.langgraph_agent.sse.service import (
-            _current_sse_queue as _sse_ctx_var,
+            get_sse_queue,
+            set_sse_queue,
         )
         from app.llm.token_tracker import get_current_session, set_current_session
         from app.langgraph_agent.message_compactor import (
@@ -171,7 +172,7 @@ class AgentRunContext:
             "run_context": get_run_context(),
             "event_log": get_current_event_log(),
             "guard": get_current_guard(),
-            "sse_queue": _sse_ctx_var.get(),
+            "sse_queue": get_sse_queue(),
             "session": get_current_session(),
             "compactor": current_compactor_state(),
         }
@@ -179,7 +180,7 @@ class AgentRunContext:
         _current_run_context.set(self)
         set_current_event_log(self.event_log)
         set_current_guard(self.loop_guard)
-        _sse_ctx_var.set(self.sse_queue)
+        set_sse_queue(self.sse_queue)
         set_current_session(self.session_id)
         set_current_compactor_state(self.compactor_state)
 
@@ -207,9 +208,7 @@ class AgentRunContext:
         """
         from app.langgraph_agent.event_log import set_current_event_log
         from app.tools.loop_guard import set_current_guard
-        from app.langgraph_agent.sse.service import (
-            _current_sse_queue as _sse_ctx_var,
-        )
+        from app.langgraph_agent.sse.service import set_sse_queue
         from app.llm.token_tracker import set_current_session
         from app.langgraph_agent.message_compactor import (
             set_current_compactor_state,
@@ -229,7 +228,7 @@ class AgentRunContext:
         _current_run_context.set(outer.get("run_context"))
         set_current_event_log(outer.get("event_log"))
         set_current_guard(outer.get("guard"))
-        _sse_ctx_var.set(outer.get("sse_queue"))
+        set_sse_queue(outer.get("sse_queue"))
         set_current_session(outer.get("session"))
         set_current_compactor_state(outer.get("compactor"))
         self._outer = None

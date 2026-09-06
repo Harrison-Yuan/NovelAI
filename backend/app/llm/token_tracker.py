@@ -36,9 +36,10 @@ class SessionTokenStats:
     """单个会话的token统计"""
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    # 🔥 细分 completion：reasoning vs content
+    # 🔥 细分 completion：reasoning（thinking 模式下由 deepseek.py 用 tiktoken 估算）
     reasoning_tokens: int = 0
-    content_tokens: int = 0
+    # 曾有 content_tokens = completion - reasoning：一个存下来的派生量，
+    # 读者是零个（要看随时能算），而它一旦与 reasoning 不同步就成了第二本账。
     # 🔥 DeepSeek 缓存统计
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
@@ -52,13 +53,6 @@ class SessionTokenStats:
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
-    
-    @property
-    def reasoning_ratio(self) -> float:
-        """思考 token 占 completion 的比例 (0-100)"""
-        if self.completion_tokens <= 0:
-            return 0.0
-        return self.reasoning_tokens / self.completion_tokens * 100
     
     @property
     def cache_hit_rate(self) -> float:
@@ -114,7 +108,6 @@ class SessionTokenStats:
         self.cache_hit_tokens += cache_hit
         self.cache_miss_tokens += cache_miss
         self.reasoning_tokens += reasoning_tokens
-        self.content_tokens += (completion_tokens - reasoning_tokens)
         # 🔥 每次 API 响应更新权威基线（覆盖为最新一次）
         if prompt_tokens > 0:
             self.last_prompt_tokens = prompt_tokens
@@ -130,20 +123,8 @@ class SessionTokenStats:
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.reasoning_tokens += other.reasoning_tokens
-        self.content_tokens += other.content_tokens
         self.cache_hit_tokens += other.cache_hit_tokens
         self.cache_miss_tokens += other.cache_miss_tokens
-
-    def reset(self):
-        """重置统计"""
-        self.prompt_tokens = 0
-        self.completion_tokens = 0
-        self.reasoning_tokens = 0
-        self.content_tokens = 0
-        self.cache_hit_tokens = 0
-        self.cache_miss_tokens = 0
-        self.last_prompt_tokens = 0
-        self.context_estimated = 0
 
     def reset_last_prompt(self):
         """重置混合记账基线（压缩/交接后调用，防小请求污染）"""

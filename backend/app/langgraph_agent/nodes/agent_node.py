@@ -1636,7 +1636,9 @@ async def agent_node(state: AgentState, runtime,
         state,
         final_output=final_output,
         # 🔥 图状态与事件流同源：此前这里硬编码 completed，被截断/被安全网切断的
-        # turn 在 core.status 上同样显示成功（core.status 目前仅 log_utils 读取用于打日志）。
+        # turn 在 core.status 上同样显示成功。权威的那一份是事件流里 turn/end 的
+        # status（投影与恢复都读它）；这里同步写，是为了不让图状态留一个"永远成功"
+        # 的字段骗下一个读代码的人。
         status=turn_status,
         current_phase="completed",
         progress_percent=100,

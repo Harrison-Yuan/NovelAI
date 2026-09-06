@@ -6,15 +6,7 @@
  * 非 Electron 环境（浏览器 dev）降级为内存存储——不持久化。
  */
 
-interface ElectronBridge {
-  auth?: {
-    saveRefreshToken: (token: string | null) => Promise<{ success: boolean }>
-    getRefreshToken: () => Promise<{ success: boolean; token: string | null }>
-    clearRefreshToken: () => Promise<{ success: boolean }>
-  }
-}
-
-const electronAPI = (window as any)?.electronAPI as ElectronBridge | undefined
+const electronAPI = window.electronAPI
 
 export const tokenSecureStore = {
   async save(token: string | null): Promise<void> {

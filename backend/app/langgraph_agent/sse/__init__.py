@@ -13,9 +13,8 @@ from app.langgraph_agent.sse.schema import (
 )
 
 from app.langgraph_agent.sse.service import (
-    initialize_sse_queue,
     get_sse_queue,
-    reset_sse_queue,
+    set_sse_queue,
     install_projection_sink,
     push_content,
     push_notice,
@@ -29,9 +28,8 @@ __all__ = [
     "SSEEventBuilder",
     "EventType",
     "format_sse_message",
-    "initialize_sse_queue",
     "get_sse_queue",
-    "reset_sse_queue",
+    "set_sse_queue",
     "install_projection_sink",
     "push_content",
     "push_notice",

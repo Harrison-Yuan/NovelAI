@@ -117,16 +117,8 @@ else
 fi
 echo ""
 
-# 初始化 DeepSeek 模板
-if [ -f "init_deepseek_templates.py" ]; then
-    echo -e "${BLUE}📝 初始化 DeepSeek 模板...${NC}"
-    if uv run python init_deepseek_templates.py 2>/dev/null; then
-        echo -e "${GREEN}  ✅ DeepSeek 模板初始化完成${NC}"
-    else
-        echo -e "${YELLOW}  ⚠️  DeepSeek 模板初始化跳过（可能已存在）${NC}"
-    fi
-    echo ""
-fi
+# （曾有"初始化 DeepSeek 模板"一步：那张 prompt_templates 表只有已删除的
+#   app/services/deepseek_service.py 会读，全仓没有任何调用方，故连脚本一起移除。）
 
 # ============================================
 # 第五步: 启动后端服务

@@ -121,6 +121,67 @@ def test_no_dangling_reference_to_retired_channels():
             importlib.import_module(name)
 
 
+def test_no_dangling_reference_to_zero_reader_modules():
+    """这一批不是"改架构时顺手删的"，是**从头到尾没有任何读者**的模块。
+
+    它们各自的死法（逐个 grep 过全仓 importer，文档命中不算）：
+    - `artifacts` / `streaming.*` / `utils.api` / `utils.recaptcha` /
+      `middlewares.response_formatter` / `novel_services.schemas`：零 importer，
+      其中 `utils.api` 与 `app.api.*` 只是名字像，从来没被 import 过。
+    - `services.deepseek_service` + `schemas.deepseek` + 根目录的
+      `init_deepseek_templates.py`：一条孤岛 —— 脚本往 prompt_templates 表灌模板，
+      全仓只有这个 service 会读，而这个 service 没有任何调用方
+      （连 start-dev.sh 里那步"启动时灌模板"也一并撤了）。
+    - `services.{preview,verification,email,minio,conflict_system}_service`：同上，零 importer。
+    - `services.outline`（只有一句"已迁移到 world_bible"的壳）、`services.task`。
+    - `utils.{paragraph_formatter,word_counter}`、`core.log_utils`：零 importer；
+      `log_utils` 唯一的"引用"是 agent_node 里一句提到它的注释。
+
+    封条的意义不在重复"它们没了"，在于**下一个想用这些名字的人**必须先去翻
+    为什么没了：那些能力现在分别住在 tool 返回值、投影、token_tracker 与
+    chapter 内核里，再建一份就是第二份事实源。
+
+    ⚠️ 一个真的踩过的坑：删完文件如果**留下空目录**，Python 会把它当
+    namespace package 照样 import 成功（`app.streaming` 当场就是这样骗过这条封条的）。
+    删包要把目录一起删掉 —— 空目录 git 不记，所以只在这台机器上红，最难查。
+    """
+    gone = [
+        "app.langgraph_agent.artifacts",
+        "app.services.preview_manager",
+        "app.services.verification_service",
+        "app.services.email_service",
+        "app.services.minio_service",
+        "app.services.conflict_system_service",
+        "app.services.deepseek_service",
+        "app.schemas.deepseek",
+        "app.services.outline",
+        "app.services.task",
+        "app.services.task.task_manager",
+        "app.streaming",
+        "app.streaming.websocket_manager",
+        "app.streaming.protocols",
+        "app.utils.api",
+        "app.utils.paragraph_formatter",
+        "app.utils.word_counter",
+        "app.utils.recaptcha",
+        "app.core.log_utils",
+        "app.middlewares.response_formatter",
+        "app.novel_services.schemas",
+        # 结果卡片链：唯一写入方 `materialize()` 零调用 → 两张只读端点永远返回空，
+        # 前端零调用，`StorageConfig.get_agent_results_dir` 也随之没了读者。
+        "app.langgraph_agent.result_materializer",
+        "app.api.endpoints.agent_results",
+    ]
+    for name in gone:
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(name)
+
+    # 同一条链的落盘定位函数：留着它就还会有人往那个目录写第二份"成果"
+    from app.services.summary.storage_config import StorageConfig
+
+    assert not hasattr(StorageConfig, "get_agent_results_dir")
+
+
 def test_chapter_utils_exposes_no_write_api():
     """读门面里不许出现"维护事实"的函数——那是 ChapterRegistry 病灶的复发点"""
     from app.novel_services import chapter_utils

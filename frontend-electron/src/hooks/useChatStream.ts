@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react'
-import { connectToChatSSE } from '@/api/sse.client'
+import { connectToChatSSE, type ChatStreamHandle } from '@/api/sse.client'
 import { getTranscript } from '@/api/chat.api'
 import {
   EventType,
@@ -53,7 +53,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
   const sessionIdRef = useRef<string>('')
   const viewedRef = useRef<string>('')
-  const sseClientRef = useRef<any>(null)
+  const sseClientRef = useRef<ChatStreamHandle | null>(null)
   const completedRef = useRef(false)
   const activeTurnRef = useRef<number | null>(null)
   const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃

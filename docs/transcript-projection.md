@@ -74,7 +74,7 @@
 | P7 | 工具入参白名单只有 4 键 | agent_node.py L1241-1242 / L1251-1252：`("file_path","question","query","chapter_id")`；`content`/`pattern`/`edits` 永不出后端 |
 | P8 | 错误伪装成正文 | [schema.py#L148-160](file:///Users/bq_yuan/myDocument/novel/backend/app/langgraph_agent/sse/schema.py#L148-L160) `error()` 返回 `type="content"`；前端无 error 分支 |
 | P9 | 取消时已流出的正文无标记、可能被丢 | 无 `interrupted` 概念；`DONE` 用插入序猜末轮（useChatStream.ts L267-276） |
-| P10 | 8 个组件零 importer | `ExecutionStepsViewer` `TaskList` `ProgressBar` `FileReadIndicator` `ResultCard`/`ResultModal` `OperationHistoryPanel` `PreviewDialog` `sse.store.ts` —— `ResultCard` 依赖的 `inline_results` 后端已产出、前端从不渲染 |
+| P10 | 8 个组件零 importer | `ExecutionStepsViewer` `TaskList` `ProgressBar` `FileReadIndicator` `ResultCard`/`ResultModal` `OperationHistoryPanel` `PreviewDialog` `sse.store.ts` —— `ResultCard` 依赖的 `inline_results` 后端已产出、前端从不渲染。**结果（步 8）**：除 `PreviewDialog`（提案预览在用）之外全部删除，能力搬进 `AgentTurnCard`；`inline_results` 那条链连后端一起删（`ResultMaterializer.materialize()` 零写入方，两个只读端点永远返回空） |
 | P11 | 局部数据从不声明"这是局部" | summary 无 `truncated`/`total`；`_clip` 的省略标记只在日志里 |
 | P12 | `logs` 实时恒空、刷新后才有值 | [useChatStream.ts](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/hooks/useChatStream.ts) 只在 L58/105/127 把 `logs` 初始化成 `[]`，从不写入；后端只在保存时折（ws_agent.py L293-299）。dev 面板 [ToolTimeline.tsx#L119-128](file:///Users/bq_yuan/myDocument/novel/frontend-electron/src/components/agent/ToolTimeline.tsx#L119-L128) 确实渲染它，但每条再截 80 字 |
 | P13 | 工具**没跑起来**的五条路径整条零事件 | 埋点写在 `result = await tool.execute(...)` 之后，于是"工具不存在 / 参数校验失败 / 重复调用拦截 / 被 pre-execute 策略拒绝 / 本体抛异常"五条提前返回**一条都不产生**；`tool_runner.execute_tool` 自己在更外面又拦两道（不存在、能力包禁用），也在埋点之外。作者的 agent 反复撞墙而面板显示"这一轮什么都没干" |
@@ -340,12 +340,12 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 │
 └ L3 呈现 客户端 nodes: Map<nodeId, Node>，按 seq 合并（幂等）
           四车道：DoneLane(ToolCard·callId·presentation) │ NowLane(running+reasoning末行)
-                  NextLane(GoalCard) │ Answer(正文)  + NoticeRow / ResultCard
+                  NextLane(GoalCard) │ Answer(正文)  + NoticeRow
           ★ 零折叠逻辑：不算 round、不猜 lastReply、不拆 called_tools、不解析模型散文
 ```
 
-`conversation()` **保持不变**：它只读 `user/message`/`assistant/message`（event_log.py L469），
-新增的过程事件类型天然不进模型上下文。这是本方案不触碰模型行为的结构保证。
+`conversation()` **保持不变**：它只读 `user/message`/`assistant/message`（`event_log.py`
+的派生视图那一段），新增的过程事件类型天然不进模型上下文。这是本方案不触碰模型行为的结构保证。
 
 ---
 
@@ -655,7 +655,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | **建** | `langgraph_agent/transcript.py`（投影权威）；`callId` 铸造（agent_node 的 `tc_id` 下沉进 `registry.execute()`）；**`record_tool_call` 移到 `await` 之前**（P5，且这是 `running`/`lost` 能派生的前提）；`assistant/attempt` / `notice` 两类事件；`/sessions/{id}/transcript` 端点；spill `*_ref` 读写；`presentation()` 工具自声明（§4.3 分档，优先 `edit` 类） |
 | **改** | `record_chat_message` 收为显式白名单签名；`conversation()` 不动；SSE 载荷改为事件本体 + delta（含 `goal/change`，§6.5）；15 处 roundless `push_content` 改 `push_notice`；`_format_result_summary` 改供 `truncated/total`；`agent_system.json` 那整段格式约定换成"进度由系统展示 + 下一步用 `update_goal`"（§6.4） |
 | **删** | `assistant/message` 的 `reasoning_steps`+`logs`；**整条【阶段结论】链路**（`_extract_phase_conclusion` / `round_conclusion` / `conclusion` 字段 / `push_content(conclusion=)` / ws_agent 的"仅取首个非空值"，逐项清单见 §6.4）；`ws_agent.py` 的 `collected_events` 折叠；`sse/schema.py` 的 `EventType=content\|thought\|done`；`toChatMessage`；前端 `handleSSEEvent`；`sse.store.ts`（整文件，它本就没接完）；`useChatStream` 里 `is_final` 忽略逻辑 |
-| **激活** | `ExecutionStepsViewer`→`done` 车道工具列表；`TaskList`→`next` 车道 `GoalCard`（§6.5，它在等的就是这份数据）；`ResultCard`→`inline_results`（P10）；`FileReadIndicator`→`presentation.locations`；`ProgressBar`→§4.5 后端可核对分母 |
+| **激活** | ~~`ExecutionStepsViewer`~~ ~~`TaskList`~~ ~~`ResultCard`→`inline_results`~~ ~~`FileReadIndicator`~~ ~~`ProgressBar`~~ —— 规格原设想"把这五个死组件接活"，落地时改成**删掉它们、能力搬进 `AgentTurnCard`**（步 8）：`done` 车道 = `ToolRow` 列表、`next` 车道 = `GoalRow`、`notice` = `NoticeRow`、读了哪些位置 = `node.locations` 那排 chip。`ResultCard`/`inline_results` 与 `ProgressBar` 的"可核对分母"**没有复活**：前者那条结果链后端零写入方（`ResultMaterializer.materialize()` 没人调，见 §10.16），后者需要一个还没有的进度权威 |
 | **不动** | 模型上下文构建路径（§2.3 的结构保证 + §4.4 依赖它成立）；R1 写入方；`goal/change` 写入侧（§6.5：字段与单 active 约束已完备，只接出流）；`trajectory()` 的消费脚本 `analyze_trajectory.py`（§2.4 更正后 `trajectory()` 只改了配对来源，脚本一行未动） |
 
 **不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。旧会话读到时
@@ -678,6 +678,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 5 | **`spawn_subagent` 工具 + 父侧引用节点**：委派就是普通的一次工具调用（`tool/call` + `tool/result` 那一对不变），结果事件多带一个**委派指针**，经 registry → 事件流 → `ToolNode.delegation` → 前端镜像逐层按字段走（不解析散文），前端那一格多一个"看它的全过程"跳转 | ✅ 见 §8 更正（指针载体随后换掉了，见下一行） |
 | 6 | **派发即指针**：指针从 `tool/result` 搬到新增的一等事件 `subagent/spawn` 上，投影按 `call_id` 归格（挂不上就报 `unattached_delegation`，不静默丢）；为此 `registry` 暴露 `current_call_id` 上下文变量；指针缩成两格（删掉 `state` —— 子的结局只在子自己的 `turn/end` 说一次）；措辞不再预告成败；补两条封条（新增事件类型必须让投影表态 / 工具本体看得见自己的凭据）。**前置修复**：`open_session_event_log` 从此不对"还有活写入方"的会话跑崩溃修复（读一条活会话曾会把它那一轮关掉），前端的视图也据此把"在跑的那条流"与"在看的那会话"分成两个坐标 —— 展开看子的实时投影走的正是这条读路径 | ✅ 见 §10.14 |
 | 7 | **子的进度借父那条流出流**：`AgentRunContext(relay_queue=…)` 让子那份没人读的队列寄到父的 SSE 上；每一帧由 `sse.service.wire_session_id()` 盖上"我是哪条会话"（`push_content`/`push_thought` 那个全仓没人传的 `session_id` 形参删掉）；前端按帧的归属分开装（轮号每条会话各自从 1 计），委派那一格里就地画子正在做的那几格 —— 复用同一个 `TurnBody`，没有第二套节点渲染 | ✅ 见 §10.15 |
+| 8 | **零读者清理 + 可维护性收口**（本文 §2 那些病灶的"剩余利息"）：代码侧 77 个文件改动、整删 48 个（后端 29 / 前端 19，`+496 / −10395` 行）、`chat.store.ts` 从 448 行收到 55 行、四份 `window.electronAPI` 声明收成一份镜像 `preload.js`、SSE 客户端那条不可达的 EventSource 分支删掉、`record_step`/`step/*` 这类"只读常量"与真正的死代码区分开、顺手修四处真 bug | ✅ 见 §10.16 |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -1079,6 +1080,115 @@ request 那半改成顺序认领（含"两条 request 中间没有 response"的�
 | R4 预览帧不盖归属（子的逐字预览画进父那一格） | 杀 |
 | R5 投影帧不盖归属 | 杀 |
 | R6 子运行顶着父的会话 id 出流（两家过程混成一谈） | 杀 |
+
+### 10.16 零读者清理：删掉之后凭什么不会长回来
+
+步 1–7 把"过程"这一件事收成了唯一权威，但仓里还留着大片**从投影重构之前就没人读**的代码。
+这一节的判据只有一条：**一个 importer 都没有，就是没有** —— 而"有没有"必须按
+`import` 形态数，不能按同名文本数（`rg -F "ProgressBar"` 会把 `IndexProgressBar` 算成引用，
+`utils/api.py` 会被满仓的 `app.api.*` 误判成活着）。逐个符号复核之后：
+
+**删了什么**（代码侧 77 个文件改动、整删 48 个，后端 29 / 前端 19；`+496 / −10395` 行，不含文档）
+
+- 后端整模块：`artifacts`、`streaming/`（连同 WebSocket 通道）、`services/{preview,verification,
+  email,minio,conflict_system,deepseek}_service`、`schemas/deepseek`、`init_deepseek_templates.py`
+  + `start-dev.sh` 那步"启动时灌模板"（一条孤岛：脚本灌 `prompt_templates` 表，只有这个
+  service 会读，而这个 service 零 importer）、`services/{outline,task}`、
+  `utils/{api,paragraph_formatter,word_counter,recaptcha}`、`core/log_utils`、
+  `middlewares/response_formatter`、`novel_services/schemas`、`sse/{README.md,frontend-example.ts}`、
+  两个 migrate 脚本。
+- **结果卡片链整条**：`result_materializer.py` + `endpoints/agent_results.py` +
+  `StorageConfig.get_agent_results_dir`。它的死法值得单列：唯一写入方 `materialize()`
+  零调用 ⇒ 两个只读端点**永远**返回 404 / 空列表，而且 GET 本身会顺手把空目录建出来。
+  这与 §十一 里那条"整章 faiss 索引永远是空的"是同一个病灶，只是换了个房间。
+- 后端符号：`events_of_type` / `conversation_history` / `token_stats` / `tool_calls`
+  （四个派生视图，零读者或与现役实现重复 —— 跨轮上下文由 `conversation()` 现做收窄，
+  记账的唯一上线形态是 `turn.metadata`，工具配对在 `transcript` 那一份里）；
+  `SessionTokenStats.{reset, reasoning_ratio, content_tokens}`（`content_tokens` 是
+  一个存下来的派生量）；`initialize_sse_queue` / `reset_sse_queue`（队列绑定的**唯一**
+  入口收成 `set_sse_queue(q) -> 外层那一份`，`AgentRunContext` 也不再 import
+  `_current_sse_queue` 这个私有名 —— 它此前伸手进了别的模块的下划线变量）。
+- 前端：16 个零 importer 文件（P10 名单 + 结果卡片那三个 + `api/websocket.ts` +
+  `stores/ui.store.ts` 等）+ `types/chat.types.ts`（随 `chat.store` 收窄变成零读者）+
+  两个孤儿 css；`chat.store.ts` 从 448 行到 55 行，只剩"在看哪条会话 / 输入框 / 模型选择"
+  —— **消息这个概念在前端已经没有本地归属了**，留着那份 store 就是留着"消息可以存在前端"
+  这个假选项；`api/sse.client.ts` 删掉那条被 `connect` 整体覆盖、永远不可达的 EventSource
+  分支（它的注释还写着"支持 7 种标准事件类型"，而 `EventType` 只有 4 种）。
+
+**顺手修掉的四处真 bug**（都是"零读者"暴露出来的，不是猜的）
+
+1. `TokenTracker.end_session` 生产零调用，而 `ws_agent` 每轮都 `start_session`
+   ⇒ 进程级单例 dict 每聊一轮多一条永不回收的记录（子运行有 `settle_child_session`
+   会 pop 自己那条，父的没人管）。现在在同一轮的 `finally` 里关账。
+2. `record_llm_request` 一直有 `model` 形参，唯一调用点从没传 ⇒ `llm/request.model`
+   恒为空串，"这段上下文发给了哪个模型"在事实源里问不出来。
+3. `runtime.run()` 收尾那帧 `push_done` 推进的是**已经 break、再无读者**的队列
+   ⇒ 它一句都没发出去过，前端真正收到的 DONE 一直产自传输层。删掉，结束只有一个产地。
+   顺带一条前端侧的同类修复：旧 `SSEClient.disconnect()` 关的是那个从未建立过的
+   EventSource，fetch 的 reader 没人中止 —— 点"取消"之后旧流还在往投影上并事件。
+   现在 `disconnect()` 真的 abort 那条流。
+4. `record_notice` 超阈值是**静默裁断**：一条 800 字的系统提示落进事件流时会变成
+   500 字加省略标记，谁也不知道少了 300 字。notice 走的是"我们自己写的固定话术"这条路，
+   超了 `_NOTICE_MAX = 500` 的语义是**这条提示已经不再是提示、而是正文**，
+   该知道的是写文案的人，不是在一格 UI 上看见"这句话本来就这么短"的作者。
+   现在裁断当场 `logger.warning`。
+   这里刻意**不**学 `record_attempt` 那样把 `text_truncated` 一路送到 UI：那是要给
+   一个今天零发生的场景先铺一条零读者的上线通道 —— 正是本节在删的那类东西。
+   "裁"与"喊"两半各有化身（变异 C8「只裁不喊」、C9「只喊不裁」各杀一次），
+   所以这不是"凭感觉选一种"，是两端都被钉住、不许偷偷换回去。
+
+**刻意留着三样**（它们看起来像死代码，但不是）
+
+- `record_step` 与 `EventType.STEP_START/STEP_END` 常量、`_SILENT_EVENTS` 里的条目：
+  历史会话的 jsonl 里有 step 事件，拿掉常量，投影读老会话就会把它们折成满屏假告警。
+- `DELEGATION_POINTER_FIELDS`：生产代码不读它，它是**跨语言对账封条**的锚点
+  （后端元组 ↔ 前端 `DelegationPointer`，见 §10.13）。
+- `transcript.py` 的 `merge_patch` / `new_state` / `state_to_transcript` / `patch_scalar_fields`：
+  双路等值的参考实现，实时那条路与复核那次就靠它们对得上。
+
+**没有当清理项顺手做的**（如实记录）
+
+- `prompt_templates` 那张表还在：删表要 migration，属跨端竖切。
+- `app/models/task_list.py` + 它的 alembic 迁移：表已建、代码零读写，同样要 migration。
+- `TurnView.counts` 后端每轮算、前端零渲染：与上面两个"待产品决策"的字段（`GoalOp` 的
+  四个只读不写的 op）一起，属于"要么接出 UI 要么删"的选择题，不是"没人读所以删"。
+- `llm/request` 占单条会话文件约 62% 体积：它已经按 `_LLM_REQUEST_MSG_MAX` 逐条裁剪，
+  再压就是要动"模型可见即已记录"这条 R1 约束，不在清理范围内。
+
+**化身与变异**（探针跑完即删）
+
+| 验收 | 可执行化身 |
+|---|---|
+| 删掉的模块不许被 import 回来 | `test_module_imports.py::test_no_dangling_reference_to_zero_reader_modules`（23 个模块名 + `StorageConfig` 上没有 `get_agent_results_dir`） |
+| 那本账开了就得关 | `test_session_serialization.py::test_token_accounting_is_reclaimed_after_the_turn` |
+| 一轮只有一帧 DONE | `test_session_serialization.py::test_exactly_one_done_frame_per_turn` |
+| 第二个产地不许回来 | `::test_runtime_does_not_emit_its_own_done`（判据取"模块里没有这个符号"，注释里允许留 `push_done` 这个名字讲原因） |
+| 请求要说是哪个模型 | `test_event_log.py::test_client_layer_recording` 里那条 `data["model"] == "deepseek-v4-flash"` |
+| 队列绑定只有一个入口 | `test_sse_queue.py::test_per_run_queue_isolation` + `test_run_context.py::test_nested_run_context_restores_outer_bindings` |
+| notice 超长要裁、裁了要喊 | `test_notice_lane.py::test_an_overlong_notice_shouts_instead_of_looking_short` |
+
+变异 9 条全杀（`/tmp/mut_cleanup.py` / `mut_cleanup2.py` / `mut_notice.py`）：
+
+| 变异 | 结果 |
+|---|---|
+| C1 调用点不传 model | 杀 |
+| C2 关掉 `end_session`（回到泄漏） | 杀 |
+| C3 运行侧重新 import `push_done` | 杀 |
+| C4 传输层发两帧 DONE | 杀 |
+| C5 `set_sse_queue` 只返回外层不绑定 | 杀 |
+| C6 退出时清成 None 而非恢复外层 | 杀（由 `test_run_context.py` 抓到；投影出流那批测试**抓不到** —— 覆盖不均，如实记下） |
+| C7 私有名 `get_sse_queue` 被改名（消费者即断） | 杀 |
+| C8 notice 只裁不喊（回到静默裁断） | 杀 |
+| C9 notice 只喊不裁（超长正文原样入库） | 杀 |
+
+一个踩过的坑值得单独记：**删包只删文件、留下空目录，Python 会把它当 namespace package
+照样 import 成功** —— 上面的封条第一次就是这么放过了 `app.streaming`。
+空目录 git 不跟踪，所以它只在你这台机器上红。
+
+前端这一半仍然**只有 `tsc --noEmit` 与类型镜像护着**（仓库无前端测试设施，与 §10.15 同一处
+如实记录）：`chat.store.ts` 收窄、`sse.client.ts` 重写、`window.electronAPI` 收成一份声明，
+改坏了只能靠类型检查与手跑界面发现。`skipLibCheck` 开着，两份 `interface Window`
+里的同名不同型属性**不会报错** —— 那四份 `electronAPI` 声明就是这么各说各话活下来的。
 
 ### 10.1 本文写作过程中的三次自我纠正（记录以免被后来者当作既定事实重犯）
 

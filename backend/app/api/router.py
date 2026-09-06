@@ -4,7 +4,6 @@ from app.api.endpoints import (
     payments, ws_agent, ws_agent_sessions,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     wechat_login,  # 💬 微信扫码登录
-    agent_results,  # 📄 Agent 结果文件链接
     name_generator, settings, graph_relationships, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
@@ -37,7 +36,11 @@ api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 # agent_query.router 已弃用，使用新的Ln动态层级
 api_router.include_router(project.router, prefix="/project", tags=["project"])
 api_router.include_router(jobs.router, tags=["jobs"])  # 📋 Jobs 任务队列
-api_router.include_router(agent_results.router, tags=["agent-results"])  # 📄 Agent 结果文件链接
+# 📄 Agent 结果文件链接（/api/agent/results/*）整条链已删除：
+# 唯一写入方 `ResultMaterializer.materialize()` 全仓零调用，两张只读端点因此
+# 永远返回 404 / 空列表（GET 本身还会顺手把空目录建出来），前端也从没调过。
+# 这与已封杀的"整章 faiss 索引永远是空的"是同一个病灶，见
+# tests/test_module_imports.py 的零读者封条。
 
 # ==================== 世界圣经 API（新）====================
 # 这些路由使用文件系统存储，不依赖数据库

@@ -171,7 +171,7 @@ export async function loadWorkByPath(path: string): Promise<Novel | null> {
 
     // 缓存 workId → path/title，并通知主进程注册窗口归属
     cacheWorkPath(novel.id, path, novel.work_name)
-    const electronAPI = (window as any)?.electronAPI
+    const electronAPI = window.electronAPI
     if (electronAPI?.setWindowWork) {
       electronAPI.setWindowWork(novel.id, novel.work_name).catch(() => {})
     }
@@ -211,7 +211,7 @@ export async function loadWorkById(workId: string): Promise<Novel | null> {
  * "作品有两个根"这件事从此没有来源：唯一的入口就是这里，而它只往一个地方收。
  */
 export async function ingestAndOpenWork(): Promise<Novel | null> {
-  const electronAPI = (window as any)?.electronAPI
+  const electronAPI = window.electronAPI
   if (!electronAPI?.openDirectory) {
     toast.error('当前环境不能选择目录，请把作品放进作品库后再打开')
     return null
@@ -273,7 +273,7 @@ export async function syncBackendProject(): Promise<void> {
 export async function openWorkWindow(workId: string, workTitle: string): Promise<void> {
   if (workId === useNovelStore.getState().currentNovel?.id) return
   await flushPendingSave()
-  const electronAPI = (window as any)?.electronAPI
+  const electronAPI = window.electronAPI
   if (electronAPI?.openWorkWindow) {
     await electronAPI.openWorkWindow(workId, workTitle)
   } else {
@@ -313,7 +313,7 @@ export async function renameCurrentWork(newName: string): Promise<boolean> {
     const path = useNovelStore.getState().lastOpenedProjectPath
     if (path) cacheWorkPath(currentNovel.id, path, name)
 
-    const electronAPI = (window as any)?.electronAPI
+    const electronAPI = window.electronAPI
     if (electronAPI?.setWindowWork) {
       electronAPI.setWindowWork(currentNovel.id, name).catch(() => {})
     }
