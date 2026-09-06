@@ -18,7 +18,7 @@
 | 车道 | 回答 | 生产方 |
 |---|---|---|
 | `done` | 干了什么 | **后端**从 `tool/call`+`tool/result` 合成，模型不参与叙述 ⇒ 100% 覆盖 |
-| `now` | 正在干什么 | 后端派生（有 `tool/start` 无 `tool/result`） |
+| `now` | 正在干什么 | 后端派生（有 `tool/call` 无对应 `tool/result`） |
 | `next` | 接下来干什么 | 模型经**既有** `update_goal` 工具结构化声明（§6.5，不新造机制） |
 | `answer` | 最终结论 | 模型正文 |
 
@@ -228,7 +228,7 @@ harness 默认把过程折成一条 `N 次工具调用 · M 条消息 · K 个 s
 | 车道 | 回答 | 数据来源 | 生产方 |
 |---|---|---|---|
 | **done** | 干了什么 | `tool/call`+`tool/result` 按 `callId` 配对 | **后端**，模型不参与叙述 |
-| **now** | 正在干什么 | 有 `tool/start` 无 `tool/result` ⇒ running；reasoning 末行跟随 | 后端派生 |
+| **now** | 正在干什么 | 有 `tool/call` 无对应 `tool/result` ⇒ running；reasoning 末行跟随 | 后端派生 |
 | **next** | 接下来干什么 | `goal/change{title, progress, status, note}` | 模型经 `update_goal` **结构化声明** |
 | **answer** | 最终结论 | 排除 reasoning 与 tool-call 后的正文（harness `hasAssistantReplyContent`） | 模型正文 |
 
@@ -356,13 +356,28 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 ### 6.3 新增事件类型
 
 ```
-tool/start    {callId, turn, step, name, args_ref?}      ← 派发前写（P5 解：卡死也留痕）
 assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, truncated, total}
                                           ← 每轮一次；承载现在只活在 reasoning_steps 块里的
                                              thought / reply 全文（§2.2 的"升格"）
 notice        {turn, step?, kind, text}  ← 系统提示一等事件，取代 15 处 roundless push_content
                                           （P2/P3 解：不再被塞进 round 容器）
 ```
+
+**曾设计过 `tool/start`，本轮删掉 —— 记录理由以免被"补回来"。**
+
+它当时的目的是"派发前留痕，卡死的工具不至于零痕迹"。但把
+[record_tool_call 移到 `await tool.execute()` 之前](file:///Users/bq_yuan/myDocument/novel/backend/app/tools/registry.py#L284-L311)
+（P5 的正解）之后，`tool/call` 本身就是派发时刻的记录，于是：
+
+| 需要的状态 | 派生判据 | 需要 `tool/start` 吗 |
+|---|---|---|
+| running | 有 `tool/call`、无对应 `tool/result` | 否 |
+| lost（派发后未完成） | 同上，且 `turn/end` 已落或 repair 已合成 closer | 否 |
+
+保留它就是**让同一次工具调用在日志里出现两条事件** —— 而"过程被记录两次、形态不同"
+正是本文 §2.1 要消灭的病根。用新增事件去修一个用"移动一行代码"就能修的问题，
+方向本身就是错的。顺带这也让 §3.1「状态派生不存字段」这条自定的纪律真正成立：
+之前那版是嘴上接收、手上违反。
 
 **体积策略**（这是本方案唯一新增的持久数据）：
 `reasoning` / `text` 全文**默认内联**进 `assistant/attempt`；单字段超阈值
@@ -371,10 +386,11 @@ notice        {turn, step?, kind, text}  ← 系统提示一等事件，取代 1
 —— **复用既有 spill 机制的形态，不新发明第二套引用。**
 
 体积账（必须算清，否则这是对 §2.2 那条正确顾虑的倒退）：
-thinking 模式单轮 reasoning 实测可到数万字符，80 轮最坏情况数 MB/会话。
+thinking 模式单轮 reasoning 可达数万字符，80 轮最坏情况数 MB/会话。
 对照现状：`reasoning_steps` 块本来就把同等信息存在同一个文件里，
 **所以"内联 + 超阈值外置"不比现状膨胀，只是把它从副块搬到正位。**
-真正新增的只有 `tool/start`（每调用几十字节）与 `notice`。
+真正新增的持久数据只有 `notice`（每条几十字节）。
+`tool/call` 从"结果出来后补记"改为"派发时记"，**净增零字节**。
 
 ### 6.4 删除
 
@@ -482,8 +498,9 @@ class TranscriptDelta:
 
 ### 7.1 三个必须显式的设计点
 
-1. **`state:"lost"`**：有 `tool/start` 无 `tool/result` → 画成"派发后未完成"，
-   对齐 harness「坏数据可见但不导航」。这同时解决 P5 的语义空洞。
+1. **`state:"lost"`**：有 `tool/call` 无对应 `tool/result`，且 `turn/end` 已落（或 repair
+   已合成 closer）→ 画成"派发后未完成"，对齐 harness「坏数据可见但不导航」。
+   这同时解决 P5 的语义空洞 —— 前提是 `tool/call` 已移到 `await` **之前**（§6.3）。
 2. **`counts` 刻意排除委派数**（harness `turn-process.ts:183-190` 同规则）：
    子运行是独立 transcript，把它塞进父的工具计数会**用父的进度冒充总进度**。
    这正是我们并行多角色场景里最容易犯的错。
@@ -533,7 +550,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 
 | 动作 | 明细 |
 |---|---|
-| **建** | `langgraph_agent/transcript.py`（投影权威）；`callId` 铸造（agent_node 的 `tc_id` 下沉进 `registry.execute()`）；`tool/start` / `assistant/attempt` / `notice` 三类事件；`/sessions/{id}/transcript` 端点；spill `*_ref` 读写；`presentation()` 工具自声明（§4.3 分档，优先 `edit` 类） |
+| **建** | `langgraph_agent/transcript.py`（投影权威）；`callId` 铸造（agent_node 的 `tc_id` 下沉进 `registry.execute()`）；**`record_tool_call` 移到 `await` 之前**（P5，且这是 `running`/`lost` 能派生的前提）；`assistant/attempt` / `notice` 两类事件；`/sessions/{id}/transcript` 端点；spill `*_ref` 读写；`presentation()` 工具自声明（§4.3 分档，优先 `edit` 类） |
 | **改** | `record_chat_message` 收为显式白名单签名；`conversation()` 不动；SSE 载荷改为事件本体 + delta（含 `goal/change`，§6.5）；15 处 roundless `push_content` 改 `push_notice`；`_format_result_summary` 改供 `truncated/total`；`agent_system.json` 那整段格式约定换成"进度由系统展示 + 下一步用 `update_goal`"（§6.4） |
 | **删** | `assistant/message` 的 `reasoning_steps`+`logs`；**整条【阶段结论】链路**（`_extract_phase_conclusion` / `round_conclusion` / `conclusion` 字段 / `push_content(conclusion=)` / ws_agent 的"仅取首个非空值"，逐项清单见 §6.4）；`ws_agent.py` 的 `collected_events` 折叠；`sse/schema.py` 的 `EventType=content\|thought\|done`；`toChatMessage`；前端 `handleSSEEvent`；`sse.store.ts`（整文件，它本就没接完）；`useChatStream` 里 `is_final` 忽略逻辑 |
 | **激活** | `ExecutionStepsViewer`→`done` 车道工具列表；`TaskList`→`next` 车道 `GoalCard`（§6.5，它在等的就是这份数据）；`ResultCard`→`inline_results`（P10）；`FileReadIndicator`→`presentation.locations`；`ProgressBar`→§4.5 后端可核对分母 |
@@ -554,7 +571,9 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 2. **投影契约**：对真实作品跑一次完整 turn，`Transcript` 快照落 golden 文件；
    任何字段变化都必须显式更新 golden。
 3. **断言承重**（本仓规矩）：删掉 `callId` 配对改回按位置 → P4 相关测试必须红；
-   删 `tool/start` → `state:"lost"` 那条必须红；`notice` 改回 roundless content → P3 红。
+   把 `record_tool_call` 移回 `await` **之后** → `running` 与 `state:"lost"` 两条都必须红
+   （这正是 §6.3 那个"不新增事件、只移动一行"的设计能守住的方式）；
+   `notice` 改回 roundless content → P3 红。
 4. **并发真测**：同轮 `asyncio.gather` 塞 3 个不同耗时工具，断言 3 个 `ToolNode`
    的参数/结果**配对正确**（这是现状必然错的场景，必须先红后绿）。
 5. **体积实测**：真实长会话开 thinking 模式跑完，量 `jsonl` 字节与冷启动
