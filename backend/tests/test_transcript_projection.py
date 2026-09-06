@@ -10,11 +10,14 @@ from pathlib import Path
 
 sys.path.insert(0, '.')
 
+import pytest
+
 from app.langgraph_agent.event_log import (
     EventType, SessionEventLog, open_session_event_log,
 )
 from app.langgraph_agent.transcript import (
     NoticeNode, ToolNode, TurnProcess, fold, fold_session,
+    merge_patch, new_state, Projector, state_to_transcript,
 )
 
 
@@ -327,25 +330,70 @@ def test_user_message_without_a_turn_is_reported_not_dropped():
     assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
 
 
-def test_incremental_feed_equals_full_replay():
-    """核心验收：一条一条喂进去的结果，必须与全量重放逐字段相等。
+def _rich_events():
+    """把四条车道 + 坏数据一次装下的事件流（双路等值的样本）。"""
+    return [
+        _ev(0, EventType.USER_MESSAGE, "t0", {"content": "续写第5章"}),
+        _ev(1, EventType.TURN_START, "t1", {"turn": 1, "user_input": "续写第5章"}),
+        _ev(2, EventType.ASSISTANT_ATTEMPT, "t2", {
+            "turn": 1, "step": 1, "text": "先看一眼原文", "reasoning": "要确认人物状态",
+            "text_truncated": False, "reasoning_truncated": False}),
+        *_tool_events()[1:],          # 第 2 条起：两个并发工具 + notice + 答案 + turn/end
+        _ev(20, EventType.GOAL_CHANGE, "t20", {
+            "turn": 1, "op": "update", "goal_id": "goal_1", "title": "重写第三卷",
+            "status": "active", "progress": 40}),
+        _ev(21, "brand/new-event", "t21", {"whatever": 1}),   # → diagnostic
+        _ev(22, EventType.TOOL_RESULT, "t22", {              # → 孤儿 result
+            "turn": 1, "step": 9, "name": "grep", "call_id": "ghost",
+            "success": True, "result": "?", "total_chars": 1, "synthesized": False}),
+        _ev(23, EventType.USER_MESSAGE, "t23", {"content": "没人认领的一句"}),
+    ]
 
-    这条等价性是"实时与刷新看到同一份东西"的可执行定义。
-    它一红就说明投影里出现了只有全量才能算对的东西。
+
+@pytest.mark.parametrize("events", [_tool_events(), _rich_events()], ids=["简单轮", "全车道+坏数据"])
+def test_incremental_patches_equal_full_replay(events):
+    """本次重构的验收定义（§10.1）：逐条喂 + 按 patch 合并，必须与全量重放逐字段相等。
+
+    它一红就说明"实时那条路"与"刷新那条路"又裂开了 —— 而这两条路现在共用同一个
+    `Projector`，所以还能裂出来只有一种方式：有人绕开 patch 自己折。
     """
-    events = _tool_events()
     whole = fold(events)
-    assert whole.turns, "样例事件流应当折出内容"
-    # 逐条喂：fold 是纯函数，这里以"前缀重放"验证没有任何一条事件被特殊对待
-    for i in range(1, len(events) + 1):
-        part = fold(events[:i])
-        full = fold(events)
-        # 前 i 条折出的轮次，必须是完整结果对应轮次的前缀（同一批事件、同一顺序）
-        assert len(part.turns) <= len(full.turns)
-        for pt in part.turns:
-            ft = next((x for x in full.turns if x.turn == pt.turn), None)
-            assert ft is not None
-            assert [n.node_id for n in pt.nodes] == [n.node_id for n in ft.nodes][:len(pt.nodes)]
+
+    projector = Projector()
+    state = new_state()
+    for e in events:
+        patch = projector.feed(e)
+        if patch is not None:
+            merge_patch(state, patch)
+    tail = projector.flush()          # 流结束的收尾（没人认领的 user/message 从这里出来）
+    if tail is not None:
+        merge_patch(state, tail)
+    merged = state_to_transcript(state, last_seq=projector.transcript().last_seq)
+
+    assert merged == whole, "增量与全量折出了两份不同的过程"
+
+
+def test_patches_only_carry_what_changed():
+    """patch 只带变化：没动的字段是 None，不是重抄一遍。
+
+    这条钉的是"增量真的是增量"。如果每个 patch 都带整轮，前端 merge 出来当然也对，
+    但那是靠重传蒙对的 —— 一次 tool/result 推一整轮，轮次越多流量越大，
+    而且再也看不出"到底哪一格变了"，UI 就无法做"这一格刚刚在转圈"这种状态。
+    """
+    projector = Projector()
+    projector.feed(_ev(1, EventType.TURN_START, "t1", {"turn": 1}))
+    call = _ev(2, EventType.TOOL_CALL, "t2", {
+        "name": "read_file", "call_id": "c1", "turn": 1, "step": 1,
+        "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}})
+    projector.feed(call)
+    patch = projector.feed(_ev(3, EventType.TOOL_RESULT, "t3", {
+        "name": "read_file", "call_id": "c1", "turn": 1, "step": 1, "success": True,
+        "result": "正文", "total_chars": 2, "synthesized": False}))
+
+    assert patch is not None
+    assert patch.answer is None and patch.user_text is None and patch.status is None
+    assert patch.goal is None, "这一条事件跟目标无关，patch 就不该带目标"
+    assert [n.state for n in patch.nodes] == ["ok"], "只重推变了的那一格"
 
 
 def test_open_session_log_then_fold(tmp_path):

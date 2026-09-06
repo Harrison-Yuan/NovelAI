@@ -1,13 +1,18 @@
 """
-SSE 事件统一协议定义 — 精简版
+SSE 事件统一协议定义 —— 四条车道各归其位
 
-设计哲学：工具调用退化为底层数据事件，用户和模型始终处于单线程流畅对话中。
-事件类型：
-- content: 最终回复正文（用户可见，流式追加）
-- thought: 模型推理过程（独立通道，前端折叠展示，不混入正文）
-- done: 会话结束标记
-推理与回复在协议层分离（对齐 Anthropic thinking block / DeepSeek reasoning_content 最佳实践），
-前端按事件类型渲染，不做文本正则反解。
+设计哲学：**UI 是事件流的可重放投影**（对齐 deepseek-harness），
+所以这里只有两类帧：
+- `process`：**投影节点**的增量补丁，由 `transcript.Projector` 从事件流折出来。
+  "干了什么 / 正在干什么 / 接下来干什么"三条车道都在里面。
+- `content` / `thought`：模型正在逐字生成的**预览文本**（尚未尘埃落定的那一格）。
+  它不是事实 —— 事实是 `assistant/attempt` / `assistant/message`，
+  落地时前端用同一个 node_id 覆盖预览，所以"看着不一样"这件事结构上不会发生。
+- `done`：会话结束。
+
+事件类型曾长期只有 content / thought / done 三种，于是所有别的东西都被塞进
+content 的字段里（called_tools / conclusion / 无轮的 system 话术），
+前端只能靠猜 —— P1/P3/P8/P12 全是这一个原因的四种表现。
 """
 
 from typing import Dict, Any, List, Optional, Literal
@@ -18,9 +23,10 @@ from datetime import datetime
 # ==================== 事件类型定义 ====================
 
 EventType = Literal[
-    "content",         # 最终回复正文（流式追加）
-    "thought",         # 模型推理过程（独立通道）
-    "notice",          # 系统提示（主题分档：budget/overflow/handoff/limit/quality/failure/info）
+    "process",         # ✅ 投影节点增量（done / now / next 三条车道）
+    "content",         # 正文预览（流式追加，最终被 assistant/message 覆盖）
+    "thought",         # 推理预览（流式追加，最终被 assistant/attempt 覆盖）
+    "notice",          # 系统提示（过渡期保留；投影的 NoticeNode 落地后删除）
     "done",            # ✅ 会话结束标记
 ]
 
@@ -29,31 +35,40 @@ EventType = Literal[
 
 class SSEEvent(BaseModel):
     type: EventType
-    content: str = Field(..., description="事件内容（正文流式追加 / 推理文本）")
+    # 过渡期的 notice/process 帧没有文本，content 因此从必填改为可空。
+    # 若强行让 process 也塞一段文本进 content，等于逼它"自己讲一遍节点里有什么" ——
+    # 而"后端已经知道的绝不让模型（或任何一层）转述"正是本次重构的立身原则。
+    content: str = Field("", description="预览文本（仅 content / thought / notice 帧有值）")
     is_streaming: bool = Field(True, description="是否正在流式推送")
     is_final: bool = Field(False, description="是否为最后一块")
 
-    # 🔽 内嵌的底层操作信息（前端不主动展示，仅用于触发副作用）
-    called_tools: Optional[List[Dict[str, Any]]] = Field(
-        default=None, description="本轮执行的工具列表（内嵌，不展示）"
+    # 🔽 投影增量（仅 type="process"）。形状 = transcript.patch_to_dict()，
+    # 与 GET /transcript 的响应同一套字段清单（那份序列化就在同一个模块里）。
+    patch: Optional[Dict[str, Any]] = Field(
+        default=None, description="TurnPatch 的 JSON 形态：{turn, nodes, goal, answer, ...}"
     )
+
+    # 🔽 需要触发的副作用（如刷新章节列表）。
+    # 它表达的是"磁盘上的东西变了，去重读"，不是"过程长什么样" ——
+    # 过程那一半已经由 ToolNode(kind/locations) 承载，这里不再重复。
     actions: Optional[List[Dict[str, str]]] = Field(
         default=None,
-        description="需要触发的副作用（如刷新章节列表），action.type ∈ "
-                    "[chapter_saved, proposal_pending]。"
+        description="action.type ∈ [chapter_saved, proposal_pending]。"
                     "proposal_pending 表示该章有待审改动，值都在提案接口里取，不塞进事件。",
     )
 
-    # 🔽 思考步骤归属：Agent tool loop 轮次（1-based），用于前端按轮组织思考卡片
-    round: Optional[int] = Field(
-        default=None, description="tool loop 轮次（1-based），thought 事件与 called_tools 借此归属到同一思考步骤"
-    )
+    # 🔽 轮次坐标：**由事件流自己盖章**（见 service 里的 _coordinates），
+    # 不由调用方传 —— 以前 push_content 可以带 round 也可以不带，
+    # 不带的就是 P3（无轮的话术被排到整条链最前），带的又常与事件流那份不一致。
+    turn: Optional[int] = Field(default=None, description="用户轮序号（1-based）")
+    step: Optional[int] = Field(default=None, description="工具轮序号（1-based）；曾用名 round")
 
-    # 注意：这里曾有 `conclusion` —— "该轮阶段性结论"，由模型在正文里按
-    # 【阶段结论】标记输出、后端 rfind 反解出来透传给前端。整条链路已删：
-    # 它在真实会话里只命中 33.9%（§1.0 实测），而它转述的内容
-    # （调了什么工具、结果如何）后端本来就知道（tool/call + tool/result）。
-    # "凡是后端已经知道的，绝不让模型转述"—— 转述必然造出第二套账。
+    # 注意：这里曾有 `round` 与 `called_tools`。
+    # `round` 改名 `step` 是因为它和事件流里那个字段本来就是同一个数，
+    # 两个名字就会长出两套解释（P2 的"前端 ?? 0 / 后端 or 1"）。
+    # `called_tools` 删除是因为它转述了 tool/call + tool/result 已经记下的东西。
+    # 也曾有 `conclusion`（模型按【阶段结论】标记输出、后端 rfind 反解）——
+    # 实测命中率 33.9%，整条链路已删，理由见 docs/transcript-projection.md §4.2 / §6.4。
 
     # 🔽 系统提示类别（仅 type="notice" 有值）—— 记"这件事是什么"，不记"多严重"
     kind: Optional[str] = Field(
@@ -73,19 +88,19 @@ class SSEEvent(BaseModel):
     class Config:
         json_schema_extra = {
             "example": {
-                "type": "content",
-                "content": "好的，我已经完成了第五章的修改...",
-                "is_streaming": True,
-                "is_final": False,
-                "called_tools": [
-                    {"tool": "read_file", "target": "chapters/chapter_00005_雨夜.md"},
-                    {"tool": "write_file", "target": "chapters/chapter_00005_雨夜.md", "word_count": 1234}
-                ],
-                # actions 里的 chapter_id 一律是规范标识（5 位零填充）。
-                # 前端拿它当不透明键用；写成 "chapter_005" 这种示例形态会被照着模仿。
-                "actions": [{"type": "chapter_saved", "chapter_id": "chapter_00005"}],
+                "type": "process",
+                "patch": {
+                    "turn": 1,
+                    "seq": 42,
+                    "nodes": [{
+                        "node_type": "tool", "node_id": "tool:call_abc",
+                        "call_id": "call_abc", "name": "write_file",
+                        "kind": "edit", "headline": "改了 第5章《雨夜》",
+                        "state": "ok", "locations": ["chapters/chapter_00005_雨夜.md"],
+                    }],
+                },
                 "session_id": "session_123",
-                "timestamp": "2024-01-20T10:30:00"
+                "timestamp": "2026-09-06T10:30:00",
             }
         }
 
@@ -96,27 +111,40 @@ class SSEEventBuilder:
     """SSE 事件构建器"""
 
     @staticmethod
+    def process(
+        patch: Dict[str, Any],
+        session_id: Optional[str] = None,
+    ) -> SSEEvent:
+        """投影增量帧 —— done / now / next 三条车道都走这一条。"""
+        return SSEEvent(
+            type="process",
+            patch=patch,
+            is_streaming=True,
+            session_id=session_id,
+        )
+
+    @staticmethod
     def content(
         content: str,
         is_streaming: bool = True,
         is_final: bool = False,
-        called_tools: Optional[List[Dict[str, Any]]] = None,
         actions: Optional[List[Dict[str, str]]] = None,
         stats: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
-        round: Optional[int] = None,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
     ) -> SSEEvent:
-        """构建正文内容事件"""
+        """正文预览帧"""
         return SSEEvent(
             type="content",
             content=content,
             is_streaming=is_streaming,
             is_final=is_final,
-            called_tools=called_tools or None,
             actions=actions or None,
             stats=stats or None,
             session_id=session_id,
-            round=round,
+            turn=turn,
+            step=step,
         )
 
     @staticmethod
@@ -125,16 +153,18 @@ class SSEEventBuilder:
         is_streaming: bool = True,
         is_final: bool = False,
         session_id: Optional[str] = None,
-        round: Optional[int] = None,
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
     ) -> SSEEvent:
-        """构建推理过程事件（独立通道，不混入正文）"""
+        """推理预览帧（独立通道，不混入正文）"""
         return SSEEvent(
             type="thought",
             content=content,
             is_streaming=is_streaming,
             is_final=is_final,
             session_id=session_id,
-            round=round,
+            turn=turn,
+            step=step,
         )
 
     @staticmethod

@@ -195,7 +195,8 @@ class _BoomRuntimeLLM:
     async def _fake_agent_node(self, state, runtime):  # noqa: ARG002
         from app.langgraph_agent.sse import push_content
 
-        await push_content("已经开始修了", round=1)
+        # 不传轮次坐标：那由事件流自己盖章（push_content 已不接受调用方转述）
+        await push_content("已经开始修了")
         raise RuntimeError("Client error '400 Bad Request'")
 
 

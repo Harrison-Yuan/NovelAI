@@ -1,14 +1,18 @@
 """
-SSE 推送服务 — per-run 队列版
+SSE 推送服务 — per-run 队列 + 投影出流
 
-设计哲学：
-  工具调用退化为底层事件，不打断对话流。
-  只有 content / done 两种事件类型推送到前端。
-  - content: 统一内容流，工具调用信息内嵌在 called_tools / actions 字段中
-  - done: 会话结束标记
+两类出口：
+- `install_projection_sink`：事件流每落地一条 → 折一份投影 patch 出流。
+  "干了什么 / 正在干什么 / 接下来干什么"全走这一条，**不需要任何人记得推**。
+- `push_content` / `push_thought` / `push_notice`：逐字预览与系统提示。
+  预览不是事实，事实是随后落地的 `assistant/attempt` 与 `assistant/message`
+  （它们经由投影 patch 覆盖同一格）。
 
-注意：不要在对话中间插入 log、metadata 等独立事件类型。
-所有信息要么作为 content 文本自然呈现，要么作为 called_tools/actions 内嵌字段。
+这里曾有的一条纪律是"不要在对话中间插入 log / metadata 等独立事件类型，
+所有信息要么作为 content 文本自然呈现，要么作为 called_tools/actions 内嵌字段"。
+它正是本次要拆的东西：内嵌字段没有自己的身份，于是前端只能猜 ——
+called_tools 猜"做了什么"（只拿到前 100 字和 4 个入参键）、
+无轮的 content 猜"这是谁在说话"（P3/P8 都从那来）。
 
 🔥 并发安全（架构债修复）：队列不再使用全局单例，而是 per-run 队列，
 通过 contextvars 绑定到当前 Agent 运行上下文：
@@ -71,31 +75,52 @@ async def _push(event: SSEEvent):
         logger.error(f"❌ 推送 SSE 事件失败: {e}")
 
 
+# ==================== 轮次坐标（由事件流盖章） ====================
+
+def _coordinates() -> tuple:
+    """(turn, step) —— 从事件流自己读，不接受调用方转述。
+
+    以前这两个数由 `push_content(..., round=round_num + 1)` 一路带进来，
+    于是有三种坏法：忘了带（P3：无轮话术被排到最前）、带错（与事件流那份不一致）、
+    以及同一个数在协议里叫 `round`、在事件流里叫 `step`（P2 的两套解释）。
+    现在只有一个来源：`SessionEventLog` 自持的那份，`set_round` 已经在每轮开头设过。
+    """
+    try:
+        from app.langgraph_agent.event_log import get_current_event_log
+        log = get_current_event_log()
+        if log is None:
+            return None, None
+        return log.current_turn or None, log.current_round
+    except Exception:
+        return None, None
+
+
 # ==================== 统一推送函数 ====================
 
 async def push_content(
     content: str,
     is_streaming: bool = True,
     is_final: bool = False,
-    called_tools: Optional[List[Dict[str, Any]]] = None,
     actions: Optional[List[Dict[str, str]]] = None,
     session_id: Optional[str] = None,
-    round: Optional[int] = None,
+    stats: Optional[Dict[str, Any]] = None,
 ):
-    """
-    推送正文内容流。
+    """推送正文**预览**（逐字）。
 
-    最终回复文本（用户可见）通过此函数推送。
-    工具调用信息通过 called_tools 内嵌，前端不主动展示但可用于触发副作用。
+    这不是事实：事实是收尾那条 `assistant/message`，它经由事件流变成投影 patch
+    覆盖回来。所以这里刻意不接受 `round=` 形参 —— 一旦可以传，就有人会传，
+    传的就是第二套轮次坐标。
     """
+    turn, step = _coordinates()
     event = SSEEventBuilder.content(
         content=content,
         is_streaming=is_streaming,
         is_final=is_final,
-        called_tools=called_tools,
         actions=actions,
+        stats=stats,
         session_id=session_id,
-        round=round,
+        turn=turn,
+        step=step,
     )
     await _push(event)
 
@@ -105,21 +130,21 @@ async def push_thought(
     is_streaming: bool = True,
     is_final: bool = False,
     session_id: Optional[str] = None,
-    round: Optional[int] = None,
 ):
-    """
-    推送模型推理过程（独立通道，不混入正文）。
+    """推送推理**预览**（逐字，独立通道，不混入正文）。
 
-    对齐 Anthropic thinking block / DeepSeek reasoning_content 最佳实践：
-    推理与回复在协议层分离，前端按事件类型渲染（思考折叠展示）。
-    round 标记 tool loop 轮次，前端据此按轮组织思考卡片。
+    对齐 Anthropic thinking block / DeepSeek reasoning_content：推理与回复在协议层
+    分离。落地后的事实是 `assistant/attempt`，它带着同一个 (turn, step) 覆盖这份预览 ——
+    所以"实时看到的思考"与"刷新后看到的思考"是同一格，不是两份。
     """
+    turn, step = _coordinates()
     event = SSEEventBuilder.thought(
         content=content,
         is_streaming=is_streaming,
         is_final=is_final,
         session_id=session_id,
-        round=round,
+        turn=turn,
+        step=step,
     )
     await _push(event)
 
@@ -161,6 +186,57 @@ async def push_done(session_id: Optional[str] = None):
     """推送会话结束标记"""
     event = SSEEventBuilder.done(session_id=session_id)
     await _push(event)
+
+
+# ==================== 投影出流（事件流 → 前端） ====================
+
+def install_projection_sink(event_log, session_id: Optional[str] = None):
+    """把投影挂在事件流上：每落地一条事件，就推一份 patch。
+
+    返回一个 detach 闭包，运行结束时调用它摘钩并把"流读完才知道的事"
+    （`Projector.flush()`，例如没人认领的 user/message）补出去。
+
+    为什么挂 `event_log.append` 而不是挂各个 `push_*`：
+    挂在 push_* 上，等于要求每个产生事件的人**另外记得**推一份给前端 ——
+    忘一处就是 P12（"刷新后才有"），而这类遗忘是静默的、没人会去补测试。
+    挂在落地点之后，"进了事实源"与"出了流"就是同一个动作，结构上不可能只做一半。
+
+    为什么每 run 新建一个 `Projector`：patch 是增量，接收方手里已经有本轮之前的
+    全部状态（它刚用 GET /transcript 拉过）。从空折起才对得上"这一轮新发生的事"。
+    """
+    from app.langgraph_agent.transcript import Projector, patch_to_dict
+
+    projector = Projector()
+    # 进来之前的槽要还回去：同一个 SessionEventLog 实例被嵌套运行时，
+    # 内层"装上再摘成 None"会把外层的投影一起关掉 —— 而内外可能确实是同一个
+    # 实例（同一会话、同一作品），这不该是调用方要小心的事。
+    previous_sink = event_log.get_sink()
+
+    def _push_patch(patch) -> None:
+        queue = _current_sse_queue.get()
+        if queue is None:
+            return
+        frame = format_sse_message(SSEEventBuilder.process(
+            patch_to_dict(patch), session_id=session_id,
+        ))
+        # put_nowait：sink 是同步回调（append 里调的），这里 await 不了。
+        # asyncio.Queue 无上限，put_nowait 不会抛 QueueFull。
+        queue.put_nowait(frame)
+
+    def _sink(record: Dict[str, Any]) -> None:
+        patch = projector.feed(record)
+        if patch is not None:
+            _push_patch(patch)
+
+    event_log.set_sink(_sink)
+
+    def detach() -> None:
+        event_log.set_sink(previous_sink)   # 还回上一层，而不是一律清空
+        tail = projector.flush()
+        if tail is not None:
+            _push_patch(tail)
+
+    return detach
 
 
 async def push_error(

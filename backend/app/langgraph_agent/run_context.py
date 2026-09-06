@@ -89,6 +89,8 @@ class AgentRunContext:
         self._loop_guard = None
         self._sse_queue = None
         self._compactor_state = None
+        # 投影出流的摘钩函数（__aenter__ 装、__aexit__ 卸），见下方说明
+        self._detach_projection: Optional[Any] = None
         # 进入前各 contextvar 的原值；退出时据此恢复（None 表示进入前就没有绑定）
         self._outer: Optional[dict] = None
 
@@ -168,6 +170,18 @@ class AgentRunContext:
         set_current_session(self.session_id)
         set_current_compactor_state(self.compactor_state)
 
+        # 🔥 投影出流：本次运行的事件流每落地一条事件，就往本 run 的 SSE 队列
+        # 推一份投影补丁。装在这里而不是装在 runtime 里，是因为**生命周期与运行
+        # 完全重合**的东西就该由运行的进出管：runtime 里任何一条提前 return 或
+        # 异常路径忘了摘钩，下一位读者就会收到上一位的 patch。
+        # 子运行因此自动也有投影可看 —— §8 那条"子与父必须是同一个 Transcript
+        # 类型"的反向验证，靠的是这里装的是同一个钩子，而不是父运行替它转述。
+        from app.langgraph_agent.sse.service import install_projection_sink
+
+        self._detach_projection = install_projection_sink(
+            self.event_log, self.session_id
+        )
+
         logger.debug(f"🟢 RunContext 进入: session={self.session_id}")
         return self
 
@@ -189,6 +203,16 @@ class AgentRunContext:
         )
 
         outer = self._outer or {}
+        # 🔥 必须先摘投影钩：detach 会往**本 run 的队列**补最后一条 flush patch，
+        # 而它靠 contextvar 找队列。等下面把 sse_queue 恢复成外层的，这条就跑到
+        # 别人的流里去了（或者因为外层已关闭而静默丢掉）—— 后者正是最难查的那种丢法。
+        if self._detach_projection is not None:
+            try:
+                self._detach_projection()
+            except Exception as e:
+                logger.warning(f"⚠️ 摘除投影钩失败（不影响运行收尾）: {e}")
+            self._detach_projection = None
+
         _current_run_context.set(outer.get("run_context"))
         set_current_event_log(outer.get("event_log"))
         set_current_guard(outer.get("guard"))

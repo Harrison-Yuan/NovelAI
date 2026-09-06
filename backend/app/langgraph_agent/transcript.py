@@ -7,7 +7,7 @@
 （ws_agent 的 collected_events）、TS 实时期（useChatStream.handleSSEEvent）、
 Python 分析期（event_log.trajectory）。三份代码不可能长期一致，P2/P3/P9/P12
 全是它的必然结果，与谁写错无关。本模块是第四份，也是最后一份：
-**历史回放与实时增量都从这里出去**。
+**历史回放与实时增量都从这里出去**（同一个 `Projector`，两种用法）。
 
 三条纪律（违反任何一条，这个文件就退化回那三份之一）：
 
@@ -27,7 +27,7 @@ Python 分析期（event_log.trajectory）。三份代码不可能长期一致�
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.langgraph_agent.event_log import EventType
@@ -37,6 +37,9 @@ from app.tools.presentation import KIND_PLAN, present
 # 展开时给到这里为止。刻意小于存储上限，且**申报截了多少**（P6/P11 的解法是申报，
 # 不是把两处改成同一个数 —— 那只会让下一次改动又把差值拉出来）。
 _RESULT_INLINE_MAX = 600
+
+# 节点类型标记（内部用）：_Builder 里存可变 dict，出口按这个字段转 frozen 节点。
+_TOOL, _NOTICE, _ATTEMPT = "tool", "notice", "attempt"
 
 
 def _text(value: Any, limit: int) -> Tuple[str, bool]:
@@ -144,13 +147,39 @@ class Transcript:
     last_seq: int = 0
 
 
+@dataclass(frozen=True)
+class TurnPatch:
+    """一条事件造成的**可见变化**。SSE 推的就是这个。
+
+    为什么要 patch 这一层，而不是"每次事件重推整轮"或"把原始事件转给前端自己折"：
+    - 重推整轮：数据量随轮次线性膨胀，且掩盖了"到底哪一格变了"；
+    - 转原始事件：等于把折叠搬到前端，又长出第二份 —— 正是本次重构的靶子。
+    patch 只带这次变动的字段（None = 没变），接收方做且只做一件事：按 node_id 覆盖。
+
+    `turn=None` 是合法的：只带 diagnostics 的补丁不属于任何一轮（例如流结束时
+    还没人认领的那句 user/message）。
+    """
+    turn: Optional[int] = None
+    seq: int = 0
+    user_text: Optional[str] = None
+    nodes: Tuple[Any, ...] = ()          # 新增或状态变化的节点
+    goal: Optional[GoalCard] = None
+    answer: Optional[str] = None
+    answer_seq: Optional[int] = None
+    status: Optional[str] = None
+    counts: Optional[Dict[str, int]] = None
+    started_ts: Optional[str] = None
+    ended_ts: Optional[str] = None
+    diagnostics: Tuple[Dict[str, Any], ...] = ()
+
+
 # ═══════════════════════════════════════════════════════════
 # 折叠
 # ═══════════════════════════════════════════════════════════
 
 @dataclass
 class _Builder:
-    """可变累加器。只在 fold 内部活，Fold 结束即转成 frozen 节点。
+    """可变累加器。只在投影内部活，出口一律转成 frozen 节点。
 
     为什么要一层可变：frozen dataclass 每次改 state 都要整条重建，
     而一次 tool/result 只动三个字段。可变留在内部，输出仍然是不可变的。
@@ -158,7 +187,9 @@ class _Builder:
     turn: int
     user_text: str = ""
     nodes: List[Dict[str, Any]] = field(default_factory=list)
-    by_call_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # node_id → 同一个 dict 对象（不是副本）。tool/result 靠它找回对应的 call 那格；
+    # 用 node_id 而不是 call_id 索引，是为了孤儿 result 也能按自己的 id 落格。
+    by_node_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     goal: Optional[Dict[str, Any]] = None
     answer_seq: Optional[int] = None
     answer: str = ""
@@ -167,78 +198,101 @@ class _Builder:
     ended_ts: str = ""
 
 
-def _diagnostic(out: List[Dict[str, Any]], kind: str, seq: Any, detail: str) -> None:
-    out.append({"kind": kind, "seq": seq, "detail": detail})
+class Projector:
+    """增量折叠器 —— `fold()` 是它的一次性用法，SSE 是它的持续用法。
 
-
-def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
-    """把会话事件流折成 Transcript。
-
-    历史回放（GET /transcript）与实时增量（SSE）共用这一个入口 ——
-    这就是"刷新前后长得一样"的结构保证，不是靠两边各自小心。
+    两条路共用同一套代码，所以"实时看到的"与"刷新后看到的"不是"尽力一致"，
+    而是同一段逻辑的两种调用。§10.1 那条双路等值测试钉的就是这件事：
+    逐条 feed、按 patch 合并，结果必须与全量 fold 逐字段相等。
     """
-    builders: Dict[int, _Builder] = {}
-    order: List[int] = []
-    diagnostics: List[Dict[str, Any]] = []
-    last_seq = 0
-    # 不在任何 turn 内时到的事件（跨轮恢复期、repair 补写）挂到这个隐式轮，
-    # 绝不丢弃 —— 丢了就等于那段过程从没发生过。
-    fallback_turn = 0
-    current_turn = fallback_turn
-    # `user/message` 落在 `turn/start` **之前**（传输层先写用户消息，agent 后开轮次），
-    # 所以它得先挂在这里，等下一个轮次出生时认领。丢了它就是"作者说的话没进历史"。
-    pending_user_text: Optional[str] = None
 
-    def builder(turn: int) -> _Builder:
-        b = builders.get(turn)
+    def __init__(self) -> None:
+        self._builders: Dict[int, _Builder] = {}
+        self._order: List[int] = []
+        self._diagnostics: List[Dict[str, Any]] = []
+        self._last_seq = 0
+        # 不在任何 turn 内时到的事件（跨轮恢复期、repair 补写）挂到第 0 轮，
+        # 绝不丢弃 —— 丢了就等于那段过程从没发生过。
+        self._current_turn = 0
+        # `user/message` 落在 `turn/start` **之前**（传输层先写用户消息，agent 后开
+        # 轮次），所以它得先挂着，等下一个轮次出生时认领。
+        self._pending_user_text: Optional[str] = None
+        # 已交出去的 diagnostics 条数（patch 只带增量的那一段）
+        self._diag_cursor = 0
+        self._flushed = False
+
+    # ── 内部 ──
+
+    def _builder(self, turn: int) -> _Builder:
+        b = self._builders.get(turn)
         if b is None:
             b = _Builder(turn=turn)
-            builders[turn] = b
-            order.append(turn)
+            self._builders[turn] = b
+            self._order.append(turn)
         return b
 
-    for event in events:
+    def _diagnostic(self, kind: str, seq: Any, detail: str) -> None:
+        self._diagnostics.append({"kind": kind, "seq": seq, "detail": detail})
+
+    def _new_diagnostics(self) -> Tuple[Dict[str, Any], ...]:
+        """本次 feed 新产生的 diagnostics（patch 要带上，前端才画得出"这里少一条"）。"""
+        out = tuple(self._diagnostics[self._diag_cursor:])
+        self._diag_cursor = len(self._diagnostics)
+        return out
+
+    # ── 一条事件进，一次变化出 ──
+
+    def feed(self, event: Dict[str, Any]) -> Optional[TurnPatch]:
         seq = event.get("seq")
         if isinstance(seq, int):
-            last_seq = max(last_seq, seq)
+            self._last_seq = max(self._last_seq, seq)
         etype = event.get("type")
         data = event.get("data") or {}
         ts = event.get("ts", "") or ""
 
         # 坐标以事件里盖章的为准；缺了才退回"当前轮"（改造前的旧事件就是缺的）。
-        turn = data.get("turn")
-        turn = current_turn if turn is None else int(turn)
+        raw_turn = data.get("turn")
+        turn = self._current_turn if raw_turn is None else int(raw_turn)
         step = data.get("step")
 
         if etype == EventType.USER_MESSAGE:
-            pending_user_text = str(data.get("content") or "")
-            continue
+            self._pending_user_text = str(data.get("content") or "")
+            return None
 
         if etype == EventType.TURN_START:
-            current_turn = int(data.get("turn") or (current_turn + 1 if current_turn else 1))
-            b = builder(current_turn)
+            self._current_turn = int(
+                data.get("turn") or (self._current_turn + 1 if self._current_turn else 1)
+            )
+            b = self._builder(self._current_turn)
             b.started_ts = ts
-            if pending_user_text is not None:
-                b.user_text = pending_user_text
-                pending_user_text = None
-            continue
+            user_text = None
+            if self._pending_user_text is not None:
+                b.user_text = self._pending_user_text
+                user_text = self._pending_user_text
+                self._pending_user_text = None
+            return self._patch(b, seq, started_ts=ts, user_text=user_text)
+
         if etype == EventType.TURN_END:
-            b = builder(current_turn)
+            b = self._builder(turn)
             b.status = data.get("status") or "completed"
             b.ended_ts = ts
             # 收尾了 yet 有 call 无 result → lost。判定在这里派生，
             # 不需要谁去写"状态"字段（纪律 2）。
-            for node in b.nodes:
-                if node.get("kind_state") == "running":
-                    node["kind_state"] = "lost"
-            continue
+            flipped = [
+                n for n in b.nodes if n.get("kind_state") == "running"
+            ]
+            for n in flipped:
+                n["kind_state"] = "lost"
+            return self._patch(b, seq, status=b.status, ended_ts=ts, touched=flipped)
 
         if etype == EventType.TOOL_CALL:
-            b = builder(turn)
+            b = self._builder(turn)
             call_id = data.get("call_id") or f"seq_{seq}"
+            node_id = f"tool:{call_id}"
             pres = present(data.get("name") or "", data.get("arguments") or {}, None)
             node = {
-                "node_id": f"tool:{call_id}",
+                "_type": _TOOL,
+                "node_id": node_id,
                 "call_id": call_id,
                 "name": data.get("name") or "",
                 "turn": turn,
@@ -253,21 +307,28 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
                 "count_total": pres.total if pres.total != pres.count else None,
                 "_seq": seq,
             }
+            if node_id in b.by_node_id:
+                # 同一个 call_id 进流两次：并发下的 call_id 由模型铸造，撞号是
+                # provider 的问题，但绝不能悄悄后一条覆盖前一条 —— 那两次调用
+                # 各自的事实会合并成一格。
+                self._diagnostic("duplicate_call_id", seq, str(call_id))
+                node["node_id"] = f"{node_id}#{seq}"
+                node_id = node["node_id"]
             b.nodes.append(node)
-            if call_id in b.by_call_id:
-                _diagnostic(diagnostics, "duplicate_call_id", seq, str(call_id))
-            b.by_call_id[call_id] = node
-            continue
+            b.by_node_id[node_id] = node
+            return self._patch(b, seq, touched=[node])
 
         if etype == EventType.TOOL_RESULT:
+            b = self._builder(turn)
             call_id = data.get("call_id")
-            b = builder(turn)
-            node = b.by_call_id.get(call_id) if call_id else None
+            node_id = f"tool:{call_id}" if call_id else None
+            node = b.by_node_id.get(node_id) if node_id else None
             if node is None:
                 # 孤儿 result：单独成格并记 diagnostic。
                 # 静默丢掉就是"这一轮到底调了什么"永远查不清，那正是 P13 的病。
-                _diagnostic(diagnostics, "unpaired_result", seq, str(call_id))
+                self._diagnostic("unpaired_result", seq, str(call_id))
                 node = {
+                    "_type": _TOOL,
                     "node_id": f"tool:{call_id or 'orphan_' + str(seq)}",
                     "call_id": call_id or "",
                     "name": data.get("name") or "",
@@ -284,6 +345,7 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
                     "_seq": seq,
                 }
                 b.nodes.append(node)
+                b.by_node_id[node["node_id"]] = node
             if data.get("name") and not node.get("headline"):
                 node["name"] = data["name"]
             synthesized = bool(data.get("synthesized"))
@@ -315,24 +377,26 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
                 node["kind_state"] = "error"
                 node["error"] = data.get("error") or ""
                 node["error_code"] = data.get("error_code")
-            continue
+            return self._patch(b, seq, touched=[node])
 
         if etype == EventType.NOTICE:
-            b = builder(turn)
-            b.nodes.append({
+            b = self._builder(turn)
+            node = {
+                "_type": _NOTICE,
                 "node_id": f"notice:{seq}",
                 "turn": turn,
                 "step": step,
                 "kind": data.get("kind") or "info",
                 "text": str(data.get("text") or ""),
-                "kind_state": None,
                 "_seq": seq,
-            })
-            continue
+            }
+            b.nodes.append(node)
+            return self._patch(b, seq, touched=[node])
 
         if etype == EventType.ASSISTANT_ATTEMPT:
-            b = builder(turn)
-            b.nodes.append({
+            b = self._builder(turn)
+            node = {
+                "_type": _ATTEMPT,
                 "node_id": f"attempt:{turn}:{step if step is not None else seq}",
                 "turn": turn,
                 "step": step,
@@ -340,13 +404,13 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
                 "text": str(data.get("text") or ""),
                 "reasoning_truncated": bool(data.get("reasoning_truncated")),
                 "text_truncated": bool(data.get("text_truncated")),
-                "kind_state": None,
                 "_seq": seq,
-            })
-            continue
+            }
+            b.nodes.append(node)
+            return self._patch(b, seq, touched=[node])
 
         if etype == EventType.GOAL_CHANGE:
-            b = builder(turn)
+            b = self._builder(turn)
             b.goal = {
                 "node_id": f"goal:{data.get('goal_id') or seq}",
                 "goal_id": str(data.get("goal_id") or ""),
@@ -356,10 +420,10 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
                 "self_reported_progress": data.get("progress"),
                 "updated_seq": seq or 0,
             }
-            continue
+            return self._patch(b, seq, goal=GoalCard(**b.goal))
 
         if etype == EventType.ASSISTANT_MESSAGE:
-            b = builder(turn)
+            b = self._builder(turn)
             content = str(data.get("content") or "")
             # 答案锚点取**最后一条非空** assistant/message：一轮里模型可能先说一段
             # 再补一段，正文区要显示的是它最终交付的那份。
@@ -368,22 +432,70 @@ def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
             if content.strip():
                 b.answer_seq = seq
                 b.answer = content
-            continue
+                return self._patch(b, seq, answer=content, answer_seq=seq)
+            return None
 
         if etype in _SILENT_EVENTS:
-            continue
+            return None
 
-        _diagnostic(diagnostics, "unknown_event_type", seq, str(etype))
+        self._diagnostic("unknown_event_type", seq, str(etype))
+        # 不挂任何一轮：这是一条关于**事件流本身**的话，不是关于某一轮干了什么。
+        # 折进 turn 里就会长出一个空的轮次卡。
+        return TurnPatch(
+            turn=None,
+            seq=seq if isinstance(seq, int) else 0,
+            diagnostics=self._new_diagnostics(),
+        )
 
-    turns: List[TurnProcess] = []
-    for turn in sorted(order):
-        turns.append(_finalize(builders[turn]))
-    if pending_user_text:
-        # 说了却没人认领的一句话：轮次从没为它开过（进程在 turn/start 前就断了，
-        # 或这是一条改造前的旧事件）。如实留痕，绝不悄悄丢掉 —— 丢掉之后
-        # 作者看到的是"我根本没说过这句"，而事实源里明明有。
-        _diagnostic(diagnostics, "unattached_user_message", last_seq, pending_user_text[:80])
-    return Transcript(turns=tuple(turns), diagnostics=tuple(diagnostics), last_seq=last_seq)
+    def _patch(
+        self,
+        b: _Builder,
+        seq: Any,
+        *,
+        touched: Optional[List[Dict[str, Any]]] = None,
+        **fields: Any,
+    ) -> TurnPatch:
+        return TurnPatch(
+            turn=b.turn,
+            seq=seq if isinstance(seq, int) else 0,
+            nodes=tuple(_to_node(n) for n in (touched or [])),
+            counts=_counts(b),
+            diagnostics=self._new_diagnostics(),
+            **fields,
+        )
+
+    # ── 出口 ──
+
+    def flush(self) -> Optional[TurnPatch]:
+        """流读完了：把"没人认领的那句话"作为最后一份补丁交出去（幂等）。
+
+        为什么增量这一侧需要一个显式的收尾信号：全量折叠读完整个流，自然知道那句话
+        没被任何轮次认领；增量方只看见"到目前为止的事件"，它**没有**"后面不会有了"
+        这个知识。忘了调 flush 的后果正是 P12 反过来长的一副样子：实时看得见自己
+        发的那句话，刷新后消失。
+        """
+        if self._flushed:
+            return None
+        self._flushed = True
+        if not self._pending_user_text:
+            return None
+        detail = self._pending_user_text[:80]
+        self._pending_user_text = None
+        self._diagnostic("unattached_user_message", self._last_seq, detail)
+        return TurnPatch(
+            turn=None, seq=self._last_seq, diagnostics=self._new_diagnostics()
+        )
+
+    def transcript(self) -> Transcript:
+        self.flush()
+        turns = tuple(
+            _finalize(self._builders[turn]) for turn in sorted(self._order)
+        )
+        return Transcript(
+            turns=turns,
+            diagnostics=tuple(self._diagnostics),
+            last_seq=self._last_seq,
+        )
 
 
 class _ResultShim:
@@ -421,51 +533,203 @@ _SILENT_EVENTS = frozenset({
 })
 
 
-def _finalize(b: _Builder) -> TurnProcess:
-    nodes: List[Any] = []
-    for n in sorted(b.nodes, key=lambda x: x.get("_seq") or 0):
-        state = n.get("kind_state")
-        if state is None:
-            if "notice" in n["node_id"]:
-                nodes.append(NoticeNode(
-                    node_id=n["node_id"], turn=n["turn"], step=n["step"],
-                    kind=n["kind"], text=n["text"],
-                ))
-            else:
-                nodes.append(AttemptNode(
-                    node_id=n["node_id"], turn=n["turn"], step=n["step"],
-                    reasoning=n.get("reasoning", ""), text=n.get("text", ""),
-                    reasoning_truncated=n.get("reasoning_truncated", False),
-                    text_truncated=n.get("text_truncated", False),
-                ))
-            continue
-        nodes.append(ToolNode(
+def _to_node(n: Dict[str, Any]) -> Any:
+    """可变累加 dict → frozen 节点。"""
+    if n.get("_type") == _TOOL:
+        return ToolNode(
             node_id=n["node_id"], call_id=n["call_id"], name=n["name"],
             turn=n["turn"], step=n["step"], kind=n["kind"], headline=n["headline"],
-            args=n.get("args") or {}, state=state, started_ts=n.get("started_ts", ""),
+            args=n.get("args") or {}, state=n["kind_state"],
+            started_ts=n.get("started_ts", ""),
             duration_ms=n.get("duration_ms"), result=n.get("result"),
             result_truncated=n.get("result_truncated", False),
             total_chars=n.get("total_chars"), error=n.get("error"),
             error_code=n.get("error_code"), locations=tuple(n.get("locations") or ()),
             count=n.get("count"), count_total=n.get("count_total"),
             synthesized=n.get("synthesized", False),
-        ))
-    counts: Dict[str, int] = {
-        "tool_calls": sum(1 for x in nodes if isinstance(x, ToolNode)),
-        "notices": sum(1 for x in nodes if isinstance(x, NoticeNode)),
-    }
-    goal = None
-    if b.goal:
-        goal = GoalCard(**b.goal)
-        # plan 类工具（create_goal/update_goal）不重复计入 done 车道的动作数
-        counts["tool_calls"] -= sum(
-            1 for x in nodes if isinstance(x, ToolNode) and x.kind == KIND_PLAN
         )
-    return TurnProcess(
-        turn=b.turn, user_text=b.user_text, nodes=tuple(nodes), goal=goal,
-        answer_seq=b.answer_seq, answer=b.answer, status=b.status,
-        counts=counts, started_ts=b.started_ts, ended_ts=b.ended_ts,
+    if n.get("_type") == _NOTICE:
+        return NoticeNode(
+            node_id=n["node_id"], turn=n["turn"], step=n["step"],
+            kind=n["kind"], text=n["text"],
+        )
+    return AttemptNode(
+        node_id=n["node_id"], turn=n["turn"], step=n["step"],
+        reasoning=n.get("reasoning", ""), text=n.get("text", ""),
+        reasoning_truncated=n.get("reasoning_truncated", False),
+        text_truncated=n.get("text_truncated", False),
     )
+
+
+def _counts(b: _Builder) -> Dict[str, int]:
+    """本轮的数（done 车道覆盖率的分子）。
+
+    plan 类工具（create_goal / update_goal）不重复计入动作数：它们是 `next` 车道，
+    一次 `update_goal` 既进目标卡又算一次"干了活"，作者会看见两份。
+    """
+    tools = [n for n in b.nodes if n.get("_type") == _TOOL]
+    return {
+        "tool_calls": sum(1 for n in tools if n.get("kind") != KIND_PLAN),
+        "notices": sum(1 for n in b.nodes if n.get("_type") == _NOTICE),
+    }
+
+
+def _finalize(b: _Builder) -> TurnProcess:
+    return TurnProcess(
+        turn=b.turn, user_text=b.user_text,
+        nodes=tuple(
+            _to_node(n) for n in sorted(b.nodes, key=lambda x: x.get("_seq") or 0)
+        ),
+        goal=GoalCard(**b.goal) if b.goal else None,
+        answer_seq=b.answer_seq, answer=b.answer, status=b.status,
+        counts=_counts(b), started_ts=b.started_ts, ended_ts=b.ended_ts,
+    )
+
+
+def new_state() -> Dict[str, Any]:
+    """合并状态的空壳：{turns: {轮号: 轮状态}, diagnostics: [...]}。
+
+    为什么这个函数存在：接收方（前端）自己 `{}` 起步时，字段名一写错就是
+    "静默丢掉一整轮"。这里给一个形状，测试也用同一个形状。
+    """
+    return {"turns": {}, "diagnostics": []}
+
+
+def merge_patch(state: Dict[str, Any], patch: TurnPatch) -> Dict[str, Any]:
+    """把一份 patch 并进累计状态 —— **接收方做的正是这一步**。
+
+    合并规则就三条，没有第四条：按 node_id 覆盖节点、按字段名覆盖标量、按到达顺序定序。
+    把它放在这个模块里，是为了让 §10.1 那条"双路等值"测试能用**同一个合并**去比，
+    而不是测试自己再发明一份规则 —— 那样测试是绿的、前端照旧可以是错的。
+    前端那份是这段代码的翻译，不是另一套设计。
+    """
+    state["diagnostics"].extend(patch.diagnostics)
+    if patch.turn is None:
+        return state
+
+    turn = state["turns"].get(patch.turn)
+    if turn is None:
+        turn = {"nodes": {}}
+        state["turns"][patch.turn] = turn
+    for node in patch.nodes:
+        # dict 保序 = 到达顺序。重复 node_id 覆盖内容但**不挪位置** ——
+        # tool/result 修的是那一格，不是把它移到末尾。
+        turn["nodes"][node.node_id] = node
+    for key in ("user_text", "goal", "answer", "answer_seq", "status",
+                "counts", "started_ts", "ended_ts"):
+        value = getattr(patch, key)
+        if value is not None:
+            turn[key] = value
+    return state
+
+
+def state_to_transcript(state: Dict[str, Any], last_seq: int = 0) -> Transcript:
+    """累计状态 → Transcript（与 `fold()` 同一个出口类型，因此可逐字段比）。"""
+    turns: List[TurnProcess] = []
+    for turn_no in sorted(state["turns"]):
+        t = state["turns"][turn_no]
+        turns.append(TurnProcess(
+            turn=turn_no,
+            user_text=t.get("user_text", "") or "",
+            # dict 的键序就是节点到达序，与 fold 里按 _seq 排序得到同一个结果
+            nodes=tuple(t.get("nodes", {}).values()),
+            goal=t.get("goal"),
+            answer_seq=t.get("answer_seq"),
+            answer=t.get("answer", "") or "",
+            status=t.get("status"),
+            counts=dict(t.get("counts") or {}),
+            started_ts=t.get("started_ts", "") or "",
+            ended_ts=t.get("ended_ts", "") or "",
+        ))
+    return Transcript(
+        turns=tuple(turns),
+        diagnostics=tuple(state["diagnostics"]),
+        last_seq=last_seq,
+    )
+
+
+def node_to_dict(node: Any) -> Dict[str, Any]:
+    """投影节点 → 上线 JSON。
+
+    带一个 `node_type` 标签而不是让前端猜字段：前端 merge 之后要渲染，
+    而 ToolNode 与 NoticeNode 的字段集合有重叠（都有 turn/step），
+    靠"有没有 result 字段"分辨类型迟早分辨不出新加的节点种类。
+
+    刻意把 tuple 归一成 list：`asdict()` 对 tuple 是**保型**的，而 JSON 没有 tuple。
+    不归一的话，走 SSE 的那份（经过一次真序列化）是 list、进程内直接调端点函数拿到的
+    那份是 tuple —— 于是"两边字段一致"这件事只在生产环境成立，测试里全红，
+    而它恰恰是要靠测试守住的。
+    """
+    out = {}
+    for key, value in asdict(node).items():
+        out[key] = list(value) if isinstance(value, tuple) else value
+    out["node_type"] = {
+        "ToolNode": "tool",
+        "NoticeNode": "notice",
+        "AttemptNode": "attempt",
+        "GoalCard": "goal",
+    }.get(type(node).__name__, type(node).__name__.lower())
+    return out
+
+
+def patch_to_dict(patch: TurnPatch) -> Dict[str, Any]:
+    """TurnPatch → 上线 JSON（SSE 的 `process` 帧载荷就是它）。"""
+    return {
+        "turn": patch.turn,
+        "seq": patch.seq,
+        "user_text": patch.user_text,
+        "nodes": [node_to_dict(n) for n in patch.nodes],
+        "goal": node_to_dict(patch.goal) if patch.goal else None,
+        "answer": patch.answer,
+        "answer_seq": patch.answer_seq,
+        "status": patch.status,
+        "counts": patch.counts,
+        "started_ts": patch.started_ts,
+        "ended_ts": patch.ended_ts,
+        "diagnostics": list(patch.diagnostics),
+    }
+
+
+def transcript_to_dict(transcript: Transcript) -> Dict[str, Any]:
+    """Transcript → JSON（`GET /sessions/{id}/transcript` 的响应体）。
+
+    与 `patch_to_dict` 必须在同一个文件里，是因为它们描述的是同一批节点。
+    分两处写就有两份字段清单，然后"实时推来的节点少一个字段、刷新后多一个字段"
+    这种查不动的毛病就会长出来 —— 而前端正是同时吃这两个口的。
+    """
+    return {
+        "last_seq": transcript.last_seq,
+        "turns": [turn_to_dict(t) for t in transcript.turns],
+        "diagnostics": list(transcript.diagnostics),
+    }
+
+
+def turn_to_dict(t: TurnProcess) -> Dict[str, Any]:
+    return {
+        "turn": t.turn,
+        "user_text": t.user_text,
+        "nodes": [node_to_dict(n) for n in t.nodes],
+        "goal": node_to_dict(t.goal) if t.goal else None,
+        "answer_seq": t.answer_seq,
+        "answer": t.answer,
+        "status": t.status,
+        "counts": dict(t.counts),
+        "started_ts": t.started_ts,
+        "ended_ts": t.ended_ts,
+    }
+
+
+def fold(events: Iterable[Dict[str, Any]]) -> Transcript:
+    """把会话事件流折成 Transcript。
+
+    历史回放（GET /transcript）走这里；实时增量走 `Projector.feed`，
+    两者共用同一套分支 —— 这就是"刷新前后长得一样"的结构保证，
+    不是靠两边各自小心。
+    """
+    projector = Projector()
+    for event in events:
+        projector.feed(event)
+    return projector.transcript()
 
 
 def fold_session(log) -> Transcript:

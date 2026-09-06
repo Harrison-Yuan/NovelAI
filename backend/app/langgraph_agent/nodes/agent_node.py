@@ -990,17 +990,17 @@ async def agent_node(state: AgentState, runtime,
                     reasoning_buffer += reasoning_text
                     # 仅当累积到较大阈值时 flush（保证流式实时性，同时避免碎片化）
                     if len(reasoning_buffer) >= REASONING_FLUSH_CHARS:
-                        await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
+                        await push_thought(reasoning_buffer, is_streaming=True)
                         reasoning_buffer = ""
                 elif chunk.startswith("#content"):
                     # content 开始 → flush 剩余推理文本（独立 thought 通道）
                     if reasoning_buffer:
-                        await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
+                        await push_thought(reasoning_buffer, is_streaming=True)
                         reasoning_buffer = ""
                     # 🔥 流式推送正文 chunk（此前攒到 round_content 不推 → 非流式）。
                     # 工具轮次的过渡文本与最终回答均实时逐字推送（对齐 Claude Code）。
                     # round 归属到本轮思考步骤：前端可展示「思考 → 阶段回复」交错节奏。
-                    await push_content(chunk[8:], is_streaming=True, round=round_num + 1)
+                    await push_content(chunk[8:], is_streaming=True)
 
             if get_cancellation_manager().is_cancelled(session_id):
                 logger.info(f"⏹️ 本轮已取消: session={session_id}")
@@ -1018,7 +1018,7 @@ async def agent_node(state: AgentState, runtime,
             # 🔥 轮末 flush：流结束后残留的推理文本（< 阈值未触发流式、或最后一段）
             # 必须补发，否则短推理的工具轮在界面上完全没有思考卡片（思考轮次缺失根因）
             if reasoning_buffer:
-                await push_thought(reasoning_buffer, is_streaming=True, round=round_num + 1)
+                await push_thought(reasoning_buffer, is_streaming=True)
                 reasoning_buffer = ""
 
             response = stream_result.response
@@ -1203,8 +1203,10 @@ async def agent_node(state: AgentState, runtime,
                 # DeepSeek 要求 assistant(tool_calls) 块后必须紧跟其全部 tool 响应，
                 # 中间插入其他角色消息会破坏配对，导致下一轮 400。
                 round_injections: List[Any] = []
-                # 🔥 本轮执行的工具清单：每轮结束即时推送，归属本轮思考步骤
-                round_called_tools: List[Dict[str, Any]] = []
+                # 🔥 本轮有没有真的推进过（供下面的无进展计数归零用）。
+                # 这里曾经是一份"本轮工具清单"，攒完整轮再塞进 content 事件推给前端 ——
+                # 那份清单是 tool/call + tool/result 的第五种表示，已随投影切换删除。
+                round_had_progress = False
 
                 # 按序处理结果（推 log + 追加到 messages）
                 for (idx, tool_name, tool_args, tc_id), result in zip(parallel_tasks, results):
@@ -1299,6 +1301,9 @@ async def agent_node(state: AgentState, runtime,
                                     logger.debug(f"质量审计失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
+                    # 这份是**给模型看的**摘要：入参只留 4 个键、结果只留一行 ——
+                    # 它是上下文预算的一部分，不是呈现。呈现走投影的 ToolNode，
+                    # 那里 args 全量、结果带截断申报（P6/P7 的解在投影那侧）。
                     content_preview = ""
                     if tool_name in ("write_file", "edit_file") and tool_args.get("content"):
                         raw = tool_args["content"]
@@ -1313,34 +1318,23 @@ async def agent_node(state: AgentState, runtime,
                         "content_preview": content_preview,
                     })
                     tool_calls_made += 1
-                    # 🔥 本轮工具即时收集（按轮推送，不攒到 run 结束）
-                    round_called_tools.append({
-                        "name": tool_name,
-                        "args": {k: v for k, v in tool_args.items()
-                                 if k in ("file_path", "question", "query", "chapter_id")},
-                        "success": not isinstance(result, Exception),
-                        "summary": _format_result_summary(result_text),
-                    })
+                    if not isinstance(result, Exception):
+                        round_had_progress = True
 
             # 🔥 本轮全部 tool 响应已追加完毕 → 统一注入反思/警告（严禁插入 tool 消息之间）
             if round_injections:
                 store.extend(round_injections)
 
-            # 🔥 补发本轮 called_tools：归属本轮思考步骤（前端 ThoughtBlock 展示）。
-            # 这份"把工具清单塞进 content 事件"的搬运将在投影切换那一笔里删掉 ——
-            # tool/call + tool/result 已经是事实源，done 车道由投影从它们折出。
-            if round_called_tools:
-                await push_content(
-                    "", is_streaming=False,
-                    called_tools=round_called_tools,
-                    round=round_num + 1,
-                )
-                # 🔥 只要有工具成功执行就算"可见进展" → 重置无进展计数。
-                # 语义是"连续无进展"，不是"整个任务只允许失败 2 次"；
-                # 不归零会让早年的截断轮在几十轮后仍被记账并误杀正常任务。
-                if any(c["success"] for c in round_called_tools):
-                    guard_count = 0
-                    truncation_count = 0
+            # 🔥 可见进展 → 重置无进展计数。语义是"连续无进展"，不是
+            # "整个任务只允许失败 2 次"；不归零会让早年的截断轮在几十轮后仍
+            # 被记账并误杀正常任务。
+            # 这里原本还有一句"把本轮工具清单攒成 called_tools 塞进 content 事件
+            # 补发给前端"。删掉，不要补回来：那份清单是 tool/call + tool/result
+            # 的第五份表示，而它只有前 100 字、只有 4 个入参键（P6/P7），
+            # 投影的 ToolNode 带的比它多且不用人记得推。
+            if round_had_progress:
+                guard_count = 0
+                truncation_count = 0
 
             # 🔥 工具执行完 → 继续下一轮 LLM 决策（无中断机制，agent 确认问题
             # 通过文本回答进入对话流，用户下轮回复后自然继续）
@@ -1413,7 +1407,6 @@ async def agent_node(state: AgentState, runtime,
         final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
         store.append({"role": "assistant", "content": clean_text})
         answer_text = clean_text
-        # 🔥 called_tools 已按轮即时推送，此处不再攒批补发
         break
     else:
         logger.warning(f"达到最大工具调用轮次 {MAX_TOOL_ROUNDS}，强制截断")
@@ -1448,20 +1441,24 @@ async def agent_node(state: AgentState, runtime,
                 thinking={"type": "enabled"},
                 result=fallback_result,
             )
+            # 🔥 这一轮在 for-else 里，循环体的 set_round 不会再跑；不在这儿设一次，
+            # 兜底总结的思考与正文就会被盖上最后一轮工具轮的 step（同一个数两处来源）。
+            if event_log:
+                event_log.set_round(MAX_TOOL_ROUNDS + 1)
             _reasoning_buf = ""
             async for chunk in stream:
                 if chunk.startswith("#content"):
                     if _reasoning_buf:
-                        await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
+                        await push_thought(_reasoning_buf)
                         _reasoning_buf = ""
-                    await push_content(chunk[8:], is_streaming=True, round=MAX_TOOL_ROUNDS + 1)
+                    await push_content(chunk[8:], is_streaming=True)
                 elif chunk.startswith("#reasoning"):
                     _reasoning_buf += chunk[10:]
                     if len(_reasoning_buf) >= REASONING_FLUSH_CHARS:
-                        await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
+                        await push_thought(_reasoning_buf)
                         _reasoning_buf = ""
             if _reasoning_buf:
-                await push_thought(_reasoning_buf, round=MAX_TOOL_ROUNDS + 1)
+                await push_thought(_reasoning_buf)
             response = fallback_result.response
             # 🔥 兜底总结自己也被截断时，同样要留下痕迹（这条路径原先会静默返回空正文，
             # 然后落到 except 那句硬编码文案，用户完全不知道真实原因）

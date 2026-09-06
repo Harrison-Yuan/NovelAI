@@ -1,9 +1,9 @@
 """
-SSE 模块 — 精简推送系统
+SSE 模块 —— UI 是事件流的可重放投影
 
-设计哲学：说话人分车道。content 是模型在回答，thought 是模型在想，
-notice 是系统在说话，done 是收尾标记。四者各走各的通道，
-前端按类型渲染，不做文本反解。
+车道：`process` 推投影节点（干了什么/正在干什么/接下来干什么），
+`content` / `thought` 推逐字预览（落地后被同一个 node 覆盖），`done` 收尾。
+前端只做"按 node_id 合并 + 渲染"，不折第二份过程。
 """
 from app.langgraph_agent.sse.schema import (
     SSEEvent,
@@ -16,6 +16,7 @@ from app.langgraph_agent.sse.service import (
     initialize_sse_queue,
     get_sse_queue,
     reset_sse_queue,
+    install_projection_sink,
     push_content,
     push_notice,
     push_thought,
@@ -31,6 +32,7 @@ __all__ = [
     "initialize_sse_queue",
     "get_sse_queue",
     "reset_sse_queue",
+    "install_projection_sink",
     "push_content",
     "push_notice",
     "push_thought",

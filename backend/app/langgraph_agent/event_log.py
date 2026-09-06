@@ -33,7 +33,7 @@ import json
 import contextvars
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from app.core.logging_config import get_logger
 
@@ -159,6 +159,8 @@ class SessionEventLog:
         # 内层工具轮（agent 的 round_num）。None = 当前不在任何工具轮内
         # （用户消息处理、turn 收尾等），此时 tool/* 事件不带 step。
         self._round: Optional[int] = None
+        # 每条落地事件的回调槽（SSE 投影挂这里）；见 set_sink 的说明
+        self._sink: Optional[Callable[[Dict[str, Any]], None]] = None
         events_file.parent.mkdir(parents=True, exist_ok=True)
         # 🔥 seq 续接：已有文件从最后一条事件的 seq 继续，
         # 避免跨轮恢复（每轮新建 SessionEventLog 打开同一文件）时 seq 重复。
@@ -225,7 +227,29 @@ class SessionEventLog:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         except Exception as e:
             logger.warning(f"事件流写入失败: {e}")
+        if self._sink is not None:
+            try:
+                self._sink(record)
+            except Exception as e:
+                # 投影挂在落盘之后：它失败只意味着"这一次实时看不见"，
+                # 刷新时照样能从事实源折回来。绝不能让它把写入本身带崩 ——
+                # 写崩了才是真的永久丢信息。
+                logger.warning(f"事件投影失败（不影响已落盘的事件）: {e}")
         return self._seq
+
+    def set_sink(self, sink: Optional[Callable[[Dict[str, Any]], None]]) -> None:
+        """装一个"每条落地的事件都回调一次"的槽位（传 None 摘掉）。
+
+        用途只有一个：SSE 推的是**投影节点**，而投影由这些事件喂出来。
+        挂在 `append` 而不是挂在各个 `push_*` 调用点，是因为后者要求每个写事件的人
+        都记得"顺便推一份" —— 忘一处就是 P12（刷新后才有）。挂在这里，
+        落进事实源的东西**结构上不可能不出流**。
+        """
+        self._sink = sink
+
+    def get_sink(self) -> Optional[Callable[[Dict[str, Any]], None]]:
+        """当前挂着的回调（嵌套运行时用来把上一层还回去）。"""
+        return self._sink
 
     # ── 记录方法 ──
 

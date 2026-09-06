@@ -99,11 +99,12 @@ async def get_session_transcript(
     刻意**不提供 since_seq 增量参数**：投影是纯函数，回放永远给全量。
     加一个"从某条开始折"的入口，就是给"部分正确"留一个合法形态 ——
     而增量真正的来源是 SSE，它推的是同一个投影产出的节点。
-    """
-    from dataclasses import asdict
 
+    序列化走 `transcript_to_dict`（与 SSE 的 patch 同一套字段清单）：
+    两份清单就意味着"刷新看见的节点比实时看见的多一个字段"这类查不清的毛病。
+    """
     from app.langgraph_agent.event_log import open_session_event_log
-    from app.langgraph_agent.transcript import fold_session
+    from app.langgraph_agent.transcript import fold_session, transcript_to_dict
 
     try:
         events_file = _session_events_file(session_id)
@@ -113,14 +114,8 @@ async def get_session_transcript(
         log = open_session_event_log(
             Path(project_context.get_project_path()), session_id
         )
-        transcript = fold_session(log)
-        return {
-            "session_id": session_id,
-            "last_seq": transcript.last_seq,
-            "turns": [asdict(t) for t in transcript.turns],
-            # 坏行 / 未配对 / 未知事件类型：随输出一等返回，前端要能画出"这里少一条"
-            "diagnostics": list(transcript.diagnostics),
-        }
+        body = transcript_to_dict(fold_session(log))
+        return {"session_id": session_id, **body}
 
     except HTTPException:
         raise

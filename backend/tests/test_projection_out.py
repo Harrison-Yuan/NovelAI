@@ -1,0 +1,281 @@
+"""投影出流（事件流 → SSE）—— "进了事实源"与"出了流"是同一个动作。
+
+`install_projection_sink` 把投影挂在 `SessionEventLog.append` 之后。挂在这里而不是
+挂在各个 `push_*` 调用点上，理由只有一个：挂在 push_* 上等于要求每个产生事件的人
+**另外记得**推一份给前端，忘一处就是 P12（"实时看得见、刷新才有"，或反过来）。
+本文件验的就是这个"忘不掉"到底成不成立，以及实时那条路与刷新那条路是不是同一份东西。
+
+规格：docs/transcript-projection.md §5（事件即传输）/ §9.1 步 4b / §10.1 / §10.9。
+"""
+import asyncio
+import importlib
+import json
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, '.')
+
+import pytest
+
+from app.langgraph_agent.event_log import (
+    EventType, SessionEventLog, open_session_event_log,
+)
+from app.langgraph_agent.run_context import AgentRunContext
+from app.langgraph_agent.sse.service import (
+    get_sse_queue, initialize_sse_queue, install_projection_sink, reset_sse_queue,
+)
+from app.langgraph_agent.state import NovelContext, create_initial_state
+from app.langgraph_agent.transcript import fold_session, transcript_to_dict
+
+# nodes/__init__ 把 agent_node 这个名字重绑成了函数，只能走 sys.modules 拿模块
+an = importlib.import_module("app.langgraph_agent.nodes.agent_node")
+
+SESSION = "sess_out"
+
+
+def _parse(frame: str):
+    etype, data = None, None
+    for line in frame.strip().split("\n"):
+        if line.startswith("event: "):
+            etype = line[7:].strip()
+        elif line.startswith("data: "):
+            data = json.loads(line[6:])
+    return etype, data
+
+
+def _patches(frames):
+    """从 SSE 帧里挑出投影补丁（按到达顺序）"""
+    out = []
+    for f in frames:
+        etype, data = _parse(f)
+        if etype == "process" and data.get("patch"):
+            out.append(data["patch"])
+    return out
+
+
+# ═════════════ 1. 挂上钩之后，写事件就自动出流 ═════════════
+
+def test_writing_an_event_alone_emits_a_patch(tmp_path):
+    """不经任何 push_*，只往事件流写一条 notice —— 它照样得出流。
+
+    这条是 sink 的意义本身。如果"出流"依赖某个调用点记得推，这里就是零帧。
+    """
+    async def go():
+        log = open_session_event_log(tmp_path, SESSION)
+        initialize_sse_queue()
+        detach = install_projection_sink(log, SESSION)
+        try:
+            log.record_turn_start("续写第5章")
+            log.record_notice("limit", "⏳ 剩余 3 轮")
+            frames = []
+            q = get_sse_queue()
+            while not q.empty():
+                frames.append(q.get_nowait())
+        finally:
+            detach()
+            reset_sse_queue()
+        return frames
+
+    frames = asyncio.run(go())
+
+    notices = [n for p in _patches(frames) for n in p["nodes"] if n["node_type"] == "notice"]
+    assert len(notices) == 1
+    assert notices[0]["text"] == "⏳ 剩余 3 轮"
+    assert notices[0]["kind"] == "limit"
+
+
+def test_projection_failure_cannot_break_the_write(tmp_path):
+    """投影挂掉必须不影响落盘：写进去才是事实，投影只是它的一次读出。
+
+    反过来（让异常冒泡）的后果是"事件写一半 + 调用链炸"，那才是不可恢复的损坏。
+    """
+    log = SessionEventLog(tmp_path / "events" / "boom.jsonl", "boom")
+
+    def _bad_sink(record):
+        raise RuntimeError("投影自己炸了")
+
+    log.set_sink(_bad_sink)
+    seq = log.record_notice("info", "照常落盘")     # 不该抛
+    log.set_sink(None)
+
+    events = log.read_all()
+    assert seq > 0
+    assert [e["data"].get("text") for e in events] == ["照常落盘"], (
+        "投影失败把写入一起带走了"
+    )
+    # 摘钩之后恢复正常
+    log.record_notice("info", "第二条")
+    assert len(log.read_all()) == 2
+
+
+def test_detach_stops_the_flow_and_restores_the_previous_sink(tmp_path):
+    """摘钩要还回上一层的槽，而不是一律清空（嵌套运行时才不会互相关掉）"""
+    log = open_session_event_log(tmp_path, "nested")
+    initialize_sse_queue()
+    outer_calls = []
+    log.set_sink(outer_calls.append)
+
+    detach = install_projection_sink(log, "nested")
+    log.record_notice("info", "内层看得见")
+    frames = []
+    q = get_sse_queue()
+    while not q.empty():
+        frames.append(q.get_nowait())
+    assert any(n.get("text") == "内层看得见"
+               for p in _patches(frames) for n in p["nodes"]), "内层投影没出流"
+    assert outer_calls == [], "同一层里两个投影同时出流（前端会看见两份）"
+
+    detach()
+    log.record_notice("info", "内层已经摘钩")
+    reset_sse_queue()
+    assert [r["data"]["text"] for r in outer_calls] == ["内层已经摘钩"], (
+        "detach 把上一层的投影一起关掉了"
+    )
+
+
+# ═════════════ 2. 真运行：done 车道 100% 覆盖 + 双路等值 ═════════════
+
+class _ScriptedLLM:
+    def __init__(self, script):
+        self._script = list(script)
+
+    async def stream_chat_with_tools(self, messages=None, tools=None, result=None, **kwargs):
+        resp = self._script.pop(0) if self._script else SimpleNamespace(
+            content="收尾", finish_reason="stop", tool_calls=None, reasoning_content=""
+        )
+        if result is not None:
+            result.fill(resp)
+        if resp.content:
+            yield "#content" + resp.content
+
+    async def chat(self, *args, **kwargs):
+        return SimpleNamespace(content="")
+
+
+def _resp(content="", tool_calls=None):
+    return SimpleNamespace(
+        content=content, finish_reason="stop", tool_calls=tool_calls,
+        reasoning_content="",
+    )
+
+
+def _run_real_agent(monkeypatch, tmp_path):
+    """跑一次真 agent_node（一个工具轮 + 一个答案轮），返回 (事件流, SSE 帧列表)"""
+    from app.tools.registry import get_tool_registry
+
+    async def _fake_execute(tool_name, parameters, *, call_id=None):
+        from app.tools.base import ToolResult
+        return ToolResult(success=True, message=f"读了 {parameters}", data={"path": "x"})
+
+    registry = get_tool_registry()
+    monkeypatch.setattr(registry, "_run_pipeline", _fake_execute, raising=False)
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _ScriptedLLM([
+        _resp("先看一眼原文", [SimpleNamespace(id="call_1", name="read_file",
+                                              arguments={"file_path": "chapters/chapter_00005_雨夜.md"})]),
+        _resp("第5章已改好。"),
+    ]))
+
+    async def go():
+        async with AgentRunContext(session_id=SESSION, project_path=tmp_path) as ctx:
+            state = create_initial_state(
+                user_input="改第5章", user_id="u", session_id=SESSION,
+                context=NovelContext(user_id="u"),
+            )
+            await an.agent_node(state, None)
+            frames = []
+            q = get_sse_queue()
+            while not q.empty():
+                frames.append(q.get_nowait())
+            return ctx.event_log, frames
+
+    log, frames = asyncio.run(go())
+    return log, frames
+
+
+def test_every_tool_call_shows_up_in_the_live_stream(monkeypatch, tmp_path):
+    """§10.9 那条恒等式的实时化身：live patch 里的工具格数 == 事件流里 tool/call 条数。
+
+    这就是 33.9% 那个数字的解药 —— 覆盖与否不取决于模型有没有汇报，
+    也不取决于哪个调用点记得推，因为两者都已经不在链路上。
+    """
+    log, frames = _run_real_agent(monkeypatch, tmp_path)
+    events = log.read_all()
+    calls = [e for e in events if e["type"] == EventType.TOOL_CALL]
+    assert calls, "样例运行应当真的调用过工具"
+
+    tool_nodes = [n for p in _patches(frames) for n in p["nodes"] if n["node_type"] == "tool"]
+    assert {n["node_id"] for n in tool_nodes} == {
+        f"tool:{c['data']['call_id']}" for c in calls
+    }, "实时看见的工具格与真实派发过的调用不是一批"
+    # 同一格会被推两次（call → running、result → ok），这是 patch 的本意：
+    # "变了的那一格"重推一次，而不是整轮重传。
+    states = [n["state"] for n in tool_nodes]
+    assert "running" in states, "派发时就得出流（P5：卡死的工具不至于零痕迹）"
+    assert states[-1] == "ok", "结果到达后同一格收敛到 ok"
+
+
+def test_live_patches_reproduce_the_replay_transcript(monkeypatch, tmp_path):
+    """§10.1 的真身：把 SSE 推来的 patch 按顺序并起来，必须与事后全量重放同形。
+
+    合并是**现场重写的一份笨合并**（按 node_id 覆盖、按字段名覆盖），不是调
+    `Projector` —— 因为它模拟的是前端拿到 JSON 之后做的事。两边比的是 wire 形态，
+    所以"/transcript 里有的字段实时没推来"这种漏也躲不过去。
+    """
+    log, frames = _run_real_agent(monkeypatch, tmp_path)
+    patches = _patches(frames)
+    assert patches, "一次真运行应当产出投影"
+
+    turns = {}
+    for p in patches:
+        if p["turn"] is None:
+            continue
+        t = turns.setdefault(p["turn"], {"nodes": {}, "answer": "", "status": None,
+                                         "counts": {}, "goal": None})
+        for node in p["nodes"]:
+            t["nodes"][node["node_id"]] = node      # 覆盖内容，不挪位置
+        for key in ("answer", "status", "counts", "goal"):
+            if p.get(key) is not None:
+                t[key] = p[key]
+
+    replay = transcript_to_dict(fold_session(log))
+    live_turns = [
+        {
+            "turn": no,
+            # 到达顺序 == 事件顺序 == 重放里按 _seq 排出来的顺序
+            "nodes": list(t["nodes"].values()),
+            "goal": t["goal"],
+            "answer": t["answer"],
+            "status": t["status"],
+            "counts": t["counts"],
+        }
+        for no, t in sorted(turns.items())
+    ]
+    replay_same = [
+        {
+            "turn": r["turn"],
+            "nodes": r["nodes"],
+            "goal": r["goal"],
+            "answer": r["answer"],
+            "status": r["status"],
+            "counts": r["counts"],
+        }
+        for r in replay["turns"]
+    ]
+    assert live_turns == replay_same, "实时与刷新折出了两份不同的过程"
+
+
+def test_answer_arrives_as_a_node_not_as_a_transcription(monkeypatch, tmp_path):
+    """答案走 patch 的 `answer` 字段（后端判定），不是"最后一段正文"的猜测。
+
+    以前这件事在前端：`useChatStream` 收到 DONE 时遍历 thinkingSteps 找
+    `lastReply`。于是"实时看 A、刷新看 B"结构上就可能发生，而不只是偶发。
+    """
+    _log, frames = _run_real_agent(monkeypatch, tmp_path)
+    answers = [p["answer"] for p in _patches(frames) if p.get("answer")]
+    assert answers == ["第5章已改好。"], (
+        "过渡语（" + "先看一眼原文" + "）不该作为答案出现，它属于 attempt 那一格"
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-v"]))
