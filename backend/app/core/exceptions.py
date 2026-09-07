@@ -158,6 +158,10 @@ async def http_exception_handler(request: Request, exc: Union[HTTPException, Sta
     location = f"{request.method} {request.url.path}"
     if status_code >= 500:
         logger.error(f"HTTP {status_code}错误 [{location}]: {message}")
+    elif status_code == 499:
+        # 499 = 客户端自己挂断（Client Closed Request）。不是服务端的错，
+        # 记 WARNING 会让每一次页面切换都看着像故障；调用方已经在 INFO 里留过痕了。
+        logger.info(f"HTTP {status_code} [{location}]: {message}")
     else:
         logger.warning(f"HTTP {status_code}错误 [{location}]: {message}")
     

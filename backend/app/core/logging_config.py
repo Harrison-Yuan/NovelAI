@@ -9,6 +9,7 @@
 - 性能优化
 """
 
+import functools
 import sys
 from pathlib import Path
 from loguru import logger
@@ -131,6 +132,51 @@ def setup_logging():
     # 日志系统初始化完成（静默）
 
 
+# loguru 不认标准库的 exc_info kwarg：它会被原样塞进 record["extra"]，
+# 异常堆栈就此静默丢失。全仓 66 处 logger.error(..., exc_info=True) 都经
+# get_logger 拿到 logger，所以在这一处收口翻译，调用点一律不动。
+_LOG_METHODS = frozenset(
+    {"trace", "debug", "info", "warn", "warning", "error", "exception", "critical", "fatal", "log"}
+)
+
+
+class _ExcInfoLogger:
+    """薄代理：把 stdlib 的 exc_info 写法翻译成 loguru 的 opt(exception=...)。
+
+    语义与标准库对齐 —— exc_info=True 用当前 except 上下文，
+    exc_info=<异常实例> 用那个实例。其余属性透传；
+    bind()/opt() 这类返回新 logger 的方法继续用代理包一层，链式调用不脱壳。
+    """
+
+    __slots__ = ("_logger",)
+
+    def __init__(self, logger):
+        self._logger = logger
+
+    def __getattr__(self, name):
+        attr = getattr(self._logger, name)
+
+        if name in _LOG_METHODS and callable(attr):
+            def _log(*args, **kwargs):
+                info = kwargs.pop("exc_info", None)
+                target = self._logger
+                if info:
+                    target = target.opt(exception=info if isinstance(info, BaseException) else True)
+                return getattr(target, name)(*args, **kwargs)
+
+            return _log
+
+        if callable(attr):
+            @functools.wraps(attr)
+            def _passthrough(*args, **kwargs):
+                out = attr(*args, **kwargs)
+                return _ExcInfoLogger(out) if isinstance(out, type(self._logger)) else out
+
+            return _passthrough
+
+        return attr
+
+
 def get_logger(name: str = None):
     """
     获取 logger 实例
@@ -139,16 +185,16 @@ def get_logger(name: str = None):
         name: logger 名称，通常使用 __name__
         
     Returns:
-        logger 实例
+        logger 实例（支持 stdlib 的 exc_info=True 写法，见 _ExcInfoLogger）
         
     使用示例：
         from app.core.logging_config import get_logger
         logger = get_logger(__name__)
         logger.info("这是一条日志")
+        logger.error(f"失败了: {e}", exc_info=True)  # 会带完整堆栈
     """
-    if name:
-        return logger.bind(name=name)
-    return logger
+    bound = logger.bind(name=name) if name else logger
+    return _ExcInfoLogger(bound)
 
 
 # 拦截标准库 logging 的日志

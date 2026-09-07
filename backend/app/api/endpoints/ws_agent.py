@@ -6,6 +6,7 @@ WebSocket Agent API 端点
 from fastapi import APIRouter, Query, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 import json
 import asyncio
 from typing import Dict, Any, AsyncGenerator, Optional
@@ -98,7 +99,9 @@ async def get_chat_history(
             }
     except Exception as e:
         logger.error(f"获取对话历史失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        # 没有消息的异常（如 ClientDisconnect）不能让 detail 空着 ——
+        # 空 detail 会被 http_exception_handler 判假并换成"服务器内部错误"，日志里就查不到任何身份。
+        raise HTTPException(status_code=500, detail=str(e) or type(e).__name__)
 
 
 def sanitize_for_json(data: Any) -> Any:
@@ -383,9 +386,17 @@ async def chat_with_agent(
         
     except HTTPException:
         raise
+    except ClientDisconnect:
+        # 客户端在请求体送达之前就挂断了：热重载杀掉在途请求、用户切页、fetch abort
+        # 都是这个形状。它不是服务器故障 —— 这个异常的 str() 还是空的（args=()），
+        # 落到下面的兜底分支只会留下一条 "Chat endpoint error: " 加一句"服务器内部错误"。
+        # 响应其实已经没人收了，给 499（nginx 的 Client Closed Request）只为让日志可读。
+        logger.info("客户端在请求体送达前断开连接，chat 请求未开始处理")
+        raise HTTPException(status_code=499, detail="Client Closed Request")
     except Exception as e:
         logger.error(f"Chat endpoint error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        # 见 get_chat_history 里的同款说明：空 detail 会被换成"服务器内部错误"，身份全丢。
+        raise HTTPException(status_code=500, detail=str(e) or type(e).__name__)
 
 
 # ==================== 会话管理 / 事件时间线 / 分叉端点已迁移 ====================
