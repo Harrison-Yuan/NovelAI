@@ -68,9 +68,11 @@ async def _submit_job_fn(
 submit_job_tool = Tool(
     name="submit_job",
     description=(
-        "提交一个长任务到后台队列异步执行（不阻塞当前对话）。适合全篇扫描/批量处理/"
-        "一致性检查等耗时操作：提交后立即返回 job_id，可继续对话，之后用 query_job "
-        "查询进度，任务完成会收到环境通知。job_type 必须为已注册任务类型。"
+        "提交一个长任务到后台队列异步执行（不阻塞当前对话）。这里跑的是**一段预先写死的"
+        "批处理流程**：提交后立即返回 job_id，可继续对话，之后用 query_job 查询进度，"
+        "任务完成会收到环境通知。需要边读边判断、要改动文件的活不属于这里 —— 那是 "
+        "spawn_subagent（判据是执行者要不要思考）。job_type 必须为已注册任务类型"
+        "（当前只有 chapter_audit 章节盘点）。"
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,

@@ -15,7 +15,6 @@ from datetime import datetime
 from app.services.project.project_context import project_context
 
 from app.api.deps import get_db, get_current_user, get_optional_current_user, TokenUser
-from app.tools.loader import auto_load_tools as register_all_tools
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -155,16 +154,10 @@ def sanitize_for_json(data: Any) -> Any:
         return str(data)
 
 
-# 注册小说工具
-_tools_registered = False
-
-def ensure_tools_registered():
-    """确保工具已注册"""
-    global _tools_registered
-    if not _tools_registered:
-        register_all_tools()
-        _tools_registered = True
-        logger.info("Novel tools registered")
+# （这里曾有一个 ensure_tools_registered()：自带一次性旗标去调 auto_load_tools。
+#   全仓没有任何调用方 —— 注册的**唯一**产地是 app/main.py 的 startup_event。
+#   留着它的害处不是占地：它看起来像"端点会自己确保工具就绪"，而实际上绕过
+#   FastAPI 生命周期直接调 agent_node 时注册表是空的，这句话并不能兑现。）
 
 
 # ==================== SSE Chat 端点 ====================

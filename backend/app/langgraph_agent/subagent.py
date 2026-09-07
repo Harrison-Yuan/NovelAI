@@ -174,6 +174,11 @@ async def run_subagent_once(
         context=NovelContext(user_id=uid),
     )
     state["core"]["session_id"] = child_session_id
+    # 子吃的是**同一份** agent.system 模板，只换一个旗标：那套面向作者的对话准则
+    # （确认即执行 / 反馈识别 / 指代绑定 / 提议要具体）在这里全是误导 —— 子没有对话历史，
+    # task 就是它收到的全部指令，也不会有第二条消息。模板按这个旗标走另一支。
+    # 不另造一份模板：那 30 行工具清单会立刻开始漂移，而两份引导本来就得说同一件事。
+    state["core"]["context_data"] = {**(state["core"].get("context_data") or {}), "delegated": True}
 
     mgr = get_cancellation_manager()
     mgr.create_token(child_session_id, parent_session_id=parent_session_id)

@@ -158,9 +158,15 @@ def _build_system_prompt(state: AgentState) -> str:
     """
     from app.prompt_registry import get_prompt_registry
 
+    # 子运行（被 spawn_subagent 派出去的那一轮）换模板的另一支：面向作者的对话准则
+    # 对它全是误导。旗标由 subagent.run_subagent_once 打进 context_data。
+    # 主 Agent 这条路径上 delegated 恒为 False，渲染结果与改动前逐字一致 ——
+    # 这个模板刻意保持静态就是为了命中 DeepSeek 前缀缓存，多一个分支不能动到它。
+    delegated = bool((state.get("core") or {}).get("context_data", {}).get("delegated"))
+
     try:
         registry = get_prompt_registry()
-        result = registry.render("agent.system", state)
+        result = registry.render("agent.system", state, extra_vars={"delegated": delegated})
         if result.warnings:
             logger.debug(f"System Prompt 渲染警告: {result.warnings}")
         return result.content
