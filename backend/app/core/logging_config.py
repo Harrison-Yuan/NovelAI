@@ -159,10 +159,16 @@ class _ExcInfoLogger:
         if name in _LOG_METHODS and callable(attr):
             def _log(*args, **kwargs):
                 info = kwargs.pop("exc_info", None)
-                target = self._logger
+                # depth=1：代理自己那一帧不能算进调用点。少了它，日志里的
+                # {function}:{line} 会全变成 "logging_config:_log:165" ——
+                # 修 exc_info 却把定位能力弄丢，是拿一个可观测性缺陷换另一个。
+                #
+                # ⚠️ 必须**一次** opt() 把两个选项一起给：opt() 不累加，
+                # `.opt(depth=1).opt(exception=True)` 会把 depth 顶回 0（实测过）。
+                opts = {"depth": 1}
                 if info:
-                    target = target.opt(exception=info if isinstance(info, BaseException) else True)
-                return getattr(target, name)(*args, **kwargs)
+                    opts["exception"] = info if isinstance(info, BaseException) else True
+                return getattr(self._logger.opt(**opts), name)(*args, **kwargs)
 
             return _log
 

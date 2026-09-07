@@ -145,8 +145,68 @@ def test_level_and_logger_interface_still_work(captured):
     assert log.level("INFO") == logger.level("INFO")
 
 
-# ==================== C. 客户端挂断不是服务器故障 ====================
+# ==================== A2. 代理不许吃掉调用点 ====================
 
+
+def _capture_records():
+    """单独一个 sink：这里要的是 record 里的归属字段，不是渲染文本。"""
+    records = []
+    sink_id = logger.add(lambda m: records.append(dict(m.record)), format="{message}", level="DEBUG")
+    return records, sink_id
+
+
+def test_the_proxy_still_blames_the_real_caller():
+    """日志格式里的 {name}:{function}:{line} 必须指向真正的调用方。
+
+    代理是修 exc_info 时引入的，但它多包了一层栈 —— 不加 depth 修正，
+    全仓每一条日志都会署成 "app.core.logging_config:_log:165"：栈找回来了，
+    定位能力却没了，等于拿一个可观测性缺陷换另一个。这条是那次回归的现场记录。
+    """
+    records, sink_id = _capture_records()
+    try:
+
+        def the_real_caller():
+            get_logger("app.some.module").warning("归属要看这里")
+
+        the_real_caller()
+    finally:
+        logger.remove(sink_id)
+
+    rec = records[-1]
+    assert rec["function"] == "the_real_caller", (
+        f"调用点被代理吃掉了：function={rec['function']!r} —— 需要 opt(depth=1)"
+    )
+    # {name} 取的是**调用帧所在的模块**，不是 get_logger(__name__) 绑进去的那个值：
+    # bind(name=) 落在 record["extra"] 里，而日志格式读的是 record["name"]。
+    # 生产里两者恰好同值（各处都传 __name__），所以这个差别一直没被发现 —— 这里按
+    # 真实行为断言，顺手记下：那个 bind 对 {name} 不起作用。
+    assert rec["name"] == __name__.split(".")[-1] or rec["name"] == __name__
+    assert str(rec["file"].path).endswith("test_error_observability.py"), "文件也要是测试文件本身"
+
+
+def test_attribution_survives_the_exc_info_path():
+    """带 exc_info 的那条分支同样不能挪走归属（它多了一次 opt 链）。"""
+    records, sink_id = _capture_records()
+    try:
+
+        def another_real_caller():
+            try:
+                raise ValueError("归属与栈都要在")
+            except ValueError as e:
+                get_logger("app.some.module").error(f"失败了: {e}", exc_info=True)
+
+        another_real_caller()
+    finally:
+        logger.remove(sink_id)
+
+    rec = records[-1]
+    assert rec["function"] == "another_real_caller"
+    assert rec["exception"] is not None, "同一行里栈又没了"
+    exc_type, exc_value, _tb = rec["exception"]
+    assert exc_type is ValueError and str(exc_value) == "归属与栈都要在"
+
+
+# ==================== C. 客户端挂断不是服务器故障 ====================
 
 @pytest.mark.asyncio
 async def test_client_disconnect_is_not_reported_as_server_error(captured):
