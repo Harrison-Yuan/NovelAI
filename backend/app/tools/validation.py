@@ -29,7 +29,15 @@ def validate_and_coerce(
     # 1. 必填检查 + 显式默认值
     for p in tool.parameters:
         if p.required and p.name not in arguments:
-            return {}, f"缺少必填参数 '{p.name}'。说明: {p.description[:120]}"
+            # 必须报"实际收到了什么"：模型最常见的两种错法是漏传与**把嵌套对象摊平到
+            # 顶层**（`{chapter_no, characters...}` 而不是 `{updates: {...}}`）。后者光说
+            # "缺少 updates"是没用的 —— 它以为自己传了。未知参数在下面被静默忽略，
+            # 所以这一行是唯一能把那半件事告诉它的地方。
+            got = "、".join(arguments) if arguments else "一个参数都没有"
+            return {}, (
+                f"缺少必填参数 '{p.name}'（实际收到的参数: {got}）。"
+                f"说明: {p.description[:200]}"
+            )
         if p.name not in arguments and p.default is not None:
             coerced[p.name] = p.default
 

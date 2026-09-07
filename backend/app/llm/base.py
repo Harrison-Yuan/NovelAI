@@ -30,10 +30,18 @@ class Message(BaseModel):
 
 
 class ToolCall(BaseModel):
-    """工具调用"""
+    """工具调用
+
+    `arguments_raw` / `arguments_error` 是一对：解析成功时后者为空，前者只是留个底；
+    解析失败时**绝不能再把 arguments 伪造成 `{}` 就往下走** —— 那样工具只会说
+    "你漏传了必填参数"，而真相可能是参数在半路被截。届时既查不出原因，还会把
+    伪造出来的空参数回写进消息链，让模型下一轮以为真是自己忘了。
+    """
     id: str
     name: str
     arguments: Dict[str, Any]
+    arguments_raw: str = ""
+    arguments_error: str = ""
 
 
 class LLMResponse(BaseModel):

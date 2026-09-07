@@ -250,6 +250,7 @@ class ToolRegistry:
         parameters: Dict,
         *,
         call_id: Optional[str] = None,
+        argument_error: str = "",
     ) -> ToolResult:
         """执行工具，并把这一次调用完整地记进会话事件流。
 
@@ -258,6 +259,10 @@ class ToolRegistry:
                 必须一路带到展示层 —— 同轮多工具是 asyncio.gather 并发执行的
                 （agent_node.py L1123），靠数组位置配对会错。缺省时本方法自己造一个，
                 保证「一条 call 必有一条 result」这个不变式不被破坏。
+            argument_error: LLM 侧参数压根没解析成字典时带进来的文案。非空就不跑工具
+                本体了（`parameters` 那时是伪造出来的空字典，跑下去只会得到一句指向
+                模型身上的"缺少必填参数"），但**派发与结果照旧各记一条** —— 短路的
+                出口也必须留在事实源里，否则那一格在界面上永远停在 running。
 
         轮次坐标（turn / step）**不在这里传**：事件流自己知道现在是第几轮，
         从调用点穿参数过去只会造出第二个来源（详见 event_log.set_round）。
@@ -277,7 +282,11 @@ class ToolRegistry:
 
         token = _current_call_id.set(cid)
         try:
-            result = await self._run_pipeline(tool_name, parameters)
+            if argument_error:
+                logger.warning(f"⚠️ 工具 {tool_name} {argument_error[:200]}")
+                result = fail(argument_error, ErrorCode.INVALID_INPUT)
+            else:
+                result = await self._run_pipeline(tool_name, parameters)
         except Exception as e:  # pragma: no cover - _run_pipeline 内部已兜异常
             logger.error(f"❌ 工具执行异常: {tool_name}, {e}")
             result = fail(str(e), ErrorCode.INTERNAL)

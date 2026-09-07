@@ -89,10 +89,42 @@ def test_string_value_passthrough():
     assert params["text"] == '{"a": 1}'
 
 
+def test_missing_required_names_what_actually_arrived():
+    """化身：缺必填时报错必须说清「实际收到了什么」。
+
+    现场是 `update_story_state` 那句 "缺少必填参数 'updates'"。模型最爱犯的两种错
+    在这里长得一模一样：一种是真漏了，另一种是**把嵌套对象摊平到顶层**
+    （`{chapter_no, characters...}` 而不是 `{updates: {...}}`）—— 而后一种未知参数
+    在下面被静默忽略（向后兼容），于是回给模型的话里一个字都没提到它其实传了东西。
+    它以为自己传了，就照原样再传一遍；界面上则是一圈又一圈的红色。
+    """
+    tool = _make_tool([
+        ToolParameter(name="updates", type=ParameterType.OBJECT,
+                      description="状态变化对象", required=True),
+    ])
+    params, err = validate_and_coerce(tool, {"chapter_no": 5, "characters": []})
+    assert params == {}
+    assert err is not None
+    assert "实际收到的参数" in err, "报错必须带上收到了什么，否则模型分不清漏传与摊平"
+    assert "chapter_no" in err and "characters" in err
+
+
+def test_missing_required_with_nothing_at_all_says_so():
+    """一个参数都没收到时要明说，别留个空括号让人猜。"""
+    tool = _make_tool([
+        ToolParameter(name="updates", type=ParameterType.OBJECT,
+                      description="状态变化对象", required=True),
+    ])
+    _, err = validate_and_coerce(tool, {})
+    assert "一个参数都没有" in err
+
+
 if __name__ == "__main__":
     tests = [
         test_missing_required, test_type_coercion, test_enum_violation,
         test_complex_types, test_unknown_param_dropped, test_string_value_passthrough,
+        test_missing_required_names_what_actually_arrived,
+        test_missing_required_with_nothing_at_all_says_so,
     ]
     for fn in tests:
         fn()

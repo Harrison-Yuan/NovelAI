@@ -9,6 +9,7 @@
 """
 import sys
 import asyncio
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -233,6 +234,81 @@ def test_provider_has_no_cross_call_mutable_state():
         assert not hasattr(cls, "_stream_result"), f"{cls.__name__} 仍暴露 _stream_result"
 
 
+# ═══════════════ 工具参数解析失败：不许伪造成空参数 ═══════════════
+
+def test_truncated_tool_arguments_are_not_forged_into_empty_dict():
+    """参数断在半路时，解析层必须留下"收到多少字符"这句话。
+
+    现场是一条 `update_story_state` 的告警：`缺少必填参数 'updates'`。翻事件流发现
+    那一轮模型并行发了 5 个调用，最后那个的 `arguments` 落成 `{}`，而它 22 秒后自己
+    补发的版本是 3484 字符 —— 于是"模型真发了空对象"与"我们没接住那 3484 字符"
+    在事实源里长得一模一样，事后无从分辨（旧的 `except JSONDecodeError: args = {}`
+    把证据直接抹掉了）。这条测试守的就是那个区别必须留痕。
+    """
+    from app.llm.deepseek import parse_tool_arguments
+
+    raw = '{"updates": {"chapter_no": 5, "characters": [{"name": "季杳"'  # 断在字符串中间
+    args, err = parse_tool_arguments(raw)
+    assert args == {}
+    assert err, "解析失败必须留下文案：静默伪造 {} 时，下游只会回一句「缺少必填参数」"
+    assert f"{len(raw)} 字符" in err
+
+
+def test_empty_arguments_are_a_legal_call_for_no_arg_tools():
+    """空参数是合法的（无参工具就这么调），不许报"解析失败"。
+
+    不区分这两件事的话，`index_status()` 这类工具每次调用都会被记成一次故障。
+    """
+    from app.llm.deepseek import parse_tool_arguments
+
+    for raw in ("", "   ", None):
+        args, err = parse_tool_arguments(raw)
+        assert args == {} and err == ""
+    args, err = parse_tool_arguments("{}")
+    assert args == {} and err == ""
+
+
+def test_registry_short_circuits_argument_error_but_still_records_both_events():
+    """参数坏在解析层：不进工具本体，但 call / result 两条事件照记。
+
+    后半句才是重点 —— 短路一旦绕开埋点，那一格在界面上就永远停在 running，
+    而"派发即记录、任何出口都记结果"正是这套事件流立起来的不变式。
+    """
+    from app.tools.base import Tool
+    from app.tools.registry import get_tool_registry
+
+    ran = []
+
+    async def _body(**kwargs):
+        ran.append(kwargs)
+        raise AssertionError("参数解析失败时根本不该走到工具本体")
+
+    registry = get_tool_registry()
+    name = "_probe_arg_error"
+    registry._tools[name] = Tool(name=name, description="测短路", function=_body, parameters=[])
+    err_text = "参数 JSON 解析失败：收到 3484 字符"
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events" / "sess_argerr.jsonl"
+            log = SessionEventLog(path, "sess_argerr")
+            set_current_event_log(log)
+            try:
+                result = asyncio.run(registry.execute(
+                    name, {}, call_id="call_04_probe", argument_error=err_text
+                ))
+            finally:
+                set_current_event_log(None)
+            events = [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    finally:
+        registry._tools.pop(name, None)  # 合成工具留在单例里会污染后面的用例
+
+    assert ran == [], "参数没解析成功就把空字典喂进本体，等于让工具替解析层撒谎"
+    assert not result.success and err_text in (result.error or "")
+    assert [e["type"] for e in events] == ["tool/call", "tool/result"], "短路的出口也必须成对"
+    assert {e["data"]["call_id"] for e in events} == {"call_04_probe"}
+
+
 if __name__ == "__main__":
     tests = [
         test_register_and_get_provider_class,
@@ -246,6 +322,9 @@ if __name__ == "__main__":
         test_new_provider_registers_and_usable,
         test_stream_results_isolated_per_call,
         test_provider_has_no_cross_call_mutable_state,
+        test_truncated_tool_arguments_are_not_forged_into_empty_dict,
+        test_empty_arguments_are_a_legal_call_for_no_arg_tools,
+        test_registry_short_circuits_argument_error_but_still_records_both_events,
     ]
     for fn in tests:
         fn()

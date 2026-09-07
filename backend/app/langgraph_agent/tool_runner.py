@@ -44,6 +44,7 @@ async def execute_tool(
     arguments: dict,
     on_result=None,
     call_id: Optional[str] = None,
+    argument_error: str = "",
 ) -> str:
     """执行工具并返回格式化结果
 
@@ -60,13 +61,17 @@ async def execute_tool(
             于是"通知前端/质量审计"整块静默跳过：AI 说建好了，作者看不见。
             让工具自己声明效果，比让编排层猜它改了什么可靠。
         call_id: 模型铸造的 tool_call id，原样带到事件流（配对靠它不靠位置）。
+        argument_error: 参数压根没解析成字典时的文案（见 ToolCall.arguments_error）。
+            非空则不进工具本体，但 call/result 两条事件照记。
     """
     from app.tools.registry import get_tool_registry
 
     registry = get_tool_registry()
 
     try:
-        result = await registry.execute(tool_name, arguments, call_id=call_id)
+        result = await registry.execute(
+            tool_name, arguments, call_id=call_id, argument_error=argument_error
+        )
 
         # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
         if not result.success:

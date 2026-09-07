@@ -283,7 +283,7 @@ def _record_assistant_answer(
 
 
 async def _execute_tool(
-    tool_name: str, arguments: dict, on_result=None, call_id=None
+    tool_name: str, arguments: dict, on_result=None, call_id=None, argument_error=""
 ) -> str:
     """执行工具并返回格式化结果
 
@@ -293,10 +293,14 @@ async def _execute_tool(
     on_result 透传给 tool_runner：拿回结构化工具结果（见其 docstring）。
     call_id 透传：模型铸造的 tool_call id 要一路带到事件流，同轮并发调用的
     call/result 配对靠它，不靠数组下标。
+    argument_error 透传：参数没解析成字典时（多半是流里被截），不进工具本体，
+    直接把解析层的诊断回给模型 —— 让它看见"收到 3484 字符"，而不是一句"你漏传了"。
     """
     from app.langgraph_agent.tool_runner import execute_tool as _run
 
-    return await _run(tool_name, arguments, on_result, call_id=call_id)
+    return await _run(
+        tool_name, arguments, on_result, call_id=call_id, argument_error=argument_error
+    )
 
 
 # ═══════════════════════════════════════════════════════════
@@ -1143,7 +1147,13 @@ async def agent_node(state: AgentState, runtime,
                 # task_done 不进消息链（无配对 tool 消息，避免孤儿 tool_call）
                 if tc.name == "task_done":
                     continue
-                args_str = json.dumps(tc.arguments, ensure_ascii=False)
+                # 参数解析失败时**回放原文**，不回放伪造出来的 `{}`：这条消息是模型
+                # 下一轮唯一的记忆，写 `{}` 等于告诉它"你刚才确实什么都没传"。
+                args_str = (
+                    tc.arguments_raw
+                    if getattr(tc, "arguments_error", "") and tc.arguments_raw
+                    else json.dumps(tc.arguments, ensure_ascii=False)
+                )
                 tool_calls_for_api.append({
                     "id": tc.id,
                     "type": "function",
@@ -1164,9 +1174,14 @@ async def agent_node(state: AgentState, runtime,
                 event_log.record_attempt(assistant_content, reasoning_content)
 
             # 🔥 2026 最短路径：同轮工具并行执行（asyncio.gather 减少总延迟）
-            parallel_tasks = []  # (index, tool_name, tool_args, tc_id)
+            parallel_tasks = []  # (index, tool_name, tool_args, tc_id, arguments_error)
             for i, tc in enumerate(response.tool_calls):
-                parallel_tasks.append((i, tc.name, tc.arguments, tc.id))
+                # getattr 而非直接取：response 也允许是鸭子类型的假响应（测试与子代理
+                # 用的 SimpleNamespace 只带它们要喂的那几个字段）。缺这个字段就是
+                # "没有解析故障"，不是"字段还没加上"，所以缺省取空串是对的。
+                parallel_tasks.append(
+                    (i, tc.name, tc.arguments, tc.id, getattr(tc, "arguments_error", ""))
+                )
 
             if parallel_tasks:
                 # 🔥 取消检查：取消后不再执行工具（避免残留副作用）
@@ -1194,8 +1209,9 @@ async def agent_node(state: AgentState, runtime,
                             tcid, dict(r.data or {})
                         ),
                         call_id=tc_id,
+                        argument_error=arg_err,
                     )
-                    for _, name, args, tc_id in parallel_tasks
+                    for _, name, args, tc_id, arg_err in parallel_tasks
                 ], return_exceptions=True)
 
                 # 🔥 本轮工具结果之后的注入消息（反思/警告）统一收集，全部 tool 响应
@@ -1209,7 +1225,11 @@ async def agent_node(state: AgentState, runtime,
                 round_had_progress = False
 
                 # 按序处理结果（推 log + 追加到 messages）
-                for (idx, tool_name, tool_args, tc_id), result in zip(parallel_tasks, results):
+                # ⚠️ 元组几宽就得解包几个：1177 那行加字段时这里必须跟着改，
+                # 否则 ValueError 会把整轮工具判成异常，界面上是一圈红色而原因藏在日志里。
+                for (idx, tool_name, tool_args, tc_id, _arg_err), result in zip(
+                    parallel_tasks, results
+                ):
                     if isinstance(result, Exception):
                         result_text = f"工具执行异常: {result}"
                     else:

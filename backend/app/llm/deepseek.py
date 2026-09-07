@@ -20,6 +20,31 @@ import json
 logger = get_logger(__name__)
 
 
+def parse_tool_arguments(raw: str) -> tuple:
+    """工具参数 JSON -> (参数字典, 解析失败文案)。
+
+    解析失败时不能只把参数伪造成 `{}` 就往下走：工具那边只会回一句"缺少必填参数"，
+    而真相可能是参数在半路被截。到那一步，"模型真发了空对象"与"我们没接住 3.4KB 的
+    JSON"在事件流里长得一模一样，事后无从分辨；而伪造出来的空参数还会被回写进消息链，
+    让模型下一轮认定是自己忘了传。
+
+    空字符串单独处理：无参工具本来就发 `{}`/空，那是合法调用，不该报解析错误。
+    """
+    text = raw or ""
+    if not text.strip():
+        return {}, ""
+    try:
+        return json.loads(text), ""
+    except json.JSONDecodeError as e:
+        tail = text[-60:].replace("\n", "\\n")
+        head = text[:40].replace("\n", "\\n")
+        return {}, (
+            f"参数 JSON 解析失败：收到 {len(text)} 字符（开头 `{head}`，末尾 `{tail}`），"
+            f"解析器停在第 {e.colno} 列（{e.msg}）。"
+            "若不是你漏传参数，就是这份内容太长在传输中断了——请拆成多次更小的调用，别在一次调用里塞整本书。"
+        )
+
+
 class DeepSeekProvider(LLMProvider):
     """DeepSeek LLM 提供商"""
 
@@ -215,15 +240,18 @@ class DeepSeekProvider(LLMProvider):
         if "tool_calls" in message and message["tool_calls"]:
             tool_calls = []
             for tc in message["tool_calls"]:
-                try:
-                    args = json.loads(tc["function"]["arguments"])
-                except json.JSONDecodeError:
-                    args = {}
-                
+                raw = tc["function"].get("arguments", "") or ""
+                args, arg_err = parse_tool_arguments(raw)
+                if arg_err:
+                    logger.warning(
+                        f"⚠️ 工具 {tc['function']['name']} 参数解析失败: {arg_err[:200]}"
+                    )
                 tool_calls.append(ToolCall(
                     id=tc["id"],
                     name=tc["function"]["name"],
-                    arguments=args
+                    arguments=args,
+                    arguments_raw=raw,
+                    arguments_error=arg_err,
                 ))
             logger.info(f"🔧 LLM 请求调用 {len(tool_calls)} 个工具: {[tc.name for tc in tool_calls]}")
 
@@ -280,6 +308,7 @@ class DeepSeekProvider(LLMProvider):
         accumulated_content = ""
         accumulated_reasoning = ""
         finish_reason = None
+        bad_chunks = 0  # 流里解析不动的帧数（跳过了也得留个声音）
         # 流式最后一帧的 usage（stream_options.include_usage 已开启，服务端会回传）
         stream_usage: Optional[Dict[str, Any]] = None
 
@@ -375,19 +404,30 @@ class DeepSeekProvider(LLMProvider):
                         yield "#content" + text
 
                 except json.JSONDecodeError:
+                    # 单帧解析不动只能跳过（SSE 里混着心跳/非 JSON 注释行），
+                    # 但跳过了就必须留声音：参数正好断在这一帧时，下游只会看到一个
+                    # 空参数对象，没有这一行就永远查不到是哪儿掉的。
+                    bad_chunks += 1
                     continue
         finally:
             await response.aclose()
             await client.aclose()
 
+        if bad_chunks:
+            logger.warning(
+                f"⚠️ 流式响应中有 {bad_chunks} 帧无法解析（已跳过）。"
+                f"若本轮工具参数出现缺失/截断，元凶多半就在这些帧里。"
+            )
+
         parsed_tool_calls = []
         for tc in sorted(tool_call_buf.values(), key=lambda x: x.get("id", "")):
-            try:
-                args = json.loads(tc.get("arguments", "{}"))
-            except json.JSONDecodeError:
-                args = {}
+            raw = tc.get("arguments", "") or ""
+            args, arg_err = parse_tool_arguments(raw)
+            if arg_err:
+                logger.warning(f"⚠️ 工具 {tc.get('name')} 参数解析失败: {arg_err[:200]}")
             parsed_tool_calls.append(ToolCall(
                 id=tc.get("id", ""), name=tc.get("name", ""), arguments=args,
+                arguments_raw=raw, arguments_error=arg_err,
             ))
 
         # 🔥 降级恢复：DeepSeek 有时不在 structured tool_calls 中返回，
