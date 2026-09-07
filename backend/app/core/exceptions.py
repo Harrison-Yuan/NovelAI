@@ -154,11 +154,12 @@ async def http_exception_handler(request: Request, exc: Union[HTTPException, Sta
         if status_code == 401:
             logger.error(f"🔵 HTTP 401使用默认消息: has_detail={hasattr(exc, 'detail')}, detail_value={getattr(exc, 'detail', None)}, exc_type={type(exc)}")
     
-    # 记录错误日志
+    # 记录错误日志（带上方法与路径，否则 404 只留下 "Not Found" 无法定位调用方）
+    location = f"{request.method} {request.url.path}"
     if status_code >= 500:
-        logger.error(f"HTTP {status_code}错误: {message}")
+        logger.error(f"HTTP {status_code}错误 [{location}]: {message}")
     else:
-        logger.warning(f"HTTP {status_code}错误: {message}")
+        logger.warning(f"HTTP {status_code}错误 [{location}]: {message}")
     
     # 确保返回的是dict而不是JSONResponse对象
     response_content = {
