@@ -4,8 +4,8 @@
  */
 import type { ApiResponse, ErrorResponse } from '@/types/api';
 
-// 认证 API 配置（自建认证后端 8888，替代旧 auth-service 8887）
-const authBaseURL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888') + '/api';
+// 认证 API 配置（自建认证后端 18888，替代旧 auth-service 8887）
+const authBaseURL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:18888') + '/api';
 const timeout = 15000;
 
 // 请求配置接口

@@ -3,7 +3,7 @@ import type { TokenResponse, UserInfo, ApiResponse } from '@/types/api';
 
 /**
  * 用户认证相关接口（自建标准 JWT 认证）
- * 所有认证接口调用 backend (8888) 的 /api/auth/*
+ * 所有认证接口调用 backend (18888) 的 /api/auth/*
  */
 
 /**

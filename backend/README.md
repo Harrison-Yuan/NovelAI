@@ -59,20 +59,26 @@ cd backend
 - ✅ 等待所有服务就绪
 - ✅ 执行数据库迁移
 - ✅ 初始化应用模板
-- ✅ **自动检测并清理端口占用（8888）**
+- ✅ **自动检测端口占用（默认 18888）**：占用者是本项目旧进程则清理，是其他项目的进程则报错中止
 - ✅ 启动后端服务（支持热重载）
 
 ### 端口占用处理
 
-如果后端端口（8888）被占用，启动脚本会自动清理。也可以手动清理：
+后端默认监听 **18888**（定义处：`app/core/settings.py` 的 `SERVER_PORT`）。要换端口只需设环境变量，不必改代码：
 
 ```bash
-# 手动清理指定端口
-./kill-port.sh 8888
-
-# 或直接使用命令
-kill -9 $(lsof -ti:8888)
+export AINOVEL_PORT=28888 && ./start-dev.sh
 ```
+
+前端对应地设 `VITE_API_BASE_URL=http://localhost:28888`。
+
+手动清理端口：
+
+```bash
+./kill-port.sh 18888
+```
+
+注意该脚本**只清理本项目（工作目录位于仓库内）的进程**；若端口被其他项目占用会返回退出码 2 并中止启动，不会代杀别人的服务。
 
 ### 数据库配置
 
@@ -205,7 +211,7 @@ source ~/.zshrc  # 或 ~/.bashrc
 
 ```bash
 # 查找占用端口的进程
-lsof -i :8888
+lsof -i :18888
 
 # 杀死进程
 kill -9 <PID>
@@ -230,11 +236,11 @@ uv sync
 
 ## 🌐 API 访问
 
-默认访问地址：http://localhost:8888
+默认访问地址：http://localhost:18888（可用 `AINOVEL_PORT` 覆盖）
 
-- **API 文档**：http://localhost:8888/docs
-- **健康检查**：http://localhost:8888/health
-- **数据库测试**：http://localhost:8888/db-test
+- **API 文档**：http://localhost:18888/docs
+- **健康检查**：http://localhost:18888/health
+- **数据库测试**：http://localhost:18888/db-test
 
 ## MinIO存储服务
 
@@ -264,7 +270,7 @@ uv sync
 docker build -t ainovel-backend .
 
 # 运行容器
-docker run -p 8888:8888 ainovel-backend
+docker run -p 18888:18888 ainovel-backend
 
 # 或使用 docker-compose
 docker-compose up backend

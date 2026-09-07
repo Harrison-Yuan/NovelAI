@@ -34,7 +34,7 @@ export function connectToChatSSE(
   context: Record<string, any>,
   options: ChatSSEOptions
 ): ChatStreamHandle {
-  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:18888'
   // 桌面端 access token 仅存于 zustand store（内存）；localStorage 仅兼容旧版本
   const token =
     useAuthStore.getState().token ||

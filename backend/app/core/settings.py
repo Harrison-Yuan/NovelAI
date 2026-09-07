@@ -156,6 +156,12 @@ VERSION = settings.get("AINOVEL_VERSION", "1.0.0", str)
 DESCRIPTION = settings.get("AINOVEL_DESCRIPTION", "An AI-powered novel creation platform", str)
 API_V1_STR = settings.get("AINOVEL_API_V1_STR", "/api", str)
 
+# 服务端口 —— 全仓唯一定义处，其余地方一律从这里取或用环境变量对齐。
+# 默认 18888：原值 8888 既是 Jupyter 的默认端口，也是本机另一个项目的后端端口，
+# 启动脚本会清理占用进程，撞上了就会把别人的服务挤掉。
+# 落在 49152 以下，避开 macOS 临时端口区间，不会被出站连接随机占用。
+SERVER_PORT = settings.get("AINOVEL_PORT", 18888, int)
+
 # 安全配置（本地 JWT 认证：HS256 对称密钥）
 SECRET_KEY = settings.get("AINOVEL_SECRET_KEY", "dev-secret-key-123", str)
 
@@ -221,7 +227,8 @@ CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", [
     "http://127.0.0.1:5888", 
     "http://localhost:5173", 
     "http://127.0.0.1:5173", 
-    "http://localhost:8888", 
+    f"http://localhost:{SERVER_PORT}", 
+    f"http://127.0.0.1:{SERVER_PORT}", 
     "app://.",
     "file://"
 ], list)

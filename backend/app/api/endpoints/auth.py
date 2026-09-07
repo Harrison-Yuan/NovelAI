@@ -506,5 +506,5 @@ checkSession();
 
 @page_router.get("/device", response_class=HTMLResponse)
 def device_page():
-    """设备授权网页（浏览器打开 localhost:8888/device?user_code=XXXX-XXXX）"""
+    """设备授权网页（浏览器打开 http://localhost:18888/device?user_code=XXXX-XXXX）"""
     return HTMLResponse(content=_DEVICE_PAGE_HTML)

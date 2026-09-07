@@ -10,7 +10,7 @@ from app.core.settings import (
     PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
     CORS_ORIGINS, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, 
     CORS_ALLOW_CREDENTIALS, CORS_EXPOSE_HEADERS,
-    DEBUG, ENV
+    DEBUG, ENV, SERVER_PORT
 )
 
 # 导入数据库模型以确保在启动时加载
@@ -286,7 +286,7 @@ if __name__ == "__main__":
     
     # 解析命令行参数
     host = "127.0.0.1"
-    port = 8888
+    port = SERVER_PORT  # AINOVEL_PORT 控制的默认端口，见 core/settings.py
     reload = False
     
     # 简单的参数解析

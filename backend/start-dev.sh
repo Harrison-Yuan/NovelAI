@@ -123,6 +123,15 @@ echo ""
 # ============================================
 # 第五步: 启动后端服务
 # ============================================
+# 端口单一来源：AINOVEL_PORT（后端 app/core/settings.py 的 SERVER_PORT 读同一个变量）
+# 优先级：shell 环境变量 > backend/.env 里的 AINOVEL_PORT > 默认 18888
+# 必须在这里解析一遍，否则 --port 会用默认值盖掉 .env 里的设置（表现成 CORS 与实际端口不一致）
+if [ -z "$AINOVEL_PORT" ] && [ -f "$SCRIPT_DIR/.env" ]; then
+    AINOVEL_PORT="$(grep -E '^AINOVEL_PORT=' "$SCRIPT_DIR/.env" | tail -1 | cut -d'=' -f2 | tr -d '[:space:]')"
+fi
+export AINOVEL_PORT="${AINOVEL_PORT:-18888}"
+BACKEND_PORT="$AINOVEL_PORT"
+
 echo -e "${GREEN}╔════════════════════════════════════════════╗${NC}"
 echo -e "${GREEN}║   ✅ 初始化完成！                          ║${NC}"
 echo -e "${GREEN}╚════════════════════════════════════════════╝${NC}"
@@ -131,9 +140,9 @@ echo ""
 echo -e "${BLUE}📊 服务访问地址:${NC}"
 echo ""
 echo -e "${GREEN}  后端服务:${NC}"
-echo "    • API 地址:    http://localhost:8888"
-echo "    • API 文档:    http://localhost:8888/docs"
-echo "    • 健康检查:    http://localhost:8888/health"
+echo "    • API 地址:    http://localhost:${BACKEND_PORT}"
+echo "    • API 文档:    http://localhost:${BACKEND_PORT}/docs"
+echo "    • 健康检查:    http://localhost:${BACKEND_PORT}/health"
 echo -e "${GREEN}  认证服务:${NC}"
 echo "    • API 地址:    http://localhost:8887"
 echo "    • API 文档:    http://localhost:8887/docs"
@@ -147,23 +156,20 @@ echo -e "${BLUE}═════════════════════�
 echo ""
 
 # ============================================
-# 端口清理（自动，失败不阻断启动）
+# 端口清理（只清本项目自己的进程；被外部项目占用则中止启动）
 # ============================================
-BACKEND_PORT=8888
 KILL_PORT_SCRIPT="$(dirname "$0")/kill-port.sh"
 
 if [ -f "$KILL_PORT_SCRIPT" ]; then
-  # 使用专用脚本清理（失败会警告但不 exit）
-  "$KILL_PORT_SCRIPT" ${BACKEND_PORT} || true
+  # kill-port.sh 退出码 2 = 端口被其他项目占用，此时绝不代杀别人进程，直接中止
+  "$KILL_PORT_SCRIPT" "$BACKEND_PORT"
   echo ""
 else
-  # 内联清理（脚本不存在时的兜底）
-  PIDS=$(lsof -ti:${BACKEND_PORT} 2>/dev/null || true)
-  if [ -n "$PIDS" ]; then
-    echo -e "${YELLOW}⚠️  端口 ${BACKEND_PORT} 被占用，正在自动清理...${NC}"
-    kill -9 $PIDS 2>/dev/null || true
-    sleep 1
-    echo -e "${GREEN}✅ 已尝试清理端口${NC}"
+  # 兜底：脚本缺失时只做检查，不清理
+  if lsof -i :${BACKEND_PORT} >/dev/null 2>&1; then
+    echo -e "${RED}❌ 端口 ${BACKEND_PORT} 已被占用（未找到 kill-port.sh，不做自动清理）${NC}"
+    echo -e "${YELLOW}   请手动停掉占用进程，或换端口：export AINOVEL_PORT=<新端口>${NC}"
+    exit 1
   fi
   echo ""
 fi

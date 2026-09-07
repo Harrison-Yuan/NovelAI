@@ -22,7 +22,7 @@ const threadsEnv = {
 class BackendManager {
   constructor() {
     this.process = null;
-    this.port = 8888;
+    this.port = Number(process.env.AINOVEL_PORT || 18888);
     this.isReady = false;
   }
 

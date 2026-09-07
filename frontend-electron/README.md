@@ -36,7 +36,7 @@ cp env.example .env
 编辑 `.env` 文件配置后端 API 地址：
 
 ```env
-VITE_API_BASE_URL=http://localhost:8888
+VITE_API_BASE_URL=http://localhost:18888
 ```
 
 ### 开发模式
@@ -60,7 +60,7 @@ npm run dev
 cd ../backend
 ./start-dev.sh
 # 或
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8888
+uv run uvicorn app.main:app --host 127.0.0.1 --port 18888
 ```
 
 **如果需要 Electron 自动启动后端**（不推荐）：
@@ -269,7 +269,7 @@ lsof -i :5173
 检查后端服务是否运行：
 
 ```bash
-curl http://localhost:8888/health
+curl http://localhost:18888/health
 ```
 
 ### 3. 编辑器不显示
@@ -339,7 +339,7 @@ npm run build:electron
 // 实时协作编辑
 import { io } from 'socket.io-client'
 
-const socket = io('ws://localhost:8888')
+const socket = io('ws://localhost:18888')
 socket.on('content-update', (data) => {
   // 处理实时更新
 })

@@ -38,12 +38,12 @@ RUN groupadd --gid 1000 app \
     && chown -R app:app /app
 USER app
 
-# 暴露端口（项目约定后端端口 8888）
-EXPOSE 8888
+# 暴露端口（项目约定后端端口 18888，与 app/core/settings.py 的 SERVER_PORT 一致）
+EXPOSE 18888
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8888/health || exit 1
+    CMD curl -f http://localhost:18888/health || exit 1
 
 # 启动命令（--no-sync：依赖已在镜像中安装，跳过启动时的同步/构建）
-CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8888"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "18888"]

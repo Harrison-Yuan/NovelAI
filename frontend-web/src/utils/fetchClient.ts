@@ -1,7 +1,7 @@
 import type { ApiResponse, ErrorResponse } from '@/types/api';
 
-// 基础配置（自建后端 8888）
-const baseURL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888') + '/api';
+// 基础配置（自建后端 18888）
+const baseURL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:18888') + '/api';
 const timeout = 15000;
 
 // 请求配置接口

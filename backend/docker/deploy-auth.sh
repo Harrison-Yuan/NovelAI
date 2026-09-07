@@ -20,7 +20,7 @@ cd "$SCRIPT_DIR"
 
 ENV_FILE=".env.auth"
 COMPOSE_FILE="docker-compose.auth.yml"
-BACKEND_PORT="$(grep -E '^BACKEND_PORT=' .env.auth.example 2>/dev/null | cut -d'=' -f2 || echo 8888)"
+BACKEND_PORT="$(grep -E '^BACKEND_PORT=' .env.auth.example 2>/dev/null | cut -d'=' -f2 || echo 18888)"
 
 # macOS/Linux sed 原地编辑兼容
 if [[ "$(uname)" == "Darwin" ]]; then

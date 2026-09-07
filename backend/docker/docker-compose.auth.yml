@@ -7,8 +7,8 @@
 #   2. docker compose --env-file .env.auth -f docker-compose.auth.yml up -d --build
 #
 # 部署后：
-#   - Caddy 自动反代 ${AUTH_DOMAIN} → backend:8888，并自动申请/续期 HTTPS 证书
-#   - backend 仅监听 127.0.0.1:8888（对外只暴露 Caddy 的 80/443）
+#   - Caddy 自动反代 ${AUTH_DOMAIN} → backend:18888，并自动申请/续期 HTTPS 证书
+#   - backend 仅监听 127.0.0.1:${BACKEND_PORT}（对外只暴露 Caddy 的 80/443）
 # ============================================
 
 services:
@@ -78,14 +78,14 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8888}:8888"
+      - "127.0.0.1:${BACKEND_PORT:-18888}:18888"
     depends_on:
       postgres:
         condition: service_healthy
     networks:
       - ainovel-auth-network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8888/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:18888/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -96,7 +96,7 @@ services:
         max-size: ${LOG_MAX_SIZE:-20m}
         max-file: ${LOG_MAX_FILE:-5}
 
-  # Caddy 反向代理（自动 HTTPS 证书，auth.cosvast.com → backend:8888）
+  # Caddy 反向代理（自动 HTTPS 证书，auth.cosvast.com → backend:18888）
   caddy:
     image: caddy:2-alpine
     container_name: ${CADDY_CONTAINER_NAME:-ainovel-auth-caddy}

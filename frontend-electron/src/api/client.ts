@@ -4,7 +4,7 @@ import { handleApiError } from '@/api/error-handler'
 import { useAuthStore } from '@/stores/auth.store'
 
 // API 配置
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8888'
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:18888'
 
 // 创建 axios 实例
 export const apiClient: AxiosInstance = axios.create({

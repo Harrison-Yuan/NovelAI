@@ -2,7 +2,7 @@ import authClient from './auth-client'
 
 /**
  * 统一的用户认证 API（自建标准 JWT 认证）
- * 所有认证接口直接调用 backend（8888）的 /api/auth/*
+ * 所有认证接口直接调用 backend（18888）的 /api/auth/*
  */
 
 export interface AuthUser {
