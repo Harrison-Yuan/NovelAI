@@ -5,9 +5,10 @@
 chapter_no ⇒ ChapterIndex 扫到就跳过 ⇒ 这一篇在章节列表、检索、L1、图谱里全都不存在，
 而 write_file 当场回报"写入成功"。3299 字正文在盘上躺了两天，没有任何一处代码觉得不对。
 
-闸门的两条规则各堵一类静默失效（第 2 类是这次顺带发现的同族问题）：
+闸门的三条规则各堵一类静默失效（第 3 类是 2026-09-07 的孪生事故）：
     1. 名字像章节却认不出编号 → 拒写
     2. 凭空写一个未登记的编号 → 拒写（自己数号还会撞上已有章节，把别人的正文整篇覆盖）
+    3. 给已登记的编号另开第二个文件 → 拒写（一个编号两处正文，被读到的未必是你写的那份）
 新建一律走 create_chapter：编号、文件名投影、显示顺序这三件事本来就不归写入方算。
 """
 
@@ -90,6 +91,37 @@ def test_write_file_refuses_name_without_digits(project):
 
     assert not r.success
     assert not (project / "chapters" / "chapter_notes.md").exists()
+
+
+def test_write_file_refuses_second_file_for_a_registered_number(project):
+    """规则 3：编号合法且已登记，但正文在**另一个文件**里 —— 一样拒。
+
+    这是 2026-09-07 的事故本体：agent 猜裸名 `edit_file chapters/chapter_00002.md`
+    报"文件不存在"（edit 要求文件先存在），glob 学到真名之后它改用 `write_file` 写同一个
+    裸名 —— write 不要求先存在，而旧闸门只拦"未登记的编号"，2 是登记过的，于是放行，
+    凭空多出第二个文件。之后索引按文件名排序先到先得（`.` 排在 `_` 前），**手写那份赢**，
+    `create_chapter` 发号写出来的正主反倒对全系统隐身；再往后编辑器保存也落进了错的那份，
+    两篇正文就此分叉。闸门在这里拦下，比任何"事后认出孪生"都便宜。
+    """
+    r = write("chapters/chapter_00001.md", "# 开局\n\n模型按编号拼出来的第二份")
+
+    assert not r.success
+    assert "chapter_00001_开局.md" in r.error, "报错必须给出真名，否则模型只会再猜第三种拼法"
+    assert not (project / "chapters" / "chapter_00001.md").exists(), "一个字都不许落盘"
+    # 正主原封不动
+    assert (project / "chapters" / "chapter_00001_开局.md").read_text(
+        encoding="utf-8"
+    ) == render("开局", "他推开门，走进雨里。")
+
+
+def test_writing_the_real_file_is_still_allowed(project):
+    """规则 3 不许顺手把正路堵死：往真名那份写，照常成功。"""
+    r = write("chapters/chapter_00001_开局.md", "# 开局\n\n换了正文")
+
+    assert r.success
+    assert "换了正文" in (project / "chapters" / "chapter_00001_开局.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_edit_file_refuses_existing_orphan(project):

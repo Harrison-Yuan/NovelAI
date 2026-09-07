@@ -184,6 +184,30 @@ def test_duplicate_number_is_reported_not_arbitrarily_picked(tmp_path):
     assert sorted(problems["conflicts"][1]) == ["chapter_00001_副本.md", "chapter_00001_开局.md"]
 
 
+def test_twin_with_illegal_projection_does_not_win_the_number(tmp_path):
+    """撞号时赢家由标题投影判，不按文件名字典序 —— 事故本体。
+
+    现场：agent 猜裸名 `edit_file chapters/chapter_00002.md` 被拒（"文件不存在"），
+    glob 学到真名之后**改用 `write_file` 写同一个裸名** —— write 不要求文件先存在，
+    于是盘上凭空多出 `chapter_00002.md`，与 `chapter_00002_清场夜.md` 同属编号 2。
+    旧索引先到先得，而 `.`(0x2E) 恰好排在 `_`(0x5F) 之前 ⇒ **手写那份永远赢**：
+    作者与所有读路径看到的都是它，`create_chapter` 发号写出来的那份反而对全系统隐身，
+    而界面上没有一处异常。14:02 那次编辑器保存也落在了裸名那份上，两份就此分叉。
+    """
+    make_chapter(tmp_path, 2, "清场夜", body="正主：create_chapter 写的那一份")
+    twin = tmp_path / "chapters" / "chapter_00002.md"
+    twin.write_text(render("清场夜", "孪生：模型按编号拼出来的那一份"), encoding="utf-8")
+
+    idx = ChapterIndex(tmp_path)
+    entry = idx.by_no(2)
+    assert entry.path.name == "chapter_00002_清场夜.md", (
+        "认错了那份：作者改的就不是 create_chapter 发出去的那一篇，"
+        "L1、版本目录、检索全在正主身上，界面却显示孪生"
+    )
+    # 冲突仍然必须报出来：赢家是"先挑一份能读的"，不是"这事就此了结"
+    assert sorted(idx.problems()["conflicts"][2]) == ["chapter_00002.md", "chapter_00002_清场夜.md"]
+
+
 def test_missing_file_is_ghost_not_silently_unregistered(tmp_path):
     make_chapter(tmp_path, 1, "开局")
     make_chapter(tmp_path, 2, "第二章")

@@ -29,6 +29,21 @@ def _chapter_no_of(resolved: Path) -> Optional[int]:
     return chapter_no_from_path(resolved)
 
 
+def _chapter_twin_path(project_path: Path, resolved: Path, chapter_no: int) -> Optional[Path]:
+    """该编号是否已经被**另一个**文件占着。是就返回那个文件，否返回 None。"""
+    from app.services.chapter.chapter_identity import CHAPTER_FILE_GLOB, CHAPTERS_DIR_NAME
+
+    chapters_dir = project_path / CHAPTERS_DIR_NAME
+    if not chapters_dir.is_dir():
+        return None
+    for p in sorted(chapters_dir.glob(CHAPTER_FILE_GLOB)):
+        if not p.is_file() or p.resolve() == resolved:
+            continue
+        if _chapter_no_of(p) == chapter_no:
+            return p
+    return None
+
+
 def _chapter_write_gate(project_path: Path, resolved: Path, existed: bool) -> Optional[int]:
     """落盘前的章节身份校验：合法返回 chapter_no（非章节文件返回 None），非法抛 ValueError。
 
@@ -37,11 +52,13 @@ def _chapter_write_gate(project_path: Path, resolved: Path, existed: bool) -> Op
     文件却解析不出编号（编号从 1 起），于是它既不在列表、也不在检索/L1/图谱里，
     而工具当场回报"写入成功"。内容 3299 字，静默丢了两天。
 
-    两条规则各自堵一类静默失效：
+    三条规则各堵一类静默失效：
     1. 名字像章节（chapters/chapter_*.md）却解析不出合法编号 → 拒。这类文件写下去就是孤儿。
     2. 凭空写一章未登记的编号 → 拒。编号由 chapters.json 发放，自己数号既会数出 0，
        也会数出与已有章撞号的名称，后者会把别人那一章的正文整篇覆盖掉。
        新建一律走 create_chapter：它发号、按标题投影命名、并把章放到指定顺序位置。
+    3. 给**已登记**的编号另开第二个文件 → 拒。编号合法但门户不对，一样是孪生：
+       一个编号两处正文，写进去的那份未必是读得到的那份（真实事故见下）。
     """
     from app.services.chapter.chapter_identity import (
         MIN_CHAPTER_NO,
@@ -70,6 +87,21 @@ def _chapter_write_gate(project_path: Path, resolved: Path, existed: bool) -> Op
             f"新建一章请用 create_chapter(title, content[, at_order])；"
             f"想改已有章节，先用 index_status / 章节列表拿到 chapter_id 再拼路径。"
         )
+
+    # 规则 3：编号合法、也确实登记过，但这一章的正文在**另一个文件**里。
+    # 真实事故（2026-09-07）：模型猜裸名 edit_file chapters/chapter_00002.md 报"文件不存在"，
+    # glob 学到真名之后却又改用 write_file 写裸名 —— write 不要求文件先存在，于是闸门放行，
+    # 凭空多出第二个文件。索引按编号认章、一个编号只留一份，两份里被读到的是哪份
+    # 全靠文件名排序（`.` 恰好排在 `_` 前面 ⇒ 赢的永远是手写那份）。
+    if not existed:
+        twin = _chapter_twin_path(project_path, resolved, no)
+        if twin is not None:
+            raise ValueError(
+                f"{format_id(no)} 的正文已经在 `{twin.name}` 里了，不能再为同一个编号开第二个文件："
+                f"索引一个编号只认一份，多出来的那份对章节列表、检索、L1、版本全都隐身。"
+                f"要改这一章就往 `{twin.name}` 写（先 glob('chapters/chapter_*.md') 按编号取真名，"
+                f"别拿编号拼文件名）。"
+            )
 
     return no
 

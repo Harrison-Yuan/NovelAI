@@ -146,6 +146,31 @@ class ChapterIndex:
 
     # ==================== 扫描 ====================
 
+    def _title_projection_matches(self, chapter_no: int, path: Path) -> Optional[bool]:
+        """这份文件的文件名是否恰是它自己标题的投影。读不出内容时返回 None（未知）。"""
+        try:
+            title = extract_title(path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        return path.name == display_file_name(chapter_no, title)
+
+    def _settle_conflict(self, chapter_no: int, kept: Path, incoming: Path) -> Tuple[Path, str]:
+        """撞号时定一个赢家，并说清凭什么。
+
+        判据是投影，不是字典序。旧做法是排序后先到先得，而 `.`(0x2E) 恰好排在 `_`(0x5F)
+        前面 —— 于是 `chapter_00002.md` 永远赢过 `chapter_00002_清场夜.md`。带标题投影的
+        那份才是 create_chapter 发号写出来的正主，裸名通常是写入方自己拼路径造出来的孪生：
+        **稳定地挑错那一份**，比随机更糟，因为界面上看不出任何异常。
+        """
+        kept_ok = self._title_projection_matches(chapter_no, kept)
+        if kept_ok is False and self._title_projection_matches(chapter_no, incoming):
+            return incoming, f"它的文件名就是本章标题的投影，而 `{kept.name}` 不是"
+        if kept_ok:
+            return kept, f"`{kept.name}` 与标题投影相符"
+        # 两份都对得上、或都对不上：不猜。留前者保证可复现，把这一编号记进 conflicts
+        # 让 index_status 与作者有机会处置（投影修复会因目标名已占用而拒绝改名）。
+        return kept, "两份分不出高下（都不匹配标题投影，或标题相同）"
+
     def _scan(self) -> Tuple[Dict[int, Path], Dict[int, List[str]], List[str]]:
         """扫描章节目录 -> ({chapter_no: 路径}, {chapter_no: [重复文件名]}, [名字像章节却认不出的文件])
 
@@ -162,7 +187,8 @@ class ChapterIndex:
         if not self.chapters_dir.is_dir():
             return paths, conflicts, unresolved
 
-        # 排序后再扫：撞号时留下的那个必须是确定的，不能取决于文件系统的返回顺序
+        # 排序后再扫：撞号时留下的那个必须可复现，不能取决于文件系统的返回顺序。
+        # 但"可复现"不等于"有依据"——赢家由 _settle_conflict 按标题投影判，见那里。
         for ch_file in sorted(self.chapters_dir.glob(CHAPTER_FILE_GLOB)):
             if not ch_file.is_file():
                 continue
@@ -179,10 +205,15 @@ class ChapterIndex:
                     )
                 continue
             if no in paths:
-                conflicts.setdefault(no, [paths[no].name]).append(ch_file.name)
+                kept = paths[no]
+                winner, reason = self._settle_conflict(no, kept, ch_file)
+                paths[no] = winner
+                loser = ch_file if winner is kept else kept
+                conflicts.setdefault(no, [kept.name]).append(ch_file.name)
                 logger.warning(
-                    f"⚠️ 同一章节编号存在多个文件，只用 {paths[no].name}，"
-                    f"忽略 {ch_file.name}（{format_id(no)}）"
+                    f"⚠️ 同一章节编号存在多个文件（{format_id(no)}）：认 `{winner.name}`，"
+                    f"不认 `{loser.name}`。判据：{reason}。两份正文不同步，请用 index_status "
+                    f"复核后手工处置多余的那份。"
                 )
                 continue
             paths[no] = ch_file
