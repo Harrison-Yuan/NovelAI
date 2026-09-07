@@ -75,11 +75,6 @@ export interface ToolNode {
   count_total?: number | null
   /** 这一格是崩溃恢复时补写的收尾：结果未知，画 lost 不画 failed */
   synthesized?: boolean
-  /**
-   * 这一格"调用↔结果"的配对是**按到达顺序猜的**：事件来自没有 call_id 的旧格式。
-   * 界面必须标出来 —— 同一轮并发调用同一个工具时，结果可能配错人。
-   */
-  legacy_pairing?: boolean
   /** 这一格派生了一个子运行：只有指针。展开看的是子那条 transcript */
   delegation?: DelegationPointer | null
 }

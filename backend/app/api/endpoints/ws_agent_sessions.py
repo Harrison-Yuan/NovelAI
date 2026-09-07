@@ -8,7 +8,6 @@
 """
 from pathlib import Path
 from typing import Any, Dict
-import re
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Request
 
@@ -24,13 +23,15 @@ router = APIRouter()
 
 # ==================== 会话管理端点 ====================
 
-# 会话 ID 白名单：仅允许字母、数字、下划线、点、短横线（防止越出 events 目录）
-_SESSION_ID_RE = re.compile(r"^[\w.\-]{1,128}$")
+# 会话 id 的判据不住在这里：它由 `event_log` 把关（谁把 id 变成路径，谁负责校验），
+# 这里只把它翻译成 HTTP 400。此前本模块自己抄了一份正则，而 `/chat` 那条同样
+# 拿客户端给的 id 拼路径的入口并没有调用它 —— 抄一份判据不等于判据只有一份。
 
 
 def _validate_session_id(session_id: str) -> None:
     """校验会话 ID 合法性（防止越出 events 目录）"""
-    if not _SESSION_ID_RE.match(session_id):
+    from app.langgraph_agent.event_log import is_valid_session_id
+    if not is_valid_session_id(session_id):
         raise HTTPException(status_code=400, detail="非法的 session_id")
 
 
@@ -249,8 +250,6 @@ def _event_summary(event: Dict[str, Any]) -> Dict[str, Any]:
         summary = f"🧠 LLM 请求（{d.get('model', '')}）"
     elif t == EventType.LLM_RESPONSE:
         summary = f"🧠 LLM 响应（{d.get('finish_reason', '')}）"
-    elif t in (EventType.STEP_START, EventType.STEP_END):
-        summary = f"📐 步骤 {t.split('/')[1]}"
     return {
         "seq": event.get("seq"),
         "ts": event.get("ts"),

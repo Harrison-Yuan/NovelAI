@@ -31,7 +31,9 @@ export function ChatPanel() {
   const {
     currentInput,
     setCurrentInput,
-    createSession,
+    startNewSession,
+    adoptSession,
+    setCurrentSession,
     currentSessionId,
     selectedModel,
     setSelectedModel,
@@ -65,6 +67,13 @@ export function ChatPanel() {
         description: error.message || '发送消息失败',
         variant: 'destructive',
       })
+    },
+    // 后端给新会话发的号到了。这里必须同时把"已经读过谁"那格填上：
+    // 不填的话下面那个读投影的 useEffect 会因为"会话号变了"去 GET 一次，
+    // 而那次 GET 会把正在跑的这条流标成已完成 —— 过程就此停更。
+    onSessionAdopted: (sessionId) => {
+      lastLoadedSessionRef.current = sessionId
+      adoptSession(sessionId)
     },
   })
 
@@ -110,43 +119,40 @@ export function ChatPanel() {
     open(currentSessionId)
   }, [currentSessionId, open])
 
-  // 初始化会话 - 自动加载最后一次会话
+  // 进一个作品时自动接上最后一次会话 —— 每个作品只做一次。
+  //
+  // 它刻意**不**把 currentSessionId 放进依赖：这个 effect 会写它。写成依赖就是
+  // "我改了我自己再看着我自己改"，具体坏法是：用户点「新对话」把号清成 null，
+  // 这个 effect 立刻重新跑一遍又把"最后一次会话"读回来 —— 新会话永远开不出去。
+  // 所以判据取一次性的 ref，读当前值走 getState()（读了不依赖）。
+  const autoLoadedWorkRef = useRef<string | null>(null)
   useEffect(() => {
+    const workId = currentNovel?.id ? String(currentNovel.id) : null
+    if (!workId || autoLoadedWorkRef.current === workId) return
+    autoLoadedWorkRef.current = workId
+
     const initializeSession = async () => {
-      // 如果没有打开项目,不初始化
-      if (!currentNovel?.id) return
-
+      if (useChatStore.getState().currentSessionId) {
+        // 已经有会话（页面刷新恢复的），上面那个 useEffect 已经把投影读进来了
+        return
+      }
       try {
-        // 🔥 如果已经有 currentSessionId（页面刷新恢复），跳过初始化
-        //（上面的 useEffect 已经把那份投影读进来了）
-        if (currentSessionId) {
-          return
-        }
-
-        // 如果没有 currentSessionId，获取最后一次会话
         const response = await getChatSessions()
-        if (response.success && response.data.sessions.length > 0) {
-          // 获取最后一次会话(已按updated_at倒序排列)
-          const lastSession = response.data.sessions[0]
-          console.log('📂 自动加载最后会话:', lastSession.session_id, lastSession.title)
-
-          // 设置为当前会话；投影由上面那个 useEffect 去读
-          const { setCurrentSession } = useChatStore.getState()
-          setCurrentSession(lastSession.session_id)
-        } else {
-          // 如果没有历史会话,创建新会话
-          console.log('🆕 没有历史会话,创建新会话')
-          createSession()
+        const sessions = response.success ? response.data.sessions : []
+        if (sessions.length > 0) {
+          // 已按 updated_at 倒序，第一条就是最近那次
+          console.log('📂 自动加载最后会话:', sessions[0].session_id, sessions[0].title)
+          setCurrentSession(sessions[0].session_id)
         }
+        // 一条会话都没有 → 什么都不做：没有会话就是"新对话"的本来形状，
+        // 不需要凭空造一个号来表达它。
       } catch (error) {
         console.error('初始化会话失败:', error)
-        // 出错时创建新会话
-        createSession()
       }
     }
 
-    initializeSession()
-  }, [currentNovel?.id, currentSessionId, createSession])
+    void initializeSession()
+  }, [currentNovel?.id, setCurrentSession])
 
   // 自动调整 textarea 高度
   useEffect(() => {
@@ -196,8 +202,9 @@ export function ChatPanel() {
     resetStream()
     // 重置加载标记
     lastLoadedSessionRef.current = null
-    // 创建新会话
-    createSession()
+    // "新对话"= 还没有会话。号等后端发：第一条消息发出去之后，它随第一帧回来，
+    // 由下面的 onSessionAdopted 接住。
+    startNewSession()
   }
 
   const handleSessionChange = async (sessionId: string | null) => {
@@ -399,7 +406,10 @@ export function ChatPanel() {
               <div className="mx-4 rounded-lg border border-amber-300/60 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/25 px-3 py-2 space-y-1">
                 <div className="flex items-center gap-1.5 text-[12px] font-medium text-amber-700 dark:text-amber-400">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  事件流有 {diagnostics.length} 处不完整（下面的过程可能有缺格）
+                  事件流有 {diagnostics.length} 处对不上（下面的过程可能有缺格，或某格配错了对象）
+                  {diagnostics.length > 5 && (
+                    <span className="font-normal opacity-80">只列出最近 5 条</span>
+                  )}
                 </div>
                 {diagnostics.slice(-5).map((d, i) => (
                   <div

@@ -309,66 +309,13 @@ def test_empty_assistant_message_never_becomes_the_answer():
     assert t.answer == "有内容的回答" and t.answer_seq == 2
 
 
-def test_legacy_session_without_call_ids_still_reads_as_one_cell_per_call():
-    """改造前的会话（事件里没有 call_id）也要读得懂，但**不许假装配对可信**。
-
-    盘上真实存在这种会话（实测：两条，最长 48 个工具轮）。它们今天的下场是
-    每个工具轮画两格 —— 一格永远"执行中"（其实结果就在下一条里），
-    再加一格"未配对结果"，并把 48 条 `unpaired_result` 糊满诊断区。
-    定案（§10.6）是"如实显示，不假装能还原"：按到达顺序 + 同名配成一格，
-    整条流只报一次 `legacy_format`，并在那一格上留 `legacy_pairing` 让界面标注。
-    """
-    events = [
-        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
-        _ev(2, EventType.TOOL_CALL, "t2", {
-            "name": "web_search", "arguments": {"query": "A"}}),        # 没有 call_id
-        _ev(3, EventType.TOOL_CALL, "t3", {
-            "name": "read_file", "arguments": {"file_path": "chapters/chapter_00005_雨夜.md"}}),
-        _ev(4, EventType.TOOL_RESULT, "t4", {
-            "name": "web_search", "success": True, "result": "命中 A",
-            "duration_ms": 900.0, "truncated": False, "total_chars": 4}),
-        _ev(5, EventType.TOOL_RESULT, "t5", {
-            "name": "read_file", "success": True, "result": "正文",
-            "duration_ms": 12.0, "truncated": False, "total_chars": 2}),
-        _ev(6, EventType.ASSISTANT_MESSAGE, "t6", {"content": "查完了"}),
-        _ev(7, EventType.TURN_END, "t7", {"status": "completed"}),
-    ]
-    t = fold(events).turns[0]
-
-    tools = _tools(t)
-    assert len(tools) == 2, f"两个工具轮该折成两格，实得 {len(tools)}"
-    assert [n.state for n in tools] == ["ok", "ok"], (
-        f"结果没配上：{[(n.name, n.state) for n in tools]}"
-    )
-    assert all(n.legacy_pairing for n in tools), "猜来的配对必须自带标记，不许冒充可信"
-    # 逐格比内容，不能只比集合：只看"两个结果都在"的话，把结果配错人也测不出来
-    assert [(n.name, n.result) for n in tools] == [
-        ("web_search", "命中 A"), ("read_file", "正文")
-    ], "同名之外还要按到达顺序配，错一个就是另一格的事实"
-
-    diags = [d["kind"] for d in fold(events).diagnostics]
-    assert diags == ["legacy_format"], (
-        f"旧格式该整条流只报一次（报 48 遍会把值得看的诊断淹掉），实得 {diags}"
-    )
-
-
-def test_new_format_session_never_touches_the_legacy_path():
-    """带 call_id 的正常流里，那条按顺序猜的旁路必须一步都不走。
-
-    它是一段"只为读历史而存在"的代码；要是它能悄悄影响新数据，P4 那个
-    "按位置配对必然错"的教训就换个门牌号回来了。
-    """
-    tr = fold(_tool_events())
-    assert tr.diagnostics == (), f"正常流不该冒出诊断：{tr.diagnostics}"
-    assert all(not n.legacy_pairing for n in _tools(tr.turns[0]))
-
-
-def test_legacy_result_with_no_call_left_behind_is_still_reported():
-    """旧格式里真多出来一条结果（没有对应的调用）：仍走孤儿格 + 记一条。"""
+def test_a_result_without_a_call_becomes_its_own_cell():
+    """多出来一条没有对应调用的结果：另立一格并记一条诊断，绝不静默挂靠。"""
     events = [
         _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
         _ev(2, EventType.TOOL_RESULT, "t2", {
-            "name": "grep", "success": True, "result": "?", "total_chars": 1}),
+            "name": "grep", "call_id": "call_solo", "success": True,
+            "result": "?", "total_chars": 1}),
     ]
     tr = fold(events)
     tools = _tools(tr.turns[0])
@@ -377,75 +324,59 @@ def test_legacy_result_with_no_call_left_behind_is_still_reported():
     assert "unpaired_result" in kinds, "无凭据可配的结果不许静默挂靠到别的地方"
 
 
-def test_legacy_pairing_follows_the_tool_name_not_just_the_arrival_order():
-    """旧格式里结果回来的顺序与调用顺序**不同**时，靠工具名找回正确的那一格。
+def test_a_call_without_credentials_shouts_instead_of_being_guessed():
+    """`tool/call` 缺 `call_id` = 生产方的 bug，必须当场喊，且不许猜配。
 
-    这条才是"按顺序猜"真正的难点，也是它值得留一个标记的原因：同一轮里
-    `asyncio.gather` 并发跑 web_search(9s) 与 read_file(0.01s)，先回来的自然是快的
-    那个。纯按到达顺序配会把两段事实互换 —— 互换之后每一格看起来都很正常，
-    这正是最难查的那类错。名字能救回大部分，救不回的（同名并发）由标记兜着说清楚。
+    定案变更（§10.6）：改造前的历史会话已全部删除，`registry.execute` 又保证
+    每条 call 都带号（缺省自己造一个），所以"没有凭据"在新数据里**不该发生**。
+    以前这里有一条"按到达顺序 + 同名猜一个"的旁路，代价是它可以猜错而看不出来
+    （P4 的机理：结果回来的顺序由耗时决定，与调用顺序无关）。
+    现在：这一格照样画（调用确实发生过，藏着等于那段过程没发生），
+    但它永远配不上结果，那条结果另立一格 —— **宁缺勿猜**。
     """
     events = [
         _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
-        _ev(2, EventType.TOOL_CALL, "t2", {"name": "web_search", "arguments": {"query": "A"}}),
-        _ev(3, EventType.TOOL_CALL, "t3", {"name": "read_file", "arguments": {"file_path": "x"}}),
-        _ev(4, EventType.TOOL_RESULT, "t4", {                    # 快的先回来
-            "name": "read_file", "success": True, "result": "正文", "total_chars": 2}),
-        _ev(5, EventType.TOOL_RESULT, "t5", {
-            "name": "web_search", "success": True, "result": "命中 A", "total_chars": 4}),
-    ]
-    tools = _tools(fold(events).turns[0])
-    assert [(n.name, n.result) for n in tools] == [
-        ("web_search", "命中 A"), ("read_file", "正文")
-    ], "结果按到达顺序配给了下一个人 —— 名字才是这里的唯一凭据"
-
-
-def test_a_legacy_call_answers_at_most_one_result():
-    """旧格式的一格调用最多只接一个结果：多出来的那条另立一格并记诊断。
-
-    不这样做的话，第二条结果会**覆盖**第一条，于是"这一轮到底跑了几个工具"
-    从一个可数的事实变成一个看不出来的洞（P13 的病根）。
-    """
-    events = [
-        _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
-        _ev(2, EventType.TOOL_CALL, "t2", {"name": "grep", "arguments": {"pattern": "星纹"}}),
-        _ev(3, EventType.TOOL_RESULT, "t3", {
-            "name": "grep", "success": True, "result": "第一次", "total_chars": 3}),
-        _ev(4, EventType.TOOL_RESULT, "t4", {
-            "name": "grep", "success": True, "result": "第二次", "total_chars": 3}),
+        _ev(2, EventType.TOOL_CALL, "t2", {                    # 缺 call_id
+            "name": "grep", "arguments": {"pattern": "星纹"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {                  # 也缺
+            "name": "grep", "success": True, "result": "3 处", "total_chars": 3}),
     ]
     tr = fold(events)
-    tools = _tools(tr.turns[0])
-    assert len(tools) == 2, f"两个结果该是两格（其中一格没有调用可配），实得 {len(tools)}"
-    assert [n.result for n in tools] == ["第一次", "第二次"], (
-        "第二条结果把第一条覆盖了 —— 少了一次工具调用，而且没人知道"
+    kinds = [d["kind"] for d in tr.diagnostics]
+    assert "missing_call_id" in kinds, f"缺凭据必须喊出来，实得 {kinds}"
+    assert "unpaired_result" in kinds, (
+        "缺凭据的那条结果不许被猜给上面那一格 —— 猜对了也看不出是猜的"
     )
-    assert "unpaired_result" in [d["kind"] for d in tr.diagnostics]
+    tools = _tools(tr.turns[0])
+    assert len(tools) == 2, f"一次调用 + 一条无人认领的结果 = 两格，实得 {len(tools)}"
+    assert [n.state for n in tools] == ["running", "ok"], (
+        f"上面那一格不该被结果改成 ok：它没有凭据，谁也不知道这条结果是它的不是。"
+        f"实得 {[(n.name, n.state, n.result) for n in tools]}"
+    )
 
 
-def test_a_real_call_id_never_gets_answered_by_the_legacy_guesser():
-    """混合流（改造中途写的会话）：带 call_id 的结果**不许**去认领没有 call_id 的调用。
+def test_pairing_uses_call_id_and_nothing_else():
+    """配对只认 call_id：到达顺序、工具名、轮次都不算凭据。
 
-    这条是那条旁路的边界。有了它，"按顺序猜"就被关在旧数据里 ——
-    否则它会变成一个更坏的东西：拿着真凭据的结果假装认得路，把 P4 那类错配
-    重新引进新数据。
+    这条是"删掉猜配旁路"的正面封条。下面这组事件故意排成"看起来该配上"的样子
+    （同名、紧挨着、顺序也顺），真凭据缺失时它们就是配不上。
     """
     events = [
         _ev(1, EventType.TURN_START, "t1", {"turn": 1}),
-        _ev(2, EventType.TOOL_CALL, "t2", {                    # 旧格式的一格
-            "name": "grep", "arguments": {"pattern": "星纹"}}),
-        _ev(3, EventType.TOOL_RESULT, "t3", {                  # 新格式，但 call 不见了
-            "name": "grep", "call_id": "call_zzz", "success": True,
+        _ev(2, EventType.TOOL_CALL, "t2", {
+            "name": "grep", "call_id": "call_a", "arguments": {"pattern": "星纹"}}),
+        _ev(3, EventType.TOOL_RESULT, "t3", {                  # 同号都不给的另一条
+            "name": "grep", "call_id": "call_b", "success": True,
             "result": "3 处", "total_chars": 3}),
     ]
     tr = fold(events)
     tools = _tools(tr.turns[0])
-    assert len(tools) == 2, "那条结果没有凭据可配到这一格上，该另立一格"
-    assert [n.state for n in tools] == ["running", "ok"] or \
-           [n.state for n in tools] == ["lost", "ok"]
+    assert [n.state for n in tools] == ["running", "ok"], (
+        f"call_b 的结果配到了 call_a 那一格上：{[(n.call_id, n.state) for n in tools]}"
+    )
     assert "unpaired_result" in [d["kind"] for d in tr.diagnostics]
-    assert not any(n.state == "ok" and n.result == "3 处" and n.legacy_pairing
-                   for n in tools), "带 call_id 的结果被塞进了旧格式那一格"
+    # 而 `call_a` 那一格永远停在 running —— 它**真的**没等到结果。
+    # turn/end 之后投影会把它翻成 lost，那是另一条路（test_lost_process 那批）测的。
 
 
 def test_goal_card_keeps_its_title_through_a_progress_only_update():

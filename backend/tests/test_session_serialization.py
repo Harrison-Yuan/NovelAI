@@ -242,5 +242,118 @@ def test_token_accounting_is_reclaimed_after_the_turn(monkeypatch):
     )
 
 
+class _RecordingRuntime(_StubRuntime):
+    """记录本轮真正用出去的 session_id（发号的正确性要看这个值本身）"""
+
+    def __init__(self, messages):
+        super().__init__(messages)
+        self.seen = []
+
+    async def run(self, user_input, session_id, context_data, user_id):
+        self.seen.append(session_id)
+        async for msg in super().run(user_input, session_id, context_data, user_id):
+            yield msg
+
+
+class _FakeRequest:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+class _FakeUser:
+    id = "000000"
+
+
+async def _collect(resp):
+    return [m async for m in resp.body_iterator]
+
+
+def _done_frame_session_id(frames):
+    """从 `event: done` 那帧里取回 session_id —— 前端采纳新会话号靠的就是它。"""
+    import json
+    for frame in frames:
+        lines = [ln.strip() for ln in frame.strip().split("\n")]
+        if "event: done" not in lines:
+            continue
+        for ln in lines:
+            if ln.startswith("data: "):
+                return json.loads(ln[6:]).get("session_id")
+    return None
+
+
+def test_a_brand_new_session_gets_its_number_from_the_server(monkeypatch):
+    """没带号 = 后端发号，并且**把发出来的号随流带回去**。
+
+    这条是"新会话必 404"那个 bug 的化身。旧形状是前端自己
+    `session-${Date.now()}` 造号，造完立刻去 `GET /transcript` —— 那个号在磁盘上
+    还不存在，必然 404；而两个窗口同毫秒造出同一个号时，两条对话会写进同一个
+    事件文件（更坏，因为一声不响）。
+    现在号由 `/chat` 发（`event_log.new_session_id` 是全仓唯一的产地），
+    前端从帧里采纳 —— 所以这里必须验两件事：号是后端起的，且它回得来。
+    """
+    from fastapi import HTTPException
+
+    from app.langgraph_agent.event_log import is_valid_session_id
+
+    runtime = _RecordingRuntime([SSE_CONTENT])
+    written = _patch_env(monkeypatch, runtime)
+
+    resp = asyncio.run(wa.chat_with_agent(
+        _FakeRequest({"message": "第一条", "context": {}}), _FakeUser(), None,
+    ))
+    frames = asyncio.run(_collect(resp))
+
+    assert len(runtime.seen) == 1, f"本轮应当跑一次：{runtime.seen}"
+    minted = runtime.seen[0]
+    assert minted and is_valid_session_id(minted), f"后端发的号不合法：{minted!r}"
+    assert _done_frame_session_id(frames) == minted, (
+        "DONE 帧没带上后端发的那个号 —— 前端就没有办法采纳它，"
+        "要么它继续自己造号（回到 404），要么第二轮开成另一条会话"
+    )
+    # 落库与运行用的是同一个号：号错了半格，事件文件就会分成两条
+    assert {sid for sid, _role in written} == {minted}
+
+    # 已经有条会话时，前端把号带回来续用 —— 后端不许另起一个
+    runtime2 = _RecordingRuntime([SSE_CONTENT])
+    _patch_env(monkeypatch, runtime2)
+    asyncio.run(_collect(asyncio.run(wa.chat_with_agent(
+        _FakeRequest({"message": "第二条", "session_id": minted, "context": {}}),
+        _FakeUser(), None,
+    ))))
+    assert runtime2.seen == [minted], "续用时后端又换了一个号：第二条消息开进了新文件"
+
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(wa.chat_with_agent(
+            _FakeRequest({"message": "x", "session_id": "../../etc/passwd"}),
+            _FakeUser(), None,
+        ))
+    assert ei.value.status_code == 400, "客户端给的号必须过白名单，它是文件名"
+
+
+def test_transcript_of_an_unknown_session_is_404_and_not_empty_200(monkeypatch, tmp_path):
+    """`/transcript` 对不存在的会话仍然报 404 —— 这条不许为了修 404 而放宽。
+
+    修法是把"还没有会话"表达成 `null`（前端不再凭空造号），不是把端点改成
+    "查不到就折一份空的给你"：后者会把打错的号、删掉的会话、从没写过的号
+    全画成"这是一条干净的对话"，而"没有过程"与"没有这条会话"是两件事。
+    """
+    from fastapi import HTTPException
+
+    import app.api.endpoints.ws_agent_sessions as ws
+    from app.services.project.project_context import project_context
+
+    monkeypatch.setattr(project_context, "is_project_open", lambda: True)
+    monkeypatch.setattr(project_context, "get_project_path", lambda: str(tmp_path))
+
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(ws.get_session_transcript("sess_never_written", _FakeUser()))
+    assert ei.value.status_code == 404, (
+        "不存在的会话被折成了「空投影」：前端再也分不出「这条没内容」与「没这条会话」"
+    )
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

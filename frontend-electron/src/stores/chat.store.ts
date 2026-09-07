@@ -10,6 +10,11 @@
  *
  * 因此这里不接 persist：唯一需要跨刷新活下来的 `currentSessionId` 也没被持久化过
  * （旧 partialize 只存 workSessions），会话清单由服务端 `/api/project/chat/sessions` 给。
+ *
+ * 会话 id 的**产地也在后端**（`event_log.new_session_id`）：这里曾自己
+ * `session-${Date.now()}` 造号，于是同一毫秒开两个窗口会撞进同一个会话文件，
+ * 而刚造出来的号在磁盘上还不存在，就去看它的投影必然 404。
+ * 前端只在 `null`（还没有会话）与"后端告诉我的那个号"之间切换。
  */
 
 import { create } from 'zustand'
@@ -18,15 +23,17 @@ import { devtools } from 'zustand/middleware'
 export type ModelChoice = 'deepseek' | 'gpt-4o'
 
 interface ChatState {
-  /** 当前会话 id（服务端会话文件的键） */
+  /** 当前会话 id（服务端会话文件的键）；null = 还没有会话（新对话，第一条消息之后才有号） */
   currentSessionId: string | null
   /** 输入框内容 */
   currentInput: string
   /** 本轮请求使用的模型 */
   selectedModel: ModelChoice
 
-  /** 开一条新会话：只发号并切过去，会话文件由后端在第一次收到消息时建 */
-  createSession: () => string
+  /** 开一条新会话：只是"没有会话"，号由后端发（见 `event_log.new_session_id`） */
+  startNewSession: () => void
+  /** 后端在第一帧里带回来的号 —— 前端采纳它，不自己造 */
+  adoptSession: (sessionId: string) => void
   setCurrentSession: (sessionId: string) => void
   setCurrentInput: (input: string) => void
   setSelectedModel: (model: ModelChoice) => void
@@ -39,11 +46,8 @@ export const useChatStore = create<ChatState>()(
       currentInput: '',
       selectedModel: 'deepseek',
 
-      createSession: () => {
-        const sessionId = `session-${Date.now()}`
-        set({ currentSessionId: sessionId })
-        return sessionId
-      },
+      startNewSession: () => set({ currentSessionId: null }),
+      adoptSession: (sessionId) => set({ currentSessionId: sessionId }),
 
       setCurrentSession: (sessionId) => set({ currentSessionId: sessionId }),
       setCurrentInput: (input) => set({ currentInput: input }),

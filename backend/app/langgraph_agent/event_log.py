@@ -26,8 +26,6 @@
 - subagent/spawn             这次调用派生了哪条子会话（同为派发时刻）
 - goal/change                目标变更（fold_goal 派生当前目标）
 - notice                     系统提示（给作者看的话术）
-- step/start, step/end       只读：新的写入方已不存在，但老会话的 jsonl 里有。
-                             常量必须留着 —— 拿掉它，投影读历史会话会满屏假告警。
 
 存储：{project_path}/.novelai/agent/events/{session_id}.jsonl
 """
@@ -35,6 +33,7 @@ from __future__ import annotations
 
 import json
 import contextvars
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -42,6 +41,13 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+
+# 会话 id 白名单：它直接成为文件名，所以判据与 `open_session_event_log` 住在一起
+# （见那里的说明）。`endpoints/ws_agent_sessions.py` 用的是同一份，不再自己抄一条。
+# 必须**以字母数字或下划线开头**：否则 `..` 这种纯点号能过 `[\w.\-]`，
+# 而拼出来的 `...jsonl` 虽然不是越界，却是个没人能解释的文件名。
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_][\w.\-]{0,127}$")
 
 
 # ═══════════════════════════════════════════════════════════
@@ -56,8 +62,6 @@ class EventType:
     TURN_END = "turn/end"
     USER_MESSAGE = "user/message"
     ASSISTANT_MESSAGE = "assistant/message"
-    STEP_START = "step/start"
-    STEP_END = "step/end"
     LLM_REQUEST = "llm/request"
     LLM_RESPONSE = "llm/response"
     TOOL_CALL = "tool/call"
@@ -211,7 +215,7 @@ class SessionEventLog:
     职责：
     - 追加式写入事件（每行一条 JSON，中断不丢失）
     - 顺序号自增（seq），保证回放顺序
-    - 派生视图：conversation / trajectory / token_stats / session_meta
+    - 派生视图：conversation / trajectory / session_meta
     """
 
     def __init__(self, events_file: Path, session_id: str):
@@ -389,13 +393,6 @@ class SessionEventLog:
             data["metadata"] = metadata
         return self.append(etype, data)
 
-    def record_step(self, state: str = "start", round_num: Optional[int] = None) -> int:
-        """记录 Agent 步骤边界"""
-        etype = EventType.STEP_START if state == "start" else EventType.STEP_END
-        if state == "start":
-            self._round = round_num
-        return self.append(etype, {"round": round_num})
-
     def record_llm_request(
         self,
         messages: List[Any],
@@ -521,7 +518,7 @@ class SessionEventLog:
         self,
         tool_name: str,
         arguments: Dict[str, Any],
-        call_id: Optional[str] = None,
+        call_id: str,
         turn: Optional[int] = None,
         step: Optional[int] = None,
     ) -> int:
@@ -557,7 +554,8 @@ class SessionEventLog:
         result: str = "",
         duration_ms: float = 0,
         error: str = "",
-        call_id: Optional[str] = None,
+        *,
+        call_id: str,
         turn: Optional[int] = None,
         step: Optional[int] = None,
         error_code: Optional[str] = None,
@@ -749,9 +747,8 @@ class SessionEventLog:
         if events[-1].get("type") == EventType.TURN_END:
             return []
 
-        # 状态机：追踪 open turn / open step / 未配对 tool call
+        # 状态机：追踪 open turn / 未配对 tool call
         open_turn = False
-        open_step = False
         pending: List[Dict[str, Any]] = []  # 未配对 call（保持入流顺序）
         by_call_id: Dict[str, Dict[str, Any]] = {}
         for e in events:
@@ -761,10 +758,6 @@ class SessionEventLog:
                 open_turn = True
             elif t == EventType.TURN_END:
                 open_turn = False
-            elif t == EventType.STEP_START:
-                open_step = True
-            elif t == EventType.STEP_END:
-                open_step = False
             elif t == EventType.TOOL_CALL:
                 entry = {
                     "name": d.get("name"),
@@ -776,16 +769,15 @@ class SessionEventLog:
                 if entry["call_id"]:
                     by_call_id[entry["call_id"]] = entry
             elif t == EventType.TOOL_RESULT:
-                cid = d.get("call_id")
-                if cid and cid in by_call_id:
-                    victim = by_call_id.pop(cid)
-                else:
-                    # 无 call_id（改造前的旧事件）：按名字配最早那条未配对 call
-                    victim = next(
-                        (p for p in pending if p["name"] == d.get("name")), None
-                    )
-                    if victim is None:
-                        continue
+                # 配对**只认 call_id**。以前这里有一条"没有 call_id 就按名字配最早
+                # 那条"的旁路，那是为改造前的旧会话留的 —— 而旧会话已全部删除，
+                # 生产路径上 `registry.execute` 又保证每条 call 必有 call_id
+                # （缺省自己造一个）。留着这条旁路的代价不是"多几行"，是它可以把
+                # **错的那条**call 判成已配对，于是这一格永远不再被修好。
+                victim = by_call_id.get(d.get("call_id"))
+                if victim is None:
+                    continue
+                by_call_id.pop(d["call_id"])
                 pending.remove(victim)
 
         added: List[int] = []
@@ -799,8 +791,6 @@ class SessionEventLog:
                 step=p["step"],
                 synthesized=True,
             ))
-        if open_step:
-            added.append(self.record_step("end"))
         if open_turn:
             added.append(self.record_turn_end(
                 status="interrupted",
@@ -1046,6 +1036,39 @@ def has_live_writer(session_id: str) -> bool:
         return False
 
 
+def is_valid_session_id(session_id: Any) -> bool:
+    """这个字符串能不能当会话文件名用。
+
+    为什么判据住在**这里**：`session_id` 直接拼成 `events/{session_id}.jsonl`，
+    而这条路径由好几个入口拿到（`/chat`、`/history`、`/transcript`、fork、
+    子运行）。校验住在某个端点里，就等于"哪些入口会记得调用它"是个问题 ——
+    此前 `/chat` 就没调用，而它的 `session_id` 是**客户端随便给的**。
+    谁把 id 变成路径，谁就必须把关：判据与路径在同一模块，漏不掉。
+
+    允许 `.` `_` `-` 与字母数字、且必须以字母数字或下划线**开头**，长度 ≤128。
+    带 `/`、`\\`、绝对路径、纯点号的都被挡掉 —— 挡掉之后拼出来的名字
+    不可能越出 events 目录。
+    """
+    return isinstance(session_id, str) and bool(_SESSION_ID_RE.match(session_id))
+
+
+def new_session_id(user_id: str = "") -> str:
+    """发号。全仓**唯一**给会话起 id 的地方。
+
+    以前这里有两个产地：前端 `session-${Date.now()}`（毫秒时间戳）与后端
+    `session_{uid}_{timestamp()}`。前端那个是真隐患 —— 两个窗口在同一毫秒
+    各开一条会话就会撞进同一个文件，两条对话的过程交错成一谈（这正是 N20
+    那条"挂错粒度的可变状态"的又一副样子）。而它还有个立刻看得见的坏处：
+    前端凭空造完号就去 `GET /transcript`，而后端此刻还没有这个文件 ⇒ 404。
+
+    用 µs 时间戳而不是 uuid：可读（按时间排序、翻目录时看得出先后），
+    而"同一进程内两个窗口同毫秒"的冲突在 µs 粒度上不再可能。
+    """
+    owner = re.sub(r"\W", "", str(user_id or ""))[:16]
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    return f"session_{owner}_{stamp}" if owner else f"session_{stamp}"
+
+
 def open_session_event_log(project_path: Path, session_id: str) -> SessionEventLog:
     """按项目 + 会话打开（或创建）事件流
 
@@ -1061,6 +1084,9 @@ def open_session_event_log(project_path: Path, session_id: str) -> SessionEventL
     所以这里必须区分"崩溃留下的孤儿流"与"还在写的那一份"。
     """
     from app.services.summary.storage_config import StorageConfig
+    if not is_valid_session_id(session_id):
+        # 不抛 HTTPException：这个模块不认识 HTTP。调用方（端点）负责翻译成 400
+        raise ValueError(f"非法的 session_id：{session_id!r}")
     events_dir = StorageConfig.get_project_storage_dir(project_path) / "agent" / "events"
     events_dir.mkdir(parents=True, exist_ok=True)
     log = SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)

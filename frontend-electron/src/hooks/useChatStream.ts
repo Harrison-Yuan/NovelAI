@@ -43,6 +43,9 @@ interface UseChatStreamOptions {
   /** 一轮流结束（正常 DONE）之后的回调，用于刷新外围视图 */
   onStreamEnd?: () => void
   onError?: (error: Error) => void
+  /** 后端发来的会话号第一次现身时告诉外围（新会话的号是后端起的，见 `adopt`）。
+   *  外围据此把"我在看哪条会话"对上号：后续轮次要续用同一个文件。 */
+  onSessionAdopted?: (sessionId: string) => void
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
@@ -127,6 +130,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   }, [])
 
   const handleSSEEvent = useCallback((event: AnySSEEvent) => {
+    // 新会话的号是后端发的：第一条带号的帧到了，这条流归属哪条会话才算确定。
+    // 必须先改归属再算 `inView` —— 反过来的话第一帧会被当成"别人的会话"扔进桶里，
+    // 屏幕上那一格就永远少开头几帧。
+    if (!sessionIdRef.current && event.session_id) {
+      sessionIdRef.current = event.session_id
+      viewedRef.current = event.session_id
+      options.onSessionAdopted?.(event.session_id)
+    }
     // 归属按**帧**判，不按连接判：一条连接上现在流着父与若干子两套补丁
     const sid = event.session_id || sessionIdRef.current
     const inView = sid === viewedRef.current

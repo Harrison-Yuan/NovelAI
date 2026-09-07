@@ -345,7 +345,15 @@ async def chat_with_agent(
         body = await request.json()
         
         user_input = body.get("message", "")
-        session_id = body.get("session_id", f"session_{current_user.id}_{datetime.utcnow().timestamp()}")
+        from app.langgraph_agent.event_log import is_valid_session_id, new_session_id
+        # 省略 / 空 = 开一条新会话，**由这里发号**（全仓唯一的产地）。
+        # 前端曾自己造号：两个窗口同毫秒就会撞进同一个文件，而两条对话的过程
+        # 会交错成一谈；它还会在号刚造出来时就去读投影，而后端此刻没有这个文件。
+        session_id = str(body.get("session_id") or "").strip()
+        if not session_id:
+            session_id = new_session_id(current_user.id)
+        elif not is_valid_session_id(session_id):
+            raise HTTPException(status_code=400, detail="非法的 session_id")
         context_data = body.get("context", {})
         
         if not user_input:

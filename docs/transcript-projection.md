@@ -353,7 +353,10 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
 
 ### 6.1 保留原样
 `session/created` `session/title` `session/end-seed` `turn/start` `turn/end`
-`user/message` `assistant/message` `llm/request` `step/start` `step/end`
+`user/message` `assistant/message` `llm/request`
+
+（`step/start` / `step/end` 原在此列，步 9 起整条删除：新写入方早已不存在，
+而唯一读它们的历史会话也已按作者要求删干净 ⇒ 零读者。见 §10.17。）
 
 `goal/change` **不在此列** —— 它从"记一笔"升级为 `next` 车道主干，见 §6.5。
 
@@ -658,8 +661,10 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | **激活** | ~~`ExecutionStepsViewer`~~ ~~`TaskList`~~ ~~`ResultCard`→`inline_results`~~ ~~`FileReadIndicator`~~ ~~`ProgressBar`~~ —— 规格原设想"把这五个死组件接活"，落地时改成**删掉它们、能力搬进 `AgentTurnCard`**（步 8）：`done` 车道 = `ToolRow` 列表、`next` 车道 = `GoalRow`、`notice` = `NoticeRow`、读了哪些位置 = `node.locations` 那排 chip。`ResultCard`/`inline_results` 与 `ProgressBar` 的"可核对分母"**没有复活**：前者那条结果链后端零写入方（`ResultMaterializer.materialize()` 没人调，见 §10.16），后者需要一个还没有的进度权威 |
 | **不动** | 模型上下文构建路径（§2.3 的结构保证 + §4.4 依赖它成立）；R1 写入方；`goal/change` 写入侧（§6.5：字段与单 active 约束已完备，只接出流）；`trajectory()` 的消费脚本 `analyze_trajectory.py`（§2.4 更正后 `trajectory()` 只改了配对来源，脚本一行未动） |
 
-**不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。旧会话读到时
-投影折成 `diagnostics:"legacy_format"` 并如实显示，不假装能还原。
+**不做向后兼容垫片**：本地 jsonl 无跨版本消费者，历史会话可弃。
+规格原设想"旧会话读到时折成 `diagnostics:"legacy_format"` 并如实显示"，
+**步 9 把这条也一并删了** —— 历史会话已按作者要求清空，那层兼容代码从此零读者；
+而它并不是被动的"如实显示"，它是一条会**主动猜错**的路径（见 §10.6 改判）。
 
 ### 9.1 实现进度（随做随记，含对规格的偏离）
 
@@ -679,6 +684,7 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 | 6 | **派发即指针**：指针从 `tool/result` 搬到新增的一等事件 `subagent/spawn` 上，投影按 `call_id` 归格（挂不上就报 `unattached_delegation`，不静默丢）；为此 `registry` 暴露 `current_call_id` 上下文变量；指针缩成两格（删掉 `state` —— 子的结局只在子自己的 `turn/end` 说一次）；措辞不再预告成败；补两条封条（新增事件类型必须让投影表态 / 工具本体看得见自己的凭据）。**前置修复**：`open_session_event_log` 从此不对"还有活写入方"的会话跑崩溃修复（读一条活会话曾会把它那一轮关掉），前端的视图也据此把"在跑的那条流"与"在看的那会话"分成两个坐标 —— 展开看子的实时投影走的正是这条读路径 | ✅ 见 §10.14 |
 | 7 | **子的进度借父那条流出流**：`AgentRunContext(relay_queue=…)` 让子那份没人读的队列寄到父的 SSE 上；每一帧由 `sse.service.wire_session_id()` 盖上"我是哪条会话"（`push_content`/`push_thought` 那个全仓没人传的 `session_id` 形参删掉）；前端按帧的归属分开装（轮号每条会话各自从 1 计），委派那一格里就地画子正在做的那几格 —— 复用同一个 `TurnBody`，没有第二套节点渲染 | ✅ 见 §10.15 |
 | 8 | **零读者清理 + 可维护性收口**（本文 §2 那些病灶的"剩余利息"）：代码侧 77 个文件改动、整删 48 个（后端 29 / 前端 19，`+496 / −10395` 行）、`chat.store.ts` 从 448 行收到 55 行、四份 `window.electronAPI` 声明收成一份镜像 `preload.js`、SSE 客户端那条不可达的 EventSource 分支删掉、`record_step`/`step/*` 这类"只读常量"与真正的死代码区分开、顺手修四处真 bug | ✅ 见 §10.16 |
+| 9 | **删掉为历史会话留的那一层**：盘上 4 条改造前的会话按作者要求清空 ⇒ `legacy_format` 诊断、`legacy_pairing` 标记、"按到达顺序 + 同名猜配"那条旁路、`record_step` 与 `step/*` 常量全部变成零读者，一起删；`call_id` 从"可缺省"改成**必填**（缺它就不该写得出一条事件）；顺带修掉"新会话必 404"并**把会话号的两个产地收成一个**（见 §10.17） | ✅ 见 §10.17 |
 
 **步 4b 相对规格的五处偏离**（都是把流接起来之后才看见的）：
 
@@ -835,7 +841,11 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    → **已量，见 §10.12**：fold 最快到不需要缓存，ref 外置与 §7.3 快照均决定暂缓；
    体积大头也不是 reasoning（2.1%），而是 `llm/request` 与已删除的过程副本。
 6. **legacy 可见性**：读一条改造前的旧会话，断言 UI 拿到 `diagnostics` 而非空白或异常。
-   → **已做，见 §10.12**：`legacy_format` 一条 + 每格 `legacy_pairing` 标记。
+   → **做过，随后整个删掉了（见 §10.6 改判 / §10.17）**。当时的化身确实是绿的：
+   `legacy_format` 一条 + 每格 `legacy_pairing`。改判不是因为验收没达成，
+   是因为达成之后看清了它达成的东西：一段**会猜错而看不出来**的路径。
+   现在的形状是"缺凭据 ⇒ 当场记 `missing_call_id` + 那一格配不上结果"，
+   而"缺凭据"本身已经被类型挡在写入侧外面（`call_id` 必填）。
 7. **subagent 前瞻性**：用两条手工 jsonl（父+子）断言同一个 `fold()` 出两个
    同型 `Transcript`，父侧引用节点可解析到子 id —— §8 反向验证的自动化版本。
    → **已完成，而且比设想更强**：两侧都不是手工事件。
@@ -868,6 +878,10 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
 样本是盘上真实存在的 4 个会话事件流（`~/.novelai/projects/*/.novelai/agent/events/*.jsonl`），
 其中 3 个是改造前写的（没有 `call_id`、没有 `assistant/attempt`），1 个是改造中途的混合流。
 
+> ⚠️ **这 4 个样本已在步 9 按作者要求删除，本节数字不可重跑。**
+> 留着它们当时的意义正是"这些结论是量出来的不是猜出来的"；现在它们是历史证据。
+> 想复现要先自己攒会话 —— 别把下面这些数字当成随时可核对的东西。
+
 **§10.5 体积 —— 结论：不需要 ref 外置，阈值不拍脑袋定了。**
 
 | 会话 | 字节 | 事件 | 轮 | done 格 | 冷启动 `fold()` |
@@ -891,19 +905,36 @@ Stage 0 已定的血缘契约是「子独立 jsonl + 父侧聚合读」。本架
    剩下第一名 `llm/request` 是模型可见消息链的快照，属于另一件事（调试用），本次不动，
    但它现在是唯一的体积大头，值得在下一轮考虑采样或裁剪。
 
-**§10.6 legacy 可见性 —— 结论：如实显示，不假装能还原。**
+**§10.6 legacy 可见性 —— 原结论「如实显示，不假装能还原」，步 9 改判为「整条删除」。**
 
-改造前的 3 个会话今天（本次修改前）的下场是：每个工具轮画**两格**（一格永远"执行中"，
-其实结果就在下一条事件里；再加一格"未配对结果"），并把 19/48 条 `unpaired_result`
-糊满诊断区。现在的行为：按到达顺序 + 同名配成一格，整条流只报**一次** `legacy_format`
-诊断，且那一格带 `legacy_pairing` 标记，界面写"旧格式"并说明"并发下可能配错人"。
-同名并发是救不回来的（结果回来的顺序由耗时决定，与调用顺序无关），所以标记得留在界面上 ——
-"看不出来是猜的"比"猜错了"更坏。
-四条边界各有测试：新格式绝不走这条旁路、带真 `call_id` 的结果绝不认领旧调用、
-一格调用最多接一个结果（多出来的另立一格并记诊断）、配对按名字而非纯顺序。
+原来做的事：改造前的会话（事件里没有 `call_id`）读到时，按到达顺序 + 同名配成一格，
+整条流只报一次 `legacy_format` 诊断，那一格带 `legacy_pairing` 标记，界面写"旧格式"。
+当时给的道理是"同名并发救不回来，但标记得留在界面上 —— 看不出来是猜的比猜错了更坏"。
+
+改判的理由不是"历史会话没了所以可以删"（那只是允许删，不是应该删），是这条：
+
+**它不是一段被动的兼容代码，它是一段会主动出错的路径。** 一旦流上有格没有凭据，
+它就会把某条结果**指派**给某一格，而指派对了和指派错了在界面上长得一模一样 ——
+差别只在事实归属错了人。删掉之后剩下的形状是"这一格停在 running，那条结果另立一格
+并记 `unpaired_result`"：**看不出谁是谁的两个东西，不该被合成一个看起来完整的东西。**
+这与 §2.4 拆掉 `trajectory()` 那套 `next()+sorted()+<seq` 配对是同一个判断，
+只是这次落到的是刚写完的自己身上。
+
+顺带把病根往上推了一层：`record_tool_call`/`record_tool_result` 的 `call_id`
+从 `Optional[str] = None` 改成**必填**。它以前是可选的，所以"忘了传"不会报错，
+只会让投影退回猜配 —— 那是把一个类型层面的不可能性，降级成了运行时的一段旁路逻辑。
+现在忘传在调用那一刻就 `TypeError`（而 `registry.execute` 本来就保证每条 call 有号，
+缺省自己造一个，见 §10.17）。
+
+`step/start` / `step/end` 与 `record_step` 同批删除：它们留下的唯一理由是
+"老会话的 jsonl 里有，常量拿掉会折成满屏假告警"。老会话清空之后，这个理由消失，
+于是它们和步 8 删掉的那 48 个文件是同一类东西。（步 8 把它们判成"刻意留着"，
+判据当时是对的 —— 变的不是判据，是盘上还有没有老会话。）
 
 **§10.9 车道覆盖 —— 恒等式在全部 4 个真实会话上成立**：`done` 格数 == `tool/result`
 事件数（19/19、48/48、25/25、2/2）。这条不依赖模型汇报任何东西，正是 33.9% 那个数字的解药。
+（那 4 个样本已随步 9 删除，同上；恒等式本身现在有化身守着 ——
+`test_session_serialization.py` 与投影那批测试都在数同一件事。）
 
 **§10.11 基线对照 —— 未做。** 它要"跑一次同类任务"（真实 LLM 调用），量三件事：
 `done` 覆盖 100%、`next` 车道使用率显著高于 12%、提示词那段格式约定的 token 确实省了。
@@ -1139,8 +1170,9 @@ request 那半改成顺序认领（含"两条 request 中间没有 response"的�
 
 **刻意留着三样**（它们看起来像死代码，但不是）
 
-- `record_step` 与 `EventType.STEP_START/STEP_END` 常量、`_SILENT_EVENTS` 里的条目：
-  历史会话的 jsonl 里有 step 事件，拿掉常量，投影读老会话就会把它们折成满屏假告警。
+- ~~`record_step` 与 `EventType.STEP_START/STEP_END` 常量~~ —— **步 9 已删**。
+  当时留它的理由是"老会话的 jsonl 里有 step 事件，拿掉常量就会满屏假告警"，
+  那个理由是活的；变的是前提：老会话按作者要求清空了。
 - `DELEGATION_POINTER_FIELDS`：生产代码不读它，它是**跨语言对账封条**的锚点
   （后端元组 ↔ 前端 `DelegationPointer`，见 §10.13）。
 - `transcript.py` 的 `merge_patch` / `new_state` / `state_to_transcript` / `patch_scalar_fields`：
@@ -1189,6 +1221,67 @@ request 那半改成顺序认领（含"两条 request 中间没有 response"的�
 如实记录）：`chat.store.ts` 收窄、`sse.client.ts` 重写、`window.electronAPI` 收成一份声明，
 改坏了只能靠类型检查与手跑界面发现。`skipLibCheck` 开着，两份 `interface Window`
 里的同名不同型属性**不会报错** —— 那四份 `electronAPI` 声明就是这么各说各话活下来的。
+
+### 10.17 步 9：删掉历史会话那一层，以及顺出来的两件事
+
+作者的要求是"历史会话都删掉，不做兼容"。删完之后有两条不是"少几行"的收获，
+所以单独记一节。
+
+**一、兼容层不是被动的，它是会出错的。** 见 §10.6 改判。落地形状：
+
+| 删掉 | 换上什么 |
+|---|---|
+| `Projector._adopt_legacy_call`（按到达顺序 + 同名猜配） | 只认 `call_id`；缺凭据 ⇒ 记 `missing_call_id`，那一格停在 running，结果另立一格 |
+| `Projector._note_legacy_format` + `legacy_format` 诊断 | 同上（每条缺凭据的事件各记一次 —— 它不再是"整条流都是旧格式"这一件史，而是"这一条事件是坏的"这一件事实） |
+| `ToolNode.legacy_pairing` + 前端类型镜像 + "旧格式"那枚 chip | 无（字段整个消失；跨语言形状对账那条封条会盯住两侧同步） |
+| `record_step` / `EventType.STEP_START/STEP_END` / `_SILENT_EVENTS` 里的条目 / 事件时间线里那两个标签 | 无。缺一个类型不再"由 default 分支兜着"，而是走 `unknown_event_type` —— 现在它真的不会出现了 |
+| 崩溃修复里"没有 call_id 就按名字配最早那条"的旁路 | 只认 `call_id`。留着它的后果是它可以把**错的那条**判成已配对，那一格从此永远不再被修 |
+| `record_tool_call/record_tool_result` 的 `call_id: Optional[str] = None` | `call_id: str` 必填（result 侧收成关键字参数） |
+
+**二、会话号有两个产地，而其中一个是猜的。** 起因是一条用户可见的故障：新建会话提示
+`会话不存在: session-1788742448804`。查下去的形状是——
+
+- 前端 `createSession()` 自己 `session-${Date.now()}` 造号（它不知道后端有没有这个文件，
+  却把"这是后端的主键"这件事替后端决定了）；
+- `ChatPanel` 那个"切会话就读投影"的 effect 对任何号都一样处理，于是刚造出来的号
+  立刻 `GET /transcript` ⇒ 文件不存在 ⇒ 404 ⇒ axios 拦截器 `case 404: toast.error(...)`；
+- 后端 `/chat` 自己也有一条兜底发号 `session_{uid}_{timestamp()}`。**两个产地、两种格式**，
+  而前端那一格式的毫秒粒度在"两个窗口同毫秒各开一条会话"时会让两条对话写进同一个 jsonl。
+
+收口：**号由后端发**（`event_log.new_session_id`，µs 时间戳，全仓唯一产地），
+"新对话"在前端表达成 `currentSessionId = null`，第一帧带回真号时由 `useChatStream`
+采纳并通知外围。`GET /transcript` 对不存在的会话**仍然 404** —— 这不是把端点改成
+"查不到就折一份空的给你"：那样会把打错的号、删掉的会话、从没写过的号全画成
+"这是一条干净的对话"，而"没有过程"与"没有这条会话"是两件事。
+
+**三、顺手把两个客户端可控字符串的口子挡了。** `session_id` 直接拼成
+`events/{session_id}.jsonl`，而校验此前只写在 `ws_agent_sessions.py` 里，
+`/chat` 那条同样拿客户端给的号拼路径的入口**没有调用它**。现在判据住在
+`event_log.is_valid_session_id`（谁把 id 变成路径，谁负责校验），
+`open_session_event_log` 一律挡，端点把它翻译成 400。
+判据要求以字母数字或下划线开头 —— 光有 `[\w.\-]{1,128}` 时 `..` 是能过的。
+
+**化身**
+
+| 验收 | 可执行化身 |
+|---|---|
+| 缺凭据要喊、不许猜 | `test_transcript_projection.py::test_a_call_without_credentials_shouts_instead_of_being_guessed` |
+| 配对只认 call_id | `::test_pairing_uses_call_id_and_nothing_else`（故意排成"看起来该配上"：同名、紧邻、顺序顺） |
+| 号是后端发的、且带得回来 | `test_session_serialization.py::test_a_brand_new_session_gets_its_number_from_the_server`（含续用同一条、非法号 400） |
+| 不存在的会话仍是 404 | `::test_transcript_of_an_unknown_session_is_404_and_not_empty_200` |
+| 忘传 call_id 写不出事件 | `test_event_log.py::test_credentials_are_not_optional_on_tool_events` |
+| 号不能当路径用 | `::test_session_id_cannot_escape_the_events_dir` |
+| 发号不许撞 | `::test_new_session_ids_do_not_collide`（2000 次全不同，且每个都过自己的白名单） |
+| 兼容层不许长回来 | `test_module_imports.py::test_session_back_compat_layer_stays_gone`（含"前端镜像里也不许再提 `legacy_pairing`/`legacy_format`"） |
+| 前端不许自己造号 | `::test_session_id_has_exactly_one_minter_in_the_frontend`（扫 `src/**/*.tsx?`，注释行豁免） |
+
+变异 8 条全杀（`/tmp/mut_compat.py` / `mut_minter.py`）：M1 `/chat` 去掉校验、
+M2 后端不发号、M3 结束帧不盖号、M4 路径拼接处去掉白名单、M5 `call_id` 回到可缺省、
+M6 缺凭据不喊、M7 猜配旁路回来、M8 前端重新自己造号。
+
+一处仍要如实记下：`/chat` 的号是**后端**发的，但采纳链路（`send` 传空号 → 收帧 →
+写回 store → 阻止那个读投影的 effect 在流中途去 GET）只由 `tsc` 与变异夹着，
+没有前端测试设施。手跑一遍"新对话 → 发第一句"才算真的验过。
 
 ### 10.1 本文写作过程中的三次自我纠正（记录以免被后来者当作既定事实重犯）
 

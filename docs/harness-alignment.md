@@ -64,7 +64,6 @@ user/message     assistant/message     assistant/attempt
 llm/request      llm/response
 tool/call        tool/result           subagent/spawn
 goal/change      notice
-step/start       step/end   ← 只读：新写入方已不存在，历史 jsonl 里还有
 ```
 
 （`assistant/attempt` / `notice` / `subagent/spawn` 是投影重构三步里新增的，
@@ -79,8 +78,17 @@ step/start       step/end   ← 只读：新写入方已不存在，历史 jsonl
 | LLM 客户端层 | `record_llm_request` / `record_llm_response` |
 | 工具注册表 / 子运行 | `registry.execute()` 内统一埋点（派发时刻）；`run_subagent_once` 写 `subagent/spawn` |
 
-`record_step`（L387）与 `step/*` 两个常量**故意留着**：历史会话的 jsonl 里有这些事件，
-拿掉常量，投影读老会话就会把它们折成满屏假告警。它是只读常量，不是待清理的死代码。
+~~`record_step` 与 `step/*` 两个常量~~ —— 已随历史会话一起删除（步 9）。
+它们此前的理由是"老会话 jsonl 里有这些事件，拿掉常量投影会满屏假告警"，
+那是**读侧的事实**；老会话清空后事实消失，常量和写入方就成了零读者。
+同一批删掉的还有 `legacy_format` 诊断与"按到达顺序 + 同名猜配"那条旁路，
+理由见 `transcript-projection.md` §10.6 改判：**那段旁路不是被动兼容，是会主动猜错** ——
+它能在一格里把 A 工具的结果写成 B 工具的事实，而界面上一切看起来正常（§2.4 的机理）。
+
+会话事件的另一半：**`call_id` 是必填**。`record_tool_call` / `record_tool_result`
+缺它就在调用那一刻 `TypeError`，而不是等到投影去猜。唯一的工具执行口
+（`registry.execute`）本来就保证每条 call 有号（模型没给就自己造一个），
+所以这条约束对生产路径零成本，只是把"忘了传"从静默降级变成响亮失败。
 
 ### 写入必须串行，且落点必须跟着运行走
 

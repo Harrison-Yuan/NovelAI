@@ -66,8 +66,10 @@ def test_full_lifecycle_events():
             model="deepseek-v4",
         )
         log.record_llm_response(_make_response())
-        log.record_tool_call("write_file", {"file_path": "chapters/chapter_003.md", "content": "..."})
-        log.record_tool_result("write_file", success=True, result="✅ 已写入 3500 字", duration_ms=120.5)
+        log.record_tool_call("write_file", {"file_path": "chapters/chapter_003.md", "content": "..."},
+                             call_id="call_w1")
+        log.record_tool_result("write_file", success=True, result="✅ 已写入 3500 字",
+                               duration_ms=120.5, call_id="call_w1")
         log.record_chat_message("assistant", "第3章已续写")
         log.record_turn_end(status="completed", final_output="第3章已续写")
 
@@ -152,8 +154,10 @@ def test_trajectory_derived_from_events():
         log.record_turn_start("续写第3章", model="deepseek-v4")
         log.record_llm_request([{"role": "user", "content": "续写第3章"}])
         log.record_llm_response(_make_response("让我先看大纲"))
-        log.record_tool_call("read_file", {"file_path": "chapters/chapter_003.md"})
-        log.record_tool_result("read_file", success=True, result="✅ 读取成功", duration_ms=10.0)
+        log.record_tool_call("read_file", {"file_path": "chapters/chapter_003.md"},
+                             call_id="call_r1")
+        log.record_tool_result("read_file", success=True, result="✅ 读取成功",
+                               duration_ms=10.0, call_id="call_r1")
         log.record_turn_end(status="completed", final_output="第3章已续写")
 
         traj = log.trajectory()
@@ -758,6 +762,61 @@ def test_open_session_event_log_creates_dir():
         assert "events" in str(log.path)
 
 
+def test_credentials_are_not_optional_on_tool_events():
+    """`call_id` 是**必填**：缺它就没有"哪条结果配哪条调用"这件事。
+
+    为什么不靠"记得传"：这两个形参以前是 `Optional[str] = None`，于是一处忘记传
+    不报错、只让投影退回"按到达顺序猜"（§2.4 的错配机理就是这么来的）。
+    历史会话删干净之后，"没有凭据的事件"在新数据里没有任何合法来源，
+    那就把它做成**写不出来**的形状 —— 忘传在调用那一刻就 TypeError。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        log = SessionEventLog(Path(tmp) / "e.jsonl", "sess_nocid")
+        log.record_turn_start("续写")
+        with pytest.raises(TypeError):
+            log.record_tool_call("read_file", {"file_path": "a.md"})
+        with pytest.raises(TypeError):
+            log.record_tool_result("read_file", True, result="ok")
+        # 而且不是"参数顺序挪了个位"：它必须是关键字参数，位置传不进去
+        with pytest.raises(TypeError):
+            log.record_tool_result("read_file", True, "ok", 1.0, "", "call_x")
+
+
+def test_session_id_cannot_escape_the_events_dir():
+    """会话 id 会直接变成文件名，所以它必须是**白名单**而不是"看起来没事"。
+
+    `/chat` 的 `session_id` 来自客户端。此前只有会话管理那几个端点校验过，
+    而 `/chat` → `open_session_event_log` 这条路没校验 —— 少一处校验不是少一行代码，
+    是"哪条入口记得把关"变成一个问题。判据现在住在拼路径的那个模块里。
+    """
+    from app.langgraph_agent.event_log import is_valid_session_id
+
+    for bad in ("../../etc/passwd", "a/b", "..", "", "se ssion", "x" * 129, None, 42):
+        assert not is_valid_session_id(bad), f"{bad!r} 不该被当成文件名"
+    for good in ("session-1788742448804", "sess_x1", "a.b-c_1"):
+        assert is_valid_session_id(good), f"{good!r} 是合法号，不该被挡"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with pytest.raises(ValueError):
+            open_session_event_log(Path(tmp) / "proj", "../../../tmp/pwned")
+
+
+def test_new_session_ids_do_not_collide():
+    """发号必须自带不撞的性质 —— 前端那个 `Date.now()` 版会撞。
+
+    同一毫秒开两个窗口（桌面端支持多窗口）就会有两个会话拿到同一个号，
+    于是两条互不相干对话的过程交错进同一个 jsonl：没有任何一条错误会说这件事，
+    而界面上每一格看起来都很正常。
+    """
+    from app.langgraph_agent.event_log import is_valid_session_id, new_session_id
+
+    ids = {new_session_id("000000") for _ in range(2000)}
+    assert len(ids) == 2000, "2000 次发号出现重复 —— 它又不是唯一产地了"
+    assert all(is_valid_session_id(i) for i in ids), "发出来的号必须过自己的白名单"
+    assert all(is_valid_session_id(i) for i in {new_session_id() for _ in range(50)}), \
+        "没有 user_id 时也要能发号（本地单用户模式）"
+
+
 if __name__ == "__main__":
     tests = [
         test_full_lifecycle_events,
@@ -775,6 +834,9 @@ if __name__ == "__main__":
         test_attempt_declares_its_own_truncation,
         test_append_does_not_lose_old_events,
         test_open_session_event_log_creates_dir,
+        test_credentials_are_not_optional_on_tool_events,
+        test_session_id_cannot_escape_the_events_dir,
+        test_new_session_ids_do_not_collide,
     ]
     for fn in tests:
         fn()

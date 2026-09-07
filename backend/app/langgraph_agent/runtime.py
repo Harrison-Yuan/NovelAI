@@ -10,8 +10,8 @@ AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 
 与 LangGraph 等价的保证：
   ✅ 流式：SSE 队列在 agent_node 执行期间实时推送
-  ✅ 多轮上下文：聊天历史文件（.novelai/agent/sessions/{session_id}.json）
-     是 conversation_history 的唯一持久化事实源，恢复走文件读取
+  ✅ 多轮上下文：会话事件流（.novelai/agent/events/{session_id}.jsonl）
+     是唯一持久化事实源，恢复读 `SessionEventLog.conversation()`
   ✅ Token 统计：结束时推送
   ✅ 并发控制：单 session 单执行，多 session 隔离
 

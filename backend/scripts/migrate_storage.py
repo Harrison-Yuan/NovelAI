@@ -5,8 +5,10 @@
 将旧的目录结构迁移到新的规范结构：
 - config/: project.json, settings.json
 - indexes/: l1, progress.json
-- agent/: sessions, plans, tasks, memory.md
+- agent/: events（会话唯一事实源）, plans, tasks, memory.md
 - cache/, backups/, world_bible/
+
+`agent/sessions/` 不在此列：那是事件流之前的老对话格式，现在没有任何读写方。
 """
 
 import json
@@ -106,11 +108,12 @@ class StorageMigration:
         if progress_src.exists() and not progress_dst.exists():
             self.migrations.append((progress_src, progress_dst))
         
-        # 3. 聊天历史迁移到 agent/sessions/
-        chat_src = self.novelai_dir / "chat_history"
-        chat_dst = self.novelai_dir / "agent" / "sessions"
-        if chat_src.exists() and not chat_dst.exists():
-            self.migrations.append((chat_src, chat_dst))
+        # 3. 聊天历史：**不再迁移**。目标目录 `agent/sessions/` 已无读写方 ——
+        #    对话事实源是 `agent/events/{session_id}.jsonl`（append-only 事件流），
+        #    `project_context.get_chat_history()` 现在也从那里读。
+        #    以前这一步把 `chat_history/` 搬进 `agent/sessions/`，等于把一份旧数据
+        #    搬进一个没人读的目录：迁移成功、日志好看，而它谁也没服务。
+        #    留着这些文件只会让人以为那个目录还有意义；要清就直接清，不要搬。
         
         # 4. 任务目录迁移到 agent/tasks/
         tasks_src = self.novelai_dir / "tasks"

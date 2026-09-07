@@ -72,8 +72,9 @@ function eventTag(type: string) {
     'goal/change': '目标',
     'llm/request': '模型请求',
     'llm/response': '模型响应',
-    'step/start': '步骤开始',
-    'step/end': '步骤结束',
+    notice: '系统提示',
+    'assistant/attempt': '过程正文',
+    'subagent/spawn': '委派',
     'session/created': '会话创建',
     'session/end-seed': '种子边界',
     'session/title': '标题',
@@ -81,12 +82,7 @@ function eventTag(type: string) {
   return map[type] || type
 }
 
-export function VersionHistoryDialog({
-  open,
-  onOpenChange,
-  sessionId,
-  onForked,
-}: ForkDialogProps) {
+export function VersionHistoryDialog({ open, onOpenChange, sessionId, onForked }: ForkDialogProps) {
   const { toast } = useToast()
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [seedInfo, setSeedInfo] = useState<SeedInfo | null>(null)
@@ -130,11 +126,7 @@ export function VersionHistoryDialog({
 
     setForking(true)
     try {
-      const data = await chatApi.forkSession(
-        sessionId,
-        selectedSeq,
-        forkTitle.trim() || undefined
-      )
+      const data = await chatApi.forkSession(sessionId, selectedSeq, forkTitle.trim() || undefined)
       toast({
         title: '分叉成功',
         description: `已从边界 #${data.boundary_seq} 创建新会话`,
@@ -192,8 +184,8 @@ export function VersionHistoryDialog({
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-brand/20 bg-brand/5 text-xs text-ink-secondary">
             <GitFork className="h-3.5 w-3.5 text-brand flex-shrink-0" />
             <span className="truncate">
-              本会话由「{seedInfo.parent_session}」在边界 #
-              {seedInfo.boundary_seq} 分叉而来（种子 {seedInfo.seed_length} 条事件）
+              本会话由「{seedInfo.parent_session}」在边界 #{seedInfo.boundary_seq} 分叉而来（种子{' '}
+              {seedInfo.seed_length} 条事件）
             </span>
           </div>
         )}
@@ -227,23 +219,17 @@ export function VersionHistoryDialog({
                     <span
                       className={cn(
                         'w-4 h-4 rounded-full border flex-shrink-0 flex items-center justify-center',
-                        isSelected
-                          ? 'border-brand'
-                          : 'border-ink-secondary/40'
+                        isSelected ? 'border-brand' : 'border-ink-secondary/40'
                       )}
                     >
-                      {isSelected && (
-                        <span className="w-2 h-2 rounded-full bg-brand" />
-                      )}
+                      {isSelected && <span className="w-2 h-2 rounded-full bg-brand" />}
                     </span>
                     <span className="flex-shrink-0">{eventIcon(event.type)}</span>
                     <span className="w-16 flex-shrink-0 text-[11px] text-ink-secondary">
                       #{event.seq}
                     </span>
                     <span className="flex-1 min-w-0">
-                      <span className="block text-[13px] truncate">
-                        {event.summary || '—'}
-                      </span>
+                      <span className="block text-[13px] truncate">{event.summary || '—'}</span>
                     </span>
                     <span className="flex-shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-surface-2 text-ink-secondary">
                       {eventTag(event.type)}
@@ -282,10 +268,7 @@ export function VersionHistoryDialog({
                 ? `将复制到事件 #${selectedEvent.seq} 为止（${selectedEvent.summary?.slice(0, 20)}…）`
                 : '请选择分叉边界'}
             </p>
-            <Button
-              onClick={handleFork}
-              disabled={selectedSeq == null || forking}
-            >
+            <Button onClick={handleFork} disabled={selectedSeq == null || forking}>
               {forking ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -302,7 +285,8 @@ export function VersionHistoryDialog({
           <div className="flex items-start gap-2 text-[11px] text-ink-secondary">
             <AlertTriangle className="h-3.5 w-3.5 text-warning flex-shrink-0 mt-0.5" />
             <span>
-              分叉不会修改原会话（append-only 事件流）。分叉后的新会话继承此前的全部上下文，可继续独立对话。
+              分叉不会修改原会话（append-only
+              事件流）。分叉后的新会话继承此前的全部上下文，可继续独立对话。
             </span>
           </div>
         </div>

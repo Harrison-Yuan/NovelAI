@@ -2,10 +2,11 @@
 
 **一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 28 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
-> **文档状态**：v2.2 / 2026-09-07。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
+> **文档状态**：v2.3 / 2026-09-07。工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
 > v2.1 增补 §8.2 N20（并发与委派的地基，已解决）与 N21（过程折叠三份不权威）并收口 N8 口径；
 > v2.2 记录 N21 **已落地**（四车道投影 + 委派三段演化，规格与实现进度见
-> [docs/transcript-projection.md](./docs/transcript-projection.md) §9.1）与 N22（零读者代码清理）。
+> [docs/transcript-projection.md](./docs/transcript-projection.md) §9.1）与 N22（零读者代码清理）；
+> v2.3 增补 N23（历史会话兼容层整条删除 + 会话 id 收成单一产地）。
 > 会话过程的呈现重构规格见 [docs/transcript-projection.md](./docs/transcript-projection.md)。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
 > [docs/harness-alignment.md](./docs/harness-alignment.md)。
@@ -753,10 +754,13 @@ Checkpoint 持久化、SSE 流式协议。**三条都已被证伪并删除**，`
 - **`interrupt()`**：暂停/恢复靠的是把问题写进本轮回答文本、然后正常结束这一轮。用户下一轮的
   回复天然接在 `conversation_history` 后面，不需要状态机，也不需要 checkpoint。所谓"必须手动
   维护暂停状态机"的前提是"一轮对话不能结束"，而它可以。
-- **Checkpoint 持久化**：跨轮上下文的唯一事实源是一个 JSON 文件
-  （`.novelai/agent/sessions/{session_id}.json`，由 `ws_agent` 每轮写入）。要恢复的是聊天历史，
-  不是全量 `AgentState` 快照——`SqliteCheckpointer` 是 supervisor 多子图时代的遗产，子图没了，
-  快照也就没有存在的理由。
+- **Checkpoint 持久化**：跨轮上下文的唯一事实源是会话事件流
+  （`.novelai/agent/events/{session_id}.jsonl`，`user/message` 由 `ws_agent` 写、
+  `assistant/message` 由 `agent_node` 写，读取方是 `SessionEventLog.conversation()`）。
+  要恢复的是聊天历史，不是全量 `AgentState` 快照——`SqliteCheckpointer` 是 supervisor
+  多子图时代的遗产，子图没了，快照也就没有存在的理由。
+  （此处原文写的是 `.novelai/agent/sessions/{session_id}.json`：那是事件流之前的老格式，
+  如今无读写方，盘上残留已随历史会话一并清掉。）
 - **SSE 流式协议**：`agent_node` 内部自己往队列 `push_content`，`AgentRuntime.run()` 后台跑节点、
   前台把队列透传出去。这套比 `astream_events` 的事件名映射直观得多，代码量也更小。
 
@@ -836,7 +840,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N19 | 矛盾面板有 5 个"暂未实现"却伪装成接口的函数，外加 3 个"开发中"占位页 | `conflict.api.ts` 里 `return []` / `return null`；`ConflictRelationshipGraph` / `ConflictTimeline` / `AddConflictDialog` 全是占位壳 | **已删除**（含"新建矛盾"入口，因为那个入口只会弹出"开发中"）。要恢复手填矛盾，应该照 `POST /api/conflicts`（真路由）做一个真表单，而不是把占位页接回来 |
 | N20 | 五处进程级/实例级可变状态挂错粒度，使"同进程并发两个 Agent 运行"从原理上不可能成立 | 流式结果挂在**按模型名缓存复用**的 Provider 实例上（`llm._stream_result`）；压缩池是模块级单变量；`AgentRunContext.__aexit__` 把 contextvar 置 `None` 而非恢复外层；作品路径在工具/提示词层现读全局单例；取消注册表一会话一个 task 且不认识父子 | **已解决**（`refactor/agent-concurrency-foundation`）：`StreamResult` 槽位由调用方持有；压缩池进 `AgentRunContext`；`__aenter__` 捕获外层、`__aexit__` 逐条恢复；`current_project_path()` 成为读与写两侧的唯一路径权威（含 `save_chat_message` 的事件流落点）；取消注册表成树 + 一会话多 task。另补 POST /chat 的会话临界区与 notices 的分消费者游标。**这一条不影响单会话单运行的今天，因此当时不构成缺陷——它是"并行/委派"的前置地基**，见 `docs/harness-alignment.md` §「决策：不引入 subagent」的 2026-09-06 复述 |
 | N21 | 会话「过程」有三份互不相等的折叠，UI 显示不全与刷新前后不一致是必然结果 | ① Python 保存期 `ws_agent.py` 的 `collected_events` ② TS 实时期 `useChatStream.handleSSEEvent` ③ Python 分析期 `event_log.trajectory()`。同一份工具调用既在 `tool/call`+`tool/result` 事件里、又在 `assistant/message.reasoning_steps` 副块里（劣化副本）。另：`trajectory()` 的 `next()+sorted()+<seq` 配对**实跑已复现错配**（因该字段零消费者而无声） | **已诊断，方案已审定（v1.1）**：见 [`docs/transcript-projection.md`](./docs/transcript-projection.md)。主干是**四车道**（done 后端合成 / now 派生 / next 走既有 `update_goal` / answer 模型正文），支撑原则是「**凡后端已知的绝不让模型转述**」—— 实测原【阶段结论】在 62 个工具轮里只命中 **33.9%**，且它要求模型复述后端已知事实，冲突时面板可信度归零。方向 = 采纳 harness「UI 是事件流的可重放投影」这条纪律，但把折叠权威放后端 `transcript.py`（唯一主动偏离）。同时**否决**在 transcript 层支持多候选答复：它会污染跨轮上下文，而提案层已全额提供该能力。N20 是它的前置：并发地基没清之前做这件事，会把错配同时放大到 N 个运行上 |
-| N22 | 投影重构收尾后，仓里还留着**整片整片的零读者代码**：前端自己那份"消息存储"、写不进也读不出的结果卡片链、四份互相矛盾的 `window.electronAPI` 声明、只有测试在读的派生视图 | 逐个符号复核 importer（按 import 形态而非同名文本命中；`rg --fixed-strings` 那种数法会把同名局部函数与文档算成引用）：整仓 **48 个文件删除（后端 29 / 前端 19）**，代码侧合计 `+496 / −10395` 行（不含文档） | **已清理**：后端删 `artifacts` / `streaming/` / `services/{preview,verification,email,minio,conflict_system,deepseek}_service` + 那条模板孤岛 / `services/{outline,task}` / `utils/{api,paragraph_formatter,word_counter,recaptcha}` / `core/log_utils` / `middlewares/response_formatter` / `novel_services/schemas` / `result_materializer` + `endpoints/agent_results` + `StorageConfig.get_agent_results_dir` / `sse/{README.md,frontend-example.ts}` / 两个 migrate 脚本 / `events_of_type`+`conversation_history`+`token_stats`+`tool_calls` / `SessionTokenStats.{reset,reasoning_ratio,content_tokens}` / `initialize_sse_queue`+`reset_sse_queue`（队列绑定唯一入口收成 `set_sse_queue`，`RunContext` 不再伸手进别人的私有变量）；前端删 16 个零 importer 文件 + `chat.types.ts` + 两个孤儿 css，`chat.store.ts` 从 448 行收到 55 行（只剩"在看哪条会话 + 输入框 + 模型选择"），`api/sse.client.ts` 删掉那条不可达的 EventSource 分支并让 `disconnect()` 真的中止 fetch 流。**顺手修掉四处真 bug**：① `TokenTracker.end_session` 生产零调用 → 每轮往进程级单例 dict 里留一条永不回收的记录；② `record_llm_request` 没传 model → `llm/request.model` 恒为空串；③ `runtime` 那帧 `push_done` 落进已无读者的队列（前端真正收到的 DONE 一直是传输层发的）；④ `record_notice` 超阈值静默裁断 → 现在裁了就当场 warning，且不为此铺一条零读者的 `truncated` 上线通道。**刻意留着三样**：`record_step` 与 `step/*` 常量（老 jsonl 要读）、`DELEGATION_POINTER_FIELDS`（跨语言对账锚点）、`transcript.py` 的双路等值参考实现。复发防护：`tests/test_module_imports.py::test_no_dangling_reference_to_zero_reader_modules` |
+| N22 | 投影重构收尾后，仓里还留着**整片整片的零读者代码**：前端自己那份"消息存储"、写不进也读不出的结果卡片链、四份互相矛盾的 `window.electronAPI` 声明、只有测试在读的派生视图 | 逐个符号复核 importer（按 import 形态而非同名文本命中；`rg --fixed-strings` 那种数法会把同名局部函数与文档算成引用）：整仓 **48 个文件删除（后端 29 / 前端 19）**，代码侧合计 `+496 / −10395` 行（不含文档） | **已清理**：后端删 `artifacts` / `streaming/` / `services/{preview,verification,email,minio,conflict_system,deepseek}_service` + 那条模板孤岛 / `services/{outline,task}` / `utils/{api,paragraph_formatter,word_counter,recaptcha}` / `core/log_utils` / `middlewares/response_formatter` / `novel_services/schemas` / `result_materializer` + `endpoints/agent_results` + `StorageConfig.get_agent_results_dir` / `sse/{README.md,frontend-example.ts}` / 两个 migrate 脚本 / `events_of_type`+`conversation_history`+`token_stats`+`tool_calls` / `SessionTokenStats.{reset,reasoning_ratio,content_tokens}` / `initialize_sse_queue`+`reset_sse_queue`（队列绑定唯一入口收成 `set_sse_queue`，`RunContext` 不再伸手进别人的私有变量）；前端删 16 个零 importer 文件 + `chat.types.ts` + 两个孤儿 css，`chat.store.ts` 从 448 行收到 55 行（只剩"在看哪条会话 + 输入框 + 模型选择"），`api/sse.client.ts` 删掉那条不可达的 EventSource 分支并让 `disconnect()` 真的中止 fetch 流。**顺手修掉四处真 bug**：① `TokenTracker.end_session` 生产零调用 → 每轮往进程级单例 dict 里留一条永不回收的记录；② `record_llm_request` 没传 model → `llm/request.model` 恒为空串；③ `runtime` 那帧 `push_done` 落进已无读者的队列（前端真正收到的 DONE 一直是传输层发的）；④ `record_notice` 超阈值静默裁断 → 现在裁了就当场 warning，且不为此铺一条零读者的 `truncated` 上线通道。**刻意留着三样**：~~`record_step` 与 `step/*` 常量~~（N23 里随历史会话一起删了）、`DELEGATION_POINTER_FIELDS`（跨语言对账锚点）、`transcript.py` 的双路等值参考实现。复发防护：`tests/test_module_imports.py::test_no_dangling_reference_to_zero_reader_modules` |
+| N23 | 为"改造前的历史会话"留的兼容层是**一条会主动猜错的路径**，而会话 id 同时有两个产地 | ① 投影里"没有 `call_id` 就按到达顺序 + 同名配一对"的旁路：猜对猜错在界面上长得一模一样（§2.4 的机理），而 `record_tool_call(call_id=None)` 是可选形参，所以"忘了传"不报错、只让投影退回猜；`record_step` 与 `step/*` 常量同理只为老 jsonl 存在。② 前端 `createSession()` 自己 `session-${Date.now()}` 造号，后端 `/chat` 另有一条 `session_{uid}_{timestamp()}` 兜底 —— 两个产地两种格式；毫秒粒度下两个窗口同毫秒开会话会让两条对话写进同一个 `events/{id}.jsonl`；而刚造出来的号后端还没有文件，UI 立刻去读它的投影 ⇒ 用户看见 `会话不存在: session-…`。③ `session_id` 直接拼成文件名，但白名单校验只写在 `ws_agent_sessions.py`，`/chat` 这条同样拿客户端字符串拼路径的入口没调用它 | **已解决**（步 9）：盘上 4 条改造前的会话按作者要求清空 ⇒ `legacy_format` 诊断、`ToolNode.legacy_pairing`（含前端镜像与那枚"旧格式"chip）、猜配旁路、`record_step`/`step/*`、崩溃修复里"按名字配最早那条"的旁路**整条删除**；`call_id` 改成必填（忘传即 `TypeError`），缺凭据的事件折进投影时记 `missing_call_id` 且那一格永远配不上结果 —— **宁缺勿猜**。号收成唯一产地 `event_log.new_session_id`（µs 时间戳），"新对话"在前端表达成 `currentSessionId = null`、真号随第一帧带回由 `adoptSession` 采纳；`GET /transcript` 对不存在的会话仍报 404（"没有过程"与"没有这条会话"是两件事，不许把后者折成前者）。校验搬到拼路径的那个模块（`is_valid_session_id`，且必须以字母数字或下划线开头 —— 光 `[\w.\-]{1,128}` 时 `..` 能过），端点翻译成 400。复发防护：`test_module_imports.py::test_session_back_compat_layer_stays_gone` + `::test_session_id_has_exactly_one_minter_in_the_frontend`，变异 8 条全杀，详见 `docs/transcript-projection.md` §10.17 |
 
 
 ---

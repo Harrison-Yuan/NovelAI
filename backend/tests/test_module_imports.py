@@ -6,6 +6,7 @@
 """
 
 import importlib
+from pathlib import Path
 
 import pytest
 
@@ -180,6 +181,68 @@ def test_no_dangling_reference_to_zero_reader_modules():
     from app.services.summary.storage_config import StorageConfig
 
     assert not hasattr(StorageConfig, "get_agent_results_dir")
+
+
+def test_session_back_compat_layer_stays_gone():
+    """为"改造前的历史会话"服务的那一层已经整条删除，这条封条防它长回来。
+
+    删的判据不是"看着碍眼"：盘上四条 8 月的会话已按用户要求全部删除，而生产路径
+    上 `registry.execute` 保证每条 `tool/call` 都带 `call_id`（缺省自己造一个）。
+    于是"事件里没有配对凭据"这件事再也不会发生 —— 那层兼容代码从此零读者。
+
+    留着它的代价不是几十行，是它可以**把错的那条判成已配对**：
+    按到达顺序 + 同名猜配，猜对猜错在界面上长得一模一样（§2.4 的机理）。
+    所以这里的断言不是"函数在不在"，而是"缺凭据时它必须喊、不许猜"
+    （行为侧的化身在 `test_transcript_projection.py::test_a_call_without_credentials_shouts_instead_of_being_guessed`）。
+    """
+    from app.langgraph_agent.event_log import EventType, SessionEventLog
+    from app.langgraph_agent.transcript import Projector, ToolNode
+
+    # 只读常量与写入方：老格式的事件类型整个没了
+    assert not hasattr(EventType, "STEP_START")
+    assert not hasattr(EventType, "STEP_END")
+    assert not hasattr(SessionEventLog, "record_step")
+    # 猜配旁路与它的三个零件
+    assert not hasattr(Projector, "_adopt_legacy_call")
+    assert not hasattr(Projector, "_note_legacy_format")
+    assert "legacy_pairing" not in ToolNode.__dataclass_fields__
+    # 前端那份镜像也不能再提它（`ToolNode.legacy_pairing` 一删，
+    # `transcript.types.ts` 与渲染处留着就是"界面里一个永远为假的标记"）
+    fe = Path(__file__).resolve().parents[2] / "frontend-electron/src"
+    echoes = [
+        str(p.relative_to(fe))
+        for p in list(fe.rglob("*.ts")) + list(fe.rglob("*.tsx"))
+        if "legacy_pairing" in p.read_text(encoding="utf-8", errors="replace")
+        or "legacy_format" in p.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not echoes, f"前端还留着旧格式的痕迹：{echoes}"
+
+
+def test_session_id_has_exactly_one_minter_in_the_frontend():
+    """前端不许自己造会话号 —— 号是后端发的，前端只是采纳。
+
+    为什么专门封这条：前端曾写 `session-${Date.now()}`，坏在两处。
+    一是 `Date.now()` 只到毫秒，两个窗口同毫秒开新会话会撞进同一个文件，
+    两条对话的过程交错成一谈（本仓 N20 那条"可变状态挂错粒度"的又一副样子）；
+    二是刚造出来的号在磁盘上还不存在，而 UI 立刻去读它的投影 ⇒ 404。
+    """
+    src = Path(__file__).resolve().parents[2] / "frontend-electron/src"
+    offenders = []
+    for f in sorted(src.rglob("*.ts")) + sorted(src.rglob("*.tsx")):
+        if "node_modules" in f.parts:
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("*") or line.lstrip().startswith("//"):
+                continue      # 注释里可以提这件事（正是在讲它不该做）
+            if "session-" in line and "Date.now()" in line:
+                offenders.append(f"{f.relative_to(src)}:{lineno}: {line.strip()}")
+            if "session_id" in line and "Date.now()" in line:
+                offenders.append(f"{f.relative_to(src)}:{lineno}: {line.strip()}")
+    assert not offenders, (
+        "前端又出现了凭空造会话号的地方（号应由 `event_log.new_session_id` 发，"
+        "第一帧带回来后走 store 的 adoptSession）：\n" + "\n".join(offenders)
+    )
 
 
 def test_chapter_utils_exposes_no_write_api():

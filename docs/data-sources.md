@@ -159,7 +159,9 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 | `subagent/spawn` | `run_subagent_once`（派发那一刻就有，不等子跑完） |
 | `goal/change` | goal 工具 |
 | `notice` | `push_notice` / `push_error`（给作者看的系统话术） |
-| `step/start`、`step/end` | **只读**：新的写入方已不存在，但历史 jsonl 里有；常量留着，否则投影读老会话会满屏假告警 |
+
+（`step/start` / `step/end` 与写入方 `record_step` 已整条删除：新写入方早已不存在，
+而唯一读它们的历史会话也已清空 ⇒ 零读者。见 `transcript-projection.md` §10.6 改判 / §10.17。）
 
 体积控制：`llm/request` 单条消息、`tool/result`、`turn/end` 最终输出均截断
 （阈值见 `event_log._LLM_REQUEST_MSG_MAX` 等），**对话消息不裁剪**。
@@ -177,15 +179,24 @@ history = project_context.get_chat_history(session_id)
 project_context.save_chat_message(session_id, message)
 ```
 
-- 旧格式 `sessions/{session_id}.json` 仅作历史数据回退读取
+- 旧格式 `sessions/{session_id}.json` **连回退读取都没有**：`get_chat_history()` 只读事件流，
+  读不到就是空对话。盘上那批残留（17 个文件）已随历史会话清空，
+  `scripts/clean_old_sessions.py`（它的整个前提是"统一成那个格式"）同时删除，
+  `scripts/migrate_storage.py` 里"把 `chat_history/` 搬进 `agent/sessions/`"那一步也去掉 ——
+  搬进一个没人读的目录只会让下一轮以为它还有用
 - `save_chat_history_full` 已废弃（事件流不支持覆盖）
-- SqliteCheckpointer 已退役，不再有 `checkpoints.db`
+- SqliteCheckpointer 已退役，不再有 `checkpoints.db`（那张 `agent_checkpoints` 表里的
+  4 行孤儿已删）
 
 HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-agent`）：
 `GET /sessions/{id}/history`（派生对话）、`GET /sessions/{id}/events`（原始事件流）、
 `POST /sessions/{id}/fork`（分叉）、`POST /sessions/{id}/cancel`、
 `DELETE /sessions/{id}`（真删 `.jsonl`，会话执行中返回 409）。
 **会话不可预先创建**：`.jsonl` 由首条事件产生，空会话不会出现在会话列表里。
+因此**会话 id 也只由后端发**（`event_log.new_session_id`，`/chat` 收到不带号的请求时调用）：
+前端那句"新对话"表达成 `currentSessionId = null`，真号随第一帧带回再采纳。
+前端自己造号会坏两次 —— 造完立刻读投影必然 404（文件还不存在），
+而毫秒粒度的号在同毫秒开两个窗口时会让两条对话写进同一个 `.jsonl`。
 
 ## 七、环境变化通知（R2）
 
