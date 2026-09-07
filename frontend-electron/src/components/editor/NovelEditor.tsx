@@ -175,7 +175,7 @@ export function NovelEditor() {
   }, [editor, currentChapter?.content, currentChapter?.id])
 
   // 🔥 换章即换审阅对象：留着上一章的待审项渲染在新章里，
-  // 用户会对着毫不相干的段落点"采纳"。
+  // 用户会对着毫不相干的段落点"保留"。
   useEffect(() => {
     void useProposalStore.getState().focusChapter(currentChapter?.id ?? null)
   }, [currentChapter?.id])
@@ -190,16 +190,19 @@ export function NovelEditor() {
     editor.registerPlugin(
       createProposalPlugin({
         onAccept: (h) => {
+          // 按 h.id 寻址，不按"这是第几处"：另一处被摘掉之后序号会前移，
+          // 按序号点就会写到作者没点的那一处上去
           useProposalStore
             .getState()
-            .accept(h.proposalId, [h.index])
-            .catch((e) => toast.error(`采纳失败：${e?.message || e}`))
+            .accept(h.proposalId, [h.id])
+            .catch((e) => toast.error(`保留失败：${e?.message || e}`))
         },
         onReject: (h) => {
+          // 撤回的是**这一处**未保留的改动，正文一个字不动；整份提案的其余各处继续待审
           useProposalStore
             .getState()
-            .dropHunk(h.proposalId, h.index)
-            .catch((e) => toast.error(`放弃失败：${e?.message || e}`))
+            .dropHunk(h.proposalId, h.id)
+            .catch((e) => toast.error(`撤回失败：${e?.message || e}`))
         },
       })
     )
@@ -444,6 +447,13 @@ export function NovelEditor() {
           availableWidth 让行宽滑杆的上限跟着编辑区实测宽度走 */}
       <EditorSettingsFloating availableWidth={paneWidth} />
 
+      {/* 🔥 AI 改稿审阅的控制端：常驻编辑器顶部，不跟着正文滚走。
+          改动是一路往下读的，处理到第 20 处时"全保留/全撤回"不该已经滚出屏幕。
+          无待审项时组件自己返回 null，正常写稿看不到这一条。
+          预览历史版本时不出现：那时内联渲染已挂起，只留一排"3 处待审"
+          却看不到对应改动，等于摆了个对不上号的计数器。 */}
+      {!isPreviewMode && <ProposalInlineBar />}
+
       {/* 编辑区域 */}
       {/* 🔥 min-h-0 + overflow-y-auto：根治 flex 子元素被长内容撑破溢出、滚动条消失的问题 */}
       {/* data-diag：开发期 layoutDiag() 靠它定位真正的滚动容器（见 utils/layoutDiag.ts） */}
@@ -544,10 +554,8 @@ export function NovelEditor() {
             // 被换成了那一版的快照，只有 store 里仍是作者手上正在写的那一份
             getCurrentContent={() => currentChapter?.content ?? null}
           />
-          {/* 🔥 AI 改稿审阅的控制端：改动渲染在正文原位，这里只放跳转与批量处理。
-              预览历史版本时一并收起 —— 上面的内联渲染已挂起，只留一排"3 处待审"
-              却看不到对应改动，等于摆了个对不上号的计数器。 */}
-          {!isPreviewMode && <ProposalInlineBar />}
+          {/* AI 改稿审阅的控制端在编辑器顶部（见上方 ProposalInlineBar）：
+              逐处过改动的视线起点在正文里，批量按钮不该待在屏幕另一头。 */}
         </div>
         <div className="flex items-center gap-4">
           <TokensDisplay />

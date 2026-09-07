@@ -683,6 +683,330 @@ async def post_chapter_diff_vs_content(request: DiffVsContentRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ==================== 回撤与版本标注 ====================
+##
+## 快照本来就有，缺的是把某一版写回正文的那根线（见 ChapterVersionManager.rollback
+## 曾经全仓零调用方、而前端连"恢复"按钮都没有）。回撤对写小说比对写代码更重要：
+## 代码有编译器和 git 兜底，稿子改坏了只有作者自己在三章之后才发现语气不对。
+
+
+class ChapterRollbackRequest(BaseModel):
+    """退回某一版。version 必填 —— 不做"默认退到上一版"那种猜测：两档保留曲线不同、
+    又有时间衰减，列表里的"倒数第二条"可能是半年前 AI 改写前的备份，不是上一版。"""
+    chapter_id: str
+    version: int
+
+
+@router.post("/chapter/rollback")
+async def post_chapter_rollback(request: ChapterRollbackRequest):
+    """把某一版的正文写回章节 —— 作者的回撤出口。
+
+    顺序是这套设计的全部要点：
+
+    1. **先把当前正文存一版**（source=pre_rollback），再写回目标版。反过来做的话，
+       点错一次就把手上这稿永久丢了 —— 回撤本身绝不能是一个不可回撤的动作。
+    2. 写回走 ChapterStore.save_content，不自己写文件：原子替换、标题保留、
+       派生工件记账那一套规矩全在那一处（与采纳提案同一条理由）。
+    3. 目标版**不删**：退回去之后它仍然是历史里的一版，还能继续往前后往后退。
+
+    Args:
+        request: chapter_id / version
+
+    Returns:
+        {"success","chapter_id","word_count","restored_version","saved_current_version"}
+        saved_current_version 为 None 表示没有产生新的保护版（这一章原本没有正文）。
+        版本不存在 → 404。
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+        from app.services.chapter.chapter_text import body_of
+
+        version_mgr = ChapterVersionManager(project_path)
+        snapshot = version_mgr.get_version_content(request.chapter_id, request.version)
+        if snapshot is None:
+            raise HTTPException(
+                status_code=404, detail=f"版本 v{request.version} 不存在或快照已丢失"
+            )
+
+        # 快照存的是整份文件（含 H1），save_content 收的是不含 H1 的正文
+        before_latest = version_mgr.get_latest_version(request.chapter_id)
+        entry = _store(project_path).save_content(
+            chapter_no,
+            body_of(snapshot),
+            force_version=True,
+            version_source="pre_rollback",
+        )
+        after_latest = version_mgr.get_latest_version(request.chapter_id)
+        saved_current = (
+            after_latest
+            if after_latest and (before_latest or 0) < after_latest
+            else None
+        )
+
+        # 正文换了就要重新记账，与 POST /chapters/save 同一条链：少了这一步，
+        # 退回去的稿子和圣经/L1 索引就对不上了。fire-and-forget，不阻塞回撤。
+        try:
+            from app.novel_services.data.story_state import schedule_auto_update
+
+            schedule_auto_update(project_path, chapter_no, body_of(snapshot))
+        except Exception as e:  # 记账失败绝不能让回撤失败
+            logger.warning(f"⚠️ 自动记账调度失败（不影响回撤）: {entry.chapter_id} ({e})")
+
+        logger.info(
+            f"⏪ 已退回 {entry.chapter_id} 至 v{request.version}"
+            f"（退回前的当前稿存为 v{saved_current}）"
+        )
+        return {
+            "success": True,
+            "chapter_id": entry.chapter_id,
+            "word_count": entry.word_count,
+            "restored_version": request.version,
+            "saved_current_version": saved_current,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"退回版本失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ChapterVersionAnnotateRequest(BaseModel):
+    """给某一版写作者自己的标记与说明，或者钉住 / 解钉它。
+
+    None = 这个字段不动，"" = 清空。pinned 没有"不动"以外的第三种：True 钉、False 解钉。
+    """
+    chapter_id: str
+    version: int
+    label: Optional[str] = None
+    note: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+@router.put("/chapter/version-annotate")
+async def put_chapter_version_annotate(request: ChapterVersionAnnotateRequest):
+    """标注一个版本 —— 补上 git 用 commit message 解决的那件事。
+
+    一版只有"时间 + 来源 + 字数"，作者三天后回来面对二十行"自动保存 14:32 3,102 字"
+    是挑不出"人物动机改对了的那版"的。label 走 tag 的路子（"定稿"/"投稿版"），
+    note 记这一版改了什么。
+
+    **只有作者能写这两个字段**，系统一律不代填 —— 来源标签已经说明这一版是谁产生的，
+    再让机器编一句"改动说明"只会造出像是人写的假话。
+
+    pinned 也走这里：钉住 = 把这一版交给"事后认领"（作者翻历史时才发现某版值得留），
+    而**解钉只有这里能做** —— 定稿接口只管钉、不管解，取消定稿必须是一次明确的
+    pinned=false，不能靠"把名字改了"顺手解除保护（见 annotate 的 docstring）。
+
+    Returns:
+        {"success","version","label","note"}；版本不存在 → 404；
+        超长 / 什么都没给 → 400；钉住数已满 → 409 reason=pinned_limit。
+        钉没钉上不必回给前端：定稿序号与名额要整表才算得准，前端本来就是重拉一次列表。
+    """
+    # 在 try 之前导入：except 子句里要用 PinnedLimitReached 这个名字，
+    # 而 except 求值时函数内的局部名可能还没绑定（异常发生在 import 之前）→ UnboundLocalError
+    from app.novel_services.data.chapter_version_manager import (
+        ChapterVersionManager,
+        PinnedLimitReached,
+    )
+
+    try:
+        project_path = _require_project_path()
+        _chapter_no_or_400(request.chapter_id)
+
+        if request.label is None and request.note is None and request.pinned is None:
+            raise HTTPException(
+                status_code=400,
+                detail="label / note / pinned 至少要给一个（都不给就是没有要改的东西）",
+            )
+
+        meta = ChapterVersionManager(project_path).annotate(
+            request.chapter_id, request.version, request.label, request.note,
+            request.pinned,
+        )
+        if meta is None:
+            raise HTTPException(status_code=404, detail=f"版本 v{request.version} 不存在")
+
+        return {
+            "success": True,
+            "version": request.version,
+            "label": meta.get("label", ""),
+            "note": meta.get("note", ""),
+        }
+
+    except HTTPException:
+        raise
+    except PinnedLimitReached as e:
+        raise HTTPException(status_code=409, detail={
+            "reason": "pinned_limit",
+            "limit": e.limit,
+            "message": f"这一章已经定了 {e.limit} 稿，先到版本历史里取消一个再定",
+        })
+    except ValueError as e:
+        # 长度不合法是调用方的错，原话回过去比默默截断有用
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"标注版本失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ChapterFinalizeRequest(BaseModel):
+    """定稿：把现在这一版钉住。label 可空 —— 空着就叫"定稿 #N"，系统不代填。"""
+    chapter_id: str
+    label: Optional[str] = None
+
+
+@router.post("/chapter/finalize")
+async def post_chapter_finalize(request: ChapterFinalizeRequest):
+    """作者点头："这一版我认了，别把它弄丢。"
+
+    与"保存"的区别就是钉住与否：保存只是写盘，快照仍会随时间衰减、被后来的改动挤出
+    名额；定稿把这一版从两条淘汰曲线里整个摘出来（见 _evict）。没有这一步，
+    "上个月那版才是对的"迟早会退无可退 —— 手动保存那一档只留最近 80 版、旧的按周收敛。
+
+    **钉的是磁盘上现在这一份**，不是编辑器里那份：前端调这个接口之前必须先保存
+    （和退回一样，脏稿不冲干净就不该定稿，否则定的是作者没看过的东西）。
+    也不走 save_content —— 那条路存的是"被覆盖掉的上一稿"，定稿要保的是当前稿。
+
+    Returns:
+        {"success","version","reused","pinned_count"}
+        reused=True 表示最新一版和当前正文一字不差，只把它钉上、没有新建快照。
+        本章没有正文 → 400；钉住数已达上限 → 409 reason=pinned_limit；标记超长 → 400。
+    """
+    # 同 annotate：except 子句要读这个名字，必须在 try 之前完成导入
+    from app.novel_services.data.chapter_version_manager import (
+        ChapterVersionManager,
+        PinnedLimitReached,
+    )
+
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_text import body_of
+
+        text = chapter_utils.read_chapter(project_path, chapter_no)
+        if not text or not body_of(text).strip():
+            raise HTTPException(status_code=400, detail="这一章还没有正文，没有可定稿的内容")
+
+        result = ChapterVersionManager(project_path).finalize(
+            request.chapter_id, text, (request.label or "").strip()
+        )
+        logger.info(
+            f"📌 定稿 {request.chapter_id} -> v{result['version']}"
+            f"（{'复用已有快照' if result['reused'] else '新建快照'}，"
+            f"本章共 {result['pinned_count']} 个定稿）"
+        )
+        return {"success": True, **result}
+
+    except HTTPException:
+        raise
+    except PinnedLimitReached as e:
+        raise HTTPException(status_code=409, detail={
+            "reason": "pinned_limit",
+            "limit": e.limit,
+            "message": f"这一章已经定了 {e.limit} 稿，先到版本历史里取消一个再定",
+        })
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"定稿失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 全书改动总览 ====================
+##
+## 这本账系统一直在算，只是原先只喂给模型（unmerged_review_note 那句
+## "N 章共 M 份待审提案尚未写入正文"）。作者自己没有地方看，只能一章一章撞见。
+
+
+def _touched_after(updated_at: str, cutoff) -> bool:
+    """章节文件的 mtime 是否晚于 cutoff。时间戳读不懂就当"没动过" —— 宁可不显示，
+    也不要在总览里摆一章对不上号的记录。"""
+    if not updated_at:
+        return False
+    from datetime import datetime
+
+    try:
+        stamp = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return stamp >= cutoff
+
+
+@router.get("/chapters/changes")
+async def get_chapter_changes():
+    """全书视角：哪些章还压着未落地的 AI 改动、哪些章最近动过。
+
+    只列出"还悬着"或"最近 7 天动过"的章：一本两百章的书全铺出来不叫总览。
+    "最近动过"取的是章节文件的 mtime（正文最后一次变动的时刻），不是快照时间 ——
+    快照存的是"那次写入**之前**的那一版"，永远慢一步，拿它当"上次改动"会少报。
+
+    Returns:
+        {"success","pending_hunks_total","recent_days","chapters":[
+            {chapter_id, order, title, pending_proposals, pending_hunks, updated_at}]}
+        pending_hunks / pending_proposals 只数**还能应用**的那些：作者已经改掉了那一处
+        本身的（段落定位不上）既不算待审、也不显示 —— 它落地不了，摆给作者看只会多出
+        一个他清理不了的概念。
+        排序：悬着多的在前，同样多的按章序。
+    """
+    try:
+        project_path = _require_project_path()
+
+        from datetime import datetime, timedelta, timezone
+
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            pending_review_summary,
+        )
+
+        recent_days = 7
+        cutoff = datetime.now(timezone.utc) - timedelta(days=recent_days)
+        counts = ChapterProposalStore(project_path).count_pending_by_chapter()
+
+        chapters = []
+        total = 0
+        for ch in chapter_utils.public_list(project_path):
+            proposals = hunks = 0
+            if counts.get(ch["id"]):
+                whole = chapter_utils.read_chapter(project_path, ch["chapter_no"]) or ""
+                summary = pending_review_summary(project_path, ch["chapter_no"], whole)
+                proposals = summary["proposals"]
+                hunks = summary["hunks"]
+            if not hunks and not _touched_after(ch.get("updated_at") or "", cutoff):
+                continue
+            chapters.append(
+                {
+                    "chapter_id": ch["id"],
+                    "order": ch["order"],
+                    "title": ch["title"],
+                    "pending_proposals": proposals,
+                    "pending_hunks": hunks,
+                    "updated_at": ch.get("updated_at", ""),
+                }
+            )
+            total += hunks
+
+        chapters.sort(key=lambda c: (-c["pending_hunks"], c["order"]))
+        return {
+            "success": True,
+            "pending_hunks_total": total,
+            "recent_days": recent_days,
+            "chapters": chapters,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取全书改动总览失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ==================== 章节改动提案（审阅模式） ====================
 ##
 ## 提案是"尚未生效的改动"：AI 改已有章节时先落在这里，磁盘上的正文一个字没动。
@@ -690,10 +1014,14 @@ async def post_chapter_diff_vs_content(request: DiffVsContentRequest):
 
 
 class ProposalApplyRequest(BaseModel):
-    """采纳提案。hunk_indexes 省略 = 全部采纳；给了就只采纳列出的那几处。"""
+    """采纳提案。hunk_ids 省略 = 全部采纳；给了就只采纳列出的那几处。
+
+    按改动 id 寻址，不按"第几处"：提案会被摘短（某处被作者改掉原话、或部分采纳后
+    只剩几处），序号一前移，作者点的那块绿和系统取到的那一处就不是同一个东西了。
+    """
     chapter_id: str
     proposal_id: str
-    hunk_indexes: Optional[List[int]] = None
+    hunk_ids: Optional[List[str]] = None
 
 
 class ProposalRejectRequest(BaseModel):
@@ -705,7 +1033,7 @@ class ProposalRejectRequest(BaseModel):
 def _chapter_body(project_path: Path, chapter_no: int) -> str:
     """读某一章当前在磁盘上的正文（不含 H1）。
 
-    口径与 GET /chapter 完全一致：审阅面板比的是"编辑器里那份"，
+    口径与 GET /chapter 完全一致：审阅比的是"编辑器里那份"，
     提案采纳后写的也是那一份。中间只要有一次 H1 的加/剥不对称，
     就会出现"H1 被删了"这种根本不存在的差异（见 chapter_version_manager.diff_against）。
     """
@@ -726,14 +1054,19 @@ async def get_chapter_proposals(chapter_id: str):
     每次读都对着磁盘现算：提案产生之后用户可能自己又改过（编辑器 3 秒防抖自动保存），
     缓存一份视图就会让人基于过期的差异点同意。
 
+    这个端点同时是废改动的回收点：在**当前正文**上已经定位不上的那几处在这里被摘掉，
+    不再返回（一处不剩的提案随之删除）。判据是 hunk_is_applicable，与 apply 用的是同一
+    套段落定位 —— 被摘掉的那一处必然是 apply 也会 409 的那一处，不存在"还能用却被删了"。
+    摘的是记录，作者手上的正文一个字不动。
+
     Args:
         chapter_id: 规范章节标识（chapter_00035）
 
     Returns:
         {"success","chapter_id","review_enabled","proposals":[{
-            id, source_tool, created_at, conflict, hunks:[{index,kind,old,new,
-            added,removed,anchor,locatable}]}]}
-        conflict 非空表示该提案已与当前正文对不上，hunks 仅供辨认、不可采纳。
+            id, source_tool, created_at, hunks:[{index,kind,old,new,added,removed,anchor}]}]}
+        返回里的每一处改动都是可以直接采纳的：落不了地的已经被摘走，所以这里没有
+        conflict 这种"看得见点不动"的状态，前端也不必为它多画一条解释。
     """
     try:
         project_path = _require_project_path()
@@ -746,10 +1079,24 @@ async def get_chapter_proposals(chapter_id: str):
         )
 
         current_body = _chapter_body(project_path, chapter_no)
+        store = ChapterProposalStore(project_path)
+        dropped, pruned = store.prune_unapplicable(chapter_no, current_body)
+        if dropped or pruned:
+            # 落不了地 = 作者已经改掉了那一处的原话 = apply 必然 409 = 他永远处理不掉它。
+            # 留着还占 MAX_PENDING_PER_CHAPTER 的额度，攒够就把整章审阅顶死。
+            # 回收是系统的活，不该做成按钮让作者去清理自己看不见的东西。
+            logger.info(
+                f"🧹 第{chapter_no}章回收 {pruned} 处已失效改动"
+                f"（{dropped} 份提案随之清空）"
+            )
         proposals = [
-            {"id": p.id, "source_tool": p.source_tool, "created_at": p.created_at,
-             **proposal_view(p, current_body)}
-            for p in ChapterProposalStore(project_path).list_pending(chapter_no)
+            {
+                "id": p.id,
+                "source_tool": p.source_tool,
+                "created_at": p.created_at,
+                "hunks": proposal_view(p),
+            }
+            for p in store.list_pending(chapter_no)
         ]
         return {
             "success": True,
@@ -780,13 +1127,15 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
     派生工件记账这些规矩全在那一处，绕开它就会有一份第二套写盘路径。
 
     Args:
-        request: chapter_id / proposal_id / hunk_indexes（省略 = 全部）
+        request: chapter_id / proposal_id / hunk_ids（省略 = 全部）
 
     Returns:
         {"success","word_count","applied","remaining","message"}
         applied = 本次写入的处数；remaining = 该章**剩余待审提案份数**
         （部分采纳后这份提案仍在，所以它会大于 0）
-        提案不存在 → 404；与当前正文冲突 → 409
+        提案不存在 → 404；那一处的原话已被作者改掉 → 409 reason=conflict；
+        请求里的 id 已不在提案上（被摘走或已采纳过）→ 409 reason=gone。
+        两种 409 都一字未写，前端重拉一次列表即可。
     """
     try:
         project_path = _require_project_path()
@@ -806,26 +1155,32 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
                 detail=f"提案不存在或已被处理: {request.proposal_id}",
             )
 
-        selected, applied_indexes = _selected_hunks(proposal, request.hunk_indexes)
+        selected = _pick_hunks(proposal, request.hunk_ids)
         current_body = _chapter_body(project_path, chapter_no)
 
         try:
             new_body = apply_hunks(current_body, selected)
         except LocateError as e:
-            # 409 而不是 500：这不是故障，是"基线已经变了，请重新审阅"这一种正常状态
+            # 409 而不是 500：这不是故障，是"这一处的原文已被作者改掉，请重新审阅"
             raise HTTPException(status_code=409, detail={
                 "reason": "conflict",
-                "index": e.index,
+                "hunk_id": e.hunk.id,
                 "anchor": e.hunk.preview()["anchor"],
-                "message": "章节正文自提案产生后已改动，这一处已无法定位。请重新审阅后再采纳。",
+                "message": "这一处的原文已被改动，无法定位。请重新审阅后再采纳。",
             })
 
-        entry = _store(project_path).save_content(chapter_no, new_body, force_version=True)
+        # 标 pre_accept 而不是笼统的"手动保存"：这一版是"AI 要改掉之前的原稿"，
+        # 它是唯一能撤销这次采纳的东西，必须留在里程碑档（不随时间衰减），
+        # 也不能混在 ⌘S 那一堆里让作者翻历史时认不出来。
+        entry = _store(project_path).save_content(
+            chapter_no, new_body, force_version=True, version_source="pre_accept"
+        )
 
         # 只采纳了一部分 → 剩下的继续挂在同一份提案上等用户，不能顺手作废。
-        # 采纳全部（或省略 hunk_indexes）才是"这份提案处理完了"。
-        applied = set(applied_indexes)
-        rest = [h for i, h in enumerate(proposal.hunks) if i not in applied]
+        # 采纳全部（或省略 hunk_ids）才是"这份提案处理完了"。
+        # 认 id 不认位置：剩下的各处保持自己的身份，客户端那份列表不会错位。
+        applied_ids = {h.id for h in selected}
+        rest = [h for h in proposal.hunks if h.id not in applied_ids]
         if rest:
             store.replace_hunks(proposal, rest)
         else:
@@ -858,30 +1213,36 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _selected_hunks(proposal, indexes: Optional[List[int]]):
-    """按用户勾选的序号取 hunks，保持文档顺序（顺序错乱会让锚点互相打架）。
+def _pick_hunks(proposal, hunk_ids: Optional[List[str]]):
+    """按 id 取要采纳的那些改动，保持文档顺序（顺序错乱会让锚点互相打架）。
 
-    同时回传这些序号在原提案中的位置 —— 采纳完要把"没被采纳的那些"留回提案，
-    靠的是原下标，不是内容（两处改动可能一模一样）。
+    省略 = 全部。请求里出现提案上没有的 id 就整体作罢、回 409：那说明客户端拿着的
+    是一份过期列表（这一处已被摘走或已采纳过），此时"把剩下的几处写进去"等于替作者
+    猜他要干什么 —— 而采纳这个动作的后果是改写他的稿子。
     """
-    if not indexes:
-        return list(proposal.hunks), list(range(len(proposal.hunks)))
-    known = set(range(len(proposal.hunks)))
-    unknown = sorted(set(indexes) - known)
-    if unknown:
+    if not hunk_ids:
+        return list(proposal.hunks)
+    have = {h.id for h in proposal.hunks}
+    missing = [i for i in hunk_ids if i not in have]
+    if missing:
         raise HTTPException(
-            status_code=400,
-            detail=f"hunk_indexes 越界: {unknown}（本提案共 {len(proposal.hunks)} 处改动）",
+            status_code=409,
+            detail={
+                "reason": "gone",
+                "hunk_ids": missing,
+                "message": "这几处改动已经不在这份提案里了（可能被作者改掉了原文，或已采纳过）。"
+                           "请重新审阅。",
+            },
         )
-    picked = sorted(set(indexes))
-    return [proposal.hunks[i] for i in picked], picked
+    wanted = set(hunk_ids)
+    return [h for h in proposal.hunks if h.id in wanted]
 
 
 class ProposalDropHunkRequest(BaseModel):
-    """放弃提案中的某一处改动（其余各处保持待审）。"""
+    """放弃提案中的某一处改动（其余各处保持待审）。按改动 id 寻址，理由同采纳。"""
     chapter_id: str
     proposal_id: str
-    hunk_index: int
+    hunk_id: str
 
 
 @router.post("/chapter/proposals/drop-hunk")
@@ -892,9 +1253,11 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
     与"部分采纳"是两件事：采纳会把选中的写进正文，这里只把这一处从提案上摘掉，
     正文一个字都不动。所以它不需要走 ChapterStore，也就没有冲突可言。
 
+    id 不在提案上 → 409（与采纳同一口径）：这一处本来就已经不在了，但客户端的界面
+    还是旧的，让前端借这个码重拉一次，把那块绿字从作者眼前收掉。
+
     Returns:
         {"success","remaining"}；提案已因此清空时 remaining 反映章节剩余提案数。
-        提案/序号不存在 → 404 / 400
     """
     try:
         project_path = _require_project_path()
@@ -909,19 +1272,15 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
                 status_code=404,
                 detail=f"提案不存在或已被处理: {request.proposal_id}",
             )
-        if not (0 <= request.hunk_index < len(proposal.hunks)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"hunk_index 越界: {request.hunk_index}（本提案共 {len(proposal.hunks)} 处改动）",
-            )
+        _pick_hunks(proposal, [request.hunk_id])  # 不在提案上 → 409 gone
 
-        rest = [h for i, h in enumerate(proposal.hunks) if i != request.hunk_index]
+        rest = [h for h in proposal.hunks if h.id != request.hunk_id]
         store.replace_hunks(proposal, rest)
 
         remaining = len(store.list_pending(chapter_no))
         logger.info(
             f"🗑️ 已放弃一处改动: 第{chapter_no}章 {request.proposal_id}"
-            f"[{request.hunk_index}]，剩余待审 {remaining}"
+            f"[{request.hunk_id}]，剩余待审 {remaining}"
         )
         return {"success": True, "remaining": remaining}
 

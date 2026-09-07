@@ -8,8 +8,8 @@
  *
  * 关键实现约束：
  *
- * 1. **新内容是 widget，不是文档内容。** 绿字不在 ProseMirror 的 doc 里。
- *    所以字数统计、复制、自动保存看到的都还是原文 —— 采纳之前改动确实不存在，
+ * 1. **新内容是 widget，不是文档内容。** 新文不在 ProseMirror 的 doc 里。
+ *    所以字数统计、复制、自动保存看到的都还是原文 —— 用户点头之前改动确实不存在，
  *    如果它进了 doc，用户点✕之后还得反向删一遍，那才是丢稿的源头。
  *
  * 2. **位置按内容解析，不按段落序号。** 提案里的 old 段落文本拿去和文档中
@@ -18,6 +18,11 @@
  *
  * 3. **每次 docChanged 都重解析。** 装饰的行号不会跟着用户的编辑自动走对 ——
  *    在一处改动里打字，那段就该不再是红色（它已经不是提案所指的那句话了）。
+ *
+ * 4. **预览块与正文同款排版，改动只标在字上。** 新文的字体、字号、行距、字色、
+ *    首行缩进全部沿用编辑器那套规则，widget 里不许出现任何挪动文字的声明；
+ *    差别只落在 diffParts 算出的那几个字上（底色 + 下划线）。
+ *    一整片绿等于"改动有个形状"，一小截下划线才是"改在这几个字"。
  */
 
 import { Plugin, PluginKey } from 'prosemirror-state'
@@ -134,6 +139,87 @@ function truncate(text: string) {
 }
 
 /**
+ * 展示层的字级差异：剥掉公共前缀与公共后缀，中间那段就是"真正变了的字"。
+ *
+ * 它只决定高亮落在哪几个字上，不决定写盘内容 —— 保留时落下去的永远是整段
+ * hunk.new。所以这不算"第二套 diff"：段落级那一套（哪一段被替换、算错就意味着
+ * 用户点头的和看到的不是同一份）的权威留在后端，这里连一份数据都不新增，
+ * 也不进接口。
+ *
+ * 刻意不用 LCS 求全局最优：它会把"他很伤心"改成"他非常伤心"算成几处零散跳字，
+ * 看着像噪声。前后缀剥离给出的是**一整块连续**的改动区间，恰好对应作者改写时
+ * 实际做的那个动作（中间插一句、把某个词换掉）。
+ *
+ * 按码点比而不是按 UTF-16 单元：否则边界可能停在半个 emoji 上。
+ */
+function diffParts(base: string, text: string): [string, string, string] {
+    if (!base) return ['', text, '']
+    const b = Array.from(base)
+    const t = Array.from(text)
+    const maxPrefix = Math.min(b.length, t.length)
+    let p = 0
+    while (p < maxPrefix && b[p] === t[p]) p += 1
+    const maxSuffix = Math.min(b.length - p, t.length - p)
+    let s = 0
+    while (s < maxSuffix && b[b.length - 1 - s] === t[t.length - 1 - s]) s += 1
+    return [
+        t.slice(0, p).join(''),
+        t.slice(p, t.length - s).join(''),
+        s > 0 ? t.slice(t.length - s).join('') : '',
+    ]
+}
+
+/** 把一段新文按"没变 / 变了 / 没变"拆成三个节点挂进 parent */
+function appendDiffText(parent: HTMLElement, base: string, text: string) {
+    const [keep, changed, tail] = diffParts(base, text)
+    if (keep) parent.appendChild(document.createTextNode(keep))
+    if (changed) {
+        const mark = document.createElement('span')
+        mark.className = 'proposal-diff-add'
+        mark.textContent = changed
+        parent.appendChild(mark)
+    }
+    if (tail) parent.appendChild(document.createTextNode(tail))
+}
+
+/**
+ * 图标按钮（对勾 / 叉）。
+ *
+ * 手写 SVG 而不是引 lucide-react：这是一段原生 DOM（widget 会被 ProseMirror 反复
+ * 重建），挂 React 组件会和视图生命周期打架。path 数据取自 lucide 的同名图标。
+ */
+function iconButton(d: string, label: string, cls: string, handler: () => void): HTMLElement {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = `proposal-btn ${cls}`
+    // title = 鼠标移入按钮才浮出的文案。按钮本身只有图标：一排绿块上到处摆着
+    // "保留/撤回"四个字，比两个图标更难读，而且每一处都在重复同一句话。
+    btn.title = label
+    btn.setAttribute('aria-label', label)
+    // mousedown 上 preventDefault：否则点击会把焦点抢走并改变选区，
+    // 编辑器随即触发一次 selectionUpdate，看起来像"点了一下光标乱跳"。
+    btn.addEventListener('mousedown', (e) => e.preventDefault())
+    btn.addEventListener('click', handler)
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '2.5')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
+    svg.setAttribute('aria-hidden', 'true')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', d)
+    svg.appendChild(path)
+    btn.appendChild(svg)
+    return btn
+}
+
+const ICON_CHECK = 'M20 6 9 17l-5-5'
+const ICON_X = 'M18 6 6 18M6 6l12 12'
+
+/**
  * 绿字与按钮：一个块级 widget。
  *
  * 用原生 DOM 而不是 React 挂载：widget 会被 ProseMirror 反复重建，
@@ -151,24 +237,38 @@ function buildWidget(
     wrap.dataset.proposalKey = hunk.key
     // 必须关掉 contenteditable：widget 的 DOM 挂在编辑器的 contenteditable 区域里，
     // 不关的话用户点中绿字直接打字，浏览器会把它写进这块 DOM，
-    // ProseMirror 的 observer 再把它当正文吸收 —— 于是一段"从未被采纳的改动"
+    // ProseMirror 的 observer 再把它当正文吸收 —— 于是一段"从未被保留的改动"
     // 悄悄进了文档，而且字数、复制、保存全都算它。
     wrap.setAttribute('contenteditable', 'false')
+
+    if (!hunk.old.length && hunk.new.length) {
+        // 纯新增没有红色可看。不写清楚，作者看到的就是"一整块绿 + 该出现的红色不见了"，
+        // 第一反应是红色丢了 —— 而这份改动确实从来没有旧文可对。
+        const kind = document.createElement('div')
+        kind.className = 'proposal-kind'
+        kind.textContent = '新增一段 · 这里原本没有文字'
+        wrap.appendChild(kind)
+    }
 
     if (hunk.new.length) {
         const body = document.createElement('div')
         body.className = 'proposal-new'
-        for (const para of hunk.new) {
+        // 只有"一段换一段"才做字级比对。段落数不等（AI 把两段并成一段、或插了新段）时
+        // 拿旧文当 base 就是在猜配对，猜错的代价是高亮指着没变的字说"这里变了"；
+        // 那种整段都是新写的，绿底已经说完了，再给每个字加下划线只是一整条绿色横线。
+        const paired = hunk.old.length === hunk.new.length && hunk.old.length > 0
+        hunk.new.forEach((para, i) => {
             const p = document.createElement('p')
             p.className = 'proposal-new-para'
-            p.textContent = para
+            if (paired) appendDiffText(p, hunk.old[i], para)
+            else p.textContent = para
             body.appendChild(p)
-        }
+        })
         wrap.appendChild(body)
     } else {
         const note = document.createElement('div')
         note.className = 'proposal-new proposal-delete-note'
-        note.textContent = '采纳后以上段落将从正文中移除'
+        note.textContent = '保留后以上段落将从正文中移除'
         wrap.appendChild(note)
     }
 
@@ -189,23 +289,11 @@ function buildWidget(
     spacer.className = 'proposal-bar-spacer'
     bar.appendChild(spacer)
 
-    const mkButton = (text: string, cls: string, handler: () => void) => {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = `proposal-btn ${cls}`
-        btn.textContent = text
-        // mousedown 上 preventDefault：否则点击会把焦点抢走并改变选区，
-        // 编辑器随即触发一次 selectionUpdate，看起来像"点了一下光标乱跳"。
-        btn.addEventListener('mousedown', (e) => e.preventDefault())
-        btn.addEventListener('click', handler)
-        return btn
-    }
-
     bar.appendChild(
-        mkButton('采纳', 'proposal-btn-accept', () => onAccept(hunk))
+        iconButton(ICON_CHECK, '保留这处改动', 'proposal-btn-accept', () => onAccept(hunk))
     )
     bar.appendChild(
-        mkButton('放弃', 'proposal-btn-reject', () => onReject(hunk))
+        iconButton(ICON_X, '撤回这处改动', 'proposal-btn-reject', () => onReject(hunk))
     )
     wrap.appendChild(bar)
 
@@ -257,7 +345,7 @@ function buildDecorations(
                     block: true,
                     // editable:false 与 DOM 上的 contenteditable=false 是一对：
                     // 后者拦住浏览器输入，前者让 PM 的 observer 明确忽略这块的变动，
-                    // 少一个都会把"未采纳的绿字"当成用户编辑吸进正文。
+                    // 少一个都会把"未保留的绿字"当成用户编辑吸进正文。
                     editable: false,
                     key: `proposal-${hunk.key}`,
                 }

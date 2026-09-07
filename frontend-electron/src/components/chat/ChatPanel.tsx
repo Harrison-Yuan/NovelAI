@@ -5,7 +5,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
-import { VersionHistoryDialog } from './VersionHistoryDialog'
+import { SessionForkDialog } from './SessionForkDialog'
 import { JobsDialog } from './JobsDialog'
 import { getChatSessions, chatApi } from '@/api/chat.api'
 import {
@@ -43,7 +43,7 @@ export function ChatPanel() {
   const { toast } = useToast()
 
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
-  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
+  const [forkDialogOpen, setForkDialogOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
@@ -280,13 +280,13 @@ export function ChatPanel() {
           >
             <History className="h-4 w-4" />
           </Button>
-          {/* 🔥 版本历史按钮 */}
+          {/* 🔥 会话分叉按钮：管的是会话事件流，与稿件版本无关 —— 所以标题绝不写"版本历史" */}
           <Button
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            title="版本历史"
-            onClick={() => setVersionHistoryOpen(true)}
+            title="会话分叉（从此前的某条对话继续出新会话）"
+            onClick={() => setForkDialogOpen(true)}
             disabled={!currentSessionId}
           >
             <Clock className="h-4 w-4" />
@@ -325,10 +325,10 @@ export function ChatPanel() {
         onNewSession={handleNewSession}
       />
 
-      {/* 🔥 会话分叉对话框 */}
-      <VersionHistoryDialog
-        open={versionHistoryOpen}
-        onOpenChange={setVersionHistoryOpen}
+      {/* 🔥 会话分叉对话框（不是稿件版本：这里的"历史"是会话事件流） */}
+      <SessionForkDialog
+        open={forkDialogOpen}
+        onOpenChange={setForkDialogOpen}
         sessionId={currentSessionId}
         onForked={handleSessionChange}
       />

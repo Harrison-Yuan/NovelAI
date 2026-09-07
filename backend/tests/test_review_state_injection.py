@@ -9,7 +9,7 @@
 1. 无待审项时**一个字都不注入**（这条注解常驻读路径的前提）。
 2. 注入的是**状态**，不是内容 —— data 里不得多出任何字段，content 必须仍是磁盘原文。
 3. 同一条事实由 pending_review_note 一处措辞，四个调用点不得各写一份文案。
-4. H1 的加/剥不能造出假的"基线已漂移"。
+4. 计数只认「这一处还落不落得了地」：作者改在别处不许让待审项凭空消失，H1 的加/剥也不许。
 """
 
 import asyncio
@@ -93,29 +93,36 @@ class TestPerChapterNote:
         note = pending_review_note(book, 1, render("第一章 开棺", BODY))
         assert "2 份待审提案" in note
 
-    def test_a_drifted_baseline_is_reported_as_the_authors_to_resolve(self, book):
+    def test_author_editing_another_paragraph_keeps_the_pending_count(self, book):
+        """作者在这一章**别处**补了一段：那处改动照样落得了地，注解就必须照旧报它。
+
+        曾经的判据是整章指纹 —— 这种情形会被算成"对不上、系统会自动回收"，于是模型
+        以为不用管、作者打开正文也看不见，改动就这么从两边同时消失了。
+        """
         seed(book)
-        drifted = render("第一章 开棺", BODY + "\n\n作者后来又补了一句。")
-        (book / CHAPTER_RELPATH).write_text(drifted, encoding="utf-8")
+        edited = render("第一章 开棺", BODY + "\n\n作者后来又补了一句。")
+        (book / CHAPTER_RELPATH).write_text(edited, encoding="utf-8")
 
-        note = pending_review_note(book, 1, drifted)
-        assert "1 份与当前正文已经对不上" in note
-        # 绝不能反过来鼓励模型重提 —— 那正是本模块要消灭的重复提案
-        assert "不要由你重提" in note
+        note = pending_review_note(book, 1, edited)
 
-    def test_h1_is_not_mistaken_for_a_drifted_baseline(self, book):
-        """提案的基线是**不含 H1** 的正文：传整份文件和只传正文必须得出同一个判断。
+        assert "1 份待审提案" in note, "作者改在别处，不该把这一份从账上抹掉"
+        # 回收的说法已经随判据一起作废：现在没有"对不上但先摆着"这一类
+        assert "对不上" not in note and "回收" not in note
 
-        只断言"没报漂移"是不够的 —— 那样连"函数压根没算 stale"也一并通过了。
+    def test_h1_is_not_mistaken_for_a_changed_chapter(self, book):
+        """提案碰的是不含 H1 的正文：传整份文件和只传正文必须得出同一句注解。
+
+        必须硬断言那句注解**非空** —— 只比"两边相等"的话，函数压根没数到任何东西
+        （两边都空）也能通过。
         """
         seed(book)
         whole = render("第一章 开棺", BODY)
         body_only = whole.split("\n", 1)[1].lstrip("\n")
 
-        assert pending_review_note(book, 1, whole) == pending_review_note(
-            book, 1, body_only
-        )
-        assert "对不上" not in pending_review_note(book, 1, whole)
+        note = pending_review_note(book, 1, whole)
+
+        assert note == pending_review_note(book, 1, body_only)
+        assert "1 份待审提案" in note
 
 
 class TestSearchToolsSayWhyTheyFoundNothing:

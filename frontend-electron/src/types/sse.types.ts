@@ -58,7 +58,7 @@ export interface ContentEvent {
   /**
    * 副作用。type：
    * - chapter_saved：正文已落盘，刷章节列表
-   * - proposal_pending：AI 交来待审提案，**磁盘没动**，只刷审阅面板
+   * - proposal_pending：AI 交来待审提案，**磁盘没动**，只刷正文里的内联审阅
    */
   actions?: Array<{type: string; [key: string]: string}>
   session_id?: string
