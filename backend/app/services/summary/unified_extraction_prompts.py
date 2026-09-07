@@ -265,9 +265,12 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 **relations**: 关系列表（从events中推导人物互动）
 - source: 源实体（必须是entities中的name）
 - target: 目标实体（必须是entities中的name）
-- relation_type: 关系类型（TALKS_TO/FIGHTS/HELPS/LOVES/MEETS/TEACHES/FOLLOWS/CONFLICTS_WITH）
+- type: 关系类型，**中文**，与下方示例同名同形（对话/冲突/帮助/战斗/相遇/爱慕/合作/背叛/保护/追随/师徒/互动）
 - event_id: 关联的事件ID
-- sentiment: 情感倾向（-1.0到1.0）
+- sentiment: 情感倾向（-1.0到1.0，负数敌对，正数友好）
+
+⚠️ 键名必须与下面的 JSON 示例逐字一致（关系类型那个键就叫 `type`），不要另起同义名 ——
+   少一个键会让整批 relations 被判不合法。
 
 **重要**：必须从events中推导人物关系！如果一个event有多个participants，就建立他们之间的关系！
 
@@ -501,15 +504,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 
 ### relations（关系）
 - 从events中提取人物之间的互动关系
-- relation_type类型：
-  - TALKS_TO: 对话、交谈
-  - FIGHTS: 战斗、对抗
-  - HELPS: 帮助、支援
-  - LOVES: 爱情、喜欢
-  - MEETS: 初次相遇
-  - TEACHES: 教导、指导
-  - FOLLOWS: 跟随、追随
-  - CONFLICTS_WITH: 冲突
+- 键与取值以上面「4. 关系数据」和 JSON 示例为准：键名 `type`，值用中文
+  （对话 / 战斗 / 帮助 / 爱慕 / 相遇 / 师徒 / 追随 / 冲突 / 互动）
 - sentiment: -1.0到1.0，负数表示敌对，正数表示友好
 - event_id: 必须关联到具体的事件
 

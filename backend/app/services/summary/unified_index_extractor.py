@@ -80,6 +80,19 @@ def prefix_ids_with_chapter(chapter_id: str, result: Dict) -> Dict:
         if not _prefixed(original_id):
             conflict["id"] = f"{chapter_id}_{original_id}"
 
+    # 4. Relations —— 它们的 event_id 是**指向事件的引用**，而事件刚刚全换了主键。
+    #    漏改这一处的后果不是报错：图谱按 event_id 归章、跨章引用按它寻址，
+    #    留着 `evt_002` 就是让一条关系挂在一个不存在的事件上（本函数 docstring 警告的
+    #    正是这件事，而它此前只改了 events/open_loops/conflicts，因为 relations 根本到不了这里）。
+    for relation in result.get("relations", []):
+        ref = relation.get("event_id")
+        if not ref:
+            continue
+        if ref in event_id_map:
+            relation["event_id"] = event_id_map[ref]
+        elif not str(ref).startswith("chapter_"):
+            relation["event_id"] = f"{chapter_id}_{ref}"
+
     return result
 
 
@@ -196,11 +209,20 @@ class UnifiedIndexExtractor:
         prefix_ids_with_chapter(chapter_id, result)
 
         # 5. 返回原始数据（🔥 包含tokens消耗）
+        #
+        # ⚠️ 这份返回值是一份**白名单**，白名单漏掉的东西等于没提取。
+        # entities/relations 曾经就不在这里：下游 extract_chapter_l1 拿它们判空，
+        # 于是每次都走 `_auto_construct_*`，而那条分支的日志写着
+        # "⚠️ LLM未返回relations，Python自动构造" —— 假话：LLM 每次都返回了，
+        # 是这里在看之前先扔了。代价实测：全部 2 个作品、14 份 L1、69 条人物关系边
+        # 的 sentiment 无一例外是 0，关系图的线宽因此恒定（`_strength(0)` 恒 5）。
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
             "chapter_title": chapter_title,
             "events": result.get("events", []),
+            "entities": result.get("entities", []),
+            "relations": result.get("relations", []),
             "open_loops": result.get("open_loops", []),
             "conflicts": result.get("conflicts", []),
             "concepts": result.get("concepts", []),
@@ -453,24 +475,26 @@ class UnifiedIndexExtractor:
             else:
                 return '互动'
     
+    # 关系类型 → 情感倾向。⚠️ 键必须是 `_infer_relation_type` **真正会返回的那些中文值**：
+    # 这里此前比的是 'FIGHTS' / 'TALKS_TO' 等英文枚举（提示词另一处曾经教过的那套），
+    # 一个分支都命中不了，于是永远落到 else 返回 0.0 —— 实测两个作品、14 份 L1、
+    # 69 条关系边的 sentiment 无一例外是 0，关系图的线宽因此恒定（`_strength(0)` 恒 5）。
+    # 兜底构造这条路一旦生效，情感维度就必须是真的有值，否则它等于没实现。
+    _SENTIMENT_BY_TYPE = {
+        "战斗": -0.7,
+        "冲突": -0.6,
+        "帮助": 0.8,
+        "指导": 0.8,
+        "爱慕": 0.9,
+        "对话": 0.5,
+        "相遇": 0.3,
+        "互动": 0.0,
+    }
+
     def _infer_sentiment(self, event: Dict, relation_type: str) -> float:
-        """推导情感倾向"""
-        summary = event.get('summary', '')
-        
-        # 基于关系类型
-        if relation_type in ['FIGHTS', 'CONFLICTS_WITH']:
-            return -0.6
-        elif relation_type in ['HELPS', 'TEACHES']:
-            return 0.8
-        elif relation_type == 'LOVES':
-            return 0.9
-        elif relation_type == 'TALKS_TO':
-            return 0.5
-        else:
-            return 0.0
-    
-    
-    
+        """推导情感倾向（取自关系类型；未知类型按中性 0 处理）"""
+        return self._SENTIMENT_BY_TYPE.get(relation_type, 0.0)
+
     def _parse_json_response(self, response: str) -> Dict:
         """解析 JSON 响应"""
         try:

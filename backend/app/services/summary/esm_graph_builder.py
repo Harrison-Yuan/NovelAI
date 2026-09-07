@@ -8,6 +8,7 @@ ESM Graph 构建器
 3. 心理动机边 (TRIGGERS_EMOTION, MOTIVATED_BY)
 """
 
+import json
 from typing import Dict, List, Any
 from app.core.logging_config import get_logger
 
@@ -158,18 +159,43 @@ class ESMGraphBuilder:
             })
         
         # 4. 添加关系边（从 relations）
+        #
+        # 这里吃的是 LLM 直接吐出的 dict（Pydantic 没过校验时走的就是不过校验那条路），
+        # 缺字段是可能的 —— 但**不许**替它兜一个默认值。旧写法缺 `type` 时把 label 兜成
+        # "INTERACTS"、relation_type 兜成空串，于是一条连类型都没有的边照样进图：
+        # 看上去有数据，实际是噪声，而且正好把"提示词与校验模型的键名不一致"盖住了
+        # （真实事故：同一个 prompt 里一处教 `relation_type`+英文枚举、一处教 `type`+中文）。
+        # 现在宁可不画，也要把它报出来。
+        dropped = []
         for relation in tree_data.get("relations", []):
+            src, dst = relation.get("source"), relation.get("target")
+            rel_type = relation.get("type")
+            if not src or not dst:
+                dropped.append(f"缺端点: {json.dumps(relation, ensure_ascii=False)[:80]}")
+                continue
+            if not rel_type:
+                dropped.append(f"{src}→{dst} 缺关系类型(收到的键: {sorted(relation)})")
+                continue
             edges.append({
-                "from": relation["source"],
-                "to": relation["target"],
-                "label": relation.get("type", "INTERACTS"),
+                "from": src,
+                "to": dst,
+                "label": rel_type,
                 "properties": {
                     "type": "relationship",
-                    "relation_type": relation.get("type", ""),
+                    "relation_type": rel_type,
                     "sentiment": relation.get("sentiment", 0.0),
                     "event_id": relation.get("event_id", "")
                 }
             })
+
+        if dropped:
+            logger.warning(
+                f"⚠️ {len(dropped)} 条 relation 没有建成边（不兜默认值，宁可少画也要报）："
+            )
+            for line in dropped[:5]:
+                logger.warning(f"   - {line}")
+            if len(dropped) > 5:
+                logger.warning(f"   …… 另有 {len(dropped) - 5} 条同类")
         
         logger.info(f"✅ ESM Graph 构建完成: {len(nodes)} 个节点, {len(edges)} 条边")
         logger.info(f"   - 事件节点: {len([n for n in nodes if n['label'] == 'Event'])}")
