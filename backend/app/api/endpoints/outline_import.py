@@ -98,11 +98,10 @@ async def import_yuewen_template(
             else:
                 logger.warning("未提供 Cookie，可能无法通过认证")
             
-            # 记录请求详情
-            logger.info(f"请求参数: shareId={request.template_id}")
-            logger.info(f"timestamp: {timestamp}")
-            logger.info(f"x-check-token: {x_check_token}")
-            
+            # 请求详情不再往日志里刷：shareId 上面那条已经记过，
+            # timestamp 与 x-check-token 是发给上游的凭证/签名（值在上面两个分支里
+            # 已按"用的哪一个来源"说过，只说事不带值）。排查导入失败要靠的是
+            # 下面那条响应原文，不是把这串抄进日志。
             response = await client.get(
                 api_url,
                 params={"shareId": request.template_id},
