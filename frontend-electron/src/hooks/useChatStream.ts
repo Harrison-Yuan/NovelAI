@@ -12,7 +12,10 @@
  * 1. `process` 帧 → `applyPatch`（后端 `merge_patch` 那三条规则的翻译）；
  * 2. `content` / `thought` 帧 → 追加到 `turn.live`（逐字预览，事实一落地就被覆盖）；
  * 3. `content.actions` → 副作用（让前端重读磁盘，与"过程长什么样"无关）；
- * 4. `done` → 收尾，并从 `GET /transcript` 复核一遍。
+ * 4. `done` → 收尾，并从 `GET /transcript` 复核一遍；
+ * 5. 展开某个委派格而那一格是空的 → 按指针去 `GET /transcript` 补拉**那条子会话**的投影。
+ *    第 5 条是"回看历史"唯一的入口：桶只由实时 SSE 填，刷新/切会话/隔天回看
+ *    若不补这一刀，展开委派格就永远只剩一个 session_id。
  *
  * 第 4 条值得说明：投影是事件流的纯函数，所以"读完流再对一次账"是**免费**的正确性 ——
  * 实时那一路只要有任何一格没对上，收尾这一次就把它摆平。
@@ -37,7 +40,25 @@ import {
   listTurns,
   type TranscriptState,
 } from '@/lib/transcriptStore'
+import {
+  forgetChild,
+  markFailed,
+  markFilled,
+  requestChild,
+  type ChildLoadState,
+} from '@/lib/childFetch'
 import type { TurnView } from '@/types/transcript.types'
+
+export type { ChildLoadState } from '@/lib/childFetch'
+
+/** 一条子运行的过程，以及前端此刻对它了解到什么程度。
+ *
+ *  `idle`（还没去读）与 `ready` 而 turns 为空（读了，它确实没留下过程）必须分开说 ——
+ *  混成"空数组"就分不清"没发生"和"我没看"，判据本身在 `lib/childFetch.ts`。 */
+export interface ChildView {
+  turns: TurnView[]
+  state: ChildLoadState
+}
 
 interface UseChatStreamOptions {
   /** 一轮流结束（正常 DONE）之后的回调，用于刷新外围视图 */
@@ -73,25 +94,45 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    */
   const [others, setOthers] = useState<Record<string, TranscriptState>>({})
 
+  /** 每一格桶"是怎么来的"：实时流写进来 / 历史拉回来 / 拉失败 / 还没去过。
+   *  它与 `others` 必须同时变，所以只有 `putOther` 一个写入口。 */
+  const [childFetch, setChildFetch] = useState<Record<string, ChildLoadState>>({})
+  const inFlightRef = useRef<Set<string>>(new Set())
+
+  /** 往某一条子运行那一格写投影。唯一入口：桶与"这一格里已经有东西了"这个事实
+   *  得分开写吗？不能 —— 分开就有一处会漏，漏的后果是界面把"实时流正在写的那条"
+   *  当成"还没读过的历史"，于是每一帧都去重发一次 GET。 */
+  const putOther = useCallback(
+    (sessionId: string, make: (prev: TranscriptState) => TranscriptState) => {
+      setOthers(prev => ({ ...prev, [sessionId]: make(prev[sessionId] ?? emptyTranscript()) }))
+      setChildFetch(prev => markFilled(prev, sessionId))
+    },
+    [],
+  )
+
   const setActive = useCallback((turn: number | null) => {
     activeTurnRef.current = turn
     setActiveTurn(turn)
   }, [])
 
-  /** 用事后的全量投影复核实时状态：同一份纯函数的另一次调用，不是第二套解释 */
-  const hydrate = useCallback(async (sessionId: string) => {
-    if (!sessionId) return
+  /** 用事后的全量投影复核实时状态：同一份纯函数的另一次调用，不是第二套解释。
+   *  还兼作"回看历史时把子运行的过程捞回来"那条路（见 `loadChild`）——
+   *  同一个出口，因为要验的从来就是同一件事：盘上那份流折出来长什么样。 */
+  const hydrate = useCallback(async (sessionId: string): Promise<boolean> => {
+    if (!sessionId) return false
     try {
       const fold = fromTranscriptResponse(await getTranscript(sessionId))
       // 复核的是**它自己**那一条，写回去也得写回它那一格：
       // 屏幕上可能正看着别的会话（借道之后两套过程同时在场）
       if (sessionId === viewedRef.current) setTranscript(fold)
-      else setOthers(prev => ({ ...prev, [sessionId]: fold }))
+      else putOther(sessionId, () => fold)
+      return true
     } catch (e) {
       // 复核失败不该毁掉已经看见的东西：留着实时那一份，把话喊出来
       console.error('[SSE] ❌ 投影复核失败（保留实时状态）:', e)
+      return false
     }
-  }, [])
+  }, [putOther])
 
   const endOfStream = useCallback((streamSid: string) => {
     completedRef.current = true
@@ -148,10 +189,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const patch = (event as ProcessEvent).patch
         if (!patch) return
         if (!inView) {
-          setOthers(prev => ({
-            ...prev,
-            [sid]: applyPatch(prev[sid] ?? emptyTranscript(), patch),
-          }))
+          putOther(sid, prev => applyPatch(prev, patch))
           return
         }
         if (patch.turn !== null && patch.turn !== undefined) setActive(patch.turn)
@@ -176,10 +214,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         const turn = ev.turn
         const kind = ev.type === EventType.CONTENT ? 'content' : 'thought'
         if (!inView) {
-          setOthers(prev => ({
-            ...prev,
-            [sid]: appendLive(prev[sid] ?? emptyTranscript(), turn, ev.step, kind, ev.content),
-          }))
+          putOther(sid, prev => appendLive(prev, turn, ev.step, kind, ev.content))
           return
         }
         setActive(turn)
@@ -203,7 +238,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         return
       }
     }
-  }, [endOfStream, options, runActions, setActive])
+  }, [endOfStream, options, putOther, runActions, setActive])
 
   const send = useCallback(async (message: string, context?: Record<string, any>) => {
     try {
@@ -214,7 +249,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       sessionIdRef.current = sid
       viewedRef.current = sid        // 发出去的那一轮就是正在看的这条
       setActive(null)
-      setOthers({})                  // 新一轮：上一轮那些子的桶已经没有意义了
+      // 新一轮：上一轮那些子的桶已经没有意义了。`childFetch` 说的是"那一格里有没有东西"，
+      // 桶清空而不清空它，下一轮点开委派格就会被报成"它没留下过程"（其实是没去拉）。
+      inFlightRef.current.clear()
+      setChildFetch({})
+      setOthers({})
 
       const currentRequestId = ++requestIdRef.current
       const client = connectToChatSSE(
@@ -279,6 +318,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       delete next[sessionId]
       return next
     })
+    // 桶没了，"那格已经读过"的判断也就没了：回到父那一格再展开时得重新去读盘，
+    // 否则它会以 ready + 空 turns 的样子出现 —— 那是"它没干活"的口气。
+    setChildFetch(prev => forgetChild(prev, sessionId))
     if (!sessionId) {
       setTranscript(emptyTranscript())
       return
@@ -304,25 +346,48 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     viewedRef.current = ''
     setActive(null)
     setTranscript(emptyTranscript())
+    inFlightRef.current.clear()
+    setChildFetch({})
     setOthers({})
     setError(null)
   }, [setActive])
 
   const turns: TurnView[] = listTurns(transcript)
 
-  /** 借道而来的那条会话（某次委派派出的子运行）的实时过程。
-   *  没有桶就返回空数组 —— 调用方据此决定"这块先不画"，不猜它进行到哪了。 */
-  const childTurns = useCallback(
-    (sessionId: string): TurnView[] =>
-      others[sessionId] ? listTurns(others[sessionId]) : [],
-    [others],
+  /** 那条子运行到今天为止的过程，以及前端对它的了解程度。
+   *
+   *  两个来源，同一个桶：实时那一路是它的补丁借父这条流出流（按帧的 session_id 归属），
+   *  回看那一路是展开时按指针去 `/transcript` 捞（`loadChild`）。
+   *  没有桶就是 `idle` —— 调用方据此说"还没看过"，而不是"它什么也没干"。 */
+  const childView = useCallback(
+    (sessionId: string): ChildView => ({
+      turns: others[sessionId] ? listTurns(others[sessionId]) : [],
+      state: childFetch[sessionId] ?? 'idle',
+    }),
+    [childFetch, others],
   )
+
+  /** 幂等：一只委派格展开两次不会发两次请求，正在实时流的子也不会被历史读覆盖。
+   *  唯独 `failed` 可以再来一次 —— 界面上那个「再读一次」按的就是这条。
+   *  判据不在这里写（`lib/childFetch.ts`），这里只做 React 那层：在途集合 + 发请求。 */
+  const loadChild = useCallback((sessionId: string) => {
+    const { states, read } = requestChild(childFetch, sessionId, inFlightRef.current)
+    if (!read) return
+    setChildFetch(states)
+    inFlightRef.current.add(sessionId)
+    void hydrate(sessionId).then(ok => {
+      if (!ok) setChildFetch(prev => markFailed(prev, sessionId))
+    }).finally(() => {
+      inFlightRef.current.delete(sessionId)
+    })
+  }, [childFetch, hydrate])
 
   return {
     turns,
     transcript,
     diagnostics: transcript.diagnostics,
-    childTurns,
+    childView,
+    loadChild,
     activeTurn,
     // "正在跑"必须是**屏幕上这条**在跑：这一条连接只拥有一个运行（发它出去的那个会话），
     // 停在别的会话上时，发送框与停止按钮针对的不该是它。

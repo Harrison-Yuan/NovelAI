@@ -15,13 +15,14 @@
  * "顶到整条链最前的无轮 content"（P3），根因就是被当成了一个独立的堆。
  */
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ChevronRight, Target } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { TokenStats } from '../chat/TokenStats'
 import { useDevModeStore } from '@/stores/devMode.store'
+import type { ChildView } from '@/hooks/useChatStream'
 import type {
   AttemptNode,
   GoalCard,
@@ -37,9 +38,11 @@ interface AgentTurnCardProps {
   streaming: boolean
   /** 打开另一条会话（委派那一格用来跳到子的全过程）。不传就没有那个入口。 */
   onOpenSession?: (sessionId: string) => void
-  /** 某条子会话的实时过程（它的补丁借父那条流出流过来）。
+  /** 某条子会话的过程 + 前端对它的了解程度（实时补丁与回看补拉共用同一个桶）。
    *  不传 = 这一层不做内嵌展示，委派那一格就只给指针与跳转。 */
-  childTurns?: (sessionId: string) => TurnView[]
+  childView?: (sessionId: string) => ChildView
+  /** 展开委派格时按指针补拉那条子会话的投影（幂等，见 hook 的 `loadChild`） */
+  loadChild?: (sessionId: string) => void
 }
 
 /** notice 主题 → 语气。后端只存主题（"这是什么"），语气在这里派生：
@@ -148,8 +151,9 @@ const ToolRow: React.FC<{
   isTail: boolean
   devMode: boolean
   onOpenSession?: (sessionId: string) => void
-  childTurns?: (sessionId: string) => TurnView[]
-}> = ({ node, isTail, devMode, onOpenSession, childTurns }) => {
+  childView?: (sessionId: string) => ChildView
+  loadChild?: (sessionId: string) => void
+}> = ({ node, isTail, devMode, onOpenSession, childView, loadChild }) => {
   const [expanded, setExpanded] = useState(false)
   const running = node.state === 'running'
   const detail = node.error || node.result || ''
@@ -196,12 +200,14 @@ const ToolRow: React.FC<{
           {/* 委派：先就地看子**正在做**的那几格，再给指针与跳转。
               这块画的是子自己那份投影（补丁借父这条流过来的），不是这里转述的摘要 ——
               所以父侧不需要为它新增任何"是子运行"的判断，样式也是同一套行组件。 */}
-          {node.delegation?.child_session_id && childTurns && (
+          {node.delegation?.child_session_id && childView && (
             <DelegatedProcess
-              turns={childTurns(node.delegation.child_session_id)}
+              childSessionId={node.delegation.child_session_id}
+              view={childView(node.delegation.child_session_id)}
               streaming={running}
               onOpenSession={onOpenSession}
-              childTurns={childTurns}
+              childView={childView}
+              loadChild={loadChild}
             />
           )}
           {/* 委派：指针 + 一个入口。子的步数与钱**不在这里重述** ——
@@ -333,8 +339,9 @@ const TurnBody: React.FC<{
   turn: TurnView
   streaming: boolean
   onOpenSession?: (sessionId: string) => void
-  childTurns?: (sessionId: string) => TurnView[]
-}> = ({ turn, streaming, onOpenSession, childTurns }) => {
+  childView?: (sessionId: string) => ChildView
+  loadChild?: (sessionId: string) => void
+}> = ({ turn, streaming, onOpenSession, childView, loadChild }) => {
   const devMode = useDevModeStore((s) => s.isEnabled)
   const badge = turn.status ? STATUS_BADGE[turn.status] : undefined
 
@@ -364,7 +371,8 @@ const TurnBody: React.FC<{
             isTail={streaming && i === turn.nodes.length - 1}
             devMode={devMode}
             onOpenSession={onOpenSession}
-            childTurns={childTurns}
+            childView={childView}
+            loadChild={loadChild}
           />
         )
       })}
@@ -401,21 +409,75 @@ const TurnBody: React.FC<{
 
 /** 委派那一格里就地看子的过程。
  *
- *  `turns` 是子**自己那份投影**（补丁借父这条流出流，前端按帧的 session_id 分开装），
+ *  `view.turns` 是子**自己那份投影**：实时那一路是它的补丁借父这条流过来，
+ *  回看那一路是展开时按指针去 `/transcript` 捞。两条路进同一个桶、同一份形状，
  *  所以这里既没有第二份折叠，也不需要"等子跑完才看得见"。
- *  一格都没有就不画：这一块说的是"它此刻在做什么"，说不出来就宁可不说话 ——
- *  完整记录本来就在下面那个入口里。 */
+ *
+ *  四种"此刻看不见"必须分开讲：还没去读 / 正在读 / 读失败 / 读到了而它确实没留下过程。
+ *  把它们统一成"空就不画"，等于把"我没看过"说成"它没干活" —— 刷新一次就全站出来。 */
 const DelegatedProcess: React.FC<{
-  turns: TurnView[]
+  childSessionId: string
+  view: ChildView
   streaming: boolean
   onOpenSession?: (sessionId: string) => void
-  childTurns?: (sessionId: string) => TurnView[]
-}> = ({ turns, streaming, onOpenSession, childTurns }) => {
-  if (turns.length === 0) return null
+  childView?: (sessionId: string) => ChildView
+  loadChild?: (sessionId: string) => void
+}> = ({ childSessionId, view, streaming, onOpenSession, childView, loadChild }) => {
+  const { turns, state } = view
+
+  // 作者展开这一块 = 要看它。历史回看只有这一个触发点（正在实时流的不用拉）。
+  useEffect(() => {
+    if (state === 'idle') loadChild?.(childSessionId)
+  }, [childSessionId, loadChild, state])
+
+  const title = streaming ? '那个助手正在做' : '那个助手做过'
+
+  if (state === 'idle' || state === 'loading') {
+    return (
+      <div className="text-[11px] text-indigo-500/80 dark:text-indigo-300/80 flex items-center gap-1">
+        <span>{title}</span>
+        <Bouncing />
+      </div>
+    )
+  }
+
+  if (state === 'failed') {
+    return (
+      <div className="text-[11px] text-amber-600 dark:text-amber-400">
+        它的过程没读到。
+        {loadChild && (
+          <button
+            onClick={() => loadChild(childSessionId)}
+            className="ml-1.5 text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            再读一次
+          </button>
+        )}
+        {onOpenSession && (
+          <button
+            onClick={() => onOpenSession(childSessionId)}
+            className="ml-1.5 text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            直接看它的会话
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  if (turns.length === 0) {
+    // 读到了，而它什么都没留下 —— 这句话要说得出依据：子连第一轮都没开始过才会这样
+    return (
+      <div className="text-[11px] text-gray-400">
+        读到了它的记录：没有可见的过程（它多半连一轮都没开始）。
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-2 rounded-lg border border-indigo-200/70 dark:border-indigo-800/50 bg-indigo-50/40 dark:bg-indigo-950/20 px-2 py-1.5">
       <div className="flex items-center gap-1 text-[10px] font-medium text-indigo-500 dark:text-indigo-300">
-        那个助手正在做
+        {title}
         {streaming && <Bouncing />}
       </div>
       {turns.map((t, i) => (
@@ -424,7 +486,8 @@ const DelegatedProcess: React.FC<{
           turn={t}
           streaming={streaming && i === turns.length - 1}
           onOpenSession={onOpenSession}
-          childTurns={childTurns}
+          childView={childView}
+          loadChild={loadChild}
         />
       ))}
     </div>
@@ -435,7 +498,8 @@ export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({
   turn,
   streaming,
   onOpenSession,
-  childTurns,
+  childView,
+  loadChild,
 }) => {
   if (turnIsEmpty(turn) && !streaming) return null
 
@@ -447,7 +511,8 @@ export const AgentTurnCard: React.FC<AgentTurnCardProps> = ({
             turn={turn}
             streaming={streaming}
             onOpenSession={onOpenSession}
-            childTurns={childTurns}
+            childView={childView}
+            loadChild={loadChild}
           />
         </div>
       </div>

@@ -54,7 +54,8 @@ export function ChatPanel() {
     diagnostics,
     activeTurn,
     isStreaming,
-    childTurns,
+    childView,
+    loadChild,
     send,
     cancel: cancelStream,
     open,
@@ -387,7 +388,8 @@ export function ChatPanel() {
                   turn={turn}
                   streaming={isStreaming && turn.turn === activeTurn}
                   onOpenSession={handleSessionChange}
-                  childTurns={childTurns}
+                  childView={childView}
+                  loadChild={loadChild}
                 />
               </div>
             ))}
