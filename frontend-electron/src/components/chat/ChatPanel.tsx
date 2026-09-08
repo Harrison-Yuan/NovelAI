@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { SessionForkDialog } from './SessionForkDialog'
-import { JobsDialog } from './JobsDialog'
+import { JobsStrip } from './JobsStrip'
 import { getChatSessions, chatApi } from '@/api/chat.api'
 import {
   Send,
@@ -19,8 +19,6 @@ import {
   Lightbulb,
   Wand2,
   Users,
-  Bug,
-  ListTodo,
   AlertTriangle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -44,7 +42,6 @@ export function ChatPanel() {
 
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [forkDialogOpen, setForkDialogOpen] = useState(false)
-  const [jobsOpen, setJobsOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
 
   // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
@@ -292,31 +289,8 @@ export function ChatPanel() {
           >
             <Clock className="h-4 w-4" />
           </Button>
-          {/* 📋 任务队列按钮 */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            title="任务队列（后台长任务进度）"
-            onClick={() => setJobsOpen(true)}
-          >
-            <ListTodo className="h-4 w-4" />
-          </Button>
-          {/* 🔧 开发者模式开关 */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            title="开发者模式（显示工具调用时间线）"
-            onClick={() =>
-              import('@/stores/devMode.store').then((m) => m.useDevModeStore.getState().toggle())
-            }
-          >
-            <Bug className="h-4 w-4" />
-          </Button>
         </div>
       </div>
-
       {/* 会话历史对话框 */}
       <SessionHistoryDialog
         open={sessionHistoryOpen}
@@ -325,7 +299,6 @@ export function ChatPanel() {
         onSessionChange={handleSessionChange}
         onNewSession={handleNewSession}
       />
-
       {/* 🔥 会话分叉对话框（不是稿件版本：这里的"历史"是会话事件流） */}
       <SessionForkDialog
         open={forkDialogOpen}
@@ -333,9 +306,6 @@ export function ChatPanel() {
         sessionId={currentSessionId}
         onForked={handleSessionChange}
       />
-
-      {/* 📋 任务队列对话框 */}
-      <JobsDialog open={jobsOpen} onOpenChange={setJobsOpen} />
 
       {/* 消息列表 - Cursor 风格 */}
       <div
@@ -429,9 +399,10 @@ export function ChatPanel() {
           </div>
         )}
       </div>
-
       {/* 输入框 - Cursor 风格 */}
       <div className="border-t border-line-1 p-3">
+        {/* 任务队列就在输入框上方：有活在跑才出现，没有就整块不占位 */}
+        <JobsStrip />
         <div className="flex items-center gap-2">
           <textarea
             ref={textareaRef}

@@ -21,7 +21,6 @@ import remarkGfm from 'remark-gfm'
 import { ChevronRight, Target } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { TokenStats } from '../chat/TokenStats'
-import { useDevModeStore } from '@/stores/devMode.store'
 import type { ChildView } from '@/hooks/useChatStream'
 import { formatChildSummary, summarizeChild } from '@/lib/childSummary'
 import type {
@@ -181,15 +180,16 @@ const DelegationBadge: React.FC<{
 }
 
 /** done 车道的一格：一次工具调用。默认只有一行**作品语言**的 headline，
- *  展开才是工具语言（name / args / result）—— 那层细节给开发者模式。 */
+ *  展开才是工具语言（name / args / result）—— 展开这个动作本身就是"我要看细节"，
+ *  所以细节不再需要第二个开关：它曾归"开发者模式"管，而那个开关既没有状态反馈
+ *  也只管得住 args 这一格（name/result 一直是无条件显示的）。 */
 const ToolRow: React.FC<{
   node: ToolNode
   isTail: boolean
-  devMode: boolean
   onOpenSession?: (sessionId: string) => void
   childView?: (sessionId: string) => ChildView
   loadChild?: (sessionId: string) => void
-}> = ({ node, isTail, devMode, onOpenSession, childView, loadChild }) => {
+}> = ({ node, isTail, onOpenSession, childView, loadChild }) => {
   const [expanded, setExpanded] = useState(false)
   const running = node.state === 'running'
   const detail = node.error || node.result || ''
@@ -268,7 +268,7 @@ const ToolRow: React.FC<{
             </div>
           )}
           <div className="font-mono text-gray-500 dark:text-gray-400">{node.name}</div>
-          {devMode && Object.keys(node.args || {}).length > 0 && (
+          {Object.keys(node.args || {}).length > 0 && (
             <pre className="whitespace-pre-wrap break-all opacity-70 text-gray-500 dark:text-gray-400">
               {JSON.stringify(node.args, null, 2)}
             </pre>
@@ -377,7 +377,6 @@ const TurnBody: React.FC<{
   childView?: (sessionId: string) => ChildView
   loadChild?: (sessionId: string) => void
 }> = ({ turn, streaming, onOpenSession, childView, loadChild }) => {
-  const devMode = useDevModeStore((s) => s.isEnabled)
   const badge = turn.status ? STATUS_BADGE[turn.status] : undefined
 
   if (turnIsEmpty(turn)) {
@@ -404,7 +403,6 @@ const TurnBody: React.FC<{
             key={nodeKey(node)}
             node={node}
             isTail={streaming && i === turn.nodes.length - 1}
-            devMode={devMode}
             onOpenSession={onOpenSession}
             childView={childView}
             loadChild={loadChild}
