@@ -84,6 +84,15 @@ export function JobsStrip() {
     [toast]
   )
 
+  // 轮询链只在挂载时启动一次：它要的是"最新那份 apply"，不是"apply 的身份"。
+  // 上一版把 apply 写进了依赖，而 apply 依赖的 toast 每次渲染都是新闭包，
+  // 于是每次渲染都重挂载 effect → 每次重挂载立刻发一趟 /api/jobs → 回包 setJobs 又渲染一次，
+  // 自持成一场请求风暴（toast 那边已修，但"轮询该跟着回调身份重启"这件事本身就是错的）。
+  const applyRef = useRef(apply)
+  useEffect(() => {
+    applyRef.current = apply
+  })
+
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
@@ -91,7 +100,7 @@ export function JobsStrip() {
     const tick = async () => {
       try {
         const data = await jobsApi.listJobs(undefined, 50)
-        if (!cancelled) apply(data.jobs)
+        if (!cancelled) applyRef.current(data.jobs)
       } catch (error) {
         // 读不到就当这一拍没变化：条上已经画出来的东西不该被一次失败抹掉
         console.error('[jobs] 任务列表读取失败:', error)
@@ -107,7 +116,7 @@ export function JobsStrip() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [apply])
+  }, [])
 
   const running = jobs.filter((job) => ACTIVE.has(job.status))
 

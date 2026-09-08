@@ -29,27 +29,12 @@ apiClient.interceptors.request.use(
 
     if (token) {
       // 确保 token 格式正确（去除可能的空格）
-      token = token.trim()
-      config.headers.Authorization = `Bearer ${token}`
-      if (import.meta.env.DEV) {
-        console.log('🔑 API 请求携带 token:', {
-          url: config.url,
-          method: config.method,
-          tokenPreview: token.substring(0, 20) + '...',
-          tokenLength: token.length,
-          headerValue: `Bearer ${token.substring(0, 20)}...`
-        })
-      }
-    } else {
-      if (import.meta.env.DEV) {
-        console.warn('⚠️ API 请求未携带 token:', {
-          url: config.url,
-          method: config.method,
-          storeToken: useAuthStore.getState().token,
-          localStorageToken: localStorage.getItem('authToken')
-        })
-      }
+      config.headers.Authorization = `Bearer ${token.trim()}`
     }
+    // 这里原来每次请求都 console 一份 tokenPreview/tokenLength/headerValue，
+    // 缺 token 时更把 store 与 localStorage 里的整串 token 原样打出来。
+    // 每次请求一条、还是往控制台刷凭证，换不来任何只有这里才能看到的信息：
+    // 请求本身在 devtools 的 Network 里就看得见，Authorization 也在里面。
 
     // 如果是 FormData，删除 Content-Type 头，让 axios 自动处理 multipart/form-data
     if (config.data instanceof FormData) {
