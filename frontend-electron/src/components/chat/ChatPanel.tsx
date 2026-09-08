@@ -21,6 +21,7 @@ import {
   CornerDownLeft,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { planUnsentRestore } from '@/lib/unsentInput'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
@@ -46,6 +47,9 @@ export function ChatPanel() {
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [continuingTurn, setContinuingTurn] = useState<number | null>(null)
+  // 这一次失败已经以"没送出去 + 原文已退回"的形式喊过了：onUnsent 先于 onError 触发，
+  // 用它把随后那条原始 error.message 压掉，一次失败只说一次。
+  const unsentNoticeRef = useRef(false)
 
   // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
   // 跑起来之后 SSE 推的补丁往同一份状态上并（见 hooks/useChatStream）。
@@ -63,9 +67,36 @@ export function ChatPanel() {
   } = useChatStream({
     onError: (error) => {
       console.error('Chat error:', error)
+      // 没送出去那一发已经单独喊过了（那条话作者看得见、也还拿得回来）。
+      // 这里再叠一条 "timeout of 30000ms exceeded" 只会把两件事搅成一条天书。
+      if (unsentNoticeRef.current) {
+        unsentNoticeRef.current = false
+        return
+      }
       toast({
         title: '错误',
         description: error.message || '发送消息失败',
+        variant: 'destructive',
+      })
+    },
+    // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒 / 499 / 重启空窗里挂到超时）。
+    // 那句话只存在于作者手里：输入框是发送时就清空的，不退回就是悄悄吞掉一条。
+    onUnsent: (message) => {
+      unsentNoticeRef.current = true
+      const plan = planUnsentRestore(useChatStore.getState().currentInput, message)
+      if (plan.kind === 'keep') {
+        // 作者已经在打下一句：宁可丢上一条，也不能吃掉眼前的字
+        toast({
+          title: '上一条没有送出',
+          description: '后端没有开始处理它。输入框里现在是新的一句，上一条请重发。',
+          variant: 'destructive',
+        })
+        return
+      }
+      setCurrentInput(plan.text)
+      toast({
+        title: '这条没送出去',
+        description: '后端没有应答（多半正在重启）。原文已退回输入框，稍等一下再发一次。',
         variant: 'destructive',
       })
     },

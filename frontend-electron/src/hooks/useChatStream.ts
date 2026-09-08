@@ -47,6 +47,7 @@ import {
   requestChild,
   type ChildLoadState,
 } from '@/lib/childFetch'
+import { isUnsentFailure } from '@/lib/unsentInput'
 import type { TurnView } from '@/types/transcript.types'
 
 export type { ChildLoadState } from '@/lib/childFetch'
@@ -64,10 +65,16 @@ interface UseChatStreamOptions {
   /** 一轮流结束（正常 DONE）之后的回调，用于刷新外围视图 */
   onStreamEnd?: () => void
   onError?: (error: Error) => void
+  /** 这一轮**一个事件都没收到**就断了：后端没开始处理它（连接被拒 / 499 / 超时）。
+   *  那句话只存在于作者手里，退回输入框由外围负责 —— 详见 `send` 里那条判据。 */
+  onUnsent?: (message: string) => void
   /** 后端发来的会话号第一次现身时告诉外围（新会话的号是后端起的，见 `adopt`）。
    *  外围据此把"我在看哪条会话"对上号：后续轮次要续用同一个文件。 */
   onSessionAdopted?: (sessionId: string) => void
 }
+
+/** 投影复核失败后的重试间隔（首试之后 2s、6s 各一次；见 `hydrate`） */
+const HYDRATE_RETRY_MS = [2000, 6000]
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
   const [transcript, setTranscript] = useState<TranscriptState>(emptyTranscript)
@@ -81,6 +88,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const completedRef = useRef(false)
   const activeTurnRef = useRef<number | null>(null)
   const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃
+  /** 每发一轮 +1。用来认出"迟到的一轮复核"：见 `hydrate` 里那道闸。
+   *  与 `requestIdRef` 不同轴：那个管的是"哪条连接的帧还在飞"，这个管的是"该不该写"。 */
+  const streamGenRef = useRef(0)
 
   /** 按会话分开装的实时投影（键 = 那一帧的 `session_id`）。
    *
@@ -117,20 +127,38 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
   /** 用事后的全量投影复核实时状态：同一份纯函数的另一次调用，不是第二套解释。
    *  还兼作"回看历史时把子运行的过程捞回来"那条路（见 `loadChild`）——
-   *  同一个出口，因为要验的从来就是同一件事：盘上那份流折出来长什么样。 */
+   *  同一个出口，因为要验的从来就是同一件事：盘上那份流折出来长什么样。
+   *
+   *  失败要重试：这是"实时 → 权威"唯一的收敛点，一次网络抖动就把整轮复核丢掉，
+   *  界面看不出任何异常，而实时那一份与盘上的差异就永远留在那儿。
+   *  后端 `--reload` 重启有 5~14 秒空窗（监听 socket 在 reloader 父进程手里，端口
+   *  照常 LISTEN，但没人 accept），这段时间的请求不是失败得快，而是一路挂到 30 秒超时 ——
+   *  所以重试的间隔要能跨过那个窗口：首试之后 2s、6s 各一次，到此为止，不做无限轮询。
+   *
+   *  迟到的一折不许盖在新一轮上：晚到的那份投影里没有新那一轮的实时内容，
+   *  写回去会把正在流的回答清空（盘的权威自有新一轮收尾时的复核去对）。 */
   const hydrate = useCallback(async (sessionId: string): Promise<boolean> => {
     if (!sessionId) return false
-    try {
-      const fold = fromTranscriptResponse(await getTranscript(sessionId))
-      // 复核的是**它自己**那一条，写回去也得写回它那一格：
-      // 屏幕上可能正看着别的会话（借道之后两套过程同时在场）
-      if (sessionId === viewedRef.current) setTranscript(fold)
-      else putOther(sessionId, () => fold)
-      return true
-    } catch (e) {
-      // 复核失败不该毁掉已经看见的东西：留着实时那一份，把话喊出来
-      console.error('[SSE] ❌ 投影复核失败（保留实时状态）:', e)
-      return false
+    const gen = streamGenRef.current
+    for (let attempt = 0; ; attempt++) {
+      if (streamGenRef.current !== gen) return false
+      try {
+        const fold = fromTranscriptResponse(await getTranscript(sessionId))
+        if (streamGenRef.current !== gen) return false
+        // 复核的是**它自己**那一条，写回去也得写回它那一格：
+        // 屏幕上可能正看着别的会话（借道之后两套过程同时在场）
+        if (sessionId === viewedRef.current) setTranscript(fold)
+        else putOther(sessionId, () => fold)
+        return true
+      } catch (e) {
+        const wait = HYDRATE_RETRY_MS[attempt]
+        if (wait === undefined) {
+          console.error('[SSE] ❌ 投影复核失败（保留实时状态，重试也用尽了）:', e)
+          return false
+        }
+        console.warn(`[SSE] 投影复核失败，${wait}ms 后再试:`, e)
+        await new Promise((r) => setTimeout(r, wait))
+      }
     }
   }, [putOther])
 
@@ -256,6 +284,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setOthers({})
 
       const currentRequestId = ++requestIdRef.current
+      streamGenRef.current += 1
+      // 这一轮有没有真的开始流：判据用它区分"没送出去"与"送到之后断了"
+      let gotFirstFrame = false
       const client = connectToChatSSE(
         message,
         { ...context, session_id: sid },
@@ -266,12 +297,17 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               console.log('[SSE] 🗑️ 丢弃旧连接的事件, expected requestId:', currentRequestId)
               return
             }
+            gotFirstFrame = true
             handleSSEEvent(event)
           },
           onError: (err) => {
             console.error('[SSE] Connection error:', err)
             setError(err)
             setIsStreaming(false)
+            // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒、499、挂在重启空窗里
+            // 直到超时）。那句话只存在于作者手里，退回去别让它悄悄消失（判据在
+            // `lib/unsentInput.ts`：收到过帧的属于断流，不许退回，否则会诱导重发一遍）。
+            if (isUnsentFailure(gotFirstFrame)) options.onUnsent?.(message)
             options.onError?.(err)
           },
         }
@@ -342,6 +378,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       }
       sseClientRef.current = null
     }
+    // 作废在途的复核：清空之后再把那份迟到的投影写回来，等于"新对话"里冒出旧会话的格子
+    streamGenRef.current += 1
     sessionIdRef.current = ''
     viewedRef.current = ''
     setActive(null)
