@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { TokenStats } from '../chat/TokenStats'
 import { useDevModeStore } from '@/stores/devMode.store'
 import type { ChildView } from '@/hooks/useChatStream'
+import { formatChildSummary, summarizeChild } from '@/lib/childSummary'
 import type {
   AttemptNode,
   GoalCard,
@@ -144,6 +145,41 @@ const AttemptRow: React.FC<{ node: AttemptNode }> = ({ node }) => {
   )
 }
 
+/** 收着那一行上的"子运行"徽章 + 汇总数字。
+ *
+ *  数字一律从子**自己那份投影**现算（读到了才说话）：往父侧指针里加"几步、多少钱"
+ *  就等于造第二处真相，而子还在跑时父那份必然先变成假话 —— 指针之所以只有指针，
+ *  说的就是这件事（`types/transcript.types.ts` 上那段注释）。
+ *
+ *  挂载即发起读盘：作者不该为了看见"它跑了几步"先展开一次。
+ *  没读过（`idle`/`loading`）就只剩一个"子运行"徽章 —— 那比编一个数字诚实。 */
+const DelegationBadge: React.FC<{
+  childSessionId: string
+  childView?: (sessionId: string) => ChildView
+  loadChild?: (sessionId: string) => void
+}> = ({ childSessionId, childView, loadChild }) => {
+  useEffect(() => {
+    loadChild?.(childSessionId)
+  }, [childSessionId, loadChild])
+
+  const view = childView?.(childSessionId)
+  const summary =
+    view && view.state === 'ready' ? formatChildSummary(summarizeChild(view.turns)) : ''
+
+  return (
+    <span
+      className="shrink-0 text-[10px] px-1 rounded bg-indigo-100/80 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300"
+      title={
+        summary
+          ? '这一格派生了一个独立上下文的子运行。数字读自它自己那条会话，展开可以看全过程。'
+          : '这一格派生了一个独立上下文的子运行。它的全过程单独存成一条会话，展开可以看。'
+      }
+    >
+      子运行{summary ? ` · ${summary}` : ''}
+    </span>
+  )
+}
+
 /** done 车道的一格：一次工具调用。默认只有一行**作品语言**的 headline，
  *  展开才是工具语言（name / args / result）—— 那层细节给开发者模式。 */
 const ToolRow: React.FC<{
@@ -179,14 +215,13 @@ const ToolRow: React.FC<{
         <span className="flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200">
           {node.headline || node.name}
         </span>
-        {/* 这一格派生了一个子运行：收着也知道下面还有一整条过程可看 */}
+        {/* 这一格派生了一个子运行：收着也知道它跑了多少步、花了多少 */}
         {node.delegation?.child_session_id && (
-          <span
-            className="shrink-0 text-[10px] px-1 rounded bg-indigo-100/80 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300"
-            title="这一格派生了一个独立上下文的子运行。它的全过程单独存成一条会话，展开可以看。"
-          >
-            子运行
-          </span>
+          <DelegationBadge
+            childSessionId={node.delegation.child_session_id}
+            childView={childView}
+            loadChild={loadChild}
+          />
         )}
         {node.count != null && (
           <span className="shrink-0 text-[11px] text-gray-400">
