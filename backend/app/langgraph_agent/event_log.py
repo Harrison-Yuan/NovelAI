@@ -741,6 +741,28 @@ class SessionEventLog:
             first = None
         return read_lineage(self._session_id, first)
 
+    def turn_boundary(self, turn: int) -> Optional[int]:
+        """第 N 轮**收尾时**的 seq —— 「从这里继续」要的边界由轮号翻译出来。
+
+        为什么翻译住在这一层：分叉边界是事件流的属性（这一轮的 `turn/end` 在哪一条），
+        而轮号才是作者看得见的东西。让调用方直接传 seq，等于要求前端知道事件流的内部编号，
+        它只能靠猜 —— 猜错就是少复制一轮或多复制半轮，而这件事不会有任何一处报错。
+        作者点的是"这句话之后"，所以接口按轮说话。
+
+        Returns:
+            那一轮 `turn/end` 的 seq；**那一轮还没收尾、或这一轮不存在** → None。
+            （崩溃修复会给未闭合的轮补 `turn/end`，所以被砍断的那轮在这里是有边界的。）
+        """
+        current: Optional[int] = None
+        boundary: Optional[int] = None
+        for event in self.iter_events():
+            etype = event.get("type")
+            if etype == EventType.TURN_START:
+                current = (event.get("data") or {}).get("turn")
+            elif etype == EventType.TURN_END and current == turn:
+                boundary = event.get("seq")
+        return boundary
+
     def repair_interrupted_events(self) -> List[int]:
         """崩溃修复：为未闭合的 turn/step/工具调用合成 closers
 

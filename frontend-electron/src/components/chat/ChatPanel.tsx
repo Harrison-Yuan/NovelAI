@@ -5,7 +5,6 @@ import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
-import { SessionForkDialog } from './SessionForkDialog'
 import { JobsStrip } from './JobsStrip'
 import { getChatSessions, chatApi } from '@/api/chat.api'
 import {
@@ -15,15 +14,19 @@ import {
   Sparkles,
   History,
   StopCircle,
-  Clock,
   Lightbulb,
   Wand2,
   Users,
   AlertTriangle,
+  CornerDownLeft,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
+
+/** 一轮是否真的结束了（措辞与后端的 `turn/end` 同一份）。
+ *  没结束的那轮不给「从这里继续」：它还没有"之后"。 */
+const SETTLED = new Set(['completed', 'failed', 'truncated', 'interrupted'])
 
 export function ChatPanel() {
   const {
@@ -41,8 +44,8 @@ export function ChatPanel() {
   const { toast } = useToast()
 
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
-  const [forkDialogOpen, setForkDialogOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  const [continuingTurn, setContinuingTurn] = useState<number | null>(null)
 
   // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
   // 跑起来之后 SSE 推的补丁往同一份状态上并（见 hooks/useChatStream）。
@@ -220,6 +223,32 @@ export function ChatPanel() {
     }
   }
 
+  // 「从这里继续」：把到这一轮为止的进展复制成一条新会话，从这里换个方向走。
+  // 界面上不问"分叉"、不挑边界、不起标题：这三件事作者都没意见。
+  // 边界由后端按轮号算（`SessionEventLog.turn_boundary`），标题沿用现在的名字。
+  const handleContinueFromTurn = async (turn: number) => {
+    if (!currentSessionId || continuingTurn !== null) return
+    setContinuingTurn(turn)
+    try {
+      const data = await chatApi.continueFromTurn(currentSessionId, turn)
+      await handleSessionChange(data.session_id)
+      toast({
+        title: '已从这里继续',
+        description:
+          '新会话带上了到这一轮为止的全部进展，原来那条没动（「历史对话」里可以切回去）。',
+      })
+    } catch (error) {
+      console.error('从这里继续失败:', error)
+      toast({
+        title: '这一轮还开不出去',
+        description: '等它跑完（或取消它）之后再试一次。',
+        variant: 'destructive',
+      })
+    } finally {
+      setContinuingTurn(null)
+    }
+  }
+
   // 🔥 取消当前请求
   const handleCancel = async () => {
     if (!currentSessionId || !isStreaming) return
@@ -278,17 +307,6 @@ export function ChatPanel() {
           >
             <History className="h-4 w-4" />
           </Button>
-          {/* 🔥 会话分叉按钮：管的是会话事件流，与稿件版本无关 —— 所以标题绝不写"版本历史" */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            title="会话分叉（从此前的某条对话继续出新会话）"
-            onClick={() => setForkDialogOpen(true)}
-            disabled={!currentSessionId}
-          >
-            <Clock className="h-4 w-4" />
-          </Button>
         </div>
       </div>
       {/* 会话历史对话框 */}
@@ -298,13 +316,6 @@ export function ChatPanel() {
         currentSessionId={currentSessionId}
         onSessionChange={handleSessionChange}
         onNewSession={handleNewSession}
-      />
-      {/* 🔥 会话分叉对话框（不是稿件版本：这里的"历史"是会话事件流） */}
-      <SessionForkDialog
-        open={forkDialogOpen}
-        onOpenChange={setForkDialogOpen}
-        sessionId={currentSessionId}
-        onForked={handleSessionChange}
       />
 
       {/* 消息列表 - Cursor 风格 */}
@@ -346,7 +357,23 @@ export function ChatPanel() {
             {turns.map((turn) => (
               <div key={turn.turn} className="space-y-2">
                 {turn.user_text && (
-                  <div className="flex justify-end px-4">
+                  <div className="flex items-center justify-end gap-2 px-4">
+                    {/* 只有真正结束的一轮才给这个动作：还在跑的那一轮没有"之后" */}
+                    {currentSessionId && !isStreaming && SETTLED.has(turn.status ?? '') && (
+                      <button
+                        onClick={() => handleContinueFromTurn(turn.turn)}
+                        disabled={continuingTurn !== null}
+                        className="shrink-0 flex items-center gap-1 text-[11px] text-ink-tertiary hover:text-brand transition-colors disabled:opacity-50"
+                        title="把到这一轮为止的进展复制成一条新会话，从这里换个方向继续；这条会话不动"
+                      >
+                        {continuingTurn === turn.turn ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <CornerDownLeft className="h-3 w-3" />
+                        )}
+                        从这里继续
+                      </button>
+                    )}
                     <div className="max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
                       <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
                         {turn.user_text}

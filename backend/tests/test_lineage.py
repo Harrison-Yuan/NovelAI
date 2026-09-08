@@ -199,6 +199,47 @@ def test_boundary_seq_cuts_the_seed_and_end_seed_sits_last(tmp_path):
     assert max(e["seq"] for e in lines[1:-1]) <= lines[0]["data"]["boundary_seq"]
 
 
+def test_turn_boundary_translates_a_turn_number_into_where_that_turn_ended(tmp_path):
+    """「从这里继续」按轮说话，翻译必须落在**那一轮的 `turn/end`** 那条上。
+
+    为什么这件事非住在事件流这一层不可：轮号是作者看得见的（他那句话 + 那一段过程），
+    seq 是实现内部的。让前端传 seq 就是让它猜内部编号 —— 猜错只多少复制一点，
+    没有任何一处会报错。
+    """
+    p = _parent(tmp_path, turns=3)
+    ends = [e["seq"] for e in _raw_lines(p) if e["type"] == EventType.TURN_END]
+    assert len(ends) == 3
+
+    assert [p.turn_boundary(n) for n in (1, 2, 3)] == ends, (
+        "每一轮的边界就是它自己那条 turn/end，不多不少"
+    )
+    assert p.turn_boundary(4) is None, "没有第 4 轮，就没有'第 4 轮之后'这回事"
+    assert p.turn_boundary(0) is None
+
+    # 边界拿去做分叉种子：正好到那一轮为止，后面的轮次不许漏进来
+    son = p.fork("sess_son", p.turn_boundary(2))
+    turns_in_seed = [e["data"]["turn"] for e in _raw_lines(son)
+                     if e["type"] == EventType.TURN_START]
+    assert turns_in_seed == [1, 2], f"从第 2 轮之后继续，种子里就该正好是 1、2 两轮：{turns_in_seed}"
+
+
+def test_an_unclosed_turn_has_no_boundary_until_it_is_repaired(tmp_path):
+    """正在跑的那一轮没有边界；崩溃修复补上 closer 之后才有。
+
+    这两半各管一件事：前半句让接口能干脆地拒绝"从还在跑的这一轮继续"（那件事没有定义），
+    后半句让被砍断的那轮不至于永远不可用 —— 修复写的就是那条 `turn/end`。
+    """
+    p = _log(tmp_path, "sess_open")
+    p.record_turn_start("说到一半的那句")
+    p.set_round(1)
+    p.record_tool_call("read_file", {"file_path": "a.md"}, call_id="oc1")
+
+    assert p.turn_boundary(1) is None, "这一轮还没收尾，边界不该被凭空造出来"
+
+    assert p.repair_interrupted_events(), "修复要先补上工具与轮次的 closer"
+    assert p.turn_boundary(1) is not None, "补过 closer 的那一轮就该能从这里继续"
+
+
 def test_child_continues_turn_numbering_from_the_seed(tmp_path):
     """子的轮次坐标从父的种子上续 —— 不然第 2 父轮的子工具会落回 turn 1。"""
     p = _parent(tmp_path, turns=2)
