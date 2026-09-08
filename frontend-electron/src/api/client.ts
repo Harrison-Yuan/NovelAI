@@ -67,6 +67,9 @@ apiClient.interceptors.response.use(
     const backendMessage = errorData?.detail || errorData?.message
 
     // 处理错误响应
+    // 只打这次请求的"是什么、答了什么"。原来还带 requestHeaders（里面是完整的
+    // Authorization 凭证）与一个 token 前缀 —— 凭证不该往控制台刷；
+    // 真要看请求头，devtools 的 Network 里有原样的、含响应的那一整轮。
     console.error('❌ API 请求失败:', {
       url: error.config?.url,
       method: error.config?.method,
@@ -74,14 +77,7 @@ apiClient.interceptors.response.use(
       message: error.message,
       backendMessage,
       response: error.response?.data,
-      requestHeaders: error.config?.headers,
-      // 检查 Authorization 头是否正确设置
-      hasAuthHeader: !!error.config?.headers?.Authorization,
-      authHeaderPreview: error.config?.headers?.Authorization
-        ? (typeof error.config.headers.Authorization === 'string'
-          ? error.config.headers.Authorization.substring(0, 30) + '...'
-          : String(error.config.headers.Authorization))
-        : 'missing'
+      hasAuthHeader: !!error.config?.headers?.Authorization
     })
 
     // 将后端错误信息附加到 error 对象上，方便前端组件使用

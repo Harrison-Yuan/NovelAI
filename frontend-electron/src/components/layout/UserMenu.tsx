@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { User, LogOut, Settings, Link2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store'
 import { authApi } from '@/api/auth.api'
@@ -11,25 +11,12 @@ export function UserMenu() {
   // 注意：使用解构赋值方式，与首页 Dashboard 保持一致
   const { name, token, email } = useAuthStore()
 
-
   const [showMenu, setShowMenu] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
   const [showBindWechat, setShowBindWechat] = useState(false)
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
   const isAuthenticated = !!token
-
-  // 调试：监听状态变化
-  useEffect(() => {
-    if (import.meta.env.DEV) {
-      console.log('🔍 UserMenu: 状态更新', {
-        name,
-        token: token ? token.substring(0, 20) + '...' : null,
-        email,
-        isAuthenticated
-      })
-    }
-  }, [name, token, email, isAuthenticated])
 
   const clearAuth = useAuthStore((state) => state.clearAuth)
 
@@ -105,9 +92,7 @@ export function UserMenu() {
           {/* 用户信息 */}
           <div className="px-4 py-3 border-b border-gray-100">
             <p className="text-sm font-medium text-gray-900">{displayName}</p>
-            {email && (
-              <p className="text-xs text-gray-500 truncate">{email}</p>
-            )}
+            {email && <p className="text-xs text-gray-500 truncate">{email}</p>}
           </div>
 
           {/* 菜单项 */}

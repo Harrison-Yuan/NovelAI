@@ -36,10 +36,9 @@ authClient.interceptors.request.use(
 
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
-      if (import.meta.env.DEV) {
-        console.log('🔑 认证 API 请求携带 token:', token.substring(0, 20) + '...')
-      }
     }
+    // 这里原来每次请求都 console 一份 token 前缀：往控制台刷凭证，
+    // 换不来 Network 面板里没有的信息（同 client.ts，已收掉）
 
     return config
   },
