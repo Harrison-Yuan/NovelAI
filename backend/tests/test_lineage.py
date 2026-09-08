@@ -81,20 +81,42 @@ def test_delegation_depth_is_declared_by_the_header_origin():
 
 
 def test_every_header_field_survives_the_round_trip(tmp_path):
-    """写得出=读得回：`seed_info()` 的键必须恰好是"产地那些格 + forked"。
+    """写得出=读得回：`seed_info()` 的键必须恰好是"产地那些格 + 算出来的那两格"。
 
     反向也一样重要：产地新增一格而 `seed_info` 忘了读，等于那格从未存在过 ——
     而它现在读的是**产地那份默认值**，所以加字段这件事在读取侧结构上不可能漏。
     """
     child = _parent(tmp_path).fork("sess_child", None)
     info = child.seed_info()
-    assert set(info) == set(session_created_header("x")) | {"forked"}, (
-        f"读的那份与写的那份不是同一组字段：多 {set(info) - set(session_created_header('x')) - {'forked'}}，"
+    derived = {"forked", "delegated"}     # read_lineage 从产地那几格算出来的两个判据
+    assert set(info) == set(session_created_header("x")) | derived, (
+        f"读的那份与写的那份不是同一组字段：多 {set(info) - set(session_created_header('x')) - derived}，"
         f"少 {set(session_created_header('x')) - set(info)}"
     )
     assert info["parent_session"] == "sess_p"
     assert info["delegation_depth"] == 1
     assert info["forked"] is True
+
+
+def test_a_fork_and_a_delegation_read_back_different(tmp_path):
+    """两条派子路径必须能只凭血缘头分开 —— 用户主动分叉要留在会话清单里。
+
+    它们共用的字段太多（都有父、深度都 +1），唯一的本质差别是**带不带父历史**。
+    所以 `fork()` 把"全部分叉"也解析成具体 seq：留 None 上盘就等于把这个差别扔掉，
+    清单只能改去猜会话 ID 长什么样。
+    """
+    from app.langgraph_agent.event_log import open_delegated_child_log
+
+    parent = _parent(tmp_path, turns=1)
+
+    son = parent.fork("sess_son")                       # 缺省 = 全部分叉
+    assert son.seed_info()["boundary_seq"] is not None, "没落成具体 seq，两条路径就没法区分"
+    assert son.seed_info()["forked"] is True
+    assert son.seed_info()["delegated"] is False
+
+    kid = open_delegated_child_log(tmp_path, parent, "sess_p_sub_deadbeef")
+    assert kid.seed_info()["forked"] is True, "委派也是别人生的，这一点两条路径相同"
+    assert kid.seed_info()["delegated"] is True, "不带种子的才是子运行"
 
 
 # ═════════════════════ 2. 只有一条头 ═════════════════════

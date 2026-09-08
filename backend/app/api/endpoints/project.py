@@ -1795,10 +1795,20 @@ async def rename_work(
 
 
 @router.get("/chat/sessions")
-async def list_chat_sessions():
+async def list_chat_sessions(
+    parent: Optional[str] = None,
+    include_children: bool = False,
+):
     """
-    列出所有会话
-    
+    列出会话
+
+    Args:
+        parent: 只返回这条会话派出的子运行（父侧那一格点开"派了哪几个子"时用它）
+        include_children: 列表里连委派子运行一起返回
+
+    默认返回的是**用户自己发起的**会话：委派出来的子运行属于父的某一次
+    `spawn_subagent`，混进平级清单只会把列表灌水——它们在这里靠 `parent` 按需取。
+
     Returns:
         会话列表
     """
@@ -1812,9 +1822,12 @@ async def list_chat_sessions():
                     "total": 0
                 }
             }
-        
-        sessions = project_context.list_chat_sessions()
-        
+
+        sessions = project_context.list_chat_sessions(
+            include_delegated=include_children,
+            parent_session=parent,
+        )
+
         return {
             "success": True,
             "data": {

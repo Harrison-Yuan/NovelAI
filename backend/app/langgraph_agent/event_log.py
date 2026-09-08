@@ -112,6 +112,27 @@ def session_created_header(
     }
 
 
+def read_lineage(session_id: str, first_event: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """从一条会话的**首事件**读出血缘；没有血缘头就还一份"用户直接发起"的默认值。
+
+    字段的唯一清单是 `session_created_header`：只从它的键里取值，读不到的保持默认。
+    这是 `seed_info()` 与 `session_meta()` 共用的一条路 —— 两边各写一遍覆盖循环，
+    就是这条函数自己的 docstring 警告的那个病根（加一个血缘字段只有一处会漏）。
+    """
+    lineage = session_created_header(session_id)
+    if first_event and first_event.get("type") == EventType.SESSION_CREATED:
+        data = first_event.get("data") or {}
+        for key in lineage:
+            if key != "session_id" and key in data:
+                lineage[key] = data[key]
+    lineage["forked"] = bool(lineage["parent_session"])
+    # `delegated` 区分两条派子路径，用的正是那条路径自己的定义而非取名约定：
+    # 分叉带走种子（血缘头里 `boundary_seq` 落成具体 seq），委派什么也不带（那格是 None）。
+    # 会话清单据此收掉子运行 —— 判据若写成"id 里含 _sub_"，就把规矩押在了 ID 生成器上。
+    lineage["delegated"] = bool(lineage["parent_session"]) and lineage["boundary_seq"] is None
+    return lineage
+
+
 def child_delegation_depth(
     parent_depth: int, parent_session: str, child_session: str
 ) -> int:
@@ -641,7 +662,7 @@ class SessionEventLog:
 
         Args:
             new_session_id: 新会话 ID（必须未存在）
-            boundary_seq:   分叉边界（复制到该 seq；None = 全部）
+            boundary_seq:   分叉边界（复制到该 seq；None = 全部，落盘时解析成末条 seq）
 
         Returns:
             新会话的 SessionEventLog
@@ -665,6 +686,11 @@ class SessionEventLog:
         ]
         if boundary_seq is not None:
             seed_events = [e for e in seed_events if e.get("seq", 0) <= boundary_seq]
+        else:
+            # "全部分叉"也要落成**具体** seq：把 None 原样写上盘，"带没带种子"
+            # 就没法从血缘头读出来了 —— 而 `read_lineage()` 区分分叉与委派、
+            # 会话清单据此收掉子运行，判的就是这一格。
+            boundary_seq = max((e.get("seq", 0) for e in seed_events), default=0)
 
         with open(target_path, "w", encoding="utf-8") as f:
             # 血缘种子头（seq=0，不参与正常事件序列）
@@ -706,22 +732,14 @@ class SessionEventLog:
     def seed_info(self) -> Dict[str, Any]:
         """血缘信息（fork/委派 元数据，派生自首事件 session/created）
 
-        Returns:
-            {session_id, parent_session, boundary_seq, seed_length, forked, delegation_depth}
+        键清单见 `read_lineage()`（它由 `session_created_header()` 派生）——
+        这里不再抄一遍，抄了就有了第二处会说"有哪几个字段"的地方。
         """
-        info: Dict[str, Any] = session_created_header(self._session_id)
-        info["forked"] = bool(info["parent_session"])
         try:
             first = next(self.iter_events(), None)
-            if first and first.get("type") == EventType.SESSION_CREATED:
-                d = first.get("data", {})
-                for key in info:
-                    if key != "session_id" and key in d:
-                        info[key] = d[key]
-                info["forked"] = bool(info["parent_session"])
         except Exception:
-            pass
-        return info
+            first = None
+        return read_lineage(self._session_id, first)
 
     def repair_interrupted_events(self) -> List[int]:
         """崩溃修复：为未闭合的 turn/step/工具调用合成 closers
@@ -844,12 +862,17 @@ class SessionEventLog:
         return messages
 
     def session_meta(self) -> Dict[str, Any]:
-        """派生会话元数据（title / created_at / updated_at / message_count）
+        """派生会话元数据（title / created_at / updated_at / message_count + 血缘）
 
         对齐旧 chat history 文件的会话级字段：
         - title：最后一条 session/title 事件
         - created_at / updated_at：首条 / 末条事件时间
         - message_count：对话消息数
+
+        血缘（`parent_session` / `delegation_depth` / `forked` / `delegated` …）整份并进来了：
+        会话清单要据此决定"这条要不要给用户看"，而它手上有 `events[0]`。当初清单端
+        自己去调 `seed_info()` 会多得一次文件读，各写一遍字段覆盖则会漏字段 ——
+        所以清单只从 meta 里取值，读字段的活儿留在这里。
         """
         meta: Dict[str, Any] = {
             "session_id": self._session_id,
@@ -870,6 +893,9 @@ class SessionEventLog:
         for e in events:
             if e.get("type") == EventType.SESSION_TITLE:
                 meta["title"] = e["data"].get("title", "")
+        lineage = read_lineage(self._session_id, events[0])
+        lineage.pop("session_id")
+        meta.update(lineage)
         return meta
 
     def trajectory(self) -> Dict[str, Any]:

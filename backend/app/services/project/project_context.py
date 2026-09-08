@@ -350,12 +350,26 @@ class ProjectContext:
             "messages": event_log.conversation(),
         }
 
-    def list_chat_sessions(self) -> list:
+    def list_chat_sessions(
+        self,
+        include_delegated: bool = False,
+        parent_session: Optional[str] = None,
+    ) -> list:
         """
-        列出所有会话 → 扫描事件流目录（唯一事实源）
+        列出会话 → 扫描事件流目录（唯一事实源）
+
+        默认只列**用户自己发起的**会话。委派出来的子运行不进水会话清单：
+        它是某一次 `spawn_subagent` 的产物，作者要看到的是父那一格，而不是
+        一条平级的"新对话"（实测过一次真实委派就冒出 1/3 的灌入）。
+        想看子，走 `parent_session=` 按需捞 —— 那是"这条会话派了哪几个子"的入口。
+
+        Args:
+            include_delegated: True = 连子运行一起返回
+            parent_session:    只返回这条会话派出来的子（委派的与分叉的都要）
 
         Returns:
-            会话列表（包含session_id, title, created_at, updated_at, message_count）
+            会话列表（session_id, title, created_at, updated_at, message_count,
+            以及血缘的 parent_session / delegation_depth / delegated）
         """
         if not self.is_project_open():
             return []
@@ -371,12 +385,20 @@ class ProjectContext:
                     meta = event_log.session_meta()
                     if not meta.get("created_at"):
                         continue
+                    if parent_session is not None:
+                        if meta.get("parent_session") != parent_session:
+                            continue
+                    elif meta.get("delegated") and not include_delegated:
+                        continue
                     sessions.append({
                         "session_id": meta["session_id"],
                         "title": meta["title"] or "新对话",
                         "created_at": meta["created_at"],
                         "updated_at": meta["updated_at"],
                         "message_count": meta["message_count"],
+                        "parent_session": meta.get("parent_session"),
+                        "delegation_depth": meta.get("delegation_depth", 0),
+                        "delegated": bool(meta.get("delegated")),
                     })
                 except Exception as e:
                     logger.error(f"❌ 读取事件流会话失败: {session_file}, {e}")

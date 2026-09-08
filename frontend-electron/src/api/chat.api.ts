@@ -19,6 +19,10 @@ export interface ChatSession {
   created_at: string
   updated_at: string
   message_count: number
+  /** 血缘三格由后端 session_meta 一并给出（清单据此已经过滤掉了子运行） */
+  parent_session: string | null
+  delegation_depth: number
+  delegated: boolean
 }
 
 export interface ChatSessionsResponse {
@@ -47,11 +51,23 @@ export async function getTranscript(sessionId: string): Promise<TranscriptRespon
 }
 
 /**
- * 获取所有会话列表
+ * 获取会话列表
+ *
+ * 默认拿到的是**用户自己发起的**会话：委派出来的子运行不在平级清单里
+ * （它们是父某一格的下属）。`parent` 是"这条会话派了哪几个子"的按需入口。
  */
-export async function getChatSessions(): Promise<ChatSessionsResponse> {
+export async function getChatSessions(options?: {
+  parent?: string
+  includeChildren?: boolean
+}): Promise<ChatSessionsResponse> {
   const response = await apiClient.get<ChatSessionsResponse>(
-    `/api/project/chat/sessions`
+    `/api/project/chat/sessions`,
+    {
+      params: {
+        ...(options?.parent ? { parent: options.parent } : {}),
+        ...(options?.includeChildren ? { include_children: true } : {}),
+      },
+    }
   )
   return response.data
 }
@@ -92,6 +108,8 @@ export const chatApi = {
       boundary_seq: number | null
       seed_length: number
       forked: boolean
+      delegation_depth: number
+      delegated: boolean
     }
   }> {
     const response = await apiClient.get(
