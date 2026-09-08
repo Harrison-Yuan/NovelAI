@@ -2,7 +2,7 @@
  * 作品加载工具（多窗口共享）
  *
  * 职责：
- * 1. 按 path / workId 打开作品并水合到 store（open_project → 章节列表 → setCurrentNovel）
+ * 1. 按 path / workId 打开作品并水合到 store（open_project → 章节列表 → setCurrentNovel → 恢复上次 tab）
  * 2. 维护本地缓存 workId → path（作品切换下拉/离线可用，不必每次都请求列表）
  * 3. 通知主进程维护「作品 → 窗口」映射（window:set-work）
  * 4. 切换作品窗口前先冲刷当前未保存内容，避免跨窗口双写
@@ -168,6 +168,11 @@ export async function loadWorkByPath(path: string): Promise<Novel | null> {
     const store = useNovelStore.getState()
     store.setLastOpenedProjectPath(path)
     store.setCurrentNovel(novel)
+    // 🔥 恢复上次会话开着的章节 tab（关掉应用再打开，还是原来那几格）。
+    // 必须在 setCurrentNovel 之后：快照按 work_id 取，而"这本书有哪些章"要等新作品进 store
+    // 才知道 —— 拿旧作品的章节 id 去过滤，会把该恢复的全滤掉。
+    // 不等正文：激活那一章由 openChapter 补拉，其余等点到时再拉，开应用不该压十几次请求。
+    void store.restoreTabs()
 
     // 缓存 workId → path/title，并通知主进程注册窗口归属
     cacheWorkPath(novel.id, path, novel.work_name)

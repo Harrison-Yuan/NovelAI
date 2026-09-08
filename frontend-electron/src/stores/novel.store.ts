@@ -3,6 +3,12 @@ import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
 import { isEmptyContent } from '@/utils/wordCount'
 import { toast } from '@/stores/toast.store'
+import {
+  loadTabsForWork,
+  saveTabsForWork,
+  shouldWriteTabs,
+  type MirroredTabs,
+} from '@/lib/sessionTabs'
 
 // 章节接口
 export interface Chapter {
@@ -88,6 +94,9 @@ interface NovelState {
   setCurrentChapter: (chapter: Chapter | null) => void
   // 🔥 打开章节的唯一入口（已打开则只切换，不重复开 tab）
   openChapter: (chapterId: string) => Promise<void>
+  // 🔥 恢复这本书上次会话结束时的 tab（应用重启 / 重新打开作品）。
+  // 快照自己按 currentNovel.id 读，调用方不必先捞一遍章节列表。
+  restoreTabs: () => Promise<void>
   closeChapterTab: (chapterId: string) => Promise<void>
   // 返回是否成功取到正文——openChapter 据此决定要不要留这个 tab
   refreshChapter: (chapterId: string) => Promise<boolean>
@@ -119,6 +128,10 @@ function pickNeighborTab(openedIds: string[], removedIndex: number): string | nu
   const at = removedIndex < 0 ? remaining.length - 1 : Math.min(removedIndex, remaining.length - 1)
   return remaining[at] ?? null
 }
+
+// 🔥 tab 快照的唯一写入点：文件末尾那个订阅。这里只放它的双闩状态
+// （上一次镜像了哪本书的哪份 tab）——判据本身是纯函数 shouldWriteTabs，在 lib/sessionTabs 里有测试。
+let mirror: MirroredTabs | null = null
 
 // 🔥 索引覆盖度不再逐章维护在章节对象上：
 // 它不是"某一章的属性"，而是作品级事实，判定口径唯一在
@@ -152,15 +165,27 @@ export const useNovelStore = create<NovelState>()(
 
         setCurrentNovel: (novel) => {
           if (novel) {
-            const { openedNovels, openedChapterIds } = get()
+            const { openedNovels, openedChapterIds, currentChapter, currentNovel } = get()
             if (!openedNovels.find(n => n.id === novel.id)) {
               set({ openedNovels: [...openedNovels, novel] })
             }
-            // 🔥 切换项目时校验当前章节与已打开 tab 是否属于新项目；
-            // 否则清空/剔除，避免跨项目恢复失效章节 id 触发 404 或留下空白 tab
+            // 🔥 换书与"同一本书刷新"是两回事，判据只能是 work_id。
+            // 原来这里靠"章节 id 是否属于新书"过滤 tab / 当前章节 / 脏账目，但章节 id 形如
+            // chapter_00001，每本书都有它 —— 过滤等于没过滤：旧书的 tab 会留在新书的 tab 条上，
+            // 旧书某一章的正文和未保存标记还会挂到新书的同名章上，一次自动保存就写进别的书。
+            const switched = currentNovel?.id !== novel.id
+            if (switched) {
+              set({
+                currentNovel: novel,
+                currentView: 'editor',
+                currentChapter: null,
+                openedChapterIds: [],
+                dirtyChapterIds: {},
+              })
+              return
+            }
             const owns = (id: string) => novel.chapters.some((ch) => ch.id === id)
-            const currentChapter = get().currentChapter
-            // 脏账目同样只保留属于新作品的章节，否则旧作品的未保存标记会串到新作品上
+            // 脏账目同样只保留属于这个作品的章节
             const dirtyChapterIds = Object.fromEntries(
               Object.entries(get().dirtyChapterIds).filter(([id]) => owns(id))
             )
@@ -219,6 +244,11 @@ export const useNovelStore = create<NovelState>()(
 
           if (openedChapterIds.includes(chapterId)) {
             set({ currentChapter: latest })
+            // 🔥 恢复出来的 tab 只有格子没有正文（快照记的是 id，正文从不入盘）：
+            // 点开这一格必须补拉，否则编辑器停在空文档上，看着像整章被清空了。
+            // 拉失败不动这一格——它是作者上一会话亲手留下的，不该因一次网络抖动消失；
+            // 没有正文的章节 saveChapterNow 会跳过，不存在覆盖风险。
+            if (latest.content === undefined) await get().refreshChapter(chapterId)
             return
           }
 
@@ -234,6 +264,22 @@ export const useNovelStore = create<NovelState>()(
               openedChapterIds: s.openedChapterIds.filter((id) => id !== chapterId),
             }))
           }
+        },
+
+        // 🔥 恢复上次会话的 tab：只恢复"有哪几格、哪格是激活的"，
+        // 非激活的格子故意不拉正文（一本书可能开着十几章，开应用不该十几次请求），
+        // 等点到那一格时由 openChapter 现拉。激活那格走 openChapter 补正文，
+        // 它是打开章节的唯一入口，恢复也不该另立一套流程。
+        restoreTabs: async () => {
+          const { currentNovel } = get()
+          if (!currentNovel) return
+          const tabs = loadTabsForWork(
+            currentNovel.id,
+            currentNovel.chapters.map((ch) => ch.id)
+          )
+          if (tabs.ids.length === 0) return
+          set({ openedChapterIds: tabs.ids })
+          if (tabs.activeId) await get().openChapter(tabs.activeId)
         },
 
         // 🔥 关闭 tab：仅移除入口，章节本体与已存内容不受影响。
@@ -661,6 +707,7 @@ export const useNovelStore = create<NovelState>()(
           currentChapter: state.currentChapter,
           // 🔥 openedChapterIds 故意不持久化：App 启动第一步就 setCurrentNovel(null)
           // 清空上次的作品残留，持久化它必然被抹掉，写进去只会留下一个永不生效的字段。
+          // "上次开着哪几章"另有去处：文件末尾那份按作品分开的快照（lib/sessionTabs）。
           sidebarOpen: state.sidebarOpen,
           importedTemplates: state.importedTemplates,
           deletedTemplateIds: state.deletedTemplateIds,
@@ -669,3 +716,23 @@ export const useNovelStore = create<NovelState>()(
     )
   )
 )
+
+// 🔥 tab 快照的唯一写入点：把"此刻开着哪几章"镜像到 localStorage，重启后还是这几格。
+// 挂在订阅上而不是散进各个 action——动 tab 的动作有六处，漏一处就是一处永久漂移。
+// 写不写由 shouldWriteTabs 判（换书那一帧、与上次等价的那些帧都不许写），
+// 这里只多挡一种：连作品都没有。App 启动第一步就是 setCurrentNovel(null)，
+// 那时 tab 列表必然空着，照写就把上次会话的快照抹了 —— 功能会在每次重启后静默失效。
+useNovelStore.subscribe((state) => {
+  const { currentNovel, openedChapterIds, currentChapter } = state
+  if (!currentNovel) {
+    mirror = null
+    return
+  }
+  const next: MirroredTabs = {
+    workId: currentNovel.id,
+    tabs: { ids: [...openedChapterIds], activeId: currentChapter?.id ?? null },
+  }
+  const write = shouldWriteTabs(mirror, next)
+  mirror = next
+  if (write) saveTabsForWork(next.workId, next.tabs)
+})
