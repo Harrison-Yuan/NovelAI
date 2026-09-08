@@ -22,8 +22,10 @@ if (isDev) {
 }
 
 let mainWindow
-// 🔥 多窗口：workId → BrowserWindow（一作品一窗口）
-// 同一作品只能有一个窗口（切换作品时若已存在则聚焦），避免双写冲突
+// 🔥 多窗口：workId → BrowserWindow（一作品一窗口，避免同一本书被两个窗口双写）
+// 两处都在守这条规矩，缺一处就漏：
+//   · open-work-window（作者切作品）：已有窗口就聚焦，不再开第二个
+//   · window:set-work（窗口报上自己展示的作品）：抢不到归属就让位，不转移映射
 const editorWindows = new Map()
 const backendManager = new BackendManager() // 后端管理器
 
@@ -229,8 +231,13 @@ ipcMain.handle('open-work-window', (event, { workId, workTitle }) => {
 })
 
 /**
- * 渲染进程通知主进程：当前窗口展示的作品是 workId（启动恢复、切换、导入等场景）
- * 用于维护「作品 → 窗口」映射；若该作品已有其他窗口在展示，映射改指当前窗口
+ * 渲染进程通知主进程：本窗口要展示 workId（启动恢复、切换、导入等场景）。
+ *
+ * 一作品一窗口是硬规矩，不是"尽量"：这部作品已有活窗口在展示时**不转移归属**，
+ * 聚焦那个窗口，并把"你抢不到"回给调用方，让它自己退回无作品态。
+ * 这里原先是"后报告者接管"（顺手把旧窗口的 __workId 抹成 null）：两个窗口并排编辑
+ * 同一本书，各自的未保存内容轮流覆盖对方，主进程还替它们记着两个互相矛盾的归属，
+ * 而这一切没有任何一处会告诉作者。
  */
 ipcMain.handle('window:set-work', (event, { workId, workTitle }) => {
   try {
@@ -238,14 +245,16 @@ ipcMain.handle('window:set-work', (event, { workId, workTitle }) => {
     const win = BrowserWindow.fromWebContents(sender)
     if (!win || !workId) return { success: false, error: '缺少 workId' }
 
+    const owner = editorWindows.get(workId)
+    if (owner && owner !== win && !owner.isDestroyed()) {
+      if (owner.isMinimized()) owner.restore()
+      owner.focus()
+      return { success: false, ownedElsewhere: true }
+    }
+
     const prevWorkId = win.__workId
     if (prevWorkId && prevWorkId !== workId && editorWindows.get(prevWorkId) === win) {
       editorWindows.delete(prevWorkId)
-    }
-
-    const existing = editorWindows.get(workId)
-    if (existing && existing !== win) {
-      existing.__workId = null // 旧窗口不再归属该作品（避免误清理）
     }
 
     win.__workId = workId

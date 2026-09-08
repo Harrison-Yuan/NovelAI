@@ -112,8 +112,12 @@ function App() {
 
       try {
         if (targetWorkId) {
-          const novel = await loadWorkById(targetWorkId)
-          if (novel) return
+          // 🔥 指定了作品的窗口不许再替作者另选一本。往后走读的是 /current 或 /list[0]，
+          // 而那很可能是**另一个窗口正在写的那本书** —— "两个窗口开同一本书"就是这么来的：
+          // 带 ?work=B 的窗口只要 B 没打开成功（已删 / 未登录 / 后端重启），它就悄悄落到 A 上。
+          // 失败原因 loadWorkById 已经 toast 过，这里只负责停住：本窗口留在无作品引导页。
+          await loadWorkById(targetWorkId)
+          return
         }
 
         // 无指定作品：优先后端最近打开的项目（project_context 自动恢复）

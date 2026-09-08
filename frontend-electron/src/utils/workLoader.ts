@@ -150,6 +150,28 @@ function hydrateNovel(project: any, chaptersData: any): Novel {
   }
 }
 
+/**
+ * 向主进程认领「本窗口展示这部作品」。
+ *
+ * 返回 false = 这本书已经有活的窗口在展示了：主进程顺手聚焦了那个窗口，本窗口必须让位
+ * （一作品一窗口）。此时还没水合 store、还没恢复 tab，让位是干净的。
+ * 浏览器里没有多窗口，一律算认领成功。
+ * 问不到归属（IPC 异常）也照常打开：宁可多开一个窗口，也不要把作品挡在门外。
+ */
+async function claimWindowWork(workId: string, workTitle: string): Promise<boolean> {
+  const electronAPI = window.electronAPI
+  if (!workId || !electronAPI?.setWindowWork) return true
+  try {
+    const res = (await electronAPI.setWindowWork(workId, workTitle)) as
+      | { ownedElsewhere?: boolean }
+      | undefined
+    return !res?.ownedElsewhere
+  } catch (err) {
+    console.warn('认领作品窗口归属失败，按无冲突处理:', err)
+    return true
+  }
+}
+
 /** 按项目路径打开作品并水合到当前窗口 */
 export async function loadWorkByPath(path: string): Promise<Novel | null> {
   try {
@@ -161,6 +183,14 @@ export async function loadWorkByPath(path: string): Promise<Novel | null> {
     }
 
     const project = openRes.data.project
+    // 🔥 认领必须赶在写 store 之前：这本书归别人，本窗口就什么都别改。
+    // 上一步的 /open 已经把后端的"当前作品"换成了它（那是进程级单例），
+    // 归位靠主进程刚才那次 focus()：那个窗口收到焦点后按自己的路径再 sync 一次。
+    if (!(await claimWindowWork(project.work_id, project.work_name))) {
+      toast.info(`《${project.work_name || '这部作品'}》已在另一个窗口打开，已切到那个窗口`)
+      return null
+    }
+
     const chaptersRes = await projectApi.getChapters()
     // 🔥 getChapters 返回的即是 {success, chapters} 本体（无嵌套 .data），直接传入
     const novel = hydrateNovel(project, chaptersRes)
@@ -174,12 +204,8 @@ export async function loadWorkByPath(path: string): Promise<Novel | null> {
     // 不等正文：激活那一章由 openChapter 补拉，其余等点到时再拉，开应用不该压十几次请求。
     void store.restoreTabs()
 
-    // 缓存 workId → path/title，并通知主进程注册窗口归属
+    // 缓存 workId → path（作品下拉与断网兜底用）；窗口归属已在上面认领过
     cacheWorkPath(novel.id, path, novel.work_name)
-    const electronAPI = window.electronAPI
-    if (electronAPI?.setWindowWork) {
-      electronAPI.setWindowWork(novel.id, novel.work_name).catch(() => {})
-    }
 
     console.log(`✅ 已打开作品: ${novel.work_name}（${novel.chapters.length} 章）`)
     return novel
