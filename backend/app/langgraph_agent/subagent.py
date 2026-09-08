@@ -157,6 +157,13 @@ async def run_subagent_once(
     # 血缘闸（成环 / 超深）在这里就会拒 —— 拒在**开文件之前**，不留半截子会话
     child_log = open_delegated_child_log(project_path, parent_log, child_session_id)
     depth = child_log.delegation_depth
+    # 委派词必须成为子自己那条流的第一条用户消息，而且要赶在子开轮之前。
+    # 投影的 `user_text` 只认 `chat/message(user)`（`turn/start` 那格带的话术是给恢复用的），
+    # 少这一条，展开委派格看见的是"没有上文的第 1 轮"，点进子会话更是完全看不出
+    # 它领到的是什么活 —— 实测过一次真实委派，那一格就是这样空的。
+    # 直接写 `child_log` 而不是走 `save_chat_message`：后者按运行上下文解析作品目录，
+    # 而此刻还在**父**的上下文里，父子的书不是同一本时消息就落错了盘。
+    child_log.record_chat_message("user", task)
 
     # 指针在**派发时刻**进父的流 —— 作者的"展开看它"要在那一格还转圈时就能点，
     # 而不是等子把一整章写完。这是这条事件存在的全部理由。

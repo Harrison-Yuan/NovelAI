@@ -242,6 +242,45 @@ def test_one_shot_spawn_runs_in_its_own_session_and_settles(tmp_path, monkeypatc
     assert kid.turns[-1].metadata["prompt_tokens"] == 8_000
 
 
+def test_the_child_stream_starts_with_the_task_it_was_given(tmp_path, monkeypatch):
+    """子那条流必须以**委派词**开局，而且要赶在它开第一轮之前。
+
+    投影的 `user_text` 只认 `chat/message(user)`（`turn/start` 那格带的话术是给恢复用的）。
+    实测过一次真实委派：子那一轮的 `user_text` 是空串 —— 整条流里没有一条用户消息，
+    于是"展开看它在做什么"变成"看一段没有上文的独白"，点进子会话更是什么都对不上。
+    """
+    from app.langgraph_agent.subagent import run_subagent_once
+    from app.langgraph_agent.transcript import fold_session
+
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _ScriptedLLM(_spawn_script()))
+    task = "通读第1到第3章，列出还没收的伏笔"
+
+    async def run_once():
+        async with AgentRunContext(session_id="sess_task_p", project_path=tmp_path):
+            parent_log = get_current_event_log()
+            parent_log.record_turn_start("派个子去列伏笔")
+            return parent_log, await run_subagent_once(
+                task, parent_log=parent_log, project_path=tmp_path, call_id="c1")
+
+    parent_log, out = asyncio.run(run_once())
+
+    kid_log = open_session_event_log(tmp_path, out.child_session_id)
+    kid = fold_session(kid_log)
+    assert kid.turns[0].user_text == task, "子那一轮得说得出自己领到了什么活"
+    kinds = [d["kind"] for d in kid.diagnostics]
+    assert "unattached_user_message" not in kinds, \
+        f"消息排在轮次后面的话，投影就是这么报的：{kid.diagnostics}"
+
+    # 跨轮上下文与 `/history` 吃的是同一份事实源，那边也得有这条消息
+    conversation = kid_log.conversation()
+    assert conversation[0]["role"] == "user" and conversation[0]["content"] == task
+
+    # 但绝不许落进父的那条流：父子可能在不同的作品上，而父下一轮会看见
+    # "自己给自己下了个命令" —— 那是一句假话，作者没说过它
+    assert task not in [m["content"] for m in parent_log.conversation()], \
+        "委派词写进了父的对话流"
+
+
 def test_spawn_does_not_close_the_parents_live_turn(tmp_path, monkeypatch):
     """派子**不许**把父还在跑的那一轮关掉。
 
