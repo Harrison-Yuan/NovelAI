@@ -21,7 +21,7 @@ from fastapi import HTTPException
 
 from app.api.endpoints import project as api
 from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-from app.services.chapter.chapter_proposal import ChapterProposalStore
+from app.services.chapter.chapter_proposal import MAX_PENDING_PER_CHAPTER, ChapterProposalStore
 from app.services.project.project_context import project_context
 from app.tools.atomic import file_tools
 
@@ -33,7 +33,7 @@ ORIGINAL = "# 开局\n\n他推开门，走进雨里。\n\n风很大，他裹紧�
 
 @pytest.fixture
 def book(tmp_path, monkeypatch):
-    """一本已有一章正文的作品，审阅模式保持默认（开启）。"""
+    """一本已有一章正文的作品（审阅闸门是死的，没有开关可关）。"""
     monkeypatch.setattr(project_context, "is_project_open", lambda: True)
     monkeypatch.setattr(project_context, "get_project_path", lambda: tmp_path)
     monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
@@ -83,19 +83,8 @@ def test_whole_chapter_rewrite_is_also_gated(book):
     assert "全新的一章" not in body(book)
 
 
-def test_review_off_writes_straight_through(book):
-    call(api.post_review_mode(api.ReviewModeRequest(enabled=False)))
-
-    r = edit(file_path=CHAPTER_REL, old_string="他裹紧了外套", new_string="他攥紧了伞柄")
-
-    assert r.success
-    assert "proposal_id" not in (r.data or {})
-    assert "他攥紧了伞柄" in body(book)
-
-
 def test_new_chapter_is_not_gated(book):
     """新建没有基线，diff 会整篇是绿的；拦下来只会卡死写作流程。"""
-    call(api.post_review_mode(api.ReviewModeRequest(enabled=True)))
     r = call(file_tools._create_chapter_fn(title="第二章", content="新章正文。"))
 
     assert r.success
@@ -114,6 +103,23 @@ def test_non_chapter_file_is_not_gated(book):
 
 def test_title_only_change_is_written_not_proposed(book):
     """正文一字不差时放行：扣着不写会让"漏了 # 标题 → 用 edit_file 补"这条护栏死循环。"""
+    r = edit(file_path=CHAPTER_REL, old_string="# 开局", new_string="# 开局·修订")
+
+    assert r.success
+    assert not r.data.get("proposal_id")
+    assert "开局·修订" in body(book)
+
+
+def test_title_only_change_survives_a_full_review_queue(book):
+    """正文一字不差的改动不许被提案额度顶死 —— 它一份提案都没登记，凭什么占名额。
+
+    这条护栏是"write_file 漏了 # 标题 → 用 edit_file 补"：补不上就原地打转。
+    少了闸门里那句 body_of 比较，这一步会先撞上 MAX_PENDING_PER_CHAPTER 上限，
+    于是待审队列越长，作者自己的标题越修不动。
+    """
+    for i in range(MAX_PENDING_PER_CHAPTER):
+        edit(file_path=CHAPTER_REL, old_string="他裹紧了外套", new_string=f"他攥紧了伞柄{i}")
+
     r = edit(file_path=CHAPTER_REL, old_string="# 开局", new_string="# 开局·修订")
 
     assert r.success
@@ -159,7 +165,6 @@ def test_list_returns_hunks_against_current_body(book):
 
     res = call(api.get_chapter_proposals(chapter_id=CID))
 
-    assert res["review_enabled"] is True
     assert [p["id"] for p in res["proposals"]] == [pr.data["proposal_id"]]
     hunk = res["proposals"][0]["hunks"][0]
     assert hunk["old"] == ["风很大，他裹紧了外套。"]
@@ -449,30 +454,6 @@ def test_bad_chapter_id_is_400(book):
         call(api.get_chapter_proposals(chapter_id="chapter_00001_开局"))
 
     assert exc.value.status_code == 400
-
-
-# ==================== 审阅开关 ====================
-
-
-def test_review_mode_roundtrip(book):
-    assert call(api.get_review_mode())["enabled"] is True
-
-    assert call(api.post_review_mode(api.ReviewModeRequest(enabled=False)))["enabled"] is False
-    assert call(api.get_review_mode())["enabled"] is False
-
-    call(api.post_review_mode(api.ReviewModeRequest(enabled=True)))
-
-    assert call(api.get_review_mode())["enabled"] is True
-
-
-def test_turning_review_off_keeps_existing_proposals(book):
-    """关审阅不等于"把作者还没看的东西偷偷丢掉"。"""
-    pr = edit(file_path=CHAPTER_REL, old_string="他裹紧了外套", new_string="他攥紧了伞柄")
-
-    call(api.post_review_mode(api.ReviewModeRequest(enabled=False)))
-
-    assert [p["id"] for p in call(api.get_chapter_proposals(chapter_id=CID))["proposals"]] == \
-        [pr.data["proposal_id"]]
 
 
 def test_no_project_is_400_not_500(tmp_path, monkeypatch):

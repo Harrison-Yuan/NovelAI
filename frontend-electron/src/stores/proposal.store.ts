@@ -1,5 +1,5 @@
 /**
- * 章节改动提案 store —— 审阅模式的客户端一侧
+ * 章节改动提案 store —— 待审提案的客户端一侧
  *
  * 这里存的是"AI 想改但还没改"的东西。四条纪律：
  *
@@ -78,7 +78,6 @@ interface ProposalState {
     /** 当前正在审阅的章节（决定拉取哪一章的提案） */
     chapterId: string | null
     proposals: ChapterProposal[]
-    reviewEnabled: boolean
     loading: boolean
     /** 正在处理的提案 id：让对应按钮转圈，避免连点两次发出两个请求 */
     busyId: string | null
@@ -96,8 +95,6 @@ interface ProposalState {
     /** 切换章节时调用：换缓存对象，并拉取新章的待审项 */
     focusChapter: (chapterId: string | null) => Promise<void>
     refresh: () => Promise<void>
-    loadReviewMode: () => Promise<void>
-    setReviewEnabled: (enabled: boolean) => Promise<void>
     /** hunkIds 省略 = 全部保留这一份提案；传 id 就只保留那几处（按 id 不按第几处） */
     accept: (proposalId: string, hunkIds?: string[]) => Promise<void>
     /** 撤回这一处改动（正文不动，其余各处继续待审） */
@@ -126,7 +123,6 @@ export const useProposalStore = create<ProposalState>()(
         (set, get) => ({
             chapterId: null,
             proposals: [],
-            reviewEnabled: true,
             loading: false,
             busyId: null,
             current: null,
@@ -160,7 +156,7 @@ export const useProposalStore = create<ProposalState>()(
                     // 聚焦的那一处被保留掉、或因为作者改掉了它的原话而被摘走之后，
                     // current 必须跟着落地成 null，否则顶栏会显示"第 3 处 / 共 2 处"
                     // 这种不存在的定位
-                    set({ proposals: res.proposals, reviewEnabled: res.review_enabled, current: stillThere ? get().current : null })
+                    set({ proposals: res.proposals, current: stillThere ? get().current : null })
                 } catch (error) {
                     console.error('[proposal] 拉取待审提案失败:', error)
                 } finally {
@@ -169,21 +165,6 @@ export const useProposalStore = create<ProposalState>()(
             },
 
             setCurrent: (key) => set({ current: key }),
-
-            loadReviewMode: async () => {
-                try {
-                    const res = await projectApi.getReviewMode()
-                    set({ reviewEnabled: res.enabled })
-                } catch (error) {
-                    console.error('[proposal] 读取审阅模式失败:', error)
-                }
-            },
-
-            setReviewEnabled: async (enabled) => {
-                // 先落盘再改本地：写入失败时界面不该显示一个和后端不一致的开关状态
-                await projectApi.setReviewMode(enabled)
-                set({ reviewEnabled: enabled })
-            },
 
             accept: async (proposalId, hunkIds) => {
                 const { chapterId } = get()

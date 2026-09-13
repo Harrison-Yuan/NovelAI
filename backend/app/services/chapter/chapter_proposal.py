@@ -592,53 +592,6 @@ class ChapterProposalStore:
             raise
 
 
-# ==================== 审阅开关 ==================
-##
-## 开关放在项目配置里而不是让模型每次传参：审不审是**作者**的偏好，
-## 交给模型决定就意味着它随时可能"忘了传"而绕过审阅 —— 正是要防的那类静默失效。
-
-_CONFIG_RELPATH = ("agent", "review.json")
-_REVIEW_DEFAULT = True
-
-
-def _config_path(project_path: Path) -> Path:
-    from app.services.summary.storage_config import StorageConfig
-
-    path = StorageConfig.get_project_storage_dir(Path(project_path))
-    for part in _CONFIG_RELPATH:
-        path = path / part
-    return path
-
-
-def is_review_enabled(project_path: Optional[Path]) -> bool:
-    """本章改动是否要先经人工审阅（配置缺失/损坏 → 开启，安全侧默认）。"""
-    if not project_path:
-        return _REVIEW_DEFAULT
-    path = _config_path(Path(project_path))
-    if not path.exists():
-        return _REVIEW_DEFAULT
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning(f"⚠️ 审阅配置读取失败（按开启处理）: {e}")
-        return _REVIEW_DEFAULT
-    return bool(data.get("enabled", _REVIEW_DEFAULT))
-
-
-def set_review_enabled(project_path: Path, enabled: bool) -> bool:
-    path = _config_path(Path(project_path))
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"enabled": bool(enabled)}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        return True
-    except OSError as e:
-        logger.error(f"❌ 审阅配置持久化失败: {e}")
-        return False
-
-
 # ==================== 读侧状态注入 ====================
 ##
 ## 审阅模式扣住了 AI 的**写**，却没有补偿它的**读**：模型提交完提案再回去读同一章，

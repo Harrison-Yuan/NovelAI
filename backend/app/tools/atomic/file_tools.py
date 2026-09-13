@@ -170,8 +170,12 @@ def _review_gate(
       扣着不写反而会让"write_file 漏了 # 标题 → 用 edit_file 补"这条护栏原地打转，
       而补标题根本不可能丢正文。标题本身要改走 PUT /chapters/rename。
 
+    这一道闸**没有开关**。原先作品配置里有个"审阅模式"可以关掉它，代价是"AI 静默改掉
+    作者写好的正文"这条路重新开放，而那个勾选框既看不懂也摸不到（只在有待审项时才出现）。
+    批量放行本来就有「全保留」一个按钮解决，不需要拿安全性去换点击数。
+
     返回的 message 必须把"没有生效"说清楚：模型若以为改动已落盘，会基于不存在的
-    结果继续往下走（读回原文、重复提交同一处改动），那比不启用审阅更糟。
+    结果继续往下走（读回原文、重复提交同一处改动），那比拦下来更糟。
     """
     if chapter_no is None or not existed:
         return None
@@ -179,13 +183,9 @@ def _review_gate(
     from app.services.chapter.chapter_proposal import (
         PROPOSAL_MARKER,
         ChapterProposalStore,
-        is_review_enabled,
     )
     from app.services.chapter.chapter_identity import format_id
     from app.services.chapter.chapter_text import body_of
-
-    if not is_review_enabled(project_path):
-        return None
 
     old_body, new_body = body_of(old_content), body_of(new_content)
     if old_body == new_body:
@@ -1052,7 +1052,7 @@ async def _apply_edit(
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
 
-    # 🔥 审阅闸门：开了审阅的已有章节，改动在这里止步 —— 不备份、不落盘。
+    # 🔥 审阅闸门：已有章节的改动在这里止步 —— 不备份、不落盘。
     # 顺序很要紧：备份必须发生在闸门之后，否则一个被拒绝的提案会白占掉
     # 每章只有 10 个的版本名额，把真正的手动保存历史挤出窗口。
     gated = _review_gate(

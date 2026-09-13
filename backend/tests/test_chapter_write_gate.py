@@ -19,7 +19,6 @@ import pytest
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_index import ChapterIndex, clear_memo
 from app.services.chapter.chapter_manifest import ChapterManifest
-from app.services.chapter.chapter_proposal import set_review_enabled
 from app.services.chapter.chapter_store import ChapterStore
 from app.services.chapter.chapter_text import render
 from app.tools.atomic import file_tools
@@ -41,17 +40,16 @@ def _clean_memo():
 def project(tmp_path, monkeypatch):
     """打开一本已有一章的作品（chapters.json 里登记着 chapter_no=1）
 
-    这里显式关掉审阅模式：本文件验的是**写入闸门**（身份非法就拒写），前提是
-    write_file 真的会写盘。审阅模式开着时"改已有章节"会变成产出提案而不是落盘，
-    那是另一条链路（见 test_chapter_review_gate.py），两种闸门混在一个用例里
-    失败时分不清是哪一道拦的。
+    这里只验**写入闸门**（身份非法就拒写），所以断言都落在"受理/拒绝"和"落没落盘"
+    两件事上，不去断言正文最终长什么样 —— 已登记章节的正文改动会被审阅闸门转成
+    待审提案（那道闸没有开关），那是 test_chapter_review_gate.py 的地盘。
+    两道闸门混在一个用例里，失败时分不清是哪一道拦的。
     """
     (tmp_path / "chapters").mkdir(parents=True, exist_ok=True)
     ChapterManifest(tmp_path).register(1)
     (tmp_path / "chapters" / "chapter_00001_开局.md").write_text(
         render("开局", "他推开门，走进雨里。"), encoding="utf-8"
     )
-    set_review_enabled(tmp_path, False)
     monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
     return tmp_path
 
@@ -115,13 +113,15 @@ def test_write_file_refuses_second_file_for_a_registered_number(project):
 
 
 def test_writing_the_real_file_is_still_allowed(project):
-    """规则 3 不许顺手把正路堵死：往真名那份写，照常成功。"""
+    """规则 3 不许顺手把正路堵死：往真名那份写，照常受理。
+
+    受理之后正文停在提案里、盘上看不到新内容 —— 审阅闸门是死的，
+    那是 test_chapter_review_gate.py 锁的事，这里只管身份闸门没误伤。
+    """
     r = write("chapters/chapter_00001_开局.md", "# 开局\n\n换了正文")
 
     assert r.success
-    assert "换了正文" in (project / "chapters" / "chapter_00001_开局.md").read_text(
-        encoding="utf-8"
-    )
+    assert r.data["chapter_no"] == 1 and r.data["chapter_id"] == format_id(1)
 
 
 def test_edit_file_refuses_existing_orphan(project):
@@ -168,16 +168,6 @@ def test_registered_but_missing_file_can_be_written_back(project):
     (project / "chapters" / "chapter_00001_开局.md").unlink()
 
     assert write("chapters/chapter_00001_开局.md", "找回来的正文").success
-
-
-def test_write_file_still_edits_registered_chapter(project):
-    r = write("chapters/chapter_00001_开局.md", "# 开局\n\n改过的正文")
-
-    assert r.success
-    assert r.data["chapter_no"] == 1 and r.data["chapter_id"] == "chapter_00001"
-    assert "改过的正文" in (project / "chapters" / "chapter_00001_开局.md").read_text(
-        encoding="utf-8"
-    )
 
 
 # ==================== 3. 索引侧：跳过它，但要报出来 ====================
@@ -252,12 +242,18 @@ def test_create_chapter_inserts_prologue_before_chapter_one(project):
 
 
 def test_created_chapter_can_then_be_written(project):
-    """闭环：create_chapter 给出的路径，write_file 必须接得住，否则闸门把人堵死。"""
+    """闭环：create_chapter 给出的路径，write_file 必须接得住，否则闸门把人堵死。
+
+    这里只验"接得住"（身份闸门放行）。落盘与否不归它管：第二章此刻已在盘上，
+    再改正文会转成待审提案，那是审阅闸门的地盘。
+    """
     r = make_chapter("第二章", "旧正文")
 
     path = r.data["file_path"]
-    assert write(path, "# 第二章\n\n新正文").success
-    assert "新正文" in (project / path).read_text(encoding="utf-8")
+    second = write(path, "# 第二章\n\n新正文")
+
+    assert second.success
+    assert second.data["chapter_no"] == r.data["chapter_no"]
 
 
 def test_create_chapter_never_reuses_a_number(project):

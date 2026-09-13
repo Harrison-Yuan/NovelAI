@@ -5,6 +5,11 @@
 2. insert：锚点后插入，不破坏其他内容
 3. multi：批量替换全部成功
 4. multi：中途失败（多匹配）→ 全部不写（事务性）
+
+用例一律写在 `chapters/_scratch.md` 上，不写真的章节文件：审阅闸门没有开关，
+"改已有章节正文"必然止步于提案、不落盘，而本文件验的是**匹配语义与落盘结果**。
+改章节会转成提案这件事由 test_chapter_review_gate.py 逐条锁着，两道闸门各测各的，
+失败时才分得清是哪一道拦的。
 """
 import sys
 import asyncio
@@ -13,6 +18,8 @@ sys.path.insert(0, '.')
 
 from app.tools.atomic import file_tools
 from app.tools.atomic.file_tools import _edit_file_fn, _strip_paragraph_markers
+
+REL = "chapters/_scratch.md"
 
 
 # ═══════════════════════ ¶N 段落坐标剥离（read_file 输出装饰不进文件） ═══════════════════════
@@ -36,7 +43,7 @@ def test_edit_file_strips_paragraph_markers_on_write(monkeypatch, tmp_path):
     chapter = _setup(tmp_path)
     _patch(monkeypatch, tmp_path)
 
-    r = _run(file_path="chapters/chapter_003.md", mode="insert",
+    r = _run(file_path=REL, mode="insert",
              old_string="他推开门", new_string="¶5 远处传来一声闷雷。")
     assert r.success
     content = chapter.read_text(encoding="utf-8")
@@ -45,17 +52,13 @@ def test_edit_file_strips_paragraph_markers_on_write(monkeypatch, tmp_path):
 
 
 def _setup(tmp_path):
-    """构造临时章节文件（审阅模式关掉：本文件验的是三种 mode 的匹配与落盘，
-    开着审阅会让改动停在提案阶段，chapter.read_text() 永远看不到新内容）。"""
-    from app.services.chapter.chapter_proposal import set_review_enabled
-
-    chapter = tmp_path / "chapters" / "chapter_003.md"
+    """构造临时待编辑文件（放在 chapters/ 下，但名字不被索引认成章节，见模块 docstring）"""
+    chapter = tmp_path / REL
     chapter.parent.mkdir(parents=True)
     chapter.write_text(
         "# 第三章\n\n他推开门，走进雨里。\n\n风很大，他裹紧了外套。\n",
         encoding="utf-8",
     )
-    set_review_enabled(tmp_path, False)
     return chapter
 
 
@@ -71,8 +74,7 @@ def test_replace(monkeypatch, tmp_path):
     chapter = _setup(tmp_path)
     _patch(monkeypatch, tmp_path)
 
-    r = _run(file_path="chapters/chapter_003.md", old_string="他裹紧了外套",
-             new_string="他攥紧了伞柄")
+    r = _run(file_path=REL, old_string="他裹紧了外套", new_string="他攥紧了伞柄")
     assert r.success
     assert "他攥紧了伞柄" in chapter.read_text(encoding="utf-8")
     assert "他裹紧了外套" not in chapter.read_text(encoding="utf-8")
@@ -82,7 +84,7 @@ def test_insert_after_anchor(monkeypatch, tmp_path):
     chapter = _setup(tmp_path)
     _patch(monkeypatch, tmp_path)
 
-    r = _run(file_path="chapters/chapter_003.md", mode="insert",
+    r = _run(file_path=REL, mode="insert",
              old_string="风很大，他裹紧了外套。", new_string="远处传来一声闷雷。")
     assert r.success
     content = chapter.read_text(encoding="utf-8")
@@ -97,8 +99,7 @@ def test_insert_anchor_must_be_unique(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
 
     # 非唯一锚点 → 拒绝
-    r = _run(file_path="chapters/chapter_003.md", mode="insert",
-             old_string="他", new_string="X")
+    r = _run(file_path=REL, mode="insert", old_string="他", new_string="X")
     assert not r.success
     assert "唯一" in r.error
     assert "X" not in chapter.read_text(encoding="utf-8")
@@ -108,7 +109,7 @@ def test_multi_replace_all(monkeypatch, tmp_path):
     chapter = _setup(tmp_path)
     _patch(monkeypatch, tmp_path)
 
-    r = _run(file_path="chapters/chapter_003.md", mode="multi",
+    r = _run(file_path=REL, mode="multi",
              replacements=[
                  {"old_string": "他推开门", "new_string": "他推开窗"},
                  {"old_string": "走进雨里", "new_string": "探头张望"},
@@ -124,7 +125,7 @@ def test_multi_failure_is_atomic(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
 
     # 第 2 项多匹配 → 全部取消，第 1 项也不落盘
-    r = _run(file_path="chapters/chapter_003.md", mode="multi",
+    r = _run(file_path=REL, mode="multi",
              replacements=[
                  {"old_string": "他推开门", "new_string": "他推开窗"},
                  {"old_string": "他", "new_string": "X"},  # 多匹配
@@ -140,8 +141,7 @@ def test_replace_same_content_rejected(monkeypatch, tmp_path):
     chapter = _setup(tmp_path)
     _patch(monkeypatch, tmp_path)
 
-    r = _run(file_path="chapters/chapter_003.md", old_string="他推开门",
-             new_string="他推开门")
+    r = _run(file_path=REL, old_string="他推开门", new_string="他推开门")
     assert not r.success
     assert "完全相同" in r.error
     assert chapter.read_text(encoding="utf-8") == "# 第三章\n\n他推开门，走进雨里。\n\n风很大，他裹紧了外套。\n"

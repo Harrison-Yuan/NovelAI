@@ -1063,7 +1063,7 @@ async def get_chapter_proposals(chapter_id: str):
         chapter_id: 规范章节标识（chapter_00035）
 
     Returns:
-        {"success","chapter_id","review_enabled","proposals":[{
+        {"success","chapter_id","proposals":[{
             id, source_tool, created_at, hunks:[{index,kind,old,new,added,removed,anchor}]}]}
         返回里的每一处改动都是可以直接采纳的：落不了地的已经被摘走，所以这里没有
         conflict 这种"看得见点不动"的状态，前端也不必为它多画一条解释。
@@ -1074,7 +1074,6 @@ async def get_chapter_proposals(chapter_id: str):
 
         from app.services.chapter.chapter_proposal import (
             ChapterProposalStore,
-            is_review_enabled,
             proposal_view,
         )
 
@@ -1101,7 +1100,6 @@ async def get_chapter_proposals(chapter_id: str):
         return {
             "success": True,
             "chapter_id": chapter_id,
-            "review_enabled": is_review_enabled(project_path),
             "proposals": proposals,
         }
 
@@ -1322,57 +1320,6 @@ async def post_chapter_proposal_reject(request: ProposalRejectRequest):
         raise
     except Exception as e:
         logger.error(f"拒绝提案失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-class ReviewModeRequest(BaseModel):
-    """审阅模式开关。enabled=true 时 AI 改已有章节会先出提案，由作者逐处决定。"""
-    enabled: bool
-
-
-@router.get("/review-mode")
-async def get_review_mode():
-    """
-    本书是否处于审阅模式。
-
-    开关是**作者**的偏好，不是模型每次调用能传的参数：交给模型决定就等于
-    它随时可能"忘了传"而绕过审阅 —— 那正是要防的静默失效。
-    所以读的是项目配置，前端只在设置界面调它一次。
-    """
-    try:
-        project_path = _require_project_path()
-
-        from app.services.chapter.chapter_proposal import is_review_enabled
-
-        return {"success": True, "enabled": is_review_enabled(project_path)}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"读取审阅模式失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/review-mode")
-async def post_review_mode(request: ReviewModeRequest):
-    """
-    切换审阅模式。关闭不会清掉已有提案 —— 那等于偷偷丢掉作者还没看的东西。
-    """
-    try:
-        project_path = _require_project_path()
-
-        from app.services.chapter.chapter_proposal import set_review_enabled
-
-        if not set_review_enabled(project_path, request.enabled):
-            raise HTTPException(status_code=500, detail="审阅设置写入失败")
-
-        logger.info(f"🔍 审阅模式已{'开启' if request.enabled else '关闭'}")
-        return {"success": True, "enabled": request.enabled}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"切换审阅模式失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -385,7 +385,6 @@ export const projectApi = {
         return response.data as {
             success: boolean
             chapter_id: string
-            review_enabled: boolean
             proposals: ChapterProposal[]
         }
     },
@@ -440,23 +439,6 @@ export const projectApi = {
             hunk_id: hunkId
         })
         return response.data as { success: boolean; remaining: number }
-    },
-
-    /** 本书是否处于审阅模式（AI 改已有章节先出提案，由作者逐处决定） */
-    getReviewMode: async () => {
-        const response = await apiClient.get('/api/project/review-mode')
-        return response.data as { success: boolean; enabled: boolean }
-    },
-
-    /**
-     * 切换审阅模式。关闭不会清掉已有提案。
-     *
-     * 这个开关刻意放在项目配置里而不是每次 AI 调用时传：审不审是作者的偏好，
-     * 交给模型决定就等于它随时可能"忘了传"而绕过审阅。
-     */
-    setReviewMode: async (enabled: boolean) => {
-        const response = await apiClient.post('/api/project/review-mode', { enabled })
-        return response.data as { success: boolean; enabled: boolean }
     },
 
     /**

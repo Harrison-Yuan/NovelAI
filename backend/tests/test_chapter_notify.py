@@ -21,7 +21,6 @@ from app.langgraph_agent.nodes.agent_node import (
     _chapter_write_effect,
     _h1_missing_for,
 )
-from app.services.chapter.chapter_proposal import set_review_enabled
 from app.services.chapter.chapter_text import render
 from app.services.summary.storage_config import StorageConfig
 from app.tools.atomic import file_tools
@@ -32,8 +31,10 @@ from app.tools.atomic.file_tools import _create_chapter_fn, _edit_file_fn, _writ
 def project(tmp_path, monkeypatch):
     """一本已有两章正文的作品（1 章供 write_file 覆盖，2 章供 edit_file 改）
 
-    审阅模式关掉：这里验的是**写盘契约**（工具真的改了盘并声明了 chapter_no）。
-    开着审阅的话改动停在提案阶段，提案出参里同样带 chapter_no，断言会因错误的原因通过。
+    这里验的是**写盘契约**（工具真的改了盘并声明了 chapter_no）。审阅闸门没有开关，
+    而它只管"已有章节的正文改动"，所以想让 write_file 真的落盘，唯一正当的形态是
+    ghost 重建（清单认得这一章、正文文件没了）—— 下面就是这么做的。
+    edit_file 改已有章节必然转成提案，那条契约写在 test_edit_file_declares_chapter_no。
     """
     (tmp_path / "chapters").mkdir(parents=True)
     (tmp_path / "chapters" / "chapter_00001_开局.md").write_text(
@@ -46,7 +47,6 @@ def project(tmp_path, monkeypatch):
         json.dumps({"version": "1.0", "next_chapter_no": 3, "chapter_nos": [1, 2]}),
         encoding="utf-8",
     )
-    set_review_enabled(tmp_path, False)
     monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
     return tmp_path
 
@@ -67,6 +67,9 @@ def test_create_chapter_declares_chapter_no(project):
 
 
 def test_write_file_declares_chapter_no(project):
+    """ghost 重建：清单认得第 1 章、正文文件不见了 —— 这条路径审阅闸门不管，真写盘。"""
+    (project / "chapters" / "chapter_00001_开局.md").unlink()
+
     r = run(_write_file_fn(
         file_path="chapters/chapter_00001_开局.md",
         content="# 开局\n\n他推开门，走进雨里。\n",
@@ -81,6 +84,11 @@ def test_write_file_declares_chapter_no(project):
 
 
 def test_edit_file_declares_chapter_no(project):
+    """改已有章节的正文一律先停在提案里（审阅闸门没有开关），但出参照样声明 chapter_no。
+
+    正因为提案也带 chapter_no，`_chapter_write_effect` 不能拿它当写盘判据 ——
+    那是这次通知丢失的根因，判据本身见 test_proposal_is_not_a_write。
+    """
     r = run(_edit_file_fn(
         file_path="chapters/chapter_00002_信标.md",
         old_string="信号在第三秒回了一次。",
@@ -89,28 +97,11 @@ def test_edit_file_declares_chapter_no(project):
 
     assert r.success
     assert r.data["chapter_no"] == 2
-    text = (project / "chapters" / "chapter_00002_信标.md").read_text(encoding="utf-8")
-    assert "回了两次" in text and not r.data.get("proposal_id")
-
-
-def test_gated_edit_declares_a_proposal_not_a_write(project):
-    """审阅开着时同一处改动的出参必须带着 proposal_id 且盘上无变化 ——
-    这正是 _chapter_write_effect 把它择出去的依据。"""
-    set_review_enabled(project, True)
-
-    r = run(_edit_file_fn(
-        file_path="chapters/chapter_00002_信标.md",
-        old_string="信号在第三秒回了一次。",
-        new_string="信号在第三秒回了两次。",
-    ))
-
-    assert r.success
-    assert r.data["chapter_no"] == 2, "提案也带 chapter_no，所以不能拿它当写盘判据"
     assert r.data["proposal_id"]
+    assert _chapter_write_effect("edit_file", dict(r.data)) is None
     assert "回了两次" not in (project / "chapters" / "chapter_00002_信标.md").read_text(
         encoding="utf-8"
     )
-    assert _chapter_write_effect("edit_file", dict(r.data)) is None
 
 
 def test_every_write_tool_declares_it():

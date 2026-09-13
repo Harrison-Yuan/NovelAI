@@ -25,9 +25,7 @@ from app.services.chapter.chapter_proposal import (
     apply_hunks,
     compute_hunks,
     hunk_is_applicable,
-    is_review_enabled,
     proposal_view,
-    set_review_enabled,
 )
 from app.services.chapter.chapter_text import body_of
 
@@ -358,31 +356,3 @@ def test_prune_drops_the_dead_hunk_and_keeps_the_living_ones(tmp_path):
 
     assert (dropped, pruned) == (1, 1)
     assert store.list_pending(1) == []
-
-
-# ==================== 审阅开关 ====================
-
-
-def test_review_on_by_default(tmp_path):
-    assert is_review_enabled(tmp_path) is True
-
-
-def test_review_toggle_persists(tmp_path):
-    set_review_enabled(tmp_path, False)
-
-    assert is_review_enabled(tmp_path) is False
-    assert set_review_enabled(tmp_path, True) is True
-    assert is_review_enabled(tmp_path) is True
-
-
-def test_unreadable_config_falls_back_to_on(tmp_path):
-    """读不到配置就默认审阅开启：默认直接写盘等于默认允许静默改稿。"""
-    cfg = tmp_path / Path(".novelai") / "agent" / "review.json"
-    cfg.parent.mkdir(parents=True)
-    cfg.write_text("坏文件", encoding="utf-8")
-
-    assert is_review_enabled(tmp_path) is True
-
-
-def test_no_project_means_review_on():
-    assert is_review_enabled(None) is True
