@@ -187,6 +187,12 @@ def _review_gate(
     from app.services.chapter.chapter_identity import format_id
     from app.services.chapter.chapter_text import body_of
 
+    # 归属必须在这里（工具调用内、还在轮次之中）盖掉，而不是等作者点"保留"时现读：
+    # 采纳是一次独立的 HTTP 请求，那一刻不在任何轮次里，现读要么空、要么撞上
+    # 另一个正在跑的 Agent 的轮次 —— 把作者的点击记到别人那轮头上。
+    # 这份归属随后由采纳端点从提案透传给版本快照（见 project.py 的 apply）。
+    session_id, turn_seq = _current_attribution()
+
     old_body, new_body = body_of(old_content), body_of(new_content)
     if old_body == new_body:
         return None
@@ -194,7 +200,14 @@ def _review_gate(
     chapter_id = format_id(chapter_no)
     store = ChapterProposalStore(project_path)
     try:
-        proposal = store.create(chapter_no, old_body, new_body, source_tool=source_tool)
+        proposal = store.create(
+            chapter_no,
+            old_body,
+            new_body,
+            source_tool=source_tool,
+            session_id=session_id,
+            turn_seq=turn_seq,
+        )
     except RuntimeError as e:
         return ToolResult(success=False, error=str(e))
 
@@ -203,6 +216,22 @@ def _review_gate(
 
     n = len(proposal.hunks)
     logger.info(f"🔍 审阅模式：{chapter_id} 的 {n} 处改动已转为待审提案，未写盘")
+
+    # 这一处作者刚拒过，就得**趁他还在写这一轮**告诉他，而不是等下一轮读回来才想起来。
+    # 读侧那句注解是兜底，这一句才是正面打断那个循环：拒→提→拒 的代价是作者的点击，
+    # 而模型只有在"提交成功的这一刻"看得见自己被拒的记录，才会当场换方向。
+    # 判据用 hunk.id（内容派生），所以指的是**逐字相同**的那一处，不会把"换个改法重写
+    # 同一段"误伤成重提。仍然照单登记：作者随时可以改主意，替他挡掉是夺他的反悔权。
+    rejected_at = store.rejected_hunk_ids(chapter_no)
+    again = sum(1 for h in proposal.hunks if h.id in rejected_at)
+    nag = ""
+    if again:
+        nag = (
+            f"\n   ⛔ 其中 {again} 处**作者此前已经拒绝过**（正文没变，所以还是同一处改动）。"
+            f"再挂一次只会让他再点一次拒绝：除非他本轮亲口改口要这个改动，"
+            f"否则别等他点头，直接在回答里说明理由问他要不要。"
+        )
+
     return ToolResult(
         success=True,
         data={
@@ -216,6 +245,7 @@ def _review_gate(
             f"   磁盘上仍是原文，作者逐处同意后才会写入。\n"
             f"   不要重复提交同一处改动，也不要当作已改好继续往下走；"
             f"接着改别处可以正常调用工具，系统会把它们并列成同一批待审项。"
+            f"{nag}"
         ),
     )
 
@@ -228,6 +258,21 @@ def _get_project_path() -> Optional[Path]:
     except Exception as e:
         logger.error(f"获取项目路径失败: {e}")
     return None
+
+
+def _current_attribution() -> Tuple[Optional[str], Optional[int]]:
+    """本次工具调用的归属 (session_id, turn_seq)；不在 Agent 运行内则 (None, None)。
+
+    惰性 import 与 `_get_project_path` 同一条理由：工具层是底座，运行上下文建在它之上，
+    模块级互相引用会成环。轮号的权威也不在这里 —— 见 `run_context.current_attribution`
+    的说明，那一个入口同时供提案层与版本层，避免同一件事长出两种口径。
+    """
+    try:
+        from app.langgraph_agent.run_context import current_attribution
+        return current_attribution()
+    except Exception:  # noqa: BLE001
+        # 归属只是少一份元数据，不该让一次正常的写入失败
+        return None, None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -631,7 +676,10 @@ async def _read_file_fn(
         if chapter_no is not None:
             from app.novel_services import chapter_utils
             from app.services.chapter.chapter_identity import format_id
-            from app.services.chapter.chapter_proposal import pending_review_note
+            from app.services.chapter.chapter_proposal import (
+                pending_review_note,
+                rejected_review_note,
+            )
             from app.services.chapter.chapter_text import count_words
 
             entry = chapter_utils.get_chapter(project_path, chapter_no)
@@ -650,6 +698,9 @@ async def _read_file_fn(
             # 只说状态、不把待审内容混进 content：那条数一旦落成"合并稿"，模型会以为
             # 改动已生效并接着往下写，而作者随时可能点"放弃"（见 pending_review_note）。
             review_note = pending_review_note(project_path, chapter_no, content)
+            # 对称的另一半：**已被作者拒过**的那些处也得说一句，否则"拒过"和"没提过"
+            # 在磁盘上完全同形，模型只会原地重提、作者原地再拒（R3）。
+            review_note += rejected_review_note(project_path, chapter_no, content)
 
             # L1 段落坐标：每个段落块首行加 ¶N 前缀（段落号按全文计算，不受行切片影响）
             para_map = _chapter_line_paragraph_map(content)
@@ -803,10 +854,13 @@ async def _write_file_fn(
             from app.novel_services.data.chapter_version_manager import ChapterVersionManager
             from app.services.chapter.chapter_identity import format_id
 
+            session_id, turn_seq = _current_attribution()
             ChapterVersionManager(project_path).save_version(
                 chapter_id=format_id(chapter_no),
                 content=old_content,
                 source="pre_write_backup",
+                session_id=session_id,
+                turn_seq=turn_seq,
             )
 
         # 🔥 原子写入：先写临时文件再 os.replace，防止写一半崩溃损坏文件
@@ -823,13 +877,14 @@ async def _write_file_fn(
         if chapter_no is not None:
             _register_chapter(project_path, resolved, chapter_no)
 
-        # 🔥 自动记账：章节写入后后台调度（fire-and-forget，不阻塞写入）
+        # 🔥 章节写入后调度一次 L1 刷新（fire-and-forget，不阻塞写入）
+        # 账本/图谱/圣经候选都是 L1 的投影，索引跟上它们就跟上，没有"记账"这一步
         try:
             if chapter_no is not None:
                 from app.novel_services.data.story_state import schedule_auto_update
                 schedule_auto_update(project_path, chapter_no, content)
         except Exception as e:
-            logger.warning(f"⚠️ 自动记账调度失败（不影响写入）: {e}")
+            logger.warning(f"⚠️ 索引刷新调度失败（不影响写入）: {e}")
 
         # 不在这里产出 diff：写入前的原文已由 save_version 落成快照，
         # 差异是"两份快照的派生值"，谁要看谁现算（见 chapter_version_manager.read_diff）。
@@ -1067,10 +1122,13 @@ async def _apply_edit(
         from app.services.chapter.chapter_identity import format_id
 
         version_mgr = ChapterVersionManager(project_path)
+        session_id, turn_seq = _current_attribution()
         version_mgr.save_version(
             chapter_id=format_id(chapter_no),
             content=original_content,
             source="pre_edit_backup",
+            session_id=session_id,
+            turn_seq=turn_seq,
         )
 
     # 原子写入
@@ -1094,14 +1152,14 @@ async def _apply_edit(
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
 
-    # 🔥 自动记账：章节编辑后后台调度（fire-and-forget，不阻塞编辑）
+    # 🔥 章节编辑后调度一次 L1 刷新（fire-and-forget，不阻塞编辑）
     # 不再往任何"映射表"回写字数/标题：那些是派生值，读的时候现算，算完就准。
     try:
         if chapter_no is not None:
             from app.novel_services.data.story_state import schedule_auto_update
             schedule_auto_update(project_path, chapter_no, new_content)
     except Exception as e:
-        logger.warning(f"⚠️ 自动记账调度失败（不影响编辑）: {e}")
+        logger.warning(f"⚠️ 索引刷新调度失败（不影响编辑）: {e}")
 
     # 差异不在此产出：original_content 已作为 pre_edit_backup 快照落盘，
     # 要看改动就去读两份快照现算（read_chapter_version_diff / version-diff 端点）。
@@ -1434,8 +1492,11 @@ async def _create_chapter_fn(
 
     from app.services.chapter.chapter_store import ChapterNameCollision, ChapterStore
 
+    session_id, turn_seq = _current_attribution()
     try:
-        entry = ChapterStore(project_path).create(title.strip(), body, at_order=order)
+        entry = ChapterStore(project_path).create(
+            title.strip(), body, at_order=order, created_attribution=(session_id, turn_seq)
+        )
     except ChapterNameCollision as e:
         return ToolResult(success=False, error=f"建章失败：{e}")
     except Exception as e:
@@ -1448,7 +1509,7 @@ async def _create_chapter_fn(
 
             schedule_auto_update(project_path, entry.chapter_no, entry.path.read_text(encoding="utf-8"))
         except Exception as e:
-            logger.warning(f"⚠️ 自动记账调度失败（不影响建章）: {e}")
+            logger.warning(f"⚠️ 索引刷新调度失败（不影响建章）: {e}")
 
     return ToolResult(
         success=True,

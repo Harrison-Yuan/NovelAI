@@ -721,7 +721,10 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
         project_path = _require_project_path()
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
 
-        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+        from app.novel_services.data.chapter_version_manager import (
+            SOURCE_PRE_ROLLBACK,
+            ChapterVersionManager,
+        )
         from app.services.chapter.chapter_text import body_of
 
         version_mgr = ChapterVersionManager(project_path)
@@ -737,7 +740,7 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
             chapter_no,
             body_of(snapshot),
             force_version=True,
-            version_source="pre_rollback",
+            version_source=SOURCE_PRE_ROLLBACK,
         )
         after_latest = version_mgr.get_latest_version(request.chapter_id)
         saved_current = (
@@ -746,14 +749,19 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
             else None
         )
 
-        # 正文换了就要重新记账，与 POST /chapters/save 同一条链：少了这一步，
-        # 退回去的稿子和圣经/L1 索引就对不上了。fire-and-forget，不阻塞回撤。
+        # 正文换了就要让 L1 跟上，与 POST /chapters/save 同一条链：少了这一步，
+        # 退回来的稿子和索引/账本就对不上了。
+        # ⚠️ 这里**不需要**、也没有"重算账本"这一步：账本是 L1 的投影（见
+        # novel_services/data/story_state.py 文件头），L1 换掉了账本就是新的。
+        # 以前这一步是"再调度一次就地合并"，于是被回退那一版记进去的事件永远留在账里。
+        # fire-and-forget 保留（刷新失败不该让回撤失败），但**必须留下可见的痕迹**：
+        # 缺了哪一章的索引，read_story_state 会用 computed_from_chapters 报出来。
         try:
             from app.novel_services.data.story_state import schedule_auto_update
 
             schedule_auto_update(project_path, chapter_no, body_of(snapshot))
         except Exception as e:  # 记账失败绝不能让回撤失败
-            logger.warning(f"⚠️ 自动记账调度失败（不影响回撤）: {entry.chapter_id} ({e})")
+            logger.warning(f"⚠️ 索引刷新调度失败（不影响回撤，但账本会缺这一章）: {entry.chapter_id} ({e})")
 
         logger.info(
             f"⏪ 已退回 {entry.chapter_id} 至 v{request.version}"
@@ -1170,8 +1178,17 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
         # 标 pre_accept 而不是笼统的"手动保存"：这一版是"AI 要改掉之前的原稿"，
         # 它是唯一能撤销这次采纳的东西，必须留在里程碑档（不随时间衰减），
         # 也不能混在 ⌘S 那一堆里让作者翻历史时认不出来。
+        #
+        # 归属从**提案身上**取，不在这里现读当前轮次：采纳是作者的一次独立 HTTP
+        # 请求，那一刻不在任何 Agent 轮次之内。现读要么拿到 (None, None)，
+        # 要么更糟 —— 恰好有另一个会话在跑，就把作者的这次点击记到别人那轮头上。
+        # 于是"整体撤回这轮任务"会退错版本，而界面看起来完全成功。
         entry = _store(project_path).save_content(
-            chapter_no, new_body, force_version=True, version_source="pre_accept"
+            chapter_no,
+            new_body,
+            force_version=True,
+            version_source="pre_accept",
+            version_attribution=(proposal.session_id, proposal.turn_seq),
         )
 
         # 只采纳了一部分 → 剩下的继续挂在同一份提案上等用户，不能顺手作废。
@@ -1190,7 +1207,7 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
 
             schedule_auto_update(project_path, chapter_no, new_body)
         except Exception as e:  # 记账失败不能让采纳失败——改动已经写进正文了
-            logger.warning(f"⚠️ 自动记账调度失败（不影响采纳）: {entry.chapter_id} ({e})")
+            logger.warning(f"⚠️ 索引刷新调度失败（不影响采纳）: {entry.chapter_id} ({e})")
 
         logger.info(
             f"✅ 提案已采纳: {entry.chapter_id} {proposal.id}"
@@ -1261,21 +1278,24 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
         project_path = _require_project_path()
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
 
-        from app.services.chapter.chapter_proposal import ChapterProposalStore
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            note_rejection,
+        )
 
         store = ChapterProposalStore(project_path)
         proposal = store.get(chapter_no, request.proposal_id)
         if proposal is None:
             raise HTTPException(
-                status_code=404,
-                detail=f"提案不存在或已被处理: {request.proposal_id}",
+                status_code=404, detail=f"提案不存在或已被处理: {request.proposal_id}",
             )
         _pick_hunks(proposal, [request.hunk_id])  # 不在提案上 → 409 gone
 
-        rest = [h for h in proposal.hunks if h.id != request.hunk_id]
-        store.replace_hunks(proposal, rest)
+        # 走 store.reject 而不是自己 replace_hunks：单处拒绝同样**必须留下被拒记录**，
+        # 那是读侧注解唯一的依据。漏掉它，这一处就成了"没提过"，下一轮原样再来一遍。
+        dropped, remaining = store.reject(chapter_no, request.proposal_id, [request.hunk_id])
+        note_rejection(project_path, chapter_no, dropped)
 
-        remaining = len(store.list_pending(chapter_no))
         logger.info(
             f"🗑️ 已放弃一处改动: 第{chapter_no}章 {request.proposal_id}"
             f"[{request.hunk_id}]，剩余待审 {remaining}"
@@ -1292,34 +1312,257 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
 @router.post("/chapter/proposals/reject")
 async def post_chapter_proposal_reject(request: ProposalRejectRequest):
     """
-    拒绝提案 —— 删掉这条待审记录即可，章节从来没有任何时刻被改动过。
+    拒绝提案 —— 摘掉这条待审记录，并**留下一次被拒的痕迹**。
 
-    这正是"推迟写入"换来的东西：回退不是一个反向操作，而是"那次操作根本没发生"。
+    章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么：回退不是一个反向操作，
+    而是"那次操作根本没发生"。但"没发生"不等于"没说过" —— 模型说过什么、作者怎么答的，
+    必须留得下来，否则下一轮它重读这一章，看到的只是磁盘原文，与"我根本没提过"
+    完全不可区分，于是原地重提（作者再拒一次）。这条链就是 R3。
 
     Returns:
-        {"success","remaining"}；提案不存在 → 404
+        {"success","remaining","rejected"}；提案不存在 → 404。
+        rejected = 这次记下几处被拒（与前端显示的处数同源，不另算一遍）。
     """
     try:
         project_path = _require_project_path()
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
 
-        from app.services.chapter.chapter_proposal import ChapterProposalStore
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            note_rejection,
+        )
 
         store = ChapterProposalStore(project_path)
-        if not store.delete(chapter_no, request.proposal_id):
+        rejected, remaining = store.reject(chapter_no, request.proposal_id)
+        if not rejected:
             raise HTTPException(
                 status_code=404,
                 detail=f"提案不存在或已被处理: {request.proposal_id}",
             )
+        note_rejection(project_path, chapter_no, rejected)
 
-        remaining = len(store.list_pending(chapter_no))
-        logger.info(f"🗑️ 提案已拒绝: 第{chapter_no}章 {request.proposal_id}，剩余待审 {remaining}")
-        return {"success": True, "remaining": remaining}
+        logger.info(
+            f"🗑️ 提案已拒绝: 第{chapter_no}章 {request.proposal_id}"
+            f"（{rejected} 处已记为被拒），剩余待审 {remaining}"
+        )
+        return {"success": True, "remaining": remaining, "rejected": rejected}
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"拒绝提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ChapterScopeRequest(BaseModel):
+    """只按章寻址的批量动作（目前没有别的字段）。"""
+    chapter_id: str
+
+
+@router.post("/chapter/proposals/reject-all")
+async def post_chapter_proposals_reject_all(request: ChapterScopeRequest):
+    """拒掉某一章**当前挂着的全部**待审提案（正文里那块「全撤回」按钮）。
+
+    为什么不复用整份 reject 让前端循环：notice 是按章发的，前端逐份调就会把一句
+    "这一章作者全不要了" 发成 N 条几乎一样的通知，正好灌满下一轮的注入额度。
+    留痕、计数、回告三件事因此必须收在这一个入口里（一处 / 一份 / 一章三种射程
+    共用同一段收尾，各写一遍迟早各说一套）。
+
+    Returns:
+        {"success","rejected","proposals"}；rejected = 记下几处，proposals = 清掉几份。
+        一章本来没有待审项时两个数都是 0，这不是错误（按钮本来也不该在那时出现）。
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            note_rejection,
+        )
+
+        rejected, proposals = ChapterProposalStore(project_path).reject_all(chapter_no)
+        note_rejection(project_path, chapter_no, rejected)
+
+        logger.info(
+            f"🗑️ 本章提案已全部拒绝: 第{chapter_no}章"
+            f"（{proposals} 份 / {rejected} 处已记为被拒）"
+        )
+        return {"success": True, "rejected": rejected, "proposals": proposals}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"批量拒绝本章提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 改动任务（Change Task）====================
+##
+## 记账单位从这里开始变化：前面所有端点都以「章」为单位，而作者心里的单位是
+## 「这次 AI 干的活」（"这三章路子不对，全不要了"）。这一节把那层坐标补上。
+## 算法与它唯一的分支判据都在 `services/chapter/change_task.py`，这里只做参数与状态码。
+
+
+class TaskScope(BaseModel):
+    """一次任务的坐标：哪条会话的第几轮（可多轮一起退）。
+
+    `session_id` 必填：轮号只在会话内有意义，跨会话同号是必然的（每条会话都有自己的第 3 轮）。
+    少了它，"撤回第 3 轮"会连带命中别的会话的第 3 轮 —— 那是退别人的稿子。
+    """
+    session_id: str
+    turns: List[int]
+
+    @property
+    def normalized(self) -> List[int]:
+        """去重升序，并丢掉非正数（轮次从 1 开始，0 是"还没开轮"，没有可退的东西）"""
+        return sorted({int(t) for t in self.turns if int(t) > 0})
+
+
+class TaskRollbackRequest(TaskScope):
+    """整体撤回一次任务。
+
+    confirm_overlap=True 表示作者已经看过 diff、同意连带退掉期间那些无法归属的改动
+    （多半是他自己的手改）。默认 False：那些章**一字不动**，只回在 unconfirmed 里。
+
+    void_conversation 默认 True：随撤回一起把这几轮的对话从模型上下文里剔掉。
+    之所以留一个开关而不是无条件做：三层里只有正文是"要退就得整章退"的，
+    对话可以单独留 —— 作者有时候要的是"稿子退回去，但这段讨论我还要接着聊"。
+    """
+    confirm_overlap: bool = False
+    void_conversation: bool = True
+
+
+@router.get("/chapters/changes/by-task")
+async def get_changes_by_task(session_id: str, turn: Optional[int] = None,
+                              turns: Optional[str] = None):
+    """这次任务触及了哪些章、每章压着几处待审、哪些已经落盘。
+
+    纯读投影，不落任何新存储（`change_task` 文件头有理由）。给前端"任务改动卡"用：
+    贴在 AI 每轮回答下方，列出会退掉哪几章、落点在第几版、期间有没有作者自己的手改。
+
+    Args:
+        session_id: 会话 id
+        turn: 单轮快捷写法；turns 是逗号分隔的多轮（"3,5"）。两者可并存。
+
+    Returns:
+        TaskReport.to_dict()：{"session_id","turn_seqs","generated_at","summary","chapters"}
+        没有有效轮次 → 400（没有轮次就没有落点，绝不能"那就全部退掉吧"）。
+    """
+    try:
+        project_path = _require_project_path()
+        collected: List[int] = []
+        if turn is not None:
+            collected.append(turn)
+        if turns:
+            for piece in str(turns).split(","):
+                piece = piece.strip()
+                if piece:
+                    try:
+                        collected.append(int(piece))
+                    except ValueError:
+                        raise HTTPException(
+                            status_code=400, detail=f"turns 必须是逗号分隔的整数: {turns!r}"
+                        )
+        if not [t for t in collected if isinstance(t, int) and t > 0]:
+            raise HTTPException(status_code=400, detail="必须给 turn 或 turns：没有轮次就没有落点")
+
+        from app.services.chapter.change_task import describe_task
+
+        return {
+            "success": True,
+            **describe_task(project_path, session_id=session_id, turns=collected).to_dict(),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"查询任务改动失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chapters/proposals/discard-task")
+async def post_discard_task_proposals(request: TaskScope):
+    """一键丢弃这次任务的全部**待审**提案（跨章）。
+
+    与单章 reject 是同一件事的批量形态，但**只按归属删**：属于别的轮次、别的会话、
+    以及打标之前那些证不了归属的提案一律不动。把别人的待审项顺手清了，
+    比不清更糟 —— 那些内容还没落盘，删了就再也回不来。
+
+    Returns:
+        {"success","dropped","kept"}；kept = 因不属于本次任务而保留的份数
+    """
+    try:
+        project_path = _require_project_path()
+        turns = request.normalized
+        if not turns:
+            raise HTTPException(status_code=400, detail="turns 不能为空")
+
+        from app.services.chapter.change_task import discard_task_proposals
+
+        result = discard_task_proposals(project_path, request.session_id, turns=turns)
+        return {"success": True, **result}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"按任务丢弃提案失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chapter/rollback-task")
+async def post_rollback_task(request: TaskRollbackRequest):
+    """把这次任务**已落盘**的改动退回任务开始前（跨章，一次点完）。
+
+    四个动作在同一件事里，缺一个就是"点了但没退干净"：
+    • 本任务新建的章 → 删除（编号不复用）
+    • 本任务改掉的章 → 恢复"打了这个标的最早那版"（落点规则见 change_task 文件头）
+    • 本任务的待审提案 → 拒掉并留痕（下一轮要回告给模型，见 R3）
+    • 这几轮的对话 → 从**模型上下文**里作废（`void_conversation`，默认开）
+
+    派生层（账本 / L1 / 图谱 / tracking）不需要额外动作：账本是 L1 的投影，
+    正文退回即全部跟着对。
+
+    ⚠️ "作废对话"不是"删除聊天记录"：事件流仍然 append-only，只多出一条 `turn/voided`；
+    作者那一侧照旧看得见那一轮（画成已作废），模型那一侧忘掉内容但通过 notice 知道
+    "这几轮被撤过"。要真的另开一条接着写，走既有的 `POST /sessions/{id}/fork`。
+
+    Returns:
+        {"success", ...RollbackResult.to_dict()}。`note` 非空就是"没退干净"的清单，
+        前端必须显示，不许把 success 当成"全退了"。
+        `voided_turns` / `later_turns` 是给界面的：前者是实际作废了哪几轮，
+        后者是"建立在被退稿子之上的更晚轮次"——界面要拿它问一句"一并作废吗"，
+        不替作者决定（与文件层的 `unconfirmed` 同一条纪律）。
+        没有有效轮次 → 400。
+    """
+    try:
+        project_path = _require_project_path()
+        turns = request.normalized
+        if not turns:
+            raise HTTPException(status_code=400, detail="turns 不能为空")
+
+        from app.services.chapter.change_task import rollback_task
+
+        result = rollback_task(
+            project_path,
+            request.session_id,
+            turns=turns,
+            confirm_overlap=request.confirm_overlap,
+            void_conversation=request.void_conversation,
+        )
+        payload = result.to_dict()
+        logger.info(
+            f"⏪ 任务撤回: {request.session_id} 轮次 {turns} → "
+            f"删 {len(payload['deleted'])} 章、退 {len(payload['restored'])} 章、"
+            f"待确认 {len(payload['unconfirmed'])} 章"
+            + (f"；{payload['note']}" if payload["note"] else "")
+        )
+        return {"success": True, **payload}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"任务撤回失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1371,7 +1614,7 @@ async def save_chapter_content(request: SaveChapterRequest):
 
             schedule_auto_update(project_path, chapter_no, request.content)
         except Exception as e:  # 记账失败绝不能让保存失败
-            logger.warning(f"⚠️ 自动记账调度失败（不影响保存）: {entry.chapter_id} ({e})")
+            logger.warning(f"⚠️ 索引刷新调度失败（不影响保存）: {entry.chapter_id} ({e})")
 
         logger.info(f"✅ 章节已保存: {entry.chapter_id}, 字数: {entry.word_count}")
         return {

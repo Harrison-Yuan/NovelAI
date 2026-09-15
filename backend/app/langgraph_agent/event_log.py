@@ -36,7 +36,7 @@ import contextvars
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 
@@ -60,6 +60,14 @@ class EventType:
     SESSION_TITLE = "session/title"
     TURN_START = "turn/start"
     TURN_END = "turn/end"
+    # 作者把某一轮**作废**了（今天唯一的产地是"整体撤回这次任务"）。
+    # 它是 append-only 的一条新事实，**不是**对那一轮的删除 —— 事实源一字不改。
+    # 要"清掉这轮"是错的解法：撤回是系统里唯一保证可逆的动作，一个可逆的动作
+    # 顺手做一次不可逆的删除，这个组合本身就自相矛盾；而且"作者拒绝过这个方向"
+    # 恰恰是这条会话里最有价值的信息之一（见 creation-scenarios §6.4 R3 那条教训）。
+    # 正确的切法是把两件事拆开：**让模型忘掉那一轮的内容，让作者记得它存在过。**
+    # 前者靠 `context_messages()` 按区间剔除，后者靠投影把那一轮画成已作废。
+    TURN_VOIDED = "turn/voided"
     USER_MESSAGE = "user/message"
     ASSISTANT_MESSAGE = "assistant/message"
     LLM_REQUEST = "llm/request"
@@ -383,6 +391,71 @@ class SessionEventLog:
             "user_input": _clip(user_input, 500),
             "model": model,
         })
+
+    def record_turn_voided(self, turn: int, reason: str = "") -> Optional[int]:
+        """把第 N 轮作废。返回事件 seq；**那一轮还没收尾时返回 None 且什么都不写**。
+
+        为什么宁可不写也不写：区间判据靠 `turn/end` 划终点，没有终点的轮次剔不出区间。
+        若在这里"那就剔到文件末尾"，一次撤第 3 轮会把第 4、5 轮的对话一起抹出上下文 ——
+        **撤回的代价从来不该是别人失忆。** 少做一次作废是可以补救的（作者再说一遍即可），
+        多删几轮是静默丢东西。界面据此禁用按钮，这里只如实返回 None。
+
+        ⚠️ 什么时候才会真的走到 None：**只有还在写的那一条流**。被中断/崩溃留下的轮次
+        在 `open_session_event_log` 时就补过 `turn/end` 了（见那里的 `has_live_writer`），
+        所以它在这里是有边界的、可以作废 —— 而那正是最该作废的一种轮次：作者半路掐掉
+        又退掉了稿子，模型却还记着那句没交付完的需求。
+
+        `reason` 是给人读的一句（目前唯一取值是 "rollback"），不进判据。
+        """
+        if self.turn_boundary(turn) is None:
+            logger.warning(f"⚠️ 第 {turn} 轮尚未收尾，不作废（剔不出它的 seq 区间）")
+            return None
+        return self.append(EventType.TURN_VOIDED, {
+            "turn": int(turn),
+            "reason": (reason or "")[:80],
+        })
+
+    def voided_turns(self) -> set:
+        """被作废的轮号集合。同一轮作废多次只算一个 —— 剔的是轮号，不是事件条数。
+
+        事实源仍然留着那几条 `turn/voided`（点过两次是真发生过两次），
+        这里收成集合只是为了 `conversation()` 与投影两侧取的是同一个判据。
+        """
+        out = set()
+        for event in self.iter_events():
+            if event.get("type") == EventType.TURN_VOIDED:
+                raw = (event.get("data") or {}).get("turn")
+                if isinstance(raw, int) and not isinstance(raw, bool):
+                    out.add(raw)
+        return out
+
+    def turn_spans(self) -> Dict[int, Tuple[int, int]]:
+        """轮号 → 它在事件流里占的 seq 区间（左开右闭）。只收**已收尾**的轮次。
+
+        为什么区间是 `(上一轮的 turn/end, 本轮的 turn/end]` 而不是 `turn/start` 起算：
+        `user/message` 落在 `turn/start` **之前**（传输层先写用户那句，agent 后开轮次），
+        从 `turn/start` 起算会把作者自己那句话留在上下文里 —— 只剩答案被删。
+        那比不删更糟：模型会看见一句没人回答过的需求，并以为它还没处理。
+
+        这个翻译住在这一层与 `turn_boundary` 同一个理由：**轮号→seq 只有事件流自己会算。**
+        """
+        spans: Dict[int, Tuple[int, int]] = {}
+        current: Optional[int] = None
+        floor = 0
+        for event in self.iter_events():
+            etype = event.get("type")
+            if etype == EventType.TURN_START:
+                raw = (event.get("data") or {}).get("turn")
+                current = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+                # floor 不动：它一直等于"至此为止最后一条 turn/end 的 seq"，
+                # 而那正是本轮的左开界。轮号连不连续、中间有没有断，都不用管。
+            elif etype == EventType.TURN_END and current is not None:
+                seq = event.get("seq")
+                if isinstance(seq, int):
+                    # 同一轮若有多条 end（崩溃修复补写过），认最后那条 —— 与 turn_boundary 同口径
+                    spans[current] = (floor, seq)
+                    floor = seq
+        return spans
 
     def record_turn_end(self, status: str = "completed", final_output: str = "") -> int:
         return self.append(EventType.TURN_END, {
@@ -860,19 +933,66 @@ class SessionEventLog:
     # ── 派生视图 ──
     # 这里曾有 `events_of_type` / `conversation_history` / `token_stats` / `tool_calls`
     # 四个视图，读者分别是零个与"只有自己的测试"：
-    # - `conversation_history` 那份 role/content 收窄，`runtime` 已经从 `conversation()`
-    #   现做（两份实现 = 两份可能不一致的收窄规则）；
+    # - `conversation_history` 那份 role/content 收窄，`runtime` 已经从下面这两个视图
+    #   现做（两份实现 = 两份可能不一致的收窄规则）；收窄规则现已收进 `_chat_events`，
+    #   runtime 那边那份私有过滤随之删掉；
     # - token 记账的唯一上线形态是投影里的 `turn.metadata`（每轮一份、与答案同格），
     #   会话级累加那份没有任何地方展示；
     # - 工具调用的配对与展示全在 `transcript.fold_*` 那一份投影里。
     # 留着它们的代价不是几行代码，是"第五个读事件流的地方"看着像合法的。
 
     def conversation(self) -> List[Dict[str, Any]]:
-        """派生完整对话历史（含 timestamp 与全部结构化字段）
+        """派生完整对话历史（含 timestamp 与全部结构化字段）—— **展示侧的那一份**。
 
-        对齐旧 chat history 文件的 messages 结构，供跨轮上下文恢复与前端展示。
+        对齐旧 chat history 文件的 messages 结构，供前端展示。
+
+        ⚠️ 它**不剔除**被作废的轮次，这是有意的：被撤回的那一轮对作者仍然是发生过的
+        事实（他要能想起自己退掉了什么）。要剔的是模型的上下文，走
+        `context_messages()` —— "谁该看见"是**读者**的属性，不是事实的属性。
         """
-        messages: List[Dict[str, Any]] = []
+        return [msg for msg, _seq in self._chat_events()]
+
+    def context_messages(self) -> List[Dict[str, Any]]:
+        """跨轮上下文：`conversation()` 减去被作废的那些轮次。
+
+        为什么单独开一个名字而不是给 `conversation()` 加一个 `exclude_voided=False`
+        形参：布尔形参会让"忘了传"变成一个**静默**的错，而这个名字本身就在提示读者
+        "这是喂模型的，不是画给人看的"。本仓库对这一类的判据是同一条 ——
+        见 `push_content` 不收 round 形参、`update_story_state` 直接删掉。
+
+        这里同时收口了原本散在 `runtime` 里的一份私有过滤（只留 user/assistant、
+        丢空正文）：那是第二份"什么算一条对话"的规则，与 `conversation()` 取的
+        是同一件事，必然会长出差异。规则只留 `_chat_events` 这一处。
+
+        Returns:
+            与 `conversation()` 同结构的消息列表，按 seq 序，缺了作废轮次的那些。
+        """
+        voided = self.voided_turns()
+        spans = [s for t, s in self.turn_spans().items() if t in voided] if voided else []
+        # 没有 spans 就是什么都不剔，两种原因共用同一条路径（不写成分支 return，
+        # 否则"要不要修剪正文"这件事就会在两处各长一遍）：
+        #   · 这一会话从没作废过任何轮次；
+        #   · 作废事件指向的都是没收尾的轮次 —— `record_turn_voided` 已经把住写入侧，
+        #     走到这里只剩手改过的事件流那种脏数据。取向与写入侧一致：
+        #     少剔可以补救，多剔是静默丢掉别人那一轮的对话。
+        return [
+            # 正文掐头去尾再交给模型：这是上下文侧的既有口径（runtime 一直这么做）。
+            # 展示侧那份 `conversation()` 原样返回 —— 作者看到的该是他打出来的字，
+            # 两边共用的只有"什么算一条对话"，不共用"要不要修剪"。
+            {**msg, "content": str(msg.get("content") or "").strip()}
+            for msg, seq in self._chat_events()
+            if not any(lo < seq <= hi for lo, hi in spans)
+        ]
+
+    def _chat_events(self) -> List[Tuple[Dict[str, Any], int]]:
+        """(消息, seq) 序列 —— "什么算一条对话"的唯一判据处。
+
+        带上 seq 是因为轮次归属只有事件流的位置能表达（消息事件自己不带轮号，
+        见 `turn_spans`），而展示侧不需要那个数，所以在 `conversation()` 里剥掉。
+        空正文要剔掉：模型若保留一个没有内容的轮次占位，它无从知道那是空的。
+        seq 缺失（脏数据）按 0 处理 ⇒ 落不进任何区间 ⇒ 一律保留，同"少剔"取向。
+        """
+        out: List[Tuple[Dict[str, Any], int]] = []
         for e in self.iter_events():
             etype = e.get("type")
             if etype not in (EventType.USER_MESSAGE, EventType.ASSISTANT_MESSAGE):
@@ -880,8 +1000,11 @@ class SessionEventLog:
             msg = dict(e["data"])
             msg.setdefault("role", "assistant" if etype == EventType.ASSISTANT_MESSAGE else "user")
             msg.setdefault("timestamp", e.get("ts", ""))
-            messages.append(msg)
-        return messages
+            if not str(msg.get("content") or "").strip():
+                continue
+            seq = e.get("seq")
+            out.append((msg, seq if isinstance(seq, int) else 0))
+        return out
 
     def session_meta(self) -> Dict[str, Any]:
         """派生会话元数据（title / created_at / updated_at / message_count + 血缘）

@@ -5,6 +5,7 @@
 "改一处、三十处引用"的重构。
 """
 
+import ast
 import importlib
 from pathlib import Path
 
@@ -17,6 +18,7 @@ MODULES = [
     "app.services.chapter.chapter_index",
     "app.services.chapter.chapter_text",
     "app.services.chapter.chapter_store",
+    "app.services.chapter.change_task",
     "app.services.chapter.chapter_migrate",
     "app.novel_services.chapter_utils",
     "app.novel_services.data.story_state",
@@ -259,3 +261,130 @@ def test_chapter_utils_exposes_no_write_api():
     forbidden = {"register_chapter", "update_chapter", "add_chapter", "sync_single_chapter",
                  "reorder_chapters", "rebuild_registry"}
     assert not (public & forbidden)
+
+
+def _code_string_literals(path: Path) -> list:
+    """这个文件里**代码级**的字符串常量（跳过 docstring）。
+
+    为什么要跳过 docstring：这些封条守的模块，文件头正是靠复述"那个已经不存在的东西"
+    来解释为什么它不存在。用文本 grep 会把自己写的历史说明判成违规 ——
+    一条分不清"提到"和"使用"的封条，第一次误报之后就会被人加白名单加到形同虚设。
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, OSError):
+        return []
+    doc_nodes = {
+        # 存字面量节点本身（n.body[0] 是 Expr，常量是它的 .value）：
+        # 记错一层就会漏排除，模块自己写的历史说明又被判成违规
+        id(n.body[0].value)
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.body
+        and isinstance(n.body[0], ast.Expr)
+        and isinstance(n.body[0].value, ast.Constant)
+        and isinstance(n.body[0].value.value, str)
+    }
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in doc_nodes
+    ]
+
+
+def test_attribution_has_exactly_one_reader():
+    """归属这个坐标只有一个解释模块：撤回落点这件事不许长出第二套判据。
+
+    `turn_seq` 这个键只许出现在三类地方 —— 写它的（版本管理器、提案存储）与
+    唯一读它做判定的（`change_task`）。新增一个读它的模块，意味着"哪一版属于哪轮"
+    有了第二种算法；两处算法迟早给出两个答案，而答案不一致的时候没有报错，
+    只有退错了稿子还回报成功。这正是本仓一路在根治的那类故障。
+
+    `change_task` 内部现在分两个函数：`attribution_key`（读那一对字段）与
+    `attribution_of`（判 OWN/FOREIGN/UNOWNED）。这没有放松本条封条 —— 它要防的是
+    **跨模块**的第二套判据。而分两处的理由很实在：`later_turns_touching` 需要的是
+    "这条记录上有谁"，不是"是不是我这几次点名的轮"，硬套 `attribution_of` 就得
+    先把候选轮号枚举一遍，等于绕道猜。字段仍只被读一次。
+
+    同理，`source="created"` 这个字面量只许定义在版本管理器那张 source 注册表里：
+    抄一份到别处、改了一处，代价是本轮新建的章静默地退不掉。
+    """
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    allowed = {
+        "novel_services/data/chapter_version_manager.py",  # 写进版本元数据
+        "services/chapter/chapter_proposal.py",            # 写进提案文件
+        "services/chapter/change_task.py",                 # 唯一的判定者
+    }
+
+    readers, sources = [], []
+    for p in sorted(app_root.rglob("*.py")):
+        rel = str(p.relative_to(app_root))
+        for node in _code_string_literals(p):
+            if node.value == "turn_seq" and rel not in allowed:
+                readers.append(rel)
+            if node.value == "created" and rel != "novel_services/data/chapter_version_manager.py":
+                sources.append(f"{rel}:{node.lineno}")
+
+    assert not readers, (
+        f"又有模块自己解释归属了（落点判据必须只在 change_task 一处）：{readers}"
+    )
+    assert not sources, f'"created" 这个 source 被抄到注册表之外了：{sources}'
+
+
+def test_story_state_stays_a_projection_with_no_write_path():
+    """账本已经改成 L1 的投影。这条封条防它重新变回一份**可写的存储**。
+
+    删掉的不是几个函数，是"账本自己是一份事实"这个前提：
+    - `load_state` / `save_state` / `merge_updates`：读盘、写盘、就地增量合并三件套。
+      合并是无条件的 `timeline.append` 加"最后写入者赢"，于是**不幂等、顺序相关** ——
+      重跑一次导入把整条时间线记两遍，回退一章把游标倒回去。
+    - `STORY_STATE_REL_PATH`：留着它就还会有人往 `.novelai/state/story_state.json` 写，
+      然后那半旧的副本会在某次投影读取失败时被当成权威请回来。
+    - `auto_update_from_chapter`：它的活现在只剩"刷新 L1"，改名 `refresh_chapter_index`
+      是为了不让"update"这个词继续暗示"有一本账要被维护"。
+    - `update_story_state` 工具：派生数据的**第二个写入方**。模型手写账本，
+      下一次重算就把作者的修改抹掉。这与不变量 N1（派生条目永不写进圣经）是同一条纪律。
+    - `notes` 字段：全仓零读零写。
+
+    ⚠️ 复发时最可能的形态不是"把函数加回来"，而是"在回退/删章端点里补一句
+    通知账本"。那种代码看起来是在修 bug —— 它其实是在承认投影没做完。
+    判据是 `tests/test_story_state_fold.py`：投影必须幂等且顺序无关，
+    而"回退一章之后不需要任何动作，账本就与正文一致"是它的核心命题。
+    """
+    from app.novel_services.data import story_state
+
+    for gone in (
+        "load_state", "save_state", "merge_updates",
+        "auto_update_from_chapter", "STORY_STATE_REL_PATH",
+    ):
+        assert not hasattr(story_state, gone), f"账本又长出了写入方/落盘路径：{gone}"
+
+    # 投影入口必须在，且只有一条读路径
+    for present in ("compute_state", "get_state", "fold_updates", "updates_from_l1"):
+        assert hasattr(story_state, present), f"投影入口缺失：{present}"
+
+    # 那个工具不该再出现在注册表里（它出现 = 派生数据有了第二个写入方）。
+    # 注册表要 loader 跑过才有内容，单测里不会自动装填 —— 显式走一遍真实注册路径，
+    # 比只断言"模块里没有那个变量"强：后者漏掉"从别处又注册了一份"这种情况。
+    from app.tools.loader import auto_load_tools
+    from app.tools.registry import get_tool_registry
+
+    assert auto_load_tools() > 0, "工具没装填上，这条断言就成了恒真"
+    names = {t.name for t in get_tool_registry().list_tools()}
+    assert "update_story_state" not in names, "模型又能手写账本了"
+    assert "read_story_state" in names
+
+    # 死字段不许回来
+    assert "notes" not in story_state.empty_state()
+
+    # 盘上那份老账本不能再被任何**代码**引用（判据与理由见 `_code_string_literals`）
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    echoes = [
+        f"{p.relative_to(app_root)}:{node.lineno}"
+        for p in sorted(app_root.rglob("*.py"))
+        for node in _code_string_literals(p)
+        if "state/story_state.json" in node.value
+    ]
+    assert not echoes, f"还有代码指向那份已经不存在的账本文件：{echoes}"

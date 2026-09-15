@@ -38,6 +38,9 @@ function blankTurn(turn: number): TurnView {
     answer: '',
     answer_seq: null,
     status: null,
+    // 没被撤回过。这个默认值必须与后端 `TurnProcess.voided` 的缺省一致，
+    // 否则"刷新后那一轮忽然变灰"会是一个可能的结果。
+    voided: false,
     counts: {},
     started_ts: '',
     ended_ts: '',
@@ -100,6 +103,9 @@ export function applyPatch(state: TranscriptState, patch: TurnPatch): Transcript
   }
   if (patch.answer_seq != null) merged.answer_seq = patch.answer_seq
   if (patch.status != null) merged.status = patch.status
+  // 后端只送 true（null = 没变），所以这里"来了就覆盖"就是全部语义；
+  // 不需要、也不该去猜"false 是不是要清掉作废位"—— 那个取值不会出现在线上。
+  if (patch.voided != null) merged.voided = patch.voided
   if (patch.counts != null) merged.counts = patch.counts
   if (patch.started_ts != null) merged.started_ts = patch.started_ts
   if (patch.ended_ts != null) merged.ended_ts = patch.ended_ts

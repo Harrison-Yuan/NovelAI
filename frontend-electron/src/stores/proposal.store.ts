@@ -280,18 +280,13 @@ export const useProposalStore = create<ProposalState>()(
                 if (!chapterId || proposals.length === 0) return
                 set({ busyId: BATCH })
                 try {
-                    // 逐份走服务端，不在本地把数组一清了事：待审列表的真相只在磁盘上
-                    // （纪律 1），而单份请求可能 404（这一份已被别处处理掉），
-                    // 本地根本无从判断该留哪几份 —— 只能以刷新后的返回为准。
-                    for (const p of proposals) {
-                        try {
-                            await projectApi.rejectChapterProposal(chapterId, p.id)
-                        } catch (error) {
-                            // 单份失败不停手：剩下的多半是已被别处处理掉的（404），
-                            // 继续清完，最后一次 refresh 会把真实状态摆回来
-                            console.error('[proposal] 批量撤回失败:', p.id, error)
-                        }
-                    }
+                    // 一次请求而不是逐份循环：被拒记录与"作者拒绝了 N 处"那条回告都按**章**发，
+                    // 前端循环 N 次就把一句话说成 N 条几乎一样的通知，正好灌满模型下一轮的注入额度。
+                    // 也就不用在这里处理"某一份已经被别处撤掉了"—— 后端按盘上此刻有什么就拒什么。
+                    await projectApi.rejectAllChapterProposals(chapterId)
+                } catch (error) {
+                    console.error('[proposal] 本章全部撤回失败:', error)
+                    throw error
                 } finally {
                     set({ busyId: null })
                 }

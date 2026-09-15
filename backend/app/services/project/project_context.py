@@ -128,7 +128,7 @@ class ProjectContext:
             # 🔥 保存状态到文件
             self._save_state()
             
-            # 🔥 启动项目监听（实时扫描：章节/追踪/世界观变化 → EventBus 广播 → 自动记账/notice）
+            # 🔥 启动项目监听（实时扫描：章节/追踪/世界观变化 → EventBus 广播 → 刷新 L1 / notice）
             try:
                 import asyncio
 
@@ -349,6 +349,26 @@ class ProjectContext:
             "title": meta["title"],
             "messages": event_log.conversation(),
         }
+
+    def get_context_messages(self, session_id: str) -> list:
+        """喂给模型的跨轮上下文（**不是**给人看的那份历史）。
+
+        与 `get_chat_history()` 的分别是本方法存在的全部理由：作者撤回过的那些轮次
+        在这里已经被剔掉，而那里原样保留。一份事实、两个读者、两个具名视图 ——
+        不是一句"过滤一下"，因为过滤条件是**读者**的属性（见 `context_messages`）。
+
+        少一个文件读：与 `get_chat_history` 一样开一次事件流，不套那层会话元数据
+        （标题/时间戳是给人画的，模型不需要，而 `session_meta` 会全量读两遍文件）。
+        """
+        if not self.is_project_open():
+            return []
+
+        from app.langgraph_agent.event_log import open_session_event_log
+
+        event_log = open_session_event_log(self._current_project_path, session_id)
+        if not event_log.path.exists():
+            return []
+        return event_log.context_messages()
 
     def list_chat_sessions(
         self,

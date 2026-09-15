@@ -43,29 +43,33 @@ v3 架构的解法——**不给 LLM 预设路径，给它工具让它自己走*
 
 ### 1.2 工具的选取原则
 
-对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 28 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
+对标 Cursor 的原子化工具设计，每个工具只做一件事，做到极致。当前 27 个工具按**能力包（skill）**与**类别（category）**两个维度分布：
 
 | skill | 数量 | 位置 | 职责 |
 |-------|------|------|------|
-| `core` | 18 | `app/tools/atomic/` | 文件读写、建章、检索、目标、任务、故事状态、委派 |
+| `core` | 17 | `app/tools/atomic/` | 文件读写、建章、检索、目标、任务、读故事状态、委派 |
 | `knowledge` | 8 | `app/tools/knowledge/` | L1 提取、索引状态、正文检索、结构分析、反向导入、扫榜 |
 | `web` | 2 | `app/tools/web/` | 外部信息获取 |
 
 > 注意 `knowledge` 里**没有图谱工具**：图谱是 HTTP 端点现算的 L1 投影（§6.5），
 > Agent 读图谱数据的路径是读 `l1_index/*.json`，不是调一个图谱工具。
+>
+> 同理**没有"写账本"的工具**：`update_story_state` 已随账本改成 L1 投影而删除
+> （派生数据不许有第二个写入方）。模型要改剧情就写正文，索引跟上账本就是新的；
+> 要改设定就走世界圣经。见 `docs/creation-scenarios.md` §5.1 律一。
 
 category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 6 类，含义照抄源码注释）：
 
 | category | 数量 | 源码注释 |
 |----------|------|---------|
 | `read` | 9 | 只读查询，可随意并行 |
-| `mutate` | 8 | 修改数据，需审批 |
+| `mutate` | 7 | 修改数据，需审批 |
 | `inspect` | 7 | 检查/预览，安全但耗时 |
 | `search` | 2 | 搜索（`search_chapters` 正文关键词 + `web_search` 联网） |
 | `interact` | 1 | 人机交互（需用户确认的请求）→ 只有 `task_done` |
 | `run` | 1 | 启动流程，高风险 → `spawn_subagent`（此前一直是 0，它是第一个） |
 
-值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 8 个 mutate 工具的
+值得注意的是 category 与审批是**解耦**的：`mutate` 的注释写着"需审批"，但 7 个 mutate 工具的
 `approval_required` 全是默认值 `False`，唯一置 `True` 的是 `web/read` 的 `web_fetch`。
 `approval_required` 现在**有读取方**（`registry.install_builtin_policies()` 装的审计策略），
 但**仍然不产生拦截**——audit-only 只记一笔 WARNING 后放行，所以它今天既不是开关也不护栏；
@@ -77,7 +81,7 @@ category 维度（`tools/base.py:32-39` 声明了 7 类，实际用到 6 类，�
 core/read      read_file  glob  grep  query_job  read_goal
                read_story_state  read_chapter_version_diff  sequential_thinking
 core/mutate    write_file  edit_file  create_chapter  json_edit  create_goal
-               update_goal  submit_job  update_story_state
+               update_goal  submit_job
 core/interact  task_done
 core/run       spawn_subagent（委派一个独立上下文的子 Agent，one-shot）
 knowledge/read      search_chapters
@@ -659,8 +663,11 @@ self.l1_store.save_l1(atomic_unit)     # 唯一的写盘动作
   于是 `added` 恒为 0、索引文件从不落盘，而 `search_entities_events` 这个工具名一直挂着。
   整条向量通道（含两级 embedding 服务与 faiss 依赖）已摘除，见 §8.2 N13。
 
-后处理步骤**只剩 1 个**（早期是 5 个）：角色状态与账本改由自动记账链路消费 L1 之后渲染，
-见 `story_state.auto_update_from_chapter`。
+后处理步骤**只剩 0 个**（早期是 5 个）：账本自身已改成 L1 的投影、图谱是 L1 的投影、
+圣经候选每次现算——**提取写完 L1 就算写完了这三样**，没有后处理可言。
+唯一留下的收尾是把账本渲染成 `tracking/*.md` 给作者直接看，见
+`story_state.refresh_chapter_index`（曾用名 `auto_update_from_chapter`；
+改名是因为"update"曾误导读者以为有一本账要被维护）。
 
 删章时也不再"清图"：`_purge_chapter_derived` 只删 L1 文件，图随 L1 一起消失。
 
@@ -675,11 +682,13 @@ L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有�
 `extract_chapter_l1`（`tools/knowledge/l1_tools.py` 注册，`category=INSPECT`）共用一个名字，
 后者是前者的薄封装。
 
-1. **保存即提取（主路径）**：章节正文一落盘就调度自动记账，
-   `story_state.schedule_auto_update()` → `auto_update_from_chapter()`，
-   发现 L1 缺失或 `text_hash` 过期时触发一次提取，同一次提取多处消费。
-   写入方有三处，全都走这条：`api/endpoints/project.py` 的写章端点、
-   `tools/atomic/file_tools.py`（Agent 写正文）、`langgraph_agent/watch_service.py`
+1. **保存即提取（主路径）**：章节正文一落盘就调度一次索引刷新，
+   `story_state.schedule_auto_update()` → `refresh_chapter_index()` → `_ensure_l1()`，
+   发现 L1 缺失或 `text_hash` 过期时触发一次提取。**这一次提取就是全部**：
+   账本、图谱、圣经候选都是 L1 的投影，没有"提取之后还要回写谁"这一步。
+   写入方有六处，全都走这条：`api/endpoints/project.py` 的写章 / 采纳提案 / 回退（单章与
+   整任务两种）端点、`tools/atomic/file_tools.py` 的写正文与建章（Agent 写）、
+   `langgraph_agent/watch_service.py`
    （用户在外部编辑器里改文件）。
 2. **Agent 主动按需提取**：`read_file` 读到 `.novelai/indexes/l1_index/chapter_NNNNN.json`
    不存在时，LLM 按 System Prompt 的指引调用 `extract_chapter_l1(chapter_id="chapter_00042")`。
@@ -872,7 +881,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | `langgraph_agent/event_log.py` | 会话事件流 append-only JSONL（R1，唯一事实源） |
 | `langgraph_agent/watch_service.py` | 项目目录轮询 → `fs/observed`（R2） |
 | `langgraph_agent/notices.py` | 环境变化通知 + 消费游标（R2） |
-| `novel_services/data/chapter_version_manager.py` | 章节版本库与 `read_diff`（R3） |
+| `novel_services/data/chapter_version_manager.py` | 章节版本库与 `read_diff`（R3）；**`source` 取值的注册表**（`SOURCE_CREATED` / `SOURCE_PRE_ROLLBACK` 定义在这里） |
+| `services/chapter/change_task.py` | 把散在版本元数据与提案文件里的**归属**聚成"一次 AI 任务"，算出可整体撤回的计划（纯读投影，无新存储）。落点规则与它唯一的分支判据（`created` → 删章，否则 → 恢复）都在这个文件的头部 |
 | `llm/base.py` | provider 基类：响应统一后处理（净化 + 记账 + `llm/request`·`llm/response` 埋点） |
 | `llm/deepseek.py` | LLM 流式调用、虚构 tool_call 恢复、前缀缓存 |
 | `llm/response_cleaner.py` | 响应净化 + `extract_fake_tool_calls` |

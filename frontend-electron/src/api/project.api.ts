@@ -117,6 +117,83 @@ export interface ChapterChangesOverview {
     chapters: ChapterChangeEntry[]
 }
 
+/**
+ * 一次 AI 任务在某一章上留下的影响 + 撤回它要做的动作。
+ * 权威形状在后端 `app/services/chapter/change_task.py:ChapterImpact`，改字段两边一起动。
+ */
+export interface TaskChapterImpact {
+    chapter_no: number
+    chapter_id: string
+    title: string
+    order: number
+    word_count: number
+    /** delete = 本轮新建的章（撤回 = 删掉它）；restore = 本轮改掉的章；
+     *  pending_only = 只压着待审提案、磁盘没动；none = 查不出影响 */
+    action: 'delete' | 'restore' | 'pending_only' | 'none'
+    /** 撤回要把哪一版写回去。注意快照存的是"被覆盖掉的那一版"，不是写完那一版 */
+    landing_version: number | null
+    landing_source: string
+    /** false = 落点快照文件已丢失，想退也退不了。必须报，不能猜一版顶上 */
+    landing_readable: boolean
+    task_versions: number[]
+    /** 落点之后证不了归属的快照：多半是作者自己的手改 ⇒ 必须先给他看 diff */
+    unowned_after_landing: number[]
+    /** 落点之后属于另一个任务的快照 ⇒ 退早的那次会连带抹掉晚的那次 */
+    foreign_after_landing: number[]
+    /** 落点之后的定稿版：不阻塞撤回（那一版被钉住，退完照样读得回来） */
+    pinned_after_landing: number[]
+    pending_proposals: string[]
+    foreign_pending_proposals: number
+    unowned_pending_proposals: number
+    /** 当前正文已经等于落点内容 ⇒ 这一章是空操作（连点两次靠它保持幂等） */
+    already_at_landing: boolean
+    needs_confirmation: boolean
+}
+
+export interface TaskChangeReport {
+    success: boolean
+    session_id: string | null
+    turn_seqs: number[]
+    generated_at: number
+    summary: {
+        touched: number
+        to_delete: number
+        to_restore: number
+        pending_proposals: number
+        needs_confirmation: boolean
+        blocked: string[]
+    }
+    chapters: TaskChapterImpact[]
+}
+
+export interface TaskRollbackResult {
+    success: boolean
+    session_id: string | null
+    turn_seqs: number[]
+    deleted: string[]
+    restored: {
+        chapter_id: string
+        restored_version: number | null
+        word_count: number
+        saved_current_version: number | null
+    }[]
+    skipped_unchanged: string[]
+    dropped_proposals: string[]
+    /** 因为期间有无法归属的改动而**没退**的章（作者看完 diff 后要能再来一次） */
+    unconfirmed: string[]
+    /** 落点快照丢失、退不了的章 */
+    blocked: string[]
+    /** 正文退回后索引没跟上的章：账本暂时缺它们，read_story_state 会报缺口 */
+    projection_refresh_failed: string[]
+    /** 真的从 AI 上下文里作废了哪几轮。空数组 = 一轮都没作废（见 `void_conversation`） */
+    voided_turns: number[]
+    /** 建立在被退稿子之上的**更晚**轮次：界面只报不猜，作者要退那些就去那一轮的卡上点
+     *  （它们不自动连带作废 —— 多删一轮是静默丢东西，与文件层同一条纪律） */
+    later_turns: number[]
+    /** 非空就是"没退干净"的清单，界面必须显示，不许把 success 当成全退了 */
+    note: string
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -413,16 +490,23 @@ export const projectApi = {
     },
 
     /**
-     * 撤回整份提案 —— 删掉这条待审记录
+     * 撤回整份提案 —— 摘掉这条待审记录，并**留下一次被拒的痕迹**
      *
-     * 章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么。
+     * 章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么；
+     * 但"没发生"不等于"没说过"：不留痕，AI 下一轮重读这一章时分不清
+     * "被拒了"和"根本没提过"，只会原地重提、作者原地再拒。
      */
     rejectChapterProposal: async (chapterId: string, proposalId: string) => {
         const response = await apiClient.post('/api/project/chapter/proposals/reject', {
             chapter_id: chapterId,
             proposal_id: proposalId
         })
-        return response.data as { success: boolean; remaining: number }
+        return response.data as {
+            success: boolean
+            remaining: number
+            /** 这次记下几处被拒（与后端台账同源，不是份数） */
+            rejected: number
+        }
     },
 
     /**
@@ -470,6 +554,70 @@ export const projectApi = {
     getChapterChanges: async (): Promise<ChapterChangesOverview> => {
         const response = await apiClient.get('/api/project/chapters/changes')
         return response.data as ChapterChangesOverview
+    },
+
+    // ==================== 改动任务（跨章整体撤回） ====================
+
+    /**
+     * 这次 AI 任务触及了哪些章、每章压着几处待审、撤回各会退到哪一版
+     *
+     * 纯读投影，后端不落任何新存储。轮号只在会话内有意义，所以 session_id 必须给准：
+     * 每条会话都有自己的第 3 轮，少给一位坐标就会退掉别人的稿子。
+     */
+    getChangesByTask: async (
+        sessionId: string,
+        turns: number[]
+    ): Promise<TaskChangeReport> => {
+        const response = await apiClient.get('/api/project/chapters/changes/by-task', {
+            params: { session_id: sessionId, turns: turns.join(',') }
+        })
+        return response.data as TaskChangeReport
+    },
+
+    /**
+     * 拒掉**整章**当前挂着的全部待审提案（正文里那块「全撤回」）
+     *
+     * 一次请求而不是逐份循环：被拒记录与"作者拒绝了 N 处"这条回告都是**按章**发的，
+     * 前端逐份调会把一句话说成 N 条几乎一样的通知，正好灌满模型下一轮的注入额度。
+     */
+    rejectAllChapterProposals: async (chapterId: string) => {
+        const response = await apiClient.post('/api/project/chapter/proposals/reject-all', {
+            chapter_id: chapterId
+        })
+        return response.data as {
+            success: boolean
+            /** 记下几处被拒（跨这份章的全部提案合计） */
+            rejected: number
+            /** 清掉几份提案 */
+            proposals: number
+        }
+    },
+
+    /**
+     * 把这次任务已落盘的改动整体退回任务开始前
+     *
+     * 待审提案由这一个调用一并处理（`rollbackTask` 内部会拒掉本任务名下的每一份并留下
+     * 被拒记录），所以这里**没有**单独的"只丢待审"方法。前端的动作只有一个：整体撤回；
+     * 后端的 `POST /chapters/proposals/discard-task` 是给"只想清空待审、正文一个字不动"
+     * 这个更窄的语义留的，界面目前没有这个入口 —— 加一个空壳方法只会多一处没人读的接口。
+     *
+     * confirmOverlap 只在作者已经看过 diff、同意连带退掉期间那些无法归属的改动时才给
+     * true。默认 false：那些章一字不动，只回在 `unconfirmed` 里让界面继续问 ——
+     * 静默抹掉作者自己的手改是撤回功能最容易造出的新事故。
+     *
+     * ⚠️ `note` 非空就是"没退干净"的清单，调用方必须显示，不许把 success 当成全退了。
+     */
+    rollbackTask: async (
+        sessionId: string,
+        turns: number[],
+        confirmOverlap = false
+    ): Promise<TaskRollbackResult> => {
+        const response = await apiClient.post('/api/project/chapter/rollback-task', {
+            session_id: sessionId,
+            turns,
+            confirm_overlap: confirmOverlap
+        })
+        return response.data as TaskRollbackResult
     },
 
     // ==================== 全局索引 ====================

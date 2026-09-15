@@ -108,25 +108,54 @@
 
 构建器：`app/services/summary/ln_recursive_builder.py`
 
-## 四、故事状态账本（长篇一致性）
+## 四、故事状态账本（长篇一致性）—— L1 的投影，**盘上没有这份文件**
 
 ```
-{project_path}/.novelai/state/story_state.json
+（无落盘路径）—— 由 {project_path}/.novelai/indexes/l1_index/*.json 现算
 ```
 
 - 定义：`app/novel_services/data/story_state.py`
-- **L1 一次提取、多处消费**：`updates_from_l1()` 把 L1 结构化数据折算为账本增量
-- 写入工具 `update_story_state`，读取工具 `read_story_state`
-- 章节保存后经 `schedule_auto_update()` 异步排队更新
+- **L1 一次提取、多处消费**：`updates_from_l1()` 把 L1 单元折算为单章增量，
+  `fold_updates()` 按章号升序折叠成整本账；`get_state()` 带 `(name,size,mtime_ns)` 指纹缓存
+- ⚠️ 账本的时间线**只来自 `graph_data` 的 Event 节点**：`StoryStateExtraction` 区块
+  只有 entities + foreshadowing，**没有 events 字段**。造 L1 假数据时把事件塞进
+  `story_state` 区块会得到一份空时间线（本项目踩过）。
+- 读取工具只有 `read_story_state`。**没有写入工具**：派生数据不许被直接写
+  （曾经的 `update_story_state` 已删除，封条见
+  `tests/test_module_imports.py::test_story_state_stays_a_projection_with_no_write_path`）
+- 章节保存后经 `schedule_auto_update()` 异步排队 —— 它刷的是 **L1**，
+  账本/图谱/圣经候选都是投影，索引跟上它们就跟上，没有"记账"这一步
+- 覆盖缺口看得见：`state["computed_from_chapters"]` 是"算了哪些章"，
+  与在册章节求差即得缺口（`read_story_state` 会主动播报）
+
+> **为什么从清单里划掉一条路径**：这里曾登记 `.novelai/state/story_state.json`，
+> 由 `merge_updates` 就地增量合并。那份存储不幂等、顺序相关、还有第二个写入方，
+> 于是"回退一章 / 删一章 / 重跑导入"各需要一次手工对账，漏一件账本就永久与正文不符 ——
+> 而 AI 下一章是读账本写的。改成投影之后这类对账动作整个不存在。
+> 决策与证据见 `docs/creation-scenarios.md` §5.1（律一）与 §6.3。
 
 ## 五、章节版本与差分（R3）
 
 ```
 {project_path}/.novelai/chapter_versions/{chapter_id}/
-    manifest.json     # 版本元数据（版本号 / 时间 / 来源 / 快照文件名）
+    manifest.json     # 版本元数据（版本号 / 时间 / 来源 / 快照文件名 / 归属）
     vNNN_时间戳.md     # 全量快照 —— 这里落盘的**只有快照**
 ```
 
+- **每条快照装的是"这一次写入要覆盖掉的那一版"**，不是写完之后那一版。
+  磁盘当前正文永远不在版本列表里，直到下一次写入才被存进去。
+  任何撤回算法都得先认这条，否则差一格（`docs/creation-scenarios.md` §6.2 有反例表）。
+  唯一的例外是 `source=created`：它装的是"新建出来的那一版"，撤回动作 = 删掉整章，
+  **绝不能当回退落点**（分支判据只在 `services/chapter/change_task.py:_analyze` 一处）。
+- **归属（律二）**：`session_id` + `turn_seq` 两个键，"这一版是哪条会话的第几轮 AI 任务要覆盖掉的"。
+  **只在有值时写键**，缺键 = 无法归属（作者手改、定稿、改名，或打标上线前的历史）——
+  撤回时把它如实报成"无法归属的改动"，绝不折成 `turn_seq: 0`（那是把不知道伪装成知道）。
+  归属一律由**调用方**传入，写入侧不现读：采纳提案是作者的 HTTP 动作，那一刻不在任何轮次里。
+- **来源清单**（档位由 `_tier_of` 判：不在 `_EDITOR_SOURCES` 里的一律算里程碑档、不随时间衰减）：
+  `user_edit` `manual_save`（手改档）/ `created` `rename` `pre_write_backup` `pre_edit_backup`
+  `pre_accept` `pre_rollback` `finalized`（里程碑档）。留空 = 未知来源，按里程碑处理。
+  其中 `created` / `pre_rollback` 两个字面量定义在本模块（`SOURCE_CREATED` / `SOURCE_PRE_ROLLBACK`），
+  这里就是 source 的注册表，别处抄一份就是第二处会撒谎的地方。
 - **差异不落盘**：diff 是两份快照的派生值，`read_diff()` 读时现算。
   存第二份事实就迟早和真相打架（历史上的 `.patch` 截断 4000 字符、生成失败静默吞掉、
   FIFO 淘汰基准后失真——三处都是这么坏的）
@@ -134,7 +163,10 @@
   `reason ∈ initial | baseline_missing | unchanged`（`None` 才表示确有差异）
 - `diff_against(chapter_id, version, content)` → 某一版 vs 手上这份正文（未成版的改动）
 - 门面：`app/novel_services/data/chapter_version_manager.py`
-- HTTP：`GET /api/project/chapter/version-diff`、`POST /api/project/chapter/diff-vs-content`
+- HTTP：`GET /api/project/chapter/version-diff`、`POST /api/project/chapter/diff-vs-content`；
+  按任务查询/整体撤回读的就是这份归属：`GET /chapters/changes/by-task`、
+  `POST /chapter/rollback-task`、`POST /chapters/proposals/discard-task`
+  （算法与唯一分支判据在 `app/services/chapter/change_task.py`，纯读投影、不新增存储）
 - 工具：`read_chapter_version_diff`（Agent 侧审计自己改了什么；系统提示词点名引导）
 - 前端：`components/editor/DiffViewer.tsx` ← `VersionHistoryBar.tsx`（状态栏常驻入口）
 - 读路径无写副作用：查询不存在的章节不会在版本库里留下目录
@@ -151,6 +183,7 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 |---------|--------|
 | `session/created`、`session/end-seed`、`session/title` | ws_agent、会话 fork |
 | `turn/start`、`turn/end` | agent_node |
+| `turn/voided` | `change_task.void_turns`（作者点「整体撤回」时连带作废那几轮的对话）。**只追加，不删除**：事实源一字不改，改的是"哪些内容还该进入模型的上下文"。详见 §六末「同一份流的两个读者」 |
 | `user/message` | ws_agent（"这句话到达过"只有传输层知道） |
 | `assistant/message` | agent_node 收尾时（答案的产生者写自己的答案） |
 | `assistant/attempt` | agent_node（一轮里模型说的与想的，**不进**跨轮上下文） |
@@ -166,11 +199,39 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 体积控制：`llm/request` 单条消息、`tool/result`、`turn/end` 最终输出均截断
 （阈值见 `event_log._LLM_REQUEST_MSG_MAX` 等），**对话消息不裁剪**。
 
-派生视图只有三个：`conversation`（跨轮上下文与 `/chat/history` 的唯一来源）、
-`session_meta`（会话清单）、`trajectory`（`scripts/analyze_trajectory.py` 的分析入口）。
+派生视图只有四个：`conversation`（展示侧）、`context_messages`（喂模型的那一份，
+见下面「同一份流的两个读者」）、`session_meta`（会话清单）、`trajectory`
+（`scripts/analyze_trajectory.py` 的分析入口）。
 **不存在第二份消息表**。曾有 `conversation_history` / `token_stats` / `tool_calls`
 三个视图，各自与一份现役实现重复而无人读，随本轮清理删除（理由见
 `event_log.py` 的"派生视图"注释与 `tests/test_event_log.py`）。
+
+### 同一份流的两个读者：`conversation()` 与 `context_messages()`
+
+"作者撤回过的那几轮，模型还该不该看见"——这件事有两个答案，而且**必须**是两个：
+
+| 视图 | 读者 | 对 `turn/voided` 的处置 |
+|---|---|---|
+| `conversation()` | 前端展示（`/chat/history`、`/transcript`） | **不剔**。被撤的那一轮对作者仍然是发生过的事实 |
+| `context_messages()` | `runtime` 每轮重建消息链 | **按 seq 区间剔掉** |
+
+判据住在 `turn_spans()`：轮号 N 的消息 = `(上一轮的 turn/end, 本轮的 turn/end]`。
+左界取**上一轮的收尾**而不是本轮的 `turn/start`，因为 `user/message` 由传输层写在
+`turn/start` **之前** —— 写它的那一刻轮号还不存在，所以消息事件天生带不了轮号坐标，
+只有事件流的位置能表达归属。从 `turn/start` 起算会把作者自己那句话留在上下文里、
+只剩答案被删，那比不删更糟：模型会看见一句没人回答过的需求并以为它还没处理。
+
+三条不许：
+- **不许做成一个带 `exclude_voided=False` 形参的通道**。布尔形参会让"忘了传"
+  变成一个静默的错；而"谁该看见"是**读者**的属性，不是事实的属性。
+- **不许再去折一遍投影状态机**求轮次归属。轮号 → seq 只有事件流自己会算，
+  能复用的翻译就是 `turn_boundary` / `turn_spans` 这一个。
+- 那一轮没有 `turn/end` ⇒ **什么都不剔**。少剔一轮可以补救，多剔是静默丢别人的对话。
+  （实践里这只发生在**还活着的流**上：崩溃留下的孤儿流在 `open_session_event_log`
+  就补过 `turn/end` 了，被中断的那一轮反而是能作废的。）
+
+"什么算一条对话"（只认 `user/message` + `assistant/message`、剪掉空正文）收在
+`_chat_events()` 一处，两个视图共用 —— 两侧各写一遍必然长出差异。
 
 访问方式：
 
@@ -205,8 +266,24 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 {project_path}/.novelai/agent/notices_cursor.json  # 已消费游标
 ```
 
-- 生产者：`app/langgraph_agent/watch_service.py`（2s 轮询快照 diff → `fs/observed`）
+- 生产者有三个：
+  - `app/langgraph_agent/watch_service.py`（2s 轮询快照 diff）—— 记的是**文件变化**，
+    `op ∈ added / modified / deleted`
+  - `chapter_proposal.note_rejection`（审阅相关的三个端点调用）—— `op = rejected`，
+    记的**不是文件变化**而是"作者刚刚表了一个态"。它需要这条通道恰恰因为那件事
+    **不落在任何文件上**：作者的点击不落盘，除了这条通知没有第二条路能送进模型的上下文。
+    `path` 一律给**盘上真存在的那个文件名**（章已删时明写"文件已不在盘上"）——
+    那个路径是模型会拿去 `read_file` 的字符串，编一个就是把整条通道变成噪声。
+    **逐处拒绝按章发**（作者点的就是"这一章的这一处"）。
+  - `change_task.note_rollback`（`POST /chapter/rollback-task`）—— `op = rolled_back`，
+    `path` 给 `chapters/` 这个**目录**而不是编一个文件名：这条通知讲的是跨章的一件事。
+    ⚠️ 整次撤回只发**一条**，被顺手拒掉的待审处数并进这一句，**不逐章再发 `rejected`**。
+    撤回是一次动作，撤五章灌六条几乎一样的通知是纯噪声（这是"把一次动作实现成
+    每对象一次动作"的第二次出现）。**被拒台账照旧逐章写** —— 那是盘上的事实，不是通知。
+    这一条还必须同时讲完三层：正文退回了哪几章、哪几处待审被拒、哪几轮的对话已作废。
+    缺一句就是一种错位 —— 模型读着退回的正文会以为自己写失败了，于是重提同一批改动。
 - 消费：`app/langgraph_agent/notices.py`，在下一轮由 `agent_node._build_dynamic_context` 注入
+- **游标按消费者分份**：共用一份时，谁先读谁就替所有人"看过"了
 
 ## 八、后台任务
 
@@ -254,6 +331,36 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 > "超长工具结果已经处理过了"。现在它真的有写入方了，2026-09-04 在真实作品上端到端验过：
 > 60057 字符 → 收口后 19630，落盘 106761 字节与原文逐字相等，`read_file` 从第 21 行读回被截掉的记号，
 > `glob **/*` 7 个可见文件里不含它，`grep` 拿它独有的句子搜是 0 命中而拿正文里的句子搜是 2 命中。
+
+### `.novelai/proposals/` —— 未生效的改动与拒绝台账
+
+```
+{project_path}/.novelai/proposals/{chapter_id}/
+    prop_<提案id>.json   # 待审：AI 想改哪里、改成什么（作者点头前磁盘一字不动）
+    rej_<提案id>_<处>.json # 被拒：作者已经说过不要的那几处，只用于回告
+```
+
+**两类记录同住一个章目录，靠文件名前缀分家**（不是两个子目录）：
+"某一章的全部提案记录"因此仍然是一个目录一件事 —— 删章清理、按章统计都不用两处跑。
+所有列举与计数都按前缀过滤，所以任何一侧漏了过滤就是把拒掉的当成还等人点头
+（守卫：`tests/test_rejection_ledger.py::test_pending_and_rejected_do_not_bleed_into_each_other`）。
+
+- 门面：`app/services/chapter/chapter_proposal.py::ChapterProposalStore`
+- HTTP（四个"拒绝"入口，**全部**走 `store.reject*` + `note_rejection`，不各写一份收尾）：
+  `POST /chapter/proposals/drop-hunk`（一处）· `/reject`（一份）· `/reject-all`（整章）·
+  `POST /chapters/proposals/discard-task`（按任务；界面暂无入口，见 `creation-scenarios.md` §附 c4）
+- 形状是同一个 `Proposal`；被拒记录多一个 `rejected_at`，**只在有值时写键**。
+  谁在哪一档由**文件名**决定，不由字段决定 —— 待审侧的读取器根本不认这个键。
+- 它不是派生数据，**删不得也重算不出**：hunks 里是 AI 已经写好但从未落盘的正文。
+- `reject()` 与 `delete()` 是两件不同的事：前者"作者看过并说了不要"（必须留痕），
+  后者"这条请求不存在了"（失效回收用）。少了留痕，拒绝与从未提交过在盘上完全同形。
+- **拒绝台账是提示，不是审计日志**：每章只留最近 `MAX_REJECTED_PER_CHAPTER` 条，
+  且按"这一处还落不落得了地"**自动过期**，不设 TTL —— 判据与 apply 同源（§6.4）。
+- **删章时由 `ChapterStore.delete` 连带清掉整个章目录**（`purge_chapter`）。
+  幽灵计数的正解在写入侧，不在读侧：给计数加"这一章还在不在"的过滤，
+  会让临时读不到的章的待审计数凭空消失（作者的改动看不见 = 更坏的故障）。
+- 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是请求不是内容），
+  而 `search_chapters` 零命中时会补一句"待审队列覆盖不到"（`unmerged_review_note`）。
 
 ## 十、能力包配置（E3）
 

@@ -143,6 +143,15 @@ export interface TurnView {
   answer: string
   answer_seq?: number | null
   status?: string | null
+  /**
+   * 作者把这一轮撤回了。**这一轮照旧完整呈现**，只是画成已作废。
+   *
+   * 它同时是"模型不再记得这段对话"的原因：撤回时事件流追加一条 `turn/voided`，
+   * 事实源一字不改，而喂模型的那份投影（`context_messages`）按 seq 区间把它剔掉。
+   * 也就是说这个字段为真时，屏幕上还在、下一轮上下文里没有了 —— 这正是想要的效果，
+   * 别把它读成"这条已经删了"，也别在 UI 上把它藏起来。
+   */
+  voided: boolean
   counts: Record<string, number>
   started_ts: string
   ended_ts: string
@@ -173,6 +182,8 @@ export interface TurnPatch {
   answer?: string | null
   answer_seq?: number | null
   status?: string | null
+  /** 只有 true 会送来（null = 这格没变）。见 `TurnView.voided` 的说明 */
+  voided?: boolean | null
   counts?: Record<string, number> | null
   started_ts?: string | null
   ended_ts?: string | null

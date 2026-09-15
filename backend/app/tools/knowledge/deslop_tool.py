@@ -257,9 +257,17 @@ async def deslop_chapter(
             # 下面这份报告评的是**磁盘上的正文**。若这一章还压着未生效的提案，模型刚
             # 写的那些字根本不在被检文本里 —— 不说明这一点，它会照着报告去"修"一段
             # 自己没写出来、甚至即将被作者放弃的文字。
-            from app.services.chapter.chapter_proposal import pending_review_note
+            from app.services.chapter.chapter_proposal import (
+                pending_review_note,
+                rejected_review_note,
+            )
 
             review_note = pending_review_note(
+                project_path, chapter.chapter_no, target_text
+            )
+            # 被拒的那几处原话也还在正文里，于是它们正被这份报告逐字评一遍。
+            # 不点出来，模型会照着"这里有 AI 味"去改一段作者已经明确不要的文字。
+            review_note += rejected_review_note(
                 project_path, chapter.chapter_no, target_text
             )
 

@@ -5,7 +5,7 @@
     create  领编号 → 写文件（投影命名） → 编号进顺序表
     save    备份旧版本 → 写正文（保留 H1）
     rename  改 H1 → 按新标题重命名投影文件        ← 到此为止，下游一个都不动
-    delete  删文件 → 编号移出顺序表（编号永不复用）
+    delete  删文件 → 编号移出顺序表 → 清掉这一章的提案记录（编号永不复用）
     move    只改顺序表的数组位置                   ← 连文件都不碰
 
 改名/挪序之所以这么便宜，是因为身份（chapter_no）不携带标题也不携带顺序：
@@ -23,7 +23,7 @@ L1 索引、版本目录、图谱、向量全都按 chapter_id 寻址，改标�
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import (
@@ -89,12 +89,34 @@ class ChapterStore:
     # ==================== 操作 ====================
 
     def create(
-        self, title: str, content: str = "", at_order: Optional[int] = None
+        self,
+        title: str,
+        content: str = "",
+        at_order: Optional[int] = None,
+        created_attribution: Optional[Tuple[Optional[str], Optional[int]]] = None,
     ) -> ChapterEntry:
         """新建一章：领一个永不复用的编号，落盘并进入顺序表。
 
         at_order 为 None 时追加到末尾；给了就把编号插到那个显示位置。
         插章不改任何其它章的编号 —— 它们只是数组位置后移。
+
+        Args:
+            created_attribution: 这一章是**哪条会话的第几轮 AI 任务**建出来的。
+                只在这一次创建确实出自 Agent 任务时给（作者手建、批量导入都不给）。
+
+        ⚠️ 为什么创建要留一条版本记录：撤回"这轮 AI 建的章"= 删掉它，而这个事实
+        今天**没有任何地方承载** —— 新建不产生提案（没有基线可 diff），也不产生
+        覆盖前快照（没有东西被覆盖），于是任务卡查不出这一章，作者点了撤回还剩在那儿。
+        这属于"点了但没退"那一类，比报错糟。
+        版本库是事实源的历史，创建本来就是它的第一个条目，归属记在这里最顺 ——
+        而**不能**记进 chapters.json：那个模块的立身之本是"只放编号和顺序，
+        少存一样就少一处会撒谎的地方"（见其文件头）。
+
+        🔴 但这一条快照与其余所有快照**语义相反**：
+        别的快照存的是"这次写入要覆盖掉的那一版"（回退 = 恢复它），
+        `created` 存的是"创建出来的那一版"（回退 = **删掉整章**，不是恢复它）。
+        拿 `created` 当回退落点会把 AI 的稿子原样写回去，还自称退干净了。
+        分支判据只有一处，见 `change_task._analyze`。
         """
         chapter_no = self.manifest.allocate(order=at_order)
         target = self.chapters_dir / display_file_name(chapter_no, title)
@@ -103,7 +125,15 @@ class ChapterStore:
             self.manifest.remove(chapter_no)
             raise ChapterNameCollision(f"目标文件已存在: {target.name}")
 
-        self._atomic_write(target, render(title, content))
+        text = render(title, content)
+        self._atomic_write(target, text)
+
+        session_id, turn_seq = created_attribution or (None, None)
+        if session_id or turn_seq is not None:
+            self._record_creation(
+                self._entry_or_raise(chapter_no).chapter_id, text, session_id, turn_seq
+            )
+
         logger.info(f"✅ 章节已创建: {target.name} (chapter_no={chapter_no})")
         return self._entry_or_raise(chapter_no)
 
@@ -142,6 +172,7 @@ class ChapterStore:
         content: str,
         force_version: bool = False,
         version_source: str = "",
+        version_attribution: Optional[Tuple[Optional[str], Optional[int]]] = None,
     ) -> ChapterEntry:
         """保存正文。content 是不含 H1 的正文（与 body_of/read 返回的形态一致）。
 
@@ -154,13 +185,20 @@ class ChapterStore:
                 给的是"这一版凭什么值得留"的语义：退回某一版之前存下的当前稿标
                 pre_rollback，而不是混进"手动保存"里 —— 作者翻历史时要能认出
                 "我退回之前那一版长什么样"。
+            version_attribution: 这一版所属的 (session_id, turn_seq)，即"是哪一轮
+                AI 任务要覆盖掉它"。默认 None = 无归属（作者手改、改标题都是这种）。
+                由**调用方**传入而不是在这里现读：本方法是所有写盘路径的汇流点，
+                其中采纳提案那条根本不在 Agent 运行之内，现读只会读到别人的轮次。
         """
         entry = self._entry_or_raise(chapter_no)
         chapter_id = entry.chapter_id
 
         old_text = entry.path.read_text(encoding="utf-8") if entry.path.exists() else ""
         if old_text.strip():
-            self._backup(chapter_id, old_text, force_version, version_source)
+            session_id, turn_seq = version_attribution or (None, None)
+            self._backup(
+                chapter_id, old_text, force_version, version_source, session_id, turn_seq
+            )
 
         # 标题以现有 H1 为准；老文件没有 H1 时用顺序表算出的兜底名
         title = extract_title(old_text) or entry.title
@@ -196,14 +234,29 @@ class ChapterStore:
         return self._entry_or_raise(chapter_no)
 
     def delete(self, chapter_no: int) -> bool:
-        """删除章节：删文件 + 移出顺序表。编号不回退，永不复用。
+        """删除章节：删文件 + 移出顺序表 + 清掉这一章的提案记录。编号不回退，永不复用。
 
         版本目录保留：删章是用户动作，但历史快照留一手比立即销毁更可挽回，
         且编号不复用 ⇒ 它不可能被冒名成新章。
+
+        提案目录**必须**跟着清：那一章从此再没有任何界面能打开它，留在盘上的记录
+        会被 `count_pending_by_chapter` 数成一个"再也无人可处理的待审计数"——
+        侧栏角标挂着、点进去是空的。与保留版本快照的取向不冲突：版本是**作者写过的字**，
+        提案是**等待作者表态的请求**，作者已经不在这条链上时，后者就是纯粹的垃圾。
         """
         entry = self._entry_or_raise(chapter_no)
         entry.path.unlink()
         self.manifest.remove(chapter_no)
+
+        from app.services.chapter.chapter_proposal import ChapterProposalStore
+
+        try:
+            if ChapterProposalStore(self.project_path).purge_chapter(chapter_no):
+                logger.info(f"🧹 已清掉 {entry.chapter_id} 的提案记录（章已删除）")
+        except Exception as e:
+            # 正文已经删了，回滚删除动作反而是更大的破坏；但这条假账会留下，必须看得见
+            logger.warning(f"⚠️ 提案目录清理失败（会残留幽灵计数）: {entry.chapter_id}, {e}")
+
         logger.info(f"✅ 章节已删除: {entry.path.name} (chapter_no={chapter_no}，编号不复用)")
         return True
 
@@ -216,8 +269,20 @@ class ChapterStore:
     # ==================== 版本 ====================
 
     def _backup(
-        self, chapter_id: str, old_text: str, force_version: bool, version_source: str = ""
+        self,
+        chapter_id: str,
+        old_text: str,
+        force_version: bool,
+        version_source: str = "",
+        session_id: Optional[str] = None,
+        turn_seq: Optional[int] = None,
     ) -> None:
+        """所有写盘路径的唯一漏斗：把"要被覆盖掉的那一版"存进版本库。
+
+        归属（session_id / turn_seq）在这里透传给 save_version。之所以是这一个
+        漏斗而不是每条写路径各铺一遍：新加一个写盘入口时最容易忘的就是"这一版
+        是谁要覆盖的"，而漏掉的后果不是报错、是那份快照永久无法归属到任务。
+        """
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
 
         try:
@@ -230,7 +295,42 @@ class ChapterStore:
                     chapter_id=chapter_id,
                     content=old_text,
                     source=source,
+                    session_id=session_id,
+                    turn_seq=turn_seq,
                 )
         except Exception as e:
             # 备份失败不阻塞保存：正文比旧版本快照重要，但必须留下痕迹
             logger.warning(f"⚠️ 版本备份失败（不影响保存）: {chapter_id}, {e}")
+
+    def _record_creation(
+        self,
+        chapter_id: str,
+        text: str,
+        session_id: Optional[str],
+        turn_seq: Optional[int],
+    ) -> None:
+        """给"这一章是哪一轮 AI 任务建出来的"留一条事实。
+
+        为什么不走 `_backup`：那个漏斗存的是**要被覆盖掉的那一版**，而新建没有东西
+        被覆盖 —— 存的是刚创建出来的这一版。两者语义相反（见 `create` 的 🔴 段），
+        共用一个入口迟早会让人以为 `created` 也能当回退落点。
+        代价是快照内容在这一处重复了一次；换来的是"存哪一版"这件事在代码里只有一个答案。
+
+        失败只告警不抛：与 `_backup` 同规矩 —— 章已经在盘上了，因为记不了账而回滚
+        创建动作反而是更大的破坏。
+        """
+        from app.novel_services.data.chapter_version_manager import (
+            SOURCE_CREATED,
+            ChapterVersionManager,
+        )
+
+        try:
+            ChapterVersionManager(self.project_path).save_version(
+                chapter_id=chapter_id,
+                content=text,
+                source=SOURCE_CREATED,
+                session_id=session_id,
+                turn_seq=turn_seq,
+            )
+        except Exception as e:
+            logger.warning(f"⚠️ 创建归属记录失败（不影响章节）: {chapter_id}, {e}")

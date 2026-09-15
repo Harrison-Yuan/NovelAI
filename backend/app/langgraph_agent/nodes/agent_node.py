@@ -363,6 +363,38 @@ def _get_written_chapter_files(tool_calls_log: list) -> list:
     return files
 
 
+def summarize_turn_writes(tool_calls_log: list) -> dict:
+    """这一轮 AI 说的话里，有几处真的落到了盘上、有几处只停在待审。
+
+    为什么单独一个判据：`task_done` 的产物校验只看"章节文件存在且非空"，而**提案根本不
+    写盘** —— 文件当然存在且非空。于是"整轮改动全被闸门扣住"照样能通过校验，模型可以
+    理直气壮地宣布任务完成，而作者的稿子一个字没变。这不是模型在撒谎，是校验放它过了。
+
+    判据取工具自己申报的 `gated` 旗标（结构化），不去解析回执文案 —— 让结论依赖
+    读一句人话，等于把结论重新变成散文解析。
+    """
+    gated = written = 0
+    for tc in tool_calls_log:
+        if tc.get("name") not in ("write_file", "edit_file", "create_chapter"):
+            continue
+        if not tc.get("success", True):
+            continue  # 失败的那一次既没写盘也没提提案，两种下落都不算
+        if tc.get("gated"):
+            gated += 1
+        else:
+            written += 1
+    return {"gated": gated, "written": written}
+
+
+# 一句系统补记，而不是替模型重写它的话：作者看见的仍是模型自己的结论，
+# 只是底下多了一行署着名的实话。措辞刻意硬 —— 这一行存在的唯一理由就是
+# 阻止"完成"这两个字在稿子没变的情况下被单独读到的那一次。
+_PENDING_ONLY_NOTE = (
+    "（系统补记：本轮 {gated} 次写入**全部停在待审**，磁盘上的正文一个字都没有改变。"
+    "请逐处确认或放弃，那之后才算完成。）"
+)
+
+
 def _verify_chapter_files(files: list) -> list:
     """校验章节文件是否存在且非空，返回未通过校验的文件列表"""
     from pathlib import Path
@@ -1134,6 +1166,17 @@ async def agent_node(state: AgentState, runtime,
                         })
                         continue  # 不 break，继续工具循环修正
 
+                # 🔥 审阅闸门下的"完成"是假完成：改动全停在待审，磁盘一个字没动。
+                # 上面的产物校验放过了它（文件确实存在且非空 —— 因为压根没被写过）。
+                # 这里不替模型重写它的话，只在底下补一行署着名的实话。
+                turns_writes = summarize_turn_writes(tool_calls_log)
+                if turns_writes["gated"] and not turns_writes["written"]:
+                    note = _PENDING_ONLY_NOTE.format(gated=turns_writes["gated"])
+                    clean_text = (clean_text + "\n\n" + note).strip() if clean_text else note
+                    logger.warning(
+                        f"⚠️ task_done 时 {turns_writes['gated']} 次写入全部待审，已补记"
+                    )
+
                 if clean_text:
                     final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
                     store.append({"role": "assistant", "content": clean_text})
@@ -1271,10 +1314,18 @@ async def agent_node(state: AgentState, runtime,
                     # 判据是**工具自己声明**的 chapter_no，不再从入参反推文件路径 ——
                     # 见 _chapter_write_effect，create_chapter 正是栽在那种反推上。
                     effect = tool_effects.get(tc_id) or {}
-                    if not isinstance(result, Exception):
-                        from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
+                    from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
 
-                        if effect.get("proposal_id") or result_text.startswith(PROPOSAL_MARKER):
+                    # 闸门命中 = 这一刀没落到盘上，只进了待审提案。
+                    # 这里判**一次**，下面的分流与 tool_calls_log 里的旗标消费同一个值；
+                    # 各判各的迟早出现"日志说没扣、行为说扣了"的分歧。
+                    gated = bool(
+                        not isinstance(result, Exception)
+                        and (effect.get("proposal_id")
+                             or result_text.startswith(PROPOSAL_MARKER))
+                    )
+                    if not isinstance(result, Exception):
+                        if gated:
                             # 审阅模式：磁盘一个字都没动。"已写入"那一整套后续动作必须整块跳过 ——
                             # 推 chapter_saved 会让前端去重读一份没变的正文；质量审计会去评**原文**
                             # 并据此警告模型"你写的内容有 AI 味"（它写的内容还没落地）；
@@ -1340,6 +1391,10 @@ async def agent_node(state: AgentState, runtime,
                         "args": {k: v for k, v in tool_args.items()
                                  if k in ("file_path", "question", "query", "chapter_id")},
                         "success": not isinstance(result, Exception),
+                        # 结构化旗标，不是给模型读的一句话：`summarize_turn_writes` 靠它
+                        # 判断"这一轮到底有没有东西真的落盘"。摘要文案里那句"已提交待审"
+                        # 是给人看的，拿它当判据等于重新做散文解析。
+                        "gated": gated,
                         "summary": _format_result_summary(result_text),
                         "content_preview": content_preview,
                     })

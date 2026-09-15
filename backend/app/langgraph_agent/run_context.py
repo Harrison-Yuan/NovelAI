@@ -68,6 +68,36 @@ def current_project_path() -> Optional[Path]:
     return project_context.get_project_path()
 
 
+def current_attribution() -> "tuple[Optional[str], Optional[int]]":
+    """这一次工具调用属于「哪条会话的第几轮」，返回 `(session_id, turn_seq)`。
+
+    不在任何 Agent 运行内（HTTP 端点、后台任务、脚本）返回 `(None, None)` ——
+    那是真话，不是缺省值：**作者手动保存的正文本来就不属于任何一轮 AI 任务**，
+    把它折成 0 或 1 会让"这版是谁改的"重新变成猜。
+
+    为什么要单独一个入口，而不是让调用方一路 `get_run_context().event_log.current_turn`：
+    归属这件事会同时被提案层、版本层、撤回端点需要，抄三遍就会长出三种口径
+    （"轮次"到底从 0 起还是从 1 起、子运行算父的轮还是自己的轮，都是这类）。
+
+    轮次权威只有一处：`SessionEventLog.current_turn`（1 起，`record_turn_start`
+    先自增再落事件，所以轮内读到的就是当前轮）。`run_context.py` 文件头那条纪律
+    在这里同样成立——轮号由事件流持有，工具层只读不搬。
+
+    ⚠️ 不要在采纳提案的 HTTP 端点里调它：那一刻不在任何轮次之内，读到的要么是
+    (None, None)，要么更糟 —— 撞上另一个正在跑的 Agent 的轮次，把作者的点击记到
+    别人头上。正确做法是从提案身上读**产生它时**记下的归属（见 chapter_proposal.Proposal）。
+    """
+    ctx = _current_run_context.get()
+    if ctx is None:
+        return None, None
+    try:
+        return ctx.session_id, ctx.event_log.current_turn
+    except Exception as e:  # noqa: BLE001
+        # 归属拿不到只是少一份元数据，不该让一次正常的工具调用失败
+        logger.debug(f"归属读取失败（按无归属处理）: {e}")
+        return ctx.session_id, None
+
+
 # ═══════════════════════════════════════════════════════════
 # AgentRunContext
 # ═══════════════════════════════════════════════════════════

@@ -68,8 +68,7 @@
 - scan_market(search_results, target_platform, genre_hint): 扫榜分析市场趋势,输出选题决策
 - write_short_story(story_type, word_count_target): 触发短篇写作流程
 - analyze_structure(chapter_range): 跨章节聚合分析,生成节奏地图/情绪曲线/黄金三章评估
-- read_story_state(limit): 读取故事状态账本——角色/地点/物品/势力现状、时间线事件、未回收伏笔。创作新章节前先读账本，确保新内容与已有设定、伏笔不矛盾（长篇一致性核心）
-- update_story_state(updates): 提交一章的状态变化合并进账本——本提出场角色及状态变化、新地点/物品/势力、关键事件、新埋设(planted)或回收(resolved)的伏笔。章节写作完成后调用
+- read_story_state(limit): 读取故事状态账本——角色/地点/物品/势力现状、时间线事件、未回收伏笔。创作新章节前先读账本，确保新内容与已有设定、伏笔不矛盾（长篇一致性核心）。账本由章节索引现算，**没有"记账"这个动作**：把这一章写进正文、索引跟上，账本就是对的
 - read_goal(): 读取当前跨轮目标及进度。复杂/多步骤任务可每轮确认目标未漂移
 - create_goal(title, description): 创建跨轮目标。复杂/多步骤任务（大纲/多章重构/长篇规划）开局调用，让目标跨轮持续生效；已有目标自动暂停
 - update_goal(progress, status, note): 更新当前目标进度(0-100)/状态(active/paused/completed/blocked)/备注。任务完成时 status=completed 收尾，遇阻塞 status=blocked 并说明原因
@@ -79,12 +78,12 @@
 - task_done(summary): 任务完成信号。完成后调用以宣告本轮结束（summary 可简述成果）
 
 [数据文件] 需要时用 read_file 按需读取，不要预先加载全部。
-- 故事状态账本(单一事实源): read_story_state —— 创作前读、完成后 update_story_state
+- 故事状态账本(由章节索引现算，盘上没有这份文件): read_story_state
 - 当前位置/写到哪: .novelai/tracking/context.md
 - 角色状态: .novelai/tracking/character_state.md
 - 伏笔追踪: .novelai/tracking/foreshadowing.md
 - 时间线: .novelai/tracking/timeline.md
-- 大纲: .novelai/outline/
+- 大纲: .novelai/world_bible/outline.json
 - 章节 L1 摘要: extract_chapter_l1(chapter_id)
 - 章节原文: 用 read_file 读工具/章节列表给你的那个路径。文件名由后端按「编号+标题」生成，标题一改就变，**永远不要凭章节号自己拼文件名**；要新增一章用 create_chapter，它会把编号与路径回给你
 

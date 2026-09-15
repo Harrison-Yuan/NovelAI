@@ -59,6 +59,9 @@ class TrackingStateService:
     """
     
     def __init__(self, project_path: Path):
+        # 作品根目录要留着：角色状态/伏笔改成直接读账本投影之后，
+        # 摘要需要拿它去取投影、并把章号渲染成章节标签
+        self.project_path = project_path
         self._base = project_path / ".novelai" / "tracking"
         self._base.mkdir(parents=True, exist_ok=True)
     
@@ -220,12 +223,20 @@ class TrackingStateService:
     
     def build_context_summary(self) -> str:
         """构建压缩后的上下文摘要（供 L2 压缩/Handoff 时注入）
-        
-        从四个追踪文件提取关键信息，生成紧凑摘要。
-        这个方法在 L2 压缩触发时被调用，替代全量上下文。
+
+        位置账本读 `context.md`（它记的是"写到哪了"，由本模块自己维护）；
+        角色状态与伏笔**直接读账本投影**，不读那两个渲染出去的 md。
+
+        以前这里从 `character_state.md` 截 600 字、从 `foreshadowing.md` 里
+        grep 带 🔴 的行来判"未回收" —— 那是把派生视图当状态读回来：账本 → 渲染成
+        markdown → 再从 markdown 里解析回状态。中间那一步一旦渲染格式改动（比如换掉
+        🔴 这个标记），"活跃伏笔"就静默变成 0 条，模型以为这本书没有坑要填。
+        现在渲染只保留一个方向：账本 → md 给作者看。
         """
+        from app.novel_services.data import story_state
+
         parts = []
-        
+
         if self.context_file.exists():
             ctx = self.context_file.read_text(encoding="utf-8")
             # 只取 "## 当前位置" 下第一段
@@ -237,26 +248,42 @@ class TrackingStateService:
                     parts.append(pos_text[:pos_end].strip())
                 else:
                     parts.append(pos_text.strip())
-        
-        if self.character_state_file.exists():
-            cs = self.character_state_file.read_text(encoding="utf-8")
-            # 限制长度
-            if len(cs) > 600:
-                cs = cs[:600] + "\n... (更多角色状态见追踪文件)"
-            parts.append(f"## 角色状态\n{cs}")
-        
-        if self.foreshadowing_file.exists():
-            fv = self.foreshadowing_file.read_text(encoding="utf-8")
-            # 只取"未回收"的伏笔
-            active_lines = [l for l in fv.split("\n") if "🔴" in l]
-            if active_lines:
-                parts.append(f"## 活跃伏笔 ({len(active_lines)}条)\n" + "\n".join(active_lines[:10]))
-        
+
+        try:
+            state = story_state.get_state(self.project_path)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"⚠️ 账本投影读取失败（摘要退回只带位置与缺口）: {e}")
+            state = {}
+
+        chars = state.get("characters") or []
+        if chars:
+            lines = [
+                f"- {c.get('name','')}：{c.get('current_status','') or '（无状态记录）'}"
+                f"（{story_state.chapter_label(self.project_path, c.get('last_seen_chapter'))}）"
+                for c in chars[:20]
+            ]
+            more = f"\n...（另有 {len(chars) - 20} 个角色，见 read_story_state）" if len(chars) > 20 else ""
+            parts.append("## 角色状态\n" + "\n".join(lines) + more)
+
+        # 判"未回收"看的是 status 字段，不是渲染出去的某个 emoji
+        open_fs = [
+            f for f in (state.get("foreshadowing") or [])
+            if f.get("status") != "resolved"
+        ]
+        if open_fs:
+            lines = [
+                f"- {f.get('description','')}"
+                f"（埋于 {story_state.chapter_label(self.project_path, f.get('planted_chapter'))}）"
+                for f in open_fs[:10]
+            ]
+            more = f"\n...（另有 {len(open_fs) - 10} 条）" if len(open_fs) > 10 else ""
+            parts.append(f"## 活跃伏笔 ({len(open_fs)}条)\n" + "\n".join(lines) + more)
+
         # 🔥 项目缺口检测（对标 oh-story detect-story-gaps.sh）
         gaps = self.detect_gaps()
         if gaps:
             parts.append(f"## ⚠️ 项目缺口\n{gaps}")
-        
+
         return "\n\n".join(parts) if parts else "（无追踪数据）"
 
 

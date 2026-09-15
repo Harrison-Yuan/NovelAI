@@ -219,10 +219,6 @@ def _create_chapter(args, result):
     return Presentation(KIND_EDIT, f"新建了章节《{title}》" if title else "新建了一个章节")
 
 
-def _update_story_state(args, result):
-    return Presentation(KIND_EDIT, "更新了故事状态")
-
-
 def _deslop(args, result):
     what, locs = _subject(args)
     return Presentation(KIND_CHECK, f"自检了 {what} 的水位", locs)
@@ -302,7 +298,6 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "edit_file": _edit_file,
     "json_edit": _json_edit,
     "create_chapter": _create_chapter,
-    "update_story_state": _update_story_state,
     "deslop_chapter": _deslop,
     "index_status": _index_status,
     "analyze_structure": _analyze_structure,

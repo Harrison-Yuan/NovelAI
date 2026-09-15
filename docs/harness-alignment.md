@@ -59,7 +59,7 @@ UI 确认，那是另一件事。
 
 ```
 session/created  session/end-seed  session/title
-turn/start       turn/end
+turn/start       turn/end          turn/voided
 user/message     assistant/message     assistant/attempt
 llm/request      llm/response
 tool/call        tool/result           subagent/spawn
@@ -67,7 +67,9 @@ goal/change      notice
 ```
 
 （`assistant/attempt` / `notice` / `subagent/spawn` 是投影重构三步里新增的，
-形状与理由见 `transcript-projection.md` §6.3。）
+形状与理由见 `transcript-projection.md` §6.3。`turn/voided` 是其后为「撤回的第三层」
+新增的第四个：它**不记录任何新内容**，只声明"哪一轮不再进入模型的上下文" ——
+事件流仍然 append-only，被撤的那一轮在作者眼前一字未少。）
 
 ### 唯一写入方（4 类）
 
@@ -111,10 +113,18 @@ goal/change      notice
 
 ### 派生视图（全部从事件流计算）
 
-只有三个：`conversation()`（L822，跨轮上下文与 `/chat/history` 的唯一来源）、
-`session_meta()`（L838，会话清单）、`trajectory()`（L867，`scripts/analyze_trajectory.py` 的分析入口）。
+只有四个：`conversation()`（展示侧那份对话历史，`/chat/history` 的来源）、
+`context_messages()`（喂模型的那一份 = 前者减去被 `turn/voided` 作废的轮次；
+跨轮上下文的唯一来源）、`session_meta()`（L838，会话清单）、`trajectory()`（L867，
+`scripts/analyze_trajectory.py` 的分析入口）。
 曾有 `conversation_history()` / `token_stats()` / `tool_calls()` 三个视图与
 `events_of_type()`，零读者（只有自己的测试在读）且各自与一份现役实现重复，已随零读者清理删除。
+
+> ⚠️ 这里从三个变四个不是"多加一份视图"，是把**一份视图的两个读者**拆开命名：
+> 作者撤回过的那几轮，给人看的那份要留着、喂模型的那份要剔掉。
+> 用布尔形参而不是两个名字，等于让"忘了传"变成一个静默的错。
+> 判据（"什么算一条对话"）只在 `_chat_events()` 一处，两侧共用。
+> 见 `data-sources.md` §六「同一份流的两个读者」。
 
 此外 `fork(new_session_id, boundary_seq)`（L619）实现会话分叉，
 `seed_info()`（L690）区分父历史与子工作，`repair_interrupted_events()`（L710）修复进程崩溃留下的

@@ -344,8 +344,15 @@ harness 明说"无步数上限，因此没有步数进度条"，唯一百分比�
           ★ 零折叠逻辑：不算 round、不猜 lastReply、不拆 called_tools、不解析模型散文
 ```
 
-`conversation()` **保持不变**：它只读 `user/message`/`assistant/message`（`event_log.py`
+`conversation()` 只读 `user/message`/`assistant/message`（`event_log.py`
 的派生视图那一段），新增的过程事件类型天然不进模型上下文。这是本方案不触碰模型行为的结构保证。
+
+> **v1.6 补一句**：这条保证被撤回功能用了两次，方向相反。作废一轮的对话**没有**新增
+> 一类要进上下文的事件，而是给这份视图加了一个**并列的读者**：
+> `conversation()`（展示侧，原样）与 `context_messages()`（模型侧，按 `turn_spans()`
+> 的 seq 区间剔掉被撤的那几轮）。判据仍只有"哪两类事件算一条对话"这一条，收在
+> `_chat_events()` 一处；两侧差的只有"剔不剔"，而那是**读者**的属性。
+> 见 `data-sources.md` §六「同一份流的两个读者」。
 
 ---
 
@@ -397,6 +404,14 @@ subagent/spawn  {turn, step, call_id, child_session_id, delegation_depth}
                                           形状特殊：它**不产生节点**，只按 call_id 往已有
                                           那一格挂 `delegation` 指针（挂不上报诊断）。
                                           刻意不带子的结局/步数/账 —— 见 §8 的三处差别。
+turn/voided     {turn, reason}            ← ✅ v1.6（R7 第三层）。作者把某一轮**作废**了
+                                          （今天唯一产地是「整体撤回这次任务」）。
+                                          它与上面四种不同：**不改这一轮的任何内容**，
+                                          只改"哪些轮次还该进入模型的上下文"。
+                                          投影据此给那一格补 `voided=true`（画成已撤回、
+                                          一个字不藏），`context_messages()` 据它按 seq
+                                          区间剔除。指向不存在轮号时不造空轮，
+                                          报 `void_without_a_turn` 诊断。
 ```
 
 **kind 记"这件事是什么"，不记"听起来多严重"**（写实现时把设计初稿的

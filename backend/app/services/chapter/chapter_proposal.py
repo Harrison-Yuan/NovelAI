@@ -7,9 +7,14 @@ write_file / edit_file 原本直接改磁盘：改完磁盘上只有一份真相
 "同意"这个动作根本不存在，"回退"只能反向覆写一遍。要做出逐行对比、可同意可回退的
 审阅体验，唯一的办法是**把写入本身推迟**：AI 产出提案，用户决策之前磁盘基线一字不动。
 
-只存一样事实
-------------
-hunks  段落级的 {old, new} 对 —— "AI 想改哪里、改成什么"
+存下来的只有两样
+----------------
+hunks        段落级的 {old, new} 对 —— "AI 想改哪里、改成什么"（文件名 `prop_` 前缀）
+rejected_at  作者点"不要"的时刻 —— 同一份形状的另一档下落（`rej_` 前缀）
+
+除这两样之外的一切都是派生值，读时现算。第二样是后加的，加它的理由写在本模块
+"拒绝"那一节的开头：**没有承载物，"回告"就无从回告** —— 一条不落盘的点击，
+与"根本没提过"在磁盘上完全同形。
 
 一份提案还能不能要，问的是"这些 {old,new} 还在这份正文上定位得上"（is_applicable），
 因此不需要另存一份"产生时的整章指纹"。这个字段存在过，而它的用法是错的，值得留在这里：
@@ -45,6 +50,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 import uuid
@@ -69,6 +75,19 @@ MAX_PENDING_PER_CHAPTER = 20
 # 更新追踪账本、质量护栏），否则模型会以为自己已经改好了磁盘上的正文。
 # 与 agent_node 既有的 `startswith("错误:")` 同一类字符串契约，故只定义一次。
 PROPOSAL_MARKER = "📝 提案待审"
+
+# 目录里两类文件的命名。**待审的一律 `prop_` 开头、被拒的一律 `rej_` 开头**，
+# 所有计数与列举都按这两个前缀过滤 —— 用前缀而不是用子目录，是为了让"某一章的全部
+# 提案记录"仍然是一个目录一件事（删章清理、按章统计都不用两处跑）。
+PENDING_PREFIX = "prop_"
+REJECTED_PREFIX = "rej_"
+_PENDING_GLOB = f"{PENDING_PREFIX}*.json"
+_REJECTED_GLOB = f"{REJECTED_PREFIX}*.json"
+
+# 每章最多留几条被拒记录。超了从最旧开始丢 —— 这是**提示台账**不是审计日志：
+# 它唯一的用途是告诉模型"这一处作者刚说过不要"，那个价值随正文变动而自然消失
+# （判据见 `rejected_review_note`），所以不需要无限留。
+MAX_REJECTED_PER_CHAPTER = 20
 
 _WS = re.compile(r"\s+")
 
@@ -142,13 +161,34 @@ class Hunk:
 
 @dataclass(frozen=True)
 class Proposal:
-    """一份待审的章节改动。"""
+    """一份待审的章节改动。
+
+    `session_id` / `turn_seq` 是**产生它时**那次 AI 任务的归属（哪条会话的第几轮）。
+    为什么必须由提案来携带，而不是等采纳时现读：采纳是**作者的 HTTP 动作**，
+    那一刻根本不在任何轮次之内（`POST /chapter/proposals/apply` 里没有 RunContext）。
+    所以归属只能在工具调用内创建提案的那一刻盖上去，一路带到落盘 ——
+    见 `save_version` 的 `turn_seq` 与 `project.py` 的采纳端点。
+
+    两者都可以是 None：非 Agent 运行内产生的提案（目前没有这种入口）就没有归属。
+    None 是真话，不要折成 0 —— 那等于把"不知道谁改的"伪装成"第 0 轮改的"。
+    """
 
     id: str
     chapter_no: int
     hunks: Tuple[Hunk, ...]
     source_tool: str
     created_at: float
+    session_id: Optional[str] = None
+    turn_seq: Optional[int] = None
+    #: 作者点"不要"的时刻。**只有被拒的记录才有这个键**，待审的永远没有 ——
+    #: 同一份数据两种下落，用同一份形状承载（读出来落在哪一档由文件名前缀决定，
+    #: 见 `PENDING_PREFIX` / `REJECTED_PREFIX`）。少了这个字段，"拒绝"就只剩
+    #: 一次 logger.info，下一轮模型重读那一章时与"我根本没提过"完全不可区分。
+    rejected_at: Optional[float] = None
+
+    @property
+    def is_rejected(self) -> bool:
+        return self.rejected_at is not None
 
     @property
     def chapter_id(self) -> str:
@@ -161,17 +201,39 @@ class Proposal:
             "hunks": [h.to_dict() for h in self.hunks],
             "source_tool": self.source_tool,
             "created_at": self.created_at,
+            # 只在有值时写键（与版本快照的 pinned 同一手法）：
+            # 每份提案都挂一对 null 是纯噪声，而且老提案文件无需迁移
+            **(
+                {"session_id": self.session_id}
+                if self.session_id is not None
+                else {}
+            ),
+            **(
+                {"turn_seq": self.turn_seq}
+                if self.turn_seq is not None
+                else {}
+            ),
+            **(
+                {"rejected_at": self.rejected_at}
+                if self.rejected_at is not None
+                else {}
+            ),
         }
 
     @staticmethod
     def from_dict(raw: dict) -> "Proposal":
         hunks = tuple(Hunk.from_dict(h) for h in raw.get("hunks") or [])
+        turn_seq = raw.get("turn_seq")
+        rejected_at = raw.get("rejected_at")
         return Proposal(
             id=str(raw["id"]),
             chapter_no=int(raw["chapter_no"]),
             hunks=hunks,
             source_tool=str(raw.get("source_tool") or ""),
             created_at=float(raw.get("created_at") or 0),
+            session_id=(str(raw["session_id"]) if raw.get("session_id") else None),
+            turn_seq=(int(turn_seq) if isinstance(turn_seq, int) and not isinstance(turn_seq, bool) else None),
+            rejected_at=(float(rejected_at) if rejected_at else None),
         )
 
 
@@ -423,6 +485,9 @@ class ChapterProposalStore:
     def _proposal_path(self, chapter_id: str, proposal_id: str) -> Path:
         return self._chapter_dir(chapter_id) / f"{proposal_id}.json"
 
+    def _rejection_path(self, chapter_id: str, record_id: str) -> Path:
+        return self._chapter_dir(chapter_id) / f"{REJECTED_PREFIX}{record_id}.json"
+
     # ── 写 ──
 
     def create(
@@ -431,11 +496,17 @@ class ChapterProposalStore:
         old_body: str,
         new_body: str,
         source_tool: str = "",
+        session_id: Optional[str] = None,
+        turn_seq: Optional[int] = None,
     ) -> Optional[Proposal]:
         """登记一份提案；无实质差异或重复提交时返回 None。
 
         重复提交必须收敛成一份：模型会在"自检→修复→再自检"的循环里把同一处改动
         再提一遍，每次生成新提案就让待审项越堆越长，用户分不清哪条是最新的。
+
+        `session_id` / `turn_seq` 由**调用方**（工具层，那里还在轮次之内）传进来。
+        本模块不去现读：存储层伸手进 Agent 运行上下文，等于让一份数据的归属
+        取决于"读的时候谁在跑"，而不是"写的时候是谁干的"。
         """
         chapter_id = format_id(chapter_no)
         # 先摘掉落不了地的，再查额度：顺序反了的话，积压的废改动会把新改动挡在门外。
@@ -469,6 +540,8 @@ class ChapterProposalStore:
             hunks=tuple(hunks),
             source_tool=source_tool,
             created_at=time.time(),
+            session_id=session_id,
+            turn_seq=turn_seq,
         )
         path = self._proposal_path(chapter_id, proposal.id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -493,6 +566,157 @@ class ChapterProposalStore:
             return False
         path.unlink()
         return True
+
+    def purge_chapter(self, chapter_no: int) -> bool:
+        """连根删掉某一章的提案目录（待审的与被拒的记录一起）。
+
+        为什么要有：`delete` 只删一份提案，而**删章**之后这一章再没有任何入口能被
+        打开 —— 目录留在盘上就是"再也无人可处理的待审计数"（角标挂着、点进去是空的）。
+        编号永不复用，所以这里不存在"以后还会回来的章"这种顾虑。
+
+        由 `ChapterStore.delete` 调用（那条路是唯一允许改 chapters/ 的地方），
+        不是由 HTTP 端点各自记得补一步 —— 漏一处的后果不是报错，是永久残留一条假账。
+        """
+        chapter_dir = self._chapter_dir(format_id(chapter_no))
+        if not chapter_dir.is_dir():
+            return False
+        shutil.rmtree(chapter_dir, ignore_errors=True)
+        return not chapter_dir.exists()
+
+    # ── 拒绝：把"作者说不要"变成一条留得下来的事实 ──
+    #
+    # 原先的拒绝就是 `path.unlink()`，事实当场蒸发：模型下一轮重读那一章，看到的是
+    # 磁盘原文 + 零提示，与"我根本没提过"完全不可区分，于是原地重提同一处。
+    # 作者拒、AI 再提、作者再拒 —— 这就是 R3。留一份 `rej_` 记录是唯一能对称补上
+    # 读侧注解的前提（见 `rejected_review_note`）。
+    # 注意**不拦重提**：作者随时可以改主意，替他挡掉同一处等于剥夺他反悔的能力，
+    # 那是拿"少一次打扰"去换"系统替作者做主"，方向错的。留痕 + 告知就够。
+
+    def record_rejection(self, proposal: Proposal, reason: str = "") -> Optional[Proposal]:
+        """把一份（或一份里的几处）改动归档成被拒记录，返回那条记录。
+
+        调用方负责随后删掉待审文件 —— 分两步是有原因的：`drop-hunk` 只拒一处，
+        需要"记这一处 + 改写剩下的仍待审"，硬合成一个"拒绝"方法就得为它单独再开参数。
+        """
+        if not proposal.hunks:
+            return None
+        record = Proposal(
+            id=proposal.id,
+            chapter_no=proposal.chapter_no,
+            hunks=proposal.hunks,
+            source_tool=proposal.source_tool,
+            created_at=proposal.created_at,
+            session_id=proposal.session_id,
+            turn_seq=proposal.turn_seq,
+            rejected_at=time.time(),
+        )
+        path = self._rejection_path(format_id(proposal.chapter_no), f"{proposal.id}_{reason}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._atomic_write(path, json.dumps(record.to_dict(), ensure_ascii=False, indent=2))
+        self._trim_rejected(proposal.chapter_no)
+        return record
+
+    def list_rejected(self, chapter_no: int) -> List[Proposal]:
+        """某一章的被拒记录，按拒绝时刻升序。"""
+        chapter_dir = self._chapter_dir(format_id(chapter_no))
+        if not chapter_dir.exists():
+            return []
+        out: List[Proposal] = []
+        for path in sorted(chapter_dir.glob(_REJECTED_GLOB)):
+            try:
+                out.append(Proposal.from_dict(json.loads(path.read_text(encoding="utf-8"))))
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                logger.warning(f"⚠️ 被拒记录损坏，跳过: {path.name}, {e}")
+        out.sort(key=lambda p: (p.rejected_at or 0.0, p.id))
+        return out
+
+    def rejected_hunk_ids(self, chapter_no: int) -> Dict[str, float]:
+        """`{hunk_id: 被拒时刻}` —— 给闸门判"这一处是不是刚被拒过的同一处"。
+
+        hunk 的身份由内容派生（见 `Hunk.id`），所以"同一处"在这里是**逐字相同**的改动，
+        不会把"改法不同但碰同一段"误判成重提。
+        """
+        out: Dict[str, float] = {}
+        for record in self.list_rejected(chapter_no):
+            for hunk in record.hunks:
+                # 同一处被拒多次以**最近一次**为准：那才是模型该当回事的时间
+                out[hunk.id] = max(out.get(hunk.id, 0.0), record.rejected_at or 0.0)
+        return out
+
+    def _trim_rejected(self, chapter_no: int) -> None:
+        """每章只留最近 `MAX_REJECTED_PER_CHAPTER` 条被拒记录，超了从最旧丢。"""
+        records = self.list_rejected(chapter_no)
+        excess = len(records) - MAX_REJECTED_PER_CHAPTER
+        if excess <= 0:
+            return
+        chapter_dir = self._chapter_dir(format_id(chapter_no))
+        for record in records[:excess]:
+            for path in chapter_dir.glob(f"{REJECTED_PREFIX}{record.id}_*.json"):
+                path.unlink(missing_ok=True)
+
+    def reject(
+        self,
+        chapter_no: int,
+        proposal_id: str,
+        hunk_ids: Optional[Sequence[str]] = None,
+    ) -> Tuple[int, int]:
+        """作者说"不要"。返回 (记下的处数, 该章剩余的待审份数)。
+
+        与 `delete` 的区别就是这个动作的**全部**意义：`delete` 是"这条请求不存在了"
+        （失效回收用它），`reject` 是"作者看过并且拒绝了"（必须留痕）。
+        少了留痕，拒绝与从未提交过在磁盘上完全同形，模型下一轮必然重提。
+
+        不硬拦重提，也**不静默摘掉其余各处**：只拒一处时剩下的照旧待审，
+        那正是 `replace_hunks` 一直管的规矩。
+        """
+        proposal = self.get(chapter_no, proposal_id)
+        if proposal is None:
+            return 0, len(self.list_pending(chapter_no))
+
+        if hunk_ids is None:
+            rejected, kept = list(proposal.hunks), []
+        else:
+            wanted = set(hunk_ids)
+            rejected = [h for h in proposal.hunks if h.id in wanted]
+            kept = [h for h in proposal.hunks if h.id not in wanted]
+        if not rejected:
+            return 0, len(self.list_pending(chapter_no))
+
+        self.record_rejection(
+            Proposal(
+                id=proposal.id,
+                chapter_no=proposal.chapter_no,
+                hunks=tuple(rejected),
+                source_tool=proposal.source_tool,
+                created_at=proposal.created_at,
+                session_id=proposal.session_id,
+                turn_seq=proposal.turn_seq,
+            ),
+            reason="all" if not kept else "+".join(h.id for h in rejected),
+        )
+        if kept:
+            self.replace_hunks(proposal, kept)
+        else:
+            self.delete(chapter_no, proposal.id)
+        return len(rejected), len(self.list_pending(chapter_no))
+
+    def reject_all(self, chapter_no: int) -> Tuple[int, int]:
+        """拒掉某一章当前挂着的**全部**待审提案。返回 (记下的处数, 原本几份提案)。
+
+        为什么单独一个方法，而不是让调用方 `for p in list_pending(): reject(...)`：
+        notice 是**按章**发的，逐份循环会把"这一章作者全不要了"发成 N 条几乎一样的话，
+        正好灌满下一轮的注入额度（`MAX_INJECT`）。留痕与计数也同理 —— 一件事的三种范围
+        （一处 / 一份 / 一章）必须共用同一段收尾，各写一遍迟早各说一套。
+
+        与按任务丢弃（`change_task.discard_task_proposals`）的分别是射程：
+        这里数的是**这一章的所有**待审项，不看归属；那里只动打了这个标的。
+        """
+        proposals = self.list_pending(chapter_no)
+        rejected = 0
+        for proposal in proposals:
+            n, _left = self.reject(chapter_no, proposal.id)
+            rejected += n
+        return rejected, len(proposals)
 
     def prune_unapplicable(self, chapter_no: int, current_body: str) -> Tuple[int, int]:
         """把落不了地的改动从盘上摘掉，返回 (整份删掉的份数, 摘掉的处数)。
@@ -531,6 +755,10 @@ class ChapterProposalStore:
             hunks=tuple(hunks),
             source_tool=proposal.source_tool,
             created_at=proposal.created_at,
+            # 归属必须跟着改写后的那一份走。漏传 = 每次回收失效改动都会悄悄洗掉一次任务的痕迹，
+            # 而洗掉的后果不是报错，是那份改动从此无法整体撤回（律二）。
+            session_id=proposal.session_id,
+            turn_seq=proposal.turn_seq,
         )
         self._atomic_write(path, json.dumps(kept.to_dict(), ensure_ascii=False, indent=2))
         return kept
@@ -557,7 +785,7 @@ class ChapterProposalStore:
         if not chapter_dir.exists():
             return []
         out: List[Proposal] = []
-        for path in sorted(chapter_dir.glob("prop_*.json")):
+        for path in sorted(chapter_dir.glob(_PENDING_GLOB)):
             try:
                 out.append(Proposal.from_dict(json.loads(path.read_text(encoding="utf-8"))))
             except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
@@ -565,8 +793,38 @@ class ChapterProposalStore:
         out.sort(key=lambda p: (p.created_at, p.id))
         return out
 
+    def list_all_pending(self) -> List[Proposal]:
+        """全项目所有待审提案（按章目录遍历，不按章节列表遍历）。
+
+        为什么单独一个入口：**被删掉的章也可能还压着提案**。跨章撤回要能看见它们才能
+        一并清掉；若实现成 `for e in index.entries(): list_pending(e.chapter_no)`，
+        那些提案就成了谁也数不清、谁也删不掉的幽灵角标。
+        代价是拿不到标题，由调用方按 chapter_no 现查。
+        """
+        root = self._root()
+        if not root.exists():
+            return []
+        out: List[Proposal] = []
+        for chapter_dir in sorted(root.iterdir()):
+            if not chapter_dir.is_dir() or parse_id(chapter_dir.name) is None:
+                continue
+            for path in sorted(chapter_dir.glob(_PENDING_GLOB)):
+                try:
+                    out.append(Proposal.from_dict(json.loads(path.read_text(encoding="utf-8"))))
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                    logger.warning(f"⚠️ 提案文件损坏，跳过: {path.name}, {e}")
+        out.sort(key=lambda p: (p.chapter_no, p.created_at, p.id))
+        return out
+
     def count_pending_by_chapter(self) -> Dict[str, int]:
-        """全项目各章待审提案数（章节列表挂角标用）。"""
+        """全项目各章待审提案数（章节列表挂角标、全书总览用）。
+
+        数的是**盘上真实存在的记录**，不掺任何"这一章还在不在"的过滤。曾经加过一道
+        按索引的过滤来消幽灵计数，那是错的方向：章文件只是临时读不到（stat 失败、
+        外部编辑器正写着）也会让角标凭空消失 —— 为了修一个少见的脏数据，
+        换来一个"作者的待审改动看不见"的新故障。幽灵计数的正解在写入侧：
+        删章时连带清目录（`ChapterStore.delete` → `purge_chapter`）。
+        """
         root = self._root()
         if not root.exists():
             return {}
@@ -574,7 +832,7 @@ class ChapterProposalStore:
         for chapter_dir in sorted(root.iterdir()):
             if not chapter_dir.is_dir() or parse_id(chapter_dir.name) is None:
                 continue
-            n = len(list(chapter_dir.glob("prop_*.json")))
+            n = len(list(chapter_dir.glob(_PENDING_GLOB)))
             if n:
                 counts[chapter_dir.name] = n
         return counts
@@ -603,6 +861,41 @@ class ChapterProposalStore:
 ## 换了一个更隐蔽的错：它会以为自己已经改好、并据此往下写，而作者随后点了"放弃"。那时
 ## 第三章那处钩子从未存在，第四章却已有三句话在承接它 —— 从"浪费一次工具调用"升级成
 ## "作品里的一处实际矛盾"，而且模型毫无线索，因为它"核对过"。
+
+
+def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
+    """把"作者拒了几处"broadcast 一条 notice 出去 —— 回告模型的第二条路。
+
+    为什么两条路都要：`rejected_review_note` 说的是**这一章**的状态（得去读那一章才看得见），
+    notice 说的是**下一轮**的开场白（模型没去读也照样知道）。R3 那个循环里最贵的一步
+    恰恰是"模型以为自己没提过"，堵一处不堵另一处都还会转下去。
+
+    失败只告警不抛：作者那一下点击已经生效了（提案确实摘掉了），回告没送出去不该让
+    整端点回 500 —— 但也不能不说，那又是一处静默。
+    """
+    if count <= 0:
+        return
+    try:
+        from app.langgraph_agent.notices import append_notice
+        from app.services.chapter.chapter_index import ChapterIndex
+
+        # 路径必须是**真存在的那个文件名**：notice 里的 path 是模型会拿去 read_file 的
+        # 字符串，给一个 `chapters/chapter_00001` 这种拼出来的名字，它照读必然读不到，
+        # 于是"被拒了"这条信息会被它归进"这些通知不可信"那一堆。
+        entry = ChapterIndex(Path(project_path)).by_no(chapter_no)
+        relpath = (
+            str(entry.path.relative_to(project_path))
+            if entry
+            else f"第{chapter_no}章（文件已不在盘上）"
+        )
+        append_notice(
+            project_path,
+            op="rejected",
+            relpath=relpath,
+            summary=f"作者拒绝了 {count} 处待审改动。不要再提同一处改动。",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"⚠️ 拒绝回告投递失败（不影响本次拒绝）: 第{chapter_no}章 ({e})")
 
 
 def pending_review_summary(
@@ -658,6 +951,45 @@ def pending_review_note(
         "**尚未生效**，你看到的仍是磁盘原文。这不是「没写进去」，别再提交同一处改动。"
     )
     return note
+
+
+def rejected_review_note(
+    project_path: Path, chapter_no: Optional[int], current_file: str
+) -> str:
+    """这一章有几处改动作者已经说过不要 —— 附在"读这一章"的工具结果后面。
+
+    与 `pending_review_note` 对称，补的是 R3 那个洞：闸门扣住了写，拒绝却只留一行日志。
+    模型重读那一章时，"我刚提的被拒了"和"我根本没提过"在磁盘上长得一模一样，
+    于是它原地重提，作者原地再拒。
+
+    判据沿用"这一处还落不落得了地"（`applicable_hunks`）：**原话还在正文里才算一笔账**。
+    作者后来自己把那段重写掉、或干脆照着被拒的方向改了，那条拒绝就随之失效 ——
+    继续 nag 一句已经不存在的事实，只会把模型的注意力往错方向带。
+    这条判据同时让台账自动过期，不需要另设 TTL。
+
+    数的是**去重之后的处数**（按 `Hunk.id`）：同一处被拒两遍就是台账上的两条记录，
+    但盘上仍然只有一处别重提。而"重提→再拒"恰恰是本模块要打断的那个循环，
+    若按记录行数报数，最该说准的时候它说得最离谱。
+
+    只报处数、不报内容：被拒的措辞是 AI 写的、作者明确不要的东西，
+    把它原样送回上下文等于再递一次。
+    """
+    if chapter_no is None:
+        return ""
+    records = ChapterProposalStore(Path(project_path)).list_rejected(chapter_no)
+    if not records:
+        return ""
+
+    body = body_of(current_file or "")
+    live = len({h.id for r in records for h in applicable_hunks(r, body)})
+    if not live:
+        return ""
+
+    return (
+        f"\n\n⛔ 这一章此前有 {live} 处改动**已被作者拒绝**，而那些原话现在还躺在正文里"
+        "（= 你随时能原样再提一次）。**不要再提同一处**：作者没改主意的话，重提只会让他"
+        "再点一次拒绝。确实认为这个改动必要，就在回答里说明理由并直接问他要不要，别提交。"
+    )
 
 
 def unmerged_review_note(project_path: Path) -> str:

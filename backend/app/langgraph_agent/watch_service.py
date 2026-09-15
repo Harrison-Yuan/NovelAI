@@ -1,10 +1,10 @@
 """ProjectWatcher — 项目目录实时扫描（对齐 DeepSeek Harness skill-filesystem 的轮询兜底）
 
 能力：
-- 后台线程轮询项目关键目录（章节正文 / tracking / 世界观 / 账本），
+- 后台线程轮询项目关键目录（章节正文 / tracking / 世界观），
   检测到增删改 → 变化摘要经 **EventBus 广播 `fs/observed`**（可插拔，第三方可挂监听器）
 - 默认消费者（注册于 EventBus）：
-  · 章节变化 → story_state.schedule_auto_update（自动记账，复用既有 L1 链路）
+  · 章节变化 → story_state.schedule_auto_update（刷新那一章的 L1；账本/图谱是投影，跟着对）
   · 全部变化 → notices.append_notice（注入 agent 下一轮上下文）
 
 零外部依赖：采用轮询而非 watchfiles（chokidar 等价物需安装，且网络受限环境不可用），
@@ -29,12 +29,13 @@ EVENT_FS_OBSERVED = "fs/observed"
 # 轮询间隔（秒）
 POLL_INTERVAL = 2.0
 
-# 监听根（相对项目根）：章节正文 / 追踪 / 世界观 / 账本
+# 监听根（相对项目根）：章节正文 / 追踪 / 世界观
+# 曾经还有一条 `.novelai/state/story_state.json`：账本改成 L1 的投影之后盘上
+# 没有这份文件了，留着它只是让每轮 `_snapshot` 白做一次 exists() 判断
 _WATCH_ROOTS: List[Tuple[str, str]] = [
     ("chapters", "dir"),
     (".novelai/tracking", "dir"),
     (".novelai/world_bible", "dir"),
-    (".novelai/state/story_state.json", "file"),
 ]
 
 # 忽略的文件（内部索引/二进制，变化无感知价值）。
@@ -191,7 +192,7 @@ def is_watching() -> bool:
 
 
 async def _on_fs_observed_bookkeep(project: str, changes: list) -> None:
-    """章节变化 → 自动记账（复用既有 schedule_auto_update，L1 一次提取多处消费）"""
+    """章节变化 → 刷新那一章的 L1（复用既有 schedule_auto_update 链路）"""
     from app.services.chapter.chapter_identity import chapter_no_from_path
 
     for c in changes:
@@ -210,7 +211,7 @@ async def _on_fs_observed_bookkeep(project: str, changes: list) -> None:
 
             schedule_auto_update(Path(project), chapter_no, content)
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"⚠️ 章节自动记账调度失败: {e}")
+            logger.warning(f"⚠️ 章节索引刷新调度失败: {e}")
 
 
 async def _on_fs_observed_notice(project: str, changes: list) -> None:

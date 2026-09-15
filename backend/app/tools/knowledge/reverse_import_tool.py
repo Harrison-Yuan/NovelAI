@@ -52,27 +52,33 @@ async def _read_l1_data(project_path: Path, chapter_id: str) -> Optional[Dict]:
 
 
 async def _build_story_state(project_path: Path, all_l1_data: List[Dict]) -> str:
-    """从所有 L1 数据批量组装账本（角色/伏笔单一事实源），再渲染追踪文件
+    """把这一批 L1 折算成账本，并渲染追踪文件
 
-    复用自动记账链路：updates_from_l1 → merge_updates → render_from_state，
-    保证与日常写作后的账本/追踪文件完全同构（一处提取，多处消费，无独立重建）。
+    账本是 L1 的投影，不需要"并入"：L1 写完了，`compute_state` 现算就是对的
+    （见 ``novel_services/data/story_state.py`` 文件头）。这里只剩两件事 ——
+    算一次拿计数、渲染那几个作者会直接看的 md。
+
+    以前它逐章 `merge_updates`，于是"重跑一次逆向导入"会把整条时间线记两遍
+    （timeline 是无条件 append）。投影版重跑多少次都是同一本账。
     """
     from app.novel_services.data.story_state import (
-        updates_from_l1, merge_updates, load_state,
+        fold_updates, updates_from_l1, get_state, to_chapter_no,
     )
     from app.services.character_state_service import CharacterStateService
 
-    total = {"added": 0, "updated": 0, "removed": 0, "events": 0, "foreshadowing": 0}
+    units = []
     for ch_data in all_l1_data:
-        updates = updates_from_l1(ch_data)
-        stats = merge_updates(project_path, ch_data["chapter_no"], updates)
-        for k in total:
-            total[k] += stats.get(k, 0)
+        chapter_no = to_chapter_no(ch_data.get("chapter_no"))
+        if chapter_no is None:
+            continue
+        units.append((chapter_no, updates_from_l1(ch_data)))
 
-    CharacterStateService(project_path).render_from_state(load_state(project_path))
+    state = fold_updates(units)
+    CharacterStateService(project_path).render_from_state(get_state(project_path))
     return (
-        f"+{total['added']} 实体 / {total['updated']} 更新 / "
-        f"{total['events']} 事件 / {total['foreshadowing']} 伏笔 已并入账本并渲染"
+        f"账本由 {len(state['computed_from_chapters'])} 章索引现算："
+        f"{len(state['characters'])} 角色 / {len(state['timeline'])} 事件 / "
+        f"{len(state['foreshadowing'])} 伏笔，并已渲染追踪文件"
     )
 
 

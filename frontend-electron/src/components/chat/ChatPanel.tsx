@@ -4,6 +4,7 @@ import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
 import { Button } from '@/components/ui/button'
 import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
+import { TaskChangeCard } from './TaskChangeCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { JobsStrip } from './JobsStrip'
 import { getChatSessions, chatApi } from '@/api/chat.api'
@@ -64,6 +65,7 @@ export function ChatPanel() {
     cancel: cancelStream,
     open,
     reset: resetStream,
+    hydrate,
   } = useChatStream({
     onError: (error) => {
       console.error('Chat error:', error)
@@ -386,7 +388,14 @@ export function ChatPanel() {
             {/* 一轮 = 作者那句话 + Agent 干过的一切。二者来自同一份投影，
                 所以刷新前后是同一个形状，不需要这里再拼一次。 */}
             {turns.map((turn) => (
-              <div key={turn.turn} className="space-y-2">
+              <div key={turn.turn} className={cn('space-y-2', turn.voided && 'opacity-[0.72]')}>
+                {/* 作废的一轮：留在原处、画成已撤回。措辞必须同时压住两种误读 ——
+                    作者以为记录被删了（其实一字未少），或以为 AI 还记得（其实已经不记得了）。 */}
+                {turn.voided && (
+                  <div className="px-4 text-[11px] text-ink-tertiary">
+                    这一轮已被撤回 —— 记录还在这里，但 AI 不再记得它
+                  </div>
+                )}
                 {turn.user_text && (
                   <div className="flex items-center justify-end gap-2 px-4">
                     {/* 只有真正结束的一轮才给这个动作：还在跑的那一轮没有"之后" */}
@@ -405,7 +414,14 @@ export function ChatPanel() {
                         从这里继续
                       </button>
                     )}
-                    <div className="max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user">
+                    <div
+                      className={cn(
+                        'max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user',
+                        // 划线只划作者那一问：Agent 的过程格里划线会盖掉工具结果，
+                        // 而"这一轮被撤了"上面那行已经说过一次了，不必逐格重复
+                        turn.voided && 'line-through decoration-2'
+                      )}
+                    >
                       <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
                         {turn.user_text}
                       </div>
@@ -418,6 +434,14 @@ export function ChatPanel() {
                   onOpenSession={handleSessionChange}
                   childView={childView}
                   loadChild={loadChild}
+                />
+                {/* 任务改动卡：这一轮 AI 动过稿才出现。轮号只在会话内有意义，
+                    所以会话 id 必须一路传准 —— 传错等于退掉别人会话的同一轮。 */}
+                <TaskChangeCard
+                  sessionId={currentSessionId ?? ''}
+                  turn={turn}
+                  settled={!isStreaming && SETTLED.has(turn.status ?? '')}
+                  hydrate={hydrate}
                 />
               </div>
             ))}

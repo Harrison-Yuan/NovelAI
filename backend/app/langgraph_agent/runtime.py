@@ -11,7 +11,8 @@ AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 与 LangGraph 等价的保证：
   ✅ 流式：SSE 队列在 agent_node 执行期间实时推送
   ✅ 多轮上下文：会话事件流（.novelai/agent/events/{session_id}.jsonl）
-     是唯一持久化事实源，恢复读 `SessionEventLog.conversation()`
+     是唯一持久化事实源，恢复读 `SessionEventLog.context_messages()`
+     （**不是** `conversation()` —— 那份是给人看的，不剔作者撤回的轮次）
   ✅ Token 统计：结束时推送
   ✅ 并发控制：单 session 单执行，多 session 隔离
 
@@ -21,7 +22,7 @@ AgentRuntime — 替代 LangGraph StateGraph + astream_events + interrupt
 
 🔥 架构变更：SqliteCheckpointer 已退役（supervisor 遗产）。
 跨轮上下文由会话事件流承载 —— user/message 由 ws_agent 写、assistant/message 由
-agent_node 写，读取方是 `SessionEventLog.conversation()`；不再保存全量 AgentState 快照。
+agent_node 写，读取方是 `SessionEventLog.context_messages()`；不再保存全量 AgentState 快照。
 """
 
 from __future__ import annotations
@@ -114,19 +115,19 @@ class AgentRuntime:
             # ── 🔥 跨轮上下文恢复：从事件流（唯一事实源）──
             # user/message 由 ws_agent 写入，assistant/message 由 agent_node 写入。
             # 末尾的当前轮 user 消息会在本轮由 agent_node 重新追加，此处剔除避免重复。
+            #
+            # 取的是 `context_messages()` 而不是 `conversation()`：前者已经把作者
+            # 撤回的那些轮次剔掉了（"撤销 = 让模型忘掉内容"），后者是给人看的完整版。
+            # 这里原本自己写了一份"只留 user/assistant、丢空正文"的过滤 —— 那是第二份
+            # "什么算一条对话"，与 conversation() 的取事件条件是同一件事，迟早长出差异。
+            # 规则收进 `context_messages()` 一处，runtime 只做它自己那件事：
+            # 剔掉本轮那句会由 agent_node 重新追加的 user。
             try:
                 from app.services.project.project_context import project_context as _pc
-                history_data = _pc.get_chat_history(session_id)
-                history_messages = history_data.get("messages", [])
-                history_chain: List[Dict[str, Any]] = []
-                for m in history_messages:
-                    role = m.get("role")
-                    if role not in ("user", "assistant"):
-                        continue
-                    content = (m.get("content") or "").strip()
-                    if not content:
-                        continue
-                    history_chain.append({"role": role, "content": content})
+                history_chain: List[Dict[str, Any]] = [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in _pc.get_context_messages(session_id)
+                ]
                 # 剔除末尾当前轮的 user 消息（chat 端点已提前保存，本轮会重新追加）
                 while history_chain and history_chain[-1].get("role") == "user":
                     history_chain.pop()

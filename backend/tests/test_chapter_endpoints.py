@@ -134,10 +134,11 @@ def test_save_does_not_swallow_title(project):
 
 
 def test_save_schedules_bookkeeping_with_chapter_no(project, monkeypatch):
-    """保存正文必须调度自动记账——它是 L1 提取与圣经候选的唯一自动入口。
+    """保存正文必须调度一次 L1 刷新——它是索引与圣经候选的唯一自动入口。
 
     以前这条链只挂在 agent 写文件和 watcher 轮询上：作者自己 ⌘S 保存，
-    账本、L1、圣经候选一个都不更新，"角色为什么没长出来"无从解释。
+    索引、账本、圣经候选一个都不更新，"角色为什么没长出来"无从解释。
+    账本自己是投影，索引跟上了它就是新的，这里没有单独的"记账"要调度。
     """
     from app.novel_services.data import story_state
 

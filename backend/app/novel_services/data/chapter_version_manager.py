@@ -33,6 +33,15 @@ logger = get_logger(__name__)
 # 编辑器自己产出的两种快照：作者敲键盘（3 秒防抖落盘）与 ⌘S 手动保存。
 _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 
+# 需要跨模块比对的两个来源值，登记在这里是因为**这里就是 source 的注册表**
+# （见 save_version 的 docstring 那份清单）。它们被别处读：
+#   created        `change_task` 靠它区分"删掉整章"还是"恢复这一版" —— 两种语义相反，
+#                  字面量各写一份、改了一处，新章就会静默地退不掉
+#   pre_rollback   撤回前存的那份保护版；`change_task` 判交叠时要把"留快照但没改正文"
+#                  的几种来源排除掉，用名字来排就得同源
+SOURCE_CREATED = "created"
+SOURCE_PRE_ROLLBACK = "pre_rollback"
+
 
 class PinnedLimitReached(Exception):
     """这一章钉住（定稿）的版本已经到上限。
@@ -111,6 +120,8 @@ class ChapterVersionManager:
         content: str,
         source: str = "",
         pinned: bool = False,
+        session_id: Optional[str] = None,
+        turn_seq: Optional[int] = None,
     ) -> dict:
         """保存当前内容为新版本
 
@@ -122,6 +133,7 @@ class ChapterVersionManager:
 
                   user_edit         编辑器 3 秒防抖自动保存      手改档
                   manual_save       ⌘S 手动保存                  手改档
+                  created           新建这一章时的那一版          里程碑
                   rename            改标题之前那一版              里程碑
                   pre_write_backup  AI 整章重写要覆盖掉的那一版   里程碑
                   pre_edit_backup   AI 局部改写要覆盖掉的那一版   里程碑
@@ -132,10 +144,16 @@ class ChapterVersionManager:
                 留空 = 未知来源，按里程碑处理（宁可多占一个不衰减的名额，也不能让
                 一个新写盘入口的快照被作者的键盘挤掉 —— 见 _tier_of）。
             pinned: 钉住这一版（定稿）。钉住的**不参与任何淘汰**，见 _evict。
+            session_id / turn_seq: 这一版是**哪条会话的第几轮 AI 任务**要覆盖掉的。
+                归属由调用方传入，本模块不现读：作者手动保存不在任何轮次之内，
+                而采纳提案时那次轮次早就结束了 —— 那一刻现读只会读到别人的轮次。
+                两者为 None 表示"没有归属"（作者手改就是这种情况），
+                不许折成 0：那会把"不知道谁改的"伪装成"第 0 轮改的"。
 
         Returns:
             版本信息 dict: {"version": 3, "timestamp": 1707801234, "file": "v003_xxx.md",
-            "source":..., "word_count":...}；pinned 为真时多一个 "pinned": True。
+            "source":..., "word_count":...}；pinned 为真时多一个 "pinned": True，
+            有归属时多 "session_id" / "turn_seq"。
         """
         chapter_dir = self._chapter_dir(chapter_id)
         chapter_dir.mkdir(parents=True, exist_ok=True)
@@ -170,6 +188,12 @@ class ChapterVersionManager:
         # 也让旧 manifest 无需迁移（读侧一律用 meta.get("pinned")）
         if pinned:
             version_info["pinned"] = True
+        # 归属同理：有值才写键。旧 manifest 缺这两个键 = 无归属，
+        # 撤回时会把它当"无法归属到任务的历史改动"如实报出来，而不是猜一个轮次
+        if session_id:
+            version_info["session_id"] = session_id
+        if turn_seq is not None:
+            version_info["turn_seq"] = turn_seq
 
         # 更新 manifest
         existing_versions.append(version_info)
@@ -312,6 +336,24 @@ class ChapterVersionManager:
         """
         manifest = self._load_manifest(chapter_id)
         return manifest.get("versions", [])
+
+    def chapter_ids_with_history(self) -> list:
+        """有版本目录的那些章的 chapter_id（升序）。只数目录，不读任何 manifest。
+
+        给"按任务查改动"这类要遍历历史的读路径用（见 `services/chapter/change_task.py`）：
+        一次任务往往只碰十几章，而按章节列表遍历意味着为了找这十几章，
+        把整本书每一章的正文都解析一遍标题与字数。真源是"哪些章有过历史"，
+        那个答案就写在这些目录名上，不必绕道文件系统之外去猜。
+        """
+        if not self._versions_dir.is_dir():
+            return []
+        from app.services.chapter.chapter_identity import parse_id
+
+        return sorted(
+            path.name
+            for path in self._versions_dir.iterdir()
+            if path.is_dir() and parse_id(path.name) is not None
+        )
     
     def get_version_content(self, chapter_id: str, version: int) -> Optional[str]:
         """读取某版本的完整内容（版本不存在或快照文件缺失 → None）"""

@@ -191,8 +191,9 @@ export function ProposalInlineBar() {
                         这里 —— 拉取时后端已经摘走了，作者手上没有需要清理的东西。 */}
           <button
             disabled={!!busyId}
-            // rejectAll 不吃 reject：单份失败它自己吞掉并继续清，最后 refresh。
-            // 没清掉的那些会以"还在待审"的形式摆在同一条栏上，不需要再弹一次。
+            // 一次请求打完本章节全部待审项（不逐份循环：回告是按章发的）。
+            // 盘上此刻有什么就撤什么，所以那份可能已被别处处理掉的也不必在这儿兜 ——
+            // 失败会抛出来弹一次提示，成功后一律 refresh 摆回真实状态。
             onClick={() => void rejectAll()}
             className="flex h-6 items-center gap-1 rounded border border-line-1 px-2 text-ink-secondary transition-colors hover:bg-surface-3 disabled:opacity-40"
             title={rejectTip}

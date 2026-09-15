@@ -152,6 +152,11 @@ class TurnProcess:
     answer_seq: Optional[int] = None
     answer: str = ""
     status: Optional[str] = None      # turn/end 的 completed / failed / truncated / interrupted
+    # 作者把这一轮撤回了（`turn/voided`）。**这一轮的全部内容照旧呈现**，只是画成已作废：
+    # 撤回的是稿子，不是记忆 —— 作者要能想起自己退掉了什么。
+    # 它同时是"模型不再记得这段"的那个原因，两份事实共用这一个坐标（见 event_log
+    # 的 `context_messages`：剔除用的是 seq 区间，判定用的是同一批 `turn/voided` 事件）。
+    voided: bool = False
     counts: Dict[str, int] = field(default_factory=dict)
     started_ts: str = ""
     ended_ts: str = ""
@@ -185,6 +190,10 @@ class TurnPatch:
     answer: Optional[str] = None
     answer_seq: Optional[int] = None
     status: Optional[str] = None
+    # 只有作废那一条事件会带 True；其余补丁不带这个字段（None = 这格没变）。
+    # 用一个可覆盖的三态而不是 bool 默认值：默认 False 会让每一份普通 patch
+    # 都把已经立起来的作废位擦掉 —— 而撤回发生在这一轮所有事件之后。
+    voided: Optional[bool] = None
     counts: Optional[Dict[str, int]] = None
     started_ts: Optional[str] = None
     ended_ts: Optional[str] = None
@@ -216,6 +225,7 @@ class _Builder:
     answer_seq: Optional[int] = None
     answer: str = ""
     status: Optional[str] = None
+    voided: bool = False
     started_ts: str = ""
     ended_ts: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -537,6 +547,27 @@ class Projector:
                 )
             return None
 
+        if etype == EventType.TURN_VOIDED:
+            # 撤回发生在被撤那一轮的**所有事件之后**（作者可能三天后才点），所以这一条
+            # 只能补记到早已存在的那一格上。指向一个不存在的轮号时**绝不 `_builder(turn)`**
+            # —— 那会长出一张空的"已作废"卡，作者看到的是系统凭空造了一轮对话。
+            b = self._builders.get(turn)
+            if b is None:
+                self._diagnostic(
+                    "void_without_a_turn", seq,
+                    f"第 {turn} 轮在这条会话里不存在，这句作废没有落点",
+                )
+                return TurnPatch(
+                    turn=None, seq=seq if isinstance(seq, int) else 0,
+                    diagnostics=self._new_diagnostics(),
+                )
+            if b.voided:
+                # 连点两次撤回（第一次只退了没交叠的章，第二次带 confirm 再来）是正常流程。
+                # 那一格已经是灰的，不必再发一次变化 —— 但也不能当成事件流缺了一格。
+                return None
+            b.voided = True
+            return self._patch(b, seq, voided=True)
+
         if etype in _SILENT_EVENTS:
             return None
 
@@ -684,6 +715,7 @@ def _finalize(b: _Builder) -> TurnProcess:
         ),
         goal=GoalCard(**b.goal) if b.goal else None,
         answer_seq=b.answer_seq, answer=b.answer, status=b.status,
+        voided=b.voided,
         counts=_counts(b), started_ts=b.started_ts, ended_ts=b.ended_ts,
         metadata=dict(b.metadata),
     )
@@ -706,6 +738,7 @@ def patch_scalar_fields() -> Tuple[str, ...]:
     线上却照样丢数据 —— 于是这份清单成了两边对账的东西（见同名测试）。
     """
     return ("user_text", "goal", "answer", "answer_seq", "status",
+            "voided",
             "counts", "started_ts", "ended_ts", "metadata")
 
 
@@ -750,6 +783,9 @@ def state_to_transcript(state: Dict[str, Any], last_seq: int = 0) -> Transcript:
             answer_seq=t.get("answer_seq"),
             answer=t.get("answer", "") or "",
             status=t.get("status"),
+            # 缺键 = 没被作废。用 bool() 而不是 t.get(...,False)：合并状态里
+            # 这个键只会以 True 出现过，任何别的东西都该按"没作废"处理。
+            voided=bool(t.get("voided")),
             counts=dict(t.get("counts") or {}),
             started_ts=t.get("started_ts", "") or "",
             ended_ts=t.get("ended_ts", "") or "",
@@ -797,6 +833,9 @@ def patch_to_dict(patch: TurnPatch) -> Dict[str, Any]:
         "answer": patch.answer,
         "answer_seq": patch.answer_seq,
         "status": patch.status,
+        # 三态直送：null = 这一格没变，true = 这一轮被作废。没有 false 这个取值，
+        # 前端因此可以只管"来了就覆盖"，不必判断要不要清掉已有的作废位。
+        "voided": patch.voided,
         "counts": patch.counts,
         "started_ts": patch.started_ts,
         "ended_ts": patch.ended_ts,
@@ -828,6 +867,7 @@ def turn_to_dict(t: TurnProcess) -> Dict[str, Any]:
         "answer_seq": t.answer_seq,
         "answer": t.answer,
         "status": t.status,
+        "voided": t.voided,
         "counts": dict(t.counts),
         "started_ts": t.started_ts,
         "ended_ts": t.ended_ts,

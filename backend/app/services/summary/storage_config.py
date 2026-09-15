@@ -250,11 +250,15 @@ class StorageConfig:
     def get_proposals_dir(project_path: Path) -> Path:
         """章节改动提案目录（审阅模式下 AI 改动的暂存处）
 
-        路径：{project_path}/.novelai/proposals/{chapter_id}/prop_xxxx.json
+        路径：{project_path}/.novelai/proposals/{chapter_id}/
+              prop_xxxx.json（待审） / rej_xxxx_yyyy.json（作者已经说过不要）
 
         与 chapter_versions 同一个理由按 chapter_id 分目录：改标题、挪顺序都不会
-        让待审改动成为孤儿。这里存的是**尚未生效**的改动，删掉即等于用户拒绝；
-        章节正文从头到尾没有被它碰过。
+        让待审改动成为孤儿。两类记录**同住一个目录、靠文件名前缀分家**，
+        这样"某一章的全部提案记录"仍然是一件事（删章清理、按章统计都不必两处跑）。
+        这里存的是**尚未生效**的改动，章节正文从头到尾没有被它碰过；
+        但它**不等于**"用户可以随手删掉" —— 待审那份是 AI 写好却还没落盘的正文，
+        被拒那份是"作者刚刚表过态"唯一的承载物（见 `chapter_proposal` 模块开头）。
         """
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
         proposals_dir = storage_dir / "proposals"
