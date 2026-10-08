@@ -4,11 +4,15 @@
  * 为什么要有它：系统所有写操作的记账单位是「章」，而作者心里的单位是「这次任务」。
  * 缺一层桥，"这三章路子不对全不要了"就只能一章一章手点，还得自己回忆上一版长什么样。
  *
- * 四条不能省的规矩（每条都对应一处会静默出错的事故）：
+ * 卡的两个问题各占一半：「查看改动」答"它改了什么"（§6.8 变更流视图，净改动 diff），
+ * 「整体撤回」答"要不要退回去"（P0b 落点计划）。共用后端的同一个落点——
+ * 作者看着 diff 决定退不退，两边看的必须是同一份稿子的两种说法。
+ *
+ * 五条不能省的规矩（每条都对应一处会静默出错的事故）：
  *
  * 1. **点开才查，不在挂载时查。** 判"这轮画不画卡"用本地的工具记录就够（零请求）；
- *    而 `by-task` 那一眼要扫一遍有历史的章的版本库 —— 打开一条有几十轮历史的会话
- *    就发几十次全书扫描，不值当。何况要摊给作者看的清单，本来就该出现在确认弹窗里。
+ *    而 `by-task` / `flow` 那两眼要扫一遍有历史的章的版本库 —— 打开一条有几十轮历史的会话
+ *    就发几十次全书扫描，不值当。何况要摊给作者看的清单，本来就该出现在展开之后。
  * 2. **会话 id 必须传准。** 轮号只在会话内有意义，传错等于退掉别人会话的同一轮。
  * 3. **退之前先把会动的章从编辑器落盘。** 编辑器 3 秒防抖，作者手上那句正在敲的话
  *    还留在缓冲区；不 flush 就会出现"磁盘退了、屏幕上还是另一份"，他一按保存又盖回去。
@@ -21,13 +25,24 @@
  * `note` 非空 = 没退干净，提示必须是降级过的说法（判据在 `lib/taskChanges.ts`，可单测）。
  */
 import { useState } from 'react'
-import { History, Loader2, Undo2 } from 'lucide-react'
-import { projectApi, type TaskChangeReport, type TaskRollbackResult } from '@/api/project.api'
+import { ChevronDown, ChevronRight, History, Loader2, Undo2 } from 'lucide-react'
+import {
+  projectApi,
+  type ChapterChange,
+  type TaskChangeReport,
+  type TaskRollbackResult,
+  type VersionDiffResult,
+} from '@/api/project.api'
 import { useNovelStore } from '@/stores/novel.store'
 import { useProposalStore } from '@/stores/proposal.store'
 import { confirmDialog, messageDialog } from '@/components/ui/feedback'
+import { DiffViewer } from '@/components/editor/DiffViewer'
 import { useToast } from '@/hooks/use-toast'
 import {
+  flowMixedNote,
+  flowRowExpandable,
+  flowRowLine,
+  flowSummary,
   outcomeIncomplete,
   outcomeText,
   planNeedsConfirmation,
@@ -52,6 +67,11 @@ type TouchedChapters = TaskChangeReport['chapters']
 export function TaskChangeCard({ sessionId, turn, settled, hydrate }: TaskChangeCardProps) {
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
+  // 「查看改动」展开区：懒加载（规矩 1 同源），null = 还没查过
+  const [flowChapters, setFlowChapters] = useState<ChapterChange[] | null>(null)
+  const [flowBusy, setFlowBusy] = useState(false)
+  const [flowOpen, setFlowOpen] = useState(false)
+  const [openChapter, setOpenChapter] = useState<number | null>(null)
 
   // 只在**这一轮确实用过写稿工具**时出现。宁可少画一张卡，也不能画一张
   // "看起来什么都能撤回"的卡：大纲、设定、记账文件不在这条路的射程里。
@@ -149,21 +169,111 @@ export function TaskChangeCard({ sessionId, turn, settled, hydrate }: TaskChange
     }
   }
 
+  const toggleFlow = async () => {
+    const next = !flowOpen
+    setFlowOpen(next)
+    if (!next || flowChapters !== null || flowBusy) return
+    setFlowBusy(true)
+    try {
+      const report = await projectApi.getChangeFlow(sessionId, [turn.turn])
+      setFlowChapters(report.chapters)
+    } catch {
+      // 拉取失败的 toast 由 api 拦截器统一弹过；这里留空清单，展开区自己会说"没查到"
+      setFlowChapters([])
+    } finally {
+      setFlowBusy(false)
+    }
+  }
+
   return (
-    <div className="flex items-center justify-between gap-2 rounded-md border border-line-1 bg-surface-1 px-2.5 py-1.5">
-      <span className="flex items-center gap-1.5 text-[11px] text-ink-tertiary">
-        <History className="h-3 w-3 shrink-0" />
-        这一轮动过稿子 · 撤回前会先列出退掉哪几章
-      </span>
-      <button
-        onClick={handleClick}
-        disabled={busy}
-        title="把这一轮 AI 动过的章整体退回它动手之前（本轮新建的章会被删除）"
-        className="shrink-0 flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-2 disabled:opacity-50"
-      >
-        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
-        整体撤回
-      </button>
+    <div className="rounded-md border border-line-1 bg-surface-1">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+        <span className="flex items-center gap-1.5 text-[11px] text-ink-tertiary">
+          <History className="h-3 w-3 shrink-0" />
+          这一轮动过稿子
+        </span>
+        <span className="flex items-center gap-1">
+          <button
+            onClick={toggleFlow}
+            title="这次任务逐章改了什么（净改动对比）"
+            className="flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-2"
+          >
+            {flowBusy ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : flowOpen ? (
+              <ChevronDown className="h-3 w-3" />
+            ) : (
+              <ChevronRight className="h-3 w-3" />
+            )}
+            查看改动
+          </button>
+          <button
+            onClick={handleClick}
+            disabled={busy}
+            title="把这一轮 AI 动过的章整体退回它动手之前（本轮新建的章会被删除）"
+            className="shrink-0 flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-2 disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+            整体撤回
+          </button>
+        </span>
+      </div>
+
+      {flowOpen && (
+        <div className="border-t border-line-1 px-2.5 py-2 space-y-1">
+          {flowChapters === null || flowBusy ? (
+            <p className="text-[11px] text-ink-tertiary">正在算这一轮的净改动…</p>
+          ) : flowChapters.length === 0 ? (
+            <p className="text-[11px] text-ink-tertiary">{flowSummary([])}</p>
+          ) : (
+            <>
+              <p className="text-[11px] text-ink-secondary">{flowSummary(flowChapters)}</p>
+              {flowChapters.map((c) => {
+                const expandable = flowRowExpandable(c)
+                const opened = openChapter === c.chapter_no && expandable
+                const note = flowMixedNote(c)
+                return (
+                  <div key={c.chapter_id} className="rounded border border-line-1">
+                    <button
+                      onClick={() => setOpenChapter(opened ? null : c.chapter_no)}
+                      disabled={!expandable}
+                      title={expandable ? '展开看逐行对比' : '没有可展开的对比内容'}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1 text-[11px] text-left ${
+                        expandable
+                          ? 'text-ink-secondary hover:bg-surface-2 rounded'
+                          : 'text-ink-tertiary cursor-default'
+                      }`}
+                    >
+                      <span className="truncate">
+                        第{c.order}章《{c.title}》
+                      </span>
+                      <span className="shrink-0 font-mono">{flowRowLine(c)}</span>
+                    </button>
+                    {opened && (
+                      <div className="px-2 pb-2 space-y-1">
+                        {note && (
+                          <p className="text-[11px] text-amber-600 dark:text-amber-400">{note}</p>
+                        )}
+                        {c.kind === 'new_chapter' ? (
+                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-surface-1 p-2 text-[11px] font-mono text-ink-secondary">
+                            {c.content}
+                          </pre>
+                        ) : (
+                          <DiffViewer
+                            diffText={c.diff}
+                            reason={(c.reason || null) as VersionDiffResult['reason']}
+                            stats={c.stats}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

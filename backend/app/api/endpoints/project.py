@@ -1489,6 +1489,56 @@ async def get_changes_by_task(session_id: str, turn: Optional[int] = None,
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/chapters/changes/flow")
+async def get_changes_flow(session_id: str, turn: Optional[int] = None,
+                           turns: Optional[str] = None):
+    """这次任务**改了什么**（逐章 diff）——§6.8 变更流视图的数据源。
+
+    与 /changes/by-task 的分工是那一节的判据决定的：by-task 答"要退哪几版"（撤回计划），
+    flow 答"改了些什么"（净改动内容）。两者共用同一个落点（最早同标快照）——
+    作者看着 diff 决定要不要退，两边必须是同一份稿子的两种说法。
+
+    纯读投影：diff 现算（两版快照都在盘上），不落任何补丁文件——
+    与 `chapter_version_manager.read_diff` 退役 `.patch` 存盘是同一个理由。
+
+    Returns:
+        {"success", "chapters": [ChapterChange.to_dict()]}，只含触及章。
+        没有有效轮次 → 400（没有轮次就没有落点，diff 无从谈起）。
+    """
+    try:
+        project_path = _require_project_path()
+        collected: List[int] = []
+        if turn is not None:
+            collected.append(turn)
+        if turns:
+            for piece in str(turns).split(","):
+                piece = piece.strip()
+                if piece:
+                    try:
+                        collected.append(int(piece))
+                    except ValueError:
+                        raise HTTPException(
+                            status_code=400, detail=f"turns 必须是逗号分隔的整数: {turns!r}"
+                        )
+        if not [t for t in collected if isinstance(t, int) and t > 0]:
+            raise HTTPException(status_code=400, detail="必须给 turn 或 turns：没有轮次就没有落点")
+
+        from app.services.chapter.change_task import task_change_detail
+
+        chapters = task_change_detail(
+            project_path, session_id=session_id, turns=collected
+        )
+        return {"success": True, "chapters": [c.to_dict() for c in chapters]}
+
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"查询任务改动内容失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/chapters/proposals/discard-task")
 async def post_discard_task_proposals(request: TaskScope):
     """一键丢弃这次任务的全部**待审**提案（跨章）。

@@ -73,7 +73,7 @@ AI 却记得自己改好了"；只做 ①② 会让作者以为那段讨论也�
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -940,3 +940,161 @@ def _compose_note(report: TaskReport, result: RollbackResult) -> str:
     if foreign:
         parts.append(f"另有 {foreign} 处待审改动不属于这次任务，保持原样")
     return "；".join(parts)
+
+
+# ==================== 变更流视图（§6.8：第 6 步前提） ====================
+
+
+@dataclass(frozen=True)
+class ChapterChange:
+    """一章在这次任务里"被改了什么"——现算的投影，零新增存储（律一）。
+
+    三种事实互不冒充（kind 是唯一的分流处）：
+      modified      任务改掉了它 → diff(落点, 盘上正文)。落点与撤回共用 `landing_version`，
+                    **不许在这里另算一套**——"要退的那版"和"改前的那版"若是两个数，
+                    作者看着 diff 决定退不退时看的就不是同一份稿子。
+      new_chapter   整章是这次新造的 → 没有"动手之前"，不造假基线，全文即改动。
+                    （词表刻意避开版本 source 的 "created"：那个字面量只许住在
+                    版本管理器的注册表里——封条抓的正是"同一个词两处各说各话"，
+                    显示枚举撞名字不是它的豁免，是它的靶子。）
+      pending       只压着待审、磁盘一字未动 → 改的内容在提案 hunks 里（编辑器行内已渲染），
+                    这里只给处数，不把同一事实渲染第二遍。
+    """
+
+    chapter_no: int
+    chapter_id: str
+    title: str
+    order: int
+    kind: str  # modified | new_chapter | pending
+    #: modified：unified diff（落点 → 现在）。空串时 reason 说明为什么没得看
+    diff: str = ""
+    stats: Dict = field(default_factory=lambda: {"added": 0, "removed": 0})
+    #: new_chapter：这一章的正文全文（内容就是改动本身）
+    content: str = ""
+    #: modified：diff 的基准版（任务动手之前那一版）
+    base_version: Optional[int] = None
+    #: 没有差异可看时的事实：baseline_missing 落点已被淘汰 / unchanged 盘上就是落点
+    reason: str = ""
+    #: 落点之后还发生过别的写入（手改或别的任务）——diff 里混有"不是这次任务的改动"，
+    #: 视图必须摊开说，不装精。判据与撤回确认框同源（unowned/foreign_after_landing）。
+    overwritten_after: Tuple[int, ...] = ()
+    #: pending：压着的待审处数
+    pending_count: int = 0
+
+    def to_dict(self) -> Dict:
+        return {
+            "chapter_no": self.chapter_no,
+            "chapter_id": self.chapter_id,
+            "title": self.title,
+            "order": self.order,
+            "kind": self.kind,
+            "diff": self.diff,
+            "stats": self.stats,
+            "content": self.content,
+            "base_version": self.base_version,
+            "reason": self.reason,
+            "overwritten_after": list(self.overwritten_after),
+            "pending_count": self.pending_count,
+        }
+
+
+def task_change_detail(
+    project_path: Path,
+    session_id: Optional[str] = None,
+    turn: Optional[int] = None,
+    turns: Optional[Sequence[int]] = None,
+) -> List[ChapterChange]:
+    """这次任务改了什么（逐章）。第 6 步放宽闸门的底气押在这个函数上：
+    自动落盘之后没有待审卡拦着，作者回看的必须是**内容**，不是撤回计划。
+
+    建立在 `describe_task` 之上（同一套归属判据、同一个落点），再对每章现算 diff。
+    只读；重启即失效；不许有人往它写东西。
+    """
+    from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+    from app.services.chapter.chapter_index import ChapterIndex
+    from app.tools.diff import compute_unified_diff, diff_stats
+
+    report = describe_task(project_path, session_id=session_id, turn=turn, turns=turns)
+    version_mgr = ChapterVersionManager(Path(project_path))
+    index = ChapterIndex(Path(project_path))
+
+    out: List[ChapterChange] = []
+    for impact in report.touched:
+        base = dict(
+            chapter_no=impact.chapter_no,
+            chapter_id=impact.chapter_id,
+            title=impact.title,
+            order=impact.order,
+        )
+        overwritten = tuple(
+            sorted(set(impact.unowned_after_landing) | set(impact.foreign_after_landing))
+        )
+
+        if impact.action == "delete":
+            # 本轮新建：全文就是改动，没有可比的基线（造假基线=说谎）
+            entry = index.by_no(impact.chapter_no)
+            content = ""
+            if entry is not None and entry.path.exists():
+                content = body_of(entry.path.read_text(encoding="utf-8"))
+            out.append(
+                ChapterChange(
+                    kind="new_chapter",
+                    content=content,
+                    stats={"added": len(content.splitlines()), "removed": 0},
+                    overwritten_after=overwritten,
+                    **base,
+                )
+            )
+            continue
+
+        if impact.action == "pending_only":
+            out.append(
+                ChapterChange(
+                    kind="pending",
+                    pending_count=len(impact.pending_proposals),
+                    **base,
+                )
+            )
+            continue
+
+        # restore 支：diff(落点, 盘上正文)
+        entry = index.by_no(impact.chapter_no)
+        current = ""
+        if entry is not None and entry.path.exists():
+            current = body_of(entry.path.read_text(encoding="utf-8"))
+        if impact.landing_version is None or not impact.landing_readable:
+            out.append(
+                ChapterChange(
+                    kind="modified",
+                    reason="baseline_missing",
+                    overwritten_after=overwritten,
+                    **base,
+                )
+            )
+            continue
+        snapshot = version_mgr.get_version_content(impact.chapter_id, impact.landing_version)
+        if snapshot is None:
+            # 判据说过 readable，但快照可能在两次读之间被淘汰——再问一次盘，宁缺勿假
+            out.append(
+                ChapterChange(
+                    kind="modified",
+                    base_version=impact.landing_version,
+                    reason="baseline_missing",
+                    overwritten_after=overwritten,
+                    **base,
+                )
+            )
+            continue
+        diff = compute_unified_diff(body_of(snapshot), current, label=impact.chapter_id)
+        out.append(
+            ChapterChange(
+                kind="modified",
+                diff=diff,
+                stats=diff_stats(diff),
+                base_version=impact.landing_version,
+                reason="" if diff else "unchanged",
+                overwritten_after=overwritten,
+                **base,
+            )
+        )
+    return out

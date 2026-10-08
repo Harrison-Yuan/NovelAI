@@ -16,6 +16,7 @@ import type {
   TaskChangeReport,
   TaskChapterImpact,
   TaskRollbackResult,
+  ChapterChange,
 } from '@/api/project.api'
 import type { TurnView } from '@/types/transcript.types'
 
@@ -169,4 +170,62 @@ export function outcomeIncomplete(result: TaskRollbackResult): boolean {
     result.blocked.length > 0 ||
     result.projection_refresh_failed.length > 0
   )
+}
+
+// ==================== 变更流视图（§6.8：查看"改了什么"） ====================
+//
+// 数据源是 `ChapterChange`（后端 task_change_detail 现算的净改动）。这里的判据
+// 决定"不点开时那一行说什么"——与撤回计划同一族纪律：空 diff 必须带原因，
+// "没有净改动"与"无从比较"与"还没加载"是三种事实，画成同一句话就是撒谎。
+
+/** 一行概要：这一章的净改动怎么说 */
+export function flowRowLine(change: ChapterChange): string {
+  if (change.kind === 'pending') {
+    return `${change.pending_count} 处待审 · 磁盘未动，逐段对比在正文里`
+  }
+  if (change.kind === 'new_chapter') {
+    return `整章新建 · ${change.stats.added} 行`
+  }
+  if (change.reason === 'baseline_missing') {
+    return '动手之前那一版已被淘汰，无从比较'
+  }
+  if (change.reason === 'unchanged') {
+    return '没有净改动（现在就是它动手之前那一版）'
+  }
+  return `+${change.stats.added} −${change.stats.removed} 行`
+}
+
+/** 这一行有没有可展开的内容（没有就别画 affordance——点了开不出东西比没有按钮更糟） */
+export function flowRowExpandable(change: ChapterChange): boolean {
+  if (change.kind === 'new_chapter') return change.content.trim().length > 0
+  if (change.kind === 'pending') return false
+  return change.diff.trim().length > 0
+}
+
+/**
+ * "改动混着你的字"那句话要不要说。
+ *
+ * 落点之后有过别的写入（手改或别的任务）时，净改动 diff 里必然混着不属这次任务的
+ * 改动——判据与撤回确认框同源（overwritten_after = unowned∪foreign）。
+ * 不说，作者会把自己的手改当成 AI 写的然后一起退掉；这就是 §6.2 那条"不许静默
+ * 抹掉作者手改"在读侧的对应物。
+ */
+export function flowMixedNote(change: ChapterChange): string {
+  if (!change.overwritten_after.length) return ''
+  return (
+    `⚠ 这次任务之后还有别的写入（v${change.overwritten_after.join('、v')}，` +
+    '你的修改或另一次任务）——下面的对比把它们也算进来了'
+  )
+}
+
+/** 展开区的抬头：三种事实各数各的，不合并成"改动 N 处"这种含糊话 */
+export function flowSummary(changes: ChapterChange[]): string {
+  const modified = changes.filter((c) => c.kind === 'modified').length
+  const created = changes.filter((c) => c.kind === 'new_chapter').length
+  const pending = changes.filter((c) => c.kind === 'pending').length
+  const parts: string[] = []
+  if (modified) parts.push(`改掉 ${modified} 章`)
+  if (created) parts.push(`新建 ${created} 章`)
+  if (pending) parts.push(`${pending} 章只压着待审`)
+  return parts.length ? `这次任务：${parts.join('、')}。` : '这次任务没有触及稿件。'
 }

@@ -16,6 +16,10 @@ import { describe, test } from 'node:test'
 import {
   chapterActionLine,
   chapterWarningLines,
+  flowMixedNote,
+  flowRowExpandable,
+  flowRowLine,
+  flowSummary,
   outcomeIncomplete,
   outcomeText,
   planNeedsConfirmation,
@@ -27,6 +31,7 @@ import type {
   TaskChangeReport,
   TaskChapterImpact,
   TaskRollbackResult,
+  ChapterChange,
 } from '@/api/project.api'
 import type { TurnView } from '@/types/transcript.types'
 
@@ -292,5 +297,82 @@ describe('撤回结果怎么说', () => {
   test('索引没跟上算没退干净：账本暂时缺这一章必须说', () => {
     const r = outcome({ restored: [{} as never], projection_refresh_failed: ['chapter_00001'] })
     assert.equal(outcomeIncomplete(r), true)
+  })
+})
+
+// ==================== 变更流视图（§6.8：查看"改了什么"） ====================
+
+function change(over: Partial<ChapterChange> = {}): ChapterChange {
+  return {
+    chapter_no: 1,
+    chapter_id: 'chapter_00001',
+    title: '雨夜',
+    order: 1,
+    kind: 'modified',
+    diff: '@@ -1 +1 @@\n-作者原来的开头\n+AI 写的开头',
+    stats: { added: 1, removed: 1 },
+    content: '',
+    base_version: 3,
+    reason: '',
+    overwritten_after: [],
+    pending_count: 0,
+    ...over,
+  }
+}
+
+describe('flowRowLine：不点开时那一行说的必须是要么真要么诚实', () => {
+  test('有净改动：报增删行数', () => {
+    assert.equal(flowRowLine(change()), '+1 −1 行')
+  })
+
+  test('空 diff 分两种事实，不许都画成"无改动"', () => {
+    assert.match(flowRowLine(change({ diff: '', reason: 'unchanged' })), /没有净改动/)
+    assert.match(
+      flowRowLine(change({ diff: '', reason: 'baseline_missing' })),
+      /已被淘汰，无从比较/,
+    )
+  })
+
+  test('新建整章不叫"diff"：没有动手之前就不许造基线', () => {
+    const created = change({ kind: 'new_chapter', diff: '', content: '全新的一章。\n\n正文。', stats: { added: 2, removed: 0 } })
+    assert.equal(flowRowLine(created), '整章新建 · 2 行')
+  })
+
+  test('只压待审：指向行内已有的对比，不渲染第二遍', () => {
+    const pending = change({ kind: 'pending', diff: '', pending_count: 2 })
+    assert.match(flowRowLine(pending), /2 处待审 · 磁盘未动，逐段对比在正文里/)
+    assert.equal(flowRowExpandable(pending), false, '行内已经有的东西这里不许再给一个展开')
+  })
+})
+
+describe('flowRowExpandable：没有内容的行不许挂 affordance', () => {
+  test('点了开不出东西比没有按钮更糟', () => {
+    assert.equal(flowRowExpandable(change()), true)
+    assert.equal(flowRowExpandable(change({ diff: '', reason: 'baseline_missing' })), false)
+    assert.equal(flowRowExpandable(change({ diff: '', reason: 'unchanged' })), false)
+    assert.equal(flowRowExpandable(change({ kind: 'new_chapter', diff: '', content: '  ' })), false)
+  })
+})
+
+describe('flowMixedNote：混着作者自己的字必须摊开说', () => {
+  test('落点之后有别的写入 ⇒ 说；没有 ⇒ 一个字都不加', () => {
+    assert.match(flowMixedNote(change({ overwritten_after: [4, 6] })), /v4、v6/)
+    assert.match(flowMixedNote(change({ overwritten_after: [4] })), /把它们也算进来了/)
+    assert.equal(flowMixedNote(change()), '')
+  })
+})
+
+describe('flowSummary：三种事实各数各的', () => {
+  test('混排时各自计数，不合并成含糊的"改动 N 处"', () => {
+    const summary = flowSummary([
+      change(),
+      change({ chapter_no: 2, kind: 'new_chapter', diff: '', content: '新章' }),
+      change({ chapter_no: 3, kind: 'pending', diff: '', pending_count: 1 }),
+    ])
+    assert.equal(summary, '这次任务：改掉 1 章、新建 1 章、1 章只压着待审。')
+  })
+
+  test('空视图说"没有触及稿件"，不说"改动 0 处"', () => {
+    assert.match(flowSummary([]), /没有触及稿件/)
   })
 })

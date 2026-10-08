@@ -248,7 +248,7 @@ class StorageConfig:
 
     @staticmethod
     def get_proposals_dir(project_path: Path) -> Path:
-        """章节改动提案目录（审阅模式下 AI 改动的暂存处）
+        """章节改动提案目录（审阅模式下 AI 改动的暂存处）——只定位，不建目录
 
         路径：{project_path}/.novelai/proposals/{chapter_id}/
               prop_xxxx.json（待审） / rej_xxxx_yyyy.json（作者已经说过不要）
@@ -259,9 +259,12 @@ class StorageConfig:
         这里存的是**尚未生效**的改动，章节正文从头到尾没有被它碰过；
         但它**不等于**"用户可以随手删掉" —— 待审那份是 AI 写好却还没落盘的正文，
         被拒那份是"作者刚刚表过态"唯一的承载物（见 `chapter_proposal` 模块开头）。
+
+        以前这里顺手 mkdir：于是纯读路径（变更流视图、覆盖度、撤回计划）也在
+        作者从没提过提案的书里留下空壳目录——"判定/读取函数顺手建目录"是
+        get_project_config_path 注释里批过的同一件事。写侧（create/拒绝落台账）
+        各自 `path.parent.mkdir`，目录该出现的时候自然会出现。
         """
         storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        proposals_dir = storage_dir / "proposals"
-        proposals_dir.mkdir(parents=True, exist_ok=True)
-        return proposals_dir
+        return storage_dir / "proposals"
 

@@ -166,6 +166,37 @@ export interface TaskChangeReport {
     chapters: TaskChapterImpact[]
 }
 
+/**
+ * 一章在这次任务里的净改动（§6.8 变更流视图）。
+ *
+ * kind 是唯一的分流处，三种事实互不冒充：
+ *  modified 落点 vs 现在的 diff；new_chapter 整章新造（全文即改动，没有假基线）；
+ *  pending 磁盘未动、内容在编辑器行内的提案里（这里只有处数）。
+ * 词表叫 new_chapter 而不叫 created：后者是后端版本 source 的保留字（封条只许它
+ * 住在注册表里），显示枚举撞名字会被封条当成抄写——那条封条防的就是"同一个词两处各说各话"。
+ * reason 与 VersionDiffResult 同一族纪律：空 diff 必须带原因，不许冒充"没变化"。
+ */
+export interface ChapterChange {
+    chapter_no: number
+    chapter_id: string
+    title: string
+    order: number
+    kind: 'modified' | 'new_chapter' | 'pending'
+    diff: string
+    stats: { added: number; removed: number }
+    content: string
+    base_version: number | null
+    reason: '' | 'baseline_missing' | 'unchanged'
+    /** 落点之后还有别的写入（手改或别的任务）——diff 里混有不是这次任务的改动 */
+    overwritten_after: number[]
+    pending_count: number
+}
+
+export interface ChangeFlowReport {
+    success: boolean
+    chapters: ChapterChange[]
+}
+
 export interface TaskRollbackResult {
     success: boolean
     session_id: string | null
@@ -572,6 +603,20 @@ export const projectApi = {
             params: { session_id: sessionId, turns: turns.join(',') }
         })
         return response.data as TaskChangeReport
+    },
+
+    /**
+     * 这次任务**改了什么**（逐章净改动 diff）——「查看改动」的数据源。
+     *
+     * 与 getChangesByTask 共用后端的落点（最早同标快照）：一边答"要退哪几版"，
+     * 一边答"改了些什么"，是同一份稿子的两种说法。diff 后端现算，前端不许自己
+     * 实现第二套 diff（两套算法迟早算出两种结果）。
+     */
+    getChangeFlow: async (sessionId: string, turns: number[]): Promise<ChangeFlowReport> => {
+        const response = await apiClient.get('/api/project/chapters/changes/flow', {
+            params: { session_id: sessionId, turns: turns.join(',') }
+        })
+        return response.data as ChangeFlowReport
     },
 
     /**
